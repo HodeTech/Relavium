@@ -1,30 +1,22 @@
-/**
- * The `/help` popup in a chat ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §10,
- * [MVP-11 §4.4](../../../../docs/roadmap/phases/mvp-11.md#44-reports-and-settings-as-popups)): the commands and the keys of the chat the person is
- * in, as one scrollable report. The Home's own `/help` stays its screen.
- *
- * - **The commands are the chat's own palette rows**, in the palette's order, from the one command table (`buildPaletteEntries`, which both
- *   the palette and its view read): a row, its description on this surface and, where a row cannot act, why. Nothing is copied.
- * - **The keys are the host's `CHAT_KEYS`** (`render/tui/chat-keys.ts`), each with the press a test makes of it on a mounted chat, so the
- *   popup cannot list a key the chat does not have or say it does something else.
- *
- * What the host's port hands in is scrubbed like every other string a report draws: a key's verb with the full scrub ({@link scrubPopupText}), a
- * key's name with the floor that keeps it from being something else ({@link keyLabel}: a name such as `Ctrl+J` is not an answer chord), so a host
- * that wired a wrong or hostile label cannot forge a key token or a separator of the popup's own.
+/** One scrollable report for all interactive hosts, from their own
+ * placements, cached availability and keys. Only product copy below
+ * can introduce shortcut labels, never arbitrary text from a port.
  */
-
+import { keyToken, inertLegendText } from '../render/tui/legend.js';
+import {
+  commandHeadings,
+  commandExamples,
+  type PaletteSurface,
+} from '../commands/repl-commands.js';
+import type { PaletteContext } from '../render/tui/palette-entries.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import { blankHostGlyphs } from '../render/tui/glyphs.js';
-import { inertLegendText } from '../render/tui/legend.js';
 import { buildPaletteEntries } from '../render/tui/palette-entries.js';
 import type { PopupContent, PopupOrigin } from './frame-model.js';
 import { copyControlsFor } from './popup-copy.js';
 import type { PopupSpec } from './popup-reducer.js';
 import { POPUP_TEXT_COLUMNS, scrubPopupText, wrapHanging } from './popup-text.js';
 import type { HelpPort, ReportSurface } from './report-port.js';
-
-/** The two headings of the report. */
-const HELP_HEADINGS = { commands: 'Commands', keys: 'Keys' } as const;
 
 /**
  * A key's name as the list draws it: what a person presses, such as `Ctrl+J`, which the full scrub would take for an answer chord and replace.
@@ -41,42 +33,128 @@ function labelled(label: string, width: number, words: string): string[] {
   return wrapHanging(`${lead}${words}`, POPUP_TEXT_COLUMNS, lead.length);
 }
 
-/**
- * The report's lines for `surface`: the commands of its palette, then the keys of the port. The palette is read as the host reads it for a
- * chat that has a conversation and a key (so every row can act), and a row that could not says so beside it.
- */
-export function helpLines(surface: ReportSurface, keys: HelpPort['keys']): readonly string[] {
-  const entries = buildPaletteEntries(surface, {
-    hasSession: true,
-    hasKey: true,
-    turnRunning: false,
-  });
-  const names = entries.map((entry) => `/${entry.command.name}`);
-  const commandWidth = Math.max(0, ...names.map((name) => name.length));
+function paragraph(words: string): string[] {
+  return wrapHanging(words, POPUP_TEXT_COLUMNS, 0);
+}
+
+function commandLines(surface: PaletteSurface, availability: PaletteContext): string[] {
+  const entries = buildPaletteEntries(surface, availability);
+  const width = Math.max(0, ...entries.map((entry) => entry.command.name.length + 1));
+  const lines = ['Commands'];
+  for (const entry of entries) {
+    if (entry.group === 'skills') continue;
+    if (entry.groupStart) lines.push(commandHeadings[entry.group]);
+    const words = entry.enabled ? entry.description : 'Unavailable · ' + entry.reason;
+    lines.push(...labelled('/' + entry.command.name, width, words));
+    if (entry.enabled)
+      for (const example of commandExamples(entry.command))
+        lines.push(...wrapHanging('    ' + example, POPUP_TEXT_COLUMNS, 4));
+  }
+  return lines;
+}
+
+export function helpLines(
+  surface: PaletteSurface,
+  keys: HelpPort['keys'],
+  availability?: PaletteContext,
+): readonly string[] {
+  const home = surface === 'home';
   const labels = keys.map((key) => keyLabel(key.keys));
   const keyWidth = Math.max(0, ...labels.map((label) => label.length));
   return [
-    HELP_HEADINGS.commands,
-    ...entries.flatMap((entry, index) =>
-      labelled(
-        names[index] ?? '',
-        commandWidth,
-        entry.enabled
-          ? entry.description
-          : `${entry.description} (unavailable: ${entry.reason ?? ''})`,
-      ),
-    ),
-    '',
-    HELP_HEADINGS.keys,
+    'Keys',
+    home
+      ? `${keyToken('Tab')} fills the example. ${keyToken('@')} adds a file. / finds commands.`
+      : `${keyToken('Esc')} stops the current turn. /cancel ends the chat.`,
+    'In the palette, Home and End jump to the first and last rows.',
+    `${keyToken('PgDn')} and ${keyToken('PgUp')} move through Help. ${keyToken('Esc')} goes back.`,
+    'Screen reader · restart with --no-alt-screen',
+    'Keep native scrollback and hear each new question once.',
     ...keys.flatMap((key, index) =>
       labelled(labels[index] ?? '', keyWidth, scrubPopupText(key.verb)),
     ),
+    ...(home ? ['Forced exit loses unsent work.'] : []),
+    '',
+    ...commandLines(
+      surface,
+      availability ?? { hasSession: !home, hasKey: true, turnRunning: false },
+    ),
+    '',
+    'Elsewhere',
+    ...paragraph(
+      'In Resume use ' +
+        keyToken('Ctrl+X') +
+        ' for Actions or ' +
+        keyToken('Ctrl+R') +
+        ' to rename the selected chat.',
+    ),
+    ...(!home
+      ? paragraph(
+          'Use /rename or ' +
+            keyToken('Ctrl+X') +
+            ' then ' +
+            keyToken('r') +
+            ' to edit the chat name without sending a message.',
+        )
+      : []),
+    ...(home
+      ? [
+          'Resume · Down crosses six-row pages. Up returns.',
+          `${keyToken('Tab')} includes all folders. ${keyToken('PgDn')} reaches older chats.`,
+          'Stop at the last result, even on a shorter final page.',
+          'Use ! commands inside a chat. Plain input stays literal.',
+          'Use /skills here to browse. Use a skill by name in chat.',
+        ]
+      : [
+          ...paragraph(
+            `Open /workflows on Home for ${keyToken('h')} Runs and history. Home also has /agents, /providers and /import.`,
+          ),
+          ...paragraph('This install and Maintenance are in Home Settings only.'),
+          ...paragraph(
+            'Use /settings maintenance on Home for Chat history, Workflow runs and Agent & inline runs. Choose Resume on Home in this folder to return to a saved chat.',
+          ),
+          ...(surface === 'standalone-chat'
+            ? ['Start Relavium without arguments for Home.']
+            : ['/exit goes back to Home.']),
+          ...paragraph(
+            'In a chat with local commands, ! runs a command. Its output goes to the model with your next message.',
+          ),
+          '',
+          'Inspecting a tool request',
+          ...labelled('v', 8, 'Open the full view from the card.'),
+          ...labelled('Esc', 8, 'Close search first, then return to the pending card.'),
+          ...labelled('b', 8, 'Return to the card outside search.'),
+          ...labelled('Ctrl+N', 8, 'Deny the request. The model may continue.'),
+          ...labelled('Ctrl+C', 8, 'Deny the request and stop this turn.'),
+          '',
+          'Start with relavium --no-alt-screen for static progress markers.',
+          '',
+          'Copying',
+          ...wrapHanging(
+            'tmux and remote terminals may block clipboard requests. Paste to check, or use /scrollback or /edit.',
+            POPUP_TEXT_COLUMNS,
+            0,
+          ),
+        ]),
   ];
 }
 
 /** The content of the one step. */
-export function helpContent(surface: ReportSurface, keys: HelpPort['keys']): PopupContent {
-  return { kind: 'report', page: true, lines: helpLines(surface, keys) };
+export function helpContent(
+  surface: ReportSurface,
+  keys: HelpPort['keys'],
+  hasPermissions?: boolean,
+): PopupContent {
+  return {
+    kind: 'report',
+    page: true,
+    lines: helpLines(surface, keys, {
+      hasSession: true,
+      hasKey: true,
+      turnRunning: false,
+      hasPermissions,
+    }),
+  };
 }
 
 /** The popup's spec: one read-only step whose only control is `[c] copy`, kept on the legend row ahead of the scroll hint. */

@@ -1,3 +1,5 @@
+import { configurationFailure } from '../config/publication-observer.js';
+import { classified } from '../diagnostics/source.js';
 /**
  * Saving the default model of new chats from the `/models` popup ([ADR-0063](../../../../docs/decisions/0063-cli-config-write-contract.md)
  * §1, [ADR-0066](../../../../docs/decisions/0066-normalized-reasoning-effort-control.md) §6, [ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
@@ -67,6 +69,40 @@ function refusalOf(cause: unknown): 'symlink' | 'cancelled' | 'failed' {
 }
 
 /** Run the writer for `choice` and say what it came to; see the module header. Never rejects. */
+function savedEffect(
+  options: DefaultModelSaveOptions,
+  choice: ModelChoice,
+  durability: ConfigWriteResult['durability'],
+): DefaultModelSaveResult {
+  let effective: string | undefined;
+  let deployment: ReviewedModelDeployment | undefined;
+  let provider: string | undefined;
+  let effort: ReasoningEffort | undefined;
+  try {
+    effective = options.readEffective();
+    deployment = options.readEffectiveDeployment?.();
+    provider = options.readEffectiveProvider?.();
+    effort = options.readEffectiveEffort?.();
+  } catch (error) {
+    classified('configuration_invalid', error);
+    // The write was published: a read that fails afterwards does not make it unsaved, only unconfirmed here.
+    return { kind: 'saved', durability, effect: 'unknown' };
+  }
+  if (effective === undefined) return { kind: 'saved', durability, effect: 'unknown' };
+  return {
+    kind: 'saved',
+    durability,
+    effect:
+      effective === choice.modelId &&
+      deployment?.routeKey === choice.deployment?.routeKey &&
+      (provider === undefined || provider === choice.provider) &&
+      (options.readEffectiveEffort === undefined ||
+        choice.reasoningEffort === undefined ||
+        effort === choice.reasoningEffort)
+        ? 'applies'
+        : 'overridden',
+  };
+}
 export async function saveDefaultModel(
   options: DefaultModelSaveOptions,
   choice: ModelChoice,
@@ -86,38 +122,13 @@ export async function saveDefaultModel(
     if (options.closing()) return { kind: 'refused', reason: 'closing' };
     // A card that could not be shown published nothing: the save is refused, and the session goes on (it is no fault of the terminal).
     if (cause instanceof ModelChoiceChangedError) return { kind: 'refused', reason: 'changed' };
+    if (!isDefaultModelCancelled(cause)) configurationFailure(cause, 'publish');
     if (!(cause instanceof NativeHostUnavailableError)) options.failure?.(cause);
     return { kind: 'refused', reason: refusalOf(cause) };
   }
   if (options.closing()) return { kind: 'refused', reason: 'closing' };
   const durability = written === undefined ? 'confirmed' : written.durability;
-  let effective: string | undefined;
-  let deployment: ReviewedModelDeployment | undefined;
-  let provider: string | undefined;
-  let effort: ReasoningEffort | undefined;
-  try {
-    effective = options.readEffective();
-    deployment = options.readEffectiveDeployment?.();
-    provider = options.readEffectiveProvider?.();
-    effort = options.readEffectiveEffort?.();
-  } catch {
-    // The write was published: a read that fails afterwards does not make it unsaved, only unconfirmed here.
-    return { kind: 'saved', durability, effect: 'unknown' };
-  }
-  if (effective === undefined) return { kind: 'saved', durability, effect: 'unknown' };
-  return {
-    kind: 'saved',
-    durability,
-    effect:
-      effective === choice.modelId &&
-      deployment?.routeKey === choice.deployment?.routeKey &&
-      (provider === undefined || provider === choice.provider) &&
-      (options.readEffectiveEffort === undefined ||
-        choice.reasoningEffort === undefined ||
-        effort === choice.reasoningEffort)
-        ? 'applies'
-        : 'overridden',
-  };
+  return savedEffect(options, choice, durability);
 }
 
 /** What a writer throws when the person cancelled the card it saves behind (`invalid_invocation`, so a save says it was cancelled, not failed). */

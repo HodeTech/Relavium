@@ -108,7 +108,7 @@ function mount(alternate: boolean, size: { cols: number; rows: number }) {
         .filter((frame) => frame.includes(needle))
         .at(-1) ?? ''
     ).split('\n');
-  return { store, output, open, rowsWith };
+  return { store, input, output, open, rowsWith };
 }
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -156,7 +156,7 @@ describe('the rows a docked sheet leaves the conversation, from the code’s con
 
   it('without colour the sheet’s heavy rule is `=` and the chat’s thin rule `-`: the two read apart on the grid', async () => {
     const m = mount(true, { cols: 80, rows: 24 });
-    await pause(40);
+    await vi.waitFor(() => expect(m.rowsWith('commands').length).toBeGreaterThan(1));
     const before = m.rowsWith('commands');
     expect(
       // the rule is the content column wide, after exactly the margin (6 columns at 80)
@@ -186,9 +186,14 @@ describe('what a pending sheet writes while it waits (ADR-0147 §2: the byte-cou
     readonly shown: readonly (readonly string[])[];
   }> {
     const from = m.output.frames.length;
-    const timer = setInterval(() => m.store.tick(), 80);
+    let ticks = 0;
+    const timer = setInterval(() => {
+      ticks++;
+      m.store.tick();
+    }, 80);
     await pause(ms);
     clearInterval(timer);
+    expect(ticks, 'measure bytes only after the frame loop has run').toBeGreaterThan(0);
     const written = m.output.frames.slice(from).join('');
     const rowsOf = (segment: string): readonly string[] => segment.replace(CONTROL, '').split('\n');
     const before = m.output.frames.slice(0, from).join('').split(SYNC_BEGIN).at(-1) ?? '';
@@ -209,6 +214,21 @@ describe('what a pending sheet writes while it waits (ADR-0147 §2: the byte-cou
     await pause(120);
     expect(m.rowsWith('Esc stops the turn').join('\n')).toMatch(
       /^== Approval needed =+ waiting since \d\d:\d\d ==$/mu,
+    );
+    const announcements = () =>
+      m.output.frames.filter((data) =>
+        /^ +Approval needed - waiting since \d\d:\d\d\n$/u.test(data),
+      );
+    expect(announcements()).toHaveLength(1);
+    m.output.columns = 100;
+    m.output.emit('resize');
+    await pause(120);
+    m.output.columns = 80;
+    m.output.emit('resize');
+    await pause(120);
+    expect(announcements()).toHaveLength(1);
+    expect(JSON.stringify(m.store.getSnapshot().state.transcript)).not.toContain(
+      'Approval needed - waiting',
     );
     const written = await waitWithTicks(m, 2500);
     expect(
@@ -261,6 +281,38 @@ describe('the agent’s question and the continue checkpoint wear the clock too 
       },
     ],
   };
+  it('announces one line per step, including a later request with the same data', async () => {
+    const m = mount(false, { cols: 80, rows: 24 });
+    await pause(40);
+    for (const event of TURN) m.store.apply(event);
+    const request = { questions: [...QUESTION.questions, ...QUESTION.questions] };
+    const counts = () =>
+      m.output.frames
+        .map((data) => data.trimStart())
+        .filter((data) => /^(Question [12] of 2|Review answers) - waiting since /u.test(data))
+        .map((data) => data.split(' - ')[0]);
+    const run = m.store.requestQuestion(request);
+    await vi.waitFor(() => expect(counts()).toEqual(['Question 1 of 2']));
+    for (const key of ['\x1b[C', '\x1b[C', '\x1b[D', '\x1b[D']) {
+      await pause(320);
+      m.input.push(key);
+    }
+    await pause(320);
+    expect(counts()).toEqual(['Question 1 of 2', 'Question 2 of 2', 'Review answers']);
+    m.input.push('\x13');
+    await run;
+    await pause(150);
+    void m.store.requestQuestion(request).catch(() => undefined);
+    await vi.waitFor(() =>
+      expect(counts()).toEqual([
+        'Question 1 of 2',
+        'Question 2 of 2',
+        'Review answers',
+        'Question 1 of 2',
+      ]),
+    );
+  });
+
   const CARDS = [
     [
       'the agent’s question',
@@ -284,6 +336,12 @@ describe('the agent’s question and the continue checkpoint wear the clock too 
         await pause(120);
         const clock = alternate ? 'waiting 0:\\d\\d' : 'waiting since \\d\\d:\\d\\d';
         const expected = new RegExp(rule.source.replace('CLOCK', clock), 'u');
+        const label = name.includes('question') ? 'Question from the agent' : 'Continue this turn?';
+        expect(
+          m.output.frames.filter((data) =>
+            data.trimStart().startsWith(label + ' - waiting since '),
+          ),
+        ).toHaveLength(alternate ? 0 : 1);
         const rows = m.rowsWith(needle);
         expect(
           rows.find((row) => row.startsWith('== ')),

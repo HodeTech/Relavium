@@ -6,7 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import { createProviderKeyStore } from '@relavium/db/provider-keys';
-import { CostTracker, FallbackChain, prepareOutputCapPlan, quoteScopedSpend } from '@relavium/llm';
+import {
+  CostTracker,
+  FallbackChain,
+  prepareOutputCapPlan,
+  quoteScopedSpend,
+  scopedChargeUncertainty,
+} from '@relavium/llm';
 import { prepareScopedSpend, type ScopedSpendOwner } from '@relavium/llm/scoped-spending';
 import { createRoutePriceOverrideStore } from '@relavium/db';
 import { expect, it, vi } from 'vitest';
@@ -108,11 +114,13 @@ it
     'hosted',
     'large-input',
     'large-total-only',
+    'combined-overflow',
     'invalid-usage',
     'large-reasoning',
     'contradictory',
   ] as const)('handles a %s model through the real local connection path', async (source) => {
   const requests: string[] = [];
+  const outputCaps: unknown[] = [];
   const model = 'Local/Model';
   const server = createServer((req, res) => {
     requests.push(`${req.method} ${req.url}`);
@@ -136,8 +144,21 @@ it
       return;
     }
     if (req.method === 'POST' && req.url === '/v1/chat/completions') {
-      req.resume();
+      if (source === 'manual') {
+        let body = '';
+        req.setEncoding('utf8');
+        req.on('data', (part: string) => {
+          body += part;
+        });
+        req.on('end', () => {
+          const payload: unknown = JSON.parse(body);
+          if (payload && typeof payload === 'object' && 'max_tokens' in payload)
+            outputCaps.push(payload.max_tokens);
+        });
+      } else req.resume();
       res.setHeader('Content-Type', 'text/event-stream');
+      const promptTokens =
+        source === 'large-input' ? 32769 : source === 'combined-overflow' ? 32767 : 4;
       const message = {
         id: 'reply',
         model,
@@ -148,9 +169,9 @@ it
             : source === 'large-total-only'
               ? { total_tokens: 40_000 }
               : {
-                  prompt_tokens: source === 'large-input' ? 32769 : 4,
+                  prompt_tokens: promptTokens,
                   completion_tokens: 2,
-                  total_tokens: source === 'large-input' ? 32771 : 6,
+                  total_tokens: promptTokens + 2,
                   ...(source === 'large-reasoning' || source === 'contradictory'
                     ? {
                         completion_tokens_details: {
@@ -187,7 +208,7 @@ it
     const fixtureAnswers = [
       'local-lab',
       base,
-      ...(source === 'manual' ? [model, '32768', '2048'] : []),
+      ...(source === 'manual' ? [model, '32768', '32768'] : []),
     ];
     const notes: string[] = [];
     const choices = [...fixtureChoices];
@@ -336,12 +357,12 @@ it
       costTracker: new CostTracker(),
       sleep: () => Promise.resolve(),
     });
-    const stream = async () => {
+    const stream = async (text = 'ping', maxTokens: number | null = 32) => {
       const chunks = [];
       for await (const chunk of chain.stream({
         model,
-        messages: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }],
-        maxTokens: 32,
+        messages: [{ role: 'user', content: [{ type: 'text', text }] }],
+        ...(maxTokens === null ? {} : { maxTokens }),
       }))
         chunks.push(chunk);
       return chunks;
@@ -349,27 +370,54 @@ it
     if (
       source === 'large-input' ||
       source === 'large-total-only' ||
+      source === 'combined-overflow' ||
       source === 'invalid-usage' ||
       source === 'large-reasoning' ||
       source === 'contradictory'
     ) {
       const chunks = await stream();
       expect(chunks.some((chunk) => chunk.type === 'stop')).toBe(false);
-      expect(chunks.at(-1)).toMatchObject({
+      const terminal = chunks.at(-1);
+      if (terminal?.type !== 'error') throw new Error('Missing route error');
+      expect(scopedChargeUncertainty(terminal.error)).toEqual({ noCharge: true });
+      expect(terminal.error.message).toContain('No amount reserved');
+      expect(terminal).toMatchObject({
         type: 'error',
         error: { code: 'route_spend_uncertain', retryable: false },
       });
       expect(requests).toEqual(['GET /v1/models', 'POST /v1/chat/completions']);
       return;
     }
-    expect(await stream()).toEqual(
+    if (source === 'manual') {
+      // The same prompt fits with 32 output tokens but exceeds the window with 2048.
+      // Separately, multibyte input can exceed the final body limit.
+      const long = 'x'.repeat(127000);
+      for (const [text, allowance] of [
+        [long, 2048],
+        ['字'.repeat(45000), 32],
+      ] as const) {
+        expect((await stream(text, allowance)).at(-1)).toMatchObject({
+          type: 'error',
+          error: { code: 'route_request_limit' },
+        });
+      }
+      expect((await stream('ping', 32768)).at(-1)).toMatchObject({
+        type: 'error',
+        error: { code: 'route_request_limit' },
+      });
+      expect(requests).toEqual([]);
+      expect((await stream(long, 32)).at(-1)).toMatchObject({ type: 'stop' });
+    }
+    // Ordinary serialized history and tools can occupy more bytes than tokens.
+    expect(await (source === 'manual' ? stream('x'.repeat(33000), null) : stream())).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ type: 'text_delta', text: 'Local reply' }),
         expect.objectContaining({ type: 'stop' }),
       ]),
     );
+    if (source === 'manual') expect(outputCaps).toEqual([32, 4096]);
     expect(requests).toEqual([
-      ...(source === 'discovered' ? ['GET /v1/models'] : []),
+      ...(source === 'discovered' ? ['GET /v1/models'] : ['POST /v1/chat/completions']),
       'POST /v1/chat/completions',
     ]);
   } finally {
@@ -438,7 +486,7 @@ it.each(['approved', 'missing', 'cancelled', 'unlisted'] as const)(
         prompts.push(message);
         expect(details?.join(' ') ?? '').not.toContain('fixture-transient-key');
         if (message === 'Connect to EVREN?') {
-          expect(options[0]?.label).toBe('Review environment key');
+          expect(options[0]?.label).toBe('Review source');
           return Promise.resolve('continue');
         }
         if (message === 'EVREN account checked') return Promise.resolve('model');
@@ -450,6 +498,7 @@ it.each(['approved', 'missing', 'cancelled', 'unlisted'] as const)(
           return Promise.resolve('use');
         expect(details).toContain(name);
         expect(initialValue).toBe('back');
+        expect(options[0]?.label).toBe(outcome === 'missing' ? 'Back' : 'Not now');
         expect(options.some(({ value }) => value === 'approve')).toBe(outcome !== 'missing');
         return Promise.resolve(
           outcome === 'approved' || outcome === 'unlisted' ? 'approve' : 'back',

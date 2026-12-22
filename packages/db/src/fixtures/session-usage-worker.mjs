@@ -133,7 +133,7 @@ try {
             },
           },
         ],
-        session: { ...session, title: 'new-writer' },
+        session: { ...session, title: 'new-writer', status: 'ended' },
       });
     diagnose('transaction-complete');
     if (mode.endsWith('after-commit')) cut();

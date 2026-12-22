@@ -169,7 +169,7 @@ describe('TabHostView on the History tab', () => {
       'P pinned',
       '$0.0123',
       'Pinned (1)',
-      'this project · every finished run · page 1 (last)',
+      'this project | every finished run | page 1 (last)',
     ])
       expect(drawn, word).toContain(word);
     expect(
@@ -178,7 +178,7 @@ describe('TabHostView on the History tab', () => {
     ).toBe(1);
     expect(lines.at(-1)).toBe(
       // The way out names where it goes, so `[f] filter` is the one key that gives way at the 80-column floor (frame 25 of the unit-8 plan).
-      '←/→ tab · ↑/↓ move · Enter open · [p] pin · [a] all · Esc back to Home',
+      'Tab next | Up/Down move | Enter open | [p] pin | [a] all | Esc back to Home',
     );
   });
 
@@ -244,7 +244,7 @@ describe('TabHostView on the Active tab', () => {
       '|| paused',
       '!  stalled',
       '<> held',
-      '… 3 more paused not listed',
+      '... 3 more paused not listed',
     ])
       expect(drawn, word).toContain(word);
     expect(
@@ -252,7 +252,7 @@ describe('TabHostView on the Active tab', () => {
       'one selected row, under the strip',
     ).toBe(1);
     expect(lines.at(-1)).toBe(
-      '←/→ tab · ↑/↓ select · Enter open · [a] all · Esc / [Ctrl+C] back to Home',
+      'Tab next | Up/Down select | Enter open | [a] all | Esc / [Ctrl+C] back to Home',
     );
   });
 
@@ -360,7 +360,7 @@ describe('TabHostView on the node page', () => {
     const drawn = lines.join('\n');
     for (const word of [
       'x failed  review',
-      'Order in the workflow: 3 of 4  ·  type agent',
+      'Order in the workflow: 3 of 4  |  type agent',
       'Error (attempt 1)',
       'The review found a problem.',
       'read_file',
@@ -374,7 +374,7 @@ describe('TabHostView on the node page', () => {
       'one selected line, under the strip',
     ).toBe(1);
     expect(lines.at(-1)).toBe(
-      '←/→ tab · ↑/↓ scroll · [n] first failed · [Ctrl+C] close · Esc back',
+      'Tab next | Up/Down scroll | [n] first failed | [Ctrl+C] close | Esc back',
     );
   });
 
@@ -388,8 +388,8 @@ describe('TabHostView on the node page', () => {
   });
 
   it('is the enlarge line below 80×24, and the page again when the terminal is back', () => {
-    expect(text(nodeHost(), 79, 24)).toContain('Enlarge the terminal');
-    expect(text(nodeHost(), 80, 23)).toContain('Enlarge the terminal');
+    expect(text(nodeHost(), 79, 24)).toContain('Enlarge to 80x24');
+    expect(text(nodeHost(), 80, 23)).toContain('Enlarge to 80x24');
     expect(text(nodeHost(), 80, 24)).toContain('Order in the workflow');
   });
 });
@@ -403,7 +403,7 @@ describe('TabHostView below the minimum', () => {
     'at %i×%i it says to enlarge, names the way out, and draws nothing of the screen',
     (columns, rows) => {
       expect(text(hostOn('history'), columns, rows).split('\n')).toEqual([
-        'Enlarge the terminal.',
+        'Enlarge to 80x24',
         'Esc / [Ctrl+C] back to Home',
       ]);
     },
@@ -564,8 +564,8 @@ describe.each([
 
   it('below 80×24 draws the one-line hint and takes only Esc and Ctrl+C', async () => {
     const m = mountTabHost({ alternateScreen, size: { cols: 70, rows: 20 } });
-    await until(() => m.frame().includes('Enlarge the terminal'));
-    expect(m.frame().split('\n')).toEqual(['Enlarge the terminal.', 'Esc / [Ctrl+C] back to Home']);
+    await until(() => m.frame().includes('Enlarge to 80x24'));
+    expect(m.frame().split('\n')).toEqual(['Enlarge to 80x24', 'Esc / [Ctrl+C] back to Home']);
     m.harness.stdin.write(`${ESC}[D`);
     await settleFrames();
     const screen = m.controller.getSnapshot().screen;

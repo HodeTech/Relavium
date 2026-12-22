@@ -128,6 +128,18 @@ and event type. Strict checkpoint reconstruction refuses that history; Home/stat
 marks only the affected run unavailable/unverified and preserves healthy neighbors. Unrelated
 runtime, database and observer failures retain their original classification and identity.
 
+For [chat titles](../cli/chat-session.md#chat-names), session events
+`cost:usage_pending`, `cost:usage_disposition` and `cost:updated` may carry
+`titlePurpose` (`automatic` or `suggestion`). Require `sessionId` and the
+corresponding `invocation`. Reject workflow, media submission and
+delegated cost attribution on these events. The host stamps its ordinary
+session sequence after the accounting owner acknowledges each transition.
+Attribute amounts to the root session once. Exclude both purposes from
+the active turn's model, cache, token summary and transcript, even during a
+later turn on the same model. Absence of the field cannot establish a
+title request. The [durable association](../shared-core/database-schema.md#title-requests)
+governs attribution after a restart. No event includes an excerpt or name.
+
 Persisted session hosts publish one `cost:updated` after the direct actual writer acknowledges.
 Its amount, unpriced-call count and coverage come from one atomic durable breakdown, including
 historical receipts settled since construction or resume. Pending/disposition and session lifecycle
@@ -145,7 +157,10 @@ complete/partial/missing evidence and native omission rules.
 
 ```ts
 export type RunEvent =
+  | RunAdmissionContractEvent
   | RunStartedEvent
+  | RunDispatchBlockedEvent
+  | RunDispatchReleasedEvent
   | NodeStartedEvent
   | AgentTokenEvent
   | AgentReasoningEvent
@@ -188,7 +203,7 @@ export type RunEvent =
 | `agent:token` | A streaming LLM token from an agent node. | `nodeId`, `token`, `model` |
 | `agent:reasoning` | A streaming reasoning ("thinking") delta from an agent node (EA6, 2.5.H — a pure host-emit: the `@relavium/llm` seam already carries the reasoning chunks; the turn core emits one per `reasoning_delta`). A **dual-envelope** event like `agent:token` (carried on the session stream too), so a surface renders a live, collapsible "thinking" panel. Never carries the ephemeral same-provider `signature` (ADR-0030). Amends [ADR-0036](../../decisions/0036-run-loop-substrate-event-bus-and-execution-host.md). | `nodeId`, `text`, `model` |
 | `agent:tool_call` | An agent invoked a tool. | `nodeId`, `model` (the invoking model — so a tool call is attributable across a failover), `toolId` (a **registered** tool's id; for a call whose name is not a registered tool — a hallucinated or hostile name, whether the failure is an unknown tool or a grant or policy refusal — the fixed `unknown_tool`, never the model's own text: [A node's tool trace](#a-nodes-tool-trace-toolactivity)), `toolInput` (registry-sanitized event copy; see [credential/content limits](#security-credential-boundaries-and-sensitive-content)), `attemptNumber?` (1-based, matches `cost:updated`) |
-| `agent:tool_result` | A tool returned. | `nodeId`, `toolId` (the same id rule as `agent:tool_call`), `success`, `durationMs?` (the whole milliseconds the registry's dispatch of this call took, measured by the turn on the engine's clock, including any wait inside it for a per-tool approval; **present** on a result whose dispatch ran — including an unsuccessful remote response or a thrown failure handed back to the model — and **absent** for a refusal decided before the tool ran (an unknown tool, invalid arguments, a grant, policy or user denial, a repeated denial) and when the host supplied no clock or a reading failed; a streamed field, never persisted on its own, the source of the node's `toolActivity` durations), `outputSummary` (truncated for UI; for `ask_user` a **fixed content-free phrase** — `answered N question(s)`, `skipped`, `not asked` — because the result carries the person's own words, [ADR-0132](../../decisions/0132-the-model-can-ask-the-user-a-structured-question.md) §6), `attemptNumber?`, `managedCommandAttention?` |
+| `agent:tool_result` | A tool returned. | `nodeId`, `toolId` (the same id rule as `agent:tool_call`), `success`, `durationMs?` (the whole milliseconds the registry's dispatch of this call took, measured by the turn on the engine's clock, including any wait inside it for a per-tool approval; **present** on a result whose dispatch ran — including an unsuccessful remote response or a thrown failure handed back to the model — and **absent** for a refusal decided before the tool ran (an unknown tool, invalid arguments, a grant, policy or user denial, a repeated denial) and when the host supplied no clock or a reading failed; a streamed field, never persisted on its own, the source of the node's `toolActivity` durations), `outputSummary` (truncated for UI; for `ask_user` a **fixed content-free phrase** — `answered N question(s)`, `skipped`, `not asked` — because the result carries the person's own words, [ADR-0132](../../decisions/0132-the-model-can-ask-the-user-a-structured-question.md) §6), `attemptNumber?`, `managedCommandAttention?`, `offlineExit?` (workflow only, see the tool trace below) |
 | `agent:approval_requested` | A side-effecting tool dispatch is awaiting an **interactive per-tool approval** decision (ADR-0057 EA3/EA5). The engine's `confirmDispatch` emits it — for **every** governed dispatch reaching the gate, whether the host then prompts a human or auto-decides — just before invoking the host's `ConfirmActionHook`; the registry then awaits the verdict (approve ⇒ dispatch, reject ⇒ a fatal `tool_denied`). A **dual-envelope** event (`runId`/`sessionId`), like `agent:tool_call` — in Phase 2.5 emitted only on the chat session path (the approval regime), and **carried on the session stream** (not run-only — it is **not** dropped like `agent:file_patch_proposed`). | `nodeId`, `toolId`, `action: 'fs_write' \| 'process' \| 'egress' \| 'os'` (the governed side-effect class — [tool-registry.md](../shared-core/tool-registry.md)), `preview` (**secret-free, display-only**: `{ path? }` for a write, `{ command? }` for a process, `{ host? }` for egress, `{}` for an `os` action like `read_clipboard`/`notify` — never a full URL/query, never a secret. Secret-freedom is **enforced** by the registry's redaction, not asserted, so a field **may contain the literal `[redacted]` marker and is not guaranteed to be a resolvable path/command/host — a machine consumer must never parse it**; see [tool-registry.md](../shared-core/tool-registry.md) §Preview redaction), `attemptNumber?` |
 | `agent:file_patch_proposed` | An agent proposed a file change (**gated — no write until the user accepts**; e.g. the VS Code inline-diff review). | `nodeId`, `patches: [{ uri, unifiedDiff }]` (≥1 — an empty proposal is meaningless), `attemptNumber?` |
 | `cost:coverage_started` | Run-only coverage basis; see [coverage semantics](#the-runevent-union). | `basis` |
@@ -211,6 +226,15 @@ export type RunEvent =
 
 A failed managed command can carry `managedCommandAttention` on its tool result even when the turn is cancelled.
 Its optional `progress` has the observed exit code, number of confirmed writes, whether a later write needs verification, and the publication and cleanup states. It carries no paths or command output. The operator can see what needs inspection before repeating the command.
+The optional `managedCommandAttention.offline` field applies to the
+[offline profile](../cli/offline-tools.md). A value of `not-sent` means
+that the command was never submitted and environment cleanup is uncertain.
+With `install-failed` the private installer failed and removal needs
+verification. No command exit is known because the command did not start.
+With `unconfirmed` the payload may have run and removal needs verification.
+It can carry a verified exit in `progress` with zero confirmed writes and
+unconfirmed cleanup. The value `retired` confirms removal while leaving the
+command outcome unknown. None authorizes a retry or file publication.
 
 > **Which cost event is authoritative for what — the three-way split, stated once.** `cost:updated` is the **live observation**: streamed, never persisted, and carries an absolute run-wide snapshot. Live readers retain the highest known nonterminal sum so a delayed parallel sibling snapshot cannot erase money; an authoritative run terminal retains its closing semantics. `cost:attempt_settled` is the **durable record of what was charged**: one row per settled attempt, and the only cost event a reader can trust after a restart. **Restoring** a run's realized total is `Math.max` over every durable ABSOLUTE total in the log — the node-boundary snapshots (`node:completed` / `node:failed` / `run:*` `cumulativeCostMicrocents`), `budget:paused.spentMicrocents`, `budget:authorization.authorization.spentMicrocents` on a pause, and `cost:attempt_settled.cumulativeCostMicrocents`. Each is read immediately after its own increment, so each is a true run-wide total at that instant and the largest is the engine's real total whatever order the rows landed in. **Do not sum the attempt deltas**, by either obvious route: adding `costMicrocents` into the same total double-counts against a node snapshot that already includes those attempts, and summing them into a *separate* accumulator to max against the snapshots **under-counts** — the two sources cover different money, since a media node writes a snapshot and emits no attempt row at all, so every attempt made after the last node boundary vanishes whenever earlier media spend is the larger figure. (`Math.max` is right here and wrong for the conservative twin below for one reason only: realized spend is monotonic, while a conservative commitment can be deliberately released.) The derived `run_costs` / `runs` rows this folds into are specified in [database-schema.md](../shared-core/database-schema.md), not here.
 
@@ -228,12 +252,54 @@ when the connection becomes unavailable. Polling requires that original connecti
 
 The two do **not** join: on a node the budget retried, `node:completed.attemptNumber` may be `2` while the accompanying `cost:updated.attemptNumber` is `1`. To attribute cost to a node-retry attempt, **partition the `sequenceNumber`-ordered stream at each `node:started` / `node:retrying` boundary** — do not key by `(nodeId, attemptNumber)` across families. (Run totals are unaffected: `cost:updated.cumulativeCostMicrocents` is the engine's authoritative running total **for a LIVE reader**. A reader reconstructing a run's total from the durable log uses the three-way split above instead — `cost:updated` is never persisted, so it is not available to one.)
 
+### Workflow attempt evidence
+
+The optional `evidence` on `node:completed`, `node:failed` and `node:retrying`
+belongs to the reported node attempt. Older readers can ignore it.
+The shell's `run`, `gate` and `budget resume` commands use the original
+event shape under `--json` ([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)).
+The [event bus](../../../packages/core/src/engine/event-bus.ts) defaults
+`includeAttemptEvidence` to true. Home and interactive runs can persist
+this evidence. The CLI sets the option to false when preparing a workflow
+run or resumption under `--json`. Only then does the bus omit the field
+before persistence and delivery. The NDJSON renderer serializes the event
+it receives. Consequently `logs --json` can replay evidence already recorded
+by another surface.
+[The closed schema](../../../packages/shared/src/run-event.ts) carries
+the processing stage and what was observed at the model boundary.
+
+- `not-invoked` records a refusal before invocation. `invoked` alone cannot
+  prove receipt. `received` records a response. `unknown` makes no claim.
+- `stopReason` and [`requestEvidence`](../shared-core/llm-provider-seam.md#what-must-be-normalized)
+  describe a terminal response when available. An earlier tool round
+  cannot supply the terminal for a later failure.
+- `delivery` records the kind of answer observed. A reasoning-only
+  response can also have a length stop. A visible answer can still be
+  truncated. Ordinary workflows may accept empty output. A required
+  [deliverable](../../../packages/core/src/engine/deliverable.ts) checks
+  the task's requirements and host observations independently.
+- `cause` can distinguish the per-response call limit from a round,
+  tool or correction limit, a deadline and a route refusal over
+  admission, request size or reported usage. `deploymentIndex` identifies
+  the primary (zero) or the numbered fallback needing review. These
+  fields never contain error text.
+  `usageCoverage` is an attempt snapshot. The durable ledger owns
+  settlement and later corrections.
+
+Use `run:failed.error.nodeId` for the initiating task. Do not infer
+causality from event order or a correlation id. Siblings can finish,
+fail independently or be cancelled. Only a `node:skipped` event proves
+a skip. Inline summaries can also show admitted tasks that had no
+start or no terminal when the run stopped, with up to eight blocking
+dependencies and a count of further dependencies.
+
 ### A node's tool trace (`toolActivity`)
 
-`node:completed` and the terminal `node:failed` carry two fields, [ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §4: `toolActivity` (at most **50** entries, `{ toolId, ok, resultRecorded, durationMs? }`, in call order) and `toolActivityTruncated` (the count of calls beyond the kept 50). They record the tool calls of the **one attempt that produced that terminal**; `node:retrying` never carries them.
+`node:completed` and the terminal `node:failed` carry two fields, [ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §4: `toolActivity` (at most **50** entries, `{ toolId, ok, resultRecorded, durationMs?, offlineExit? }`, in call order) and `toolActivityTruncated` (the count of calls beyond the kept 50). They record the tool calls of the **one attempt that produced that terminal**; `node:retrying` never carries them.
 
 - **Absent versus empty.** The engine **always** writes `toolActivity` on a new log — an **empty array for a node that made no tool call** — and writes `toolActivityTruncated` **only when it is above 0**. So `toolActivity: []` means "this attempt made no tool calls", an absent `toolActivity` means only "a log written before this field existed" (the schema keeps it optional for that reason and for [older binaries](#forward-compatibility)), and an absent `toolActivityTruncated` means "nothing was cut". A reader must not read absence as "no tool calls" on a log that may predate the field, and must not read `[]` as "unknown".
-- **Content-free.** Only the tool's id, whether a result was recorded for the call, whether that result succeeded and how long the dispatch took — never the arguments, the result text or a summary. A tool's result is not kept as durable content anywhere else either ([ADR-0132](../../decisions/0132-the-model-can-ask-the-user-a-structured-question.md)), and the entry schema drops any other key it is given instead of keeping it.
+- **Content-free.** Only the tool's id, whether a result was recorded for the call, whether that result succeeded, how long the dispatch took and a confirmed private command exit when present — never the arguments, the result text or a summary. A tool's result is not kept as durable content anywhere else either ([ADR-0132](../../decisions/0132-the-model-can-ask-the-user-a-structured-question.md)), and the entry schema drops any other key it is given instead of keeping it.
+- **Private command exit.** [ADR-0269](../../decisions/0269-record-confirmed-offline-exits-in-the-workflow-tool-trace.md) allows `offlineExit` (0 through 255) on a successful workflow `run_command` result and its paired entry only. The process host confirmed the private job's exit and removal. The job had private loopback only and no authority to publish files. A nonzero exit is possible with successful tool delivery. Setup failure, unknown cleanup, replay and chat do not supply this observation. Absence is inconclusive.
 - **The id is bounded, and never model-chosen text.** `toolId` matches `^[A-Za-z0-9_.:-]{1,128}$` — the registered-id charset (a built-in name, or an MCP `mcp_{server}_{tool}` id, which is held to `[A-Za-z0-9_-]` and 128 characters; `.` and `:` are headroom nothing registered uses today) — and the schema rejects anything else. Two layers keep a node event the engine wrote inside that bound. **At the source**, a call whose name is **not a registered tool** carries the fixed `unknown_tool` as the `toolId` of **both** its `agent:tool_call` and its `agent:tool_result`, whatever the characters of the name and whichever refusal it met (an unknown tool, or a grant or policy refusal naming a tool the registry does not have); a registered tool keeps its own id on every path, including a refusal. The human-readable reason (the unknown-tool message, which names the model's text) stays in the **live, never-persisted** `outputSummary`. **In the tracker**, as a backstop, any id outside the pattern is recorded as `unknown_tool` on the call and the result alike, so they still pair.
 - **A call is recorded when it starts.** The turn announces every tool call it attempts to the engine **before** it decides anything about it — a call that is then refused or denied is announced too — and before the registry is entered, under the id the call is attributed to (the registered id, or `unknown_tool`). The engine records the call from that announcement, **not** from the `agent:tool_call` event: that event is emitted only after the dispatch returned, and an event emitted after the node is no longer live is dropped. The `agent:tool_call` event keeps its position and content and records nothing, so a call is counted once.
 - **Pairing rule.** `agent:tool_call` and `agent:tool_result` carry no call id, so a result pairs with the **oldest still-unpaired call of the same node and the same `toolId`** (first in, first out). A result with no such call is ignored. With two parallel calls of one tool that finish out of order the two durations are swapped; that is the cost of an id the events do not have.
@@ -246,7 +312,7 @@ The two do **not** join: on a node the budget retried, `node:completed.attemptNu
   | **failed and measured** | `true` | `false` | present when a reading was available | the dispatch ran and the tool threw, and the turn handed the failure back to the model as a failed result (a surface that recovers tool failures; a workflow node recovers only an unknown tool and invalid arguments) |
   | **unpaired** | `false` | `false` | absent | no result was recorded before the node ended — see the next two items |
 
-  A refusal and an unpaired call are both `ok: false` with no duration; only `resultRecorded` tells them apart, and a reader must not describe a `resultRecorded: true` entry as "no result recorded". The schema refuses the two combinations that follow and that no writer produces: an unpaired entry (`resultRecorded: false`) with `ok: true`, and an unpaired entry with a `durationMs`, a `0` included; every other combination is a state the tracker writes.
+  A refusal and an unpaired call are both `ok: false` with no duration; only `resultRecorded` tells them apart, and a reader must not describe a `resultRecorded: true` entry as "no result recorded". The schema refuses the two combinations that follow and that no writer produces: an unpaired entry (`resultRecorded: false`) with `ok: true`, and an unpaired entry with a `durationMs`, a `0` included. The optional `offlineExit` also requires the paired, successful command result described above.
 - **A fatal tool failure is unpaired.** A failure the turn does not hand back to the model — a non-recoverable denial, a cancel in the middle of a call, a fatal tool error (every tool that throws in a workflow node, which recovers only the two refusals above) — emits `agent:tool_call` and then **throws**, with no `agent:tool_result`. Its entry is therefore `resultRecorded: false`, `ok: false`, no duration, the same as a call the node ended before answering. This is accepted and stated, not fixed: the node's own `error` says why it failed; the trace says only which tools were called.
 - **A call in flight when its node is cut is shown, as unpaired.** The trace of an attempt includes **every call the attempt started**, up to the 50 kept. A node cut by its authored deadline (`timeout_ms`), or abandoned after the run's grace window, has its terminal written while a tool may still be running; that call was recorded when it started, so the terminal carries it as `resultRecorded: false`, `ok: false`, no duration, instead of omitting it. A call a dispatch announces **after** it lost the node (the terminal already took the trace) is ignored, the same fence that drops its other late events, and a node that starts again discards the earlier attempt's trace.
 - **Source and ordering.** The two bus events are streamed and never persisted; the engine aggregates them in process and writes the result onto the terminal it was already going to emit. The field changes no event's order, no sequence number and nothing the checkpoint fold reads.
@@ -620,6 +686,7 @@ export type SessionEvent =
   | SessionContextLoadedEvent // 'session:context_loaded' — context counts
   | SessionTurnStartedEvent   // 'session:turn_started'   — a user message began an assistant turn
   | SessionTurnCompletedEvent // 'session:turn_completed' — { stopReason, tokensUsed, toolHistory?, interruption?, error? }; `interruption?: { reason, code? }` (ADR-0119, implemented as MVP-3c) is set exactly when the engine retained an aborted/failed/denied/`turn_limit` turn — the persister writes the interruption row iff it is present; stopReason is the SESSION superset (the 5 LLM StopReasons + 'aborted' — the EA7 mid-turn abort, ADR-0057)
+  | SessionUndoAppliedEvent   // session:undo_applied, counts from a user revert
   | SessionCancelledEvent     // 'session:cancelled' — cancel() was called; the session ends (terminal). NOT a mid-turn abort (EA7), which keeps the session alive — see session:turn_completed{stopReason:'aborted'}.
   | SessionExportedEvent      // 'session:exported'  — { workflowPath } (chat-to-workflow export)
   | SessionCompactingEvent    // 'session:compacting' — { reason:SessionCompactionReason, windowUnknown?:boolean } (ADR-0062 §7: compaction STARTED — the "Summarizing…" moment; carries no counts, they ride the terminal below)
@@ -649,6 +716,31 @@ terminal. Budget refusal and cancellation never trigger it.
 
 A turn that **fails** (a provider error, a rate limit, an exhausted budget cap) still emits `session:turn_completed` with an `error?: { code, message, retryable, correlationId? }` — the same closed [`ErrorCode`](#error-code-taxonomy) taxonomy and secret-free correlation id as run events (ADR-0036) — so a surface can render the failure rather than a silent stall. On such a failure `tokensUsed` carries the turn's **real accumulated usage** — non-zero when a provider had already engaged before the failure (e.g. a tool round or a later turn that then failed), and zero when the failure was pre-egress (a no-plan-entries / budget-pause / hard-cap block engaged no provider); EA2, [ADR-0055](../../decisions/0055-cli-host-capability-seam-tool-environment-factory.md). When the engine **retains** the turn — one the provider had accepted (it returned content) that ended by the abort or a classified error ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) — the event also carries `interruption`, the user's message stays in the transcript and the persister writes one interruption row; every other failed turn is rolled back as before. A **cancellation** is distinct: it emits `session:cancelled` (not `turn_completed`) and the in-flight user message is rolled back from the transcript, so a cancelled turn leaves no partial assistant turn behind (see [agent-session-spec.md](agent-session-spec.md)). A **mid-turn abort** (ADR-0057 EA7, the `Esc` interrupt) is distinct from BOTH: it settles **one** `session:turn_completed` with `stopReason: 'aborted'` and **no** `error` (it is user-initiated, not a failure), and **keeps the session alive** (→ idle); a turn the provider had already accepted (returned content) is **retained** as an interrupted turn (`interruption: { reason: 'aborted' }`, [ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)), while an abort before the provider returned anything rolls its pending user message back (the rules are in the session spec's *Not retained* list) — it is **not** `session:cancelled` (the session continues). `'aborted'` is a session-only stop-reason (the `@relavium/llm` `StopReason` stays its five values).
 
+On an error or mid-turn abort, `session:turn_completed.toolStop` may carry a
+strict, nonempty object of content-free observations (ADR-0222). Older
+readers can ignore this optional field. Missing evidence is unknown.
+This live projection changes neither error codes nor tool history. It
+does not enter durable receipts, grant retry authority or prove a chat save.
+
+- `limit?` records which tool limit ended an error turn with `tool_failed`.
+  `corrections_disabled` means zero corrections were allowed.
+  `correction_limit` means the consecutive correction budget was exceeded.
+  `stopped_commands` means a limit specific to stopped commands ended the turn.
+- `refusal?` describes **only the last call** of a stopped dispatch or
+  exhausted round, when that call was a built-in file write or edit refused
+  before execution. `missing_parent` requires a verified preparation refusal
+  of `write_file`. `declined` includes an identical repeat of a declined
+  call. `mode` and `protected` record a mode decision and a lexical refusal
+  respectively. Never infer a refusal from text or an earlier round.
+- `written?: true` records at least one successful, fresh built-in file
+  write or edit in this turn. `uncertain?: true` flags an unresolved
+  publication or effect that needs inspection. Both can hold for distinct
+  calls. Neither refers to the contents or current state of a file.
+
+The in-process tool observer can carry the corresponding per-call
+`writeOutcome` on completion (one of the four refusal labels, `written`
+or `uncertain`). No new event or call identifier is added to the stream.
+
 The optional `deliveryUncertain: true` on `session:turn_completed`
 means the provider may have received an attempt without a confirmed
 outcome. This includes cancellation after dispatch. Pause automatic queue
@@ -661,7 +753,7 @@ records a worker's usage. This contributes to the parent's usage coverage
 and any realized charge counts once in the parent total. The producing model
 of the parent reply stays unchanged. See the [delegation contract](delegation-io.md).
 
-Within a turn, the conversational work reuses the **same** `agent:token` / `agent:reasoning` / `agent:tool_call` / `agent:tool_result` / `cost:updated` event shapes the `AgentRunner` already emits — carried on the session envelope (`sessionId`). The per-turn append is persisted as `session_messages` (see [database-schema.md](../shared-core/database-schema.md)); the contract is owned by [agent-session-spec.md](agent-session-spec.md). **A successful completed turn appends its user, ordered structural call/result pairs, and an explicit terminal assistant text row (empty text counts).** `session:turn_completed.toolHistory` is an optional, additive array of strict `{call, result}` pairs. The ids must match within each pair and be unique across the array; exact part fields and byte units live in [the database contract](../shared-core/database-schema.md#session-content-parts). The producer always sends this array on success, including `[]` for a text-only turn. It is content-free except for one optional field: the `ask` record of an `ask_user` call that showed a card ([ADR-0133](../../decisions/0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md)), which is conversation content and rides **only** here (never `agent:tool_result.outputSummary`); a consumer that logs events wholesale must treat `toolHistory` like the person's own messages. An errored or aborted turn persists no exchange **unless it was retained as an interrupted turn** (its event then carries `interruption` and its history, and it is stored as the user message, the structural pairs and one interruption row). Streaming tool payloads do not feed it. `session:compacted` and `session:trimmed` carry `keptTurnCount` from the producer so split structural rows and empty finals map to a whole-turn durable boundary. The field remains optional for older events; `keptMessageCount` retains its in-memory message meaning. On every surface session events are produced and consumed **in-process** exactly like run events — only `llm_stream` crosses IPC on the desktop ([ipc-contract.md](ipc-contract.md#run-events-are-webview-side)). So the **complete typed event stream for a session** is the `session:*` lifecycle and side events (the `SessionEvent` union above — started / turn_started / turn_completed / cancelled / exported / compacting / compaction_failed / compaction_budget_refused / compacted / trimmed) **plus** `agent:token` / `agent:reasoning` / `agent:tool_call` / `agent:tool_result` / `cost:updated` / `cost:usage_pending` / `cost:usage_disposition` (and, on the chat approval path, `agent:approval_requested` — ADR-0057) carrying `sessionId` — plus `budget:estimate_committed` when [ADR-0074](../../decisions/0074-durable-conservative-budget-commitments.md) §4 commits an admitted uncertain session attempt — this full set is exactly what `relavium chat --json` emits (`agent:reasoning` included: a `--json` consumer that does not want it filters on `type`).
+Within a turn, the conversational work reuses the **same** `agent:token` / `agent:reasoning` / `agent:tool_call` / `agent:tool_result` / `cost:updated` event shapes the `AgentRunner` already emits — carried on the session envelope (`sessionId`). The per-turn append is persisted as `session_messages` (see [database-schema.md](../shared-core/database-schema.md)); the contract is owned by [agent-session-spec.md](agent-session-spec.md). **A successful completed turn appends its user, ordered structural call/result pairs, and an explicit terminal assistant text row (empty text counts).** `session:turn_completed.toolHistory` is an optional, additive array of strict `{call, result}` pairs. The ids must match within each pair and be unique across the array; exact part fields and byte units live in [the database contract](../shared-core/database-schema.md#session-content-parts). The producer always sends this array on success, including `[]` for a text-only turn. It is content-free except for one optional field: the `ask` record of an `ask_user` call that showed a card ([ADR-0133](../../decisions/0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md)), which is conversation content and rides **only** here (never `agent:tool_result.outputSummary`); a consumer that logs events wholesale must treat `toolHistory` like the person's own messages. An errored or aborted turn persists no exchange **unless it was retained as an interrupted turn** (its event then carries `interruption` and its history, and it is stored as the user message, the structural pairs and one interruption row). Streaming tool payloads do not feed it. `session:compacted` and `session:trimmed` carry `keptTurnCount` from the producer so split structural rows and empty finals map to a whole-turn durable boundary. The field remains optional for older events; `keptMessageCount` retains its in-memory message meaning. On every surface session events are produced and consumed **in-process** exactly like run events — only `llm_stream` crosses IPC on the desktop ([ipc-contract.md](ipc-contract.md#run-events-are-webview-side)). So the **complete typed event stream for a session** is the `session:*` lifecycle and side events (the `SessionEvent` union above — started / context_loaded / turn_started / turn_completed / undo_applied / cancelled / exported / compacting / compaction_failed / compaction_budget_refused / compacted / trimmed) **plus** `agent:token` / `agent:reasoning` / `agent:tool_call` / `agent:tool_result` / `cost:updated` / `cost:usage_pending` / `cost:usage_disposition` (and, on the chat approval path, `agent:approval_requested` — ADR-0057) carrying `sessionId` — plus `budget:estimate_committed` when [ADR-0074](../../decisions/0074-durable-conservative-budget-commitments.md) §4 commits an admitted uncertain session attempt — this full set is exactly what `relavium chat --json` emits (`agent:reasoning` included: a `--json` consumer that does not want it filters on `type`).
 
 Fresh named invocation inputs are not fields of `session:started.context` or `session:context_loaded`.
 Historical contexts containing `variables` remain readable. See the

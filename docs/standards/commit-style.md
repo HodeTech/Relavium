@@ -7,7 +7,7 @@
 Relavium uses **Conventional Commits**. Commits are part of the durable, auditable record
 (the same value the [git-native workflows](architectural-principles.md#5-git-native-version-controllable-workflows)
 principle places on the YAML files), so a commit message explains *what changed and why*,
-scoped to the package it touched.
+scoped to the area that owns the change.
 
 ## Format
 
@@ -32,13 +32,21 @@ Co-Authored-By: Claude <noreply@anthropic.com>
 **breaking change** appends `!` after the scope (`feat(core)!: …`) and explains the break
 in the body under a `BREAKING CHANGE:` line.
 
-## Scope per package
+## Scope
 
-The scope is the package or app the change lives in, using the short workspace name (see
-[project-structure.md](../project-structure.md)):
+Choose the [workspace](../project-structure.md) or documentation area that owns the change.
 
-`llm`, `core`, `shared`, `db`, `mcp`, `ui`, `cli`, `desktop`, `vscode`, `api`, `portal`, `docs`,
-`repo` (root tooling / config).
+| Area | Scope |
+| --- | --- |
+| Shared packages | `llm`, `core`, `shared`, `authoring`, `db`, `mcp`, `ui` |
+| Applications | `cli`, `desktop`, `vscode` |
+| Repository configuration and tools | `repo` for workspace configuration, `tools` for scripts and checks, `website` for website tooling |
+| Documentation | `docs` for cross-cutting work, `architecture`, `decisions`, `delegation`, `roadmap`, `runbooks`, `manuals` or `site` for the corresponding collection |
+
+Use a package scope for documentation specific to that package. The
+historical `api` and `portal` scopes are reserved pending the
+[Phase 2 ownership review](../roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review).
+Use `chore` for formatting alone.
 
 - One scope per commit; a change spanning packages is usually two commits. If genuinely
   atomic, pick the primary scope and name the rest in the body.
@@ -55,6 +63,10 @@ the reasoning:
 - A commit that supersedes a decision says so and names the new ADR; it never silently
   contradicts an [Accepted ADR](../decisions/README.md) (that needs an ADR, per
   [architectural-principles.md](architectural-principles.md)).
+
+For work that records evidence or applies an existing task without
+implementing or changing a decision, cite the task, step or PR in `Refs:`.
+When implementing a decision, include its ADR even if the task is named.
 
 ## Co-Authored-By trailer
 

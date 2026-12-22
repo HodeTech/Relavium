@@ -29,7 +29,7 @@ import type { MarginRole } from './chat-grid.js';
 
 /** The per-entry render style a display line inherits from its transcript entry (mirrors `TranscriptLine`'s styles:
  *  user = bold words, assistant = default, notice = dim, summary = gray, hint = yellow). */
-export type LineStyle = 'user' | 'assistant' | 'notice' | 'summary' | 'hint';
+export type LineStyle = 'user' | 'assistant' | 'notice' | 'summary' | 'hint' | 'tool';
 
 /**
  * One rendered display line of the transcript, on the chat's grid (`chat-grid.ts`, MVP-11 unit 9), tagged with its source entry's
@@ -40,9 +40,21 @@ export type TranscriptAction =
   | { readonly kind: 'tool-group'; readonly id: string }
   | { readonly kind: 'tool-detail'; readonly id: string };
 
+export interface OutcomeSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly role: 'success' | 'failure' | 'accent' | 'attention';
+}
+
 export interface DisplayLine {
+  /** A host-owned range within this row. */
+  readonly outcome?: OutcomeSpan;
   /** Host-owned view affordance, never inferred from model text. */
   readonly action?: TranscriptAction;
+  /** Low-emphasis informational notes and routine completion metrics. */
+  readonly muted?: true;
+  /** Reference to the already rendered calls, for selection invalidation only. */
+  readonly toolOrigin?: readonly import('./session-view-model.js').ToolCallView[];
   readonly text: string;
   readonly style: LineStyle;
   readonly spans?: readonly MarkdownSpan[];
@@ -70,6 +82,15 @@ const ASCII_ONLY = /^[\u0020-\u007e]*$/;
 
 /** Code points that can occupy cells without displaying readable text. */
 export const BLANK_DISPLAY_CODE_POINTS = [0x2800, 0x16fe4, 0x1d159] as const;
+const blankCells = new RegExp(
+  BLANK_DISPLAY_CODE_POINTS.map((code) => String.fromCodePoint(code)).join('|'),
+  'gu',
+);
+
+/** Collapse blank glyphs to spaces for visibility checks, never for submission. */
+export function spaceBlankCells(text: string): string {
+  return text.replace(blankCells, ' ');
+}
 
 /** The Prepend letters and format characters (`Grapheme_Cluster_Break=Prepend`, as this runtime's segmenter joins them). */
 const PREPENDS = [

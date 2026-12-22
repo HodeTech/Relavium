@@ -15,7 +15,7 @@
  *   {@link legend}. The four `Esc` classes (ADR-0145 §2) are four constructors, so the same class says the same words on every surface:
  *   `close` (nothing changes), `back` (one step), and the two that carry a consequence the person may not expect, written as a fact in the
  *   third person (`Esc stops the turn`, `Esc leaves it running`).
- * - **Text.** A status, a reason, a position or live text between the keys is a {@link LegendText}, drawn dim like the verbs.
+ * - **Text.** A status, a reason, a position or live text between the keys is a {@link LegendText}, drawn in the normal foreground like the verbs.
  *
  * Framework-free and pure (it imports nothing from `ink`, `react` or `node:`: ADR-0145 §10). A screen builds its legend from the same
  * constants its key handler matches, so a hint cannot say a key does something the handler does not; each key table has a test that presses
@@ -25,7 +25,7 @@
 import type { SheetRole, SheetSpan } from './sheet-frame.js';
 
 /** How a view draws a key: emphasised by default, an answer that allows in `ok`, one that denies or destroys in `danger`, a stop in `warn`. */
-export type LegendRole = Exclude<SheetRole, 'dim'>;
+export type LegendRole = Exclude<SheetRole, 'dim' | 'body'>;
 
 /**
  * One key (or several that do the same) and the thing it does: `{ keys: '↑/↓', verb: 'select' }` reads `↑/↓ select`. `keys` is written
@@ -37,7 +37,7 @@ export interface LegendKey {
   readonly role?: LegendRole;
   /**
    * The key is LOCKED by its input guard's 2 s lockout right now (the maintainer's ruling of 2026-11-26 on ADR-0145 §3): the whole item, its
-   * key too, is drawn dim, and its verb is followed by {@link LEGEND_WAIT} in the same text (`[Ctrl+Y] Create them (wait)`), so the state reads
+   * key too, is drawn as a warning, and its verb is followed by {@link LEGEND_WAIT} in the same text (`[Ctrl+Y] Create them (wait)`), so the state reads
    * without colour. Static: no countdown, no tick; the surface draws the item again without it once, at the moment the lock opens. Set by a
    * surface from its guard ONLY: nothing reads it back from a text, so a label that says `(wait)` is an ordinary label. A fit counts its
    * columns (the text is longer), and a popup's legend row keeps it before every other key but the ways out (`fittedLegendItems`).
@@ -57,7 +57,7 @@ export function waitMark(locked: boolean): { readonly wait?: true } {
   return locked ? { wait: true } : {};
 }
 
-/** Words between the keys, drawn dim: a status (`Starting chat…`), a reason, a position (`Notice 1–17 of 60`) or live text (a query echo). */
+/** Words between the keys, drawn in the normal foreground: a status (`Starting chat…`), a reason, a position (`Notice 1–17 of 60`) or live text (a query echo). */
 export interface LegendText {
   readonly text: string;
 }
@@ -66,6 +66,9 @@ export type LegendItem = LegendKey | LegendText;
 
 /** The separator between two items: one space, a middle dot, one space. */
 export const LEGEND_SEPARATOR = ' · ';
+export function legendSeparator(plain: boolean) {
+  return plain ? ' | ' : LEGEND_SEPARATOR;
+}
 
 /** The universal keys, written plain; every other key (a letter, a digit, a Ctrl chord, an Alt chord) is bracketed. */
 const PLAIN_KEYS: ReadonlySet<string> = new Set([
@@ -116,8 +119,10 @@ const BLANK_CELLS = String.raw`\s\u2800\u115F\u1160\u3164\uFFA0`;
  * U+2E33 and the bullet U+2022, with the bullets of the same class: U+2023, U+2043, U+25E6, U+2981 and U+25CF) with a whitespace character of
  * any kind (a no-break or a thin space too) on each side. The whitespace is looked at and left, so two dots in a row (`a · · b`) are both found.
  */
+const SEPARATOR_MARK =
+  /[|\u00B7\u2219\u22C5\u2027\u30FB\u2E31\uA78F\u16EB\u2E33\u2022\u2023\u2043\u25E6\u2981\u25CF]/u;
 const SEPARATOR_LOOKALIKE = new RegExp(
-  `(?<=[${BLANK_CELLS}])[\\u00B7\\u2219\\u22C5\\u2027\\u30FB\\u2E31\\uA78F\\u16EB\\u2E33\\u2022\\u2023\\u2043\\u25E6\\u2981\\u25CF](?=[${BLANK_CELLS}])`,
+  `(?<=[${BLANK_CELLS}])${SEPARATOR_MARK.source}(?=[${BLANK_CELLS}])`,
   'gu',
 );
 
@@ -254,7 +259,7 @@ export interface LegendRender {
 }
 
 /**
- * A key item's two parts as drawn: its keys (in its role, or dim while it waits) and its verb (dim; a waiting key's verb ends in
+ * A key item's two parts as drawn: its keys (in its role, or yellow while it waits) and its verb (normal foreground; a waiting key's verb ends in
  * {@link LEGEND_WAIT}). The verb part starts with the space between the two.
  */
 function keyParts(item: LegendKey): {
@@ -263,27 +268,34 @@ function keyParts(item: LegendKey): {
   readonly verb: string;
 } {
   if (item.wait === true)
-    return { label: keyLabel(item.keys), role: 'dim', verb: ` ${item.verb} ${LEGEND_WAIT}` };
+    return { label: keyLabel(item.keys), role: 'warn', verb: ` ${item.verb} ${LEGEND_WAIT}` };
   return { label: keyLabel(item.keys), role: item.role ?? 'strong', verb: ` ${item.verb}` };
 }
 
-function render(entries: readonly LegendItem[]): LegendRender {
+function render(entries: readonly LegendItem[], plain = false): LegendRender {
   const spans: SheetSpan[] = [];
   let text = '';
   entries.forEach((item, index) => {
     if (index > 0) {
       spans.push({ from: text.length, to: text.length + LEGEND_SEPARATOR.length, role: 'dim' });
-      text += LEGEND_SEPARATOR;
+      text += legendSeparator(plain);
     }
     if (isKey(item)) {
-      const { label, role, verb } = keyParts(item);
+      const { label: keys, role, verb } = keyParts(item);
+      const label = plain
+        ? keys
+            .replaceAll('↑', 'Up')
+            .replaceAll('↓', 'Down')
+            .replaceAll('←', 'Left')
+            .replaceAll('→', 'Right')
+        : keys;
       spans.push({ from: text.length, to: text.length + label.length, role });
       text += label;
       // the space between the keys and the verb, then the verb
-      spans.push({ from: text.length, to: text.length + verb.length, role: 'dim' });
+      spans.push({ from: text.length, to: text.length + verb.length, role: 'body' });
       text += verb;
     } else {
-      spans.push({ from: text.length, to: text.length + item.text.length, role: 'dim' });
+      spans.push({ from: text.length, to: text.length + item.text.length, role: 'body' });
       text += item.text;
     }
   });
@@ -291,16 +303,20 @@ function render(entries: readonly LegendItem[]): LegendRender {
 }
 
 /** The legend text for these items in the order given and then the key that leaves, joined by {@link LEGEND_SEPARATOR}. */
-export function legend(items: readonly LegendItem[], exit: LegendExit): string {
-  return render([...items, exit]).text;
+export function legend(items: readonly LegendItem[], exit: LegendExit, plain = false): string {
+  return render([...items, exit], plain).text;
 }
 
 /**
  * Where the keys, the verbs and the separators are in {@link legend}'s text, so a view can draw the keys apart from the words: each key in
- * its role (emphasised by default), each verb, each text and each separator dimmed. The spans index `legend(items, exit)` exactly.
+ * its role (emphasised by default), each verb and text at full contrast, each separator muted. The spans index `legend(items, exit)` exactly.
  */
-export function legendSpans(items: readonly LegendItem[], exit: LegendExit): readonly SheetSpan[] {
-  return render([...items, exit]).spans;
+export function legendSpans(
+  items: readonly LegendItem[],
+  exit: LegendExit,
+  plain = false,
+): readonly SheetSpan[] {
+  return render([...items, exit], plain).spans;
 }
 
 /**
@@ -316,20 +332,34 @@ export function legendRows(
   exit: LegendExit,
   columns: number,
   width: (text: string) => number,
+  plain = false,
 ): readonly string[] {
-  const dot = LEGEND_SEPARATOR.trimEnd();
-  const rows: string[] = [];
+  return renderedLegendRows(items, exit, columns, width, plain).map((row) => row.text);
+}
+
+/** Keep key spans through wrapping so the painter never has to parse a label. */
+export function renderedLegendRows(
+  items: readonly LegendItem[],
+  exit: LegendExit,
+  columns: number,
+  width: (text: string) => number,
+  plain = false,
+): readonly LegendRender[] {
+  const dot = legendSeparator(plain).trimEnd();
+  const rows: LegendRender[] = [];
   let row: LegendItem[] = [];
   for (const item of [...items, exit]) {
     // an item that is not the last may end a row, which then carries the dot of the separator it stands in front of
-    const trailing = item === exit ? 0 : width(LEGEND_SEPARATOR) - width(' ');
-    if (row.length === 0 || width(keyHint([...row, item])) + trailing <= columns) row.push(item);
+    const trailing = item === exit ? 0 : width(legendSeparator(plain)) - width(' ');
+    if (row.length === 0 || width(keyHint([...row, item], plain)) + trailing <= columns)
+      row.push(item);
     else {
-      rows.push(`${keyHint(row)}${dot}`);
+      const part = render(row, plain);
+      rows.push({ ...part, text: part.text + dot });
       row = [item];
     }
   }
-  rows.push(keyHint(row));
+  rows.push(render(row, plain));
   return rows;
 }
 
@@ -338,13 +368,13 @@ export function legendRows(
  * card's first row of answers, whose second row carries the exit. The same grammar (bracket rule, one separator, verbs that state the effect)
  * as {@link legend}, in a second function so that {@link legend} can keep its exit required. Empty items are an empty render.
  */
-export function legendItems(items: readonly LegendItem[]): LegendRender {
-  return render(items);
+export function legendItems(items: readonly LegendItem[], plain = false): LegendRender {
+  return render(items, plain);
 }
 
 /** The text of {@link legendItems}. */
-export function keyHint(items: readonly LegendItem[]): string {
-  return render(items).text;
+export function keyHint(items: readonly LegendItem[], plain = false): string {
+  return render(items, plain).text;
 }
 
 /** An item that may be dropped when the legend does not fit, and how much it matters (higher is kept longer). */
@@ -364,6 +394,7 @@ export function fitLegend(
   exit: LegendExit,
   columns: number,
   width: (text: string) => number,
+  plain = false,
 ): readonly LegendItem[] {
   const kept = new Set(optional.map((_, index) => index));
   const build = (): readonly LegendItem[] => [
@@ -374,7 +405,7 @@ export function fitLegend(
     .map((entry, index) => ({ index, priority: entry.priority }))
     .sort((a, b) => a.priority - b.priority || b.index - a.index);
   for (const drop of order) {
-    if (width(legend(build(), exit)) <= columns) break;
+    if (width(legend(build(), exit, plain)) <= columns) break;
     kept.delete(drop.index);
   }
   return build();

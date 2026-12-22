@@ -1,3 +1,5 @@
+import { classified, incident } from '../diagnostics/source.js';
+import { observeStream } from '../diagnostics/stream.js';
 import {
   EngineStateError,
   WorkflowValidationError,
@@ -25,7 +27,8 @@ import { budgetIdentifier, budgetPromptContext, type BudgetPromptContext } from 
 import { sanitizeInline, sanitizeUntrustedInline, stringifyJsonLine } from '../render/sanitize.js';
 import { CliError, toUserFacing } from '../process/errors.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
-import { detectOutputMode, isCiEnv } from '../process/output-mode.js';
+import { isInteractiveTerminal } from '../process/output-mode.js';
+import { terminalDisplay } from '../process/terminal-display.js';
 import type { CliIo } from '../process/io.js';
 import type { RunRenderer } from '../render/renderer.js';
 import type { RendererCreationOwner } from './workflow-terminal.js';
@@ -47,7 +50,10 @@ export function assertWorkflowCatalogValid(
     validateWorkflowWithCatalog(workflow, catalog, options);
   } catch (err) {
     if (err instanceof WorkflowValidationError) {
-      throw new CliError('invalid_invocation', err.message, { cause: err });
+      throw classified(
+        'validation_failed',
+        new CliError('invalid_invocation', err.message, { cause: err }),
+      );
     }
     throw err;
   }
@@ -66,7 +72,10 @@ export function assertWorkflowToolArmsWired(
     validateWorkflowToolArms(workflow, { unwired });
   } catch (err) {
     if (err instanceof WorkflowValidationError) {
-      throw new CliError('invalid_invocation', err.message, { cause: err });
+      throw classified(
+        'validation_failed',
+        new CliError('invalid_invocation', err.message, { cause: err }),
+      );
     }
     throw err;
   }
@@ -214,6 +223,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
     code: 'cleanup_pending' | 'cleanup_failed' | 'media_status_unavailable',
     message: string,
   ): void => {
+    incident(code, { stage: code === 'media_status_unavailable' ? 'settlement' : 'cleanup' });
     try {
       io.writeErr(
         deps.json === true
@@ -308,6 +318,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
   };
   // Exactly one primary reader remains live across prompts, input ACKs and host joins.
   // There is no event spool: only the current pause and pending gate projections are retained.
+  const observe = observeStream(handle);
   const primary = (async (): Promise<void> => {
     try {
       iterator = handle.events[Symbol.asyncIterator]();
@@ -319,6 +330,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
         }
         const event = next.value;
         if (event.runId !== handle.runId) continue;
+        observe?.(event);
         outcome = nextOutcome(outcome, event);
         if (event.type === 'run:paused') pause = event;
         if (event.type === 'run:dispatch_blocked') {
@@ -420,11 +432,13 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
     try {
       if (!lifetime.stopped && !terminal.sealed) {
         if (
-          detectOutputMode({
+          isInteractiveTerminal({
+            stdinIsTty: io.stdinIsTty,
             stdoutIsTty: io.stdoutIsTty,
             json: deps.json === true,
-            ci: isCiEnv(io.env),
-          }) === 'tui'
+            env: io.env,
+          }) &&
+          terminalDisplay(io).cursor
         )
           jobControl = terminal.createJobControl((adopt) =>
             wireRunJobControl({
@@ -563,7 +577,19 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
     }
     publishHealth();
     try {
-      if (!terminal.sealed) await terminal.runViewOperation(() => renderer?.finalize?.(), false);
+      if (!terminal.sealed) {
+        // A buffered pause can predate another owner taking the run.
+        // Use the same terminal test as exit 5/6, after the final ACK.
+        const resolveNotice = () => {
+          if (finalDurability === 'uncertain') {
+            if (isTerminalOutcome(outcome)) return 'unconfirmed';
+            return 'taken-over';
+          }
+          return undefined;
+        };
+        const notice = resolveNotice();
+        await terminal.runViewOperation(() => renderer?.finalize?.(notice), false);
+      }
     } catch (cause) {
       recordFault(cause);
       diagnostic('cleanup_failed', 'The run view could not write its final summary after cleanup.');
@@ -846,6 +872,16 @@ export function reportDepartureHealth(
   const exitCode = outcomeToExitCode(outcome, durability, terminalErrorCode, departure);
   const effectNeedsAttention =
     departure.effectNeedsAttention || terminalErrorCode === 'effect_needs_attention';
+  // Only this final joined snapshot owns these facts. The health publisher
+  // may have offered several provisional snapshots to the exit coordinator.
+  if (departure.moneyDurability === 'uncertain')
+    incident('receipt_uncertain', { stage: 'settlement' });
+  if (effectNeedsAttention)
+    incident('effect_uncertain', { stage: 'settlement', delivery: 'unknown' });
+  if (durability === 'uncertain')
+    incident(isTerminalOutcome(outcome) ? 'terminal_uncertain' : 'run_fenced', {
+      stage: 'settlement',
+    });
   const code =
     exitCode === EXIT_CODES.moneyDurabilityUncertain
       ? 'money_durability_uncertain'

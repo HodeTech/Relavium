@@ -130,17 +130,15 @@ describe('the approval card says (wait) while the lockout holds its grants', () 
     const m = mount();
     await pause(40);
     m.open('a');
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow · [Ctrl+G]'));
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once | [Ctrl+G]'));
     await pause(60); // the frame is measured and acknowledged
     m.advance(1_000); // read for longer than the dwell
     m.input.push(CTRL_Y);
     await vi.waitFor(() => expect(m.answers).toHaveLength(1));
     // The engine asks again at once: the next card opens under the key that is still held.
     m.open('b');
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow (wait)'));
-    expect(m.frame(), 'every grant waits').toContain(
-      '[Ctrl+G] Allow all file edits this session (wait)',
-    );
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once (wait)'));
+    expect(m.frame(), 'every grant waits').toContain('[Ctrl+G] Review access for this chat (wait)');
     await pause(60);
     // The key's auto-repeats, for longer than the lockout: each lands inside it and restarts it.
     for (let held = 0; held < 25; held += 1) {
@@ -150,7 +148,7 @@ describe('the approval card says (wait) while the lockout holds its grants', () 
     }
     await pause(60);
     expect(m.answers, 'no repeat answered the card that appeared under the key').toHaveLength(1);
-    expect(m.frame(), 'the card still says it waits').toContain('[Ctrl+Y] Allow (wait)');
+    expect(m.frame(), 'the card still says it waits').toContain('[Ctrl+Y] Allow once (wait)');
     // Released: the lock opens one lockout after the last repeat, and the legend flips once.
     const card = m.store.getSnapshot().review;
     let flips = 0;
@@ -163,7 +161,7 @@ describe('the approval card says (wait) while the lockout holds its grants', () 
     expect(m.store.answerLock.read()).toBe(false);
     expect(flips, 'one change: one repaint').toBe(1);
     stop();
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow · [Ctrl+G]'));
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once | [Ctrl+G]'));
     expect(m.frame()).not.toContain('(wait)');
     expect(m.store.getSnapshot().review, 'the lock is no field of the card: the same state').toBe(
       card,
@@ -178,7 +176,7 @@ describe('the approval card says (wait) while the lockout holds its grants', () 
     const m = mount();
     await pause(40);
     m.open('a');
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow · [Ctrl+G]'));
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once | [Ctrl+G]'));
     expect(m.store.answerLock.read()).toBe(false);
     expect(m.frame()).not.toContain('(wait)');
   });
@@ -196,10 +194,10 @@ describe('the checkpoint card says (wait) on Continue while the lockout holds it
     await vi.waitFor(() => expect(m.answers).toHaveLength(1));
     void m.store.requestCheckpoint({ rounds: 12, interval: 8 }).catch(() => undefined);
     await vi.waitFor(() =>
-      expect(m.frame()).toContain('[Ctrl+Y] Continue (wait) · [Ctrl+N] Stop here'),
+      expect(m.frame()).toContain('[Ctrl+Y] Continue (wait) | [Ctrl+N] Stop here'),
     );
     m.advance(APPROVAL_LOCKOUT_MS);
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Continue · [Ctrl+N] Stop here'));
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Continue | [Ctrl+N] Stop here'));
   });
 
   it('the projection marks only Continue', () => {
@@ -221,10 +219,10 @@ describe('the fit rule: the marks never push a row past its width', () => {
 
   it('a command card at 80 columns keeps Allow once and This session waiting, and shows them plain once the lock opens', () => {
     expect(cardKeyLegend({ ...command, locked: true, columns: 78 })[0].text).toBe(
-      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Allow this session (wait)',
+      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Review access for this chat (wait)',
     );
     expect(cardKeyLegend({ ...command, locked: false, columns: 78 })[0].text).toBe(
-      '[Ctrl+Y] Allow once · [Ctrl+G] Allow this session',
+      '[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat',
     );
   });
 
@@ -242,7 +240,7 @@ describe('the fit rule: the marks never push a row past its width', () => {
 
   it('a row that fits keeps every grant waiting', () => {
     expect(cardKeyLegend({ ...command, locked: true, columns: 120 })[0].text).toBe(
-      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Allow this session (wait)',
+      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Review access for this chat (wait)',
     );
   });
 });
@@ -252,7 +250,7 @@ describe('the host hands the fit rule the card’s own width', () => {
     const m = mount();
     await pause(40);
     m.open('a');
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow · [Ctrl+G]'));
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once | [Ctrl+G]'));
     await pause(60);
     m.advance(1_000);
     m.input.push(CTRL_Y);
@@ -295,24 +293,24 @@ describe('the host hands the fit rule the card’s own width', () => {
         .split('\n')
         .find((row) => row.includes('Allow once (wait)')) ?? '';
     expect(grants.trimEnd()).toBe(
-      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Allow this session (wait)',
+      '[Ctrl+Y] Allow once (wait) | [Ctrl+G] Review access for this chat (wait)',
     );
     expect(m.frame()).not.toContain('Ctrl+O');
   });
 });
 
 describe('the inspection popup’s grants row says (wait) too', () => {
-  it('a full view opened while the lockout holds says `[Ctrl+Y] Allow (wait)` and flips with the card', async () => {
+  it('a full view opened while the lockout holds says `[Ctrl+Y] Allow once (wait)` and flips with the card', async () => {
     const m = mount();
     await pause(40);
     m.open('a');
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow · [Ctrl+G]'));
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once | [Ctrl+G]'));
     await pause(60);
     m.advance(1_000);
     m.input.push(CTRL_Y);
     await vi.waitFor(() => expect(m.answers).toHaveLength(1));
     m.open('b');
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow (wait)'));
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once (wait)'));
     await pause(60);
     m.input.push('v');
     const popup = (): string =>
@@ -322,7 +320,7 @@ describe('the inspection popup’s grants row says (wait) too', () => {
         .at(-1) ?? '';
     await vi.waitFor(() => expect(popup()).toContain('Full diff'));
     await pause(60);
-    expect(popup()).toContain('[Ctrl+Y] Allow (wait)');
+    expect(popup()).toContain('[Ctrl+Y] Allow once (wait)');
     m.advance(APPROVAL_LOCKOUT_MS);
     await vi.waitFor(() => expect(popup()).not.toContain('(wait)'));
   });
@@ -333,7 +331,7 @@ describe('the inspection popup hands the fit rule its own width (unit 8 fix wave
     const m = mount();
     await pause(40);
     m.open('a');
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow · [Ctrl+G]'));
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once | [Ctrl+G]'));
     await pause(60);
     m.advance(1_000);
     m.input.push(CTRL_Y);
@@ -380,8 +378,10 @@ describe('the inspection popup hands the fit rule its own width (unit 8 fix wave
       ).split('\n');
     await vi.waitFor(() => expect(popup().join('\n')).toContain('Allow once (wait)'));
     const grants = popup().find((row) => row.includes('Allow once (wait)')) ?? '';
-    expect(grants.trim()).toBe('[Ctrl+Y] Allow once (wait) · [Ctrl+G] Allow this session (wait)');
+    expect(grants.trim()).toBe(
+      '[Ctrl+Y] Allow once (wait) | [Ctrl+G] Review access for this chat (wait)',
+    );
     expect(popup().join('\n')).not.toContain('Ctrl+O');
-    expect(popup().join('\n')).not.toContain('…');
+    expect(popup().join('\n')).not.toMatch(/…|\.\.\./u);
   });
 });

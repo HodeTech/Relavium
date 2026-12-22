@@ -15,6 +15,6 @@ describe('the Home’s leaving key', () => {
   });
 
   it('says the same words on the line under the echo of the first message', () => {
-    expect(STARTING_CHAT_LINE).toBe('Starting chat… · [Ctrl+C] exit');
+    expect(STARTING_CHAT_LINE).toBe('Starting chat… · [Ctrl+C] exits Relavium');
   });
 });

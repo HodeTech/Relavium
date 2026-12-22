@@ -1,6 +1,6 @@
 # MVP-12 unit 3I — Build and steer a workflow as evidence arrives
 
-> Planned · 2026-12-17 · MVP-A41 · Phase 2.6.N/O · [Incident analysis](../../../analysis/dynamic-workflows-2026-12-17.md) · [ADR-0240](../../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md) · [ADR-0241](../../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md) · [Q20–Q25](verification.md#repeatable-integration-journeys)
+> [Development results](results.md#live-choices-adaptive-work-and-continuity) · Plan · 2026-12-17 · MVP-A41 · Phase 2.6.N/O · [Incident analysis](../../../analysis/dynamic-workflows-2026-12-17.md) · [ADR-0240](../../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md) · [ADR-0241](../../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md) · [Q20–Q25](verification.md#repeatable-integration-journeys)
 
 **Outcome.** A person describes a result, names any required models and
 lets the root decide how to get there. The root can discover usable
@@ -226,8 +226,8 @@ requires a separate authorized action. A report cannot trigger either.
    for planning already performed.
 5. Bound task count, depth, fan-out, revisions, evidence bytes, retries,
    idle waits, planning operations, requests per revision, wall time and concurrency
-   across the entire run. Derive concrete defaults in unit 0 from existing
-   ceilings and measured overhead. Record and test every bound at limit
+   across the entire run. Use the [selected defaults](implementation-log.md#limits-selected-for-the-implementation)
+   and existing ceilings. Record and test every bound at limit
    and limit plus one before enabling. Keep existing lower operator limits,
    the inline concurrency cap and the single wall clock across revisions.
    Stop repeated plans without progress. Never reset limits by splitting.
@@ -317,7 +317,7 @@ owner and the common parent exposure. Atomically reserve concurrent
 commitments before sending. Keep enough space for the final step or
 ask to revise the plan. Settle once on the authoritative ledger even
 when callbacks arrive out of order. Unknown costs stay visible. Apply
-existing cap rules while ADR-0233 is pending. Include cached tokens
+the recorded usage rules in [ADR-0233](../../../decisions/0233-check-token-budgets-against-recorded-usage.md). Include cached tokens
 according to provider semantics. No double-counting through both a
 summary and its child attempts.
 

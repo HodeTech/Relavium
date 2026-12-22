@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import {
   createMediaReferenceStore,
   createRunHistoryReader,
@@ -216,13 +217,15 @@ export async function sweepMediaAtTerminal(args: {
   }
   try {
     if (args.budget?.remainingMs() === 0) return;
-    await args.sweep({
+    const report = await args.sweep({
       db: args.db,
       casRoot: args.casRoot,
       currentRunId: args.currentRunId,
       ...(args.graceMs === undefined ? {} : { graceMs: args.graceMs }),
     });
+    if (report === undefined) incident('media_cleanup_failed', { stage: 'cleanup' });
   } catch {
+    incident('media_cleanup_failed', { stage: 'cleanup' });
     // Defense-in-depth: the default sweeper already swallows, but the run-end GC must NEVER fail the run —
     // a throwing sweeper (a test, or a future impl) is swallowed here too (ADR-0042 §3).
   }

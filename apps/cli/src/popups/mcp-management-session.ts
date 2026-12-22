@@ -1,6 +1,14 @@
+import { mcpReviewRefused } from './chord-refusal.js';
+import { formatTimestamp } from '../render/notation.js';
+import { ConfigError } from '../config/errors.js';
+import { keyToken } from '../render/tui/legend.js';
+import { McpConnectionFailedError } from '../engine/mcp-servers.js';
+import { openMcpProgramApprovals } from './mcp-program-approvals.js';
+import type { DisplayEntry } from '../mcp/discovery-display.js';
+import { createMcpToolBrowser, canAttach, volatileMcpNotes } from './mcp-tool-browser.js';
 import { McpAuthorityDatabaseError } from '@relavium/db';
 
-import type { McpRegistrationSelection } from '../mcp/registration-review.js';
+import { mcpNameIssue, type McpRegistrationSelection } from '../mcp/registration-review.js';
 import { wrapRows, type PopupContent } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { openMcpAutoEditor } from './mcp-auto-editor.js';
@@ -23,6 +31,8 @@ const TEST = 4;
 const TEST_RESULT = 5;
 const CREDENTIAL = 6;
 const CREDENTIAL_PATH = 7;
+const TOOLS = 8;
+const ABOUT = 10;
 
 function scopeLabel(scope: 'project' | 'operator') {
   return scope === 'project' ? 'this project' : 'all projects without a project decision';
@@ -84,10 +94,35 @@ export function openMcpManagement(
   type ManagementPage = Awaited<ReturnType<typeof read>>;
   let items: ManagementPage['registrations'] = [];
   let offset = 0;
+  let paged = false;
+  let query = '';
+  let stop: (() => void) | undefined;
+  let testReady = false;
+  let temporary: DisplayEntry | undefined;
   let previousOffset: number | undefined;
   let nextOffset: number | undefined;
   type Item = (typeof items)[number];
   let generation = 0;
+  const browser = createMcpToolBrowser(
+    request,
+    TOOLS,
+    ACTIONS,
+    !attach
+      ? undefined
+      : (context, item, hint) => {
+          browser.close();
+          context.goToStep(ACTIONS);
+          openMcpAttachmentEditor(
+            context,
+            origin,
+            item,
+            attach,
+            port.workOwner,
+            () => show(context, item, { refreshActions: true }),
+            hint,
+          );
+        },
+  );
   const currentFilter = () => host.getSnapshot().frame?.steps[LIST]?.filter;
   let retryTarget:
     | { selection: McpRegistrationSelection; revealFilter: string | undefined }
@@ -104,20 +139,27 @@ export function openMcpManagement(
       }
     | undefined;
   let savedTest: McpRegistrationSelection | undefined;
+  let justSaved: string | undefined;
+  const nameIssue = (name: string) => {
+    const operator = port.operator;
+    if (!operator) return 'Operator settings unavailable.';
+    operator.assertAdmitting();
+    return mcpNameIssue({ home: operator.home, cwd: operator.cwd }, name);
+  };
   let withdrawal:
     | { item: Item; attachment: Item['attachments'][number]; autoVersion?: string }
     | undefined;
   const toolAuto = (att: Item['attachments'][number], id: string) => {
     const { auto } = att;
-    if (!auto) return 'needs review';
+    if (!auto || (auto.state !== 'off' && auto.ids.length === 0)) return 'unknown';
     if (auto.state === 'off' || (auto.ids.length > 0 && !auto.ids.includes(id))) return 'off';
     if (!att.activeToolIds?.includes(id) || auto.state === 'review_required') return 'needs review';
     if (auto.state === 'unverified') return 'check in built-in chat';
-    return auto.state === 'paused' ? 'paused · Search inactive' : 'allowed';
+    return auto.state === 'paused' ? 'paused · Search inactive' : 'saved';
   };
   const summary = (item: Item) => {
     if (item.state === 'disabled') return 'registration disabled';
-    if (item.unattended === 'approved') return 'Auto allowed';
+    if (item.unattended === 'approved') return 'Auto saved';
     if (item.unattended === 'paused') return 'Auto paused';
     if (item.unattended === 'none') return 'Auto off';
     if (item.unattended === 'unverified') return 'Check Auto in built-in chat';
@@ -139,7 +181,7 @@ export function openMcpManagement(
         ACTIONS,
         {
           kind: 'list',
-          lead: item.serverId + ' · ' + item.source,
+          lead: scrubPopupText(item.serverId) + ' · ' + item.source,
           rows: [
             { id: OVERVIEW, label: 'Connection details' },
             ...(canRestrict && item.state !== 'disabled'
@@ -153,11 +195,16 @@ export function openMcpManagement(
       );
       return;
     }
+    const attachmentReason = () => {
+      if (item.state === 'disabled') return 'Enable first';
+      if (item.transport === 'stdio') return 'Repair the connection';
+      return 'Review key and built-in chat availability';
+    };
     context.setContent(
       ACTIONS,
       {
         kind: 'list',
-        lead: item.serverId,
+        lead: scrubPopupText(item.serverId) + ' · ' + item.source + ' · ' + item.transport,
         rows: [
           {
             id: OVERVIEW,
@@ -186,6 +233,39 @@ export function openMcpManagement(
                   effect: 'Discover tools without running them.',
                 },
               ]),
+          {
+            id: 'tools',
+            label: 'Tools',
+            detail:
+              item.checkedAt === undefined
+                ? 'Inspect local evidence'
+                : formatTimestamp(item.checkedAt),
+            effect: 'Browse without connecting or granting access.',
+          },
+          ...(parent ||
+          (prepareTest !== undefined &&
+            !item.needsCredentialRepair &&
+            item.state !== 'disabled' &&
+            !item.namespace.startsWith('legacy/'))
+            ? []
+            : [
+                {
+                  id: 'test-unavailable',
+                  label: 'Test connection',
+                  enabled: false,
+                  reason: item.state === 'disabled' ? 'Enable first' : 'Review connection settings',
+                },
+              ]),
+          ...(!prepare && !prepareCredential
+            ? []
+            : [
+                {
+                  id: 'manage-section',
+                  label: 'Manage',
+                  section: true as const,
+                  sectionStyle: 'divider' as const,
+                },
+              ]),
           ...(prepareCredential === undefined
             ? []
             : item.credentialNames.flatMap((name) => [
@@ -204,14 +284,6 @@ export function openMcpManagement(
                     ]),
                 { id: 'credential/remove/' + name, label: 'Withdraw ' + name },
               ])),
-          ...(attach === undefined ||
-          item.state === 'disabled' ||
-          item.needsCredentialRepair ||
-          item.needsNamedEnvironment ||
-          (item.transport !== 'stdio' && !item.networkAvailable) ||
-          item.namespace.startsWith('legacy/')
-            ? []
-            : [{ id: 'attach', label: 'Attach tools to built-in chat' }]),
           ...(prepare !== undefined && (item.source === 'workspace' || item.source === 'project')
             ? [{ id: 'copy', label: 'Copy to operator registration' }]
             : []),
@@ -235,6 +307,41 @@ export function openMcpManagement(
                     ]),
                 { id: 'remove', label: 'Remove registration' },
               ]),
+          { id: 'access-section', label: 'Access', section: true, sectionStyle: 'divider' },
+          ...(item.transport === 'stdio' && !parent
+            ? [{ id: 'programs', label: 'Local program approvals', detail: 'This device' }]
+            : []),
+          ...(attach && canAttach(item)
+            ? [{ id: 'attach', label: 'Attach tools to built-in chat' }]
+            : [
+                {
+                  id: 'attach-unavailable',
+                  label: 'Attach tools',
+                  enabled: false,
+                  reason: parent ? 'Open Manage in /mcp' : attachmentReason(),
+                },
+              ]),
+          ...(item.transport !== 'stdio' &&
+          !item.attachments.some(
+            (att) => att.auto && auto && item.networkAvailable && att.activeToolIds?.length,
+          )
+            ? [
+                {
+                  id: 'auto-unavailable',
+                  label: 'Allow in Auto',
+                  enabled: false,
+                  reason: parent
+                    ? 'Open Manage in /mcp'
+                    : 'Needs eligible attached tools in built-in chat',
+                },
+              ]
+            : []),
+          ...(item.missing ?? []).map((id, i) => ({
+            id: 'absent/' + i,
+            label: scrubPopupText(id),
+            enabled: false,
+            reason: 'No longer listed · Detach to withdraw',
+          })),
           ...item.attachments.flatMap((att) => [
             ...(item.state !== 'disabled' &&
             att.auto &&
@@ -244,7 +351,7 @@ export function openMcpManagement(
               ? [
                   {
                     id: 'auto/' + att.scope,
-                    label: 'Choose tools for Auto · ' + scopeLabel(att.scope),
+                    label: 'Allow in Auto · ' + scopeLabel(att.scope),
                     detail: att.auto.state.replaceAll('_', ' '),
                   },
                 ]
@@ -273,6 +380,8 @@ export function openMcpManagement(
       'open',
     );
   };
+  const handoff = (item: McpRegistrationSelection | undefined) =>
+    item && reopenAt?.isSearchCurrent && idFor(item) === idFor(reopenAt) ? reopenAt : item;
   const show = (
     context: PopupContext,
     selection: McpRegistrationSelection | undefined = items.find(
@@ -285,6 +394,9 @@ export function openMcpManagement(
     // explicit save can clear a filter that still hides that target.
     const target = selection && { namespace: selection.namespace, source: selection.source };
     const revealFilter = revealSaved ? currentFilter() : undefined;
+    const changed = () => {
+      context.setContent(LIST, report(['Search connection changed or unavailable.']), [], false);
+    };
     retryTarget = undefined;
     const version = ++generation;
     const loading = { kind: 'loading' as const, what: 'Reading local MCP registrations' };
@@ -296,29 +408,73 @@ export function openMcpManagement(
       async () => {
         await macrotask();
         if (context.signal.aborted || version !== generation) return;
+        const lookup = paged && !revealSaved ? currentFilter()?.trim() : undefined;
         const result = await read(context.signal, {
+          inspectRetired: true,
+          ...(lookup ? { query: lookup } : {}),
           offset,
           ...(target === undefined ? {} : { selection: target }),
         });
         if (context.signal.aborted || version !== generation) return;
+        if (
+          selection?.isSearchCurrent &&
+          (!result.registrations.some(
+            (item) => idFor(item) === idFor(selection) && !item.registrationCollision,
+          ) ||
+            !selection.isSearchCurrent())
+        )
+          return changed();
         items = result.registrations;
+        paged = !!lookup || result.total > items.length;
         offset = result.offset;
         previousOffset = result.previousOffset;
         nextOffset = result.nextOffset;
+        const saved = items.find((item) => idFor(item) === justSaved);
+        const catalogLead = () => {
+          if (saved) return 'Saved · No tools checked yet.';
+          if (result.conflicted)
+            return 'MCP registration collision. Select an operator row to review repair.';
+          if (items.length === 0) {
+            if (lookup) return 'No matching servers. Clear the filter.';
+            return 'No MCP servers registered.';
+          }
+          if (result.total === items.length)
+            return result.total + ' servers · Filter by name, source or transport.';
+          return `${offset + 1}–${offset + items.length} of ${result.total} matches. Filter all servers.`;
+        };
+        const lastCheckLabel = (item: (typeof items)[number]) => {
+          if (item.lastCheck === 'never') return 'No complete check';
+          if (item.checkedAt === undefined) return item.lastCheck;
+          return 'Checked ' + formatTimestamp(item.checkedAt);
+        };
+        const transportAlias = (item: (typeof items)[number]) => {
+          if (item.transport === 'http') return 'https';
+          if (item.transport === 'stdio') return 'local program';
+          return undefined;
+        };
         context.setContent(
           LIST,
           {
             kind: 'list',
-            lead: result.conflicted
-              ? 'MCP registration collision. Select an operator row to review repair.'
-              : items.length === 0
-                ? 'No MCP servers registered.'
-                : result.total === items.length
-                  ? 'Filter by server, source or transport.'
-                  : `${offset + 1}–${offset + items.length} of ${result.total}. Filter this page.`,
+            lead: catalogLead(),
             initialRow: selected ?? (items[0] === undefined ? undefined : idFor(items[0])),
             ...(revealSaved ? { revealInitialRow: true } : {}),
             rows: [
+              ...(saved
+                ? [
+                    ...(!prepareTest || saved.registrationCollision || saved.state === 'disabled'
+                      ? []
+                      : [
+                          {
+                            id: 'review-saved',
+                            label: 'Review connection test',
+                            detail: scrubPopupText(saved.serverId),
+                            pinned: true as const,
+                          },
+                        ]),
+                    { id: 'done-saved', label: 'Done', pinned: true as const },
+                  ]
+                : []),
               ...(previousOffset === undefined
                 ? []
                 : [{ id: PREVIOUS_PAGE, label: 'Previous page', pinned: true as const }]),
@@ -327,7 +483,14 @@ export function openMcpManagement(
                 : [{ id: NEXT_PAGE, label: 'Next page', pinned: true as const }]),
               ...items.map((item) => ({
                 id: idFor(item),
-                label: item.serverId,
+                label: scrubPopupText(item.serverId),
+                effect: [
+                  item.source,
+                  item.transport,
+                  lastCheckLabel(item),
+                  'Key ' + item.credential.replaceAll('_', ' '),
+                  item.state === 'disabled' ? 'Manage to enable' : 'Open to inspect tools',
+                ].join(' · '),
                 detail: [
                   item.source,
                   item.transport,
@@ -344,7 +507,7 @@ export function openMcpManagement(
                 ]
                   .filter((part) => part !== undefined)
                   .join(' · '),
-                match: item.state === 'disabled' ? 'disabled' : undefined,
+                match: transportAlias(item),
                 tag: repairTag(item) ?? (item.transport === 'stdio' ? undefined : summary(item)),
               })),
               ...(parent && restore && port.operator?.mcpPrepare
@@ -354,6 +517,9 @@ export function openMcpManagement(
                 ? []
                 : [{ id: 'add', label: 'Add MCP server', pinned: true as const }]),
               { id: REFRESH, label: 'Reload local records', pinned: true },
+              ...(items.length === 0
+                ? [{ id: 'about', label: 'What is MCP?', pinned: true as const }]
+                : []),
             ],
           },
           [],
@@ -367,15 +533,22 @@ export function openMcpManagement(
           } else showActions(context, item);
         }
       },
-      () => {
+      (error) => {
         if (context.signal.aborted || version !== generation) return;
+        if (selection?.isSearchCurrent) return changed();
         if (target) retryTarget = { selection: target, revealFilter };
         context.setContent(
           LIST,
           {
             kind: 'list',
-            lead: 'Local MCP records could not be read.',
-            rows: [{ id: REFRESH, label: 'Retry', pinned: true }],
+            lead:
+              error instanceof ConfigError
+                ? 'Invalid local config. Review the owning file.'
+                : 'Local MCP records could not be read.',
+            rows: [
+              { id: REFRESH, label: 'Retry local read', pinned: true },
+              { id: 'close', label: 'Close', pinned: true },
+            ],
           },
           [],
           'open',
@@ -494,10 +667,34 @@ export function openMcpManagement(
           deliberateEnter: true,
           enter: 'review',
         },
+        ...browser.steps,
+        {
+          name: 'What is MCP?',
+          back: LIST,
+          content: report([
+            'A server offers tools to a chat. A local program runs on this device. A network server receives requests.',
+            'Adding a server saves its connection. Testing lists tools. Attachment and Auto require separate choices.',
+          ]),
+        },
       ],
     },
     {
       enter: (context, row, entry) => {
+        if (context.stepIndex() === ABOUT) return;
+        if ((context.stepIndex() ?? 0) >= TOOLS) return browser.enter(context, row);
+        if (row?.id === 'close') {
+          context.close();
+          return;
+        }
+        if (row?.id === 'about') {
+          context.goToStep(ABOUT);
+          return;
+        }
+        if (context.stepIndex() === TEST_RESULT && testReady && savedTest) {
+          browser.open(context, savedTest, temporary);
+          temporary = undefined;
+          return;
+        }
         if (context.stepIndex() === CREDENTIAL_PATH && credentialPath !== undefined) {
           const path = entry?.trim();
           if (path?.startsWith('/') !== true) {
@@ -528,10 +725,29 @@ export function openMcpManagement(
             context.notify('Read the full withdrawal before confirming.');
           return;
         }
-        if (context.stepIndex() === ACTIONS) {
-          const item = items.find((candidate) => idFor(candidate) === selected);
+        if (row?.id === 'done-saved') {
+          justSaved = undefined;
+          show(context);
+          return;
+        }
+        if (context.stepIndex() === ACTIONS || row?.id === 'review-saved') {
+          const item = items.find(
+            (candidate) => idFor(candidate) === (row?.id === 'review-saved' ? justSaved : selected),
+          );
           if (item === undefined) return;
-          const mutation = row?.id;
+          if (row?.id === 'review-saved') {
+            selected = idFor(item);
+            showActions(context, item);
+          }
+          const mutation = row?.id === 'review-saved' ? 'test' : row?.id;
+          if (mutation === 'tools') {
+            browser.open(context, item);
+            return;
+          }
+          if (mutation === 'programs') {
+            openMcpProgramApprovals(request, context);
+            return;
+          }
           if (prepareCredential !== undefined && mutation?.startsWith('credential/') === true) {
             const [, action, name] = mutation.split('/');
             if (name === undefined) return;
@@ -543,7 +759,8 @@ export function openMcpManagement(
           }
           if (mutation === 'manage' && parent && restore) {
             parent.close();
-            openMcpManagement(request, undefined, item, () => restore(item));
+            const selection = handoff(item);
+            openMcpManagement(request, undefined, selection, () => restore(selection));
             return;
           }
           const forAuto = item.attachments.find((att) => mutation === 'auto/' + att.scope);
@@ -600,15 +817,21 @@ export function openMcpManagement(
                 preparedTest = { selection, test };
                 context.setContent(TEST, report(test.lines), [], 'review');
               },
-              () => {
+              (error) => {
                 if (signal.aborted || context.stepIndex() !== TEST || version !== generation)
                   return;
+                const registrationFailure = () => {
+                  if (error instanceof McpAuthorityDatabaseError)
+                    return 'The registration or approval changed.';
+                  if (item.transport === 'stdio')
+                    return 'Program unavailable. Check the executable and working directory.';
+                  if (item.credential !== 'none')
+                    return 'Credential unavailable. Review the key and binding.';
+                  return 'Review the destination, transport and current registration.';
+                };
                 context.setContent(
                   TEST,
-                  report([
-                    'This connection is not ready to test.',
-                    'Review the server details and credential status.',
-                  ]),
+                  report([registrationFailure(), 'Go back to edit or reload local records.']),
                   [],
                   false,
                 );
@@ -645,8 +868,12 @@ export function openMcpManagement(
                   const selection = { namespace, source: 'operator' };
                   selected = idFor(selection);
                   show(context, selection, { revealSaved: true });
-                } else show(context);
+                } else {
+                  justSaved = undefined;
+                  show(context);
+                }
               },
+              nameIssue,
             );
             return;
           }
@@ -674,16 +901,22 @@ export function openMcpManagement(
                 item.connection,
                 'State: ' + item.state,
                 'Discovery: ' + (item.lastCheck === 'never' ? 'no complete check' : item.lastCheck),
+                ...(item.checkedAt === undefined
+                  ? []
+                  : ['Checked · ' + formatTimestamp(item.checkedAt)]),
                 ...(item.tools === undefined ? [] : ['Discovered tools: ' + item.tools]),
                 'Credential: ' + item.credential.replaceAll('_', ' '),
                 ...(item.cleanupPending === true ? ['Keychain cleanup is pending.'] : []),
-                'Chat attachment: ' + item.attachment.replaceAll('_', ' '),
+                'Saved attachment: ' + item.attachment.replaceAll('_', ' '),
+                item.transport === 'stdio'
+                  ? 'Check availability when connecting.'
+                  : 'Check availability when connecting. Auto also needs current risk acceptance.',
                 ...(item.transport === 'stdio'
                   ? item.attachmentScope
                     ? ['Effective scope · ' + scopeLabel(item.attachmentScope)]
                     : []
                   : [
-                      'Effective · ' +
+                      'Saved · ' +
                         (item.attachmentScope ? scopeLabel(item.attachmentScope) : 'this project') +
                         ' · ' +
                         summary(item),
@@ -695,7 +928,11 @@ export function openMcpManagement(
                   ? ['Use named environment references before enabling or attaching this server.']
                   : []),
                 ...item.attachments.flatMap(({ scope, retiredToolIds }) =>
-                  retiredToolIds.map((id) => `Tool needs review in ${scopeLabel(scope)} · ${id}`),
+                  retiredToolIds.map(
+                    (id) =>
+                      (item.missing?.includes(id) ? 'No longer listed' : 'Tool needs review') +
+                      ` in ${scopeLabel(scope)} · ${id}`,
+                  ),
                 ),
                 ...item.attachments.flatMap((att) =>
                   att.networkPurpose
@@ -766,7 +1003,14 @@ export function openMcpManagement(
             report([
               'Detach tools from ' + item.serverId,
               'Applies to ' + scopeLabel(attachment.scope),
+              'Source · ' + item.source,
               'Selected tools: ' + attachment.tools,
+              ...(attachment.networkPurpose === 'guided-search'
+                ? ['This affects the selected Search route. No automatic fallback.']
+                : []),
+              ...(attachment.scope === 'project'
+                ? ['This project decision takes precedence over the operator default.']
+                : ['Project decisions remain separate.']),
               ...attachment.toolIds,
               ...(attachment.networkPurpose ? ['Dependent Auto access ends too.'] : []),
               'The current grant ends for new calls. Any call already dispatched keeps its outcome.',
@@ -778,7 +1022,7 @@ export function openMcpManagement(
           return;
         }
         if (row?.id === 'manage' && parent && restore) {
-          const selection = items.find((item) => idFor(item) === selected);
+          const selection = handoff(items.find((item) => idFor(item) === selected));
           parent.close();
           openMcpManagement(request, undefined, selection, () => restore(selection));
           return;
@@ -813,8 +1057,10 @@ export function openMcpManagement(
             (namespace) => {
               const selection = { source: 'operator', namespace };
               selected = idFor(selection);
+              justSaved = selected;
               show(context, selection, { revealSaved: true });
             },
+            nameIssue,
           );
           return;
         }
@@ -824,6 +1070,7 @@ export function openMcpManagement(
         showActions(context, item);
         context.goToStep(ACTIONS);
       },
+      chordRefused: mcpReviewRefused,
       chord: (context) => {
         if (context.stepIndex() === CREDENTIAL && credential !== undefined) {
           const prepared = credential;
@@ -835,6 +1082,7 @@ export function openMcpManagement(
               if (opened.opened) opened.context.notify(message);
               else port.announce(message);
             };
+            const release = request.holdCommand?.();
             // The native masked input takes keyboard and cancellation ownership from this popup.
             context.close();
             startPopupWork(
@@ -851,9 +1099,17 @@ export function openMcpManagement(
                   );
                 } catch {
                   reopen('Credential custody changed or could not be updated. Review it again.');
+                } finally {
+                  release?.();
                 }
               },
-              () => port.announce('MCP masked input could not open.'),
+              () => {
+                try {
+                  port.announce('MCP masked input could not open.');
+                } finally {
+                  release?.();
+                }
+              },
             );
             return;
           }
@@ -903,48 +1159,121 @@ export function openMcpManagement(
           // Retirement is independent of cache publication, including on
           // cancellation or an error after a completed listing.
           savedTest = selection;
+          justSaved = undefined;
+          testReady = false;
+          temporary = undefined;
           preparedTest = undefined;
           context.setContent(
             TEST_RESULT,
-            { kind: 'loading', what: 'Testing MCP connection' },
+            { kind: 'loading', what: `Connecting · ${keyToken('Esc')} cancels` },
             [],
             false,
           );
           context.goToStep(TEST_RESULT);
           const controller = new AbortController();
           testSignal = controller;
+          let cleanupWarning: string | undefined;
           const signal = AbortSignal.any([context.signal, controller.signal]);
           startMcpPopupWork(
             port.workOwner,
             signal,
             async () => {
-              const outcome = await test.run(signal);
+              let notes: ReturnType<typeof volatileMcpNotes> | undefined;
+              let published: string | undefined;
+              let unsaved: DisplayEntry | undefined;
+              const outcome = await test.run(
+                signal,
+                (live, current) => {
+                  if (!signal.aborted && current() && !live.hasUnadmittedTools)
+                    notes = volatileMcpNotes(live);
+                },
+                () => {
+                  if (!signal.aborted && context.stepIndex() === TEST_RESULT)
+                    context.setContent(
+                      TEST_RESULT,
+                      { kind: 'loading', what: `Reading tools · ${keyToken('Esc')} cancels` },
+                      [],
+                      false,
+                    );
+                },
+                (generation, display) => {
+                  published = generation;
+                  unsaved = display;
+                },
+                (warning) => {
+                  cleanupWarning = warning;
+                  // A cancelled popup may close while the client is still shutting down.
+                  signal.addEventListener(
+                    'abort',
+                    () => {
+                      if (cleanupWarning) port.announce(warning);
+                    },
+                    { once: true },
+                  );
+                },
+              );
               if (signal.aborted || context.stepIndex() !== TEST_RESULT) return;
-
+              if (outcome.discovery === 'complete' && published && notes) {
+                browser.remember(published, notes);
+                temporary = unsaved;
+              }
+              const warning = cleanupWarning;
+              cleanupWarning = undefined;
+              testReady = !warning;
+              const discoveryNotice = () => {
+                if (warning) return [warning];
+                if (outcome.cached) return ['Complete discovery saved locally.'];
+                if (temporary) return ['Available this time only. Names were not saved.'];
+                return [
+                  'Names unavailable for this check. Inspect the last saved check separately.',
+                ];
+              };
+              const discoveryVerb = (): string | false => {
+                if (warning) return false;
+                if (outcome.cached || temporary) return 'view tools';
+                return 'inspect last check';
+              };
               context.setContent(
                 TEST_RESULT,
                 report([
+                  'Connected · No tools run.',
                   'Discovery: ' + outcome.discovery.replaceAll('_', ' '),
-                  'Authentication: ' + (outcome.authentication === 'none' ? 'none' : 'Bearer sent'),
-                  'Tools available: ' + outcome.tools,
+                  'Authentication: ' +
+                    (outcome.authentication === 'none' ? 'No Bearer credential' : 'Bearer sent'),
+                  'Tools listed: ' + outcome.tools,
                   'Tools skipped: ' + outcome.skipped,
-                  ...(outcome.cached ? ['Complete discovery saved locally.'] : []),
+                  ...(outcome.skipped
+                    ? ['Some tools unavailable. This check cannot replace a complete list.']
+                    : []),
+                  ...discoveryNotice(),
+                  'Chat availability requires a current attachment.',
                 ]),
                 [],
-                false,
+                discoveryVerb(),
               );
             },
-            () => {
-              if (!signal.aborted && context.stepIndex() === TEST_RESULT)
+            (error) => {
+              if (!signal.aborted && context.stepIndex() === TEST_RESULT) {
+                const warning = cleanupWarning;
+                cleanupWarning = undefined;
+                const testFailure = () => {
+                  if (error instanceof McpConnectionFailedError && error.timedOut)
+                    return 'Connection test timed out.';
+                  if (error instanceof McpAuthorityDatabaseError)
+                    return 'Connection evidence changed.';
+                  return 'The connection test could not complete.';
+                };
                 context.setContent(
                   TEST_RESULT,
                   report([
-                    'The connection test could not complete.',
-                    'Review the server and try again.',
+                    testFailure(),
+                    warning ??
+                      'Inspect the last check in Tools. Test connection requires a new review.',
                   ]),
                   [],
                   false,
                 );
+              }
             },
           );
           return;
@@ -1010,11 +1339,20 @@ export function openMcpManagement(
         );
       },
       closed(reason) {
+        stop?.();
+        browser.close();
         if (reason !== 'escape') return;
+        if (!restore && !returnToSearch) request.returnToSettings?.();
         if (parent) returnToSearch?.(parent);
         else restore?.(items.find((item) => idFor(item) === selected) ?? reopenAt);
       },
       stepChanged: (context, from, to) => {
+        if (from === TOOLS) {
+          browser.close();
+          const previous = savedTest;
+          savedTest = undefined;
+          if (previous && to === ACTIONS) show(context, previous, { refreshActions: true });
+        }
         if (from === CREDENTIAL_PATH) credentialPath = undefined;
         if (from === CREDENTIAL) credential = undefined;
         if (from === WITHDRAW) withdrawal = undefined;
@@ -1024,6 +1362,7 @@ export function openMcpManagement(
           testSignal = undefined;
         }
         if (from === TEST_RESULT) {
+          temporary = undefined;
           const selection = savedTest;
           savedTest = undefined;
           if (selection !== undefined && to === ACTIONS)
@@ -1032,6 +1371,20 @@ export function openMcpManagement(
       },
     },
   );
-  if (opened.opened) show(opened.context, reopenAt);
+  if (opened.opened) {
+    const context = opened.context;
+    stop = host.subscribe(() => {
+      const frame = host.getSnapshot().frame;
+      if (frame?.runId !== context.runId || frame.stepIndex !== LIST) return;
+      const next = currentFilter() ?? '';
+      if (query === next) return;
+      query = next;
+      if (!paged) return;
+      offset = 0;
+      selected = undefined;
+      show(context);
+    });
+    show(context, reopenAt);
+  }
   return opened;
 }

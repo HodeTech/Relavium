@@ -18,44 +18,48 @@ function add(state: QueueState, text: string, noteEligible: boolean): QueueState
 }
 
 describe('a released queue group tells the reviewer which messages were typed', () => {
-  it('has one entry per message in order, undefined for the one that was not eligible, and the Notes list without it', async () => {
-    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
-    const queued = add(add(add(EMPTY_QUEUE, 'first', true), 'pasted text', false), 'third', true);
-    store.updateQueue(() => settleQueueTurn(queued, true));
-    const submit = vi.fn(
-      (
-        _message: string,
-        _display: string,
-        _source: SubmittedNoteSource | undefined,
-        admit: QueuedTurnAdmission,
-      ) => {
-        expect(admit.begin()).toBe(true);
-        expect(admit.commit()).toBe(true);
-        return Promise.resolve();
-      },
-    );
-    expect(
-      releaseQueuedDrafts({
-        store,
-        manual: false,
-        reader: undefined,
-        canRelease: () => true,
-        canCommit: () => true,
-        submit,
-        recordHistory: vi.fn(),
-        onError: vi.fn(),
-      }),
-    ).toBe(true);
-    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
-    const admit = submit.mock.calls[0]?.[3];
-    expect(admit?.typedSources).toEqual([
-      { text: 'first', fileMarkers: [] },
-      undefined,
-      { text: 'third', fileMarkers: [] },
-    ]);
-    expect(admit?.noteSources, 'the Notes list leaves the ineligible message out').toEqual([
-      { text: 'first', fileMarkers: [] },
-      { text: 'third', fileMarkers: [] },
-    ]);
-  });
+  it.each([true, false])(
+    'separates deliberate release (%s) from Notes and reviewer eligibility',
+    async (manual) => {
+      const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      const queued = add(add(add(EMPTY_QUEUE, 'first', true), 'pasted text', false), 'third', true);
+      store.updateQueue(() => settleQueueTurn(queued, true));
+      const submit = vi.fn(
+        (
+          _message: string,
+          _display: string,
+          _source: SubmittedNoteSource | undefined,
+          admit: QueuedTurnAdmission,
+        ) => {
+          expect(admit.begin()).toBe(true);
+          expect(admit.commit()).toBe(true);
+          return Promise.resolve();
+        },
+      );
+      expect(
+        releaseQueuedDrafts({
+          store,
+          manual,
+          reader: undefined,
+          canRelease: () => true,
+          canCommit: () => true,
+          submit,
+          recordHistory: vi.fn(),
+          onError: vi.fn(),
+        }),
+      ).toBe(true);
+      await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+      const admit = submit.mock.calls[0]?.[3];
+      expect(admit?.manualInstruction).toBe(manual);
+      expect(admit?.typedSources).toEqual([
+        { text: 'first', fileMarkers: [] },
+        undefined,
+        { text: 'third', fileMarkers: [] },
+      ]);
+      expect(admit?.noteSources, 'the Notes list leaves the ineligible message out').toEqual([
+        { text: 'first', fileMarkers: [] },
+        { text: 'third', fileMarkers: [] },
+      ]);
+    },
+  );
 });

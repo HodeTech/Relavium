@@ -493,7 +493,7 @@ describe('fitting the terminal', () => {
       notices: ['a notice'],
     });
     expect(m.fits).toBe(false);
-    expect(m.tooSmall).toBe('Terminal too small (60×20) — resize to at least 80×24.');
+    expect(m.tooSmall).toBe('Enlarge to 80x24 | relavium --help');
     expect(m.liveRows).toBe(0);
     expect(m.notices).toEqual([]);
     expect(m.card).toBeUndefined();

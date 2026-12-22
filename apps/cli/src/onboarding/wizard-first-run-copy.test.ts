@@ -184,7 +184,7 @@ describe('the first-run sentence belongs to a genuine first run', () => {
 
 describe('a skip leaves one line, and an instruction is never the notice', () => {
   it.each([
-    ['home', 'Setup skipped · /providers connects a provider anytime'],
+    ['home', 'Setup skipped · reopen in /providers'],
     ['standalone-chat', 'Setup skipped · restart this chat to open provider setup any time'],
   ] as const)(
     'the Skip setup row after a failed check, on %s, ends on the skip line',
@@ -213,8 +213,8 @@ describe('a skip leaves one line, and an instruction is never the notice', () =>
     expect(leftoverSetupNote('Could not save the keychain reminder.')).toBe(
       'Could not save the keychain reminder.',
     );
-    expect(leftoverSetupNote('Setup skipped · /providers connects a provider anytime')).toBe(
-      'Setup skipped · /providers connects a provider anytime',
+    expect(leftoverSetupNote('Setup skipped · reopen in /providers')).toBe(
+      'Setup skipped · reopen in /providers',
     );
   });
 });

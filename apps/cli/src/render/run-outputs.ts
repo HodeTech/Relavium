@@ -5,6 +5,7 @@ import {
   outputMember,
   scrubLeaves,
 } from './output-masking.js';
+import { logRecordCommand } from './run-command-text.js';
 import { sanitizeInline, sanitizeOutput } from './sanitize.js';
 
 /**
@@ -61,22 +62,25 @@ export function formatRunOutputs(
   indent: string,
   runId?: string,
   leafRedactor?: (text: string) => string,
+  plainGlyphs = false,
+  recording: 'unconfirmed' | 'confirmed' = 'confirmed',
 ): string[] {
   const keys = Object.keys(outputs);
   if (keys.length === 0) return [];
   const lines = [`${indent}outputs:`];
+  const ellipsis = plainGlyphs ? '...' : '…';
   let budget = MAX_TOTAL_CHARS;
   let truncated = false;
   let masked = false;
-  for (const key of keys) {
+  const appendOutput = (key: string) => {
     // Labels are leaves too; keep the original display order and mask before joining.
     const safeKey = leafRedactor === undefined ? key : leafRedactor(key);
     if (safeKey !== key) masked = true;
     const label = `${indent}  ${sanitizeInline(sanitizeOutput(safeKey))}:`;
     if (budget <= 0) {
-      lines.push(`${label} …`);
+      lines.push(`${label} ${ellipsis}`);
       truncated = true;
-      continue;
+      return;
     }
     const output = renderOutput(
       key,
@@ -84,17 +88,24 @@ export function formatRunOutputs(
       label,
       indent,
       budget,
+      ellipsis,
       leafRedactor,
     );
     for (const line of output.lines) lines.push(line);
     budget -= output.chars;
     masked ||= output.masked;
     truncated ||= output.truncated;
+  };
+  for (const key of keys) {
+    appendOutput(key);
   }
   if (truncated || masked) {
-    const id = runId === undefined ? '<runId>' : sanitizeInline(runId);
+    const record =
+      recording === 'unconfirmed'
+        ? 'full record unconfirmed'
+        : 'the full record: ' + logRecordCommand(runId);
     lines.push(
-      `${indent}  (outputs ${noteCause(truncated, masked)} — the full record: \`relavium logs ${id} --json\`)`,
+      `${indent}  (outputs ${noteCause(truncated, masked)} ${plainGlyphs ? '-' : '—'} ${record})`,
     );
   }
   return lines;
@@ -115,6 +126,7 @@ function renderOutput(
   label: string,
   indent: string,
   budget: number,
+  ellipsis: string,
   leafRedactor?: (text: string) => string,
 ): RenderedOutput {
   const display = displayValue(key, value, leafRedactor);
@@ -127,7 +139,7 @@ function renderOutput(
     return { ...spent, lines: [`${label} ${row === '' ? EMPTY_VALUE : row}`] };
   }
   const lines = [label, ...rows.map((row) => `${indent}    ${row}`)];
-  if (shown.truncated) lines.push(`${indent}    …`);
+  if (shown.truncated) lines.push(`${indent}    ${ellipsis}`);
   return { ...spent, lines };
 }
 

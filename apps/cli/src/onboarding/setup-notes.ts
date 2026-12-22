@@ -71,6 +71,9 @@ export const KEY_REQUIRED_TEXT = 'Paste your key to continue.';
 export const UNKNOWN_KEY_HOST = 'the configured endpoint';
 
 /** The next step a connected Home names (ADR-0146 §6, G18): `/init` is named, never offered. */
+export const STANDALONE_SAMPLE =
+  'Try a sample without a key. Start Relavium without arguments and open /providers on the Home.';
+export const SETUP_INLINE_HINT = 'For native scrollback and screen readers, use --no-alt-screen.';
 export const SETUP_NEXT_STEP = 'Type a message to start, or /init to set up this folder';
 
 /**
@@ -101,14 +104,14 @@ export type SetupSurface = Extract<Surface, 'home' | 'standalone-chat'>;
 export function setupSkippedNotice(surface: SetupSurface | undefined): string {
   return surface === 'standalone-chat'
     ? 'Setup skipped · restart this chat to open provider setup any time'
-    : 'Setup skipped · /providers connects a provider anytime';
+    : 'Setup skipped · reopen in /providers';
 }
 
 /**
  * The Home's one notification when an `Esc` skip could not be remembered: the global config exists (a skip never rewrites it, which would
  * strip a hand-made file's comments and order) or cannot be written. The popup opens by itself again at the next launch.
  */
-export const SETUP_SKIP_NOT_SAVED = 'Setup skipped · not saved, it opens again next launch';
+export const SETUP_SKIP_NOT_SAVED = 'Skipped this time · setup may reopen';
 
 /**
  * What the Home says when its automatic first run was LEFT without a skip being remembered (`Ctrl+C`, at any step or during the key check; an
@@ -117,9 +120,7 @@ export const SETUP_SKIP_NOT_SAVED = 'Setup skipped · not saved, it opens again 
  * card it is the card's one skip line ({@link setupSkippedNotice}), which says the same there.
  */
 export function setupClosedNotice(surface: SetupSurface | undefined): string {
-  return surface === 'standalone-chat'
-    ? setupSkippedNotice(surface)
-    : 'Setup closed · it opens again next launch';
+  return surface === 'standalone-chat' ? setupSkippedNotice(surface) : SETUP_SKIP_NOT_SAVED;
 }
 
 /** What a configuration write says when it was saved but its durability after a crash could not be confirmed. */

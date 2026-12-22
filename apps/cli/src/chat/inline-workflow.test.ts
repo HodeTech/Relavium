@@ -1,11 +1,24 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import {
+  detectAndParse,
+  validateGeneratedArtifact,
+  GeneratedPolicyError,
+} from '@relavium/authoring';
 import { WorkflowEngine } from '@relavium/core';
-import { ownUsageEvidence, type LlmProvider, type StreamChunk } from '@relavium/llm';
+import {
+  makeLlmError,
+  ownUsageEvidence,
+  type LlmProvider,
+  type LlmRequest,
+  type StreamChunk,
+} from '@relavium/llm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import * as engineBuilder from '../engine/build-engine.js';
+import { builtinSkill } from '../skills/builtin.js';
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { scriptedResolver, stop, textTurn } from './test-support.js';
 import { runInlineWorkflow } from './inline-workflow.js';
@@ -14,6 +27,7 @@ import type { InlineWorkflowDefinition } from './inline-activity.js';
 const roots: string[] = [];
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -77,16 +91,62 @@ describe('an inline generated workflow', () => {
     ]);
     expect(definition?.nodes.map((node) => node.id)).toEqual(['start', 'review', 'result']);
     expect(definition?.edgeCount).toBe(2);
-    expect(result.summary).toEqual(
-      expect.arrayContaining([
-        { nodeId: 'start', status: 'completed' },
-        { nodeId: 'review', status: 'completed' },
-        { nodeId: 'result', status: 'completed' },
-      ]),
-    );
+    expect(result.summary).toMatchObject([
+      { nodeId: 'start', status: 'completed' },
+      {
+        nodeId: 'review',
+        status: 'completed',
+        attemptNumber: 1,
+        evidence: {
+          stage: 'generation',
+          send: 'received',
+          stopReason: 'stop',
+          delivery: 'visible',
+        },
+      },
+      { nodeId: 'result', status: 'completed' },
+    ]);
     expect(JSON.stringify(result.outputs)).toContain('the inline answer');
   });
 
+  it('keeps an atomic batch refusal separate from the skip it caused', async () => {
+    const { cwd, home } = root();
+    const batch: StreamChunk[] = [];
+    for (let n = 0; n < 24; n++) {
+      const id = 'read-' + String(n);
+      batch.push(
+        { type: 'tool_call_start', id, name: 'read_file' },
+        { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify({ path: 'unchanged' }) },
+        { type: 'tool_call_end', id },
+      );
+    }
+    const result = await runInlineWorkflow({
+      yaml: WORKFLOW.replace('tools: []', 'tools: [read_file]'),
+      parentTools: ['read_file'],
+      providers: scriptedResolver([[...batch, stop('tool_use')]]),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentSpentMicrocents: () => 0,
+    });
+    expect(result.status, result.status === 'refused' ? result.reason : '').toBe('failed');
+    if (result.status !== 'failed') return;
+    expect(result.summary?.[0]).toMatchObject({
+      nodeId: 'review',
+      status: 'failed',
+      attemptNumber: 1,
+      failure: 'initiating',
+      retryable: false,
+      code: 'turn_limit',
+      evidence: { send: 'received', cause: 'response_call_limit' },
+    });
+    expect(result.summary).toContainEqual(
+      expect.objectContaining({ nodeId: 'result', status: 'skipped' }),
+    );
+    expect(result.reason).toContain('review');
+    expect(result.reason).toContain('smaller');
+    expect(JSON.stringify(result.summary)).not.toContain('unchanged');
+  });
   it('waits for the parent usage acknowledgement before invoking a provider', async () => {
     const { cwd, home } = root();
     const providerCalled = vi.fn();
@@ -148,6 +208,49 @@ describe('an inline generated workflow', () => {
     expect(allowed.status).toBe('completed');
   });
 
+  it.each([false, true])(
+    'attributes a cancelled task to its actual cause (operator %s)',
+    async (operator) => {
+      const { cwd, home } = root();
+      const controller = new AbortController();
+      const error = makeLlmError({
+        provider: 'anthropic',
+        kind: 'cancelled',
+        message: 'private failure',
+      });
+      const result = await runInlineWorkflow({
+        yaml: WORKFLOW,
+        providers: scriptedResolver([[{ type: 'error', error }]], 'anthropic', () => {
+          if (operator) controller.abort();
+        }),
+        workspaceDir: cwd,
+        fsScopeTier: 'sandboxed',
+        homeDir: home,
+        parentSpentMicrocents: () => 0,
+        signal: controller.signal,
+      });
+      expect(result.status).toBe('failed');
+      if (result.status !== 'failed') return;
+      expect(result.reason).not.toContain('private failure');
+      if (operator) {
+        expect(result.cancelled).toBe(true);
+        expect(result.summary?.some((row) => row.failure === 'initiating')).toBe(false);
+        expect(result.summary?.find((row) => row.nodeId === 'review')).toMatchObject({
+          stoppedBy: 'operator',
+        });
+        return;
+      }
+      expect(result.summary?.[0]).toMatchObject({
+        nodeId: 'review',
+        status: 'failed',
+        failure: 'initiating',
+        attemptNumber: 1,
+        code: 'cancelled',
+      });
+      expect(result.reason).toContain('Task review (attempt 1)');
+    },
+  );
+
   it('marks a pre-start abort as cancelled rather than as an execution failure', async () => {
     const { cwd, home } = root();
     const controller = new AbortController();
@@ -161,7 +264,7 @@ describe('an inline generated workflow', () => {
       parentSpentMicrocents: () => 0,
       signal: controller.signal,
     });
-    expect(result).toMatchObject({ status: 'failed', cancelled: true });
+    expect(result).toMatchObject({ status: 'failed', failureClass: 'cancelled', cancelled: true });
   });
 
   it('returns the cost already paid before a timeout, not zero', async () => {
@@ -293,7 +396,11 @@ workflow:
         homeDir: home,
         parentSpentMicrocents: () => 0,
       });
-      expect(result).toMatchObject({ status: 'failed', costComplete: false });
+      expect(result).toMatchObject({
+        status: 'failed',
+        failureClass: 'accounting',
+        costComplete: false,
+      });
       if (result.status !== 'failed') throw new Error('Missing cost error');
       expect(result.reason).toContain('could not verify the final cost record');
       expect(result.partialOutputs).toBeDefined();
@@ -353,6 +460,7 @@ workflow:
     expect(result.status).toBe('failed');
     if (result.status !== 'failed') return;
     expect(result.cancelled).toBeUndefined();
+    expect(result.failureClass).toBe('accounting');
     expect(result.reason).toContain('cost could not be recorded');
     expect(JSON.stringify(result)).not.toContain('private /path');
   });
@@ -383,12 +491,73 @@ workflow:
     expect(result.status, result.status === 'refused' ? result.reason : '').toBe('failed');
     if (result.status !== 'failed') return;
     expect(result.cancelled).toBeUndefined();
+    expect(result.failureClass).toBe('accounting');
     expect(result.reason).toContain('cost could not be recorded');
     expect(JSON.stringify(result)).not.toContain('private /path');
   });
 
-  it('refuses an effectful grant and a human gate before building an engine', async () => {
+  it.each([
+    ['secret input', 'agents:', 'inputs: [{name: data, type: secret}]\n  agents:'],
+    ['file input', 'agents:', 'inputs: [{name: data, type: file_path}]\n  agents:'],
+    [
+      'authored pattern',
+      'agents:',
+      "inputs: [{name: data, type: string, validation: {pattern: '^abc'}}]\n  agents:",
+    ],
+    ['output file', 'type: output', 'type: output, save_to: report.txt'],
+    ['network', 'tools: []', 'tools: [http_request]'],
+    ['write', 'tools: []', 'tools: [write_file]'],
+    ['read outside the generated list', 'tools: []', 'tools: [git_status]'],
+    ['node tool', 'agent_ref: reviewer', 'agent_ref: reviewer, tools: [write_file]'],
+    ['media output', 'agent_ref: reviewer', 'agent_ref: reviewer, output_modalities: [image]'],
+    [
+      'nested node schema pattern',
+      'agent_ref: reviewer',
+      'agent_ref: reviewer, output_schema: {properties: {word: {pattern: literal}}}',
+    ],
+    ['run metadata', 'agent_ref: reviewer', "agent_ref: reviewer, prompt_template: '{{run.id}}'"],
+    [
+      'context reference',
+      'agent_ref: reviewer',
+      "agent_ref: reviewer, prompt_template: '{{ctx.notes}}'",
+    ],
+    ['command', 'tools: []', 'tools: [run_command]'],
+    ['MCP', 'tools: []', 'tools: []\n      mcp_servers: [{ref: fixture}]'],
+    ['automatic trigger', 'agents:', 'trigger: {type: schedule, schedule: daily}\n  agents:'],
+    ['tool policy', 'agents:', 'tools: {allowedDomains: [example.com]}\n  agents:'],
+    ['agent reference', '- id: reviewer', '- $ref: external.agent.yaml\n    - id: reviewer'],
+    [
+      'template filter',
+      'agent_ref: reviewer',
+      "agent_ref: reviewer, prompt_template: '{{ inputs.text | trim }}'",
+    ],
+    ['context', 'agents:', 'context: [{key: notes, value: text}]\n  agents:'],
+  ])('rejects %s at generated validation and before any inline work', async (_label, from, to) => {
     const { cwd, home } = root();
+    const build = vi.spyOn(engineBuilder, 'buildEngine');
+    const yaml = WORKFLOW.replace(from, to);
+    const parsed = detectAndParse(yaml, 'test', 'example.relavium.yaml');
+    expect(() => validateGeneratedArtifact(parsed)).toThrow(GeneratedPolicyError);
+    const called = vi.fn();
+    const onStart = vi.fn();
+    const result = await runInlineWorkflow({
+      yaml,
+      providers: scriptedResolver([], 'anthropic', called),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentSpentMicrocents: () => 0,
+      onStart,
+    });
+    expect(result.status).toBe('refused');
+    expect(build).not.toHaveBeenCalled();
+    expect(onStart).not.toHaveBeenCalled();
+    expect(called).not.toHaveBeenCalled();
+  });
+
+  it('permits a saved review gate but refuses it before an inline start', async () => {
+    const { cwd, home } = root();
+    const build = vi.spyOn(engineBuilder, 'buildEngine');
     const gated = WORKFLOW.replace(
       '    - { id: result, type: output }',
       '    - { id: gate, type: human_gate, gate_type: review }\n    - { id: result, type: output }',
@@ -396,16 +565,283 @@ workflow:
       '    - { from: review, to: result }',
       '    - { from: review, to: gate }\n    - { from: gate, to: result }',
     );
-    for (const yaml of [WORKFLOW.replace('tools: []', 'tools: [write_file]'), gated]) {
+    expect(validateGeneratedArtifact(detectAndParse(gated, 'gate', 'gate.relavium.yaml'))).toEqual(
+      [],
+    );
+    const onStart = vi.fn();
+    const result = await runInlineWorkflow({
+      yaml: gated,
+      providers: scriptedResolver([]),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentSpentMicrocents: () => 0,
+      onStart,
+    });
+    expect(result.status).toBe('refused');
+    if (result.status === 'refused') expect(result.reason).toContain('human gate');
+    expect(build).not.toHaveBeenCalled();
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it('declines a new run when the parent has no remaining budget', async () => {
+    const { cwd, home } = root();
+    const build = vi.spyOn(engineBuilder, 'buildEngine');
+    const result = await runInlineWorkflow({
+      yaml: WORKFLOW,
+      providers: scriptedResolver([]),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentCapMicrocents: 100,
+      parentSpentMicrocents: () => 100,
+    });
+    expect(result).toMatchObject({ status: 'refused', failureClass: 'budget' });
+    if (result.status === 'refused') expect(result.reason).toContain('budget');
+    expect(build).not.toHaveBeenCalled();
+  });
+
+  it('classifies an admitted workflow stopped by the remaining budget', async () => {
+    const { cwd, home } = root();
+    const result = await runInlineWorkflow({
+      yaml: WORKFLOW,
+      providers: scriptedResolver([textTurn('not sent')]),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentCapMicrocents: 100,
+      parentSpentMicrocents: () => 99,
+    });
+    expect(result).toMatchObject({ status: 'failed', failureClass: 'budget' });
+    if (result.status === 'failed')
+      expect(result.summary).toContainEqual(expect.objectContaining({ code: 'budget_exceeded' }));
+  });
+
+  it('keeps an unreadable parent ledger private and refuses before building', async () => {
+    const { cwd, home } = root();
+    const build = vi.spyOn(engineBuilder, 'buildEngine');
+    const result = await runInlineWorkflow({
+      yaml: WORKFLOW,
+      providers: scriptedResolver([]),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentSpentMicrocents: () => {
+        throw new Error('private /path/to/history.db');
+      },
+    });
+    expect(result).toMatchObject({ status: 'refused', failureClass: 'accounting' });
+    expect(JSON.stringify(result)).not.toContain('private /path');
+    expect(build).not.toHaveBeenCalled();
+  });
+
+  it('keeps a budget pause distinct from an ordinary workflow pause', async () => {
+    const { cwd, home } = root();
+    // The inline policy normally forces fail. Exercise a host returning a budget gate.
+    const spy = vi.spyOn(WorkflowEngine.prototype, 'start');
+    spy.mockImplementationOnce(function (this: WorkflowEngine, input) {
+      spy.mockRestore();
+      return this.start({
+        ...input,
+        workflow: {
+          ...input.workflow,
+          workflow: {
+            ...input.workflow.workflow,
+            budget: { max_cost_microcents: 1, on_exceed: 'pause_for_approval' },
+          },
+        },
+      });
+    });
+    const result = await runInlineWorkflow({
+      yaml: WORKFLOW,
+      providers: scriptedResolver([]),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentSpentMicrocents: () => 0,
+    });
+    expect(result).toMatchObject({ status: 'failed', failureClass: 'budget' });
+    if (result.status === 'failed') expect(result.reason).toContain('would exceed');
+  });
+
+  it('does not infer a read grant from an absent parent offer', async () => {
+    const { cwd, home } = root();
+    const onStart = vi.fn();
+    const result = await runInlineWorkflow({
+      yaml: WORKFLOW.replace('tools: []', 'tools: [read_file]'),
+      providers: scriptedResolver([textTurn('unexpected')]),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentSpentMicrocents: () => 0,
+      onStart,
+    });
+    expect(result.status).toBe('refused');
+    if (result.status === 'refused') expect(result.reason).toContain('read_file');
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['wrong type', { text: 10 }],
+    ['extra', { text: 'example', extra: 'fixture-value' }],
+  ] as const)('refuses %s inputs without announcing a run', async (_label, inputs) => {
+    const { cwd, home } = root();
+    const onStart = vi.fn();
+    const called = vi.fn();
+    const result = await runInlineWorkflow({
+      yaml: WORKFLOW.replace(
+        '  agents:',
+        '  inputs: [{name: text, type: string, required: true}]\n  agents:',
+      ),
+      inputs,
+      providers: scriptedResolver([], 'anthropic', called),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentSpentMicrocents: () => 0,
+      onStart,
+    });
+    expect(result.status).toBe('refused');
+    if (result.status === 'refused') expect(result.reason).toContain('input');
+    expect(JSON.stringify(result)).not.toContain('fixture-value');
+    expect(called).not.toHaveBeenCalled();
+    expect(onStart).not.toHaveBeenCalled();
+  });
+});
+
+function yamlBlocks(markdown: string): string[] {
+  return [...markdown.matchAll(/~~~yaml\n([\s\S]*?)~~~/gu)].map((match) => match[1] ?? '');
+}
+
+describe('the built-in workflow-authoring skill on the inline host', () => {
+  const skill = builtinSkill('workflow-authoring');
+  if (!skill) throw new Error('Missing workflow-authoring skill');
+  const examples = yamlBlocks(skill.manifest + '\n' + (skill.helpers['examples.md'] ?? ''));
+
+  it('runs every complete example with explicit input and no tool grants', async () => {
+    const ids: string[] = [];
+    for (const yaml of examples) {
+      const { cwd, home } = root();
       const result = await runInlineWorkflow({
         yaml,
-        providers: scriptedResolver([]),
+        inputs: { text: 'example topic' },
+        parentTools: [],
+        providers: scriptedResolver([textTurn('answer'), textTurn('answer'), textTurn('answer')]),
         workspaceDir: cwd,
         fsScopeTier: 'sandboxed',
         homeDir: home,
         parentSpentMicrocents: () => 0,
       });
-      expect(result.status).toBe('refused');
+      if (result.status !== 'completed') throw new Error('Expected the example to complete');
+      expect(JSON.stringify(result.outputs)).toContain('answer');
+      ids.push(result.workflowId);
     }
+    expect(ids).toEqual(['short-summary', 'short-summary', 'two-perspectives', 'triage']);
   });
+
+  it('runs the reference fragments together with a narrowed read grant', async () => {
+    const sections = yamlBlocks(skill.helpers['reference.md'] ?? '');
+    expect(sections.map((section) => section.split('\n')[0])).toEqual([
+      'inputs:',
+      'agents:',
+      'edges:',
+    ]);
+    const yaml = [
+      "schema_version: '1.0'",
+      'workflow:',
+      '  id: reference',
+      ...sections.flatMap((section) =>
+        section
+          .trimEnd()
+          .split('\n')
+          .map((line) => '  ' + line),
+      ),
+      '  nodes:',
+      '    - { id: start, type: input }',
+      "    - { id: first, type: agent, agent_ref: researcher, tools: [read_file], prompt_template: '{{inputs.text}}' }",
+      '    - { id: result, type: output }',
+    ].join('\n');
+    expect(validateGeneratedArtifact(detectAndParse(yaml, 'guide', 'guide.relavium.yaml'))).toEqual(
+      [],
+    );
+    const { cwd, home } = root();
+    const build = vi.spyOn(engineBuilder, 'buildEngine');
+    const offered: string[][] = [];
+    const result = await runInlineWorkflow({
+      yaml,
+      inputs: { text: 'fixture', count: 2, include_details: true, patch: 'example diff' },
+      parentTools: ['read_file', 'search_files', 'list_directory', 'write_file'],
+      providers: scriptedResolver([textTurn('read')], 'anthropic', (request) => {
+        offered.push(request.tools?.map((tool) => tool.name) ?? []);
+      }),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentSpentMicrocents: () => 0,
+    });
+    expect(result.status, JSON.stringify(result)).toBe('completed');
+    expect(build.mock.calls[0]?.[0]?.toolProfile).toBe('chat-read-only');
+    expect(offered).toEqual([['read_file']]);
+  });
+});
+
+it.each([
+  { reads: false, ref: false },
+  { reads: true, ref: false },
+  { reads: false, ref: true },
+  { reads: true, ref: true },
+])('keeps fixed prompts separate $reads $ref', async ({ reads, ref }) => {
+  const { cwd: path, home } = root();
+  mkdirSync(path);
+  mkdirSync(home, { mode: 0o700 });
+  const cwd = realpathSync(path);
+  for (const i of ['1', '2', '3']) writeFileSync(join(cwd, i + '.md'), 'FIXED_RAW_' + i);
+  const round: StreamChunk[] = [];
+  for (const id of ['1', '2', '3'])
+    round.push(
+      { type: 'tool_call_start', id, name: 'read_file' },
+      { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify({ path: id + '.md' }) },
+      { type: 'tool_call_end', id },
+    );
+  round.push(stop('tool_use'));
+  const yaml = WORKFLOW.replace('tools: []', reads ? 'tools: [read_file]' : 'tools: []')
+    .replace(
+      'agent_ref: reviewer }',
+      'agent_ref: reviewer, tools: ' +
+        (reads ? '[read_file]' : '[]') +
+        ", prompt_template: 'FIRST_JOB' }\n    - { id: later, type: agent, agent_ref: reviewer, prompt_template: 'SECOND_JOB " +
+        (ref ? '{{run.outputs["review"]}}' : '') +
+        "' }",
+    )
+    .replace(
+      'from: review, to: result',
+      'from: review, to: later }\n    - { from: later, to: result',
+    );
+  const requests: LlmRequest[] = [];
+  const result = await runInlineWorkflow({
+    yaml,
+    providers: scriptedResolver(
+      [...(reads ? [round] : []), textTurn('FIRST_REPORT'), textTurn('Done')],
+      'anthropic',
+      (r) => {
+        requests.push(r);
+      },
+    ),
+    workspaceDir: cwd,
+    fsScopeTier: 'sandboxed',
+    homeDir: home,
+    parentSpentMicrocents: () => 0,
+    parentTools: ['read_file'],
+  });
+  expect(result.status).toBe('completed');
+  expect(requests).toHaveLength(reads ? 3 : 2);
+  const final = requests.at(-1);
+  expect(final?.messages.map((m) => m.role)).toEqual(['user']);
+  const wire = JSON.stringify(final?.messages);
+  expect(wire).toContain('SECOND_JOB');
+  expect(wire.includes('FIRST_REPORT')).toBe(ref);
+  expect(wire).not.toContain('FIRST_JOB');
+  expect(wire).not.toContain('FIXED_RAW_');
+  if (reads) expect(JSON.stringify(requests[1]?.messages)).toContain('FIXED_RAW_3');
 });

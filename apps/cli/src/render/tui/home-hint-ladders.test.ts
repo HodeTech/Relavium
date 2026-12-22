@@ -86,28 +86,15 @@ const work =
     );
 
 describe('the landing’s hint, width by width', () => {
-  it('nothing to continue: the commands, the example, then the invitation', () => {
-    expect(ladder(landing({}), 10, 120)).toEqual([
-      [10, 58, '[/] commands · [Ctrl+C] exit (twice)'],
-      [59, 83, '[/] commands · Tab fill the example · [Ctrl+C] exit (twice)'],
-      [
-        84,
-        120,
-        '[/] commands · type a message to chat · Tab fill the example · [Ctrl+C] exit (twice)',
-      ],
-    ]);
-  });
-
-  it('no key: `Enter connect a provider` first, and it stays at every width', () => {
-    expect(ladder(landing({ keyless: true }), 10, 120)).toEqual([
-      [10, 85, 'Enter connect a provider · [/] commands · [Ctrl+C] exit (twice)'],
-      [
-        86,
-        120,
-        'Enter connect a provider · [/] commands · Tab fill the example · [Ctrl+C] exit (twice)',
-      ],
-    ]);
-  });
+  it.each([true, false])(
+    'the empty hint leaves the provider action to status (keyless=%s)',
+    (keyless) => {
+      expect(ladder(landing({ keyless }), 10, 120)).toEqual([
+        [10, 50, '[/] commands · [Ctrl+D] exit'],
+        [51, 120, '[/] commands · Tab fill the example · [Ctrl+D] exit'],
+      ]);
+    },
+  );
 
   it('something to continue and no item named: `↓ 3 need you`, then the sessions, then the runs, then the example', () => {
     expect(ladder(landing({ counts: COUNTS }), 10, 120)).toEqual([
@@ -140,23 +127,10 @@ describe('the landing’s hint, width by width', () => {
     ]);
   });
 
-  it('no key and something to continue: the call to connect comes back last, when the counts all fit', () => {
-    expect(ladder(landing({ keyless: true, counts: COUNTS }), 10, 120)).toEqual([
-      [10, 63, '[/] commands · ↓ 3 need you · [Ctrl+C] exit (twice)', '15-27'],
-      [64, 72, '[/] commands · ↓ 3 need you · 2 sessions · [Ctrl+C] exit (twice)', '15-27'],
-      [
-        73,
-        99,
-        '[/] commands · ↓ 3 need you · 2 sessions · 2 runs · [Ctrl+C] exit (twice)',
-        '15-27',
-      ],
-      [
-        100,
-        120,
-        'Enter connect a provider · [/] commands · ↓ 3 need you · 2 sessions · 2 runs · [Ctrl+C] exit (twice)',
-        '42-54',
-      ],
-    ]);
+  it('the provider action never displaces a work count', () => {
+    expect(ladder(landing({ keyless: true, counts: COUNTS }), 10, 120)).toEqual(
+      ladder(landing({ counts: COUNTS }), 10, 120),
+    );
   });
 
   it('the most urgent item named, its deadline ahead', () => {
@@ -474,12 +448,12 @@ describe('the landing’s hint, width by width', () => {
 
   it('a draft: its own keys, then the cue, and `[Ctrl+J] newline` the first to give way', () => {
     expect(ladder(landing({ draft: editor('hi'), counts: COUNTS }), 10, 120)).toEqual([
-      [10, 58, 'Enter start the chat · [Ctrl+C] exit (twice)'],
-      [59, 77, 'Enter start the chat · ↓ 3 need you · [Ctrl+C] exit (twice)', '23-35'],
+      [10, 58, 'Enter start the chat · [Ctrl+C] review draft'],
+      [59, 77, 'Enter start the chat · ↓ 3 need you · [Ctrl+C] review draft', '23-35'],
       [
         78,
         120,
-        'Enter start the chat · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] exit (twice)',
+        'Enter start the chat · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] review draft',
         '42-54',
       ],
     ]);
@@ -487,25 +461,25 @@ describe('the landing’s hint, width by width', () => {
 
   it('a draft of one character is a draft', () => {
     expect(ladder(landing({ draft: editor('x'), counts: COUNTS }), 10, 120)).toEqual([
-      [10, 58, 'Enter start the chat · [Ctrl+C] exit (twice)'],
-      [59, 77, 'Enter start the chat · ↓ 3 need you · [Ctrl+C] exit (twice)', '23-35'],
+      [10, 58, 'Enter start the chat · [Ctrl+C] review draft'],
+      [59, 77, 'Enter start the chat · ↓ 3 need you · [Ctrl+C] review draft', '23-35'],
       [
         78,
         120,
-        'Enter start the chat · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] exit (twice)',
+        'Enter start the chat · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] review draft',
         '42-54',
       ],
     ]);
   });
 
-  it('a draft of blanks is no draft: the hint of the empty prompt', () => {
+  it('a blank draft cannot be sent and still needs review', () => {
     expect(ladder(landing({ draft: editor('   '), counts: COUNTS }), 10, 120)).toEqual([
-      [10, 63, '[/] commands · ↓ 3 need you · [Ctrl+C] exit (twice)', '15-27'],
-      [64, 72, '[/] commands · ↓ 3 need you · 2 sessions · [Ctrl+C] exit (twice)', '15-27'],
+      [10, 63, '[/] commands · ↓ 3 need you · [Ctrl+C] review draft', '15-27'],
+      [64, 72, '[/] commands · ↓ 3 need you · 2 sessions · [Ctrl+C] review draft', '15-27'],
       [
         73,
         120,
-        '[/] commands · ↓ 3 need you · 2 sessions · 2 runs · [Ctrl+C] exit (twice)',
+        '[/] commands · ↓ 3 need you · 2 sessions · 2 runs · [Ctrl+C] review draft',
         '15-27',
       ],
     ]);
@@ -513,17 +487,17 @@ describe('the landing’s hint, width by width', () => {
 
   it('a draft that starts with a slash runs a command', () => {
     expect(ladder(landing({ draft: editor('/help'), counts: COUNTS }), 10, 120)).toEqual([
-      [10, 47, 'Enter run · [Ctrl+C] exit (twice)'],
-      [48, 66, 'Enter run · ↓ 3 need you · [Ctrl+C] exit (twice)', '12-24'],
-      [67, 120, 'Enter run · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] exit (twice)', '31-43'],
+      [10, 47, 'Enter run · [Ctrl+C] review draft'],
+      [48, 66, 'Enter run · ↓ 3 need you · [Ctrl+C] review draft', '12-24'],
+      [67, 120, 'Enter run · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] review draft', '31-43'],
     ]);
   });
 
   it('blanks before the slash do not make it a message', () => {
     expect(ladder(landing({ draft: editor('  /help'), counts: COUNTS }), 10, 120)).toEqual([
-      [10, 47, 'Enter run · [Ctrl+C] exit (twice)'],
-      [48, 66, 'Enter run · ↓ 3 need you · [Ctrl+C] exit (twice)', '12-24'],
-      [67, 120, 'Enter run · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] exit (twice)', '31-43'],
+      [10, 47, 'Enter run · [Ctrl+C] review draft'],
+      [48, 66, 'Enter run · ↓ 3 need you · [Ctrl+C] review draft', '12-24'],
+      [67, 120, 'Enter run · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] review draft', '31-43'],
     ]);
   });
 
@@ -531,14 +505,9 @@ describe('the landing’s hint, width by width', () => {
     expect(
       ladder(landing({ draft: editor('hi'), keyless: true, counts: COUNTS }), 10, 120),
     ).toEqual([
-      [10, 62, 'Enter connect a provider · [Ctrl+C] exit (twice)'],
-      [63, 85, 'Enter connect a provider · ↓ 3 need you · [Ctrl+C] exit (twice)', '27-39'],
-      [
-        86,
-        120,
-        'Enter connect a provider · your message is kept · ↓ 3 need you · [Ctrl+C] exit (twice)',
-        '50-62',
-      ],
+      [10, 35, '[Ctrl+C] review draft'],
+      [36, 58, '↓ 3 need you · [Ctrl+C] review draft', '0-12'],
+      [59, 120, 'your message is kept · ↓ 3 need you · [Ctrl+C] review draft', '23-35'],
     ]);
   });
 
@@ -546,78 +515,78 @@ describe('the landing’s hint, width by width', () => {
     expect(
       ladder(landing({ draft: editor('hi'), counts: COUNTS, urgent: AHEAD }), 10, 120),
     ).toEqual([
-      [10, 58, 'Enter start the chat · [Ctrl+C] exit (twice)'],
-      [59, 77, 'Enter start the chat · ↓ 3 need you · [Ctrl+C] exit (twice)', '23-35'],
+      [10, 58, 'Enter start the chat · [Ctrl+C] review draft'],
+      [59, 77, 'Enter start the chat · ↓ 3 need you · [Ctrl+C] review draft', '23-35'],
       [
         78,
         79,
-        'Enter start the chat · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] exit (twice)',
+        'Enter start the chat · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] review draft',
         '42-54',
       ],
       [
         80,
         80,
-        'Enter start the chat · ↓ relea… needs approval · 5m left · [Ctrl+C] exit (twice)',
+        'Enter start the chat · ↓ relea… needs approval · 5m left · [Ctrl+C] review draft',
         '23-56',
       ],
       [
         81,
         81,
-        'Enter start the chat · ↓ releas… needs approval · 5m left · [Ctrl+C] exit (twice)',
+        'Enter start the chat · ↓ releas… needs approval · 5m left · [Ctrl+C] review draft',
         '23-57',
       ],
       [
         82,
         82,
-        'Enter start the chat · ↓ release… needs approval · 5m left · [Ctrl+C] exit (twice)',
+        'Enter start the chat · ↓ release… needs approval · 5m left · [Ctrl+C] review draft',
         '23-58',
       ],
       [
         83,
         83,
-        'Enter start the chat · ↓ release-… needs approval · 5m left · [Ctrl+C] exit (twice)',
+        'Enter start the chat · ↓ release-… needs approval · 5m left · [Ctrl+C] review draft',
         '23-59',
       ],
       [
         84,
         84,
-        'Enter start the chat · ↓ release-n… needs approval · 5m left · [Ctrl+C] exit (twice)',
+        'Enter start the chat · ↓ release-n… needs approval · 5m left · [Ctrl+C] review draft',
         '23-60',
       ],
       [
         85,
         85,
-        'Enter start the chat · ↓ release-no… needs approval · 5m left · [Ctrl+C] exit (twice)',
+        'Enter start the chat · ↓ release-no… needs approval · 5m left · [Ctrl+C] review draft',
         '23-61',
       ],
       [
         86,
         86,
-        'Enter start the chat · ↓ release-not… needs approval · 5m left · [Ctrl+C] exit (twice)',
+        'Enter start the chat · ↓ release-not… needs approval · 5m left · [Ctrl+C] review draft',
         '23-62',
       ],
       [
         87,
         92,
-        'Enter start the chat · ↓ release-notes needs approval · 5m left · [Ctrl+C] exit (twice)',
+        'Enter start the chat · ↓ release-notes needs approval · 5m left · [Ctrl+C] review draft',
         '23-63',
       ],
       [
         93,
         102,
-        'Enter start the chat · ↓ release-notes needs approval · expires in 5m · [Ctrl+C] exit (twice)',
+        'Enter start the chat · ↓ release-notes needs approval · expires in 5m · [Ctrl+C] review draft',
         '23-69',
       ],
       [
         103,
         111,
-        'Enter start the chat · ↓ release-notes needs approval · expires in 5m · +2 more · [Ctrl+C] exit (twice)',
+        'Enter start the chat · ↓ release-notes needs approval · expires in 5m · +2 more · [Ctrl+C] review draft',
         '23-79',
       ],
       [
         112,
         120,
-        'Enter start the chat · ↓ release-notes needs approval · expires in 5m · +2 more need you · [Ctrl+C] exit (twice)',
+        'Enter start the chat · ↓ release-notes needs approval · expires in 5m · +2 more need you · [Ctrl+C] review draft',
         '23-88',
       ],
     ]);
@@ -682,8 +651,8 @@ describe('the work page’s hint, width by width', () => {
 
   it('a parked run waiting for input is focused: its card shows how to answer', () => {
     expect(ladder(work({ row: { role: 'parked', waits: 'input' } }), 10, 90)).toEqual([
-      [10, 68, '↑/↓ select · Enter show how to answer · Esc start page'],
-      [69, 90, '↑/↓ select · Enter show how to answer · type to chat · Esc start page'],
+      [10, 65, '↑/↓ select · Enter open input gate · Esc start page'],
+      [66, 90, '↑/↓ select · Enter open input gate · type to chat · Esc start page'],
     ]);
   });
 
@@ -716,8 +685,8 @@ describe('the work page’s hint, width by width', () => {
 
   it('the docked prompt with no key', () => {
     expect(ladder(work({ keyless: true }), 10, 90)).toEqual([
-      [10, 61, 'Enter connect a provider · Esc start page'],
-      [62, 90, 'Enter connect a provider · ↑ back to the list · Esc start page'],
+      [10, 49, '[/] commands · Esc start page'],
+      [50, 90, '[/] commands · ↑ back to the list · Esc start page'],
     ]);
   });
 
@@ -769,12 +738,8 @@ describe('the work page’s hint, width by width', () => {
 
   it('no key and a draft', () => {
     expect(ladder(work({ draft: editor('hi'), keyless: true }), 10, 90)).toEqual([
-      [10, 84, 'Enter connect a provider · your message is kept · Esc start page'],
-      [
-        85,
-        90,
-        'Enter connect a provider · your message is kept · ↑ back to the list · Esc start page',
-      ],
+      [10, 57, 'your message is kept · Esc start page'],
+      [58, 90, 'your message is kept · ↑ back to the list · Esc start page'],
     ]);
   });
 

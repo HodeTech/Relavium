@@ -823,12 +823,26 @@ it('copies only the escaped masked page after reveal, and never leaks raw detail
   let copied: string | undefined;
   store.bindReviewClipboard((text) => {
     copied = text;
-    return Promise.resolve(true);
+    return { kind: 'written', characters: text.length };
   });
   store.handleReviewInput('c', {});
   await vi.waitFor(() => expect(copied).toBeDefined());
   expect(copied).toContain('<MASK:');
   expect(copied).not.toMatch(/abcdefghijkl|zyxwvutsrq/);
+  await vi.waitFor(() =>
+    expect(store.getSnapshot().review?.message).toContain('Sent to terminal · paste to check'),
+  );
+  for (const [outcome, message] of [
+    [{ kind: 'too-large', base64Length: 80000, limit: 74994 }, 'Masked page too large to copy.'],
+    [{ kind: 'failed' }, 'Clipboard request failed locally.'],
+  ] as const) {
+    const current = store.getSnapshot().review;
+    if (current === undefined) throw new Error('missing review');
+    store.acknowledgeReviewFrame(current, toolReviewPage(current, 80, 24));
+    store.bindReviewClipboard(() => outcome);
+    store.handleReviewInput('c', {});
+    await vi.waitFor(() => expect(store.getSnapshot().review?.message).toBe(message));
+  }
   expect(transcriptDocument(store.getSnapshot().state.transcript)).not.toContain('file.txt');
   expect(JSON.stringify(store.getSnapshot().state)).not.toMatch(/abcdefghijkl|zyxwvutsrq/);
 });
@@ -967,15 +981,15 @@ describe('the target budget leaves room for the verb the card prints before it',
       rows.forEach((row, index) => {
         // The card strips the `target ` label and prints `<verb> <row>` first, `  <row>` after it.
         const drawn = row.slice('target '.length);
-        const title = index === 0 ? `Overwrite ${drawn}` : `  ${drawn}`;
+        const title = index === 0 ? `Replace file ${drawn}` : `  ${drawn}`;
         expect(displayWidth(title), `row ${index}`).toBeLessThanOrEqual(80 - 2);
       });
     },
   );
 
   it('marks the target shortened — and requires inspecting it — exactly when it no longer fits the title rows', () => {
-    // 80 columns: 78 drawable − 10 for `Overwrite ` − 7 for the `target ` label inside the projection, over two rows.
-    const fits = 2 * (80 - 2 - CARD_VERB_COLUMNS - 'target '.length);
+    // 80 columns: 78 drawable − 13 for `Replace file `, which replaces the internal label.
+    const fits = 2 * (80 - 2 - CARD_VERB_COLUMNS);
     const whole = toolReviewPage(stateFor('d'.repeat(fits)), 80, 24);
     expect(whole?.requiredTarget, 'a target that fits needs no extra inspection').toBeUndefined();
     const cut = toolReviewPage(stateFor('d'.repeat(fits + 1)), 80, 24);
@@ -1022,7 +1036,7 @@ it('refuses explicit copy when no source page has been acknowledged', async () =
   store.openDetails();
   store.bindReviewVisibility(() => true);
   store.handleReviewInput('', { return: true });
-  const copy = vi.fn(() => Promise.resolve(true));
+  const copy = vi.fn(() => ({ kind: 'empty' as const }));
   store.bindReviewClipboard(copy);
   store.handleReviewInput('c', {});
   await Promise.resolve();
@@ -2133,6 +2147,11 @@ describe('isAffirmativeReviewKey — only the Ctrl+Y / Ctrl+G chords are affirma
       expect(isAffirmativeReviewKey(card(), input, {}), input).toBe(false);
     expect(isAffirmativeReviewKey(card(), 'y', { ctrl: true, meta: true })).toBe(false);
     expect(isAffirmativeReviewKey(card(), 'g', { ctrl: true, meta: true })).toBe(false);
+    for (const modifier of [{ shift: true }, { hyper: true }, { super: true }, { return: true }]) {
+      for (const input of ['y', 'g']) {
+        expect(isAffirmativeReviewKey(card(), input, { ctrl: true, ...modifier })).toBe(false);
+      }
+    }
     expect(isAffirmativeReviewKey(card(), 'n', CTRL)).toBe(false);
     expect(isAffirmativeReviewKey(card(), 'r', CTRL)).toBe(false);
   });
@@ -3908,6 +3927,8 @@ describe('reviewRequiredTarget fails closed when the target cannot be drawn (ADR
     const state = stateFor(safe());
     // The target projection gets `columns - 2 - verb` columns and needs at least 32: 40 columns leaves too few.
     expect(toolReviewTarget(state, 40, 24)?.valid).toBe(false);
+    expect(toolReviewTarget(state, 46, 24)?.valid).toBe(false);
+    expect(toolReviewTarget(state, 47, 24)?.valid).toBe(true);
     expect(reviewRequiredTarget(state, 40, 24)).toEqual({
       field: 0,
       start: 0,

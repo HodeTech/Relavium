@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type { HomeSnapshot } from '../../home/home-store.js';
 import { PARKED_RUNS_MAX, type ParkedRunRow } from './home-attention.js';
+import { withoutStyles } from './harness-util.js';
 import { HomeView } from './home-view.js';
 
 afterEach(cleanup);
@@ -46,9 +47,9 @@ function hint(attention: number): string {
   const frame = view.lastFrame() ?? '';
   view.unmount();
   return (
-    frame
+    withoutStyles(frame)
       .split('\n')
-      .find((row) => row.includes('[Ctrl+C] exit'))
+      .find((row) => row.includes('[Ctrl+C] exit') || row.includes('[Ctrl+C] review draft'))
       ?.trim() ?? ''
   );
 }
@@ -56,13 +57,13 @@ function hint(attention: number): string {
 describe('page 1’s head, through the view', () => {
   it('ten attention items and eight read: the count of everything leads, the item read follows it, no `+N more`', () => {
     expect(hint(PARKED_RUNS_MAX + 2)).toBe(
-      '[/] commands · ↓ 10 need you · wf-0 needs approval · [Ctrl+C] exit (twice)',
+      '[/] commands | Down 10 need you | wf-0 needs approval | [Ctrl+C] exit (twice)',
     );
   });
 
   it('every item read: the item leads, then the others, as the maintainer wrote it', () => {
     expect(hint(PARKED_RUNS_MAX)).toBe(
-      '[/] commands · ↓ wf-0 needs approval · +7 more need you · [Ctrl+C] exit (twice)',
+      '[/] commands | Down wf-0 needs approval | +7 more need you | [Ctrl+C] exit (twice)',
     );
   });
 });

@@ -15,40 +15,34 @@ import {
 // The USD notation, the durations and the ages are `render/notation.ts`'s, with their own tests (`notation.test.ts`); what stays here is
 // the coverage qualification this module adds to an amount.
 describe('formatReportedCost — the amount is the one USD notation', () => {
-  it('shows integer micro-cents (1e-8 USD) as four fractional digits', () => {
+  it('shows integer micro-cents (1e-8 USD) as exact estimates with at least four fractional digits', () => {
     expect(
       formatReportedCost(5_000_000, { unverified: false, pendingInvocations: 0, unknownCalls: 0 }),
-    ).toBe('$0.0500');
+    ).toBe('Est. $0.0500');
     expect(
       formatReportedCost(123_456_789, {
         unverified: false,
         pendingInvocations: 0,
         unknownCalls: 0,
       }),
-    ).toBe('$1.2346');
+    ).toBe('Est. $1.23456789');
   });
 });
 
 describe('formatCostShort — coverage-qualified Home amounts', () => {
   const complete = { unverified: false, pendingInvocations: 0, unknownCalls: 0 };
-  it('calls only a verified fully priced zero free, preserving the canonical conversion', () => {
-    expect(formatCostShort(0, complete)).toBe('free');
-    expect(formatCostShort(100_000_000, complete)).toBe('$1.0000');
-    expect(formatCostShort(5_000_000, complete)).toBe('$0.0500');
-    expect(formatCostShort(0, undefined), 'USAGE_CAUSAL_VERIFIED_FREE').toBe(
-      '$0.0000 known; usage unverified',
-    );
-    expect(formatCostShort(0, { ...complete, pendingInvocations: 1 })).toBe(
-      '$0.0000 known; 1 usage pending',
-    );
-    expect(formatCostShort(0, { ...complete, unknownCalls: 2 })).toBe(
-      '$0.0000 known; usage unknown for 2 calls',
-    );
-    expect(formatCostShort(0, complete, 1)).toBe('$0.0000 known; price unknown for 1 call');
+  it('shows a numeric zero only with complete evidence', () => {
+    expect(formatCostShort(0, complete)).toBe('Est. $0.0000');
+    expect(formatCostShort(100_000_000, complete)).toBe('Est. $1.0000');
+    expect(formatCostShort(5_000_000, complete)).toBe('Est. $0.0500');
+    expect(formatCostShort(0, undefined), 'USAGE_CAUSAL_VERIFIED_FREE').toBe('usage unverified');
+    expect(formatCostShort(0, { ...complete, pendingInvocations: 1 })).toBe('1 usage pending');
+    expect(formatCostShort(0, { ...complete, unknownCalls: 2 })).toBe('usage unknown for 2 calls');
+    expect(formatCostShort(0, complete, 1)).toBe('price unknown for 1 call');
   });
   it('does not present invalid amounts as free', () => {
     for (const value of [-5, Number.NaN, Number.POSITIVE_INFINITY])
-      expect(formatCostShort(value, complete)).toBe('unavailable');
+      expect(formatCostShort(value, complete)).toBe('Cost unavailable');
   });
 });
 

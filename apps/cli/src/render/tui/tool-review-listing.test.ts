@@ -1028,7 +1028,15 @@ describe('a row is never wider than the page, measured the way the terminal meas
             for (const row of page.rows)
               expect(displayWidth(row), `${context}: ${row}`).toBeLessThanOrEqual(columns);
             expect(page.maskedRows, context).toEqual(page.rows);
-            for (const label of ['target', 'field name', 'field value'])
+            // A space at a target's wrap boundary must survive terminal
+            // trimming. Literal '<' is escaped, so this token is unambiguous.
+            for (const [index, row] of page.rows.entries()) {
+              if (page.labels[index] === 'target') expect(row.endsWith(' '), context).toBe(false);
+            }
+            expect(payload(page, 'target').replaceAll('<SP>', ' '), `${context}: target`).toBe(
+              escaped(text, numeric),
+            );
+            for (const label of ['field name', 'field value'])
               expect(payload(page, label), `${context}: ${label}`).toBe(escaped(text, numeric));
             // Each of the three fields is drawn once, whole.
             for (const [at, drawn] of timesDrawn(document, page).entries())

@@ -1,9 +1,23 @@
-import { createClient, runEvents, runMigrations, type Db, type DbClient } from '@relavium/db';
+import { logsCommand, logsFollowCommand } from './logs.js';
+import {
+  createClient,
+  createRunHistoryStore,
+  runEvents,
+  runMigrations,
+  type Db,
+  type DbClient,
+} from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { EXIT_CODES } from '../process/exit-codes.js';
 import type { GlobalOptions } from '../process/options.js';
-import { captureIo, forgeRunStatus, parseNdjson, seedRun } from '../test-support.js';
+import {
+  captureIo,
+  forgeRunStatus,
+  parseNdjson,
+  seedRun,
+  seedSnapshotRun,
+} from '../test-support.js';
 import { statusCommand, type StatusCommandDeps } from './status.js';
 
 function globalOptions(json = false): GlobalOptions {
@@ -27,6 +41,24 @@ describe('statusCommand', () => {
     return { io, global: globalOptions(json), openDb: () => ({ db, close: () => {} }) };
   }
 
+  it('prefers the measured duration over rounded history timestamps without enriching JSON', async () => {
+    await seedRun(db, { slug: 'wf', runId: 'elapsed', state: 'completed' });
+    for (const json of [false, true]) {
+      const terminal = captureIo({ TERM: 'xterm' });
+      const io = { ...terminal.io, stdinIsTty: true, stdoutIsTty: true };
+      await statusCommand(
+        { ...deps(io, json), readTerminalOutbox: () => Promise.resolve([]) },
+        { runId: 'elapsed' },
+      );
+      if (json) {
+        expect(terminal.out()).not.toContain('completedDurationMs');
+        expect(terminal.out().match(/"durationMs":\d+/gu)).toEqual(['"durationMs":5']);
+      } else {
+        expect(terminal.out()).toContain('Duration 9ms');
+        expect(terminal.out()).not.toContain('Duration 0ms');
+      }
+    }
+  });
   it('prints a forged run or step status on one line', async () => {
     await seedRun(db, { slug: 'wf', runId: 'forged-1', state: 'completed' });
     forgeRunStatus(client, 'forged-1', 'completed\u001b[2J\nforged row');
@@ -80,6 +112,14 @@ describe('statusCommand', () => {
     );
     expect(finished.out()).toContain('run done-1 — completed');
     expect(finished.out()).not.toContain('live-1');
+    expect(finished.out()).not.toContain('Usage unavailable');
+    const interactive = captureIo({ TERM: 'xterm-256color' });
+    const screen = { ...interactive.io, stdinIsTty: true, stdoutIsTty: true };
+    expect(await statusCommand({ ...deps(screen), ...noOutbox }, { runId: 'done-1' })).toBe(
+      EXIT_CODES.success,
+    );
+    expect(interactive.out()).toContain('Usage unavailable');
+    expect(interactive.out()).toContain('usage unverified');
     const active = captureIo();
     await statusCommand({ ...deps(active.io, true), ...noOutbox }, { runId: 'live-1' });
     const records = parseNdjson(active.out());
@@ -450,6 +490,212 @@ describe('statusCommand', () => {
     expect(out()).toContain('No active runs.');
   });
 
+  it('shows a parked gate as paused and preserves punctuation inside its question', async () => {
+    await seedRun(db, {
+      slug: 'demo',
+      runId: 'park',
+      state: 'paused',
+      gate: { gateId: 'gate-1', gateType: 'input', message: 'A — B · 予算' },
+    });
+    const view = () => {
+      const terminal = captureIo({ TERM: 'xterm', COLUMNS: '80', NO_COLOR: '1' });
+      const io = { ...terminal.io, stdinIsTty: true, stdoutIsTty: true };
+      return { ...terminal, io };
+    };
+    const branch = view();
+    await statusCommand(deps(branch.io), { runId: 'park' });
+    expect(branch.out()).toContain('run park - gate open');
+    expect(branch.out()).toMatch(/Human gate +waiting/u);
+    expect(branch.out()).not.toContain('--input');
+    const log = view();
+    expect(logsCommand({ runId: 'park' }, deps(log.io))).toBe(0);
+    expect(log.out()).toContain('run park - gate open');
+    const store = createRunHistoryStore(db, {
+      uuid: () => 'park-five',
+      now: () => 0,
+      workflow: { slug: 'demo', name: 'demo', definitionJson: '{}' },
+    });
+    await store.persistEvent({
+      type: 'run:paused',
+      runId: 'park',
+      timestamp: '2026-10-11T00:00:00.000Z',
+      sequenceNumber: 5,
+      pendingGateCount: 1,
+      gateIds: ['gate-1'],
+    });
+    const terminal = view();
+    await statusCommand(deps(terminal.io));
+    expect(terminal.out()).toContain('run park - paused');
+    expect(terminal.out()).toMatch(/Human gate +paused/u);
+    expect(terminal.out()).toContain('at g - "A — B · 予算"');
+    expect(terminal.out()).not.toContain('running');
+    expect(terminal.out()).toContain('--input');
+    for (const runId of [undefined, 'park']) {
+      const held = view();
+      await statusCommand(
+        {
+          ...deps(held.io),
+          readTerminalOutbox: () =>
+            Promise.resolve([
+              {
+                type: 'run:cancelled',
+                runId: 'park',
+                timestamp: '2026-10-11T01:00:00.000Z',
+                sequenceNumber: 6,
+              },
+            ]),
+        },
+        runId ? { runId } : {},
+      );
+      expect(held.out()).toContain('run park - finished');
+      expect(held.out()).toContain('Recorded usage only');
+      expect(held.out()).toContain('held in the outbox');
+      expect(held.out()).not.toMatch(
+        /--input|--reject|paused|running|waiting|Not final|pending gate/u,
+      );
+    }
+    const next = createRunHistoryStore(db, {
+      uuid: () => 'park-six',
+      now: () => 0,
+      workflow: { slug: 'demo', name: 'demo', definitionJson: '{}' },
+    });
+    await next.persistEvent({
+      type: 'node:started',
+      runId: 'park',
+      timestamp: '2026-10-11T00:01:00.000Z',
+      sequenceNumber: 6,
+      nodeType: 'transform',
+      nodeId: 'downstream',
+    });
+    for (const runId of [undefined, 'park']) {
+      const resumed = view();
+      await statusCommand(deps(resumed.io), runId ? { runId } : {});
+      expect(resumed.out()).toContain('run park - gate open');
+      expect(resumed.out()).toMatch(/Human gate +waiting/u);
+      expect(resumed.out()).not.toMatch(/--input|--reject/u);
+    }
+  });
+
+  it('keeps gates pending while a media owner holds the run and uses ASCII in the C locale', async () => {
+    const runId = await seedSnapshotRun(db, {
+      runId: 'mixed',
+      slug: 'demo',
+      definitionJson: '{}',
+      events: [
+        { type: 'node:started', nodeId: 'media', nodeType: 'agent' },
+        {
+          type: 'media_job:submitted',
+          nodeId: 'media',
+          jobId: 'job-1',
+          provider: 'openai',
+          model: 'gpt-image-1',
+          modality: 'image',
+          startedAt: '2026-10-11T00:00:00.000Z',
+          deadlineAt: '2026-10-11T00:01:00.000Z',
+        },
+        { type: 'node:started', nodeId: 'g', nodeType: 'human_in_the_loop' },
+        {
+          type: 'human_gate:paused',
+          nodeId: 'g',
+          gateId: 'g1',
+          gateType: 'approval',
+          message: 'ship?',
+        },
+        {
+          type: 'run:paused',
+          gateIds: ['g1'],
+          pendingGateCount: 1,
+          pendingMediaJobNodeIds: ['media'],
+        },
+      ],
+    });
+    for (const live of [true, false]) {
+      client.sqlite
+        .prepare("INSERT OR REPLACE INTO run_leases VALUES (?,'owner',1,?,1,1)")
+        .run(runId, live ? Date.now() + 60_000 : 1);
+      for (const mode of ['status', 'all', 'follow']) {
+        const view = captureIo({ TERM: 'xterm', LC_ALL: 'C' });
+        const context = {
+          ...deps({ ...view.io, stdinIsTty: true, stdoutIsTty: true }),
+          global: { ...globalOptions(), color: true },
+          readTerminalOutbox: () => Promise.resolve([]),
+        };
+        if (mode === 'follow') await logsFollowCommand({ runId }, context);
+        else await statusCommand(context, mode === 'all' ? {} : { runId });
+        expect(view.out()).toContain('pending gate g1');
+        if (live) {
+          expect(view.out()).not.toMatch(/--approve|--reject/u);
+          expect(view.out()).toContain('Media work is still in progress');
+        } else expect(view.out()).toContain('--approve');
+        if (mode !== 'follow') {
+          expect(view.out()).toContain('|| pending gate g1');
+          expect(view.out()).not.toContain('‖');
+        }
+      }
+    }
+  });
+
+  it('withholds stale decisions on held, unverifiable or timed-out pauses in both readers', async () => {
+    await seedRun(db, {
+      slug: 'demo',
+      runId: 'historical',
+      state: 'paused',
+      gate: { gateId: 'g1', gateType: 'approval' },
+    });
+    let number = 0;
+    const store = createRunHistoryStore(db, {
+      uuid: () => 'held-' + String(number++),
+      now: () => 0,
+      workflow: { slug: 'demo', name: 'demo', definitionJson: '{}' },
+    });
+    const args = { runId: 'historical' };
+    const envelope = { ...args, timestamp: '2026-10-11T01:00:00.000Z' };
+    await store.persistEvent({
+      ...envelope,
+      type: 'run:paused',
+      sequenceNumber: 5,
+      pendingGateCount: 1,
+      gateIds: ['g1'],
+    });
+    for (const reason of ['confirmed', 'held', 'unreadable', 'timeout']) {
+      if (reason === 'timeout')
+        await store.persistEvent({
+          ...envelope,
+          type: 'run:timeout',
+          sequenceNumber: 6,
+          timeoutMs: 1000,
+          elapsedMs: 1001,
+        });
+      const readTerminalOutbox: NonNullable<StatusCommandDeps['readTerminalOutbox']> = () => {
+        if (reason === 'unreadable') return Promise.reject(new Error('private outbox detail'));
+        return Promise.resolve(
+          reason === 'held' ? [{ ...envelope, type: 'run:cancelled', sequenceNumber: 6 }] : [],
+        );
+      };
+      for (const mode of ['status', 'follow', 'failed']) {
+        const view = captureIo({ TERM: 'xterm' });
+        const context = {
+          ...deps({ ...view.io, stdinIsTty: true, stdoutIsTty: true }),
+          readTerminalOutbox,
+        };
+        const code =
+          mode === 'status'
+            ? await statusCommand(context, args)
+            : await logsFollowCommand({ ...args, failed: mode === 'failed' }, context);
+        expect(code).toBe(0);
+        expect(view.out() + view.err()).not.toContain('private outbox detail');
+        if (reason === 'unreadable') expect(view.err()).toContain('terminal outbox unavailable');
+        if (reason === 'confirmed') expect(view.out()).toContain('--approve');
+        else {
+          expect(view.out(), reason + ' ' + mode).not.toMatch(
+            /--approve|--reject|is paused at a gate/u,
+          );
+          if (reason === 'timeout') expect(view.out()).toContain('timed out');
+          if (mode !== 'status') expect(view.out()).toContain('relavium status historical');
+        }
+      }
+    }
+  });
   it('lists active/paused runs with per-node steps and surfaces the pending gate', async () => {
     const { io, out } = captureIo();
     await seedRun(db, {

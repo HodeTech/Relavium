@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DbOpenError } from '@relavium/db';
 import Database from 'better-sqlite3';
 import { DrizzleError } from 'drizzle-orm';
+import { observeTurn } from '../diagnostics/source.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import * as preflight from './preflight.js';
 import { generatePrivateDraft, preparePrivateDraft } from './private-drafts.js';
 import type { DraftHostOptions } from './draft.js';
@@ -88,6 +90,80 @@ describe('private draft preview', () => {
     ]);
     expect(prepared.draft.notices.join(' ')).not.toContain('Summarize text only.');
   });
+
+  recordingCase(
+    'counts private draft candidates once across correction, exhaustion and truncation',
+    async () => {
+      const candidate = (
+        text: string,
+        stopReason: 'stop' | 'length' | 'content_filter' | 'error' = 'stop',
+      ) => ({
+        kind: 'completed' as const,
+        stopReason,
+        text,
+        content: [],
+        usage: { input: 1, output: 1 },
+      });
+      const request = (
+        kind: 'agent' | 'workflow',
+        generate: NonNullable<DraftHostOptions['generate']>,
+      ) =>
+        generatePrivateDraft(
+          kind,
+          'Summarize text',
+          {
+            ...options(),
+            generate,
+            route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
+          },
+          new AbortController().signal,
+        );
+      await verifyRecording(
+        [
+          'validation_failed',
+          'validation_failed',
+          'validation_failed',
+          'validation_failed',
+          'provider_filter',
+          'provider_failed',
+        ],
+        async () => {
+          const corrected = await request(
+            'agent',
+            vi
+              .fn<NonNullable<DraftHostOptions['generate']>>()
+              .mockResolvedValueOnce(candidate('PRIVATE_INVALID'))
+              .mockResolvedValueOnce(candidate(agent)),
+          );
+          expect(corrected.draft.kind).toBe('agent');
+
+          await expect(
+            request('workflow', () => Promise.resolve(candidate('PRIVATE_INVALID'))),
+          ).rejects.toThrow('in two attempts');
+
+          await expect(
+            request('agent', () => Promise.resolve(candidate('PRIVATE_PARTIAL', 'length'))),
+          ).rejects.toThrow('incomplete');
+          // Normalized failed stops have already been counted by the provider observer.
+          for (const stop of ['content_filter', 'error'] as const) {
+            await expect(
+              request('agent', () => {
+                observeTurn().onTurnFailure?.({
+                  kind: 'provider',
+                  operation: Symbol(),
+                  attempt: 1,
+                  occurrence: 1,
+                  reason: stop === 'error' ? 'unknown' : stop,
+                  delivery: 'received',
+                });
+                return Promise.resolve(candidate('PRIVATE_FILTERED', stop));
+              }),
+            ).rejects.toThrow('incomplete');
+          }
+        },
+      );
+    },
+  );
 
   it('uses only the explicit request and selected kind; correction does not echo invalid output', async () => {
     const generate = vi

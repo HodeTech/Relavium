@@ -39,7 +39,7 @@ export const SETTINGS_LANDMARKS = {
   effect: 'Granted actions are approved',
   // `/mode` (MVP-11 unit 8, OD-25): one list; the state words of the first row (the mode in force is also the startup default)
   mode: 'this chat · startup',
-  // ... and the same list with `plan` highlighted: its whole effect under the list, `Enter use in this chat` and `[s]` in the legend
+  // ... and the same list with `plan` highlighted: its whole effect under the list, `Enter use in chat` and `[s]` in the legend
   'mode-use': 'Read-only. No writes or commands',
 } as const;
 
@@ -52,11 +52,7 @@ export const SETTINGS_LEGEND_ROW: Readonly<Record<SettingsState, string | readon
   form: '←/→ effort · ↑/↓ scope · Enter apply · [Ctrl+C] close · Esc back',
   effect: '↑/↓ select · Enter apply · Esc close',
   mode: '↑/↓ select · Enter keep · Esc close',
-  // The whole legend (69 columns) is wider than a popup's row at 80 columns (66): `[s] startup` there, `[s] startup default` at 100.
-  'mode-use': [
-    '↑/↓ select · Enter use in this chat · [s] startup · Esc close',
-    '↑/↓ select · Enter use in this chat · [s] startup default · Esc close',
-  ],
+  'mode-use': '↑/↓ select · Enter use in chat · [s] save startup · Esc close',
 };
 
 /** A settings port for one cell: `/effort` over the bound model's real tiers, the tier in force `medium`, and an apply that records. */
@@ -179,9 +175,9 @@ export const settingsPopupBox = (variant: Variant, live?: PopupFrame, locked = f
 export const OPERATOR_SETTINGS_SURFACE = {
   title: 'The /settings popup shows the turn limits',
   exitKey: 'Esc',
-  landmark: 'Session turns',
-  selectedRow: 'Session turns',
-  belowFloor: /too small for this popup/iu,
+  landmark: 'Chat turns',
+  selectedRow: 'Chat turns',
+  belowFloor: /Enlarge to 80[x×]24/iu,
   popup: settingsPopupBox,
 } as const;
 
@@ -251,7 +247,7 @@ export async function driveSettings(
 
 /**
  * `/mode` typed and routed by the host: the list on the mode in force (`ask`, also the startup default), or (`mode-use`) with `plan` highlighted
- * after one `↓` once the popup has settled: its whole effect under the list and `Enter use in this chat` in the legend.
+ * after one `↓` once the popup has settled: its whole effect under the list and `Enter use in chat` in the legend.
  */
 async function driveMode(
   m: Parameters<typeof driveSettings>[0],

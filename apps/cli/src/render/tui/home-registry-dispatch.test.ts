@@ -18,6 +18,7 @@ import {
   REPL_COMMANDS_BY_NAME,
   unavailableNotice,
 } from '../../commands/repl-commands.js';
+import { showPaletteRow } from './palette-frame.js';
 import type { HomeSnapshot } from '../../home/home-store.js';
 import { createChatStore } from './chat-store.js';
 import {
@@ -201,6 +202,11 @@ describe('every command the registry places on the Home is handled by the Home�
       type(m.controller, `/${name}`);
       m.controller.handleKey('', ENTER);
       expect(m.startChat).not.toHaveBeenCalled();
+      if (name === 'permissions') {
+        expect(m.controller.getSnapshot().palette).toBeDefined();
+        expect(m.controller.getSnapshot().notice).toContain('no permission controls here');
+        return;
+      }
       expect(m.controller.getSnapshot().palette, 'the palette is closed').toBeUndefined();
       expect(outcomeOf(name, m), `/${name}`).toBeUndefined();
     },
@@ -325,12 +331,14 @@ describe('a word that is a chat’s is not the Home’s (the table has no entry 
     expect(CHAT_ONLY.filter((name) => !REPL_COMMANDS_BY_NAME.has(name))).toEqual([]);
   });
 
-  it.each(CHAT_ONLY)('/%s at the landing says it works in a chat, and opens nothing', (name) => {
+  it.each(CHAT_ONLY)('/%s at the landing gives guidance and opens nothing', (name) => {
     const m = mount({ sessions: 1 });
     paste(m.controller, `/${name}`);
     const snapshot = m.controller.getSnapshot();
     expect(snapshot.notice).toBe(
-      `/${name} works in a chat. Start one, then type it. /help lists the commands.`,
+      name === 'rename'
+        ? 'Open /resume, choose a chat and press [Ctrl+R] to rename it.'
+        : `/${name} works in a chat. Start one, then type it. /help lists the commands.`,
     );
     expect(snapshot.screen).toBeUndefined();
     expect(snapshot.nativeActionBusy).toBe(false);
@@ -361,6 +369,11 @@ describe('a word that is a chat’s is not the Home’s (the table has no entry 
       type(m.controller, name);
       m.controller.handleKey('', ENTER);
       await flush();
+      if (name === 'permissions') {
+        expect(m.controller.getSnapshot().palette).toBeDefined();
+        expect(m.lines).toEqual([]);
+        return;
+      }
       expect(m.lines, `/${name} reached the chat`).toEqual([`/${name}`]);
       expect(m.controller.getSnapshot().screen).toBeUndefined();
     },
@@ -410,11 +423,11 @@ describe('`/` then `Enter` never leaves the application, and /exit runs only on 
     expect(m.controller.getSnapshot().mode).toBe('home');
   });
 
-  it('on a Home with none, runs /run: /resume is dim and the highlight starts past it', () => {
+  it('on a Home with none, runs /run and still offers /resume', () => {
     const launchRun = vi.fn(() => Promise.resolve('The launch ran.'));
     const m = mount({ sessions: 0, extra: { launchRun } });
     m.controller.handleKey('/', {});
-    expect(m.controller.getSnapshot().palette?.state.index).toBe(1);
+    expect(m.controller.getSnapshot().palette?.state.index).toBe(0);
     m.controller.handleKey('', ENTER);
     expect(launchRun).toHaveBeenCalledOnce();
     expect(m.onExit).not.toHaveBeenCalled();
@@ -456,6 +469,8 @@ describe('`/` then `Enter` never leaves the application, and /exit runs only on 
     for (let step = 0; step < 40; step += 1) m.controller.handleKey('', DOWN);
     const { palette } = m.controller.getSnapshot();
     expect(palette?.list.rows[palette.state.index]?.command.name).toBe('exit');
+    if (!palette) throw new Error('No palette');
+    showPaletteRow(palette.state, palette.list, () => true);
     expect(m.onExit, 'the highlight alone runs nothing').not.toHaveBeenCalled();
     m.controller.handleKey('', ENTER);
     expect(m.onExit).toHaveBeenCalledOnce();
@@ -474,6 +489,8 @@ describe('`/` then `Enter` never leaves the application, and /exit runs only on 
     for (let step = 0; step < 40; step += 1) m.controller.handleKey('', UP);
     const { palette } = m.controller.getSnapshot();
     expect(palette?.list.rows[palette.state.index]?.command.name).toBe('exit');
+    if (!palette) throw new Error('No palette');
+    showPaletteRow(palette.state, palette.list, () => true);
     expect(m.lines, 'the highlight alone sends nothing').toEqual([]);
     m.controller.handleKey('', ENTER);
     await flush();
@@ -503,7 +520,7 @@ describe('a row that cannot act says why and runs nothing', () => {
     expect(m.onExit).not.toHaveBeenCalled();
   });
 
-  it('/resume with nothing to resume is dim in the same way, and its picker is never opened', async () => {
+  it('a deliberate /resume can search other folders when this one has no sessions', async () => {
     const pickSession = vi.fn(() => Promise.resolve(undefined));
     const m = mount({
       sessions: 0,
@@ -513,11 +530,8 @@ describe('a row that cannot act says why and runs nothing', () => {
     type(m.controller, 'resume');
     m.controller.handleKey('', ENTER);
     await flush();
-    expect(m.controller.getSnapshot().notice).toBe(
-      unavailableNotice('resume', 'nothing to resume'),
-    );
-    expect(m.controller.getSnapshot().palette).toBeDefined();
-    expect(pickSession).not.toHaveBeenCalled();
+    expect(m.controller.getSnapshot().palette).toBeUndefined();
+    expect(pickSession).toHaveBeenCalledTimes(1);
   });
 
   it('keeps working after the reason: Esc closes the palette and the Home is as it was', () => {

@@ -11,10 +11,18 @@ import { buildMediaPruneArgs } from './media-input.js';
 import { buildPermissionsRevokeArgs } from './permissions-input.js';
 import type { DispatchCommand } from './input.js';
 import { CliError } from '../process/cli-error.js';
-import { isInteractiveTerminal } from '../process/output-mode.js';
+import { EXIT_CODES } from '../process/exit-codes.js';
+import { eligible } from '../diagnostics/entry.js';
+import { admitScreen } from '../process/terminal-display.js';
 
 /** Fixed module edges only; command/model/user strings never become import paths. */
 const loadRuntime = () => import('./dispatch.js');
+export async function runDiagnosticWorker() {
+  return (await import('../diagnostics/runtime.js')).runDiagnosticWorker();
+}
+export async function runTitleAccountant() {
+  return (await loadRuntime()).runTitleAccountant();
+}
 const RUNTIME_IDS = Object.freeze([
   'init',
   'run',
@@ -49,15 +57,7 @@ for (const id of RUNTIME_IDS) {
   routes.set(id, async (_id, input, ctx) => {
     let runtime: Awaited<ReturnType<typeof loadRuntime>>;
     try {
-      if (
-        (id === 'chat' || id === 'chat-resume') &&
-        isInteractiveTerminal({
-          stdinIsTty: ctx.io.stdinIsTty,
-          stdoutIsTty: ctx.io.stdoutIsTty,
-          env: ctx.io.env,
-          json: ctx.global.json,
-        })
-      ) {
+      if (ctx.global.terminal !== undefined) {
         await ctx.io.prepareRenderer?.();
         if (ctx.invocation?.registry.termination !== undefined) return 0;
       }
@@ -66,7 +66,13 @@ for (const id of RUNTIME_IDS) {
       throw new CliError('cli_internal', '', { cause });
     }
     if (ctx.invocation?.registry.termination !== undefined) return 0;
-    return runtime.executeCommand(id, input, ctx);
+    const execute = () =>
+      ctx.invocation?.registry.termination === undefined
+        ? runtime.executeCommand(id, input, ctx)
+        : Promise.resolve(EXIT_CODES.success);
+    // Pricing must seed before this import. For unpriced commands even
+    // the diagnostic presence check follows successful runtime admission.
+    return !PRICED_IDS.has(id) && ctx.invocation ? eligible(ctx.invocation, execute) : execute();
   });
 }
 routes.set('media.prune-temporaries', async (_id, input, ctx) => {
@@ -87,7 +93,7 @@ routes.set('models.explain', async (_id, input, ctx) => {
   return modelExplainCommand(input, ctx);
 });
 routes.set('models.add', async (_id, input, ctx) => {
-  const { addManualModelCommand } = await import('./provider-manual.js');
+  const { addManualModelCommand } = await import('./provider-commands.js');
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return addManualModelCommand(input, ctx);
 });
@@ -99,27 +105,27 @@ for (const { action } of MODEL_PREFERENCE_COMMANDS) {
   });
 }
 routes.set('mcp.test', async (_id, input, ctx) => {
-  const { mcpTestCommand } = await import('./mcp-test.js');
+  const { mcpTestCommand } = await import('./mcp-commands.js');
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return mcpTestCommand(input, ctx);
 });
 for (const action of MCP_ATTACHMENT_ACTIONS) {
   routes.set('mcp.' + action, async (_id, input, ctx) => {
-    const { mcpAttachmentCommand } = await import('./mcp-attachment.js');
+    const { mcpAttachmentCommand } = await import('./mcp-commands.js');
     if (ctx.invocation?.registry.termination !== undefined) return 0;
     return mcpAttachmentCommand(action, input, ctx);
   });
 }
 for (const action of MCP_SECRET_ACTIONS) {
   routes.set('mcp.' + action, async (_id, input, ctx) => {
-    const { mcpSecretCommand } = await import('./mcp-secret.js');
+    const { mcpSecretCommand } = await import('./mcp-commands.js');
     if (ctx.invocation?.registry.termination !== undefined) return 0;
     return mcpSecretCommand(action, input, ctx);
   });
 }
 for (const { action } of MCP_REGISTRATION_ACTIONS) {
   routes.set('mcp.' + action, async (_id, input, ctx) => {
-    const { mcpRegistrationCommand } = await import('./mcp-registration.js');
+    const { mcpRegistrationCommand } = await import('./mcp-commands.js');
     if (ctx.invocation?.registry.termination !== undefined) return 0;
     return mcpRegistrationCommand(action, input, ctx);
   });
@@ -133,13 +139,13 @@ for (const { action } of CATALOG_COMMANDS) {
 }
 for (const operation of PROVIDER_LIFECYCLE_COMMANDS) {
   routes.set('provider.' + operation.action, async (_id, input, ctx) => {
-    const { providerLifecycleCommand } = await import('./provider-lifecycle.js');
+    const { providerLifecycleCommand } = await import('./provider-account-commands.js');
     if (ctx.invocation?.registry.termination !== undefined) return 0;
     return providerLifecycleCommand(operation, input, ctx);
   });
 }
 routes.set('provider.checks', async (_id, input, ctx) => {
-  const { providerChecksCommand } = await import('./provider-checks.js');
+  const { providerChecksCommand } = await import('./provider-commands.js');
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return providerChecksCommand(input, ctx);
 });
@@ -169,7 +175,7 @@ routes.set('provider.export', async (_id, input, ctx) => {
   return providerExportDraftCommand(input, ctx);
 });
 routes.set('provider.rebind', async (_id, input, ctx) => {
-  const { providerRebindCommand } = await import('./provider-rebind.js');
+  const { providerRebindCommand } = await import('./provider-account-commands.js');
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return providerRebindCommand(input, ctx);
 });
@@ -216,8 +222,18 @@ export const executeLazyCommand: DispatchCommand = async (id, input, ctx) => {
       '--allow-fs-root applies only to Home, chat, chat-resume and agent run.',
     );
   }
-  if (PRICED_IDS.has(id) && !(id === 'agent.run' && typeof input.options['fixture'] === 'string'))
-    await ctx.invocation?.seedFileCatalogOnce();
-  if (ctx.invocation?.registry.termination !== undefined) return 0;
-  return route(id, input, ctx);
+  if ((id === 'chat' && input.options['print'] === undefined) || id === 'chat-resume') {
+    const global = admitScreen(ctx.io, ctx.global);
+    if (global === undefined) return EXIT_CODES.invalidInvocation;
+    ctx = { ...ctx, global };
+  }
+  const execute = async () => {
+    if (PRICED_IDS.has(id) && !(id === 'agent.run' && typeof input.options['fixture'] === 'string'))
+      await ctx.invocation?.seedFileCatalogOnce();
+    if (ctx.invocation?.registry.termination !== undefined) return EXIT_CODES.success;
+    return route(id, input, ctx);
+  };
+  return ctx.invocation && (PRICED_IDS.has(id) || !RUNTIME_IDS.includes(id))
+    ? eligible(ctx.invocation, execute)
+    : execute();
 };

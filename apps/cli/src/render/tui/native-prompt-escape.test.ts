@@ -48,6 +48,63 @@ function fixture() {
   return channel;
 }
 
+describe.each(['text', 'password'] as const)('%s field editing', (kind) => {
+  it('moves over graphemes and inserts composed text at the caret', async () => {
+    const { ui, flow } = fixture();
+    const field = flow[kind]({ message: 'Value' });
+    ui.input('o\u0308界🍉', { ...none });
+    ui.input('', { ...none, leftArrow: true });
+    ui.input('', { ...none, delete: true });
+    ui.input('', { ...none, home: true });
+    ui.input('', { ...none, rightArrow: true });
+    ui.input('', { ...none, backspace: true });
+    ui.paste('çe');
+    ui.input('', { ...none, end: true });
+    ui.input('が', none);
+    for (const key of [{ meta: true }, { meta: true, ctrl: true }, { meta: true, return: true }]) {
+      ui.input('k', { ...none, ...key });
+    }
+    expect(ui.getSnapshot().kind).toBe(kind);
+    ui.input('', enter);
+    expect(await field).toBe('çe界が');
+  });
+  it.each(['\ud800', 'a\r\nb', 'a\u00a0b', 'a\u3000b', 'ok\u0002x', 'a'.repeat(4097)])(
+    'refuses the whole paste and remembers the error across movement (%#)',
+    async (value) => {
+      const { ui, flow } = fixture();
+      const field = flow[kind]({ message: 'Value' });
+      ui.input('fixture', none);
+      ui.paste(value);
+      const before = ui.getSnapshot();
+      expect(before.error).toBeTruthy();
+      ui.input('', { ...none, home: true });
+      ui.input('', enter);
+      expect(ui.getSnapshot().error).toBe(before.error);
+      expect(ui.getSnapshot().display).toBe(kind === 'text' ? 'fixture' : '•'.repeat(7));
+      ui.input('', { ...none, delete: true });
+      ui.paste('F');
+      ui.input('', enter);
+      expect(await field).toBe('Fixture');
+    },
+  );
+});
+it('keeps only a bounded relative mask when editing a long value', async () => {
+  const { ui, flow } = fixture();
+  const field = flow.password({ message: 'Value' });
+  ui.paste('ab'.repeat(53));
+  expect(ui.getSnapshot()).toMatchObject({ display: '•'.repeat(32), fieldCursor: 32 });
+  for (let i = 0; i < 40; i++) ui.input('', { ...none, leftArrow: true });
+  const middle = ui.getSnapshot();
+  expect(middle.fieldCursor).toBe(16);
+  expect(JSON.stringify(middle)).not.toContain('abab');
+  ui.input('', { ...none, delete: true });
+  ui.paste('C');
+  ui.input('', { ...none, home: true });
+  expect(ui.getSnapshot().fieldCursor).toBe(0);
+  ui.input('', enter);
+  expect(await field).toBe('ab'.repeat(33) + 'Cb' + 'ab'.repeat(19));
+});
+
 describe('escape: back', () => {
   it('Esc settles the prompt as BACK and leaves the flow open for the next step', async () => {
     const { ui, flow } = fixture();
@@ -89,11 +146,10 @@ describe('escape: back', () => {
     expect(await flow.password({ message: 'Again', escape: 'back' })).toBe(NATIVE_PROMPT_CANCEL);
   });
 
-  it('only a lone Esc steps back: a forwarded Ctrl+C, a raw ETX, a meta chord and an Esc stuck to other bytes leave', async () => {
+  it('only a lone Esc steps back: a forwarded Ctrl+C, a raw ETX and an Esc stuck to other bytes leave', async () => {
     const forms: Array<[string, Key]> = [
       ['\x1b', { ...none, ctrl: true }], // how a host forwards a Ctrl+C it could not deliver
       ['\x03', none],
-      ['x', { ...none, meta: true }],
       ['\x1bsecret-suffix', none],
     ];
     for (const [input, key] of forms) {
@@ -243,8 +299,8 @@ describe('the sentence a refused paste leaves names the keys that work, and each
       const edited = fixture();
       const field = edited.flow.text({ message: 'Name' });
       edited.ui.paste(text);
-      expect(edited.ui.getSnapshot().error).toBe(`${reason} · Backspace edit · Esc close`);
-      // Backspace is the one key that takes the refusal away, and typing resumes where it left off.
+      expect(edited.ui.getSnapshot().error).toBe(`${reason} · Backspace / Delete edit · Esc close`);
+      // Backspace removes a character and takes the refusal away, and typing resumes where it left off.
       edited.ui.input('', backspace);
       expect(edited.ui.getSnapshot().error).toBe('');
       edited.ui.paste('ok');
@@ -266,7 +322,7 @@ describe('the sentence a refused paste leaves names the keys that work, and each
       const field = stepped.flow.password({ message: 'Token', escape: 'back' });
       stepped.ui.paste(text);
       expect(stepped.ui.getSnapshot().error).toBe(
-        `${reason} · Backspace edit · Esc back · [Ctrl+C] close`,
+        `${reason === 'Input is too long' ? reason : 'Use one line without special spaces or controls.'} · Backspace / Delete edit · Esc back · [Ctrl+C] close`,
       );
       stepped.ui.input('', esc);
       expect(await field).toBe(NATIVE_PROMPT_BACK);

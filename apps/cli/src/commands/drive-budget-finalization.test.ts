@@ -459,8 +459,8 @@ for (const rendererMode of ['custom', 'custom-no-barrier', 'actual-ink'] as cons
                         finalizeEnter.release();
                         await finalizeRelease.promise;
                       },
-                      finalize: async (beforeSummary?: () => Promise<void>) => {
-                        if (rendererMode !== 'custom-no-barrier') await beforeSummary?.();
+                      finalize: async () => {
+                        if (rendererMode !== 'custom-no-barrier') await finalizeRelease.promise;
                         order.push('finalized');
                       },
                     },

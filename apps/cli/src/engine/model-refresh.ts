@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { createHmac, randomBytes } from 'node:crypto';
 import type {
   ModelCatalogLiveModel,
@@ -127,6 +128,8 @@ export interface RefreshCatalogStore extends Partial<
 }
 
 export interface ModelRefreshDeps {
+  /** Invoked only for an admitted blocking account listing. */
+  readonly beforeListing?: () => void;
   readonly accountOwner?: object;
   /** Original invocation's transitive SDK/transport work; never part of catalog data. */
   readonly invocationOptions?: LlmInvocationOptions;
@@ -530,6 +533,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
               },
             };
       let listings: ModelListing[];
+      deps.beforeListing?.();
       try {
         listings = await adapter.listModels(key, signal, ownedOptions);
       } catch (cause) {
@@ -651,6 +655,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       try {
         registration = deps.providerStore.get(id);
       } catch (cause) {
+        incident('storage_failed');
         deps.onHostFailure?.(cause);
         deps.assertAdmitting?.();
         results.push({
@@ -688,8 +693,27 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
             ]),
             signal,
             candidates.length === 1,
-            (active, waited) =>
-              refreshOne(id, credential, registration, active, waited || offset > 0),
+            async (active, waited) => {
+              try {
+                const result = await refreshOne(
+                  id,
+                  credential,
+                  registration,
+                  active,
+                  waited || offset > 0,
+                );
+                if (
+                  !active.aborted &&
+                  result.status === 'failed' &&
+                  result.reason !== 'connection-changed'
+                )
+                  incident('discovery_failed');
+                return result;
+              } catch (error) {
+                if (!active.aborted) incident('discovery_failed');
+                throw error;
+              }
+            },
           ),
         ),
       );
@@ -723,6 +747,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       throw cause;
     }
     const stale: BuiltInProviderId[] = [];
+    let cacheFailure: { cause: unknown } | undefined;
     for (const id of candidates) {
       deps.assertAdmitting?.();
       // Only a CONNECTED provider can be refreshed — an unconnected one is never "stale" (nothing to fetch).
@@ -735,37 +760,45 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
         continue;
       }
       deps.assertAdmitting?.();
-      const record = deps.providerStore.get(id);
-      const { source, key } = credential;
-      const revision = publishedRevision(source, id, record);
-      const refreshedAt =
-        record === undefined
-          ? undefined
-          : revision !== undefined
-            ? observedBinding(id, record, revision, key)
-              ? deps.catalogStore.keychainCheckedAt?.(record.id, revision)
-              : undefined
-            : source === 'injected'
-              ? deps.catalogStore.providerRefreshedAt(record.id)
-              : undefined;
-      // Freshest of the successful-row stamp AND the last-attempt stamp: a provider that FAILED (no row written)
-      // or returned `[]` (all live rows deactivated) has no `refreshedAt`, but IS bounded by its attempt stamp
-      // (FIX 3 / ADR-0064 §5c) — so it is not re-egressed within the TTL despite `providerRefreshedAt` being
-      // undefined. A never-attempted, never-refreshed provider stays stale (both undefined).
-      const attempt = lastAttempt.get(id);
-      const sameBinding =
-        attempt?.source === source &&
-        (source === 'injected' || attempt.tag === tag(key, source, record)) &&
-        !attempt.changed &&
-        attempt.revision === (record?.nativeBindingRevision ?? 0) &&
-        attempt.registrationId === record?.id;
-      const newest =
-        attempt === undefined || sameBinding ? maxDefined(refreshedAt, attempt?.at) : undefined;
-      if (newest === undefined || now - newest >= TTL_MS) {
-        stale.push(id);
+      try {
+        const record = deps.providerStore.get(id);
+        const { source, key } = credential;
+        const revision = publishedRevision(source, id, record);
+        const refreshedAt =
+          record === undefined
+            ? undefined
+            : revision !== undefined
+              ? observedBinding(id, record, revision, key)
+                ? deps.catalogStore.keychainCheckedAt?.(record.id, revision)
+                : undefined
+              : source === 'injected'
+                ? deps.catalogStore.providerRefreshedAt(record.id)
+                : undefined;
+        // Freshest of the successful-row stamp AND the last-attempt stamp: a provider that FAILED (no row written)
+        // or returned `[]` (all live rows deactivated) has no `refreshedAt`, but IS bounded by its attempt stamp
+        // (FIX 3 / ADR-0064 §5c) — so it is not re-egressed within the TTL despite `providerRefreshedAt` being
+        // undefined. A never-attempted, never-refreshed provider stays stale (both undefined).
+        const attempt = lastAttempt.get(id);
+        const sameBinding =
+          attempt?.source === source &&
+          (source === 'injected' || attempt.tag === tag(key, source, record)) &&
+          !attempt.changed &&
+          attempt.revision === (record?.nativeBindingRevision ?? 0) &&
+          attempt.registrationId === record?.id;
+        const newest =
+          attempt === undefined || sameBinding ? maxDefined(refreshedAt, attempt?.at) : undefined;
+        if (newest === undefined || now - newest >= TTL_MS) {
+          stale.push(id);
+        }
+      } catch (cause) {
+        // A freshness read is optional. Never treat an unreadable binding
+        // as permission to refresh or fail the owner's active session.
+        if (!cacheFailure) incident('storage_failed');
+        cacheFailure ??= { cause };
       }
     }
     if (stale.length === 0) {
+      if (cacheFailure) throw cacheFailure.cause;
       return undefined;
     }
     return refresh({

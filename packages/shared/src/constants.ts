@@ -176,23 +176,29 @@ const REQUEST_NOTICES = /* @__PURE__ */ Object.freeze({
 });
 
 /** Only these host-authored diagnostics can explain an HTTP refusal alongside unresolved spend. */
-function refusalNotices() {
-  const CHARGE_REVIEW = ' The charge remains unconfirmed. Check the account before retrying.';
+function refusalNotices(suffix: string) {
   return Object.freeze({
-    invalid_key: PROVIDER_KEY_REJECTED + CHARGE_REVIEW,
-    400: REQUEST_NOTICES[400] + CHARGE_REVIEW,
-    409: REQUEST_NOTICES[409] + CHARGE_REVIEW,
-    413: REQUEST_NOTICES[413] + CHARGE_REVIEW,
-    422: REQUEST_NOTICES[422] + CHARGE_REVIEW,
-    401: 'Check the credential for this provider.' + CHARGE_REVIEW,
-    402: 'Check the provider balance, account credits and usage limit.' + CHARGE_REVIEW,
-    403: 'Check the account permissions for this model.' + CHARGE_REVIEW,
-    404: 'Check the model ID and provider endpoint.' + CHARGE_REVIEW,
+    invalid_key: PROVIDER_KEY_REJECTED + suffix,
+    400: REQUEST_NOTICES[400] + suffix,
+    409: REQUEST_NOTICES[409] + suffix,
+    413: REQUEST_NOTICES[413] + suffix,
+    422: REQUEST_NOTICES[422] + suffix,
+    401: 'Check the credential for this provider.' + suffix,
+    402: 'Check the provider balance, account credits and usage limit.' + suffix,
+    403: 'Check the account permissions for this model.' + suffix,
+    404: 'Check the model ID and provider endpoint.' + suffix,
   });
 }
 
 // Allow consumers such as the published catalog validator to omit chat diagnostics.
-export const SCOPED_REFUSAL_NOTICE = /* @__PURE__ */ refusalNotices();
+export const SCOPED_REFUSAL_NOTICE = /* @__PURE__ */ refusalNotices(
+  ' The charge remains unconfirmed. Check the account before retrying.',
+);
+export const NO_CHARGE_REFUSAL_NOTICE = /* @__PURE__ */ refusalNotices(
+  ' No-charge route. No amount reserved.',
+);
+export const NO_CHARGE_UNCONFIRMED =
+  'Request outcome unconfirmed. No-charge route. No amount reserved.';
 
 /** Static request diagnostics. Neither the response body nor a provider-supplied field name is safe to display. */
 export function providerRequestNotice(value: number | string | undefined): string | undefined {
@@ -221,6 +227,10 @@ export const RESPONSE_PROTOCOL_NOTICES = /* @__PURE__ */ Object.freeze({
   afterCompletion: 'The provider sent an event after completing the response.',
   textMismatch: 'The provider text disagrees with its completed response.',
   malformed: 'The provider returned malformed response data.',
+  unknownTool: 'The provider returned an unknown or duplicate tool call.',
+  toolShape: 'Tool arguments must be an object.',
+  toolFinish: 'The provider returned a tool call with a different finish reason.',
+  toolResult: 'The provider returned an unsupported tool result.',
   missingTool: 'The provider omitted the requested tool call.',
   missingFinish: 'The provider omitted the finish reason.',
   chatIdentity: 'The provider returned an unverified Chat Completions response.',
@@ -231,8 +241,16 @@ export function responseProtocolNotice(message: string | undefined): string | un
   return Object.values(RESPONSE_PROTOCOL_NOTICES).find((notice) => notice === message);
 }
 
+export function noChargeNotice(message: string | undefined): string | undefined {
+  if (message === NO_CHARGE_UNCONFIRMED) return message;
+  return Object.values(NO_CHARGE_REFUSAL_NOTICE).find((notice) => notice === message);
+}
+
 export function scopedRefusalNotice(message: string | undefined): string | undefined {
-  return Object.values(SCOPED_REFUSAL_NOTICE).find((notice) => notice === message);
+  return (
+    noChargeNotice(message) ??
+    Object.values(SCOPED_REFUSAL_NOTICE).find((notice) => notice === message)
+  );
 }
 
 /**

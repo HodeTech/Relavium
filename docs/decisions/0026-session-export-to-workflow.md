@@ -122,3 +122,5 @@ as PR #94 (`ab08209e`). The [merge checkpoint](../roadmap/phases/phase-2.5.5-har
 joins final reviewed source `4cdfe011`, review scopes, execution evidence and preserved
 limits. Earlier pending/unmerged notes are historical; this landing adds no decision,
 future feature, deferral or claim of merge-commit execution.
+
+> Refined 2026-12-18 by [ADR-0245](0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md). Only a person's separable instruction can become a workflow step. The same origin rules apply to embedded history and inherited grants.

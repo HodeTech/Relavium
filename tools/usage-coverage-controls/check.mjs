@@ -521,9 +521,12 @@ try {
   if (requested.length === 0) {
     const permanent = { id: 'permanent-native-and-scale', files: permanentFiles };
     const graph = sourceVariant(permanent);
-    // Real permission admission on macOS loads the same verified addon from the isolated tree.
+    // The permanent logs cohort publishes a private recording on both
+    // Unix hosts. Verify and copy the exact addon into the isolated graph.
     const nativeCapture =
-      process.platform === 'darwin' ? captureCausalNativeAssets(repository, graph) : undefined;
+      process.platform === 'darwin' || process.platform === 'linux'
+        ? captureCausalNativeAssets(repository, graph)
+        : undefined;
     summary.permanent = await runPhase(permanent, graph, 'fixed', nativeCapture);
     assertPermanentWorkload(summary.permanent);
     assert.deepEqual(

@@ -22,7 +22,8 @@ import type { GlobalConfig, ProjectConfig } from '@relavium/shared';
 import { parse as parseToml } from 'smol-toml';
 import { z, ZodError, type ZodIssue, type ZodType } from 'zod';
 
-import { ConfigError, OperatorConfigError } from './errors.js';
+import { CliError } from '../process/cli-error.js';
+import { budgetAdmissionError, ConfigError, OperatorConfigError } from './errors.js';
 import { findProjectConfigDir, globalConfigDir } from './paths.js';
 import { resolveConfig, type ResolvedConfig } from './resolve.js';
 import { assertProjectArtifactPath } from './project-directory.js';
@@ -286,7 +287,14 @@ export function loadChatConfig(
   options: LoadConfigOptions,
   observer?: ChatGlobalObserver,
 ): LoadedConfig {
+  // Child ceilings are bound at construction, before the next foreground budget read.
   return resolveLayers(options, observer ?? 'initial');
+}
+
+// Preserve the pinned operator selection and chat's distinction between
+// absence and broken links. Apply it to project discovery as well (ADR-0233).
+export function loadChatBudgetConfig(options: LoadConfigOptions): LoadedConfig {
+  return loadChatConfig(options);
 }
 
 export function unreadableChatPolicy(): ConfigError {
@@ -441,7 +449,21 @@ function resolveLayers(
         })
       : readChatGlobal(globalFile, options.configPath === undefined, chat, globalFile === standard);
 
-  const { projectConfigDir, workspace, project } = loadRepositoryConfig(options.cwd, home);
+  let projectConfigDir: string | undefined;
+  try {
+    projectConfigDir = findProjectConfigDir(
+      options.cwd,
+      home,
+      Number.POSITIVE_INFINITY,
+      chat === undefined ? undefined : 'verify-budget',
+    );
+  } catch (cause) {
+    if (chat === undefined || !(cause instanceof CliError)) throw cause;
+    // Preserve the path-free budget refusal even when discovery blocks startup
+    // before a one-shot command has a turn or a stream to report it on.
+    throw budgetAdmissionError('Cannot verify the token budget. ' + cause.message);
+  }
+  const { workspace, project } = readRepositoryLayers(projectConfigDir, home);
 
   return {
     cwd: options.cwd,
@@ -458,8 +480,14 @@ function resolveLayers(
 }
 
 /** Read repository layers for config resolution and prospective preference writes. */
-export function loadRepositoryConfig(cwd: string, home: string) {
-  const projectConfigDir = findProjectConfigDir(cwd, home);
+export function loadRepositoryConfig(cwd: string, home: string, policy?: 'verify-budget') {
+  return readRepositoryLayers(
+    findProjectConfigDir(cwd, home, Number.POSITIVE_INFINITY, policy),
+    home,
+  );
+}
+
+function readRepositoryLayers(projectConfigDir: string | undefined, home: string) {
   if (projectConfigDir === undefined)
     return { projectConfigDir, workspace: undefined, project: undefined };
   const read = (name: string): ProjectConfig | undefined =>

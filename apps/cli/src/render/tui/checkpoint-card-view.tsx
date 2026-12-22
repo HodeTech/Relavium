@@ -1,5 +1,8 @@
+import { withRowKeys } from './row-keys.js';
+import { ROLE_COLOUR } from './display-colours.js';
+import { DecisionLegend } from './decision-legend.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import {
   useEffect,
   useLayoutEffect,
@@ -19,7 +22,8 @@ import {
   reviewTerminalFits,
   TERMINAL_TOO_SMALL_TEXT,
 } from './measured-frame-acknowledgement.js';
-import { colorProps, dimProps } from './projection.js';
+import { colorProps } from './projection.js';
+import { useInlineDecision } from './inline-decision.js';
 import { useWaitClock, type WaitClockForm } from './wait-clock.js';
 
 /**
@@ -41,12 +45,14 @@ export function CheckpointCardHost(
   }>,
 ): ReactElement | null {
   const snapshot = useSyncExternalStore(props.store.subscribe, props.store.getSnapshot);
+  const plain = usePlainGlyphs(props.color !== false);
   const card = snapshot.checkpoint;
   // The wait clock: this host's display value, in no snapshot and read by no guard (ADR-0147 §2).
   const clock = useWaitClock(
     card === undefined ? undefined : snapshot.state.approvalSinceMs,
     props.waitClock,
   );
+  useInlineDecision(props.waitClock, clock, card, 'Continue this turn?', 0, props.hasCustody);
   // The lockout as the card draws it (`(wait)`): the store's display value, one repaint when it opens; the frame's identity does not change.
   const locked = useSyncExternalStore(
     props.store.answerLock.subscribe,
@@ -110,29 +116,36 @@ export function CheckpointCardHost(
           CHECKPOINT_STOP,
           props.size.cols,
           displayWidth,
+          true,
         ).join('\n')}
       </Text>
     );
   if (blocked === shown)
     return (
       <Text>
-        {legend([{ text: 'Checkpoint unavailable — enlarge the terminal' }], CHECKPOINT_STOP)}
+        {legend(
+          [
+            {
+              text: plain
+                ? 'Checkpoint unavailable - enlarge the terminal'
+                : 'Checkpoint unavailable — enlarge the terminal',
+            },
+          ],
+          CHECKPOINT_STOP,
+          plain,
+        )}
       </Text>
     );
   const color = props.color === true;
-  const view = withGlyphForm(props.color === false, () =>
-    projectCheckpointCard(card, props.size.cols, locked),
-  );
+  const view = withGlyphForm(plain, () => projectCheckpointCard(card, props.size.cols, locked));
   return (
     <Box ref={ref} flexDirection="column" flexShrink={0}>
-      <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
-        {withGlyphForm(props.color === false, () => checkpointRule(props.size.cols, clock))}
+      <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
+        {withGlyphForm(plain, () => checkpointRule(props.size.cols, clock))}
       </Text>
       <Text wrap="truncate-end">{view.fact}</Text>
-      {view.keys.map((row, index) => (
-        <Text key={`keys-${String(index)}`} {...dimProps(color)} wrap="truncate-end">
-          {row}
-        </Text>
+      {withRowKeys(view.keyRows, (row) => row.text).map(({ row, key }) => (
+        <DecisionLegend key={key} row={row} color={color} />
       ))}
     </Box>
   );

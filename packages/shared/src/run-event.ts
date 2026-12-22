@@ -1,4 +1,6 @@
 import { z } from 'zod';
+
+import { ChatTitlePurposeSchema } from './chat-title.js';
 import { MAX_MODEL_FALLBACKS, ProviderSchema } from './agent.js';
 import {
   UsageCoverageSchema,
@@ -13,7 +15,6 @@ import {
   AllowanceQuoteResultSchema,
   BudgetMicrocentsSchema,
 } from './budget-authorization.js';
-
 import { nonEmptyString, nonNegativeInt, positiveInt, preservingUnknownRecord } from './common.js';
 import {
   ENGINE_NODE_TYPES,
@@ -21,6 +22,7 @@ import {
   EXECUTION_MODES,
   FS_SCOPE_TIERS,
   MEDIA_BILLED_MODALITIES,
+  REASONING_EFFORTS,
   SESSION_STOP_REASONS,
   STOP_REASONS,
   TOOL_ACTION_CLASSES,
@@ -155,6 +157,56 @@ export type SessionInterruption = z.infer<typeof SessionInterruptionSchema>;
 
 /** The five-value LLM stop reason. Canonical home — the `@relavium/llm` seam re-exports this. */
 export const StopReasonSchema = z.enum(STOP_REASONS);
+
+/** Effective adapter settings. An omitted control says nothing about a provider default. */
+export const LlmRequestEvidenceSchema = z
+  .object({
+    effort: z.enum([...REASONING_EFFORTS, 'omitted']),
+    outputTokens: z.union([z.number().int().positive().safe(), z.literal('omitted')]),
+  })
+  .strict()
+  .readonly();
+export type LlmRequestEvidence = z.infer<typeof LlmRequestEvidenceSchema>;
+
+/** Observations about this attempt, without prompts, tool arguments or model output.
+ * Invocation alone cannot prove receipt. An absent field records no claim. */
+export const WorkflowAttemptEvidenceSchema = z
+  .object({
+    stage: z.enum(['admission', 'generation', 'tools', 'validation', 'correction', 'settlement']),
+    send: z.enum(['not-invoked', 'invoked', 'received', 'unknown']),
+    stopReason: StopReasonSchema.optional(),
+    delivery: z
+      .enum([
+        'missing',
+        'whitespace',
+        'reasoning-only',
+        'truncated',
+        'malformed',
+        'refused',
+        'empty-collection',
+        'visible',
+        'structured',
+        'tool-calls',
+      ])
+      .optional(),
+    requestEvidence: LlmRequestEvidenceSchema.optional(),
+    deploymentIndex: z.number().int().min(0).max(MAX_MODEL_FALLBACKS).optional(),
+    cause: z
+      .enum([
+        'response_call_limit',
+        'round_limit',
+        'tool_limit',
+        'correction_limit',
+        'deadline',
+        'route_admission_limit',
+        'route_request_limit',
+        'route_usage_limit',
+      ])
+      .optional(),
+    usageCoverage: UsageCoverageSchema.optional(),
+  })
+  .strict();
+export type WorkflowAttemptEvidence = z.infer<typeof WorkflowAttemptEvidenceSchema>;
 
 /** The session turn stop reason — the five LLM values plus `aborted` (the EA7 mid-turn abort, ADR-0057). */
 export const SessionStopReasonSchema = z.enum(SESSION_STOP_REASONS);
@@ -326,16 +378,21 @@ export const ManagedCommandProgressSchema = z.object({
 });
 export type ManagedCommandProgress = Readonly<z.infer<typeof ManagedCommandProgressSchema>>;
 
-export const AgentToolResultEventSchema = z.object({
+const AgentToolResultEventObjectSchema = z.object({
   type: z.literal('agent:tool_result'),
   ...dualBase,
   nodeId: nonEmptyString,
   toolId: nonEmptyString,
   success: z.boolean(),
   outputSummary: z.string(),
+  /** ADR-0269. A confirmed private workflow command exit after job removal. */
+  offlineExit: nonNegativeInt.max(255).optional(),
   /** Only on a managed command the operator needs to inspect, including a late cancellation. */
   managedCommandAttention: z
-    .object({ progress: ManagedCommandProgressSchema.optional() })
+    .object({
+      progress: ManagedCommandProgressSchema.optional(),
+      offline: z.enum(['not-sent', 'unconfirmed', 'retired', 'install-failed']).optional(),
+    })
     .optional(),
   // How long the registry's dispatch of THIS call took, in whole milliseconds (ADR-0140 §4): the engine reads its
   // clock before and after `registry.dispatch` and the node's `toolActivity` records the difference. ADDITIVE and
@@ -346,6 +403,28 @@ export const AgentToolResultEventSchema = z.object({
   durationMs: nonNegativeInt.optional(),
   attemptNumber: positiveInt.optional(), // 1-based within-chain attempt — matches cost:updated
 });
+
+function refineOfflineExit(
+  event: z.infer<typeof AgentToolResultEventObjectSchema>,
+  ctx: z.RefinementCtx,
+): void {
+  if (
+    event.offlineExit !== undefined &&
+    (!event.runId ||
+      event.sessionId !== undefined ||
+      event.toolId !== 'run_command' ||
+      !event.success ||
+      event.managedCommandAttention !== undefined)
+  )
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['offlineExit'],
+      message: 'An offline exit needs a confirmed workflow command result.',
+    });
+}
+
+export const AgentToolResultEventSchema =
+  AgentToolResultEventObjectSchema.superRefine(refineOfflineExit);
 
 /** The closed side-effecting action class a per-tool approval governs (ADR-0057 EA3). The `ToolActionClass`
  *  TYPE is owned by constants.ts (the `TOOL_ACTION_CLASSES` tuple); this is its validating schema. */
@@ -406,8 +485,9 @@ export const AgentFilePatchProposedEventSchema = z.object({
   attemptNumber: positiveInt.optional(), // 1-based within-chain attempt — matches cost:updated
 });
 
-export const CostUpdatedEventSchema = z.object({
+const CostUpdatedEventObjectSchema = z.object({
   type: z.literal('cost:updated'),
+  titlePurpose: ChatTitlePurposeSchema.optional(),
   delegated: z.literal(true).optional(),
   invocation: UsageInvocationSchema.optional(),
   ...dualBase,
@@ -440,6 +520,7 @@ export const CostUpdatedEventSchema = z.object({
   // meaningless the moment a row folds both priced and unpriced egresses.
   priced: z.boolean().optional(),
 });
+export const CostUpdatedEventSchema = CostUpdatedEventObjectSchema.superRefine(refineTitlePurpose);
 export type CostUpdatedEvent = z.infer<typeof CostUpdatedEventSchema>;
 
 /**
@@ -457,6 +538,31 @@ export const TOOL_ACTIVITY_MAX_ENTRIES = 50;
  * schema never rejects a node event the engine wrote.
  */
 export const TOOL_ACTIVITY_TOOL_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
+
+/** Why a node was skipped — `branch_not_taken` (a `condition` routed away) or `upstream_unreachable`. */
+export const NodeSkippedReasonSchema = z.enum(['branch_not_taken', 'upstream_unreachable']);
+export type NodeSkippedReason = z.infer<typeof NodeSkippedReasonSchema>;
+
+/** Closed facts for a node in a foreground run. No raw error, arguments or output. */
+export const InlineWorkflowNodeSchema = z
+  .object({
+    nodeId: nonEmptyString,
+    status: z.enum(['completed', 'failed', 'skipped', 'cancelled', 'not-started', 'unsettled']),
+    attemptNumber: positiveInt.optional(),
+    skipReason: NodeSkippedReasonSchema.optional(),
+    failure: z.enum(['initiating', 'independent', 'cancelled', 'unattributed']).optional(),
+    code: ErrorCodeSchema.optional(),
+    retryable: z.boolean().optional(),
+    evidence: WorkflowAttemptEvidenceSchema.optional(),
+    lastTool: z.string().max(128).regex(TOOL_ACTIVITY_TOOL_ID_PATTERN).optional(),
+    waitingFor: z.array(nonEmptyString).max(8).readonly().optional(),
+    moreDependencies: nonNegativeInt.optional(),
+    stoppedBy: z
+      .enum(['run-failure', 'operator', 'timeout', 'budget', 'accounting', 'pause', 'unknown'])
+      .optional(),
+  })
+  .strict();
+export type InlineWorkflowNodeReceipt = z.infer<typeof InlineWorkflowNodeSchema>;
 
 /** The fixed id recorded for a call whose name is not a registered tool (a hallucinated or hostile name). */
 export const TOOL_ACTIVITY_UNKNOWN_TOOL_ID = 'unknown_tool';
@@ -480,8 +586,8 @@ export const TOOL_ACTIVITY_UNKNOWN_TOOL_ID = 'unknown_tool';
  *
  * `ok` is therefore the result's `success` and `false` for an unpaired call; only `resultRecorded` says which of the
  * two `false`s it is. The schema REFUSES the two combinations that follow from that and that no writer produces: an
- * unpaired entry with `ok: true`, and an unpaired entry with a `durationMs` (every other combination is a state the
- * tracker writes). The `toolId` is bounded to {@link TOOL_ACTIVITY_TOOL_ID_PATTERN}, so text a model invented
+ * unpaired entry with `ok: true`, and an unpaired entry with a `durationMs`. The optional offline exit additionally
+ * requires a paired, successful run_command result. The `toolId` is bounded to {@link TOOL_ACTIVITY_TOOL_ID_PATTERN}, so text a model invented
  * cannot be stored in it. The lenient-read rule of the header applies: no `.strict()`, so an unknown key is stripped
  * on read and never kept. `resultRecorded` is REQUIRED: the field was added in the same increment that introduced
  * `toolActivity`, before any release wrote an entry without it.
@@ -492,12 +598,22 @@ export const ToolActivityEntrySchema = z
     ok: z.boolean(),
     resultRecorded: z.boolean(),
     durationMs: nonNegativeInt.optional(),
+    offlineExit: nonNegativeInt.max(255).optional(),
   })
   .superRefine((entry, ctx) => {
     // The two states the tracker can never write and the reference rules out (sse-event-schema.md, "A node's tool
     // trace"): an UNPAIRED call has no result, so it has no success and no measured duration. Nothing else is
     // refused — a recorded result may or may not carry a duration (`durationMs` is present only when it was
     // measured), and `ok` is the result's own `success`, true or false.
+    if (
+      entry.offlineExit !== undefined &&
+      (!entry.resultRecorded || !entry.ok || entry.toolId !== 'run_command')
+    )
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['offlineExit'],
+        message: 'An offline exit needs a paired command result.',
+      });
     if (entry.resultRecorded) return;
     if (entry.ok) {
       ctx.addIssue({
@@ -519,6 +635,7 @@ export type ToolActivityEntry = z.infer<typeof ToolActivityEntrySchema>;
 export const NodeCompletedEventSchema = z.object({
   type: z.literal('node:completed'),
   ...runBase,
+  evidence: WorkflowAttemptEvidenceSchema.optional(),
   nodeId: nonEmptyString,
   output: z.unknown(),
   tokensUsed: TokensUsedSchema,
@@ -552,6 +669,7 @@ export const NodeCompletedEventSchema = z.object({
 export const NodeFailedEventSchema = z.object({
   type: z.literal('node:failed'),
   ...runBase,
+  evidence: WorkflowAttemptEvidenceSchema.optional(),
   nodeId: nonEmptyString,
   error: z.object(eventErrorFields),
   // 1-based attempt this terminal failure belongs to (1.S, ADR-0040) — the last attempt when a node-retry
@@ -581,6 +699,7 @@ export const NodeFailedEventSchema = z.object({
 export const NodeRetryingEventSchema = z.object({
   type: z.literal('node:retrying'),
   ...runBase,
+  evidence: WorkflowAttemptEvidenceSchema.optional(),
   nodeId: nonEmptyString,
   /** The attempt that just failed (1-based). The next attempt is `attemptNumber + 1`. */
   attemptNumber: positiveInt,
@@ -640,10 +759,6 @@ export const MediaJobSubmittedEventSchema = z.object({
   acceptedCostMicrocents: nonNegativeInt.optional(),
 });
 export type MediaJobSubmittedEvent = z.infer<typeof MediaJobSubmittedEventSchema>;
-
-/** Why a node was skipped — `branch_not_taken` (a `condition` routed away) or `upstream_unreachable`. */
-export const NodeSkippedReasonSchema = z.enum(['branch_not_taken', 'upstream_unreachable']);
-export type NodeSkippedReason = z.infer<typeof NodeSkippedReasonSchema>;
 
 /**
  * A vertex the run loop skip-propagated (a `condition` routed away from it, or every in-edge is dead
@@ -956,8 +1071,9 @@ export const CostCoverageStartedEventSchema = UsageCoverageStartedPayloadSchema.
   type: z.literal('cost:coverage_started'),
   ...runBase,
 }).strict();
-export const CostUsagePendingEventSchema = UsagePendingPayloadSchema.extend({
+const CostUsagePendingEventObjectSchema = UsagePendingPayloadSchema.extend({
   type: z.literal('cost:usage_pending'),
+  titlePurpose: ChatTitlePurposeSchema.optional(),
   mediaSubmission: z.literal(true).optional(),
   ...dualBase,
   nodeId: nonEmptyString,
@@ -965,14 +1081,41 @@ export const CostUsagePendingEventSchema = UsagePendingPayloadSchema.extend({
 const CostUsageDispositionEventObjectSchema = UsageDispositionPayloadSchema.innerType()
   .extend({
     type: z.literal('cost:usage_disposition'),
+    titlePurpose: ChatTitlePurposeSchema.optional(),
     ...dualBase,
     nodeId: nonEmptyString,
   })
   .strict();
+function refineTitlePurpose(
+  event:
+    | z.infer<typeof CostUpdatedEventObjectSchema>
+    | z.infer<typeof CostUsagePendingEventObjectSchema>
+    | z.infer<typeof CostUsageDispositionEventObjectSchema>,
+  ctx: z.RefinementCtx,
+) {
+  if (
+    event.titlePurpose !== undefined &&
+    (!event.sessionId ||
+      event.runId !== undefined ||
+      !event.invocation ||
+      (event.type === 'cost:usage_pending' && event.mediaSubmission) ||
+      (event.type === 'cost:updated' && event.delegated))
+  )
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['titlePurpose'],
+      message: 'A title requires its own root chat invocation.',
+    });
+}
 export const CostUsageDispositionEventSchema = CostUsageDispositionEventObjectSchema.superRefine(
-  refineUsageDispositionReceipt,
+  (event, ctx) => {
+    refineUsageDispositionReceipt(event, ctx);
+    refineTitlePurpose(event, ctx);
+  },
 );
 export type CostCoverageStartedEvent = z.infer<typeof CostCoverageStartedEventSchema>;
+export const CostUsagePendingEventSchema =
+  CostUsagePendingEventObjectSchema.superRefine(refineTitlePurpose);
 export type CostUsagePendingEvent = z.infer<typeof CostUsagePendingEventSchema>;
 export type CostUsageDispositionEvent = z.infer<typeof CostUsageDispositionEventSchema>;
 
@@ -986,10 +1129,10 @@ const RunEventUnionSchema = z.discriminatedUnion('type', [
   AgentTokenEventSchema,
   AgentReasoningEventSchema,
   AgentToolCallEventSchema,
-  AgentToolResultEventSchema,
+  AgentToolResultEventObjectSchema,
   AgentApprovalRequestedEventSchema,
   AgentFilePatchProposedEventSchema,
-  CostUpdatedEventSchema,
+  CostUpdatedEventObjectSchema,
   NodeCompletedEventSchema,
   NodeFailedEventSchema,
   NodeSkippedEventSchema,
@@ -1008,7 +1151,7 @@ const RunEventUnionSchema = z.discriminatedUnion('type', [
   BudgetEstimateCommittedEventSchema,
   CostAttemptSettledEventSchema,
   CostCoverageStartedEventSchema,
-  CostUsagePendingEventSchema,
+  CostUsagePendingEventObjectSchema,
   CostUsageDispositionEventObjectSchema,
 ]);
 
@@ -1213,6 +1356,8 @@ function refineApprovalPreview(event: RunEventUnion, ctx: z.RefinementCtx): void
  */
 export const RunEventSchema = RunEventUnionSchema.superRefine((event, ctx) => {
   refineCorrelationKey(event, ctx);
+  if (event.type === 'agent:tool_result') refineOfflineExit(event, ctx);
+  if ('titlePurpose' in event) refineTitlePurpose(event, ctx);
   refineHumanGateTimeout(event, ctx);
   refineRunPaused(event, ctx);
   refineMediaJobDeadline(event, ctx);
@@ -1284,6 +1429,17 @@ export const SessionTurnCompletedEventSchema = z.object({
   deliveryUncertain: z.literal(true).optional(),
   tokensUsed: TokensUsedSchema,
   toolHistory: SessionToolHistorySchema.optional(),
+  // Live only. The limit and the outcome of a file operation are independent (ADR-0222).
+  toolStop: z
+    .object({
+      limit: z.enum(['corrections_disabled', 'correction_limit', 'stopped_commands']).optional(),
+      refusal: z.enum(['missing_parent', 'declined', 'mode', 'protected']).optional(),
+      written: z.literal(true).optional(),
+      uncertain: z.literal(true).optional(),
+    })
+    .strict()
+    .refine((facts) => Object.values(facts).some((value) => value !== undefined))
+    .optional(),
   // ADR-0119: present exactly when the engine RETAINED this aborted/failed/denied/turn_limit turn in the session. The
   // persister writes the interruption row iff this is set, so the engine and the store never re-derive the rule.
   interruption: SessionInterruptionSchema.optional(),

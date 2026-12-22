@@ -16,6 +16,7 @@ It has two parts:
 
 | Document | What it is |
 |----------|-----------|
+| [CLI acceptance evidence](UAT/README.md) | Dated acceptance reports, scenarios, findings and execution ledgers. |
 | [managed-inference-business-model-2026-06-03.md](managed-inference-business-model-2026-06-03.md) | Decision analysis: BYOK vs managed inference (Relavium's own keys, metered by license). ToS/legality, competitive pricing, unit economics, gateway architecture, compliance. Led to the dual-mode decision ([ADR-0012](../decisions/0012-managed-inference-dual-mode.md)). |
 | [models-dev-dynamic-catalog-enrichment-2026-07-11.md](models-dev-dynamic-catalog-enrichment-2026-07-11.md) | Design analysis: enriching the model catalog with per-model **price** + **effort/capability** data from the open `models.dev` database. Five alternatives (runtime-dynamic, vendored snapshot, hybrid, status quo, live-only) with pros/cons against local-first, cost-cap safety, and the frozen seam. Informs a future ADR extending [ADR-0064](../decisions/0064-live-model-catalog.md). |
 | [cli-ux-benchmark-2026-11-08.md](cli-ux-benchmark-2026-11-08.md) | Retained terminal UX requirements and the dated Relavium Home reach inventory; informs ADR-0122 and MVP-2. |
@@ -30,6 +31,7 @@ It has two parts:
 | [diagnose-mode-2026-12-16.md](diagnose-mode-2026-12-16.md) | [MVP-12 unit 10.6](../roadmap/phases/mvp-12/diagnose-mode.md) · CLI Diagnose mode. Settings walkthrough, source coverage, private recording and reviewed support reports. |
 | [provider-subscription-access-2026-12-16.md](provider-subscription-access-2026-12-16.md) | Subscription eligibility for ChatGPT, Claude, GitHub Copilot and Google AI. Direct model access, local runtimes, credential renewal, account-specific model selection and spending controls. |
 | [dynamic-workflows-2026-12-17.md](dynamic-workflows-2026-12-17.md) | Six parallel review attempts, authoring, failure and cost analysis, controlled context probes and the rationale for [dynamic workflows](../roadmap/phases/mvp-12/dynamic-workflows.md) and [agent continuity](../roadmap/phases/mvp-12/agent-continuity.md). |
+| [dynamic-workflows-2026-12-18.md](dynamic-workflows-2026-12-18.md) | Savant effort and output limits. Clarifies the original investigation and distinguishes the two catalog revisions. |
 | [_archive/README.md](_archive/README.md) | Provenance map: which living docs were seeded by which frozen raw-analysis section. The archive is frozen apart from its explicitly recorded maintainer-directed editorial redaction. |
 
 ## Conventions

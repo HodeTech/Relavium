@@ -1,4 +1,4 @@
-import { attemptClipboardWrite, type ClipboardWriter } from './clipboard.js';
+import { attemptClipboardWrite, CLIPBOARD_SENT, type ClipboardWriter } from './clipboard.js';
 import { toUserFacing } from '../process/errors.js';
 import { openInEditor, type EditorOutcome, type OpenInEditorDeps } from './editor.js';
 import { dumpToScrollback, type DumpToScrollbackDeps } from './scrollback.js';
@@ -48,6 +48,8 @@ export interface HatchDeps {
   readonly suspendPort: SuspendPort;
   /** The transcript at call time (the store's CURRENT snapshot — never a stale capture). */
   readonly transcript: () => readonly TranscriptEntry[];
+  /** Only a same-terminal inline rebuild drops the view's earlier rows. */
+  readonly viewBoundary?: string | undefined;
   /** Surface a one-line result in the transcript (the store's sanitized notice channel). */
   readonly note: (text: string) => void;
   /** The live terminal facts, read at call time. */
@@ -125,16 +127,18 @@ export function inertHatchPorts(): Omit<HatchDeps, 'transcript' | 'note'> {
 /** The notice a hatch surfaces before a single turn has completed — nothing to dump or edit yet. */
 export const EMPTY_TRANSCRIPT_NOTICE = 'the transcript is empty.';
 
-/** Render an {@link EditorOutcome} as the one line the user sees. `closed` is silent: the user just came back from
+/** Render an {@link EditorOutcome} as the one line the user sees. A successful close is silent: the user just came back from
  *  their editor and does not need to be told that they did. */
 function editorNotice(outcome: EditorOutcome): string | undefined {
   switch (outcome.kind) {
     case 'closed':
-      return undefined;
+      return outcome.exitCode === 0
+        ? undefined
+        : `/edit: editor exited with code ${outcome.exitCode}. Read here with /edit --here.`;
     case 'unavailable':
       return '/edit: set $EDITOR (or $VISUAL) to open the transcript in your editor.';
     case 'failed':
-      return `/edit: ${outcome.message}`;
+      return `/edit: ${outcome.message}. Read here with /edit --here.`;
   }
 }
 
@@ -153,6 +157,13 @@ export interface Hatches {
 export function createHatches(deps: HatchDeps): Hatches {
   let busy = false;
 
+  function currentView(): readonly TranscriptEntry[] {
+    // Snapshot first so this action's notice never changes the source we hand over.
+    const transcript = deps.transcript();
+    if (deps.viewBoundary !== undefined) deps.note(deps.viewBoundary);
+    return transcript;
+  }
+
   async function copyDocument(
     command: string,
     document: string,
@@ -167,9 +178,7 @@ export function createHatches(deps: HatchDeps): Hatches {
       case 'written':
         // `'written'`, never `'copied'`: OSC 52 has no acknowledgement, so a terminal that drops it (VS Code Remote
         // SSH) is indistinguishable from one that honoured it. Say what we did, not what we cannot know.
-        deps.note(
-          `${command}: sent ${String(outcome.characters)} characters to the terminal clipboard.`,
-        );
+        deps.note(`${command}: ${CLIPBOARD_SENT}`);
         return;
       case 'failed':
         deps.note(`${command}: clipboard request failed locally — use /scrollback or /edit.`);
@@ -249,7 +258,7 @@ export function createHatches(deps: HatchDeps): Hatches {
 
   return {
     dumpScrollback: async () => {
-      const transcript = deps.transcript();
+      const transcript = currentView();
       if (transcript.length === 0) {
         deps.note(`/scrollback: ${EMPTY_TRANSCRIPT_NOTICE}`);
         return;
@@ -262,7 +271,7 @@ export function createHatches(deps: HatchDeps): Hatches {
     },
 
     /**
-     * `/copy` — put the WHOLE transcript on the system clipboard (2.6.F Step 6e). Unlike its two siblings it suspends
+     * `/copy` — request a copy of this view’s transcript (2.6.F Step 6e). Unlike its two siblings it suspends
      * nothing: OSC 52 is one control write, and the renderer never has to give up the terminal.
      *
      * It copies the UNWRAPPED document (`transcriptDocument`), not the wrapped display rows a mouse selection yields:
@@ -270,18 +279,18 @@ export function createHatches(deps: HatchDeps): Hatches {
      * bug report or a chat wants. The visual fidelity of a selection is the selection's job.
      */
     copyTranscript: async () => {
-      const transcript = deps.transcript();
+      const transcript = currentView();
       await copyDocument('/copy', transcriptDocument(transcript), EMPTY_TRANSCRIPT_NOTICE);
     },
     copyLastAnswer: async () =>
       copyDocument(
         '/copy-last',
-        lastAssistantAnswer(deps.transcript()) ?? '',
-        'No assistant answer yet.',
+        lastAssistantAnswer(currentView()) ?? '',
+        'No assistant answer in this view.',
       ),
 
     editTranscript: async () => {
-      const transcript = deps.transcript();
+      const transcript = currentView();
       if (transcript.length === 0) {
         deps.note(`/edit: ${EMPTY_TRANSCRIPT_NOTICE}`);
         return;

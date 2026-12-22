@@ -355,13 +355,13 @@ describe('RootApp (Home) live-turn timer — 2.5.H frozen-clock regression (func
 
       store.apply(turnStarted('2026-07-09T10:00:00.000Z')); // turnStartedAtMs = T0
       store.tick();
-      await waitFor(() => frame().includes('Working… 0s'));
-      expect(frame()).toContain('Working… 0s');
+      await waitFor(() => frame().includes('Working... 0s'));
+      expect(frame()).toContain('Working... 0s');
 
       vi.setSystemTime(new Date('2026-07-09T10:00:03.000Z'));
       store.tick(); // running turn → ChatRegion re-renders → re-reads now()
-      await waitFor(() => frame().includes('Working… 3s'));
-      expect(frame()).toContain('Working… 3s');
+      await waitFor(() => frame().includes('Working... 3s'));
+      expect(frame()).toContain('Working... 3s');
     } finally {
       vi.useRealTimers();
     }
@@ -702,7 +702,9 @@ describe('RootApp — mouse selection in the in-Home chat', () => {
       m.harness.stdin.write('\x1b[<64;5;5M'); // wheel up: leave the tail
       await settleFrames();
     }
-    const thirdRow = (m.harness.lastFrame() ?? '').split('\n')[CHAT_HEADER_ROWS + 2]?.trim();
+    const drawn = (m.harness.lastFrame() ?? '').split('\n')[CHAT_HEADER_ROWS + 2];
+    expect(drawn?.slice(0, chatGrid(100).margin)).toBe('note    ');
+    const thirdRow = drawn?.slice(chatGrid(100).margin).trimEnd();
     expect(thirdRow).toMatch(/^row-\d\d$/);
     expect(thirdRow).not.toBe('row-02');
 
@@ -740,7 +742,9 @@ describe('RootApp — mouse selection in the in-Home chat', () => {
     m.harness.stdin.write(`\x1b[<0;99;${viewportRow(3)}m`);
     await settleFrames();
 
-    const thirdRow = (m.harness.lastFrame() ?? '').split('\n')[CHAT_HEADER_ROWS + 2]?.trim();
+    const drawn = (m.harness.lastFrame() ?? '').split('\n')[CHAT_HEADER_ROWS + 2];
+    expect(drawn?.slice(0, chatGrid(100).margin)).toBe('note    ');
+    const thirdRow = drawn?.slice(chatGrid(100).margin).trimEnd();
     expect(copied).toEqual([thirdRow]); // the row the append pushed there, not the one that was there before
   });
 
@@ -763,7 +767,7 @@ describe('RootApp — mouse selection in the in-Home chat', () => {
     const frame = (m.harness.lastFrame() ?? '').split('\n');
     // both rows of the notice stand at EXACTLY the content column (8 columns in at 100): a hanging wrap, no stray indent
     const atContent = `${' '.repeat(chatGrid(100).margin)}AAAA`;
-    const firstRow = frame.findIndex((l) => l.startsWith(atContent));
+    const firstRow = frame.findIndex((l) => l.startsWith('note    AAAA'));
     expect(firstRow).toBeGreaterThanOrEqual(0);
     expect(frame[firstRow + 1]?.startsWith(atContent)).toBe(true); // it really wrapped
 
@@ -813,9 +817,9 @@ describe('RootApp — mouse selection in the in-Home chat', () => {
  * `useCopiedToast` through `ChatRegion` (a separate mount from `relavium chat`'s `ChatApp`), so `chat-app.test.tsx`'s
  * toast tests prove nothing here — a `copied` prop dropped between `RootApp` and `ChatRegion`, or a `flashCopied()`
  * left off the Home's `copySelection`, would ship green there and dark here. Colour is off by default (`mountHome`),
- * so the toast renders as the plain `[Sent to terminal clipboard]` pill — `.toContain('Sent to terminal clipboard')` matches either rendering.
+ * so the toast renders as the plain `[Sent to terminal · paste to check]` pill — `.toContain('Sent to terminal · paste to check')` matches either rendering.
  */
-describe('RootApp — the copy-on-select "Sent to terminal clipboard" toast', () => {
+describe('RootApp — the copy-on-select "Sent to terminal · paste to check" toast', () => {
   const seedThree = (): ChatStoreController => {
     const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
     store.notice('AAAA');
@@ -845,12 +849,15 @@ describe('RootApp — the copy-on-select "Sent to terminal clipboard" toast', ()
       });
       const m = mountHome(seedThree(), { alternateScreen: true, clipboard: () => pending });
       await copyOnce(m);
-      expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal clipboard');
+      expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal · paste to check');
       deliver(failed ? { kind: 'failed' } : { kind: 'written', characters: 3 });
-      const wanted = failed ? 'Clipboard request failed locally' : 'Sent to terminal clipboard';
+      const wanted = failed
+        ? 'Clipboard request failed locally'
+        : 'Sent to terminal · paste to check';
       await waitFor(() => (m.harness.lastFrame() ?? '').includes(wanted));
       expect(m.harness.lastFrame() ?? '').toContain(wanted);
-      if (failed) expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal clipboard');
+      if (failed)
+        expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal · paste to check');
     },
   );
 
@@ -877,7 +884,7 @@ describe('RootApp — the copy-on-select "Sent to terminal clipboard" toast', ()
       deliver(failed ? { kind: 'failed' } : { kind: 'written', characters: 3 });
       await settleFrames();
       expect(note).not.toHaveBeenCalled();
-      expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal clipboard');
+      expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal · paste to check');
       expect(
         next.store
           .getSnapshot()
@@ -898,7 +905,7 @@ describe('RootApp — the copy-on-select "Sent to terminal clipboard" toast', ()
     await copyOnce(m);
     expect(copied).toEqual(['AAA']); // the write happened
     const rows = (m.harness.lastFrame() ?? '').split('\n');
-    const toastRow = rows.findIndex((r) => r.includes('Sent to terminal clipboard'));
+    const toastRow = rows.findIndex((r) => r.includes('Sent to terminal · paste to check'));
     const footerRow = rows.findIndex((r) => r.includes('turns'));
     expect(toastRow).toBeGreaterThanOrEqual(0);
     expect(toastRow).toBeLessThan(footerRow); // the toast sits just above the status footer
@@ -917,10 +924,10 @@ describe('RootApp — the copy-on-select "Sent to terminal clipboard" toast', ()
         },
       });
       await copyOnce(m);
-      expect(m.harness.lastFrame() ?? '').toContain('Sent to terminal clipboard');
+      expect(m.harness.lastFrame() ?? '').toContain('Sent to terminal · paste to check');
       await vi.advanceTimersByTimeAsync(COPIED_TOAST_MS + 50);
       await settleFrames();
-      expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal clipboard');
+      expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal · paste to check');
     } finally {
       vi.useRealTimers();
     }
@@ -929,7 +936,7 @@ describe('RootApp — the copy-on-select "Sent to terminal clipboard" toast', ()
   it('WITHOUT a clipboard port (copy-on-select off) there is no toast', async () => {
     const m = mountHome(seedThree(), { alternateScreen: true }); // no `clipboard` ⇒ copy is inert
     await copyOnce(m);
-    expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal clipboard');
+    expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal · paste to check');
   });
 });
 
@@ -969,12 +976,12 @@ describe('RootApp — the Home landing and its title', () => {
   /** The frame's lines, trimmed — so "is the title a row of its own anywhere on screen" is one question, not a position. */
   const rows = (frame: string): string[] => frame.split('\n').map((l) => l.trim());
 
-  it('an EMPTY Home shows the block: the spaced wordmark, the rail and its three labels and notes', async () => {
+  it('an EMPTY Home shows the block: the spaced wordmark, a product line and two ways to continue', async () => {
     const frame = await frameOf({});
     expect(rows(frame)).toContain(WORDMARK);
-    for (const text of ['Start as an agent', 'Ship the workflow', 'Own every run'])
+    for (const text of ['Chat with an agent', 'Other folders', '/resume then Tab'])
       expect(frame).toContain(text);
-    for (const text of ['talk to an agent', 'save it as YAML', 'every run kept'])
+    for (const text of ['Runs via /workflows [h]', 'Screen reader', '--no-alt-screen'])
       expect(frame).toContain(text);
     // The old plain heading and welcome line are gone: the title is the spaced wordmark and nothing of the old words is drawn.
     expect(rows(frame)).not.toContain('relavium');
@@ -990,7 +997,7 @@ describe('RootApp — the Home landing and its title', () => {
         ...(showBanner === undefined ? {} : { showBanner }),
       });
       expect(rows(frame), `show_banner=${String(showBanner)}`).toContain(WORDMARK);
-      expect(frame.includes('Start as an agent'), `show_banner=${String(showBanner)}`).toBe(
+      expect(frame.includes('This folder'), `show_banner=${String(showBanner)}`).toBe(
         showBanner !== false,
       );
       expect(rows(frame)).not.toContain('relavium');
@@ -1001,15 +1008,15 @@ describe('RootApp — the Home landing and its title', () => {
   it('`show_banner = true` and an absent setting both show the block on an empty Home', async () => {
     for (const opts of [{ showBanner: true }, {}]) {
       const frame = await frameOf(opts);
-      expect(frame, JSON.stringify(opts)).toContain('Start as an agent');
+      expect(frame, JSON.stringify(opts)).toContain('Chat with an agent');
     }
   });
 
   it('`show_banner = false` shows the one-line title INSTEAD of the block on an empty Home: no rail, the prompt, the rule and the hint stay', async () => {
     const frame = await frameOf({ showBanner: false });
     expect(rows(frame)[0]).toBe(WORDMARK);
-    expect(frame).not.toContain('Start as an agent');
-    expect(frame).not.toContain('talk to an agent');
+    expect(frame).not.toContain('Chat with an agent');
+    expect(frame).not.toContain('Other folders');
     expect(frame).not.toMatch(/@\.{5}/u); // the plain-form rail
     expect(frame).toContain('e.g. summarize the files in this folder');
     expect(frame).toContain('[/] commands');
@@ -1017,7 +1024,7 @@ describe('RootApp — the Home landing and its title', () => {
 
   it('on an 80x24 terminal the landing never obscures the prompt and no line is wider than the terminal', async () => {
     const frame = await frameOf({ size: { cols: 80, rows: 24 } });
-    expect(frame).toContain('Start as an agent');
+    expect(frame).toContain('Chat with an agent');
     // The prompt marker still renders, and no line wrapped past 80 columns.
     expect(frame).toContain('> e.g. summarize the files in this folder');
     expect(frame.split('\n').length).toBeLessThanOrEqual(23);
@@ -1172,6 +1179,8 @@ describe('RootApp — a /models reseat keeps the conversation on screen (F1)', (
     const carried = m.c.getSnapshot().session?.store.getSnapshot().state.transcript ?? [];
     expect(carried.at(-1)?.role).toBe('notice');
     expect(carried.at(-1)?.text).toContain('claude-sonnet-4-6 → claude-opus-4-8'); // the marker, in order
+    expect(carried.at(-1)?.text).toContain('Session approvals cleared');
+    expect(carried.at(-1)?.text).not.toContain('This view starts');
     expect(carried.at(-1)?.text).toContain('@-attached file contents included'); // ADR-0059's bound disclosure
   });
 });

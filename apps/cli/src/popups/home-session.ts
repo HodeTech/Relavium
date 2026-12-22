@@ -23,7 +23,7 @@ function openHelp(request: HomePopupOpenRequest): PopupOpenResult {
   const { host, port, origin } = request;
   const help = port.help;
   if (help === undefined) return MISSING;
-  const content = homeHelpContent(help.keys);
+  const content = homeHelpContent(help.keys, help.availability);
   return host.openForUser(homeHelpSpec(origin, content), {
     control: (context, key) => {
       if (key === 'c' && content.kind === 'report')

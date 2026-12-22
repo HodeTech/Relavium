@@ -10,9 +10,11 @@ import {
   formatClock,
   formatDate,
   formatDateTime,
+  formatTimestamp,
   formatAgeOfIso,
   formatDuration,
   formatElapsed,
+  formatNativeCreditSpending,
   formatPrice,
   formatPricePair,
   formatRefreshed,
@@ -29,6 +31,16 @@ import {
   usdDecimal,
   withoutTrailingZeros,
 } from './notation.js';
+
+it('uses ASCII separators for settled and reserved native credits in plain reports', () => {
+  const credit = { provider: 'sample', unit: 'credits', scale: 2, realized: 307, held: 4 };
+  expect(formatNativeCreditSpending(credit, true)).toBe(
+    'credits - 3.07 settled - 0.04 reserved or uncertain',
+  );
+  expect(formatNativeCreditSpending(credit)).toBe(
+    'credits · 3.07 settled · 0.04 reserved or uncertain',
+  );
+});
 
 describe('formatTokensCompact', () => {
   it.each([
@@ -879,6 +891,10 @@ describe('dates and clock times', () => {
     expect(formatClock('2026-11-24T09:05:59.999Z')).toBe('09:05');
     expect(formatClock('2026-11-24T23:59:00.000Z')).toBe('23:59');
     expect(formatClock('2026-11-24T00:00:00.000Z')).toBe('00:00');
+    expect(formatTimestamp(undefined)).toBe('unknown');
+    expect(formatTimestamp(Number.NaN)).toBe('unknown');
+    expect(formatTimestamp(0)).toBe('1970-01-01 00:00 UTC');
+    expect(formatTimestamp(Date.parse('2026-11-24T09:05:59.999Z'))).toBe('2026-11-24 09:05 UTC');
     expect(formatDateTime('2026-11-24T09:05:59.999Z')).toBe('2026-11-24 09:05 UTC');
     // Near a midnight a local clock would read another day on most machines: the notation is UTC wherever the machine is.
     expect(formatDateTime('2026-11-24T23:30:00.000Z')).toBe('2026-11-24 23:30 UTC');

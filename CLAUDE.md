@@ -18,7 +18,8 @@ same tool registry, `@relavium/llm` seam, and event bus. See
 [ADR-0024](docs/decisions/0024-agent-first-entry-point-agentsession.md) and
 [ADR-0026](docs/decisions/0026-session-export-to-workflow.md).
 
-It is a **Turborepo + pnpm monorepo**:
+The [project structure](docs/project-structure.md#packages) lists the six shared
+packages with manifests in this **Turborepo + pnpm monorepo** and the planned UI library.
 
 | Package / App | What it is |
 |---------------|-----------|
@@ -28,11 +29,14 @@ It is a **Turborepo + pnpm monorepo**:
 | `packages/db` (`@relavium/db`) | Drizzle schema + migrations — same schema for SQLite (local) and Postgres (cloud). |
 | `packages/mcp` (`@relavium/mcp`) | The inbound MCP client — the SDK-fenced package and the `http`/`sse`/`websocket` transports behind the SSRF floor. (The dependency-free JSON-Schema→Zod compiler moved to `@relavium/shared` — [ADR-0092](docs/decisions/0092-output-schema-is-validated-by-the-compiler-we-already-own.md) §1.) |
 | `packages/authoring` (`@relavium/authoring`) | Shared validation and review of generated agents and workflows. |
-| `packages/ui` (`@relavium/ui`) | Placeholder for shared React components. |
-| `apps/desktop` | Tauri v2 desktop app — the agent-management center (canvas, run monitoring). |
+| `packages/ui` | Planned shared React components. This placeholder has no manifest. |
+| `apps/desktop` | Placeholder for the Tauri v2 agent-management center with a canvas and run monitoring. |
 | `apps/cli` | Terminal CLI (`commander.js` + `ink`). The engine's first real consumer + regression harness. |
-| `apps/vscode-extension` | Standalone VS Code extension (bundles the engine). |
-| `apps/api`, `apps/portal` | **Phase 2** — backend + **control-plane** web portal (not a second canvas). |
+| `apps/vscode-extension` | Placeholder for the standalone extension that will bundle the engine. |
+
+The **Product Phase 2** execution API and web control plane have no assigned
+app paths here. [Service ownership](docs/roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review)
+is proposed pending R5-00 and a separate cloud decision.
 
 A run executes in one of **three execution modes** behind the one `LLMProvider` seam —
 **local** (BYOK, the Phase-1 default), **cloud** (BYOK-central, Phase 2), and **managed**
@@ -40,7 +44,7 @@ A run executes in one of **three execution modes** behind the one `LLMProvider` 
 engine is identical across all three. See [ADR-0012](docs/decisions/0012-managed-inference-dual-mode.md) to [ADR-0015](docs/decisions/0015-managed-mode-data-handling-and-compliance.md)
 and [docs/architecture/managed-inference.md](docs/architecture/managed-inference.md).
 
-**Status (2026-12-16): the CLI MVP comes first.** Phase 1 (engine and LLM) is complete; Phase 2
+**Status (2026-12-19): the CLI MVP comes first.** Phase 1 (engine and LLM) is complete; Phase 2
 (CLI) is feature-complete and `relavium@0.1.1` is the published version; Phase 2.5 (CLI Consolidation) is
 complete (M2.5-4, PR #69, 2026-07-08); Phase 2.6.5 (Core reliability) is complete with approved deferrals
 (49/51, PR #92, 2026-10-11). Phase 2.5.5 (Hardening and Remediation): Waves 0–2 are merged (Wave 2: PR #94),
@@ -123,12 +127,19 @@ for unattended research.
 (`6d7f4c291`). The [merge checkpoint](docs/roadmap/phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16)
 records the packaged catalog, signed setup, worker and Auto reviewer changes,
 the site deployment and the [open installer finding](docs/roadmap/deferred-tasks.md#website-installer-lifecycle-scripts).
-[MVP-12](docs/roadmap/phases/mvp-12.md) comes next under D106, with Web
-production checks in parallel and the MVP-10 release afterward.
+
+[PR #109](https://github.com/HodeTech/Relavium/pull/109) merged the pre-MVP-12
+fixes into `main` on 2026-12-17 (`24d861616`). Read the
+[merge checkpoint](docs/roadmap/deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
+before changing workflow execution, MCP discovery or URL masking.
+[MVP-12](docs/roadmap/phases/mvp-12.md) is in qualification on `development`
+under D106. Read the [implementation record](docs/roadmap/phases/mvp-12/implementation-log.md)
+and [integrated results](docs/roadmap/phases/mvp-12/results.md) before changing these paths.
+Web production checks continue in parallel. MVP-10 follows acceptance.
 On 2026-12-05 the first **2.6.N / 2.6.O delegation increment** landed: independent, read-only child
 `AgentSession`s (`invoke_agent` for a catalog agent, `delegate_task` for a structured ephemeral
 specialist), the standardized [delegation I/O contract](docs/reference/contracts/delegation-io.md),
-up to five parallel workers, automatic result delivery to the parent model, the Home `/activity`
+parallel workers (20 active by default, configurable), automatic result delivery to the parent model, the Home `/activity`
 worker rows, and a reviewed project/library save ([ADR-0200](docs/decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md),
 [ADR-0201](docs/decisions/0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md)). On
 2026-12-06 the second increment added the agents dock (`Down` on an empty composer, usable while a
@@ -203,7 +214,7 @@ These apply to every AI agent in this repo, regardless of model, runner, or tool
    using the condensed MADR form. ADRs are **append-only** — to change one, write a
    new ADR that supersedes it; never rewrite history.
 10. **English, kebab-case files, relative doc links, Mermaid diagrams,
-    Conventional Commits** (scope per package, reference the ADR/task). See
+    Conventional Commits** (one documented scope, reference the ADR/task). See
     [docs/standards/commit-style.md](docs/standards/commit-style.md) and
     [docs/standards/documentation-style.md](docs/standards/documentation-style.md).
 
@@ -225,7 +236,7 @@ remain explicit; this instruction does not rewrite published Git history.
 | Exact contracts/specs | [docs/reference/](docs/reference/) |
 | Binding rules (code/test/security/commits) | [docs/standards/](docs/standards/) |
 | What's active + the phase plan | [docs/roadmap/current.md](docs/roadmap/current.md) · [docs/roadmap/phases/](docs/roadmap/phases/) |
-| Recurring agent procedures | [.claude/skills/](.claude/skills/) |
+| Recurring agent procedures | [Source](.agents/skills/) · [Index and compatibility copies](.claude/skills/README.md) |
 | Project terms | [docs/glossary.md](docs/glossary.md) |
 
 ## Reading order
@@ -236,7 +247,7 @@ remain explicit; this instruction does not rewrite published Git history.
 4. [docs/roadmap/current.md](docs/roadmap/current.md) — what's active now.
 5. The ADRs in [docs/decisions/](docs/decisions/) in numerical order.
 6. The [docs/standards/](docs/standards/) relevant to your task.
-7. The skill at [.claude/skills/&lt;slug&gt;/SKILL.md](.claude/skills/) matching your task.
+7. The matching procedure in the [skills index](.claude/skills/README.md).
 
 ## Build, test, lint
 
@@ -258,8 +269,9 @@ add an LLM adapter, review a diff — there is usually a **skill** at
 `.claude/skills/<slug>/SKILL.md` describing the correct procedure step by step.
 Read the skill in full and check its done-criteria before finishing. Skills are how
 the project keeps recurring work consistent; they cite the standards and ADRs,
-never duplicate them. See [.claude/skills/README.md](.claude/skills/README.md) for
-the index.
+never duplicate them. Edit shared procedures in [.agents/skills/](.agents/skills/)
+and [sync the compatibility copies](.claude/skills/README.md#sync-the-compatibility-copies)
+under `.claude/skills/`.
 
 A project-aware reviewer subagent lives at
 [.claude/agents/relavium-reviewer.md](.claude/agents/relavium-reviewer.md).

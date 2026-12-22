@@ -30,6 +30,7 @@ type ProjectDefaults = NonNullable<ProjectConfig['defaults']>;
 type FsScope = ProjectDefaults['fs_scope'];
 type McpServerRegistration = NonNullable<GlobalConfig['mcp_servers']>[number];
 type ChatConfig = NonNullable<ProjectConfig['chat']>;
+type PreferenceSource = 'Project' | 'Workspace' | 'Operator' | 'Default';
 export type CompactionPreference = 'auto_compact' | 'compact_threshold';
 
 export class McpRegistrationCollisionError extends CliError {
@@ -46,7 +47,7 @@ export function describeCompactionPreference<K extends CompactionPreference>(
   global: GlobalConfig | undefined,
 ): {
   readonly value: ChatConfig[K];
-  readonly source: 'Project' | 'Workspace' | 'Operator' | 'Default';
+  readonly source: PreferenceSource;
 } {
   const projectValue = project?.[key];
   if (projectValue !== undefined) return { value: projectValue, source: 'Project' };
@@ -68,6 +69,9 @@ export interface ResolvedChatConfig {
   readonly attentionBell?: boolean | undefined;
   readonly verifyScripts?: readonly string[] | undefined;
   readonly confinement?: 'auto' | 'off' | undefined;
+  readonly commandIsolation?:
+    | import('../engine/tool-host/confinement/isolation.js').CommandIsolation
+    | undefined;
   readonly nodeTestConfinement?: boolean | undefined;
   /** `[preferences].command_timeout_seconds` — how long a model's command may run in this session (ADR-0174 §3.6). Absent ⇒ 120. */
   readonly commandTimeoutSeconds?: number | undefined;
@@ -147,6 +151,17 @@ export interface ResolvedChatConfig {
   readonly reasoningEffort: ChatConfig['reasoning_effort'];
 }
 
+type ChatSpend = Pick<ResolvedChatConfig, 'maxCostMicrocents' | 'onExceed'>;
+
+/** Keep warnings and verified-price requirements separate from dispatch holds. */
+export function bindingChatCost(chat: ChatSpend) {
+  return chat.onExceed === 'warn' ? undefined : chat.maxCostMicrocents;
+}
+
+export function titleBudget(chat: ChatSpend & Pick<ResolvedChatConfig, 'maxTotalTokens'>) {
+  return { tokens: chat.maxTotalTokens ?? 0, usd: bindingChatCost(chat) ?? 0 };
+}
+
 export function requiresVerifiedChatPricing(
   chat: Pick<ResolvedChatConfig, 'maxCostMicrocents' | 'strictCostCap'>,
 ): boolean {
@@ -193,6 +208,8 @@ export interface ResolvedConfig {
    *  preference (no project/workspace layer — it is a per-user UX choice, not a per-repo default), so it reads
    *  straight from the global config. `undefined` ⇒ the phase default in `resolveRenderMode`. */
   readonly altScreen: boolean | undefined;
+  readonly terminalPalette?: NonNullable<GlobalConfig['preferences']>['terminal_palette_v1'];
+  readonly reduceMotion?: boolean | undefined;
   /** `[preferences].mouse` (2.6.F Step 5e, ADR-0068 §e) — terminal mouse reporting inside the full-screen renderer.
    *  A GLOBAL-only preference for the same reason as {@link altScreen}. `undefined` ⇒ the phase default in
    *  `resolveMouseMode`. */
@@ -279,6 +296,8 @@ export function resolveConfig(layers: ConfigLayers): ResolvedConfig {
       maxStoreMb: global?.undo?.max_store_mb ?? UNDO_DEFAULTS.maxStoreMb,
     },
     altScreen: global?.preferences?.alt_screen,
+    terminalPalette: global?.preferences?.terminal_palette_v1,
+    reduceMotion: global?.preferences?.reduce_motion,
     mouse: global?.preferences?.mouse,
     copyOnSelect: global?.preferences?.copy_on_select,
     showBanner: global?.preferences?.show_banner,
@@ -377,6 +396,44 @@ function resolveCapped(
   return Math.min(repository, operatorValue);
 }
 
+const BUDGET_KEYS = {
+  chat_max_total_tokens: 'max_total_tokens',
+  delegation_child_max_total_tokens: 'delegation_child_max_total_tokens',
+  chat_max_cost_microcents: 'max_cost_microcents',
+  delegation_child_max_cost_microcents: 'delegation_child_max_cost_microcents',
+} as const;
+
+export type BudgetKey = keyof typeof BUDGET_KEYS;
+export function isBudgetKey(name: string): name is BudgetKey {
+  return Object.hasOwn(BUDGET_KEYS, name);
+}
+
+/** The same project-first repository value and operator ceiling govern admission and Settings. */
+export function describeBudget(
+  name: BudgetKey,
+  project: ProjectConfig['chat'],
+  workspace: ProjectConfig['chat'],
+  global: GlobalConfig | undefined,
+): {
+  readonly warnOnly: boolean;
+  readonly value: number | undefined;
+  readonly source: 'Project' | 'Workspace' | 'Operator' | 'Default';
+} {
+  const key = BUDGET_KEYS[name];
+  const local = project?.[key];
+  const shared = workspace?.[key];
+  const operator = global?.preferences?.[name];
+  const value = resolveCapped(local, shared, operator);
+  const warnOnly =
+    name === 'chat_max_cost_microcents' &&
+    (value ?? 0) > 0 &&
+    (project?.on_exceed ?? workspace?.on_exceed) === 'warn';
+  if (value === undefined) return { value, source: 'Default', warnOnly };
+  if (value === (local ?? shared))
+    return { value, source: local === undefined ? 'Workspace' : 'Project', warnOnly };
+  return { value, source: 'Operator', warnOnly };
+}
+
 export function describeChatLimit(
   key: ChatLimitKey,
   project: ProjectConfig['chat'],
@@ -420,6 +477,11 @@ export function chatDriverPreferenceFields(chat: ResolvedChatConfig, selection =
     defaultDeployment: selection.defaultDeployment,
     defaultModelSource: selection.defaultModelSource,
     maxCostMicrocents: chat.maxCostMicrocents,
+    maxTotalTokens: chat.maxTotalTokens,
+    delegationMaxActive: chat.delegationMaxActive,
+    delegationMaxDepth: chat.delegationMaxDepth,
+    delegationChildMaxCostMicrocents: chat.delegationChildMaxCostMicrocents,
+    delegationChildMaxTotalTokens: chat.delegationChildMaxTotalTokens,
     strictCostCap: chat.strictCostCap,
     onExceed: chat.onExceed,
     maxTurns: chat.maxTurns,
@@ -430,6 +492,8 @@ export function chatDriverPreferenceFields(chat: ResolvedChatConfig, selection =
     autoCompact: chat.autoCompact,
     compactThreshold: chat.compactThreshold,
     commandTimeoutSeconds: chat.commandTimeoutSeconds,
+    commandIsolation: chat.commandIsolation,
+    confinement: chat.confinement,
     nodeTestConfinement: chat.nodeTestConfinement,
   };
 }
@@ -465,27 +529,31 @@ function resolveChat(
   // wizard, and `buildDefaultChatAgent` would then bind an OpenAI agent over a Claude id (a 404 the pre-change id
   // inference avoided). The layer that sets the model owns its provider (absent ⇒ inference); else global
   // `[preferences]`. This is the same coupling `allowed_commands`/`allowed_command_globs` get just above.
-  let defaultModel: ChatConfig['default_model'];
-  let defaultProvider: ChatConfig['default_provider'];
-  let defaultModelSource: ResolvedChatConfig['defaultModelSource'] = 'none';
-  if (p?.default_model !== undefined) {
-    defaultModel = p.default_model;
-    defaultProvider = p.default_provider;
-    defaultModelSource = 'project';
-  } else if (w?.default_model !== undefined) {
-    defaultModel = w.default_model;
-    defaultProvider = w.default_provider;
-    defaultModelSource = 'workspace';
-  } else if (global?.preferences?.default_model !== undefined) {
-    defaultModel = global.preferences.default_model;
-    defaultProvider = global.preferences.default_provider;
-    defaultModelSource = 'global';
-  } else {
-    // No layer sets a MODEL — so no layer's provider is coupled to one. A stray global `default_provider` (a
-    // hand-edited config; the picker/wizard always write the pair) must NOT pair with the built-in DEFAULT model.
-    defaultModel = undefined;
-    defaultProvider = undefined;
-  }
+  const configuredModel = () => {
+    let defaultModel: ChatConfig['default_model'];
+    let defaultProvider: ChatConfig['default_provider'];
+    let defaultModelSource: ResolvedChatConfig['defaultModelSource'] = 'none';
+    if (p?.default_model !== undefined) {
+      defaultModel = p.default_model;
+      defaultProvider = p.default_provider;
+      defaultModelSource = 'project';
+    } else if (w?.default_model !== undefined) {
+      defaultModel = w.default_model;
+      defaultProvider = w.default_provider;
+      defaultModelSource = 'workspace';
+    } else if (global?.preferences?.default_model !== undefined) {
+      defaultModel = global.preferences.default_model;
+      defaultProvider = global.preferences.default_provider;
+      defaultModelSource = 'global';
+    } else {
+      // No layer sets a MODEL — so no layer's provider is coupled to one. A stray global `default_provider` (a
+      // hand-edited config; the picker/wizard always write the pair) must NOT pair with the built-in DEFAULT model.
+      defaultModel = undefined;
+      defaultProvider = undefined;
+    }
+    return { defaultModel, defaultProvider, defaultModelSource };
+  };
+  const { defaultModel, defaultProvider, defaultModelSource } = configuredModel();
   const cacheMode = global?.preferences?.prompt_cache;
   const cacheTtl = global?.preferences?.prompt_cache_ttl;
   return {
@@ -508,6 +576,9 @@ function resolveChat(
     ...(global?.preferences?.verify_scripts === undefined
       ? {}
       : { verifyScripts: [...global.preferences.verify_scripts] }),
+    ...(global?.preferences?.command_isolation === undefined
+      ? {}
+      : { commandIsolation: global.preferences.command_isolation }),
     ...(global?.preferences?.confinement === undefined
       ? {}
       : { confinement: global.preferences.confinement }),
@@ -530,16 +601,8 @@ function resolveChat(
     maxMessages: p?.max_messages ?? w?.max_messages,
     autoCompact: describeCompactionPreference('auto_compact', p, w, global).value,
     compactThreshold: describeCompactionPreference('compact_threshold', p, w, global).value,
-    maxCostMicrocents: resolveCapped(
-      p?.max_cost_microcents,
-      w?.max_cost_microcents,
-      global?.preferences?.chat_max_cost_microcents,
-    ),
-    maxTotalTokens: resolveCapped(
-      p?.max_total_tokens,
-      w?.max_total_tokens,
-      global?.preferences?.chat_max_total_tokens,
-    ),
+    maxCostMicrocents: describeBudget('chat_max_cost_microcents', p, w, global).value,
+    maxTotalTokens: describeBudget('chat_max_total_tokens', p, w, global).value,
     delegationMaxActive:
       resolveCapped(
         p?.delegation_max_active,
@@ -554,16 +617,14 @@ function resolveChat(
         global?.preferences?.delegation_max_depth,
         DELEGATION_DEFAULT_MAX_DEPTH,
       ) ?? DELEGATION_DEFAULT_MAX_DEPTH,
-    delegationChildMaxCostMicrocents: resolveCapped(
-      p?.delegation_child_max_cost_microcents,
-      w?.delegation_child_max_cost_microcents,
-      global?.preferences?.delegation_child_max_cost_microcents,
-    ),
-    delegationChildMaxTotalTokens: resolveCapped(
-      p?.delegation_child_max_total_tokens,
-      w?.delegation_child_max_total_tokens,
-      global?.preferences?.delegation_child_max_total_tokens,
-    ),
+    delegationChildMaxCostMicrocents: describeBudget(
+      'delegation_child_max_cost_microcents',
+      p,
+      w,
+      global,
+    ).value,
+    delegationChildMaxTotalTokens: describeBudget('delegation_child_max_total_tokens', p, w, global)
+      .value,
     maxTokens: p?.max_tokens ?? w?.max_tokens,
     onExceed: p?.on_exceed ?? w?.on_exceed,
     strictCostCap: (p?.strict_cost_cap ?? w?.strict_cost_cap) === true,

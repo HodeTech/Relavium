@@ -1,4 +1,5 @@
 import { createModelDiagnosticStore } from '@relavium/db';
+import { keyToken } from '../render/tui/legend.js';
 import {
   diagnosticSummary,
   PRIOR_CHECK,
@@ -50,6 +51,7 @@ import {
   CONFIG_REWRITTEN_LINE,
   FIRST_RUN_NOTE_TITLE,
   SETUP_NEXT_STEP,
+  STANDALONE_SAMPLE,
   SETUP_SKIP_NOT_SAVED,
   setupClosedNotice,
   setupSkippedNotice,
@@ -63,7 +65,9 @@ import {
   NATIVE_PROMPT_BACK,
   promptSection,
   type NativePromptFlow,
+  type NativeChordPort,
 } from '../render/tui/native-prompt-channel.js';
+import { SAMPLE_ROW, sampleFlow, type SampleExit } from './sample-flow.js';
 import { framedFlow, type FramedDone, type FramedFlow } from './framed-flow.js';
 import {
   ADD_LOCAL_PROVIDER,
@@ -114,6 +118,7 @@ export interface ProviderSetupDeps {
     assertAdmitting: () => void,
   ) => Promise<ConfigWriteResult>;
   readonly wizard: Omit<OnboardingDeps, 'resolver' | 'initialProvider'>;
+  readonly references?: (provider: string) => string;
   readonly archiveNativeConnection?: (id: BuiltInProviderId) => void;
   readonly diagnostics?: DiagnosticHost;
   readonly nativeModels?: Pick<ModelCatalogPort, 'load' | 'refreshNative'> & {
@@ -130,6 +135,10 @@ export interface ProviderSetupDeps {
    * which has no popup slot (a framed prompt would draw nothing there and every key would be dropped as unseen), keeps its card and its words.
    */
   readonly popup?: boolean;
+  readonly sample?: NativeChordPort & {
+    readonly plain: boolean;
+    readonly cached: () => readonly Observation[];
+  };
   /**
    * Remember an `Esc` skip of the AUTOMATIC first run beyond the process (ADR-0146 §6, ruled 2026-11-24): the Home's. The stand-alone chat
    * never writes one (it opens its setup only when no provider is usable, and a chat cannot start without one).
@@ -148,14 +157,30 @@ export const FIRST_RUN_POPUP_TITLE = 'Connect a provider';
 export const KEY_STEP_ENTER_VERB = 'check';
 /**
  * What `Esc` says on the automatic first run's step that has nothing before it, whose step back IS the skip (ADR-0146 §6, MVP-11 §4.12: the
- * first card's footer reads `Esc skip for now`). A product constant. A remembered skip says the rest in its one notification
- * ({@link setupSkippedNotice}: `/providers connects a provider anytime`).
+ * first card's footer reads `Esc skip setup`). A product constant. A remembered skip says the rest in its one notification
+ * ({@link setupSkippedNotice}: `Setup skipped · reopen in /providers`).
  */
-export const FIRST_STEP_ESCAPE_VERB = 'skip for now';
+export const FIRST_STEP_ESCAPE_VERB = 'skip setup';
 /** The popup's rail (ADR-0146 §6: `Provider · Key · Done`, `step 2 of 3`). */
 export const PROVIDER_STEP_NAMES: readonly string[] = ['Provider', 'Key', 'Done'];
 /** The rail's `Key` step ({@link PROVIDER_STEP_NAMES}). */
 const KEY_STEP = 1;
+
+export function keyCheckTimedOut(cause: unknown): boolean {
+  return (
+    cause instanceof Error &&
+    (cause.name === 'TimeoutError' || ('code' in cause && cause.code === 'ETIMEDOUT'))
+  );
+}
+
+function setupRemedy(cause: unknown): string | undefined {
+  if (keyCheckTimedOut(cause)) return 'Connection status unavailable. Retry from /doctor.';
+  if (cause instanceof KeychainUnavailableError)
+    return 'Unlock the OS keychain, then choose this connection again.';
+  if (cause instanceof ConfigError || cause instanceof ConfigWriteRefusedError)
+    return 'Check the settings file. Earlier changes may already be saved.';
+  return undefined;
+}
 
 /** Sample only when setup opens or a user requests a retry; never poll during rendering. */
 export function sampleProviderSetup(resolver: ProviderResolver): readonly Observation[] {
@@ -311,6 +336,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
    * `intro` is a note for the card itself (a host's reason for opening it): shown from the first row of the setup, where a person who is looking
    * at the setup can read it, and replaced by the notes of the steps that follow.
    */
+  readonly sample: () => Promise<SampleExit>;
   readonly run: (
     mode: 'automatic' | 'explicit',
     intro?: string,
@@ -343,16 +369,20 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
    * The popup frame of one run (its title and origin, the rail, the Done step), or none for a card. Every step's `Ctrl+C` closes it. The
    * automatic first run is titled for what it is and its top edge says `first run` (OB-5a); a `/providers` the person opened is `from Home`.
    */
-  const frameFor = (firstRun: boolean): FramedFlow | undefined =>
-    popup
-      ? framedFlow(deps.flow, {
-          title: firstRun ? FIRST_RUN_POPUP_TITLE : PROVIDERS_POPUP_TITLE,
-          origin: firstRun ? 'first-run' : 'home',
-          stepNames: PROVIDER_STEP_NAMES,
-          progress: 'manual',
-          exitLabel: 'close',
-        })
-      : undefined;
+  const frameFor = (firstRun: boolean): FramedFlow | undefined => {
+    if (!popup) return undefined;
+    const title = () => {
+      if (!firstRun) return PROVIDERS_POPUP_TITLE;
+      return deps.sample ? 'Get started' : FIRST_RUN_POPUP_TITLE;
+    };
+    return framedFlow(deps.flow, {
+      title: title(),
+      origin: firstRun ? 'first-run' : 'home',
+      stepNames: deps.sample ? ['Setup'] : PROVIDER_STEP_NAMES,
+      progress: 'manual',
+      exitLabel: 'close',
+    });
+  };
 
   /**
    * Remember an `Esc` skip (ADR-0146 §6) after the setup's own flow has ended, as the one line the host shows. Only a person with NO global
@@ -370,7 +400,8 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         deps.cwd,
       );
       if (prepared.rewriteNeeded) return SETUP_SKIP_NOT_SAVED;
-      prepared.publish(deps.assertAdmitting);
+      if (prepared.publish(deps.assertAdmitting).durability !== 'confirmed')
+        return SETUP_SKIP_NOT_SAVED;
       return setupSkippedNotice(surface);
     } catch (err) {
       if (err instanceof ConfigError || err instanceof ConfigWriteRefusedError)
@@ -414,6 +445,21 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       ),
   });
 
+  async function openingFailure(
+    error: unknown,
+    mode: 'automatic' | 'explicit',
+  ): Promise<ProviderSetupOutcome> {
+    const remedy = setupRemedy(error);
+    const frame = frameFor(mode === 'automatic');
+    if (remedy === undefined || frame === undefined) throw error;
+    frame.begin();
+    try {
+      await frame.fail(0, 'Setup could not finish.', remedy);
+      return { status: 'incomplete', changed: false };
+    } finally {
+      await frame.end();
+    }
+  }
   async function run(
     mode: 'automatic' | 'explicit',
     intro?: string,
@@ -421,11 +467,21 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     catalogUpdateRoute?: string,
   ): Promise<ProviderSetupOutcome> {
     deps.assertAdmitting();
-    let observations = sampleProviderSetup(deps.resolver);
+    const offer = popup ? deps.sample : undefined;
+    let observations: readonly Observation[];
+    let firstUsable: boolean;
     const hasUsableConnection = () =>
       observations.some(({ availability }) => availability.status === 'usable') ||
       (deps.portable?.list().some(hasConnectedRoute) ?? false);
-    const firstUsable = !hasUsableConnection();
+    try {
+      observations =
+        mode === 'automatic' && offer !== undefined
+          ? offer.cached()
+          : sampleProviderSetup(deps.resolver);
+      firstUsable = !hasUsableConnection();
+    } catch (error) {
+      return openingFailure(error, mode);
+    }
     if (mode === 'automatic' && !firstUsable) return { status: 'ready', changed: false };
     /**
      * The automatic first run (ADR-0146 §6): titled for what it is, its first step's `Esc` is the skip (remembered on the Home), and only it
@@ -436,7 +492,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     const flow: NativePromptFlow = framed ?? deps.flow;
     /** The prompts of the `Provider` step: the list, the consent, the keychain step, a recovery, an action. */
     const entry: SetupPrompts = framed?.at(0) ?? deps.flow;
-    /** The same step's prompts where `Esc` is the first run's skip: the legend says `Esc skip for now`. */
+    /** The same step's prompts where `Esc` is the first run's skip: the legend says `Esc skip setup`. */
     const skipEntry: SetupPrompts =
       framed?.at(0, { escapeVerb: FIRST_STEP_ESCAPE_VERB }) ?? deps.flow;
     /**
@@ -452,8 +508,14 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     const showDone = async (done: FramedDone): Promise<void> => {
       await framed?.done(withRewriteLine(done, runWrites.rewrote()));
     };
-    const signal = flow.begin();
-    if (intro !== undefined) flow.note(intro);
+    const startFlow = () => {
+      const signal = flow.begin();
+      if (intro !== undefined) flow.note(intro);
+      else if (surface === 'standalone-chat') flow.note(STANDALONE_SAMPLE, FIRST_RUN_NOTE_TITLE);
+      return signal;
+    };
+    const signal = startFlow();
+
     let assertCatalogSetup: (() => void) | undefined;
     const assertAdmitting = (): void => {
       deps.assertAdmitting();
@@ -462,6 +524,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     };
     /** The person skipped the automatic first run (its first step's `Esc`, or `Skip setup`): remembered after the flow, for the Home. */
     let personSkipped = false;
+    let sampleOnly = false;
     /**
      * The one line the host shows after an automatic first run that ended with no key and no word of its own (ADR-0146 §6): a skip says
      * whether it was remembered ({@link rememberSkip}); a run that was left (`Ctrl+C`, an `Esc` that arrived before the popup appeared, a `Not
@@ -469,6 +532,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
      * opened (or the one the doctor handed off to) says nothing (O13, the residue rule).
      */
     const closing = (outcome: ProviderSetupOutcome): ProviderSetupOutcome => {
+      if (sampleOnly && !personSkipped && !outcome.changed) return { ...outcome, sampleOnly: true };
       if (!firstRun || outcome.status === 'ready') return outcome;
       if (personSkipped)
         return {
@@ -540,6 +604,9 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       selectStarterDefault: firstUsable && !hasSavedDefault(),
       firstRun,
       popup,
+      ...(offer
+        ? { destination: (id: BuiltInProviderId) => scrubSetupText(deps.endpointContext(id)) }
+        : {}),
       surface,
       signal,
       flow,
@@ -574,6 +641,8 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           deps.portable === undefined ||
           id === preferredProvider ||
           availability.status === 'repair-required' ||
+          availability.status === 'ineligible-custom-endpoint' ||
+          (availability.status === 'unavailable' && offer !== undefined) ||
           availability.status === 'usable' ||
           availability.status === 'present-standard-not-allowed' ||
           deps.wizard.store.get(id)?.apiKeyKeychainRef !== undefined,
@@ -585,11 +654,34 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         ? undefined
         : native.find(({ availability }) => availability.status === 'present-standard-not-allowed')
             ?.id;
-      const selected = previous ?? preferredProvider ?? pendingEnvironmentProvider;
+      const sample =
+        offer === undefined || hasActive
+          ? []
+          : [
+              {
+                value: SAMPLE_ROW,
+                label: 'Try a sample workflow',
+                hint: 'No account or key needed',
+              },
+            ];
+      const selected =
+        previous ??
+        preferredProvider ??
+        (firstRun && offer !== undefined
+          ? SAMPLE_ROW
+          : (pendingEnvironmentProvider ?? needsReview()));
+      function needsReview() {
+        return !hasActive && offer !== undefined
+          ? native.find(({ availability }) => availability.status !== 'missing')?.id
+          : undefined;
+      }
       const nativeOption = ({ id, availability }: Observation) => ({
         value: id,
         label: KNOWN_PROVIDERS[id].displayName,
-        hint: providerRowHint(availability),
+        hint:
+          offer !== undefined && availability.status === 'present-standard-not-allowed'
+            ? 'Key found · Review source'
+            : providerRowHint(availability),
       });
       const activeNative =
         deps.portable === undefined
@@ -681,17 +773,30 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           hint: 'Custom address, import or catalog update',
         },
       ];
-      if (firstRun) flow.note(FIRST_RUN_SENTENCE, FIRST_RUN_NOTE_TITLE);
+      // The skip consequence belongs to this list. A preceding step may
+      // already own the channel note (for example a draft was saved).
+      const disclosure =
+        offer === undefined
+          ? FIRST_RUN_SENTENCE
+          : `${keyToken('Esc')} skips setup. Saved only for a new config. Setup may reopen.`;
+      const setupPrompt = () => {
+        if (offer !== undefined && sample.length) return 'Try a workflow or connect a provider';
+        if (popup) return 'Which provider?';
+        return 'Providers';
+      };
       return prompts.select({
-        message: popup ? 'Which provider?' : 'Providers',
+        ...(firstRun ? { fallbackNote: FIRST_RUN_NOTE_TITLE, details: [disclosure] } : {}),
+        message: setupPrompt(),
         options: showSections
           ? [
+              ...sample,
               ...promptSection('Connected', connectedOptions),
               ...promptSection('Needs attention', attentionOptions),
               ...promptSection('Add a connection', addOptions),
               ...promptSection('Manage', managementOptions),
             ]
           : [
+              ...sample,
               ...connectedOptions,
               ...attentionOptions,
               ...(deps.portable === undefined ? [] : [...addOptions, ...managementOptions]),
@@ -723,7 +828,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       id: BuiltInProviderId,
       exit: StepExit,
     ): Promise<ProviderSetupOutcome | Back> => {
-      if (mode === 'automatic' && reminder.acknowledged)
+      if (mode === 'automatic' && reminder.acknowledged && !offer)
         return {
           status: 'deferred',
           changed: false,
@@ -931,8 +1036,18 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       id: BuiltInProviderId,
       availability: Parameters<typeof providerKeyAvailabilityMessage>[1],
     ): Promise<ProviderSetupOutcome | Back> => {
+      const resolveInstruction = () => {
+        if (availability.status === 'usable')
+          return providerKeyAvailabilityMessage(id, availability, deps.credentialSurface ?? 'home');
+        if (availability.status === 'unavailable')
+          return 'Unlock the OS keychain, then choose this connection again.';
+        if (availability.status === 'repair-required')
+          return 'Interrupted key change. Replace the key to reconnect.';
+        return providerRowHint(availability);
+      };
+      const instruction = resolveInstruction();
       flow.note(
-        `${KNOWN_PROVIDERS[id].displayName}: ${providerKeyAvailabilityMessage(id, availability, deps.credentialSurface ?? 'home')} ${scrubSetupText(deps.endpointContext(id))}`,
+        `${KNOWN_PROVIDERS[id].displayName}: ${instruction} ${scrubSetupText(deps.endpointContext(id))}`,
       );
       let answer: Awaited<ReturnType<typeof entry.select>>;
       let previous: string | undefined;
@@ -944,7 +1059,11 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
             ...(deps.nativeModels !== undefined && availability.status === 'usable'
               ? promptSection('Account and models', [
                   { value: 'choose_model', label: 'Choose a model for new chats' },
-                  { value: 'refresh_models', label: 'Refresh account models' },
+                  {
+                    value: 'refresh_models',
+                    label: 'Refresh account models',
+                    hint: 'List models · no model test',
+                  },
                   ...(deps.diagnostics === undefined
                     ? []
                     : [
@@ -957,7 +1076,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
                 ])
               : []),
             ...(availability.status === 'present-standard-not-allowed'
-              ? [{ value: 'environment', label: 'Review environment key' }]
+              ? [{ value: 'environment', label: 'Review source' }]
               : []),
             ...(keychainDown() ? [] : [{ value: 'manual', label: 'Enter a different key' }]),
             ...(popup &&
@@ -995,8 +1114,11 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
               const confirmation = await entry.select({
                 message: `Remove ${KNOWN_PROVIDERS[id].displayName} and its saved key?`,
                 details: [
-                  'Removes the saved key for this OS account.',
-                  'Removes the connection from this profile and keeps past runs.',
+                  `Connection · ${id} · ${scrubSetupText(deps.endpointContext(id))}`,
+                  'Clears this OS account’s saved key. Environment keys stay.',
+                  'History and settings stay. Referenced models may stop working.',
+                  ...(deps.references ? [deps.references(id)] : []),
+                  'Connecting again requires new setup.',
                 ],
                 options: [
                   { value: 'keep', label: 'Keep connection' },
@@ -1030,10 +1152,20 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
             });
             return { status: 'incomplete', changed: true };
           } else if (result === 'removed' || result === 'absent') {
-            observations = sampleProviderSetup(deps.resolver);
+            try {
+              observations = sampleProviderSetup(deps.resolver);
+            } catch (error) {
+              const remedy = setupRemedy(error);
+              if (!framed || signal.aborted || !remedy) throw error;
+              await framed.fail(0, 'Saved key cleared. Refresh failed.', remedy);
+              return { status: 'incomplete', changed: true };
+            }
             await showDone({
               message: `${KNOWN_PROVIDERS[id].displayName} removed`,
               lines: [
+                observations.find((item) => item.id === id)?.availability.status === 'usable'
+                  ? 'Another key source is still available.'
+                  : 'Saved key cleared. Environment variables were left unchanged.',
                 deps.resolver.endpointCurrent?.(id) === false
                   ? 'Reopen Relavium before using a new API address.'
                   : 'To connect again, choose Add from catalog.',
@@ -1089,6 +1221,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         .map(({ id }) => id),
       signal,
       assertAdmitting,
+      ...(deps.references ? { references: deps.references } : {}),
     });
 
     /** The explicit list: a row's step, and back to the list when that step steps back. */
@@ -1101,6 +1234,19 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           return CANCELLED;
         }
         previous = selected;
+        if (selected === SAMPLE_ROW && offer !== undefined && framed !== undefined) {
+          sampleOnly = true;
+          const choice = await framed.unframed(() =>
+            sampleFlow({ ...deps.flow, chord: offer.chord }, signal, offer.plain),
+          );
+          if (choice === 'home' || signal.aborted) return CANCELLED;
+          if (choice === 'connect') {
+            sampleOnly = false;
+            previous = standardSources(false)[0]?.id ?? BROWSE_CATALOG_PROVIDERS;
+          }
+          continue;
+        }
+        sampleOnly = false;
         if (selected === ':diagnostics' && deps.diagnostics !== undefined) {
           await diagnosticHistory(deps.diagnostics);
           if (signal.aborted) return CANCELLED;
@@ -1177,6 +1323,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         }
         return await fromTheList();
       }
+      if (offer !== undefined) return await fromTheList();
       const chosen = firstNeedingAttention();
       if (chosen === undefined) return CANCELLED;
       if (deps.portable !== undefined && chosen.availability.status === 'missing')
@@ -1188,17 +1335,42 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       if (firstRun) personSkipped = true;
       return CANCELLED;
     };
+    const showFailure = (err: unknown) => {
+      const remedy = setupRemedy(err);
+      if (!framed || signal.aborted || !remedy) throw err;
+      return framed.fail(0, 'Setup could not finish.', remedy);
+    };
     let outcome: ProviderSetupOutcome;
     try {
       outcome = await attempt();
     } catch (err) {
-      if (!(signal.aborted && err === signal.reason)) throw err;
-      outcome = CANCELLED;
+      if (signal.aborted && err === signal.reason) outcome = CANCELLED;
+      else {
+        await showFailure(err);
+        outcome = { status: 'incomplete', changed: false };
+      }
     } finally {
       await flow.end();
     }
     // After the popup has closed: a remembered skip is written now, and the host shows the one line.
     return closing(outcome);
   }
-  return { run };
+  async function sample(): Promise<SampleExit> {
+    if (!popup || !deps.sample) return 'back';
+    deps.assertAdmitting();
+    const signal = deps.flow.begin();
+    try {
+      const choice = await sampleFlow(
+        { ...deps.flow, chord: deps.sample.chord },
+        signal,
+        deps.sample.plain,
+        'workflows',
+      );
+      // Ctrl+C aborts the whole handoff. Esc and Ctrl+N only leave the sample.
+      return signal.aborted ? 'home' : choice;
+    } finally {
+      await deps.flow.end();
+    }
+  }
+  return { run, sample };
 }

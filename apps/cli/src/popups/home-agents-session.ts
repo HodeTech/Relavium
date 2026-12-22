@@ -29,7 +29,7 @@ import type { PopupContent } from './frame-model.js';
 import { stored } from './home-text.js';
 import type { HomePopupOpenRequest } from './home-port.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
-import { macrotask, startPopupWork } from './popup-work.js';
+import { macrotask, popupFailure, startPopupWork } from './popup-work.js';
 import { fitNotice } from './popup-text.js';
 
 /** A notification about an agent, whole beside the popup's way back (54 columns): the slug is cut, never the words that say what happened. */
@@ -109,12 +109,14 @@ export function openHomeAgents(request: HomePopupOpenRequest): PopupOpenResult {
       } catch (cause) {
         // A catalog the project cannot give is a state in the popup, in the catalog's own words; anything else is a fault of the Home's.
         if (!isCliError(cause)) throw cause;
+        popupFailure(cause);
         if (live()) land(agentsUnreadableContent(stored(cause.message, 120)));
         return;
       }
       if (live()) land(agentsListContent(read.model.rows));
     },
-    () => {
+    (cause) => {
+      if (live()) popupFailure(cause);
       if (live()) context.setContent(AGENTS_STEP.list, agentsUnreadableContent());
     },
   );

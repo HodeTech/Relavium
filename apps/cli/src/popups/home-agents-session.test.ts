@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 /**
  * The `/agents` popup on the Home through the opener and a real popup host on a manual clock ([MVP-11 unit 8](../../../../docs/roadmap/phases/mvp-11/unit-8-plan.md)
  * §4 D5): the catalogue is read in the popup's own work; a ready agent is `✓ ready` and an invalid one `✗ invalid` with its reason; `Enter` opens the
@@ -61,7 +62,7 @@ describe('the list', () => {
     const { rig } = await opened(fakeAgents([]));
     expect(rig.content().kind).toBe('empty');
     expect(rig.words()).toContain('No agents in this project.');
-    expect(rig.words()).toContain('.relavium/agents (see /init)');
+    expect(rig.words()).toContain('Use /create to make an agent.');
   });
 
   it('a catalog the project cannot give is a state in the popup, in its own words; any other fault is the owner’s and says nothing of its message', async () => {
@@ -326,5 +327,22 @@ describe('the slug, an invalid file’s reason and the catalog’s failure are s
     expect(words).not.toMatch(/▼ \d+ more/u);
     expect(words).not.toMatch(/\[Enter\]/u);
     expect(words).not.toMatch(/Ctrl\+Y/u);
+  });
+});
+
+recordingCase('records a failed Home agents scan once, independent of display', async () => {
+  const rig = homeRig();
+  await verifyRecording(['invocation_refused'], async () => {
+    rig.open('agents', {
+      agents: {
+        ...fakeAgents().port,
+        read() {
+          throw new CliError('invalid_invocation', 'PRIVATE_CATALOG');
+        },
+      },
+    });
+    await settleWork();
+    expect(rig.content().kind).toBe('error');
+    expect(rig.words()).toContain('PRIVATE_CATALOG');
   });
 });

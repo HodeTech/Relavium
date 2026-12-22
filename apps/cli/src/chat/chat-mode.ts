@@ -26,6 +26,7 @@ import {
   type ConfinementAvailability,
 } from '../engine/tool-host/confinement/state.js';
 
+import type { LiveEvidence } from './live-evidence.js';
 import type { DisplayPathRoots } from '../render/notation.js';
 import type { InstructionWriteFloor } from '../instructions/write-floor.js';
 import { commandCardFacts, type CommandCardFacts } from './command-facts.js';
@@ -253,9 +254,21 @@ export function nonInteractiveApprovalPrompt(context: string): ApprovalPrompt {
  * nothing (it approves a single invocation, then the next identical call re-prompts).
  */
 export class ApprovalCache {
-  readonly #always = new Set<string>();
+  readonly #always = new Map<string, object>();
   /** Commands approved for the rest of this session, keyed by their exact argv (see {@link isAlwaysCommand}). */
-  readonly #commands = new Set<string>();
+  readonly #commands = new Map<string, { readonly binding?: string }>();
+  hasLocalApproval(argv: readonly string[], binding: string): boolean {
+    return this.#commands.get(JSON.stringify(argv))?.binding === binding;
+  }
+  #verifyStamp: object | undefined;
+  /** A withdrawal must refer to the instance reviewed, including when
+   * the same argv has since been approved again. Never persisted. */
+  approvalStamp(key: string | readonly string[] | undefined): object | undefined {
+    if (key === undefined) return this.#verifyStamp;
+    return typeof key === 'string'
+      ? this.#always.get(key)
+      : this.#commands.get(JSON.stringify(key));
+  }
   #confinementIntroduced = false;
   #unconfinedFallbackNoted = false;
 
@@ -289,6 +302,7 @@ export class ApprovalCache {
 
   allowVerify(epoch: number): boolean {
     if (this.#verifyEpoch !== undefined && this.#verifyEpoch > epoch) return false;
+    this.#verifyStamp = {};
     this.#verifyEpoch = epoch;
     this.#pausedAt = epoch === this.#writeEpoch ? undefined : this.#lastWriteAt;
     return this.verifyKind() === 'live';
@@ -296,6 +310,7 @@ export class ApprovalCache {
 
   forgetVerify(): boolean {
     if (this.#verifyEpoch === undefined) return false;
+    this.#verifyStamp = undefined;
     this.#verifyEpoch = undefined;
     this.#pausedAt = undefined;
     return true;
@@ -310,10 +325,10 @@ export class ApprovalCache {
   }
   /** Remember an "always" approval for a tool id (the remainder of this session instance). */
   rememberAlways(toolId: string): void {
-    this.#always.add(toolId);
+    this.#always.set(toolId, {});
   }
   alwaysTools(): readonly string[] {
-    return [...this.#always];
+    return [...this.#always.keys()];
   }
   forgetAlways(toolId: string): boolean {
     return this.#always.delete(toolId);
@@ -328,13 +343,13 @@ export class ApprovalCache {
     return this.#commands.has(JSON.stringify(argv));
   }
   /** Allow one exact argv for the remainder of this session instance. */
-  rememberAlwaysCommand(argv: readonly string[]): void {
-    this.#commands.add(JSON.stringify(argv));
+  rememberAlwaysCommand(argv: readonly string[], binding?: string): void {
+    this.#commands.set(JSON.stringify(argv), binding ? { binding } : {});
   }
   /** The commands approved for this session, in the order they were approved (the `/permissions` popup lists them so). */
   commandApprovals(): readonly SessionCommandApproval[] {
     const approvals: SessionCommandApproval[] = [];
-    for (const key of this.#commands) {
+    for (const key of this.#commands.keys()) {
       const parsed: unknown = JSON.parse(key);
       if (Array.isArray(parsed) && parsed.every((element) => typeof element === 'string'))
         approvals.push({ argv: parsed });
@@ -360,6 +375,7 @@ export class ApprovalCache {
     const wasLive = this.verifyKind() === 'live';
     this.#writeEpoch += 1;
     this.#lastWriteAt = Date.now();
+    if (wasLive) this.#verifyStamp = {};
     if (wasLive) this.#pausedAt = this.#lastWriteAt;
     return wasLive;
   }
@@ -415,6 +431,7 @@ export function governedToolIds(defs: readonly ToolDef[]): ReadonlySet<string> {
 
 /** The inputs {@link buildTurnPolicy} needs beyond the mode itself — the session-scoped consent machinery. */
 export interface TurnPolicyDeps {
+  readonly liveEvidence?: LiveEvidence | undefined;
   readonly onToolLiveEvent?: ToolLiveObserver;
   /** Governed tool ids (from {@link governedToolIds}) — hidden by the `plan` advertise-filter. */
   readonly governed: ReadonlySet<string>;
@@ -529,6 +546,7 @@ export function buildTurnPolicy(requested: ChatMode, deps: TurnPolicyDeps): Sess
     deps.automaticDelivery,
   );
   const confirm = confirmFor(mode, deps);
+  if (deps.liveEvidence) evidenceOwners.set(confirm, deps.liveEvidence);
   const live = deps.onToolLiveEvent === undefined ? {} : { onToolLiveEvent: deps.onToolLiveEvent };
   return advertise === undefined ? { confirm, ...live } : { advertise, confirm, ...live };
 }
@@ -963,6 +981,147 @@ async function askAboutCommand(
   const instructionPath = namesInstructionCommand(argv, cwd, deps, signal);
   let actsOnItsOwn = actsAlone(trace, deps);
   const projectNode = argv[0] === 'node' && inProcessNodeTestMajor(argv.slice(1)) !== undefined;
+  const isolation = savedResult ? undefined : request.preparedCommand?.isolation;
+  if (isolation) {
+    const stop = (reason: string): ToolApprovalDecision => {
+      deps.notify?.('Not started. ' + reason + ' See /settings safeguards.');
+      return { outcome: 'reject', denialClass: 'mode', reason, isolationBlocked: true };
+    };
+    if (isolation.route === 'blocked' && isolation.offlineIssue)
+      return stop(
+        {
+          uncertain: 'Check the local engine for unfinished jobs before retrying.',
+          withdrawn: 'Offline project access was withdrawn.',
+          unavailable: 'Offline tools unavailable. Check the local engine and project access.',
+          scope: 'Offline tools require the project root and no custom environment.',
+        }[isolation.offlineIssue],
+      );
+    if (isolation.route === 'blocked' && isolation.inspection) {
+      const reason = 'Check the program installation and working directory.';
+      deps.notify?.('Not started. ' + reason);
+      return { outcome: 'reject', denialClass: 'mode', reason, isolationBlocked: 'inspection' };
+    }
+    if (isolation.route === 'blocked')
+      return stop('Isolation required. This command is unsupported.');
+    const sensitive =
+      instructionPath || classification.protectedPath || classification.stop !== undefined;
+    if (isolation.route === 'offline') {
+      if (sensitive || !isolation.binding) return stop('Cannot admit this offline command.');
+      const required: ToolApprovalDecision = {
+        outcome: 'approve',
+        commandDisposition: { kind: 'require' },
+      };
+      if (actsOnItsOwn) {
+        trace.scope = 'auto_pass';
+        return required;
+      }
+      if (deps.canAsk === false || deps.automaticDelivery === true)
+        return stop('Approval required.');
+      const facts = commandCardFacts({
+        argv,
+        classification,
+        cwd,
+        commandAdmitted: request.commandAdmitted === true,
+        paths: deps.commandPaths,
+        sessionOffered: false,
+      });
+      const answer = await promptDecision(
+        deps,
+        trace,
+        commandWhy(trace, classification, deps.cache, false),
+        request,
+        false,
+        signal,
+        live,
+        { ...facts, access: 'offline', offers: { session: false } },
+      );
+      return answer.outcome === 'approve'
+        ? required
+        : toDecision(answer, request, deps.cache, false);
+    }
+    if (isolation.route === 'node') {
+      if (!projectNode || sensitive) return stop('This command cannot use the isolated view.');
+      const priorScope = trace.scope;
+      const proposal = await autoCommand(request, argv, classification, deps, trace, cwd, signal);
+      if (proposal.outcome !== 'approve') return { ...proposal, isolationBlocked: true };
+      if (proposal.commandDisposition?.kind !== 'require')
+        return stop('Isolation required. Check Node setup and project access.');
+      const required: ToolApprovalDecision = {
+        outcome: 'approve',
+        commandDisposition: { kind: 'require' },
+      };
+      if (actsOnItsOwn) return required;
+      trace.scope = priorScope;
+      if (deps.canAsk === false) return stop('This command requires review.');
+      const facts = commandCardFacts({
+        argv,
+        classification,
+        cwd,
+        commandAdmitted: request.commandAdmitted === true,
+        paths: deps.commandPaths,
+        sessionOffered: false,
+      });
+      const answer = await promptDecision(
+        deps,
+        trace,
+        commandWhy(trace, classification, deps.cache, false),
+        request,
+        false,
+        signal,
+        live,
+        { ...facts, access: 'node' },
+      );
+      return answer.outcome === 'approve'
+        ? required
+        : toDecision(answer, request, deps.cache, false);
+    }
+    const binding = isolation.binding;
+    if (!binding || deps.canAsk === false || deps.automaticDelivery === true)
+      return stop('Local access requires a person to review this command.');
+    const sessionOffered =
+      !sensitive &&
+      !forcesOnce(classification) &&
+      deps.ignoreStandingGrants !== true &&
+      deps.commandSessionGrants === true &&
+      !isBlankPreview(request.preview);
+    const local: ToolApprovalDecision = {
+      outcome: 'approve',
+      commandDisposition: { kind: 'release', localReview: binding },
+    };
+    if (sessionOffered && deps.cache.hasLocalApproval(argv, binding)) {
+      trace.scope = 'session';
+      return local;
+    }
+    const facts = commandCardFacts({
+      argv,
+      classification,
+      cwd,
+      commandAdmitted: request.commandAdmitted === true,
+      paths: deps.commandPaths,
+      sessionOffered,
+    });
+    const promptReason = () => {
+      if (instructionPath) return 'instruction_file';
+      return trace.mode === 'auto' && !sensitive && !forcesOnce(classification)
+        ? 'protected_local'
+        : commandWhy(trace, classification, deps.cache, false);
+    };
+    const why = promptReason();
+    const answer = await promptDecision(deps, trace, why, request, sessionOffered, signal, live, {
+      ...facts,
+      access: 'local',
+      offers: { session: sessionOffered },
+    });
+    if (answer.outcome !== 'approve') return toDecision(answer, request, deps.cache, false);
+    if (sessionOffered && answer.scope === 'always') {
+      trace.scope = 'session';
+      return {
+        ...local,
+        onDispatchSucceeded: () => deps.cache.rememberAlwaysCommand(argv, binding),
+      };
+    }
+    return local;
+  }
   if (
     actsOnItsOwn &&
     !savedResult &&
@@ -1048,7 +1207,9 @@ async function askAboutCommand(
       facts.offers.session || facts.offers.kind !== undefined,
       signal,
       live,
-      facts,
+      !savedResult && request.preparedCommand?.localCandidate
+        ? { ...facts, access: 'local' }
+        : facts,
     );
   } finally {
     // A shadow verdict that arrived before the person answered is recorded; the call is aborted and anything later is dropped.
@@ -1110,13 +1271,26 @@ function structuralWrite(request: ToolApprovalRequest): boolean {
   return request.action === 'fs_write' && STRUCTURAL_TOOLS.has(request.toolId);
 }
 
-function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
+// Keep the exact hook identity used by network admission and starting-mode revocation.
+const evidenceOwners = new WeakMap<ConfirmActionHook, LiveEvidence>();
+export function reviewsEvidence(hook: ConfirmActionHook | undefined, owner: LiveEvidence): boolean {
+  return hook !== undefined && evidenceOwners.get(hook) === owner;
+}
+
+function confirmFor(builtMode: ChatMode, original: TurnPolicyDeps): ConfirmActionHook {
   return async (request, signal, live): Promise<ToolApprovalDecision> => {
+    // A tool may introduce evidence after policy capture. A write, process,
+    // notification or network call can carry model-selected text outside
+    // this parent. Require a fresh person for that call alone. Reading the
+    // clipboard sends no arguments and retains its existing mode checks.
+    const disclose =
+      original.liveEvidence?.restricted() === true && request.toolId !== 'read_clipboard';
+    const deps = disclose ? { ...original, ignoreStandingGrants: true } : original;
     // The acceptance is read on every decision (ADR-0174 §3): a withdrawal, here or in another process, narrows the very next call of a running
     // turn, and an `auto` policy built before the acceptance was withdrawn decides as `ask` from then on.
     const lost = builtMode === 'auto' && !deps.autoAccepted();
     if (lost) deps.onAutoLost?.();
-    const mode: ChatMode = lost ? 'ask' : builtMode;
+    const mode: ChatMode = lost || (disclose && builtMode !== 'plan') ? 'ask' : builtMode;
     const argv = commandArgv(request);
     let trace: DecisionTrace = {
       scope: 'once',
@@ -1126,13 +1300,15 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       classification: argv === undefined ? undefined : commandClassification(request, argv, deps),
       reviewer: undefined,
     };
-    const denyNetwork = (reason: string): ToolApprovalDecision => {
+    const denyReview = (reason: string): ToolApprovalDecision => {
       const denied: ToolApprovalDecision = { outcome: 'reject', denialClass: 'mode', reason };
       recordDecision(deps, request, trace, denied);
       return denied;
     };
+    if (request.toolId === 'author_workflow' && (deps.automaticDelivery === true || lost))
+      return denyReview('A new interactive workflow review is required.');
     if (deps.automaticDelivery === true && (live?.privateReview || reviewedWeb(request.toolId)))
-      return denyNetwork('This network tool is unavailable during automatic delivery.');
+      return denyReview('This network tool is unavailable during automatic delivery.');
     if (
       reviewedWeb(request.toolId) &&
       builtMode === 'auto' &&
@@ -1141,8 +1317,8 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
         (request.toolId !== 'web_search' &&
           (!pagePolicies.has(deps.governed) || !isPagePreview(live.privateReview))))
     )
-      return denyNetwork('This Web tool is unavailable in Auto.');
-    if (live?.privateReview && lost) return denyNetwork('Network approval is no longer current.');
+      return denyReview('This Web tool is unavailable in Auto.');
+    if (live?.privateReview && lost) return denyReview('Network approval is no longer current.');
     let decision = await modeDecision(request, deps, trace, argv, signal, live);
     // Deciding a call can take a while (a command's confinement and its availability are looked up first). An approval `auto` gave
     // without showing a card (a pass, or a session-approved command) is therefore confirmed against the record once more: withdrawn meanwhile, the
@@ -1156,7 +1332,12 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       trace.settleReviewer?.(false);
       delete trace.settleReviewer;
       deps.onAutoLost?.();
-      if (live?.privateReview) return denyNetwork('Network approval is no longer current.');
+      if (live?.privateReview)
+        return denyReview(
+          request.toolId === 'author_workflow'
+            ? 'A new interactive workflow review is required.'
+            : 'Network approval is no longer current.',
+        );
       trace = {
         ...trace,
         scope: 'once',
@@ -1272,6 +1453,18 @@ function modeDecision(
     return askPerson(request, deps, trace, signal, live);
   if (trace.mode === 'plan')
     return { outcome: 'reject', denialClass: 'mode', reason: PLAN_REFUSAL };
+  // A generated file always needs a fresh, once-only review, even without a path classifier.
+  if (request.toolId === 'author_workflow' && live?.preview.kind !== 'saved-result') {
+    if (!live?.privateReview || deps.canAsk === false)
+      return {
+        outcome: 'reject',
+        denialClass: 'mode',
+        reason: 'Interactive workflow review is unavailable.',
+      };
+    return promptDecision(deps, trace, 'protected_path', request, false, signal, live).then(
+      (answer) => toDecision(answer, request, deps.cache, false),
+    );
+  }
   if (argv !== undefined) return askAboutCommand(request, argv, deps, trace, signal, live);
   const structural = structuralWrite(request);
   if (structural && deps.isProtectedTarget?.(request) === true) {

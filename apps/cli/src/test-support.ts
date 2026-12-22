@@ -62,6 +62,7 @@ export function captureIo(env: Readonly<Record<string, string | undefined>> = {}
   const outChunks: string[] = [];
   const errChunks: string[] = [];
   const io: CliIo = {
+    verifiedConsole: true,
     writeOut: (text) => {
       outChunks.push(text);
     },
@@ -144,9 +145,15 @@ export type SeedRunOptions = {
   /** For a `paused` run: also leave a BUDGET gate pending (excluded from the human-gate listings). */
   readonly budgetGateId?: string;
   /** A media park with a recorded billing basis. Legacy histories omit both fields. */
-  readonly mediaCost?: { readonly units: number; readonly acceptedCostMicrocents: number };
+  readonly mediaCost?: {
+    readonly units: number;
+    readonly acceptedCostMicrocents: number;
+  };
   /** Emit a `node:skipped` after the node lifecycle — for the surfaces that render a skip and its reason. */
-  readonly skipped?: { readonly nodeId: string; readonly reason: NodeSkippedReason };
+  readonly skipped?: {
+    readonly nodeId: string;
+    readonly reason: NodeSkippedReason;
+  };
   /** A `completed` run's `run:completed.outputs` — for the surfaces that print them (MVP-A1). Default `{}`. */
   readonly outputs?: Readonly<Record<string, unknown>>;
   /**

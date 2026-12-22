@@ -1,3 +1,4 @@
+import { createChatNameStore } from './chat-name-store.js';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -187,6 +188,14 @@ describe('SessionStore (1.X) — persist + resume', () => {
       }),
     );
 
+    expect(store.listSessions()[0]?.title).toBeUndefined();
+    createChatNameStore(client.db).rename({
+      id: 'sess-live',
+      workingDir: CTX.workingDir,
+      expectedRevision: 0,
+      verify: () => true,
+      name: { value: 'Live', comparison: 'Live' },
+    });
     const listed = store.listSessions();
     expect(listed.map((s) => s.id)).toEqual(['sess-live']);
     expect(listed[0]).toEqual(
@@ -819,7 +828,8 @@ describe('SessionStore — writeTurn is atomic (#228)', () => {
     store.createSession(makeSession());
     store.writeTurn({
       messages: [{ message: makeMessage(0) }, { message: makeMessage(1, { role: 'assistant' }) }],
-      session: makeSession({ status: 'ended', title: 'done' }),
+      session: makeSession({ status: 'ended' }),
+      localName: { value: 'done', comparison: 'done', clipped: false },
     });
     expect(store.loadMessages('sess-1').map((m) => m.role)).toEqual(['user', 'assistant']);
     expect(store.loadSession('sess-1')?.title).toBe('done');
@@ -1527,11 +1537,15 @@ describe('SessionStore — an update never NULLs a column its record does not ca
     store.createSession(makeSession());
     store.updateSession(makeSession({ deletedAt: '2026-06-17T09:00:00.000Z' }));
     expect(store.loadSession('sess-1')).toBeUndefined(); // the mark landed (loadSession hides deleted rows)
-    store.updateSession(makeSession({ status: 'ended', updatedAt: '2026-06-17T10:00:00.000Z' }));
-    store.writeTurn({
-      messages: [],
-      session: makeSession({ updatedAt: '2026-06-17T11:00:00.000Z' }),
-    });
+    expect(() =>
+      store.updateSession(makeSession({ status: 'ended', updatedAt: '2026-06-17T10:00:00.000Z' })),
+    ).toThrow('Session no longer available');
+    expect(() =>
+      store.writeTurn({
+        messages: [],
+        session: makeSession({ updatedAt: '2026-06-17T11:00:00.000Z' }),
+      }),
+    ).toThrow('Session no longer available');
     expect(store.loadSession('sess-1'), 'still hidden: not resurrected').toBeUndefined();
     expect(rawRow('sess-1')?.deletedAt).toBe(Date.parse('2026-06-17T09:00:00.000Z'));
   });

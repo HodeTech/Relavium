@@ -8,7 +8,7 @@ import { ChatApp } from './chat-ink.js';
 import { createChatStore, type ChatStoreController } from './chat-store.js';
 import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
 import { INTERRUPT_ARM_WINDOW_MS } from './interrupt-keymap.js';
-import { bracketed, settleFrames } from './harness-util.js';
+import { bracketed, settleFrames, withoutStyles } from './harness-util.js';
 
 /**
  * The interrupt keymap on the standalone chat, driven through real stdin bytes (ADR-0115 §1–§2). The table itself is pinned in
@@ -20,6 +20,8 @@ import { bracketed, settleFrames } from './harness-util.js';
 function WritableCapture(props: { readonly children: ReactElement }): ReactElement {
   const { stdout } = useStdout();
   Object.defineProperty(stdout, 'writable', { value: true });
+  Object.defineProperty(stdout, 'rows', { value: 24 });
+  Object.defineProperty(stdout, 'columns', { value: 80 });
   return props.children;
 }
 
@@ -98,7 +100,7 @@ function mount(
       />
     </WritableCapture>,
   );
-  return { h, store, submitted, onAbort, frame: () => h.lastFrame() ?? '' };
+  return { h, store, submitted, onAbort, frame: () => withoutStyles(h.lastFrame() ?? '') };
 }
 
 const press = async (m: ReturnType<typeof mount>, bytes: string): Promise<void> => {
@@ -118,21 +120,18 @@ describe('the first Ctrl+C at an idle prompt', () => {
     expect(m.submitted).toEqual(['/cancel']);
   });
 
-  it('with a draft clears the draft and arms nothing: a stray press must not also arm an exit', async () => {
+  it('reviews the draft and keeps it on a second interrupt', async () => {
     const m = mount();
     await until(() => m.frame().length > 0);
     await press(m, 'half a thought');
     await until(() => m.frame().includes('half a thought'));
     await press(m, CTRL_C);
-    await until(() => !m.frame().includes('half a thought'));
+    await until(() => m.frame().includes('Discard this draft?'));
+    expect(m.frame()).not.toContain(HINT);
+    await press(m, CTRL_C);
+    await until(() => m.frame().includes('half a thought'));
     expect(m.frame()).not.toContain(HINT);
     expect(m.submitted).toEqual([]);
-    // The next press is a first press again (empty prompt now): it arms; only the one after ends the session.
-    await press(m, CTRL_C);
-    await until(() => m.frame().includes(HINT));
-    expect(m.submitted).toEqual([]);
-    await press(m, CTRL_C);
-    await until(() => m.submitted.includes('/cancel'));
   });
 
   it('is disarmed by any other key: Ctrl+C, a key, Ctrl+C are two first presses and end nothing', async () => {
@@ -180,7 +179,7 @@ describe('Ctrl+C while a turn runs', () => {
     await until(() => m.frame().length > 0);
     m.store.apply(turnStarted);
     await press(m, CTRL_C);
-    await until(() => m.frame().includes('Interrupting · [Ctrl+C] end the session (again)'));
+    await until(() => m.frame().includes('Interrupting | [Ctrl+C] end the session (again)'));
     expect(m.onAbort).toHaveBeenCalledTimes(1);
     const calm = mount();
     await until(() => calm.frame().length > 0);
@@ -275,12 +274,12 @@ describe('the rows of the keymap the table drives through the standalone chat (A
     await press(m, CTRL_C);
     expect(m.frame()).not.toContain(HINT);
     expect(m.submitted).toEqual([]);
-    // Nothing was armed by any of those. Closing the mention gave back the `@` it had held, so the next press clears that draft
-    // (and arms nothing), and only the one after it, at an empty prompt, arms.
+    // Closing the mention gave back the @. The next interrupt reviews it.
     await press(m, CTRL_C);
+    await until(() => m.frame().includes('Discard this draft?'));
+    await press(m, CTRL_C);
+    await until(() => !m.frame().includes('Discard this draft?'));
     expect(m.frame()).not.toContain(HINT);
-    await press(m, CTRL_C);
-    await until(() => m.frame().includes(HINT));
     expect(m.submitted).toEqual([]);
   });
 
@@ -305,7 +304,7 @@ describe('the rows of the keymap the table drives through the standalone chat (A
     expect(m.submitted).toEqual(['/cancel']);
   });
 
-  it('a paste is a key too: it ends the armed state, and the next Ctrl+C clears the pasted draft instead of ending the session', async () => {
+  it('a paste is a key too: it ends the armed state, and the next Ctrl+C reviews the pasted draft', async () => {
     const m = mount();
     await until(() => m.frame().length > 0);
     await press(m, CTRL_C);
@@ -314,7 +313,9 @@ describe('the rows of the keymap the table drives through the standalone chat (A
     await until(() => m.frame().includes('a pasted block'));
     expect(m.frame()).not.toContain(HINT);
     await press(m, CTRL_C);
-    await until(() => !m.frame().includes('a pasted block'));
+    await until(() => m.frame().includes('Discard this draft?'));
+    await press(m, '\x0e');
+    await until(() => m.frame().includes('a pasted block'));
     expect(m.submitted).toEqual([]);
   });
 

@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +12,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
 import { KeychainUnavailableError } from '../secrets/keychain.js';
 import * as keychain from '../secrets/os-keychain.js';
+import { inspectStdioSecret, writeStdioSecret } from './stdio-custody.js';
 import { prepareMcpCredentialReview } from './credential-review.js';
 import {
   prepareMcpRegistration,
@@ -363,6 +365,67 @@ describe.skipIf(process.platform === 'win32')(
         }
       });
     });
+
+    recordingCase(
+      'observes mismatched native readback for network and stdio without a send',
+      async () => {
+        await withFixture(async (f) => {
+          f.approve();
+          f.set.mockImplementationOnce(() => undefined);
+          await verifyRecording(['credential_failed'], () => {
+            expect(() => f.provision(first)).toThrow();
+          });
+          f.set.mockImplementationOnce(() => undefined);
+          const state = inspectStdioSecret(f.context.home, 'test');
+          await verifyRecording(['credential_failed'], () => {
+            expect(() =>
+              writeStdioSecret(
+                f.context.home,
+                'test',
+                first,
+                state.token,
+                f.keychain(''),
+                () => undefined,
+              ),
+            ).toThrow();
+          });
+          expect(f.openConnection).not.toHaveBeenCalled();
+        });
+      },
+    );
+
+    recordingCase(
+      'observes a committed interactive change with pending cleanup only once',
+      async () => {
+        await withFixture(async (f) => {
+          f.approve();
+          f.provision(first);
+          const review = prepareMcpCredentialReview(
+            f.context,
+            { namespace: name, source: 'operator' },
+            'test',
+            true,
+            createNativePromptChannel().flow,
+            'home',
+            () => undefined,
+          );
+          const mock = vi
+            .spyOn(keychain, 'createOsKeychainStore')
+            .mockImplementation((service) => f.keychain(service ?? ''));
+          f.remove.mockImplementationOnce(() => {
+            throw new KeychainUnavailableError('Locked fixture');
+          });
+          try {
+            await verifyRecording(['cleanup_pending'], async () => {
+              await expect(review.publish()).resolves.toBe('cleanup_pending');
+            });
+            expect(f.openConnection).not.toHaveBeenCalled();
+          } finally {
+            mock.mockRestore();
+          }
+        });
+      },
+    );
 
     it('returns a disarmed result when a locked native control interrupts withdrawal', async () => {
       await withFixture(async (f) => {

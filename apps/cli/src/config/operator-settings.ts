@@ -23,8 +23,13 @@ import {
 export const SETTINGS_SECTIONS = [
   {
     id: 'models',
-    label: 'Models & permissions',
-    effect: 'Choose the model, mode and reasoning effort. Open command permissions here.',
+    label: 'Models & mode',
+    effect: 'Choose a model, reasoning effort and mode. Review permissions.',
+  },
+  {
+    id: 'web',
+    label: 'Web access',
+    effect: 'Search the internet, read pages and review authored HTTP domains.',
   },
   {
     id: 'safeguards',
@@ -45,7 +50,7 @@ export const SETTINGS_SECTIONS = [
   {
     id: 'context',
     label: 'Context & memory',
-    effect: 'Manage context compaction, instructions, skills, Notes and recovery for file edits.',
+    effect: 'Manage context compaction, instructions, skills, Notes and Undo for file edits.',
   },
   {
     id: 'terminal',
@@ -59,33 +64,54 @@ export const SETTINGS_SECTIONS = [
   },
   {
     id: 'catalog',
-    label: 'Catalog',
-    effect: 'Inspect and manage the verified public model catalog.',
+    label: 'Model catalog',
+    effect: 'Check the bundled list, retained updates and signed update options.',
+  },
+  {
+    id: 'diagnostics',
+    label: 'Diagnostics',
+    effect: 'Record warnings and errors locally. Inspect a log or prepare a support report.',
   },
   {
     id: 'install',
+    homeOnly: true,
     label: 'This install',
-    effect:
-      'Inspect the running version, Node, configuration and local files. Open diagnostics here.',
+    effect: 'Inspect the running version, Node, configuration and local files. Run local checks.',
   },
   {
     id: 'maintenance',
+    homeOnly: true,
     label: 'Maintenance',
-    effect: 'Restore editable defaults or manage archived history for this project.',
+    effect: 'Manage chats, workflow runs and Activity. Review archives and editable defaults.',
   },
 ] as const;
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]['id'];
 export const homeOnlySettingsSection = (id: SettingsSection): boolean =>
-  id === 'install' || id === 'maintenance';
+  SETTINGS_SECTIONS.some(
+    (section) => section.id === id && 'homeOnly' in section && section.homeOnly,
+  );
+
+export const settingsSectionsFor = (atHome: boolean) =>
+  SETTINGS_SECTIONS.filter(({ id }) => atHome || !homeOnlySettingsSection(id));
+
+const homeSections = SETTINGS_SECTIONS.filter(({ id }) => homeOnlySettingsSection(id))
+  .map(({ id }) => id)
+  .join(', ');
+
+export const settingsHomeSummary = `Home only: ${homeSections}.`;
+export const settingsHomeHint = `${settingsHomeSummary} Open Maintenance for Chat history, Workflow runs or Agent & inline runs. Choose Resume on Home to return to a saved chat.`;
+
 export type SettingValue = boolean | number | string;
-export type SettingsTiming = 'chat' | 'restart' | 'model-list';
+export type SettingsTiming = 'user-turn' | 'chat' | 'restart' | 'model-list' | 'display';
 
 type EditableFields = {
   preferences:
     | ChatLimitKey
     | WebTurnLimitKey
     | 'command_timeout_seconds'
+    | 'terminal_palette_v1'
+    | 'reduce_motion'
     | 'alt_screen'
     | 'mouse'
     | 'copy_on_select'
@@ -94,6 +120,7 @@ type EditableFields = {
     | 'attention_bell'
     | 'auto_compact'
     | 'compact_threshold'
+    | 'command_isolation'
     | 'node_test_confinement'
     | 'prompt_cache'
     | 'chat_max_cost_microcents'
@@ -111,13 +138,17 @@ type EditableFields = {
 };
 
 type SettingLocation = {
-  [T in keyof EditableFields]: { readonly table: T; readonly name: EditableFields[T] };
+  [T in keyof EditableFields]: {
+    readonly table: T;
+    readonly name: EditableFields[T];
+  };
 }[keyof EditableFields];
 
 interface SettingBase {
   readonly section: SettingsSection;
   readonly label: string;
   readonly detail: string;
+  readonly tasks?: string;
   readonly timing: SettingsTiming;
 }
 
@@ -151,7 +182,10 @@ export type OperatorSetting = SettingLocation &
     | {
         readonly kind: 'choice';
         readonly default: string;
-        readonly options: readonly { readonly value: string; readonly label: string }[];
+        readonly options: readonly {
+          readonly value: string;
+          readonly label: string;
+        }[];
       }
     | {
         /** A catalog model id, chosen from a list the session builds when it opens (the options depend on the provider in play). */
@@ -193,7 +227,7 @@ function webLimit(key: WebTurnLimitKey, label: string, detail: string): Operator
 export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
   limit(
     'max_turns',
-    'Session turns',
+    'Chat turns',
     'Stop a chat after this many user turns. Off removes your operator cap.',
   ),
   limit(
@@ -239,6 +273,52 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
   {
     section: 'delegation',
     table: 'preferences',
+    name: 'chat_max_total_tokens',
+    label: 'Chat token budget',
+    detail: 'Counts saved chat input and output. A turn can exceed the limit.',
+    kind: 'count',
+    default: 0,
+    bounds: { min: 0, max: 1_000_000_000_000, suggested: 1_000_000 },
+    zeroLabel: 'Off',
+    timing: 'user-turn',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'delegation_child_max_total_tokens',
+    label: 'Worker token budget',
+    detail: 'Checks each worker’s input and output before follow-ups. A turn can exceed the limit.',
+    kind: 'count',
+    default: 0,
+    bounds: { min: 0, max: 1_000_000_000, suggested: 100_000 },
+    zeroLabel: 'Off',
+    timing: 'chat',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'chat_max_cost_microcents',
+    label: 'Chat cost budget',
+    detail: 'Checks chat spending in USD before each provider call, including worker calls.',
+    kind: 'money',
+    default: 0,
+    bounds: { min: 0, max: 900_000_000_000_000 },
+    timing: 'chat',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'delegation_child_max_cost_microcents',
+    label: 'Worker cost budget',
+    detail: 'Checks each worker’s own USD spending before every provider call.',
+    kind: 'money',
+    default: 0,
+    bounds: { min: 0, max: 900_000_000_000_000 },
+    timing: 'chat',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
     name: 'delegation_max_active',
     label: 'Live workers',
     detail:
@@ -262,54 +342,31 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     timing: 'chat',
   },
   {
-    section: 'delegation',
+    section: 'terminal',
     table: 'preferences',
-    name: 'chat_max_cost_microcents',
-    label: 'Chat cost budget',
-    detail:
-      'A USD cap for the whole chat, checked before each provider call. Off means no cost cap; a project can only lower this amount.',
-    kind: 'money',
-    default: 0,
-    bounds: { min: 0, max: 900_000_000_000_000 },
-    timing: 'chat',
+    name: 'terminal_palette_v1',
+    label: 'Colours',
+    tasks: 'theme color palette background',
+    detail: 'Use Terminal if the background is unknown. Pastels need truecolour.',
+    kind: 'choice',
+    default: 'terminal',
+    options: [
+      { value: 'terminal', label: 'Terminal' },
+      { value: 'pastel-dark', label: 'Pastel dark' },
+      { value: 'pastel-light', label: 'Pastel light' },
+    ],
+    timing: 'display',
   },
   {
-    section: 'delegation',
+    section: 'terminal',
     table: 'preferences',
-    name: 'chat_max_total_tokens',
-    label: 'Chat token budget',
-    detail:
-      'Stop new user turns once the chat’s recorded input and output tokens reach this number. Off means no token cap.',
-    kind: 'count',
-    default: 0,
-    bounds: { min: 0, max: 1_000_000_000_000, suggested: 1_000_000 },
-    zeroLabel: 'Off',
-    timing: 'chat',
-  },
-  {
-    section: 'delegation',
-    table: 'preferences',
-    name: 'delegation_child_max_cost_microcents',
-    label: 'Worker cost budget',
-    detail:
-      'A USD cap for each delegated worker’s own session. Off means the worker has no separate cost slice.',
-    kind: 'money',
-    default: 0,
-    bounds: { min: 0, max: 900_000_000_000_000 },
-    timing: 'chat',
-  },
-  {
-    section: 'delegation',
-    table: 'preferences',
-    name: 'delegation_child_max_total_tokens',
-    label: 'Worker token budget',
-    detail:
-      'Stop a delegated worker before its next turn once its recorded tokens reach this number. Off means no worker token cap.',
-    kind: 'count',
-    default: 0,
-    bounds: { min: 0, max: 1_000_000_000, suggested: 100_000 },
-    zeroLabel: 'Off',
-    timing: 'chat',
+    name: 'reduce_motion',
+    label: 'Reduce motion',
+    tasks: 'animation movement progress',
+    detail: 'Skip the Home slide and keep progress markers still. Colour stays the same.',
+    kind: 'toggle',
+    default: false,
+    timing: 'display',
   },
   {
     section: 'terminal',
@@ -470,6 +527,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'preferences',
     name: 'prompt_cache',
     label: 'Prompt cache',
+    tasks: 'prompt caching',
     detail:
       'Auto lets compatible providers reuse the beginning of a request. Off turns off Relavium’s cache hints.',
     kind: 'choice',
@@ -483,10 +541,26 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
   {
     section: 'safeguards',
     table: 'preferences',
+    name: 'command_isolation',
+    label: 'Command isolation',
+    detail:
+      'Standard uses normal permissions. Protected asks before local access. Isolated stops unsupported commands.',
+    kind: 'choice',
+    default: 'standard',
+    timing: 'chat',
+    options: [
+      { value: 'standard', label: 'Standard' },
+      { value: 'protected', label: 'Protected' },
+      { value: 'isolated', label: 'Isolated' },
+    ],
+  },
+  {
+    section: 'safeguards',
+    table: 'preferences',
     name: 'node_test_confinement',
     label: 'Confinement for Node tests',
     detail:
-      'Allow OS isolation for supported in-process Node tests in Auto. A normal checkout also needs its own project grant.',
+      'Use a private copy for supported in-process Node tests. A normal checkout needs its own project grant.',
     kind: 'toggle',
     default: false,
     timing: 'chat',
@@ -556,6 +630,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'catalog',
     name: 'auto_refresh',
     label: 'Catalog refresh on model listing',
+    tasks: 'refresh catalog metadata',
     detail: 'Refresh optional public model metadata when you list models from the shell.',
     kind: 'toggle',
     default: false,
@@ -573,7 +648,7 @@ export const OTHER_OPERATOR_SETTINGS = {
   'preferences.confinement': 'Permissions readout and file-only policy',
   'preferences.prompt_cache_ttl': 'File-only until the longer lifetime is supported',
   'preferences.verify_scripts': 'File-only list of command classes affected by kind grants',
-  'preferences.theme': 'File-only pending theme work',
+  'preferences.theme': 'Legacy string retained without selecting terminal colours',
   'preferences.standard_env_key_consent': 'Dedicated key-consent flow',
   'preferences.keychain_unavailable_acknowledged': 'Internal onboarding state',
   'preferences.first_run_setup_skipped': 'Internal onboarding state',
@@ -643,6 +718,16 @@ export function settingEffect(
 ): string | undefined {
   if (before === after) return undefined;
   switch (id) {
+    case 'preferences.terminal_palette_v1':
+      if (after === 'pastel-dark')
+        return 'Use on a dark background. If unsure, cancel and choose Terminal.';
+      if (after === 'pastel-light')
+        return 'Use on a light background. If unsure, cancel and choose Terminal.';
+      return 'Use Terminal colours here and on the next start.';
+    case 'preferences.reduce_motion':
+      return after === true
+        ? 'Home changes pages immediately and progress markers stay still.'
+        : 'The full screen can use movement again.';
     case 'preferences.web_searches_per_turn':
     case 'preferences.web_page_reads_per_turn':
       if (typeof before !== 'number' || (typeof after === 'number' && after <= before))
@@ -652,7 +737,7 @@ export function settingEffect(
         : 'Auto may read more public pages without asking, including on queued turns across projects.';
     case 'notes.capture':
       return after === 'mode'
-        ? 'In auto, Relavium can save eligible project notes without an Inbox review.'
+        ? 'In Auto, Relavium can save eligible project notes without an Inbox review.'
         : undefined;
     case 'catalog.auto_refresh':
       return after === true
@@ -662,6 +747,12 @@ export function settingEffect(
       return after === 'auto'
         ? 'Supported model providers can retain a reusable prefix from your requests.'
         : undefined;
+    case 'preferences.command_isolation':
+      if (after === 'isolated')
+        return 'Only verified isolated commands can start. Other commands stop. Chat and separate tools remain available.';
+      if (after === 'protected')
+        return 'Supported commands require isolation. Other commands need local approval and can change files or use the network. Unattended local commands stop.';
+      return 'Commands may run locally without another question in Auto. Existing project obligations still apply.';
     case 'preferences.node_test_confinement':
       return after === true
         ? 'Supported test files share one Node process. The OS blocks subprocesses and network access. This setting applies to new eligible chats.'

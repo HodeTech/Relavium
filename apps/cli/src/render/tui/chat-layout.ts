@@ -1,9 +1,8 @@
-import { deriveSessionTitle } from '../../chat/session-title.js';
-import { PATH_ELLIPSIS } from '../notation.js';
+import { deriveSessionTitle, safeChatTitle } from '../../chat/session-title.js';
 import { flowLine } from './flow-text.js';
 import { frameRows, WORDMARK } from './home-layout.js';
 import { PROMPT_WINDOW_MIN_ROWS } from './prompt-window.js';
-import { keepStart } from './status-line.js';
+import { cutMark, keepStart } from './status-line.js';
 import { displayWidth } from './viewport.js';
 
 /**
@@ -162,24 +161,44 @@ export interface HeaderRow {
  * (the persister's own cut, or a title stored by an older session), and a header that cut the same title again would then show two styles of cut in
  * one row (OB7-L6). Only the END is mapped: three dots inside a title are the person's own words.
  */
-const trailingEllipsis = (title: string): string => title.replace(/\.{3}$/u, PATH_ELLIPSIS);
+const trailingEllipsis = (title: string): string => title.replace(/\.{3}$/u, cutMark());
 
 /**
  * The header row for `columns` columns: the wordmark at the left edge and the title ENDING at the last column, so the row is exactly
  * `columns` wide with a title and the wordmark's width without one. `columns` is the width of the row the host draws: the chat's content column
  * (`ChatGrid.content`), at which the wordmark starts where the Home's does and the title ends where the rail ends. The title is cut at its end to what the wordmark and
- * {@link HEADER_TITLE_GAP} leave; with no room for even one column of it there is no title. `title` is passed through {@link flowLine}
+ * {@link HEADER_TITLE_GAP} leave; with no room for even one column of it there is no title. a transcript preview is passed through {@link flowLine}
  * here too, so a caller that did not scrub it cannot draw an unscrubbed one, and a trailing `...` is drawn as the host's ellipsis
  * ({@link trailingEllipsis}).
  */
-export function headerRow(title: string, columns: number): HeaderRow {
+export interface SavedHeaderTitle {
+  readonly value: string;
+  readonly clipped: boolean;
+}
+export function headerRow(title: string | SavedHeaderTitle, columns: number): HeaderRow {
   const wordmarkWidth = displayWidth(WORDMARK);
   const room = Number.isFinite(columns)
     ? Math.floor(columns) - wordmarkWidth - HEADER_TITLE_GAP
     : 0;
-  const cleaned = trailingEllipsis(flowLine(title).trim());
+  // Saved punctuation belongs to the author. Only the separate compact
+  // cut belongs to the host and changes with the glyph style.
+  const cleanTitle = () => {
+    if (typeof title === 'string') return trailingEllipsis(flowLine(title).trim());
+    if (safeChatTitle(title.value)) return title.value + (title.clipped ? cutMark() : '');
+    return '';
+  };
+  const cleaned = cleanTitle();
   const cut = room >= 1 && cleaned !== '' ? keepStart(cleaned, room) : '';
   if (cut === '') return { wordmark: WORDMARK, gap: '', title: '' };
   const gap = Math.max(HEADER_TITLE_GAP, Math.floor(columns) - wordmarkWidth - displayWidth(cut));
   return { wordmark: WORDMARK, gap: ' '.repeat(gap), title: cut };
+}
+
+/**
+ * Include the stream footer in the available rows. The host supplies
+ * the actual draft, queue, dock and tool reservations as occupied rows.
+ * With no known screen height show only one line of activity.
+ */
+export function liveAnswerRowBudget(frameRows: number | undefined, occupied = 1): number {
+  return Math.max(1, (liveRegionRows(frameRows) ?? 1) - occupied);
 }

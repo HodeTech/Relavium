@@ -121,6 +121,29 @@ export const SessionMessageSchema = z
   })
   .strict()
   .superRefine((message, ctx) => {
+    for (const part of message.content) {
+      const resolveRole = () => {
+        if (part.type === 'session_evidence' || part.type === 'session_instruction') return 'user';
+        if (part.type === 'session_derivative') {
+          if (part.purpose === 'answer') return 'assistant';
+          return 'system';
+        }
+        return undefined;
+      };
+      const role = resolveRole();
+      if (
+        role !== undefined &&
+        (message.content.length !== 1 ||
+          message.role !== role ||
+          (role === 'system' && message.compaction === undefined))
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'invalid session origin for this row',
+        });
+        return;
+      }
+    }
     if (message.record !== undefined) {
       if (message.role !== 'system') {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'a record belongs to a system row' });

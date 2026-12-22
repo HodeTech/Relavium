@@ -1,3 +1,6 @@
+import { shellGuidance } from './shell-guidance.js';
+import { shellTable } from '../render/shell-table.js';
+import { interactiveReport, showShellProgress } from '../process/terminal-display.js';
 import type { ModelCatalogListing } from '@relavium/db';
 
 import type {
@@ -12,6 +15,7 @@ import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
 import { writeRecordLines } from '../render/records.js';
+import { sanitizeOutput } from '../render/sanitize.js';
 import { stripTerminalControls } from '../render/tui/chat-projection.js';
 
 /**
@@ -117,7 +121,11 @@ async function runRefresh(
     wantProviders ? deps.refreshService.refresh() : Promise.resolve(undefined),
   ]);
 
-  assertProviderRefreshInvocable(report, catalogResult);
+  assertProviderRefreshInvocable(
+    report,
+    catalogResult,
+    !deps.global.json && interactiveReport(deps.io),
+  );
 
   if (deps.global.json) {
     writeRecordLines(deps.io, toRefreshRecords(report, catalogResult));
@@ -138,14 +146,26 @@ async function runRefresh(
 function assertProviderRefreshInvocable(
   report: RefreshReport | undefined,
   catalogResult: CatalogRefreshResult | undefined,
+  interactive: boolean,
 ): void {
   if (report === undefined) return;
   const connected = report.providers.filter((p) => p.status !== 'skipped-no-key');
   if (connected.length === 0 && catalogResult?.status !== 'refreshed') {
-    throw new CliError(
-      'invalid_invocation',
-      'no provider key configured — store one with `relavium provider set-key <name>`, or set RELAVIUM_<PROVIDER>_API_KEY.',
-    );
+    const refreshMessage = () => {
+      if (!interactive)
+        return 'no provider key configured — store one with `relavium provider set-key <name>`, or set RELAVIUM_<PROVIDER>_API_KEY.';
+      const catalogNotice =
+        catalogResult?.status === 'failed'
+          ? 'Catalog refresh failed. Using local model data. '
+          : '';
+      return (
+        catalogNotice +
+        (report.providers.some((p) => p.route !== undefined)
+          ? 'No account eligible for a saved refresh. ' + shellGuidance.route
+          : 'No provider key available. ' + shellGuidance.key)
+      );
+    };
+    throw new CliError('invalid_invocation', refreshMessage());
   }
 }
 
@@ -189,7 +209,13 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
   // A failure is silent here: the shipped snapshot answers, the list renders, and the user did not ask about the
   // network. `models refresh --catalog` is the form that reports.
   if (deps.autoRefreshCatalog === true) {
-    await deps.refreshCatalog();
+    const refreshed = await deps.refreshCatalog();
+    if (showShellProgress(deps.io, deps.global))
+      deps.io.writeErr(
+        refreshed.status === 'failed'
+          ? 'Catalog refresh failed. Using local model data.\n'
+          : 'Public catalog refreshed.\n',
+      );
   }
   // NB: `relavium models` / `--json` lists the FULL catalog and is DELIBERATELY NOT filtered by `visible` (ADR-0072
   // point 4). Visibility is a PICKER-display preference — it scopes what the interactive `/models` chooser shows
@@ -262,12 +288,24 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
       return EXIT_CODES.success;
     }
   }
+  const row = interactiveReport(deps.io)
+    ? shellTable(deps.io, [
+        ['Model', 32],
+        ['Source or route', 20],
+        ['Details', 20],
+      ])
+    : undefined;
+  const modelId = row ? sanitizeOutput : oneLine;
   for (const model of published ?? []) {
-    const facts = [`${oneLine(model.provider)}/${oneLine(model.modelId)}`, 'Published catalog'];
+    const facts = [`${oneLine(model.provider)}/${modelId(model.modelId)}`, 'Published catalog'];
     if (model.catalogRouteId !== undefined)
       facts.push('Catalog route ' + oneLine(model.catalogRouteId));
     if (model.nativeApi !== undefined) facts.push('Native API ' + oneLine(model.nativeApi));
     if (model.toolRestriction !== undefined) facts.push(oneLine(model.toolRestriction));
+    if (row) {
+      row([facts[0] ?? '', 'Published catalog', facts.slice(2).join(' · ') || 'Account unchecked']);
+      continue;
+    }
     deps.io.writeOut(facts.join(' · ') + '\n');
   }
   if (listings.length > 0 || (published === undefined && reviewed.length === 0))
@@ -285,6 +323,10 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
               : '') +
             (model.toolAttempt ? ' · Tool attempt in interactive chat and workflow agents' : '')
           : status.replaceAll('_', ' ');
+    if (row) {
+      row([oneLine(model.provider) + '/' + modelId(model.modelId), route, details]);
+      continue;
+    }
     deps.io.writeOut(
       `${oneLine(model.provider)}/${oneLine(model.modelId)} · ${route} · ${details}\n`,
     );
@@ -376,11 +418,25 @@ function oneLine(text: string): string {
   return stripTerminalControls(text).replace(/\s+/gu, ' ').trim();
 }
 
+function writeRefreshGuidance(io: CliIo, p: RefreshProviderResult, routeSkip: boolean) {
+  if (p.status === 'skipped-no-key')
+    io.writeOut('    ' + (routeSkip ? shellGuidance.route : shellGuidance.key) + '\n');
+  if (p.status === 'skipped-unsupported') io.writeOut('    ' + shellGuidance.unsupported + '\n');
+  if (p.status === 'failed' && p.reason === undefined)
+    io.writeOut('    ' + shellGuidance.listing + '\n');
+}
 function renderRefreshReport(io: CliIo, report: RefreshReport): void {
   io.writeOut('Model catalog refresh:\n');
+  const live = interactiveReport(io);
   for (const p of report.providers) {
     const connection = p.route === undefined ? p.provider : `${p.provider} / ${p.route}`;
-    io.writeOut(`  ${connection}\t${refreshDetail(p)}\n`);
+    const routeSkip = live && p.route !== undefined && p.status === 'skipped-no-key';
+    const detail = routeSkip
+      ? 'skipped\tenvironment key is for one invocation only'
+      : refreshDetail(p);
+    io.writeOut(`  ${live ? oneLine(connection) : connection}\t${detail}\n`);
+    if (!live) continue;
+    writeRefreshGuidance(io, p, routeSkip);
   }
 }
 
@@ -415,7 +471,26 @@ function renderModelList(
     return;
   }
   io.writeOut(`Models (${listings.length}):\n`);
+  const row = interactiveReport(io)
+    ? shellTable(io, [
+        ['Model', 29],
+        ['Provider', 14],
+        ['Context', 12],
+        ['Source', 16],
+      ])
+    : undefined;
   for (const m of listings) {
+    if (row) {
+      row([
+        sanitizeOutput(m.modelId),
+        oneLine(providerSlug(m.providerId)),
+        m.contextWindowTokens === undefined
+          ? 'Unknown'
+          : m.contextWindowTokens.toLocaleString('en-US'),
+        m.source,
+      ]);
+      continue;
+    }
     const ctx = m.contextWindowTokens === undefined ? '' : `\tctx=${m.contextWindowTokens}`;
     // `m.modelId` (and `m.displayName`, were it shown) is provider-supplied → terminal-sanitized (FIX 2). The
     // provider column is the SLUG, never the internal UUID (FIX 1); it too passes through `oneLine` in case a

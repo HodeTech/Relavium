@@ -1,3 +1,4 @@
+import { requestEvidenceFields } from './request-evidence.js';
 import {
   geminiUsage,
   nativeFieldPresent,
@@ -62,6 +63,7 @@ import type {
 } from '../types.js';
 import {
   chatDispatchObserver,
+  chatDispatchHold,
   trackNativeInvocation,
   trackNativeMediaInvocation,
 } from './invocation-work.js';
@@ -1101,11 +1103,19 @@ function foldGeminiResponse(response: GeminiResponse, state: GeminiStreamState):
 async function* streamChunks(
   transport: GeminiTransport | undefined,
   signal: AbortSignalLike | undefined,
+  evidence: ReturnType<typeof requestEvidenceFields>,
   request: GeminiRequest,
   key: string,
   applicability: UsageApplicability,
-  chatDispatched?: () => void,
-  assertAdmitting?: () => void,
+  {
+    chatDispatched,
+    assertAdmitting,
+    hold,
+  }: {
+    readonly chatDispatched: (() => void) | undefined;
+    readonly assertAdmitting: (() => void) | undefined;
+    readonly hold: ReturnType<typeof chatDispatchHold>;
+  },
 ): AsyncIterable<StreamChunk> {
   const state: GeminiStreamState = {
     reasoningOpen: false,
@@ -1121,6 +1131,9 @@ async function* streamChunks(
   let sdkStream: AsyncIterable<GeminiResponse>;
   try {
     const active = transport ?? (await loadTransport());
+    // The chain owns cancellation and the deadline of each hold. No
+    // asynchronous gap is allowed between the final check and SDK entry.
+    for (let pending = hold?.(); pending; pending = hold?.()) await pending;
     requireLiveTransport(signal);
     assertAdmitting?.();
     // This SDK owns fetch. Entering it is the last point where zero starts are provable.
@@ -1159,7 +1172,7 @@ async function* streamChunks(
   const stopReason: StopReason = state.blocked
     ? 'content_filter'
     : mapStopReason(state.finishReason, state.hasToolCalls);
-  yield { type: 'stop', stopReason, usage: state.usage };
+  yield { type: 'stop', stopReason, ...evidence, usage: state.usage };
 }
 
 // --- Generative media (Imagen, sync) ---------------------------------------------------------
@@ -1415,8 +1428,17 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
       let usage: UsageEvidence | undefined;
       try {
         const lowered = lowerGeminiRequest(mutableOwnedRequest(req), owned.plan);
+        const evidence = requestEvidenceFields(
+          req,
+          Object.hasOwn(lowered.config, 'maxOutputTokens')
+            ? lowered.config['maxOutputTokens']
+            : undefined,
+          Object.hasOwn(lowered.config, 'thinkingConfig'),
+        );
         const applicable = billingApplicability(req, lowered);
+        const hold = chatDispatchHold(options);
         const active = transport ?? (await loadTransport());
+        for (let pending = hold?.(); pending; pending = hold?.()) await pending;
         requireLiveTransport(req.signal);
         options?.nativeInvocationStarted?.();
         chatDispatchObserver(options)?.();
@@ -1454,6 +1476,7 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
               ? 'error'
               : mapStopReason(candidate?.finishReason, hasToolCalls),
           usage,
+          ...evidence,
           raw: response,
         };
       } catch (err) {
@@ -1497,11 +1520,21 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
       return streamChunks(
         transport,
         req.signal,
+        requestEvidenceFields(
+          req,
+          Object.hasOwn(lowered.config, 'maxOutputTokens')
+            ? lowered.config['maxOutputTokens']
+            : undefined,
+          Object.hasOwn(lowered.config, 'thinkingConfig'),
+        ),
         lowered,
         key,
         billingApplicability(req, lowered),
-        chatDispatchObserver(options),
-        options?.nativeInvocationStarted?.bind(options),
+        {
+          chatDispatched: chatDispatchObserver(options),
+          assertAdmitting: options?.nativeInvocationStarted?.bind(options),
+          hold: chatDispatchHold(options),
+        },
       );
     },
     /**

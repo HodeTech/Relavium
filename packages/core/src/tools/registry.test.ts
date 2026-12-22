@@ -231,7 +231,7 @@ describe('ToolRegistry — happy path and outcome shape', () => {
     expect(reg.has('read_file')).toBe(true);
     expect(reg.has('nope')).toBe(false);
     expect(reg.list()).toEqual(BUILTIN_TOOL_IDS);
-    expect(reg.list()).toHaveLength(33);
+    expect(reg.list()).toHaveLength(34);
   });
 
   it('keeps the names, paths and result of both skill tools out of observers', async () => {
@@ -364,6 +364,55 @@ describe('ToolRegistry — guardrails run on the EFFECTIVE args (no tool-node by
   });
 });
 
+describe('workflow isolation never broadens an allowlist', () => {
+  it('replays the saved command result without repeating the live observation', async () => {
+    const spawn = vi.fn<NonNullable<ToolHost['process']>['spawn']>(
+      (_command, _args, _env, opts) => {
+        opts.onOfflineExit?.(7);
+        return Promise.resolve({ exitCode: 7, stdout: 'private', stderr: '', durationMs: 1 });
+      },
+    );
+    const host = registry({ process: { spawn, spawnIsolated: spawn } });
+    const command = call('run_command', { command: 'pnpm', args: ['test'] });
+    const context = ctx({ toolPolicy: { allowedCommands: ['pnpm test'], requireIsolation: true } });
+    const first = await host.dispatch(command, context);
+    expect(first.events.result.offlineExit).toBe(7);
+    const replay = await host.dispatch(command, context);
+    expect(replay.replayed).toBe(true);
+    expect(replay.output).toEqual(first.output);
+    expect(replay.events.result).not.toHaveProperty('offlineExit');
+    expect(spawn).toHaveBeenCalledOnce();
+  });
+  it('keeps concurrent sibling authority separate', async () => {
+    const spawn = vi.fn(async () =>
+      Promise.resolve({ exitCode: 0, stdout: 'ordinary', stderr: '', durationMs: 1 }),
+    );
+    const spawnIsolated = vi.fn(async () =>
+      Promise.resolve({ exitCode: 0, stdout: 'private', stderr: '', durationMs: 1 }),
+    );
+    const host = registry({ process: { spawn, spawnIsolated } });
+    const command = call('run_command', { command: 'pnpm', args: ['test'] });
+    const toolPolicy = { allowedCommands: ['pnpm test'], isolatedSteps: ['test'] };
+    const [a, b] = await Promise.all(
+      ['test', 'other'].map((nodeId) => host.dispatch(command, ctx({ nodeId, toolPolicy }))),
+    );
+    expect(a?.output).toMatchObject({ stdout: 'private' });
+    expect(a?.events.result).not.toHaveProperty('offlineExit');
+    expect(b?.events.result).not.toHaveProperty('offlineExit');
+    expect(b?.output).toMatchObject({ stdout: 'ordinary' });
+    await expect(
+      host.dispatch(command, ctx({ toolPolicy: { requireIsolation: true } })),
+    ).rejects.toMatchObject({ code: 'tool_denied' });
+    await expect(
+      registry({ process: { spawn } }).dispatch(
+        command,
+        ctx({ toolPolicy: { ...toolPolicy, requireIsolation: true } }),
+      ),
+    ).rejects.toMatchObject({ code: 'capability_unavailable', runErrorCode: 'tool_unavailable' });
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(spawnIsolated).toHaveBeenCalledOnce();
+  });
+});
 /* --- run_command allowlist matching --- */
 
 describe('ToolRegistry — run_command allowlist', () => {
@@ -1660,6 +1709,33 @@ describe('ToolRegistry — host capability, execution, cancellation', () => {
 /* --- result bounding --- */
 
 describe('ToolRegistry — model-facing result bounding', () => {
+  it.each([
+    ['delegation_status', { ids: ['private-id'] }],
+    ['delegation_control', { action: 'stop', id: 'private-id' }],
+    ['delegate_task', { name: 'reader', task: 'private-id' }],
+    ['invoke_agent', { nodeId: 'private-id', input: 'inspect' }],
+  ] as const)('keeps chat %s out of spill and event summaries', async (name, args) => {
+    const spill = vi.fn(() => Promise.resolve({ ref: 'spill://private', byteLength: 400 }));
+    const refusal = { status: 'refused', reason: 'private-id'.repeat(40) } as const;
+    const live: unknown[] = [];
+    const outcome = await registry(stubHost({ outputStore: { spill } })).dispatch(
+      call(name, args),
+      ctx({
+        limits: { maxBytes: 100, maxLines: 5 },
+        delegationStatus: () => Promise.resolve([refusal]),
+        delegationControl: () => Promise.resolve(refusal),
+        delegateTask: () => Promise.resolve(refusal),
+        invokeAgent: () => Promise.resolve(refusal),
+        onToolLiveEvent: (event) => live.push(event),
+      }),
+    );
+    expect(outcome.truncated).toBe(true);
+    expect(spill).not.toHaveBeenCalled();
+    expect(outcome.events.result.success).toBe(name === 'delegation_status');
+    expect(JSON.stringify([outcome.events, live])).not.toContain('private-id');
+    expect(outcome.events.result.outputSummary).toContain('truncated');
+  });
+
   it('bounds a private skill result without putting it in the shared output store', async () => {
     const spill = vi.fn(() => Promise.resolve({ ref: 'spill://private', byteLength: 4_000 }));
     const host = stubHost({ outputStore: { spill } });
@@ -2405,12 +2481,109 @@ describe('ToolRegistry — a process target with no argv', () => {
 });
 
 describe('workflow outcome reporting', () => {
+  const approval = {
+    approval: { confirm: () => Promise.resolve({ outcome: 'approve' as const }) },
+  };
+  const prepared = <T>(publish: () => Promise<T>) =>
+    Object.assign(publish, {
+      prepare: () => ({
+        status: 'ready' as const,
+        review: {
+          kind: 'operation' as const,
+          target: '.relavium/workflows/probe.relavium.yaml',
+          fields: [{ name: 'YAML', value: 'normalized private text' }],
+        },
+        publish,
+      }),
+    });
+
+  it('delivers YAML only to the private approval and never writes without a fresh confirmed preparation', async () => {
+    const author = vi.fn(() => Promise.resolve({ status: 'refused' as const, reason: 'fixture' }));
+    const request = call('author_workflow', { slug: 'probe', yaml: 'raw private text' });
+    await expect(
+      registry().dispatch(request, ctx({ ...approval, authorWorkflow: author })),
+    ).rejects.toBeInstanceOf(ToolUnavailableError);
+    const mismatch = prepared(author).prepare();
+    mismatch.review.target = '.relavium/workflows/unrelated.relavium.yaml';
+    await expect(
+      registry().dispatch(
+        request,
+        ctx({ ...approval, authorWorkflow: Object.assign(author, { prepare: () => mismatch }) }),
+      ),
+    ).rejects.toBeInstanceOf(ToolUnavailableError);
+    const changed = prepared(author).prepare();
+    await expect(
+      registry().dispatch(
+        request,
+        ctx({
+          approval: {
+            confirm: () => {
+              changed.review.fields[0] = { name: 'YAML', value: 'different content' };
+              return Promise.resolve({ outcome: 'approve' });
+            },
+          },
+          authorWorkflow: Object.assign(author, { prepare: () => changed }),
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ToolUnavailableError);
+    const authorWorkflow = prepared(author);
+    await expect(registry().dispatch(request, ctx({ authorWorkflow }))).rejects.toBeInstanceOf(
+      ToolUnavailableError,
+    );
+    const confirm = vi.fn();
+    const declined = await registry().dispatch(
+      request,
+      ctx({
+        approval: { confirm },
+        authorWorkflow: Object.assign(author, {
+          prepare: () => ({ status: 'refused' as const, reason: 'bad input' }),
+        }),
+      }),
+    );
+    expect(confirm).not.toHaveBeenCalled();
+    expect(unwrapUntrusted(declined.toolResult)).toMatchObject({
+      isError: true,
+      result: { status: 'refused', reason: 'bad input' },
+    });
+    expect(declined.events.result).toMatchObject({
+      success: false,
+      outputSummary: 'Workflow save refused',
+    });
+    const live = vi.fn();
+    const attempt = (accept: boolean) =>
+      registry().dispatch(
+        request,
+        ctx({
+          authorWorkflow: prepared(author),
+          effectAttempt: { providerAttempt: 1, toolCallId: 'session-tool:42:0' },
+          onToolLiveEvent: live,
+          approval: {
+            confirm: (r, _signal, review) => {
+              expect(r.preview.path).toBe('.relavium/workflows/probe.relavium.yaml');
+              expect(review?.privateReview?.fields.at(-1)?.value).toBe('normalized private text');
+              expect(JSON.stringify([r, review?.preview])).not.toContain('private text');
+              return Promise.resolve(accept ? { outcome: 'approve' } : { outcome: 'reject' });
+            },
+          },
+        }),
+      );
+    await expect(attempt(false)).rejects.toBeInstanceOf(ToolDeniedByUserError);
+    expect(live).toHaveBeenCalledWith(
+      expect.objectContaining({ phase: 'completed', outcome: 'denied', writeOutcome: 'declined' }),
+    );
+    expect(author).not.toHaveBeenCalled();
+    const out = await attempt(true);
+    expect(author).toHaveBeenCalledOnce();
+    expect(author).toHaveBeenCalledWith(undefined, expect.any(Function));
+    expect(JSON.stringify([live.mock.calls, out.events])).not.toContain('private text');
+  });
+
   it('retains a refused workflow save as an error on replay', async () => {
     const reg = registry();
     const authorWorkflow = vi.fn(() =>
       Promise.resolve({ status: 'refused' as const, reason: 'Invalid input type' }),
     );
-    const context = ctx({ authorWorkflow });
+    const context = ctx({ ...approval, authorWorkflow: prepared(authorWorkflow) });
     const request = call('author_workflow', { slug: 'probe', yaml: 'bad' });
     for (let attempt = 0; attempt < 2; attempt++) {
       const out = await reg.dispatch(request, context);
@@ -2435,7 +2608,9 @@ describe('workflow outcome reporting', () => {
     const live = vi.fn();
     // A plain JavaScript delegate can violate the TypeScript return contract.
     const authorWorkflow = vi.fn(() => Promise.resolve(invalid));
-    const context = Object.assign(ctx({ onToolLiveEvent: live }), { authorWorkflow });
+    const context = Object.assign(ctx({ ...approval, onToolLiveEvent: live }), {
+      authorWorkflow: prepared(authorWorkflow),
+    });
     for (let attempt = 0; attempt < 2; attempt++) {
       const out = await reg.dispatch(
         call('author_workflow', { slug: 'probe', yaml: 'bad' }),
@@ -2460,10 +2635,11 @@ describe('workflow outcome reporting', () => {
       const authorWorkflow = vi.fn(() => Promise.resolve({}));
       const context = Object.assign(
         ctx({
+          ...approval,
           limits: { maxBytes, maxLines: 5 },
           config: { outputMapping: { code: 'status' } },
         }),
-        { authorWorkflow },
+        { authorWorkflow: prepared(authorWorkflow) },
       );
       const request = call('author_workflow', { slug: 'probe', yaml: 'bad' });
       const first = await reg.dispatch(request, context);
@@ -2528,7 +2704,11 @@ describe('workflow outcome reporting', () => {
             : { status: 'refused' as const, reason: detail },
         ),
       );
-      const context = ctx({ authorWorkflow, limits: { maxBytes: 100, maxLines: 5 } });
+      const context = ctx({
+        ...approval,
+        authorWorkflow: prepared(authorWorkflow),
+        limits: { maxBytes: 100, maxLines: 5 },
+      });
       for (let attempt = 0; attempt < 2; attempt++) {
         const out = await reg.dispatch(
           call('author_workflow', { slug: 'probe', yaml: 'probe' }),
@@ -2562,6 +2742,43 @@ describe('workflow outcome reporting', () => {
     { status: 'failed', reason: 'Stopped', cancelled: true },
     { status: 'refused', reason: 'Invalid input type' },
   ];
+  it('retains the initiating response limit across result truncation without copying output', async () => {
+    const live = vi.fn();
+    const out = await registry().dispatch(
+      call('run_workflow', { yaml: 'fixture' }),
+      ctx({
+        limits: { maxBytes: 100, maxLines: 5 },
+        onToolLiveEvent: live,
+        runWorkflow: () =>
+          Promise.resolve({
+            status: 'failed' as const,
+            reason: 'diagnostic',
+            summary: [
+              {
+                nodeId: 'review',
+                status: 'failed' as const,
+                failure: 'initiating' as const,
+                evidence: {
+                  stage: 'tools' as const,
+                  send: 'received' as const,
+                  cause: 'response_call_limit' as const,
+                },
+              },
+            ],
+            partialOutputs: { sibling: 'private'.repeat(100) },
+          }),
+      }),
+    );
+    expect(out.truncated).toBe(true);
+    expect(live).toHaveBeenCalledWith(
+      expect.objectContaining({
+        phase: 'completed',
+        workflowStatus: 'failed',
+        workflowCause: 'response_call_limit',
+      }),
+    );
+    expect(JSON.stringify(live.mock.calls)).not.toContain('private');
+  });
   it.each(results.map((result, index) => ({ result, index })))(
     'preserves the $result.status result and reports its outcome (case $index)',
     async ({ result }) => {

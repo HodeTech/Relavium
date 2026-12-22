@@ -157,6 +157,29 @@ describe('modelsCommand — list', () => {
     );
   });
 
+  it('lists the complete local catalog in both column layouts without refreshing', async () => {
+    const rowsRef = {
+      value: Array.from({ length: 243 }, (_, i) =>
+        modelRow('anthropic', 'model-資料-' + String(i).padStart(4, '0')),
+      ),
+    };
+    rowsRef.value.push(
+      ...['Model  A', 'Model A', 'Model\u2028A'].map((id) => modelRow('anthropic', id)),
+    );
+    const refresh = stubRefresh(REFRESHED);
+    for (const width of [80, 100]) {
+      const screen = captureIo({ TERM: 'xterm', NO_COLOR: '1', COLUMNS: String(width) });
+      const io = { ...screen.io, stdinIsTty: true, stdoutIsTty: true };
+      const code = await modelsCommand({ refresh: false }, deps(io, stubCatalog(rowsRef), refresh));
+      expect(code).toBe(EXIT_CODES.success);
+      expect(screen.err()).toBe('');
+      expect(screen.out()).toContain('Model  A');
+      expect(screen.out()).toContain('Model A');
+      expect(screen.out()).toContain('Model\\u2028A');
+      expect(screen.out().match(/model-資料-\d{4}/gu)).toHaveLength(243);
+      expect(refresh.calls).toBe(0);
+    }
+  });
   it('lists the cached catalog without refreshing when it is non-empty', async () => {
     const { io, out } = captureIo();
     const rowsRef = { value: [modelRow('anthropic', 'claude-x')] };
@@ -282,6 +305,29 @@ describe('modelsCommand — list', () => {
 });
 
 describe('modelsCommand — refresh', () => {
+  it('keeps key, route and unsupported guidance next to the affected account', async () => {
+    const { io, out } = captureIo({ TERM: 'xterm' });
+    const refresh = stubRefresh({
+      providers: [
+        ...REFRESHED.providers,
+        { provider: 'local', route: 'default', status: 'skipped-no-key' },
+        { provider: 'example', status: 'skipped-unsupported' },
+        { provider: 'gateway', status: 'failed', error: 'Offline' },
+      ],
+    });
+    const code = await modelsCommand(
+      { refresh: true },
+      deps({ ...io, stdinIsTty: true, stdoutIsTty: true }, stubCatalog({ value: [] }), refresh),
+    );
+    expect(code).toBe(0);
+    expect(out()).not.toContain('No provider key configured');
+    expect(out()).toMatch(
+      /anthropic\trefreshed.*\n {2}openai\tskipped.*\n {4}.*provider set-key.*stdin/u,
+    );
+    expect(out()).toMatch(/local \/ default\tskipped\tenvironment key.*\n {4}.*provider refresh/u);
+    expect(out()).toMatch(/example\tskipped.*\n {4}.*relavium models/u);
+    expect(out()).toMatch(/gateway\tfailed\tOffline\n {4}.*list models/u);
+  });
   it('prints the per-provider report and exits 0 (a per-provider skip is not a failure)', async () => {
     const { io, out } = captureIo();
     const rowsRef: { value: ModelCatalogListing[] } = { value: [] };
@@ -470,6 +516,39 @@ describe('modelsCommand — refresh', () => {
     expect(out()).toBe(''); // stdout stays empty on a fault
   });
 
+  it('explains both outcomes when the public catalog fails and no account can be used', async () => {
+    for (const mode of ['terminal', 'json', 'pipe']) {
+      const { io, err, out } = captureIo({ TERM: 'xterm' });
+      const refresh = stubRefresh({
+        providers: [{ provider: 'anthropic', status: 'skipped-no-key' }],
+      });
+      const result = modelsCommand(
+        { refresh: true },
+        {
+          ...deps(
+            { ...io, stdinIsTty: true, stdoutIsTty: mode !== 'pipe' },
+            stubCatalog({ value: [] }),
+            refresh,
+            mode === 'json',
+          ),
+          refreshCatalog: () =>
+            Promise.resolve({
+              status: 'failed',
+              models: 0,
+              added: 0,
+              reason: 'models.dev unreachable',
+            }),
+        },
+      );
+      await expect(result).rejects.toMatchObject({ exitCode: 2 });
+      await expect(result).rejects.toThrow(
+        mode === 'terminal'
+          ? /Catalog refresh failed.*local model data.*provider set-key/u
+          : /^no provider key configured — store one/u,
+      );
+      expect(out() + err()).toBe('');
+    }
+  });
   it('a BOTH-axis refresh with no key SUCCEEDS when the catalog delivered — half a loaf is not a fault', async () => {
     // A user with no key yet, running `models refresh` to see what things cost, HAS been served: the catalog is the
     // half that does not need one. Telling them their command failed would be a lie, and it would hide the half that

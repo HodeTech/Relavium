@@ -91,11 +91,11 @@ export function consentCardText(subject: ConsentSubject): ConsentCardText {
     )
   )
     throw new CliError('invalid_invocation', CONSENT_PATH_REFUSED);
+  const program =
+    subject.total > 1 ? `Program ${String(subject.index)} of ${String(subject.total)} · ` : '';
   const details = [
-    subject.total > 1
-      ? `Program ${String(subject.index)} of ${String(subject.total)}`
-      : 'This artifact wants to start a local program.',
-    `${label('server')}${authorLine(subject.serverId)} (${authorLine(subject.provenance)})`,
+    'Remember this declaration in this folder · mcp-consent.ndjson',
+    `${program}${label('server')}${authorLine(subject.serverId)} (${authorLine(subject.provenance)})`,
   ];
   if (subject.artifact !== undefined)
     details.push(`${label('declared in')}${authorLine(subject.artifact)}`);
@@ -113,7 +113,7 @@ export function consentCardText(subject: ConsentSubject): ConsentCardText {
   if (subject.previouslyApprovedIn !== undefined)
     details.push(`(you approved this same program in ${subject.previouslyApprovedIn})`);
   return {
-    message: `Allow MCP server '${authorLine(subject.serverId)}' to run this program on this machine?`,
+    message: `Allow MCP server '${authorLine(subject.serverId)}' on this machine? Forget in /permissions.`,
     details,
     allow: CONSENT_ALLOW_LABEL,
     deny: CONSENT_REFUSE_LABEL,

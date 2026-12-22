@@ -5,6 +5,7 @@ import { Box, Text } from 'ink';
 import { render } from 'ink-testing-library';
 import type { CommandCardFacts } from '../../../../chat/command-facts.js';
 import { createChatStore, type ChatStoreController } from '../../chat-store.js';
+import { detailRows } from '../../tool-fold.js';
 import { FULLSCREEN_TRANSCRIPT_BOUND } from '../../session-view-model.js';
 import {
   CARD_ENTER_NOTE,
@@ -22,7 +23,6 @@ import { createReviewDocument } from '../../tool-review-projection.js';
 import {
   DETAILS_CLOSE_NOTE,
   FULL_COMMAND_NOTE,
-  FULL_CONFIRM_ANY_ROW,
   FULL_CONFIRM_ENTER_LEGEND,
   FULL_CONFIRM_ENTER_ROW,
   FULL_DENY_LEGEND,
@@ -91,7 +91,7 @@ export const APPROVAL_PRODUCERS: readonly Producer[] = [
     id: 'approval-call-list',
     file: 'render/tui/tool-review-screen.ts',
     describe:
-      'the tool-call list’s hint row (select, open, oldest/newest, close), with and without calls',
+      'the tool-call list’s key hints with and without calls and for a note that extends past the list',
   },
   {
     id: 'approval-unavailable',
@@ -325,7 +325,6 @@ const fullKeys: Recorder = () => {
   }
   out['search box open'] = fullSearchRows();
   out['constant: confirm (enter)'] = FULL_CONFIRM_ENTER_ROW;
-  out['constant: confirm (any key)'] = FULL_CONFIRM_ANY_ROW;
   out['constant: deny row'] = FULL_DENY_ROW;
   out['constant: protected-path note'] = FULL_PROTECTED_NOTE;
   out['constant: command note'] = FULL_COMMAND_NOTE;
@@ -411,9 +410,20 @@ const callList: Recorder = () => {
   ];
   for (const columns of [80, 100]) {
     const empty = callListView({ calls: [], selected: 0, columns, terminalRows: 24 });
-    out[label({ columns, calls: 'none' })] = [empty.empty ?? '', empty.hint];
+    out[label({ columns, calls: 'none' })] = [empty.empty ?? '', empty.hint.text];
     const some = callListView({ calls, selected: 1, columns, terminalRows: 24 });
-    out[label({ columns, calls: 'two' })] = [some.hint];
+    out[label({ columns, calls: 'two' })] = [some.hint.text];
+    const note = callListView({
+      calls: detailRows(
+        [{ role: 'notice', informational: true, text: 'Summary\n' + 'Step\n'.repeat(30) }],
+        new Set(['note:0']),
+        new Map(),
+      ),
+      selected: 0,
+      columns,
+      terminalRows: 24,
+    });
+    out[label({ columns, calls: 'long note' })] = [note.rows.at(-1)?.text ?? '', note.hint.text];
   }
   return out;
 };

@@ -1,3 +1,7 @@
+import { classified, propagateFailure } from '../diagnostics/source.js';
+import { shellGuidance } from './shell-guidance.js';
+import { shellTable } from '../render/shell-table.js';
+import { interactiveReport, shellProgress } from '../process/terminal-display.js';
 import { providerKind, BuiltInProviderIdSchema, type BuiltInProviderId } from '@relavium/llm';
 import type { ProviderRecord, ProviderStore } from '@relavium/db';
 import { isPrivateOrLocalHost, urlHasCredentials } from '@relavium/shared';
@@ -187,6 +191,7 @@ async function verifyProviders(
       });
     return outcomes;
   }
+  if (targets.length) shellProgress(deps.io, deps.global)('batch');
   await Promise.all(
     targets.map(async (target) => {
       const result = await runNativeCheck(
@@ -287,21 +292,33 @@ async function providerList(args: ProviderCommandArgs, deps: ProviderCommandDeps
     );
     return;
   }
+  const row = interactiveReport(deps.io)
+    ? shellTable(deps.io, [
+        ['Provider', 16],
+        ['Endpoint or route', 36],
+        ['Status', 21],
+      ])
+    : undefined;
   for (const p of providers) {
     // "key set" is derived from the stored keychain ref (no key read) — never echo the key here. The base URL is
     // stored VERBATIM (requireHttpsUrl keeps the user's exact endpoint — NOT href-normalized) and add-time REJECTS
     // control/bidi, but a directly-tampered at-rest row (ADR-0050) could still carry one: strip it at the render
     // boundary too (defense-in-depth; the provider name is a closed kebab `BuiltInProviderId`, safe raw).
     const status = statusColumn(p, args.verify === true, outcomes.get(p.name));
-    deps.io.writeOut(`${p.name}\t${stripInline(p.baseUrl)}\t[${status}]\n`);
+    if (row) row([p.name, stripInline(p.baseUrl), status]);
+    else deps.io.writeOut(`${p.name}\t${stripInline(p.baseUrl)}\t[${status}]\n`);
   }
-  for (const provider of connections) {
+  const writeRoutes = (provider: (typeof connections)[number]) => {
     for (const route of provider.routes) {
-      deps.io.writeOut(
-        `${provider.name}\t${route.id} · ${route.protocol}\t[${connectionRouteLabel(route.state)}]\n`,
-      );
+      if (row)
+        row([provider.name, route.id + ' - ' + route.protocol, connectionRouteLabel(route.state)]);
+      else
+        deps.io.writeOut(
+          `${provider.name}\t${route.id} · ${route.protocol}\t[${connectionRouteLabel(route.state)}]\n`,
+        );
     }
-  }
+  };
+  for (const provider of connections) writeRoutes(provider);
   if (args.verify === true && connections.length > 0)
     deps.io.writeOut(
       'Check an imported route with `relavium provider test <name> --route <route>`.\n',
@@ -500,10 +517,16 @@ async function providerTest(args: ProviderCommandArgs, deps: ProviderCommandDeps
   await deps.io.writeErrAcknowledged(
     `One potentially paid text generation · ping · 10 s · ${checkDescription(target)}\n`,
   );
+  shellProgress(deps.io, deps.global)('provider');
   const result = await runNativeCheck(host, deps.resolver, target, 'test', deps.workOwner);
   deps.assertAdmitting?.();
   if (!result.ok) {
-    throw new CliError('invalid_invocation', `${id}: ${cleanDetail(result.detail)}`);
+    const failure = new CliError(
+      'invalid_invocation',
+      `${id}: ${cleanDetail(result.detail)}` +
+        (!deps.global.json && interactiveReport(deps.io) ? ' ' + shellGuidance.connection : ''),
+    );
+    throw result.observed ? propagateFailure(failure) : failure;
   }
   deps.io.writeOut(`${id}: ${cleanDetail(result.detail)}.\n`);
 }
@@ -604,7 +627,8 @@ export async function runProviderCommand(
   } catch (err) {
     // An unavailable keychain (locked / no Secret Service) is an environment fault → a clean exit-2 message.
     if (err instanceof KeychainUnavailableError) {
-      throw new CliError('invalid_invocation', err.message, { cause: err });
+      classified('credential_failed', err);
+      throw propagateFailure(new CliError('invalid_invocation', err.message, { cause: err }));
     }
     throw err;
   }

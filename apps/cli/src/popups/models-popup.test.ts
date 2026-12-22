@@ -14,7 +14,13 @@ import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import { withGlyphForm } from '../render/tui/glyphs.js';
 import { legend as legendText } from '../render/tui/legend.js';
 import { displayWidth } from '../render/tui/viewport.js';
-import { formFits, popupBody, type PopupContent, type PopupForm } from './frame-model.js';
+import {
+  filterListRows,
+  formFits,
+  popupBody,
+  type PopupContent,
+  type PopupForm,
+} from './frame-model.js';
 import {
   POPUP_FLOOR,
   POPUP_NOTICE_MAX_COLUMNS,
@@ -33,6 +39,7 @@ import {
   defaultModelAnnouncement,
   formatContextWindow,
   formatModelPrice,
+  priceBasis,
   markedCurrent,
   MODELS_LOADING,
   MODELS_READ_FAILED,
@@ -61,7 +68,7 @@ const listOf = (content: PopupContent) => {
 };
 
 describe('the formatters the picker had (moved, their cases kept)', () => {
-  it('formats the price, or the "cost cap will not apply" hint when unknown', () => {
+  it('formats the price, or the token limit hint when unknown', () => {
     expect(formatModelPrice(model('x', 'anthropic', { input: 3, output: 15 }))).toBe(
       '$3 / $15 per M',
     );
@@ -70,7 +77,10 @@ describe('the formatters the picker had (moved, their cases kept)', () => {
       priceKnown: false,
       pricingSource: 'none' as const,
     };
-    expect(formatModelPrice(unpriced)).toBe('no price — cost cap will not apply');
+    expect(formatModelPrice(unpriced)).toBe('Price unknown · token limits available');
+    const credit = { ...unpriced, creditVerificationRequired: true as const };
+    expect(formatModelPrice(credit)).toBe('Credit billing unverified');
+    expect(priceBasis(credit)).toBe(formatModelPrice(credit));
     const noPricing = {
       modelId: 'z',
       provider: 'anthropic',
@@ -80,7 +90,7 @@ describe('the formatters the picker had (moved, their cases kept)', () => {
       available: true,
       deprecated: false,
     } as const;
-    expect(formatModelPrice(noPricing)).toBe('no price — cost cap will not apply');
+    expect(formatModelPrice(noPricing)).toBe('Price unknown · token limits available');
   });
 
   it('keeps every digit of a fractional price (the old two-digit label showed $0.075 as $0.08)', () => {
@@ -120,22 +130,23 @@ describe('the formatters the picker had (moved, their cases kept)', () => {
 });
 
 describe('the rows of the first step', () => {
-  it('a model is its id, then the model in force (first, never cut), its window, its price, its provider and a deprecated flag', () => {
+  it('lists model, provider and context before current and lifecycle flags', () => {
     const rows = modelRows(
-      [
-        model(GRADED, 'anthropic'),
-        // A window that is not known reads as nothing (`formatContextWindow`): the row leaves it out.
-        model('old-x', 'anthropic', { deprecated: true, window: 0 }),
-      ],
+      [model(GRADED, 'anthropic'), model('old-x', 'anthropic', { deprecated: true, window: 0 })],
       GRADED,
       NAME,
     );
     expect(rows.map((row) => [row.id, row.label, row.detail])).toEqual([
-      [GRADED, GRADED, 'current · 200K ctx · $3 / $15 per M · Anthropic'],
-      ['old-x', 'old-x', '$3 / $15 per M · Anthropic · deprecated'],
+      [modelRowId(model(GRADED, 'anthropic')), GRADED, 'Anthropic · 200K ctx'],
+      [
+        modelRowId(model('old-x', 'anthropic')),
+        'old-x',
+        'Anthropic · Context unknown · deprecated',
+      ],
       // After the models this person can use, the row that refreshes the list (the host answers `Enter` on it; a letter is the filter's).
-      [MODELS_REFRESH_ROW, 'Refresh the list', 'check connected accounts'],
+      [MODELS_REFRESH_ROW, 'Refresh the list', 'list account models · no model test'],
     ]);
+    expect(rows[0]?.tag).toBe('current');
     expect(rows.every((row) => row.enabled !== false)).toBe(true);
   });
 
@@ -150,11 +161,11 @@ describe('the rows of the first step', () => {
       NAME,
     );
     expect(rows.map((row) => row.id)).toEqual([
-      OPENAI,
+      modelRowId(model(OPENAI, 'openai')),
       MODELS_REFRESH_ROW,
       'unavailable-section',
-      'gemini-2.5-pro',
-      'gpt-x',
+      modelRowId(model('gemini-2.5-pro', 'gemini')),
+      modelRowId(model('gpt-x', 'openai')),
     ]);
     expect(rows[2]).toMatchObject({
       label: 'Unavailable for chat',
@@ -196,11 +207,11 @@ describe('the rows of the first step', () => {
     const entries = [east, west];
     const rows = modelRows(entries, base.modelId, NAME, base.provider, west.deployment);
     expect(rows[0]?.id).not.toBe(rows[1]?.id);
-    expect(rows[0]?.detail).not.toContain('current');
-    expect(rows[1]?.detail).toContain('current');
+    expect(rows[0]?.tag).not.toBe('current');
+    expect(rows[1]?.tag).toBe('current');
     const changed = { ...west.deployment, routeKey: 'c'.repeat(64) };
     const stale = modelRows(entries, base.modelId, NAME, base.provider, changed);
-    expect(stale.some(({ detail }) => detail?.includes('current'))).toBe(false);
+    expect(stale.some(({ tag }) => tag === 'current')).toBe(false);
     expect(choiceOf(west, {})).toMatchObject({ deployment: west.deployment });
   });
 
@@ -210,9 +221,7 @@ describe('the rows of the first step', () => {
     expect(markedCurrent(entries, 'claude-sonnet-4-5')).toBe('claude-sonnet-4-5');
     expect(markedCurrent(entries, 'gpt-5')).toBeUndefined();
     expect(markedCurrent(entries, undefined)).toBeUndefined();
-    expect(modelRows(entries, 'claude-sonnet-4-5-20250929', NAME)[0]?.detail).toMatch(
-      /^current · /u,
-    );
+    expect(modelRows(entries, 'claude-sonnet-4-5-20250929', NAME)[0]?.tag).toBe('current');
   });
 
   it('the provider of the model in force is the host’s when it knows it, else its row’s, else unknown', () => {
@@ -297,6 +306,15 @@ describe('the line above the rows (the refresh never blocks, and says so: ADR-00
     expect(modelsListContent(empty, undefined, { kind: 'refreshing' }, NOW, NAME)).toBe(
       MODELS_LOADING,
     );
+    const failed = modelsListContent(
+      empty,
+      undefined,
+      { kind: 'failed', providers: ['openai'] },
+      NOW,
+      NAME,
+    );
+    if (failed.kind !== 'error') throw new Error('Missing failed refresh');
+    expect(failed.next).toContain('OpenAI');
     const after = modelsListContent(empty, undefined, { kind: 'idle' }, NOW, NAME);
     expect(after).toMatchObject({ kind: 'empty', what: 'No models yet.' });
     if (after.kind !== 'empty') throw new Error('empty');
@@ -330,7 +348,7 @@ describe('the second step in a chat (popup-models-step2-80x24.png)', () => {
     const form = scopeForm(facts({ entry: entry(OPENAI) }));
     expect(form.summary).toBe('gpt-5  400K ctx · $1.25 / $10 per M · OpenAI');
     expect(form.tabs).toMatchObject({
-      label: 'Reasoning effort',
+      label: 'Reasoning effort · current · medium',
       verb: 'effort',
       initial: 'medium',
     });
@@ -338,8 +356,8 @@ describe('the second step in a chat (popup-models-step2-80x24.png)', () => {
     // ADR-0148 §3: another provider, so the scope is not pre-selected to "This chat" (the conversation would go to it on an `Enter`).
     expect(form.radio).toMatchObject({ label: 'Apply to', verb: 'scope', initial: 'new' });
     expect(form.radio?.options.map((option) => [option.id, option.label, option.detail])).toEqual([
-      ['chat', 'This chat', 'switches the model now; the conversation stays'],
-      ['new', 'New chats', 'saves it as your default; this chat stays'],
+      ['chat', 'This chat', 'startup mode may be Auto, approvals reset'],
+      ['new', 'New chats', 'operator default, this chat stays'],
     ]);
     expect(form.radio?.options[0]?.warning).toBe(
       'This chat moves from Anthropic to OpenAI. Your messages and short tool receipts are sent to OpenAI.',
@@ -442,9 +460,10 @@ describe('the second step in a chat (popup-models-step2-80x24.png)', () => {
   it('a chat that cannot save a default has no radio: `Enter` applies to this chat, and the line is the form’s own', () => {
     const form = scopeForm(facts({ entry: entry(OPENAI), canSaveDefault: false }));
     expect(form.radio).toBeUndefined();
-    expect(form.warning).toBe(
+    expect(form.warning).toContain(
       'This chat moves from Anthropic to OpenAI. Your messages and short tool receipts are sent to OpenAI.',
     );
+    expect(form.warning).toContain('Startup mode may be Auto');
   });
 });
 
@@ -496,7 +515,7 @@ describe('the spec, its legends and its answers', () => {
     const first = withGlyphForm(false, () => popupLegend(frame));
     expect(first.items).toEqual([
       { keys: '↑/↓', verb: 'select' },
-      { keys: 'Enter', verb: 'next' },
+      { keys: 'Enter', verb: 'review' },
     ]);
     expect(first.exit).toMatchObject({ class: 'close', keys: 'Esc' });
     const form = scopeForm(facts({ entry: entry(OPENAI) }));
@@ -774,6 +793,91 @@ it('keeps a native favorite, alias and visibility on its real default beside a n
   expect(currentModelEntry([named, native], 'same', 'openai')).toBe(native);
   expect(currentModelEntry([named, native], 'same', 'openai', named.deployment)).toBe(named);
   expect(
-    modelRows([named, native], 'same', NAME, 'openai').filter((row) => row.label === 'mine'),
+    modelRows([named, native], 'same', NAME, 'openai').filter(
+      (row) => row.label === 'openai / mine · same',
+    ),
   ).toHaveLength(1);
+});
+
+it('keeps provider, context and route readable with a long unknown tariff', () => {
+  const tariff = 'No verified catalog tariff for this connection';
+  const rows = modelRows(
+    [
+      {
+        ...model('subq-savant-1.4', 'subq', { window: 4_000_000 }),
+        routeId: 'default',
+        effectiveRateLabel: tariff,
+      },
+      {
+        ...model('claude-haiku-5-5', 'anthropic', { window: 0 }),
+        catalogContextReference: 1_000_000,
+        effectiveRateLabel: tariff,
+      },
+      { ...model('other', 'anthropic', { window: 200_000 }), catalogContextReference: 1_000_000 },
+      { ...model('gateway', 'anthropic', { window: 200_000 }), unverifiedWindow: true },
+    ],
+    undefined,
+    (id) => id,
+  );
+  expect(rows[0]).toMatchObject({ label: 'subq-savant-1.4', detail: 'subq · 4M ctx' });
+  expect(rows[1]?.detail).toBe('anthropic · (catalog) 1M ctx');
+  expect(rows[2]?.detail).toBe('anthropic · 200K ctx');
+  expect(rows[3]?.detail).toBe('anthropic · Context unknown');
+  expect(rows.some((row) => row.detail?.includes(tariff))).toBe(false);
+});
+
+it.each([true, false])(
+  'keeps the catalog qualifier before a clipped reference and the current filter at 80×24 (plain %s)',
+  (plain) => {
+    const geometry = popupGeometry({
+      columns: 80,
+      rows: 24,
+      kind: 'standard',
+      placement: 'overlay',
+      rail: true,
+    });
+    if (!geometry.fits) throw new Error('Expected the supported size');
+    const modelId = 'claude-haiku-5-5';
+    for (const alias of ['Review documentation and examples', 'Brief']) {
+      const entries = [
+        {
+          ...model(modelId, 'anthropic', { window: 0 }),
+          alias,
+          catalogContextReference: 1_000_000,
+        },
+      ];
+      const content = listOf(
+        modelsListContent({ entries, refreshedAt: NOW }, modelId, { kind: 'idle' }, NOW, NAME),
+      );
+      const frame = withGlyphForm(plain, () =>
+        popupBody(content, { selected: 0, offset: 0, filter: '' }, geometry),
+      );
+      const text = frame.lines.find((line) => line.text.includes(alias))?.text;
+      expect(text).toContain('current');
+      if (alias === 'Brief' || text?.includes('1M')) expect(text).toContain('(catalog) 1M ctx');
+      expect(filterListRows(content.rows, 'current').some((row) => row.label === alias)).toBe(true);
+    }
+  },
+);
+
+it('keeps the default connection visible when the price policy blocks a model', () => {
+  const row = modelRows(
+    [
+      {
+        ...model('foundation-v2', 'studio', { window: 16384 }),
+        available: false,
+        routeId: 'default',
+        connectionStatus: 'usd_rate_required',
+      },
+    ],
+    'foundation-v2',
+    NAME,
+    'studio',
+    undefined,
+    true,
+  ).find((r) => r.label === 'foundation-v2');
+  expect(row?.tag).toBe('current');
+  expect(row?.detail).toBe('studio · 16K ctx');
+  expect(row?.effect).toMatch(/spending policy/u);
+  expect(row?.enterVerb).toBe('details');
 });

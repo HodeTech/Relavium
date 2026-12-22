@@ -400,14 +400,18 @@ describe('owned secret provenance at actual engine producers (ADR-0113)', () => 
         retryable: false,
       },
     };
+    const agentMissing = {
+      ...expectedMissing,
+      evidence: { stage: 'admission', send: 'not-invoked' },
+    };
     for (const captured of [result, human, agent]) {
       const missing = { ...captured, signal: freshSignal };
       // Deliberately model an unmigrated JavaScript embedding without weakening the TypeScript seam.
       Reflect.deleteProperty(missing, 'ctx');
       const outcome = await run.standard.execute(missing);
-      expect(outcome).toEqual(expectedMissing);
+      expect(outcome).toEqual(captured === agent ? agentMissing : expectedMissing);
       expect(JSON.stringify(outcome)).not.toContain(CANARY);
-      if (captured === agent) expect(await prepare(missing)).toEqual(expectedMissing);
+      if (captured === agent) expect(await prepare(missing)).toEqual(agentMissing);
     }
 
     const callerSet = new Set(['token']);

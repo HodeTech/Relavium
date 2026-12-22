@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync,
@@ -84,7 +85,9 @@ import {
   globalConfigDir,
 } from './paths.js';
 import {
+  describeBudget,
   describeChatLimit,
+  isBudgetKey,
   describeCompactionPreference,
   McpRegistrationCollisionError,
   resolveChatLimit,
@@ -465,6 +468,9 @@ export type TurnLimitPreferencePatch = Readonly<Partial<Record<ChatLimitKey, num
 
 export interface OperatorSettingWriteOptions {
   readonly cwd: string;
+  /** A live session rechecks its directory identity at every use of
+   * the reviewed spelling, including immediately before publication. */
+  readonly preferenceDirectory?: () => string;
   readonly targetDirectories?: readonly string[];
   readonly home?: string;
   readonly configPath?: string;
@@ -518,9 +524,11 @@ export interface PreparedOperatorSetting extends PreparedConfigWrite {
   /** The effective operator value before this edit, read from the prepared revision. */
   readonly previous: SettingValue | undefined;
   readonly previousConfigured: SettingValue | undefined;
+  readonly budget?: ReturnType<typeof describeBudget>;
 }
 
 interface PreferenceRemoval {
+  readonly warnOnly?: true;
   readonly row: OperatorSetting;
   readonly previous: SettingValue;
   readonly effective: SettingValue | undefined;
@@ -554,10 +562,18 @@ export function preparePreferenceRestore(
     options.configPath,
     options.observer,
     (existing, candidate) => {
-      const { project, workspace } = validateSettingContext(options, existing, candidate, []);
+      const { project, workspace } = validateSettingContext(
+        options,
+        existing,
+        candidate,
+        [],
+        fields.some(({ row }) => isBudgetKey(row.name)) ? 'verify-budget' : undefined,
+      );
       const next = fields.map(({ row, previous }): PreferenceRemoval => {
         let policy;
-        if (row.kind === 'count' && row.chatLimit !== undefined)
+        if (isBudgetKey(row.name))
+          policy = describeBudget(row.name, project?.chat, workspace?.chat, candidate);
+        else if (row.kind === 'count' && row.chatLimit !== undefined)
           policy = describeChatLimit(row.chatLimit, project?.chat, workspace?.chat, candidate);
         else if (row.name === 'auto_compact' || row.name === 'compact_threshold')
           policy = describeCompactionPreference(
@@ -570,6 +586,7 @@ export function preparePreferenceRestore(
           row,
           previous,
           effective: policy?.value ?? row.default,
+          ...(policy && 'warnOnly' in policy && policy.warnOnly ? { warnOnly: true } : {}),
           source:
             policy?.source === 'Project' || policy?.source === 'Workspace'
               ? policy.source
@@ -580,7 +597,9 @@ export function preparePreferenceRestore(
       else if (
         removals.some(
           (row, index) =>
-            row.effective !== next[index]?.effective || row.source !== next[index]?.source,
+            row.effective !== next[index]?.effective ||
+            row.source !== next[index]?.source ||
+            row.warnOnly !== next[index]?.warnOnly,
         )
       )
         throw new CliError(
@@ -605,6 +624,7 @@ export function prepareOperatorSetting(
 
   let previous: SettingValue | undefined;
   let previousConfigured: SettingValue | undefined;
+  let budget: ReturnType<typeof describeBudget> | undefined;
   const prepared = prepareWrite(
     (existing) => {
       const configured = configuredSetting(existing, row);
@@ -619,15 +639,27 @@ export function prepareOperatorSetting(
     options.home ?? homedir(),
     options.configPath,
     options.observer,
-    (existing, candidate) =>
-      validateSettingContext(
+    (existing, candidate) => {
+      const { project, workspace } = validateSettingContext(
         options,
         existing,
         candidate,
         row.kind === 'count' && row.chatLimit !== undefined ? [row.chatLimit] : [],
-      ),
+        isBudgetKey(row.name) ? 'verify-budget' : undefined,
+      );
+      if (!isBudgetKey(row.name)) return;
+      const next = describeBudget(row.name, project?.chat, workspace?.chat, candidate);
+      if (
+        budget &&
+        (budget.value !== next.value ||
+          budget.source !== next.source ||
+          budget.warnOnly !== next.warnOnly)
+      )
+        throw new CliError('invalid_invocation', 'Repository budget changed. Review and retry.');
+      budget = next;
+    },
   );
-  return { ...prepared, previous, previousConfigured };
+  return { ...prepared, previous, previousConfigured, ...(budget ? { budget } : {}) };
 }
 
 /** Prepare one atomic save for the changed rows in the operator's turn-limit settings. */
@@ -670,10 +702,13 @@ function validateSettingContext(
   existing: GlobalConfig,
   candidate: GlobalConfig,
   keys: readonly ChatLimitKey[],
+  policy?: 'verify-budget',
 ): ReturnType<typeof loadRepositoryConfig> {
   let repository: ReturnType<typeof loadRepositoryConfig>;
   try {
-    repository = loadRepositoryConfig(options.cwd, options.home ?? homedir());
+    if (options.preferenceDirectory && options.preferenceDirectory() !== options.cwd)
+      throw new CliError('invalid_invocation', 'Workspace changed. Review the settings again.');
+    repository = loadRepositoryConfig(options.cwd, options.home ?? homedir(), policy);
   } catch (cause) {
     options.observer?.failed();
     throw cause;
@@ -741,6 +776,19 @@ function readWriteTarget(target: string): ConfigRevision | undefined {
   return readConfigRevision(target, false, true);
 }
 
+function readForEdit(target: string) {
+  try {
+    const revision = readWriteTarget(target);
+    const existing: GlobalConfig =
+      revision === undefined ? {} : parseConfigRevision(target, GlobalConfigSchema, revision);
+    return { revision, existing };
+  } catch (cause) {
+    throw classified(
+      cause instanceof ConfigWriteRefusedError ? 'access_failed' : 'configuration_invalid',
+      cause,
+    );
+  }
+}
 function sameRevision(a: ConfigRevision | undefined, b: ConfigRevision | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
   return (
@@ -1123,9 +1171,7 @@ function prepareWrite(
   let revision: ConfigRevision | undefined;
   let existing: GlobalConfig;
   try {
-    revision = readWriteTarget(target);
-    existing =
-      revision === undefined ? {} : parseConfigRevision(target, GlobalConfigSchema, revision);
+    ({ revision, existing } = readForEdit(target));
   } catch (cause) {
     if (!(cause instanceof ConfigWriteRefusedError)) observer?.failed();
     throw cause;
@@ -1137,7 +1183,10 @@ function prepareWrite(
       current = readWriteTarget(target);
     } catch (cause) {
       if (!(cause instanceof ConfigWriteRefusedError)) observer?.failed();
-      throw cause;
+      throw classified(
+        cause instanceof ConfigWriteRefusedError ? 'access_failed' : 'configuration_invalid',
+        cause,
+      );
     }
     if (sameRevision(revision, current)) return;
     if (observer !== undefined) {
@@ -1184,10 +1233,11 @@ function prepareWrite(
         try {
           ensureGlobalConfigDir(home);
         } catch (err) {
-          throw new ConfigError(
-            target,
-            'could not be written — its directory could not be created.',
-            { cause: err },
+          throw classified(
+            'configuration_unsaved',
+            new ConfigError(target, 'could not be written — its directory could not be created.', {
+              cause: err,
+            }),
           );
         }
       }
@@ -1331,10 +1381,13 @@ export function writeFileAtomic(
         unlinkSync(tmp);
       } catch {
         // The target was already created and owns the same complete bytes.
+        incident('configuration_uncertain');
         return { durability: 'unconfirmed' };
       }
     } else renameSync(tmp, target);
-    return { durability: fsyncDir(dir) ? 'confirmed' : 'unconfirmed' };
+    const confirmed = fsyncDir(dir);
+    if (!confirmed) incident('configuration_uncertain');
+    return { durability: confirmed ? 'confirmed' : 'unconfirmed' };
   } catch (err) {
     if (fd !== undefined) {
       try {
@@ -1352,7 +1405,10 @@ export function writeFileAtomic(
     }
     if (admissionFailed || err instanceof ConfigWriteRefusedError || err instanceof ConfigError)
       throw err;
-    throw new ConfigError(target, 'could not be written', { cause: err });
+    throw classified(
+      'configuration_unsaved',
+      new ConfigError(target, 'could not be written', { cause: err }),
+    );
   }
 }
 

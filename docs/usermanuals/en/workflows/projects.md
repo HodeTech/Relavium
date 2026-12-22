@@ -1,6 +1,6 @@
 # Projects and files
 
-A project catalog lets you use an ID instead of a file path. Start in the folder containing [hello.relavium.yaml](../getting-started/first-run.md). Keep the project separate from your home directory.
+A project catalog lets you use an ID instead of a file path. Start in the folder where you saved [hello.relavium.yaml](../getting-started/first-run.md). Keep the project separate from your home directory.
 
 ## Create and populate a project
 

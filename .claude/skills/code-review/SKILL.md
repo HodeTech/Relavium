@@ -147,7 +147,7 @@ Severity rubric:
 
 - [../implement-task/SKILL.md](../implement-task/SKILL.md) — the build flow this reviews.
 - [../security-review/SKILL.md](../security-review/SKILL.md) — the security pass.
-- [../../agents/relavium-reviewer.md](../../agents/relavium-reviewer.md) — the reviewer subagent.
+- [Relavium reviewer](../../agents/relavium-reviewer.md) — the project reviewer.
 - [../../../docs/standards/code-review.md](../../../docs/standards/code-review.md)
 - [../../../docs/standards/code-style-typescript.md](../../../docs/standards/code-style-typescript.md)
 - [../../../docs/standards/error-handling.md](../../../docs/standards/error-handling.md)

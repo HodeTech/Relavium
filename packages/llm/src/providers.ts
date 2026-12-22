@@ -64,12 +64,16 @@ export function createCustomOpenAiProvider(deps: {
   readonly providerId: Extract<BuiltInProviderId, 'openai' | 'deepseek'>;
   readonly baseURL: string;
   readonly fetch?: ProviderFetch;
+  /** Opt in only when the transport checks the hold and acknowledges its own native start. */
+  readonly fetchChecksBeforeDispatch?: boolean;
 }): LlmProvider {
   // Preserve the factory's actual-host classification: a spelled official URL stays official.
   return createOpenAiAdapter({
     providerId: deps.providerId,
     baseURL: deps.baseURL,
-    ...(deps.fetch === undefined ? {} : { fetch: deps.fetch, fetchChecksBeforeDispatch: true }),
+    ...(deps.fetch === undefined
+      ? {}
+      : { fetch: deps.fetch, fetchChecksBeforeDispatch: deps.fetchChecksBeforeDispatch === true }),
   });
 }
 

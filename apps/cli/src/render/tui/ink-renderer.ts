@@ -1,8 +1,11 @@
+import { classified, incident } from '../../diagnostics/source.js';
 import { render } from 'ink';
 import { createElement } from 'react';
 
 import type { RendererCreationOwner } from '../../commands/workflow-terminal.js';
 import type { RunRenderer } from '../renderer.js';
+import type { SurfaceDisplay } from '../surface-display.js';
+import { paintRoot } from './text.js';
 import { RunApp } from './RunApp.js';
 import { createRunStore, type RunStore } from './run-store.js';
 import { FRAME_MS } from './tui-constants.js';
@@ -32,6 +35,7 @@ export interface InkRendererOptions {
   readonly creation?: RendererCreationOwner;
   /** Whether to render with color (`false` under `--no-color`). */
   readonly color: boolean;
+  readonly display?: SurfaceDisplay | undefined;
   /** The TTY stream `ink` renders to — defaults to `process.stdout` (a real terminal in the `tui` path). */
   readonly stdout?: NodeJS.WriteStream;
   readonly stdin?: NodeJS.ReadStream;
@@ -50,12 +54,16 @@ export interface InkRendererOptions {
 export function createInkRenderer(options: InkRendererOptions): RunRenderer {
   const stdout = options.stdout ?? process.stdout;
   const stdin = options.stdin ?? process.stdin;
-  const store = createRunStore(options.color);
+  // Standalone runs are always inline. Keep the frame loop for real token bursts only.
+  const store = createRunStore(options.color, {
+    plainGlyphs: options.display?.snapshot().plainGlyphs ?? !options.color,
+    animate: () => false,
+  });
 
   const mount =
     options.mount ??
     ((s: RunStore): InkMountInstance =>
-      render(createElement(RunApp, { store: s }), {
+      render(paintRoot(createElement(RunApp, { store: s }), options.display), {
         stdout,
         stdin,
         // The CLI selector already chose TUI mode. A second global CI detector must not change
@@ -81,7 +89,7 @@ export function createInkRenderer(options: InkRendererOptions): RunRenderer {
 
   const start = (): void => {
     if (sealed) return;
-    // The frame loop drives the throttle (coalesced repaints) + the spinner animation. unref() so a pending
+    // The frame loop drives the throttle (coalesced repaints). unref() so a pending
     // tick never holds the process open past the run's end.
     const f = setInterval(() => {
       store.tick();
@@ -92,6 +100,7 @@ export function createInkRenderer(options: InkRendererOptions): RunRenderer {
       instance = mount(store);
       unacknowledgedMount = false;
     } catch (err) {
+      classified('renderer_failed', err);
       clearInterval(f); // mount threw — don't leak the frame loop (finalize won't run)
       throw err;
     }
@@ -179,6 +188,7 @@ export function createInkRenderer(options: InkRendererOptions): RunRenderer {
             });
           write(`Run ${outcome}; run cleanup is pending.\n`);
         } catch {
+          incident('output_failed');
           // A cosmetic sink fault cannot authorize teardown, change the outcome or print a final summary.
         }
       }
@@ -197,7 +207,7 @@ export function createInkRenderer(options: InkRendererOptions): RunRenderer {
         start();
       }
     },
-    finalize: () => {
+    finalize: (notice) => {
       if (finalized) return Promise.resolve();
       if (finalizing !== undefined) return finalizing;
       const pending = Promise.resolve().then(async () => {
@@ -212,7 +222,7 @@ export function createInkRenderer(options: InkRendererOptions): RunRenderer {
           ((text: string): void => {
             stdout.write(text);
           });
-        write(store.summaryText());
+        write(store.summaryText(notice));
       });
       finalizing = pending;
       void pending.then(

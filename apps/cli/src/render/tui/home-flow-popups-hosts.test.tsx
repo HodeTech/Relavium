@@ -14,8 +14,13 @@ import { join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
 
+import { SESSION_EXPORT_REVIEW_CARD } from '../../chat/export.js';
+import { createInlineWorkflowActivity } from '../../chat/inline-activity.js';
+import { WorkerProjection } from '../../delegation/worker-activity.js';
+import { createDelegationsActivityPort } from '../../home/hosted-activity.js';
 import { buildDefinedModel } from '../../history/defined-model.js';
 import { runHomeProjectInit } from '../../home/project-init.js';
+import { highlightedRow } from '../../popups/popup-reducer.js';
 import { POPUP_SELECT_SETTLE_MS } from '../../popups/opening-guard.js';
 import type { ReportsPort } from '../../popups/report-port.js';
 import { runExportCard, type ExportPort } from './export-card.js';
@@ -66,28 +71,28 @@ const JOURNEY: Readonly<
     title: '/init',
     names: ['Check', 'Confirm', 'Done'],
     chordStep: 2,
-    legend: '[Ctrl+Y] Create them (wait) · [Ctrl+N] Create nothing · Esc denies',
+    legend: '[Ctrl+Y] Create them (wait) | [Ctrl+N] Create nothing | Esc denies',
     done: 'Created the project directories',
   },
   import: {
     title: '/import',
     names: ['Path', 'Review', 'Done'],
     chordStep: 2,
-    legend: '[Ctrl+Y] Write the file (wait) · Esc denies',
+    legend: '[Ctrl+Y] Write the file (wait) | Esc denies',
     done: "Imported workflow 'nightly-report'",
   },
   pricing: {
     title: '/pricing',
     names: ['Action', 'Model', 'Rates', 'Confirm', 'Done'],
     chordStep: 4,
-    legend: '[Ctrl+Y] Record the price (wait) · Esc denies',
+    legend: '[Ctrl+Y] Record the price (wait) | Esc denies',
     done: 'Recorded · gpt-5',
   },
   export: {
     title: 'Export',
     names: ['Review', 'Done'],
     chordStep: 1,
-    legend: '[Ctrl+Y] Write the file (wait) · Esc denies',
+    legend: '[Ctrl+Y] Write the file (wait) | Esc denies',
     done: "Exported workflow 'nightly'",
   },
 };
@@ -398,22 +403,53 @@ function recordNotifications(m: HomeMount): {
 }
 
 /** The chat's `/export` port: a fake whose one write is counted. */
-function exportPort() {
+function exportPort(target = '.relavium/workflows/fix-the-test.relavium.yaml') {
   const commit = vi.fn(() => ({ target: '.relavium/workflows/fix-the-test.relavium.yaml' }));
   const port: ReportsPort = {
     surface: 'standalone-chat',
     export: {
       prepare: () => ({
-        target: '.relavium/workflows/fix-the-test.relavium.yaml',
+        target,
         overwrites: false,
       }),
       commit,
       failure: () => 'The export failed.',
-      review: 'Exported workflow is a scaffold; review it before committing.',
+      review: SESSION_EXPORT_REVIEW_CARD,
     },
   };
   return { port, commit };
 }
+
+describe.each(['standalone-chat', 'chat'] as const)('inline export in %s', (host) => {
+  it.each([30, 64, 128])(
+    'preserves scrollback on shrink with %i slug characters',
+    async (length) => {
+      const variant = { renderer: 'inline' as const, color: false, size: { cols: 80, rows: 24 } };
+      const { port, commit } = exportPort(
+        '.relavium/workflows/' + 'a'.repeat(length) + '.relavium.yaml',
+      );
+      const m =
+        host === 'chat'
+          ? await mountHostedChat(variant, { reports: { ...port, surface: 'home-chat' } })
+          : mountStandaloneChat(variant, { reports: port });
+      try {
+        await m.settle();
+        await m.typeLine('/export');
+        await vi.waitFor(() => expect(m.text()).toContain('Write the file'));
+        await m.settle();
+        const offset = m.raw().length;
+        m.resize(80, 17);
+        await m.settle();
+        m.resize(80, 24);
+        await m.settle();
+        expect(m.raw().slice(offset)).not.toContain('[3J');
+        expect(commit).not.toHaveBeenCalled();
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+});
 
 describe.each(VARIANTS)('/export in a chat, $renderer at 80×24', (variant) => {
   it.each(['standalone-chat', 'chat'] as const)(
@@ -497,6 +533,12 @@ describe.each(VARIANTS)('/activity in the standalone chat, $renderer at 80×24',
         );
         expect(m.text()).toContain('inline-review');
         expect(m.text()).toContain('Agents 0');
+        m.key(KEYS.up);
+        await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false), { timeout: 5000 });
+        m.key(KEYS.up);
+        await m.settle();
+        expect(m.submitted).toEqual([]);
+        expect(m.popups.getSnapshot().open).toBe(false);
       } finally {
         m.unmount();
       }
@@ -543,6 +585,12 @@ describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (vari
         );
         expect(m.text()).toContain('inline-review');
         expect(m.text()).toContain('Agents 0');
+        m.key(KEYS.up);
+        await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false), { timeout: 5000 });
+        m.key(KEYS.up);
+        await m.settle();
+        expect(m.submitted).toEqual([]);
+        expect(m.popups.getSnapshot().open).toBe(false);
         expect(m.text()).not.toContain('No background work');
       } finally {
         m.unmount();
@@ -613,6 +661,183 @@ describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (vari
         expect(stop).not.toHaveBeenCalled();
         expect(m.submitted).toEqual([]);
       } finally {
+        m.unmount();
+      }
+    },
+    JOURNEY_TIMEOUT_MS,
+  );
+});
+
+describe.each(VARIANTS)('/activity operator tree, $renderer at 80×24', (variant) => {
+  it.each(['home-chat', 'standalone-chat'] as const)(
+    'returns from a streaming tree without recalling the queue on %s',
+    async (surface) => {
+      const projection = new WorkerProjection();
+      const stop = vi.fn(() => true);
+      const owner = {
+        stop,
+        canStop: () => true,
+        result: () => ({ status: 'refused' as const, reason: 'Not ready' }),
+        transcript: () => [],
+      };
+      const worker = {
+        id: 'root',
+        name: 'Lead',
+        agentId: 'review',
+        depth: 1,
+        source: 'ephemeral' as const,
+        status: 'running' as const,
+        task: 'Read the report',
+        startedAt: Date.now(),
+        elapsedMs: 0,
+        costMicrocents: 0,
+        tokens: { input: 0, output: 0 },
+        pendingMessages: 0,
+        resultAvailable: false,
+        revision: 1,
+        provider: 'Local',
+        model: 'Reviewer',
+        turns: 0,
+        turnModels: [],
+        usageComplete: false,
+        calls: 0,
+        successes: 0,
+        errors: 0,
+      };
+      projection.register(worker, undefined, owner);
+      projection.register(
+        { ...worker, id: 'child', name: 'Terms', depth: 2, question: 'Check wording?' },
+        'root',
+        owner,
+      );
+      projection.assignments.add('child', { task: 'Check the terms' });
+      const activity = createDelegationsActivityPort({
+        operator: projection.operator,
+        list: () => [],
+        result: owner.result,
+        stop,
+      });
+      const setup = { reports: { surface, activity } };
+      const m =
+        surface === 'home-chat'
+          ? await mountHostedChat(variant, setup)
+          : mountStandaloneChat(variant, setup);
+      try {
+        m.store.apply({
+          type: 'session:turn_started',
+          sessionId: 'matrix-session',
+          sequenceNumber: 1,
+          timestamp: '2026-11-26T00:00:00.000Z',
+        });
+        m.store.updateQueue((queue) => ({
+          ...queue,
+          paused: true,
+          items: [{ text: 'next', attachments: [], noteEligible: true, bytes: 4 }],
+        }));
+        await m.settle();
+        const queue = m.store.getSnapshot().queue;
+        expect(m.text()).toContain('1 running | 1 waiting');
+        m.key(KEYS.down);
+        await vi.waitFor(() => expect(m.text()).toContain('Agents 2'), { timeout: 5000 });
+        expect(m.text()).toContain('return to chat');
+        expect(m.text()).toContain('Terms');
+        m.skip(PAST_THE_SETTLE_MS);
+        m.key(KEYS.down);
+        await m.settle();
+        m.key(KEYS.enter);
+        // A painted row can precede the child popup's frame acknowledgement.
+        // Wait for the actual assignment and flush before advancing its clock.
+        await vi.waitFor(
+          () => {
+            const child = m.popupFrame();
+            expect(child && highlightedRow(child)?.id).toBe('assignment');
+            expect(m.text()).toContain('Submitted · not sent');
+          },
+          { timeout: 5000 },
+        );
+        await m.settle();
+        m.skip(PAST_THE_SETTLE_MS);
+        m.key(KEYS.enter);
+        await vi.waitFor(() => expect(m.text()).toContain('Check the terms'), { timeout: 5000 });
+        m.key(KEYS.escape);
+        await vi.waitFor(() => expect(m.popupFrame()?.stepIndex).toBe(0));
+        m.key(KEYS.escape);
+        await vi.waitFor(() => expect(m.popups.getSnapshot().depth).toBe(1));
+        m.key(KEYS.up);
+        await m.settle();
+        expect(m.popups.getSnapshot().open).toBe(true);
+        m.key(KEYS.up);
+        await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false));
+        m.key(KEYS.up);
+        await m.settle();
+        expect(m.store.getSnapshot().queue).toBe(queue);
+        expect(m.store.getSnapshot().state.status).toBe('running');
+        expect(m.submitted).toEqual([]);
+        expect(stop).not.toHaveBeenCalled();
+      } finally {
+        m.unmount();
+      }
+    },
+    JOURNEY_TIMEOUT_MS,
+  );
+});
+
+describe.each(VARIANTS)('Workflow Activity at 80×24 in $renderer', (variant) => {
+  it.each(['home-chat', 'standalone-chat'] as const)(
+    'hands a live detail to a new question in %s',
+    async (surface) => {
+      const inline = createInlineWorkflowActivity({ now: () => 2 });
+      const stop = vi.fn();
+      const activity = createDelegationsActivityPort(
+        { list: () => [], result: () => ({ status: 'refused', reason: 'unknown' }), stop },
+        inline,
+      );
+      const setup = { reports: { surface, activity } };
+      const m =
+        surface === 'home-chat'
+          ? await mountHostedChat(variant, setup)
+          : mountStandaloneChat(variant, setup);
+      const asking = new AbortController();
+      try {
+        await m.settle();
+        inline.start({ workflowId: 'read-sample', id: 'sample', startedAt: 1, stop });
+        await vi.waitFor(() => expect(m.text()).toContain('1 workflow'), { timeout: 5000 });
+        m.key(KEYS.down);
+        await vi.waitFor(() => expect(m.text()).toContain('read-sample'), { timeout: 5000 });
+        m.skip(PAST_THE_SETTLE_MS);
+        m.key(KEYS.enter);
+        await vi.waitFor(() => expect(m.popups.getSnapshot().depth).toBe(2));
+        inline.node('sample', 'heading', 'completed');
+        await vi.waitFor(() => expect(m.text()).toContain('heading'), { timeout: 5000 });
+        const answer = vi.fn();
+        const question = m.store
+          .requestQuestion(
+            {
+              questions: [
+                {
+                  header: 'Pick',
+                  question: 'Which report?',
+                  multiSelect: false,
+                  options: [
+                    { label: 'One', description: 'First' },
+                    { label: 'Two', description: 'Second' },
+                  ],
+                },
+              ],
+            },
+            asking.signal,
+          )
+          .then(answer, () => undefined);
+        inline.finish('sample', { status: 'failed', reason: 'failure after question' });
+        await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false), { timeout: 5000 });
+        await vi.waitFor(() => expect(m.text()).toContain('Which report?'), { timeout: 5000 });
+        expect(answer).not.toHaveBeenCalled();
+        expect(m.submitted).toEqual([]);
+        expect(stop).not.toHaveBeenCalled();
+        asking.abort();
+        await question;
+      } finally {
+        asking.abort();
         m.unmount();
       }
     },

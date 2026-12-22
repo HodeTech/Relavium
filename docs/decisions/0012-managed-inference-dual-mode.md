@@ -4,6 +4,8 @@
 - **Date**: 2026-06-03
 - **Related**: [0011-internal-llm-abstraction.md](0011-internal-llm-abstraction.md), [0008-local-first-phase-1-cloud-phase-2.md](0008-local-first-phase-1-cloud-phase-2.md), [0006-os-keychain-for-api-keys.md](0006-os-keychain-for-api-keys.md), [0013-managed-key-vault-and-pools.md](0013-managed-key-vault-and-pools.md), [0014-managed-metering-quota-and-billing.md](0014-managed-metering-quota-and-billing.md), [0015-managed-mode-data-handling-and-compliance.md](0015-managed-mode-data-handling-and-compliance.md), [../analysis/managed-inference-business-model-2026-06-03.md](../analysis/managed-inference-business-model-2026-06-03.md), [../tech-stack.md](../tech-stack.md)
 
+> Amended 2026-12-19 by [ADR-0252](0252-allow-isolated-managed-development.md) for isolated Phase 5 development only. The prerequisites for real integration and release remain in force.
+
 ## Context
 
 Relavium ships with **BYOK local-first** ([ADR-0008](0008-local-first-phase-1-cloud-phase-2.md)): in Phase 1 the engine runs on the user's machine and calls LLM providers directly with the user's own keys from the OS keychain ([ADR-0006](0006-os-keychain-for-api-keys.md)). That model is the higher-margin core business and the trust proof, but it imposes a setup tax (every user must obtain and paste provider keys) and leaves provider-token margin and a funnel-widening on-ramp on the table.

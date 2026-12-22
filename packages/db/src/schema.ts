@@ -675,6 +675,7 @@ export const routeUnpricedGrants = sqliteTable(
     expiresAt: epochMs('expires_at').notNull(),
     claimedAt: epochMs('claimed_at').notNull(),
     ownerScopeSha256: text('owner_scope_sha256'),
+    parentSessionScopeSha256: text('parent_session_scope_sha256'),
     runNodeId: text('run_node_id'),
     status: text('status', { enum: ['claimed', 'released', 'uncertain'] }).notNull(),
   },
@@ -688,6 +689,7 @@ export const routeUnpricedGrants = sqliteTable(
       sql`${t.maxInputTokens} BETWEEN 1 AND 32768 AND ${t.maxOutputTokens} BETWEEN 1 AND 4096 AND ${t.expiresAt} > ${t.claimedAt}`,
     ),
     index('idx_route_unpriced_owner').on(t.ownerScopeSha256),
+    index('idx_route_unpriced_parent').on(t.parentSessionScopeSha256),
     check('route_unpriced_grant_status', sql`${t.status} IN ('claimed', 'released', 'uncertain')`),
   ],
 );
@@ -1297,6 +1299,99 @@ export const agentSessions = sqliteTable(
   ],
 );
 
+// ADR-0243. The original agent_sessions.title is the export seed alone.
+export const sessionNames = sqliteTable(
+  'session_names',
+  {
+    sessionId: text('session_id')
+      .primaryKey()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    // Null on upgrade, empty for a fresh chat started with titles Off.
+    titleGeneration: text('title_generation'),
+    seed: text('seed').$type<'legacy' | 'pending' | 'fixed'>().notNull().default('legacy'),
+    source: text('source').$type<'none' | 'local' | 'model' | 'user'>().notNull().default('none'),
+    value: text('value'),
+    comparison: text('comparison'),
+    clipped: boolFlag('clipped', false),
+    revision: integer('revision').notNull().default(0),
+  },
+  (t) => [
+    check('session_names_seed', sql`${t.seed} in ('legacy','pending','fixed')`),
+    check('session_names_origin', sql`${t.source} in ('none','local','model','user')`),
+    check('session_names_revision', sql`${t.revision} between 0 and 9007199254740991`),
+    check(
+      'session_names_clipped',
+      sql`${t.clipped} = 0 or (${t.clipped} = 1 and ${t.source} = 'local')`,
+    ),
+    check(
+      'session_names_value',
+      sql`(${t.source} = 'none' and ${t.revision} = 0 and ${t.value} is null and ${t.comparison} is null) or
+  (${t.source} <> 'none' and ${t.revision} > 0 and ${t.value} is not null and length(${t.value}) between 1 and 256 and ${t.comparison} is not null and length(${t.comparison}) between 1 and 256)`,
+    ),
+  ],
+);
+
+// ADR-0244. Private operator authority and at most two accounting rows per session.
+export const titleActivations = sqliteTable(
+  'title_activations',
+  {
+    operator: text('operator').primaryKey(),
+    activation: text('activation').notNull(),
+  },
+  (t) => [check('title_activation_bound', sql`length(${t.activation}) between 1 and 32768`)],
+);
+
+export const sessionTitleUsage = sqliteTable(
+  'session_title_usage',
+  {
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    purpose: text('purpose', { enum: ['automatic', 'suggestion'] }).notNull(),
+    attemptId: text('attempt_id').notNull(),
+    invocation: text('invocation').notNull(),
+    state: text('state', { enum: ['pending', 'incomplete', 'closed', 'settled'] }).notNull(),
+    revision: integer('revision').notNull(),
+    input: integer('input').notNull().default(0),
+    output: integer('output').notNull().default(0),
+    costMicrocents: integer('cost_microcents').notNull().default(0),
+    calls: integer('calls').notNull().default(0),
+    unknown: integer('unknown').notNull().default(0),
+    startedAt: text('started_at').notNull(),
+    chargedAt: text('charged_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.purpose] }),
+    check('session_title_purpose', sql`${t.purpose} in ('automatic','suggestion')`),
+    check('session_title_state', sql`${t.state} in ('pending','incomplete','closed','settled')`),
+    check(
+      'session_title_bounds',
+      sql`${t.input} between 0 and 9007199254740991 and ${t.output} between 0 and 9007199254740991 and ${t.revision} between 0 and 9007199254740991 and ${t.costMicrocents} between 0 and 9007199254740991 and ${t.calls} between 0 and 9007199254740991 and ${t.unknown} between 0 and 9007199254740991`,
+    ),
+  ],
+);
+
+// ADR-0232. Each removed chat belongs to exactly one current removal.
+// Restoring a subset leaves the other memberships intact.
+export const chatRemovals = sqliteTable(
+  'chat_removals',
+  {
+    sessionId: text('session_id')
+      .primaryKey()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    operationId: text('operation_id').notNull(),
+    workingDir: text('working_dir').notNull(),
+    removedAt: integer('removed_at').notNull(),
+  },
+  (t) => [
+    index('idx_chat_removals_scope').on(t.workingDir, desc(t.removedAt), desc(t.sessionId)),
+    check(
+      'chat_removals_identity',
+      sql`length(${t.operationId}) > 0 and length(${t.workingDir}) > 0`,
+    ),
+  ],
+);
+
 // --- 11. session_messages (-> agent_sessions CASCADE, model_catalog; append-only transcript) ---
 
 export const sessionMessages = sqliteTable(
@@ -1398,24 +1493,69 @@ export const sessionMessages = sqliteTable(
 // summary each settled item needs so `/activity` can still name it after `chat resume`. It is deliberately NOT a
 // child transcript: no messages, tool arguments or raw outputs beyond the same bounded result the activity view
 // already shows. `payload_json` is parsed and validated by the CLI; a damaged row is skipped, never trusted.
+// ADR-0256. The same bounded summary moves between two lists.
+const activityColumns = () => ({
+  id: uuidPk(),
+  sessionId: text('session_id')
+    .notNull()
+    .references(() => agentSessions.id, { onDelete: 'cascade' }),
+  kind: text('kind').$type<'worker' | 'inline_workflow'>().notNull(),
+  refId: text('ref_id').notNull(),
+  status: text('status').notNull(),
+  payloadJson: jsonText('payload_json').notNull(),
+  createdAt: epochMs('created_at').notNull(),
+  updatedAt: epochMs('updated_at').notNull(),
+});
 export const sessionActivity = sqliteTable(
   'session_activity',
   {
-    id: uuidPk(),
-    sessionId: text('session_id')
-      .notNull()
-      .references(() => agentSessions.id, { onDelete: 'cascade' }),
-    kind: text('kind').$type<'worker' | 'inline_workflow'>().notNull(),
-    refId: text('ref_id').notNull(),
-    status: text('status').notNull(),
-    payloadJson: jsonText('payload_json').notNull(),
-    createdAt: epochMs('created_at').notNull(),
-    updatedAt: epochMs('updated_at').notNull(),
+    ...activityColumns(),
+    // The migration fills this paging key on older writers' inserts too.
+    workingDir: text('working_dir'),
   },
   (t) => [
+    index('idx_session_activity_scope').on(t.workingDir, desc(t.updatedAt), desc(t.id)),
     uniqueIndex('idx_session_activity_ref').on(t.sessionId, t.kind, t.refId),
     index('idx_session_activity_session').on(t.sessionId, desc(t.createdAt)),
     check('session_activity_kind_check', sql`${t.kind} in ('worker', 'inline_workflow')`),
+  ],
+);
+
+export const removedSessionActivity = sqliteTable(
+  'removed_session_activity',
+  {
+    ...activityColumns(),
+    workingDir: text('working_dir').notNull(),
+    operationId: text('operation_id').notNull(),
+    removedAt: epochMs('removed_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('idx_removed_session_activity_ref').on(t.sessionId, t.kind, t.refId),
+    index('idx_removed_session_activity_scope').on(t.workingDir, desc(t.removedAt), desc(t.id)),
+    check('removed_session_activity_kind', sql`${t.kind} in ('worker','inline_workflow')`),
+    check(
+      'removed_session_activity_identity',
+      sql`length(${t.operationId}) > 0 and length(${t.workingDir}) > 0 and ${t.removedAt} > 0`,
+    ),
+  ],
+);
+
+export const runRemovals = sqliteTable(
+  'run_removals',
+  {
+    runId: text('run_id')
+      .primaryKey()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    operationId: text('operation_id').notNull(),
+    projectRoot: text('project_root').notNull(),
+    removedAt: epochMs('removed_at').notNull(),
+  },
+  (t) => [
+    index('idx_run_removals_scope').on(t.projectRoot, desc(t.removedAt), desc(t.runId)),
+    check(
+      'run_removals_identity',
+      sql`length(${t.operationId}) > 0 and length(${t.projectRoot}) > 0 and ${t.removedAt} > 0`,
+    ),
   ],
 );
 

@@ -18,17 +18,23 @@ import { BudgetPausedEventSchema } from '@relavium/shared';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 
-import { offlineResolution, scriptedProvider } from '../chat/test-support.js';
+import { WorkerChoices } from './worker-choices.js';
+import { createModelCatalogPort } from '../engine/model-catalog-port.js';
+import { offlineResolution, scriptedProvider, textTurn } from '../chat/test-support.js';
 import { runInlineWorkflow } from '../chat/inline-workflow.js';
 import { createSessionPersister } from '../chat/persister.js';
+import { createStartingModeRuntime } from '../chat/starting-mode.js';
+import { loadChatConfig } from '../config/load.js';
 import { buildChatSession } from '../chat/session-host.js';
 import { executeCommand } from '../commands/dispatch.js';
 import { captureIo, parseNdjson } from '../test-support.js';
 import { resolveConfig } from '../config/resolve.js';
 import { createProviderResolver } from '../engine/providers.js';
+import { bundledFeatures, bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { withPackagedChat } from '../home/packaged-chat.test-support.js';
 import { noInstructions } from '../instructions/options.js';
-import { DelegationHost } from './host.js';
+import { titleCapacity } from '../providers/route-transport.js';
+import { DelegationHost, type DelegatedOutcome } from './host.js';
 import { createDelegationSessionFactory } from './session.js';
 
 const provider = 'subq';
@@ -100,6 +106,8 @@ async function savantSession(home: string, db: Db, workflows: boolean) {
     },
     ...(workflows
       ? {
+          startingMode: createStartingModeRuntime(loadChatConfig({ home, cwd }), true).forBuild(cwd)
+            .startingMode,
           delegation: {
             invokeAgent: () =>
               Promise.resolve({ status: 'refused' as const, reason: 'no catalog' }),
@@ -117,7 +125,7 @@ async function savantSession(home: string, db: Db, workflows: boolean) {
     operatorHomeDir: home,
     agentRef: undefined,
     instructions: noInstructions,
-    requestContext: 'none',
+    requestContext: workflows ? 'chat' : 'none',
     outputStoreFactory: () => Promise.resolve(undefined),
   });
   const store = createSessionStore(db);
@@ -140,116 +148,212 @@ async function savantSession(home: string, db: Db, workflows: boolean) {
   return { common, parent, store, persistence };
 }
 
-it('runs a Savant specialist through three reads and records both unpriced rounds on the root', async () => {
-  await withPackagedChat(provider, async ({ home, opened, rotateKey }) => {
-    const { common, parent, store, persistence } = await savantSession(home, opened.db, false);
-    const host = new DelegationHost({
-      ...common,
-      homeDir: home,
-      ownerSessionId: parent.sessionId,
-      parentAgent: parent.agent,
-      parentTools: parent.wiredTools,
-      parentDeployment: parent.context.modelDeployment,
-      parentMaxCostMicrocents: undefined,
-      parentCostMicrocents: () => 0,
-      mode: () => 'ask',
-      route: () => ({ provider, model }),
-      assertAdmitting: () => undefined,
-      onProgress: vi.fn(),
-      onSettled: vi.fn(),
-      buildSession: createDelegationSessionFactory({
+it.each(['rotation', 'capacity'])(
+  'runs a Savant specialist through three reads and records both unpriced rounds on the root (%s)',
+  async (scenario) => {
+    await withPackagedChat(provider, async ({ home, opened, rotateKey }) => {
+      const { common, parent, store, persistence } = await savantSession(home, opened.db, false);
+      const host = new DelegationHost({
         ...common,
         homeDir: home,
-        buildSession: buildChatSession,
-        parentUsage: parent.delegatedUsage,
-      }),
-    });
-    const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
-    const requests: unknown[] = [];
-    const pending: number[] = [];
-    const connect = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation((request) => {
-      pending.push(store.loadSessionCostBreakdown(parent.sessionId).coverage.pendingInvocations);
-      requests.push(JSON.parse(request.body ?? '{}'));
-      return Promise.resolve({
-        status: 200,
-        headers: { 'content-type': 'text/event-stream' },
-        location: undefined,
-        body: workerReply(requests.length === 1),
-        dispose: () => undefined,
+        ownerSessionId: parent.sessionId,
+        parentAgent: parent.agent,
+        parentTools: parent.wiredTools,
+        parentDeployment: parent.context.modelDeployment,
+        parentMaxCostMicrocents: undefined,
+        parentCostMicrocents: () => 0,
+        mode: () => 'ask',
+        route: () => ({ provider, model }),
+        assertAdmitting: () => undefined,
+        onProgress: vi.fn(),
+        onSettled: vi.fn(),
+        buildSession: createDelegationSessionFactory({
+          ...common,
+          homeDir: home,
+          buildSession: buildChatSession,
+          parentUsage: parent.delegatedUsage,
+        }),
       });
-    });
-    try {
-      persistence.start();
-      parent.session.start();
-      const launch = await host.delegateTask({
-        name: 'probe',
-        task: 'Check the project',
-        tools: [...tools, 'write_file'],
+      const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
+      const requests: unknown[] = [];
+      const pending: number[] = [];
+      // Keep each connection in the transport until we explicitly acknowledge disposal.
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
       });
-      if (launch.status !== 'accepted') throw new Error(launch.reason);
-      expect(launch.note).toContain('inherits your primary provider and model');
-      expect(launch.note).toContain('write_file');
-      const result = await host.status([launch.worker.id], 5000);
-      const connectionId = parent.delegatedUsage?.rootChatDeployment?.connectionId;
-      if (!connectionId) throw new Error('Missing chat connection');
-      expect(JSON.stringify([requests, parent.context, result])).not.toContain(connectionId);
-      expect(result).toMatchObject([
-        {
-          worker: { status: 'completed', costComplete: false, tokens: { input: 60, output: 24 } },
-          result: 'Checked.',
-        },
-      ]);
-      expect(
-        host.transcript(launch.worker.id).filter((row) => row.role === 'tool_result'),
-      ).toMatchObject(tools.map((toolId) => ({ toolId, ok: true })));
-      expect(pending).toEqual([1, 1]);
-      const [first, second] = z
-        .tuple([
-          z.object({
-            model: z.literal(model),
-            tools: z.array(z.object({ function: z.object({ name: z.string() }) })),
-          }),
-          z.object({
-            model: z.literal(model),
-            messages: z.array(z.object({ role: z.string(), tool_call_id: z.string().optional() })),
-          }),
-        ])
-        .parse(requests);
-      expect(first.tools.map((tool) => tool.function.name).sort()).toEqual([...tools].sort());
-      expect(
-        second.messages
-          .filter((message) => message.role === 'tool')
-          .map((message) => message.tool_call_id),
-      ).toEqual(['probe-0', 'probe-1', 'probe-2']);
-      expect(store.loadSessionCostBreakdown(parent.sessionId)).toMatchObject({
-        rows: [
-          expect.objectContaining({ model, unpricedCalls: 2, inputTokens: 60, outputTokens: 24 }),
-        ],
-        coverage: { pendingInvocations: 0 },
-      });
+      const connect = vi
+        .spyOn(nodeEgressDeps, 'openConnection')
+        .mockImplementation((request, _signal, work) => {
+          if (scenario === 'capacity') void work?.retainWork?.(() => held);
+          pending.push(
+            store.loadSessionCostBreakdown(parent.sessionId).coverage.pendingInvocations,
+          );
+          requests.push(JSON.parse(request.body ?? '{}'));
+          return Promise.resolve({
+            status: 200,
+            headers: { 'content-type': 'text/event-stream' },
+            location: undefined,
+            body: workerReply(requests.length === 1),
+            dispose: () => undefined,
+          });
+        });
+      try {
+        persistence.start();
+        parent.session.start();
+        writeFileSync(join(common.cwd, 'probe.txt'), 'Savant ORIGINAL_RAW_INPUT');
+        const launch = await host.delegateTask({
+          name: 'probe',
+          task: 'Check the project',
+          tools: [...tools, 'write_file'],
+        });
+        if (launch.status !== 'accepted') throw new Error(launch.reason);
+        expect(launch.note).toContain('inherits your primary provider and model');
+        expect(launch.note).toContain('write_file');
+        const result = await host.status([launch.worker.id], 5000);
+        const connectionId = parent.delegatedUsage?.rootChatDeployment?.connectionId;
+        if (!connectionId) throw new Error('Missing chat connection');
+        expect(JSON.stringify([requests, parent.context, result])).not.toContain(connectionId);
+        expect(result).toMatchObject([
+          {
+            worker: { status: 'completed', costComplete: false, tokens: { input: 60, output: 24 } },
+            result: 'Checked.',
+          },
+        ]);
+        expect(
+          host.transcript(launch.worker.id).filter((row) => row.role === 'tool_result'),
+        ).toMatchObject(tools.map((toolId) => ({ toolId, ok: true })));
+        expect(pending).toEqual([1, 1]);
+        const [first, second] = z
+          .tuple([
+            z.object({
+              model: z.literal(model),
+              tools: z.array(z.object({ function: z.object({ name: z.string() }) })),
+            }),
+            z.object({
+              model: z.literal(model),
+              messages: z.array(
+                z.object({ role: z.string(), tool_call_id: z.string().optional() }),
+              ),
+            }),
+          ])
+          .parse(requests);
+        expect(first.tools.map((tool) => tool.function.name).sort()).toEqual([...tools].sort());
+        expect(
+          second.messages
+            .filter((message) => message.role === 'tool')
+            .map((message) => message.tool_call_id),
+        ).toEqual(['probe-0', 'probe-1', 'probe-2']);
+        expect(store.loadSessionCostBreakdown(parent.sessionId)).toMatchObject({
+          rows: [
+            expect.objectContaining({ model, unpricedCalls: 2, inputTokens: 60, outputTokens: 24 }),
+          ],
+          coverage: { pendingInvocations: 0 },
+        });
 
-      // A new worker resolves the connection again. The route key alone
-      // cannot tell that the operator replaced the account in the meantime.
-      await rotateKey();
-      const next = await host.delegateTask({ name: 'second', task: 'Check again', tools });
-      if (next.status !== 'accepted') throw new Error(next.reason);
-      const stopped = await host.status([next.worker.id], 5000);
-      expect(requests).toHaveLength(2);
-      expect(stopped).toMatchObject([{ worker: { status: 'failed' } }]);
-      expect(JSON.stringify(stopped)).toContain('connection changed');
-      expect(store.loadSessionCostBreakdown(parent.sessionId).coverage.pendingInvocations).toBe(0);
-    } finally {
-      await host.close();
-      parent.session.cancel();
-      await parent.whenHostSafeToClose();
-      await parent.closeOutputStore?.();
-      await parent.closeMcp?.();
-      persistence.close();
-      connect.mockRestore();
-      resolve.mockRestore();
-    }
-  });
-});
+        expect(JSON.stringify(requests[1])).toContain('ORIGINAL_RAW_INPUT');
+        await parent.session.sendMessage('UNRELATED_PARENT_TURN');
+        const id = launch.worker.id;
+        const followUp = { id, action: 'send' as const, message: 'FOLLOW_UP_INPUT' };
+        if (scenario === 'capacity') {
+          for (let n = 0; n < 5; n++)
+            await parent.session.sendMessage('Separate request ' + String(n));
+          expect(requests).toHaveLength(8);
+          const full = await host.control(followUp);
+          if (full.status !== 'refused') throw new Error('Accepted a saturated route');
+          expect(full.reason).toMatch(/capacity|busy/i);
+          expect(host.result(id)).toMatchObject({
+            worker: { id, status: 'completed', tokens: { input: 60, output: 24 } },
+            result: 'Checked.',
+          });
+          release();
+          const deployment = parent.context.modelDeployment;
+          if (!deployment) throw new Error('Missing route');
+          await vi.waitFor(() =>
+            expect(titleCapacity(provider, deployment.route, undefined)).toBe(true),
+          );
+          expect(requests).toHaveLength(8);
+          expect(await host.control(followUp)).toMatchObject({ status: 'ok' });
+          expect(await host.status([id], 5000)).toMatchObject([
+            {
+              worker: { id, status: 'completed', tokens: { input: 90, output: 36 } },
+              result: 'Checked.',
+            },
+          ]);
+          expect(requests).toHaveLength(9);
+          return;
+        }
+        expect(await host.control(followUp)).toMatchObject({ status: 'ok' });
+        const continued = await host.status([id], 5000);
+        expect(continued).toMatchObject([
+          {
+            worker: { id, status: 'completed', tokens: { input: 90, output: 36 } },
+            result: 'Checked.',
+          },
+        ]);
+        const wire = z
+          .object({ messages: z.array(z.object({ role: z.string(), content: z.unknown() })) })
+          .parse(requests[3]);
+        expect(wire.messages.map((row) => row.role)).toEqual([
+          'system',
+          'user',
+          'assistant',
+          'user',
+        ]);
+        const input = JSON.stringify(wire.messages);
+        for (const text of ['Check the project', 'Checked.', 'FOLLOW_UP_INPUT'])
+          expect(input).toContain(text);
+        for (const text of ['UNRELATED_PARENT_TURN', 'ORIGINAL_RAW_INPUT'])
+          expect(input).not.toContain(text);
+        const fresh = await host.delegateTask({ name: 'probe', task: 'START_CLEAN', tools });
+        if (fresh.status !== 'accepted') throw new Error(fresh.reason);
+        expect(fresh.worker.id).not.toBe(id);
+        await host.status([fresh.worker.id], 5000);
+        const clean = JSON.stringify(requests[4]);
+        expect(clean).toContain('START_CLEAN');
+        for (const text of [
+          'Checked.',
+          'FOLLOW_UP_INPUT',
+          'ORIGINAL_RAW_INPUT',
+          'UNRELATED_PARENT_TURN',
+        ])
+          expect(clean).not.toContain(text);
+        expect(requests).toHaveLength(5);
+        // A new worker resolves the connection again. The route key alone
+        // cannot tell that the operator replaced the account in the meantime.
+        await rotateKey();
+        expect(await host.control(followUp)).toMatchObject({ status: 'refused' });
+        expect(requests).toHaveLength(5);
+        expect(host.result(id)).toMatchObject({
+          worker: { id, status: 'completed', tokens: { input: 90, output: 36 } },
+          result: 'Checked.',
+        });
+        const next = await host.delegateTask({ name: 'second', task: 'Check again', tools });
+        if (next.status !== 'accepted') throw new Error(next.reason);
+        const stopped = await host.status([next.worker.id], 5000);
+        expect(requests).toHaveLength(5);
+        expect(stopped).toMatchObject([{ worker: { status: 'failed' } }]);
+        expect(JSON.stringify(stopped)).toContain('connection changed');
+        await host.close();
+        expect(await host.control(followUp)).toMatchObject({ status: 'refused' });
+        expect(requests).toHaveLength(5);
+        expect(store.loadSessionCostBreakdown(parent.sessionId).coverage.pendingInvocations).toBe(
+          0,
+        );
+      } finally {
+        release();
+        await host.close();
+        parent.session.cancel();
+        await parent.whenHostSafeToClose();
+        await parent.closeOutputStore?.();
+        await parent.closeMcp?.();
+        persistence.close();
+        connect.mockRestore();
+        resolve.mockRestore();
+      }
+    });
+  },
+);
 
 function savantWorkflow(withTools: boolean) {
   return `schema_version: '1.0'
@@ -453,6 +557,7 @@ type CatalogAccount = Parameters<Parameters<typeof withPackagedChat>[1]>[0];
 function observeAccountContext(
   { opened, providerUuid, approvalRevision }: CatalogAccount,
   id: string,
+  maxOutputTokens?: number,
 ) {
   const key = { providerUuid, approvalRevision, routeId: 'default', bindingRevision: 1 };
   const accounts = createProviderObservationStore(opened.db);
@@ -462,11 +567,155 @@ function observeAccountContext(
       start: accounts.start(key, () => undefined),
       checkedAt: Date.now(),
       status: 'complete',
-      models: [{ id, contextTokens: 8192, capabilities: {} }],
+      models: [
+        {
+          id,
+          contextTokens: 8192,
+          ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+          capabilities: {},
+        },
+      ],
     },
     () => undefined,
   );
 }
+
+// Simulate the same package with the new normalized limits + cache evidence.
+// This does not grant signed or user-edited definitions packaged authority.
+function useRefreshedSavant() {
+  const entry = bundledProviderSetup(provider)?.models?.find((item) => item.id === model);
+  const facts = bundledFeatures(provider, 'default', model);
+  if (!entry || !facts) throw new Error('Expected Savant evidence');
+  const { limits, capabilities } = entry;
+  const { cache } = facts;
+  onTestFinished(() => {
+    Object.assign(entry, { limits, capabilities });
+    facts.cache = cache;
+  });
+  Object.assign(entry, {
+    limits: { ...limits, max_output_tokens: 4_000_000 },
+    capabilities: { ...capabilities, prompt_cache: true },
+  });
+  facts.cache = 'automatic';
+}
+
+it.each([
+  ['low', undefined, false, 16_384, 'low'],
+  ['medium', undefined, false, 16_384, undefined],
+  ['high', undefined, false, 16_384, 'high'],
+  ['max', undefined, false, 16_384, 'max'],
+  ['high', 16_384, false, 16_384, 'high'],
+  ['high', 512, false, 512, 'high'],
+  ['high', 16_384, 'output', 2048, 'high'],
+  ['high', undefined, 'output', 2048, 'high'],
+  ['high', undefined, 'context', 4096, 'high'],
+  ['high', 16_384, 'context', undefined, 'high'],
+  ['high', 4_000_000, false, undefined, 'high'],
+  ['high', 32_768, false, 32_768, 'high'],
+  ['high', undefined, 'refresh', 16_384, 'high'],
+  ['high', 512, 'refresh', 512, 'high'],
+  ['high', 32_768, 'refresh', 32_768, 'high'],
+  ['high', 4_000_000, 'refresh', undefined, 'high'],
+  ['high', 8000, 'tools', undefined, 'high'],
+  ['high', 8000, 'framing', undefined, 'high'],
+] as const)(
+  'checks Savant workflow effort %s, cap %s and fixture %s',
+  async (effort, limit, narrowed, cap, sentEffort) => {
+    if (narrowed === 'refresh') useRefreshedSavant();
+    await withPackagedChat(provider, async (account) => {
+      if (narrowed && narrowed !== 'refresh')
+        observeAccountContext(account, model, narrowed === 'output' ? 2048 : undefined);
+      const { home } = account;
+      const cwd = join(home, 'workspace');
+      mkdirSync(cwd);
+      const providers = createProviderResolver({}, undefined, {
+        credentialSurface: 'home',
+        reviewedRoutes: { home, cwd },
+      });
+      const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
+      const connect = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation(() =>
+        Promise.resolve({
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+          location: undefined,
+          body: workerReply(false),
+          dispose: () => undefined,
+        }),
+      );
+      try {
+        const yaml = savantWorkflow(narrowed === 'tools')
+          .replace(
+            'Summarize the project.',
+            narrowed === 'framing' ? '🧭'.repeat(90) : 'Summarize the project.',
+          )
+          .replace('system_prompt:', 'reasoning_effort: ' + effort + '\n      system_prompt:')
+          .replace(
+            'agent_ref: writer',
+            limit === undefined
+              ? 'agent_ref: writer'
+              : 'agent_ref: writer, max_tokens: ' + String(limit),
+          );
+        const onCost = vi.fn();
+        const result = await runInlineWorkflow({
+          yaml,
+          providers,
+          workspaceDir: cwd,
+          fsScopeTier: 'sandboxed',
+          homeDir: home,
+          parentSessionId: randomUUID(),
+          parentTools: tools,
+          parentSpentMicrocents: () => 0,
+          onUsagePending: vi.fn(),
+          onCost,
+        });
+        if (cap === undefined) {
+          expect(result.status).toBe('failed');
+          if (result.status === 'failed' && narrowed === 'framing')
+            expect(result.reason).toContain('approved route limit');
+          expect(resolve).not.toHaveBeenCalled();
+          expect(connect).not.toHaveBeenCalled();
+          return;
+        }
+        expect(result).toMatchObject({
+          status: 'completed',
+          usageComplete: true,
+          costComplete: false,
+        });
+        expect(connect).toHaveBeenCalledTimes(1);
+        expect(onCost).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ priced: false, inputTokens: 30, outputTokens: 12 }),
+        );
+        const wire: unknown = JSON.parse(connect.mock.calls[0]?.[0].body ?? '{}');
+        const adapter = createProviderResolver({}, undefined, {
+          reviewedRoutes: { home, cwd, workflow: true },
+        }).resolveProvider(provider, model);
+        if (!adapter) throw new Error('Expected Savant deployment');
+        const plan = prepareOutputCapPlan({
+          provider,
+          model,
+          endpoint: 'custom',
+          maxTokens: limit,
+          providerOptions: undefined,
+        });
+        const quote = quoteScopedSpend(
+          adapter,
+          { model, messages: [], ...(limit === undefined ? {} : { maxTokens: limit }) },
+          plan,
+          { kind: 'run', id: randomUUID(), runNodeId: 'summarize', runStartedAt: Date.now() },
+        );
+        expect(quote?.outputLimit).toBe(cap);
+        expect(wire).toHaveProperty('messages.0');
+        expect(wire).toMatchObject({ model, stream: true, max_tokens: cap });
+        expect(wire).not.toHaveProperty('max_completion_tokens');
+        if (sentEffort === undefined) expect(wire).not.toHaveProperty('reasoning_effort');
+        else expect(wire).toHaveProperty('reasoning_effort', sentEffort);
+      } finally {
+        connect.mockRestore();
+        resolve.mockRestore();
+      }
+    });
+  },
+);
 
 it('bounds workflow tool requests by the narrower EVREN account context', async () => {
   await withPackagedChat('evren', async (account) => {
@@ -578,7 +827,7 @@ function priceSavant({ opened, providerUuid, routeKey, approvalRevision }: Catal
   );
 }
 
-function savantAnswer(requestRun: boolean, yaml = savantWorkflow(false)) {
+function savantAnswer(requestRun: boolean, yaml = savantWorkflow(false), inputTokens = 30) {
   const message = requestRun
     ? {
         role: 'assistant',
@@ -600,9 +849,9 @@ function savantAnswer(requestRun: boolean, yaml = savantWorkflow(false)) {
     model,
     choices: [{ index: 0, message, finish_reason: requestRun ? 'tool_calls' : 'stop' }],
     usage: {
-      prompt_tokens: 30,
+      prompt_tokens: inputTokens,
       completion_tokens: 12,
-      total_tokens: 42,
+      total_tokens: inputTokens + 12,
       prompt_tokens_details: { cached_tokens: 3 },
       completion_tokens_details: { reasoning_tokens: 0 },
     },
@@ -616,10 +865,72 @@ function savantAnswer(requestRun: boolean, yaml = savantWorkflow(false)) {
   };
 }
 
-it('freezes and resumes a priced catalog attempt at the approved account context', async () => {
+it.each([false, true])(
+  'stops after a shared context receipt overflow (priced=%s)',
+  async (priced) => {
+    await withPackagedChat(provider, async (account) => {
+      observeAccountContext(account, model);
+      if (priced) priceSavant(account);
+      const { home, opened } = account;
+      const cwd = join(home, 'workspace');
+      mkdirSync(cwd);
+      const providers = createProviderResolver({}, undefined, {
+        credentialSurface: 'home',
+        reviewedRoutes: { home, cwd },
+      });
+      const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
+      // Each counter fits separately. With twelve output tokens the total exceeds 8192.
+      const connect = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation(() =>
+        Promise.resolve(
+          priced
+            ? savantAnswer(false, undefined, 8181)
+            : {
+                status: 200,
+                headers: { 'content-type': 'text/event-stream' },
+                location: undefined,
+                body: workerReply(false, model, 8181),
+                dispose: () => undefined,
+              },
+        ),
+      );
+      try {
+        const result = await runInlineWorkflow({
+          yaml: savantWorkflow(false),
+          providers,
+          workspaceDir: cwd,
+          fsScopeTier: 'sandboxed',
+          homeDir: home,
+          parentSessionId: randomUUID(),
+          parentTools: tools,
+          parentSpentMicrocents: () => 0,
+          onUsagePending: vi.fn(),
+          onCost: vi.fn(),
+        });
+        expect(connect).toHaveBeenCalledOnce();
+        if (priced)
+          expect(
+            opened.db.$client.prepare('SELECT status, realized FROM route_spend_attempts').all(),
+          ).toEqual([{ status: 'uncertain', realized: null }]);
+        expect(result).toMatchObject({
+          status: 'failed',
+          usageComplete: false,
+          costComplete: false,
+        });
+      } finally {
+        connect.mockRestore();
+        resolve.mockRestore();
+      }
+    });
+  },
+);
+
+it.each(['account', 'packaged', 'refresh'])('resumes quoted Savant on %s', async (source) => {
+  if (source === 'refresh') useRefreshedSavant();
+  const narrowed = source === 'account';
+  const outputLimit = narrowed ? 512 : 16_384;
   await withPackagedChat(provider, async (account) => {
     priceSavant(account);
-    observeAccountContext(account, model);
+    if (narrowed) observeAccountContext(account, model);
     const { home } = account;
     const cwd = join(home, 'workspace');
     mkdirSync(cwd);
@@ -631,7 +942,7 @@ it('freezes and resumes a priced catalog attempt at the approved account context
           '  agents:',
           '  budget: {max_cost_microcents: 1, on_exceed: pause_for_approval, strict_cost_cap: true}\n  agents:',
         )
-        .replace('      tools:', '      max_tokens: 512\n      tools:'),
+        .replace('      tools:', narrowed ? '      max_tokens: 512\n      tools:' : '      tools:'),
     );
     const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
     const connect = vi
@@ -665,9 +976,9 @@ it('freezes and resumes a priced catalog attempt at the approved account context
           model,
           estimate: {
             kind: 'scoped_route',
-            inputLimit: 8192,
-            outputLimit: 512,
-            microcents: 921600,
+            inputLimit: narrowed ? 8192 : 4_000_000,
+            outputLimit,
+            microcents: narrowed ? 921600 : 403_276_800,
           },
         },
       ]);
@@ -684,8 +995,14 @@ it('freezes and resumes a priced catalog attempt at the approved account context
         ctx,
       );
       expect(resumed, err() + out()).toBe(0);
-      expect(quote.mock.calls[0]?.[3]).toMatchObject({ kind: 'run', id: runId, runNodeId: nodeId });
+      expect(quote.mock.calls[0]?.[3]).toMatchObject({
+        kind: 'run',
+        id: runId,
+        runNodeId: nodeId,
+      });
       expect(connect).toHaveBeenCalledOnce();
+      const wire: unknown = JSON.parse(connect.mock.calls[0]?.[0].body ?? '{}');
+      expect(wire).toMatchObject({ model, stream: false, max_tokens: outputLimit });
       expect(out()).toContain('Checked.');
     } finally {
       vi.unstubAllEnvs();
@@ -934,3 +1251,309 @@ it('requires a separate approval and keychain binding for a workflow fallback', 
     }
   });
 });
+
+it('pins an opted-in EVREN worker under a SubQ parent and charges its root once', async () => {
+  await withPackagedChat(provider, async (account) => {
+    const { home, opened } = account;
+    priceSavant(account);
+    await account.addAccount('evren');
+    const { parent, store, persistence, common } = await savantSession(home, opened.db, false);
+    const catalog = createModelCatalogPort({
+      db: opened.db,
+      providers: common.providers,
+      now: Date.now,
+      uuid: randomUUID,
+    });
+    const choices = new WorkerChoices({
+      catalog,
+      parent: { provider, model },
+      current: () => true,
+      capped: () => false,
+      mode: () => 'ask',
+      parentCurrent: () => true,
+      review: async (review) => {
+        const i = review.options.findIndex((entry) => entry.title === 'glm-5.3');
+        if (i < 0) throw new Error('EVREN unavailable');
+        await review.prepare?.([i]);
+        review.decision([i], 'chat');
+        return Promise.resolve(true);
+      },
+    });
+    const host = new DelegationHost({
+      ...common,
+      homeDir: home,
+      ownerSessionId: parent.sessionId,
+      parentAgent: parent.agent,
+      parentTools: parent.wiredTools,
+      parentDeployment: parent.context.modelDeployment,
+      parentMaxCostMicrocents: undefined,
+      parentCostMicrocents: () => 0,
+      mode: () => 'ask',
+      route: () => ({ provider, model }),
+      choices,
+      assertAdmitting: () => undefined,
+      onProgress: vi.fn(),
+      onSettled: vi.fn(),
+      buildSession: createDelegationSessionFactory({
+        ...common,
+        homeDir: home,
+        buildSession: buildChatSession,
+        parentUsage: parent.delegatedUsage,
+      }),
+    });
+    const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
+    const connect = vi
+      .spyOn(nodeEgressDeps, 'openConnection')
+      .mockRejectedValue(new Error('Unexpected request'))
+      .mockResolvedValueOnce(evrenReply());
+    try {
+      persistence.start();
+      parent.session.start();
+      const capped = new WorkerChoices({
+        catalog,
+        parent: {
+          provider,
+          model,
+          ...(parent.context.modelDeployment ? { deployment: parent.context.modelDeployment } : {}),
+        },
+        current: () => true,
+        parentCurrent: () => true,
+        mode: () => 'ask',
+        capped: () => true,
+        review: () => Promise.resolve(false),
+      });
+      expect(
+        await capped.browse({ purpose: 'worker', tools: true, query: model }, 1, {}),
+      ).toMatchObject({
+        models: [
+          {
+            model,
+            choice: 'inherit',
+            tools: 'bounded attempt',
+            pricing: { kind: 'metered', unit: 'USD per million tokens', input: '1', output: '2' },
+          },
+        ],
+      });
+      capped.close();
+      const offered = await choices.browse(
+        { purpose: 'worker', tools: false, review: true, query: 'glm-5.3' },
+        1,
+        {},
+      );
+      if (!('models' in offered) || !offered.models[0]) throw new Error('No reviewed choice');
+      expect(connect).not.toHaveBeenCalled();
+      const launch = await host.delegateTask({
+        name: 'Reviewer',
+        task: 'Review example',
+        tools: [],
+        choice: { key: offered.models[0].choice },
+      });
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      const result = await host.status([launch.worker.id], 5000);
+      expect(result).toMatchObject([{ worker: { status: 'completed' } }]);
+      expect(connect.mock.calls.map(([request]) => request)).toMatchObject([
+        {
+          url: 'https://evren-llmapi.ssyz.org.tr:443/v1/chat/completions',
+          headers: { authorization: 'Bearer fixture-evren-1' },
+        },
+      ]);
+      expect(store.loadSessionCostBreakdown(parent.sessionId).rows).toMatchObject([
+        { model: 'glm-5.3', inputTokens: 30, outputTokens: 12, unpricedCalls: 1 },
+      ]);
+      choices.withdraw();
+      expect(
+        await host.control({ action: 'send', id: launch.worker.id, message: 'Again' }),
+      ).toMatchObject({ status: 'refused' });
+      expect(connect).toHaveBeenCalledOnce();
+    } finally {
+      choices.close();
+      await host.close();
+      parent.session.cancel();
+      await parent.whenHostSafeToClose();
+      await parent.closeOutputStore?.();
+      await parent.closeMcp?.();
+      persistence.close();
+      connect.mockRestore();
+      resolve.mockRestore();
+    }
+  });
+}, 15000);
+
+it.each([true, false])(
+  'pins a reviewed alternate account before first transport and rejects external replacement (during review %s)',
+  async (during) => {
+    await withPackagedChat('evren', async ({ home, opened, replaceKeyExternally }) => {
+      const cwd = join(home, 'workspace');
+      mkdirSync(cwd);
+      const providers = createProviderResolver({}, undefined, {
+        credentialSurface: 'home',
+        reviewedRoutes: { home, cwd },
+      });
+      const catalog = createModelCatalogPort({
+        db: opened.db,
+        providers,
+        now: Date.now,
+        uuid: randomUUID,
+      });
+      const choices = new WorkerChoices({
+        catalog,
+        parent: { provider, model },
+        current: () => true,
+        capped: () => false,
+        mode: () => 'ask',
+        parentCurrent: () => true,
+        review: async (review) => {
+          expect(await review.prepare?.([0])).toBe(true);
+          if (during) replaceKeyExternally();
+          review.decision([0], 'chat');
+          return Promise.resolve(true);
+        },
+      });
+      const offered = await choices.browse(
+        { purpose: 'worker', tools: false, review: true, query: 'glm-5.3' },
+        1,
+        {},
+      );
+      if (during) {
+        expect(offered).toHaveProperty('status', 'refused');
+        choices.close();
+        return;
+      }
+      if (!('models' in offered) || !offered.models[0]) throw new Error('Expected an alternate');
+      const key = offered.models[0].choice;
+      const selected = choices.admit({ key }, 'worker', false, {});
+      if ('reason' in selected) throw new Error(selected.reason);
+      expect(selected.valid()).toBe(true);
+      replaceKeyExternally();
+      expect(selected.valid()).toBe(false);
+      expect(selected.returns()).toBe(false);
+      expect(choices.admit({ key }, 'worker', false, {})).toHaveProperty('reason');
+      choices.close();
+    });
+  },
+);
+
+it.each(['primary', 'fallback', 'released fallback', 'unused'] as const)(
+  'checks the observed %s catalog account on first use and report access',
+  async (kind) => {
+    await withPackagedChat('evren', async ({ home, opened, addAccount, rotateKey }) => {
+      await addAccount(provider);
+      const { parent, common, persistence } = await savantSession(home, opened.db, false);
+      const projectConfigDir = join(common.cwd, '.relavium');
+      mkdirSync(join(projectConfigDir, 'agents'), { recursive: true });
+      writeFileSync(
+        join(projectConfigDir, 'agents', 'reader.agent.yaml'),
+        [
+          'id: reader',
+          'system_prompt: Review the notes.',
+          ...(kind === 'primary'
+            ? ['provider: evren', 'model: glm-5.3']
+            : [
+                'provider: anthropic',
+                'model: claude-sonnet-4-6',
+                'fallback_chain: [{provider: evren, model: glm-5.3, max_attempts: 1}]',
+              ]),
+        ].join('\n'),
+      );
+      const primaryRequest = vi.fn();
+      const primary = scriptedProvider(
+        kind === 'unused'
+          ? [textTurn('Native reply')]
+          : Array.from({ length: 4 }, () => [
+              {
+                type: 'error' as const,
+                error: makeLlmError({
+                  provider: 'anthropic',
+                  kind: 'rate_limit',
+                  message: 'Synthetic signal',
+                }),
+              },
+            ]),
+        'anthropic',
+        primaryRequest,
+      );
+      const reviewed = common.providers;
+      const providers: typeof reviewed = {
+        ...reviewed,
+        ...offlineResolution((id, name, selected) =>
+          id === 'anthropic' ? primary : reviewed.resolveProvider(id, name, selected),
+        ),
+        keyFor: (id) => (id === 'anthropic' ? 'fixture-primary' : reviewed.keyFor(id)),
+        hasKey: (id) => id === 'anthropic' || reviewed.hasKey?.(id) === true,
+      };
+      const outcomes: DelegatedOutcome[] = [];
+      const host = new DelegationHost({
+        ...common,
+        providers,
+        projectConfigDir,
+        homeDir: home,
+        ownerSessionId: parent.sessionId,
+        parentAgent: parent.agent,
+        parentTools: parent.wiredTools,
+        parentDeployment: parent.context.modelDeployment,
+        parentMaxCostMicrocents: undefined,
+        parentCostMicrocents: () => 0,
+        mode: () => 'ask',
+        route: () => ({ provider, model }),
+        assertAdmitting: () => undefined,
+        onProgress: vi.fn(),
+        onSettled: (result) => {
+          outcomes.push(result);
+        },
+        buildSession: createDelegationSessionFactory({
+          ...common,
+          providers,
+          homeDir: home,
+          buildSession: buildChatSession,
+          parentUsage: parent.delegatedUsage,
+        }),
+      });
+      if (!parent.liveEvidence) throw new Error('Missing live evidence');
+      host.bindEvidence(parent.liveEvidence);
+      const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
+      const connect = vi
+        .spyOn(nodeEgressDeps, 'openConnection')
+        .mockRejectedValue(new Error('Unexpected request'))
+        .mockResolvedValueOnce(evrenReply());
+      try {
+        persistence.start();
+        parent.session.start();
+        const launch = await host.invokeCatalog('reader', { task: 'Review the notes' });
+        if (launch.status !== 'accepted') throw new Error(launch.reason);
+        const { id } = launch.worker;
+        const result = await host.status([id], 8000);
+        expect(result).toMatchObject([{ worker: { status: 'completed' } }]);
+        expect(connect).toHaveBeenCalledTimes(kind === 'unused' ? 0 : 1);
+        expect(primaryRequest.mock.calls.length > 0).toBe(kind !== 'primary');
+        const source = outcomes[0];
+        if (!source) throw new Error('Missing report');
+        expect(host.isDeliveryPending(source)).toBe(true);
+        if (kind === 'released fallback' || kind === 'unused') {
+          host.recordDelivery(source, { state: 'sent' });
+          const review = host.operator.previewForget?.(id);
+          if (!review || !host.operator.confirmForget?.(review)) throw new Error('Missing context');
+          expect(host.operator.contextStatus?.(id)).toBe('released');
+        }
+        expect(host.operator.shareRefusal?.(id)).toBeUndefined();
+        await rotateKey();
+        if (kind === 'primary' || kind === 'fallback')
+          expect(host.isDeliveryPending(source)).toBe(false);
+        if (kind === 'unused') expect(host.operator.shareRefusal?.(id)).toBeUndefined();
+        else expect(host.operator.shareRefusal?.(id)).toContain('permission ended');
+        expect(host.result(id)).toMatchObject({
+          result: kind === 'unused' ? 'Native reply' : 'Checked.',
+        });
+      } finally {
+        await host.close();
+        parent.session.cancel();
+        await parent.whenHostSafeToClose();
+        await parent.closeOutputStore?.();
+        await parent.closeMcp?.();
+        persistence.close();
+        connect.mockRestore();
+        resolve.mockRestore();
+      }
+    });
+  },
+  15000,
+);

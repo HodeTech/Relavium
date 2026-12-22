@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HomeSnapshot } from '../../home/home-store.js';
 import type { RunGates } from '../../home/run-gates.js';
 import type { HostedLegEnd, RunHostSnapshot } from '../../home/run-host.js';
-import { settleFrames } from './harness-util.js';
+import { settleFrames, withoutStyles } from './harness-util.js';
 import { RootApp } from './home-app.js';
 import type { ParkedRunRow } from './home-attention.js';
 import {
@@ -141,7 +141,7 @@ function mount(options: Options = {}) {
       subscribeResize={() => () => {}}
     />,
   );
-  const frame = (): string => harness.lastFrame() ?? '';
+  const frame = (): string => withoutStyles(harness.lastFrame() ?? '');
   const homePainted = (): boolean => homeVisible?.(controller.getSnapshot()) === true;
   return { controller, harness, resume, frame, homePainted };
 }
@@ -179,11 +179,11 @@ describe('the row of a media park', () => {
     m.harness.stdin.write(DOWN);
     await eventually(() => m.controller.getSnapshot().stripFocus !== undefined);
     m.harness.stdin.write(DOWN);
-    await eventually(() => m.controller.getSnapshot().stripFocus === undefined && m.frame().includes('|| waiting for media · run-0001'));
+    await eventually(() => m.controller.getSnapshot().stripFocus === undefined && m.frame().includes('|| waiting for media | run-0001'));
     expect(m.frame()).not.toContain('no gate');
     expect(m.frame()).not.toContain('Enter ask to continue');
     m.harness.stdin.write('\x1b[A');
-    await eventually(() => m.frame().includes('> || waiting for media · run-0001'));
+    await eventually(() => m.frame().includes('> || waiting for media | run-0001'));
     expect(m.frame()).toContain('Enter ask to continue');
     expect(m.frame()).not.toContain('Enter say why');
     expect(m.frame()).not.toContain('Enter open');
@@ -201,7 +201,7 @@ describe('the row of a media park', () => {
         .find((line) => line.includes('Enter ask to continue')) ?? '';
     // the work page's hint, at its margin (MVP-11 unit 7), in the words the row's cue had
     expect(bar.trimStart()).toBe(
-      '↑/↓ select · Enter ask to continue · type to chat · Esc start page',
+      'Up/Down select | Enter ask to continue | type to chat | Esc start page',
     );
     expect(bar.length).toBeLessThanOrEqual(80);
   });

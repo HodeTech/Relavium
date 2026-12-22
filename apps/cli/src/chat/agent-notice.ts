@@ -1,3 +1,4 @@
+import { assignmentWords } from './assignment-support.js';
 import { NO_TOOLS_DECLARED } from '../history/agents-model.js';
 import { sanitizeInline } from '../render/sanitize.js';
 import {
@@ -369,6 +370,7 @@ function floored(lines: readonly SheetLine[]): readonly string[] {
 export function agentNotice(view: BoundAgentView): string {
   return [
     sanitizeInline(agentTitle(view)),
+    ...(view.assignments ? [assignmentWords(view.assignments)] : []),
     ...floored(agentNoticeBody(view, NOTICE_WIDTH, NOTICE_ROOM)).map((line) => line.trimEnd()),
   ].join('\n');
 }

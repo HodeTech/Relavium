@@ -1,3 +1,5 @@
+import { routeInputLimit } from '@relavium/llm/scoped-spending';
+import { incident } from '../diagnostics/source.js';
 import {
   DEFAULT_OUTPUT_TOKENS_ESTIMATE,
   acceptedTiers,
@@ -25,10 +27,15 @@ import type { EgressDeps } from '@relavium/db';
 import { ProviderRequestLimitError } from '../engine/validated-fetch.js';
 import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
-import { createProviderRouteTransport, ProviderRouteCapacityError } from './route-transport.js';
+import {
+  createProviderRouteTransport,
+  MAX_ROUTE_REQUEST_BYTES,
+  ProviderRouteCapacityError,
+} from './route-transport.js';
 import { prepareProviderRouteReview } from './route-preview.js';
 
 import type { CatalogFeatures } from '../engine/signed-catalog/setup-proposals.js';
+import { fitsSharedWindow, type SharedOutputWindow } from './shared-output-window.js';
 import { chatControls } from './catalog-chat-controls.js';
 
 type DeclaredModel = NonNullable<ProviderDefinitionV1['models']>[number];
@@ -133,24 +140,24 @@ export function buildProviderRouteAdapter(
   accountContextLimit?: number,
   accountCapabilities?: DeclaredModel['capabilities'],
   facts?: CatalogFeatures,
+  sharedWindow?: SharedOutputWindow,
+  localText?: { readonly defaultOutput: number | undefined },
 ): LlmProvider | undefined {
-  return connection.operation === 'generate'
-    ? buildRouteAdapter(
-        connection,
-        model,
-        deps,
-        maxInputTokens === undefined
-          ? {}
-          : {
-              maxRequestBytes: maxInputTokens,
-              ...(facts === undefined ? {} : { facts }),
-              reportedInputLimit: maxInputTokens,
-              ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),
-              ...(accountContextLimit === undefined ? {} : { accountContextLimit }),
-              ...(accountCapabilities === undefined ? {} : { accountCapabilities }),
-            },
-      )
-    : undefined;
+  if (connection.operation !== 'generate') return undefined;
+  if (maxInputTokens === undefined) return buildRouteAdapter(connection, model, deps, {});
+  return buildRouteAdapter(connection, model, deps, {
+    maxRequestBytes:
+      localText !== undefined
+        ? Math.min(MAX_ROUTE_REQUEST_BYTES, maxInputTokens * 4)
+        : maxInputTokens,
+    ...(sharedWindow === undefined ? {} : { sharedWindow }),
+    ...(facts === undefined ? {} : { facts }),
+    ...(localText === undefined ? {} : { localText }),
+    reportedInputLimit: maxInputTokens,
+    ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),
+    ...(accountContextLimit === undefined ? {} : { accountContextLimit }),
+    ...(accountCapabilities === undefined ? {} : { accountCapabilities }),
+  });
 }
 
 function buildRouteAdapter(
@@ -160,14 +167,18 @@ function buildRouteAdapter(
   {
     maxRequestBytes,
     reportedInputLimit,
+    localText,
     accountOutputLimit,
     accountContextLimit,
     accountCapabilities,
     facts,
+    sharedWindow,
   }: {
+    readonly sharedWindow?: SharedOutputWindow;
     readonly facts?: CatalogFeatures;
     readonly maxRequestBytes?: number;
     readonly reportedInputLimit?: number;
+    readonly localText?: { readonly defaultOutput: number | undefined };
     readonly accountOutputLimit?: number;
     readonly accountContextLimit?: number;
     readonly accountCapabilities?: DeclaredModel['capabilities'];
@@ -203,6 +214,7 @@ function buildRouteAdapter(
     {
       route,
       operations: [{ method: 'POST', path }],
+      waitForCapacity: maxRequestBytes !== undefined,
       assertCurrent: (signal) => {
         assertEligible();
         connection.assertCurrent(signal);
@@ -234,6 +246,10 @@ function buildRouteAdapter(
     },
     deps,
   );
+  // Both routes share a token window. Only the catalog deployment uses
+  // the tighter serialized-body rule in fitsSharedWindow below.
+  const sharedContextLimit = sharedWindow?.context ?? (localText ? reportedInputLimit : undefined);
+  const defaultOutput = localText?.defaultOutput ?? sharedWindow?.preferred;
   return createProfiledProvider({
     id: route.provider,
     model,
@@ -261,22 +277,32 @@ function buildRouteAdapter(
         ? { defaultChatOutput: Math.min(DEFAULT_OUTPUT_TOKENS_ESTIMATE, reportedInputLimit) }
         : {}
       : { outputLimit: entry.limits.max_output_tokens }),
+    ...(sharedContextLimit === undefined ? {} : { sharedContextLimit }),
+    ...(defaultOutput === undefined ? {} : { defaultChatOutput: defaultOutput }),
     ...(reportedInputLimit === undefined ? {} : { reportedInputLimit }),
     ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),
     async fetch(...args) {
+      const limit = (message: string) => routeInputLimit(route.provider, message);
+      if (sharedWindow && !fitsSharedWindow(sharedWindow, args[1]?.body))
+        throw limit(
+          'The prompt and output allowance share one context window. Shorten the prompt or lower max_tokens.',
+        );
       try {
         return await transport(...args);
       } catch (error) {
         if (error instanceof ProviderRequestLimitError)
-          throw new LlmProviderError(
-            makeLlmError({
-              provider: route.provider,
-              kind: 'bad_request',
-              code: 'route_request_limit',
-              message:
-                'This request exceeds the approved route input limit. Shorten the prompt or choose a model with a larger reviewed limit.',
-            }),
+          throw limit(
+            'This request exceeds the approved route input limit. Shorten the prompt or choose a model with a larger reviewed limit.',
           );
+        const admissionMessage = (
+          failure: ProviderRouteCapacityError | ProviderRouteAdmissionError,
+        ) => {
+          if (failure instanceof ProviderRouteCapacityError)
+            return 'The route is busy. Wait for capacity before trying again.';
+          if (failure.reason === 'model_retired')
+            return 'Choose another model. This model has retired on the approved route.';
+          return 'Review the current provider route, credential and policy before retrying.';
+        };
         if (
           error instanceof ProviderRouteAdmissionError ||
           error instanceof ProviderRouteCapacityError
@@ -286,10 +312,7 @@ function buildRouteAdapter(
               provider: route.provider,
               kind: 'bad_request',
               code: error instanceof ProviderRouteAdmissionError ? error.reason : 'route_busy',
-              message:
-                error instanceof ProviderRouteAdmissionError && error.reason === 'model_retired'
-                  ? 'Choose another model. This model has retired on the approved route.'
-                  : 'Review the current provider route, credential and policy before retrying.',
+              message: admissionMessage(error),
             }),
           );
         throw error;
@@ -351,6 +374,26 @@ export async function runProviderTextProbe(
   connection: AdmittedProviderRoute,
   model: string,
   options: ProbeOptions = {},
+): Promise<ProviderTextProbe> {
+  const result = await runProbe(connection, model, options);
+  if (result.status === 'fail' && result.reason !== 'cancelled') {
+    const resolveSite = () => {
+      if (result.reason === 'accounting_unconfirmed') return 'usage_unknown';
+      if (result.reason === 'unexpected_response') return 'provider_protocol';
+      if (result.reason === 'outcome_unknown') return 'delivery_unknown';
+      if (result.reason === 'deadline') return 'provider_timeout';
+      if (result.reason === 'spend_admission_failed') return 'provider_preparation';
+      return 'provider_failed';
+    };
+    const site = resolveSite();
+    incident(site, { delivery: site === 'provider_protocol' ? 'received' : 'unknown' });
+  }
+  return result;
+}
+async function runProbe(
+  connection: AdmittedProviderRoute,
+  model: string,
+  options: ProbeOptions,
 ): Promise<ProviderTextProbe> {
   if (connection.operation !== 'probe')
     return { status: 'unsupported', reason: 'operation_refused' };
@@ -486,33 +529,39 @@ export async function runProviderTextProbe(
       }),
     );
     if (call.outcome === 'deadline') return stop();
-    const { result, accounting } = call.value;
-    if (accounting !== 'settled') return { status: 'fail', reason: 'accounting_unconfirmed' };
-    const answer = result.content
-      .filter((part) => part.type === 'text')
-      .map(({ text }) => text)
-      .join('');
-    if (result.stopReason !== 'stop' || answer.trim().toLowerCase() !== 'ready')
-      return { status: 'fail', reason: 'unexpected_response' };
-    return {
-      status: 'pass',
-      elapsedMs: Math.round(performance.now() - started),
-      usage: result.usage,
-    };
-  } catch (error) {
-    if (completed) return { status: 'fail', reason: 'accounting_unconfirmed' };
-    if (signal.aborted) return stop();
-    if (error instanceof ProviderRouteAdmissionError) throw error;
-    if (error instanceof LlmProviderError) {
+    const probeResponse = (): ProviderTextProbe => {
+      const { result, accounting } = call.value;
+      if (accounting !== 'settled') return { status: 'fail', reason: 'accounting_unconfirmed' };
+      const answer = result.content
+        .filter((part) => part.type === 'text')
+        .map(({ text }) => text)
+        .join('');
+      if (result.stopReason !== 'stop' || answer.trim().toLowerCase() !== 'ready')
+        return { status: 'fail', reason: 'unexpected_response' };
       return {
-        status: 'fail',
-        reason:
-          !dispatched || [401, 402, 403, 404].includes(error.llmError.status ?? 0)
-            ? (error.llmError.code ?? 'provider_refused')
-            : 'outcome_unknown',
+        status: 'pass',
+        elapsedMs: Math.round(performance.now() - started),
+        usage: result.usage,
       };
-    }
-    return { status: 'fail', reason: dispatched ? 'outcome_unknown' : 'spend_admission_failed' };
+    };
+    return probeResponse();
+  } catch (error) {
+    const probeFailure = (): ProviderTextProbe => {
+      if (completed) return { status: 'fail', reason: 'accounting_unconfirmed' };
+      if (signal.aborted) return stop();
+      if (error instanceof ProviderRouteAdmissionError) throw error;
+      if (error instanceof LlmProviderError) {
+        return {
+          status: 'fail',
+          reason:
+            !dispatched || [401, 402, 403, 404].includes(error.llmError.status ?? 0)
+              ? (error.llmError.code ?? 'provider_refused')
+              : 'outcome_unknown',
+        };
+      }
+      return { status: 'fail', reason: dispatched ? 'outcome_unknown' : 'spend_admission_failed' };
+    };
+    return probeFailure();
   } finally {
     deadline.dispose();
     if (!retained) lease?.finish({ kind: 'unsent' });

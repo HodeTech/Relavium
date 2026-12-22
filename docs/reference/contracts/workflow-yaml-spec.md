@@ -444,9 +444,32 @@ workflow:
 
 | Field | Required | Notes |
 | --- | --- | --- |
+| `tools.requireIsolation` | no | Only `true`. Require a verified isolated process for all command steps. |
+| `tools.isolatedSteps` | no | One to 256 distinct IDs of agent nodes requiring isolated commands. Every named node must exist. |
 | `tools.allowedCommands` | required to use `run_command` | **Exact-match** allowlist of permitted shell commands — each entry is a command line split into tokens (whitespace separates; single and double quotes group; no escapes, no expansion — [ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §3) and the call's argv must equal those tokens **element by element** (`'git'` does **not** permit `git push`, and `'cat a b'` permits `["cat","a","b"]` but not `["cat","a b"]`). An entry with an open quote, with no token, or with an empty program token (`''`) fails validation. **Empty or absent ⇒ `run_command` is disabled.** Engine-enforced ([ADR-0029](../../decisions/0029-tool-policy-hardening.md)). |
 | `tools.allowedCommandGlobs` | no | Opt-in glob patterns for `run_command` (e.g. `'npm run *'`), matched against the space-joined argv — so a glob cannot tell one argument containing a space from two. Riskier than exact match; off by default. |
 | `tools.allowedDomains` | required to use `http_request` | Exact-FQDN allowlist for `http_request`. **HTTPS only**, and private/loopback/link-local/metadata ranges are blocked (the same SSRF guard as a provider base URL and MCP server URLs — [security-review.md](../../standards/security-review.md), [ADR-0029](../../decisions/0029-tool-policy-hardening.md)). **Empty or absent ⇒ `http_request` is disabled** (deny-all, symmetric with `allowedCommands`). |
+
+#### Require isolated commands
+
+Use the following policy in a workflow with a `test` agent node. The same
+agent can appear in more than one step. The command requirement follows
+the node ID. Use `requireIsolation: true` instead to cover the whole workflow.
+
+```yaml
+tools:
+  allowedCommands: ['pnpm test']
+  isolatedSteps: [test]
+```
+
+Both settings narrow existing authority. They grant no tools, program access,
+network, or project enrollment. A host without an isolated process capability
+refuses the operation. The [CLI profile](../cli/offline-tools.md) requires
+separate local enrollment, including when the operator uses Standard.
+Resume retains the frozen definition and applies the current host's limits.
+An agent with any isolated node cannot require local MCP startup. See
+[service connections](../shared-core/mcp-integration.md#isolated-command-hosts).
+File tools, remote services and model requests have independent grants.
 
 The command allowlist is **independent of the filesystem scope tier** (a workflow can be FS-sandboxed *and* still carry an empty command allowlist). The FS tier itself is set in project config (`fs_scope`), not here — see [config-spec.md](config-spec.md) and [built-in-tools.md](../shared-core/built-in-tools.md#filesystem-permission-tiers).
 

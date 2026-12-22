@@ -39,7 +39,7 @@ import {
   exportSpec,
 } from './export-popup.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
-import { macrotask, startPopupWork } from './popup-work.js';
+import { macrotask, popupFailure, startPopupWork } from './popup-work.js';
 import type { ReportOpenRequest, SessionExportPort, SessionExportView } from './report-port.js';
 
 /** Whether two views name the same write: the same file, and the same kind of write (a new file, or this session's earlier export). */
@@ -57,6 +57,7 @@ export function openExportPopup(
   let shown: SessionExportView | undefined;
 
   const failed = (context: PopupContext, cause: unknown): void => {
+    popupFailure(cause);
     shown = undefined;
     context.setContent(EXPORT_STEP.review, exportPrepareFailedContent(port.failure(cause)));
   };
@@ -99,6 +100,7 @@ export function openExportPopup(
       try {
         now = port.prepare();
       } catch (cause) {
+        popupFailure(cause);
         owner?.failure(cause);
         finish(context, exportFailedContent(port.failure(cause)));
         return;
@@ -111,6 +113,7 @@ export function openExportPopup(
       try {
         written = port.commit(shown);
       } catch (cause) {
+        popupFailure(cause);
         owner?.failure(cause);
         finish(context, exportFailedContent(port.failure(cause)));
         return;

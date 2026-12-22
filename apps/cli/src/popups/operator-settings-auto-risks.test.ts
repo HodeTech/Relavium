@@ -90,14 +90,14 @@ describe('the `/settings` row for auto’s risks', () => {
       offered,
       runtime,
       afterWithdrawn,
-      row: () => state.rows().all.find((line) => line.startsWith('auto mode risks')),
+      row: () => state.rows().all.find((line) => line.startsWith('Auto mode risks')),
     };
   };
 
   it('says `not accepted` with nothing stored, and `accepted (version N)` with the current text accepted', () => {
-    expect(rig('').row()).toBe('auto mode risks not accepted');
+    expect(rig('').row()).toBe('Auto mode risks not accepted');
     expect(rig(`[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\n`).row()).toBe(
-      'auto mode risks accepted (version 6)',
+      'Auto mode risks accepted (version 6)',
     );
   });
 
@@ -189,8 +189,8 @@ describe('the `/settings` row for auto’s risks', () => {
     expect(t.offered().controls).toContain('d');
     t.key('/');
     t.settle();
-    t.host.paste('auto mode risks');
-    expect(t.rows().all).toEqual(['Auto & safeguards / auto mode risks accepted (version 6)']);
+    t.host.paste('Auto mode risks');
+    expect(t.rows().all).toEqual(['Auto & safeguards / Auto mode risks accepted (version 6)']);
     expect(t.rows().highlighted).toBe(AUTO_RISKS_ROW_ID);
     expect(t.offered().controls).not.toContain('d');
     expect(t.offered().enter).toBe('go to setting');
@@ -207,14 +207,14 @@ describe('the `/settings` row for auto’s risks', () => {
       `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ntheme = "kept"\n`,
     );
     t.toRow();
-    expect(t.row()).toBe('auto mode risks accepted (version 6)');
+    expect(t.row()).toBe('Auto mode risks accepted (version 6)');
     expect(t.offered().controls).toContain('d');
     // Another process, or another popup, withdrew the acceptance after this list was drawn.
     writeFileSync(configPath(), '[preferences]\ntheme = "kept"\n');
     const depth = t.host.getSnapshot().depth;
     t.key('d');
     expect(t.host.getSnapshot().depth).toBe(depth); // no withdrawal line opened
-    expect(t.row()).toBe('auto mode risks not accepted');
+    expect(t.row()).toBe('Auto mode risks not accepted');
     expect(t.offered().controls).not.toContain('d');
     expect(t.rows().highlighted).toBe(AUTO_RISKS_ROW_ID);
     expect(readFileSync(configPath(), 'utf8')).toBe('[preferences]\ntheme = "kept"\n');

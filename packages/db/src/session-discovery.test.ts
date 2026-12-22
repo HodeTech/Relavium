@@ -1,3 +1,4 @@
+import { createChatNameStore } from './chat-name-store.js';
 import type { AgentSessionRecord } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createClient, runMigrations, type DbClient } from './client.js';
@@ -32,9 +33,33 @@ function seed(
     updatedAt: timestamp,
     ...changes,
   });
+  if (!changes.deletedAt)
+    createChatNameStore(client.db).rename({
+      id,
+      workingDir,
+      expectedRevision: 0,
+      verify: () => true,
+      name: { value: title, comparison: title.normalize('NFKC') },
+    });
 }
 
 describe('bounded indexed session discovery', () => {
+  it('uses revision zero for a predecessor chat and refuses an unsafe stored revision', () => {
+    // A predecessor inserts an owner without a corresponding name.
+    client.sqlite.exec(`INSERT INTO agent_sessions
+      (id, agent_slug, working_dir, context_json, created_at, updated_at)
+      VALUES ('old','chat','/workspace','{"workingDir":"/workspace","fsScopeTier":"sandboxed"}',1,2)`);
+    seed('bad', '/other');
+    expect(store.listSessionPage({ workingDir: '/workspace' }).sessions[0]).toMatchObject({
+      id: 'old',
+      nameRevision: 0,
+    });
+    // Simulate a damaged pre-0065 database without the shape trigger.
+    client.sqlite.exec('DROP TRIGGER session_names_shape_update');
+    client.sqlite.exec("UPDATE session_names SET revision = 1.5 WHERE session_id = 'bad'");
+    expect(() => store.listSessionPage()).toThrow(SessionDiscoveryBoundaryError);
+  });
+
   it('scopes in SQL, pages ties without duplicates and excludes tombstones', () => {
     for (const id of ['a', 'b', 'c', 'é', '中']) seed(id);
     seed('other', '/workspace-child');
@@ -84,6 +109,70 @@ describe('bounded indexed session discovery', () => {
     expect(store.listSessionPage({ title: filter }).sessions.map((s) => s.id)).toEqual([id]);
     expect(store.listSessionPage({ title: "%' OR 1=1 --" }).sessions).toEqual([]);
     expect(store.listSessionPage({ workingDir: "' OR 1=1 --" }).sessions).toEqual([]);
+  });
+
+  it('uses the same validated value in all readers and refuses a damaged filtered page', () => {
+    seed('valid', '/workspace', 'Ödeme…  99%_\\👩‍💻');
+    const title = 'Ödeme…  99%_\\👩‍💻';
+    expect(store.listSessionPage({ title: title.normalize('NFD') }).sessions[0]?.title).toBe(title);
+    seed('z', '/workspace', 'New text');
+    client.sqlite
+      .prepare("UPDATE session_names SET comparison='Hidden old spelling' WHERE session_id='z'")
+      .run();
+    expect(store.listSessionPage().sessions[0]?.title).toBeUndefined();
+    expect(store.listSessions()[0]?.title).toBeUndefined();
+    const labels: (string | undefined)[] = [];
+    store.visitSessionSummaries((row) => labels.push(row.title));
+    expect(labels).toEqual([undefined, title]);
+    expect(() => store.listSessionPage({ title: 'old spell' })).toThrow(
+      SessionDiscoveryBoundaryError,
+    );
+  });
+
+  it('pages visible matches across private rows in both directions', () => {
+    seed('z', '/workspace', 'Fix CI');
+    seed('b', '/workspace', 'Fix CI again');
+    seed('a', '/workspace', 'Fix CI private tail');
+    for (let i = 0; i < 105; i++)
+      seed('p' + String(i), '/workspace', 'Fix CI private ' + String(i));
+    const opts = {
+      title: 'Fix CI',
+      limit: 1,
+      acceptTitle: (v: string) => !v.includes('private'),
+      withholdRejectedTitle: true as const,
+    };
+    const first = store.listSessionPage(opts);
+    expect(first.sessions.map((r) => r.id)).toEqual(['z']);
+    if (!first.next) throw new Error('Missing cursor');
+    const second = store.listSessionPage({ ...opts, cursor: first.next });
+    expect(second.sessions.map((r) => r.id)).toEqual(['b']);
+    expect(second.next).toBeUndefined();
+    if (!second.previous) throw new Error('Missing previous');
+    const back = store.listSessionPage({ ...opts, direction: 'backward', cursor: second.previous });
+    expect(back.sessions).toEqual(first.sessions);
+    expect(back.previous).toBeUndefined();
+    expect(store.listSessionPage({ ...opts, title: 'private' })).toEqual({ sessions: [] });
+    expect(store.listSessionPage({ ...opts, limit: 20 }).sessions.map((r) => r.id)).toEqual([
+      'z',
+      'b',
+    ]);
+    client.sqlite.exec("UPDATE session_names SET value='Invalid' WHERE session_id='p1'");
+    expect(() => store.listSessionPage(opts)).toThrow(SessionDiscoveryBoundaryError);
+  });
+
+  it('checks the host projection before a matching row can authorize paging', () => {
+    seed('z', '/workspace', 'Match one');
+    seed('y', '/workspace', 'Match hidden');
+    const acceptTitle = (value: string) => value !== 'Match hidden';
+    expect(() => store.listSessionPage({ title: 'Match', limit: 1, acceptTitle })).toThrow(
+      SessionDiscoveryBoundaryError,
+    );
+    expect(
+      store
+        .listSessionPage({ title: 'Match one', limit: 1, acceptTitle })
+        .sessions.map((row) => row.id),
+    ).toEqual(['z']);
+    expect(store.listSessionPage({ acceptTitle }).sessions[1]?.title).toBeUndefined();
   });
 
   it.each([0, -1, 1.5, 101, Number.NaN, Number.POSITIVE_INFINITY])(

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { LEGEND_SEPARATOR, exitKey, legend, legendItems, type LegendItem } from './legend.js';
+import { withRowKeys } from './row-keys.js';
 import { exitRow, rowSegments, sentenceRow } from './legend-row.js';
 
 const ITEMS: readonly LegendItem[] = [
@@ -27,7 +28,7 @@ describe('a key row of a card (ADR-0145 §3)', () => {
     // the keys keep the role their item gave them: the allow green, the other emphasised
     expect(
       rowSegments(row)
-        .filter((segment) => segment.role !== 'dim')
+        .filter((segment) => segment.role !== 'dim' && segment.role !== 'body')
         .map((segment) => `${segment.text}=${segment.role}`),
     ).toEqual(['[Ctrl+Y]=ok', '[v]=strong']);
   });
@@ -37,10 +38,10 @@ describe('a key row of a card (ADR-0145 §3)', () => {
     expect(legendItems([{ keys: 'Enter', verb: 'find' }]).text).toBe('Enter find');
   });
 
-  it('is a dim sentence where a legend would be, with no key in it', () => {
+  it('is a normal sentence where a legend would be, with no key in it', () => {
     const row = sentenceRow('(Allow is locked until you inspect the change)');
     expect(rowSegments(row)).toEqual([
-      { text: '(Allow is locked until you inspect the change)', role: 'dim' },
+      { text: '(Allow is locked until you inspect the change)', role: 'body' },
     ]);
     expect(sentenceRow('')).toEqual({ text: '', spans: [] });
   });
@@ -63,4 +64,12 @@ describe('a key row of a card (ADR-0145 §3)', () => {
       { text: 'c', role: 'dim' },
     ]);
   });
+});
+
+it('keeps repeated legend segment keys unique and stable when unrelated content moves', () => {
+  const keys = (rows: string[]) => withRowKeys(rows, (row) => row).map((item) => item.key);
+  const displayed = ['Move', ' · ', 'Select', ' · ', 'Close'];
+  const first = keys(displayed);
+  expect(new Set(first).size).toBe(displayed.length);
+  expect(keys(['Commands', ...displayed]).slice(1)).toEqual(first);
 });

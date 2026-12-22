@@ -9,6 +9,7 @@ import { approvalDecision, inputDecision, rejectionDecision, DECIDED_BY_CLI } fr
 import type { GatePrompter } from './prompter.js';
 import { budgetIdentifier, budgetPromptDetails, type BudgetPromptContext } from './budget.js';
 import { formatUsdExact } from '../render/notation.js';
+import { authorLineFromMaskedOutput } from '../render/tui/run-card-model.js';
 import { glyphOf } from '../render/tui/glyphs.js';
 import { sanitizeInline, sanitizeUntrusted } from '../render/sanitize.js';
 
@@ -116,12 +117,18 @@ const GATE_TITLE: Record<HumanGatePausedEvent['gateType'], string> = {
 };
 
 /** The boxed card body shown above the prompt — the gate message, plus the deadline when the gate has one. */
-function cardBody(event: HumanGatePausedEvent): string {
+function cardBody(event: HumanGatePausedEvent, plain: boolean): string {
   // The message is upstream node output: the untrusted-text floor (secrets masked, then controls stripped), with its line breaks kept for the card.
-  const message = sanitizeUntrusted(event.message);
+  const message = sanitizeUntrusted(event.message)
+    .split('\n')
+    .map(authorLineFromMaskedOutput)
+    .join('\n');
   const lines = [message.trim() === '' ? '(no message)' : message];
   if (event.expiresAt !== undefined) {
-    lines.push('', `Expires at ${sanitizeInline(event.expiresAt)} — ${onTimeout(event)}`);
+    lines.push(
+      '',
+      `Expires at ${sanitizeInline(event.expiresAt)} ${plain ? '-' : '—'} ${onTimeout(event)}`,
+    );
   }
   return lines.join('\n');
 }
@@ -143,9 +150,10 @@ export function createClackGatePrompter(deps: ClackPromptDeps = defaultDeps): Ga
     prompt: async (event, budget, signal) => {
       if (signal?.aborted) return null;
       if (budget !== undefined) return promptBudget(deps, event, budget, signal);
+      const plain = deps.plainGlyphs === true;
       deps.note(
-        cardBody(event),
-        `${glyphOf('paused', deps.plainGlyphs === true)} ${GATE_TITLE[event.gateType]} · ${sanitizeInline(event.nodeId)}`,
+        cardBody(event, plain),
+        `${glyphOf('paused', plain)} ${GATE_TITLE[event.gateType]} ${plain ? '|' : '·'} ${sanitizeInline(event.nodeId)}`,
       );
 
       if (event.gateType === 'input') {
@@ -209,12 +217,13 @@ async function promptBudget(
   budget: BudgetPromptContext,
   signal?: AbortSignal,
 ): Promise<Awaited<ReturnType<GatePrompter['prompt']>>> {
+  const separator = deps.plainGlyphs ? '|' : '·';
   const body = budgetPromptBody(budget);
   const lines = [body, ...budgetPromptDetails(budget)];
   if (event.expiresAt !== undefined) lines.push(`Expires at ${budgetIdentifier(event.expiresAt)}`);
   deps.note(
     lines.join('\n'),
-    `${glyphOf('paused', deps.plainGlyphs === true)} Budget gate · ${budgetIdentifier(event.gateId)} · ${budgetIdentifier(event.nodeId)}`,
+    `${glyphOf('paused', deps.plainGlyphs === true)} Budget gate ${separator} ${budgetIdentifier(event.gateId)} ${separator} ${budgetIdentifier(event.nodeId)}`,
   );
   if (budget.kind === 'reject_only') {
     const rejected = await deps.confirm({

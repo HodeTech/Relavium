@@ -141,7 +141,7 @@ describe('the reviewer’s model in operator Settings', () => {
     expect(test.rows().highlighted).toBe(FLASH_LITE);
     test.key('', ENTER);
     expect(test.stored()?.reviewer).toEqual({ model: FLASH_LITE });
-    expect(test.step().spec.name).toBe('Auto & safeguards');
+    expect(test.step().spec.name).toBe('Auto & safeguards · safeguards');
     expect(test.rows().all).toContain(`Reviewer model ${FLASH_LITE} · saved`);
   });
 
@@ -216,7 +216,7 @@ describe('the reviewer’s model in operator Settings', () => {
     test.openPicker();
     test.key('', DOWN);
     test.key('', ESC);
-    expect(test.step().spec.name).toBe('Auto & safeguards');
+    expect(test.step().spec.name).toBe('Auto & safeguards · safeguards');
     expect(test.bytes()).toBe('');
   });
 
@@ -225,14 +225,14 @@ describe('the reviewer’s model in operator Settings', () => {
       models: MODELS({ current: () => undefined, currentProvider: () => undefined }),
     });
     test.openPicker();
-    expect(test.step().spec.name).toBe('Auto & safeguards');
+    expect(test.step().spec.name).toBe('Auto & safeguards · safeguards');
     expect(test.bytes()).toBe('');
   });
 
   it('offers no list where there is no model list at all', () => {
     const test = rig({});
     test.openPicker();
-    expect(test.step().spec.name).toBe('Auto & safeguards');
+    expect(test.step().spec.name).toBe('Auto & safeguards · safeguards');
   });
 
   it('offers no list when the catalog cannot be read, rather than failing the popup', () => {
@@ -244,7 +244,8 @@ describe('the reviewer’s model in operator Settings', () => {
       }),
     });
     test.openPicker();
-    expect(test.step().spec.name).toBe('Auto & safeguards');
+    expect(test.step().spec.name).toBe('Auto & safeguards · safeguards');
+    expect(test.host.getSnapshot().notice).toContain('Model list unavailable');
   });
 });
 

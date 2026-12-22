@@ -40,7 +40,27 @@ import {
   parseMacBuildFacts,
   type SessionConfinement,
 } from './provider.js';
-import { LinuxToolchainUnavailableError } from './state.js';
+import {
+  confinementDoctorDetail,
+  confinementDetail,
+  LinuxToolchainUnavailableError,
+} from './state.js';
+
+it('distinguishes a missing project grant from failed platform checks', () => {
+  const state = {
+    kind: 'unavailable',
+    reason: 'current-project-grant-required',
+    currentProjectRequired: true,
+    nodeTestMajor: '22',
+  } as const;
+  expect(confinementDetail(state)).toMatch(/^unavailable, grant access/u);
+  const detail = confinementDoctorDetail(state);
+  expect(detail).toContain('start a new chat');
+  expect(detail).toContain('private copy of this project.');
+  expect(detail).toContain('/settings safeguards');
+  expect(detail).toContain('Eligible Auto commands stop');
+  expect(detail).toContain('Tests share one process');
+});
 
 let root: string;
 let workspace: string;

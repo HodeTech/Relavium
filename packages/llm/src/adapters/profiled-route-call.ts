@@ -40,9 +40,18 @@ export interface ProfiledRouteBinding {
   readonly outputLimit?: number;
   readonly accountOutputLimit?: number;
   readonly reportedInputLimit?: number;
+  /** Only for deployments whose reviewed context includes both prompt and completion. */
+  readonly sharedContextLimit?: number;
   readonly structuredOutput?: boolean;
   /** Finite wire values qualified for this exact model by the host. */
   readonly effortValues?: Readonly<Partial<Record<ReasoningEffort, string>>>;
+}
+
+export interface ReportedUsageBounds {
+  input: number;
+  output: number;
+  cacheHit?: number;
+  cacheMiss?: number;
 }
 
 export function assertReportedUsageLimits(
@@ -50,18 +59,71 @@ export function assertReportedUsageLimits(
   raw: unknown,
   protocol: 'chat' | 'responses',
   outputLimit: number,
+  cumulative?: ReportedUsageBounds,
 ): void {
-  if (binding.reportedInputLimit === undefined) return;
+  const shared = binding.sharedContextLimit;
+  const inputLimit = binding.reportedInputLimit ?? shared;
+  if (inputLimit === undefined) return;
   const reported = reportedOpenAiTokenBounds(raw, protocol);
-  const inputLimit = binding.reportedInputLimit;
+  // Gross counters already include cache and reasoning. Their subsets still
+  // establish lower bounds when the provider omits a gross counter or total.
+  const input = Math.max(reported.input ?? cumulative?.input ?? 0, reported.inputMinimum);
+  const output = Math.max(reported.output ?? cumulative?.output ?? 0, reported.outputMinimum);
   const totalLimit = (reported.input ?? inputLimit) + (reported.output ?? outputLimit);
   if (
-    Math.max(reported.input ?? 0, reported.inputMinimum) <= inputLimit &&
-    Math.max(reported.output ?? 0, reported.outputMinimum) <= outputLimit &&
-    (reported.total ?? 0) <= totalLimit
-  )
+    input <= inputLimit &&
+    output <= outputLimit &&
+    (reported.total ?? 0) <= totalLimit &&
+    (shared === undefined || Math.max(reported.total ?? 0, input + output) <= shared)
+  ) {
+    // A split reconstructed from hit and miss counters is revisable one
+    // field at a time. Keep the actual gross counter separate. Profiles
+    // can report cache aliases that do not qualify as billing evidence.
+    if (cumulative) {
+      cumulative.input = reported.grossInput ?? cumulative.input;
+      cumulative.output = reported.output ?? cumulative.output;
+      const { grossInput, cacheHit, cacheMiss } = reported;
+      if (cacheHit !== undefined) cumulative.cacheHit = cacheHit;
+      else if (grossInput !== undefined && cacheMiss !== undefined && grossInput >= cacheMiss)
+        cumulative.cacheHit = grossInput - cacheMiss;
+      if (cacheMiss !== undefined) cumulative.cacheMiss = cacheMiss;
+      else if (grossInput !== undefined && cacheHit !== undefined && grossInput >= cacheHit)
+        cumulative.cacheMiss = grossInput - cacheHit;
+    }
     return;
-  throw new LlmProviderError(
+  }
+  throw usageLimitError(binding);
+}
+
+/** A revised gross prompt without a cache split cannot replace the net
+ * and cached amounts already retained from earlier frames. */
+export function assertRetainedUsageLimits(
+  binding: ProfiledRouteBinding,
+  cumulative: ReportedUsageBounds,
+  evidence: UsageEvidence,
+): void {
+  if (binding.sharedContextLimit === undefined || evidence.kind === 'complete') return;
+  const known = evidence.kind === 'partial' ? evidence.known : {};
+  // Audio tokens can also be cached or part of a reported gross count.
+  // Only cache hits and misses are disjoint. Never add an overlapping subset.
+  const split = (cumulative.cacheHit ?? 0) + (cumulative.cacheMiss ?? 0);
+  const retained = (known.inputTokens ?? 0) + (known.cacheReadTokens ?? 0);
+  let input = Math.max(cumulative.input, split, retained);
+  let output = Math.max(cumulative.output, known.outputTokens ?? 0, known.reasoningTokens ?? 0);
+  for (const meter of known.mediaUnits ?? []) {
+    if (meter.modality !== 'audio') continue;
+    if (meter.direction === 'input') input = Math.max(input, meter.units);
+    if (meter.direction === 'output') output = Math.max(output, meter.units);
+  }
+  if (
+    input > (binding.reportedInputLimit ?? binding.sharedContextLimit) ||
+    input + output > binding.sharedContextLimit
+  )
+    throw usageLimitError(binding);
+}
+
+function usageLimitError(binding: ProfiledRouteBinding): LlmProviderError {
+  return new LlmProviderError(
     makeLlmError({
       provider: binding.id,
       kind: 'unknown',
@@ -102,6 +164,10 @@ export class ProviderOutputGuard {
     }
     this.#failure = failure;
   };
+
+  assertKeyless(): void {
+    if (this.#credential !== '') this.#refuse();
+  }
 
   assertProtected(): void {
     if (this.#credential === '') this.#refuse();

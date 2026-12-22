@@ -66,10 +66,16 @@ export function buildPaletteEntries(
       },
     ];
   });
-  const lead =
-    surface === 'home' && context.hasKey === false
-      ? built.findIndex((entry) => entry.command.name === 'providers')
-      : -1;
+  const leadingEntry = () => {
+    if (surface === 'home' && context.hasKey === false)
+      return built.findIndex((entry) => entry.command.name === 'providers');
+    if (surface === 'home' && context.hasSavedSessions === false)
+      return built.findIndex(
+        (entry) => entry.command.name === (context.hasWorkflows === false ? 'create' : 'run'),
+      );
+    return -1;
+  };
+  const lead = leadingEntry();
   const ordered =
     lead > 0
       ? [...built.slice(lead, lead + 1), ...built.slice(0, lead), ...built.slice(lead + 1)]
@@ -121,7 +127,7 @@ function matchTier(entry: PaletteEntry, q: string): number | undefined {
 }
 
 /** Whether the name an entry carries is exactly what was typed (case-insensitively, whitespace around it ignored). */
-function isExactNameMatch(entry: PaletteEntry, query: string): boolean {
+export function isExactNameMatch(entry: PaletteEntry, query: string): boolean {
   return paletteEntryName(entry).toLowerCase() === query.trim().toLowerCase();
 }
 
@@ -157,7 +163,7 @@ export function filterPaletteEntries(
  * ({@link LAST_IN_TIER}) and `trim`, which drops the older messages for good. A description match is not a start of a name: `/res` reaches
  * `/clear` through its description, `/su` reaches `/compact`, `/ini` and `/sa` reach `/trim`, and `Enter` on a highlight is a run.
  */
-const NEEDS_ITS_NAME: ReadonlySet<string> = new Set([...LAST_IN_TIER, 'trim']);
+const NEEDS_ITS_NAME: ReadonlySet<string> = new Set([...LAST_IN_TIER, 'trim', 'undo']);
 
 /** The index {@link bestMatchIndex} answers when no row may be highlighted: `Enter` then answers as it does for a query that matches nothing. */
 export const NO_HIGHLIGHT = -1;
@@ -192,6 +198,15 @@ export function bestMatchIndex(rows: readonly PaletteEntry[], query: string): nu
   if (rows.some((entry) => entry.enabled)) return NO_HIGHLIGHT;
   const explaining = rows.findIndex(mayHighlight);
   return explaining >= 0 ? explaining : NO_HIGHLIGHT;
+}
+
+export function needsExplicitName(entry: PaletteEntry): boolean {
+  return NEEDS_ITS_NAME.has(entry.command.name);
+}
+
+/** Destructive descriptions are search results, never shortcuts. */
+export function mustTypeName(entry: PaletteEntry, query: string): boolean {
+  return needsExplicitName(entry) && !entry.command.name.startsWith(query.trim().toLowerCase());
 }
 
 /** The index of the first row that can act, or `0` when none can (an all-dim list still has a highlighted row, which only explains itself). */

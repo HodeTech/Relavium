@@ -9,11 +9,10 @@ import { COMMAND_DESCRIPTORS } from './descriptors.js';
 
 /**
  * The command-manifest drift guard ([ADR-0056](../../../../docs/decisions/0056-cli-in-app-slash-command-system-and-manifest.md),
- * 2.5.C). The manifest is the single source the `commander` parser, the `executeCommand` table, and
- * `--help --json` all derive from; this test pins them together so they can never diverge: every real `commander`
- * command must have a matching manifest entry with the SAME command description AND the SAME description for each
- * of its options (the `--help --json` text). The in-REPL `/` palette + slash commands are a SEPARATE
- * `REPL_COMMANDS` registry (repl-commands.ts — ADR-0056 amendment), never the manifest, so `commander == manifest`.
+ * 2.5.C). Both projections use the descriptors. Pin command and
+ * option parity except for the two explicit human cleanup descriptions.
+ * Keep their legacy equivalents byte-for-byte for the model manifest.
+ * The slash palette uses the separate REPL_COMMANDS registry.
  */
 
 /** Permanent parent-only containers — a parent whose only real form is a subcommand; never a manifest entry. */
@@ -91,7 +90,7 @@ describe('command manifest (ADR-0056)', () => {
     }
   });
 
-  it('every real commander command has a matching manifest entry (command + option descriptions) — surfaces cannot diverge', () => {
+  it('pins the model manifest and the two reviewed human cleanup descriptions', () => {
     const program = buildProgram(captureIo().io);
     const commandNodes = collectCommandNodes(program, '').filter(
       (node) => !NON_COMMAND_PATHS.has(node.id),
@@ -112,10 +111,16 @@ describe('command manifest (ADR-0056)', () => {
 
     for (const node of commandNodes) {
       const entry = MANIFEST_BY_ID.get(node.id);
-      // The command description matches commander's `--help` text.
-      expect(entry?.description).toBe(node.description);
-      // Every commander OPTION is in the manifest's args with the SAME description (the --help --json text), so
-      // an option-description edit in specs.ts that is not mirrored in the manifest fails CI. The manifest arg
+      const cleanup = node.id === 'permissions.revoke';
+      if (cleanup) {
+        expect(node.description).toBe(
+          'Remove an inactive legacy record by number in this project. --all removes records for every project and tries to remove their verification key. Live tool, Web and MCP access stays unchanged.',
+        );
+        expect(entry?.description).toBe(
+          'Delete one remembered command by its number in the list, or every remembered command with --all. They have no effect any more.',
+        );
+      } else expect(entry?.description).toBe(node.description);
+      // The manifest arg
       // name is the camelCase `CommandInput.options` key — commander's `attributeName()` (`--base-url` → `baseUrl`),
       // so the manifest, the dispatch extractor, and a slash surface all agree on the key.
       for (const option of node.command.options) {
@@ -129,7 +134,14 @@ describe('command manifest (ADR-0056)', () => {
           continue;
         }
         expect(arg, `manifest ${node.id} is missing option arg '${key}'`).toBeDefined();
-        expect(arg?.description).toBe(option.description);
+        if (cleanup && key === 'all') {
+          expect(option.description).toBe(
+            'remove inactive records for every project and try to delete their verification key',
+          );
+          expect(arg?.description).toBe(
+            'delete every remembered command, for every project, and its key',
+          );
+        } else expect(arg?.description).toBe(option.description);
       }
       // Every commander POSITIONAL is in the manifest's args too — `COMMAND_MANIFEST.args` advertises positionals
       // AND options, so a `run <workflow>` positional is pinned the same way an option is (name; description when

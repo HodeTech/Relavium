@@ -58,7 +58,7 @@ describe('modern composer bindings on both chat surfaces', () => {
       mounted.key('@');
       await vi.waitFor(() => expect(mounted?.text()).toContain('notes.md'));
       mounted.key('\r');
-      await vi.waitFor(() => expect(mounted?.text()).toContain('📎 @notes.md'));
+      await vi.waitFor(() => expect(mounted?.text()).toContain('Attached: @notes.md'));
       mounted.key('\n');
       await mounted.settle();
       mounted.key('A complete sentence');
@@ -69,7 +69,7 @@ describe('modern composer bindings on both chat surfaces', () => {
       mounted.key(' ');
       await mounted.settle();
       clock.mockRestore();
-      expect(mounted.text()).toContain('📎 @notes.md');
+      expect(mounted.text()).toContain('Attached: @notes.md');
       mounted.key('Next sentence');
       await mounted.settle();
       mounted.key('\r');

@@ -27,6 +27,9 @@ export function reportedOpenAiTokenBounds(raw: unknown, protocol: 'chat' | 'resp
     protocol === 'chat' ? observation.count(field(raw, 'prompt_cache_miss_tokens')) : undefined;
   const reportedInput = observation.count(field(raw, input + '_tokens'));
   return {
+    grossInput: reportedInput,
+    cacheHit: cache === undefined ? hit : Math.max(cache, hit ?? 0),
+    cacheMiss: miss,
     input:
       reportedInput ??
       (miss !== undefined && (hit ?? cache) !== undefined

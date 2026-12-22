@@ -1,0 +1,302 @@
+import { byCodeUnit, type DelegationSnapshot } from '@relavium/shared';
+import { activityReference } from '../chat/session-title.js';
+import {
+  ACTIVITY_PAGE_SIZE,
+  type ActivityWorker,
+  type WorkerActivity,
+  type WorkerPage,
+} from '../delegation/worker-activity.js';
+import { countWorkers } from '../delegation/worker-counts.js';
+import type { HostedActivityPort } from '../home/hosted-activity.js';
+import { flowLine } from '../render/tui/flow-text.js';
+import { clipLine } from '../render/tui/sheet-frame.js';
+import { formatElapsed } from '../render/notation.js';
+import type { PopupListRow } from './frame-model.js';
+
+export const refreshControl = { key: 'r', verb: 'refresh' };
+export const stopControl = { key: 's', verb: 'review stop', firstPressOnly: true } as const;
+/** Sample only on a view read. The projection never ticks or rewrites settled time. */
+export function liveWorkerElapsed(worker: DelegationSnapshot): number {
+  return worker.status === 'running' || worker.status === 'starting'
+    ? Math.max(0, Date.now() - worker.startedAt)
+    : worker.elapsedMs;
+}
+
+export function workerStatus(worker: DelegationSnapshot): string {
+  if (
+    (worker.status === 'starting' || worker.status === 'running') &&
+    worker.question !== undefined
+  )
+    return 'waiting';
+  return worker.status;
+}
+
+export function workerParent(op: WorkerActivity | undefined, worker: ActivityWorker): string {
+  if (worker.parentId === undefined) return worker.depth === 1 ? 'Main chat' : 'Parent unavailable';
+  const parent = op?.worker(worker.parentId);
+  return parent ? flowLine(parent.name) + ' · ' + flowLine(parent.id) : 'Parent unavailable';
+}
+
+function attention(worker: ActivityWorker): boolean {
+  return (
+    workerStatus(worker) === 'waiting' ||
+    (worker.descendantAlerts ?? 0) > 0 ||
+    worker.status === 'failed' ||
+    worker.descendants.waiting + worker.descendants.failed > 0
+  );
+}
+
+function priority(worker: ActivityWorker): string {
+  const { waiting, failed } = worker.descendants;
+  const alerts = worker.descendantAlerts ?? 0;
+  return [
+    ...(waiting ? [String(waiting) + ' waiting'] : []),
+    ...(alerts ? [String(alerts) + (alerts === 1 ? ' alert' : ' alerts')] : []),
+    ...(failed ? [String(failed) + ' failed'] : []),
+  ].join(' · ');
+}
+
+interface Cursor {
+  readonly parent?: string;
+  readonly offset: number;
+}
+
+interface PageFrame {
+  readonly cursor: Cursor;
+  readonly focus: string;
+  readonly order: string[];
+}
+
+/** Sibling pages are independent of the totals. Keep a bounded working set even
+ * with unlimited launches. A larger subtree opens in this same list. */
+export class ActivityTree {
+  readonly #operator: WorkerActivity | undefined;
+  readonly #roots: ((offset: number) => WorkerPage) | undefined;
+  readonly #folded = new Set<string>();
+  readonly #path: PageFrame[] = [];
+  #cursor: Cursor = { offset: 0 };
+  #order: string[] = [];
+  #page: WorkerPage | undefined;
+  #visible: ActivityWorker[] = [];
+  readonly #expanded = new Set<string>();
+  earlier: readonly DelegationSnapshot[] = [];
+  current: readonly DelegationSnapshot[] = [];
+  counts = countWorkers([]);
+
+  readonly #port: HostedActivityPort;
+  constructor(port: HostedActivityPort) {
+    this.#port = port;
+
+    this.#operator = port.delegations?.operator;
+    this.#roots = this.#operator?.openRoots?.();
+    this.refresh();
+  }
+
+  get parent(): string | undefined {
+    return this.#cursor.parent;
+  }
+  get previous(): boolean {
+    return this.#cursor.offset > 0 || this.#path.length > 0;
+  }
+  get next(): boolean {
+    return this.#page !== undefined && this.#page.offset < this.#page.omitted;
+  }
+  get unresolved(): number {
+    return this.#page?.unresolved ?? 0;
+  }
+  get pageLabel(): string {
+    const page = this.#page;
+    if (!page) return '';
+    const label =
+      this.parent === undefined
+        ? 'Current'
+        : 'Children of ' +
+          clipLine(flowLine(this.#operator?.worker(this.parent)?.name ?? 'unavailable'), 20);
+    return (
+      label +
+      (page.omitted > 0
+        ? ' · ' +
+          String(page.offset + 1) +
+          '–' +
+          String(page.offset + page.workers.length) +
+          ' of ' +
+          String(page.omitted + page.workers.length)
+        : '')
+    );
+  }
+  get live(): boolean {
+    return this.#operator !== undefined;
+  }
+
+  refresh(): void {
+    const { history, delegations } = this.#port;
+    const op = this.#operator;
+    const needsList = !op || (history !== undefined && !history.earlier);
+    const list = needsList ? (delegations?.list() ?? []) : [];
+    this.earlier = (history?.earlier ?? list).filter(
+      (row) => history?.workers.has(row.id) && !op?.worker(row.id),
+    );
+    if (!op) {
+      this.current = list.filter((row) => !history?.workers.has(row.id));
+      this.counts = countWorkers(this.current);
+      return;
+    }
+    const page =
+      this.parent === undefined && this.#roots
+        ? this.#roots(this.#cursor.offset)
+        : (op.branch?.(this.parent, this.#cursor.offset) ?? op.snapshot(this.#cursor.offset));
+    this.#page = page;
+    this.counts = page.counts;
+    const initial = this.#order.length === 0;
+    const rank = new Map(this.#order.map((id, i) => [id, i]));
+    const previous = new Map(this.#visible.map((row, i) => [row.id, i]));
+    const appended = this.#visible.length;
+    const ordered = [...page.workers].sort((a, b) => {
+      if (this.parent === undefined && this.#roots) return 0;
+      if (!initial) return (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size);
+      if (this.parent === undefined && attention(a) !== attention(b)) return attention(a) ? -1 : 1;
+      return a.startedAt - b.startedAt || byCodeUnit(a.id, b.id);
+    });
+    this.#order = ordered.map((row) => row.id);
+    this.#visible = [];
+    this.#expanded.clear();
+    // Reserve a whole sibling set before descending. Additional children
+    // remain discoverable via Children, even when the drawing budget is full.
+    let left = ACTIVITY_PAGE_SIZE * 3 - page.workers.length;
+    const append = (worker: ActivityWorker): void => {
+      this.#visible.push(worker);
+      if (!worker.descendants.current || this.#folded.has(worker.id) || !op.branch || left <= 0)
+        return;
+      const children = op.branch(worker.id);
+      if (children.omitted > 0 || children.workers.length > left || children.workers.length === 0)
+        return;
+      left -= children.workers.length;
+      this.#expanded.add(worker.id);
+      const siblings = [...children.workers];
+      const known = siblings.some((child) => previous.has(child.id));
+      siblings.sort((a, b) =>
+        known
+          ? (previous.get(a.id) ?? appended) - (previous.get(b.id) ?? appended)
+          : a.startedAt - b.startedAt || byCodeUnit(a.id, b.id),
+      );
+      for (const child of siblings) append(child);
+    };
+    for (const worker of ordered) append(worker);
+    this.current = this.#visible;
+  }
+
+  /** Arrivals can push a branch over the drawing limit. Keep the worker
+   * on its own sibling page when possible, otherwise choose the closest
+   * ancestor still shown. Never navigate by the old screen position. */
+  refreshKeeping(id: string | undefined): string | undefined {
+    const path: string[] = [];
+    const prior = new Map(this.#visible.map((row) => [row.id, row]));
+    let row = id === undefined ? undefined : prior.get(id);
+    while (row) {
+      path.unshift(row.id);
+      row = row.parentId === undefined ? undefined : prior.get(row.parentId);
+    }
+    this.refresh();
+    if (!id || !path.length || this.current.some((worker) => worker.id === id)) return;
+    let parent: string | undefined;
+    for (const target of path) {
+      if (!this.current.some((worker) => worker.id === target)) {
+        if (!parent || !this.#operator?.worker(target)) break;
+        this.children(parent);
+        if (!this.current.some((worker) => worker.id === target)) return this.movePage(-1);
+      }
+      parent = target;
+    }
+    return parent ? 'delegate:' + parent : undefined;
+  }
+
+  children(id: string): string | undefined {
+    if (!this.#operator?.branch) return;
+    if (this.#folded.delete(id)) this.refresh();
+    const firstChild = this.#visible.find((row) => row.parentId === id);
+    if (firstChild) return 'delegate:' + firstChild.id;
+    this.#path.push({ cursor: this.#cursor, focus: 'delegate:' + id, order: this.#order });
+    this.#cursor = { parent: id, offset: 0 };
+    this.#order = [];
+    this.refresh();
+    return this.first();
+  }
+  first(): string {
+    const row = this.current[0];
+    return row ? 'delegate:' + row.id : 'close';
+  }
+  movePage(direction: 1 | -1): string {
+    if (direction === -1 && this.#cursor.offset === 0) {
+      const last = this.#path.pop();
+      if (last) {
+        this.#cursor = last.cursor;
+        this.#order = last.order;
+        this.refresh();
+        return last.focus;
+      }
+    } else {
+      this.#cursor = {
+        ...this.#cursor,
+        offset: Math.max(0, this.#cursor.offset + direction * ACTIVITY_PAGE_SIZE),
+      };
+      this.#order = [];
+      this.refresh();
+    }
+    return this.first();
+  }
+
+  toggle(id: string): string | undefined {
+    if (this.#expanded.has(id)) this.#folded.add(id);
+    else if (!this.#folded.delete(id)) return this.children(id);
+    this.refresh();
+    if (!this.#folded.has(id) && !this.#expanded.has(id)) return this.children(id);
+    return 'delegate:' + id;
+  }
+  rows(): PopupListRow[] {
+    const op = this.#operator;
+    const names = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const worker of this.#visible) {
+      const name = clipLine(flowLine(worker.name), 16);
+      if (names.has(name)) duplicates.add(name);
+      names.add(name);
+    }
+    return this.#visible.map((worker) => {
+      const branch = worker.descendants.current > 0;
+      const open = this.#expanded.has(worker.id);
+      const state = workerStatus(worker);
+      const condition = priority(worker);
+      const name = clipLine(flowLine(worker.name), 16);
+      const marker = open ? '-' : '+';
+      const label = [
+        branch ? marker : '',
+        'L' + String(worker.depth),
+        duplicates.has(name) ? '#' + activityReference('worker', worker.id) : '',
+        name,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const family = worker.depth > 1 ? 'from ' + clipLine(workerParent(op, worker), 14) : '';
+      const detail = [
+        branch && !open ? String(worker.descendants.current) + ' hidden' : '',
+        condition,
+        op?.alert?.(worker.id)?.reason ?? '',
+        family,
+        formatElapsed(liveWorkerElapsed(worker)),
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const controls = [refreshControl];
+      if (branch && op?.branch) controls.push({ key: ' ', verb: open ? 'fold' : 'expand' });
+      if (op?.previewStop(worker.id)) controls.push(stopControl);
+      return {
+        id: 'delegate:' + worker.id,
+        label,
+        detail,
+        tag: state,
+        enterVerb: 'inspect',
+        controls,
+      };
+    });
+  }
+}

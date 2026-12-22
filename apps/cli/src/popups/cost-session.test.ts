@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 /**
  * The `/cost` popup's state machine on a manual clock ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
  * §3, §6; MVP-11 step 4b): the spend read in the popup's own work, `[r]` offered only when something is held, the release a confirmed step that
@@ -8,8 +9,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { CliError } from '../process/errors.js';
+import { pauseForBudget } from './budget-pause.js';
 import { COST_STEP } from './cost-popup.js';
 import { CTRL, ENTER, ESC } from './doctor.test-support.js';
+import { fittedLegendItems } from './frame-model.js';
 import { popupLegend } from './popup-reducer.js';
 import { CHORD_STEP_WINDOW_MS } from './popup-host.js';
 import type { CostPort, CostReading, CostRelease } from './report-port.js';
@@ -86,6 +89,48 @@ async function arm(r: ReportRig, after = 0): Promise<number> {
   return at;
 }
 
+describe('the unsent turn budget report', () => {
+  it('is a check without a turn or a release, with a route back to settings', () => {
+    const r = reportRig();
+    const fake = fakeCost({ held: 450 });
+    const checkBudget = vi
+      .fn<NonNullable<CostPort['checkBudget']>>()
+      .mockReturnValueOnce({
+        kind: 'reached',
+        used: 10240,
+        cap: 10000,
+        message: '10,240 of 10,000 tokens used · Next message paused',
+      })
+      .mockImplementationOnce(() => {
+        throw new Error(SECRET);
+      })
+      .mockReturnValue({ kind: 'available', used: 10240, cap: 11000 });
+    const cost = { ...fake.port, checkBudget };
+    const review = vi.fn();
+    const restore = vi.fn();
+    expect(pauseForBudget(cost, (line) => r.open({ cost }, line), review, restore)).toBe(true);
+    expect(restore).toHaveBeenCalledOnce();
+    r.show();
+    r.clock.advance(600);
+    expect(r.words()).toContain('10,240 of 10,000');
+    r.press('c');
+    expect(r.words()).toContain('Cannot verify');
+    expect(r.words()).not.toContain(SECRET);
+    r.show();
+    r.clock.advance(600);
+    r.press('c');
+    expect(r.words()).toContain('10,240 of 11,000');
+    expect(r.words()).toContain('not been sent');
+    r.show();
+    r.clock.advance(600);
+    r.press('b');
+    expect(review).toHaveBeenCalledOnce();
+    expect(r.host.getSnapshot().open).toBe(false);
+    expect(fake.release).not.toHaveBeenCalled();
+    expect(checkBudget).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe('the report (ADR-0148 §10)', () => {
   it.each(['key', 'command', 'release'])(
     'opens a read-only review of the original route and receipt (%s)',
@@ -133,6 +178,34 @@ describe('the report (ADR-0148 §10)', () => {
       expect(release).not.toHaveBeenCalled();
     },
   );
+  it('keeps both receipt review and release discoverable on a long report', async () => {
+    const r = reportRig();
+    const read = () => ({
+      ...costReading(450),
+      presentation: {
+        receipts: [
+          {
+            localId: 'receipt-1',
+            provider: 'fixture',
+            route: 'default',
+            model: 'Lab/Model',
+            amount: 345,
+            at: 123000,
+            status: 'uncertain' as const,
+          },
+        ],
+      },
+    });
+    r.open({ cost: { read, release: vi.fn() } }, { kind: 'cost' });
+    r.show();
+    await settleWork();
+    const frame = r.host.getSnapshot().frame;
+    if (!frame) throw new Error('Missing cost frame');
+    const keys = fittedLegendItems(popupLegend(frame, 5, 66), 66).map((item) =>
+      'keys' in item ? item.keys : undefined,
+    );
+    expect(keys).toEqual(expect.arrayContaining(['v', 'r', 'c']));
+  });
   it('reads in the work the popup starts: nothing is read while it opens or is drawn, and the step says loading until the reading lands', async () => {
     const r = reportRig();
     const fake = fakeCost({ held: 450 });
@@ -156,7 +229,7 @@ describe('the report (ADR-0148 §10)', () => {
   it('shows the total, the held estimate and the model, in the words of the notice', async () => {
     const { r } = await opened(450);
     const words = r.words();
-    expect(words).toContain('Session cost: $0.0001');
+    expect(words).toContain('Est. $0.0001');
     expect(words).toContain('claude-opus-4-8');
     expect(words).toContain('~$0.0000045 estimated, possibly billed');
   });
@@ -478,7 +551,7 @@ describe('the release is a confirmed step (ADR-0148 §3, §6)', () => {
     back.clock.advance(600);
     back.press('', ESC);
     expect(back.step()).toBe(COST_STEP.cost);
-    expect(back.words()).toContain('Session cost:');
+    expect(back.words()).toContain('Est. $');
     expect(again.release).not.toHaveBeenCalled();
   });
 
@@ -512,7 +585,7 @@ describe('the answer (what the release does, and what it will not do)', () => {
     // The refreshed total lands under the line, and there is nothing held now.
     expect(fake.calls).toEqual(['read', 'read', 'read', 'release', 'read']);
     expect(r.words()).toContain('Released ~$0.0000045 back to the cap.');
-    expect(r.words()).toContain('Session cost: $0.0001');
+    expect(r.words()).toContain('Est. $0.0001');
     // No timer closes it: it stays until it is closed.
     r.clock.advance(60_000);
     expect(r.host.getSnapshot().open).toBe(true);
@@ -841,8 +914,33 @@ describe('the report is scrubbed (ADR-0145 §5)', () => {
     expect(words).not.toContain('\u001b');
     expect(words).not.toContain('Ctrl+Y');
     expect(words).not.toContain(SECRET);
-    expect(words).not.toContain(' · ');
+    // Host-authored separators belong in the usage summary. The identifier cannot supply one.
+    const start = words.indexOf('evil');
+    const end = words.indexOf('xxxxx', start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    expect(words.slice(start, end)).not.toContain('·');
     expect(words).not.toContain('✓');
     expect(words).not.toContain('›');
   });
 });
+
+recordingCase(
+  'reports one failed release without recounting a failure from the store',
+  async () => {
+    const { classified } = await import('../diagnostics/source.js');
+    await verifyRecording(['storage_failed', 'persistence_failed'], async () => {
+      for (const observed of [false, true]) {
+        const { r, m } = await openedMoving(450);
+        m.release.mockImplementationOnce(() => {
+          const error = new CliError('storage_unavailable', 'PRIVATE_RELEASE');
+          throw observed ? classified('persistence_failed', error) : error;
+        });
+        await arm(r, 900);
+        ctrlY(r);
+        expect(r.content().kind).toBe('error');
+        expect(m.heldNow()).toBe(450);
+      }
+    });
+  },
+);

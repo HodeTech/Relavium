@@ -53,7 +53,8 @@ import {
   turnInFlightContent,
 } from './cost-popup.js';
 import { copyReport } from './popup-copy.js';
-import { faultCode, macrotask, startPopupWork } from './popup-work.js';
+import { faultCode, macrotask, popupFailure, startPopupWork } from './popup-work.js';
+import { budgetLines, budgetReading } from './budget-pause.js';
 import type { CostPort, CostReading, ReportOpenRequest } from './report-port.js';
 
 /** What the report says when the session's cost cannot be read: the fault's CODE, never its message. */
@@ -68,6 +69,42 @@ export function costReadFailedContent(cause: unknown) {
 /** Open the `/cost` popup (or, with `request.line.release`, ON its release step) over `request.host`; see the module header. */
 export function openCostPopup(request: ReportOpenRequest, cost: CostPort): PopupOpenResult {
   const { host, port } = request;
+  const pauseBudget = request.line.budgetPause;
+  const check = cost.checkBudget;
+  if (pauseBudget && check) {
+    const { current, review } = pauseBudget;
+    const content = (status: typeof current) => ({
+      kind: 'report' as const,
+      lines: budgetLines(status),
+    });
+    return host.openForUser(
+      {
+        id: 'cost',
+        title: 'Chat token budget',
+        origin: request.origin,
+        steps: [
+          {
+            name: 'Budget',
+            content: content(current),
+            exitVerb: 'back to draft',
+            controls: [
+              { key: 'c', verb: 'Check again' },
+              ...(review ? [{ key: 'b', verb: 'Review budget' }] : []),
+            ],
+          },
+        ],
+      },
+      {
+        control: (context, key) => {
+          if (key === 'c') context.setContent(0, content(budgetReading(check)));
+          if (key === 'b' && review) {
+            context.close();
+            review();
+          }
+        },
+      },
+    );
+  }
   const pause = request.yieldToLoop ?? macrotask;
   const onRelease = request.line.release === true;
   let reading: CostReading | undefined;
@@ -91,6 +128,7 @@ export function openCostPopup(request: ReportOpenRequest, cost: CostPort): Popup
 
   const failedRead = (context: PopupContext, cause: unknown): void => {
     named = undefined;
+    popupFailure(cause);
     context.setContent(COST_STEP.cost, costReadFailedContent(cause), []);
     context.setContent(COST_STEP.release, costReadFailedContent(cause));
     context.setContent(COST_STEP.receipts, costReadFailedContent(cause));
@@ -131,7 +169,9 @@ export function openCostPopup(request: ReportOpenRequest, cost: CostPort): Popup
         if (!live()) return;
         context.setContent(COST_STEP.done, releaseDoneContent(outcome, after));
       },
-      () => undefined,
+      (cause) => {
+        if (live()) popupFailure(cause);
+      },
     );
   };
 
@@ -167,7 +207,7 @@ export function openCostPopup(request: ReportOpenRequest, cost: CostPort): Popup
         load(context);
       }
       // The report as it is at this moment: the lines of the reading the step shows, which is what is drawn.
-      else if (key === 'c') copyReport(context, port, 'Cost', costReportLines(reading));
+      else if (key === 'c') copyReport(context, port, 'Usage & cost', costReportLines(reading));
     },
     chord: (context) => {
       if (released) return;
@@ -204,6 +244,7 @@ export function openCostPopup(request: ReportOpenRequest, cost: CostPort): Popup
         outcome = cost.release();
       } catch (cause) {
         port.workOwner?.failure(cause);
+        popupFailure(cause);
         context.setContent(COST_STEP.done, releaseFailedContent());
         context.goToStep(COST_STEP.done);
         return;

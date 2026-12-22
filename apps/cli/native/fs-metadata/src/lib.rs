@@ -17,6 +17,8 @@ macro_rules! trace_failure {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[allow(dead_code)]
 mod common;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod diagnostic;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]

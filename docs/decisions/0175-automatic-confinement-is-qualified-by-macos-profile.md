@@ -5,6 +5,8 @@
 - **Amends**: [ADR-0156](0156-commands-run-confined-by-the-operating-system-where-it-can.md) platform qualification and [ADR-0168](0168-mvp-5-closes-confinement-with-platforms-unavailable.md) activation after Unit 8
 - **Related**: [Unit 8 platform matrix](../roadmap/phases/mvp-5/unit-8-os-confinement.md#31-phase-0--the-spike), [activation evidence](../roadmap/phases/mvp-5/implementation-log.md#hosted-macos-platform-checkpoint)
 
+> Amended 2026-12-21 by [ADR-0265](0265-check-node-setup-by-host-capability.md) for opt-in current-project Node tests and their Git read path.
+
 ## Context
 
 Unit 8 starts with an empty production qualification list. The acceptance

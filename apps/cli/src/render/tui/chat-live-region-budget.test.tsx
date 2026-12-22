@@ -76,7 +76,9 @@ describe('the live region keeps the prompt block whole (alternate screen)', () =
           expect(frame.length, shown).toBeLessThanOrEqual(size.rows);
           // the prompt block is whole, bottom up: the hint on the last row, the status line above it, the thin rule above that
           const rows = frame.filter((row) => row.trim() !== '');
-          expect(rows.at(-1), shown).toMatch(/Enter queues the draft · Esc stops the turn/u);
+          expect(rows.at(-1), shown).toMatch(
+            /Enter queue \| \[Ctrl\+C\] stop & arm exit \| Esc stops the turn/u,
+          );
           expect(rows.at(-2), shown).toMatch(/ask mode/u);
           expect(rows.at(-3), shown).toMatch(/^\s*[─-]{10,}\s*$/u);
           // the way to stop the turn (the busy line's) and the tail of the answer are on the frame: the newest rows are kept
@@ -95,3 +97,34 @@ describe('the live region keeps the prompt block whole (alternate screen)', () =
     }
   }
 });
+
+for (const renderer of ['alt', 'inline'] as const) {
+  it.each(HOSTS)('shows all twelve answer lines at 80×24 on %s in ' + renderer, async (host) => {
+    const variant: Variant = { renderer, color: false, size: { cols: 80, rows: 24 } };
+    const m = host === 'chat' ? await mountHostedChat(variant) : mountStandaloneChat(variant);
+    try {
+      await m.settle();
+      m.store.appendUser('Visible previous message');
+      m.store.apply(event({ type: 'session:turn_started' }));
+      const lines = Array.from({ length: 12 }, (_, index) => 'row-' + String(index + 1) + '-end');
+      m.store.apply(
+        event({
+          type: 'agent:token',
+          nodeId: 'relavium-chat',
+          model: 'm',
+          token: lines.join('\n'),
+        }),
+      );
+      m.store.tick();
+      await m.until(() => m.text().includes('row-12-end'));
+      const frame = m.frame();
+      const shown = frame.join('\n');
+      for (const line of lines) expect(shown, shown).toContain(line);
+      expect(shown).toContain('Esc');
+      expect(frame.length, shown).toBeLessThan(24);
+      if (renderer === 'alt') expect(shown).toContain('Visible previous message');
+    } finally {
+      m.unmount();
+    }
+  });
+}

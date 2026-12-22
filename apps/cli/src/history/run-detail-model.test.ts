@@ -174,6 +174,36 @@ function rowOf(rows: readonly NodeRow[], nodeId: string): NodeRow {
 }
 
 describe('node cost: the source rules', () => {
+  it('includes cache once on each run and node, retaining net input and output', () => {
+    const call = settled(2, 'a', 1, { inputTokens: 100, outputTokens: 40 });
+    if (call.type !== 'cost:attempt_settled') throw new Error('wrong fixture');
+    const model = buildRunDetailModel({
+      run: runRecord({ totalCostMicrocents: 1 }),
+      steps: [stepRow('a')],
+      events: [
+        coverageStarted(0),
+        started(1, 'a'),
+        { ...call, cacheReadTokens: 20, cacheWriteTokens: 5 },
+        completed(3, 'a'),
+      ],
+    });
+    const text = '165 tokens · ↑100 ↓40 · 20 cache read · 5 cache write';
+    expect(model.header.tokensText).toBe(text);
+    expect(rowOf(model.rows, 'a').tokens.text).toBe(text);
+    const oneSide = buildRunDetailModel({
+      run: runRecord({ totalCostMicrocents: 1 }),
+      steps: [stepRow('a')],
+      events: [
+        coverageStarted(0),
+        started(1, 'a'),
+        { ...call, cacheReadTokens: 20 },
+        completed(3, 'a'),
+      ],
+    });
+    expect(oneSide.header.tokensText).toBe('160 tokens · ↑100 ↓40 · 20 cache read');
+    expect(model.header.costText).toBe('Est. $0.00000001');
+  });
+
   it('sums a node`s cost:attempt_settled rows and says the source is the attempts (exact, not approximate)', () => {
     const model = buildRunDetailModel({
       run: runRecord({ totalCostMicrocents: 7_500_000 }),
@@ -188,7 +218,7 @@ describe('node cost: the source rules', () => {
     });
     const cost = rowOf(model.rows, 'a').cost;
     expect(cost).toMatchObject({ source: 'attempts', microcents: 7_500_000, approximate: false });
-    expect(cost.text).toBe('$0.0750');
+    expect(cost.text).toBe('Est. $0.0750');
   });
 
   it('falls back to the step row`s boundary cost, marked approximate, when a node has no attempt rows', () => {
@@ -199,7 +229,7 @@ describe('node cost: the source rules', () => {
     });
     const cost = rowOf(model.rows, 'media').cost;
     expect(cost).toMatchObject({ source: 'boundary', microcents: 4_000_000, approximate: true });
-    expect(cost.text).toBe('~$0.0400');
+    expect(cost.text).toBe('Est. $0.0400');
   });
 
   it('reads a node`s boundary cost as the largest row, never the sum (each row holds the node-wide figure)', () => {
@@ -230,7 +260,7 @@ describe('node cost: the source rules', () => {
     });
     const cost = rowOf(model.rows, 'a').cost;
     expect(cost).toMatchObject({ source: 'boundary', microcents: 4_000_000, approximate: true });
-    expect(cost.text).toBe('~$0.0400');
+    expect(cost.text).toBe('Est. $0.0400');
     expect(model.unattributedMicrocents).toBe(0);
   });
 
@@ -249,7 +279,7 @@ describe('node cost: the source rules', () => {
     });
     const cost = rowOf(model.rows, 'a').cost;
     expect(cost).toMatchObject({ source: 'attempts', microcents: 3_000_000, approximate: false });
-    expect(cost.text).toBe('$0.0300');
+    expect(cost.text).toBe('Est. $0.0300');
     expect(cost.text.startsWith('~')).toBe(false);
     // Only the settled sum is attributed: the boundary figure is not added, and the rest is unattributed.
     expect(model.unattributedMicrocents).toBe(6_000_000);
@@ -283,32 +313,34 @@ describe('node cost: the source rules', () => {
         completed(4, 'a'),
       ],
     });
-    expect(rowOf(unpriced.rows, 'a').cost.text).toBe('$0.0500 known; price unknown for 1 call');
-    expect(unpriced.header.costText).toBe('$0.0500 known; price unknown for 1 call');
+    expect(rowOf(unpriced.rows, 'a').cost.text).toBe(
+      'Est. $0.0500 recorded · price unknown for 1 call',
+    );
+    expect(unpriced.header.costText).toBe('Est. $0.0500 recorded · price unknown for 1 call');
 
     const legacy = buildRunDetailModel({
       run: runRecord({ totalCostMicrocents: 5_000_000 }),
       steps: [stepRow('a')],
       events: [started(1, 'a'), settled(2, 'a', 5_000_000), completed(3, 'a')],
     });
-    expect(rowOf(legacy.rows, 'a').cost.text).toBe('$0.0500 known; usage unverified');
+    expect(rowOf(legacy.rows, 'a').cost.text).toBe('Est. $0.0500 recorded · usage unverified');
   });
 
-  it('shows a verified, fully priced zero as free and an unverified zero as a qualified amount', () => {
+  it('labels an observed zero as an estimate and omits an unverified zero', () => {
     const verified = buildRunDetailModel({
       run: runRecord(),
       steps: [],
       events: [coverageStarted(0)],
     });
-    expect(verified.header.costText).toBe('free');
+    expect(verified.header.costText).toBe('Est. $0.0000');
     const unverified = buildRunDetailModel({ run: runRecord(), steps: [], events: [] });
-    expect(unverified.header.costText).toBe('$0.0000 known; usage unverified');
+    expect(unverified.header.costText).toBe('usage unverified');
   });
 
   it('qualifies the run total by a usage invocation that never settled', () => {
     const model = buildRunDetailModel({
-      run: runRecord({ totalCostMicrocents: 5_000_000 }),
-      steps: [stepRow('a')],
+      run: runRecord({ totalCostMicrocents: 5_000_000, totalInputTokens: 0, totalOutputTokens: 0 }),
+      steps: [stepRow('a', { inputTokens: 0, outputTokens: 0 })],
       events: [
         coverageStarted(0),
         started(1, 'a'),
@@ -322,7 +354,9 @@ describe('node cost: the source rules', () => {
         completed(3, 'a'),
       ],
     });
-    expect(model.header.costText).toBe('$0.0500 known; 1 usage pending');
+    expect(model.header.costText).toBe('Est. $0.0500 recorded · 1 usage pending');
+    expect(model.header.tokensText).toBe('Usage pending');
+    expect(rowOf(model.rows, 'a').tokens.text).toBe('Usage pending');
   });
 
   it('degrades a contradictory accounting log to unverified instead of throwing out of a display model', () => {
@@ -339,7 +373,7 @@ describe('node cost: the source rules', () => {
       steps: [],
       events: [coverageStarted(0), pending(1), pending(2)],
     });
-    expect(model.header.costText).toBe('$0.0500 known; usage unverified');
+    expect(model.header.costText).toBe('Est. $0.0500 recorded · usage unverified');
   });
 });
 
@@ -933,7 +967,7 @@ describe('unattributed cost', () => {
       events,
     });
     expect(model.unattributedMicrocents).toBe(5_000_000);
-    expect(model.unattributedRow).toEqual({ label: 'unattributed', text: '$0.0500' });
+    expect(model.unattributedRow).toEqual({ label: 'unattributed', text: 'Est. $0.0500' });
   });
 
   it('qualifies the row by the run`s coverage as the header does: the plain figure when it is complete, `known; usage unverified` when it is not', () => {
@@ -942,8 +976,8 @@ describe('unattributed cost', () => {
       steps,
       events,
     });
-    expect(complete.unattributedRow?.text).toBe('$0.0500');
-    expect(complete.header.costText).toBe('$0.1000');
+    expect(complete.unattributedRow?.text).toBe('Est. $0.0500');
+    expect(complete.header.costText).toBe('Est. $0.1000');
     // The same log without its `cost:coverage_started` is an unverified history: no figure is shown bare.
     const unverified = buildRunDetailModel({
       run: runRecord({ totalCostMicrocents: 10_000_000 }),
@@ -951,8 +985,8 @@ describe('unattributed cost', () => {
       events: events.slice(1),
     });
     expect(unverified.unattributedMicrocents).toBe(5_000_000);
-    expect(unverified.unattributedRow?.text).toBe('$0.0500 known; usage unverified');
-    expect(unverified.header.costText).toBe('$0.1000 known; usage unverified');
+    expect(unverified.unattributedRow?.text).toBe('Est. $0.0500 recorded · usage unverified');
+    expect(unverified.header.costText).toBe('Est. $0.1000 recorded · usage unverified');
   });
 
   it('says how many calls had no price, as the header does, since the residual of the run total is as known as the total', () => {
@@ -961,8 +995,8 @@ describe('unattributed cost', () => {
       steps,
       events: [...events, settled(8, 'c', 0, { priced: false })],
     });
-    expect(model.unattributedRow?.text).toBe('$0.0500 known; price unknown for 1 call');
-    expect(model.header.costText).toBe('$0.1000 known; price unknown for 1 call');
+    expect(model.unattributedRow?.text).toBe('Est. $0.0500 recorded · price unknown for 1 call');
+    expect(model.header.costText).toBe('Est. $0.1000 recorded · price unknown for 1 call');
   });
 
   it('clamps at zero and shows no row when the nodes already account for more than the run total', () => {
@@ -1417,7 +1451,7 @@ describe('the header', () => {
       tokens: { input: 10, output: 5 },
       tokensText: '↑10 ↓5',
       totalCostMicrocents: 5_000_000,
-      costText: '$0.0500',
+      costText: 'Est. $0.0500',
     });
   });
 

@@ -95,6 +95,7 @@ describe('Home configured starting modes and frozen clear binding', () => {
 
       f.writeMode('plan');
       f.command('/clear');
+      await f.confirmDiscard();
       const cleared = await f.ready(first);
       expect(cleared.sessionId).not.toBe(first.sessionId);
       expect(f.publications[1]?.mode).toBe('plan');
@@ -162,6 +163,7 @@ describe('Home configured starting modes and frozen clear binding', () => {
         expect(f.restored[0]?.built.agent).toEqual(agent);
         f.writeMode('accept-edits');
         f.command('/clear');
+        await f.confirmDiscard();
         const cleared = await f.ready(resumed);
         expect(cleared.sessionId).not.toBe('saved-frozen');
         expect(f.freshOptions[0]?.agent).toBe(f.restored[0]?.built.agent);
@@ -200,6 +202,7 @@ describe('Home configured starting modes and frozen clear binding', () => {
       ).not.toThrow();
       f.writeMode('plan');
       f.command('/clear');
+      await f.confirmDiscard();
       await vi.waitFor(() => expect(f.props.controller.getSnapshot().submitBusy).toBe(false));
       expect(f.props.controller.getSnapshot().session).toBe(prior);
       expect(f.freshOptions[1]?.startingMode?.mode).toBe('plan');
@@ -295,6 +298,7 @@ describe('Home hint acknowledgement through actual measured Ink output', () => {
         expect(f.hintRecorded()).toBe(true);
         expect(f.firstFrames.get(first)).toContain('ask mode');
         f.command('/clear');
+        await f.confirmDiscard();
         const fresh = await f.ready(first);
         expect(
           fresh.store
@@ -323,6 +327,7 @@ describe('Home hint acknowledgement through actual measured Ink output', () => {
       await vi.waitFor(() => expect(f.stdout.frames.some(fullHint)).toBe(true));
       expect(f.hintRecorded()).toBe(false);
       f.command('/clear');
+      await f.confirmDiscard();
       await f.ready(first);
       expect(f.hintRecorded()).toBe(true);
     } finally {

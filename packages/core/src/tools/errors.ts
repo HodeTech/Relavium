@@ -20,6 +20,12 @@ export { ToolDispatchError } from './dispatch-error.js';
 export type { ToolErrorCode } from './dispatch-error.js';
 import { ToolDispatchError } from './dispatch-error.js';
 
+/** A safe model-facing validation result, caught only before workflow approval and effect admission. */
+export class WorkflowPreparationRefusal extends RelaviumError {
+  override readonly name = 'WorkflowPreparationRefusal';
+  readonly code = 'workflow_preparation_refused';
+}
+
 /** The id was not an exact registry match. The message lists the available ids (names, not secrets). */
 export class UnknownToolError extends ToolDispatchError {
   readonly code = 'unknown_tool';
@@ -97,6 +103,8 @@ export class ToolDeniedByUserError extends ToolDispatchError {
   readonly steer: 'file_ops_use_typed_tools' | undefined;
   /** `true` when no person could answer and the host named the action it refused: the model's text then carries {@link explanation} (ADR-0174 §3.5). */
   readonly unattendedStop: boolean;
+  /** A required command isolation route was unavailable, or inspection could not verify the launch. */
+  readonly isolationBlocked: boolean | 'inspection';
   /** `true` when the engine refused a repeat of an invocation the user already declined this turn (ADR-0117 §3). */
   readonly repeated: boolean;
 
@@ -110,6 +118,7 @@ export class ToolDeniedByUserError extends ToolDispatchError {
       readonly networkStop?: 'search_limit' | 'search_stopped' | 'page_limit' | 'page_access';
       readonly steer?: 'file_ops_use_typed_tools';
       readonly unattendedStop?: boolean;
+      readonly isolationBlocked?: boolean | 'inspection';
       readonly repeated?: boolean;
       /**
        * Keep this refusal fatal even though a decision made it: a consent AUTHORITY that was revoked mid-turn
@@ -128,6 +137,7 @@ export class ToolDeniedByUserError extends ToolDispatchError {
     this.networkStop = detail?.networkStop;
     this.steer = detail?.steer;
     this.unattendedStop = detail?.unattendedStop === true;
+    this.isolationBlocked = detail?.isolationBlocked ?? false;
     this.repeated = detail?.repeated === true;
   }
 }
@@ -135,6 +145,24 @@ export type ToolApprovalDenyReason =
   | 'user_rejected' // the user (or the host's mode policy) rejected the interactive approval prompt
   | 'no_approval_hook' // fail-closed: the approval regime was active for a governed tool but no confirm hook was wired
   | 'approval_error'; // fail-closed: the confirm hook itself threw (a non-abort fault), so consent could not be obtained
+
+/** A related action was refused or its outcome is unresolved (ADR-0247).
+ * This call never reached preparation. Its arguments stay out of corrections. */
+export class ToolChoicePausedError extends ToolDispatchError {
+  readonly code = 'tool_denied';
+  readonly runErrorCode: ErrorCode = 'tool_denied';
+  readonly retryable = false;
+
+  constructor(toolId: ToolId) {
+    super(
+      'Commands and attached tools are paused after a refusal or uncertain result. Stop this action. Explain what is known and wait for a new instruction.',
+      toolId,
+      undefined,
+      true,
+    );
+    this.name = 'ToolChoicePausedError';
+  }
+}
 
 /** The effective argument set failed the tool's validator or the secret-taint check. Field names only. */
 export class ToolArgsInvalidError extends ToolDispatchError {
@@ -306,6 +334,7 @@ export class ToolCommandStoppedError extends ToolDispatchError {
   readonly limitSeconds: number | undefined;
   readonly managedProgress: ManagedCommandProgress | undefined;
   readonly managed: boolean;
+  readonly offline: 'not-sent' | 'unconfirmed' | 'retired' | 'install-failed' | undefined;
 
   constructor(
     toolId: ToolId | undefined,
@@ -315,29 +344,42 @@ export class ToolCommandStoppedError extends ToolDispatchError {
       readonly limitSeconds?: number;
       readonly managedProgress?: ManagedCommandProgress;
       readonly managed?: boolean;
+      readonly offline?: 'not-sent' | 'unconfirmed' | 'retired' | 'install-failed';
     } = {},
     cause?: unknown,
   ) {
+    const failureMessage = () => {
+      if (kind === 'timed_out')
+        return `the command did not finish within ${String(detail.limitSeconds ?? 0)} s and was stopped`;
+      if (kind === 'unverified') {
+        const offlineFailure = () => {
+          if (detail.offline === 'install-failed')
+            return 'Private install failed. Command not started. Check local engine cleanup.';
+          if (detail.offline === 'not-sent')
+            return 'Offline command not sent. Check the local engine for unfinished cleanup.';
+          if (detail.offline === 'retired')
+            return 'Offline environment removed. Command outcome unverified.';
+          return 'Offline execution and cleanup need verification. Check the local engine.';
+        };
+        if (detail.offline && !detail.managedProgress) return offlineFailure();
+        if (detail.managedProgress === undefined)
+          return 'the command ran under OS confinement and its outcome could not be verified';
+        return [
+          `The confined command exited with code ${String(detail.managedProgress.exitCode)}.`,
+          `Confirmed file writes ${String(detail.managedProgress.confirmedWrites)}.`,
+          ...(detail.managedProgress.publication === 'complete'
+            ? []
+            : ['Workspace publication needs verification.']),
+          ...(detail.managedProgress.cleanup === 'released'
+            ? []
+            : ['Workspace cleanup needs verification.']),
+          ...(detail.managedProgress.pendingWrite ? ['One later write needs verification.'] : []),
+        ].join(' ');
+      }
+      return 'the command could not be started';
+    };
     super(
-      kind === 'timed_out'
-        ? `the command did not finish within ${String(detail.limitSeconds ?? 0)} s and was stopped`
-        : kind === 'unverified'
-          ? detail.managedProgress === undefined
-            ? 'the command ran under OS confinement and its outcome could not be verified'
-            : [
-                `The confined command exited with code ${String(detail.managedProgress.exitCode)}.`,
-                `Confirmed file writes ${String(detail.managedProgress.confirmedWrites)}.`,
-                ...(detail.managedProgress.publication === 'complete'
-                  ? []
-                  : ['Workspace publication needs verification.']),
-                ...(detail.managedProgress.cleanup === 'released'
-                  ? []
-                  : ['Workspace cleanup needs verification.']),
-                ...(detail.managedProgress.pendingWrite
-                  ? ['One later write needs verification.']
-                  : []),
-              ].join(' ')
-          : 'the command could not be started',
+      failureMessage(),
       toolId,
       cause,
       detail.managed !== true && detail.managedProgress === undefined,
@@ -345,6 +387,7 @@ export class ToolCommandStoppedError extends ToolDispatchError {
     this.code = kind;
     this.output = detail.output ?? '';
     this.limitSeconds = detail.limitSeconds;
+    this.offline = detail.offline;
     this.managedProgress = detail.managedProgress;
     this.managed = detail.managed === true || detail.managedProgress !== undefined;
     this.runErrorCode = this.needsManagedAttention ? 'effect_needs_attention' : 'tool_failed';
@@ -365,6 +408,7 @@ export class ToolCommandStoppedError extends ToolDispatchError {
       ...(this.limitSeconds === undefined ? {} : { limitSeconds: this.limitSeconds }),
       ...(this.managedProgress === undefined ? {} : { managedProgress: this.managedProgress }),
       ...(this.managed ? { managed: true } : {}),
+      ...(this.offline ? { offline: this.offline } : {}),
     });
   }
 }
@@ -381,7 +425,10 @@ export class ToolCancelledError extends ToolDispatchError {
   constructor(
     toolId: ToolId | undefined,
     cause?: unknown,
-    readonly managedCommandAttention?: { readonly progress?: ManagedCommandProgress },
+    readonly managedCommandAttention?: {
+      readonly progress?: ManagedCommandProgress;
+      readonly offline?: 'not-sent' | 'unconfirmed' | 'retired' | 'install-failed';
+    },
   ) {
     super(
       toolId === undefined ? 'tool dispatch cancelled' : `tool \`${toolId}\` cancelled`,
@@ -394,6 +441,7 @@ export class ToolCancelledError extends ToolDispatchError {
 
 /** Correctable only at a registry boundary that can prove the effect never started. */
 export type ToolPreparationReason =
+  | 'missing_parent'
   | 'read_required'
   | 'stale_file'
   | 'match_not_found'
@@ -415,23 +463,25 @@ export class ToolPreparationError extends RelaviumError {
     readonly reason: ToolPreparationReason,
     options?: ErrorOptions,
   ) {
-    super(
-      reason === 'undo_capture_failed'
-        ? 'The operation was not applied: its undo copy could not be kept.'
-        : reason === 'confinement_start_failed'
-          ? 'The command was not run: OS confinement could not start.'
-          : reason === 'confinement_start_cancelled'
-            ? 'The command was cancelled before it ran.'
-            : reason === 'confinement_release_declined'
-              ? 'The command was denied by the user before it ran.'
-              : reason === 'confinement_release_preparation_failed'
-                ? 'The approved command could not be prepared to run outside OS confinement.'
-                : reason === 'structural_in_use'
-                  ? 'The filesystem refused the operation because the target is in use or access is restricted.'
-                  : reason === 'structural_unavailable'
-                    ? 'The filesystem does not support this checked operation.'
-                    : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
-      options,
-    );
+    const writeMessage = () => {
+      if (reason === 'missing_parent')
+        return 'The folder is missing. To create it with the file, set createDirs to true.';
+      if (reason === 'undo_capture_failed')
+        return 'The operation was not applied: its undo copy could not be kept.';
+      if (reason === 'confinement_start_failed')
+        return 'The command was not run: OS confinement could not start.';
+      if (reason === 'confinement_start_cancelled')
+        return 'The command was cancelled before it ran.';
+      if (reason === 'confinement_release_declined')
+        return 'The command was denied by the user before it ran.';
+      if (reason === 'confinement_release_preparation_failed')
+        return 'The approved command could not be prepared to run outside OS confinement.';
+      if (reason === 'structural_in_use')
+        return 'The filesystem refused the operation because the target is in use or access is restricted.';
+      if (reason === 'structural_unavailable')
+        return 'The filesystem does not support this checked operation.';
+      return `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`;
+    };
+    super(writeMessage(), options);
   }
 }

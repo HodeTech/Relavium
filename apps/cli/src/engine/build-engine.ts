@@ -1,5 +1,9 @@
+import { CliError } from '../process/cli-error.js';
+import { incident, observeTurn, observeMcp } from '../diagnostics/source.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import {
+  type AdaptiveAttemptGuard,
+  type FsCapability,
   type AgentRunnerDeps,
   BUILTIN_TOOLS,
   createExpressionSandbox,
@@ -39,6 +43,13 @@ import { createProviderResolver, type ProviderResolver } from './providers.js';
 import { assembleToolEnv, type ToolEnvProfile } from './tool-host/assemble.js';
 
 interface BuildEngineBaseOptions {
+  readonly adaptive?: {
+    readonly attempts: AdaptiveAttemptGuard;
+    readonly projectRead: (relativePath: string) => boolean;
+    readonly restrict: (fs: FsCapability) => FsCapability;
+  };
+  /** ADR-0139 keeps the original NDJSON emission contract on shell commands. */
+  readonly includeAttemptEvidence?: boolean;
   /** A blocking inline workflow spends against the live parent chat as well as its own budget. */
   readonly parentPreEgress?: PreEgressHook;
   /**
@@ -98,6 +109,10 @@ interface BuildEngineBaseOptions {
    * `fs_scope`. The MCP arm is merged on top below.
    */
   readonly toolEnv?: {
+    readonly extraInstructionPaths?: readonly string[] | undefined;
+    readonly commandIsolation?:
+      | import('./tool-host/confinement/isolation.js').CommandIsolation
+      | undefined;
     /** Trusted operator home for private filesystem inventory; never workflow/model configuration. */
     readonly operatorHomeDir?: string;
     readonly workspaceDir: string;
@@ -179,7 +194,10 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
     options.toolEnv === undefined
       ? {}
       : assembleToolEnv({
+          ...(options.adaptive ? { projectRead: options.adaptive.projectRead } : {}),
           profile: options.toolProfile ?? RUN_TOOL_PROFILE,
+          extraInstructionPaths: options.toolEnv.extraInstructionPaths,
+          commandIsolation: options.toolEnv.commandIsolation,
           fsScopeTier: options.toolEnv.fsScopeTier,
           workspaceDir: options.toolEnv.workspaceDir,
           ...(options.toolEnv.operatorHomeDir === undefined
@@ -189,8 +207,17 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
             ? {}
             : { nativeProcesses: options.toolEnv.nativeProcesses }),
         }).host;
-  const toolHost: ToolHost =
-    options.mcp === undefined ? baseToolHost : { ...baseToolHost, mcp: options.mcp.capability };
+  let toolHost: ToolHost =
+    options.mcp === undefined
+      ? baseToolHost
+      : { ...baseToolHost, mcp: observeMcp(options.mcp.capability) };
+  if (options.adaptive) {
+    if (options.toolProfile !== 'chat-read-only' || !baseToolHost.fs || options.mcp)
+      throw new CliError('cli_internal', 'A project assignment requires the read-only host.');
+    // A project assignment receives only the reviewed filesystem reader.
+    // Merging the ordinary host here would grant process and Git access.
+    toolHost = { fs: options.adaptive.restrict(baseToolHost.fs) };
+  }
   const registry = createToolRegistry({ tools, host: toolHost });
 
   // The single host CAS (`host.mediaStore`) also backs the D8 failover re-materialization: resolve a durable
@@ -199,6 +226,8 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
   // `MediaStore.resolveForEgress` signature matches `ChainCapabilities['resolveForEgress']` exactly.
   const mediaStore = host.mediaStore;
   const agent: AgentRunnerDeps = {
+    ...observeTurn(),
+    ...(options.adaptive ? { adaptiveAttempt: options.adaptive.attempts } : {}),
     resolveProvider: providers.resolveProvider,
     ...(providers.bindMediaJobStatus === undefined
       ? {}
@@ -275,6 +304,7 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
   const parent = options.parentPreEgress;
   return new WorkflowEngine({
     host,
+    includeAttemptEvidence: options.includeAttemptEvidence ?? true,
     ...(options.maxTokensEstimate === undefined
       ? {}
       : { maxTokensEstimate: options.maxTokensEstimate }),
@@ -306,7 +336,10 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
     // ADR-0071 §K7: a workflow turn ran on a model we could not price, so `budget.max_cost_microcents` did not
     // apply to it. `run.ts` routes this to stderr (never stdout — `--json`); `budget.strict_cost_cap` is the
     // block-instead option for a run that must not proceed unpriced.
-    ...(options.onUnpriced === undefined ? {} : { onUnpriced: options.onUnpriced }),
+    onUnpriced: (model, cap, modalities) => {
+      incident('budget_unpriced');
+      options.onUnpriced?.(model, cap, modalities);
+    },
     ...(options.onLegacyMediaJobHold === undefined
       ? {}
       : { onLegacyMediaJobHold: options.onLegacyMediaJobHold }),

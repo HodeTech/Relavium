@@ -324,3 +324,41 @@ it('preserves the packaged native inventory on official and custom connections',
     '9d2e90a587ee9912657fd40bdc0f8eb2184d5376941ba401e054fe9e9d5638c2',
   );
 });
+
+it('isolates the eight catalog context references from runtime limits and custom endpoints', () => {
+  const resolver = createProviderResolver({});
+  const input = {
+    roster: { definitions: bundledProviderDefinitions(), catalogProviderIds: new Set<string>() },
+    observations: [],
+    providerSlug: (id: string) => id,
+    presentation: 'picker' as const,
+    now: Date.parse('2026-12-19T09:00:00Z'),
+  };
+  const rows = projectPublishedBuiltInModels({
+    ...input,
+    endpointBaseIdentity: resolver.endpointBaseIdentity,
+  });
+  expect(
+    rows.filter((row) => row.catalogRouteId !== 'default').map((row) => row.modelId),
+  ).toContain('gpt-6.3-astra');
+  for (const row of rows)
+    expect(row.unverifiedWindow === true, row.modelId).toBe(row.catalogRouteId !== 'default');
+  expect(rows.find((row) => row.modelId === 'gpt-5.4-mini')?.contextWindowTokens).toBe(400_000);
+  const listed = rows.filter((entry) => entry.catalogContextReference !== undefined);
+  expect(listed).toHaveLength(8);
+  for (const entry of listed) {
+    expect(entry).toMatchObject({
+      provider: 'anthropic',
+      catalogRouteId: 'default',
+      catalogContextReference: 1_000_000,
+    });
+    expect(entry.contextWindowTokens).toBeUndefined();
+  }
+  for (const endpointBaseIdentity of [undefined, () => undefined, () => 'https://other.example']) {
+    expect(
+      projectPublishedBuiltInModels({ ...input, endpointBaseIdentity }).every(
+        (entry) => entry.catalogContextReference === undefined && entry.unverifiedWindow,
+      ),
+    ).toBe(true);
+  }
+});

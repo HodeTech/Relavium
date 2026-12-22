@@ -267,6 +267,10 @@ describe('relavium permissions list', () => {
     expect(permissionsListCommand(json.deps)).toBe(EXIT_CODES.success);
     expect(json.out()).toBe('');
     expect(json.err()).toContain('were not made with this installation');
+    expect(json.err()).toBe(run.err());
+    expect(
+      json.err().endsWith('`relavium permissions revoke --all` removes the file and the key.\n'),
+    ).toBe(true);
   });
 
   it('a locked keychain is a clean exit-2 refusal that says they have no effect, names the way out and leaks nothing', () => {
@@ -275,6 +279,17 @@ describe('relavium permissions list', () => {
     const failure = refusal(() => permissionsListCommand(deps().deps));
     expect(failure.exitCode).toBe(EXIT_CODES.invalidInvocation);
     expect(failure.message).toContain('keychain');
+    const json = refusal(() => permissionsListCommand(deps(project, true).deps));
+    expect(json.message).toBe(failure.message);
+    expect(json.message).toContain('to start over, which removes the file and clears the entry.');
+    const terminal = captureIo({ TERM: 'xterm' });
+    const interactive = refusal(() =>
+      permissionsListCommand({
+        ...deps().deps,
+        io: { ...terminal.io, stdinIsTty: true, stdoutIsTty: true },
+      }),
+    );
+    expect(interactive.message).toContain('every project');
     expect(failure.message).toContain('no effect');
     expect(failure.message).toContain('relavium permissions revoke --all');
   });
@@ -393,6 +408,38 @@ describe('relavium permissions revoke', () => {
     expect(failure.exitCode).toBe(EXIT_CODES.invalidInvocation);
     expect(listing(other)).toContain('1. git');
   });
+
+  it.each(['removed', 'absent', 'kept'] as const)(
+    'explains all-project cleanup before deletion and reports a %s key',
+    (state) => {
+      remembered(project, ['git', 'status']);
+      remembered(other, ['git', 'diff']);
+      if (state === 'absent') keychain.entries.clear();
+      if (state === 'kept') keychain.locked = true;
+      const captured = captureIo({ TERM: 'xterm' });
+      const run = deps(project, false, {
+        ...captured.io,
+        stdinIsTty: true,
+        stdoutIsTty: true,
+        writeErr: (line) => {
+          expect(existsSync(file())).toBe(true);
+          captured.io.writeErr(line);
+        },
+      });
+      expect(permissionsRevokeCommand({ all: true }, run.deps)).toBe(EXIT_CODES.success);
+      expect(captured.err()).toContain('for every project');
+      expect(captured.out()).toContain('for every project');
+      expect(captured.out()).toContain('Live tool, Web and MCP access stays unchanged.');
+      expect(captured.out()).toContain(
+        {
+          removed: 'Removed the verification key',
+          absent: 'No verification key',
+          kept: 'Could not confirm deletion',
+        }[state],
+      );
+      expect(existsSync(file())).toBe(false);
+    },
+  );
 
   it('--all removes the file for every project, says they have no effect, and says so honestly the second time', () => {
     remembered(project, ['npm', 'test']);

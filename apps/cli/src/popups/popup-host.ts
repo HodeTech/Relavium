@@ -134,6 +134,7 @@ import {
   APPROVAL_QUIET_MS,
   type ApprovalGuard,
 } from '../render/tui/tool-review-model.js';
+import { isBareEnter } from '../render/tui/chat-input.js';
 import { displayWidth } from '../render/tui/viewport.js';
 import {
   formFits,
@@ -154,6 +155,7 @@ import type { NotificationChannel, Schedule } from './notifications.js';
 import { unrefTimer } from './notifications.js';
 import { createOpeningGuard, POPUP_SELECT_SETTLE_MS, type OpeningGuard } from './opening-guard.js';
 import {
+  activityBoundary,
   answersALine,
   backOf,
   currentStep,
@@ -246,6 +248,10 @@ export interface PopupContext {
   readonly signal: AbortSignal;
   /** The step the popup is on now (or `undefined` once it is closed). */
   readonly stepIndex: () => number | undefined;
+  /** Also available to the covered Activity list while its child is open. */
+  readonly selectedRow?: () => PopupListRow | undefined;
+  /** Recheck both chat hosts' ordinary gate before leaving inspection for a draft action. */
+  readonly activityIdle?: () => boolean;
   readonly reportRead: () => boolean;
   readonly entryEdited: () => boolean;
   /**
@@ -273,7 +279,7 @@ export interface PopupContext {
    * One line for the host's notification channel, drawn in the popup's legend row. It belongs to THIS popup: it is discarded, shown or waiting,
    * when the popup closes (it speaks of the popup's keys), and nothing is said once it is closed.
    */
-  readonly notify: (text: string) => void;
+  readonly notify: (text: string, tone?: 'success') => void;
   /** Retire this popup's feedback when the action it describes has been superseded. */
   readonly discardNotices: () => void;
   /** A published change whose warning still matters after closing this popup or leaving Home. */
@@ -282,6 +288,7 @@ export interface PopupContext {
 
 /** What a command does with its popup's answers. Each runs inside the host's error boundary: one that throws closes the popup unanswered. */
 export interface PopupHandlers {
+  readonly previousWorkers?: (context: PopupContext) => void;
   readonly switchList?:
     | ((context: PopupContext, direction: -1 | 1, row: PopupListRow | undefined) => void)
     | undefined;
@@ -334,6 +341,10 @@ export interface PopupHostSnapshot {
 }
 
 export interface PopupHost {
+  /** Deliver a handoff failure after the opening popup has closed. */
+  readonly handoffFailed: (text: string) => void;
+  /** Swallow repeats of the closing Up or Attach Enter before the restored composer or queue can read them. */
+  readonly consumeActivityRepeat?: (key: PopupKey) => boolean;
   readonly subscribe: (listener: () => void) => () => void;
   readonly getSnapshot: () => PopupHostSnapshot;
   /**
@@ -541,11 +552,30 @@ const ENTRY_OVERFLOW_NOTICE = 'Text is too long. The previous entry was kept.';
 
 export function createPopupHost(options: PopupHostOptions): PopupHost {
   const now = options.now ?? (() => performance.now());
+  let returnKey: 'upArrow' | 'return' = 'upArrow';
+  let returnedAt: number | undefined;
+  function consumeActivityRepeat(key: PopupKey): boolean {
+    if (returnedAt === undefined) return false;
+    const at = now();
+    if (
+      !key[returnKey] ||
+      key.eventType === 'press' ||
+      (key.eventType === undefined && at - returnedAt >= APPROVAL_LOCKOUT_MS)
+    ) {
+      returnedAt = undefined;
+      return false;
+    }
+    returnedAt = key.eventType === 'release' ? undefined : at;
+    return true;
+  }
   const history = options.history ?? createChordHistory();
   const chord = createChordGuard({ now, history });
   const schedule = options.schedule ?? unrefTimer;
   const placement = options.placement;
   const channel = options.notifications;
+  // A declined export can still be queued when a new export reaches Done.
+  // Scope only those closing messages to the next export on this host.
+  const previousExport = {};
   const stack: FrameRecord[] = [];
   // Raw private input stays outside the observable frame. Navigation, cancellation
   // and submission erase the draft. A rejected paste cannot leave a valid prefix.
@@ -893,7 +923,8 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     const closing: PopupContext = {
       ...context,
       notify: (text) => {
-        if (telling) notify(text);
+        if (telling)
+          channel?.notify(text, record.frame.spec.id === 'export' ? previousExport : undefined);
       },
     };
     try {
@@ -952,6 +983,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     // key before it starts the lockout.
     rearm(record, opening);
     stack.push(record);
+    if (spec.id === 'export') channel?.discard(previousExport);
     publish();
     return { opened: true, runId: frame.runId, context: contextOf(frame.runId) };
   };
@@ -1060,6 +1092,9 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         const record = recordOf(runId);
         return record !== undefined && currentStep(record.frame).state.replaceEntry !== true;
       },
+      selectedRow: () => record && highlightedRow(record.frame),
+      activityIdle: () =>
+        recordOf(runId) !== undefined && gate !== undefined && gate() === undefined,
       reportRead: () => {
         const live = top();
         if (live?.frame.runId !== runId || live.readReport === undefined) return false;
@@ -1122,9 +1157,9 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         return push(spec, handlers);
       },
       // What a popup says is about it: it is discarded when the popup closes, and a popup that is already closed says nothing more.
-      notify: (text) => {
+      notify: (text, tone) => {
         const live = recordOf(runId);
-        if (live !== undefined) channel?.notifyFromPopup(text, live);
+        if (live !== undefined) channel?.notifyFromPopup(text, live, tone);
       },
       notifyHost: (text) => {
         if (recordOf(runId) !== undefined) notify(text);
@@ -1204,6 +1239,12 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     const apply = record.handlers.apply;
     const { runId } = record.frame;
     if (apply !== undefined) guarded(() => apply(contextOf(runId), values));
+    // A worker form that returns to a draft must never submit that draft
+    // with the same Enter, even on a reader without key event labels.
+    if (record.frame.spec.id.startsWith('activity-worker-') && stack.length === 0) {
+      returnKey = 'return';
+      returnedAt = now();
+    }
   };
 
   /** A control letter the fold read on the highlighted row: the step's command is told, unless the step is a line answered by `Enter`. */
@@ -1391,11 +1432,28 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     if (offered) tellRefused(record, 'typed');
   };
 
+  const modifiedWorkerEnter = (record: FrameRecord, input: string, key: PopupKey) =>
+    key.return && record.frame.spec.id.startsWith('activity-worker-') && !isBareEnter(input, key);
+  const pastedLine = (spec: ReturnType<typeof currentStep>['spec'], text: string) => {
+    if (spec.integerEntry === true)
+      return /^\d{1,32}$/u.test(text.trim()) ? text.trim() : 'Invalid input';
+    const clean = sanitizeInline(text);
+    return spec.textEntry === true ? clean : clean.replace(/\s+/gu, ' ').slice(0, PASTE_LIMIT);
+  };
+  const rejectChordPaste = (record: FrameRecord) => {
+    const offered = lineOffer(record) !== 'nothing';
+    disarm(record);
+    if (offered) tellRefused(record, 'typed');
+  };
   const host: PopupHost = {
+    handoffFailed: (text) => {
+      if (!disposed) notify(text);
+    },
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    consumeActivityRepeat,
     getSnapshot: () => snapshot,
     openForUser: (spec, handlers = {}, options = {}) => {
       if (disposed) return { opened: false, reason: 'closed' };
@@ -1418,7 +1476,23 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       // Every key a popup takes is the person's hand at the keyboard: a card that opens next sees it (one key history per host).
       const stamp = chord.stamp();
       chord.foreign(stamp);
+      if (modifiedWorkerEnter(record, input, key)) {
+        chord.resolved(stamp);
+        return true;
+      }
       const action = reducePopupKey(input, key, currentStep(record.frame).spec);
+      const boundary = stack.length === 1 ? activityBoundary(record.frame, input, key) : undefined;
+      if (boundary && !admitKey(record, action, stamp)) return true;
+      if (boundary === 'chat') {
+        returnKey = 'upArrow';
+        returnedAt = now();
+        closeTop(1, 'escape');
+        return true;
+      }
+      if (boundary === 'previous') {
+        guarded(() => record.handlers.previousWorkers?.(contextOf(record.frame.runId)));
+        return true;
+      }
       // A line's answer key on a step that is not its line answers nothing: a refused affirmative, which restarts the lockout, so a key held
       // through the step that arms a line cannot answer that line on its auto-repeat (its repeat and its release included). `Ctrl+Y` is one in
       // every popup; `Enter` in a popup that has a line answered by it (`answersALine`).
@@ -1441,7 +1515,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       lock.sync();
       return true;
     },
-    paste: (text) => {
+    paste: (pasted) => {
       const record = top();
       if (record === undefined || disposed) return false;
       const stamp = chord.stamp();
@@ -1450,28 +1524,30 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       record.typing = true;
       // A paste answers nothing: on a confirmation line it disarms it, seen or not (so it never has to be counted against an answer).
       if (onChordStep(record.frame)) {
-        const offered = lineOffer(record) !== 'nothing';
-        disarm(record);
-        if (offered) tellRefused(record, 'typed');
+        rejectChordPaste(record);
         return true;
       }
       // Typed text goes only into a text field (§3): a step with no filter takes no paste, and one that is not on screen takes none.
       const { spec } = currentStep(record.frame);
       if (spec.filter !== true) return true;
       if (visibility?.(snapshot) !== true || !record.guard.admits('type', stamp.now)) return true;
+      // A clipboard line terminator is not part of the path. Additional breaks
+      // and every other non-exact edit still reject the entire paste.
+      const text = spec.exactPaste ? pasted.replace(/\r?\n$/u, '') : pasted;
       if (editPrivate(record, { kind: 'append', text })) return true;
       if (spec.integerEntry !== true && spec.textEntry === true && text.length > TEXT_ENTRY_LIMIT) {
         notify(ENTRY_OVERFLOW_NOTICE);
         return true;
       }
-      const line =
-        spec.integerEntry === true
-          ? /^[0-9]{1,32}$/u.test(text.trim())
-            ? text.trim()
-            : 'Invalid input'
-          : spec.textEntry === true
-            ? sanitizeInline(text)
-            : sanitizeInline(text).replace(/\s+/gu, ' ').slice(0, PASTE_LIMIT);
+      const line = pastedLine(spec, text);
+      if (spec.exactPaste && line !== text) {
+        notify(
+          spec.entryLabel === 'Command'
+            ? 'Paste a single command without tabs or control characters.'
+            : 'Paste a single path without tabs or control characters.',
+        );
+        return true;
+      }
       const fold = foldPopupAction(record.frame, { kind: 'append', text: line }, 1);
       if (fold.kind === 'frame') {
         record.frame = fold.frame;
@@ -1511,6 +1587,11 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       beginLine(record);
       lock.sync();
       if (fitsTerminal) {
+        if (currentStep(record.frame).spec.chord?.disarmOnResize) {
+          disarm(record);
+          tellRefused(record, 'cut');
+          return;
+        }
         syncHold();
         return;
       }

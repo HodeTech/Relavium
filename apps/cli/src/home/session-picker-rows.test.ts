@@ -129,7 +129,7 @@ describe('a picker row folds the line and paragraph separators of every word of 
     },
   );
 
-  it('a separator becomes a space, so the words on either side stay apart', async () => {
+  it('a damaged title is hidden and separators in the other fields keep the words apart', async () => {
     const [titled] = await rowsOf(
       [
         {
@@ -142,7 +142,7 @@ describe('a picker row folds the line and paragraph separators of every word of 
       ],
       false,
     );
-    expect(titled?.label).toMatch(/^first second · /u);
+    expect(titled?.label).toMatch(/^Untitled — chat · /u);
     const [untitled] = await rowsOf(
       [
         {

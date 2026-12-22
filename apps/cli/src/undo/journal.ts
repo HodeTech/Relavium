@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import type { UndoCoverage } from '@relavium/core';
 
 import type { ResolvedUndoConfig } from '../config/resolve.js';
@@ -32,6 +33,10 @@ import {
 const INDEX = 'index.ndjson';
 const MIB = 1024 * 1024;
 const covered: UndoCoverage = Object.freeze({ state: 'covered' });
+
+function rethrowJournalFailure(cause: unknown): never {
+  throw classified('persistence_failed', cause);
+}
 
 type Uncovered = Extract<UndoCoverage, { state: 'uncovered' }>;
 
@@ -161,6 +166,7 @@ export class UndoJournal {
       }
       return ownership;
     } catch {
+      incident('storage_failed');
       this.#failed = true;
       if (ownership !== undefined) this.#ownership = ownership;
       return undefined;
@@ -197,6 +203,7 @@ export class UndoJournal {
         return missingCoverage('store_full');
       }
     } catch {
+      incident('storage_failed');
       return missingCoverage('store_unavailable');
     }
     return covered;
@@ -243,7 +250,7 @@ export class UndoJournal {
       if (record.t === 'told' && this.#index.reverts.get(record.id)?.told === true) return;
       if (record.t === 'notice' && this.#index.notice) return;
       await this.#appendBatch([record]);
-    });
+    }).catch(rethrowJournalFailure);
   }
 
   async reclaim(entry: UndoEntry): Promise<void> {
@@ -251,9 +258,14 @@ export class UndoJournal {
     const owner = this.#ownership;
     owner.assert();
     await unlinkUndoImage(owner.folder, entry.n);
+    this.#releaseCharge(owner, entry.pre.bytes);
+  }
+
+  #releaseCharge(owner: UndoOwnership, bytes: number): void {
     const { sessionId, config } = this.options;
-    if (changeUndoCharge(owner, sessionId, -entry.pre.bytes, config.maxStoreMb * MIB))
-      this.#liveBytes -= entry.pre.bytes;
+    if (changeUndoCharge(owner, sessionId, -bytes, config.maxStoreMb * MIB))
+      this.#liveBytes -= bytes;
+    else incident('cleanup_failed', { stage: 'cleanup' });
   }
 
   #serialize(write: () => Promise<void>): Promise<void> {
@@ -407,19 +419,11 @@ export class UndoJournal {
           await this.#append(record);
           if (record.t === 'void' && bytes !== undefined) {
             await unlinkUndoImage(owner.folder, entry.n);
-            if (
-              changeUndoCharge(
-                owner,
-                this.options.sessionId,
-                -count,
-                this.options.config.maxStoreMb * MIB,
-              )
-            )
-              this.#liveBytes -= count;
+            this.#releaseCharge(owner, count);
           }
         } catch {
           this.#failed = true;
-          throw new Error('The undo outcome needs inspection.');
+          throw classified('persistence_failed', new Error('The undo outcome needs inspection.'));
         } finally {
           this.#active = false;
         }
@@ -428,7 +432,9 @@ export class UndoJournal {
         entry,
         createdDirectory: (directory) => {
           if (!retain) return Promise.reject(new Error('Undo capture was already settled.'));
-          return this.#append({ t: 'directory', v: 1, n: entry.n, directory });
+          return this.#append({ t: 'directory', v: 1, n: entry.n, directory }).catch(
+            rethrowJournalFailure,
+          );
         },
         settle: (outcome) => finish({ ...outcome, t: 'settlement', v: 1, n: entry.n }),
         voidBeforeEffect: () => finish({ t: 'void', v: 1, n: entry.n }),
@@ -439,6 +445,7 @@ export class UndoJournal {
         },
       };
     } catch {
+      incident('persistence_failed');
       this.#failed = true;
       return missingCoverage('store_unavailable');
     } finally {

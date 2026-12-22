@@ -119,10 +119,14 @@ describe.each([true, false])('Home reports and minimum geometry alternate=%s', (
         h.input.push('\x1b[B');
         await vi.waitFor(() => expect(h.controller.getSnapshot().stripFocus?.id).toBe('saved-0'));
         h.resize(80, 24);
-        await vi.waitFor(() => expect(h.frame('REPORT_START')).toContain('Notice 1–'));
+        await vi.waitFor(() =>
+          expect(h.frame('REPORT_START')).toContain(color ? 'Notice 1–' : 'Notice 1-'),
+        );
         expect(h.frame('REPORT_START')).toContain(`${color ? '›' : '>'} Saved conversation 0`);
         // a saved conversation is focused, so `Enter` resumes it: the line promises only the command word
-        expect(h.frame('REPORT_START')).toContain('No provider key yet · /providers connects one');
+        expect(h.frame('REPORT_START')).toContain(
+          color ? 'No provider connected · /providers' : 'No provider connected | /providers',
+        );
         expect(h.frame('REPORT_START')).toContain('PgUp/PgDn');
         expect(h.frame('REPORT_START').split('\n').length).toBeLessThanOrEqual(24);
         // Coalesced page keys reduce against the live page, without submitting or moving Continue focus.
@@ -134,7 +138,9 @@ describe.each([true, false])('Home reports and minimum geometry alternate=%s', (
         const rerunStart = h.output.frames.length;
         await h.report();
         await vi.waitFor(() =>
-          expect(h.output.frames.slice(rerunStart).join('')).toContain('Notice 1–'),
+          expect(h.output.frames.slice(rerunStart).join('')).toContain(
+            color ? 'Notice 1–' : 'Notice 1-',
+          ),
         );
         h.resize(120, 60);
         await vi.waitFor(() => expect(h.frame('REPORT_START')).toContain('FINAL_RECOVERY_REMEDY'));
@@ -155,7 +161,7 @@ describe.each([true, false])('Home reports and minimum geometry alternate=%s', (
       // Enter arrives before React can paint the resize: admission must read actual geometry.
       h.resize(40, 24);
       h.input.push('\r');
-      await vi.waitFor(() => expect(h.frame('Terminal too small')).not.toBe(''));
+      await vi.waitFor(() => expect(h.frame('Enlarge to 80x24')).not.toBe(''));
       h.input.push('\x1b[200~HIDDEN PASTED PROMPT\x1b[201~\r');
       await new Promise<void>((resolve) => setTimeout(resolve, 40));
       expect(h.resumeChat).not.toHaveBeenCalled();
@@ -166,7 +172,7 @@ describe.each([true, false])('Home reports and minimum geometry alternate=%s', (
       // `Esc` went back up to the landing (MVP-11 unit 7)
       expect(h.controller.getSnapshot().homePage).toBe('start');
       h.resize(80, 24);
-      await vi.waitFor(() => expect(h.frame('need you')).not.toContain('Terminal too small'));
+      await vi.waitFor(() => expect(h.frame('need you')).not.toContain('Enlarge to 80x24'));
       h.input.push('\x1b[B');
       await vi.waitFor(() => expect(h.controller.getSnapshot().stripFocus?.id).toBe('saved-0'));
       h.input.push('\r');
@@ -187,8 +193,8 @@ describe.each([true, false])('Home reports and minimum geometry alternate=%s', (
         expect(h.controller.getSnapshot().palette?.state.query).toBe('resume'),
       );
       h.resize(40, 24);
-      await vi.waitFor(() => expect(h.frame('Terminal too small')).not.toBe(''));
-      expect(h.frame('Terminal too small')).not.toContain('/resume');
+      await vi.waitFor(() => expect(h.frame('Enlarge to 80x24')).not.toBe(''));
+      expect(h.frame('Enlarge to 80x24')).not.toContain('/resume');
       h.input.push('\r');
       await new Promise<void>((resolve) => setTimeout(resolve, 30));
       expect(h.pickSession).not.toHaveBeenCalled();

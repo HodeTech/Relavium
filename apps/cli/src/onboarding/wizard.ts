@@ -30,7 +30,9 @@ import {
   FIRST_RUN_NOTE_TITLE,
   KEY_REQUIRED_TEXT,
   SAVED_UNCONFIRMED,
+  SETUP_INLINE_HINT,
   SETUP_NEXT_STEP,
+  STANDALONE_SAMPLE,
   STARTER_SAVING_TEXT,
   UNKNOWN_KEY_HOST,
   keyCheckText,
@@ -47,7 +49,7 @@ import type { SessionWorkOwner } from '../chat/session-work-owner.js';
  * variable (the key is **NEVER** written to disk), then choose the provider's starter model as the default.
  *
  * It runs on the host's native prompt channel ({@link runNativeSetup}). On the Home its steps are the steps of the `/providers` popup
- * (`native.stages`, ADR-0148 §1, ADR-0146 §6): `Provider · Key · Done`; `Esc` on the first step skips (its legend says `Esc skip for now`), `Esc`
+ * (`native.stages`, ADR-0148 §1, ADR-0146 §6): `Provider · Key · Done`; `Esc` on the first step skips (its legend says `Esc skip setup`), `Esc`
  * steps back from the key, from the key's check (which it aborts, O6) and from the choices after a failed check, `Ctrl+C` leaves, and the result
  * is a persistent Done step. In a stand-alone chat's pre-chat mount, which has
  * no popup slot, they are the card they always were, and the result is the card's last note. (The `@clack/prompts` path it once had was the
@@ -98,7 +100,7 @@ export interface SetupStages {
   /**
    * The key prompt itself where its `Esc` is not the key step's step back to the provider: on the automatic first run whose FIRST prompt it
    * is (a custom endpoint refused the environment key, so the setup asks for a key at once), its step back is the skip and its legend says so
-   * (`Esc skip for now`). Absent ⇒ {@link key}. The check and the choices after a failed check are always {@link key}'s.
+   * (`Esc skip setup`). Absent ⇒ {@link key}. The check and the choices after a failed check are always {@link key}'s.
    */
   readonly keyPrompt?: SetupPrompts;
   readonly done: (done: FramedDone) => Promise<void>;
@@ -313,7 +315,7 @@ function nativeSetupRemedy(surface: SetupSurface | undefined): string {
 
 /**
  * The first-run sentence (only on a genuine first run: no usable source before this setup). It says why the setup is there and nothing the
- * popup's title (`Connect a provider`) says; where the key is kept is said once, by the key step, where the key is pasted (OB-5).
+ * popup's title (`Get started` when a sample is available) says; where the key is kept is said once, by the key step, where the key is pasted (OB-5).
  */
 export const FIRST_RUN_SENTENCE = 'A model provider is needed to start chatting.';
 
@@ -391,7 +393,10 @@ async function runNative(
  */
 function noteProviderStep(run: NativeRun): void {
   if (run.native.selectStarterDefault !== false)
-    run.native.flow.note(FIRST_RUN_SENTENCE, FIRST_RUN_NOTE_TITLE);
+    run.native.flow.note(
+      run.native.surface === 'standalone-chat' ? STANDALONE_SAMPLE : FIRST_RUN_SENTENCE,
+      FIRST_RUN_NOTE_TITLE,
+    );
   else if (run.native.stages !== undefined) run.native.flow.note('');
 }
 
@@ -821,12 +826,12 @@ const STARTER_WORDS: Record<
 > = {
   saved: (starterModel) => ({
     card: `Your default model is ${starterModel}.`,
-    done: [SETUP_NEXT_STEP],
+    done: [SETUP_INLINE_HINT, SETUP_NEXT_STEP],
     named: true,
   }),
   unconfirmed: (starterModel) => ({
     card: `Your default model is ${starterModel}; crash durability could not be confirmed.`,
-    done: [SAVED_UNCONFIRMED, SETUP_NEXT_STEP],
+    done: [SAVED_UNCONFIRMED, SETUP_INLINE_HINT, SETUP_NEXT_STEP],
     named: true,
   }),
   ephemeral: (starterModel, model) => ({

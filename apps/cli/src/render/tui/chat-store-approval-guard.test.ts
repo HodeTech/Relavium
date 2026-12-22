@@ -971,10 +971,81 @@ describe('the session-wide Ctrl+G is asked with Ctrl+G and granted only by Enter
     r.show();
     at(time);
     r.chord('g');
+    r.show();
   };
   const enter = (r: Rig): string => r.key('', ENTER);
   /** Where the first `Ctrl+G` of a default `ask` lands on the case's clock. */
   const ASKED_AT = APPROVAL_SETTLE_MS;
+
+  it.each(['card', 'full'])(
+    'waits for the scope frame in the %s view before confirming',
+    async (view) => {
+      const r = rig();
+      r.open('card');
+      r.show();
+      if (view === 'full') {
+        r.key('v');
+        r.show();
+      }
+      at(1000);
+      const original = r.store.getSnapshot().review;
+      r.chord('g');
+      expect(r.store.getSnapshot().alwaysConfirm).toBe(true);
+      if (original) r.store.acknowledgeReviewFrame(original, toolReviewPage(original, 80, 24));
+      at(2000);
+      enter(r);
+      expect(r.pending()).toBe(true);
+      expect(r.note()).toBe(CARD_ENTER_NOTE);
+      r.show();
+      at(4000);
+      r.chord('g');
+      expect(r.store.getSnapshot().alwaysConfirm).toBe(true);
+      expect(r.note()).toBe('');
+      at(5000);
+      r.show();
+      at(5000 + APPROVAL_CONFIRM_MIN_MS - 1);
+      enter(r);
+      expect(r.pending()).toBe(true);
+      r.show();
+      at(8000);
+      r.chord('g');
+      at(9000);
+      r.show();
+      at(9000 + APPROVAL_CONFIRM_MIN_MS);
+      enter(r);
+      expect(await settled(r)).toEqual([{ outcome: 'approve', scope: 'always' }]);
+    },
+  );
+
+  it.each(['card', 'full'])('requires a plain Enter for a grant on %s', async (view) => {
+    for (const modified of [
+      { shift: true },
+      { super: true },
+      { hyper: true },
+      { ctrl: true },
+      { meta: true },
+      { chunk: 'extra' },
+    ]) {
+      const r = rig();
+      r.open('card');
+      r.show();
+      if (view === 'full') {
+        r.key('v');
+        r.show();
+      }
+      vi.advanceTimersByTime(1000);
+      r.chord('g');
+      r.show();
+      expect(r.store.getSnapshot().alwaysConfirm).toBe(true);
+      vi.advanceTimersByTime(1100);
+      r.key(modified.chunk ?? '', { return: true, ...modified });
+      expect(r.pending()).toBe(true);
+      expect(r.store.getSnapshot().alwaysConfirm).toBe(false);
+      vi.advanceTimersByTime(1500);
+      enter(r);
+      expect(await settled(r)).toEqual([]);
+    }
+  });
 
   it('the first Ctrl+G resolves nothing and asks; Enter grants always', async () => {
     const r = rig();
@@ -1078,10 +1149,28 @@ describe('the session-wide Ctrl+G is asked with Ctrl+G and granted only by Enter
     late.show();
     at(ASKED_AT + APPROVAL_CONFIRM_MAX_MS + 100);
     late.chord('g');
+    late.show();
     expect(late.store.getSnapshot().alwaysConfirm, 'it is a new first press').toBe(true);
     at(ASKED_AT + APPROVAL_CONFIRM_MAX_MS + 100 + APPROVAL_CONFIRM_MIN_MS);
     enter(late);
     expect(await settled(late)).toEqual([{ outcome: 'approve', scope: 'always' }]);
+  });
+
+  it('expires an available choice exactly once when motion is off', () => {
+    const r = rig();
+    ask(r);
+    let paints = 0;
+    r.store.subscribe(() => {
+      paints += 1;
+    });
+    at(ASKED_AT + APPROVAL_CONFIRM_MAX_MS);
+    r.store.tick(false);
+    expect(paints).toBe(0);
+    at(ASKED_AT + APPROVAL_CONFIRM_MAX_MS + 1);
+    r.store.tick(false);
+    r.store.tick(false);
+    expect(paints).toBe(1);
+    expect(r.store.getSnapshot().alwaysConfirm).toBe(false);
   });
 
   it('the question lapses on the card after 5 s (the next repaint no longer shows it)', () => {
@@ -1186,6 +1275,7 @@ describe('the session-wide Ctrl+G is asked with Ctrl+G and granted only by Enter
     r.show();
     at(ASKED_AT + 600 + APPROVAL_SETTLE_MS + APPROVAL_TYPEAHEAD_MS);
     r.chord('g');
+    r.show();
     expect(r.answers, 'the first press after coming back only asks').toEqual([]);
     expect(r.store.getSnapshot().alwaysConfirm).toBe(true);
     at(ASKED_AT + 600 + APPROVAL_SETTLE_MS + APPROVAL_TYPEAHEAD_MS + APPROVAL_CONFIRM_MIN_MS);
@@ -1243,6 +1333,7 @@ describe('the session-wide Ctrl+G is asked with Ctrl+G and granted only by Enter
     r.show();
     at(APPROVAL_SETTLE_MS);
     r.chord('g');
+    r.show();
     expect(r.store.getSnapshot().alwaysConfirm).toBe(true);
     at(APPROVAL_SETTLE_MS + 1000);
     enter(r);
@@ -1291,6 +1382,7 @@ describe('the session-wide Ctrl+G is asked with Ctrl+G and granted only by Enter
       r.show();
       at(APPROVAL_SETTLE_MS);
       r.chord('g'); // the question is open ...
+      r.show();
       at(APPROVAL_SETTLE_MS + 100);
       r.chord('r'); // ... Ctrl+R opens the reason box and cancels it
       r.show();
@@ -1339,6 +1431,7 @@ describe('the session-wide Ctrl+G is asked with Ctrl+G and granted only by Enter
       r.show();
       at(1000);
       r.chord('g');
+      r.show();
       expect(r.store.getSnapshot().alwaysConfirm).toBe(true);
       at(1000 + APPROVAL_CONFIRM_MIN_MS);
       enter(r);
@@ -2114,6 +2207,7 @@ describe('the guards read the monotonic clock, not the wall clock (G3)', () => {
     stepped.show();
     at(APPROVAL_SETTLE_MS);
     stepped.chord('g');
+    stepped.show();
     vi.setSystemTime(Date.now() - HOUR);
     at(APPROVAL_SETTLE_MS + APPROVAL_CONFIRM_MIN_MS);
     stepped.key('', ENTER);
@@ -2126,6 +2220,7 @@ describe('the guards read the monotonic clock, not the wall clock (G3)', () => {
     early.show();
     at(APPROVAL_SETTLE_MS);
     early.chord('g');
+    early.show();
     vi.setSystemTime(Date.now() + HOUR);
     at(APPROVAL_SETTLE_MS + APPROVAL_CONFIRM_MIN_MS - 1);
     early.key('', ENTER);
@@ -2137,6 +2232,7 @@ describe('the guards read the monotonic clock, not the wall clock (G3)', () => {
     forward.show();
     at(APPROVAL_SETTLE_MS);
     forward.chord('g');
+    forward.show();
     vi.setSystemTime(Date.now() + HOUR);
     at(APPROVAL_SETTLE_MS + APPROVAL_CONFIRM_MIN_MS);
     forward.key('', ENTER);
@@ -2149,6 +2245,7 @@ describe('the guards read the monotonic clock, not the wall clock (G3)', () => {
     lapsing.show();
     at(APPROVAL_SETTLE_MS);
     lapsing.chord('g');
+    lapsing.show();
     vi.setSystemTime(Date.now() + HOUR);
     at(APPROVAL_SETTLE_MS + APPROVAL_CONFIRM_MAX_MS + 1);
     lapsing.store.flush();
@@ -2373,6 +2470,7 @@ describe('approval answers are Ctrl chords (bare letters never answer)', () => {
     it('Ctrl+G only asks; an Enter 800 ms later grants the session-wide answer', async () => {
       const r = settledCard();
       expect(r.chord('g')).toBe('handled');
+      r.show();
       expect(r.pending(), 'the first Ctrl+G settles nothing').toBe(true);
       expect(r.store.getSnapshot().alwaysConfirm, 'and the card asks').toBe(true);
       expect(await settled(r)).toEqual([]);
@@ -2591,6 +2689,7 @@ describe('approval answers are Ctrl chords (bare letters never answer)', () => {
         r.show();
         at(600);
         r.chord('g');
+        r.show();
         at(600 + APPROVAL_CONFIRM_MIN_MS);
         r.key('', ENTER);
         expect(await settled(r), 'Ctrl+G then Enter granted A').toStrictEqual([ALWAYS]);

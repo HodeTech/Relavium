@@ -182,8 +182,13 @@ acceptance cases live in the ADR and are not restated here.
   (`denied` for a refusal fed back to the model: the `media_scope_denied` read
   refusal and, since MVP-3b ([ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md)),
   every user, approval and mode refusal — the engine records `denied` for any
-  `tool_denied` dispatch error). No producer writes `cancelled` into a
-  completed turn, yet the schema accepts it and a restored row can carry it; it
+  `tool_denied` dispatch error). A chat Web search rejected locally for
+  `maxResults` alone also records `denied` when the model receives the
+  fixed correction before any send. Earlier Web `error` receipts remain
+  ambiguous on resume and retain the
+  [network transfer restriction](delegation-io.md#status-and-control).
+  No producer writes `cancelled` into a completed turn, yet the
+  schema accepts it and a restored row can carry it; it
   is rendered as specified and tested at the projection level and from restored
   rows, since no live session path can yet emit it. Receipts grant no policy,
   filesystem, approval, replay or retry authority for any value.
@@ -378,6 +383,8 @@ section owns the contract.
 against the hard cap), that ended by the turn-level abort or a classified error. The engine says so on the event:
 `session:turn_completed.interruption = { reason, code? }`, together with the additive `toolHistory`. The
 persister writes the interruption row **iff** the event carries `interruption`.
+[Live tool stop observations](sse-event-schema.md#session-event-namespace)
+are independent of this retention decision and never become receipts.
 
 | Terminal event | `reason` | `code` |
 |---|---|---|
@@ -499,7 +506,12 @@ Every summariser construction fits every known attemptable entry's measured inpu
 bound. An individually oversized foldable message uses disclosed head-and-tail truncation;
 system text, running summary, kept exchange and pending user are never truncated. All passes
 must succeed with nonempty text before one summary/history replacement and one boundary event.
-Cancellation, refusal or failure installs no partial summary; engaged spend remains accounted.
+For a summary derived from protected evidence, both `compact()` and
+`session:compacted` expose only the omission marker. The host selects the
+protected value for the synchronous persistence boundary and clears that
+selection even when the sink throws. Reuse still requires the matching
+evidence grant. Cancellation, refusal or failure installs no partial
+summary. Engaged spend remains accounted.
 `keptTurnCount` includes retained legacy user slots and empty-final exchanges, excluding the
 pending user, so the persister advances only the dropped completed-history boundary.
 
@@ -810,6 +822,57 @@ activation with a fixed safe diagnostic and retry/return action; it never causes
 fallback to canonical user text. Presentation metadata is not read by canonical
 machine resume and does not change its failure behavior.
 
+### Origin of delegated messages
+
+Under [ADR-0245](../../decisions/0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md)
+the host can submit evidence to a live parent. An automatic delivery
+contains no personal instruction. An explicit attachment accompanies
+one separable instruction. Both use the user role at the model seam.
+The private submission carries their [typed source](../shared-core/database-schema.md#session-content-parts)
+before projection. A public event, display label or quoted wrapper cannot
+supply this distinction.
+
+Keep protected text out of titles, recall, accounting, labels and ordinary
+exported prompts. A model response or compaction can quote the same text.
+Apply all applicable restrictions to each inseparable derivative, including
+a separately stored summary. When a question could reveal protected text,
+keep its structural tool receipt without the optional question record.
+
+The reader checks whole exchanges before applying the memory policy. A
+withheld message occupies its original slot and cannot retrieve an older
+turn or summary. Preserve separable instructions and interruption markers.
+A local reader can display a permitted historical answer. Resuming a
+conversation restores no live recipient authority.
+
+Check the terminal answer of a typed delivery against its audience.
+An old successful worker status or control call could have returned
+a report with only a structural receipt in storage. A successful empty
+status list contains no report. Withhold ambiguous replies and later
+untraceable derivatives, including summaries. Refuse affected exports
+and disclose the withheld history when the chat opens.
+
+## Optional chat title requests
+
+[ADR-0244](../../decisions/0244-generate-chat-titles-on-the-selected-connection.md)
+adds the `chat-title` arm to `runAuxiliaryRequest`. Its single-use
+authorization names either an automatic attempt or a confirmed suggestion.
+The caller supplies the original root deployment, live checks and a
+separate accounting port. Foreground review or a new turn cancels the
+title without waiting for that port. The host retains the owner until
+settlement, including when no result can be used.
+
+Use a constant [engine prompt](../../../packages/core/src/engine/authored-system-prompt.ts)
+and one bounded user message. Include only the host's eligible excerpt.
+There is no agent prompt, history, cache hint, tool definition or fallback.
+Keep the original model, use temperature zero and respect a tighter
+output cap. Apply the [transport check](../shared-core/llm-provider-seam.md#exact-auxiliary-completion).
+Accept one normal text response only. Apply [the shared limits](../../../packages/shared/src/chat-title.ts)
+and host projection before returning the name. A fabricated numeric issue
+reference, hidden line or markup-only response cannot become a name.
+Do not forward title content to events or add a transcript turn. The
+receipt owner reports acknowledged costs through the ordinary session
+sequence.
+
 ## Proposed context region, tail observation and session events — MVP-5
 
 **U1 is implemented on `development`.** Owned by [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md)
@@ -1017,7 +1080,7 @@ A typed block of **seven** host facts, section 6 of the region. **This section i
 | `workspaceLabel` | `workspace` | final component of the work root | sanitize, scrub and bound the rendered label to 160 code points. `unknown` on an unreadable root, home, an ancestor of home or a filesystem root |
 | `workingDirectory` | `directory` | the working directory relative to the work root, POSIX form | `.` at the root; passes the sanitiser, bounded like the root |
 
-The host reads the basename of `$SHELL` to identify a shell family, normalising `.exe` and case on Windows. Runner markers are presence-only. Raw values, absolute and parent paths, usernames, machine inventory and versions stay outside the block. As the adapter hands the first prepared request carrying the block to its transport, the interactive CLI shows `Workspace context sent · /cost`. A local request refusal does not consume the notice. At home, an ancestor of home or the filesystem root the notice reads `Workspace context sent · no project in this directory · /cost`. `--json` uses the content-free event and plain output sends the notice to stderr.
+The host reads the basename of `$SHELL` to identify a shell family, normalising `.exe` and case on Windows. Runner markers are presence-only. Raw values, absolute and parent paths, usernames, machine inventory and versions stay outside the block. When the adapter hands the first prepared request carrying the block to its transport, the interactive CLI shows `Workspace context sent · /cost`. At home, an ancestor of home or the filesystem root, it adds `no project in this directory` before the shortcut. The [chat layout](../cli/chat-session.md#selection-copy-and-the-documents) shows the full text when it fits on one row. If the notice needs folding, the shorter heading keeps the no-project status where applicable. A local request refusal does not consume the notice. `--json` uses the content-free event and plain output sends the notice to stderr.
 
 **Rendered form.** The block's body prints one `key: value` line per field, in the order of the table, under the **rendered keys** of its second column; the typed names (`shellFamily`, `timeZone`, `workspaceLabel`, `workingDirectory`) are never printed. The frame around it is the region's, with `origin="host environment"`.
 
@@ -1067,7 +1130,7 @@ of every later request.
 Two events join the `session:*` namespace. Both are **lenient** session events (unknown fields are stripped, a consumer with a default arm
 ignores an unknown type), both are produced by the **host that owns the work** through the session event sink (the engine emits neither;
 `proposed — OD-SES7`), and neither is ever a durable row. The shapes and rows are owned by
-[sse-event-schema.md](sse-event-schema.md#proposed-context-loaded-undo-and-cache-accounting-events--mvp-5).
+[sse-event-schema.md](sse-event-schema.md#context-loaded-undo-and-cache-accounting-events--mvp-5).
 
 | Event | Emitted | Never |
 |---|---|---|
@@ -1077,7 +1140,7 @@ ignores an unknown type), both are produced by the **host that owns the work** t
 Consumers: the persister lists both in its no-op arms (an exhaustive switch must name them); the CLI view model may show a status segment or a
 transcript notice; `relavium chat --json` emits both like every session event, and `relavium agent run --json` emits **neither** (its build is
 `'none'`, so `session:context_loaded` is not produced, and it has no `/undo`). Both names join `SESSION_EVENT_TYPES`. The
-[event schema](sse-event-schema.md#proposed-context-loaded-undo-and-cache-accounting-events--mvp-5) owns emission
+[event schema](sse-event-schema.md#context-loaded-undo-and-cache-accounting-events--mvp-5) owns emission
 order. The surface-level resume test exercises subscriber attachment through `--json`.
 
 ### The default chat agent
@@ -1214,15 +1277,21 @@ in Phase 1; the steering channel narrative lives in
 Per [ADR-0026](../../decisions/0026-session-export-to-workflow.md), a session exports to a
 `.relavium.yaml` **scaffold** that the author reviews before committing:
 
-- completed logical turns become a **linear chain of `agent` nodes**, in order, carrying the
+- eligible completed logical turns become a **linear chain of `agent` nodes**, in order, carrying the
   agent binding, resolved prompts and the deduplicated union of resolved structural tool names,
   per [ADR-0095](../../decisions/0095-what-an-agent-session-remembers-across-turns.md) §1 and §3.
   An empty terminal assistant text still completes a turn; tool preambles do not create extra nodes;
-- the **full transcript is preserved in the workflow's durable `metadata` field**, including
+- the **eligible transcript is preserved in the workflow's durable `metadata` field**, including
   content-free tool structure and user/terminal assistant text. It survives parse → serialize
   round-trips. Tool arguments/results are excluded, while user-authored and assistant text can
   contain sensitive content. Prompt interpolation neutralisation does not redact that text;
 - parallel / conditional / loop structure is **not** auto-inferred — the author adds it on the canvas.
+
+Apply [the origin check](#origin-of-delegated-messages) to intact exchanges first.
+Skip automatic deliveries and omit direct evidence and typed derivatives from
+metadata. For a message with attachments, the step uses only the person's
+instruction. Refuse a broken binding, an explicit export restriction or an
+ambiguous legacy delivery. A retained reply can still quote a report.
 
 Successful CLI `chat-export` writes a fixed continuity/review notice to stderr, including
 in JSON mode. It also warns that historical agent snapshots may need edits to pass current
@@ -1243,12 +1312,12 @@ The CLI refuses to write a scaffold above the [workflow node ceiling](workflow-y
 exporter builds a `WorkflowDefinition` deterministically (no wall-clock / randomness, so the artifact is
 reproducible; snapshots satisfying current authored validation round-trip):
 
-- **Nodes** — a single `input` node (`id: input`), then **one `agent` node per COMPLETED logical turn** in
+- **Nodes** — a single `input` node (`id: input`), then **one `agent` node per eligible completed logical turn** in
   `sequenceNumber` order (`id: turn-1`, `turn-2`, … — 1-based), then one `output` node (`id: output`). A
   *logical turn* begins at its user row and ends at its terminal assistant text part (empty text counts).
   Preserved nontrailing legacy bare-user text prefixes the next completed prompt; it creates no extra node.
   Structural tool preambles/results do not create nodes. An interrupted exchange is omitted from the chain
-  and remains in the full metadata. Each `agent` node carries `agent_ref` = the session's `agentSlug`;
+  and remains in metadata when eligible. Each `agent` node carries `agent_ref` = the session's `agentSlug`;
   `prompt_template` = the user text, with interpolation openers neutralised (omitted if empty);
   `tools` contains the distinct exportable names in the structural calls.
   Exclude private context and interactive capabilities, including
@@ -1262,22 +1331,38 @@ reproducible; snapshots satisfying current authored validation round-trip):
   counts. An interactive-only turn emits an explicit empty tool list.
   A prose turn also emits an empty list if omission would inherit Web tools
   from the saved agent.
-  Preserve the saved agent definition in `workflow.agents`.
+  Remove interactive and private context tools from the embedded agent too. Preserve an explicit empty list when all grants were removed.
   The fixed unresolved `unknown_tool` marker never becomes a grant. No
   `model`/`temperature`/`max_tokens`/`retry`/`output_schema` are emitted — those are authoring concerns the
   user adds on the canvas, not replay fields.
 - **Edges** — a straight linear chain `input → turn-1 → … → turn-n → output` (just `{ from, to }`); when a
   session has no completed turn the chain is `input → output`. No parallel/conditional/loop edges (ADR-0026).
-- **Workflow `id`** — deterministic ASCII kebab-case, matching `kebabIdSchema`. The title undergoes
+- **Saved chat identity** follows [ADR-0243](../../decisions/0243-keep-chat-names-separate-from-workflow-identity.md).
+  The CLI supplies the [stable export seed](../shared-core/database-schema.md#saved-names-and-deleted-chats).
+  The first retained user turn fixes its local label or the ID fallback.
+  If an export publishes first, the writer fixes the fallback before file
+  I/O. A preview or denial fixes nothing, and a later file error leaves the
+  choice fixed. Manual names never change this input. Review binds the
+  session, project, transcript and destination. For older records the
+  project writer also checks existing file ownership by session ID.
+  It checks the original fixed text against current title display rules
+  before deriving or showing a project path, even after a rename.
+  Unverified text, conflicts and incomplete ownership checks prevent a
+  project write. A manual rename cannot authorize it. That ownership
+  scan parses the whole catalog, so a legacy scaffold must pass the same
+  parser before preview or publication. If a historical agent needs repair,
+  preserve it with `relavium chat-export <sessionId> --out <path>` outside
+  the catalog and review the file before adding it.
+- **Workflow `id`** — deterministic ASCII kebab-case, matching `kebabIdSchema`. The input label (the saved seed for CLI chats) undergoes
   NFKD compatibility decomposition, combining-mark removal, lowercase and explicit dotless-i (`ı` → `i`)
-  and sharp-s (`ß` → `ss`) mappings; other non-ASCII runs become separators. The title slug is limited to
+  and sharp-s (`ß` → `ss`) mappings; other non-ASCII runs become separators. The resulting slug is limited to
   128 characters with no trailing separator. This is not universal transliteration. An absent or unusable
   title uses `exported-session-<session-id>` when the session id is legal lowercase kebab-case and at most
   111 characters (ordinary UUIDs survive unchanged). Other external ids use `exported-session-id-` plus
   four-digit hexadecimal UTF-16 encoding of their first 24 code units. Generated workflow ids are bounded
   and renameable, not guaranteed unique: normalisation and truncation can collide. Full original identity
   stays in metadata. `relavium chat-export` defaults to `<sessionId>.relavium.yaml`.
-  Live `/export` uses the first available title slug (`<slug>`, `<slug>-2`, …) for both
+  Live `/export` uses the first available slug derived from that seed (`<slug>`, `<slug>-2`, …) for both
   the workflow id and the file stem in `.relavium/workflows/`. It may update its own earlier
   export after verifying session ownership. The canonical `.relavium` directory must stay
   strictly below the real project directory at both preview and publication.

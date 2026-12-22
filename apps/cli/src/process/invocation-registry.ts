@@ -1,3 +1,4 @@
+import type { DiagnosticSite } from '@relavium/shared';
 import { CliError } from './cli-error.js';
 import {
   ExitObservations,
@@ -64,6 +65,7 @@ export interface TerminalOwner extends OwnerBase {
 
 export interface NativeOwner extends OwnerBase {
   readonly kind: 'native-group' | 'native-pid' | 'windows-live-root';
+  readonly diagnosticWriter?: true;
   /** Current creation-owned eligibility. Group authority can outlive its leader; PID/root authority cannot. */
   readonly mayReap: () => boolean;
   /** A request/attempt, never target close ACK. Concrete PID/PGID/facility stays in the native adapter. */
@@ -111,6 +113,11 @@ export interface InvocationCloseResult {
   readonly unacknowledgedOwners: number;
 }
 
+type RuntimeIncident = Extract<
+  DiagnosticSite,
+  'cleanup_failed' | 'process_fatal' | 'background_failed' | 'output_failed' | 'unknown_failure'
+>;
+
 interface Entry {
   readonly owner: InvocationOwner;
   readonly retirement: Promise<void>;
@@ -120,6 +127,7 @@ interface Entry {
   retired: boolean;
   closeResult: Promise<OwnerCloseResult> | undefined;
   sampling: boolean;
+  reportedHealth?: Set<OwnerFailureCode>;
   budgetObserved: boolean;
   budgetDeadline: number | undefined;
   budgetExpired: boolean;
@@ -134,6 +142,22 @@ const nativeThen: unknown = Object.getOwnPropertyDescriptor(Promise.prototype, '
  * Successful retirement releases closures; finite sticky diagnoses survive. No process or service imports.
  */
 export class InvocationRegistry {
+  readonly #incident: ((site: RuntimeIncident) => void) | undefined;
+
+  #reportedOutputLoss = false;
+  incident(site: RuntimeIncident) {
+    // A failed write, owner close and late native stream error can all
+    // announce the same sticky loss of invocation output.
+    if (site === 'output_failed') {
+      if (this.#reportedOutputLoss) return;
+      this.#reportedOutputLoss = true;
+    }
+    try {
+      this.#incident?.(site);
+    } catch {
+      /* Recording never governs exit. */
+    }
+  }
   readonly observations: ExitObservations;
   readonly #clock: InvocationClock;
   readonly #entries = new Set<Entry>();
@@ -155,7 +179,12 @@ export class InvocationRegistry {
   #budgetCallbackEntry: Entry | undefined;
   #reapingAtExit = false;
 
-  constructor(clock: InvocationClock, observations = new ExitObservations()) {
+  constructor(
+    clock: InvocationClock,
+    observations = new ExitObservations(),
+    incident?: (site: RuntimeIncident) => void,
+  ) {
+    this.#incident = incident;
     this.#clock = clock;
     this.observations = observations;
     this.#budget = Object.freeze({
@@ -307,6 +336,18 @@ export class InvocationRegistry {
       this.#notifyTermination();
     });
     return this.#termination;
+  }
+
+  /** A diagnostic child stays registered through its own physical exit.
+   * Defer its last ordinary write until all other owners have had a chance
+   * to report their cleanup. Stops and fatal publication remain immediate. */
+  async beforeDiagnosticDrain(): Promise<void> {
+    await Promise.resolve();
+    await Promise.all(
+      [...this.#entries]
+        .filter(({ owner }) => !isNativeOwner(owner) || !owner.diagnosticWriter)
+        .map((entry) => this.#entryFinished(entry)),
+    );
   }
 
   /** Actual workflow facts may strengthen disposition while another owner remains pending. */
@@ -481,6 +522,16 @@ export class InvocationRegistry {
 
   #record(entry: Entry, stage: OwnerStage, code: OwnerFailureCode, observedAt?: number): void {
     if (!isOwnerFailureCode(code)) code = 'cli_internal';
+    // Repeated samples of one sticky owner fault still participate in exit
+    // selection. A different owner or a different diagnosis gets its own event.
+    if (stage === 'health') entry.reportedHealth ??= new Set();
+    if (
+      (stage !== 'health' || !entry.reportedHealth?.has(code)) &&
+      (!isNativeOwner(entry.owner) || !entry.owner.diagnosticWriter)
+    ) {
+      if (stage === 'health') entry.reportedHealth?.add(code);
+      this.incident(code === 'output_unavailable' ? 'output_failed' : 'cleanup_failed');
+    }
     this.#failures.add(`${entry.owner.kind}:${stage}:${code}`);
     this.observations.observeFailure(code);
     if (code === 'cli_internal' || code === 'output_unavailable') {
@@ -498,6 +549,7 @@ export class InvocationRegistry {
 
   #observeRequest(request: TerminationRequest): void {
     if (request.kind === 'infrastructure') {
+      if (request.code === 'output_unavailable') this.incident('output_failed');
       this.observations.observeFailure(request.code);
       try {
         this.#tighten(this.#now() + FATAL_TERMINATION_MS);

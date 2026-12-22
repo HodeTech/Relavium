@@ -3,11 +3,25 @@
 > Status: draft — Phase 2
 
 - **Status**: Draft (Phase 2 — cloud/control-plane; **not** part of the shipped Phase-1 local-first product)
-- **Surface**: Web portal + cloud control plane (`apps/portal` + `apps/api`)
+- **Surface**: Web control plane and cloud execution contracts
 - **Scope**: The intended control-plane API for identity, usage/quota, licensing, sync, human-gate fulfillment, and cloud-run submission. Nothing here exists or is required in Phase 1.
 - **Related**: [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md), [../../architecture/managed-inference.md](../../architecture/managed-inference.md), [../shared-core/llm-provider-seam.md](../shared-core/llm-provider-seam.md), [../shared-core/database-schema.md](../shared-core/database-schema.md), [../contracts/sse-event-schema.md](../contracts/sse-event-schema.md), [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md), [../cli/commands.md](../cli/commands.md), [../vscode/extension-api.md](../vscode/extension-api.md), [../desktop/keychain-and-secrets.md](../desktop/keychain-and-secrets.md)
 
-> **Phase 2 only.** Relavium Phase 1 is fully local-first with no account and no cloud (see [product-constraints.md](../../product-constraints.md) and [vision.md](../../vision.md)). The portal is a **control plane, not an execution plane** — workflows are never designed or run here; that happens in the [desktop app](../desktop/routes-and-screens.md), [VS Code extension](../vscode/extension-api.md), or [CLI](../cli/commands.md). The portal answers a different set of questions: *who is running what, how much does it cost, who has access, and is it compliant?* This file is a forward-looking scaffold; concrete request/response schemas, error codes, and pagination will be specified as Phase 2 is built. Do not treat any shape below as final.
+> **Phase 2 only.** The proposed Portal is a control plane for identity,
+> access, usage and compliance. Workflows execute on local hosts or, under
+> the separate cloud proposal, in isolated workers. The [CLI](../cli/commands.md)
+> is the current local host. The [desktop app](../desktop/routes-and-screens.md)
+> and [VS Code extension](../vscode/extension-api.md) are planned.
+> Phase 1 requires no account or cloud service. See [product constraints](../../product-constraints.md)
+> and [vision](../../vision.md). The API shapes below are illustrative.
+
+> **Ownership pending.** [ADR-0251](../../decisions/0251-align-managed-clients-and-account-ownership.md)
+> proposes Portal ownership of identity, billing, entitlements and the
+> inference gateway. The [Phase 6 review](../../roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review)
+> will determine ownership of execution, replay and gate enforcement. Service
+> locations, authentication examples and commercial terms remain drafts.
+> [ADR-0252](../../decisions/0252-allow-isolated-managed-development.md)
+> permits isolated Managed development only.
 
 ## What the portal is (and is not)
 
@@ -18,7 +32,7 @@ flowchart TB
     C[CLI]
     V[VS Code]
   end
-  subgraph Control["Control plane — apps/api + apps/portal"]
+  subgraph Control["Control plane — proposed Portal services"]
     AUTH[Auth / identity]
     USAGE[Usage & quota]
     SYNC[Opt-in sync aggregate]
@@ -26,16 +40,22 @@ flowchart TB
     AUDIT[Audit / compliance]
   end
   subgraph Data["Data plane — Phase 2 cloud execution"]
+    API[Execution API]
     WORK[Isolated workers]
   end
   Surfaces -- opt-in telemetry / sync --> Control
-  Surfaces -- optional: submit cloud run --> Control
-  Control -- queue --> Data
+  Surfaces -- optional cloud submission --> API
+  Control -- delegated permissions --> API
+  API -- queue --> WORK
   Data -- RunEvent over SSE --> Surfaces
 ```
 
-- **Is:** identity/SSO, usage analytics, quota and budgets, licensing/tiers, opt-in sync of metadata, a unified human-gate inbox, audit logs, and (for cloud-mode runs) run submission + event streaming.
-- **Is not:** a workflow designer, a canvas, or the place execution happens. The same `@relavium/core` engine runs in workers in cloud mode — there is no portal-specific engine.
+- **Control plane.** Portal would manage identity, SSO, usage analytics, quotas,
+  budgets, licensing, opt-in metadata sync, a human-gate inbox, audit logs and
+  cloud run status. Workflow design and execution stay outside the Portal.
+- **Execution.** Local hosts run `@relavium/core` directly. In the proposed
+  cloud mode, the execution API handles submission and event streaming.
+  Isolated workers run the same engine.
 
 ## Authentication
 
@@ -49,8 +69,10 @@ Sketch of the device-flow exchange (shapes illustrative, not final):
 | 2 | Surface prints `verification_uri` + `user_code` | User opens browser, signs in (password / Google / SAML / OIDC), enters the code |
 | 3 | `POST /auth/device/token` (poll, ~5 s) | On success: `{ access_token (≈1 h TTL), refresh_token (≈90 d TTL) }` |
 
-- CLI: `relavium auth login` runs the full flow in ~10 s; `relavium auth login --with-token` reads a token from the environment for CI/CD and skips the device flow.
-- The engine sets `EngineConfig.cloudAuthToken` to the access token; refresh happens transparently before API calls.
+- The [Phase 5 client proposal](../../roadmap/phases/phase-5-managed-inference.md#52-device-identity-and-selection)
+  uses `relavium login`. This command and the CI flow await review.
+- The host retains account credentials and renews them for authorized
+  calls. Authentication alone cannot select a model or move a run to the cloud.
 
 > Endpoint paths above are indicative. The exact auth surface (token introspection, revocation, refresh) is to be specified in Phase 2.
 
@@ -66,7 +88,7 @@ Nothing syncs by default. Sync is enabled **per data category** by the user (e.g
 | Agent library | Team-level publish/pull | Explicit |
 | Audit events | Structured compliance records (who ran what, who fulfilled which gate) | Enterprise, at run completion |
 
-> **Privacy guarantee (load-bearing):** full LLM prompt/response **transcripts are NEVER synced or stored server-side** in any tier or mode — **including `managed` mode**. They stay on the user's machine (local mode) or in an isolated worker's ephemeral storage (cloud mode, deleted after the run). In **managed** mode the gateway sits in the data path but **meters token counts, not content**: a `usage_events` row stores counts, the canonical model id, cost figures, and a pool-key reference — **never the request or response body** (no prompt logging by default; [ADR-0015](../../decisions/0015-managed-mode-data-handling-and-compliance.md)). The portal and the gateway see only structured metadata and aggregate token counts. This is what makes the platform viable for security-conscious teams — and the BYOK modes remain available for those who want no Relavium server in the path at all. See [../../architecture/managed-inference.md](../../architecture/managed-inference.md#data-handling-no-prompt-logging-by-default).
+> **Privacy guarantee (load-bearing):** full LLM prompt/response **transcripts are NEVER synced or stored server-side** in any tier or mode — **including `managed` mode**. They stay on the user's machine (local mode) or in an isolated worker's ephemeral storage (cloud mode, deleted after the run). In **managed** mode the gateway sits in the data path but **meters token counts, not content**: a `usage_events` row stores counts, the canonical model id, cost figures, and a pool-key reference — **never the request or response body** (no prompt logging by default; [ADR-0015](../../decisions/0015-managed-mode-data-handling-and-compliance.md)). The gateway processes request content in transit. The portal receives usage metadata and aggregate counts. This is what makes the platform viable for security-conscious teams — and the BYOK modes remain available for those who want no Relavium server in the path at all. See [../../architecture/managed-inference.md](../../architecture/managed-inference.md#data-handling-no-prompt-logging-by-default).
 
 ## Intended API surface
 
@@ -112,7 +134,7 @@ Each request flows through the gateway pipeline: **authz** (tenant + token) → 
 
 ## Portal pages
 
-The portal SPA (`apps/portal`, Vite + React + TanStack Router — not Next.js) presents the control plane. Pages and their primary purpose:
+The following pages illustrate the proposed control plane.
 
 | Page | Purpose |
 |------|---------|

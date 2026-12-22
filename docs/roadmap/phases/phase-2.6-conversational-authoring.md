@@ -19,6 +19,14 @@
 
 > **MVP-A43 · 2026-12-17.** Include [local names, manual editing and optional title generation](mvp-12/chat-titles.md) in the CLI. Keep the same session and workflow identity through a rename.
 >
+> **[PR #109](../deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17) · 2026-12-17.**
+> The pre-MVP-12 fixes are on `main`. The merge includes the plans for
+> MVP-A40 through MVP-A43.
+>
+> **Development checkpoint · 2026-12-19.** The [MVP-12 record](mvp-12/implementation-log.md)
+> covers the work on `development`. [Integrated results](mvp-12/results.md)
+> distinguish local evidence from open acceptance and release checks.
+>
 > Live progress is canonical in [../current.md](../current.md); the rest of the phase follows. Depends on the Phase 2.5
 > spine (the wired tool-environment and the per-tool approval / mode system), which is **complete** (M2.5-4,
 > PR #69, 2026-07-08), so this phase is unblocked.
@@ -907,7 +915,7 @@ the security review is the gate.
 
 **Scope update · 2026-12-14.** [MVP-12](mvp-12.md) takes shared CLI roles, two opt-in [colour profiles](mvp-12/palette.md), reduced motion and the [settings inventory](mvp-12/management.md). Reuse that implementation here. Leave the broader theme and localization work in this workstream. The planning decision does not qualify a renderer.
 
-**Scope update · 2026-12-16.** [MVP-A40](mvp-12/diagnose-mode.md) adds opt-in local recording to Settings, with a private directory, adjustable write interval, stop and expiry, review before manual sharing and a warning about personal data. The [analysis](../../analysis/diagnose-mode-2026-12-16.md) covers the CLI stack. The [technical decisions](mvp-12.md#readiness-on-2026-12-16) remain proposed.
+**Scope update · 2026-12-16.** [MVP-A40](mvp-12/diagnose-mode.md) adds opt-in local recording to Settings, with a private directory, adjustable write interval, stop and expiry, review before manual sharing and a warning about personal data. The [analysis](../../analysis/diagnose-mode-2026-12-16.md) covers the CLI stack. The [technical decisions](mvp-12.md#readiness-on-2026-12-16) were proposed on that date. The [implementation review](mvp-12/findings.md#implementation-decisions--2026-12-17) records acceptance of ADR-0234 and ADR-0235 on 2026-12-17.
 
 > **D102 (2026-12-02).** The [Unit 10 popup](mvp-5/unit-10-settings.md) owns the single `/settings` entry point under [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md). This workstream extends that popup for its later preferences.
 
@@ -1577,7 +1585,7 @@ The [2026-12-16 review](mvp-12.md#readiness-on-2026-12-16) adds MVP-A36
 through MVP-A39. The maintainer added [MVP-A40](mvp-12/diagnose-mode.md)
 on the same date and [MVP-A41](mvp-12/dynamic-workflows.md) on 2026-12-17.
 The maintainer also added [MVP-A42](mvp-12/agent-continuity.md) and [MVP-A43](mvp-12/chat-titles.md) on 2026-12-17.
-The [evidence protocol](mvp-12/verification.md) covers MVP-A31 through MVP-A43. Proposed decisions remain open for the affected work.
+The [evidence protocol](mvp-12/verification.md) covers MVP-A31 through MVP-A43. See [implementation decisions](mvp-12/findings.md#implementation-decisions--2026-12-17) for accepted ADRs and [integrated results](mvp-12/results.md) for the separate qualification status.
 
 | ID | Workstream | Item and acceptance |
 |---|---|---|
@@ -1611,19 +1619,19 @@ The [evidence protocol](mvp-12/verification.md) covers MVP-A31 through MVP-A43. 
 | MVP-A28 | 2.6.E | **A native in-TUI prompt host.** Select, confirm, text and masked fields inside the ink tree, abortable, with [ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md) §7's overlay keys. It can also run on its own before a standalone host mounts. A secret never enters React state, input history, the transcript, the copy hatches or error text. The first-run setup moves onto it from clack-before-mount; its flow logic is unchanged. |
 | MVP-A29 | 2.6.E | **In-TUI discoverability and remedies.** Every command MVP-2 adds is in the Home palette with a description and an argument hint; a remedy shown inside the TUI names the in-TUI action, while plain, `--json` and shell output keep the subcommand ([ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md) §6, §9). |
 | MVP-A30 | 2.6.E | **The way back on exit.** When the process exits after a session with at least one turn, it prints that session's resume line. |
-| MVP-A31 | 2.6.E/L | [Terminal system](mvp-12/visual-system.md) and [chat](mvp-12/transcript.md). Retain unsent work, read status and action keys with or without colour and recover safely from resizing. |
-| MVP-A32 | 2.6.M/N/O | [Activity](mvp-12/delegation.md) and [recovery](mvp-12/recovery.md). Inspect a descendant, prove delivery, correct a pre-effect folder failure and reuse only a reviewed result. |
-| MVP-A33 | 2.6.E/G/J/K | [Discovery](mvp-12/entry-and-discovery.md) and [decisions](mvp-12/reviews-and-questions.md). Run the local sample, read earlier context and complete an eligible parked input. |
-| MVP-A34 | 2.6.I/L/Q | [Access](mvp-12/access.md), [MCP](mvp-12/mcp.md) and [management](mvp-12/management.md). Configure from Settings, inspect access, browse checked tools offline and verify withdrawal. |
-| MVP-A35 | 2.6.G/H | [Human output](mvp-12/scripting.md). Read the outcome and next action on a plain terminal. Preserve machine output and the paused compatibility boundaries. |
-| MVP-A36 | 2.6.I/M | [Tool choice](mvp-12/tool-choice.md). Prefer an eligible direct command for equivalent work, preserve explicit user choices and prevent duplicate effects after refusal or uncertainty. Q11. |
-| MVP-A37 | 2.6.N/O | [Activity](mvp-12/delegation.md#counting-workers) and [live model choice](mvp-12/worker-choice.md). Reconcile counts, return with Up and prove the actual authorized recipient and effort. Q12–13. |
-| MVP-A38 | 2.6.E/G | [Chat history](mvp-12/chat-history.md). Reach older chats by arrow, remove only reviewed chats and restore one without affecting workflow runs. Q14–15. |
-| MVP-A39 | 2.6.N/Q | [Usage and budgets](mvp-12/usage-and-budgets.md). Display tokens without a price, qualify estimates and prove independent limit checks across restart. Q16–17. |
-| MVP-A40 | 2.6.L | [Diagnose mode](mvp-12/diagnose-mode.md). Configure and stop local recording, prove privacy and save a reviewed incident without sending it. Q18–19. Require [manuals and website Docs](mvp-12/manuals.md) after this feature and across all MVP-12 work before closure. |
-| MVP-A41 | 2.6.N/O | [Live model selection](mvp-12/worker-choice.md) for specialists and workflow nodes, [adaptive planning and execution](mvp-12/dynamic-workflows.md), root control, selective repair and evidence-based synthesis. Q20–25. |
-| MVP-A42 | 2.6.N/O | [Agent continuity](mvp-12/agent-continuity.md). Reuse a retained reviewer after completion or choose a new one. Verify context quality, identity, independent reviews, handoff, terminal runs and safe release. Q26–29. |
-| MVP-A43 | 2.6.E/G/Q | [Chat titles](mvp-12/chat-titles.md). Rename locally in chat or Resume. Offer one optional automatic title on the selected connection. Verify search, export stability, manual priority, privacy and cost. Q30–Q33. |
+| MVP-A31 | 2.6.E/L | [Terminal system](mvp-12/visual-system.md) and [chat](mvp-12/transcript.md). Retain unsent work, read status and action keys with or without colour and recover safely from resizing. [Development checks](mvp-12/results.md#source-dispositions). |
+| MVP-A32 | 2.6.M/N/O | [Activity](mvp-12/delegation.md) and [recovery](mvp-12/recovery.md). Inspect a descendant, prove delivery, correct a pre-effect folder failure and reuse only a reviewed result. [Development checks](mvp-12/results.md#entry-decisions-and-shell). |
+| MVP-A33 | 2.6.E/G/J/K | [Discovery](mvp-12/entry-and-discovery.md) and [decisions](mvp-12/reviews-and-questions.md). Run the local sample, read earlier context and complete an eligible parked input. [Development checks](mvp-12/results.md#entry-decisions-and-shell). |
+| MVP-A34 | 2.6.I/L/Q | [Access](mvp-12/access.md), [MCP](mvp-12/mcp.md) and [management](mvp-12/management.md). Configure from Settings, inspect access, browse checked tools offline and verify withdrawal. [Development checks](mvp-12/results.md#entry-decisions-and-shell). |
+| MVP-A35 | 2.6.G/H | [Human output](mvp-12/scripting.md). Read the outcome and next action on a plain terminal. Preserve machine output and the paused compatibility boundaries. [Development checks](mvp-12/results.md#entry-decisions-and-shell). |
+| MVP-A36 | 2.6.I/M | [Tool choice](mvp-12/tool-choice.md). Prefer an eligible direct command for equivalent work, preserve explicit user choices and prevent duplicate effects after refusal or uncertainty. Q11. [Development checks](mvp-12/results.md#integrated-chat-and-history). |
+| MVP-A37 | 2.6.N/O | [Activity](mvp-12/delegation.md#counting-workers) and [live model choice](mvp-12/worker-choice.md). Reconcile counts, return with Up and prove the actual authorized recipient and effort. Q12–13. [Development checks](mvp-12/results.md#live-choices-adaptive-work-and-continuity). |
+| MVP-A38 | 2.6.E/G | [Chat history](mvp-12/chat-history.md). Reach older chats by arrow, remove only reviewed chats and restore one without affecting workflow runs. Q14–15. [Development checks](mvp-12/results.md#integrated-chat-and-history). |
+| MVP-A39 | 2.6.N/Q | [Usage and budgets](mvp-12/usage-and-budgets.md). Display tokens without a price, qualify estimates and prove independent limit checks across restart. Q16–17. [Development checks](mvp-12/results.md#integrated-chat-and-history). |
+| MVP-A40 | 2.6.L | [Diagnose mode](mvp-12/diagnose-mode.md). Configure and stop local recording, prove privacy and save a reviewed incident without sending it. Q18–19. Require [manuals and website Docs](mvp-12/manuals.md) after this feature and across all MVP-12 work before closure. [Development checks](mvp-12/results.md#local-support-evidence). |
+| MVP-A41 | 2.6.N/O | [Live model selection](mvp-12/worker-choice.md) for specialists and workflow nodes, [adaptive planning and execution](mvp-12/dynamic-workflows.md), root control, selective repair and evidence-based synthesis. Q20–25. [Development checks](mvp-12/results.md#live-choices-adaptive-work-and-continuity). |
+| MVP-A42 | 2.6.N/O | [Agent continuity](mvp-12/agent-continuity.md). Reuse a retained reviewer after completion or choose a new one. Verify context quality, identity, independent reviews, handoff, terminal runs and safe release. Q26–29. [Development checks](mvp-12/results.md#live-choices-adaptive-work-and-continuity). |
+| MVP-A43 | 2.6.E/G/Q | [Chat titles](mvp-12/chat-titles.md). Rename locally in chat or Resume. Offer one optional automatic title on the selected connection. Verify search, export stability, manual priority, privacy and cost. Q30–Q33. [Development checks](mvp-12/results.md#identity-naming-and-spend). |
 
 **Done:** MVP-A1, MVP-A2, MVP-A3, MVP-A4 and MVP-A7 shipped with MVP-1, accepted 2026-11-06 and on `main` since
 PR #97 (merged 2026-11-07); the acceptance record is [current.md](../current.md#next-work--the-cli-mvp) item 1.

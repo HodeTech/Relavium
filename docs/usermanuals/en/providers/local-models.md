@@ -13,6 +13,8 @@ Start a compatible local runtime such as Ollama, LM Studio or llama.cpp. Downloa
 
 Ask for a one-sentence summary of a public sentence. Check the model shown on the status line and your runtime's request log. If text works but tools fail, check support on that particular model and route.
 
+[Optional model titles](../chat/sessions.md) require a separate eligible connection review. A local address alone cannot establish that a request is free.
+
 The model location is only one part of data flow. Web tools, network MCP, a remote reviewer and other agents can use other services. Review [permissions](../chat/permissions.md) before opening private content.
 
 See the [local server wizard](../../../reference/cli/provider-and-model-management.md).

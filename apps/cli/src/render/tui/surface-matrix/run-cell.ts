@@ -31,6 +31,7 @@ export interface CellResult {
 
 /** The part of a mounted surface the checks read; every host's mount has it. */
 export interface Observable {
+  readonly stdout?: { readonly chunks: readonly string[] };
   readonly variant: Variant;
   frame: () => string[];
   /** The rows with each cell's style, for the backdrop-dim property; absent ⇒ not asserted. */
@@ -84,6 +85,21 @@ function popupViolations(
   return violations;
 }
 
+// Apply the contract to the independent expected text only. A terminal
+// that paints Unicode where plain keys were promised must still fail.
+function expectedPlain(text: string): string {
+  return text
+    .replaceAll(' · ', ' | ')
+    .replaceAll('↑', 'Up')
+    .replaceAll('↓', 'Down')
+    .replaceAll('←', 'Left')
+    .replaceAll('→', 'Right');
+}
+export function expectedLabels(row: string | readonly string[] | undefined, plain: boolean) {
+  if (!plain || row === undefined) return row;
+  return typeof row === 'string' ? expectedPlain(row) : row.map(expectedPlain);
+}
+
 /** Whether the surface is what is shown (its landmark) or, below the floor, whether the notice is. */
 function shownViolations(entry: SurfaceBase, text: string, below: boolean): Violation[] {
   if (below) {
@@ -113,11 +129,24 @@ function shownViolations(entry: SurfaceBase, text: string, below: boolean): Viol
  */
 export function observe(entry: SurfaceBase, mount: Observable): CellResult {
   const { variant } = mount;
+  const lines = mount.frame();
+  const printed = mount.staticRows?.() ?? 0;
+  const expected =
+    variant.renderer === 'inline' && !isBelowFloor(variant) ? entry.inlineAnnouncement : undefined;
+  // Ink's stdout.write emits a separate plain line before the live region.
+  // Require proof of that exact write once, and of its position. Never
+  // exempt a matching string in a redraw, a second row or a wrapped line.
+  const external = expected
+    ? mount.stdout?.chunks.filter(
+        (value) => value.endsWith('\n') && expected.test(value.slice(0, -1)),
+      )
+    : undefined;
+  const announced = external?.length === 1 && external[0] === lines[printed] + '\n';
   const observation: Observation = {
     variant,
-    lines: mount.frame(),
+    lines,
     raw: mount.raw(),
-    staticRows: mount.staticRows?.() ?? 0,
+    staticRows: printed + Number(announced),
   };
   const text = observation.lines.join('\n');
   const below = isBelowFloor(variant) && entry.belowFloor !== 'renders';
@@ -126,12 +155,20 @@ export function observe(entry: SurfaceBase, mount: Observable): CellResult {
     entry.popup !== undefined && !below
       ? entry.popup(variant, mount.popupFrame?.(), mount.popupLocked?.() === true)
       : undefined;
+  const plain = variant.color ? undefined : entry.plain?.(variant.size.cols);
   const violations: Violation[] = checkProperties(observation, {
     exitKey: below ? undefined : entry.exitKey,
-    selectedRow: below ? undefined : entry.selectedRow,
-    legendRow: below ? undefined : entry.legendRow,
+    selectedRow: below ? undefined : (plain?.selectedRow ?? entry.selectedRow),
+    legendRow: below
+      ? undefined
+      : (plain?.legendRow ?? expectedLabels(entry.legendRow, !variant.color)),
     popupBox: box,
   });
+  if (expected && !announced)
+    violations.push({
+      property: 'surface-shown',
+      message: 'Missing or repeated inline announcement before inspection.',
+    });
   // The overlay layer holds the popup's slot and nothing else, in every cell of every surface (ADR-0148 §2): a popup in the alternate screen
   // is the one absolutely positioned node (its notice too, below the floor); inline it is a block in the flow and nothing is absolute.
   violations.push(
@@ -144,7 +181,8 @@ export function observe(entry: SurfaceBase, mount: Observable): CellResult {
   const declaredNoInverse = (entry.backdropHasNoInverse ?? '').trim().length > 0;
   if (box !== undefined)
     violations.push(...popupViolations(mount, observation, box, declaredNoInverse));
-  violations.push(...shownViolations(entry, text, below));
+  const landmark = plain?.landmark ?? entry.landmark;
+  violations.push(...shownViolations({ ...entry, landmark }, text, below));
   return { observation, violations };
 }
 

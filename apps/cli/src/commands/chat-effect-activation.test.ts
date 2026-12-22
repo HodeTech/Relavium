@@ -68,8 +68,12 @@ function isCallback(
 }
 
 function mountedCallbacks(node: unknown): { activate: () => Promise<void>; exit: () => void } {
-  if (!isValidElement<Record<string, unknown>>(node)) throw new Error('expected a React element');
-  const { onActivated, onExit } = node.props;
+  if (
+    !isValidElement<{ children: unknown }>(node) ||
+    !isValidElement<Record<string, unknown>>(node.props.children)
+  )
+    throw new Error('expected the chat inside the display provider');
+  const { onActivated, onExit } = node.props.children.props;
   if (!isCallback(onActivated) || !isCallback(onExit))
     throw new Error('expected activation and exit callbacks');
   return {

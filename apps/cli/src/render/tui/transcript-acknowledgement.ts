@@ -22,6 +22,7 @@ export interface TranscriptAcknowledgement {
     endRow: number,
     measuredWidth: number,
     displays?: ReadonlyMap<string, ToolDisplay>,
+    plain?: boolean,
   ): void;
 }
 
@@ -39,6 +40,7 @@ export function createTranscriptAcknowledgement(
         readonly endRow: number;
         readonly measuredWidth: number;
         readonly color: boolean;
+        readonly plain: boolean | undefined;
         readonly displays: ReadonlyMap<string, ToolDisplay> | undefined;
       }
     | undefined;
@@ -47,7 +49,7 @@ export function createTranscriptAcknowledgement(
       frame = undefined;
     },
     inlineNotice: (entry) => printed.add(entry),
-    viewport: (transcript, columns, firstRow, endRow, measuredWidth, displays) => {
+    viewport: (transcript, columns, firstRow, endRow, measuredWidth, displays, plain) => {
       frame = {
         transcript,
         columns,
@@ -55,6 +57,7 @@ export function createTranscriptAcknowledgement(
         endRow,
         measuredWidth,
         displays,
+        plain,
         color: currentStore()?.getSnapshot().color ?? false,
       };
     },
@@ -94,6 +97,7 @@ export function createTranscriptAcknowledgement(
               chatGrid(rendered.columns),
               rendered.color,
               rendered.displays,
+              rendered.plain,
             );
             if (span === undefined) return false;
             return span.start >= rendered.firstRow && span.end <= rendered.endRow;

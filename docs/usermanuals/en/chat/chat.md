@@ -21,9 +21,23 @@ A leading `!` in interactive chat requests a command. For example, `!git status`
 
 ## While a reply is running
 
+In full screen, use the mouse wheel or Page Up to read the beginning of a reply while the agent is still writing. New text keeps arriving without moving your view. Use Page Down to read on, or press Ctrl+End to follow the latest text again. Ctrl+Home jumps to the start of the conversation. In inline mode, use terminal scrollback for earlier messages.
+
 Use Shift+Enter or Ctrl+J for a line break. If the composer is available, you can queue follow-ups. Waiting messages can go together in a single new turn. Pressing Esc in the composer can stop the current turn and still let waiting messages go through. Check the queue before leaving.
 
-Use `/details` to inspect calls, `/copy-last` for the last answer and `/cost` for usage. `/exit` returns to Home or ends standalone chat. See [session controls](sessions.md).
+Ctrl+C during a reply stops it and pauses waiting messages. Press it twice within two seconds to request exit. At an idle prompt with unsent work, read the discard review. Only Ctrl+Y discards. Esc keeps the draft. With an empty composer, Up takes back the newest waiting message. Ctrl+X then `q` opens the queue. Read the selected message before using `d` to remove it. Enter on an empty idle prompt can send the paused group. Drafts and queues are temporary.
+
+## Read a reply and its notes
+
+A row such as `read_file ✓ completed → docs/guide.md` shows what the agent did. Routine tool names and paths appear in grey. The status word stays visible with colour off. Open `/details` to inspect a call.
+
+The faint line below a routine reply shows usage and time. **0 tools** means the chat recorded no tool calls for that reply. The transcript document says **No tool calls**. If a tool request was denied before it appeared in the live list, the reply summary shows the denial count. Before relying on a claimed edit or assignment, check the file, `/details` or `/activity`.
+
+In full screen, a short note appears in full. Click a longer note’s heading to expand it and click again to close it. To use the keyboard, open `/details` when chat is idle, select the note with Up or Down and press `t`. Esc returns to chat. Inline mode keeps the full notes in scrollback.
+
+Click `[+]` to expand a group of workflow requests and `[-]` to close it. An accepted request can still be waiting to run. Read failures and uncertain outcomes before continuing.
+
+`/copy-last` requests a copy of the last reply. Check the actual clipboard and any shortening notice. Use `/cost` for usage, Ctrl+X then `r` to [rename without losing your draft](sessions.md) and `/exit` to leave chat.
 
 ## From the shell
 

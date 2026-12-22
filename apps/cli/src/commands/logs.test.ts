@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import {
   createClient,
   createRunHistoryReader,
@@ -135,11 +139,7 @@ describe('logsCommand', () => {
     expect(out()).toContain('node:skipped lo — branch_not_taken');
   });
 
-  it('reports rows written by a NEWER binary on stderr, keeping stdout`s contract intact (ADR-0074 §5)', async () => {
-    // A dropped row (§5) makes the count below and the `[seq]` column describe a log that is short and has a hole
-    // in its sequence — which `sse-event-schema.md` §Transport tells consumers to read as data loss. So it is
-    // announced. On STDERR in both modes, because `--json`'s stdout is contractually a pure `RunEvent` stream.
-    await seedRun(db, { slug: 'demo', runId: 'run-1', state: 'completed' });
+  function insertFutureEvent() {
     client.db
       .insert(runEvents)
       .values({
@@ -151,6 +151,32 @@ describe('logsCommand', () => {
         ts: 0,
       })
       .run();
+  }
+
+  recordingCase(
+    'records a partial history once per skipped batch without counting valid reads',
+    async () => {
+      await seedRun(db, { slug: 'demo', runId: 'run-1', state: 'completed' });
+      await verifyRecording(['history_partial', 'history_partial', 'history_partial'], async () => {
+        expect(logsCommand({ runId: 'run-1' }, deps(captureIo().io))).toBe(EXIT_CODES.success);
+        insertFutureEvent();
+        for (const json of [false, true])
+          expect(logsCommand({ runId: 'run-1' }, deps(captureIo().io, json))).toBe(
+            EXIT_CODES.success,
+          );
+        expect(await logsFollowCommand({ runId: 'run-1' }, deps(captureIo().io))).toBe(
+          EXIT_CODES.success,
+        );
+      });
+    },
+  );
+
+  it('reports rows written by a NEWER binary on stderr, keeping stdout`s contract intact (ADR-0074 §5)', async () => {
+    // A dropped row (§5) makes the count below and the `[seq]` column describe a log that is short and has a hole
+    // in its sequence — which `sse-event-schema.md` §Transport tells consumers to read as data loss. So it is
+    // announced. On STDERR in both modes, because `--json`'s stdout is contractually a pure `RunEvent` stream.
+    await seedRun(db, { slug: 'demo', runId: 'run-1', state: 'completed' });
+    insertFutureEvent();
 
     const human = captureIo();
     expect(logsCommand({ runId: 'run-1' }, deps(human.io))).toBe(EXIT_CODES.success);
@@ -342,12 +368,30 @@ describe('logsCommand', () => {
       '1 event written by a newer version of Relavium was skipped (seq 99)',
     );
     expect(json.out()).not.toContain('newer version');
-    const human = captureIo();
-    expect(logsCommand({ runId: 'raw-accounting' }, deps(human.io))).toBe(EXIT_CODES.success);
+    const plain = captureIo({ TERM: 'xterm' });
+    expect(logsCommand({ runId: 'raw-accounting' }, deps(plain.io))).toBe(EXIT_CODES.success);
+    expect(plain.out()).toMatch(/cost:usage_pending n1\n/u);
+    expect(plain.out()).toMatch(/cost:usage_disposition n1\n/u);
+    const human = captureIo({ TERM: 'xterm' });
+    expect(
+      logsCommand(
+        { runId: 'raw-accounting' },
+        deps({ ...human.io, stdinIsTty: true, stdoutIsTty: true }),
+      ),
+    ).toBe(EXIT_CODES.success);
+    expect(human.out()).toContain('cost:usage_pending n1 - Usage pending');
+    expect(human.out()).toContain('cost:usage_disposition n1 - 2 out - incomplete');
     expect(human.out()).toContain('~$0.00009876 estimated, possibly billed (~$0.00009876 total)');
-    expect(human.out()).not.toMatch(/123456|free|realized|Session cost|µ¢/);
-    // The only money on the human line is the estimate: no realized figure leaks in.
-    expect(human.out().match(/\$/g)).toHaveLength(2);
+    expect(human.out()).not.toMatch(
+      /free|realized|Session cost|µ¢|run:completed (?:—|-) completed/u,
+    );
+    // The estimate remains separate. The closing amount uses the original
+    // terminal snapshot once, with an explicit gap and unverified usage.
+    expect(human.out()).toContain(
+      'Partial log - 2 known tokens - incomplete - Est. $0.00123456 recorded - usage unverified',
+    );
+    expect(human.out().match(/\$/gu)).toHaveLength(3);
+    expect(plain.out()).not.toContain('$0.00123456');
     expect(human.err()).toContain('seq 99');
   });
 });
@@ -612,6 +656,82 @@ describe('logs --failed and --follow (ADR-0140 §7)', () => {
   });
 
   describe('--follow', () => {
+    it.each([false, true])(
+      'settles followed calls once, across the initial prefix and two tails (filtered %s)',
+      async (failed) => {
+        await seedRun(db, { slug: 'demo', runId: 'f1', state: 'running' });
+        const append = appender('f1', 3);
+        const call = (ordinal: number) => ({
+          nodeId: 'n1',
+          model: 'offline',
+          invocation: {
+            producerId: 'producer',
+            ordinal,
+            dispatchId: 'turn-' + String(ordinal),
+            round: 0,
+            chainAttempt: 1,
+          },
+        });
+        const settle = (ordinal: number) =>
+          append({
+            type: 'cost:attempt_settled',
+            ...call(ordinal),
+            attemptNumber: 1,
+            priced: true,
+            inputTokens: 4,
+            outputTokens: 2,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            costMicrocents: 123456,
+            cumulativeCostMicrocents: ordinal * 123456,
+          });
+        await append({ type: 'cost:coverage_started', basis: 'complete' });
+        await append({ type: 'cost:usage_pending', ...call(1) });
+        await settle(1);
+        const target = () => {
+          const result = captureIo({ TERM: 'xterm' });
+          return { ...result, io: { ...result.io, stdinIsTty: true, stdoutIsTty: true } };
+        };
+        const live = target();
+        const { sleep, waits } = scriptedSleep([
+          async () => {
+            if (!failed) expect(live.out().match(/cost:attempt_settled/gu)).toHaveLength(1);
+            await append({ type: 'cost:usage_pending', ...call(2) });
+            await settle(2);
+          },
+          async () => {
+            if (!failed) expect(live.out().match(/cost:attempt_settled/gu)).toHaveLength(2);
+            await append({
+              ...COMPLETED,
+              totalTokensUsed: { input: 8, output: 4 },
+              totalCostMicrocents: 246912,
+            });
+          },
+        ]);
+        const args = { runId: 'f1', failed };
+        await expect(logsFollowCommand(args, deps(live.io, false, { sleep }))).resolves.toBe(
+          EXIT_CODES.success,
+        );
+        expect(waits).toHaveLength(2);
+        const later = target();
+        expect(logsCommand(args, deps(later.io))).toBe(EXIT_CODES.success);
+        for (const { out, err } of [live, later]) {
+          expect(err()).toBe('');
+          expect(out()).not.toContain('Not final');
+          if (failed) {
+            expect(out()).toContain('Usage totals omitted');
+            expect(out()).not.toMatch(/cost:|tokens|[$]/u);
+          } else {
+            const last = out().trimEnd().split('\n').at(-1);
+            expect(last).toMatch(/ - 12 tokens - /u);
+            expect(last).not.toMatch(/unverified|pending|unknown|incomplete/u);
+            expect(last).toContain('$0.00246912');
+            expect(last).toEqual(later.out().trimEnd().split('\n').at(-1));
+          }
+        }
+      },
+    );
+
     it('prints the existing log, then each appended event before the next wait, and ends 0 at the terminal', async () => {
       await seedRun(db, { slug: 'demo', runId: 'f1', state: 'running' });
       const plain = captureIo();
@@ -1139,7 +1259,7 @@ describe('logs --failed and --follow (ADR-0140 §7)', () => {
       expect(err()).toBe('');
     });
 
-    it('reads once more before it says the run row is gone, too', async () => {
+    it('does not print orphaned events from a removed owner during the closing read', async () => {
       await seedRun(db, { slug: 'demo', runId: 'f1', state: 'running' });
       const { io, out, err } = captureIo();
       const now = racingClock(() => {
@@ -1154,9 +1274,47 @@ describe('logs --failed and --follow (ADR-0140 §7)', () => {
           deps(io, false, { sleep: scriptedSleep([]).sleep, now }),
         ),
       ).resolves.toBe(EXIT_CODES.success);
-      expect(out()).toContain('[3] run:completed — completed');
-      expect(err()).toBe('');
+      expect(out()).not.toContain('[3] run:completed');
+      expect(err()).toContain('is no longer in the history');
     });
+
+    it.each([false, true])(
+      'stops before printing retained events after peer removal (json=%s)',
+      async (json) => {
+        const root = mkdtempSync(join(tmpdir(), 'relavium-follow-'));
+        const owner = createClient(join(root, 'history.db'));
+        const follower = createClient(owner.path);
+        try {
+          db = owner.db;
+          runMigrations(db);
+          await seedRun(db, { slug: 'demo', runId: 'f1', state: 'running' });
+          const { io, out, err } = captureIo();
+          const { sleep, waits } = scriptedSleep([
+            async () => {
+              expect(follower.sqlite.inTransaction).toBe(false);
+              await appender('f1', 3)({ ...COMPLETED, outputs: { result: 'withheld-result' } });
+              owner.sqlite.exec("UPDATE runs SET deleted_at = 42 WHERE id = 'f1'");
+            },
+          ]);
+          await logsFollowCommand(
+            { runId: 'f1' },
+            deps(io, json, {
+              sleep,
+              now: () => T0,
+              openDb: () => ({ db: follower.db, close: () => {} }),
+            }),
+          );
+          expect(waits).toHaveLength(1);
+          expect(out()).toContain('run:started');
+          expect(out()).not.toMatch(/run:completed|withheld-result/u);
+          expect(err()).toContain('is no longer in the history');
+        } finally {
+          follower.sqlite.close();
+          owner.sqlite.close();
+          rmSync(root, { recursive: true, force: true });
+        }
+      },
+    );
 
     it('prints a late event that does not close the run, goes on following, and judges the verdict again at its next check', async () => {
       await seedOldRun('f1');
@@ -1226,6 +1384,34 @@ describe('logs --failed and --follow (ADR-0140 §7)', () => {
         '    reject: relavium gate f1 --gate g1 --reject',
       ]);
       expect(err()).toBe('');
+      // An independently committed cancellation can arrive during the
+      // last rendered line, before the human gate notice re-reads the log.
+      const live = captureIo({ TERM: 'xterm' });
+      let committed = false;
+      const terminal = {
+        ...live.io,
+        stdinIsTty: true,
+        stdoutIsTty: true,
+        writeOut: (text: string) => {
+          live.io.writeOut(text);
+          if (!committed && text.includes('[5] run:paused')) {
+            committed = true;
+            insertEvent({ type: 'run:cancelled' }, 6);
+          }
+        },
+      };
+      expect(
+        await logsFollowCommand(
+          { runId: 'f1' },
+          deps(terminal, false, {
+            sleep: scriptedSleep([]).sleep,
+            readTerminalOutbox: () => Promise.resolve([]),
+          }),
+        ),
+      ).toBe(0);
+      expect(committed).toBe(true);
+      expect(live.out()).toContain('relavium status f1');
+      expect(live.out()).not.toMatch(/is paused at a gate|--approve|--reject/u);
     });
 
     it('under --json the note is on stderr only, and stdout stays a pure NDJSON stream', async () => {

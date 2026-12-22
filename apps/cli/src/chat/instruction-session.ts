@@ -33,6 +33,7 @@ interface InstructionSessionOptions {
   readonly retainedContext?: ChatRequestContext | undefined;
   readonly signal: AbortSignal;
   readonly onFault: () => void;
+  readonly onAdditionalNotice?: (fact: InstructionNoticeFact) => void;
 }
 
 type ContextFit = ReturnType<ChatRequestContext['fitInstructions']>;
@@ -85,7 +86,13 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
     opts.retainedContext === undefined ? undefined : retainedLoaders.get(opts.retainedContext);
   const retained =
     option.mode === 'off' || previous?.current()?.off !== undefined ? undefined : previous;
-  const loader = new InstructionLoader(opts.cwd, opts.home ?? homedir(), opts.now, retained);
+  const loader = new InstructionLoader(
+    opts.cwd,
+    opts.home ?? homedir(),
+    opts.now,
+    retained,
+    opts.onAdditionalNotice,
+  );
   retainedLoaders.set(context, loader);
   let window: number | undefined;
   let initial: Promise<boolean> | undefined;
@@ -104,7 +111,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   const named = new Set<string>();
   if (option.mode === 'off') context.fitInstructions(undefined, undefined);
 
-  function project(snapshot: InstructionSnapshot): void {
+  function project(snapshot: InstructionSnapshot, withdrawn?: InstructionSubject): void {
     context.skills?.setInventory(
       snapshot.skills,
       (item) => {
@@ -133,6 +140,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
       },
       (source, body, skill) => loader.projectActiveIncludes(source, body, option, skill),
       projectedSnapshot !== snapshot,
+      withdrawn,
     );
     projectedSnapshot = snapshot;
     fit = context.fitInstructions(snapshot.budget, window, snapshot.root);
@@ -216,16 +224,17 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
     return { ...result, deferred: fresh };
   }
 
+  function readNestedForReport(path: string): InstructionSource | undefined {
+    const root = loader.current()?.root;
+    return root === undefined || option.mode === 'off'
+      ? undefined
+      : readNestedInstruction(root, opts.home ?? homedir(), path, option.config.extraFiles);
+  }
   return {
     option,
     loader,
     activeSources: () => context.skills?.projection() ?? [],
-    readNestedForReport: (path: string): InstructionSource | undefined => {
-      const root = loader.current()?.root;
-      return root === undefined || option.mode === 'off'
-        ? undefined
-        : readNestedInstruction(root, opts.home ?? homedir(), path, option.config.extraFiles);
-    },
+    readNestedForReport,
     touchFile: (
       canonical: string,
       sameTurn: boolean,
@@ -376,7 +385,13 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
     ) => {
       const active = AbortSignal.any([signal, callerSignal]);
       const result = await loader
-        .approveCurrent(source, option, confirm, active)
+        .approveCurrent(source, option, confirm, active, () =>
+          (context.skills?.projection() ?? []).flatMap((item) => {
+            if (item.kind !== 'nested_instruction') return [];
+            const nested = readNestedForReport(item.path);
+            return nested === undefined ? [] : [nested];
+          }),
+        )
         .catch((cause: unknown) => {
           if (active.aborted) return 'skipped' as const;
           throw cause;
@@ -396,7 +411,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
       if (result === 'saved' && snapshot !== undefined) project(snapshot);
       return result;
     },
-    withdraw: (source: InstructionSubject): boolean => {
+    withdraw: (source: InstructionSubject, reviewed: readonly string[]): WithdrawalOutcome => {
       const belongs = (item: InstructionSubject) =>
         item.rootKey === source.rootKey && item.ledgerPath === source.ledgerPath;
       const active =
@@ -405,9 +420,18 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
           .some(
             (item) => belongs(item) || item.included.some(({ subject }) => belongs(subject)),
           ) === true;
-      if (signal.aborted || !loader.withdraw(source, option, active)) return false;
+      if (signal.aborted) return false;
+      const result = loader.withdraw(source, option, active, reviewed);
+      if (result !== true) return result;
       const next = loader.current();
-      if (next !== undefined) project(next);
+      try {
+        if (next !== undefined) project(next, source);
+      } catch {
+        // The ledger withdrawal was already verified. Never reuse an earlier
+        // projection if the active-context store could not settle the update.
+        fit = context.fitInstructions(undefined, window);
+        return 'refresh_failed';
+      }
       return true;
     },
     wasShed: (source: InstructionSource): boolean =>
@@ -418,6 +442,8 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
         ) ?? false,
   };
 }
+
+export type WithdrawalOutcome = boolean | 'refresh_failed' | 'stale' | 'full';
 
 export type InstructionSession = ReturnType<typeof createInstructionSession>;
 
@@ -431,6 +457,7 @@ export function instructionNotices(
   fact: InstructionNoticeFact,
   interactive: boolean,
 ): readonly string[] {
+  const loaded = interactive ? ' See /context for loaded guidance.' : '';
   const tip = interactive ? ' · /context' : '';
   switch (fact.kind) {
     case 'trust_flag':
@@ -445,13 +472,18 @@ export function instructionNotices(
       ];
     case 'unreadable':
       return [
-        'Instruction approvals could not be read: ~/.relavium/instruction-consent.ndjson. Every instruction file will ask again. Delete the file or move it aside to start a new log.',
+        'Saved approvals could not be read from ~/.relavium/instruction-consent.ndjson. Keep the log and check access. Approval may be needed again.' +
+          loaded,
       ];
     case 'full':
-      return ['Instruction approval could not be remembered: the approval log is full.'];
+      return [
+        'The instruction log is full. Current approvals still apply here. You may be asked again.' +
+          loaded,
+      ];
     case 'unavailable':
       return [
-        'Instruction approval could not be remembered: the approval log could not be written.',
+        'Could not update the instruction log. Current approvals still apply here. Check log permissions. You may be asked again.' +
+          loaded,
       ];
     case 'declined':
       return [`Instructions not loaded: ${String(fact.count)} need your approval${tip}`];

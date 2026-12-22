@@ -1,30 +1,5 @@
 # Cloud execution and the web portal (Phase 2)
 
-> **Phase 2 — not shipped in Phase 1.** Everything in this document describes a
-> planned cloud layer. None of it exists in the local-first Phase 1 product. It is
-> documented now only to prove the architecture is designed for it, and to keep
-> the Phase-1 surfaces from baking in assumptions that would block it. Do not read
-> any behavior here as currently available.
-
-Phase 2 adds an optional **cloud execution layer** and a **web portal** *on top of*
-the local-first product — it never replaces or breaks the Phase-1 surfaces. The
-core idea: the same `packages/core` engine that runs in the Tauri WebView, the
-VS Code extension host, and the CLI can also be invoked by a cloud API through a
-job queue, enabling 24/7 automation, team sharing, cloud triggers (webhooks,
-schedules), and a browser-based canvas. A user can link a Relavium Cloud account
-and choose, **per workflow**, whether to run locally or in the cloud — and can keep
-running entirely locally with no account forever.
-
-> **Cloud execution is not the only Phase-2 mode, and not the first one.** Phase 2
-> also adds **managed inference** — a separate, *thinner* capability where
-> Relavium holds the provider key and meters usage, while the engine **stays
-> local** and only LLM egress is proxied to a gateway. Managed inference is the
-> **first Phase-2 deliverable** and ships **ahead of** the cloud-execution plane
-> described in this document. The two must not be conflated: managed **inference**
-> moves only the LLM call; cloud **execution** moves the whole engine run. See
-> [managed-inference.md](managed-inference.md) for the full design; this document
-> covers the cloud-execution plane (workers, queue, portal).
-
 ```mermaid
 flowchart TB
     subgraph Local["Local surfaces (Phase 1 — unchanged)"]
@@ -33,8 +8,8 @@ flowchart TB
         CLI["CLI"]
     end
     subgraph Cloud["Relavium Cloud (Phase 2)"]
-        Portal["apps/portal<br/>Vite + React SPA<br/>(control plane, in a browser)"]
-        API["apps/api<br/>Hono on Bun + auth"]
+        Portal["Portal<br/>(proposed control plane)"]
+        API["Execution API<br/>delegated access"]
         Queue["BullMQ on Redis 7<br/>orchestrator / node / system pools"]
         Workers["Workers<br/>run packages/core"]
         PG[("PostgreSQL 16")]
@@ -55,8 +30,35 @@ flowchart TB
     Workers -->|HTTPS| Providers
 ```
 
-> Status: draft — to be expanded. This is a forward-looking sketch grounded in the
-> architecture-decisions cloud rows and the pivot `phase2Architecture` source.
+> **Phase 2 — not shipped in Phase 1.** Everything in this document describes a
+> planned cloud layer. None of it exists in the local-first Phase 1 product. It is
+> documented now only to prove the architecture is designed for it, and to keep
+> the Phase-1 surfaces from baking in assumptions that would block it. Do not read
+> any behavior here as currently available.
+
+Phase 2 adds an optional **cloud execution layer** and a **web portal** *on top of*
+the local-first product — it never replaces or breaks the Phase-1 surfaces. The
+core idea: the same `packages/core` engine that runs in the Tauri WebView, the
+VS Code extension host, and the CLI can also be invoked by a cloud API through a
+job queue, enabling 24/7 automation, team sharing, cloud triggers (webhooks,
+schedules), and a browser-based control plane. A user can link a Relavium Cloud account
+and choose, **per workflow**, whether to run locally or in the cloud — and can keep
+running entirely locally with no account forever.
+
+> **Cloud execution is not the only Phase-2 mode, and not the first one.** Phase 2
+> also adds **managed inference** — a separate, *thinner* capability where
+> Relavium holds the provider key and meters usage, while the engine **stays
+> local** and only LLM egress is proxied to a gateway. Managed inference is the
+> **first Phase-2 deliverable** and ships **ahead of** the cloud-execution plane
+> described in this document. The two must not be conflated: managed **inference**
+> moves only the LLM call; cloud **execution** moves the whole engine run. See
+> [managed-inference.md](managed-inference.md) for the full design; this document
+> covers the cloud-execution plane (workers, queue, portal).
+
+> **Draft.** The [ownership review](../roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review)
+> must resolve [ADR-0251](../decisions/0251-align-managed-clients-and-account-ownership.md)
+> and identify the host for execution. The proposed control plane supplies
+> account, entitlement and billing decisions. Execution consumes them.
 > Concrete cloud DDL, API routes, and the portal API are the canonical property of
 > [../reference/](../reference/) and are cited, not restated, here.
 
@@ -85,10 +87,8 @@ checkpoint shape, fallback chains, and cost accounting are all identical.
 
 | Component | Role |
 |-----------|------|
-| **`apps/api`** | A **Hono** REST API on Bun that wraps `packages/core` with job dispatch, multi-tenant auth, and cloud state. It does not re-implement execution — it enqueues it. (The engine's entry point is the same
-`WorkflowEngine.start(workflowId, input)` every surface calls — see
-[shared-core-engine.md](shared-core-engine.md).) |
-| **`apps/portal`** | A **Vite + React SPA** that reuses Relavium's shared UI components (`packages/ui`) in a browser instead of a Tauri WebView, for *viewing and managing* runs. It is a *control plane* (usage, quota, team, runs, gates), **not** a second canvas or a new execution engine — it does not embed `@relavium/core`; it drives runs through the cloud API. |
+| **Execution API** | Enqueues jobs for [the shared engine](shared-core-engine.md), enforces delegated permissions and serves execution state. |
+| **Control plane** | Provides account, usage, quota and team services. Cloud views consume execution APIs for runs and gates. |
 | **PostgreSQL 16** | Replaces SQLite for cloud runs. The Drizzle schema is ~90% shared with the local SQLite schema; see [../reference/shared-core/database-schema.md](../reference/shared-core/database-schema.md) and the SQLite-vs-Postgres differences it records. |
 | **Redis 7 + BullMQ** | Job queues (orchestrator / node / system worker pools) plus Redis Streams for SSE log delivery and a sliding-window rate limiter. |
 | **Cloud workers** | Worker processes that pull jobs and run `packages/core`, one worker thread per agent node. |
@@ -100,7 +100,7 @@ checkpoint shape, fallback chains, and cost accounting are all identical.
 These are the *only* substitutions; everything else is shared:
 
 - **Execution location.** In-process worker threads on the user's machine become
-  BullMQ jobs dispatched by `apps/api` to a worker pool, enabling multi-server
+  BullMQ jobs dispatched by the execution API to a worker pool, enabling multi-server
   scaling and 24/7 runs.
 - **State store.** Local SQLite becomes PostgreSQL 16 with multi-tenancy (an
   `org_id` column and row-level security), so workflows and runs can be shared
@@ -130,16 +130,11 @@ check the mode. `executionMode` is **three-valued** —
 `'local' | 'cloud' | 'managed'` — and the value selects only *where the engine
 runs* and *which `LLMProvider` implementation the factory hands back* (a direct
 provider adapter for `local`/`cloud`, the `ManagedGatewayProvider` for
-`managed`); see [managed-inference.md](managed-inference.md). Mode is resolved
-once, at engine creation time, in this order:
-
-1. An explicit `executionMode` config override (`local` / `cloud` / `managed`).
-2. The presence of a valid cloud auth token (implies a cloud-linked account; the
-   stored preference then decides between `cloud` execution and `managed`
-   inference — both require an account, but only `cloud` moves the engine off the
-   user's machine).
-3. A stored user preference.
-4. Default: **local**.
+`managed`); see [managed-inference.md](managed-inference.md). Resolve mode once at engine
+creation from an explicit choice or an applicable saved preference. Default
+to local. An account token authenticates requests and never selects a mode
+on its own. Check the selected account, scope and permissions before
+dispatch. Require a fresh decision if the saved selection no longer applies.
 
 `managed` and `cloud` are independent axes: a run can stay local while using
 managed inference, or run in the cloud while still using a BYOK key. The two are

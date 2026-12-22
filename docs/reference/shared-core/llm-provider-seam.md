@@ -206,10 +206,16 @@ interface ToolDef {
   parameters: JSONSchema7;       // single canonical schema; adapters reshape
 }
 
+interface LlmRequestEvidence {
+  readonly effort: ReasoningEffort | 'omitted';
+  readonly outputTokens: number | 'omitted';
+}
+
 // Normalized non-streaming result
 interface LlmResult {
   content: ContentPart[];        // text + any tool_call parts
   stopReason: StopReason;
+  requestEvidence?: LlmRequestEvidence;
   usage: UsageEvidence;
   raw: unknown;                  // provider response, for debugging/escape hatch
 }
@@ -252,7 +258,7 @@ type StreamChunk =
   | { type: 'media_end'; id: string; media: DurableMediaPart }       // closes the media block — the finished media as a handle-only durable part
   | { type: 'tool_result'; id: string; name: string; result: unknown; isError?: boolean; providerExecuted: true;
       media?: DurableMediaPart[] }  // ADR-0030 provider-run tool (engine records, never runs); media: ADR-0031 #7
-  | { type: 'stop'; stopReason: StopReason; usage: UsageEvidence }
+  | { type: 'stop'; stopReason: StopReason; requestEvidence?: LlmRequestEvidence; usage: UsageEvidence }
   | { type: 'error'; error: LlmError };
 
 interface LlmInvocationOptions {
@@ -313,6 +319,21 @@ OpenAI-compatible adapter skips parameter-recovery retries and ignores learned
 parameter rejections for this request. A malformed or incomplete termination
 retains any reported usage for session accounting and cannot approve. The
 reviewer validates the normalized response and its frame independently.
+
+For [chat titles](../contracts/agent-session-spec.md#optional-chat-title-requests),
+require an independently scoped, keyless Chat Completions adapter on
+a literal loopback route with a transport that checks final dispatch.
+The adapter identity and model are checked before quoting. The host
+uses `chatTitleOutputLimit` on that exact adapter. The quote and wire
+both respect the lowest of the requested, agent, deployment, account
+and title output limits. A copied
+provider object conveys no qualification. The title purpose is local
+accounting data. It never becomes a wire option. Only a single
+non-streaming, tool-free text request with an explicit output cap and
+zero-rate USD admission qualifies. The CLI must also verify operator
+selection, local execution and live pricing. A key unexpectedly attached
+to a keyless one-shot request disqualifies the entire result, including
+joined and normalized forms. Preserve any valid usage evidence.
 
 ### Current-request estimates and bound output caps
 
@@ -1405,6 +1426,26 @@ media output landed at **1.AG** (inline via `generate()` + the generative
 endpoint, [ADR-0046](../../decisions/0046-inline-media-out-via-generate-streaming-triad-deferred.md)); the
 **streaming triad is deferred to 1.AH** (ADR-0046 §4).
 
+A generated result and a stream's confirmed `stop` can also carry
+`requestEvidence` ([ADR-0241](../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md)).
+It records the normalized effort control applied by the adapter and the
+positive safe integer output allowance on the resulting request. Use the
+final attempt after filtering, account limits, mapped defaults and any
+permitted parameter repair. A mapped effort can select a budget or a
+provider-specific tier. It does not measure the provider's actual reasoning.
+An `omitted` value means that control was absent from the request. A
+provider default remains unknown unless separately established. An absent
+object means the adapter lacks reliable evidence, for example on a custom
+implementation or an ambiguous native override.
+
+The fallback chain owns these fields before pricing callbacks or the
+confirming stream read. Buffered metered calls preserve the same evidence.
+Optional diagnostics cannot change dispatch, reservations or settlement.
+Use `usage` for observed quantities and its coverage. Reported reasoning
+tokens are a subset of output tokens. Neither a length stop nor missing
+text alone establishes reasoning-only output. Error terminals retain their
+existing failure and accounting contract.
+
 ### 5. Stop reasons
 
 All native stop reasons map onto the five-value `StopReason` enum
@@ -1542,6 +1583,25 @@ canonical quantities. Valid newly reported quantities replace their predecessors
 them; a partial or invalid later frame remains incomplete even if retained fields fill its gaps.
 Missing Gemini thoughts cannot be treated as zero to derive a new combined output count.
 
+#### Operator pause before dispatch
+
+For an [adaptive project review](../cli/chat-session.md#adaptive-project-reviews),
+`FallbackChainOptions.dispatchHold` can suspend an **unsent** request.
+It returns `undefined` synchronously when ready. An intervening pause
+can require a new evidence check even if the operator already resumed.
+Wait on the returned promise and check again before proceeding. The
+host rechecks the original assignment, authority and source evidence.
+The final synchronous request and binding checks still govern dispatch.
+
+Check after credential lookup and again at the transport boundary.
+In the CLI's validated transport the latter runs after address and header
+preparation, before the provider registry transaction. The callback is
+invocation-local. It never becomes part of a request body, persisted
+event, SDK option or usage record. Keep the same admission, coverage
+identity and existing deadlines. A hold neither starts another attempt
+nor retracts a dispatched call. Cancellation, expiry, changed authority
+or stale inputs can still prevent the send.
+
 #### Invocation correlation, repairs and late receipts
 
 `FallbackChainOptions.beginUsageInvocation(info: PreAttemptInfo): Promise<UsageInvocation>`
@@ -1574,8 +1634,10 @@ runs fresh admission through `preAttempt`,
 and awaits the next pending acknowledgement. The host settles the prior admission and joins its
 disposition/conservative-write barrier before admitting that next call. An official pre-content
 refusal can release its estimate; a custom endpoint's unknown prior call retains conservative
-exposure, and a later zero cannot refund it. Repair never drops an output cap: only temperature and
-reasoning effort are repairable, so every retry uses the same central `outputCapPlan`.
+exposure, and a later zero cannot refund it. Repair preserves the central `outputCapPlan`. In a managed fallback chain,
+OpenAI Chat Completions repairs only an explicit API rejection naming
+`temperature`. Standalone calls can also drop a rejected reasoning effort
+where the provider permits it. DeepSeek keeps the requested effort.
 An explicit `missing` usage arm supplies no processed-content evidence, just like an absent
 error usage field. Generate and native-repair failure accounting preserve this distinction:
 partial or complete quantities, including explicit zero, and actual content still establish
@@ -1608,6 +1670,14 @@ and conflicting-counter checks. On early exit the scoped route settles any
 delivered receipt once before the attempt is priced. No additional read or
 retry is authorized to recover a missing receipt. The outcome of a cancelled
 turn remains separate from its measured usage.
+
+For a one-shot keyless title request the validated transport can finish
+reading the same accepted response after cancellation. Once successful
+headers arrive, that allowance ends at 50 ms after cancellation, 64 KiB
+or 256 reads, whichever comes first. It grants no retry. Passing a custom
+fetch function alone does not prove a request stopped before dispatch.
+A transport may opt in to `fetchChecksBeforeDispatch` only if it checks
+the hold and acknowledges the native handoff.
 
 A deadline with a still-live correlated producer marks its incomplete record `receiptPending: true`.
 The exact raw promise remains retained; a separate registered retained continuation owns late

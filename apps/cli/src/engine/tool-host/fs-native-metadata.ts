@@ -67,11 +67,24 @@ export async function captureNativeRuntimeWriteFloor(): Promise<NativeRuntimeWri
 
 /** The fixed first-party protocol identifies the loaded native component. */
 interface NativeMetadataProtocol {
+  diagnoseMarked?(fd: number): boolean;
   protocolVersion(): unknown;
   linuxOverlayEntryHasNoAttributes?: (fd: number) => unknown;
   linuxOverlayBookkeepingAttributesSupported?: (fd: number, role: number) => unknown;
   macosManagedAdmissionVersion?: () => unknown;
   applyMacosManagedWorkloadProfile?: (profile: string, parameters: readonly string[]) => unknown;
+  macosTestRuntimeArchitecture?: () => unknown;
+  moveMacosTestRuntime?: (
+    parent: string,
+    temporary: string,
+    expected: string,
+    publish: boolean,
+  ) => boolean;
+  checkMacosNodeRuntime?: (
+    executable: string,
+    image: string,
+    remainingMs: number,
+  ) => Promise<unknown>;
   checkMacosImageBacking?: (fd: number, pid: number) => Promise<unknown>;
   openMacosManagedAdmission?: (request: MacosManagedAdmissionRequest) => Promise<unknown>;
   recheckMacosManagedAdmission?: (handle: unknown) => unknown;
@@ -238,6 +251,25 @@ async function verifyLoader(): Promise<void> {
       throw new HostDeniedError('filesystem metadata protection is unavailable');
   } finally {
     await file.close();
+  }
+}
+
+let marker: Promise<NativeMetadataProtocol['diagnoseMarked']> | undefined;
+
+/** A denial-only fact on the already open inode. Retain this check when
+ * recording is Off, including aliases in the otherwise unjailed tier. */
+export async function diagnosticObject(
+  fd: number,
+  privateOrAliased: boolean,
+): Promise<false | 'private' | 'unverified'> {
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return false;
+  try {
+    marker ??= loadNativeMetadataProtocol().then((addon) => addon.diagnoseMarked?.bind(addon));
+    const check = await marker;
+    if (check === undefined) return privateOrAliased ? 'unverified' : false;
+    return check(fd) === false ? false : 'private';
+  } catch {
+    return privateOrAliased ? 'unverified' : false;
   }
 }
 

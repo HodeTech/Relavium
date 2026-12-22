@@ -205,6 +205,7 @@ it.each([0, 10])(
       }
       expect(f.snapshot().rows.reduce((sum, row) => sum + row.callCount, 0)).toBe(1);
       expect(f.read).toHaveBeenCalledTimes(6);
+      expect(formatSessionFooter(f.view.getSnapshot().state)).toContain('Est. $');
       expect(f.view.getSnapshot().state.cumulativeCostMicrocents).toBe(
         f.snapshot().totalCostMicrocents,
       );

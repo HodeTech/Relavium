@@ -7,9 +7,10 @@ import {
   NON_METERED_ROUTE_EVIDENCE,
   RouteSpendBasisSchema,
 } from '@relavium/shared/route-spend-basis';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createClient, runMigrations } from './client.js';
+import { unsettledSessions } from './history-archive-store.js';
 import {
   createRouteSpendStore,
   RouteSpendStateError,
@@ -126,6 +127,39 @@ describe('route spending receipts', () => {
         { ...fields, localId: id(1), status: 'uncertain' },
       ]);
       expect(left.readUsdExposure(scope)).toEqual(before);
+    });
+  });
+
+  it('separates reviewed zero-price attempts from open receipts even after settlement', () => {
+    withFile((writer, reader) => {
+      const sessionId = 'mixed-session';
+      const scope = spendOwnerSha256({ kind: 'session', id: sessionId });
+      const basis = exampleBasis();
+      const price = {
+        ...basis.price,
+        rates: basis.price.rates.map((rate) => ({ ...rate, amount: '0' })),
+      };
+      const input = { ownerScopeSha256: scope, now, dispatchIntent: true as const };
+      writer.reserve({ ...input, invocationId: id(1), basis: { ...basis, price } });
+      expect(reader.reviewSessionNoChargeAttempt(sessionId)).toBeUndefined();
+      writer.reserve({
+        ...input,
+        invocationId: id(2),
+        basis: { ...basis, price: { ...price, evidenceRef: NON_METERED_ROUTE_EVIDENCE } },
+      });
+      expect(reader.reviewSessionNoChargeAttempt('another')).toBeUndefined();
+      expect(reader.reviewSessionNoChargeAttempt(sessionId)).toBe('unconfirmed');
+      writer.settle(id(2), now + 1, {
+        kind: 'measured',
+        usage: { kind: 'missing', reason: 'not_reported' },
+        from: now,
+        to: now + 1,
+      });
+      writer.reserve({ ...input, invocationId: id(3), basis });
+      expect(reader.reviewSessionNoChargeAttempt(sessionId)).toBe('settled');
+      expect(reader.reviewSessionUsdReceipts(sessionId)).toMatchObject([
+        { localId: id(3), amount: 2000 },
+      ]);
     });
   });
 
@@ -336,6 +370,100 @@ describe('session accounting for a governed request', () => {
       second.sqlite.close();
       first.sqlite.close();
       rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('allows only verifiable free incomplete receipts after usage retires, across pages', () => {
+    const opened = createClient(':memory:');
+    try {
+      runMigrations(opened.db);
+      const usage = createSessionUsageStore(opened.db);
+      const spending = createRouteSpendStore(opened.db);
+      const sessionId = 'local-session';
+      usage.createFreshSession({
+        id: sessionId,
+        agentSlug: 'chatter',
+        context: { workingDir: '/work', fsScopeTier: 'sandboxed' },
+        createdAt: new Date(now).toISOString(),
+      });
+      const basis = exampleBasis();
+      const price = {
+        ...basis.price,
+        evidenceRef: NON_METERED_ROUTE_EVIDENCE,
+        rates: basis.price.rates.map((rate) => ({ ...rate, amount: '0' })),
+      };
+      const blocked = () => unsettledSessions(opened.db, [sessionId]).has(sessionId);
+      for (let i = 1; i <= 65; i++) {
+        const receipt = usage.beginInvocation({
+          sessionId,
+          model: basis.model,
+          producerId: id(300),
+          dispatchId: id(400 + i),
+          round: 1,
+          chainAttempt: 1,
+        });
+        const evidence =
+          i === 1
+            ? ({ kind: 'partial', reason: 'missing_fields', known: { inputTokens: 10 } } as const)
+            : ({ kind: 'missing', reason: 'not_reported' } as const);
+        spending.reserve({
+          invocationId: id(i),
+          ownerScopeSha256: spendOwnerSha256({ kind: 'session', id: sessionId }),
+          usageSha256: spendUsageSha256(receipt.invocation),
+          now,
+          basis: { ...basis, price },
+          dispatchIntent: true,
+        });
+        spending.settle(id(i), now + 1, {
+          kind: 'measured',
+          from: now,
+          to: now + 1,
+          usage: evidence,
+        });
+        usage.disposition(receipt, { kind: 'incomplete', evidence });
+        if (i === 1) expect(blocked()).toBe(true);
+        usage.retire(receipt);
+      }
+      const spy = vi.spyOn(opened.sqlite, 'prepare');
+      expect(blocked()).toBe(false);
+      const calls = spy.mock.calls.map(([query]) => query);
+      spy.mockRestore();
+      opened.sqlite.exec('SAVEPOINT conflicting');
+      opened.sqlite.exec('UPDATE agent_sessions SET usage_unknown_calls=0');
+      expect(blocked()).toBe(true);
+      opened.sqlite.exec('ROLLBACK TO conflicting; RELEASE conflicting');
+      const next = calls.find(
+        (query) =>
+          /route_spend_attempts/.test(query) && /order by/i.test(query) && query.includes('>'),
+      );
+      if (!next) throw new Error('Missing later spend page');
+      const plan = opened.sqlite
+        .prepare<unknown[], { detail: string }>('EXPLAIN QUERY PLAN ' + next)
+        .all(...Array.from(next.matchAll(/\?/g), () => null))
+        .map((row) => row.detail)
+        .join(' ');
+      expect(plan).toMatch(/idx_route_spend_owner .*created_at.*>/i);
+      expect(plan).not.toMatch(/SCAN route_spend_attempts|TEMP B-TREE/);
+      expect(spending.attempt(id(1))?.sessionCostAcknowledgedAt).toBeNull();
+      for (const change of [
+        'basis_sha256=lower(hex(zeroblob(32)))',
+        'usage_sha256=NULL',
+        "outcome_json='{}'",
+        "outcome_json=json_set(outcome_json,'$.to',0)",
+        `outcome_json=json_set(outcome_json,'$.usage',json('{"kind":"complete","usage":{"inputTokens":1,"outputTokens":1}}'))`,
+        "model='other'",
+      ]) {
+        opened.sqlite.exec('SAVEPOINT corrupt');
+        opened.sqlite
+          .prepare('UPDATE route_spend_attempts SET ' + change + ' WHERE id = ?')
+          .run(id(65));
+        expect(blocked(), change).toBe(true);
+        opened.sqlite.exec('ROLLBACK TO corrupt; RELEASE corrupt');
+      }
+      opened.sqlite.exec('UPDATE session_usage_coverage SET unknown_calls=64');
+      expect(blocked()).toBe(true);
+    } finally {
+      opened.sqlite.close();
     }
   });
 

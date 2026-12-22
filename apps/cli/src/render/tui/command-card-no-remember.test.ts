@@ -177,7 +177,7 @@ describe('no legend, question or warning a command card draws names Ctrl+O or re
       scope: 'run_command calls',
       command: true,
     });
-    expect(grants.text).toBe('[Ctrl+Y] Allow once · [Ctrl+G] Allow this session');
+    expect(grants.text).toBe('[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat');
   });
 
   it('the warnings name no remembering, with every row on screen or not, for a code carrier, a protected path and a verify command', () => {
@@ -346,6 +346,7 @@ describe('the chat store treats Ctrl+O at a command card as a foreign key', () =
     const session = rig(FACTS({ session: true }));
     at(1000);
     session.chord('g');
+    session.show();
     expect(session.snapshot().alwaysConfirm).toBe(true);
     expect(session.answers, 'the first press only asks').toEqual([]);
     at(1000 + APPROVAL_CONFIRM_MIN_MS);
@@ -359,6 +360,7 @@ describe('the chat store treats Ctrl+O at a command card as a foreign key', () =
     const kind = rig(FACTS({ session: false, kind: 'verify' }));
     at(1000);
     kind.chord('g');
+    kind.show();
     expect(kind.snapshot().alwaysConfirm).toBe(true);
     at(1000 + APPROVAL_CONFIRM_MIN_MS);
     kind.enter();
@@ -370,6 +372,7 @@ describe('the chat store treats Ctrl+O at a command card as a foreign key', () =
       const late = rig(FACTS({ session: false, kind: 'verify' }));
       at(1000);
       late.chord('g');
+      late.show();
       at(1000 + gap);
       late.enter();
       await flush();

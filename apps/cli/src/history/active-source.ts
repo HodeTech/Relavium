@@ -1,3 +1,4 @@
+import { observeOutboxRead } from './outbox-read.js';
 import type { RunHistoryReader, RunLeaseSummary, RunSummaryRecord } from '@relavium/db';
 import type { RunStatus } from '@relavium/shared';
 
@@ -343,6 +344,7 @@ function createHeldReader(
   deps: Pick<ActiveReaderDeps, 'listHeld' | 'outboxStamp'>,
 ): () => Promise<HeldRead> {
   let kept: { readonly stamp: string; readonly ids: ReadonlySet<string> } | undefined;
+  const observe = observeOutboxRead();
   const stampNow = (): string | undefined => {
     try {
       return deps.outboxStamp?.();
@@ -360,9 +362,11 @@ function createHeldReader(
       const heldRunIds = new Set(
         events.map((event) => event.runId).filter((id): id is string => id !== undefined),
       );
+      observe(false);
       if (stamp !== undefined) kept = { stamp, ids: heldRunIds };
       return { heldRunIds, heldUnread: false };
     } catch {
+      observe(true);
       return { heldRunIds: new Set(), heldUnread: true };
     }
   };

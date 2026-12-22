@@ -174,8 +174,10 @@ describe.each(HOSTS)('the idle chat on the grid, in the %s host', (host) => {
         );
         // the status line under it starts at the content column and fits what the terminal leaves right of the margin
         const status = frame[rule + 1] ?? '';
-        expect(status.startsWith(`${margin}anthropic · `), shown).toBe(true);
-        expect(displayWidth(status) - grid.margin, shown).toBeLessThanOrEqual(grid.text);
+        expect(status.startsWith(`${margin}anthropic${variant.color ? ' · ' : ' | '}`), shown).toBe(
+          true,
+        );
+        expect(displayWidth(status) - grid.margin, shown).toBeLessThanOrEqual(grid.content);
         // the hint under that, at the content column, the last row of the frame
         expect(frame[rule + 2], shown).toMatch(
           new RegExp(`^ {${String(grid.margin)}}\\[/\\] commands`, 'u'),
@@ -220,7 +222,7 @@ describe.each(HOSTS)('the idle chat on the grid, in the %s host', (host) => {
 
 describe.each(HOSTS)('the margin of the chat is the host’s, in the %s host', (host) => {
   it.each(VARIANTS.map((variant) => [name(variant), variant] as const))(
-    'a running turn of hostile words has a blank margin on every row but its tool calls’ own: one mark per call, none from the text (%s)',
+    'a running turn of hostile words keeps the host’s notice and tool marks (%s)',
     async (_label, variant) => {
       const { grid, toolCell } = gridOf(variant);
       const m = await mountIn(host, variant, { prepare: (store) => store.notice('A notice.') });
@@ -240,8 +242,8 @@ describe.each(HOSTS)('the margin of the chat is the host’s, in the %s host', (
         const answer = variant.renderer === 'inline' ? [marginCell('agent', grid, 'word')] : [];
         expect(
           marked.map((row) => row.cell),
-          `only the tool calls' rows are marked, each with the table's mark in the margin\n${shown}`,
-        ).toEqual([...tools.map(() => toolCell), ...answer]);
+          `the notice and tool calls carry the host’s marks\n${shown}`,
+        ).toEqual([marginCell('notice', grid, 'word'), ...tools.map(() => toolCell), ...answer]);
         // the call's words stand in the content column, right after the mark's cell, and a glyph the model named was blanked from them
         for (const { row, cell } of marked)
           if (cell === toolCell)
@@ -265,16 +267,23 @@ describe.each(HOSTS)('the margin of the chat is the host’s, in the %s host', (
         m.key(HOSTILE);
         await m.until(() => m.text().includes('agent'));
         const draft = m.frame();
-        expect(markedRows(draft, grid), draft.join('\n')).toEqual([]);
-        // clear the draft with Ctrl+C, then open the palette and type a hostile query into it
-        m.key('\u0003');
-        await m.until(() => !m.text().includes('agent'));
+        const notice = marginCell('notice', grid, 'word') + 'A notice.';
+        expect(
+          markedRows(draft, grid).map(({ row }) => row.trimEnd()),
+          draft.join('\n'),
+        ).toEqual([notice]);
+        // Delete the line with the editor, then open the palette.
+        m.key('\u0015');
+        expect(await m.until(() => !m.text().includes('agent'))).toBe(true);
         m.key('/');
         await m.until(() => m.text().includes('Enter run'));
         m.key(`${CHEVRON}${TRIANGLE}`);
         await m.settle();
         const palette = m.frame();
-        expect(markedRows(palette, grid), palette.join('\n')).toEqual([]);
+        expect(
+          markedRows(palette, grid).map(({ row }) => row.trimEnd()),
+          palette.join('\n'),
+        ).toEqual([notice]);
       } finally {
         m.unmount();
       }
@@ -394,11 +403,17 @@ describe.each(HOSTS)('the live region of the chat, in the %s host', (host) => {
         const content = (frame: readonly string[]): string[] =>
           frame.map((row) => row.slice(grid.margin).trimEnd());
         const before = content(m.frame());
-        const stop = before.findIndex((row) => row.includes('Esc stops'));
+        const stop = before.findIndex((row) =>
+          row.includes(renderer === 'alt' ? 'PgUp to read' : 'Esc stops'),
+        );
         // the streamed rows: the rows above the busy line that carry the answer (it is the only thing but the header above it)
         const start = before.findIndex((row) => row.includes('Add a TAX_RATE'));
         expect(start, before.join('\n')).toBeGreaterThanOrEqual(0);
-        const live = before.slice(start, stop).filter((row) => row !== '');
+        // In full screen the reasoning panel stays in the dock, below the scrolling answer.
+        const reasoning = before.findIndex((row) => row.includes('Reasoning'));
+        const live = before
+          .slice(start, reasoning > start ? reasoning : stop)
+          .filter((row) => row !== '');
         expect(live.length, before.join('\n')).toBeGreaterThan(2);
         // complete the turn: the reply lands in the transcript, wrapped by the transcript's own layout
         m.store.apply(
@@ -616,7 +631,7 @@ describe('the attachment bar on the grid', () => {
       await mount.settle();
       const frame = mount.frame();
       const shown = frame.join('\n');
-      const bar = frame.findIndex((row) => row.includes('Esc clears them'));
+      const bar = frame.findIndex((row) => row.includes('Esc review draft'));
       expect(bar, shown).toBeGreaterThanOrEqual(0);
       expect(frame[bar]?.startsWith(' '.repeat(grid.margin)), shown).toBe(true);
       expect(frame[bar]?.[grid.margin], shown).not.toBe(' ');
@@ -704,14 +719,15 @@ describe.each(HOSTS)(
           const sheet = frame.findIndex((row) => /^(?:==|━━) Approval needed/u.test(row));
           expect(sheet, shown).toBeGreaterThan(2);
           const above = frame.slice(0, sheet);
-          // the turn's rows above the sheet: the tool calls' marks, and nothing else in the margin
+          const notice = marginCell('notice', grid, 'word');
           expect(
             markedRows(above, grid).map((row) => row.cell),
             shown,
-          ).toEqual(tools.map(() => toolCell));
+          ).toEqual([notice, ...tools.map(() => toolCell)]);
           for (const row of above) {
             expect(displayWidth(row), shown).toBeLessThanOrEqual(variant.size.cols);
-            if (!row.startsWith(toolCell) || toolCell.trim() === '')
+            if (row.startsWith(notice)) expect(row.slice(grid.margin).trimEnd()).toBe('A notice.');
+            else if (!row.startsWith(toolCell) || toolCell.trim() === '')
               expect(row.slice(0, grid.margin).trim(), `${row}\n${shown}`).toBe('');
           }
           // the rows are the content column's: the warning, the reasoning and the interrupt note are there, none wider than the column
@@ -733,22 +749,27 @@ describe.each(HOSTS)(
 
 describe.each(HOSTS)('the room of the one-line rows of the chat, in the %s host', (host) => {
   it.each([[80], [100]] as const)(
-    'gives the hint row and the notification what the terminal leaves right of the margin, not the content column’s: at %i columns',
+    'fits the hint and notification to the prompt rail at %i columns',
     async (cols) => {
       const grid = chatGrid(cols);
       const variant: Variant = { renderer: 'alt', color: false, size: { cols, rows: 24 } };
       const m = await mountIn(host, variant, { prepare: (store) => store.notice('A notice.') });
       try {
-        const room = 'n'.repeat(grid.text);
+        const room = 'n'.repeat(grid.content);
         // a notification as long as the room is drawn whole; one more column is cut by the terminal's edge of the row, by one character
         m.notifications.notify(room, undefined, 'mode');
         await m.until(() => m.text().includes('nnnn'));
         await m.settle();
         const row = m.frame().findLast((candidate) => candidate.includes('nnnn')) ?? '';
         expect(row, m.text()).toBe(`${' '.repeat(grid.margin)}${room}`);
-        expect(grid.text, 'the hint row has more room than the content column').toBeGreaterThan(
-          grid.content,
-        );
+        m.notifications.notify(room + 'n', undefined, 'mode');
+        await m.until(() => m.text().includes('nnn...'));
+        expect(
+          m
+            .frame()
+            .findLast((candidate) => candidate.includes('nnn...'))
+            ?.trimEnd(),
+        ).toBe(' '.repeat(grid.margin) + room.slice(3) + '...');
       } finally {
         m.unmount();
       }
@@ -826,7 +847,7 @@ describe('the chrome of a host that has no usable width, or no height', () => {
     },
   );
 
-  it('draws the mark of a tool call in the colour of its words: the live row is the host’s, amber in both', async () => {
+  it('keeps a dim margin, secondary tool name and distinct running status', async () => {
     const variant: Variant = { renderer: 'alt', color: true, size: { cols: 100, rows: 30 } };
     const m = await mountIn('standalone-chat', variant, {
       prepare: (store) => store.notice('A notice.'),
@@ -840,8 +861,15 @@ describe('the chrome of a host that has no usable width, or no height', () => {
       expect(row, m.text()).toBeDefined();
       const mark = row?.find((cell) => cell.char === TRIANGLE);
       const words = row?.find((cell) => cell.char === 'r');
-      expect(mark?.style.fg, 'the mark is coloured').toBeDefined();
-      expect(mark?.style.fg).toBe(words?.style.fg);
+      expect(mark?.style.dim).toBe(true);
+      expect(words?.style.fg).toBe('90');
+      expect(words?.style.dim).toBe(false);
+      const running =
+        row
+          ?.map((cell) => cell.char)
+          .join('')
+          .indexOf('running') ?? -1;
+      expect(row?.[running]?.style.fg, m.text()).toBe('36');
     } finally {
       m.unmount();
     }
@@ -869,9 +897,11 @@ describe.each(HOSTS)(
         await m.settle();
         const frame = m.frame();
         const shown = frame.join('\n');
-        const body = frame.filter((row) => /^ +…?[a-i]/u.test(row) && !row.includes('Reasoning'));
+        const body = frame.filter(
+          (row) => /^ +(?:\.\.\.)?[a-i]/u.test(row) && !row.includes('Reasoning'),
+        );
         expect(
-          frame.some((row) => /^…|^ +…[a-i]/u.test(row)),
+          frame.some((row) => /^ *\.\.\.[a-i]/u.test(row)),
           shown,
         ).toBe(cut);
         expect(body.length, shown).toBeGreaterThan(8);
@@ -889,7 +919,7 @@ describe.each(HOSTS)(
             state={{
               ...initialSessionViewState(undefined, INLINE_TRANSCRIPT_BOUND),
               status: 'running',
-              liveTokens: 'x'.repeat(3000),
+              liveTokens: 'z'.repeat(3000),
             }}
             columns={80}
             color={false}
@@ -909,10 +939,12 @@ describe.each(HOSTS)(
         const frame = mounted.frame();
         const shown = frame.join('\n');
         const grid = chatGrid(80);
-        const drawn = frame.join('').split('x').length - 1;
-        // `liveAnswerRowBudget(24)` is 8 rows of the content column's 68 columns: the line is cut to what they hold
-        expect(drawn, shown).toBeLessThanOrEqual(8 * grid.content);
-        expect(drawn, shown).toBeGreaterThan(8 * grid.content - 2 * grid.content);
+        // Count only the stream marker. Ordinary hint text can include an x in exit.
+        const drawn = frame.join('').split('z').length - 1;
+        // 24 frame rows minus the header, one previous row, five prompt rows and the stop hint.
+        expect(drawn, shown).toBeLessThanOrEqual(15 * grid.content);
+        expect(drawn, shown).toBeGreaterThan(13 * grid.content);
+        expect(frame.at(-1), shown).toContain('Esc');
         for (const row of frame) expect(displayWidth(row), shown).toBeLessThanOrEqual(80);
       } finally {
         mounted.unmount();
@@ -965,10 +997,11 @@ describe.each(HOSTS)(
           expect(markedRows(list, grid), shown).toEqual([]);
           // pick the file: its chip is the attachment bar above the prompt, a row of the content column
           m.key('\r');
-          await m.until(() => m.text().includes('📎'));
+          const marker = variant.color ? '📎' : 'Attached: ';
+          await m.until(() => m.text().includes(marker));
           await m.settle();
           const bar = m.frame();
-          const chip = bar.findIndex((row) => row.includes('📎'));
+          const chip = bar.findIndex((row) => row.includes(marker));
           expect(chip, bar.join('\n')).toBeGreaterThan(0);
           expect(bar[chip]?.startsWith(' '.repeat(grid.margin)), bar.join('\n')).toBe(true);
           expect(displayWidth(bar[chip] ?? '') - grid.margin, bar.join('\n')).toBeLessThanOrEqual(
@@ -1080,10 +1113,8 @@ describe('the model-switch intro is the same notice in both forms of the glyph t
 });
 
 describe('the status line of the frame’s own session at the terminal’s widths (unit 9, review round 1, C-3: a recorded deviation)', () => {
-  // The frame `chat-idle-80x24.png` draws `anthropic · claude-sonnet-4-6 · ask · 42 turns · $0.1235 · ctx 18%` (66 columns, shorter words); the shipped
-  // line says `ask mode` and `ctx 18% used` and is fitted to what the terminal leaves right of the margin (`columns − margin`: the Home's budget, 74 at
-  // 80 columns, which was 80 before the grid). So at 80 and 81 columns the line drops `turns`, its first cut, and fits whole from 82. The wording and
-  // the budget are the shipped ones; this pins them so that a later change of the ladder or of the budget is a conscious one.
+  // The historical 76-cell fixture had a narrower context label.
+  // The prompt, hints, and the new label now share the inner width.
   const FRAME: ChatStatusInput = {
     surface: 'chat',
     provider: 'anthropic',
@@ -1093,24 +1124,26 @@ describe('the status line of the frame’s own session at the terminal’s width
     cost: { full: '$0.1235', short: '$0.1235', qualified: false },
     contextPercent: 18,
   };
-  const WHOLE = 'anthropic · claude-sonnet-4-6 · ask mode · 42 turns · $0.1235 · ctx 18% used';
-  const WITHOUT_TURNS = 'anthropic · claude-sonnet-4-6 · ask mode · $0.1235 · ctx 18% used';
+  const WHOLE = 'anthropic · claude-sonnet-4-6 · ask mode · 42 turns · $0.1235 · Window used 18%';
+  const WITHOUT_TURNS = 'anthropic · claude-sonnet-4-6 · ask mode · $0.1235 · Window used 18%';
 
   it.each([
     [80, WITHOUT_TURNS, ['turns']],
     [81, WITHOUT_TURNS, ['turns']],
-    [82, WHOLE, []],
+    ...[82, 83, 84, 85, 86, 87].map((cols) => [cols, WITHOUT_TURNS, ['turns']] as const),
     [100, WHOLE, []],
   ] as const)('at %i columns the line is `%s` (cut: %j)', (columns, text, cut) => {
     const grid = chatGrid(columns);
-    const line = statusLine(FRAME, grid.columns, grid.margin);
+    const line = statusLine(FRAME, grid.content, 0);
     expect(line.text).toBe(text);
     expect(line.cut).toEqual(cut);
-    expect(displayWidth(line.text)).toBeLessThanOrEqual(grid.text);
+    expect(displayWidth(line.text)).toBeLessThanOrEqual(grid.content);
   });
 
-  it('the whole line is 76 columns: it needs a budget of 76, which is 82 columns less the margin', () => {
-    expect(displayWidth(WHOLE)).toBe(76);
+  it('fits the historical 76-cell line inside the rail only at 88 columns', () => {
+    expect(displayWidth(WHOLE.replace('Window used 18%', 'ctx 18% used'))).toBe(76);
+    expect(chatGrid(87).content).toBe(75);
+    expect(chatGrid(88).content).toBe(76);
     expect(chatGrid(80).text).toBe(74);
     expect(chatGrid(81).text).toBe(75);
     expect(chatGrid(82).text).toBe(76);
@@ -1132,10 +1165,11 @@ describe('the status line of the frame’s own session at the terminal’s width
     );
     try {
       await m.settle();
-      const row = m.frame().find((line) => line.includes('claude-sonnet-4-6 · ask mode')) ?? '';
-      expect(
-        row.trim().startsWith('anthropic · claude-sonnet-4-6 · ask mode · 42 turns · $0.1235'),
-      ).toBe(true);
+      const row = m.frame().find((line) => line.includes('claude-sonnet-4-6 | ask mode')) ?? '';
+      expect(row.trim(), m.text()).toContain('anthropic | claude-sonnet-4-6 | ask mode');
+      expect(displayWidth(row)).toBeLessThanOrEqual(74);
+      // A historical charge with no token receipt cannot supply a total.
+      expect(row.trim(), m.text()).toContain('Usage unavailable');
     } finally {
       m.unmount();
     }

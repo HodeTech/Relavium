@@ -220,9 +220,13 @@ describe('what a hostile field never carries to the clipboard', () => {
     const text = await copied(r, clip.texts);
     // The heading is there: a slice from a missing heading would be the whole text, or its last character, and prove nothing.
     expect(text.split('\n')).toContain('Keys');
-    const keys = text.slice(text.indexOf('\nKeys\n'));
+    const keys = text
+      .split('\n')
+      .slice(0, text.split('\n').indexOf('Commands'))
+      .filter((line) => line.startsWith('  '))
+      .join('\n');
     // The key row is there with the visible start of the hostile name, so there is something that has to be clean.
-    expect(keys.split('\n').length).toBeGreaterThan(1);
+    expect(keys.length).toBeGreaterThan(1);
     expect(keys).toMatch(/^ {2}x/mu);
     clean(keys);
   });
@@ -381,13 +385,13 @@ describe('[c] is offered only where there is a report to copy', () => {
 
 describe('what [c] says', () => {
   it.each([
-    ['/agent', 'Agent'],
-    ['/cost', 'Cost'],
-    ['/workflows', 'Workflows'],
-    ['/help', 'Help'],
+    ['agent', 'Agent'],
+    ['cost', 'Usage & cost'],
+    ['workflows', 'Workflows'],
+    ['help', 'Help'],
   ] as const)(
-    '%s with no clipboard says copying is not available here, and nothing else',
-    async (_name, label) => {
+    '/%s with no clipboard says copying is not available here, and nothing else',
+    async (kind, label) => {
       const r = reportRig();
       const port: Partial<ReportsPort> = {
         agent: () => view(),
@@ -395,7 +399,6 @@ describe('what [c] says', () => {
         workflows: flows().port,
         help: { keys: KEYS },
       };
-      const kind = label.toLowerCase() as 'agent' | 'cost' | 'workflows' | 'help';
       await opened(kind, port, r);
       r.press('c');
       await settleWork();
@@ -414,11 +417,11 @@ describe('what [c] says', () => {
     r.press('c');
     await settleWork();
     expect(r.notifications.getSnapshot().current?.text).toBe(
-      `Workflows: sent ${String((written.texts[0] ?? '').length)} characters to the clipboard.`,
+      `Workflows: Sent to terminal · paste to check`,
     );
     expect(r.notifications.getSnapshot().queued).toBe(0);
     for (const [outcome, said] of [
-      [{ kind: 'failed' } as const, 'Workflows: the clipboard request failed.'],
+      [{ kind: 'failed' } as const, 'Workflows: clipboard request failed locally.'],
       [
         { kind: 'too-large', base64Length: 99_999, limit: 74_994 } as const,
         'Workflows: too large for the clipboard.',
@@ -440,7 +443,9 @@ describe('what [c] says', () => {
     const r = await opened('help', { help: { keys: KEYS }, clipboard: clip.writer });
     r.press('c');
     await settleWork();
-    expect(r.notifications.getSnapshot().current?.text).toBe('Help: the clipboard request failed.');
+    expect(r.notifications.getSnapshot().current?.text).toBe(
+      'Help: clipboard request failed locally.',
+    );
     expect(r.notifications.getSnapshot().current?.text).not.toContain('PRIVATE');
   });
 
@@ -517,7 +522,7 @@ describe('copyPopupText: the one send of every popup, the doctor’s included', 
     const clip = spyClipboard();
     const text = 'doctor: all checks passed\n  ok  OS keychain  reachable';
     expect(await sendOnce(clip.writer, 'Doctor', text)).toEqual([
-      `Doctor: sent ${String(text.length)} characters to the clipboard.`,
+      `Doctor: Sent to terminal · paste to check`,
     ]);
     expect(clip.texts).toEqual([text]);
   });
@@ -529,7 +534,7 @@ describe('copyPopupText: the one send of every popup, the doctor’s included', 
   });
 
   it.each([
-    [{ kind: 'failed' } as const, 'Doctor: the clipboard request failed.'],
+    [{ kind: 'failed' } as const, 'Doctor: clipboard request failed locally.'],
     [
       { kind: 'too-large', base64Length: 99_999, limit: 74_994 } as const,
       'Doctor: too large for the clipboard.',
@@ -543,7 +548,7 @@ describe('copyPopupText: the one send of every popup, the doctor’s included', 
       throw new Error('PRIVATE');
     };
     expect(await sendOnce(throwing, 'Doctor', 'a report')).toEqual([
-      'Doctor: the clipboard request failed.',
+      'Doctor: clipboard request failed locally.',
     ]);
     expect(await sendOnce(() => ({ kind: 'empty' }), 'Doctor', '')).toEqual([]);
   });

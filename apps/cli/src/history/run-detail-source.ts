@@ -1,3 +1,5 @@
+import { observeOutboxRead } from './outbox-read.js';
+import { incident } from '../diagnostics/source.js';
 import type { RunHistoryReader } from '@relavium/db';
 import { MAX_RUN_STEP_SUMMARIES, MAX_RUN_TAIL_EVENTS } from '@relavium/db';
 import type { RunEvent, RunStatus } from '@relavium/shared';
@@ -216,6 +218,7 @@ export function readRunDetail(input: ReadRunDetailInput): RunDetailLoad {
     terminalHeld,
   });
   const directory = directoryOf(run.projectRoot, input.projectRoot);
+  if (log.skipped > 0) incident('history_partial');
   return {
     kind: 'ready',
     detail: {
@@ -255,6 +258,7 @@ export interface RunDetailLoaderDeps {
 export function createRunDetailLoader(
   deps: RunDetailLoaderDeps,
 ): (runId: string) => Promise<RunDetailLoad> {
+  const observe = observeOutboxRead();
   return async (runId) => {
     let terminalHeld = false;
     let heldUnread = false;
@@ -264,6 +268,7 @@ export function createRunDetailLoader(
     } catch {
       heldUnread = true;
     }
+    observe(heldUnread);
     let snapshotJson: string | undefined;
     try {
       snapshotJson = deps.loadSnapshot?.(runId);

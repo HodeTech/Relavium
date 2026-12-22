@@ -114,7 +114,7 @@ const ALLOWED: readonly Allowance[] = [
       'engine/providers.ts',
       'home/run-launch.ts',
       'popups/native-popup-body.ts',
-      'render/tui/native-prompt-channel.ts',
+      'render/tui/single-line-editor.ts',
     ],
     reason:
       'the mask of a secret: `••••` for a provider key, a secret field, or each character of a password',
@@ -123,11 +123,6 @@ const ALLOWED: readonly Allowance[] = [
     characters: /•/u,
     files: ['render/markdown/parser.ts'],
     reason: 'the bullet of a list in a model’s markdown, laid out as content',
-  },
-  {
-    characters: /✎/u,
-    files: ['render/tui/run-view-model.ts'],
-    reason: `${LEAD_REASON}: the lead of \`patch proposed (N files)\``,
   },
   {
     characters: /✻/u,
@@ -277,7 +272,7 @@ describe('every symbol character of the application’s source is the table’s 
     expect(stale).toEqual([]);
   });
 
-  it('the allow-list lets a glyph of the table through only as a mask, a markdown bullet or rule, the scrollback box, and the pencil’s lead', () => {
+  it('the allow-list lets a glyph of the table through only as a mask, a markdown bullet or rule, or the scrollback box', () => {
     const tableHits = files
       .flatMap(hitsOf)
       .filter((hit) => TABLE_AND_RETIRED.has(hit.character) && isAllowed(hit))
@@ -289,8 +284,7 @@ describe('every symbol character of the application’s source is the table’s 
       'render/markdown/layout.ts ─',
       'render/markdown/parser.ts •',
       'render/scrollback.ts ─',
-      'render/tui/native-prompt-channel.ts •',
-      'render/tui/run-view-model.ts ✎',
+      'render/tui/single-line-editor.ts •',
     ]);
   });
 
@@ -356,8 +350,8 @@ describe('the symbol scan sees what it should (it is run on text it is given, no
   });
 
   it('an entry covers only its own files: the same glyph in another file is a violation', () => {
-    expect(isAllowed({ file: 'render/tui/run-view-model.ts', line: 1, character: '✎' })).toBe(true);
-    expect(isAllowed({ file: 'render/tui/other.ts', line: 1, character: '✎' })).toBe(false);
+    expect(isAllowed({ file: 'render/tui/run-view-model.ts', line: 1, character: '⧗' })).toBe(true);
+    expect(isAllowed({ file: 'render/tui/other.ts', line: 1, character: '⧗' })).toBe(false);
     expect(isAllowed({ file: 'render/tui/other.ts', line: 1, character: '↑' })).toBe(true);
     expect(isAllowed({ file: 'render/tui/other.ts', line: 1, character: '✓' })).toBe(false);
     expect(isAllowed({ file: 'render/tui/other.ts', line: 1, character: '•' })).toBe(false);

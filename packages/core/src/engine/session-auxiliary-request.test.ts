@@ -3,6 +3,7 @@
  * section 10): the one tool-less model call a host may make while a tool dispatch awaits its hook. Each test names a claim of that section.
  */
 import {
+  createProfiledProvider,
   LlmProviderError,
   makeLlmError,
   type CapabilityFlags,
@@ -14,11 +15,22 @@ import {
 } from '@relavium/llm';
 import { createOpenAiAdapter } from '@relavium/llm/adapters';
 import { protectScopedProvider } from '@relavium/llm/scoped-spending';
-import { AgentSchema, SessionContextSchema, type Agent } from '@relavium/shared';
+import {
+  ProviderDefinitionV1Schema,
+  resolveProviderProfile,
+} from '@relavium/shared/provider-definition';
+import {
+  AgentSchema,
+  SessionContextSchema,
+  NO_CHARGE_UNCONFIRMED,
+  NO_CHARGE_REFUSAL_NOTICE,
+  type Agent,
+} from '@relavium/shared';
 import { describe, expect, it, vi } from 'vitest';
 
 import { REVIEWER_SYSTEM_PROMPT } from '../reviewer/prompt.js';
 import { readReviewerResponse } from '../reviewer/parser.js';
+import { authoredSystemPrompt } from './authored-system-prompt.js';
 import { createAbortController } from './execution-host.js';
 import {
   AgentSession,
@@ -30,7 +42,7 @@ import { BudgetPauseError } from './budget-governor.js';
 import { noRequestContext } from './request-context.js';
 import { UnknownToolError } from '../tools/errors.js';
 import type { ToolRegistry } from '../tools/types.js';
-import type { TurnMoneyPort } from './money-durability.js';
+import { MoneyDurability, LedgerDurabilityError, type TurnMoneyPort } from './money-durability.js';
 
 const CAPS: CapabilityFlags = {
   tools: true,
@@ -142,6 +154,17 @@ const input = (signal = new AbortController().signal, over = {}) => ({
 });
 
 describe('the auxiliary request', () => {
+  it('does not join a parked adaptive planner or charge its request allowance', async () => {
+    const adaptiveWorkflow = vi.fn(() => ({
+      previewOnly: false,
+      run: vi.fn(),
+      attempts: { reserve: () => false, current: () => false },
+    }));
+    const { session } = rig([answer(REPLY)], { adaptiveWorkflow });
+    session.start();
+    expect((await session.runAuxiliaryRequest(input())).kind).toBe('completed');
+    expect(adaptiveWorkflow).not.toHaveBeenCalled();
+  });
   it('returns the one text reply and its usage', async () => {
     const { session } = rig([answer(REPLY)]);
     session.start();
@@ -213,6 +236,43 @@ describe('the auxiliary request', () => {
     expect(calls()).toBe(1);
     expect(requests.every((entry) => entry.provider === 'anthropic')).toBe(true);
   });
+
+  it.each(['reviewer', 'authoring', 'draft-sample'] as const)(
+    'observes one refused %s attempt without changing the event stream or retrying',
+    async (prompt) => {
+      const refused = new LlmProviderError(
+        makeLlmError({ provider: 'anthropic', kind: 'rate_limit', message: 'busy', status: 429 }),
+      );
+      const onTurnFailure = vi.fn();
+      const { session, calls, events } = rig([refused, answer(REPLY)], { onTurnFailure });
+      session.start();
+      const before = events.length;
+      const cancelled = new AbortController();
+      cancelled.abort();
+      expect(
+        (
+          await session.runAuxiliaryRequest({
+            ...input(cancelled.signal),
+            model: AGENT.model,
+            prompt,
+          })
+        ).kind,
+      ).toBe('cancelled');
+      expect(onTurnFailure).not.toHaveBeenCalled();
+      expect(
+        (await session.runAuxiliaryRequest({ ...input(), model: AGENT.model, prompt })).kind,
+      ).toBe('failed');
+      expect(calls()).toBe(1);
+      expect(onTurnFailure).toHaveBeenCalledTimes(1);
+      expect(onTurnFailure.mock.calls[0]?.[0]).toMatchObject({
+        kind: 'provider',
+        reason: 'rate_limit',
+        attempt: 1,
+        delivery: 'refused',
+      });
+      expect(events).toHaveLength(before);
+    },
+  );
 
   it('never calls the authentication-error callback', async () => {
     const onAuthError = vi.fn();
@@ -589,9 +649,10 @@ function catalogRig(
   provider: LlmProvider,
   overrides: Partial<SessionDeps> = {},
   registry: ToolRegistry = noToolRegistry,
+  selected = CATALOG_AGENT,
 ) {
   const resolveProvider = vi.fn(() => provider);
-  const result = rig([], { resolveProvider, ...overrides }, registry, CATALOG_AGENT);
+  const result = rig([], { resolveProvider, ...overrides }, registry, selected);
   return { ...result, resolveProvider };
 }
 
@@ -641,6 +702,82 @@ it.each(['root', 'worker', 'other-model'])(
     expect(provider.generate).not.toHaveBeenCalled();
   },
 );
+
+it.each([
+  ['auth', NO_CHARGE_REFUSAL_NOTICE[401]],
+  ['protocol', NO_CHARGE_UNCONFIRMED],
+  ['bad_request', NO_CHARGE_REFUSAL_NOTICE[413]],
+] as const)('does not infer reviewed pricing from a provider %s message', async (kind, message) => {
+  const provider = catalogProvider(() =>
+    streamOf([
+      {
+        type: 'error',
+        error: makeLlmError({ provider: 'openai', kind, message }),
+      },
+    ]),
+  );
+  const { session, events } = catalogRig(provider);
+  session.start();
+  await session.sendMessage('hello');
+  const stop = events.find((e) => e.type === 'session:turn_completed');
+  if (stop?.type !== 'session:turn_completed') throw new Error('missing terminal');
+  expect(stop.error?.message).toBe('The model provider could not complete this request.');
+});
+
+it.each([
+  ['route_credit_cap', 'The native credit limit blocked this model route.'],
+  ['route_session_usd_cap', 'The chat USD limit blocked this model route.'],
+  ['route_admission_limit', 'The model route could not admit this request.'],
+  ['route_request_limit', 'The request exceeds the approved route limit.'],
+  ['route_price_changed', 'The model route price changed.'],
+] as const)('uses a fixed diagnostic only for the root chat’s own %s', async (code, message) => {
+  for (const origin of ['root', 'copy', 'worker'] as const) {
+    const provider = catalogProvider(() => streamOf([]));
+    const scoped = protectScopedProvider(
+      provider,
+      (_request, _plan, quoteOwner) => {
+        const refuse = (owner: unknown): never => {
+          throw new LlmProviderError(
+            makeLlmError({
+              provider: provider.id,
+              kind: 'bad_request',
+              code,
+              message: origin === 'copy' ? message : 'fixture detail',
+              cause: owner,
+            }),
+          );
+        };
+        if (!code.endsWith('_cap'))
+          return refuse(origin === 'copy' ? { ...quoteOwner } : quoteOwner);
+        return {
+          estimate: {
+            unit: 'USD',
+            scale: 8,
+            reserved: 10,
+            routeKey: 'route',
+            priceSha256: 'price',
+            inputLimit: 200,
+            outputLimit: 500,
+          },
+          open: ({ owner }) => refuse(origin === 'copy' ? { ...owner } : owner),
+        };
+      },
+      () => undefined,
+    );
+    const { session, events } = catalogRig(
+      scoped,
+      origin === 'worker' ? { scopedParentSessionId: 'root' } : {},
+    );
+    session.start();
+    await session.sendMessage('hello');
+    const stop = events.find((e) => e.type === 'session:turn_completed');
+    if (stop?.type !== 'session:turn_completed') throw new Error('missing turn');
+    expect(stop.error).toMatchObject({ code: 'validation', retryable: false });
+    if (origin === 'root') expect(stop.error?.message).toBe(message);
+    else expect(stop.error?.message).not.toBe(message);
+    expect(provider.stream).not.toHaveBeenCalled();
+  }
+});
 
 it.each(['route_credit_cap', 'route_session_usd_cap'])(
   'recognizes only a refusal bound to this auxiliary reservation (%s)',
@@ -939,9 +1076,11 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
     { status: 403, reason: 'credential' },
     { status: 404, reason: 'model_unavailable' },
     { status: 429, reason: 'outcome_unknown' },
+    { status: 429, reason: 'outcome_unknown', free: true },
+    { status: 413, reason: 'outcome_unknown', free: true },
   ])(
-    'reports the HTTP $status diagnosis and the unconfirmed charge after governed dispatch',
-    async ({ status, reason }) => {
+    'reports HTTP $status and keeps usage uncertainty separate from the route price (free=$free)',
+    async ({ status, reason, free }) => {
       const send = vi.fn(() =>
         Promise.resolve(
           Response.json({ error: { message: 'private refusal detail' } }, { status }),
@@ -959,7 +1098,8 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
           estimate: {
             unit: 'USD',
             scale: 8,
-            reserved: 100,
+            reserved: free ? 0 : 100,
+            ...(free ? { noCharge: true as const } : {}),
             routeKey: 'fixture-route',
             priceSha256: 'fixture-price',
             inputLimit: 1000,
@@ -980,9 +1120,10 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
       const result = await session.runAuxiliaryRequest(catalogInput());
       expect(send).toHaveBeenCalledOnce();
       expect(finish).toHaveBeenCalledExactlyOnceWith({ kind: 'uncertain' });
-      expect(result).toMatchObject({ kind: 'failed', reason, chargeUnconfirmed: true });
+      expect(result).toMatchObject({ kind: 'failed', reason });
+      if (free) expect(result).not.toHaveProperty('chargeUnconfirmed');
+      else expect(result).toHaveProperty('chargeUnconfirmed', true);
       expect(JSON.stringify(result)).not.toContain('private refusal detail');
-      if (status === 429) return;
       const chat = rig(
         [],
         { resolveProvider: () => scoped, newAbortController: () => new AbortController() },
@@ -1003,8 +1144,12 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
         [404, 'model ID'],
       ]);
       if (terminal?.type !== 'session:turn_completed') throw new Error('missing terminal');
-      expect(terminal.error?.message).toContain(hints.get(status) ?? 'missing status');
-      expect(terminal.error?.message).toContain('charge remains unconfirmed');
+      if (status !== 429)
+        expect(terminal.error?.message).toContain(hints.get(status) ?? 'missing status');
+      if (free) {
+        expect(terminal.error?.message).toContain('No-charge route. No amount reserved.');
+        expect(terminal.error?.message).not.toContain('charge remains unconfirmed');
+      } else expect(terminal.error?.message).toContain('charge remains unconfirmed');
       expect(JSON.stringify(terminal)).not.toContain('private refusal detail');
       expect(send).toHaveBeenCalledTimes(2);
     },
@@ -1140,5 +1285,389 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
       text: 'draft',
     });
     expect(calls()).toBe(1);
+  });
+});
+
+describe('ADR-0244 · independent title purpose', () => {
+  const task = 'Fix VAT refund #441';
+  function setup(
+    reply: string,
+    finish = 'stop',
+    beforeResponse?: () => Promise<void>,
+    missing = false,
+    amount = 0,
+    maximum?: number,
+  ) {
+    const deployment = {
+      provider: CATALOG_AGENT.provider,
+      model: CATALOG_AGENT.model,
+      route: 'default',
+      routeKey: 'a'.repeat(64),
+      connectionId: 'bound',
+    };
+    const definition = ProviderDefinitionV1Schema.parse({
+      schema_version: 1,
+      id: deployment.provider,
+      name: 'Local chat',
+      protocol: 'openai-chat',
+      base_url: 'http://127.0.0.1:11434/v1',
+      auth: { mode: 'none' },
+    });
+    const profile = resolveProviderProfile(definition, 'default', deployment.model);
+    if (!profile) throw new Error('Missing local fixture');
+    const wire: unknown[] = [];
+    const urls: string[] = [];
+    const binding: Parameters<typeof createProfiledProvider>[0] = {
+      id: deployment.provider,
+      model: deployment.model,
+      baseUrl: definition.base_url,
+      profile,
+      support: CAPS,
+      outputLimit: 128,
+      fetchChecksBeforeDispatch: true,
+      credentialMode: 'none',
+      fetch: async (_url, init, work) => {
+        work?.assertChatDispatch?.();
+        work?.markChatDispatched?.();
+        if (typeof init?.body !== 'string') throw new Error('missing wire');
+        urls.push(_url instanceof Request ? _url.url : String(_url));
+        wire.push(JSON.parse(init.body));
+        await beforeResponse?.();
+        return Response.json({
+          id: 'local-reply',
+          model: deployment.model,
+          choices: [
+            { index: 0, finish_reason: finish, message: { role: 'assistant', content: reply } },
+          ],
+          usage: missing
+            ? undefined
+            : {
+                prompt_tokens: 24,
+                prompt_tokens_details: { cached_tokens: 0 },
+                completion_tokens: 4,
+                total_tokens: 28,
+              },
+        });
+      },
+    };
+    const raw = createProfiledProvider(binding);
+    if (!raw) throw new Error('missing adapter');
+    const prepare = vi.fn<Parameters<typeof protectScopedProvider>[1]>(() => ({
+      estimate: {
+        unit: 'USD',
+        scale: 8,
+        reserved: 0,
+        routeKey: deployment.routeKey,
+        priceSha256: 'zero',
+        inputLimit: 8192,
+        outputLimit: 128,
+      },
+      open: () => ({ beforeDispatch: () => {}, finish: () => ({ kind: 'settled', amount }) }),
+    }));
+    const provider = protectScopedProvider(raw, prepare, () => {});
+    const keyFor = vi.fn(() => 'unused');
+    const preEgress = vi.fn(() => {});
+    const money = {
+      beginUsageInvocation: vi.fn(async () =>
+        Promise.resolve({
+          producerId: 'owner',
+          ordinal: 1,
+          dispatchId: 'title',
+          round: 0,
+          chainAttempt: 1,
+        }),
+      ),
+      claimUsage: vi.fn(() => true),
+      usageDisposition: vi.fn(),
+      record: vi.fn(),
+      join: vi.fn(() => Promise.resolve()),
+    };
+    const { session, events } = catalogRig(
+      provider,
+      {
+        keyFor,
+        preEgress,
+        adaptiveWorkflow: () => {
+          throw new Error('Title requests must not join the planner.');
+        },
+        scopedRootChatDeployment: deployment,
+        setTimer: (ms, fire) => {
+          const timer = setTimeout(fire, ms);
+          return () => clearTimeout(timer);
+        },
+        retainWork: (factory) => factory(),
+      },
+      noToolRegistry,
+      maximum === undefined ? CATALOG_AGENT : { ...CATALOG_AGENT, max_tokens: maximum },
+    );
+    session.start();
+    const current = vi.fn(() => true);
+    const request = {
+      prompt: 'chat-title',
+      user: task,
+      model: deployment.model,
+      maxOutputTokens: 128,
+      temperature: 0,
+      signal: new AbortController().signal,
+      title: {
+        purpose: 'automatic',
+        attemptId: 'attempt-1',
+        money,
+        current,
+        project: (s: string) => s,
+      },
+    } as const;
+    return {
+      session,
+      events,
+      wire,
+      request,
+      prepare,
+      money,
+      keyFor,
+      preEgress,
+      current,
+      urls,
+      binding,
+    };
+  }
+  it.each(['automatic', 'suggestion'] as const)(
+    'honours a tighter agent output limit for %s',
+    async (purpose) => {
+      const h = setup(task, 'stop', undefined, false, 0, 6);
+      const reply = await h.session.runAuxiliaryRequest({
+        ...h.request,
+        title: { ...h.request.title, purpose },
+      });
+      expect(h.wire[0]).toMatchObject({ max_tokens: 6 });
+      expect(reply.kind).toBe('completed');
+    },
+  );
+  it('leaves an unclaimed title available after a busy or already cancelled call', async () => {
+    const h = setup(task);
+    const pending = h.session.runAuxiliaryRequest({ ...input(), model: CATALOG_AGENT.model });
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('busy');
+    await pending;
+    const control = new AbortController();
+    control.abort();
+    expect(
+      (await h.session.runAuxiliaryRequest({ ...h.request, signal: control.signal })).kind,
+    ).toBe('cancelled');
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('completed');
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('failed');
+    expect(h.money.beginUsageInvocation).toHaveBeenCalledOnce();
+  });
+  it('does not overwrite a title started by the eligibility callback', async () => {
+    const h = setup(task);
+    const other = { ...h.request, title: { ...h.request.title, attemptId: 'attempt-2' } };
+    let nested: ReturnType<typeof h.session.runAuxiliaryRequest> | undefined;
+    h.current.mockImplementationOnce(() => {
+      nested = h.session.runAuxiliaryRequest(other);
+      return true;
+    });
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('busy');
+    expect((await nested)?.kind).toBe('completed');
+    expect(h.wire).toHaveLength(1);
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('completed');
+  });
+  it('does not consume a title cancelled inside the eligibility callback', async () => {
+    const h = setup(task);
+    const controller = new AbortController();
+    h.current.mockImplementationOnce(() => {
+      controller.abort();
+      return true;
+    });
+    expect(
+      (await h.session.runAuxiliaryRequest({ ...h.request, signal: controller.signal })).kind,
+    ).toBe('cancelled');
+    expect(h.wire).toHaveLength(0);
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('completed');
+  });
+  it('sends one tool-free user excerpt and the engine prompt, binding the matching usage owner', async () => {
+    const h = setup(task);
+    const before = h.events.length;
+    expect(await h.session.runAuxiliaryRequest(h.request)).toMatchObject({
+      kind: 'completed',
+      text: task,
+    });
+    expect(h.keyFor).not.toHaveBeenCalled();
+    expect(h.wire).toEqual([
+      {
+        model: CATALOG_AGENT.model,
+        stream: false,
+        temperature: 0,
+        max_tokens: 128,
+        messages: [
+          {
+            role: 'system',
+            content: authoredSystemPrompt({ kind: 'engine', prompt: 'chat-title' }),
+          },
+          { role: 'user', content: task },
+        ],
+      },
+    ]);
+    expect(h.prepare.mock.calls[0]?.[2]).toMatchObject({
+      kind: 'session',
+      id: 'sess-aux',
+      chatTitle: { attemptId: 'attempt-1', purpose: 'automatic' },
+    });
+    expect(h.preEgress).toHaveBeenCalledOnce();
+    expect(h.money.record).toHaveBeenCalledOnce();
+    expect(h.money.join).toHaveBeenCalled();
+    expect(h.events).toHaveLength(before);
+    expect(JSON.stringify(h.events)).not.toContain(task);
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).not.toBe('completed');
+    expect(h.wire).toHaveLength(1);
+  });
+  it.each([
+    ['hidden\nsecond', 'stop'],
+    ['#991 Made up', 'stop'],
+    ['x'.repeat(61), 'stop'],
+    ['short', 'length'],
+  ])('refuses a bad name without losing known usage (%s, %s)', async (text, finish) => {
+    const h = setup(text, finish);
+    const result = await h.session.runAuxiliaryRequest(h.request);
+    expect(result.kind).toBe('failed');
+    expect(JSON.stringify(result)).not.toContain(text);
+    if (finish === 'length') {
+      expect(h.money.usageDisposition.mock.calls[0]?.[0]).toMatchObject({
+        disposition: {
+          kind: 'incomplete',
+          evidence: { kind: 'partial', known: { inputTokens: 24, outputTokens: 4 } },
+        },
+      });
+      expect(h.money.record).not.toHaveBeenCalled();
+    } else expect(h.money.record).toHaveBeenCalledOnce();
+  });
+  it('captures the approved address and excerpt before running any callbacks', async () => {
+    const h = setup(task);
+    Object.assign(h.binding, { baseUrl: 'http://127.0.0.1:12345/other' });
+    h.current.mockImplementation(() => {
+      Object.assign(h.request, { user: 'other' });
+      return true;
+    });
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('completed');
+    expect(h.urls).toEqual(['http://127.0.0.1:11434/v1/chat/completions']);
+    expect(h.wire).toMatchObject([{ messages: [{}, { content: task }] }]);
+  });
+  it.each(['addEventListener', 'removeEventListener'] as const)(
+    'releases the slot if %s fails',
+    async (method) => {
+      const h = setup(task);
+      const signal = new AbortController().signal;
+      vi.spyOn(signal, method).mockImplementationOnce(() => {
+        throw new Error('listener');
+      });
+      await expect(h.session.runAuxiliaryRequest({ ...h.request, signal })).rejects.toThrow(
+        'listener',
+      );
+      expect(
+        (
+          await h.session.runAuxiliaryRequest({
+            ...h.request,
+            title: { ...h.request.title, attemptId: 'next' },
+          })
+        ).kind,
+      ).toBe('completed');
+    },
+  );
+  it.each(['begin', 'record', 'disposition', 'cancelled'] as const)(
+    'preserves a %s durability failure through the turn drain',
+    async (stage) => {
+      const control = new AbortController();
+      const h = setup(task, stage === 'disposition' ? 'length' : 'stop', async () => {
+        if (stage === 'cancelled') control.abort();
+        await Promise.resolve();
+      });
+      const fail = () => {
+        throw new Error('private write');
+      };
+      const owner = new MoneyDurability({
+        beginUsageInvocation: stage === 'begin' ? fail : h.money.beginUsageInvocation,
+        emit: fail,
+        emitUsageDisposition: fail,
+      });
+      const money = owner.turnPort(() => 0);
+      if (!money.beginUsageInvocation || !money.claimUsage || !money.usageDisposition)
+        throw new Error('missing capabilities');
+      await expect(
+        h.session.runAuxiliaryRequest({
+          ...h.request,
+          signal: control.signal,
+          title: {
+            ...h.request.title,
+            money: {
+              ...money,
+              beginUsageInvocation: money.beginUsageInvocation,
+              claimUsage: money.claimUsage,
+              usageDisposition: money.usageDisposition,
+            },
+          },
+        }),
+      ).rejects.toBeInstanceOf(LedgerDurabilityError);
+      expect(owner.durabilityBroken).toBe(true);
+    },
+  );
+  it('requires proof of measured use at the admitted price', async () => {
+    for (const h of [
+      setup(task, 'stop', undefined, true),
+      setup(task, 'stop', undefined, false, 1),
+    ]) {
+      expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('failed');
+      expect(h.wire).toHaveLength(1);
+    }
+  });
+  it('yields to foreground review and rejects a delayed title after losing the slot', async () => {
+    let release = () => {};
+    let signalStarted = () => {};
+    const started = new Promise<void>((resolve) => {
+      signalStarted = resolve;
+    });
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    const h = setup(task, 'stop', () => {
+      if (!first) return Promise.resolve();
+      first = false;
+      signalStarted();
+      return blocked;
+    });
+    const pending = h.session.runAuxiliaryRequest(h.request);
+    await started;
+    const done = vi.fn();
+    void pending.then(done, done);
+    vi.useFakeTimers();
+    try {
+      const review = await h.session.runAuxiliaryRequest({
+        ...input(),
+        model: CATALOG_AGENT.model,
+      });
+      expect(review.kind).toBe('completed');
+      await vi.advanceTimersByTimeAsync(3300);
+      expect(done).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      release();
+    }
+    expect(h.wire).toHaveLength(2);
+    expect((await pending).kind).toBe('cancelled');
+    expect(h.money.record.mock.calls[0]?.[0]).toMatchObject({ inputTokens: 24, outputTokens: 4 });
+  });
+  it('rejects a stale review, a substituted recipient or a large excerpt before the wire', async () => {
+    for (const change of [
+      { model: 'replacement' },
+      { user: 'ş'.repeat(1025) },
+      { maxOutputTokens: 129 },
+      {},
+    ]) {
+      const h = setup(task);
+      if (!Object.keys(change).length) h.current.mockReturnValue(false);
+      expect((await h.session.runAuxiliaryRequest({ ...h.request, ...change })).kind).not.toBe(
+        'completed',
+      );
+      expect(h.wire).toHaveLength(0);
+      expect(h.money.beginUsageInvocation).not.toHaveBeenCalled();
+    }
   });
 });

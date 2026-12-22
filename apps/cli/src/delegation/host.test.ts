@@ -1,18 +1,37 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { EvidenceTools } from '../chat/evidence-tools.js';
+import { workerBatch, workerData, WorkerInbox } from './delivery-batch.js';
+import { LiveEvidence } from '../chat/live-evidence.js';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type {
-  AgentDefinition,
-  AskUserRequest,
-  SessionStreamHandleEvent,
-  SessionTurnPolicy,
+import {
+  createToolRegistry,
+  BUILTIN_TOOLS,
+  unwiredEffectJournal,
+  unwrapUntrusted,
+  type ToolDispatchContext,
+  type AgentDefinition,
+  type AskUserRequest,
+  type AskUserDelegate,
+  ToolDeniedByUserError,
+  type SessionStreamHandleEvent,
+  type SessionTurnPolicy,
 } from '@relavium/core';
-import { DELEGATION_RESULT_MAX_CHARS, DelegationLaunchSchema } from '@relavium/shared';
+import {
+  DELEGATION_RESULT_MAX_CHARS,
+  DelegationLaunchSchema,
+  DelegationSnapshotSchema,
+} from '@relavium/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { activityWithHistory } from '../home/activity-history.js';
+import { ACTIVITY_PAGE_SIZE } from './worker-activity.js';
+import { createDelegationPort, delegationDispatch, type DelegationDelegates } from './port.js';
 import {
   DelegationHost,
+  type DelegationHostOptions,
   type DelegatedChildSession,
   type DelegatedOutcome,
   type DelegationSessionFactory,
@@ -45,6 +64,11 @@ function base<T extends string>(
 }
 
 class FakeChild implements DelegatedChildSession {
+  readonly liveEvidence = new LiveEvidence(
+    { model: 'claude-test', provider: 'anthropic' },
+    () => !this.cancelled,
+    () => undefined,
+  );
   context?: NonNullable<DelegatedChildSession['context']>;
   readonly sent: string[] = [];
   readonly wiredTools = [
@@ -58,6 +82,8 @@ class FakeChild implements DelegatedChildSession {
     'ask_user',
   ];
   policy: SessionTurnPolicy | undefined;
+  readonly closeOutputStore = vi.fn(() => Promise.resolve());
+  readonly closeMcp = vi.fn(() => Promise.resolve());
   cancelled = false;
   #listener: ((event: SessionStreamHandleEvent) => void) | undefined;
   #release: ((error?: string) => void) | undefined;
@@ -65,14 +91,17 @@ class FakeChild implements DelegatedChildSession {
   #sends = 0;
 
   constructor(
-    readonly reply: string,
-    private readonly sessionId: string,
+    public reply: string,
+    readonly sessionId: string,
     private readonly hang: boolean,
     private readonly hangOnSend?: number,
   ) {}
 
   readonly session = {
     start: (): void => undefined,
+    lastRequestComposition: () => this.#sends,
+    canContinueRecipient: () => !this.cancelled,
+    captureRecipientCheck: (): (() => boolean) => this.session.canContinueRecipient,
     sendMessage: (text: string): Promise<void> => {
       this.sent.push(text);
       this.#sends += 1;
@@ -148,6 +177,9 @@ class FakeChild implements DelegatedChildSession {
 }
 
 function rig(options?: {
+  readonly uuid?: () => string;
+  readonly failStart?: boolean;
+  readonly onBuild?: () => void;
   readonly parentDeployment?: import('@relavium/shared/provider-definition').ReviewedModelDeployment;
   readonly parentReasoningEffort?: () => import('@relavium/shared').ReasoningEffort | undefined;
   readonly hang?: boolean;
@@ -155,34 +187,67 @@ function rig(options?: {
   readonly cwd?: string;
   readonly maxCostMicrocents?: number;
   readonly parentCost?: number;
+  readonly warn?: boolean;
   readonly childMaxTotalTokens?: number;
+  readonly choices?: import('./worker-choices.js').WorkerChoices;
+  readonly childCostLimit?: number;
   readonly maxActive?: number;
   readonly maxDepth?: number;
+  readonly endpoint?: 'official' | 'custom';
   readonly onQuestion?: (question: import('./host.js').DelegatedQuestion) => void;
+  readonly onSettled?: DelegationHostOptions['onSettled'];
   readonly questionTimeoutMs?: number;
   readonly hangFirstOnly?: boolean;
   readonly hangNestedOnly?: boolean;
   readonly hangSecondTurnOnly?: boolean;
   readonly workerTimeoutMs?: number;
+  readonly now?: () => number;
 }) {
   const children: FakeChild[] = [];
   const built: { agent: AgentDefinition; options: Parameters<DelegationSessionFactory>[1] }[] = [];
+  const reads = vi.fn<NonNullable<DelegationHostOptions['onToolRead']>>();
+  const deliveries = vi.fn<NonNullable<DelegationHostOptions['onDelivery']>>();
   const outcomes: DelegatedOutcome[] = [];
+  const journal: DelegatedOutcome[] = [];
   const notices: string[] = [];
   let clock = 1_000;
   let id = 0;
   const host = new DelegationHost({
     ownerSessionId: 'owner-session',
+    choices: options?.choices,
+    onToolRead: reads,
+    onDelivery: deliveries,
     cwd: options?.cwd ?? '/work',
     projectConfigDir: options?.projectConfigDir,
     homeDir: '/home',
-    parentAgent: PARENT,
+    parentAgent: options?.endpoint ? { ...PARENT, provider: 'openai', model: 'o3' } : PARENT,
+    ...(options?.endpoint
+      ? {
+          providers: {
+            resolveProvider: () => undefined,
+            keyFor: () => {
+              throw new Error('No transport');
+            },
+            endpointKind: () => options.endpoint ?? 'official',
+          },
+        }
+      : {}),
     ...(options?.parentReasoningEffort === undefined
       ? {}
       : { parentReasoningEffort: options.parentReasoningEffort }),
     parentDeployment: options?.parentDeployment,
-    parentTools: ['read_file', 'list_directory', 'git_inspect', 'write_file'],
+    parentTools: [
+      'read_file',
+      'list_directory',
+      'git_inspect',
+      'write_file',
+      ...(options?.onQuestion ? ['ask_user', 'delegate_task', 'delegation_control'] : []),
+    ],
     parentMaxCostMicrocents: options?.maxCostMicrocents,
+    parentCostWarn: options?.warn === true,
+    ...(options?.childCostLimit === undefined
+      ? {}
+      : { childMaxCostMicrocents: options.childCostLimit }),
     ...(options?.childMaxTotalTokens === undefined
       ? {}
       : { childMaxTotalTokens: options.childMaxTotalTokens }),
@@ -196,14 +261,18 @@ function rig(options?: {
     parentCostMicrocents: () => options?.parentCost ?? 0,
     mode: () => 'ask',
     route: () => ({ provider: 'anthropic', model: 'claude-test' }),
-    now: () => {
-      clock += 10;
-      return clock;
-    },
-    uuid: () => {
-      id += 1;
-      return `id-${String(id)}`;
-    },
+    now:
+      options?.now ??
+      (() => {
+        clock += 10;
+        return clock;
+      }),
+    uuid:
+      options?.uuid ??
+      (() => {
+        id += 1;
+        return `id-${String(id)}`;
+      }),
     assertAdmitting: () => undefined,
     buildSession: (agent, childOptions) => {
       built.push({ agent, options: childOptions });
@@ -221,13 +290,21 @@ function rig(options?: {
       );
       if (childOptions.modelDeployment)
         child.context = { modelDeployment: childOptions.modelDeployment };
+      if (options?.failStart)
+        vi.spyOn(child.session, 'start').mockImplementation(() => {
+          throw new Error('Build fault');
+        });
       children.push(child);
+      options?.onBuild?.();
       return Promise.resolve(child);
     },
-    onSettled: (outcome) => outcomes.push(outcome),
+    onSettledActivity: (outcome) => journal.push(outcome),
+    onSettled: options?.onSettled ?? ((outcome) => outcomes.push(outcome)),
     onProgress: (notice) => notices.push(notice),
   });
-  return { host, children, built, outcomes, notices };
+  const port = createDelegationPort();
+  port.bind(host);
+  return { host, children, built, outcomes, notices, journal, port, reads, deliveries };
 }
 
 describe('the delegation host (2.6.N)', () => {
@@ -287,6 +364,51 @@ describe('the delegation host (2.6.N)', () => {
     }
   });
 
+  it('compares the inherited, explicitly empty and narrowed grants with actual wiring', async () => {
+    const { host, children } = rig({ maxDepth: 1 });
+    const spec = { name: 'Reader', task: 'Review' };
+    try {
+      const inherited = DelegationLaunchSchema.parse(await host.delegateTask(spec));
+      if (inherited.status !== 'accepted') throw new Error(inherited.reason);
+      expect(inherited.worker.grant).toMatchObject({
+        selection: 'inherited',
+        depth: 1,
+        remainingDepth: 0,
+        relay: false,
+        granted: ['git_inspect', 'list_directory', 'read_file'],
+      });
+      expect(inherited.worker.grant?.omitted).toEqual(
+        expect.arrayContaining([
+          { tool: 'delegate_task', reason: 'depth' },
+          { tool: 'ask_user', reason: 'no_relay' },
+          { tool: 'git_status', reason: 'not_granted' },
+        ]),
+      );
+      expect(host.list()[0]?.wiredTools).toEqual(['list_directory', 'read_file']);
+      expect(children[0]?.sent[0]).toContain('You cannot delegate further at level 1 of 1.');
+      expect(children[0]?.sent[0]).not.toContain('git_inspect');
+      const empty = await host.delegateTask({ ...spec, tools: [] });
+      expect(empty).toMatchObject({ worker: { grant: { selection: 'requested', granted: [] } } });
+      expect(children[1]?.sent[0]).toContain('An explicit selection narrows this assignment.');
+      const limited = DelegationLaunchSchema.parse(
+        await host.delegateTask({ ...spec, tools: ['read_file', 'run_command', 'not_a_tool'] }),
+      );
+      if (limited.status !== 'accepted') throw new Error(limited.reason);
+      expect(limited.worker.grant?.omitted).toEqual(
+        expect.arrayContaining([
+          { tool: 'run_command', reason: 'excluded' },
+          { tool: 'list_directory', reason: 'not_requested' },
+        ]),
+      );
+      expect(limited.worker.grant?.granted).toEqual(['read_file']);
+      expect(limited.worker.grant?.unknown).toBe(1);
+      expect(JSON.stringify(limited)).not.toContain('not_a_tool');
+      expect(children[2]?.sent[0]).not.toContain('not_a_tool');
+    } finally {
+      await host.close();
+    }
+  });
+
   it('keeps the receipt valid even when many long tool names are omitted', async () => {
     const { host } = rig();
     try {
@@ -302,6 +424,8 @@ describe('the delegation host (2.6.N)', () => {
         }),
       );
       if (launch.status !== 'accepted') throw new Error(launch.reason);
+      expect(launch.worker.grant?.unknown).toBe(32);
+      expect(JSON.stringify(launch)).not.toContain('x'.repeat(62));
       expect(launch.note).toContain('Omitted 32 tools.');
       expect(launch.note).toContain('Results arrive automatically');
       expect(launch.note).not.toContain('delegation_status');
@@ -328,6 +452,11 @@ describe('the delegation host (2.6.N)', () => {
         usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
       });
       children[0]?.release();
+      await vi.waitFor(() => expect(host.list()[0]?.status).toBe('completed'));
+      expect(host.list()[0]).toMatchObject({ usageComplete: true, costComplete: false });
+      expect(host.result(launch.worker.id)).toMatchObject({
+        worker: { usageComplete: true, costComplete: false },
+      });
       expect(await host.status([launch.worker.id], 1000)).toMatchObject([
         { worker: { costComplete: false, costMicrocents: 34 } },
       ]);
@@ -366,7 +495,8 @@ describe('the delegation host (2.6.N)', () => {
     expect(outcomes).toHaveLength(1);
     expect(outcomes[0]?.worker.id).toBe(launch.worker.id);
     expect(outcomes[0]?.result).toBe('found 3 issues');
-    expect(host.resultWasRead(launch.worker.id)).toBe(true);
+    // A delegate result has yet to pass the registry's model-facing bound.
+    expect(host.resultWasRead(launch.worker.id)).toBe(false);
     expect(
       host
         .transcript(launch.worker.id)
@@ -451,32 +581,253 @@ describe('the delegation host (2.6.N)', () => {
     }
   });
 
-  it('charges summary tokens once before admitting a queued follow-up', async () => {
-    const { host, children } = rig({ childMaxTotalTokens: 50, hang: true });
-    try {
-      const launch = await host.delegateTask({ name: 'reviewer', task: 'first' });
-      if (launch.status !== 'accepted') throw new Error('launch refused');
-      await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(1));
-      children[0]?.emit({
-        ...base('session:compacted', 'child-1'),
-        reason: 'pre-send',
-        tokensUsed: { input: 100, output: 100 },
-        tokensBefore: 500,
-        tokensAfter: 100,
-        keptMessageCount: 1,
-        summary: 'summary',
+  it.each(['at limit', 'pending', 'settled at limit', 'settled below limit'])(
+    'keeps the completed worker and its delivery when a new message is refused (%s)',
+    async (reason) => {
+      const { host, children, outcomes } = rig({
+        childMaxTotalTokens:
+          reason === 'at limit' ? 17 : reason === 'settled below limit' ? 19 : 18,
       });
-      expect(
-        await host.control({ action: 'send', id: launch.worker.id, message: 'next' }),
-      ).toMatchObject({ status: 'ok' });
-      children[0]?.release();
-      await host.status([launch.worker.id], 1000);
-      expect(children[0]?.sent).toHaveLength(1);
-      expect(host.list()[0]).toMatchObject({
+      try {
+        const launch = await host.delegateTask({ name: 'reader', task: 'first' });
+        if (launch.status !== 'accepted') throw new Error('missing worker');
+        await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+        const child = children[0];
+        const prior = outcomes[0];
+        if (!child || !prior) throw new Error('missing result');
+        if (reason !== 'at limit')
+          child.emit({
+            ...base('cost:updated', 'child-1'),
+            nodeId: 'worker',
+            model: PARENT.model,
+            inputTokens: 0,
+            outputTokens: 0,
+            costMicrocents: 0,
+            cumulativeCostMicrocents: 34,
+            priced: false,
+            usageCoverage: { unverified: false, pendingInvocations: 1, unknownCalls: 0 },
+          });
+        const follow = () =>
+          host.control({ action: 'send', id: launch.worker.id, message: 'second' });
+        expect(await follow()).toMatchObject({ status: 'refused' });
+        expect(host.list()[0]).toMatchObject({ status: 'completed', resultAvailable: true });
+        expect(host.isDeliveryPending(prior)).toBe(true);
+        expect(child.sent).toHaveLength(1);
+        if (reason !== 'at limit') {
+          const extra = reason === 'pending' ? 0 : 1;
+          child.emit({
+            ...base('cost:updated', 'child-1'),
+            nodeId: 'worker',
+            model: PARENT.model,
+            inputTokens: extra,
+            outputTokens: 0,
+            costMicrocents: 0,
+            cumulativeCostMicrocents: 34,
+            priced: false,
+            usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+          });
+          expect(child.sent).toHaveLength(1);
+          expect(host.list()[0]).toMatchObject({
+            tokens: { input: 12 + extra, output: 5 },
+            usageComplete: true,
+            costComplete: false,
+          });
+          const retry = await follow();
+          if (reason === 'settled at limit') {
+            if (retry.status !== 'refused') throw new Error('admitted past the cap');
+            expect(retry.reason).toContain('18 of 18');
+            expect(host.isDeliveryPending(prior)).toBe(true);
+            expect(child.sent).toHaveLength(1);
+          } else {
+            expect(retry.status).toBe('ok');
+            await vi.waitFor(() => expect(child.sent).toHaveLength(2));
+          }
+        }
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
+  it.each(['pending', 'unavailable', 'unpriced'] as const)(
+    'checks worker usage before queued delivery (%s)',
+    async (condition) => {
+      const { host, children, outcomes, notices } = rig({ childMaxTotalTokens: 50, hang: true });
+      try {
+        const launch = await host.delegateTask({ name: 'reviewer', task: 'first' });
+        if (launch.status !== 'accepted') throw new Error('launch refused');
+        await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(1));
+        const child = children[0];
+        if (!child) throw new Error('worker missing');
+        expect(
+          await host.control({ action: 'send', id: launch.worker.id, message: 'next' }),
+        ).toMatchObject({ status: 'ok' });
+        child.release();
+        child.emit({
+          ...base('cost:updated', 'child-1'),
+          nodeId: 'worker',
+          model: PARENT.model,
+          inputTokens: 0,
+          outputTokens: 0,
+          costMicrocents: 0,
+          cumulativeCostMicrocents: 34,
+          priced: false,
+          ...(condition === 'unavailable'
+            ? {}
+            : {
+                usageCoverage: {
+                  unverified: false,
+                  pendingInvocations: condition === 'pending' ? 1 : 0,
+                  unknownCalls: 0,
+                },
+              }),
+        });
+        if (condition === 'unpriced') {
+          await vi.waitFor(() => expect(child.sent).toHaveLength(2));
+          child.release();
+        }
+        await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+        expect(child.sent).toHaveLength(condition === 'unpriced' ? 2 : 1);
+        if (condition !== 'unpriced') {
+          const first = outcomes[0];
+          if (!first) throw new Error('missing first answer');
+          expect(first).toMatchObject({
+            worker: { status: 'completed', pendingMessages: 0 },
+            result: 'found 3 issues',
+          });
+          expect(host.isDeliveryPending(first)).toBe(true);
+          expect(notices.join(' ')).toContain('Queued follow-ups not sent');
+          const retry = () =>
+            host.control({ action: 'send', id: launch.worker.id, message: 'explicit retry' });
+          expect(await retry()).toMatchObject({ status: 'refused' });
+          child.emit({
+            ...base('cost:updated', 'child-1'),
+            nodeId: 'worker',
+            model: PARENT.model,
+            inputTokens: 0,
+            outputTokens: 0,
+            costMicrocents: 0,
+            cumulativeCostMicrocents: 34,
+            usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+          });
+          expect(child.sent).toHaveLength(1);
+          expect(host.isDeliveryPending(first)).toBe(true);
+          expect(await retry()).toMatchObject({ status: 'ok' });
+          expect(child.sent[1]).toContain('explicit retry');
+          child.release();
+        }
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
+  it.each([50, 217, 218])(
+    'keeps the answer when a summary holds queued follow-ups at a cap of %i',
+    async (childMaxTotalTokens) => {
+      // Even below the limit, the turn counters alone cannot verify a missing receipt.
+      const recorded = childMaxTotalTokens !== 218;
+      const { host, children, outcomes, journal, notices } = rig({
+        childMaxTotalTokens,
+        hang: true,
+      });
+      try {
+        const launch = await host.delegateTask({ name: 'reviewer', task: 'first' });
+        if (launch.status !== 'accepted') throw new Error(launch.reason);
+        await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(1));
+        const child = children[0];
+        if (!child) throw new Error('missing worker');
+        const id = launch.worker.id;
+        if (recorded)
+          child.emit({
+            ...base('cost:updated', 'child-1'),
+            nodeId: 'worker',
+            model: PARENT.model,
+            inputTokens: 100,
+            outputTokens: 100,
+            costMicrocents: 0,
+            cumulativeCostMicrocents: 0,
+            usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+          });
+        child.emit({
+          ...base('session:compacted', 'child-1'),
+          reason: 'pre-send',
+          tokensUsed: { input: 100, output: 100 },
+          tokensBefore: 500,
+          tokensAfter: 100,
+          keptMessageCount: 1,
+          summary: 'summary',
+        });
+        for (const message of ['next', 'later'])
+          expect(await host.control({ action: 'send', id, message })).toMatchObject({
+            status: 'ok',
+          });
+        child.release();
+        await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+        expect(child.sent).toHaveLength(1);
+        const answer = {
+          worker: {
+            status: 'completed',
+            resultAvailable: true,
+            pendingMessages: 0,
+            tokens: { input: 112, output: 105 },
+          },
+          result: 'found 3 issues',
+        };
+        expect(journal).toMatchObject([answer]);
+        expect(outcomes).toMatchObject([answer]);
+        expect(host.list()[0]).toMatchObject({ usageComplete: recorded });
+        const prior = outcomes[0];
+        if (!prior) throw new Error('missing delivery');
+        expect(host.isDeliveryPending(prior)).toBe(true);
+        const reason = recorded ? `217 of ${childMaxTotalTokens}` : 'Cannot verify';
+        expect(notices.join(' ')).toContain(reason);
+        const retry = await host.control({ action: 'send', id, message: 'retry' });
+        if (retry.status !== 'refused') throw new Error('unexpected retry');
+        expect(retry.reason).toContain(reason);
+        expect(host.isDeliveryPending(prior)).toBe(true);
+        expect(child.sent).toHaveLength(1);
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
+  it('checks the lead’s own receipts before consuming a descendant result', async () => {
+    const { host, built, children, outcomes } = rig({
+      hangFirstOnly: true,
+      maxDepth: 2,
+      childMaxTotalTokens: 18,
+    });
+    try {
+      const launch = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+      const nested = built[0]?.options.delegation;
+      const lead = children[0];
+      if (launch.status !== 'accepted' || !nested || !lead) throw new Error('missing lead');
+      const child = await nested.delegateTask({ name: 'child', task: 'inspect' });
+      if (child.status !== 'accepted') throw new Error(child.reason);
+      await vi.waitFor(() => expect(children[1]?.sent).toHaveLength(1));
+      lead.emit({
+        ...base('cost:updated', 'child-1'),
+        nodeId: 'worker',
+        model: PARENT.model,
+        inputTokens: 1,
+        outputTokens: 0,
+        costMicrocents: 0,
+        cumulativeCostMicrocents: 0,
+        usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+      });
+      lead.release();
+      await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+      expect(lead.sent).toHaveLength(1);
+      expect(outcomes[0]?.worker).toMatchObject({
         status: 'failed',
         resultAvailable: false,
-        tokens: { input: 112, output: 105 },
       });
+      expect(outcomes[0]?.worker.error).toContain('18 of 18');
+      expect(await nested.delegationStatus([child.worker.id], 0)).toMatchObject([
+        { worker: { status: 'completed' }, result: 'found 3 issues' },
+      ]);
     } finally {
       await host.close();
     }
@@ -496,7 +847,17 @@ describe('the delegation host (2.6.N)', () => {
         child.release();
         await vi.waitFor(() => expect(child.sent).toHaveLength(2));
         if (end === 'stop') {
-          expect(host.stop(id)).toBe(true);
+          const stopped = await host.control({ action: 'stop', id });
+          expect(stopped).not.toHaveProperty('result');
+          expect(stopped).toMatchObject({
+            worker: { task: 'second', status: 'stopped', resultAvailable: false },
+          });
+          const [status] = await host.status([id], 0);
+          expect(status).not.toHaveProperty('result');
+          expect(await host.control({ action: 'report', id, reportRevision: 1 })).toMatchObject({
+            worker: { task: 'first' },
+            result: 'found 3 issues',
+          });
           expect(host.result(id)).toMatchObject({
             worker: { status: 'stopped' },
             result: 'found 3 issues',
@@ -557,8 +918,95 @@ describe('the delegation host (2.6.N)', () => {
       expect(host.result(id)).toMatchObject({ result: 'found 3 issues' });
       expect(outcome.truncated).toBe(false);
       expect(host.isDeliveryPending(outcome)).toBe(true);
-      await host.status([id], 0);
+      await toolRead(host.delegates, 'delegation_status', { ids: [id] });
       expect(host.isDeliveryPending(outcome)).toBe(false);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it.each(['parent', 'child'])(
+    'preserves an unread report at the exact %s spending limit',
+    async (scope) => {
+      const { host, children, outcomes } = rig(
+        scope === 'parent' ? { maxCostMicrocents: 34 } : { childCostLimit: 34 },
+      );
+      try {
+        const first = await host.delegateTask({ name: 'reader', task: 'first assignment' });
+        if (first.status !== 'accepted') throw new Error('launch refused');
+        const id = first.worker.id;
+        const [report] = await host.status([id], 1000);
+        const pending = outcomes[0];
+        if (!pending) throw new Error('Missing first result');
+        expect(host.isDeliveryPending(pending)).toBe(true);
+        const hold = await host.control({ action: 'send', id, message: 'check changes' });
+        if (hold.status !== 'refused') throw new Error('Unexpected follow-up');
+        expect(hold.reason).toContain('budget');
+        expect(host.isDeliveryPending(pending)).toBe(true);
+        expect(host.resultWasRead(id)).toBe(false);
+        expect((await host.status([id], 0))[0]).toEqual(report);
+        expect(children[0]?.sent).toHaveLength(1);
+        expect(outcomes).toHaveLength(1);
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
+  it('keeps a warning separate from hard continuation limits without weakening the launch threshold', async () => {
+    const { host, children } = rig({ maxCostMicrocents: 34, warn: true });
+    try {
+      const first = await host.delegateTask({ name: 'reader', task: 'review' });
+      if (first.status !== 'accepted') throw new Error('Missing initial task');
+      const id = first.worker.id;
+      await host.status([id], 1000);
+      expect((await host.delegateTask({ name: 'reviewer', task: 'new' })).status).toBe('refused');
+      expect((await host.control({ action: 'send', id, message: 'one more' })).status).toBe('ok');
+      await host.status([id], 1000);
+      expect(children[0]?.sent).toHaveLength(2);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('retires idle conversations without losing their reports or a pinned delivery', async () => {
+    const { host, children, outcomes } = rig();
+    const ids: string[] = [];
+    try {
+      for (let n = 0; n < 18; n++) {
+        const first = await host.delegateTask({ name: 'reader', task: 'Review ' + String(n) });
+        if (first.status !== 'accepted') throw new Error('Missing initial task');
+        const id = first.worker.id;
+        ids.push(id);
+        await host.status([id], 1000);
+        const source = outcomes[n];
+        if (!source) throw new Error('Missing result');
+        if (n !== 0) host.recordDelivery(source, { state: 'dropped' });
+      }
+      const [pending, old, recent] = ids;
+      const first = outcomes[0];
+      if (!pending || !old || !recent || !first) throw new Error('Missing history');
+      expect(host.isDeliveryPending(first)).toBe(true);
+      expect(host.operator.contextStatus?.(pending)).toBe('pending');
+      expect(host.operator.contextStatus?.(old)).toBe('released');
+      expect(children[1]?.cancelled).toBe(true);
+      expect(children[0]?.cancelled).toBe(false);
+      expect(host.result(old)).toMatchObject({
+        worker: { status: 'completed', resultAvailable: true },
+        result: children[1]?.reply,
+      });
+      expect((await host.control({ action: 'send', id: old, message: 'again' })).status).toBe(
+        'refused',
+      );
+      expect(host.operator.contextStatus?.(recent)).toBe('idle');
+      host.recordDelivery(first, { state: 'dropped' });
+      expect(host.operator.contextStatus?.(recent)).toBe('released');
+      expect(host.operator.contextStatus?.(pending)).toBe('idle');
+      expect((await host.control({ action: 'send', id: pending, message: 'again' })).status).toBe(
+        'ok',
+      );
+      await host.status([pending], 1000);
+      expect(children[0]?.sent).toHaveLength(2);
     } finally {
       await host.close();
     }
@@ -598,6 +1046,42 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
+  it('keeps paid tool rounds on Stop even without a turn completion', async () => {
+    const { host, children, journal } = rig({ hangSecondTurnOnly: true });
+    try {
+      const launch = await host.delegateTask({ name: 'reviewer', task: 'first' });
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      const id = launch.worker.id;
+      await vi.waitFor(() => expect(host.list()[0]?.status).toBe('completed'));
+      const child = children[0];
+      if (!child) throw new Error('missing worker');
+      await host.control({ action: 'send', id, message: 'next' });
+      await vi.waitFor(() => expect(child.sent).toHaveLength(2));
+      // AgentSession.cancel ends the session without emitting turn_completed.
+      vi.spyOn(child.session, 'cancel').mockImplementation(() => {
+        child.emit(base('session:cancelled', 'child-1'));
+      });
+      child.emit({
+        ...base('cost:updated', 'child-1'),
+        nodeId: 'worker',
+        model: PARENT.model,
+        inputTokens: 10,
+        outputTokens: 5,
+        costMicrocents: 20,
+        cumulativeCostMicrocents: 54,
+        usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+      });
+      expect(host.stop(id)).toBe(true);
+      const expected = { status: 'stopped', tokens: { input: 22, output: 10 }, costMicrocents: 54 };
+      expect(host.list()[0]).toMatchObject({ ...expected, usageComplete: true });
+      expect(host.result(id)).toMatchObject({ worker: expected });
+      expect(journal.at(-1)?.worker).toMatchObject(expected);
+    } finally {
+      children[0]?.release();
+      await host.close();
+    }
+  });
+
   it('stops a live worker and retains its recorded result', async () => {
     const { host, children, outcomes } = rig({ hang: true });
     const launch = await host.delegateTask({ name: 'stopper', task: 'hold' });
@@ -625,6 +1109,26 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
+  recordingCase('counts a failed worker once across repeated parent status reads', async () => {
+    await verifyRecording(['worker_failed', 'child_report_failed'], async () => {
+      const timed = rig({ hang: true, workerTimeoutMs: 5 });
+      try {
+        const slow = await timed.host.delegateTask({ name: 'slow', task: 'PRIVATE_TASK' });
+        if (slow.status !== 'accepted') throw new Error('launch refused');
+        await vi.waitFor(async () => {
+          const [read] = await timed.host.status([slow.worker.id], 0);
+          expect(read?.status === 'ok' ? read.worker.status : undefined).toBe('failed');
+        });
+        await timed.host.status([slow.worker.id], 0);
+        const report = timed.outcomes[0];
+        if (!report) throw new Error('failed task had no report');
+        timed.host.recordDelivery(report, { state: 'dropped' });
+        timed.host.recordDelivery(report, { state: 'dropped' });
+      } finally {
+        await timed.host.close();
+      }
+    });
+  });
   it('bounds the queued follow-ups and fails a worker that outlives its wall clock', async () => {
     const capped = rig({ hang: true });
     const launch = await capped.host.delegateTask({ name: 'busy', task: 'hold' });
@@ -686,6 +1190,58 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
+  it('bounds the model-facing error without splitting a surrogate pair', async () => {
+    const { host, children, outcomes } = rig({ hang: true });
+    try {
+      const launch = await host.delegateTask({ name: 'failure', task: 'first' });
+      if (launch.status !== 'accepted') throw new Error('launch refused');
+      children[0]?.release('failure '.repeat(124) + 'short 😀' + ' details'.repeat(500));
+      await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+      const worker = DelegationSnapshotSchema.parse(outcomes[0]?.worker);
+      expect(worker.error).toHaveLength(999);
+      expect(worker.error).toMatch(/short …$/u);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it.each(['queue', 'async queue', 'join'])(
+    'settles a follow-up despite a %s failure',
+    async (failure) => {
+      const onSettled = vi.fn<(outcome: DelegatedOutcome) => unknown>();
+      const { host, notices } = rig({ onSettled, maxActive: 1 });
+      try {
+        const launch = await host.delegateTask({ name: 'again', task: 'first' });
+        if (launch.status !== 'accepted') throw new Error('launch refused');
+        const id = launch.worker.id;
+        await vi.waitFor(() => expect(onSettled).toHaveBeenCalledOnce());
+        if (failure === 'join')
+          vi.spyOn(host.workflowSlots.reports, 'replacement').mockImplementationOnce(() => {
+            throw new Error('local');
+          });
+        else if (failure === 'async queue')
+          onSettled.mockImplementationOnce(() => Promise.reject(new Error('delivery')));
+        else
+          onSettled.mockImplementationOnce(() => {
+            throw new Error('delivery');
+          });
+        await host.control({ action: 'send', id, message: 'second turn' });
+        await vi.waitFor(() =>
+          expect(host.operator.worker(id)?.status).toBe(
+            failure === 'join' ? 'failed' : 'completed',
+          ),
+        );
+        if (failure !== 'join') {
+          expect(host.operator.delivery?.(id, 2)).toBe('Delivery dropped');
+          expect(notices.join(' ')).toContain('could not be queued');
+        }
+        expect((await host.delegateTask({ name: 'next', task: 'third' })).status).toBe('accepted');
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
   it('re-admits a completed worker for a follow-up and gives the new turn its own timeout', async () => {
     const { host, children } = rig({
       hangSecondTurnOnly: true,
@@ -713,9 +1269,285 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
+  it('reserves bounded return capacity for questions and failures before promising delivery', async () => {
+    const questions: import('./host.js').DelegatedQuestion[] = [];
+    const { host, built, children, outcomes } = rig({
+      hang: true,
+      onQuestion: (q) => questions.push(q),
+    });
+    try {
+      for (let i = 0; i < 33; i++) {
+        const launch = await host.delegateTask({ name: 'worker', task: 'check' });
+        if (launch.status !== 'accepted') throw new Error('missing child');
+        // Cleanup shares the pin allowance. The last failure must not
+        // evict a promised response. Fill its returned slot after cleanup.
+        children[i]?.release(i === 32 ? undefined : 'failed');
+        await host.status([launch.worker.id], 1000);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        if (i === 31) expect(outcomes).toHaveLength(31);
+      }
+      expect(outcomes).toHaveLength(32);
+      const first = outcomes[0];
+      if (!first) throw new Error('Missing outcome');
+      expect(host.isDeliveryPending(first)).toBe(true);
+      const launch = await host.delegateTask({ name: 'expert', task: 'choose' });
+      const ask = built[33]?.options.askUser;
+      if (!ask || launch.status !== 'accepted') throw new Error('Missing control');
+      const request: AskUserRequest = {
+        questions: [
+          {
+            header: 'Path',
+            question: 'Which way?',
+            multiSelect: false,
+            options: [
+              { label: 'Left', description: 'Try left.' },
+              { label: 'Right', description: 'Try right.' },
+            ],
+          },
+        ],
+      };
+      const refused = ask(request);
+      expect(questions).toHaveLength(0);
+      await expect(refused).resolves.toMatchObject({ kind: 'skipped' });
+      host.recordDelivery(first, { state: 'dropped' });
+      const admitted = ask(request);
+      expect(questions).toHaveLength(1);
+      const admittedTurn = host.trackDeliveries([...questions]);
+      expect(admittedTurn.current()).toBe(true);
+      await host.control({
+        action: 'answer',
+        id: launch.worker.id,
+        questionRevision: questions[0]?.worker.questionRevision,
+        message: 'Left',
+      });
+      await expect(admitted).resolves.toMatchObject({ kind: 'answered' });
+      expect(admittedTurn.current()).toBe(true);
+      admittedTurn.end();
+      expect(admittedTurn.current()).toBe(false);
+      children[33]?.release();
+      await host.status([launch.worker.id], 1000);
+      expect(outcomes).toHaveLength(33);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('accepts only a valid answer to the exact pending worker question', async () => {
+    const { host, built } = rig({ hang: true, onQuestion: () => undefined });
+    try {
+      const launch = await host.delegateTask({ name: 'asker', task: 'decide' });
+      if (launch.status !== 'accepted') throw new Error('missing child');
+      const ask = built[0]?.options.askUser;
+      if (!ask) throw new Error('missing delegate');
+      const request: AskUserRequest = {
+        questions: [
+          {
+            header: 'Path',
+            question: 'Which way?',
+            multiSelect: false,
+            options: [
+              { label: 'Left', description: 'Try left.' },
+              { label: 'Right', description: 'Try right.' },
+            ],
+          },
+        ],
+      };
+      const id = launch.worker.id;
+      const answer = (message: string, questionRevision = 1) =>
+        host.control({ action: 'answer', id, questionRevision, message });
+      const first = ask(request);
+      for (const text of ['🟢'.repeat(501), 'one\ntwo', '\u001b', '   ']) {
+        expect((await answer(text)).status).toBe('refused');
+        expect(host.operator.worker(id)?.question).toContain('Which way?');
+      }
+      const accepted = '🟢'.repeat(500);
+      expect((await answer(accepted)).status).toBe('ok');
+      await expect(first).resolves.toMatchObject({
+        kind: 'answered',
+        answers: [{ other: accepted }],
+      });
+      const replacement = ask(request);
+      expect((await answer('stale')).status).toBe('refused');
+      expect(host.operator.worker(id)?.question).toContain('Which way?');
+      expect((await answer('fresh', 2)).status).toBe('ok');
+      await expect(replacement).resolves.toMatchObject({
+        kind: 'answered',
+        answers: [{ other: 'fresh' }],
+      });
+      expect((await host.control({ id, action: 'send', message: 'a'.repeat(700) })).status).toBe(
+        'ok',
+      );
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('retires only the timed-out question, then refuses a delayed answer to it', async () => {
+    const { host, built } = rig({ hang: true, onQuestion: () => undefined, questionTimeoutMs: 5 });
+    try {
+      const launch = await host.delegateTask({ name: 'asker', task: 'decide' });
+      if (launch.status !== 'accepted') throw new Error('missing child');
+      const ask = built[0]?.options.askUser;
+      if (!ask) throw new Error('missing delegate');
+      const request: AskUserRequest = {
+        questions: [
+          {
+            header: 'Path',
+            question: 'Which way?',
+            multiSelect: false,
+            options: [
+              { label: 'Left', description: 'Try left.' },
+              { label: 'Right', description: 'Try right.' },
+            ],
+          },
+        ],
+      };
+      const id = launch.worker.id;
+      await expect(ask(request)).resolves.toEqual({ kind: 'skipped' });
+      const notices = () =>
+        host.operator
+          .transcript(id)
+          ?.filter((entry) => entry.role === 'notice')
+          .map((entry) => entry.text);
+      expect(notices()).toContain('The question timed out.');
+      const current = ask(request);
+      const stale = await host.control({
+        action: 'answer',
+        id,
+        questionRevision: 1,
+        message: 'old',
+      });
+      expect(stale.status).toBe('refused');
+      await host.control({ action: 'stop', id });
+      await expect(current).resolves.toEqual({ kind: 'skipped' });
+      expect(notices()).toContain('The question was stopped.');
+      expect(notices()).not.toContain('The question was skipped.');
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('settles only the same live question on a private skip', async () => {
+    const relays: import('./host.js').DelegatedQuestion[] = [];
+    const { host, built, port } = rig({ hang: true, onQuestion: (q) => relays.push(q) });
+    try {
+      const launch = await host.delegateTask({ name: 'asker', task: 'decide' });
+      const ask = built[0]?.options.askUser;
+      if (launch.status !== 'accepted' || !ask) throw new Error('missing child');
+      const request: AskUserRequest = {
+        questions: [
+          {
+            header: 'Path',
+            question: 'Where?',
+            multiSelect: false,
+            options: [
+              { label: 'Left', description: 'Try left.' },
+              { label: 'Right', description: 'Try right.' },
+            ],
+          },
+        ],
+      };
+      const current = ask(request);
+      const owner = port.delegates.questionOwner?.(request, 'owner-session');
+      if (!owner?.skip) throw new Error('missing owner');
+      const admitted = host.trackDeliveries([...relays]);
+      owner.skip();
+      expect(admitted.current()).toBe(true);
+      admitted.end();
+      expect(admitted.current()).toBe(false);
+      await expect(current).resolves.toEqual({ kind: 'skipped' });
+      expect(host.operator.transcript(launch.worker.id)?.at(-1)?.text).toBe(
+        'The question was skipped.',
+      );
+      const next = ask(request);
+      owner.skip();
+      expect(host.operator.worker(launch.worker.id)?.question).toBeDefined();
+      host.stop(launch.worker.id);
+      await expect(next).resolves.toEqual({ kind: 'skipped' });
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('drops only the exact overflowing question and resumes its worker immediately', async () => {
+    const questions: import('./host.js').DelegatedQuestion[] = [];
+    const { host, built } = rig({ hang: true, onQuestion: (item) => questions.push(item) });
+    try {
+      const launch = await host.delegateTask({ name: 'asker', task: 'decide' });
+      const ask = built[0]?.options.askUser;
+      if (launch.status !== 'accepted' || !ask) throw new Error('missing child');
+      const request = {
+        questions: [
+          {
+            header: 'Path',
+            question: 'Where?',
+            multiSelect: false,
+            options: [
+              { label: 'Left', description: 'Try left.' },
+              { label: 'Right', description: 'Try right.' },
+            ],
+          },
+        ],
+      };
+      const first = ask(request);
+      const item = questions[0];
+      if (!item) throw new Error('missing question');
+      host.recordDelivery(item, { state: 'dropped' });
+      await expect(first).resolves.toEqual({ kind: 'skipped' });
+      expect(host.operator.transcript(launch.worker.id)?.at(-1)?.text).toContain(
+        'could not be relayed',
+      );
+      const second = ask(request);
+      host.recordDelivery(item, { state: 'dropped' });
+      expect(host.operator.worker(launch.worker.id)?.questionRevision).toBe(2);
+      const newer = questions[1];
+      if (!newer) throw new Error('missing second question');
+      host.recordDelivery(newer, { state: 'dropped' });
+      await expect(second).resolves.toEqual({ kind: 'skipped' });
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('distinguishes an unavailable question relay from a skip in Activity', async () => {
+    const { host, built } = rig({
+      hang: true,
+      onQuestion: () => {
+        throw new Error('relay fault');
+      },
+    });
+    try {
+      const launch = await host.delegateTask({ name: 'asker', task: 'decide' });
+      const ask = built[0]?.options.askUser;
+      if (launch.status !== 'accepted' || !ask) throw new Error('missing child');
+      const result = await ask({
+        questions: [
+          {
+            header: 'Path',
+            question: 'Where?',
+            multiSelect: false,
+            options: [
+              { label: 'Left', description: 'Try left.' },
+              { label: 'Right', description: 'Try right.' },
+            ],
+          },
+        ],
+      });
+      expect(result.kind).toBe('skipped');
+      expect(host.operator.transcript(launch.worker.id)?.at(-1)?.text).toBe(
+        'The question could not be relayed.',
+      );
+    } finally {
+      await host.close();
+    }
+  });
+
   it('relays a worker question to the parent and resolves it with the person’s answer', async () => {
     const questions: import('./host.js').DelegatedQuestion[] = [];
-    const { host, built } = rig({ hang: true, onQuestion: (question) => questions.push(question) });
+    const { host, built, port } = rig({
+      hang: true,
+      onQuestion: (question) => questions.push(question),
+    });
     const launch = await host.delegateTask({ name: 'asker', task: 'decide' });
     if (launch.status !== 'accepted') throw new Error('launch refused');
     await vi.waitFor(() => expect(built[0]?.options.askUser).toBeDefined());
@@ -732,7 +1564,29 @@ describe('the delegation host (2.6.N)', () => {
         },
       ],
     };
+    const referenced = {
+      questions: request.questions.map((question) => ({
+        ...question,
+        options: question.options.map((option) => ({
+          ...option,
+          description: 'A quoted work-11111111-1111-1111-1111-111111111111.',
+        })),
+      })),
+    };
+    await expect(built[0]?.options.askUser?.(referenced)).resolves.toMatchObject({
+      kind: 'skipped',
+    });
+    expect(questions).toHaveLength(0);
     const asked = built[0]?.options.askUser?.(request);
+    const match = () => port.delegates.questionOwner?.(request, 'owner-session');
+    expect(port.delegates.questionOwner?.(request, 'wrong-session')).toBeUndefined();
+    const before = match();
+    expect(before?.current()).toBe(true);
+    port.bind(undefined);
+    port.bind(host);
+    expect(before?.current()).toBe(false);
+    const owner = match();
+    expect(owner).toMatchObject({ id: launch.worker.id, revision: 1 });
     expect(questions).toHaveLength(1);
     expect(questions[0]?.worker.name).toBe('asker');
     const waiting = await host.status([launch.worker.id], 10);
@@ -741,12 +1595,15 @@ describe('the delegation host (2.6.N)', () => {
     );
     const answered = await host.control({
       action: 'answer',
+      questionRevision: 1,
       id: launch.worker.id,
       message: 'Staging, please.',
     });
     expect(answered.status).toBe('ok');
+    expect(owner?.current()).toBe(false);
     await expect(asked).resolves.toEqual({
       kind: 'answered',
+      noteEvidenceIneligible: true,
       answers: [{ selected: [], other: 'Staging, please.' }],
     });
     const transcript = host.transcript(launch.worker.id);
@@ -792,9 +1649,15 @@ describe('the delegation host (2.6.N)', () => {
     const asked = built[0]?.options.askUser?.(request);
     expect(questions).toHaveLength(1);
     expect(questions[0]?.worker.question).toContain('Which scope');
-    await host.control({ action: 'answer', id: launch.worker.id, message: 'Staging, diff only.' });
+    await host.control({
+      action: 'answer',
+      questionRevision: 1,
+      id: launch.worker.id,
+      message: 'Staging, diff only.',
+    });
     await expect(asked).resolves.toEqual({
       kind: 'answered',
+      noteEvidenceIneligible: true,
       answers: [
         { selected: [], other: 'Staging, diff only.' },
         { selected: [], other: 'Staging, diff only.' },
@@ -820,6 +1683,7 @@ describe('the delegation host (2.6.N)', () => {
         hang: true,
         maxDepth: 3,
         workerTimeoutMs: 100,
+        now: Date.now,
         childMaxTotalTokens: end === 'token limit' ? 17 : 0,
       });
       try {
@@ -913,36 +1777,247 @@ describe('the delegation host (2.6.N)', () => {
     }
   });
 
-  it('delivers a descendant result to the worker that owns it before the root settles', async () => {
-    const { host, children, built, outcomes } = rig({
-      hangFirstOnly: true,
-      maxDepth: 2,
-    });
-    const launch = await host.delegateTask({ name: 'lead', task: 'coordinate' });
-    if (launch.status !== 'accepted') throw new Error('launch refused');
-    await vi.waitFor(() => expect(built[0]?.options.delegation).toBeDefined());
-    const nested = built[0]?.options.delegation;
-    if (nested === undefined) throw new Error('child has no delegation');
-    const grandchild = await nested.delegateTask({ name: 'child', task: 'inspect' });
-    expect(grandchild.status).toBe('accepted');
-    await vi.waitFor(() => expect(children[1]?.sent).toHaveLength(1));
-    // The grandchild is at the configured floor: it may not delegate again.
-    expect(built[1]?.options.delegation).toBeUndefined();
-    // The lead's first turn finishes; the drain then hands it the descendant result as its own turn.
-    children[0]?.release();
-    await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
-    expect(children[0]?.sent[1]).toContain('Result from a worker you started');
-    children[0]?.release();
-    await host.status([launch.worker.id], 1_000);
-    expect(outcomes).toHaveLength(1);
-    expect(outcomes[0]?.worker.status).toBe('completed');
-    await host.close();
+  it.each(['probe', 'no probe', 'throw without probe', 'interrupted without probe'])(
+    'records delivery of a descendant result to its owner (%s)',
+    async (mode) => {
+      const { host, children, built, outcomes, deliveries } = rig({
+        hangFirstOnly: true,
+        maxDepth: 2,
+      });
+      try {
+        const launch = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+        if (launch.status !== 'accepted') throw new Error('launch refused');
+        await vi.waitFor(() => expect(built[0]?.options.delegation).toBeDefined());
+        const nested = built[0]?.options.delegation;
+        if (nested === undefined) throw new Error('child has no delegation');
+        const grandchild = await nested.delegateTask({ name: 'child', task: 'inspect' });
+        if (grandchild.status !== 'accepted') throw new Error('child refused');
+        await vi.waitFor(() => expect(children[1]?.sent).toHaveLength(1));
+        // The grandchild is at the configured floor: it may not delegate again.
+        expect(built[1]?.options.delegation).toBeUndefined();
+        // The lead's first turn finishes; the drain then hands it the descendant result as its own turn.
+        const lead = children[0];
+        if (!lead) throw new Error('missing lead');
+        if (mode !== 'probe') Reflect.deleteProperty(lead.session, 'lastRequestComposition');
+        if (mode === 'throw without probe')
+          vi.spyOn(lead.session, 'sendMessage').mockRejectedValueOnce(
+            new Error('transport failed'),
+          );
+        lead.release();
+        if (mode !== 'throw without probe') {
+          await vi.waitFor(() => expect(lead.sent).toHaveLength(2));
+          expect(lead.sent[1]).toContain('Result from a worker you started');
+          lead.release(mode === 'interrupted without probe' ? 'interrupted' : undefined);
+        }
+        await host.status([launch.worker.id], 1_000);
+        expect(outcomes).toHaveLength(1);
+        const completed = mode === 'probe' || mode === 'no probe';
+        expect(outcomes[0]?.worker.status).toBe(completed ? 'completed' : 'failed');
+        expect(deliveries).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: grandchild.worker.id,
+            parentId: launch.worker.id,
+            state: completed ? 'sent' : 'unknown',
+            frame: 'missing',
+          }),
+        );
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
+  it.each(['stop', 'fail'])('retires queued results on nested parent %s', async (end) => {
+    const { host, children, built, deliveries } = rig({ hangFirstOnly: true, maxDepth: 2 });
+    try {
+      const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+      const nested = built[0]?.options.delegation;
+      if (lead.status !== 'accepted' || !nested) throw new Error('lead refused');
+      const child = await nested.delegateTask({ name: 'child', task: 'inspect' });
+      if (child.status !== 'accepted') throw new Error('child refused');
+      const id = child.worker.id;
+      const read = () => host.operator.delivery?.(id, 1);
+      await vi.waitFor(() => expect(read()).toBe('Ready for immediate parent'));
+      if (end === 'stop') host.stop(lead.worker.id);
+      else children[0]?.release('could not finish');
+      await host.status([lead.worker.id], 1_000);
+      expect(read()).toBe('Delivery dropped');
+      expect(deliveries).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id,
+          parentId: lead.worker.id,
+          revision: 1,
+          state: 'dropped',
+        }),
+      );
+    } finally {
+      await host.close();
+    }
   });
+
+  it('keeps in-flight delivery uncertain when the recipient closes before acknowledgement', async () => {
+    const { host, outcomes, deliveries } = rig();
+    const launch = await host.delegateTask({ name: 'reader', task: 'inspect' });
+    if (launch.status !== 'accepted') throw new Error('launch refused');
+    await host.status([launch.worker.id], 1_000);
+    const source = outcomes[0];
+    if (!source) throw new Error('missing settlement');
+    host.beginDelivery(source);
+    await host.close();
+    host.recordDelivery(source, { state: 'ready' });
+    expect(deliveries).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: launch.worker.id,
+        revision: 1,
+        state: 'unknown',
+      }),
+    );
+  });
+
+  it.each(['stop', 'error', 'timeout'] as const)(
+    'releases terminal child resources once after %s',
+    async (end) => {
+      vi.useFakeTimers();
+      const { host, children } = rig({ hang: true, now: Date.now, workerTimeoutMs: 1000 });
+      try {
+        const launch = await host.delegateTask({ name: 'audit', task: 'check' });
+        if (launch.status !== 'accepted') throw new Error('launch failed');
+        await vi.advanceTimersByTimeAsync(0);
+        const child = children[0];
+        if (!child) throw new Error('Missing child');
+        const { id } = launch.worker;
+        if (end === 'stop') host.stop(id);
+        if (end === 'error') child.release('failed');
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(host.operator.contextStatus?.(id)).toBe('released');
+        expect(host.result(id)).toMatchObject({
+          status: 'ok',
+          worker: { status: end === 'stop' ? 'stopped' : 'failed' },
+        });
+        expect(child.closeOutputStore).toHaveBeenCalledOnce();
+        expect(child.closeMcp).toHaveBeenCalledOnce();
+        await host.close();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(child.closeOutputStore).toHaveBeenCalledOnce();
+        expect(child.closeMcp).toHaveBeenCalledOnce();
+      } finally {
+        await host.close();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('honours the earlier assignment limit even before the event loop drains', async () => {
+    vi.useFakeTimers();
+    const { host, outcomes } = rig({ now: Date.now, workerTimeoutMs: 3500 });
+    try {
+      const launch = await host.delegateTask({ name: 'deadline', task: 'inspect' });
+      if (launch.status !== 'accepted') throw new Error('launch failed');
+      await vi.advanceTimersByTimeAsync(0);
+      const item = outcomes[0];
+      if (!item) throw new Error('Missing report');
+      vi.setSystemTime(Date.now() + 3499);
+      expect(host.isDeliveryPending(item)).toBe(true);
+      vi.setSystemTime(Date.now() + 1);
+      expect(host.isDeliveryPending(item)).toBe(false);
+      expect(host.delivery(item.worker.id, 1)?.state).toBe('dropped');
+      expect(host.result(item.worker.id)).toMatchObject({ result: item.result });
+    } finally {
+      await host.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([false, true])(
+    'retires delayed delivery at five minutes, preserving inspection (started %s)',
+    async (started) => {
+      vi.useFakeTimers();
+      const { host, outcomes } = rig({ now: Date.now });
+      try {
+        const launch = await host.delegateTask({ name: 'probe', task: 'inspect' });
+        if (launch.status !== 'accepted') throw new Error('launch failed');
+        await vi.advanceTimersByTimeAsync(0);
+        const item = outcomes[0];
+        if (!item) throw new Error('Missing report');
+        if (started) host.beginDelivery(item);
+        await vi.advanceTimersByTimeAsync(299999);
+        expect(host.isDeliveryPending(item)).toBe(true);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(host.isDeliveryPending(item)).toBe(false);
+        host.recordDelivery(item, { state: 'ready' });
+        expect(host.delivery(item.worker.id, 1)?.state).toBe(started ? 'unknown' : 'dropped');
+        expect(host.result(item.worker.id)).toMatchObject({ result: item.result });
+        expect(host.resultWasRead(item.worker.id)).toBe(false);
+        expect(outcomes).toHaveLength(1);
+      } finally {
+        await host.close();
+        vi.useRealTimers();
+      }
+    },
+  );
+  it('keeps a complete tool read after losing queued delivery', async () => {
+    const { host, outcomes, deliveries } = rig();
+    try {
+      const launch = await host.delegateTask({ name: 'reader', task: 'inspect' });
+      if (launch.status !== 'accepted') throw new Error('launch refused');
+      const id = launch.worker.id;
+      await host.status([id], 1_000);
+      const sent = outcomes[0];
+      if (!sent) throw new Error('missing settlement');
+      host.recordDelivery(sent, { state: 'dropped' });
+      await toolRead(host.delegates, 'delegation_status', { ids: [id] });
+      expect(host.delivery(id, 1)).toMatchObject({
+        label: 'Delivery dropped · result read by parent tool',
+        toolRead: true,
+      });
+      expect(deliveries).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          id,
+          revision: 1,
+          state: 'dropped',
+          toolRead: true,
+        }),
+      );
+    } finally {
+      await host.close();
+    }
+  });
+
+  it.each([true, false])(
+    'only grants a child relay with a complete upstream route (control %s)',
+    async (control) => {
+      const { host, built } = rig({ hang: true, maxDepth: 2, onQuestion: () => undefined });
+      try {
+        const lead = await host.delegateTask({
+          name: 'lead',
+          task: 'coordinate',
+          tools: ['delegate_task', 'ask_user', ...(control ? ['delegation_control'] : [])],
+        });
+        const nested = built[0]?.options.delegation;
+        if (lead.status !== 'accepted' || !nested) throw new Error('lead refused');
+        const child = await nested.delegateTask({
+          name: 'child',
+          task: 'inspect',
+          tools: ['ask_user'],
+        });
+        if (child.status !== 'accepted') throw new Error('child refused');
+        expect(child.worker.grant?.relay).toBe(control);
+        expect(!!built[1]?.options.askUser).toBe(control);
+        if (!control)
+          expect(child.worker.grant?.omitted).toContainEqual({
+            tool: 'ask_user',
+            reason: 'no_relay',
+          });
+      } finally {
+        await host.close();
+      }
+    },
+  );
 
   it.each([false, true])(
     'skips a nested result returned by delegation_status (delayed=%s)',
     async (delayed) => {
-      const { host, children, built } = rig({
+      const { host, children, built, reads } = rig({
         hangFirstOnly: true,
         hangNestedOnly: delayed,
         maxDepth: 2,
@@ -953,12 +2028,29 @@ describe('the delegation host (2.6.N)', () => {
         if (lead.status !== 'accepted' || nested === undefined) throw new Error('lead refused');
         const child = await nested.delegateTask({ name: 'child', task: 'inspect' });
         if (child.status !== 'accepted') throw new Error('child refused');
-        const waiting = nested.delegationStatus([child.worker.id], 1_000);
+        const waiting = toolRead(
+          nested,
+          'delegation_status',
+          { ids: [child.worker.id], wait_ms: 1_000 },
+          'child-1',
+        );
         if (delayed) {
           await vi.waitFor(() => expect(children[1]?.sent).toHaveLength(1));
           children[1]?.release();
         }
-        expect((await waiting)[0]).toMatchObject({ status: 'ok', result: 'found 3 issues' });
+        expect((await waiting).part.result).toMatchObject([
+          { status: 'ok', result: 'found 3 issues' },
+        ]);
+        expect(reads.mock.calls).toEqual([
+          [
+            {
+              workerId: child.worker.id,
+              revision: 1,
+              parentId: lead.worker.id,
+              recipientSessionId: 'child-1',
+            },
+          ],
+        ]);
         children[0]?.release();
         const [settled] = await host.status([lead.worker.id], 1_000);
         expect(children[0]?.sent).toHaveLength(1);
@@ -1028,10 +2120,222 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
+  it('requires the private answer on a model read even for a single choice', async () => {
+    const { host, built, port } = rig({ hang: true, onQuestion: () => undefined });
+    try {
+      const launch = await host.delegateTask({ name: 'asker', task: 'decide' });
+      if (launch.status !== 'accepted') throw new Error('missing worker');
+      await vi.waitFor(() => expect(built[0]?.options.askUser).toBeDefined());
+      const id = launch.worker.id;
+      const question = built[0]?.options.askUser?.({
+        questions: [
+          {
+            header: 'Direction',
+            question: 'Which way?',
+            multiSelect: false,
+            options: [
+              { label: 'Left', description: 'Try left.' },
+              { label: 'Right', description: 'Try right.' },
+            ],
+          },
+        ],
+      });
+      const control = { action: 'answer', id, questionRevision: 1, message: 'Left' } as const;
+      expect(
+        await port.delegates.delegationControl(control, {
+          recipientSessionId: 'owner-session',
+          maxLines: 100,
+          stage: () => undefined,
+        }),
+      ).toMatchObject({ status: 'refused' });
+      expect(host.operator.worker(id)?.question).toContain('Which way?');
+      host.stop(id);
+      await expect(question).resolves.toMatchObject({ kind: 'skipped' });
+    } finally {
+      await host.close();
+    }
+  });
+
+  const verifyRelay = async (shape: 'multiple' | 'selected' | 'typed') => {
+    const questions: import('./host.js').DelegatedQuestion[] = [];
+    const { host, built, port } = rig({
+      hang: true,
+      maxDepth: 2,
+      onQuestion: (q) => questions.push(q),
+    });
+    try {
+      const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+      if (lead.status !== 'accepted') throw new Error('lead refused');
+      await vi.waitFor(() => expect(built[0]?.options.delegation).toBeDefined());
+      const nested = built[0]?.options.delegation;
+      const relay = built[0]?.options.askUser;
+      if (!nested || !relay) throw new Error('missing relay');
+      const leaf = await nested.delegateTask({ name: 'leaf', task: 'decide' });
+      if (leaf.status !== 'accepted') throw new Error('leaf refused');
+      await vi.waitFor(() => expect(built[1]?.options.askUser).toBeDefined());
+      const options = [
+        { label: 'A, B', description: 'Group: one' },
+        { label: 'C', description: 'Group: two' },
+      ];
+      const multiple = shape === 'multiple';
+      const message = multiple ? 'Return all recorded answers' : 'A, B';
+      const request: AskUserRequest = {
+        questions: multiple
+          ? [
+              { header: 'Groups', question: 'Which?', multiSelect: true, options },
+              { header: 'First', question: 'What next?', multiSelect: false, options },
+              { header: 'Last', question: 'Where?', multiSelect: false, options },
+            ]
+          : [{ header: 'Group', question: 'Which?', multiSelect: false, options }],
+      };
+      const answers = multiple
+        ? [
+            { selected: ['A, B', 'C'] },
+            { selected: [], other: 'x'.repeat(450) },
+            { selected: [], other: 'y'.repeat(450) },
+          ]
+        : [shape === 'selected' ? { selected: [message] } : { selected: [], other: message }];
+      const asked = built[1]?.options.askUser?.(request);
+      const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: {} });
+      function parent(
+        delegates: DelegationDelegates,
+        sessionId: string,
+        askUser: AskUserDelegate,
+        id: string,
+      ) {
+        const evidence = new LiveEvidence(
+          PARENT,
+          () => true,
+          () => undefined,
+        );
+        evidence.protect();
+        const guard = new EvidenceTools(new Set(), delegates, sessionId);
+        const ctx: ToolDispatchContext = {
+          ...delegates,
+          askUser,
+          askUserTurn: { skipped: false },
+          nodeId: 'parent',
+          grantedToolIds: new Set(['ask_user', 'delegation_control']),
+          config: {},
+          toolPolicy: {},
+          fsScope: 'sandboxed',
+          gateApproved: false,
+          effects: unwiredEffectJournal(),
+          effectSlot: 0,
+        };
+        const ask = { type: 'tool_call', name: 'ask_user', id: 'ask', args: request } as const;
+        const control = {
+          type: 'tool_call',
+          name: 'delegation_control',
+          id: 'relay',
+          args: {
+            action: 'answer',
+            id,
+            questionRevision: 1,
+            message,
+          },
+        } as const;
+        return {
+          ask: () => registry.dispatch(ask, guard.context(ask, ctx, evidence)),
+          answer: async (expectRefusal = false) => {
+            for (const mutation of [{ id: 'other' }, { message: 'C' }, { questionRevision: 2 }]) {
+              expect(() =>
+                guard.context(
+                  { ...control, args: { ...control.args, ...mutation } },
+                  ctx,
+                  evidence,
+                ),
+              ).toThrow(ToolDeniedByUserError);
+            }
+            expect(() =>
+              guard.context(control, { ...ctx, askUserTurn: { skipped: false } }, evidence),
+            ).toThrow(ToolDeniedByUserError);
+            // Neither a model-supplied phrase nor an expired handoff can resolve the question.
+            if (multiple)
+              expect(await delegates.delegationControl(control.args)).toMatchObject({
+                status: 'refused',
+              });
+            const abort = new AbortController();
+            const stopped = guard.context(control, { ...ctx, signal: abort.signal }, evidence);
+            const abandoned = delegationDispatch(control, stopped, delegates, sessionId);
+            abort.abort();
+            expect(await abandoned?.context.delegationControl?.(control.args)).toMatchObject({
+              status: 'refused',
+            });
+            const current = guard.context(control, ctx, evidence);
+            const dispatch = delegationDispatch(control, current, delegates, sessionId);
+            const result = await registry.dispatch(control, { ...current, ...dispatch?.context });
+            const value = unwrapUntrusted(result.toolResult).result;
+            if (expectRefusal) {
+              expect(value).toMatchObject({ status: 'refused' });
+              return;
+            }
+            expect(value).toMatchObject({ status: 'ok' });
+            expect(() => guard.context(control, ctx, evidence)).toThrow(ToolDeniedByUserError);
+          },
+        };
+      }
+      const second = parent(nested, 'child-1', relay, leaf.worker.id);
+      const forwarded = second.ask();
+      await vi.waitFor(() => expect(questions).toHaveLength(1));
+      const delivery = workerBatch(questions, (q) => workerData(q));
+      expect(delivery.text).toContain(
+        multiple ? 'Return all recorded answers' : 'Use the exact answer',
+      );
+      expect(delivery.frames[0]?.data).toContain(JSON.stringify(request));
+      if (multiple) {
+        const masked = parent(
+          port.delegates,
+          'owner-session',
+          () =>
+            Promise.resolve({
+              kind: 'answered',
+              answers: [
+                ...answers.slice(0, 2),
+                { selected: [], other: 'password=synthetic-example' },
+              ],
+            }),
+          lead.worker.id,
+        );
+        await masked.ask();
+        await masked.answer(true);
+        expect(JSON.stringify(host.transcript(lead.worker.id))).not.toContain('synthetic-example');
+      }
+      const first = parent(
+        port.delegates,
+        'owner-session',
+        () => Promise.resolve({ kind: 'answered', answers }),
+        lead.worker.id,
+      );
+      await first.ask();
+      await first.answer();
+      expect(unwrapUntrusted((await forwarded).toolResult).result).toMatchObject({
+        status: 'answered',
+        answers,
+      });
+      await second.answer();
+      await expect(asked).resolves.toEqual({
+        kind: 'answered',
+        answers,
+        noteEvidenceIneligible: true,
+      });
+    } finally {
+      await host.close();
+    }
+  };
+
+  it('preserves an exact multi-select and separate long answers through two guarded relays', () =>
+    verifyRelay('multiple'));
+  it.each(['selected', 'typed'] as const)(
+    'preserves a single %s answer through both guarded relays',
+    verifyRelay,
+  );
+
   it('relays every current question from a nested worker and skips an answered copy', async () => {
     const { host, children, built } = rig({
       hangFirstOnly: true,
       hangNestedOnly: true,
+      onQuestion: () => undefined,
       maxDepth: 2,
     });
     const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
@@ -1061,6 +2365,7 @@ describe('the delegation host (2.6.N)', () => {
     const first = built[1]?.options.askUser?.(request);
     await nested.delegationControl({
       action: 'answer',
+      questionRevision: 1,
       id: grandchild.worker.id,
       message: 'Staging, diff only.',
     });
@@ -1069,14 +2374,14 @@ describe('the delegation host (2.6.N)', () => {
     children[0]?.release();
     await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
     const frame = children[0]?.sent[1] ?? '';
-    expect(frame.match(/1\. Environment: Which environment\?/gu)).toHaveLength(1);
-    expect(frame).toContain('2. Scope: Which scope?');
+    expect(frame.match(/Which environment\?/gu)).toHaveLength(1);
+    expect(frame).toContain(JSON.stringify(request));
     await host.control({ action: 'stop', id: lead.worker.id });
     await expect(asked).resolves.toEqual({ kind: 'skipped' });
     await host.close();
   });
 
-  it('bounds a worker’s descendant frame queue and drops the oldest result', async () => {
+  it('bounds a worker’s descendant frame queue and holds back overflow without displacing promised results', async () => {
     const { host, children, built } = rig({ hangFirstOnly: true, maxDepth: 2 });
     const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
     if (lead.status !== 'accepted') throw new Error('launch refused');
@@ -1089,7 +2394,7 @@ describe('the delegation host (2.6.N)', () => {
     }
     // Do NOT read them through delegation_status: a model read suppresses the automatic frame, so the
     // bounded queue must be filled by the nine settled results themselves. The lead's transcript receives
-    // every posted frame even when the delivery queue evicts one.
+    // every posted frame even when the delivery queue declines a new one.
     await vi.waitFor(() =>
       expect(
         host
@@ -1105,7 +2410,7 @@ describe('the delegation host (2.6.N)', () => {
     );
     expect(frames.match(/Result from a worker you started/gu)).toHaveLength(8);
     const delivered = [...frames.matchAll(/Worker: (g\d) \(/gu)].map((match) => match[1]);
-    expect(delivered).toHaveLength(8);
+    expect(delivered).toEqual(['g0', 'g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7']);
     expect(delivered.every((name) => name !== undefined)).toBe(true);
     await host.close();
   });
@@ -1194,3 +2499,2253 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 });
+
+describe('operator Activity tree (ADR-0222)', () => {
+  it('routes a grandchild through Activity without consuming or granting its result to the root', async () => {
+    const { host, children, built, journal } = rig({
+      hang: true,
+      parentReasoningEffort: () => 'off',
+    });
+    try {
+      const lead = await host.delegateTask({ name: 'same', task: 'parent' });
+      const parent = built[0]?.options.delegation;
+      if (!parent || lead.status !== 'accepted') throw new Error('missing parent');
+      const child = await parent.delegateTask({ name: 'same', task: 'child' });
+      const nested = built[1]?.options.delegation;
+      if (!nested || child.status !== 'accepted') throw new Error('missing child');
+      const leaf = await nested.delegateTask({
+        name: 'same',
+        task: '  check\nthis ',
+        role: 'one',
+        context: 'two',
+        files: ['a.ts'],
+      });
+      if (leaf.status !== 'accepted') throw new Error('missing leaf');
+      const id = leaf.worker.id;
+      const view = activityWithHistory(host, undefined, {
+        workers: [],
+        workerResults: new Map(),
+        inline: [],
+        workerIds: new Set(),
+        inlineIds: new Set(),
+        damaged: 0,
+      })?.delegations;
+      expect(view?.list().length).toBe(3);
+      const operators = view?.operator;
+      if (!operators) throw new Error('missing Activity');
+      const first = operators.snapshot();
+      expect(operators.snapshot()).toBe(first);
+      expect(Object.isFrozen(first.workers[0]?.grant?.granted)).toBe(true);
+      expect(first).toMatchObject({
+        counts: { current: 3, running: 3 },
+        workers: [
+          { id: lead.worker.id, descendants: { current: 2 } },
+          { id: child.worker.id, parentId: lead.worker.id, descendants: { current: 1 } },
+          {
+            id,
+            rootId: lead.worker.id,
+            parentId: child.worker.id,
+            depth: 3,
+            revision: 1,
+            model: 'claude-test',
+            effort: 'off',
+          },
+        ],
+      });
+      expect(operators.inspect(id)).toMatchObject({
+        task: 'check\nthis',
+        role: 'one',
+        context: 'two',
+        files: ['a.ts'],
+        sent: true,
+      });
+      expect(host.list()).toHaveLength(1);
+      expect(await host.delegates.delegationStatus([id], 0)).toMatchObject([{ status: 'refused' }]);
+      expect(await host.delegates.delegationControl({ action: 'stop', id })).toMatchObject({
+        status: 'refused',
+      });
+      expect('operator' in nested).toBe(false);
+      children[2]?.release();
+      await vi.waitFor(() =>
+        expect(view?.result(id)).toMatchObject({ status: 'ok', result: 'found 3 issues' }),
+      );
+      expect(view?.transcript?.(id)).toMatchObject([{ role: 'assistant', text: 'found 3 issues' }]);
+      expect(operators.snapshot().counts).toMatchObject({ running: 2, finished: 1 });
+      expect(first.counts.running).toBe(3);
+      expect(journal).toMatchObject([
+        { activity: { depth: 3, parentId: child.worker.id }, worker: { id } },
+      ]);
+      expect(JSON.stringify(journal)).not.toContain('a.ts');
+      expect(children.map((c) => c.sent.length)).toEqual([1, 1, 1]);
+      children[1]?.release();
+      await vi.waitFor(() => expect(children[1]?.sent[1]).toContain('found 3 issues'));
+      expect(children[0]?.sent).toHaveLength(1);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('rechecks a stop against the original subtree and owner, including a changing waiting leaf', async () => {
+    const { host, built, children } = rig({ hang: true, onQuestion: () => undefined });
+    const foreign = rig({ hang: true });
+    try {
+      const lead = await host.delegateTask({ name: 'lead', task: 'one' });
+      const parent = built[0]?.options.delegation;
+      if (!parent || lead.status !== 'accepted') throw new Error('missing parent');
+      const child = await parent.delegateTask({ name: 'owner', task: 'two' });
+      const nested = built[1]?.options.delegation;
+      if (!nested || child.status !== 'accepted') throw new Error('missing owner');
+      const tree = host.operator;
+      const before = tree.previewStop(child.worker.id);
+      if (!before) throw new Error('no preview');
+      const leaf = await nested.delegateTask({ name: 'leaf', task: 'three' });
+      if (leaf.status !== 'accepted') throw new Error('missing leaf');
+      const asked = built[2]?.options.askUser?.({
+        questions: [
+          {
+            header: 'Test',
+            question: 'Proceed?',
+            multiSelect: false,
+            options: [{ label: 'A', description: 'A' }],
+          },
+        ],
+      });
+      expect(tree.snapshot().counts).toMatchObject({ waiting: 1, running: 2 });
+      expect(tree.confirmStop(before)).toBe('changed');
+      const after = tree.previewStop(child.worker.id);
+      if (!after) throw new Error('no preview');
+      expect(after.activeDescendants).toBe(1);
+      await foreign.host.delegateTask({ name: 'same', task: 'one' });
+      await foreign.host.delegateTask({ name: 'same', task: 'two' });
+      expect(foreign.host.operator.confirmStop(after)).toBe('changed');
+      await parent.delegateTask({ name: 'sibling', task: 'four' });
+      expect(tree.confirmStop(after)).toBe('requested');
+      await expect(asked).resolves.toMatchObject({ kind: 'skipped' });
+      expect(tree.confirmStop(after)).toBe('finished');
+      expect(children.map((c) => c.cancelled)).toEqual([false, true, true, false]);
+      expect(tree.snapshot().counts).toMatchObject({ running: 2, waiting: 0, finished: 2 });
+      expect(tree.result(leaf.worker.id)).toMatchObject({ worker: { status: 'stopped' } });
+      expect(tree.inspect(leaf.worker.id)).toBeUndefined();
+    } finally {
+      await host.close();
+      await foreign.host.close();
+    }
+  });
+
+  it('reopens once, keeps the display bounded, and retires a stale preview', async () => {
+    const { host, children } = rig({ hang: true });
+    try {
+      const launch = await host.delegateTask({
+        name: 'one',
+        task: 'check',
+        files: Array.from({ length: 32 }, () => '文'.repeat(4000)),
+      });
+      if (launch.status !== 'accepted') throw new Error('missing worker');
+      const id = launch.worker.id;
+      const tree = host.operator;
+      const stop = tree.previewStop(id);
+      if (!stop) throw new Error('missing preview');
+      expect(tree.inspect(id)).toMatchObject({ task: 'check', truncated: true });
+      expect(Buffer.byteLength(JSON.stringify(tree.inspect(id)))).toBeLessThanOrEqual(65536);
+      expect(children[0]?.sent[0]?.length).toBeGreaterThan(100000);
+      children[0]?.release();
+      await vi.waitFor(() => expect(tree.snapshot().counts.finished).toBe(1));
+      await host.control({ action: 'send', id, message: 'continue' });
+      await host.control({ action: 'send', id, message: 'again' });
+      expect(tree.snapshot()).toMatchObject({
+        workers: [{ revision: 2, pendingMessages: 1 }],
+        counts: { current: 1, running: 1, finished: 0 },
+      });
+      expect(tree.confirmStop(stop)).toBe('changed');
+      expect(tree.inspect(id)?.followUps).toMatchObject([
+        { text: 'continue', status: 'sent' },
+        { text: 'again', status: 'queued' },
+      ]);
+      host.stop(id);
+      expect(tree.inspect(id)?.followUps.at(-1)?.status).toBe('discarded');
+      await host.close();
+      expect(tree.inspect(id)).toBeUndefined();
+      expect(tree.snapshot().workers).toHaveLength(0);
+    } finally {
+      await host.close();
+    }
+  });
+});
+
+it('retains the failure if a lead stops while its failing child joins a stubborn leaf', async () => {
+  const { host, built, children, journal } = rig({ hang: true });
+  try {
+    const lead = await host.delegateTask({ name: 'lead', task: 'one' });
+    const child = await built[0]?.options.delegation?.delegateTask({ name: 'owner', task: 'two' });
+    const leaf = await built[1]?.options.delegation?.delegateTask({ name: 'leaf', task: 'three' });
+    if (
+      lead.status !== 'accepted' ||
+      child?.status !== 'accepted' ||
+      leaf?.status !== 'accepted' ||
+      !children[2]
+    )
+      throw new Error('missing worker');
+    const cancel = vi.spyOn(children[2].session, 'cancel').mockImplementation(() => undefined);
+    children[1]?.release('failed first');
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+    const preview = host.operator.previewStop(lead.worker.id);
+    if (!preview) throw new Error('lead unavailable');
+    expect(host.operator.confirmStop(preview)).toBe('requested');
+    children[2].release();
+    await vi.waitFor(() =>
+      expect(host.operator.snapshot().counts).toMatchObject({ running: 0, finished: 3, failed: 1 }),
+    );
+    expect(host.operator.worker(child.worker.id)).toMatchObject({ status: 'failed' });
+    expect(journal.filter((entry) => entry.worker.id === child.worker.id)).toHaveLength(1);
+  } finally {
+    children[2]?.release();
+    await host.close();
+  }
+});
+
+it('keeps exact aggregate counts and model membership across Activity pages without token refreshes', async () => {
+  const { host, children, built } = rig({ maxActive: 0, hang: true });
+  const tree = host.operator;
+  const changed = vi.fn();
+  const unsubscribe = tree.subscribe(changed);
+  try {
+    for (let index = 0; index <= ACTIVITY_PAGE_SIZE; index++)
+      await host.delegateTask({ name: 'Same', task: 'Read' });
+    const parent = built[0]?.options.delegation;
+    if (!parent) throw new Error('missing lead');
+    const first = tree.snapshot();
+    expect(first.workers).toHaveLength(ACTIVITY_PAGE_SIZE);
+    expect(first.counts.current).toBe(ACTIVITY_PAGE_SIZE + 1);
+    expect(first.omitted).toBe(1);
+    const second = tree.snapshot(ACTIVITY_PAGE_SIZE);
+    expect(second.workers).toHaveLength(1);
+    expect(second.revision).toBe(first.revision);
+    const worker = second.workers[0];
+    if (!worker) throw new Error('missing worker');
+    expect(tree.worker(worker.id)).toBe(worker);
+    const child = children.at(-1);
+    changed.mockClear();
+    for (let index = 0; index < 200; index++) {
+      child?.emit({
+        ...base('agent:token', 'child'),
+        nodeId: 'worker',
+        model: 'claude-test',
+        token: 'x',
+      });
+    }
+    await Promise.resolve();
+    expect(changed).not.toHaveBeenCalled();
+    expect(tree.snapshot(ACTIVITY_PAGE_SIZE)).toBe(second);
+    const open = tree.openRoots?.();
+    child?.release('failed');
+    await vi.waitFor(() => expect(tree.snapshot().counts.failed).toBe(1));
+    expect(open?.(0).workers.some(({ id }) => id === worker.id)).toBe(false);
+    const reopened = tree.openRoots?.();
+    expect(reopened?.(0).workers[0]?.id).toBe(worker.id);
+    const unique = new Set(
+      [...(reopened?.(0).workers ?? []), ...(reopened?.(ACTIVITY_PAGE_SIZE).workers ?? [])].map(
+        ({ id }) => id,
+      ),
+    );
+    expect(unique.size).toBe(ACTIVITY_PAGE_SIZE + 1);
+    expect(tree.snapshot().unresolved).toBe(1);
+    const alert = tree.alert?.(worker.id);
+    if (!alert) throw new Error('missing failure alert');
+    expect(tree.acknowledge?.({ ...alert })).toBe(false);
+    expect(tree.acknowledge?.(alert)).toBe(true);
+    expect(tree.snapshot().unresolved).toBe(0);
+    expect(tree.acknowledge?.(alert)).toBe(false);
+    expect(tree.snapshot().counts.failed).toBe(1);
+    expect(changed).toHaveBeenCalled();
+    expect(tree.snapshot().latestEndedAt).toBeDefined();
+    expect(tree.snapshot().workers[0]).toBe(first.workers[0]);
+    expect(host.list()).toHaveLength(ACTIVITY_PAGE_SIZE + 1);
+    const root = first.workers[0];
+    if (!root) throw new Error('missing lead');
+    const nested = await parent.delegateTask({ name: 'Nested', task: 'Read' });
+    if (nested.status !== 'accepted') throw new Error('missing child');
+    expect(tree.branch?.(undefined, ACTIVITY_PAGE_SIZE)).toMatchObject({
+      counts: { current: ACTIVITY_PAGE_SIZE + 2 },
+      workers: [{ id: worker.id }],
+      omitted: ACTIVITY_PAGE_SIZE,
+    });
+    expect(tree.branch?.(root.id)).toMatchObject({
+      counts: { current: ACTIVITY_PAGE_SIZE + 2 },
+      workers: [{ id: nested.worker.id }],
+      omitted: 0,
+    });
+    expect(tree.branch?.('unknown')?.workers).toEqual([]);
+    expect(tree.branch?.(nested.worker.id)?.workers).toEqual([]);
+    expect(tree.previewStop(worker.id)).toBeUndefined();
+  } finally {
+    unsubscribe();
+    await host.close();
+  }
+});
+
+it('refuses a duplicate id without losing the first worker or leaking an admission slot', async () => {
+  let counter = 0;
+  const { host, children } = rig({
+    hang: true,
+    maxActive: 2,
+    uuid: () => (++counter <= 4 ? 'duplicate' : String(counter)),
+  });
+  try {
+    await host.delegateTask({ name: 'first', task: 'original' });
+    expect(await host.delegateTask({ name: 'second', task: 'overwrite' })).toMatchObject({
+      status: 'refused',
+    });
+    expect(await host.delegateTask({ name: 'third', task: 'new' })).toMatchObject({
+      status: 'accepted',
+    });
+    expect(host.operator.snapshot().workers.map((row) => row.name)).toEqual(['first', 'third']);
+    expect(children).toHaveLength(2);
+  } finally {
+    await host.close();
+  }
+});
+
+it('separates submitted from sent assignments and never invents a producing model', async () => {
+  const { host, children } = rig({ failStart: true });
+  try {
+    const launch = await host.delegateTask({ name: 'one', task: 'submission' });
+    if (launch.status !== 'accepted') throw new Error('missing worker');
+    await vi.waitFor(() => expect(host.operator.worker(launch.worker.id)?.status).toBe('failed'));
+    expect(host.operator.inspect(launch.worker.id)).toMatchObject({
+      task: 'submission',
+      sent: false,
+    });
+    expect(host.operator.worker(launch.worker.id)?.turnModels).toEqual([]);
+    expect(children[0]?.sent).toEqual([]);
+  } finally {
+    await host.close();
+  }
+});
+
+it.each([4000, DELEGATION_RESULT_MAX_CHARS])(
+  'guards an operator excerpt before the %d character cut',
+  async (limit) => {
+    const { host, children, journal } = rig({ hang: true });
+    try {
+      const launch = await host.delegateTask({ name: 'one', task: 'submission' });
+      if (launch.status !== 'accepted') throw new Error('missing worker');
+      const leading = 'sk-ant-unique';
+      const first = 'x'.repeat(limit - leading.length - 2) + ' ' + leading;
+      for (const token of [first, '0'.repeat(40)])
+        children[0]?.emit({
+          ...base('agent:token', 'child'),
+          nodeId: 'worker',
+          model: 'claude-test',
+          token,
+        });
+      children[0]?.release();
+      await vi.waitFor(() => expect(host.operator.snapshot().counts.finished).toBe(1));
+      const direct = host.result(launch.worker.id);
+      expect(direct.status === 'ok' ? direct.result : undefined).toContain(leading);
+      const report = JSON.stringify([
+        host.operator.result(launch.worker.id),
+        host.operator.transcript(launch.worker.id),
+        journal,
+      ]);
+      expect(report.includes(leading)).toBe(false);
+      expect(report).toContain('REDACTED');
+      expect(host.resultWasRead(launch.worker.id)).toBe(false);
+    } finally {
+      await host.close();
+    }
+  },
+);
+
+it('keeps a settled summary when a late cancellation and a later usage receipt both arrive', async () => {
+  const { host, children, journal } = rig();
+  try {
+    const launch = await host.delegateTask({ name: 'one', task: 'read' });
+    if (launch.status !== 'accepted') throw new Error('missing worker');
+    const id = launch.worker.id;
+    await vi.waitFor(() => expect(host.operator.worker(id)?.status).toBe('completed'));
+    children[0]?.emit({ ...base('session:cancelled', 'child') });
+    children[0]?.emit({
+      ...base('cost:updated', 'child'),
+      nodeId: 'worker',
+      model: 'claude-test',
+      inputTokens: 4,
+      outputTokens: 1,
+      costMicrocents: 2,
+      cumulativeCostMicrocents: 36,
+      usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+    });
+    expect(host.operator.worker(id)).toMatchObject({
+      status: 'completed',
+      revision: 1,
+      tokens: { input: 16, output: 6 },
+    });
+    expect(host.operator.snapshot().counts).toMatchObject({ running: 0, finished: 1 });
+    expect(journal).toHaveLength(1);
+  } finally {
+    await host.close();
+  }
+});
+
+async function toolRead(
+  delegates: DelegationDelegates,
+  name: string,
+  args: unknown,
+  sessionId = 'owner-session',
+  limits?: ToolDispatchContext['limits'],
+  beforeReturn?: () => Promise<void>,
+) {
+  const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: {} });
+  const context: ToolDispatchContext = {
+    ...delegates,
+    nodeId: 'parent',
+    grantedToolIds: new Set([name]),
+    config: {},
+    toolPolicy: {},
+    fsScope: 'sandboxed',
+    gateApproved: false,
+    effects: unwiredEffectJournal(),
+    effectSlot: 0,
+    ...(limits ? { limits } : {}),
+  };
+  const call = { type: 'tool_call', id: 'provider-id', name, args } as const;
+  const mediation = delegationDispatch(call, context, delegates, sessionId);
+  if (!mediation) throw new Error('missing delegation');
+  const outcome = await registry.dispatch(call, { ...context, ...mediation.context });
+  await beforeReturn?.();
+  const protect = vi.fn();
+  mediation.returned(outcome, protect);
+  expect(protect).toHaveBeenCalledOnce();
+  return {
+    part: unwrapUntrusted(outcome.toolResult),
+    truncated: outcome.truncated,
+    contributions: mediation.contributions,
+  };
+}
+
+describe('bounded delegation tool reads', () => {
+  it('forgets one idle conversation only after the exact preview without losing reports or charges', async () => {
+    const { host, port, children } = rig();
+    try {
+      const launch = await host.delegateTask({ name: 'Reader', task: 'Check queue' });
+      if (launch.status !== 'accepted') throw new Error('missing worker');
+      const id = launch.worker.id;
+      await host.status([id], 1000);
+      expect(host.operator.previewForget?.(id)).toBeUndefined();
+      await toolRead(port.delegates, 'delegation_status', { ids: [id] });
+      const first = host.operator.previewForget?.(id);
+      if (!first) throw new Error('No forget action');
+      expect(host.operator.confirmForget?.({ ...first })).toBe(false);
+      await host.control({ action: 'send', id, message: 'Compare changes' });
+      await host.status([id], 1000);
+      await toolRead(port.delegates, 'delegation_status', { ids: [id] });
+      expect(host.operator.confirmForget?.(first)).toBe(false);
+      const next = host.operator.previewForget?.(id);
+      if (!next) throw new Error('No new forget action');
+      const result = host.result(id);
+      expect(next.scope).toEqual([{ id, revision: 2 }]);
+      expect(host.operator.confirmForget?.(next)).toBe(true);
+      expect(host.operator.confirmForget?.(next)).toBe(false);
+      expect(host.operator.contextStatus?.(id)).toBe('released');
+      expect(host.operator.history?.(id)).toMatchObject([
+        { revision: 1, result: 'found 3 issues' },
+      ]);
+      expect(await host.control({ action: 'send', id, message: 'Again' })).toMatchObject({
+        status: 'refused',
+      });
+      expect(children[0]?.sent).toHaveLength(2);
+      expect(host.result(id)).toEqual(result);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('retains idle nested reports separately when forgetting the lead and its child', async () => {
+    const { host, built, children, port } = rig({ hangFirstOnly: true, maxDepth: 2 });
+    try {
+      const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+      const nested = built[0]?.options.delegation;
+      if (lead.status !== 'accepted' || !nested) throw new Error('missing lead');
+      const child = await nested.delegateTask({ name: 'child', task: 'inspect' });
+      if (child.status !== 'accepted') throw new Error('missing child');
+      const id = lead.worker.id;
+      const childId = child.worker.id;
+      await nested.delegationStatus([childId], 1000);
+      children[0]?.release();
+      await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
+      children[0]?.release();
+      await host.status([id], 1000);
+      await toolRead(port.delegates, 'delegation_status', { ids: [id] });
+      const scope = host.operator.previewForget?.(id);
+      if (!scope) throw new Error('No idle lead');
+      expect(scope.scope).toMatchObject([{ id }, { id: childId }]);
+      expect(host.operator.confirmForget?.(scope)).toBe(true);
+      expect(host.operator.contextStatus?.(childId)).toBe('released');
+      expect(host.operator.history?.(childId)).toMatchObject([
+        { revision: 1, result: 'found 3 issues' },
+      ]);
+      expect(
+        await host.control({ action: 'report', id: childId, reportRevision: 1 }),
+      ).toMatchObject({ status: 'refused' });
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('keeps private labels, instructions and paths out of model context discovery', async () => {
+    const { host, port } = rig();
+    try {
+      const launch = await host.delegateTask({
+        name: 'Database reviewer PRIVATE_NAME',
+        role: 'Review storage for PRIVATE_ROLE',
+        task: 'Inspect database /Users/alice/PRIVATE_TASK',
+      });
+      if (launch.status !== 'accepted') throw Error(launch.reason);
+      const id = launch.worker.id;
+      await host.status([id], 1000);
+      const message = 'Verify tests for /home/alice/PRIVATE_FILE';
+      expect((await host.control({ action: 'send', id, message })).status).toBe('ok');
+      await host.status([id], 1000);
+      const listing = await toolRead(port.delegates, 'delegation_status', { view: 'contexts' });
+      expect(JSON.stringify(listing.part.result)).not.toMatch(
+        /PRIVATE|alice|Users|home|Verify tests|Inspect database/u,
+      );
+      expect(listing.part.result).toMatchObject({
+        contexts: [
+          { id, role: 'Storage', task: 'Storage', lastJob: 'Tests', assignmentRevision: 2 },
+        ],
+      });
+      expect(host.operator.worker(id)?.task).toContain('PRIVATE_FILE');
+    } finally {
+      await host.close();
+    }
+  });
+
+  recordingCase('counts an expired repost before dispatch exactly once', async () => {
+    const events = await verifyRecording(['child_report_failed'], async () => {
+      let now = 1000;
+      const { host, port, outcomes } = rig({ now: () => now });
+      try {
+        const launch = await host.delegateTask({ name: 'Reader', task: 'Check queue' });
+        if (launch.status !== 'accepted') throw Error('Launch failed');
+        const id = launch.worker.id;
+        await host.status([id], 1000);
+        const sent = await toolRead(port.delegates, 'delegation_control', {
+          id,
+          action: 'send',
+          assignmentRevision: 1,
+          message: 'Verify patch',
+          deliverable: 'additional',
+        });
+        expect(sent.part.result).toMatchObject({ status: 'ok' });
+        await host.status([id], 1000);
+        const prior = outcomes[1],
+          latest = outcomes[2];
+        if (!prior || !latest) throw Error('Missing reports');
+        host.recordDelivery(latest, { state: 'sent' });
+        expect(host.isDeliveryPending(prior)).toBe(true);
+        now += 86_400_000;
+        expect(host.isDeliveryPending(prior)).toBe(false);
+        expect(host.isDeliveryPending(prior)).toBe(false);
+      } finally {
+        await host.close();
+      }
+    });
+    expect(events[0]?.delivery).toBe('not_sent');
+  });
+  recordingCase(
+    'preserves confirmed delivery and records a reposted unknown revision once',
+    async () => {
+      const events = await verifyRecording(
+        ['child_report_unknown', 'child_report_clipped'],
+        async () => {
+          const { host, port, outcomes } = rig();
+          try {
+            const launch = await host.delegateTask({ name: 'Reader', task: 'Check queue' });
+            if (launch.status !== 'accepted') throw Error('Launch failed');
+            const id = launch.worker.id;
+            await host.status([id], 1000);
+            const sent = await toolRead(port.delegates, 'delegation_control', {
+              id,
+              action: 'send',
+              assignmentRevision: 1,
+              message: 'Verify patch',
+              deliverable: 'additional',
+            });
+            expect(sent.part.result).toMatchObject({ status: 'ok' });
+            await host.status([id], 1000);
+            const prior = outcomes[1],
+              latest = outcomes[2];
+            if (!prior || !latest) throw Error('Missing reports');
+            host.beginDelivery(prior);
+            host.recordDelivery(prior, { state: 'unknown' });
+            host.recordDelivery(prior, { state: 'unknown' });
+            host.beginDelivery(latest);
+            host.recordDelivery(latest, {
+              state: 'sent',
+              clipped: true,
+              response: 'finished',
+              frame: 'saved',
+            });
+            host.recordDelivery(latest, { state: 'dropped' });
+          } finally {
+            await host.close();
+          }
+        },
+      );
+      expect(events.map((r) => r.delivery)).toEqual(['unknown', 'sent']);
+    },
+  );
+  recordingCase(
+    'separates a parent interruption and lost frame from a delivery failure',
+    async () => {
+      const events = await verifyRecording(
+        ['child_response_interrupted', 'child_frame_missing'],
+        async () => {
+          const { host, outcomes } = rig();
+          try {
+            const launch = await host.delegateTask({ name: 'Reader', task: 'Check queue' });
+            if (launch.status !== 'accepted') throw Error('Launch failed');
+            await host.status([launch.worker.id], 1000);
+            const frame = outcomes[0];
+            if (!frame) throw Error('Missing report');
+            host.recordDelivery(frame, {
+              state: 'sent',
+              response: 'interrupted',
+              frame: 'missing',
+            });
+          } finally {
+            await host.close();
+          }
+        },
+      );
+      expect(events.every((r) => r.delivery === 'sent')).toBe(true);
+    },
+  );
+  it.each(['additional', 'replacement'] as const)(
+    'discovers without consumption and keeps each %s report attached to its assignment',
+    async (deliverable) => {
+      const { host, port, reads, outcomes } = rig();
+      try {
+        const launch = await host.delegateTask({ name: 'Reader', task: 'Check queue' });
+        if (launch.status !== 'accepted') throw new Error('Launch failed');
+        const id = launch.worker.id;
+        await host.status([id], 1000);
+        const first = outcomes[0];
+        if (!first) throw new Error('No result');
+        const tool = (name: string, args: unknown) => toolRead(port.delegates, name, args);
+        const listing = await tool('delegation_status', { view: 'contexts' });
+        expect(listing.part.result).toMatchObject({
+          page: 1,
+          contexts: [{ id, assignmentRevision: 1, eligible: true, reports: [{ revision: 1 }] }],
+        });
+        expect(JSON.stringify(listing.part.result)).not.toContain('found 3 issues');
+        expect(host.isDeliveryPending(first)).toBe(true);
+        const observed = host.delegates.observe?.();
+        const control = {
+          id,
+          action: 'send',
+          assignmentRevision: 1,
+          message: 'Verify patch',
+          deliverable,
+        };
+        expect((await tool('delegation_control', control)).part.result).toMatchObject({
+          status: 'ok',
+        });
+        await host.status([id], 1000);
+        expect((await tool('delegation_control', control)).part.result).toMatchObject({
+          status: 'refused',
+        });
+        expect(host.isDeliveryPending(first)).toBe(false);
+        host.recordDelivery(first, { state: 'sent' });
+        expect(host.operator.history?.(id)).toMatchObject([
+          {
+            revision: 1,
+            delivery: deliverable === 'additional' ? 'Ready for parent' : 'Superseded',
+          },
+        ]);
+        expect(outcomes).toHaveLength(deliverable === 'additional' ? 3 : 2);
+        const current = outcomes.at(-1);
+        if (!current) throw new Error('Missing settlement');
+        const prior = outcomes[1];
+        if (!prior) throw new Error('Missing frame');
+        expect(current.worker.task).toBe('Verify patch');
+        if (!observed) throw new Error('No observed offer');
+        const stale = {
+          recipientSessionId: 'owner-session',
+          observed,
+          maxLines: 100,
+          stage: vi.fn(),
+        };
+        expect(await host.status([id], 0, stale)).toMatchObject([{ status: 'refused' }]);
+        expect(await host.status(undefined, 0, stale)).toMatchObject([{ status: 'refused' }]);
+        expect(stale.stage).not.toHaveBeenCalled();
+        if (deliverable === 'additional') {
+          expect(host.deliveryRevision(prior)).toBe(1);
+          expect(prior.worker.task).toBe('Check queue');
+        }
+        const report = { action: 'report', id, reportRevision: 1, assignmentRevision: 2 };
+        const preview = await toolRead(
+          port.delegates,
+          'delegation_control',
+          report,
+          'owner-session',
+          { maxBytes: 110, maxLines: 10 },
+        );
+        expect(preview.truncated).toBe(true);
+        expect(reads).not.toHaveBeenCalled();
+        expect(host.isDeliveryPending(prior)).toBe(true);
+        expect((await tool('delegation_control', report)).part.result).toMatchObject({
+          status: 'ok',
+          result: 'found 3 issues',
+        });
+        await tool('delegation_control', report);
+        expect(reads.mock.calls).toEqual([
+          [{ recipientSessionId: 'owner-session', workerId: id, revision: 1 }],
+        ]);
+        if (deliverable === 'additional') expect(host.isDeliveryPending(prior)).toBe(false);
+        expect(host.deliveryRevision(current)).toBe(2);
+        expect(host.isDeliveryPending(current)).toBe(true);
+        expect(host.resultWasRead(id)).toBe(false);
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
+  it('preserves the prior report for explicit collection when the next task fails', async () => {
+    const { host, port, outcomes, children } = rig({ hangSecondTurnOnly: true });
+    try {
+      const launch = await host.delegateTask({ name: 'Reader', task: 'Check queue' });
+      if (launch.status !== 'accepted') throw new Error('Launch failed');
+      const id = launch.worker.id;
+      await host.status([id], 1000);
+      await host.control({ action: 'send', message: 'Check patch', id, assignmentRevision: 1 });
+      expect(host.operator.history?.(id)).toMatchObject([
+        { revision: 1, delivery: 'Paused during follow-up' },
+      ]);
+      children[0]?.release('second turn failed');
+      const [failed] = await host.status([id], 1000);
+      expect(failed).toMatchObject({
+        status: 'ok',
+        worker: { status: 'failed', resultAvailable: false },
+      });
+      expect(failed).not.toHaveProperty('result');
+      expect(host.operator.history?.(id)).toMatchObject([
+        { revision: 1, delivery: 'Earlier report · Read explicitly' },
+      ]);
+      expect(outcomes).toHaveLength(2);
+      const { part } = await toolRead(port.delegates, 'delegation_control', {
+        id,
+        action: 'report',
+        reportRevision: 1,
+      });
+      expect(part.result).toMatchObject({
+        result: 'found 3 issues',
+        worker: { status: 'completed' },
+      });
+    } finally {
+      await host.close();
+    }
+  });
+
+  it.each(['delegation_status', 'delegation_control'])(
+    'acknowledges only the complete, current %s response',
+    async (name) => {
+      const { host, port, reads, outcomes } = rig();
+      try {
+        const launch = await host.delegateTask({ name: 'first', task: 'review' });
+        if (launch.status !== 'accepted') throw new Error('launch failed');
+        const id = launch.worker.id;
+        const args = name === 'delegation_status' ? { ids: [id, id] } : { action: 'stop', id };
+        await port.delegates.delegationStatus([id], 1000);
+        const first = outcomes[0];
+        if (!first) throw new Error('missing settlement');
+        expect(host.operator.result(id)).toMatchObject({ result: 'found 3 issues' });
+        expect(host.isDeliveryPending(first)).toBe(true);
+        const preview = await toolRead(port.delegates, name, args, 'owner-session', {
+          maxBytes: 100,
+          maxLines: 100,
+        });
+        expect(preview.truncated).toBe(true);
+        expect(host.isDeliveryPending(first)).toBe(true);
+        const wrongParent = await toolRead(port.delegates, name, args, 'different-session');
+        expect(wrongParent.part.result).toMatchObject(
+          name === 'delegation_status' ? [{ status: 'refused' }] : { status: 'refused' },
+        );
+        await toolRead(port.delegates, name, args, 'owner-session', undefined, () => {
+          port.bind(undefined);
+          port.bind(host);
+          return Promise.resolve();
+        });
+        expect(host.isDeliveryPending(first)).toBe(true);
+        await toolRead(port.delegates, name, args, 'owner-session', undefined, async () => {
+          await port.delegates.delegationControl({ action: 'send', id, message: 'again' });
+          await port.delegates.delegationStatus([id], 1000);
+        });
+        expect(reads).not.toHaveBeenCalled();
+        const second = outcomes[1];
+        if (!second) throw new Error('missing follow-up settlement');
+        expect(host.isDeliveryPending(second)).toBe(true);
+        expect(host.operator.worker(id)?.toolRead).toBeUndefined();
+        await toolRead(port.delegates, name, args);
+        await toolRead(port.delegates, name, args);
+        expect(reads.mock.calls).toEqual([
+          [{ recipientSessionId: 'owner-session', workerId: id, revision: 2 }],
+        ]);
+        expect(host.operator.worker(id)?.toolRead).toBe(true);
+        expect(host.isDeliveryPending(second)).toBe(false);
+        await port.delegates.delegationControl({ action: 'send', id, message: 'third' });
+        expect(host.operator.worker(id)?.toolRead).toBeUndefined();
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
+  it('leaves every report pending when a large batch loses its middle row', async () => {
+    const { host, port, reads, children, outcomes } = rig({ hang: true });
+    try {
+      for (const token of ['π'.repeat(20_000), 'middle observation', 'b'.repeat(20_000)]) {
+        const launch = await host.delegateTask({ name: 'same', task: 'review' });
+        if (launch.status !== 'accepted') throw new Error('launch refused');
+        const child = children.at(-1);
+        if (!child) throw new Error('missing child');
+        child.emit({
+          ...base('agent:token', child.sessionId),
+          nodeId: 'worker',
+          model: 'claude-test',
+          token,
+        });
+        child.release();
+      }
+      const batch = await toolRead(port.delegates, 'delegation_status', { wait_ms: 1000 });
+      expect(batch.truncated).toBe(true);
+      expect(batch.part.result).not.toContain('middle observation');
+      expect(outcomes).toHaveLength(3);
+      expect(outcomes.every((item) => host.isDeliveryPending(item))).toBe(true);
+      expect(reads).not.toHaveBeenCalled();
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('does not retarget a waiting batch when an earlier assignment changes', async () => {
+    const { host, port, children, reads } = rig({ hang: true });
+    try {
+      const launch = await host.delegateTask({ name: 'first', task: 'review' });
+      const other = await host.delegateTask({ name: 'second', task: 'hold' });
+      if (launch.status !== 'accepted' || other.status !== 'accepted')
+        throw new Error('launch failed');
+      const id = launch.worker.id;
+      children[0]?.release();
+      await host.status([id], 1000);
+      const selected = vi.spyOn(port.delegates, 'delegationStatus');
+      const waiting = toolRead(port.delegates, 'delegation_status', { wait_ms: 3000 });
+      await vi.waitFor(() => expect(selected).toHaveBeenCalledOnce());
+      await host.control({ action: 'send', id, message: 'another' });
+      children[0]?.release();
+      children[1]?.release();
+      expect((await waiting).part.result).toMatchObject([{ status: 'refused' }, { status: 'ok' }]);
+      expect(reads.mock.calls).toEqual([
+        [{ recipientSessionId: 'owner-session', workerId: other.worker.id, revision: 1 }],
+      ]);
+      expect(host.resultWasRead(id)).toBe(false);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it.each(['partial', 'capture', 'lines', 'redacted'])(
+    'keeps a %s report unconsumed',
+    async (kind) => {
+      const { host, port, children, reads, outcomes } = rig({ hang: true });
+      try {
+        const launch = await host.delegateTask({ name: 'first', task: 'review' });
+        if (launch.status !== 'accepted') throw new Error('launch failed');
+        const token =
+          kind === 'capture'
+            ? 'x'.repeat(DELEGATION_RESULT_MAX_CHARS + 1)
+            : kind === 'lines'
+              ? 'first\nsecond\nthird\n'
+              : kind === 'redacted'
+                ? 'sk-ant-unique' + '0'.repeat(40) + ' '
+                : 'partial answer';
+        children[0]?.emit({
+          ...base('agent:token', 'child-1'),
+          nodeId: 'worker',
+          model: 'claude-test',
+          token,
+        });
+        children[0]?.release(kind === 'partial' ? 'failed' : undefined);
+        const response = await toolRead(
+          port.delegates,
+          'delegation_status',
+          { wait_ms: 1000 },
+          'owner-session',
+          { maxBytes: 50000, maxLines: 2 },
+        );
+        expect(response.truncated).toBe(false);
+        if (kind !== 'partial') expect(response.part.result).toMatchObject([{ truncated: true }]);
+        if (kind === 'lines')
+          expect(response.part.result).toMatchObject([{ result: 'first\nsecond' }]);
+        if (kind === 'redacted')
+          expect(JSON.stringify(response.part.result)).not.toContain('sk-ant-unique');
+        expect(reads).not.toHaveBeenCalled();
+        const outcome = outcomes[0];
+        if (!outcome) throw new Error('missing settlement');
+        expect(host.isDeliveryPending(outcome)).toBe(true);
+      } finally {
+        await host.close();
+      }
+    },
+  );
+});
+
+it('preserves the leaf report when forgetting every level of an idle tree', async () => {
+  const { host, built, children, port } = rig({ hang: true, maxDepth: 3 });
+  try {
+    const lead = await host.delegateTask({ name: 'Lead', task: 'Lead task' });
+    const nested = built[0]?.options.delegation;
+    if (lead.status !== 'accepted' || !nested) throw new Error('no lead');
+    const child = await nested.delegateTask({ name: 'Middle', task: 'Middle task' });
+    const deeper = built[1]?.options.delegation;
+    if (child.status !== 'accepted' || !deeper) throw new Error('no child');
+    const leaf = await deeper.delegateTask({ name: 'Leaf', task: 'Leaf task' });
+    if (leaf.status !== 'accepted') throw new Error('no leaf');
+    children[2]?.release();
+    await deeper.delegationStatus([leaf.worker.id], 1000);
+    for (const index of [1, 0]) {
+      children[index]?.release();
+      await vi.waitFor(() => expect(children[index]?.sent).toHaveLength(2));
+      children[index]?.release();
+    }
+    await host.status([lead.worker.id], 1000);
+    await toolRead(port.delegates, 'delegation_status', { ids: [lead.worker.id] });
+    const scope = host.operator.previewForget?.(lead.worker.id);
+    if (!scope) throw new Error('no scope');
+    expect(scope.scope).toHaveLength(3);
+    expect(host.operator.confirmForget?.(scope)).toBe(true);
+    expect(host.operator.history?.(leaf.worker.id)).toMatchObject([
+      { revision: 1, result: 'found 3 issues' },
+    ]);
+  } finally {
+    await host.close();
+  }
+});
+it('ends a paused return at explicit stop without waiting for expiry', async () => {
+  const { host, children } = rig({ hang: true });
+  try {
+    const launch = await host.delegateTask({ name: 'Read', task: 'first' });
+    if (launch.status !== 'accepted') throw new Error('no launch');
+    const { id } = launch.worker;
+    children[0]?.release();
+    await host.status([id], 1000);
+    await host.control({ action: 'send', id, message: 'second' });
+    expect(host.stop(id)).toBe(true);
+    expect(host.operator.history?.(id)).toMatchObject([
+      { revision: 1, delivery: 'Earlier report · Read explicitly' },
+    ]);
+  } finally {
+    await host.close();
+  }
+});
+
+it('pins a review across idle eviction and releases it exactly once', async () => {
+  const { host, outcomes } = rig();
+  let release: (() => void) | undefined;
+  try {
+    for (let n = 0; n < 18; n++) {
+      const launch = await host.delegateTask({ name: 'Reviewer', task: 'Review ' + String(n) });
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      const id = launch.worker.id;
+      await host.status([id], 1000);
+      const outcome = outcomes[n];
+      if (!outcome) throw new Error('Missing delivery');
+      host.recordDelivery(outcome, { state: 'dropped' });
+      if (n === 0) release = host.operator.holdReview?.(id, 1);
+    }
+    const id = outcomes[0]?.worker.id;
+    const old = outcomes[1]?.worker.id;
+    if (!id || !old || !release) throw new Error('Review unavailable');
+    expect(host.operator.contextStatus?.(id)).toBe('idle');
+    expect(host.operator.contextStatus?.(old)).toBe('released');
+    expect(host.operator.previewForget?.(id)).toBeUndefined();
+    release();
+    release();
+    expect(host.operator.previewForget?.(id)).toMatchObject({ id });
+  } finally {
+    await host.close();
+  }
+});
+
+it('retains a completed child report when its lead stops', async () => {
+  const { host, built } = rig({ hangFirstOnly: true, maxDepth: 2 });
+  try {
+    const lead = await host.delegateTask({ name: 'Lead', task: 'Coordinate' });
+    const nested = built[0]?.options.delegation;
+    if (lead.status !== 'accepted' || !nested) throw new Error('No lead');
+    const child = await nested.delegateTask({ name: 'Reviewer', task: 'Review' });
+    if (child.status !== 'accepted') throw new Error('No child');
+    await nested.delegationStatus([child.worker.id], 1000);
+    expect(host.stop(lead.worker.id)).toBe(true);
+    await vi.waitFor(() =>
+      expect(host.operator.history?.(child.worker.id)).toMatchObject([
+        { revision: 1, result: 'found 3 issues' },
+      ]),
+    );
+  } finally {
+    await host.close();
+  }
+});
+
+it('rechecks all model facts behind a brief at the worker request and result boundaries', async () => {
+  const { WorkerChoices } = await import('./worker-choices.js');
+  const choices = new WorkerChoices({
+    catalog: {
+      load: () => ({
+        refreshedAt: undefined,
+        entries: ['first', 'second'].map((modelId) => ({
+          modelId,
+          provider: 'anthropic',
+          displayName: modelId,
+          available: true,
+          priceKnown: false,
+          pricingSource: 'none' as const,
+          deprecated: false,
+        })),
+      }),
+      captureConnection: () => () => true,
+    },
+    parent: { provider: 'anthropic', model: 'claude-test' },
+    review: (review) => {
+      review.decision([0, 1], 'chat');
+      return Promise.resolve(true);
+    },
+    capped: () => false,
+    mode: () => 'ask',
+    current: () => true,
+    parentCurrent: () => true,
+  });
+  const { host, children, outcomes } = rig({ choices });
+  try {
+    const evidence = new LiveEvidence(
+      { model: 'claude-test', provider: 'anthropic' },
+      () => true,
+      () => {},
+    );
+    host.bindEvidence(evidence);
+    const reply = await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+    if (!('models' in reply) || !reply.models[1]) throw new Error('No choice');
+    evidence.protect(
+      reply.models.map((model) => ({
+        source: 'model-discovery' as const,
+        id: model.choice,
+        revision: 1,
+      })),
+    );
+    const launch = await host.delegateTask({
+      name: 'Reviewer',
+      task: 'Compare',
+      choice: { key: reply.models[1].choice },
+    });
+    if (launch.status !== 'accepted') throw new Error(launch.reason);
+    await host.status([launch.worker.id], 1000);
+    const outcome = outcomes[0];
+    if (!outcome) throw new Error('No outcome');
+    const current = () => children[0]?.liveEvidence.boundRequest('turn', 'second', 'anthropic');
+    expect(current()).toBe(true);
+    expect(host.isDeliveryPending(outcome)).toBe(true);
+    choices.actions.inspect()[0]?.withdraw();
+    expect(current()).toBe(false);
+    expect(host.isDeliveryPending(outcome)).toBe(false);
+    expect(host.operator.shareRefusal?.(launch.worker.id)).toBeDefined();
+  } finally {
+    await host.close();
+    choices.close();
+  }
+});
+it('excludes nested launch and relay on a catalog lead with multiple routes', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'relavium-delegation-catalog-'));
+  try {
+    const projectConfigDir = join(root, '.relavium');
+    mkdirSync(join(projectConfigDir, 'agents'), { recursive: true });
+    writeFileSync(
+      join(projectConfigDir, 'agents', 'reviewer.agent.yaml'),
+      [
+        'id: reviewer',
+        'name: Reviewer',
+        'provider: anthropic',
+        'model: claude-test',
+        'system_prompt: Review the change.',
+        'tools: [read_file, delegate_task, ask_user, delegation_status]',
+        'fallback_chain: [{provider: openai, model: gpt-5.4, max_attempts: 1}]',
+        '',
+      ].join('\n'),
+    );
+    const { host, built } = rig({ projectConfigDir, cwd: root, maxDepth: 2, onQuestion: () => {} });
+    const launch = await host.invokeCatalog('reviewer', { task: 'Review the diff' });
+    expect(launch.status).toBe('accepted');
+    expect(built[0]?.agent.tools).toEqual(['read_file']);
+    expect(built[0]?.options.delegation).toBeUndefined();
+    expect(built[0]?.options.askUser).toBeUndefined();
+    expect(built[0]?.agent.model).toBe('claude-test');
+    await host.close();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it.each([false, true])(
+  'resolves a queued replacement before an additional deliverable (usable %s)',
+  async (usable) => {
+    const { host, children } = rig({ hang: true });
+    try {
+      const launch = await host.delegateTask({ name: 'Reviewer', task: 'First' });
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      const id = launch.worker.id;
+      const child = children[0];
+      if (!child) throw new Error('No child');
+      expect((await host.control({ id, action: 'send', message: 'Replace' })).status).toBe('ok');
+      expect(
+        (
+          await host.control({
+            id,
+            action: 'send',
+            message: 'Additional',
+            deliverable: 'additional',
+          })
+        ).status,
+      ).toBe('ok');
+      child.release();
+      await vi.waitFor(() => expect(child.sent).toHaveLength(2));
+      child.reply = usable ? 'Second report' : '';
+      child.release();
+      await vi.waitFor(() => expect(child.sent).toHaveLength(3));
+      child.reply = 'Third report';
+      child.release(usable ? 'failed' : undefined);
+      await host.status([id], 1000);
+      expect(host.operator.history?.(id)[0]?.delivery).toBe(
+        usable ? 'Superseded' : 'Earlier report · Read explicitly',
+      );
+    } finally {
+      await host.close();
+    }
+  },
+);
+
+it('bounds released inspection details in a single chat without evicting a reviewed report', async () => {
+  const { host, outcomes } = rig();
+  let release: (() => void) | undefined;
+  try {
+    for (let n = 0; n < 66; n++) {
+      const start = await host.delegateTask({ name: 'Reader', task: 'Check ' + String(n) });
+      if (start.status !== 'accepted') throw new Error(start.reason);
+      const id = start.worker.id;
+      await host.status([id], 1000);
+      const outcome = outcomes[n];
+      if (!outcome) throw new Error('Missing report');
+      host.recordDelivery(outcome, { state: 'dropped' });
+      const preview = host.operator.previewForget?.(id);
+      if (!preview) throw new Error('Expected a disposable conversation');
+      expect(host.operator.confirmForget?.(preview)).toBe(true);
+      if (n === 0) release = host.operator.holdReview?.(id, 1);
+    }
+    const first = outcomes[0]?.worker.id;
+    const old = outcomes[1]?.worker.id;
+    if (!first || !old || !release) throw new Error('Missing history');
+    expect(host.list()).toHaveLength(64);
+    expect(host.result(first)).toMatchObject({ result: 'found 3 issues' });
+    expect(host.operator.worker(old)?.resultAvailable).toBe(false);
+    expect(host.transcript(old)).toEqual([]);
+    expect(host.operator.inspect(old)).toBeUndefined();
+    release();
+  } finally {
+    await host.close();
+  }
+});
+
+it('withholds a handoff derivative on source withdrawal, including a later request', async () => {
+  const { WorkerChoices } = await import('./worker-choices.js');
+  const choices = new WorkerChoices({
+    catalog: {
+      load: () => ({
+        entries: [
+          {
+            provider: 'anthropic',
+            modelId: 'other',
+            displayName: 'Other',
+            available: true,
+            priceKnown: false,
+            pricingSource: 'none',
+            deprecated: false,
+          },
+        ],
+        refreshedAt: undefined,
+      }),
+      captureConnection: () => () => true,
+    },
+    parent: { provider: 'anthropic', model: 'claude-test' },
+    review: (r) => {
+      r.decision([0], 'chat');
+      return Promise.resolve(true);
+    },
+    capped: () => false,
+    mode: () => 'ask',
+    current: () => true,
+    parentCurrent: () => true,
+  });
+  const { host, children, outcomes } = rig({ choices });
+  try {
+    const reply = await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+    if (!('models' in reply) || !reply.models[0]) throw new Error('Missing permission');
+    const first = await host.delegateTask({
+      name: 'Source',
+      task: 'Inspect',
+      choice: { key: reply.models[0].choice },
+    });
+    if (first.status !== 'accepted') throw new Error(first.reason);
+    const id = first.worker.id;
+    await host.status([id], 1000);
+    const next = await host.delegates.freshTask?.({
+      intent: 'handoff',
+      id,
+      revision: 1,
+      instruction: 'Check findings',
+      handoff: 'found 3 issues',
+      current: () => true,
+    });
+    if (next?.status !== 'accepted') throw new Error('Expected a handoff');
+    await host.status([next.worker.id], 1000);
+    const report = outcomes[1];
+    if (!report) throw new Error('No return');
+    expect(host.isDeliveryPending(report)).toBe(true);
+    choices.actions.inspect()[0]?.withdraw();
+    expect(children[1]?.liveEvidence.boundRequest('turn', 'claude-test', 'anthropic')).toBe(false);
+    expect(host.isDeliveryPending(report)).toBe(false);
+    expect(
+      (await host.control({ id: next.worker.id, action: 'send', message: 'Again' })).status,
+    ).toBe('refused');
+  } finally {
+    await host.close();
+    choices.close();
+  }
+});
+
+async function taskChoices(
+  modelId = 'other',
+  pinned?: 'low' | 'off',
+  scope: 'task' | 'chat' = 'task',
+  current = () => true,
+) {
+  const { WorkerChoices } = await import('./worker-choices.js');
+  const choices = new WorkerChoices({
+    catalog: {
+      load: () => ({
+        entries: [
+          {
+            provider: 'anthropic',
+            modelId,
+            effortTiers: ['off', 'low', 'high'],
+            displayName: 'Other',
+            available: true,
+            priceKnown: false,
+            pricingSource: 'none',
+            deprecated: false,
+          },
+        ],
+        refreshedAt: undefined,
+      }),
+      captureConnection: () => current,
+    },
+    parent: { provider: 'anthropic', model: 'claude-test' },
+    review: (r) => {
+      r.decision([0], scope, pinned);
+      return Promise.resolve(true);
+    },
+    capped: () => false,
+    mode: () => 'ask',
+    current: () => true,
+    parentCurrent: () => true,
+  });
+
+  return choices;
+}
+it('withholds an expired task child from the still-running lead on every read path', async () => {
+  let now = 1000;
+  const choices = await taskChoices();
+  const { host, built, children } = rig({
+    choices,
+    hangFirstOnly: true,
+    maxDepth: 2,
+    onQuestion: () => {},
+    now: () => now,
+  });
+  try {
+    const turn = {};
+    const end = choices.beginTurn(turn);
+    const reply = await choices.browse({ purpose: 'worker', tools: true, review: true }, 1, turn);
+    if (!('models' in reply) || !reply.models[0]) throw new Error('Missing selection');
+    const lead = await host.delegateTask({
+      name: 'Lead',
+      task: 'Inspect',
+      choice: { key: reply.models[0].choice },
+    });
+    const nested = built[0]?.options.delegation;
+    if (lead.status !== 'accepted' || !nested) throw new Error('Missing lead');
+    end();
+    const child = await nested.delegateTask({ name: 'Child', task: 'Read' });
+    if (child.status !== 'accepted') throw new Error(child.reason);
+    const id = child.worker.id;
+    await nested.delegationStatus([id], 1000);
+    now += 310000;
+    const requests = [
+      await toolRead(nested, 'delegation_status', { ids: [id] }, 'child-1'),
+      await toolRead(
+        nested,
+        'delegation_control',
+        { action: 'report', id, reportRevision: 1 },
+        'child-1',
+      ),
+    ];
+    expect(JSON.stringify(requests.map((result) => result.part))).not.toContain('found 3 issues');
+    const owner = children[0]?.liveEvidence;
+    if (!owner) throw new Error('Missing owner');
+    expect(
+      owner.grants.allows(owner.grants.issue([{ source: 'worker-tool', revision: 1, id }]), 'turn'),
+    ).toBe(false);
+  } finally {
+    await host.close();
+    choices.close();
+  }
+});
+
+it.each(['skip', 'answer', 'timeout'])(
+  'ends task question access on %s while the original worker remains active',
+  async (disposition) => {
+    const choices = await taskChoices();
+    const relays: import('./host.js').DelegatedQuestion[] = [];
+    const { host, built } = rig({
+      choices,
+      hang: true,
+      onQuestion: (q) => relays.push(q),
+      questionTimeoutMs: disposition === 'timeout' ? 20 : 10000,
+    });
+    try {
+      const evidence = new LiveEvidence(
+        { model: 'claude-test', provider: 'anthropic' },
+        () => true,
+        () => {},
+      );
+      host.bindEvidence(evidence);
+      const turn = {};
+      const end = choices.beginTurn(turn);
+      const offer = await choices.browse({ purpose: 'worker', tools: true, review: true }, 1, turn);
+      if (!('models' in offer) || !offer.models[0]) throw new Error('Expected choice');
+      const worker = await host.delegateTask({
+        name: 'Asker',
+        task: 'Ask',
+        choice: { key: offer.models[0].choice },
+        tools: ['ask_user'],
+      });
+      const ask = built[0]?.options.askUser;
+      if (worker.status !== 'accepted' || !ask) throw new Error('Expected worker');
+      end();
+      const request: AskUserRequest = {
+        questions: [
+          {
+            header: 'Path',
+            question: 'Where?',
+            multiSelect: false,
+            options: [
+              { label: 'Left', description: 'Try left.' },
+              { label: 'Right', description: 'Try right.' },
+            ],
+          },
+        ],
+      };
+
+      const question = ask(request);
+      const id = worker.worker.id;
+      const permission = evidence.grants.issue([{ id, revision: 1, source: 'worker-question' }]);
+      const delivery = host.trackDeliveries([...relays]);
+      const read = await toolRead(host.delegates, 'delegation_status', { ids: [id] });
+      const status = evidence.grants.issue(read.contributions);
+      expect(evidence.grants.allows(status, 'turn')).toBe(true);
+      expect(evidence.grants.allows(permission, 'turn')).toBe(true);
+      if (disposition === 'skip')
+        host.delegates.questionOwner?.(request, 'owner-session')?.skip?.();
+      if (disposition === 'answer')
+        await host.control({ action: 'answer', id, questionRevision: 1, message: 'Left' });
+      await question;
+      expect(evidence.grants.allows(permission, 'turn')).toBe(disposition !== 'timeout');
+      delivery.end();
+      expect(evidence.grants.allows(status, 'turn')).toBe(false);
+      expect(host.operator.worker(id)?.status).toBe('running');
+      expect(evidence.grants.allows(permission, 'turn')).toBe(false);
+    } finally {
+      await host.close();
+      choices.close();
+    }
+  },
+);
+
+async function largeChoices(onLoad: () => void) {
+  const { WorkerChoices } = await import('./worker-choices.js');
+
+  const choices = new WorkerChoices({
+    catalog: {
+      load: () => {
+        onLoad();
+        return {
+          refreshedAt: undefined,
+          entries: [
+            'first',
+            'second',
+            ...Array.from({ length: 798 }, (_, i) => 'unused' + String(i)),
+          ].map((modelId) => ({
+            modelId,
+            provider: 'anthropic',
+            displayName: modelId,
+            available: true,
+            priceKnown: false,
+            pricingSource: 'none' as const,
+            deprecated: false,
+          })),
+        };
+      },
+      captureConnection: () => () => true,
+    },
+    parent: { provider: 'anthropic', model: 'claude-test' },
+    review: (review) => {
+      review.decision([0, 1], 'chat');
+      return Promise.resolve(true);
+    },
+    capped: () => false,
+    mode: () => 'ask',
+    current: () => true,
+    parentCurrent: () => true,
+  });
+  return choices;
+}
+it('validates eight automatic results in one synchronous catalog snapshot per use', async () => {
+  let loads = 0;
+  const choices = await largeChoices(() => {
+    loads++;
+  });
+
+  const { host, outcomes } = rig({ choices });
+  try {
+    const evidence = new LiveEvidence(
+      { model: 'claude-test', provider: 'anthropic' },
+      () => true,
+      () => {},
+    );
+    host.bindEvidence(evidence);
+    const reply = await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+    if (!('models' in reply) || !reply.models[1]) throw new Error('No choice');
+    evidence.protect(
+      reply.models.map((m) => ({ id: m.choice, source: 'model-discovery' as const, revision: 1 })),
+    );
+    for (let i = 0; i < 8; i++) {
+      const launch = await host.delegateTask({
+        name: 'Reviewer',
+        task: 'Review',
+        tools: [],
+        choice: { key: reply.models[1].choice },
+      });
+      expect(launch.status).toBe('accepted');
+    }
+    await host.status(undefined, 1000);
+    const inbox = new WorkerInbox(
+      (item, check) => host.isDeliveryPending(item, check),
+      () => {
+        throw new Error('No drop expected');
+      },
+    );
+    for (const item of outcomes) inbox.enqueue(item);
+    loads = 0;
+    const batch = inbox.take();
+    expect(batch.frames).toHaveLength(8);
+    expect(loads).toBe(1);
+    const delivery = host.trackDeliveries(outcomes);
+    evidence.bindRevision(delivery.current);
+    loads = 0;
+    const staged = evidence.automatic(batch.frames, (source, check) =>
+      host.deliveryRevision(source, check),
+    );
+    expect(loads).toBe(1);
+    const scope = staged.frames[0]?.scope;
+    if (!scope) throw new Error('No scope');
+    const allows = () => evidence.allows(scope, 'turn', 'claude-test', 'anthropic');
+    loads = 0;
+    expect(allows()).toBe(true);
+    expect(loads).toBe(1);
+    delivery.end();
+    evidence.bindRevision(undefined);
+    loads = 0;
+    expect(allows()).toBe(true);
+    expect(loads).toBe(1);
+    choices.actions.inspect()[0]?.withdraw();
+    expect(allows()).toBe(false);
+  } finally {
+    await host.close();
+    choices.close();
+  }
+});
+it('shares one catalog read across 16 active workers and stops dependent work and questions on withdrawal', async () => {
+  let loads = 0;
+  const choices = await largeChoices(() => {
+    loads++;
+  });
+
+  const { host, children, built } = rig({
+    choices,
+    hang: true,
+    maxActive: 16,
+    onQuestion: () => {},
+  });
+  try {
+    const evidence = new LiveEvidence(
+      { model: 'claude-test', provider: 'anthropic' },
+      () => true,
+      () => {},
+    );
+    host.bindEvidence(evidence);
+    const reply = await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+    if (!('models' in reply) || !reply.models[1]) throw new Error('No choice');
+    evidence.protect(
+      reply.models.map((model) => ({
+        source: 'model-discovery' as const,
+        id: model.choice,
+        revision: 1,
+      })),
+    );
+
+    const key = reply.models[1].choice;
+    for (let i = 0; i < 16; i++) {
+      const result = await host.delegateTask({
+        name: 'Active',
+        task: 'Review',
+        tools: ['ask_user'],
+        ...(i % 2 ? {} : { choice: { key } }),
+      });
+      expect(result.status).toBe('accepted');
+    }
+    const read = { recipientSessionId: 'owner-session', maxLines: 100, stage: () => {} };
+    loads = 0;
+    await host.lookup('contexts', 1, read);
+    expect(loads).toBe(1);
+    loads = 0;
+    expect(await host.status(undefined, 0, read)).toHaveLength(16);
+    expect(loads).toBe(1);
+    const ask = built[0]?.options.askUser;
+    if (!ask) throw new Error('Missing question path');
+    const request: AskUserRequest = {
+      questions: [
+        {
+          header: 'Path',
+          question: 'Where?',
+          multiSelect: false,
+          options: [
+            { label: 'Left', description: 'Try left.' },
+            { label: 'Right', description: 'Try right.' },
+          ],
+        },
+      ],
+    };
+
+    const question = ask(request);
+    expect(host.list().some((worker) => worker.question)).toBe(true);
+    choices.actions.inspect()[0]?.withdraw();
+    await question;
+    expect(host.list().filter((row) => row.status === 'stopped')).toHaveLength(16);
+    expect(children).toHaveLength(16);
+  } finally {
+    await host.close();
+    choices.close();
+  }
+});
+
+it.each(['failed', 'stopped'])('gives a terminal continuation reason once %s', async (status) => {
+  const { host, children } = rig({ hang: true });
+  try {
+    const started = await host.delegateTask({ name: 'Example', task: 'Check' });
+    if (started.status !== 'accepted') throw Error('No live worker');
+    const id = started.worker.id;
+    expect(host.operator.continuationRefusal?.(id)).toMatch(/wait/i);
+    if (status === 'failed') children[0]?.release('Unable to continue');
+    else expect(host.stop(id)).toBe(true);
+    await host.status([id], 1000);
+    await vi.waitFor(() => expect(host.operator.contextStatus?.(id)).toBe('released'));
+    expect(host.operator.continuationRefusal?.(id)).toContain(status);
+  } finally {
+    await host.close();
+  }
+});
+
+it.each([false, true].flatMap((withdraw) => [false, true].map((fails) => ({ withdraw, fails }))))(
+  'retains a renewed assignment through return (failure $fails, withdrawal $withdraw)',
+  async ({ withdraw, fails }) => {
+    const choices = await taskChoices();
+    const { host, children, outcomes } = rig({ choices, hangSecondTurnOnly: true });
+    try {
+      const turn = {};
+      const end = choices.beginTurn(turn);
+      const offer = await choices.browse(
+        { purpose: 'worker', tools: false, review: true },
+        1,
+        turn,
+      );
+      if (!('models' in offer) || !offer.models[0]) throw new Error('Expected choice');
+      const worker = await host.delegateTask({
+        name: 'Worker',
+        task: 'First',
+        choice: { key: offer.models[0].choice },
+      });
+      if (worker.status !== 'accepted') throw new Error(worker.reason);
+      const id = worker.worker.id;
+      end();
+      await host.status([id], 1000);
+      const first = outcomes[0];
+      if (!first) throw new Error('No answer');
+      host.recordDelivery(first, { state: 'sent' });
+      const reviewed = {
+        intent: 'continue' as const,
+        id,
+        revision: 1,
+        instruction: 'Second',
+        current: () => true,
+      };
+      const retry = await host.control(
+        { id, action: 'send', message: 'Second', assignmentRevision: 1 },
+        { reviewed, recipientSessionId: 'owner-session', maxLines: 100, stage: () => {} },
+      );
+      expect(retry.status).toBe('ok');
+      const permission = choices.actions.inspect()[0];
+      expect(permission?.title).toContain('Assignment 2');
+      expect(choices.active).toBe(true);
+      children[0]?.release(fails ? 'second turn failed' : undefined);
+      await host.status([id], 1000);
+      const returned = outcomes[1];
+      if (!returned) throw new Error('Expected second outcome');
+      expect(returned.worker.status).toBe(fails ? 'failed' : 'completed');
+      expect(host.isDeliveryPending(returned)).toBe(true);
+      expect(choices.actions.inspect()).toHaveLength(1);
+      if (withdraw) expect(permission?.withdraw()).toBe(true);
+      else host.recordDelivery(returned, { state: 'sent' });
+      expect(host.isDeliveryPending(returned)).toBe(false);
+      expect(choices.actions.inspect()).toHaveLength(0);
+      expect(permission?.withdraw()).toBe(false);
+    } finally {
+      await host.close();
+      choices.close();
+    }
+  },
+);
+
+it.each([true, false])(
+  'respects new chat effort limits on an inherited worker (implicit %s)',
+  async (implicit) => {
+    const choices = await taskChoices('claude-test', 'low', 'chat');
+    const { host, children } = rig({ choices, parentReasoningEffort: () => 'high', hang: true });
+    try {
+      const result = await host.delegateTask({
+        name: 'A',
+        task: 'First',
+        ...(implicit ? {} : { choice: { key: 'inherit' } }),
+      });
+      if (result.status !== 'accepted') throw new Error(result.reason);
+      const id = result.worker.id;
+      expect((await host.control({ action: 'send', id, message: 'Queue' })).status).toBe('ok');
+      await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+      children[0]?.release();
+      await host.status([id], 1000);
+      expect(children[0]?.sent).toHaveLength(1);
+      expect(host.operator.continuationRefusal?.(id)).toMatch(/effort/i);
+      expect((await host.control({ action: 'send', id, message: 'Second' })).status).toBe(
+        'refused',
+      );
+      expect(host.result(id)).toMatchObject({ result: 'found 3 issues' });
+    } finally {
+      await host.close();
+      choices.close();
+    }
+  },
+);
+
+it.each(['off', 'high', 'pinned'] as const)(
+  'keeps the immediate catalog parent effort on a reviewed route (%s)',
+  async (tier) => {
+    const choices = await taskChoices('claude-test', tier === 'pinned' ? 'low' : undefined, 'chat');
+    const root = mkdtempSync(join(tmpdir(), 'relavium-nested-effort-'));
+    const projectConfigDir = join(root, '.relavium');
+    const { host, built } = rig({
+      choices,
+      cwd: root,
+      projectConfigDir,
+      maxDepth: 3,
+      hang: true,
+      onQuestion: () => {},
+    });
+    try {
+      mkdirSync(join(projectConfigDir, 'agents'), { recursive: true });
+      writeFileSync(
+        join(projectConfigDir, 'agents', 'reviewer.agent.yaml'),
+        [
+          'id: reviewer',
+          'name: Reviewer',
+          'provider: anthropic',
+          'model: claude-test',
+          'system_prompt: Review the change.',
+          'tools: [delegate_task]',
+          'reasoning_effort: ' + JSON.stringify(tier === 'pinned' ? 'high' : tier),
+          '',
+        ].join('\n'),
+      );
+      const reply = await choices.browse({ purpose: 'worker', tools: true, review: true }, 1, {});
+      if (!('models' in reply) || !reply.models[1]) throw new Error('No selection');
+      const lead = await host.delegateTask({
+        name: 'Lead',
+        task: 'First',
+        choice: { key: reply.models[1].choice },
+      });
+      if (lead.status !== 'accepted') throw new Error(lead.reason);
+      const mid = await built[0]?.options.delegation?.invokeAgent('reviewer', { task: 'Middle' });
+      if (tier === 'pinned') {
+        expect(mid).toMatchObject({ status: 'refused' });
+        expect(built).toHaveLength(1);
+        return;
+      }
+      expect(mid?.status).toBe('accepted');
+      const leaf = await built[1]?.options.delegation?.delegateTask({
+        name: 'Leaf',
+        task: 'Third',
+      });
+      expect(leaf?.status).toBe('accepted');
+      expect(built[2]?.agent.reasoning_effort).toBe(tier);
+    } finally {
+      await host.close();
+      choices.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.each([true, false])(
+  'applies a later root limit to nested inherited work without exposing discovery (implicit %s)',
+  async (implicit) => {
+    const choices = await taskChoices('claude-test', 'low', 'chat');
+    const { host, children, built } = rig({
+      choices,
+      parentReasoningEffort: () => 'high',
+      maxDepth: 3,
+      hang: true,
+      onQuestion: () => {},
+    });
+    try {
+      const lead = await host.delegateTask({
+        name: 'Lead',
+        task: 'First',
+        ...(implicit ? {} : { choice: { key: 'inherit' } }),
+      });
+      if (lead.status !== 'accepted') throw new Error(lead.reason);
+      const nested = built[0]?.options.delegation;
+      if (!nested) throw new Error('No nested delegation');
+      const leaf = await nested.delegateTask({ name: 'Leaf', task: 'Review' });
+      if (leaf.status !== 'accepted') throw new Error(leaf.reason);
+      const id = leaf.worker.id;
+      expect(
+        (await nested.delegationControl({ action: 'send', id, message: 'Queue' })).status,
+      ).toBe('ok');
+      await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+      for (const child of children) {
+        for (const purpose of ['turn', 'summary'] as const) {
+          expect(
+            child.liveEvidence.boundRequest(purpose, 'claude-test', 'anthropic', {
+              model: 'claude-test',
+              reasoningEffort: 'high',
+            }),
+          ).toBe(false);
+        }
+      }
+      children[1]?.release();
+      await nested.delegationStatus([id], 1000);
+      expect(children[1]?.sent).toHaveLength(1);
+      expect(
+        (await nested.delegationControl({ action: 'send', id, message: 'Second' })).status,
+      ).toBe('refused');
+      expect((await nested.delegateTask({ name: 'Another', task: 'More' })).status).toBe('refused');
+      expect(built).toHaveLength(2);
+    } finally {
+      await host.close();
+      choices.close();
+    }
+  },
+);
+
+it.each(
+  ['claude-test', 'other'].flatMap((modelId) =>
+    ['claude-test', 'other'].flatMap((pin) =>
+      [true, false].map((renew) => ({ modelId, renew, pin })),
+    ),
+  ),
+)(
+  'checks a new chat effort limit on $pin for a task-scoped lead on $modelId (renew $renew)',
+  async ({ modelId, renew, pin }) => {
+    const { WorkerChoices } = await import('./worker-choices.js');
+    let narrow = false;
+    const choices = new WorkerChoices({
+      catalog: {
+        load: () => ({
+          entries: ['claude-test', 'other'].map((modelId) => ({
+            provider: 'anthropic',
+            modelId,
+            effortTiers: ['low', 'high'],
+            displayName: 'Model',
+            available: true,
+            priceKnown: false,
+            pricingSource: 'none',
+            deprecated: false,
+          })),
+          refreshedAt: undefined,
+        }),
+        captureConnection: () => () => true,
+      },
+      parent: { provider: 'anthropic', model: 'claude-test' },
+      review: (review) => {
+        if (narrow) review.decision([pin === 'other' ? 1 : 0], 'chat', 'low');
+        else review.decision([modelId === 'other' ? 1 : 0], 'task', 'high');
+        return Promise.resolve(true);
+      },
+      capped: () => false,
+      mode: () => 'ask',
+      current: () => true,
+      parentCurrent: () => true,
+    });
+    const { host, built, outcomes, children } = rig({
+      choices,
+      hang: !renew,
+      maxDepth: 3,
+      onQuestion: () => {},
+    });
+    const turn = {};
+    const end = choices.beginTurn(turn);
+    try {
+      const inquiry = { purpose: 'worker', tools: false, review: true } as const;
+      const reply = await choices.browse(inquiry, 1, turn);
+      const option =
+        'models' in reply ? reply.models.find((row) => row.choice !== 'inherit') : undefined;
+      if (!option) throw Error('Missing approved choice');
+      const lead = await host.delegateTask({
+        name: 'Lead',
+        task: 'First',
+        choice: { key: option.choice, effort: 'high' },
+      });
+      const nested = built[0]?.options.delegation;
+      if (lead.status !== 'accepted' || !nested) throw Error('Missing lead');
+      expect(built[0]?.agent.reasoning_effort).toBe('high');
+      const id = lead.worker.id;
+      if (renew) {
+        await host.status([id], 1000);
+        const first = outcomes[0];
+        if (!first) throw Error('Missing initial return');
+        host.recordDelivery(first, { state: 'sent' });
+        expect(host.operator.continuationRefusal?.(id)).toBeUndefined();
+      }
+      narrow = true;
+      await choices.browse(inquiry, 1, turn);
+      if (pin === 'claude-test')
+        expect(choices.inheritedEffort('high')?.reason).toContain('limited to low');
+      if (renew) {
+        const preview = host.operator.continuationRefusal?.(id);
+        const approved = await host.control(
+          { id, action: 'send', message: 'Another task', assignmentRevision: 1 },
+          {
+            reviewed: {
+              intent: 'continue',
+              id,
+              revision: 1,
+              instruction: 'Another task',
+              current: () => true,
+            },
+            recipientSessionId: 'owner-session',
+            maxLines: 100,
+            stage: () => {},
+          },
+        );
+        if (modelId !== pin) {
+          expect(preview).toBeUndefined();
+          expect(approved.status).toBe('ok');
+          expect(children[0]?.sent).toHaveLength(2);
+        } else {
+          expect(preview).toContain('limited to low');
+          expect(approved.status).toBe('refused');
+          expect(children[0]?.sent).toHaveLength(1);
+        }
+        return;
+      }
+      const child = await nested.delegateTask({ name: 'Review', task: 'Check' });
+      if (modelId !== pin) {
+        expect(child.status).toBe('accepted');
+        expect(built[1]?.agent.reasoning_effort).toBe('high');
+      } else {
+        expect(child.status).toBe('refused');
+        if (child.status === 'refused') expect(child.reason).toContain('limited to low');
+        expect(built).toHaveLength(1);
+      }
+    } finally {
+      end();
+      await host.close();
+      choices.close();
+    }
+  },
+);
+
+it.each([true, false])(
+  'cancels status waits at the dispatch boundary without consuming a report (nested %s)',
+  async (nested) => {
+    const { host, port, built } = rig({ hang: true, maxDepth: 2, onQuestion: () => {} });
+    try {
+      const lead = await host.delegateTask({ name: 'Lead', task: 'Review' });
+      if (lead.status !== 'accepted') throw new Error(lead.reason);
+      const delegates = nested ? built[0]?.options.delegation : port.delegates;
+      if (!delegates) throw new Error('Missing delegates');
+      const target = nested
+        ? await delegates.delegateTask({ name: 'Child', task: 'Inspect' })
+        : lead;
+      if (target.status !== 'accepted') throw new Error(target.reason);
+      const abort = new AbortController();
+      const ctx: ToolDispatchContext = {
+        ...delegates,
+        signal: abort.signal,
+        nodeId: 'parent',
+        grantedToolIds: new Set(['delegation_status']),
+        config: {},
+        toolPolicy: {},
+        fsScope: 'sandboxed',
+        gateApproved: false,
+        effects: unwiredEffectJournal(),
+        effectSlot: 0,
+      };
+      const call = {
+        type: 'tool_call' as const,
+        id: 'wait',
+        name: 'delegation_status',
+        args: { ids: [target.worker.id], wait_ms: 30000 },
+      };
+      const mediation = delegationDispatch(
+        call,
+        ctx,
+        delegates,
+        nested ? 'child-1' : 'owner-session',
+      );
+      if (!mediation?.context.delegationStatus) throw new Error('Missing status');
+      const added = vi.spyOn(abort.signal, 'addEventListener'),
+        removed = vi.spyOn(abort.signal, 'removeEventListener');
+      const status = mediation.context.delegationStatus(call.args.ids, 30000);
+      await Promise.resolve();
+      abort.abort();
+      expect(await status).toEqual([{ status: 'refused', reason: 'Worker session unavailable.' }]);
+      expect(added).toHaveBeenCalledOnce();
+      expect(removed).toHaveBeenCalledOnce();
+      expect(mediation.contributions).toEqual([]);
+      expect(host.operator.worker(target.worker.id)?.status).toBe('running');
+    } finally {
+      await host.close();
+    }
+  },
+);
+it('shows an actionable connection change after asynchronous worker construction', async () => {
+  let connected = true;
+  const choices = await taskChoices('other', undefined, 'task', () => connected);
+  const { host, children } = rig({
+    choices,
+    onBuild: () => {
+      connected = false;
+    },
+  });
+  try {
+    const turn = {};
+    choices.beginTurn(turn);
+    const offer = await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, turn);
+    if (!('models' in offer) || !offer.models[0]) throw new Error('No choice');
+    const launch = await host.delegateTask({
+      name: 'Reviewer',
+      task: 'Review',
+      tools: [],
+      choice: { key: offer.models[0].choice },
+    });
+    if (launch.status !== 'accepted') throw new Error(launch.reason);
+    await host.status([launch.worker.id], 1000);
+    expect(children[0]?.sent).toHaveLength(0);
+    expect(host.operator.worker(launch.worker.id)?.error).toMatch(/Models|Activity/);
+  } finally {
+    await host.close();
+    choices.close();
+  }
+});
+
+it.each(
+  [true, false].flatMap((implicit) =>
+    (['off', 'low'] as const).map((tier) => ({ implicit, tier })),
+  ),
+)(
+  'honours a later matching $tier limit on every inherited summary (implicit $implicit)',
+  async ({ tier, implicit }) => {
+    const choices = await taskChoices('claude-test', tier, 'chat');
+    const { host, children, built } = rig({
+      choices,
+      parentReasoningEffort: () => tier,
+      maxDepth: 3,
+      hang: true,
+      onQuestion: () => {},
+    });
+    try {
+      const lead = await host.delegateTask({
+        name: 'Lead',
+        task: 'First',
+        ...(implicit ? {} : { choice: { key: 'inherit' } }),
+      });
+      if (lead.status !== 'accepted') throw new Error(lead.reason);
+      const nested = built[0]?.options.delegation;
+      if (!nested) throw new Error('Missing nested delegation');
+      const leaf = await nested.delegateTask({ name: 'Leaf', task: 'Verify' });
+      if (leaf.status !== 'accepted') throw new Error(leaf.reason);
+      expect(children).toHaveLength(2);
+      for (const child of children) expect(child.liveEvidence.summaryEffort()).toBeUndefined();
+      await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+      for (const child of children) {
+        const binding = child.liveEvidence;
+        expect(binding.summaryEffort()).toBe(tier);
+        for (const purpose of ['turn', 'summary'] as const) {
+          const accepts = (reasoningEffort?: string) =>
+            binding.boundRequest(purpose, 'claude-test', 'anthropic', {
+              model: 'claude-test',
+              reasoningEffort,
+            });
+          expect(accepts()).toBe(false);
+          expect(accepts('high')).toBe(false);
+          expect(accepts(tier)).toBe(true);
+        }
+      }
+    } finally {
+      await host.close();
+      choices.close();
+    }
+  },
+);
+
+it('names the workers of concurrent one-task grants on one model before withdrawal', async () => {
+  const choices = await taskChoices();
+  const { host, children } = rig({ choices, hang: true });
+  try {
+    async function launch() {
+      const turn = {};
+      const end = choices.beginTurn(turn);
+      try {
+        const offer = await choices.browse(
+          { purpose: 'worker', tools: false, review: true },
+          1,
+          turn,
+        );
+        if (!('models' in offer) || !offer.models[0]) throw new Error('Missing offer');
+        const launch = await host.delegateTask({
+          name: 'Same',
+          task: 'Check',
+          choice: { key: offer.models[0].choice },
+        });
+        if (launch.status !== 'accepted') throw new Error(launch.reason);
+        return launch.worker.id;
+      } finally {
+        end();
+      }
+    }
+    const a = await launch();
+    const b = await launch();
+    const list = choices.actions.inspect();
+    expect(list).toHaveLength(2);
+    expect(list[0]?.details).toContain(a + ' · revision 1');
+    expect(list[1]?.details).toContain(b + ' · revision 1');
+    expect(list[1]?.withdraw()).toBe(true);
+    await vi.waitFor(() => expect(children[1]?.cancelled).toBe(true));
+    expect(children[0]?.cancelled).toBe(false);
+    expect(choices.actions.inspect()[0]?.details).toContain(a);
+  } finally {
+    await host.close();
+    choices.close();
+  }
+});
+
+it.each(['stopped', 'failed', 'in flight'] as const)(
+  'retains each pending nested report when its busy lead is %s',
+  async (state) => {
+    const { host, children, built } = rig({
+      hangFirstOnly: true,
+      maxDepth: 2,
+      onQuestion: () => {},
+    });
+    try {
+      const lead = await host.delegateTask({ name: 'Lead', task: 'Wait' });
+      const nested = built[0]?.options.delegation;
+      if (lead.status !== 'accepted' || !nested) throw new Error('Missing lead');
+      const leaf = await nested.delegateTask({ name: 'Leaf', task: 'First' });
+      if (leaf.status !== 'accepted' || !children[1]) throw new Error('Missing leaf');
+      const { id } = leaf.worker;
+      await nested.delegationStatus([id], 1000);
+      children[1].reply = 'Second report';
+      expect(
+        (
+          await nested.delegationControl({
+            action: 'send',
+            id,
+            message: 'Second',
+            deliverable: 'additional',
+          })
+        ).status,
+      ).toBe('ok');
+      await nested.delegationStatus([id], 1000);
+      expect(host.operator.history?.(id)).toMatchObject([
+        { revision: 1, delivery: 'Ready for parent' },
+      ]);
+      expect(host.operator.result(id)).toMatchObject({ result: 'Second report' });
+      if (state === 'in flight') {
+        children[0]?.release();
+        await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
+      }
+      if (state !== 'failed') expect(host.stop(lead.worker.id)).toBe(true);
+      else children[0]?.release('Unavailable');
+      await host.status([lead.worker.id], 1000);
+      const delivery = state === 'in flight' ? 'Delivery unknown' : 'Delivery dropped';
+      expect(host.operator.history?.(id)).toMatchObject([
+        { revision: 1, delivery, result: 'found 3 issues' },
+        { revision: 2, delivery, result: 'Second report' },
+      ]);
+      expect(children[0]?.sent).toHaveLength(state === 'in flight' ? 2 : 1);
+      expect(host.operator.contextStatus?.(id)).toBe('released');
+    } finally {
+      await host.close();
+    }
+  },
+);
+
+it('uses one catalog projection for nested reads and starts fresh after a status wait', async () => {
+  let loads = 0;
+  const choices = await largeChoices(() => loads++);
+  const { host, built } = rig({
+    choices,
+    hang: true,
+    maxDepth: 3,
+    maxActive: 18,
+    onQuestion: () => {},
+  });
+  try {
+    const reply = await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+    if (!('models' in reply) || !reply.models[1]) throw new Error('No choice');
+    const lead = await host.delegateTask({
+      name: 'Lead',
+      task: 'Wait',
+      choice: { key: reply.models[1].choice },
+    });
+    const nested = built[0]?.options.delegation;
+    if (lead.status !== 'accepted' || !nested?.delegationLookup) throw new Error('Missing lead');
+    for (let i = 0; i < 16; i++) {
+      const result = await nested.delegateTask({ name: 'Child', task: 'Check' });
+      expect(result.status).toBe('accepted');
+    }
+    const read = { recipientSessionId: 'child-1', maxLines: 100, stage: () => {} };
+    loads = 0;
+    const contexts = await nested.delegationLookup('contexts', 1, undefined, read);
+    const listing = loads;
+    loads = 0;
+    const rows = await nested.delegationStatus(undefined, 0, read);
+    const status = loads;
+    loads = 0;
+    const later = await nested.delegationStatus(undefined, 1, read);
+    expect(contexts).toHaveProperty('contexts');
+    expect(rows).toHaveLength(16);
+    expect(later).toHaveLength(16);
+    expect({ listing, status, wait: loads }).toEqual({ listing: 1, status: 1, wait: 2 });
+  } finally {
+    await host.close();
+    choices.close();
+  }
+});
+
+it.each(['official', 'custom'] as const)(
+  'records %s reasoning evidence for implicit and catalog workers at launch',
+  async (endpoint) => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-reasoning-'));
+    const projectConfigDir = join(root, '.relavium');
+    const { host } = rig({ endpoint, projectConfigDir, cwd: root });
+    try {
+      mkdirSync(join(projectConfigDir, 'agents'), { recursive: true });
+      writeFileSync(
+        join(projectConfigDir, 'agents', 'reader.agent.yaml'),
+        ['id: reader', 'model: o3', 'provider: openai', 'system_prompt: Review the notes.'].join(
+          '\n',
+        ),
+      );
+      const fresh = await host.delegateTask({ name: 'Check', task: 'Read' });
+      const catalog = await host.invokeCatalog('reader', { task: 'Read' });
+      for (const launch of [fresh, catalog]) {
+        if (launch.status !== 'accepted') throw new Error(launch.reason);
+        expect(host.operator.launchEffort?.(launch.worker.id)?.reasoningFacts).toEqual({
+          reasoning: endpoint === 'custom' ? 'unknown' : 'required',
+        });
+      }
+    } finally {
+      await host.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.each(['pending', 'released'] as const)(
+  'withholds a %s catalog report after only the source account changes',
+  async (stage) => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-catalog-return-'));
+    const projectConfigDir = join(root, '.relavium');
+    const { host, children, outcomes } = rig({ projectConfigDir, cwd: root });
+    try {
+      mkdirSync(join(projectConfigDir, 'agents'), { recursive: true });
+      writeFileSync(
+        join(projectConfigDir, 'agents', 'reader.agent.yaml'),
+        [
+          'id: reader',
+          'model: gpt-5.4',
+          'provider: openai',
+          'system_prompt: Review the notes.',
+        ].join('\n'),
+      );
+      const launch = await host.invokeCatalog('reader', { task: 'Read' });
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      const { id } = launch.worker;
+      await host.status([id], 1000);
+      const source = outcomes[0];
+      if (!source || !children[0]) throw new Error('Missing report');
+      let current = true;
+      vi.spyOn(children[0].session, 'canContinueRecipient').mockImplementation(() => current);
+      expect(host.isDeliveryPending(source)).toBe(true);
+      if (stage === 'released') {
+        host.recordDelivery(source, { state: 'sent' });
+        const review = host.operator.previewForget?.(id);
+        if (!review || !host.operator.confirmForget?.(review)) throw new Error('Missing context');
+        expect(host.operator.contextStatus?.(id)).toBe('released');
+      }
+      expect(host.operator.shareRefusal?.(id)).toBeUndefined();
+      current = false;
+      if (stage === 'pending') expect(host.isDeliveryPending(source)).toBe(false);
+      expect(host.operator.shareRefusal?.(id)).toContain('permission ended');
+      const read = { recipientSessionId: 'owner-session', maxLines: 100, stage: () => {} };
+      expect((await host.status([id], 0, read))[0]?.status).toBe('refused');
+      expect(
+        await host.control({ action: 'report', id, assignmentRevision: 1 }, read),
+      ).toHaveProperty('status', 'refused');
+      expect(host.operator.result(id)).toMatchObject({ result: 'found 3 issues' });
+      expect(children[0].sent).toHaveLength(1);
+    } finally {
+      await host.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

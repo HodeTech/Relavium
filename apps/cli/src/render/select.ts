@@ -28,6 +28,7 @@ export function selectRenderer(
   // represent. Production reaches this only in TUI mode; native fixtures supply their own inert TTY ports.
   return createInkRenderer({
     color: global.color,
+    display: global.display,
     stdout: io.nativeStdout,
     stdin: io.nativeStdin,
     ...(creation === undefined ? {} : { creation }),

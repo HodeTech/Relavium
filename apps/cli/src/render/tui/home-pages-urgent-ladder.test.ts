@@ -151,7 +151,10 @@ describe('the named head, over every width and shape', () => {
           const row = hint(c, columns);
           const where = describeCase(c, columns);
           expect(displayWidth(row.text), where).toBeLessThanOrEqual(columns);
-          expect(row.text.endsWith(EXIT), where).toBe(true);
+          expect(
+            row.text.endsWith(c.draft.text.trim() ? '[Ctrl+C] review draft' : EXIT),
+            where,
+          ).toBe(true);
         }
     },
     SLOW_MS,
@@ -303,7 +306,7 @@ describe('the report’s two rows', () => {
     const text = hintOf(overdue, 10, 100, draft.text);
     expect(text).toContain('↓ deploy-check needs approval · expired · +9 more');
     expect(text).toBe(
-      'Enter start the chat · ↓ deploy-check needs approval · expired · +9 more · [Ctrl+C] exit (twice)',
+      'Enter start the chat · ↓ deploy-check needs approval · expired · +9 more · [Ctrl+C] review draft',
     );
     expect(displayWidth(text)).toBe(96);
   });
@@ -358,25 +361,14 @@ describe('with a draft and no key the `↓ N need you` cue stays at 80 columns (
       displayWidth,
     ).text;
 
-  it('`your message is kept` gives way before the cue does: the row at 74 columns', () => {
-    expect(keyless(74)).toBe('Enter connect a provider · ↓ 3 need you · [Ctrl+C] exit (twice)');
-  });
-
-  it('with the room for all of it the reassurance is back, before the cue (86 columns)', () => {
-    const all =
-      'Enter connect a provider · your message is kept · ↓ 3 need you · [Ctrl+C] exit (twice)';
-    expect(displayWidth(all)).toBe(86);
-    expect(keyless(86)).toBe(all);
-    expect(keyless(85)).not.toContain('your message is kept');
-    expect(keyless(85)).toContain('↓ 3 need you');
-  });
-
-  it('the cue is on the row from the width its own items need (the call to connect, the cue and the exit: 63 columns), at every width above it', () => {
-    const least = 'Enter connect a provider · ↓ 3 need you · [Ctrl+C] exit (twice)';
-    expect(displayWidth(least)).toBe(63);
-    for (let columns = 63; columns <= 200; columns += 1)
-      expect(keyless(columns), String(columns)).toContain('↓ 3 need you');
-    expect(keyless(62)).not.toContain('↓ 3 need you');
+  it('keeps the reassurance when there is room and gives it up before the cue', () => {
+    const all = 'your message is kept · ↓ 3 need you · [Ctrl+C] review draft';
+    const least = '↓ 3 need you · [Ctrl+C] review draft';
+    expect(keyless(74)).toBe(all);
+    expect(keyless(displayWidth(all) - 1)).toBe(least);
+    for (let columns = displayWidth(least); columns <= 200; columns += 1)
+      expect(keyless(columns)).toContain('↓ 3 need you');
+    expect(keyless(displayWidth(least) - 1)).not.toContain('↓ 3 need you');
   });
 
   it('beside a NAMED item it goes first too: the head keeps its shape (the deadline, then the others) before the reassurance does', () => {
@@ -393,20 +385,16 @@ describe('with a draft and no key the `↓ N need you` cue stays at 80 columns (
         },
         displayWidth,
       ).text;
-    expect(named(140)).toContain('Enter connect a provider · your message is kept · ↓ release-notes needs approval');
-    expect(named(138)).toBe(
-      'Enter connect a provider · ↓ release-notes needs approval · expires in 5m · +2 more need you · [Ctrl+C] exit (twice)',
-    );
-    expect(named(106)).toBe(
-      'Enter connect a provider · ↓ release-notes needs approval · expires in 5m · [Ctrl+C] exit (twice)',
-    );
-    for (let columns = 74; columns <= 200; columns += 1)
-      if (columns < 139) expect(named(columns), String(columns)).not.toContain('your message is kept');
+    const full = 'your message is kept · ↓ release-notes needs approval · expires in 5m · +2 more need you · [Ctrl+C] review draft';
+    expect(named(140)).toBe(full);
+    expect(named(displayWidth(full)-1)).toBe('↓ release-notes needs approval · expires in 5m · +2 more need you · [Ctrl+C] review draft');
+    for(let columns=74;columns<displayWidth(full);columns+=1)
+      expect(named(columns)).not.toContain('your message is kept');
   }); // prettier-ignore
 
   it('a command line has no reassurance to give up: it keeps `Enter run`, and the cue still stays', () => {
     expect(keyless(74, 3, '/mod')).toBe(
-      'Enter run · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] exit (twice)',
+      'Enter run · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] review draft',
     );
   });
 });

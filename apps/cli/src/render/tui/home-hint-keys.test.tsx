@@ -7,6 +7,7 @@ import type { RunHostSnapshot } from '../../home/run-host.js';
 import type { ParkedRunKind, ParkedRunRow } from './home-attention.js';
 import { createHomeController, type HomeController } from './home-controller.js';
 import { EXAMPLE_PROMPT } from './home-layout.js';
+import { withoutStyles } from './harness-util.js';
 import { HomeView } from './home-view.js';
 
 /**
@@ -134,7 +135,7 @@ function hintOf(
 ): string {
   return (
     rowsOf(controller, hostedRun, size, keyless).findLast((row) =>
-      /\[Ctrl\+C\] exit|Esc start page$/u.test(row),
+      /\[Ctrl\+[CD]\] (?:exit|review draft)|Esc start page$/u.test(row),
     ) ?? ''
   );
 }
@@ -164,7 +165,9 @@ function rowsOf(
     />,
   );
   // The empty Home is left-hung at its margin (ADR-0146 §1), so a row is read by its words, not by the columns before them.
-  const rows = (view.lastFrame() ?? '').split('\n').map((line) => line.trim());
+  const rows = withoutStyles(view.lastFrame() ?? '')
+    .split('\n')
+    .map((line) => line.trim());
   view.unmount();
   return rows;
 }
@@ -176,25 +179,25 @@ function keylessLineOf(
   size: { readonly cols: number; readonly rows: number } = { cols: 100, rows: 30 },
 ): string {
   return (
-    rowsOf(controller, hostedRun, size, true).find((row) => row.startsWith('No provider key')) ?? ''
+    rowsOf(controller, hostedRun, size, true).find((row) =>
+      row.startsWith('No provider connected'),
+    ) ?? ''
   );
 }
 
-/** The keys a legend row lists: the leading key of each ` · ` item that starts with one, as written. */
+/** The keys a legend row lists: the leading key of each ` | ` item that starts with one, as written. */
 const listedKeys = (row: string): string[] =>
   row
-    .split(' · ')
+    .split(' | ')
     .map((item) => item.split(' ')[0] ?? '')
-    .filter((word) => /^(\[[^\]]+\]|Enter|Esc|↑\/↓|↓|Tab)$/u.test(word));
+    .filter((word) => /^(\[[^\]]+\]|Enter|Esc|Up\/Down|Down|Tab)$/u.test(word));
 
 describe('the Home hint bar at the prompt', () => {
-  it('an empty Home lists [/], Tab and [Ctrl+C]: the first opens the palette, Tab fills the example, the last arms and the next leaves', () => {
+  it('an empty Home lists [/], Tab and [Ctrl+D]. The interrupt guard still works', () => {
     const { controller, exits } = rig({});
     const hint = hintOf(controller);
-    expect(hint).toBe(
-      '[/] commands · type a message to chat · Tab fill the example · [Ctrl+C] exit (twice)',
-    );
-    expect(listedKeys(hint)).toEqual(['[/]', 'Tab', '[Ctrl+C]']);
+    expect(hint).toBe('[/] commands | Tab fill the example | [Ctrl+D] exit');
+    expect(listedKeys(hint)).toEqual(['[/]', 'Tab', '[Ctrl+D]']);
     controller.handleKey('/', {});
     expect(controller.getSnapshot().palette, '/ opens the palette').toBeDefined();
     controller.handleKey('', ESC);
@@ -218,7 +221,7 @@ describe('the Home hint bar at the prompt', () => {
     const sessions = rig({ snapshot: snapshotOf({ sessions: 2 }) });
     // The landing's indicator (MVP-11 unit 7): `↓` and what it goes down to, counted.
     expect(hintOf(sessions.controller)).toBe(
-      '[/] commands · ↓ 2 sessions · Tab fill the example · [Ctrl+C] exit (twice)',
+      '[/] commands | Down 2 sessions | Tab fill the example | [Ctrl+C] exit (twice)',
     );
     sessions.controller.handleKey('', DOWN);
     expect(sessions.controller.getSnapshot().stripFocus).toEqual({
@@ -228,7 +231,7 @@ describe('the Home hint bar at the prompt', () => {
     const parked = rig({ parked: [parkedRow('approval')] });
     // A parked run is named (MVP-11 unit 7): page 1 says what the most urgent item is, not only how many there are.
     expect(hintOf(parked.controller)).toBe(
-      '[/] commands · ↓ run run-0001 needs approval · Tab fill the example · [Ctrl+C] exit (twice)',
+      '[/] commands | Down run run-0001 needs approval | [Ctrl+C] exit (twice)',
     );
     parked.controller.handleKey('', DOWN);
     expect(parked.controller.getSnapshot().stripFocus).toEqual({ kind: 'run', id: RUN });
@@ -239,17 +242,19 @@ describe('the Home hint bar at the prompt', () => {
     // Written whole it is wider than the 74 columns the margin leaves: the example's `Tab` goes, the indicator and the exit stay, nothing is
     // cut inside a word.
     expect(hintOf(parked.controller, IDLE, { cols: 80, rows: 24 })).toBe(
-      '[/] commands · ↓ run run-0001 needs approval · [Ctrl+C] exit (twice)',
+      '[/] menu | Down run run-0001 needs approval | [Ctrl+C] exit (twice)',
     );
-    expect(hintOf(parked.controller, IDLE, { cols: 100, rows: 30 })).toContain(
-      'Tab fill the example',
+    // With the plain Down label the complete hint needs 94 columns. A shorter workflow fits even at 92.
+    const short = rig({ parked: [{ ...parkedRow('approval'), workflow: 'release' }] });
+    expect(hintOf(short.controller, IDLE, { cols: 100, rows: 30 })).toBe(
+      '[/] commands | Down release needs approval | Tab fill the example | [Ctrl+C] exit (twice)',
     );
   });
 
   it('a live run: its own row says Enter shows it (the hint keeps its doors), and Enter does', () => {
     const { controller } = rig({ host: EXECUTING });
     expect(hintOf(controller, EXECUTING)).toBe(
-      '[/] commands · type a message to chat · Tab fill the example · [Ctrl+C] exit (twice)',
+      '[/] commands | Tab fill the example | [Ctrl+C] exit (twice)',
     );
     expect(
       rowsOf(controller, EXECUTING, { cols: 100, rows: 30 }, false).some((row) =>
@@ -266,7 +271,7 @@ describe('the Home hint bar at the prompt', () => {
     const { controller } = rig({ startChat: started });
     for (const char of 'hello') controller.handleKey(char, {});
     const hint = hintOf(controller);
-    expect(hint).toBe('Enter start the chat · [Ctrl+J] newline · [Ctrl+C] exit (twice)');
+    expect(hint).toBe('Enter start the chat | [Ctrl+J] newline | [Ctrl+C] review draft');
     expect(listedKeys(hint)).toEqual(['Enter', '[Ctrl+J]', '[Ctrl+C]']);
     controller.handleKey('\n', {});
     expect(controller.getSnapshot().input.text, 'Ctrl+J is a newline, not a submit').toBe(
@@ -287,7 +292,7 @@ describe('the Home hint bar for a draft that is a command', () => {
       controller.handleKey(line, {}); // a paste: one chunk, so it is a draft and not the palette
       expect(controller.getSnapshot().input.text).toBe(line);
       const hint = hintOf(controller);
-      expect(hint).toBe('Enter run · [Ctrl+J] newline · [Ctrl+C] exit (twice)');
+      expect(hint).toBe('Enter run | [Ctrl+J] newline | [Ctrl+C] review draft');
       expect(hint).not.toContain('start the chat');
       controller.handleKey('', ENTER);
       expect(started, 'Enter on a command line starts no chat').not.toHaveBeenCalled();
@@ -298,14 +303,14 @@ describe('the Home hint bar for a draft that is a command', () => {
     const { controller } = rig({});
     controller.handleKey('see /etc/hosts', {});
     expect(hintOf(controller)).toBe(
-      'Enter start the chat · [Ctrl+J] newline · [Ctrl+C] exit (twice)',
+      'Enter start the chat | [Ctrl+J] newline | [Ctrl+C] review draft',
     );
   });
 });
 
 describe('the keyless line promises Enter only where Enter connects', () => {
-  const CONNECTS = 'No provider key yet · Enter connect · /providers';
-  const COMMAND_ONLY = 'No provider key yet · /providers connects one';
+  const CONNECTS = 'No provider connected | Enter connect';
+  const COMMAND_ONLY = 'No provider connected | /providers';
 
   it('at an empty prompt with nothing else to open, Enter connects, and the line says so', () => {
     const { controller } = rig({});
@@ -350,7 +355,7 @@ describe('the keyless line promises Enter only where Enter connects', () => {
     const { controller } = rig({ snapshot: snapshotOf({ sessions: 1 }) });
     controller.handleKey('', DOWN);
     expect(hintOf(controller, IDLE, { cols: 100, rows: 30 }, true)).toBe(
-      '↑/↓ select session · Enter resume · type to chat · Esc start page',
+      'Up/Down select session | Enter resume | type to chat | Esc start page',
     );
   });
 });
@@ -360,8 +365,8 @@ describe('the Home hint bar on a focused strip row', () => {
     const { controller } = rig({ snapshot: snapshotOf({ sessions: 2 }) });
     controller.handleKey('', DOWN);
     const hint = hintOf(controller);
-    expect(hint).toBe('↑/↓ select session · Enter resume · type to chat · Esc start page');
-    expect(listedKeys(hint)).toEqual(['↑/↓', 'Enter', 'Esc']);
+    expect(hint).toBe('Up/Down select session | Enter resume | type to chat | Esc start page');
+    expect(listedKeys(hint)).toEqual(['Up/Down', 'Enter', 'Esc']);
     controller.handleKey('', DOWN);
     expect(controller.getSnapshot().stripFocus).toEqual({ kind: 'session', id: 'session-2' });
     controller.handleKey('', UP);
@@ -376,7 +381,7 @@ describe('the Home hint bar on a focused strip row', () => {
     const { controller } = rig({ snapshot: snapshotOf({ runs: 2 }) });
     controller.handleKey('', DOWN);
     const hint = hintOf(controller);
-    expect(hint).toBe('↑/↓ select · Enter details · type to chat · Esc start page');
+    expect(hint).toBe('Up/Down select | Enter details | type to chat | Esc start page');
     controller.handleKey('', DOWN);
     expect(controller.getSnapshot().stripFocus).toEqual({ kind: 'run', id: 'run-2' });
     controller.handleKey('', ESC);
@@ -385,13 +390,13 @@ describe('the Home hint bar on a focused strip row', () => {
 
   it.each([
     ['approval', 'Enter open'],
-    ['input', 'Enter show how to answer'],
+    ['input', 'Enter open input gate'],
   ] as const)(
     'a parked %s row lists %s, and Enter on it opens the gate card the word names',
     (kind, cue) => {
       const { controller } = rig({ parked: [parkedRow(kind)] });
       controller.handleKey('', DOWN);
-      expect(hintOf(controller)).toBe(`↑/↓ select · ${cue} · type to chat · Esc start page`);
+      expect(hintOf(controller)).toBe(`Up/Down select | ${cue} | type to chat | Esc start page`);
       controller.handleKey('', ENTER);
       expect(controller.getSnapshot().screen?.kind).toBe('gate-card');
     },
@@ -408,7 +413,7 @@ describe('the Home hint bar on a focused strip row', () => {
         gates: { ...APPROVAL, gates: [] },
       });
       controller.handleKey('', DOWN);
-      expect(hintOf(controller)).toBe(`↑/↓ select · ${cue} · type to chat · Esc start page`);
+      expect(hintOf(controller)).toBe(`Up/Down select | ${cue} | type to chat | Esc start page`);
       controller.handleKey('', ENTER);
       expect(controller.getSnapshot().screen?.kind).not.toBe('gate-card');
     },

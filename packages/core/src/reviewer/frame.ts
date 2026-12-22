@@ -37,9 +37,8 @@ export function cutKeepingEnd(text: string, maxBytes: number): string {
   let bytes = 0;
   let start = text.length;
   while (start > 0) {
-    const low = text.charCodeAt(start - 1);
-    const pair = low >= 0xdc00 && low <= 0xdfff && start >= 2;
-    const width = pair ? 2 : 1;
+    // A scalar starting two units back spans both units only for a surrogate pair.
+    const width = start >= 2 && (text.codePointAt(start - 2) ?? 0) > 0xffff ? 2 : 1;
     const point = text.codePointAt(start - width) ?? 0;
     const size = point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4;
     if (bytes + size > maxBytes) break;

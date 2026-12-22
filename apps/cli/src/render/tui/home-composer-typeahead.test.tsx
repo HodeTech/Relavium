@@ -166,8 +166,8 @@ describe('keys typed in the Home composer with a card open reach that counter', 
 
   it('a key typed before the card is painted is counted: a Ctrl+Y soon after is refused, a later one answers', async () => {
     const f = mount();
-    await waitFor(() => (f.h.lastFrame() ?? '').includes('Terminal too small'));
-    expect(f.h.lastFrame()).toContain('Terminal too small');
+    await waitFor(() => (f.h.lastFrame() ?? '').includes('Enlarge to 80x24'));
+    expect(f.h.lastFrame()).toContain('Enlarge to 80x24');
     f.at(100);
     f.h.stdin.write('x'); // typed into the composer while the card is open but not on screen
     await settleFrames();
@@ -187,7 +187,7 @@ describe('keys typed in the Home composer with a card open reach that counter', 
 
   it('a paste before the card is painted counts too', async () => {
     const f = mount();
-    await waitFor(() => (f.h.lastFrame() ?? '').includes('Terminal too small'));
+    await waitFor(() => (f.h.lastFrame() ?? '').includes('Enlarge to 80x24'));
     f.at(100);
     f.h.stdin.write(bracketed('some pasted words'));
     await settleFrames();
@@ -206,7 +206,7 @@ describe('keys typed in the Home composer with a card open reach that counter', 
 
   it('control: with nothing typed, the same Ctrl+Y at the same time answers', async () => {
     const f = mount();
-    await waitFor(() => (f.h.lastFrame() ?? '').includes('Terminal too small'));
+    await waitFor(() => (f.h.lastFrame() ?? '').includes('Enlarge to 80x24'));
     f.at(200);
     await f.grow();
     f.at(700);

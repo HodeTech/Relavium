@@ -1,7 +1,17 @@
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, readdirSync } from 'node:fs';
+import {
+  renameSync,
+  copyFileSync,
+  chmodSync,
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  readFileSync,
+  readdirSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { offlineWebEgress } from './offline-egress.test-support.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { withLocalMcpAuthority } from '../mcp/authority-store.js';
@@ -74,6 +84,155 @@ describe.skipIf(process.platform === 'win32')('isolated search account', () => {
     };
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
+  function replaceStore() {
+    const file = join(home, '.relavium', 'mcp-authority.db');
+    renameSync(file, file + '.original');
+    copyFileSync(file + '.original', file);
+    return file;
+  }
+  it('keeps the original account isolated during a separate review, replacement and withdrawal', () => {
+    const services = new Map<string, Map<string, string>>();
+    const opens: string[] = [];
+    profile = {
+      ...profile,
+      keychain(service) {
+        opens.push(service);
+        const entries = services.get(service) ?? new Map<string, string>();
+        services.set(service, entries);
+        return {
+          get: (id) => entries.get(id) ?? null,
+          set: (id, value) => {
+            entries.set(id, value);
+          },
+          delete: (id) => entries.delete(id),
+        };
+      },
+    };
+    view().change('save', accept, first);
+    const previous = key();
+    const { project } = select('one');
+    const original = opens[0];
+    if (!original) throw new Error('Missing original keychain');
+    const before = new Map(services.get(original));
+    const stale = view();
+    const file = replaceStore();
+    const oldBytes = readFileSync(file);
+    opens.length = 0;
+    expect(view()).toMatchObject({ state: 'empty', affected: 0 });
+    expect(keyedBinding(home, profile)).toBeUndefined();
+    expect(previous.current()).toBe(false);
+    expect(() => resolve(previous.version)).toThrow();
+    expect(() => stale.change('remove', accept)).toThrow();
+    expect(opens).toEqual([]);
+    const choice = projectSearch(project);
+    expect(choice.state).toBe('review_required');
+    expect(() =>
+      prepareSearchChoice(project, choice.version, { source: previous, recipients }),
+    ).toThrow();
+    view().change('save', accept, second);
+    const active = key();
+    expect(projectSearch(project).state).toBe('review_required');
+    expect(resolve(active.version)).toBe(second);
+    const selected = select('one');
+    expect(selectedSearchCurrent(project, selected.version, active, recipients)).toBe(true);
+    select('two');
+    expect(view().affected).toBe(2);
+    view().change('save', accept, second);
+    expect(active.current()).toBe(false);
+    expect(view().affected).toBe(0);
+    const replacement = key();
+    expect(selectedSearchCurrent(project, selected.version, replacement, recipients)).toBe(false);
+    searchAccount(home, { ...profile, egress: undefined }).change('remove', accept);
+    expect(replacement.current()).toBe(false);
+    expect(opens).not.toContain(original);
+    expect(services.size).toBe(2);
+    expect(services.get(original)).toEqual(before);
+    expect(readFileSync(file)).toEqual(oldBytes);
+    const fresh = view();
+    renameSync(file + '.original', file);
+    expect(() => fresh.change('save', accept, second)).toThrow();
+    expect(projectSearch(project).state).toBe('review_required');
+    expect(resolve(previous.version)).toBe(first);
+  });
+
+  it.each(['discard', 'remove', 'cleanup'] as const)(
+    'does not %s after restoration during a native marker read',
+    (action) => {
+      view().change('save', accept, first);
+      const file = replaceStore();
+      view().change('save', accept, second);
+      if (action === 'discard' || action === 'cleanup') {
+        cleanup = action === 'cleanup';
+        incomplete = action === 'discard';
+        expect(() => view().change('save', accept, 'replacement-key')).toThrow();
+        cleanup = incomplete = false;
+      }
+      const pending = view();
+      const existing = [...keys.keys()].filter((id) => id.startsWith('search:'));
+      const get = keys.get.bind(keys);
+      let restored = false;
+      vi.spyOn(keys, 'get').mockImplementation((id) => {
+        if (id === 'search-control:exa' && !restored) {
+          renameSync(file, file + '.changed');
+          renameSync(file + '.original', file);
+          restored = true;
+        }
+        return get(id);
+      });
+      expect(() => pending.change(action, accept)).toThrow();
+      expect(restored).toBe(true);
+      expect([...keys.keys()].filter((id) => id.startsWith('search:'))).toEqual(existing);
+      renameSync(file, file + '.original');
+      renameSync(file + '.changed', file);
+      view().change(action, accept);
+      expect(view().state).toBe(action === 'remove' ? 'empty' : 'ready');
+    },
+  );
+
+  it('rejects an unsafe file and a re-copied recovery database without another fallback', () => {
+    view().change('save', accept, first);
+    const file = replaceStore();
+    chmodSync(file, 0o644);
+    expect(view).toThrow();
+    chmodSync(file, 0o600);
+    view().change('save', accept, second);
+    const list = () =>
+      readdirSync(join(home, '.relavium')).filter(
+        (name) => name.startsWith('mcp-search-') && name.endsWith('.db'),
+      );
+    const [journal] = list();
+    if (!journal) throw new Error('Missing separate review');
+    const path = join(home, '.relavium', journal);
+    expect(readFileSync(path).includes(second)).toBe(false);
+    renameSync(path, path + '.old');
+    copyFileSync(path + '.old', path);
+    expect(view).toThrow();
+    expect(list()).toEqual([journal]);
+  });
+
+  recordingCase(
+    'counts a silent search key readback failure and a retired key left for cleanup',
+    async () => {
+      const lost = {
+        ...profile,
+        keychain: () => ({ get: () => null, set: () => undefined, delete: () => false }),
+      };
+      await verifyRecording(['credential_failed'], () => {
+        expect(() => searchAccount(home, lost).change('save', accept, first)).toThrowError(
+          new SearchAccountError('incomplete'),
+        );
+      });
+      view().change('discard', accept);
+      view().change('save', accept, first);
+      cleanup = true;
+      await verifyRecording(['cleanup_pending'], () => {
+        expect(() => view().change('save', accept, second)).toThrowError(
+          new SearchAccountError('cleanup'),
+        );
+      });
+    },
+  );
+
   it('requires an explicit transport, including for an otherwise current profile', () => {
     const local = { ...profile, egress: undefined };
     expect(() => searchAccount(home, local).change('save', accept, first)).toThrow();
@@ -153,42 +312,50 @@ describe.skipIf(process.platform === 'win32')('isolated search account', () => {
       expect(earlier.current()).toBe(action === 'discard');
     },
   );
-  it('keeps the previous key identifiable but blocks new tests and selections while staging', async () => {
-    const { readGuidedSetup } = await import('./guided-setup.js');
-    view().change('save', accept, first);
-    const { project } = select('one');
-    const secondProject = { home, cwd: join(home, 'other') };
-    mkdirSync(secondProject.cwd);
-    const settings = (target: typeof project) =>
-      readGuidedSetup(
-        target,
-        { assertAdmitting: accept },
-        {
-          profiles: { current: () => true, enabled: () => false, keyed: profile },
-          tty: { isTTY: true },
-          recipients: () => recipients,
-          chat: () => ({ mode: 'auto', toolModel: true, inRegistry: true, autoAccepted: true }),
-        },
-      ).keyed;
-    const prior = settings(secondProject);
-    const use = prior?.actions.find((action) => action.id === 'use');
-    const test = prior?.actions.find((action) => action.id === 'test');
-    if (!use || !test) throw new Error('Expected setup choices.');
-    incomplete = true;
-    expect(() => view().change('save', accept, second)).toThrow();
-    const signal = new AbortController().signal;
-    for (const action of [test, use])
-      await expect(Promise.resolve().then(() => action.run('home', signal))).rejects.toThrow();
-    expect(profile.egress?.resolveHost).not.toHaveBeenCalled();
-    expect(profile.egress?.openConnection).not.toHaveBeenCalled();
-    for (const target of [project, secondProject]) {
-      const ui = settings(target);
-      expect(ui?.actions.map((a) => a.id)).toEqual(['finish', 'discard', 'remove']);
-      expect(ui?.status).toContain('Previous key');
-      expect(ui?.lines.join(' ')).toContain('can still use credits');
-    }
-    expect(resolve(key().version)).toBe(first);
-  });
+  it.each([false, true])(
+    'keeps the previous key identifiable but blocks new tests and selections while staging (recovery %s)',
+    async (recovery) => {
+      const { readGuidedSetup } = await import('./guided-setup.js');
+      view().change('save', accept, first);
+      if (recovery) {
+        replaceStore();
+        view().change('save', accept, 'new-separate-account');
+      }
+      const { project } = select('one');
+      const secondProject = { home, cwd: join(home, 'other') };
+      mkdirSync(secondProject.cwd);
+      const settings = (target: typeof project) =>
+        readGuidedSetup(
+          target,
+          { assertAdmitting: accept },
+          {
+            profiles: { current: () => true, enabled: () => false, keyed: profile },
+            tty: { isTTY: true },
+            recipients: () => recipients,
+            chat: () => ({ mode: 'auto', toolModel: true, inRegistry: true, autoAccepted: true }),
+          },
+        ).keyed;
+      const prior = settings(secondProject);
+      const use = prior?.actions.find((action) => action.id === 'use');
+      const test = prior?.actions.find((action) => action.id === 'test');
+      if (!use || !test) throw new Error('Expected setup choices.');
+      incomplete = true;
+      expect(() => view().change('save', accept, second)).toThrow();
+      const signal = new AbortController().signal;
+      for (const action of [test, use])
+        await expect(Promise.resolve().then(() => action.run('home', signal))).rejects.toThrow();
+      expect(profile.egress?.resolveHost).not.toHaveBeenCalled();
+      expect(profile.egress?.openConnection).not.toHaveBeenCalled();
+      for (const target of [project, secondProject]) {
+        const ui = settings(target);
+        expect(ui?.actions.map((a) => a.id)).toEqual(['finish', 'discard', 'remove']);
+        expect(ui?.status).toContain('Previous key');
+        if (recovery) expect(ui?.lines.join(' ')).toContain('from the original store');
+        expect(ui?.lines.join(' ')).toContain('can still use credits');
+      }
+      expect(resolve(key().version)).toBe(recovery ? 'new-separate-account' : first);
+    },
+  );
   it('never activates a staged value that failed its custody check', () => {
     incomplete = true;
     expect(() => view().change('save', accept, first)).toThrowError(

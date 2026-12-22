@@ -323,7 +323,9 @@ describe.each([
       expect(drawn).not.toContain('[Enter]');
       expect(drawn).toContain('(Enter)');
       const legendRow = new RegExp(`${ESC}\\[[0-9;]*m`, 'gu');
-      expect(box.rows.at(-2)?.replace(legendRow, '').trim()).toBe('[c] copy · Esc close');
+      expect(box.rows.at(-2)?.replace(legendRow, '').trim()).toBe(
+        color ? '[c] copy · Esc close' : '[c] copy | Esc close',
+      );
       expect(drawn).not.toContain(ESC);
     });
   });
@@ -450,7 +452,7 @@ describe('`[c] copy` sends the card, the whole id included, to the host’s clip
     expect(text.split('\n'), 'one line to a row, as the card draws it').toHaveLength(
       unreadableRunLines(run(), NOW).length,
     );
-    expect(notices).toEqual([`Run: sent ${String(text.length)} characters to the clipboard.`]);
+    expect(notices).toEqual([`Run: Sent to terminal · paste to check`]);
   });
 
   it('copies what the card draws of a hostile id: the folded text, never the stored one', async () => {

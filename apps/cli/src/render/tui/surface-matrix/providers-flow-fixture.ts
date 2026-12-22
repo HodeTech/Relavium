@@ -26,7 +26,7 @@ import type { Variant } from './variants.js';
 
 /**
  * The Home's `/providers` POPUP and its first run (MVP-11 unit 6, 6.2; ADR-0146 §6, ADR-0148 §1), in each of its states: the first run's first
- * step (`skip for now`), the explicit list, the key step under a long custom endpoint, the consent to an environment key, the card of an
+ * step (`skip setup`), the explicit list, the key step under a long custom endpoint, the consent to an environment key, the card of an
  * unavailable keychain, the choices after a refused key, and the Done step. Each is the REAL provider setup coordinator, drawn as the popup the
  * Home draws (`popup: true`), on the channel the Home wires, over a scripted resolver, keychain and key check (nothing leaves the machine, and
  * nothing is written outside a temporary directory). Each is checked as every popup is: its box from the slot's own geometry over the snapshot
@@ -184,17 +184,17 @@ async function submitKey(m: HomeMount, channel: NativePromptChannel): Promise<vo
 const NATIVE = { nativePrompt: true } as const;
 const NOTES =
   'the body behind the popup: the empty, keyed landing; the setup is the real coordinator drawn as the Home draws it, over a scripted resolver';
-const BELOW = /too small for this popup/iu;
+const BELOW = /Enlarge to 80[x×]24/iu;
 
 export const PROVIDER_FLOW_SURFACES: readonly HomeSurface[] = [
   {
     host: 'home',
     id: 'home.provider-first-run',
-    title: 'The first-run setup popup’s first step (Which provider?, Esc skip for now)',
+    title: 'The first-run setup popup’s first step (Which provider?, Esc skip setup)',
     exitKey: 'Esc',
     landmark: 'Which provider?',
     selectedRow: 'Anthropic',
-    legendRow: '↑/↓ select · Enter choose · Esc skip for now · [Ctrl+C] close',
+    legendRow: '↑/↓ select · Enter choose · Esc skip setup · [Ctrl+C] close',
     belowFloor: BELOW,
     popup: liveProviderPopupBox,
     setup: NATIVE,
@@ -248,7 +248,7 @@ export const PROVIDER_FLOW_SURFACES: readonly HomeSurface[] = [
     exitKey: 'Esc',
     landmark: 'OPENAI_API_KEY is set for OpenAI.',
     selectedRow: 'Not now',
-    legendRow: '↑/↓ select · Enter choose · Esc skip for now · [Ctrl+C] close',
+    legendRow: '↑/↓ select · Enter choose · Esc skip setup · [Ctrl+C] close',
     belowFloor: BELOW,
     popup: liveProviderPopupBox,
     setup: NATIVE,
@@ -269,7 +269,7 @@ export const PROVIDER_FLOW_SURFACES: readonly HomeSurface[] = [
     exitKey: 'Esc',
     landmark: 'Retry keychain',
     selectedRow: 'Retry keychain',
-    legendRow: '↑/↓ select · Enter choose · Esc skip for now · [Ctrl+C] close',
+    legendRow: '↑/↓ select · Enter choose · Esc skip setup · [Ctrl+C] close',
     belowFloor: BELOW,
     popup: liveProviderPopupBox,
     setup: NATIVE,

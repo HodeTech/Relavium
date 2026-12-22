@@ -272,7 +272,7 @@ const DONE_LEGEND = 'Enter / Esc close';
 const NATIVE = { nativePrompt: true } as const;
 const NOTES =
   'the body behind the popup: the empty, keyed landing; the flow is the product’s own run function on the channel the Home wires, over scripted ports, its guards passed by moving the process clock on';
-const BELOW = /too small for this popup/iu;
+const BELOW = /Enlarge to 80[x×]24/iu;
 
 /** One cell of this fixture: the common parts of an entry are written once. */
 function stepSurface(

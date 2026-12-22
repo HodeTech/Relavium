@@ -1,3 +1,4 @@
+import { createChatNameStore } from './chat-name-store.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -133,6 +134,35 @@ it('exhausts indexed tied-key pages with two queries per page and qualified summ
       if (index > 0) expect(plan.join('\n')).toMatch(/SEARCH.*idx_agent_sessions_updated/);
     }
     expect(JSON.stringify(summaries)).not.toContain('context-not-in-discovery');
+
+    queries.length = 0;
+    const ids: string[] = [];
+    visitSessionSummaries(observed, {
+      start: (count) => expect(count).toBe(596),
+      row: (summary, usage) => {
+        ids.push(summary.id);
+        if (summary.id === '0000')
+          expect(usage).toEqual([
+            {
+              isLegacy: false,
+              inputTokens: 2,
+              outputTokens: 4,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+              costMicrocents: 17,
+              conservativeMicrocents: 0,
+              callCount: 2,
+              unpricedCalls: 1,
+            },
+          ]);
+        else expect(usage).toEqual([]);
+      },
+    });
+    expect(ids).toEqual(summaries.map((row) => row.id));
+    const interactive = queries.filter((query) => /^select\b/.test(query.sql));
+    expect(interactive).toHaveLength(7); // one count, two reads per page
+    for (const query of interactive)
+      expect(query.sql).not.toMatch(/context_json|agent_snapshot|session_messages|"model"/);
   } finally {
     client.sqlite.close();
   }
@@ -156,9 +186,15 @@ it('keeps every page, known sum and coverage in one WAL snapshot while another c
       const tail = store.loadSession('0000');
       if (tail === undefined) throw new Error('missing tail owner');
       price(on, '0000', 29);
+      createChatNameStore(on.db).rename({
+        id: tail.id,
+        workingDir: tail.context.workingDir,
+        expectedRevision: 0,
+        verify: () => true,
+        name: { value: 'concurrent-title', comparison: 'concurrent-title' },
+      });
       store.updateSession({
         ...tail,
-        title: 'concurrent-title',
         updatedAt: '2026-10-11T01:00:00.000Z',
       });
       createSessionUsageStore(on.db).createFreshSession({

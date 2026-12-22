@@ -166,16 +166,13 @@ const EXPECTED = {
   },
 } satisfies Record<keyof OverlayFlags, Gates>;
 
-/** No work in flight, so the paste gate sees only the overlay half. */
-const WORK_CLEAR = { running: false, shellBusy: false, submitBusy: false } as const;
-
 const LANDING = { columns: 80, rows: 24 } as const;
 
 /** Every gate, asked of the module's selectors. */
 function observed(flags: OverlayFlags): Gates {
   return {
     screenSlot: screenSlotBlocked(flags),
-    pasteBlocked: !pasteIsEditable({ ...WORK_CLEAR, ...pasteFlagsFrom(flags) }),
+    pasteBlocked: !pasteIsEditable(pasteFlagsFrom(flags)),
     scrollKeys: scrollKeysBlocked(flags),
     pointer: pointerBlocked(flags),
     mouseReleased: !mouseCapturedFrom(flags),
@@ -297,9 +294,8 @@ describe('the paste half of the record feeds the shared paste gate', () => {
     });
   });
 
-  it('is exactly the overlay half of `PasteEditableFlags`: the work flags stay the host’s', () => {
-    const half: Omit<PasteEditableFlags, 'running' | 'shellBusy' | 'submitBusy'> =
-      pasteFlagsFrom(NO_OVERLAYS);
+  it('projects every gate for the editable composer', () => {
+    const half: PasteEditableFlags = pasteFlagsFrom(NO_OVERLAYS);
     expect(Object.keys(half).sort()).toEqual(
       ['approvalPending', 'mentionOpen', 'paletteOpen', 'searchOpen'].sort(),
     );
@@ -372,9 +368,7 @@ describe('the cards, read from a chat store', () => {
     );
     const cards = cardFlagsFrom(store.getSnapshot());
     expect(cards).toMatchObject({ approval: true, review: true });
-    expect(
-      pasteIsEditable({ ...WORK_CLEAR, ...pasteFlagsFrom({ ...NO_OVERLAYS, ...cards }) }),
-    ).toBe(false);
+    expect(pasteIsEditable(pasteFlagsFrom({ ...NO_OVERLAYS, ...cards }))).toBe(false);
     store.answerApproval({ outcome: 'reject' });
     await expect(pending).resolves.toEqual({ outcome: 'reject' });
   });
@@ -465,10 +459,11 @@ const CUSTODY_SITES: Readonly<Record<string, readonly ('record' | 'relay' | 'pop
     'record',
     'popup-own',
     'relay',
+    'relay', // draft or queue discard
     'relay',
   ],
   // the approval card, the question card, the checkpoint card; the popup's own
-  'render/tui/chat-ink.tsx': ['popup-own', 'record', 'record', 'record', 'record'],
+  'render/tui/chat-ink.tsx': ['popup-own', 'record', 'record', 'record', 'record', 'record'],
 };
 
 /** The initializer text of every `hasCustody` / `reviewCustody` property or JSX attribute in `file`, in source order. */
@@ -519,7 +514,7 @@ describe('every custody predicate of the hosts derives from the record (a list w
   it('the stand-alone chat’s `acceptsInput`, which its card sites read, is the record’s custody', () => {
     const text = readFileSync(new URL('./chat-ink.tsx', import.meta.url), 'utf8');
     expect(text).toMatch(
-      /const acceptsInput = \(\): boolean =>\s+props\.inputEnabled\?\.\(\) !== false && holdsCustody\(liveOverlays\(\)\);/u,
+      /const acceptsInput = \(\): boolean =>\s+!closing\.current && props\.inputEnabled\?\.\(\) !== false && holdsCustody\(liveOverlays\(\)\);/u,
     );
   });
 

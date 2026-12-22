@@ -1,3 +1,7 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { createCliInvocation } from '../process/invocation.js';
+import { InvocationWorkOwner } from '../process/invocation-work-owner.js';
+import { attemptClipboardWrite, copyToClipboard } from '../render/clipboard.js';
 import { describe, expect, it, vi } from 'vitest';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { SessionControlWrites } from './session-control-writes.js';
@@ -49,3 +53,34 @@ describe('captured session control delivery', () => {
     expect(f.registry.budget.deadline()).toBe(3000);
   });
 });
+
+recordingCase(
+  'counts one acknowledged copy failure through both session and clipboard owners',
+  async () => {
+    const invocation = createCliInvocation({ setExitCode: () => {}, exit: () => {} });
+    const owner = new InvocationWorkOwner(
+      invocation,
+      { kind: 'session', surface: 'home' },
+      { cancel: () => {}, cleanup: () => Promise.resolve() },
+    );
+    const controls = new SessionControlWrites({
+      invocation,
+      write: () => Promise.reject(new CliError('output_unavailable', '')),
+      failure: owner.cleanupUncertain,
+    });
+    await verifyRecording(
+      ['output_failed'],
+      async () => {
+        expect(
+          await attemptClipboardWrite(
+            (text) => copyToClipboard({ env: {}, writeControl: controls.write }, text),
+            'PRIVATE_SELECTION',
+          ),
+        ).toEqual({ kind: 'failed' });
+        await controls.close();
+        void owner.close(); // A failed delivery deliberately withholds retirement.
+      },
+      invocation.diagnostics,
+    );
+  },
+);

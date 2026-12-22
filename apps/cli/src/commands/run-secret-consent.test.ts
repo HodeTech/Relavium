@@ -72,7 +72,7 @@ function fixture() {
   const capture = captureIo();
   // Deliberately stale prompt-facing metadata: a real successful pipe read must override it. A
   // normally projected non-TTY io alone would not witness removal of the consumed-stdin policy.
-  const io = { ...capture.io, stdinIsTty: true, stdoutIsTty: true, env: {} };
+  const io = { ...capture.io, stdinIsTty: true, stdoutIsTty: true, env: { TERM: 'xterm' } };
   const startMcpClient = vi.fn(() => realStartMcpClient([]));
   const providers = scriptedResolver([textTurn('finished')]);
   const gate = vi.spyOn(consent, 'createConsentGate'); // call through to the actual consent decision
@@ -145,6 +145,14 @@ describe('consumed run stdin uses the actual MCP consent gate', () => {
 
   it('still offers the existing consent prompt on an ordinary interactive invocation', async () => {
     const f = fixture();
+    await expect(
+      runCommand(
+        { workflow: workflow(), input: [], allowMcpStdio: [] },
+        { ...f.deps, io: { ...f.deps.io, env: { TERM: 'dumb' } } },
+      ),
+    ).rejects.toMatchObject({ code: 'invalid_invocation' });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(f.capture.err()).toMatch(/v1:[a-f0-9]{64}/);
     await expect(
       runCommand({ workflow: workflow(), input: [], allowMcpStdio: [] }, f.deps),
     ).rejects.toMatchObject({ code: 'invalid_invocation' });

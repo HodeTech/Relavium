@@ -152,9 +152,11 @@ async function finish(
 function instructionResultText(result: PublishInstructionInit | 'skipped'): string {
   switch (result) {
     case 'saved':
-      return 'Created AGENTS.md. Relavium reads it from your next chat, as advice. It was approved when you created it.';
-    case 'session_only':
-      return 'Created AGENTS.md. Its approval could not be saved, so the next chat will ask.';
+      return 'Created and approved AGENTS.md as advice. In chat, withdraw in /context with [t].';
+    case 'full':
+      return 'Created AGENTS.md. The approval log is full. In chat, check /context.';
+    case 'unconfirmed':
+      return 'Created AGENTS.md. Approval unconfirmed. In chat, check /context.';
     case 'exists':
       return 'AGENTS.md already exists, so nothing was written to it.';
     case 'changed':

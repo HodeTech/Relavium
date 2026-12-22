@@ -1,3 +1,4 @@
+import { assignmentWords } from '../chat/assignment-support.js';
 /**
  * The `/agent` popup ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §1,
  * [MVP-11 §4.4](../../../../docs/roadmap/phases/mvp-11.md#44-reports-and-settings-as-popups)): the agent the CURRENT chat is bound to, read-only,
@@ -103,6 +104,7 @@ export function agentReportLines(view: BoundAgentView): readonly string[] {
       detail.temperature === undefined ? NOT_SET : String(detail.temperature),
     ),
     ...field('Reasoning effort', effortText(scrubbed)),
+    ...(scrubbed.assignments ? field('Assignments', assignmentWords(scrubbed.assignments)) : []),
     ...toolsField(scrubbed),
     ...field('System prompt', detail.promptHead === '' ? EMPTY_PROMPT : detail.promptHead),
   ];

@@ -18,6 +18,9 @@ critical path, and the cross-phase invariants that hold across every phase.
 
 - **[current.md](current.md)** — what is active **right now** and the immediate
   next concrete actions. Read this first to know where the project actually stands.
+- **[Public repository and open source review](phases/open-source-review.md)**
+  covers continued visibility, rights, external contributions and the
+  separate decision to recommend or publish a CLI package.
 - **[phases/](phases/)** — one file per phase; each is a self-contained unit of
   work with an H1, a `> Status:` line, a goal, scope (in / explicitly out), an
   ordered work breakdown with per-workstream acceptance, in-phase milestones,
@@ -39,27 +42,30 @@ critical path, and the cross-phase invariants that hold across every phase.
   ([product-constraints.md](../product-constraints.md)).
 - **Product Phase 2 (managed inference + cloud)** — optional, opt-in capabilities
   added *alongside*, never replacing, the local-first BYOK surfaces. It spans **build
-  phases 5 → 6**, every part marked explicitly as Product Phase 2, and is hard-gated
+  phases 5 → 6**. Real Managed integration and cloud execution remain hard-gated
   on all of Product Phase 1 being shipped and battle-tested by real users
   ([ADR-0008](../decisions/0008-local-first-phase-1-cloud-phase-2.md)). Per the
   **Option-B** decision ([ADR-0012](../decisions/0012-managed-inference-dual-mode.md)),
   Product Phase 2 is split so that **managed inference (build phase 5) ships first,
   decoupled from and ahead of cloud execution (build phase 6)**:
-  - **Build phase 5 — managed inference** is the revenue beachhead: a **thin
-    gateway** where the engine stays **local** and only LLM egress is proxied through
-    Relavium's gateway behind a new `ManagedGatewayProvider`. It is additionally
-    gated on the **R1 precondition** (provider-ToS confirmation + a merchant-of-record
-    + DPA/KVKK/GDPR posture).
-  - **Build phase 6 — cloud execution + web portal** is the heavy plane: cloud
-    workers running the engine server-side, the control-plane portal, team/RBAC, and
-    enterprise. It is sequenced after — and does **not** block — managed inference.
+  - **Build phase 5 — managed inference** keeps the engine local. The
+    [client plan](phases/phase-5-managed-inference.md) owns Relavium work.
+    [ADR-0252](../decisions/0252-allow-isolated-managed-development.md) allows isolated work in parallel
+    with Product Phase 1. The [review summary](phases/phase-5-managed-inference.md#review-evidence)
+    distinguishes the requirements for isolated work, integration
+    and release. [ADR-0251](../decisions/0251-align-managed-clients-and-account-ownership.md)
+    proposes how Relavium, Portal and Catalog would divide responsibilities.
+  - **Build phase 6 — cloud execution** adds server-side workers and
+    integrates with the control plane. It follows Managed inference.
+    [Ownership review](phases/phase-6-cloud-execution-portal.md#ownership-review)
+    covers all workstreams and M7 before implementation.
 
   Throughout Product Phase 2, **BYOK stays first-class**: managed never deprecates
   BYOK, and no mode crosses silently
   ([ADR-0012](../decisions/0012-managed-inference-dual-mode.md)).
 
-Milestones are **phase-relative**, never calendar dates. A phase begins only when
-the prior phase's exit gate passes.
+Milestones are **phase-relative**, never calendar dates. The isolated work
+allowed by ADR-0252 leaves the release order unchanged.
 
 ### Engine-first build order
 
@@ -80,8 +86,8 @@ introduced. The two Product Phase 2 steps both sit behind the **same immovable
 
 ## Phase dependency graph
 
-The graph shows the strictly sequential engine-first critical path through Product
-Phase 1, then the hard gate into Product Phase 2 — where, per **Option B**
+The graph shows the engine-first critical path through Product Phase 1
+and the gates for real integration. Under **Option B**
 ([ADR-0012](../decisions/0012-managed-inference-dual-mode.md)), **managed inference
 (Phase 5) is the first Phase-2 deliverable, decoupled from and ahead of cloud
 execution (Phase 6)**.
@@ -103,10 +109,10 @@ flowchart LR
     end
     subgraph P2C["Product Phase 2 — managed inference + cloud (optional, additive)"]
         direction LR
-        P5["Phase 5<br/>managed inference<br/>(thin gateway · engine local)<br/>REVENUE BEACHHEAD · FIRST"]
+        P5["Phase 5<br/>Managed clients · local engine<br/>isolated work allowed in Phase 1 (ADR-0252)"]
         P6["Phase 6<br/>cloud execution + portal<br/>(engine server-side)"]
     end
-    P4 -. "hard gate:<br/>P1 shipped + battle-tested<br/>(ADR-0008)" .-> P5
+    P4 -. "real integration only<br/>P1 field use + R1 + P00-07 approval" .-> P5
     P4 -. "hard gate (ADR-0008)" .-> P6
     P5 -. "decoupled — P6 does NOT depend on P5<br/>(Option B · ADR-0012)" .-> P6
 
@@ -116,8 +122,10 @@ flowchart LR
     class P5 rev;
 ```
 
-Both Phase 5 and Phase 6 hard-gate on Product Phase 1; Phase 5 additionally gates on
-the **R1 precondition** (provider ToS + merchant-of-record + DPA/KVKK/GDPR). The
+Product Phase 1 must ship and see field use before real Phase 5 integration
+or Phase 6. [P00-07](phases/phase-5-managed-inference.md#p00-07-real-integration)
+also requires R1 for each provider, merchant and processing controls,
+reconciled decisions and explicit owner approval. The
 dotted P5→P6 edge is **sequencing, not a dependency** — cloud execution does not
 require managed inference, and managed inference ships without the cloud plane.
 
@@ -139,8 +147,8 @@ contract and a green CI gate.
 | **2.6.5 — complete** | Core reliability remediation interlude — restore the guarantees of existing execution surfaces before the next remediation wave. | Between Waves 1 and 2 of the joint 2.5.5/2.6 execution order; see [current.md](current.md) | Complete with approved deferrals, PR #92 (2026-10-11): all seven exit criteria met, 49/51 items closed; approved residuals retain their triggers in the phase file and deferred register. | [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md) |
 | **3** | Ship the Tauri v2 desktop **agent-management center**: ReactFlow canvas, live run monitoring, local SQLite history, OS keychain — offline, no account. **NOT an IDE** ([ADR-0007](../decisions/0007-desktop-is-not-an-ide.md)). | Phase 2.6 | Signed builds on macOS/Windows/Linux launch to a working agent center; build + run a 3-node workflow on the canvas with live streaming and per-node cost — all offline; SQLite history supports trace/Gantt/replay/retry-from-node; gates pause/resume; no secret crosses into the WebView; ADR-0010 perf gate passes; per-platform Playwright e2e green. | [phases/phase-3-desktop.md](phases/phase-3-desktop.md) |
 | **4** | Ship the standalone VS Code extension that **bundles `@relavium/core` in-process**: right-click run, sidebar + status-bar monitor, human-gate webview — with **no desktop app required**. Closes Product Phase 1. | Phase 3 | With only the extension installed: right-click a file → pick a workflow → watch streaming in the sidebar/status bar → approve a gate in a webview → run completes; same canonical events + same local SQLite history as CLI/desktop; keys only in `SecretStorage`; import-zone check passes; `relavium.relavium` published and installs on macOS/Windows/Linux. | [phases/phase-4-vscode.md](phases/phase-4-vscode.md) |
-| **5** | **Product Phase 2 — managed inference (the first Phase-2 deliverable, Option B).** The opt-in `managed` execution mode: the engine stays **local**, only LLM egress is proxied through Relavium's gateway behind a new `ManagedGatewayProvider`, calling providers with Relavium's own keys and selling metered usage. Accounts/device-flow auth, key vault + pools, real-time metering (reserve→settle, UNIQUE `request_id`), quota/budget caps, merchant-of-record billing (prepaid + overage), cheap-default routing, abuse controls, no-prompt-logging, usage dashboard. **BYOK stays first-class.** | All of Phase 1 (0–4), shipped + battle-tested ([ADR-0008](../decisions/0008-local-first-phase-1-cloud-phase-2.md)); **plus R1**: provider-ToS confirmation + merchant-of-record + DPA/KVKK/GDPR ([ADR-0012](../decisions/0012-managed-inference-dual-mode.md)) | R1 gate met; a user logs in via device flow, **explicitly** opts into managed, and a workflow runs in `managed` mode with the engine still local and only egress proxied (no silent mode crossing); `ManagedGatewayProvider` is behind the unchanged seam (engine/types untouched); metering is idempotent (UNIQUE `request_id`) + nightly-reconciled; quota/hard-cap + merchant-of-record billing fire; no prompt logging by default; **BYOK unchanged and first-class.** | [phases/phase-5-managed-inference.md](phases/phase-5-managed-inference.md) |
-| **6** | **Product Phase 2 — cloud execution + web portal (decoupled from, sequenced after Phase 5).** Optional cloud **execution** (BullMQ/Redis/Postgres) + the web portal (usage/quota/license/enterprise), with a **transparent local→cloud switch** behind the engine's `ExecutionHost` interface, so the *same* `@relavium/core` runs in both modes with no fork; BYOK-cloud mode and team/RBAC/enterprise. | All of Phase 1 (0–4), shipped + battle-tested ([ADR-0008](../decisions/0008-local-first-phase-1-cloud-phase-2.md)); **does not depend on Phase 5** ([ADR-0012](../decisions/0012-managed-inference-dual-mode.md)) | A team runs a workflow in the cloud, shares a run-replay URL, and approves a gate via an email link — same engine, no fork (mode flag via `ExecutionHost`); SSE delivers canonical events with lossless reconnection; multi-tenancy is provably isolated and the four-key-leak security audit passes; quota enforcement fires; transcripts are never synced; **all Phase 1 surfaces still run fully locally with no account, unchanged.** | [phases/phase-6-cloud-execution-portal.md](phases/phase-6-cloud-execution-portal.md) |
+| **5** | **Product Phase 2 — Managed inference clients.** Device approval, official model selection, the local gateway adapter, usage and consent across supported hosts. | [Isolated development](../decisions/0252-allow-isolated-managed-development.md) under P00-08. Real integration under P00-07 requires [Product Phase 1](../decisions/0008-local-first-phase-1-cloud-phase-2.md) shipped and field-tested plus [R1 and all other review conditions](phases/phase-5-managed-inference.md#p00-07-real-integration). | Installed-client evidence shows explicit selection, local execution, safe interruption and intact BYOK. Record joint release approval separately. | [Client work](phases/phase-5-managed-inference.md) |
+| **6** | **Product Phase 2 — cloud execution and control-plane integration.** Share the engine and consume approved accounts, permissions and usage contracts. | Product Phase 1 shipped and field-tested under [ADR-0008](../decisions/0008-local-first-phase-1-cloud-phase-2.md). Resolve [ownership](phases/phase-6-cloud-execution-portal.md#ownership-review) at R5-00 and in a separate cloud proposal. | Verify replay, triggers and gate decisions, tenant isolation, usage reconciliation, security review and account-free local operation. | [Phase 6](phases/phase-6-cloud-execution-portal.md) |
 
 ## Global milestone spine
 
@@ -158,8 +166,8 @@ to that phase's work breakdown).
 | **M2.5.5** | **Hardening & remediation review closed** — the 373-finding 2026-07-19 full-project review's verified defects against the Phase 0–2.5 codebase (and the merged 2.6.C/2.6.F slices) are resolved or explicitly re-deferred; the three CRITICAL findings (an unredacted tool-approval preview, a non-atomic chat-turn persister write, unsanitized `relavium run` terminal output) are closed. Runs **concurrently with Phase 2.6** — not a gate on M4/Phase 3, and not itself gated by any 2.6 workstream. | 1 | Phase 2.5.5 · 2.5.5.A–2.5.5.I |
 | **M4** | **Desktop agent-management center** — a signed, offline, no-account Tauri v2 app: ReactFlow canvas with all node types, live execution theater, gate overlay, local SQLite history (trace/Gantt/replay/retry-from-node), OS keychain; ADR-0010 perf gate + per-platform e2e green. | 1 | Phase 3 · 3.K (packaging), 3.L (e2e + perf gate), 3.P (sign-off) |
 | **M5** | **Product Phase 1 complete** — the standalone VS Code extension is shipped to the Marketplace: right-click run, live monitoring, human-gate webview, **no desktop app required**, same engine + events + SQLite history as the other surfaces. | 1 | Phase 4 · 4.E (right-click run), 4.H (gate webview), 4.K (Marketplace publish) |
-| **M6** | **Managed inference shipped (the first Phase-2 deliverable, Option B)** — the opt-in `managed` execution mode behind the unchanged `LLMProvider` seam: the engine stays **local** and only LLM egress is proxied through Relavium's gateway (`ManagedGatewayProvider`); accounts + device-flow auth, key vault + pools, idempotent real-time metering (reserve→settle, UNIQUE `request_id`) + nightly reconciliation, quota/hard-cap + per-day budget, merchant-of-record billing (prepaid + overage), cheap-default routing, abuse controls + kill switch, no-prompt-logging, usage dashboard. R1 (provider-ToS + merchant-of-record + DPA/KVKK/GDPR) cleared; **BYOK unchanged and first-class, no silent mode crossing.** | **2** | Phase 5 · 5.C (gateway + `ManagedGatewayProvider`), 5.E (metering), 5.K (launch) |
-| **M7** | **Cloud execution + portal shipped** — cloud execution + the control-plane portal with a transparent local→cloud switch (one engine, no fork): accounts + multi-tenancy, lossless SSE, triggers + gate notifications, quota enforcement, enterprise (SSO/RBAC/audit); the multi-tenant security audit passes and Phase 1 local-first is regression-green. Decoupled from and sequenced after M6. | **2** | Phase 6 · 6.G (auth + tenancy), 6.J (portal), 6.K (enterprise) |
+| **M6** | **Managed inference shipped.** The installed client can opt into Managed with local execution. BYOK stays independent. Under the proposed split, Portal would coordinate joint approval. | **2** | [Phase 5 client exit](phases/phase-5-managed-inference.md#milestones-and-exit) and a separate joint release decision |
+| **M7** | **Joint cloud release after M6.** Relavium supplies client and engine parity evidence. The approved execution and control-plane owners supply dispatch, replay, permissions, account and audit evidence. | **2** | [Phase 6](phases/phase-6-cloud-execution-portal.md#milestones) · 6.A–6.L and product owner approval |
 
 ## Critical path
 
@@ -184,7 +192,8 @@ flowchart LR
     M2 --> M3(("M3<br/>CLI harness"))
     M3 --> M4(("M4<br/>desktop"))
     M4 --> M5(("M5<br/>VS Code<br/>= P1 done"))
-    M5 -. "hard gate (ADR-0008)<br/>+ R1 precondition" .-> M6(("M6<br/>managed inference<br/>FIRST · engine local"))
+    M5 -. "P00-07 for real integration<br/>separate release approval" .-> M6(("M6<br/>Managed clients shipped<br/>local engine"))
+    Sim["ADR-0252 · Phase 5 simulations during Product Phase 1<br/>no integration or release authority"]
     M5 -. "hard gate (ADR-0008)" .-> M7(("M7<br/>cloud + portal"))
     M6 -. "decoupled — sequencing,<br/>not a dependency (ADR-0012)" .-> M7
 

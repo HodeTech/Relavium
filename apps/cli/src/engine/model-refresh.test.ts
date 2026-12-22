@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -9,7 +10,7 @@ import {
   type DbClient,
 } from '@relavium/db';
 import type { LlmProvider, ModelListing, BuiltInProviderId } from '@relavium/llm';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CliError } from '../process/cli-error.js';
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
@@ -99,6 +100,44 @@ describe('createModelRefreshService', () => {
     return { svc, providerStore, catalogStore };
   }
 
+  it('does not refresh a provider whose freshness could not be read', async () => {
+    const resolver = stubResolver({ adapters: {}, keys: { anthropic: SECRET_KEY } });
+    const { svc, providerStore } = service(resolver, ['anthropic']);
+    const read = vi.spyOn(providerStore, 'get').mockImplementation(() => {
+      throw new Error('unreadable');
+    });
+    await expect(svc.refreshIfStale()).rejects.toThrow('unreadable');
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it('still refreshes a stale sibling when an optional freshness read fails', async () => {
+    const resolver = stubResolver({
+      adapters: {
+        openai: stubProvider('openai', () => Promise.resolve([listing('gpt-x', 100)])),
+      },
+      keys: { anthropic: SECRET_KEY, openai: SECRET_KEY },
+    });
+    const { svc, providerStore } = service(resolver, ['anthropic', 'openai']);
+    vi.spyOn(providerStore, 'get').mockImplementationOnce(() => {
+      throw new Error('unreadable');
+    });
+    expect((await svc.refreshIfStale())?.providers).toMatchObject([
+      { provider: 'openai', status: 'refreshed' },
+    ]);
+  });
+
+  recordingCase('counts an account list failure once', async () => {
+    await verifyRecording(['discovery_failed'], async () => {
+      const resolver = stubResolver({
+        adapters: {
+          anthropic: stubProvider('anthropic', () => Promise.reject(new Error('PRIVATE_REPLY'))),
+        },
+        keys: { anthropic: SECRET_KEY },
+      });
+      const { svc } = service(resolver, ['anthropic']);
+      await svc.refresh();
+    });
+  });
   it('isolates a per-provider failure — one provider throws, the others still refresh', async () => {
     const resolver = stubResolver({
       adapters: {

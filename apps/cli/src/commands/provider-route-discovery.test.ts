@@ -33,6 +33,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { loadResolvedConfig } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
 import { projectModelKey, readProjectModelDefault } from '../config/project-model-default.js';
+import * as metadata from '../engine/tool-host/fs-native-metadata.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { createModelCatalogPort } from '../engine/model-catalog-port.js';
 import { readReviewedModelChoices } from '../engine/reviewed-model-catalog-view.js';
@@ -300,7 +301,35 @@ allow_operations = ["bind", "discover"]
         code: 0,
         result: { model: 'Lab/Manual-Case' },
       });
+      async function checkProgress(id: string, approved: boolean) {
+        const captured = captureIo({
+          TERM: 'xterm',
+          RELAVIUM_PROVIDER_LOCAL_FIXTURE_API_KEY: ambient,
+        });
+        const code = await executeLazyCommand(
+          id,
+          { positionals: [provider], options },
+          {
+            io: { ...captured.io, stdinIsTty: true, stdoutIsTty: true },
+            global: {
+              cwd: workspace,
+              json: false,
+              color: false,
+              configPath: undefined,
+              verbosity: 'normal',
+            },
+          },
+        );
+        expect(code).toBe(approved ? 0 : 2);
+        expect(captured.err()).toBe(
+          approved
+            ? 'Checking available models with connected providers...\n'
+            : 'Review the route with relavium provider rebind.\n',
+        );
+        expect(captured.out()).not.toContain(ambient);
+      }
       expect(await run('provider.import', file)).toMatchObject({ code: 0 });
+      await checkProgress('provider.refresh', false);
       expect(await run('provider.refresh', provider, options)).toMatchObject({
         code: 2,
         result: { reason: 'route_not_approved' },
@@ -555,12 +584,58 @@ allow_operations = ["bind", "discover"]
         code: 0,
         result: { status: 'ok', source: 'operator', unit: 'USD', revision: 1 },
       });
-      expect(
-        await enter('models.default', {
-          positionals: [qualified],
-          options: { route: 'default', scope: 'project' },
-        }),
-      ).toMatchObject({ code: 0 });
+      // A fresh process cannot depend on pricing, binding or discovery having loaded
+      // the macOS adapter. The synchronous permission read must follow preparation.
+      const unavailable = vi
+        .spyOn(metadata, 'checkedPermissionStateSync')
+        .mockImplementation(() => {
+          throw new Error('Unavailable native metadata');
+        });
+      try {
+        for (const scope of ['user', 'project']) {
+          expect(
+            await enter('models.default', {
+              positionals: [qualified],
+              options: { route: 'default', scope },
+            }),
+          ).toMatchObject({ code: 2 });
+        }
+        expect(unavailable).toHaveBeenCalled();
+      } finally {
+        unavailable.mockRestore();
+      }
+      const prepare = metadata.preparePermissionState;
+      const preparation = vi.spyOn(metadata, 'preparePermissionState');
+      const permissionRead = vi.spyOn(metadata, 'checkedPermissionStateSync');
+      try {
+        for (const scope of ['user', 'project']) {
+          permissionRead.mockClear();
+          preparation.mockClear();
+          let release = () => {};
+          const ready = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          preparation.mockImplementationOnce(async () => {
+            await ready;
+            await prepare();
+          });
+          const save = enter('models.default', {
+            positionals: [qualified],
+            options: { route: 'default', scope },
+          });
+          try {
+            await vi.waitFor(() => expect(preparation).toHaveBeenCalled());
+            expect(permissionRead).not.toHaveBeenCalled();
+          } finally {
+            release();
+          }
+          expect(await save).toMatchObject({ code: 0 });
+          expect(permissionRead).toHaveBeenCalled();
+        }
+      } finally {
+        preparation.mockRestore();
+        permissionRead.mockRestore();
+      }
       const preferencesReader = openReadOnlyClient(join(directory, 'history.db'));
       try {
         const saved = createModelPickerPreferenceStore(preferencesReader.db);
@@ -1262,12 +1337,35 @@ unpriced_grant = { model = "${model}", max_input_tokens = 1024, max_output_token
       if (retiringUnpriced === undefined) throw new Error('No adapter for the unpriced route.');
       const retirementChain = new FallbackChain(
         [{ provider: retiringUnpriced, model, maxAttempts: 1 }],
-        { keyFor: resolver.keyFor, costTracker: tracker, sleep: () => Promise.resolve() },
+        {
+          keyFor: resolver.keyFor,
+          costTracker: tracker,
+          sleep: () => Promise.resolve(),
+          scopedSpendOwner: {
+            kind: 'run',
+            id: 'inline-test',
+            inlineSessionId: 'parent',
+            runNodeId: 'review',
+            runStartedAt: beforeRetirement,
+          },
+        },
       );
       await expect(retirementChain.generate(req)).rejects.toMatchObject({
         llmError: { code: 'model_retired' },
       });
       expect(requests).toHaveLength(11);
+      const grants = openReadOnlyClient(join(directory, 'history.db'));
+      try {
+        expect(
+          grants.sqlite
+            .prepare(
+              "SELECT parent_session_scope_sha256 AS parent FROM route_unpriced_grants WHERE status='released'",
+            )
+            .all(),
+        ).toContainEqual({ parent: spendOwnerSha256({ kind: 'session', id: 'parent' }) });
+      } finally {
+        grants.sqlite.close();
+      }
       // The same grant remains usable because the refused call never dispatched.
       writeFileSync(workflowFile, approvalWorkflow.replace(/^ {2}budget:.*\n/mu, ''));
       const first = await enter('run', { positionals: [workflowFile], options: {} });
@@ -1480,6 +1578,8 @@ allow_operations = ["bind", "generate"]
       } finally {
         catalogDb.sqlite.close();
       }
+      await checkProgress('provider.test', true);
+      await checkProgress('provider.refresh', true);
       const beforeLifecycleChange = admitProviderRoute({
         provider,
         route: 'default',

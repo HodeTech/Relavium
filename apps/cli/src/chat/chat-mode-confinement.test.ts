@@ -261,3 +261,70 @@ describe.skipIf(!posix)('confinement in auto', () => {
     expect(enqueue.mock.calls[1]?.[0]).toMatchObject({ scope: 'auto_pass' });
   });
 });
+
+describe.skipIf(!posix)('stricter command preferences', () => {
+  function scoped(
+    argv: readonly string[],
+    isolation: NonNullable<ToolApprovalRequest['preparedCommand']>['isolation'],
+  ): ToolApprovalRequest {
+    return {
+      ...request(argv),
+      preparedCommand: {
+        cwd: '/work',
+        executableTrusted: true,
+        operands: 'admitted',
+        ...(isolation ? { isolation } : {}),
+      },
+    };
+  }
+  it('does not accept Auto or verify family approval as local access', async () => {
+    const rig = setup();
+    rig.prompt.mockResolvedValue({ outcome: 'approve', scope: 'always' });
+    const local = scoped(VERIFY, { route: 'local', binding: 'one' });
+    await expect(rig.confirm(local)).resolves.toMatchObject({
+      commandDisposition: { kind: 'release', localReview: 'one' },
+    });
+    // A cancelled dispatch or a failed recheck never commits the proposed grant.
+    const approved = await rig.confirm(local);
+    expect(rig.prompt).toHaveBeenCalledTimes(2);
+    expect(rig.prompt.mock.calls[0]?.[5]?.why).toBe('protected_local');
+    if (approved.outcome !== 'approve') throw new Error('Expected approval.');
+    approved.onDispatchSucceeded?.();
+    await rig.confirm(local);
+    expect(rig.prompt).toHaveBeenCalledTimes(2);
+    await rig.confirm(scoped(VERIFY, { route: 'local', binding: 'two' }));
+    expect(rig.prompt).toHaveBeenCalledTimes(3);
+    await expect(rig.confirm(scoped(VERIFY, { route: 'blocked' }))).resolves.toMatchObject({
+      outcome: 'reject',
+      isolationBlocked: true,
+    });
+  });
+  it('distinguishes an unavailable program from missing isolation', async () => {
+    const rig = setup();
+    await expect(
+      rig.confirm(scoped(VERIFY, { route: 'blocked', inspection: true })),
+    ).resolves.toMatchObject({ outcome: 'reject', isolationBlocked: 'inspection' });
+    expect(rig.notify).toHaveBeenCalledWith(
+      'Not started. Check the program installation and working directory.',
+    );
+  });
+  it('never offers a local retry on a profile failure', async () => {
+    const node = scoped(['node', '--test', '--experimental-test-isolation=none'], {
+      route: 'node',
+    });
+    const rig = setup({ kind: 'off' });
+    await expect(rig.confirm(node)).resolves.toMatchObject({
+      outcome: 'reject',
+      isolationBlocked: true,
+    });
+    const requiredProject = setup({ kind: 'off' }, undefined, undefined, true);
+    await expect(requiredProject.confirm(node)).resolves.toMatchObject({
+      outcome: 'reject',
+      reason: 'Current-project confinement is required.',
+      isolationBlocked: true,
+    });
+    expect(requiredProject.notify).toHaveBeenCalledOnce();
+    const ready = setup({ ...ACTIVE, nodeTestsOnly: true, nodeTestExecution: '22' });
+    expect(required(await ready.confirm(node))).toEqual({ kind: 'require' });
+  });
+});

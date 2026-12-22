@@ -17,6 +17,7 @@
  */
 
 import { chordOf, reduceChordKey } from '../render/tui/chord-guard.js';
+import { plainFormInForce } from '../render/tui/glyphs.js';
 import {
   exitKey,
   legend,
@@ -89,6 +90,7 @@ export interface PopupStep {
   readonly integerEntry?: true | undefined;
   /** A bounded text entry uses the text line and discards its draft on Esc. */
   readonly textEntry?: true | undefined;
+  readonly exactPaste?: true | undefined;
   /** A visible label for an input serving as a field. */
   readonly entryLabel?: string | undefined;
   /** A text-entry display projection. The edit value remains available to validation. */
@@ -137,6 +139,8 @@ export interface PopupStep {
         /** For an Enter line, the specific control that arms it when the report has other controls. */
         readonly armedBy?: string | readonly string[] | undefined;
         readonly deny?: string | undefined;
+        /** Require a fresh review if the terminal changes size while this line is armed. */
+        readonly disarmOnResize?: true;
       }
     | undefined;
   /** A report is reviewed on this step before its confirmation is armed. */
@@ -230,6 +234,8 @@ export interface PopupFrame {
 
 /** The `ink` `Key` fields the popup reads (a structural subset, so a test needs no ink import). */
 export interface PopupKey {
+  readonly super?: boolean;
+  readonly hyper?: boolean;
   readonly upArrow?: boolean;
   readonly downArrow?: boolean;
   /** The wheel's own buttons, parsed by the host that owns the screen, never `ink` key flags. */
@@ -391,6 +397,8 @@ export function enterStep(frame: PopupFrame, stepIndex: number): PopupFrame {
 }
 
 export interface PopupNumericEntry {
+  /** Keep a completed path editable at its end. */
+  readonly append?: true;
   readonly value: string;
   /** The integer adjustment bounds; absent for a text-entry amount that is validated when it is answered. */
   readonly min?: number;
@@ -406,7 +414,7 @@ export function withEntry(frame: PopupFrame, index: number, entry: PopupNumericE
         ? {
             ...state,
             filter: entry.value.slice(0, limit),
-            replaceEntry: true,
+            replaceEntry: entry.append ? undefined : true,
             ...(entry.min === undefined || entry.max === undefined
               ? {}
               : { entryBounds: { min: entry.min, max: entry.max } }),
@@ -656,6 +664,49 @@ function plainEnter(key: PopupKey): boolean {
 function deleteControlOf(key: PopupKey, step: PopupStep): PopupControl | undefined {
   if (step.filter === true || key.ctrl === true || key.meta === true) return undefined;
   return step.controls?.find((entry) => entry.deleteKey === true);
+}
+
+function atActivityStart(state: PopupStepState): boolean {
+  return (
+    state.content.kind === 'list' &&
+    state.content.tabs !== undefined &&
+    state.selected >= 0 &&
+    visibleRows(state).findIndex(canAct) === state.selected
+  );
+}
+
+/** Only a fresh, literal Up may cross the boundary of the top Activity list.
+ * Neither generic move reducers nor a synthetic wheel event close a popup. */
+export function activityBoundary(
+  frame: PopupFrame,
+  input: string,
+  key: PopupKey,
+): 'previous' | 'chat' | undefined {
+  if (
+    frame.spec.id !== 'activity' ||
+    frame.stepIndex !== 0 ||
+    !key.upArrow ||
+    input !== '' ||
+    key.downArrow ||
+    key.leftArrow ||
+    key.rightArrow ||
+    key.wheelUp ||
+    key.wheelDown ||
+    key.super ||
+    key.hyper ||
+    key.return ||
+    key.pageUp ||
+    key.pageDown ||
+    key.home ||
+    key.end ||
+    key.escape ||
+    !plainEnter(key)
+  )
+    return;
+  const { spec, state } = currentStep(frame);
+  if (spec.filter || spec.textEntry || spec.integerEntry || spec.chord || !atActivityStart(state))
+    return;
+  return highlightedRow(frame)?.id === 'previous-workers' ? 'previous' : 'chat';
 }
 
 /** Map one key to what it means on `step` (see the module header). */
@@ -967,7 +1018,9 @@ function foldBack(frame: PopupFrame, state: PopupStepState, leaving: boolean): P
     return edited(frame, state, '');
   const back = backOf(frame.spec, frame.stepIndex);
   const next =
-    currentStep(frame).spec.textEntry === true ? withStep(frame, { ...state, filter: '' }) : frame;
+    currentStep(frame).spec.textEntry === true || currentStep(frame).spec.integerEntry === true
+      ? withStep(frame, { ...state, filter: '' })
+      : frame;
   return back >= 0 ? { kind: 'frame', frame: { ...next, stepIndex: back } } : { kind: 'close' };
 }
 
@@ -1156,7 +1209,11 @@ export function popupLegend(
   const page = (): number => pageRows ?? floorPageRows(frame);
   const width = (): number => innerWidth ?? floorInnerWidth(frame);
   if (spec.chord !== undefined) return chordLegend(spec, state, back, page, width, locked);
-  const items = stepItems(spec, state, page, width, locked);
+  const boundary = activityBoundary(frame, '', { upArrow: true });
+  const items: LegendItem[] = [];
+  if (boundary !== undefined)
+    items.push({ keys: '↑', verb: boundary === 'previous' ? 'previous page' : 'return to chat' });
+  items.push(...stepItems(spec, state, page, width, locked));
   const keep =
     spec.legendKeep ??
     (spec.integerEntry === true ? [POPUP_KEYS.enter, POPUP_KEYS.select] : undefined);
@@ -1170,16 +1227,13 @@ export function popupLegend(
   // §2). With a filter typed `Esc` clears it first; otherwise it goes back.
   const filtered = state.filter.length > 0 && spec.integerEntry !== true && spec.textEntry !== true;
   if (filtered || back) {
-    const exit = exitKey.step(
-      POPUP_KEYS.leave,
-      spec.integerEntry === true || spec.textEntry === true
-        ? 'discard'
-        : filtered
-          ? 'clear the filter'
-          : 'back',
-    );
+    const backVerb = () => {
+      if (spec.integerEntry === true || spec.textEntry === true) return 'discard';
+      return filtered ? 'clear the filter' : 'back';
+    };
+    const exit = exitKey.step(POPUP_KEYS.leave, backVerb());
     const close: LegendItem = { keys: POPUP_KEYS.closeAll, verb: 'close' };
-    const holds = displayWidth(legend([...items, close], exit)) <= width();
+    const holds = displayWidth(legend([...items, close], exit, plainFormInForce())) <= width();
     if (spec.closeGivesWay !== true || holds) items.push(close);
     return finish(exit);
   }
@@ -1202,7 +1256,8 @@ function shortenToFit(
       control.short === undefined ? [] : [[control.key, control.short] as const],
     ),
   );
-  if (shorts.size === 0 || displayWidth(legend(items, exit)) <= width) return [...items];
+  if (shorts.size === 0 || displayWidth(legend(items, exit, plainFormInForce())) <= width)
+    return [...items];
   return items.map((item) => {
     const short =
       'keys' in item && typeof item.keys === 'string' ? shorts.get(item.keys) : undefined;
@@ -1438,7 +1493,14 @@ export function withContent(
       };
       // A form keeps the options the person chose, by id, when its content is replaced (a step that becomes a form opens on its initial options).
       if (content.kind === 'form') return { ...next, ...formChoices(content, state), offset: 0 };
-      return { ...next, selected: selectionAfter(state, next, content), offset: 0 };
+      // An inline node can settle while its operator reads a later page.
+      const offset =
+        frame.spec.id.startsWith('activity-inline-') &&
+        state.content.kind === 'report' &&
+        content.kind === 'report'
+          ? Math.min(state.offset, Math.max(0, content.lines.length - 1))
+          : 0;
+      return { ...next, selected: selectionAfter(state, next, content), offset };
     }),
   };
 }
@@ -1471,6 +1533,7 @@ function selectionAfter(
     state.content.kind === 'list' &&
     content.tabs.selected !== state.content.tabs?.selected;
   const heldId =
+    (content.kind === 'list' ? content.focusRow : undefined) ??
     (switchedTab ? content.initialRow : visibleRows(state)[state.selected]?.id) ??
     (state.content.kind !== 'list' && content.kind === 'list' ? content.initialRow : undefined);
   const rows = visibleRows(next);

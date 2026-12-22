@@ -16,7 +16,9 @@
 import { formatElapsed } from '../notation.js';
 import type { ChatKey } from './chat-input.js';
 import { isInterruptKey } from './interrupt-keymap.js';
-import { exitKey, legend, legendItems, waitMark, type LegendExit } from './legend.js';
+import { plainFormInForce } from './glyphs.js';
+import { exitRow } from './legend-row.js';
+import { exitKey, type LegendRender, legendItems, waitMark, type LegendExit } from './legend.js';
 import { sheetRule } from './sheet-frame.js';
 
 /** What the open card says: the rounds dispatched, the rounds a "continue" grants, and the turn's working time so far. */
@@ -58,6 +60,7 @@ export interface CheckpointCardView {
   readonly fact: string;
   /** Always two rows: the answer keys, then the stop keys. */
   readonly keys: readonly [string, string];
+  readonly keyRows: readonly LegendRender[];
 }
 
 /** What the checkpoint sheet's rule says it is (ADR-0147 §1): fixed host text. */
@@ -95,6 +98,14 @@ export function projectCheckpointCard(
 ): CheckpointCardView {
   const width = Math.max(1, columns - 2);
   const rule = checkpointRule(columns);
+  const answers = legendItems(
+    [
+      { keys: 'Ctrl+Y', verb: 'Continue', role: 'ok', ...waitMark(locked) },
+      { keys: 'Ctrl+N', verb: 'Stop here', role: 'danger' },
+    ],
+    plainFormInForce(),
+  );
+  const stop = exitRow([], CHECKPOINT_STOP, plainFormInForce());
   const rounds = `${String(state.rounds)} tool round${state.rounds === 1 ? '' : 's'}`;
   return {
     rule: head(rule, columns),
@@ -102,15 +113,7 @@ export function projectCheckpointCard(
       `This turn has used ${rounds} in ${formatElapsed(state.elapsedMs)}. Continue for ${String(state.interval)} more?`,
       width,
     ),
-    keys: [
-      head(
-        legendItems([
-          { keys: 'Ctrl+Y', verb: 'Continue', role: 'ok', ...waitMark(locked) },
-          { keys: 'Ctrl+N', verb: 'Stop here', role: 'danger' },
-        ]).text,
-        width,
-      ),
-      head(legend([], CHECKPOINT_STOP), width),
-    ],
+    keys: [head(answers.text, width), head(stop.text, width)],
+    keyRows: [answers, stop],
   };
 }

@@ -24,10 +24,9 @@ export interface QueuedDraft {
 export interface QueuedMessage extends QueuedDraft {
   readonly bytes: number;
 }
-export interface QueueControls {
-  readonly kind: 'prefix' | 'remove';
-  readonly head: QueuedMessage;
-}
+export type QueueControls =
+  | { readonly kind: 'prefix'; readonly head: QueuedMessage | undefined; readonly rename?: true }
+  | { readonly kind: 'remove'; readonly head: QueuedMessage };
 interface Release {
   readonly messages: readonly QueuedMessage[];
 }
@@ -61,7 +60,7 @@ export type QueueRefusal =
   | 'file-reference';
 
 export const QUEUE_NOTICE: Readonly<Record<QueueRefusal, string>> = {
-  'not-plain': 'Commands and ! lines run when the chat is idle',
+  'not-plain': 'Idle for / and ! · If Activity shows, empty input + Down',
   full: 'Queue is full (8) · take one back first',
   'too-long': 'That message is too long to queue · 64 KiB at most',
   'total-limit': 'The queue is at its size limit · take one back first',

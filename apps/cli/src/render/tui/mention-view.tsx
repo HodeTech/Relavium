@@ -1,10 +1,12 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import { Box } from 'ink';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import type { ReactElement, ReactNode } from 'react';
 
 import { sanitizeInline } from '../sanitize.js';
 import { Emph } from './emphasis-view.js';
-import { exitKey, legend } from './legend.js';
+import { DecisionLegend } from './decision-legend.js';
+import { pickerLegend } from './legend-row.js';
 import { visibleMentions, type MentionState } from './mention.js';
 import { withGlyphForm } from './glyphs.js';
 import { colorProps, dimProps } from './projection.js';
@@ -21,15 +23,6 @@ import {
 /** The most candidate rows shown at once — a directory with hundreds of entries scrolls a window around the
  *  selection rather than flooding the terminal (the palette renders all; a directory listing can be far larger). */
 export const MENTION_WINDOW = 8;
-
-/** The hint under the candidates (ADR-0145 §3): `Esc` closes the completion and the `@` comes back into the draft; nothing else changes. */
-const MENTION_LEGEND = legend(
-  [
-    { keys: '↑/↓', verb: 'select' },
-    { keys: 'Enter', verb: 'open/insert' },
-  ],
-  exitKey.close(),
-);
 
 /**
  * The `@`-mention completion overlay (2.5.D step 4, [ADR-0061](../../../../../docs/decisions/0061-cli-input-layer-file-injection-and-shell-escape.md))
@@ -87,6 +80,7 @@ const screenName = (stored: string): string => screenText(sanitizeInline(stored)
 
 export function MentionView(props: Readonly<MentionViewProps>): ReactElement {
   const { state, color } = props;
+  const plain = usePlainGlyphs(color);
   const text = props.text ?? screenName;
   const framed = props.framed !== false;
   const fit = (row: string): string =>
@@ -103,24 +97,16 @@ export function MentionView(props: Readonly<MentionViewProps>): ReactElement {
     Math.max(1, props.windowRows ?? MENTION_WINDOW),
   );
   const { start, end } = span;
-  const { above, below } = withGlyphForm(!color, () => windowMarkers(span));
+  const { above, below } = withGlyphForm(plain, () => windowMarkers(span));
   const windowed = visible.slice(start, end);
   // The body: a "loading…" hint, a "no matching file" hint, or the windowed candidate rows — as early-return
   // branches (not a nested ternary) so the JSX stays scannable.
   const renderBody = (): ReactNode => {
     if (state.loading) {
-      return (
-        <Text {...dimProps(color)} wrap="truncate-end">
-          loading…
-        </Text>
-      );
+      return <Text wrap="truncate-end">{plain ? 'loading...' : 'loading…'}</Text>;
     }
     if (visible.length === 0) {
-      return (
-        <Text {...dimProps(color)} wrap="truncate-end">
-          no matching file
-        </Text>
-      );
+      return <Text wrap="truncate-end">no matching file</Text>;
     }
     return windowed.map((candidate, index) => {
       // The first and last row of a window that hides candidates stand for them: `▲ 3 more`, the candidate under it counted.
@@ -136,7 +122,7 @@ export function MentionView(props: Readonly<MentionViewProps>): ReactElement {
       return (
         <Text key={candidate.path} {...selectedTone(isSelected, color)} wrap="truncate-end">
           <SelectableText selected={isSelected}>
-            {fit(`${selectionMarker(isSelected, color)} ${text(candidate.name)}${slash}`)}
+            {fit(`${selectionMarker(isSelected, !plain)} ${text(candidate.name)}${slash}`)}
           </SelectableText>
         </Text>
       );
@@ -148,15 +134,21 @@ export function MentionView(props: Readonly<MentionViewProps>): ReactElement {
     props.columns === undefined ? echo : clipPieces(echo, Math.max(1, props.columns));
   return (
     <Box flexDirection="column" flexShrink={0} marginTop={framed ? 1 : 0}>
-      <Text {...colorProps(color, 'cyan')} wrap="truncate-end">
+      <Text {...colorProps(color, ROLE_COLOUR.accent)} wrap="truncate-end">
         {lead}
         <Emph kinds="bold">{filter}</Emph>
       </Text>
       {renderBody()}
       {framed && (
-        <Text {...dimProps(color)} wrap="truncate-end">
-          {MENTION_LEGEND}
-        </Text>
+        <DecisionLegend
+          color={color}
+          row={pickerLegend(
+            { keys: '↑/↓', verb: 'select' },
+            { keys: 'Enter', verb: 'open/insert' },
+            props.columns,
+            plain,
+          )}
+        />
       )}
     </Box>
   );

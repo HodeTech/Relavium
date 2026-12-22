@@ -88,18 +88,36 @@ def inline(line, source, book):
     return "".join(parts) + escape(line[start:])
 
 
+def blocks(source):
+    """Blank lines separate paragraphs only outside a fenced sample."""
+    body = read(source).split("\n\n", 1)[1]
+    start = 0
+    while start < len(body):
+        if body.startswith("```", start):
+            fence = BLOCK.match(body, start)
+            if not fence or body[fence.end():fence.end() + 2] not in ("", "\n\n"):
+                raise ValueError(f"Invalid code sample in {source}")
+            end = fence.end()
+        else:
+            end = body.find("\n\n", start)
+            if end == -1:
+                end = len(body)
+        yield body[start:end]
+        start = end + 2
+
+
 def render(source, book, language, anchors):
     copy = 'Copy code' if language == 'en' else 'Kodu kopyala'
     result = []
     headings = 0
-    for block in read(source).split("\n\n")[1:]:
+    for block in blocks(source):
         fence = BLOCK.fullmatch(block)
         if fence:
             syntax, code = fence.groups()
             result.append(f'<div class="snippet command" dir="ltr"><div>{syntax}'
                           f'<button type="button" class="copy" aria-label="{copy}" title="{copy}">'
                           '<svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div>'
-                          f'<pre tabindex="0"><code>{escape(code)}</code></pre></div>')
+                          f'<pre><code>{escape(code)}</code></pre></div>')
             continue
         if block.startswith("## ") and "\n" not in block:
             if headings >= len(anchors):
@@ -141,7 +159,7 @@ def edition(language, book, english):
             previous = group
         nav.append(f'<a href="#{slug}">{escape(title)}</a>')
         anchors = [re.sub('[^a-z0-9]+', '-', text.lower()).strip('-')
-                   for text in re.findall(r"^## (.+)$", read(origin), re.M)]
+                   for text in (b[3:] for b in blocks(origin) if b.startswith("## "))]
         if len(anchors) != len(set(anchors)) or not all(anchors):
             raise ValueError(f"Ambiguous heading in {origin}")
         samples = [BLOCK.findall(read(p)) for p in (origin, path)]

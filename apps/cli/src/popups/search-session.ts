@@ -1,3 +1,5 @@
+import { searchState } from './access-summary.js';
+import type { AccessParent } from './access-navigation.js';
 import type { McpRegistrationSelection } from '../mcp/registration-review.js';
 import { McpListingUnavailable } from '../mcp/attachment-authority.js';
 import { McpRegistrationRestrictedError } from '../config/write.js';
@@ -30,7 +32,8 @@ const ROUTES = 0,
   KEY_EDIT = 14,
   KEY_TEST = 15,
   KEY_USE = 16,
-  PUBLIC = 17;
+  PUBLIC = 17,
+  REFRESH = 18;
 const choose = { key: ' ', verb: 'select', firstPressOnly: true } as const;
 
 function report(lines: readonly string[]): PopupContent {
@@ -54,6 +57,8 @@ function confirm(name: string, verb: string, back = ROUTES): PopupStep {
 }
 
 export interface SearchChatActions {
+  readonly holdCommand?: () => () => void;
+  readonly mode?: () => string | undefined;
   readonly refresh?: () => void;
   readonly ask?: () => boolean;
 }
@@ -105,29 +110,33 @@ function routes(
                 ? 'Finish setup'
                 : 'Limited free access';
   const readiness = state.route === 'exa-api' ? state.keyed?.readiness : state.readiness;
-  const status = state.publicSearch?.active
-    ? state.readiness === 'model'
-      ? modelHint
-      : state.readiness === 'refresh'
-        ? 'Enabled · Refresh tools or start a new chat'
-        : state.readiness === 'auto-blocked'
-          ? 'Auto needs risk acceptance · Open /mode'
-          : 'Exa MCP · No account · Connects when you search'
-    : state.route === 'exa-api'
-      ? (state.keyed?.status ?? 'Saved · Keyed search unavailable')
-      : state.readiness === 'model'
-        ? modelHint
-        : state.selected
-          ? origin === 'home'
-            ? 'Selected for this project · Check at chat start'
-            : (activeStatus(state) ??
-              (actions?.refresh
-                ? 'Selected · Refresh tools to reconnect'
-                : 'Selected · Check tools in a new chat'))
-          : 'Project Search · ' + (state.route === 'exa-mcp' ? 'Needs review' : state.previous);
+  const publicSearchStatus = () => {
+    if (state.readiness === 'model') return modelHint;
+    if (state.readiness === 'refresh') return 'Enabled · Refresh tools or start a new chat';
+    if (state.readiness === 'auto-blocked') return 'Auto needs risk acceptance · Open /mode';
+    return 'Exa MCP · No account · Connects when you search';
+  };
+  const searchStatus = () => {
+    if (state.recovery && !state.route && state.offReview && state.publicSearch?.enable)
+      return 'Permission store changed · Review Search for this project';
+    if (state.publicSearch?.active) return publicSearchStatus();
+    if (state.route === 'exa-api') return state.keyed?.status ?? 'Saved · Keyed search unavailable';
+    if (state.readiness === 'model') return modelHint;
+    if (state.selected) {
+      if (origin === 'home') return 'Selected for this project · Check at chat start';
+      return (
+        activeStatus(state) ??
+        (actions?.refresh
+          ? 'Selected · Refresh tools to reconnect'
+          : 'Selected · Check tools in a new chat')
+      );
+    }
+    return 'Project Search · ' + (state.route === 'exa-mcp' ? 'Needs review' : state.previous);
+  };
+  const status = searchStatus();
   return {
     kind: 'list',
-    lead: status,
+    lead: state.unavailable ? 'Unavailable · Check eligible services and model support' : status,
     initialRow:
       state.route === 'exa-api'
         ? 'key'
@@ -135,7 +144,12 @@ function routes(
           ? 'saved-guide'
           : 'guide',
     rows: [
-      { id: 'guide', label: 'Without an account', detail: 'Exa MCP', tag: guided },
+      {
+        id: 'guide',
+        label: 'Without an account',
+        detail: 'Exa MCP',
+        tag: state.publicSearch?.active && !state.readiness ? searchState(state) : guided,
+      },
       ...(state.publicSearch && (state.saved || state.route === 'exa-mcp')
         ? [
             {
@@ -177,7 +191,15 @@ function routes(
               : 'Saved · inactive',
       })) ?? []),
       ...(state.autoUnknown
-        ? [{ id: 'check-auto', label: 'Cannot read Auto permissions', detail: 'Check access' }]
+        ? [
+            {
+              id: 'check-auto',
+              label: state.recovery
+                ? 'Cannot read MCP Auto permissions'
+                : 'Cannot read Auto permissions',
+              detail: 'Check access',
+            },
+          ]
         : []),
       ...(state.offReview ? [{ id: 'off', label: 'Turn off search', detail: 'This project' }] : []),
       ...(readiness === 'plan' && actions?.ask
@@ -205,7 +227,7 @@ function routes(
 /** One child slot under Permissions. No connection starts until the check
  * review is acknowledged. Each async action owns exactly one abort signal. */
 export function openSearchSession(
-  parent: PopupContext,
+  parent: AccessParent,
   origin: PopupOrigin,
   read: NonNullable<WebPermissionsPort['search']>,
   owner: PopupWorkOwner | undefined,
@@ -236,7 +258,7 @@ export function openSearchSession(
 
   const reload = async (signal: AbortSignal) => {
     try {
-      return await read(signal);
+      return await read(signal, opened.opened ? opened.context.notifyHost : undefined);
     } catch (error) {
       if (!signal.aborted && committed) committed += ' Refresh failed.';
       throw error;
@@ -432,11 +454,25 @@ export function openSearchSession(
       );
     if (id === 'guide' && current.publicSearch) {
       const enable = current.publicSearch.enable;
+      const mode = refreshTools?.mode?.();
       const lines = [
         'Project · ' + current.project,
+        ...(current.recovery
+          ? [
+              'The identity of the local permission store changed.',
+              'Previous permissions stay blocked. This choice uses no account.',
+              'Keys from the original store, page reads and attached MCP tools remain unavailable.',
+            ]
+          : []),
         'Exa MCP · No account. The service receives your phrase as query and objective for five results.',
-        'Auto can search without asking. Other modes show a card for each request. Results go to your chat models.',
+        'Auto can search without asking. Other modes show a card for each request.',
+        current.publicSearch.models?.length
+          ? 'Results go to ' + current.publicSearch.models.join(', ') + '.'
+          : 'Review model recipients in /models.',
+        ...(mode ? ['This chat · ' + mode] : []),
         'Use public text only. No fallback to your personal API key.',
+        'Ask, Plan and Accept Edits review every request. Auto needs version 6 acceptance.',
+        'Limits can vary. Chat history and terminal scrollback can retain links and facts.',
       ];
       if (!enable) return info(ctx, ...lines);
       return review(
@@ -581,6 +617,17 @@ export function openSearchSession(
         confirm('Review test', 'test', ACCOUNT),
         confirm('Use in this project', 'use', ACCOUNT),
         confirm('Use account-free Search', 'use'),
+        {
+          name: 'Refresh tools',
+          back: ROUTES,
+          enter: 'refresh',
+          deliberateEnter: true,
+          content: report([
+            'Reconnect approved tools. Keep your provider, model, effort and mode.',
+            'Session approvals can end. A saved choice alone does not make a tool available.',
+            'New device domains still require a restart.',
+          ]),
+        },
       ],
     },
     {
@@ -593,6 +640,12 @@ export function openSearchSession(
       },
       enter(ctx, row) {
         const step = ctx.stepIndex();
+        if (step === REFRESH && refreshTools?.refresh) {
+          if (!ctx.reportRead()) return ctx.notify('Read the refresh effects first.');
+          parent.close();
+          refreshTools.refresh();
+          return;
+        }
         if (step === RETRY) {
           if (row?.id === 'leave') parent.close();
           else if (row?.id === 'recheck')
@@ -656,8 +709,7 @@ export function openSearchSession(
             return;
           }
           if (row.id === 'refresh-tools' && refreshTools?.refresh) {
-            parent.close();
-            refreshTools.refresh();
+            ctx.goToStep(REFRESH);
             return;
           }
           if (row.id === 'ask' && refreshTools?.ask) {
@@ -746,11 +798,29 @@ export function openSearchSession(
         if (!edit || edit.step !== ctx.stepIndex()) return;
         if (edit.masked && restore) {
           pending = undefined;
+          const release = refreshTools?.holdCommand?.();
           parent.close();
           startPopupWork(
             owner,
-            () => edit.run(new AbortController().signal),
-            () => restore('Could not open masked input. Check account status.'),
+            async () => {
+              // The native prompt deliberately replaces both popup levels.
+              // Only the work owner's lifetime spans that handoff.
+              const signal = owner?.signal ?? new AbortController().signal;
+              try {
+                if (!signal.aborted) await edit.run(signal);
+              } catch (cause) {
+                if (!signal.aborted) throw cause;
+              }
+              release?.();
+            },
+            () => {
+              try {
+                if (!owner?.signal?.aborted)
+                  restore('Could not open masked input. Check account status.');
+              } finally {
+                release?.();
+              }
+            },
           );
           return;
         }

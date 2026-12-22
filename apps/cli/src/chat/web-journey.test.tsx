@@ -1,7 +1,16 @@
 import * as installed from '../web/installed-profiles.js';
 import * as settings from '../popups/operator-settings-port.js';
 import { reviewedRecipients } from '../web/recipient-plan.js';
-import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
+import { readGuidedSetup } from '../web/guided-setup.js';
+import {
+  renameSync,
+  copyFileSync,
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify, stripVTControlCharacters } from 'node:util';
@@ -16,6 +25,7 @@ import { onTestFinished, vi, it, expect, describe } from 'vitest';
 import { scriptedResolver, textTurn, stop } from './test-support.js';
 import { composeNetworkProfiles } from '../web/installed-profiles.js';
 import { chatWebRecipients } from './http-review.js';
+import { LiveEvidence } from './live-evidence.js';
 import { createStartingModeRuntime } from './starting-mode.js';
 import { loadInitialChatConfig } from './chat-http.js';
 import { offlineMcpEndpoint } from '../mcp/network-fixture.test-support.js';
@@ -39,11 +49,7 @@ import {
 } from '../config/write.js';
 import { driveHome } from '../home/drive-home.js';
 import * as stores from '../render/tui/chat-store.js';
-import {
-  errorRecoveryHint,
-  lastAssistantAnswer,
-  toolCallText,
-} from '../render/tui/chat-projection.js';
+import { lastAssistantAnswer, toolCallText } from '../render/tui/chat-projection.js';
 import * as reviewers from './reviewer-port.js';
 import { ChatNotes } from '../notes/port.js';
 import { chatResumeCommand, chatCommand, transcriptBoundFor } from '../commands/chat.js';
@@ -104,15 +110,20 @@ function call(id: string, name: string, args: unknown): StreamChunk[] {
 
 type Access =
   | 'fresh'
+  | 'limited'
+  | 'disconnected'
+  | 'paid-unknown'
   | 'selected-key'
   | 'changed'
   | 'lookup'
+  | 'service-error'
   | 'write'
   | 'no-pages'
   | 'no-team-auto'
   | 'empty'
   | 'unusable'
   | 'third-unusable'
+  | 'second-error'
   | 'withdraw-at-limit'
   | 'offline';
 
@@ -124,7 +135,12 @@ async function setup(
   scripts: StreamChunk[][] | undefined,
   access: Access,
 ) {
-  const fresh = access === 'fresh' || access === 'changed';
+  const fresh =
+    access === 'fresh' ||
+    access === 'second-error' ||
+    access === 'changed' ||
+    access === 'disconnected' ||
+    access === 'limited';
   const sends: string[] = [];
   const argumentsSent: unknown[] = [];
   let release: () => void = accept;
@@ -134,27 +150,36 @@ async function setup(
           release = resolve;
         })
       : Promise.resolve();
-  const mcp = offlineMcpEndpoint(listing, (tool, args) => {
-    argumentsSent.push(args);
-    sends.push(tool);
-    return {
-      content: [
-        {
-          type: 'text',
-          text:
-            tool === 'lookup'
-              ? 'Team policy follows the current guide.'
-              : first + ' and ' + second + ' · Search excerpt ' + String(sends.length),
-        },
-      ],
-    };
-  });
+  const mcp = offlineMcpEndpoint(
+    listing,
+    (tool, args) => {
+      argumentsSent.push(args);
+      sends.push(tool);
+      if (access === 'disconnected') throw new Error('Offline disconnect after admission.');
+      if (access === 'service-error' || (access === 'second-error' && sends.length === 2))
+        return { isError: true, content: [{ type: 'text', text: 'PRIVATE_SERVICE_DIAGNOSTIC' }] };
+      return {
+        content: [
+          {
+            type: 'text',
+            text:
+              tool === 'lookup'
+                ? 'Team policy follows the current guide.'
+                : first + ' and ' + second + ' · Search excerpt ' + String(sends.length),
+          },
+        ],
+      };
+    },
+    access === 'limited' ? 429 : 200,
+  );
   const egress = offlineWebEgress();
   egress.resolveHost.mockResolvedValue(access === 'offline' ? [] : ['93.184.216.34']);
   egress.openConnection.mockImplementation((hop) => {
     const search = hop.method === 'POST';
     if (search) argumentsSent.push(JSON.parse(hop.body ?? 'null'));
     sends.push(search ? 'web_search' : hop.url);
+    if (access === 'paid-unknown')
+      return Promise.reject(new Error('Offline disconnect after admission.'));
     const body = search
       ? JSON.stringify({
           results:
@@ -188,7 +213,9 @@ async function setup(
   const keys = new Map<string, string>();
   const qualified = composeNetworkProfiles(
     {
-      ...(fresh || access === 'selected-key' ? { publicWeb: true } : {}),
+      ...(fresh || access === 'selected-key' || access === 'paid-unknown'
+        ? { publicWeb: true }
+        : {}),
       pages: true,
       keyed: 'unattended',
       connections: [{ transport: 'http', local: false, bearer: false }],
@@ -258,6 +285,8 @@ async function setup(
       action: 'add',
       registration: { name, url, transport: 'http' },
     }).publish();
+  if (access === 'limited' || access === 'disconnected')
+    searchAccount(home, keyed).change('save', accept, 'example-search-key-synthetic');
   if (!fresh) {
     register('team', 'https://team.example/mcp');
     if (guided) register('search', GUIDED_SEARCH_ENDPOINT);
@@ -767,6 +796,87 @@ describe.skipIf(process.platform === 'win32')('selected personal search in Plan'
 });
 
 describe.skipIf(process.platform === 'win32')('public research in a fresh project', () => {
+  it.each([true, false])(
+    'rechecks a new account at approval after recovery (restored %s)',
+    async (restore) => {
+      const { home, cwd, deps, f } = await fixture(
+        false,
+        true,
+        [call('recovered', 'web_search', { query }), textTurn(answer)],
+        'fresh',
+        () => {
+          if (restore) renameSync(file + '.original', file);
+          return Promise.resolve({ outcome: 'approve', scope: 'once' } as const);
+        },
+      );
+      const context = { home, cwd };
+      const profile = f.networkReview.profiles.keyed;
+      if (!profile) throw new Error('Missing account');
+      prepareSearchChoice(context, projectSearch(context).version, 'disabled').publish(accept);
+      const file = join(home, '.relavium', 'mcp-authority.db');
+      renameSync(file, file + '.original');
+      copyFileSync(file + '.original', file);
+      const read = () => readGuidedSetup(context, { assertAdmitting: accept }, f.networkReview);
+      read().publicSearch?.enable?.();
+      searchAccount(home, profile).change('save', accept, 'separate-offline-key');
+      expect(read().publicSearch?.active).toBe(true);
+      const use = read().keyed?.actions.find((action) => action.id === 'use');
+      if (!use) throw new Error('Missing account action');
+      await use.run('home', new AbortController().signal);
+      expect(projectSearch(context).value?.route).toBe('exa-api');
+      expect(f.sends).toEqual([]);
+      await research(deps, f, restore ? 'ask' : 'auto');
+      expect(f.requests[0]?.tools?.find((t) => t.name === 'web_search')?.description).toContain(
+        'credits',
+      );
+      expect(f.requests[0]?.tools?.map((t) => t.name)).not.toContain('http_request');
+      expect(f.mcp.methods).toEqual([]);
+      expect(f.sends).toEqual(restore ? [] : ['web_search']);
+      expect(JSON.stringify(f.requests)).not.toContain('separate-offline-key');
+    },
+  );
+  it.each([true, false])(
+    'rechecks the recovered route at dispatch (original store restored during approval %s)',
+    async (restore) => {
+      let restored = false;
+      const { home, cwd, deps, f, prompts } = await fixture(
+        false,
+        true,
+        [call('recovered', 'web_search', { query }), textTurn(answer)],
+        'fresh',
+        () => {
+          if (restore) {
+            renameSync(file + '.original', file);
+            restored = true;
+          }
+          return Promise.resolve({ outcome: 'approve', scope: 'once' } as const);
+        },
+      );
+      const context = { home, cwd };
+      prepareSearchChoice(context, projectSearch(context).version, 'disabled').publish(accept);
+      const file = join(home, '.relavium', 'mcp-authority.db');
+      renameSync(file, file + '.original');
+      copyFileSync(file + '.original', file);
+      const setup = readGuidedSetup(context, { assertAdmitting: accept }, f.networkReview);
+      expect(setup.publicSearch?.active).toBe(false);
+      setup.publicSearch?.enable?.();
+      expect(f.sends).toEqual([]);
+      await research(deps, f, restore ? 'ask' : 'auto');
+      expect(f.requests[0]?.tools?.find((t) => t.name === 'web_search')?.description).toContain(
+        'account-free',
+      );
+      expect(f.requests[0]?.tools?.some((t) => t.name === 'http_request')).toBe(false);
+      if (restore) {
+        expect(restored).toBe(true);
+        expect(f.mcp.methods).toEqual([]);
+        expect(f.sends).toEqual([]);
+        return;
+      }
+      expect(f.sends).toEqual(['web_search_exa']);
+      expect(f.argumentsSent).toEqual([{ query, objective: query, numResults: 5 }]);
+      expect(prompts).not.toHaveBeenCalled();
+    },
+  );
   it.each(['auto', 'ask', 'accept-edits', 'plan'] as const)(
     'discovers only after admission and reads new sites in %s',
     async (mode) => {
@@ -859,6 +969,40 @@ describe.skipIf(process.platform === 'win32')('public research in a fresh projec
     expect(f.sends).toEqual([]);
     expect(f.mcp.methods).toEqual([]);
   });
+  it('keeps a returned service error with its reviewed recipient even when the service marks it failed', async () => {
+    const { deps, f } = await fixture(
+      false,
+      true,
+      [
+        call('lookup', team, { query }),
+        call('worker', 'delegate_task', {
+          name: 'Review',
+          task: 'Investigate PRIVATE_SERVICE_DIAGNOSTIC',
+          tools: [],
+        }),
+        textTurn(answer),
+      ],
+      'service-error',
+    );
+    const result = await research(deps, f);
+    expect(f.sends).toEqual(['lookup']);
+    expect(f.requests[1]?.tools?.some((t) => t.name === 'delegate_task')).toBe(true);
+    expect(JSON.stringify(f.requests[1]?.messages)).toContain('PRIVATE_SERVICE_DIAGNOSTIC');
+    expect(f.requests).toHaveLength(3);
+    expect(JSON.stringify(f.requests.at(-1)?.messages)).not.toContain('Worker started');
+    expect(result.toolRows.join(' ')).toContain('failed');
+    expect(JSON.stringify(f.requests.at(-1)?.messages.at(-1))).toContain('Nothing was run');
+    expect(f.requests.at(-1)?.messages.at(-1)).toMatchObject({
+      role: 'tool',
+      content: [
+        {
+          type: 'tool_result',
+          toolCallId: 'worker',
+          isError: true,
+        },
+      ],
+    });
+  });
   it('rechecks a withdrawal while a card is visible before discovery', async () => {
     const { home, cwd, deps, f } = await fixture(
       false,
@@ -895,6 +1039,27 @@ describe.skipIf(process.platform === 'win32')('public research in a fresh projec
       expect(feedback).toContain('Omit maxResults');
       expect(feedback).not.toContain(query);
       expect(f.sends).toEqual([]);
+      const { store } = deps.openSessionStore();
+      const [session] = store.listSessions();
+      const full = session && store.loadFull(session.id);
+      if (!full) throw new Error('Missing persisted Web session');
+      const resumed = new LiveEvidence(
+        { provider: 'test', model: 'main' },
+        () => true,
+        () => undefined,
+      );
+      resumed.restoreNetwork(full.messages);
+      expect(resumed.networkResult()).toBe(false);
+      // Older errors also cover server failures, even when the receipt has zero bytes.
+      resumed.restoreNetwork(
+        full.messages.map((row) => ({
+          ...row,
+          content: row.content.map((part) =>
+            part.type === 'tool_result' ? { ...part, outcome: 'error' as const } : part,
+          ),
+        })),
+      );
+      expect(resumed.networkResult()).toBe(true);
     },
   );
   it('stops before sending a phrase if discovery changed', async () => {
@@ -1103,11 +1268,11 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
           expect(frameText(screen)).toContain(answer);
         }, wait);
         expect(displays[2]?.target).toContain('Page excerpt');
-        expect(frameText(screen)).toContain(alt ? '1 page excerpt' : 'Page excerpt');
-        if (guided) expect(frameText(screen)).toContain('Server text');
+        expect(frameText(screen)).toContain('Page excerpt');
+        if (guided) expect(frameText(screen)).not.toMatch(/Server text|Response not verified/u);
         if (!guided) {
-          expect(screen.lastFrame()).toContain('Results returned');
-          expect(screen.lastFrame()).toContain('May use credits');
+          expect(frameText(screen)).toContain('Results returned');
+          expect(frameText(screen)).toContain('May use credits');
         }
         expect(screen.lastFrame()).not.toContain(query);
         const read = displays[1];
@@ -1184,8 +1349,8 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
           expect(f.requests[8]?.tools?.map((tool) => tool.name)).not.toContain('web_search');
           await vi.waitFor(() => expect(screen.lastFrame()).toContain('Second set.'), wait);
           expect(frameText(screen)).toContain('Search limit reached for this turn');
-          if (alt) expect(frameText(screen)).toContain('3 searches sent');
-          else expect(frameText(screen).match(/May use credits/gu)).toHaveLength(6);
+          // The viewport holds the latest turn, while inline retains both.
+          expect(frameText(screen).match(/May use credits/gu)).toHaveLength(alt ? 3 : 6);
         },
         'queue',
       );
@@ -1250,6 +1415,65 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
     20000,
   );
 
+  it.each(
+    runs
+      .filter((r) => !r.guided)
+      .flatMap(({ host, alt }) =>
+        (['limited', 'disconnected', 'paid-unknown'] as const).map((access) => ({
+          host,
+          alt,
+          access,
+        })),
+      ),
+  )(
+    '$host with alternate screen $alt stops after one search on $access',
+    async ({ host, alt, access }) => {
+      const { deps, f, prompts } = await fixture(
+        false,
+        alt,
+        [call('one-search', 'web_search', { query }), textTurn('Continue locally.')],
+        access,
+      );
+      await mounted(host, alt, deps, f, async (store, screen) => {
+        const paid = access === 'paid-unknown';
+        const label =
+          access === 'limited'
+            ? 'Rate limited'
+            : paid
+              ? 'May use credits'
+              : 'Query may have been sent';
+        await vi.waitFor(() => {
+          const text = frameText(screen);
+          expect(text).not.toMatch(/Exa (MCP|API)/u);
+          expect(text).toContain(label);
+          expect(text).not.toContain(query);
+        }, wait);
+        screen.stdin.write('Draft after a search');
+        await vi.waitFor(() => expect(frameText(screen)).toContain('Draft after a search'), wait);
+        const [call] = store.getSnapshot().toolDisplays.values();
+        if (!call) throw new Error('Missing search receipt.');
+        store.openDetails(call.callId);
+        const fields = JSON.stringify(store.getSnapshot().review?.document);
+        if (access === 'limited') {
+          expect(fields).toContain('No other search service contacted');
+          expect(fields).toContain('Continue locally');
+        } else if (paid) expect(fields).toContain('Check credits');
+        store.closeDetails();
+        await vi.waitFor(() => expect(frameText(screen)).toContain('Draft after a search'), wait);
+        screen.stdin.write('\u0015');
+        await vi.waitFor(
+          () => expect(frameText(screen)).not.toContain('Draft after a search'),
+          wait,
+        );
+      });
+      const paid = access === 'paid-unknown';
+      expect(f.sends).toEqual([paid ? 'web_search' : 'web_search_exa']);
+      expect(f.egress.openConnection).toHaveBeenCalledTimes(paid ? 1 : 0);
+      expect(f.mcp.methods.filter((method) => method === 'tools/call')).toHaveLength(paid ? 0 : 1);
+      expect(prompts).not.toHaveBeenCalled();
+    },
+    20000,
+  );
   const attempted = [
     ['offline', 'Search not sent'],
     ['empty', 'No matches'],
@@ -1375,6 +1599,98 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
     });
   }, 20000);
 
+  it.each(['ask', 'auto'] as const)(
+    'keeps the first excerpt after a failed search in %s',
+    async (mode) => {
+      const cards: string[] = [];
+      const batch = ['First', 'Second', 'PRIVATE_UNSENT'].flatMap((query, i) =>
+        call('q' + String(i), 'web_search', { query }).slice(0, -1),
+      );
+      const { deps, f } = await fixture(
+        false,
+        true,
+        [[...batch, stop('tool_use')], textTurn('Partial answer.')],
+        'second-error',
+        (request) => {
+          cards.push(request.toolId);
+          return Promise.resolve({ outcome: 'approve', scope: 'once' } as const);
+        },
+      );
+      const { completion, last, toolRows } = await research(deps, f, mode);
+      expect(f.sends).toEqual(['web_search_exa', 'web_search_exa']);
+      expect(cards).toHaveLength(mode === 'ask' ? 2 : 0);
+      expect(f.requests).toHaveLength(2);
+      const final = f.requests[1];
+      expect(final?.tools?.map((t) => t.name)).not.toContain('web_search');
+      const model = JSON.stringify(final?.messages);
+      expect(model).toContain('Search excerpt 1');
+      expect(model).toContain('The previous search failed');
+      expect(model).not.toMatch(/PRIVATE_SERVICE_DIAGNOSTIC|PRIVATE_UNSENT/u);
+      expect(toolRows[0]).toMatch(/web_search .*completed$/u);
+      expect(toolRows[1]).toContain('Search service error');
+      expect(toolRows[2]).toContain('skipped');
+      expect(toolRows[2]).not.toMatch(/denied|limit|credits/iu);
+      expect(completion).toMatchObject({
+        stopReason: 'stop',
+        toolHistory: ['ok', 'error', 'denied'].map((outcome) => ({
+          call: { argsBytes: 0 },
+          result: { resultBytes: 0, outcome },
+        })),
+      });
+      expect(last).toMatchObject({ role: 'assistant', text: 'Partial answer.' });
+    },
+    20000,
+  );
+
+  it.each(['limited', 'service-error'] as const)(
+    'skips a further search when %s closes the route',
+    async (access) => {
+      const guided = access === 'service-error';
+      const search = guided ? guidedId : 'web_search';
+      const { deps, f } = await fixture(
+        guided,
+        true,
+        [
+          call('first', search, { query }),
+          call('extra', search, { query: 'PRIVATE_UNSENT' }),
+          textTurn('Partial answer.'),
+        ],
+        access,
+      );
+      const { completion, toolRows } = await research(deps, f);
+      expect(completion).toMatchObject({ stopReason: 'stop' });
+      expect(f.requests).toHaveLength(3);
+      expect(f.sends).toEqual(['web_search_exa']);
+      for (const request of f.requests.slice(1)) {
+        expect(request.tools?.map((t) => t.name)).not.toContain(search);
+        expect(JSON.stringify(request.messages)).not.toMatch(
+          /PRIVATE_SERVICE_DIAGNOSTIC|PRIVATE_UNSENT/u,
+        );
+      }
+      expect(toolRows[0]).toContain(guided ? 'Search service error' : 'Rate limited');
+      expect(toolRows[1]).toContain('skipped');
+    },
+    20000,
+  );
+
+  it('does not classify invalid input as a skip after a search error', async () => {
+    const { deps, f } = await fixture(
+      false,
+      true,
+      [
+        call('first', 'web_search', { query }),
+        call('invalid', 'web_search', { query: 'invalid '.repeat(76) }),
+        textTurn('Unexpected'),
+      ],
+      'limited',
+    );
+    const { completion, toolRows } = await research(deps, f);
+    expect(f.sends).toEqual(['web_search_exa']);
+    expect(f.requests).toHaveLength(2);
+    expect(toolRows.at(-1)).not.toContain('skipped');
+    expect(completion).toMatchObject({ error: { code: 'tool_denied' } });
+  }, 20000);
+
   it('keeps a stopped service distinct from local exhaustion on the last search', async () => {
     const batch = Array.from({ length: 4 }, (_, i) =>
       call('q' + String(i), 'web_search', { query: query + ' ' + String(i) }).slice(0, -1),
@@ -1382,25 +1698,21 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
     const { deps, f, home, cwd } = await fixture(
       false,
       false,
-      [[...batch, stop('tool_use')], textTurn('Unexpected')],
+      [[...batch, stop('tool_use')], textTurn('Partial answer.')],
       'third-unusable',
     );
     prepareOperatorSetting('preferences.web_searches_per_turn', 3, { home, cwd }).publish();
-    const { completion } = await research(deps, f);
+    const { completion, last, toolRows } = await research(deps, f);
     expect(f.sends).toHaveLength(3);
-    expect(f.requests).toHaveLength(1);
-    expect(
-      errorRecoveryHint(
-        'tool_denied',
-        'Search stopped for this turn. Check the previous search before trying again.',
-      ),
-    ).toContain('/details');
-    expect(completion).toMatchObject({
-      error: {
-        code: 'tool_denied',
-        message: 'Search stopped for this turn. Check the previous search before trying again.',
-      },
-    });
+    expect(f.requests).toHaveLength(2);
+    expect(f.requests[1]?.tools?.map((t) => t.name)).not.toContain('web_search');
+    const model = JSON.stringify(f.requests[1]?.messages);
+    expect(model).toContain('The previous search failed');
+    expect(model).not.toContain(query + ' 3');
+    expect(toolRows.at(-1)).toContain('skipped');
+    expect(toolRows.at(-1)).not.toMatch(/credits|limit/iu);
+    expect(completion).toMatchObject({ stopReason: 'stop' });
+    expect(last).toMatchObject({ role: 'assistant', text: 'Partial answer.' });
   }, 20000);
 
   it.each([
@@ -1509,7 +1821,7 @@ describe.skipIf(process.platform === 'win32')('operator Web counts', () => {
       );
       expect(f.sends.slice(4)).toEqual([second, first, second, first, second, first]);
       expect(toolRows.join(' ')).not.toMatch(/limit reached|skipped/iu);
-      if (route === 'fresh') expect(toolRows[0]).toContain('Server text');
+      if (route === 'fresh') expect(toolRows[0]).toMatch(/web_search .*completed$/u);
       const final = f.requests.at(-1)?.tools;
       expect(final?.map((t) => t.name)).toEqual(expect.arrayContaining([search, 'http_request']));
       expect(final?.find((t) => t.name === search)?.description).not.toContain('3 searches');

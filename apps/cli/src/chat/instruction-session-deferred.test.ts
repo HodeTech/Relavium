@@ -95,7 +95,9 @@ async function open(
   actor.setInventory(settleSkillsScan(scanSkills(resolveWorkRoot(cwd, home), home), new Set()));
   context.bindSkills(actor);
   const config = resolveConfig({});
+  const onAdditionalNotice = vi.fn();
   const session = createInstructionSession({
+    onAdditionalNotice,
     cwd,
     home,
     now: () => 0,
@@ -113,10 +115,24 @@ async function open(
   });
   await session.ready();
   actor.prepareTurn();
-  return { session, actor, confirm };
+  return { session, actor, confirm, onAdditionalNotice };
 }
 
 describe('a nested instruction source that needs approval', () => {
+  it.each(['full', 'unavailable'] as const)(
+    'discloses a %s log on a nested approval after startup',
+    async (result) => {
+      const { session, onAdditionalNotice } = await open();
+      const write = vi.spyOn(InstructionLedger.prototype, 'approve').mockReturnValueOnce(result);
+      try {
+        const touched = await session.touchFile(nested('account'), true);
+        expect(touched?.activated).toMatchObject([{ kind: 'instructions' }]);
+        expect(onAdditionalNotice).toHaveBeenCalledExactlyOnceWith({ kind: result });
+      } finally {
+        write.mockRestore();
+      }
+    },
+  );
   it('is asked about where the touch stands when the chat is not in auto', async () => {
     const { session, confirm } = await open();
     const touched = await session.touchFile(nested('account'), true);

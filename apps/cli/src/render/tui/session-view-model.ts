@@ -1,3 +1,9 @@
+import { QUEUE_NOTICE } from './type-ahead-queue.js';
+import { SessionToolNameSchema } from '@relavium/shared';
+import type { TurnReceipt } from '../../chat/persister.js';
+import type { ChatMode } from '../../chat/chat-mode.js';
+import type { TurnComponents, TurnEvent } from './turn-usage.js';
+import type { Meter } from '../usage-summary.js';
 import type { RunWorkflowResult, SessionStreamHandleEvent, ToolLiveEvent } from '@relavium/core';
 import { contextWindowForModel } from '@relavium/llm';
 import {
@@ -33,15 +39,22 @@ export interface ToolCallView {
   readonly id: string;
   readonly toolId: string;
   readonly resolved: boolean;
+  readonly commandExecution?: Extract<ToolLiveEvent, { phase: 'completed' }>['commandExecution'];
+  readonly writeOutcome?: Extract<ToolLiveEvent, { phase: 'completed' }>['writeOutcome'];
+  readonly launch?: 'accepted' | 'refused';
   /** Actual result outcome; absent only on older view seeds without that fact. */
   readonly success?: boolean;
   readonly outcome?: 'success' | 'failure' | 'denied' | 'unknown';
   /** In-memory outcome facts outlive the 64 detailed previews. No addresses, source IDs or result text. */
+  readonly undoUncovered?: import('./tool-display.js').ToolDisplay['undoUncovered'];
+  readonly reviewed?: true;
   readonly workflowStatus?: RunWorkflowResult['status'];
+  readonly workflowCause?: Extract<ToolLiveEvent, { phase: 'completed' }>['workflowCause'];
   readonly webLimit?: 'search' | 'page';
+  readonly searchSkipped?: true;
   readonly pageExcerpt?: true;
   readonly networkNotSent?: true;
-  readonly guidedSearch?: 'Server text' | 'No usable response';
+  readonly guidedSearch?: import('../../web/live-sources.js').GuidedSearchStatus;
   readonly keyedSearch?: import('../../web/live-sources.js').KeyedSearchStatus;
 }
 
@@ -59,11 +72,96 @@ export interface TurnCacheUsage {
 
 const NO_TURN_CACHE_USAGE: TurnCacheUsage = Object.freeze({ input: 0, read: 0, written: 0 });
 
+export interface TurnStage {
+  readonly activity: boolean;
+  readonly receipt: Readonly<TurnReceipt>;
+  readonly mode: ChatMode;
+}
+
+export interface StopDetails {
+  readonly activity: boolean;
+  readonly mode: ChatMode;
+  readonly earlier: boolean | undefined;
+  readonly history: () => 'saved' | 'not-kept' | 'unconfirmed' | 'unavailable';
+  readonly retained: boolean;
+  readonly records: number;
+  readonly calls: string;
+}
+
+// The Home can observe the terminal before the synchronous transaction.
+// Sample only on explicit inspection. This closure holds a private receipt
+// and the expected stamp, never the event, request, or session owner.
+function historyReader(
+  receipt: Readonly<TurnReceipt>,
+  sessionId: string,
+  sequenceNumber: number,
+  retained: boolean,
+): StopDetails['history'] {
+  return () => {
+    if (receipt.earlier === undefined) return 'unavailable';
+    if (
+      receipt.sessionId !== sessionId ||
+      receipt.sequenceNumber !== sequenceNumber ||
+      receipt.saved !== retained
+    )
+      return 'unconfirmed';
+    return retained ? 'saved' : 'not-kept';
+  };
+}
+
+function stoppedTurn(
+  event: TurnCompletedEvent,
+  stage: TurnStage,
+  live: readonly ToolCallView[],
+): StopDetails {
+  const { receipt, mode } = stage;
+  const retained = event.interruption !== undefined;
+  const history = historyReader(receipt, event.sessionId, event.sequenceNumber, retained);
+  // The engine's terminal pairs can exceed the live tail. Reduce immediately,
+  // keeping neither arguments, questions, results nor live dispatch identities.
+  const pairs = event.toolHistory;
+  const counts = new Map<string, number>();
+  let omitted = 0;
+  const add = (name: string) => {
+    if (
+      (!counts.has(name) && counts.size >= 12) ||
+      !SessionToolNameSchema.safeParse(name).success
+    ) {
+      omitted++;
+      return;
+    }
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  };
+  if (pairs) for (const { call } of pairs) add(call.name);
+  else for (const call of live) add(call.toolId);
+  const labels = [...counts].map(([name, count]) => name + ' x' + count);
+  if (omitted) labels.push(omitted + ' calls omitted');
+  const callsLabel = () => {
+    if (labels.length === 0) return 'No call records available.';
+    return (pairs ? 'Recorded calls' : 'Recent calls only') + '  ' + labels.join(', ');
+  };
+  return {
+    mode,
+    activity: stage.activity,
+    earlier: receipt.earlier,
+    history,
+    retained,
+    records: pairs?.length ?? 0,
+    calls: callsLabel(),
+  };
+}
+
 /** The per-turn summary shown after a completed assistant turn. */
 export interface TurnSummary {
+  readonly advice?: import('./chat-recovery.js').TurnAdvice;
+  readonly recovery?: StopDetails;
+  readonly toolStop?: TurnCompletedEvent['toolStop'];
+  readonly incomplete?: TurnComponents;
   readonly memoryPolicy?: Readonly<Memory>;
   /** Observed tool-call events; absent legacy summaries use a cautious remedy. */
   readonly toolsRan?: boolean;
+  /** Denied calls excluding known skips when live rows do not account for every denial. */
+  readonly deniedCalls?: number;
   // The SESSION stop-reason superset — the five LLM `StopReason`s plus `'aborted'` (the EA7 mid-turn abort,
   // ADR-0057); a `session:turn_completed` can carry `'aborted'`, so this mirrors the event field exactly.
   readonly stopReason: SessionStopReason;
@@ -74,7 +172,7 @@ export interface TurnSummary {
   /** Milliseconds of {@link durationMs} the turn spent waiting for the person (an open approval card). The footer
    *  shows the active time and this wait separately, so a turn that waited on a card is not read as a slow one. */
   readonly waitedMs?: number;
-  /** The model that produced the turn's tokens (from the accurate per-attempt `cost:updated.model`, EA2). Set
+  /** The model that produced the turn's tokens (completion or per-attempt cost event). Set
    *  ONLY when it differs from the session's bound `model` — i.e. a within-turn failover attributed the output to
    *  a fallback model — so a plain turn's summary is unchanged (the footer already shows the bound model). */
   readonly model?: string;
@@ -84,7 +182,7 @@ export interface TurnSummary {
    * result text. The projection sanitizes and bounds the names before it shows any.
    */
   readonly failedTools?: readonly { readonly toolId: string; readonly count: number }[];
-  /** The final skipped Web call used up the engine's tool corrections. */
+  /** A skipped Web call observed in a turn stopped at a correction limit. */
   readonly exhaustedWeb?: 'search' | 'page';
   /**
    * Set when the turn ended with `turn_limit` right after the person answered its continue checkpoint "stop": the tool
@@ -101,6 +199,16 @@ export interface TurnSummary {
   readonly errorMessage?: string;
 }
 
+export interface LaunchCounts {
+  readonly count: number;
+  readonly attention: number;
+}
+
+export type NoticeHeading =
+  | string
+  | Readonly<{ summary: string; compact: string }>
+  | Readonly<{ informational: true }>;
+
 /** One rendered transcript entry — a user line, a completed assistant turn, or a command-output notice. */
 export type TranscriptEntry =
   | { readonly role: 'user'; readonly text: string }
@@ -108,6 +216,22 @@ export type TranscriptEntry =
   | {
       readonly role: 'notice';
       readonly text: string;
+      /** Live completion without model text. Preserve the same accounting as a text reply. */
+      readonly turn?: TurnSummary;
+      readonly launches?: LaunchCounts;
+      /** Only host-authored informational records. The original stays available to inline and copy. */
+      readonly disclosure?: {
+        readonly id: string;
+        readonly summary: string;
+        readonly compact?: string;
+        /** Context restrictions remain visible even when the history receipt is folded. */
+        readonly warning?: string;
+        readonly expanded?: boolean;
+        readonly mouse?: boolean;
+      };
+      readonly retainedBoundary?: true;
+      /** Opt in at the source. An unclassified receipt may carry a required warning or acknowledgement. */
+      readonly informational?: true;
       /**
        * Set only by a host that builds the notice's own sentence and knows which glyph of the speaker marker's set it leads its LOGICAL lines with: the
        * question record's `›` (the core refuses it in model text) and the model-switch notice's `⇄`. A row that begins a logical line of such a notice
@@ -121,11 +245,22 @@ export type TranscriptEntry =
       readonly calls: readonly ToolCallView[];
       readonly omitted?: number;
       /** View-only disclosure, never persisted or added to the session store. */
-      readonly group?: { readonly id: string; readonly expanded: boolean };
+      readonly group?: {
+        readonly id: string;
+        readonly expanded: boolean;
+        readonly routine?: true;
+        readonly workflows?: {
+          readonly summary: string;
+          readonly outcome: 'failure' | 'denied' | 'unknown' | 'success';
+          readonly accepted: boolean;
+        };
+      };
       readonly summary?: never;
     };
 
 export interface SessionViewState {
+  /** A same-terminal inline rebuild deliberately starts a new view. */
+  readonly viewBoundary?: string;
   readonly memoryPolicy?: Readonly<Memory>;
   readonly agentRef?: string;
   readonly model?: string;
@@ -155,6 +290,7 @@ export interface SessionViewState {
    * `(state, event)` function — the store sets it once, at construction.
    */
   readonly transcriptBound: TranscriptBound;
+  readonly inlineLaunches?: LaunchCounts | undefined;
   /** Whether the head of `liveTokens` has been elided to stay within {@link MAX_LIVE_TOKEN_CHARS}. The render shows
    *  a leading elision marker so the scroll-out is VISIBLE, not a silent loss (2.5.H). Reset with `liveTokens`. */
   readonly liveTokensTruncated: boolean;
@@ -167,9 +303,14 @@ export interface SessionViewState {
   readonly liveReasoningTruncated: boolean;
   /** The in-flight turn's tool calls (annotations), in first-seen order. */
   readonly liveToolCalls: readonly ToolCallView[];
+  /** Turn-local, independent of the bounded live call list. */
+  readonly fileActionDenied?: boolean;
   readonly liveObserver?: boolean;
   /** The session-wide running cost, authoritatively stamped onto every `cost:updated`. */
   readonly cumulativeCostMicrocents: number;
+  /** Last effective limit on saved input and output. Observed usage has a different basis. */
+  readonly chatTokenCap?: number | 'unverified';
+  readonly meter?: Meter;
   readonly usageCoverage?: UsageCoverage;
   readonly unpricedCalls?: number;
   /** The model that produced the IN-FLIGHT turn's tokens, captured from the accurate per-attempt
@@ -303,9 +444,11 @@ export const MAX_WARNINGS = 6;
 export interface SessionViewSeed {
   /** A new session restoration prints its bounded prefix once, including inline. Reseats never set this. */
   readonly initialRestore?: true;
+  readonly reseatReason?: 'model switch' | 'tool refresh' | 'session recovery';
   readonly agentRef?: string;
   readonly model?: string;
   readonly cumulativeCostMicrocents?: number;
+  readonly meter?: Meter;
   readonly usageCoverage?: UsageCoverage;
   readonly unpricedCalls?: number;
   readonly turnCount?: number;
@@ -397,6 +540,13 @@ export function initialSessionViewState(
       carriesSeedTranscript(transcriptBound) || seed?.initialRestore === true
         ? (seed?.transcript ?? [])
         : [],
+    ...(!carriesSeedTranscript(transcriptBound) &&
+    seed?.initialRestore !== true &&
+    seed?.reseatReason !== undefined
+      ? {
+          viewBoundary: `This view starts at the ${seed.reseatReason}. Earlier messages are in terminal scrollback if retained.`,
+        }
+      : {}),
     transcriptBound,
     liveTokens: '',
     liveTokensTruncated: false,
@@ -405,7 +555,9 @@ export function initialSessionViewState(
     liveReasoning: '',
     liveReasoningTruncated: false,
     liveToolCalls: [],
+    fileActionDenied: false,
     cumulativeCostMicrocents: seed?.cumulativeCostMicrocents ?? 0,
+    ...(seed?.meter === undefined ? {} : { meter: seed.meter }),
     ...(seed?.usageCoverage === undefined ? {} : { usageCoverage: seed.usageCoverage }),
     ...(seed?.unpricedCalls === undefined ? {} : { unpricedCalls: seed.unpricedCalls }),
     activeTurnModel: undefined,
@@ -477,15 +629,21 @@ export function appendUserMessage(state: SessionViewState, text: string): Sessio
  */
 export type WarningLifetime = 'turn' | 'session';
 
+export function afterBusy(state: SessionViewState) {
+  if (!state.warnings.includes(QUEUE_NOTICE['not-plain'])) return state.warnings;
+  return state.warnings.filter((line) => line !== QUEUE_NOTICE['not-plain']);
+}
+
 /** Append a UI note to the bounded warnings channel (e.g. an MCP-skipped notice). The caller sanitizes the text. */
 export function appendWarning(
   state: SessionViewState,
   message: string,
   lifetime: WarningLifetime = 'turn',
 ): SessionViewState {
+  const previous = message === QUEUE_NOTICE['not-plain'] ? afterBusy(state) : state.warnings;
   return {
     ...state,
-    warnings: pushBounded(state.warnings, message, MAX_WARNINGS),
+    warnings: pushBounded(previous, message, MAX_WARNINGS),
     ...(lifetime === 'session'
       ? { stickyWarnings: pushBounded(state.stickyWarnings, message, MAX_WARNINGS) }
       : {}),
@@ -503,13 +661,32 @@ export function appendNotice(
   state: SessionViewState,
   text: string,
   hostLead?: 'yourTurn' | 'modelSwitch',
+  heading?: NoticeHeading,
 ): SessionViewState {
+  const noticeLabel = () => {
+    if (typeof heading === 'string') return { summary: heading };
+    if (heading && 'summary' in heading) return heading;
+    return undefined;
+  };
+  const label = noticeLabel();
+  // The full-screen transcript is append-only, including across model switches.
+  // Inline scrollback cannot be expanded, so it always gets the original notice.
+  const fold =
+    label !== undefined &&
+    label.summary !== '' &&
+    hostLead === undefined &&
+    carriesSeedTranscript(state.transcriptBound);
   return {
     ...state,
-    transcript: appendTranscript(
-      state.transcript,
-      hostLead === undefined ? { role: 'notice', text } : { role: 'notice', text, hostLead },
-    ),
+    transcript: appendTranscript(state.transcript, {
+      role: 'notice',
+      text,
+      ...(hostLead === undefined ? {} : { hostLead }),
+      ...(typeof heading === 'object' && 'informational' in heading
+        ? { informational: true as const }
+        : {}),
+      ...(fold ? { disclosure: { id: `live:note:${state.transcript.length}`, ...label } } : {}),
+    }),
   };
 }
 
@@ -566,7 +743,7 @@ function trackSeq(last: number | undefined, seq: number): SeqDecision {
  */
 export function reduceSessionEvent(
   state: SessionViewState,
-  event: SessionStreamHandleEvent,
+  event: TurnEvent & { readonly stage?: TurnStage; readonly advice?: TurnSummary['advice'] },
 ): SessionViewState {
   const seq = trackSeq(state.lastSequenceNumber, event.sequenceNumber);
   const base: SessionViewState = {
@@ -621,6 +798,7 @@ export function reduceSessionEvent(
         liveReasoning: '',
         liveReasoningTruncated: false,
         liveToolCalls: [],
+        fileActionDenied: false,
         activeTurnModel: undefined,
         turnCacheUsage: NO_TURN_CACHE_USAGE,
         turnStartedAtMs: Date.parse(event.timestamp),
@@ -685,13 +863,16 @@ export function reduceSessionEvent(
       if (event.managedCommandAttention === undefined) return next;
       return appendNotice(
         next,
-        formatManagedCommandAttention(event.managedCommandAttention.progress),
+        formatManagedCommandAttention(
+          event.managedCommandAttention.progress,
+          event.managedCommandAttention.offline,
+        ),
       );
     }
 
     case 'cost:updated':
-      // Worker receipts share the cap, but belong to a different answer and context window.
-      if (event.delegated === true)
+      // Worker and late receipts count toward the cap, but belong to another answer.
+      if (event.titlePurpose || event.delegated === true || event.outsideTurn)
         return { ...base, cumulativeCostMicrocents: event.cumulativeCostMicrocents };
       // Capture the accurate per-attempt model (EA2). The completed-turn summary attributes to this ONLY when it
       // differs from the bound model (a within-turn failover). We keep the LAST cost:updated of the turn: it is the
@@ -712,7 +893,7 @@ export function reduceSessionEvent(
       };
 
     case 'session:turn_completed':
-      return reduceTurnCompleted(base, event);
+      return reduceTurnCompleted(base, event, event.stage, event.advice);
 
     case 'session:cancelled':
       // The session's sole terminal — and the primary cancellation path arrives MID-turn, so clear the
@@ -721,6 +902,7 @@ export function reduceSessionEvent(
       return {
         ...base,
         status: 'ended',
+        warnings: afterBusy(base),
         compacting: false,
         liveTokens: '',
         liveTokensTruncated: false,
@@ -729,6 +911,7 @@ export function reduceSessionEvent(
         liveReasoning: '',
         liveReasoningTruncated: false,
         liveToolCalls: [],
+        fileActionDenied: false,
         activeTurnModel: undefined,
         turnCacheUsage: NO_TURN_CACHE_USAGE,
         turnStartedAtMs: undefined,
@@ -763,15 +946,27 @@ export function reduceSessionEvent(
       // The moment is over — clear `compacting`. A MANUAL /compact is noticed by the command itself (its full
       // summary + token deltas); the view surfaces only an AUTOMATIC compaction concisely, so an auto-compaction
       // mid-conversation is never a silent context swap (ADR-0062 §7). Numbers only ⇒ no sanitization needed.
-      const noticed =
-        event.reason !== 'manual'
-          ? appendNotice(
-              base,
-              `⟳ Context auto-compacted to fit the window — ~${grouped(event.tokensBefore)} → ` +
-                `~${grouped(event.tokensAfter)} tokens (summary usage: ${grouped(event.tokensUsed.input)} in / ` +
-                `${grouped(event.tokensUsed.output)} out${event.summaryUsageCoverage === undefined || !isUsageCoverageComplete(event.summaryUsageCoverage) ? '; known observations, usage incomplete' : ''}).`,
-            )
-          : base;
+      const incomplete =
+        event.summaryUsageCoverage === undefined ||
+        !isUsageCoverageComplete(event.summaryUsageCoverage);
+      const compactionNotice = () => {
+        if (event.reason !== 'manual')
+          return appendNotice(
+            base,
+            `⟳ Context auto-compacted to fit the window — ~${grouped(event.tokensBefore)} → ` +
+              `~${grouped(event.tokensAfter)} tokens (summary usage: ${grouped(event.tokensUsed.input)} in / ` +
+              `${grouped(event.tokensUsed.output)} out${incomplete ? '; known observations, usage incomplete' : ''}).`,
+            undefined,
+            incomplete
+              ? {
+                  summary: 'Context auto-compacted · Usage incomplete',
+                  compact: 'Compacted · Usage incomplete',
+                }
+              : `Context auto-compacted · ~${grouped(event.tokensAfter)} tokens`,
+          );
+        return base;
+      };
+      const noticed = compactionNotice();
       return { ...noticed, compacting: false };
     }
 
@@ -819,13 +1014,6 @@ function markResolved(
 
 type TurnCompletedEvent = Extract<SessionStreamHandleEvent, { type: 'session:turn_completed' }>;
 
-/**
- * Reduce `session:turn_completed`: count the turn, drop the in-flight buffers, and append the completed
- * assistant entry with its summary. An **error** turn ALWAYS appends an entry (even with no streamed text)
- * so the failure is visible in the transcript; a **successful** turn appends only when it produced text (an
- * empty-text success is a silent no-op, mirroring the engine/persister). `base` already carries the
- * seq-tracking patch from {@link reduceSessionEvent}.
- */
 /** An approval card opened: start the wait clock (idempotent while one is already open). */
 export function approvalOpened(state: SessionViewState, nowMs: number): SessionViewState {
   return state.approvalSinceMs === undefined ? { ...state, approvalSinceMs: nowMs } : state;
@@ -853,7 +1041,11 @@ function failedToolCounts(
 ): readonly { readonly toolId: string; readonly count: number }[] {
   const counts = new Map<string, number>();
   for (const call of calls) {
-    if (!call.resolved || call.success !== false || (call.webLimit && call.outcome === 'denied'))
+    if (
+      !call.resolved ||
+      call.success !== false ||
+      ((call.webLimit || call.searchSkipped) && call.outcome === 'denied')
+    )
       continue;
     if (counts.has(call.toolId) || counts.size < 6)
       counts.set(call.toolId, (counts.get(call.toolId) ?? 0) + 1);
@@ -861,7 +1053,12 @@ function failedToolCounts(
   return [...counts].map(([toolId, count]) => ({ toolId, count }));
 }
 
-function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent): SessionViewState {
+function reduceTurnCompleted(
+  base: SessionViewState,
+  event: TurnCompletedEvent & Pick<TurnSummary, 'incomplete'>,
+  stage?: TurnStage,
+  advice?: TurnSummary['advice'],
+): SessionViewState {
   // The engine uses the same code for within-turn stops. Recognize its fixed admission
   // diagnostic precisely and project only the bounded number, never the diagnostic text.
   const capMatch =
@@ -869,49 +1066,90 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
       ? /^session reached its hard cap of ([1-9]\d{0,2}|1000) turns$/u.exec(event.error.message)
       : null;
   const sessionTurnCap = capMatch === null ? undefined : Number(capMatch[1]);
-  // A finite, non-negative duration only — guard against a NaN from an unparseable timestamp so a NaN can
-  // never reach `durationMs` (and `formatDuration`), keeping the `durationMs?: number` contract strict.
-  const rawDuration =
-    base.turnStartedAtMs === undefined
-      ? Number.NaN
-      : Date.parse(event.timestamp) - base.turnStartedAtMs;
-  const durationMs = Number.isFinite(rawDuration) && rawDuration >= 0 ? rawDuration : undefined;
-  // Attribute the turn to the committed per-attempt model ONLY when it differs from the bound model — a within-turn
-  // failover (the footer already shows the bound model, so an unchanged model would be noise). `undefined` model /
-  // a zero-egress turn (no cost:updated) shows nothing.
-  const attributedModel =
-    base.activeTurnModel !== undefined && base.activeTurnModel !== base.model
-      ? base.activeTurnModel
-      : undefined;
-  const failedTools = failedToolCounts(base.liveToolCalls);
-  const lastCall = base.liveToolCalls.at(-1);
-  const exhaustedWeb =
-    event.error?.code === 'tool_failed' &&
-    /^agent exceeded the \d+-round tool-correction budget$/u.test(event.error.message) &&
-    lastCall?.outcome === 'denied'
-      ? lastCall.webLimit
-      : undefined;
-  const summary: TurnSummary = {
-    ...(base.memoryPolicy === undefined ? {} : { memoryPolicy: base.memoryPolicy }),
-    toolsRan: base.liveToolCalls.length > 0,
-    ...(failedTools.length === 0 ? {} : { failedTools }),
-    ...(exhaustedWeb ? { exhaustedWeb } : {}),
-    ...(base.approvalWaitMs >= 1000 ? { waitedMs: base.approvalWaitMs } : {}),
-    stopReason: event.stopReason,
-    tokensUsed: { input: event.tokensUsed.input, output: event.tokensUsed.output },
-    ...(base.turnCacheUsage.read > 0 || base.turnCacheUsage.written > 0
-      ? { cache: base.turnCacheUsage }
-      : {}),
-    ...(durationMs === undefined ? {} : { durationMs }),
-    ...(attributedModel === undefined ? {} : { model: attributedModel }),
-    ...(event.error?.code === 'turn_limit' && base.checkpointStopRounds !== undefined
-      ? { stoppedAtCheckpoint: base.checkpointStopRounds }
-      : {}),
-    ...(sessionTurnCap === undefined ? {} : { sessionTurnCap }),
-    ...(event.error === undefined
-      ? {}
-      : { errorCode: event.error.code, errorMessage: event.error.message }),
+  const turnMetadata = () => {
+    // A finite, non-negative duration only — guard against a NaN from an unparseable timestamp so a NaN can
+    // never reach `durationMs` (and `formatDuration`), keeping the `durationMs?: number` contract strict.
+    const rawDuration =
+      base.turnStartedAtMs === undefined
+        ? Number.NaN
+        : Date.parse(event.timestamp) - base.turnStartedAtMs;
+    const durationMs = Number.isFinite(rawDuration) && rawDuration >= 0 ? rawDuration : undefined;
+    // A completed turn identifies its producer even if incomplete usage
+    // suppressed cost:updated. Older events fall back to the latest recorded call.
+    const producer =
+      event.error === undefined && event.stopReason !== 'aborted'
+        ? (event.tokensUsed.model ?? base.activeTurnModel)
+        : base.activeTurnModel;
+    const attributedModel = producer !== base.model ? producer : undefined;
+    return { durationMs, attributedModel };
   };
+  const { durationMs, attributedModel } = turnMetadata();
+  const toolHistory = () => {
+    const failedTools = failedToolCounts(base.liveToolCalls);
+    // A mandate may deny a batch before any live dispatch. Keep only counts.
+    const denied =
+      event.toolHistory?.reduce(
+        (count, pair) => count + Number(pair.result.outcome === 'denied'),
+        0,
+      ) ?? 0;
+    const visibleDenied = denied
+      ? base.liveToolCalls.reduce((count, call) => count + Number(call.outcome === 'denied'), 0)
+      : 0;
+    const skipped =
+      denied > visibleDenied
+        ? base.liveToolCalls.filter(
+            (call) => call.outcome === 'denied' && (call.searchSkipped || call.webLimit),
+          ).length
+        : 0;
+    const lastCall = base.liveToolCalls.at(-1);
+    const exhaustedWeb =
+      event.error?.code === 'tool_failed' &&
+      (event.toolStop?.limit === 'corrections_disabled' ||
+        event.toolStop?.limit === 'correction_limit') &&
+      event.toolStop.refusal === undefined &&
+      lastCall?.outcome === 'denied'
+        ? lastCall.webLimit
+        : undefined;
+    return { failedTools, denied, visibleDenied, skipped, exhaustedWeb };
+  };
+  const { failedTools, denied, visibleDenied, skipped, exhaustedWeb } = toolHistory();
+  const turnSummary = (): TurnSummary => {
+    const receipt = () => ({
+      ...(base.turnCacheUsage.read > 0 || base.turnCacheUsage.written > 0
+        ? { cache: base.turnCacheUsage }
+        : {}),
+      ...(durationMs === undefined ? {} : { durationMs }),
+      ...(attributedModel === undefined ? {} : { model: attributedModel }),
+      ...(event.error?.code === 'turn_limit' && base.checkpointStopRounds !== undefined
+        ? { stoppedAtCheckpoint: base.checkpointStopRounds }
+        : {}),
+      ...(sessionTurnCap === undefined ? {} : { sessionTurnCap }),
+      ...(event.error === undefined
+        ? {}
+        : { errorCode: event.error.code, errorMessage: event.error.message }),
+    });
+    const summary: TurnSummary = {
+      ...(event.error && advice ? { advice } : {}),
+      ...(stage && (event.error || event.stopReason === 'aborted')
+        ? { recovery: stoppedTurn(event, stage, base.liveToolCalls) }
+        : {}),
+      ...(event.incomplete ? { incomplete: event.incomplete } : {}),
+      ...(base.memoryPolicy === undefined ? {} : { memoryPolicy: base.memoryPolicy }),
+      ...(denied > visibleDenied ? { deniedCalls: denied - skipped } : {}),
+      toolsRan: base.liveToolCalls.length > 0 || (event.toolHistory?.length ?? 0) > 0,
+      ...(failedTools.length === 0 ? {} : { failedTools }),
+      ...(exhaustedWeb ? { exhaustedWeb } : {}),
+      ...(event.toolStop && (event.error || event.stopReason === 'aborted')
+        ? { toolStop: event.toolStop }
+        : {}),
+      ...(base.approvalWaitMs >= 1000 ? { waitedMs: base.approvalWaitMs } : {}),
+      stopReason: event.stopReason,
+      tokensUsed: { input: event.tokensUsed.input, output: event.tokensUsed.output },
+      ...receipt(),
+    };
+    return summary;
+  };
+  const summary = turnSummary();
   // Bake from `turnText`, NOT `liveTokens`: the latter is the live region's 4000-char render budget, and baking from
   // it is what clipped every long answer before 2.6.F Step 6g. `turnText` carries the renderer's own bound — none, in
   // the full-screen viewport.
@@ -921,14 +1159,34 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
   // silently lose its head the instant the turn completes. The durable session record (via the persister, from the
   // raw events) always keeps the FULL text; the marker says "this echo was shortened; see the record".
   const text = base.turnTextTruncated ? `…${rawText}` : rawText;
-  // Append an entry for a turn that produced text, that ERRORED, OR that was ABORTED (EA7) — so an Esc during
-  // an approval prompt (before any assistant text streamed) still leaves a visible trace ("aborted · …" via the
-  // summary), confirming the abort took effect rather than silently clearing the live region. Guard on the RAW
-  // text (not the `…`-prefixed display text) so the marker can never fabricate a spurious empty-turn entry.
-  const show = rawText.length > 0 || event.error !== undefined || event.stopReason === 'aborted';
-  const transcript = show
-    ? appendTranscript(base.transcript, { role: 'assistant', text, summary })
-    : base.transcript;
+  // This is a live host notice only. An empty completion is neither an assistant
+  // message to restore nor a reason to resend. Tool-only turns have their own rows.
+  const blankReply =
+    !event.error &&
+    (event.stopReason === 'stop' ||
+      event.stopReason === 'length' ||
+      event.stopReason === 'content_filter') &&
+    !summary.toolsRan &&
+    !base.turnTextTruncated &&
+    rawText.trim().length === 0;
+  const blankReplyText = () => {
+    if (event.stopReason === 'length') return 'No reply text. The output limit was reached.';
+    return event.stopReason === 'content_filter'
+      ? 'No reply text. The provider applied a content filter.'
+      : 'The model finished without reply text.';
+  };
+  const completedTranscript = () => {
+    if (blankReply)
+      return appendTranscript(base.transcript, {
+        role: 'notice',
+        text: blankReplyText(),
+        turn: summary,
+      });
+    if (rawText.length > 0 || event.error !== undefined || event.stopReason === 'aborted')
+      return appendTranscript(base.transcript, { role: 'assistant', text, summary });
+    return base.transcript;
+  };
+  const transcript = completedTranscript();
   return {
     ...base,
     status: 'idle',
@@ -936,6 +1194,7 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
     // via its own session:compacting); clear it so the flag never straddles a turn boundary.
     compacting: false,
     turnCount: base.turnCount + 1,
+    warnings: afterBusy(base),
     ...(sessionTurnCap === undefined ? {} : { sessionTurnCap }),
     // Record the just-completed turn's input tokens (ADR-0062 §7) — the footer fullness numerator. SKIP a
     // ZERO-input turn: a pre-egress budget/hard-cap block or an Esc-abort emits `{input:0}` (EA2 carries real
@@ -949,6 +1208,7 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
     liveReasoning: '',
     liveReasoningTruncated: false,
     liveToolCalls: [],
+    fileActionDenied: false,
     activeTurnModel: undefined,
     turnCacheUsage: NO_TURN_CACHE_USAGE,
     turnStartedAtMs: undefined,
@@ -960,10 +1220,20 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
 }
 
 /** In-process lifecycle is the sole source of engine-call correlation; public events have no call id. */
+export function commandOutcome(event: Extract<ToolLiveEvent, { phase: 'completed' }>) {
+  const execution = event.commandExecution;
+  return event.outcome === 'success' &&
+    execution &&
+    execution.route !== 'blocked' &&
+    execution.exitCode !== 0
+    ? 'failure'
+    : event.outcome;
+}
 export function reduceToolLiveEvent(
   state: SessionViewState,
   event: ToolLiveEvent,
   observation?: Pick<ToolCallView, 'pageExcerpt' | 'keyedSearch' | 'guidedSearch' | 'webLimit'>,
+  reviewed = false,
 ): SessionViewState {
   if (event.phase === 'started') {
     const transcript =
@@ -989,7 +1259,7 @@ export function reduceToolLiveEvent(
     };
   }
   if (event.phase !== 'completed') return state;
-  const call = state.liveToolCalls.find((entry) => entry.id === event.callId);
+  const call = state.liveToolCalls.find((entry) => entry.id === event.callId && !entry.resolved);
   if (call === undefined || call.resolved) return state;
   // Cancellation during approval or journal preparation precedes source collection.
   const keyedSearch =
@@ -999,10 +1269,16 @@ export function reduceToolLiveEvent(
   const completed = {
     ...call,
     resolved: true,
-    outcome: event.outcome,
-    success: event.outcome === 'success',
+    outcome: commandOutcome(event),
+    ...(event.commandExecution ? { commandExecution: event.commandExecution } : {}),
+    ...(event.writeOutcome ? { writeOutcome: event.writeOutcome } : {}),
+    success: commandOutcome(event) === 'success',
+    ...(event.undoUncovered ? { undoUncovered: event.undoUncovered } : {}),
+    ...(reviewed ? { reviewed: true as const } : {}),
     ...(event.workflowStatus ? { workflowStatus: event.workflowStatus } : {}),
+    ...(event.workflowCause ? { workflowCause: event.workflowCause } : {}),
     ...(webLimit ? { webLimit } : {}),
+    ...(event.searchSkipped ? { searchSkipped: true as const } : {}),
     ...(observation?.pageExcerpt ? { pageExcerpt: true as const } : {}),
     ...(observation?.guidedSearch ? { guidedSearch: observation.guidedSearch } : {}),
     ...(keyedSearch ? { keyedSearch } : {}),
@@ -1012,9 +1288,17 @@ export function reduceToolLiveEvent(
   };
   return {
     ...state,
-    liveToolCalls: state.liveToolCalls.map((entry) =>
-      entry.id === event.callId ? completed : entry,
-    ),
-    transcript: appendTranscript(state.transcript, { role: 'tools', text: '', calls: [completed] }),
+    fileActionDenied:
+      state.fileActionDenied === true ||
+      event.writeOutcome === 'declined' ||
+      (event.outcome === 'denied' &&
+        (call.toolId === 'make_directory' ||
+          call.toolId === 'write_file' ||
+          call.toolId === 'edit_file')),
+    liveToolCalls: state.liveToolCalls.map((entry) => (entry === call ? completed : entry)),
+    transcript:
+      call.launch === 'accepted' && completed.success
+        ? state.transcript
+        : appendTranscript(state.transcript, { role: 'tools', text: '', calls: [completed] }),
   };
 }

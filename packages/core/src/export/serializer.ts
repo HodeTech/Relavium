@@ -18,6 +18,7 @@
  * reasoning signatures are excluded by `SessionContentPart`. User-authored text can still be sensitive.
  */
 
+import { exportOrigins } from './session-origin.js';
 import { isPrivateContextTool } from '../skills/tools.js';
 
 import {
@@ -79,6 +80,7 @@ const SESSION_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'ask_user',
   'text_perspectives',
   'list_agents',
+  'list_workflows',
   'invoke_agent',
   'delegate_task',
   'delegation_status',
@@ -99,7 +101,7 @@ function toolsUsedIn(
         part.type === 'tool_call',
     )
     .map((part) => part.name)
-    .filter((name) => name !== 'unknown_tool' && !sessionOnly(name) && !isPrivateContextTool(name));
+    .filter((name) => name !== 'unknown_tool' && !sessionOnly(name));
 }
 
 /**
@@ -213,7 +215,13 @@ export function sessionToWorkflow(
 ): WorkflowDefinition {
   const ordered = [...messages].sort((a, b) => a.sequenceNumber - b.sequenceNumber);
 
-  const snapshot = record.agentSnapshot;
+  const saved = record.agentSnapshot;
+  // A portable agent must not carry the live session's lookup or control
+  // ports. Keep [] explicit if removing these leaves no usable grant.
+  const interactive = (name: string) => SESSION_ONLY_TOOLS.has(name) || isPrivateContextTool(name);
+  const snapshot = saved?.tools?.some(interactive)
+    ? { ...saved, tools: saved.tools.filter((name) => !interactive(name)) }
+    : saved;
   // Built-in chat attaches MCP tools at runtime. No workflow binding travels
   // with them. Use session provenance, never a provider or server name guess.
   // Authored MCP bindings retain their normal export semantics.
@@ -221,9 +229,9 @@ export function sessionToWorkflow(
     name === 'http_request' ||
     name === 'web_search' ||
     (record.context.builtInChat === true && name.startsWith('mcp_'));
-  const sessionOnly = (name: string) => SESSION_ONLY_TOOLS.has(name) || privateTool(name);
+  const sessionOnly = (name: string) => interactive(name) || privateTool(name);
   // An omitted node list inherits the saved tools, including on adjacent prose turns.
-  const wouldInheritWeb = snapshot?.tools?.some(privateTool);
+  const pinTools = saved?.tools?.length === 0 || saved?.tools?.some(sessionOnly);
   const nodes: WorkflowNode[] = [{ id: 'input', type: 'input' }];
   const edges: WorkflowEdge[] = [];
   let previousNodeId = 'input';
@@ -232,7 +240,13 @@ export function sessionToWorkflow(
   // Legacy bare-user context that precedes an interrupted turn folds into the NEXT step's prompt, as it did when that
   // turn was rolled back and never stored.
   let carriedPrefix: readonly SessionMessage[] = [];
-  for (const turn of completedSessionTurns(ordered, false)) {
+  const turns = completedSessionTurns(ordered, false);
+  const origin = exportOrigins(ordered, turns);
+  for (const turn of turns) {
+    if (!origin.included(turn.user)) {
+      carriedPrefix = [...carriedPrefix, ...turn.legacyUserPrefix];
+      continue;
+    }
     // ADR-0119: an interrupted turn was never answered, so deriving a workflow never turns it into a step. It stays
     // in `metadata.relaviumExport.messages` (its interruption row marks it as interrupted, with its tool structure).
     if (turn.interruption !== undefined) {
@@ -243,7 +257,7 @@ export function sessionToWorkflow(
     const nodeId = `turn-${turnIndex}`;
     const prompt = neutralizeInterpolation(
       [...carriedPrefix, ...turn.legacyUserPrefix, turn.user]
-        .map((message) => textOf(message.content))
+        .map((message) => textOf(origin.instruction(message).content))
         .filter((text) => text.length > 0)
         .join('\n\n'),
     );
@@ -259,7 +273,7 @@ export function sessionToWorkflow(
       agent_ref: record.agentSlug,
       ...(prompt.length > 0 ? { prompt_template: prompt } : {}),
       // An interactive-only call leaves an explicitly empty grant, never an inert tool name.
-      ...(tools.length > 0 || usedSessionOnly || wouldInheritWeb ? { tools } : {}),
+      ...(tools.length > 0 || usedSessionOnly || pinTools ? { tools } : {}),
     };
     carriedPrefix = [];
     nodes.push(node);
@@ -284,7 +298,10 @@ export function sessionToWorkflow(
       ...(record.title === undefined ? {} : { title: record.title }),
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
-      messages: ordered.filter(exportedRow).map((message) => exportMessage(message, webIds)),
+      messages: ordered
+        .filter(exportedRow)
+        .filter(origin.included)
+        .map((message) => exportMessage(origin.instruction(message), webIds)),
     },
   };
 

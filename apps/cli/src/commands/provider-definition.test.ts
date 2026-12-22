@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import {
   existsSync,
   linkSync,
@@ -61,7 +62,7 @@ afterEach(() => {
 });
 
 async function invoke(
-  action: 'validate' | 'import' | 'explain' | 'init' | 'export',
+  action: 'enable' | 'disable' | 'remove' | 'validate' | 'import' | 'explain' | 'init' | 'export',
   argument: string,
   json = true,
   options: CommandInput['options'] = {},
@@ -151,6 +152,12 @@ describe('provider validate', () => {
     }
   });
 
+  recordingCase('records a validation refusal through the CLI command', async () => {
+    await verifyRecording(['validation_failed'], async () => {
+      writeFileSync(join(cwd, 'bad.yaml'), 'PRIVATE_INPUT: bad');
+      expect((await validate('bad.yaml', true)).code).toBe(2);
+    });
+  });
   it('renders field guidance without echoing rejected URLs or unknown keys', async () => {
     writeFileSync(
       join(cwd, 'bad.yaml'),
@@ -768,6 +775,23 @@ describe('provider scaffold and export', () => {
 });
 
 describe('provider draft lifecycle', () => {
+  it.each(['enable', 'disable', 'remove'] as const)(
+    'distinguishes %s storage failures from refusals',
+    async (action) => {
+      const invalid = await invoke(action, 'Bad Provider');
+      expect(invalid.code).toBe(2);
+      expect(JSON.parse(invalid.out)).toMatchObject({
+        status: 'refused',
+        reason: 'invalid_provider',
+      });
+      const unavailable = await invoke(action, 'example-ai', true, { force: true });
+      expect(unavailable.code).toBe(1);
+      expect(JSON.parse(unavailable.out)).toMatchObject({
+        status: 'failed',
+        reason: 'unavailable',
+      });
+    },
+  );
   it('persists a draft across invocations without joining the legacy live provider set', async () => {
     writeFileSync(join(cwd, 'example.toml'), toml);
     writeFileSync(join(cwd, 'example.yaml'), yaml);
@@ -859,6 +883,19 @@ describe('provider draft lifecycle', () => {
     expect(JSON.parse(missing.out)).toMatchObject({ reason: 'route_not_found' });
   });
 
+  recordingCase(
+    'records returned publication failures without inferring failure from every refusal',
+    async () => {
+      writeFileSync(join(cwd, 'occupied'), 'preserve');
+      await verifyRecording(['storage_failed'], async () => {
+        const result = await invoke('init', 'example-ai', true, {
+          output: 'occupied/example.yaml',
+        });
+        expect(result.code).toBe(1);
+        expect(JSON.parse(result.out)).toMatchObject({ reason: 'commit_failed' });
+      });
+    },
+  );
   it('emits controlled machine outcomes for an inaccessible registry on both entry points', async () => {
     writeFileSync(join(cwd, 'example.toml'), toml);
     mkdirSync(join(cwd, '.relavium', 'history.db'), { recursive: true });

@@ -251,7 +251,7 @@ describe.each([
         expect(frame[tool], 'the call and its outcome').toMatch(/read_file.*(?:ok|completed)/u);
         expect(sheet).toBeGreaterThan(tool);
         expect(frame.join('\n'), 'no busy line under a card that waits').not.toMatch(
-          /Working…|Thinking…/u,
+          /(?:Working|Thinking)(?:…|\.{3})/u,
         );
         if (alternate)
           expect(
@@ -328,7 +328,7 @@ describe('the reasoning panel and the lead row’s warnings stay above a docked 
         if (frame.length > 1) break;
       }
       const sheet = frame.findIndex((row) => row.startsWith('== Approval needed'));
-      const reasoning = frame.findIndex((row) => /Reasoning · \[Ctrl\+T\] show/u.test(row));
+      const reasoning = frame.findIndex((row) => /Reasoning \| \[Ctrl\+T\] show/u.test(row));
       const warning = frame.findIndex((row) => /The attachment was cut to fit\./u.test(row));
       expect(reasoning, frame.join('\n')).toBeGreaterThanOrEqual(0);
       expect(warning).toBeGreaterThanOrEqual(0);
@@ -446,7 +446,7 @@ describe('the host’s rows come first while a sheet is docked; the reasoning ge
         for (const call of ['tool_a', 'tool_b', 'tool_c', 'tool_d', 'tool_e'])
           expect(text, `${call} above the sheet`).toMatch(new RegExp(call, 'u'));
         // The reasoning: its header and at most three rows of its body, the newest, each set in from the edge.
-        const header = frame.findIndex((row) => /Reasoning · \[Ctrl\+T\] hide/u.test(row));
+        const header = frame.findIndex((row) => /Reasoning \| \[Ctrl\+T\] hide/u.test(row));
         expect(header, text).toBeGreaterThanOrEqual(0);
         expect(header).toBeLessThan(sheet);
         const body = frame.slice(header + 1, sheet).filter((row) => row.trim() !== '');
@@ -487,7 +487,7 @@ describe('the host’s rows come first while a sheet is docked; the reasoning ge
         if (frame.length > 1) break;
       }
       const sheet = frame.findIndex((row) => /^== Approval needed =+ waiting/u.test(row));
-      const header = frame.findIndex((row) => /Reasoning · \[Ctrl\+T\] hide/u.test(row));
+      const header = frame.findIndex((row) => /Reasoning \| \[Ctrl\+T\] hide/u.test(row));
       expect(header, frame.join('\n')).toBeGreaterThanOrEqual(0);
       expect(sheet - header - 1, 'three rows of the body between the header and the sheet').toBe(3);
       expect(

@@ -108,6 +108,23 @@ describe('session:turn_completed (ADR-0119)', () => {
     tokensUsed: { input: 1, output: 1 },
     ...extra,
   });
+  it('keeps live tool evidence optional, closed and ignorable by a previous reader', () => {
+    const raw = event({ toolStop: { written: true, uncertain: true } });
+    expect(SessionTurnCompletedEventSchema.parse(raw).toolStop).toEqual({
+      written: true,
+      uncertain: true,
+    });
+    const oldReader = SessionTurnCompletedEventSchema.omit({ toolStop: true });
+    expect(oldReader.parse(raw)).toEqual(SessionTurnCompletedEventSchema.parse(event({})));
+    for (const toolStop of [
+      {},
+      { written: false },
+      { refusal: 'no such file' },
+      { limit: 'later' },
+      { written: true, path: 'private' },
+    ])
+      expect(SessionTurnCompletedEventSchema.safeParse(event({ toolStop })).success).toBe(false);
+  });
   it('carries the interruption the engine retained', () => {
     const parsed = SessionTurnCompletedEventSchema.parse(
       event({ toolHistory: [], interruption: { reason: 'aborted' } }),

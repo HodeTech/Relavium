@@ -24,7 +24,7 @@ import {
   toUrl,
   verifyFiles,
 } from '../usage-coverage-controls/source-graph.mjs';
-import { spawnJoined } from './process.mjs';
+import { phaseDeadlineMs, spawnJoined } from './process.mjs';
 import { assertPhaseOutcome } from './outcome.mjs';
 import {
   readRuntimeReceipt,
@@ -151,6 +151,7 @@ export async function runControls({ repository, evidenceKind, mutations, toolRoo
         cwd: graph,
         env: phaseEnvironment(evidenceKind, runtime, scratch),
       },
+      phaseDeadlineMs(control),
     );
     const stdio = encodePhaseStdio(child.stdout ?? '', child.stderr ?? '');
     writeFileSync(join(output, 'stdio.bin'), stdio.bytes, { flag: 'wx' });
@@ -170,7 +171,10 @@ export async function runControls({ repository, evidenceKind, mutations, toolRoo
         ? { runnerReceiptFailure: { name: receiptFailure.name, message: receiptFailure.message } }
         : {}),
     });
-    assert.ok(existsSync(report), `${control.id}/${name}: missing completed report`);
+    assert.ok(
+      existsSync(report),
+      `${control.id}/${name}: missing completed report (code=${child.code}, signal=${child.signal}, timedOut=${child.timedOut}, outputExceeded=${child.outputExceeded}, started=${child.pid !== undefined}, processError=${!!child.spawnError})`,
+    );
     for (const entry of infrastructure)
       assert.equal(digest(readFileSync(entry.path)), entry.sha256, 'Phase metadata changed');
     const data = JSON.parse(readFileSync(report, 'utf8'));

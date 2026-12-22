@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -79,7 +80,10 @@ export async function refreshCatalog(deps: CatalogRefreshDeps): Promise<CatalogR
   deps.assertAdmitting?.();
   const fetched = await fetchModelsDevPayload(deps);
   deps.assertAdmitting?.();
-  if (typeof fetched !== 'string') return fetched; // a classified network/HTTP failure — the snapshot answers
+  if (typeof fetched !== 'string') {
+    if (!deps.signal?.aborted) incident('catalog_stale');
+    return fetched;
+  } // a classified network/HTTP failure — the snapshot answers
 
   // INSTALL is a SEPARATE failure domain from the network. A Zod / parse / normalization throw here means models.dev
   // was REACHABLE but sent something we cannot use — reporting that as "unreachable" or "timed out" would point the
@@ -88,6 +92,7 @@ export async function refreshCatalog(deps: CatalogRefreshDeps): Promise<CatalogR
   try {
     return install(fetched, deps.homeDir, deps.persist);
   } catch {
+    incident('catalog_stale');
     return {
       status: 'failed',
       models: 0,
@@ -253,6 +258,7 @@ function install(
     try {
       persist(models);
     } catch {
+      incident('persistence_failed');
       // A torn/locked DB write — swallowed, exactly like a cache-write failure. The overlay install already held.
     }
   }
@@ -307,6 +313,7 @@ function writeCache(text: string, homeDir: string): void {
       throw err;
     }
   } catch {
+    incident('persistence_failed');
     // A read-only home, a full disk, an unparseable body we somehow got past `parse` — the refresh HELD regardless.
   }
 }

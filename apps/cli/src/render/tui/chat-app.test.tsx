@@ -10,7 +10,7 @@ import { createSuspendPort } from '../suspend.js';
 import { ChatApp } from './chat-ink.js';
 import { CHAT_HEADER_ROWS } from './chat-layout.js';
 import { chatGrid } from './chat-grid.js';
-import { liveAnswerRowBudget } from './chat-projection.js';
+import { liveAnswerRowBudget } from './chat-layout.js';
 import { COPIED_TOAST_MS } from './tui-constants.js';
 import { createChatStore, type ChatStoreController } from './chat-store.js';
 import {
@@ -18,6 +18,8 @@ import {
   INLINE_TRANSCRIPT_BOUND,
   assertRenderStoreAgree,
 } from './session-view-model.js';
+import { queueDraft } from './queue-host.js';
+import { pauseQueue } from './type-ahead-queue.js';
 import { bracketed, settleFrames, waitFor, withoutStyles } from './harness-util.js';
 
 /**
@@ -173,6 +175,54 @@ describe('ChatApp mounted disclosure surface (ADR-0098)', () => {
     expect(h.lastFrame()).not.toContain('switch with');
   });
 
+  it.each([false, true])(
+    'interrupts activation only with nothing to lose (carried queue: %s)',
+    async (carried) => {
+      const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      if (carried) {
+        queueDraft(store, 'waiting', [], false);
+        store.updateQueue(pauseQueue);
+      }
+      const submitted: string[] = [];
+      let ready = () => {};
+      const activation = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const onActivated = vi.fn(() => activation);
+      const h = mountChat(store, {
+        onActivated,
+        onSubmit: (line) => {
+          submitted.push(line);
+          return Promise.resolve();
+        },
+      });
+      await waitFor(() => onActivated.mock.calls.length === 1);
+      Object.defineProperty(h.stdout, 'columns', { value: 80, configurable: true });
+      Object.defineProperty(h.stdout, 'rows', { value: 24, configurable: true });
+      h.stdout.emit('resize');
+      await settleFrames();
+      h.stdin.write('\x03');
+      await settleFrames();
+      if (carried) {
+        h.stdin.write('\r');
+        await settleFrames();
+      }
+      ready();
+      await settleFrames();
+      expect(submitted).toEqual(carried ? [] : ['/cancel']);
+      if (carried) {
+        h.stdin.write('\r');
+        await settleFrames();
+        expect(submitted).toEqual([]);
+        h.stdin.write('\x03');
+        await waitFor(() => (h.lastFrame() ?? '').includes('Discard 1 waiting message?'));
+        expect(h.lastFrame()).toContain('Discard 1 waiting message?');
+        expect(store.getSnapshot().queue.items).toHaveLength(1);
+        expect(submitted).toEqual([]);
+      }
+    },
+  );
+
   it('activates after commit and displays a notice delivered by the activation hook', async () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const onActivated = vi.fn(() => store.notice('External effect needs attention.'));
@@ -242,6 +292,89 @@ describe('ChatApp — raw Ctrl-Z job-control routing (G0)', () => {
 });
 
 describe('ChatApp bracketed paste — ink-7 usePaste channel (ADR-0068)', () => {
+  it.each(['typed', 'pasted', 'split', 'suffix'] as const)(
+    'keeps a %s /rename argument out of recall and display text',
+    async (mode) => {
+      const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      queueDraft(store, 'held', [], false);
+      store.updateQueue(pauseQueue);
+      const edits: string[] = [];
+      store.bindRenameChat((raw) => {
+        edits.push(raw);
+      });
+      const submitted: { line: string; display: string | undefined }[] = [];
+      const { lastFrame, stdin } = mountChat(store, {
+        onSubmit: (line, display) => {
+          submitted.push({ line, display });
+          return Promise.resolve();
+        },
+      });
+      await waitFor(() => !!lastFrame());
+      const before = store.getSnapshot().queue;
+      const line = '/rename PrivateDraft  @literal';
+      const at = mode === 'pasted' ? 0 : mode === 'typed' ? line.length : mode === 'split' ? 3 : 7;
+      for (const char of line.slice(0, at)) stdin.write(char);
+      if (at < line.length) stdin.write(bracketed(line.slice(at)));
+      await settleFrames();
+      expect(submitted).toEqual([]);
+      expect(edits).toEqual([]);
+      stdin.write('\r');
+      await settleFrames();
+      expect(submitted).toEqual([]);
+      expect(edits).toEqual([line]);
+      expect(store.getSnapshot().queue).toBe(before);
+      stdin.write('\x1b[A');
+      await settleFrames();
+      expect(lastFrame()).not.toContain('PrivateDraft');
+    },
+  );
+
+  it('keeps split and bundled rename closed during standalone submission preflight', async () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const edits: string[] = [];
+    store.bindRenameChat((raw) => {
+      edits.push(raw);
+    });
+    let sent = false;
+    let finish = () => {};
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const { stdin, lastFrame } = mountChat(store, {
+      onSubmit: () => {
+        sent = true;
+        return pending;
+      },
+    });
+    try {
+      await waitFor(() => !!lastFrame());
+      stdin.write('hold');
+      await settleFrames();
+      stdin.write('\r');
+      await waitFor(() => sent);
+      expect(sent).toBe(true);
+      stdin.write('\x18');
+      await settleFrames();
+      expect(store.getSnapshot().queueControls).toBeUndefined();
+      stdin.write('\x18r');
+      await settleFrames();
+      expect(edits).toEqual([]);
+    } finally {
+      finish();
+      await settleFrames();
+    }
+  });
+  it('hides a credential-shaped name before opening the editor', async () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const { lastFrame, stdin } = mountChat(store);
+    await waitFor(() => !!lastFrame());
+    const credential = 'sk-proj-' + 'aB93'.repeat(13);
+    stdin.write(bracketed('/rename ' + credential));
+    await settleFrames();
+    expect(lastFrame()).not.toContain('aB93');
+    expect(lastFrame()).toContain('[name hidden]');
+  });
+
   it('inserts an idle paste into the compose buffer', async () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const { lastFrame, stdin } = mountChat(store);
@@ -387,15 +520,15 @@ describe('ChatApp live-turn timer — 2.5.H frozen-clock regression', () => {
       await waitFor(() => frame().length > 0);
       store.apply(turnStarted('2026-07-09T10:00:00.000Z')); // turnStartedAtMs = T0
       store.tick();
-      await waitFor(() => frame().includes('Working… 0s'));
-      expect(lastFrame()).toContain('Working… 0s');
+      await waitFor(() => frame().includes('Working... 0s'));
+      expect(lastFrame()).toContain('Working... 0s');
 
       // Advance the wall clock 3s and repaint. The store state is unchanged, so `tick()` (a running turn) is what
       // forces the re-render — and the owner must re-read `Date.now()` for the counter to move.
       vi.setSystemTime(new Date('2026-07-09T10:00:03.000Z'));
       store.tick();
-      await waitFor(() => frame().includes('Working… 3s'));
-      expect(lastFrame()).toContain('Working… 3s');
+      await waitFor(() => frame().includes('Working... 3s'));
+      expect(lastFrame()).toContain('Working... 3s');
     } finally {
       vi.useRealTimers();
     }
@@ -465,7 +598,7 @@ describe('ChatApp alt-screen transcript viewport (2.6.F Step 4b, ADR-0068 §c)',
 
   it('follows the tail: shows recent entries, drops the overflow off the top, bounded to the terminal rows', async () => {
     const h = render(chatApp(seed(40)));
-    const frame = (): string => h.lastFrame() ?? '';
+    const frame = (): string => withoutStyles(h.lastFrame() ?? '');
     setWindowSize(h.stdout, 80, 24); // a deterministic 24-row terminal
     await waitFor(() => frame().includes('MSG39')); // the viewport measures + windows to the tail
     expect(frame()).toContain('MSG39'); // the newest entry is shown (following the tail)
@@ -475,7 +608,7 @@ describe('ChatApp alt-screen transcript viewport (2.6.F Step 4b, ADR-0068 §c)',
 
   it('SCROLLS the transcript: PgUp leaves the tail (pauses follow), PgDn back to the bottom resumes it (Step 4b-2)', async () => {
     const h = render(chatApp(seed(60)));
-    const frame = (): string => h.lastFrame() ?? '';
+    const frame = (): string => withoutStyles(h.lastFrame() ?? '');
     // Each keypress is its own stdin event, as a real terminal delivers them — a concatenated escape burst in one
     // chunk is a harness artifact, not how PgUp/PgDn arrive, so settle between presses.
     const press = async (seq: string): Promise<void> => {
@@ -511,7 +644,7 @@ describe('ChatApp alt-screen transcript viewport (2.6.F Step 4b, ADR-0068 §c)',
     // palette and paging would silently pause tail-follow behind the overlay. Following the tail, open the palette
     // (filtered to no match so it stays short), then PgUp: the tail must STAY put and the palette must stay open.
     const h = render(chatApp(seed(60)));
-    const frame = (): string => h.lastFrame() ?? '';
+    const frame = (): string => withoutStyles(h.lastFrame() ?? '');
     setWindowSize(h.stdout, 80, 24);
     await waitFor(() => frame().includes('MSG59'));
     await settleFrames();
@@ -536,7 +669,7 @@ describe('ChatApp alt-screen transcript viewport (2.6.F Step 4b, ADR-0068 §c)',
 
   it('Ctrl+Home jumps to the TOP (pauses follow), Ctrl+End resumes the tail (Step 4b-2)', async () => {
     const h = render(chatApp(seed(60)));
-    const frame = (): string => h.lastFrame() ?? '';
+    const frame = (): string => withoutStyles(h.lastFrame() ?? '');
     setWindowSize(h.stdout, 80, 12);
     await waitFor(() => frame().includes('MSG59'));
     await settleFrames();
@@ -554,7 +687,7 @@ describe('ChatApp alt-screen transcript viewport (2.6.F Step 4b, ADR-0068 §c)',
 
   it('re-wraps + re-bounds the viewport on a terminal RESIZE (ink 7 useWindowSize — the Step-4b-1 Opus fix)', async () => {
     const h = render(chatApp(seed(40)));
-    const frame = (): string => h.lastFrame() ?? '';
+    const frame = (): string => withoutStyles(h.lastFrame() ?? '');
     setWindowSize(h.stdout, 80, 24);
     await waitFor(() => frame().split('\n').length === 23); // settled at the frame's 23 rows (the terminal's 24 less one)
     // Shrink the terminal: useWindowSize re-renders → the container re-bounds + the viewport re-measures to 2 rows (9 less the header and the block).
@@ -570,7 +703,7 @@ describe('ChatApp alt-screen transcript viewport (2.6.F Step 4b, ADR-0068 §c)',
     // clamp on every render, so a paused scroll must re-settle to a valid contiguous window (never a blank slice past
     // the end) and Ctrl+End must still resume the tail. Pins the resize re-clamp of a paused offset at the mount.
     const h = render(chatApp(seed(60)));
-    const frame = (): string => h.lastFrame() ?? '';
+    const frame = (): string => withoutStyles(h.lastFrame() ?? '');
     setWindowSize(h.stdout, 80, 24);
     await waitFor(() => frame().includes('MSG59'));
     await settleFrames();
@@ -595,7 +728,7 @@ describe('ChatApp alt-screen transcript viewport (2.6.F Step 4b, ADR-0068 §c)',
 
   it('MOUSE-WHEEL scrolls the transcript: wheel-up leaves the tail, wheel-down returns to it (Step 5)', async () => {
     const h = render(chatApp(seed(60)));
-    const frame = (): string => h.lastFrame() ?? '';
+    const frame = (): string => withoutStyles(h.lastFrame() ?? '');
     const wheel = async (button: number): Promise<void> => {
       h.stdin.write(`\x1b[<${button};10;5M`); // SGR mouse: 64 = wheel up, 65 = wheel down
       await settleFrames();
@@ -619,7 +752,7 @@ describe('ChatApp alt-screen transcript viewport (2.6.F Step 4b, ADR-0068 §c)',
     // The overlays `return` above the old mouse intercept, so a wheel used to reach `foldPaletteKey` and type into the
     // filter. It must be swallowed at the top of the handler; the wheel also must not scroll behind the overlay.
     const h = render(chatApp(seed(60)));
-    const frame = (): string => h.lastFrame() ?? '';
+    const frame = (): string => withoutStyles(h.lastFrame() ?? '');
     setWindowSize(h.stdout, 80, 24);
     await waitFor(() => frame().includes('MSG59'));
     await settleFrames();
@@ -645,7 +778,7 @@ describe('ChatApp alt-screen transcript viewport (2.6.F Step 4b, ADR-0068 §c)',
 
   it('a MOUSE CLICK report is CONSUMED — its raw bytes never type into the prompt (Step 5)', async () => {
     const h = render(chatApp(seed(5)));
-    const frame = (): string => h.lastFrame() ?? '';
+    const frame = (): string => withoutStyles(h.lastFrame() ?? '');
     setWindowSize(h.stdout, 80, 24);
     await waitFor(() => frame().includes('MSG4'));
     h.stdin.write('\x1b[<0;10;5M'); // a left-click report (button 0) — must be swallowed, not typed
@@ -671,7 +804,7 @@ describe('ChatApp alt-screen transcript viewport (2.6.F Step 4b, ADR-0068 §c)',
 
   it('renders without crashing on an EMPTY transcript (the viewport has no rows, only the live region)', async () => {
     const h = render(chatApp(createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND)));
-    const frame = (): string => h.lastFrame() ?? '';
+    const frame = (): string => withoutStyles(h.lastFrame() ?? '');
     setWindowSize(h.stdout, 80, 24);
     await waitFor(() => frame().includes('[/] commands')); // the idle hint (live region) renders
     expect(frame()).toContain('[/] commands'); // no crash; the prompt/status line are shown below the empty viewport
@@ -684,7 +817,7 @@ describe('ChatApp alt-screen transcript viewport (2.6.F Step 4b, ADR-0068 §c)',
     );
     store.appendUser(big); // one user entry of 60 logical lines — taller than the ~20-row viewport
     const h = render(chatApp(store));
-    const frame = (): string => h.lastFrame() ?? '';
+    const frame = (): string => withoutStyles(h.lastFrame() ?? '');
     setWindowSize(h.stdout, 80, 24);
     await waitFor(() => frame().includes('LASTLINE'));
     expect(frame()).toContain('LASTLINE'); // the bottom of the over-tall entry (the tail)
@@ -728,14 +861,15 @@ describe('ChatApp alt-screen transcript viewport (2.6.F Step 4b, ADR-0068 §c)',
       streaming(store, 2000);
       await settleFrames();
 
-      const rows = (h.lastFrame() ?? '').split('\n');
+      const rows = withoutStyles(h.lastFrame() ?? '').split('\n');
       const hintRow = rows.find((r) => r.includes('Esc stops the turn'));
       expect(hintRow).toBeDefined();
-      expect(hintRow?.trim()).toMatch(/Esc stops the turn$/); // …and nothing else on it
+      expect(hintRow?.trim()).toMatch(/Esc stops the turn$/);
+      expect(hintRow).not.toContain('yyyy');
       expect(rows.length).toBeLessThanOrEqual(24);
     });
 
-    it('the streamed content occupies at most a THIRD of the terminal, and shows the newest text', async () => {
+    it('the streamed content fits the viewport and advertises paging', async () => {
       const store = seed(30);
       const h = render(chatApp(store));
       setWindowSize(h.stdout, 80, 24);
@@ -746,17 +880,22 @@ describe('ChatApp alt-screen transcript viewport (2.6.F Step 4b, ADR-0068 §c)',
       const rows = (h.lastFrame() ?? '').split('\n');
       const contentRows = rows.filter((r) => r.includes('yyyy'));
       expect(contentRows.length).toBeLessThanOrEqual(liveAnswerRowBudget(24));
-      expect(rows.some((r) => r.includes('…'))).toBe(true); // the tail is marked
+      expect(rows.some((r) => r.includes('PgUp to read'))).toBe(true);
     });
 
-    it('the transcript viewport still renders — the live region does not swallow the whole frame', async () => {
+    it('the preceding transcript remains reachable while the answer fills the viewport', async () => {
       const store = seed(30);
       const h = render(chatApp(store));
       setWindowSize(h.stdout, 80, 24);
       await settleFrames();
       streaming(store, 2000);
       await settleFrames();
-      expect(h.lastFrame() ?? '').toContain('MSG29'); // the newest transcript entry is still visible
+      expect(h.lastFrame() ?? '').not.toContain('MSG29');
+      h.stdin.write('\x1b[5~');
+      await settleFrames();
+      h.stdin.write('\x1b[5~');
+      await settleFrames();
+      expect(h.lastFrame() ?? '').toContain('MSG29');
     });
   });
 });
@@ -938,7 +1077,9 @@ describe('ChatApp — mouse selection (ADR-0068 §e Step 6)', () => {
       h.stdin.write('\x1b[<64;5;5M'); // wheel up: leave the tail
       await settleFrames();
     }
-    const thirdRow = (h.lastFrame() ?? '').split('\n')[CHAT_HEADER_ROWS + 2]?.trim();
+    const drawn = (h.lastFrame() ?? '').split('\n')[CHAT_HEADER_ROWS + 2];
+    expect(drawn?.slice(0, chatGrid(100).margin)).toBe('note    ');
+    const thirdRow = drawn?.slice(chatGrid(100).margin).trimEnd();
     expect(thirdRow).toMatch(/^row-\d\d$/);
     expect(thirdRow).not.toBe('row-02'); // we really did scroll away from the head
 
@@ -1018,7 +1159,7 @@ describe('ChatApp — mouse selection (ADR-0068 §e Step 6)', () => {
    * `store.note` — appends a transcript entry that re-wraps and SHIFTS the lines just selected. The toast renders
    * OUTSIDE the transcript, so it confirms the copy without disturbing the selection.
    */
-  describe('the "Sent to terminal clipboard" toast', () => {
+  describe('the "Sent to terminal · paste to check" toast', () => {
     /** Drive a press-drag-release that copies, and return the frame right after. */
     const copyOnce = async (h: ReturnType<typeof render>): Promise<void> => {
       await waitFor(() => (h.lastFrame() ?? '').includes('AAAA'));
@@ -1050,12 +1191,14 @@ describe('ChatApp — mouse selection (ADR-0068 §e Step 6)', () => {
           />,
         );
         await copyOnce(h);
-        expect(h.lastFrame() ?? '').not.toContain('Sent to terminal clipboard');
+        expect(h.lastFrame() ?? '').not.toContain('Sent to terminal · paste to check');
         deliver(failed ? { kind: 'failed' } : { kind: 'written', characters: 3 });
-        const wanted = failed ? 'Clipboard request failed locally' : 'Sent to terminal clipboard';
+        const wanted = failed
+          ? 'Clipboard request failed locally'
+          : 'Sent to terminal · paste to check';
         await waitFor(() => (h.lastFrame() ?? '').includes(wanted));
         expect(h.lastFrame() ?? '').toContain(wanted);
-        if (failed) expect(h.lastFrame() ?? '').not.toContain('Sent to terminal clipboard');
+        if (failed) expect(h.lastFrame() ?? '').not.toContain('Sent to terminal · paste to check');
       },
     );
 
@@ -1100,7 +1243,7 @@ describe('ChatApp — mouse selection (ADR-0068 §e Step 6)', () => {
       await copyOnce(h);
       expect(copied).toHaveLength(1); // the write happened
       const rows = withoutStyles(h.lastFrame() ?? '').split('\n');
-      const toastRow = rows.findIndex((r) => r.includes('Sent to terminal clipboard'));
+      const toastRow = rows.findIndex((r) => r.includes('Sent to terminal · paste to check'));
       const footerRow = rows.findIndex((r) => r.includes('turns'));
       expect(toastRow).toBeGreaterThanOrEqual(0);
       expect(toastRow).toBeLessThan(footerRow); // the toast sits just above the status footer
@@ -1114,10 +1257,10 @@ describe('ChatApp — mouse selection (ADR-0068 §e Step 6)', () => {
         const copied: string[] = [];
         const h = mountWithClipboard(seedThree(), copied);
         await copyOnce(h);
-        expect(h.lastFrame() ?? '').toContain('Sent to terminal clipboard');
+        expect(h.lastFrame() ?? '').toContain('Sent to terminal · paste to check');
         await vi.advanceTimersByTimeAsync(COPIED_TOAST_MS + 50);
         await settleFrames();
-        expect(h.lastFrame() ?? '').not.toContain('Sent to terminal clipboard');
+        expect(h.lastFrame() ?? '').not.toContain('Sent to terminal · paste to check');
       } finally {
         vi.useRealTimers();
       }
@@ -1139,7 +1282,7 @@ describe('ChatApp — mouse selection (ADR-0068 §e Step 6)', () => {
       await copyOnce(h);
       const frame = h.lastFrame() ?? '';
       expect(frame).toContain('too large'); // the note
-      expect(frame).not.toContain('Sent to terminal clipboard'); // …not the success toast
+      expect(frame).not.toContain('Sent to terminal · paste to check'); // …not the success toast
     });
 
     it('WITHOUT a clipboard port (copy-on-select off) there is no toast', async () => {
@@ -1155,7 +1298,7 @@ describe('ChatApp — mouse selection (ADR-0068 §e Step 6)', () => {
         />,
       );
       await copyOnce(h);
-      expect(h.lastFrame() ?? '').not.toContain('Sent to terminal clipboard');
+      expect(h.lastFrame() ?? '').not.toContain('Sent to terminal · paste to check');
     });
   });
 });

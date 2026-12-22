@@ -5,10 +5,16 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { parseWorkflow } from '../parser.js';
 import { createExpressionSandbox, type ExpressionSandbox } from '../expression/sandbox.js';
 import type { ToolDef as CoreToolDef, ToolRegistry, ToolResultPart } from '../tools/types.js';
+import { BUILTIN_TOOLS } from '../tools/builtins.js';
 import { createToolRegistry } from '../tools/registry.js';
 import { markUntrusted } from '../tools/untrusted.js';
 import { WorkflowEngine } from './engine.js';
-import { createAbortController, createInMemoryHost, type TimerKind } from './execution-host.js';
+import {
+  createAbortController,
+  createInMemoryEffectJournalStore,
+  createInMemoryHost,
+  type TimerKind,
+} from './execution-host.js';
 import { createStandardNodeExecutor } from './node-handlers/dispatcher.js';
 import type { RunHandle } from './run-handle.js';
 
@@ -376,6 +382,79 @@ workflow:
       { toolId: 'echo', ok: true, resultRecorded: true, durationMs: 250 },
     ]);
   });
+
+  it.each([0, 7])(
+    'keeps the private exit %i separate from successful tool delivery',
+    async (exitCode) => {
+      const wf = parseWorkflow(`schema_version: '1.0'
+workflow:
+  id: offline-trace
+  tools: {allowedCommands: ['pnpm test'], isolatedSteps: [n]}
+  agents:
+    - {id: a, model: claude-opus-4-8, provider: anthropic, system_prompt: hi, tools: [run_command]}
+  nodes:
+    - {id: n, type: agent, agent_ref: a, prompt_template: go}
+  edges: []
+`);
+      const usage = { kind: 'complete', usage: { inputTokens: 1, outputTokens: 1 } } as const;
+      const registry = createToolRegistry({
+        tools: BUILTIN_TOOLS,
+        host: {
+          process: {
+            spawn: () => Promise.reject(new Error('unexpected ordinary spawn')),
+            spawnIsolated: (_command, _args, _env, opts) => {
+              opts.onOfflineExit?.(exitCode);
+              return Promise.resolve({
+                exitCode,
+                stdout: 'SECRET-RESULT offline exit 33',
+                stderr: '',
+                durationMs: 1,
+              });
+            },
+          },
+        },
+      });
+      const journal = createInMemoryEffectJournalStore();
+      const engine = new WorkflowEngine({
+        effectJournal: journal.for,
+        effectResume: journal.resume,
+        host: createInMemoryHost(),
+        executor: agentExecutor(
+          () =>
+            scriptedProvider([
+              [
+                { type: 'tool_call_start', id: 'c1', name: 'run_command' },
+                {
+                  type: 'tool_call_delta',
+                  id: 'c1',
+                  argsJsonDelta: '{"command":"pnpm","args":["test"]}',
+                },
+                { type: 'tool_call_end', id: 'c1' },
+                { type: 'stop', stopReason: 'tool_use', usage },
+              ],
+              [
+                { type: 'text_delta', text: 'answer' },
+                { type: 'stop', stopReason: 'stop', usage },
+              ],
+            ]),
+          registry,
+          [...BUILTIN_TOOLS],
+        ),
+      });
+      const events = await drain(engine.start({ workflow: wf }));
+      expect(events.find((event) => event.type === 'agent:tool_result')).toMatchObject({
+        success: true,
+        offlineExit: exitCode,
+      });
+      const completed = events.find((event) => event.type === 'node:completed');
+      expect(completed).toMatchObject({
+        toolActivity: [
+          { toolId: 'run_command', ok: true, resultRecorded: true, offlineExit: exitCode },
+        ],
+      });
+      expect(JSON.stringify(completed)).not.toContain('SECRET-RESULT');
+    },
+  );
 
   describe('the three outcomes of a tool call, through the REAL registry (ADR-0140 §4)', () => {
     const TOOL_WORKFLOW = parseWorkflow(
@@ -1430,4 +1509,260 @@ describe('AgentRunner — the ADR-0082 deadline ports actually reach the chain (
       assertGapFreeSeq(events);
     });
   }
+});
+
+describe('MVP-12 3I.1 fixed-workflow review controls', () => {
+  const usage = { kind: 'complete', usage: { inputTokens: 30, outputTokens: 12 } } as const;
+  const stop: StreamChunk = { type: 'stop', stopReason: 'stop', usage };
+  const lengthStop: StreamChunk = { type: 'stop', stopReason: 'length', usage };
+
+  // Preserve ordinary, unstructured workflows when a required review contract is added.
+  it.each([
+    { name: 'empty stop', chunks: [stop], output: '' },
+    { name: 'whitespace', chunks: [{ type: 'text_delta', text: ' \t' }, stop], output: ' \t' },
+    {
+      name: 'reasoning only at length',
+      chunks: [
+        { type: 'reasoning_start', id: 'r' },
+        { type: 'reasoning_delta', id: 'r', text: 'PRIVATE reasoning' },
+        { type: 'reasoning_end', id: 'r' },
+        lengthStop,
+      ],
+      output: '',
+    },
+    {
+      name: 'partial at length',
+      chunks: [{ type: 'text_delta', text: 'Partial' }, lengthStop],
+      output: 'Partial',
+    },
+    {
+      name: 'visible stop',
+      chunks: [{ type: 'text_delta', text: 'Report' }, stop],
+      output: 'Report',
+    },
+  ] satisfies { name: string; chunks: StreamChunk[]; output: string }[])(
+    'returns the visible text for $name',
+    async ({ chunks, output }) => {
+      let calls = 0;
+      const engine = new WorkflowEngine({
+        host: createInMemoryHost(),
+        executor: agentExecutor(() => ({
+          ...provider([]),
+          stream: () => {
+            calls += 1;
+            return streamOf(chunks);
+          },
+        })),
+      });
+      const events = await drain(engine.start({ workflow: WORKFLOW, inputs: { text: 'review' } }));
+      expect(calls).toBe(1);
+      expect(events.filter((e) => e.type === 'cost:updated')).toMatchObject([
+        { nodeId: 'sum', ...usage.usage },
+      ]);
+      expect(events.find((e) => e.type === 'node:completed')).toMatchObject({
+        nodeId: 'sum',
+        output,
+      });
+      expect(events.at(-1)).toMatchObject({
+        type: 'run:completed',
+        totalTokensUsed: { input: 30, output: 12 },
+      });
+    },
+  );
+
+  const workflow = parseWorkflow(`schema_version: '1.0'
+workflow:
+  id: review
+  max_parallel: 4
+  agents:
+    - id: reviewer
+      model: claude-opus-4-8
+      provider: anthropic
+      system_prompt: Review
+      tools: [read_file]
+  nodes:
+    - { id: start, type: input }
+    - { id: fan, type: parallel, parallel_of: [a, b, c, d] }
+    - { id: a, type: agent, agent_ref: reviewer, prompt_template: a }
+    - { id: b, type: agent, agent_ref: reviewer, prompt_template: b }
+    - { id: c, type: agent, agent_ref: reviewer, prompt_template: c }
+    - { id: d, type: agent, agent_ref: reviewer, prompt_template: d }
+    - { id: join, type: merge, merge_strategy: concat }
+    - { id: out, type: output }
+  edges:
+    - { from: start, to: fan }
+    - { from: a, to: join }
+    - { from: b, to: join }
+    - { from: c, to: join }
+    - { from: d, to: join }
+    - { from: join, to: out }
+`);
+
+  function gate() {
+    let open: () => void = () => undefined;
+    const ready = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { ready, open };
+  }
+
+  function batch(size: number, round: number): StreamChunk[] {
+    const chunks: StreamChunk[] = [];
+    for (let i = 0; i < size; i++) {
+      const id = `r${round}-${i}`;
+      chunks.push(
+        { type: 'tool_call_start', id, name: 'read_file' },
+        { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify({ path: id }) },
+        { type: 'tool_call_end', id },
+      );
+    }
+    return [...chunks, { type: 'stop', stopReason: 'tool_use', usage }];
+  }
+
+  async function runReview(batches: readonly number[], first: 'a' | 'siblings') {
+    const tools = BUILTIN_TOOLS.filter((tool) => tool.id === 'read_file');
+    const reads: string[] = [];
+    const registry = createToolRegistry({
+      tools,
+      host: {
+        fs: {
+          readFile: (path) => {
+            reads.push(path);
+            return Promise.resolve({
+              content: 'x',
+              mimeType: 'text/plain',
+              sizeBytes: 1,
+              lastModified: 't',
+            });
+          },
+          writeFile: () => Promise.reject(new Error('unexpected write')),
+          listDirectory: () => Promise.reject(new Error('unexpected listing')),
+        },
+      },
+    });
+    const calls: string[] = [];
+    // Hold all four sends until all streams have entered. Release the slower
+    // group on a real node terminal so both orders work without a timer.
+    const entered = gate();
+    const settled = gate();
+    let round = 0;
+    const script: LlmProvider = {
+      ...provider([]),
+      async *stream(req): AsyncGenerator<StreamChunk> {
+        const prompt = req.messages.find((m) => m.role === 'user')?.content[0];
+        if (prompt?.type !== 'text') throw new Error('missing prompt');
+        const branch = prompt.text;
+        calls.push(branch);
+        if (calls.length === 4) entered.open();
+        await entered.ready;
+        if ((branch === 'a') !== (first === 'a')) await settled.ready;
+        if (req.signal?.aborted) return;
+        if (branch === 'a') {
+          const size = batches[round];
+          if (size !== undefined) {
+            yield* batch(size, round++);
+            return;
+          }
+        }
+        yield { type: 'text_delta', text: `report ${branch}` };
+        yield stop;
+      },
+    };
+    const engine = new WorkflowEngine({
+      host: createInMemoryHost(),
+      executor: agentExecutor(() => script, registry, tools),
+    });
+    const events: RunEvent[] = [];
+    let siblings = 0;
+    for await (const event of engine.start({ workflow }).events) {
+      events.push(event);
+      if (event.type !== 'node:completed' && event.type !== 'node:failed') continue;
+      if (['b', 'c', 'd'].includes(event.nodeId)) siblings++;
+      if (first === 'a' ? event.nodeId === 'a' : siblings === 3) settled.open();
+    }
+    return { calls, reads, events };
+  }
+
+  it.each([
+    { batches: [3], first: 'a' },
+    { batches: [3], first: 'siblings' },
+    { batches: [16], first: 'a' },
+    { batches: [12, 12], first: 'a' },
+    { batches: [17], first: 'a' },
+    { batches: [24], first: 'a' },
+    { batches: [24], first: 'siblings' },
+  ] as const)('runs $batches with $first settling first', async ({ batches, first }) => {
+    const { calls, reads, events } = await runReview(batches, first);
+    assertGapFreeSeq(events);
+    const rejected = batches[0] > 16;
+    const cancelled = rejected && first === 'a';
+    const requests = rejected ? 4 : 4 + batches.length;
+    const receipts = events.filter((e) => e.type === 'cost:updated');
+    expect(calls.slice(0, 4).sort()).toEqual(['a', 'b', 'c', 'd']);
+    expect(calls.slice(4)).toEqual(Array.from({ length: requests - 4 }, () => 'a'));
+    expect(receipts.map((e) => e.nodeId).sort()).toEqual(cancelled ? ['a'] : [...calls].sort());
+    for (const receipt of receipts) {
+      expect(receipt).toMatchObject(usage.usage);
+      expect(receipt.costMicrocents).toBeGreaterThan(0);
+    }
+    const terminal = events.at(-1);
+    expect(terminal).toMatchObject({
+      cumulativeCostMicrocents: receipts.reduce((cost, e) => cost + e.costMicrocents, 0),
+      usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: cancelled ? 3 : 0 },
+    });
+    if (!rejected) {
+      expect(reads).toEqual(
+        batches.flatMap((size, round) => Array.from({ length: size }, (_, i) => `r${round}-${i}`)),
+      );
+      expect(terminal).toMatchObject({
+        type: 'run:completed',
+        outputs: { out: ['report a', 'report b', 'report c', 'report d'] },
+        totalTokensUsed: { input: 30 * requests, output: 12 * requests },
+      });
+      return;
+    }
+    expect(reads).toEqual([]);
+    expect(events.some((e) => e.type === 'agent:tool_call' || e.type === 'node:retrying')).toBe(
+      false,
+    );
+    expect(
+      events.some((e) => e.type === 'node:started' && ['join', 'out'].includes(e.nodeId)),
+    ).toBe(false);
+    expect(terminal).toMatchObject({
+      type: 'run:failed',
+      error: { code: 'turn_limit', nodeId: 'a', retryable: false },
+    });
+    const failures = events.filter((e) => e.type === 'node:failed');
+    expect(failures).toHaveLength(cancelled ? 4 : 1);
+    expect(failures.find((e) => e.nodeId === 'a')).toMatchObject({ error: { code: 'turn_limit' } });
+    expect(
+      failures
+        .filter((e) => e.nodeId !== 'a')
+        .map((e) => [e.nodeId, e.error.code])
+        .sort(),
+    ).toEqual(
+      cancelled
+        ? [
+            ['b', 'cancelled'],
+            ['c', 'cancelled'],
+            ['d', 'cancelled'],
+          ]
+        : [],
+    );
+    expect(terminal?.type === 'run:failed' && terminal.partialOutputs).toEqual({
+      start: {},
+      fan: null,
+      ...(cancelled ? {} : { b: 'report b', c: 'report c', d: 'report d' }),
+    });
+    // A completed sibling keeps a live edge to the join. On this graph only
+    // the all-failed order propagates upstream_unreachable. Neither order starts it.
+    if (cancelled) {
+      expect(
+        events
+          .filter((e) => e.type === 'node:skipped')
+          .map((e) => e.nodeId)
+          .sort(),
+      ).toEqual(['join', 'out']);
+    }
+  });
 });

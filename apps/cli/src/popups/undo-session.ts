@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { UNDO_SCOPE } from '../undo/session.js';
 import { UndoApplyRefusal, type UndoPlan } from '../undo/plan.js';
 import { glyph } from '../render/tui/glyphs.js';
@@ -125,8 +126,10 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
               result.rows.length === 0 ? false : 'prepare confirmation',
             );
           },
-          () => {
-            if (!signal.aborted) failure(context, CONFIRM, 'The undo plan could not be checked.');
+          (cause) => {
+            if (signal.aborted) return;
+            classified('access_failed', cause);
+            failure(context, CONFIRM, 'The undo plan could not be checked.');
           },
         );
       },
@@ -172,6 +175,7 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
           },
           (cause) => {
             if (cause instanceof UndoApplyRefusal) {
+              if (cause.reason !== 'gone now') classified('persistence_failed', cause);
               done(context, {
                 kind: 'error',
                 what: 'Nothing was reverted.',
@@ -182,6 +186,7 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
               });
               return;
             }
+            classified('persistence_failed', cause);
             port.needsInspection();
             done(context, {
               kind: 'error',
@@ -251,9 +256,10 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
         })),
       });
     },
-    () => {
-      if (!context.signal.aborted)
-        failure(context, CHECK, 'The undo record for this session cannot be read.');
+    (cause) => {
+      if (context.signal.aborted) return;
+      classified('storage_failed', cause);
+      failure(context, CHECK, 'The undo record for this session cannot be read.');
     },
   );
   return opened;

@@ -81,10 +81,10 @@ describe('the work page’s session rows', () => {
   it('are one row each, with no directory line under them', () => {
     const rows = rowsOf(homeFrame(snapshotOf(...DIRS)));
     expect(sessionSection(rows)).toEqual([
-      'Conversation 0 · chat · 1h ago · $0.0000 usage unverified',
-      'Conversation 1 · chat · 1h ago · $0.0000 usage unverified',
-      'Conversation 2 · chat · 1h ago · $0.0000 usage unverified',
-      'Conversation 3 · chat · 1h ago · $0.0000 usage unverified',
+      'Conversation 0 · chat · 1h ago · usage unverified',
+      'Conversation 1 · chat · 1h ago · usage unverified',
+      'Conversation 2 · chat · 1h ago · usage unverified',
+      'Conversation 3 · chat · 1h ago · usage unverified',
     ]);
     const text = rows.join('\n');
     for (const words of ['. (project root)', 'packages/app', '~/other', '/opt/shared', '/work/'])

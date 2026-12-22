@@ -13,6 +13,8 @@ import { Emph } from './emphasis-view.js';
 import { createChordHistory } from './chord-guard.js';
 import { createNativePromptAcknowledgement } from './native-prompt-acknowledgement.js';
 import { createNativePromptChannel, type NativePromptSnapshot } from './native-prompt-channel.js';
+import { livePromptBox } from './surface-matrix/mode-home-fixture.js';
+import { reportPopupBox } from './surface-matrix/report-fixture.js';
 import { withSurface } from './surface-matrix/cells.js';
 import { KEYS } from './surface-matrix/home-host.js';
 import { mountInk } from './surface-matrix/mount.js';
@@ -400,14 +402,13 @@ const FRAMED_FLOW_SURFACE =
 // too: each draws the frame its host has open, the box exists only while a surface has one open, and the matrix's own backdrop check covers every
 // cell of each (`checkBackdropDim`, run in every alternate-screen colour cell). The rule is the one every other product popup here is left out by.
 const HOME_MANAGE_SURFACE = /^home\.(help|agents-|workflows-)/u;
-// The chat's `/mode` `[s]` confirmation and Done step are framed native prompts like the Home's `mode-(confirm|done)` above: the box is where the
-// live flow draws it, so it exists only while a surface has the flow open, and the matrix's own backdrop check covers every cell of each.
-const CHAT_MODE_SAVE_SURFACE = /^(?:standalone-)?chat\.mode-(confirm|done)/u;
 const POPUP_SURFACES = ALL_SURFACES.filter(
   (surface) =>
     surface.popup !== undefined &&
     !surface.id.includes('.doctor-') &&
     !surface.id.includes('.report-') &&
+    // Activity and the authoring choosers also use a live report box. The matrix inspects the mounted frame.
+    surface.popup !== reportPopupBox &&
     !surface.id.includes('.settings-') &&
     !surface.id.includes('.permissions-') &&
     !surface.id.includes('.native-popup-') &&
@@ -419,7 +420,9 @@ const POPUP_SURFACES = ALL_SURFACES.filter(
     // draws it, so it exists only while a surface has the flow open, and the matrix's own backdrop check covers every cell of each.
     !FRAMED_FLOW_SURFACE.test(surface.id) &&
     !HOME_MANAGE_SURFACE.test(surface.id) &&
-    !CHAT_MODE_SAVE_SURFACE.test(surface.id),
+    // Mode and Rename derive their geometry from a mounted prompt.
+    // Each live cell runs checkBackdropDim after recording its baseline.
+    surface.popup !== livePromptBox,
 );
 
 /** Where the popup of `entry` is drawn in `ALT`, and the cells inside it. */

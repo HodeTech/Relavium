@@ -1,3 +1,4 @@
+import { displayName, displayNameColumns } from './session-display-name.js';
 import {
   RelaviumError,
   AgentSessionSchema,
@@ -5,15 +6,21 @@ import {
   SessionMessageSchema,
   SessionMessageMetaSchema,
   type AgentSessionRecord,
+  type LocalChatName,
   type UsageCoverage,
   type UsageInvocation,
   type SessionMessage,
   type SessionToolCallPart,
 } from '@relavium/shared';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 
+import {
+  requireVisibleSession,
+  visibleSession,
+  SessionUnavailableError,
+} from './session-visibility.js';
 import type { Db } from './client.js';
-import { visitSessionSummaries, type SessionSummary } from './session-summaries.js';
+import { visitSessionSummaries, type SummaryVisitor } from './session-summaries.js';
 import {
   countSessionsInDirectory,
   listSessionPage,
@@ -22,10 +29,12 @@ import {
   type SessionPageOptions,
 } from './session-discovery.js';
 import {
+  hasTitleReceipt,
   completeSessionUsageInvocation,
   settlementGuard,
   type SessionUsageReceipt,
 } from './session-usage-receipt.js';
+import { titleSubtotals, type TitleSubtotals } from './chat-title-accounting.js';
 import { readSessionCoverage, type SessionUsageSnapshot } from './session-usage-read.js';
 import { withBusyRetry } from './retry.js';
 import { acknowledgeRouteSessionCost } from './route-spend-store.js';
@@ -37,7 +46,9 @@ import {
   type SessionActiveContextCommit,
 } from './active-context.js';
 import { hasOwnedClient, withOwnedSqlite } from './storage-failure-facts.js';
+import { createSessionExportStore, initializeChatName, retainChatName } from './chat-name-store.js';
 import {
+  sessionNames,
   agentSessions,
   sessionMessages,
   type AgentSessionRow,
@@ -183,6 +194,19 @@ export function toAgentSessionRow(record: AgentSessionRecord): NewAgentSessionRo
   };
 }
 
+type ListedSession = AgentSessionRecord & { readonly titleClipped?: true };
+
+function listedSession(
+  row: AgentSessionRow & {
+    readonly nameComparison: string | null;
+    readonly nameClipped: boolean | null;
+  },
+): ListedSession {
+  const title = displayName(row);
+  const session = fromAgentSessionRow({ ...row, title });
+  return title !== null && row.nameClipped ? { ...session, titleClipped: true } : session;
+}
+
 /**
  * Reconstruct an {@link AgentSessionRecord} from a row. The Zod parse validates **schema-level** integrity
  * (a wrong type / out-of-set enum is rejected with a typed `ZodError`); a non-JSON byte-corruption in a JSON
@@ -222,8 +246,11 @@ export function fromAgentSessionRow(row: AgentSessionRow): AgentSessionRecord {
  * atomic `writeTurn` so the two can never disagree about what a flush is allowed to touch.
  *
  * `created_at` is frozen at creation, so it (and the `id` WHERE-key) are dropped from the SET payload —
- * an update overwrites only the mutable columns (status, title, context, exportedWorkflowPath, deletedAt,
+ * an update overwrites only the mutable columns (status, context, exportedWorkflowPath, deletedAt,
  * updatedAt, …), never the creation timestamp, regardless of what the caller passes.
+ *
+ * `title` is an export identity owned by first publication (ADR-0243).
+ * Rename through the name store. Never publish a stale title on a routine flush.
  *
  * `total_cost_microcents` is ALSO dropped (ADR-0070 §2): it has exactly ONE writer, `recordSessionCost`, which
  * bumps it ADDITIVELY in the same transaction as the `session_costs` row. It used to be SET blindly here from
@@ -235,6 +262,7 @@ export function fromAgentSessionRow(row: AgentSessionRow): AgentSessionRecord {
 function mutableSessionColumns(record: AgentSessionRecord): Partial<NewAgentSessionRow> {
   const mutable: Partial<NewAgentSessionRow> = { ...toAgentSessionRow(record) };
   delete mutable.id;
+  delete mutable.title;
   delete mutable.createdAt;
   delete mutable.totalCostMicrocents;
   // ADR-0074 §4: the conservative total has exactly ONE writer too — `recordSessionConservativeCommitment`,
@@ -475,18 +503,20 @@ export interface SessionRecordSlot {
 
 /** One atomic turn write: the messages to append (in order) plus the session row to flush. */
 export interface SessionTurnWrite {
+  readonly localName?: LocalChatName;
   readonly selectionRevision?: number;
   /** Transcript rows to append, in ascending `sequenceNumber` order. May be empty (a row-less flush). */
   readonly messages: readonly {
     readonly message: SessionMessage;
     readonly meta?: SessionMessageMeta;
   }[];
-  /** The session row to flush in the SAME transaction — `undefined` to append without touching it. */
+  /** Flush mutable fields in the same transaction. The title is ignored.
+   * Omit the row to append without touching it. */
   readonly session?: AgentSessionRecord;
   readonly activeContext?: SessionActiveContextCommit;
 }
 
-export interface SessionStore {
+export interface SessionStore extends ReturnType<typeof createSessionExportStore> {
   /**
    * Single-writer durable effect identity; independent of transcript projection and max_turns.
    * Owns its outer commit and refuses transaction_active if called inside any open transaction.
@@ -496,7 +526,7 @@ export interface SessionStore {
   reserveOneShotEffectTurnKey: (sessionId: string, now: number) => number;
   /** Insert a new `agent_sessions` row. */
   createSession: (record: AgentSessionRecord) => void;
-  /** Overwrite a session's mutable fields (status, totals, title, exportedWorkflowPath, …) by id. */
+  /** Overwrite mutable fields by id, ignoring title. Reject an absent or hidden owner. */
   updateSession: (record: AgentSessionRecord) => void;
   /** Load a session record by id, or `undefined` if absent. */
   loadSession: (sessionId: string) => AgentSessionRecord | undefined;
@@ -527,7 +557,7 @@ export interface SessionStore {
     readonly limit?: number;
     readonly workingDir?: string;
     readonly onUnreadable?: (sessionId: string) => void;
-  }) => AgentSessionRecord[];
+  }) => ListedSession[];
   listSessionPage: (opts?: SessionPageOptions) => SessionPage;
   /**
    * How many live sessions were started in `workingDir`: exactly the rows `listSessions({ workingDir })` holds unbounded, soft-deleted
@@ -536,7 +566,7 @@ export interface SessionStore {
    */
   countSessions: (opts: { readonly workingDir: string }) => number;
   /** Visit all live discovery/accounting summaries in bounded indexed pages under one read snapshot. */
-  visitSessionSummaries: (visit: (summary: SessionSummary) => void) => void;
+  visitSessionSummaries: (visit: SummaryVisitor) => void;
   /**
    * Fold ONE `cost:updated` egress into the session's durable money attribution (ADR-0070).
    *
@@ -590,7 +620,14 @@ export interface SessionStore {
    * Accounting includes retained hidden/soft-deleted owners; discovery and resume filters do not erase
    * their known money. This numeric read grants no transcript access or live owner capability.
    */
-  loadSessionCostBreakdown: (sessionId: string) => {
+  loadSessionCostBreakdown: (
+    sessionId: string,
+    options?: { readonly includeSaved?: boolean; readonly includeTitles?: boolean },
+  ) => {
+    readonly titles?: TitleSubtotals;
+    /** Saved chat limit counters, never inferred from receipts. Hidden,
+     * deleted or absent accounting owners cannot admit a chat turn. */
+    readonly saved?: { readonly input: number; readonly output: number };
     readonly totalCostMicrocents: number;
     readonly rows: SessionCostRow[];
     readonly coverage: UsageCoverage;
@@ -671,7 +708,7 @@ export function createSessionStore(db: Db): SessionStore {
     readonly limit?: number;
     readonly workingDir?: string;
     readonly onUnreadable?: (sessionId: string) => void;
-  }): AgentSessionRecord[] => {
+  }): ListedSession[] => {
     // This ORDER BY is index-served (idx_agent_sessions_updated, no filesort; with a directory,
     // idx_agent_sessions_working_dir_updated); both plans are pinned by apps/cli/src/harness/perf-budget.e2e.test.ts
     // (2.5.I S5, MVP-11 unit 7) — keep the WHERE/ORDER BY in sync with that budget. `'workingDir' in opts` rather than
@@ -684,8 +721,9 @@ export function createSessionStore(db: Db): SessionStore {
           )
         : isNull(agentSessions.deletedAt);
     const query = db
-      .select()
+      .select({ ...getTableColumns(agentSessions), ...displayNameColumns })
       .from(agentSessions)
+      .leftJoin(sessionNames, eq(sessionNames.sessionId, agentSessions.id))
       .where(where)
       .orderBy(desc(agentSessions.updatedAt), desc(agentSessions.id));
     // Only a FINITE POSITIVE INTEGER bounds the read; anything else (undefined, `≤0`, a fraction, `NaN`,
@@ -697,12 +735,12 @@ export function createSessionStore(db: Db): SessionStore {
         ? query.limit(limit).all()
         : query.all();
     const onUnreadable = opts?.onUnreadable;
-    if (onUnreadable === undefined) return rows.map(fromAgentSessionRow);
+    if (onUnreadable === undefined) return rows.map(listedSession);
     // Per-row isolation: one row that does not parse is reported and skipped, never the read of every other row.
-    const readable: AgentSessionRecord[] = [];
+    const readable: ListedSession[] = [];
     for (const row of rows) {
       try {
-        readable.push(fromAgentSessionRow(row));
+        readable.push(listedSession(row));
       } catch {
         onUnreadable(row.id);
       }
@@ -738,7 +776,8 @@ export function createSessionStore(db: Db): SessionStore {
         createdAt: sessionMessages.createdAt,
       })
       .from(sessionMessages)
-      .where(eq(sessionMessages.sessionId, sessionId))
+      .innerJoin(agentSessions, eq(agentSessions.id, sessionMessages.sessionId))
+      .where(and(eq(sessionMessages.sessionId, sessionId), isNull(agentSessions.deletedAt)))
       .orderBy(asc(sessionMessages.sequenceNumber))
       .all()
       .map(fromSessionMessageRow);
@@ -757,9 +796,11 @@ export function createSessionStore(db: Db): SessionStore {
         text: sessionMessages.userDisplayText,
       })
       .from(sessionMessages)
+      .innerJoin(agentSessions, eq(agentSessions.id, sessionMessages.sessionId))
       .where(
         and(
           eq(sessionMessages.sessionId, sessionId),
+          isNull(agentSessions.deletedAt),
           inArray(sessionMessages.sequenceNumber, [...sequenceNumbers]),
         ),
       )
@@ -796,6 +837,7 @@ export function createSessionStore(db: Db): SessionStore {
       }));
 
   return {
+    ...createSessionExportStore(db),
     reserveEffectTurnKey: (sessionId, revision) =>
       reserveSessionEffectTurnKey(db, sessionId, revision),
     reserveOneShotEffectTurnKey: (sessionId, now) =>
@@ -805,9 +847,10 @@ export function createSessionStore(db: Db): SessionStore {
     createSession: (record) => {
       withSessionUsageWrite(db, [record.id], (tx) => {
         tx.insert(agentSessions).values(toAgentSessionRow(record)).run();
+        initializeChatName(tx, record.id, record.title !== undefined);
       });
     },
-    writeTurn: ({ messages, session, activeContext, selectionRevision }) => {
+    writeTurn: ({ messages, session, activeContext, selectionRevision, localName }) => {
       if (
         activeContext !== undefined &&
         (messages[0]?.message.role !== 'user' ||
@@ -829,18 +872,34 @@ export function createSessionStore(db: Db): SessionStore {
           ...(session === undefined ? [] : [session.id]),
         ],
         (tx) => {
+          const checked = new Set<string>();
           for (const { message, meta } of messages) {
+            if (!checked.has(message.sessionId)) {
+              requireVisibleSession(tx, message.sessionId);
+              checked.add(message.sessionId);
+            }
             tx.insert(sessionMessages).values(toSessionMessageRow(message, meta)).run();
           }
           if (session !== undefined) {
-            tx.update(agentSessions)
+            const last = messages.at(-1)?.message;
+            if (
+              messages[0]?.message.role === 'user' &&
+              (last?.role === 'assistant' || last?.interruption !== undefined)
+            ) {
+              if (messages.some(({ message }) => message.sessionId !== session.id))
+                throw new SessionMessageBoundaryError('metadata_invalid');
+              retainChatName(tx, session.id, session.context.workingDir, localName);
+            }
+            const written = tx
+              .update(agentSessions)
               .set(
                 selectionRevision === undefined
                   ? mutableSessionColumns(session)
                   : { ...mutableSessionColumns(session), agentSnapshot: null },
               )
-              .where(eq(agentSessions.id, session.id))
+              .where(visibleSession(session.id))
               .run();
+            if (written.changes !== 1) throw new SessionUnavailableError();
           }
           if (activeContext !== undefined) applyActiveContext(tx, activeContext);
         },
@@ -854,9 +913,14 @@ export function createSessionStore(db: Db): SessionStore {
       const sessionId = record.id;
       const columns = mutableSessionColumns(record);
       const write = (): void => {
-        withSessionUsageWrite(db, [sessionId], (tx) =>
-          tx.update(agentSessions).set(columns).where(eq(agentSessions.id, sessionId)).run(),
-        );
+        withSessionUsageWrite(db, [sessionId], (tx) => {
+          const written = tx
+            .update(agentSessions)
+            .set(columns)
+            .where(visibleSession(sessionId))
+            .run();
+          if (written.changes !== 1) throw new SessionUnavailableError();
+        });
       };
       if (hasOwnedClient(db)) withOwnedSqlite(write);
       else write();
@@ -939,7 +1003,7 @@ export function createSessionStore(db: Db): SessionStore {
           tx.update(agentSessions)
             .set({
               totalCostMicrocents: sql`${agentSessions.totalCostMicrocents} + ${entry.costMicrocents}`,
-              updatedAt: entry.ts,
+              ...(hasTitleReceipt(db, entry.usageReceipt) ? {} : { updatedAt: entry.ts }),
             })
             .where(eq(agentSessions.id, entry.sessionId))
             .run();
@@ -971,6 +1035,7 @@ export function createSessionStore(db: Db): SessionStore {
       // `output_tokens`. A conservative commitment is an ESTIMATE, not a call and not spend, so ADR-0070's
       // `SUM(cost_microcents) == total_cost_microcents` holds by construction rather than by care.
       withSessionMaintenance(db, [entry.sessionId], (tx) => {
+        requireVisibleSession(tx, entry.sessionId);
         tx.insert(sessionCosts)
           .values({
             id: entry.id, // discarded on conflict — the target is the unique index, never the PK
@@ -1024,6 +1089,7 @@ export function createSessionStore(db: Db): SessionStore {
       // Returns the amount released, read INSIDE the transaction, so the number reported to the user is the
       // number that was actually cleared rather than a re-read that a concurrent commitment could have moved.
       withSessionMaintenance(db, [sessionId], (tx) => {
+        requireVisibleSession(tx, sessionId);
         const released = loadSession(sessionId, tx)?.totalConservativeMicrocents ?? 0;
         if (released === 0) return 0; // nothing held — do not touch `updated_at` for a no-op, and record nothing
         // ADR-0148 §6: the release's content-free record row, in THIS transaction, naming the amount read above. A row that cannot be
@@ -1055,7 +1121,7 @@ export function createSessionStore(db: Db): SessionStore {
 
     loadSessionCosts: (sessionId) => readCostRows(sessionId),
 
-    loadSessionCostBreakdown: (sessionId) =>
+    loadSessionCostBreakdown: (sessionId, options) =>
       // ONE transaction, so the rows and the total the panel prints them under come from the SAME snapshot. Two
       // independent reads on a WAL connection can straddle another process's `recordSessionCost` commit, and the
       // panel would print rows summing to more than its own total. BOTH reads run against `tx` — a read issued on the
@@ -1064,7 +1130,12 @@ export function createSessionStore(db: Db): SessionStore {
         db.transaction((tx) => {
           const usage = readSessionCoverage(tx, sessionId);
           const owner = tx
-            .select({ totalCostMicrocents: agentSessions.totalCostMicrocents })
+            .select({
+              totalCostMicrocents: agentSessions.totalCostMicrocents,
+              deletedAt: agentSessions.deletedAt,
+              input: agentSessions.totalInputTokens,
+              output: agentSessions.totalOutputTokens,
+            })
             .from(agentSessions)
             .where(eq(agentSessions.id, sessionId))
             .get();
@@ -1072,6 +1143,12 @@ export function createSessionStore(db: Db): SessionStore {
             totalCostMicrocents: AgentSessionSchema.shape.totalCostMicrocents.parse(
               owner?.totalCostMicrocents ?? 0,
             ),
+            ...(options?.includeSaved && owner?.deletedAt === null
+              ? { saved: { input: owner.input, output: owner.output } }
+              : {}),
+            ...(options?.includeTitles && owner?.deletedAt === null
+              ? { titles: titleSubtotals(tx, sessionId) }
+              : {}),
             rows: readCostRows(sessionId, tx),
             coverage: usage?.coverage ?? {
               unverified: true,
@@ -1089,6 +1166,7 @@ export function createSessionStore(db: Db): SessionStore {
     visitSessionSummaries: (visit) => visitSessionSummaries(db, visit),
     appendMessage: (message, meta) => {
       withSessionUsageWrite(db, [message.sessionId], (tx) => {
+        requireVisibleSession(tx, message.sessionId);
         tx.insert(sessionMessages).values(toSessionMessageRow(message, meta)).run();
       });
     },

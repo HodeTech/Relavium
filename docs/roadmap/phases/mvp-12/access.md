@@ -1,6 +1,6 @@
 # MVP-12 unit 7 — Settings, Web access and Permissions
 
-> Planned · [Phase](../mvp-12.md) · [MCP lifecycle](mcp.md) · [Vocabulary](management.md)
+> [Development results](results.md#entry-decisions-and-shell) · Plan · [Phase](../mvp-12.md) · [MCP lifecycle](mcp.md) · [Vocabulary](management.md)
 
 A developer wants search, accepts a limited free service, then notices a surprising request. They need two different starting points. **Settings** answers “How do I make this work?” **Permissions** answers “What can happen here, why, and how do I stop it?” Either route must lead to the same effective facts. A new user should never have to guess what `w` means.
 
@@ -61,7 +61,7 @@ Design sketches show the 66-cell body of a 68-column popup at 80×24. Each first
   Up/Down select · Enter inspect · Esc close
 ```
 
-The numbers are fixture facts. “Search on” means a valid selection exists. A selected route that cannot act reads **Needs review**, **Off in Plan**, **Refresh tools** or **Unavailable**. Use separate badges only in details. Show `Allowed in Auto` only for evidence of actual authority. Never show an unreadable category as zero.
+The numbers are fixture facts. “Search on” means a valid selection exists. A selected route that cannot act reads **Needs review**, **Refresh tools** or **Unavailable**. Use separate badges only in details. Show `Allowed in Auto` only for evidence of actual authority. Never show an unreadable category as zero.
 
 - **Chat.** Group exact commands, verify-kind approvals and other tools separately with consistent counts including zero. Show scope, when it expires, current mode, confinement, reviewer state, pauses and overlap with any narrower approval. Use the current [Auto and legacy rules](../../../reference/cli/command-permissions.md#legacy-grant-cleanup). A repository entry is read-only. Historic shell grants are housekeeping. Removing a session exception cannot make Auto promise a prompt. Use “This chat loses this approval. Other permissions and Auto rules still apply.” Give specific consequences for a paused kind or an overlapping exact command.
 - **Decisions.** Newest first, with time, action, outcome, reason and scope from available facts. A historical event has no revoke key. Select a matching *current* grant independently. If it ended, say so. No reconstructed command from a digest. Present “No decisions recorded” separately from read failure.
@@ -79,7 +79,7 @@ Use [the command projection](../../../../apps/cli/src/permissions/chat-permissio
 
   > Search the web                      Off
     Read pages                          2 sites selected
-    Allowed domains on this device      3 · 1 pending restart
+    Authored HTTP domains on this device      3 · 1 pending restart
 
   Search sends a phrase. Page reading sends a URL.
   Choose a service and review the data it receives.
@@ -87,14 +87,14 @@ Use [the command projection](../../../../apps/cli/src/permissions/chat-permissio
   Up/Down select · Enter open · Esc back
 ```
 
-Keep the machine allowance one level below the two tasks. A fresh install with no qualified service says **Unavailable** and explains why. A qualified but unselected service says **Off**. Show **No page access** on an empty selection. Provide **How permissions work** with the active mode and the exact three scopes. A page hit does not authorize a read, a saved hostname does not select a page, and search via MCP cannot grant general MCP tools.
+Keep the machine allowance one level below the two tasks. A fresh install with no qualified service says **Unavailable** and explains why. Under [ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md), show **Available on request** for eligible built-in anonymous search and public HTTPS reads without a prior decision. Respect each explicit **Off**, prior restriction and empty restricted list. Missing proof never restores the default. Keep authored HTTP separate. Provide **How permissions work** with the active mode and the exact three scopes. A page hit does not authorize a read, a saved hostname does not select a page, and search via MCP cannot grant general MCP tools.
 
 ### Search
 
 1. Start with current service, scope, eligible mode and a plain-language summary. Choose **Without an account · Exa MCP** or **With my search key · Exa API** only where qualified. Keep account type visible when a key exists. No implicit key lookup or change on exhaustion. The [backup assessment](../../../analysis/account-free-search-2026-12-14.md) determines what can be offered.
 2. For guided Search show the exact destination, query and identical objective, result type, participating models, retention caveat, rate limit uncertainty, any needed connection checks and Auto effect. Use `web/guided-setup.ts`. Preserve the reviewed test, exact attachment, project selection and separate unattended decision. **Skip Auto** leaves the reviewed interactive choice intact. Return from mismatched registration repair to this step, recomputing the preview.
 3. For keyed Search separate masked storage, explicit account test with potential charge, result inspection and project selection. Use `keyed-account`, `keyed-test` and `keyed-setup`. A missing, pending, superseded or withdrawn key, locked backend or unresolved paid attempt needs its own repair. Show **May have been charged · inspect account test** for uncertainty. Never retry it as a side effect of navigation. State that provider charges can exceed the model budget.
-4. Show **Saved for Atlas**, then a separate effective state. Offer **Refresh tools** only if supported and idle. Carry forward provider, model, effort and mode. Describe any scope changes or lost approvals before rebuilding. A failed refresh leaves the saved fact visible and the unverified capability unavailable. Plan offers a deliberate mode change. **Turn off Search** is always reachable for a saved choice, including a broken one. Do not imply that switching off deletes the key, registration or a separately saved Auto decision.
+4. Show **Saved for Atlas**, then a separate effective state. Offer **Refresh tools** only if supported and idle. Carry forward provider, model, effort and mode. Describe any scope changes or lost approvals before rebuilding. A failed refresh leaves the saved fact visible and the unverified capability unavailable. Explain whether Plan can review this host-owned read. **Turn off Search** is always reachable for a saved choice, including a broken one. Do not imply that switching off deletes the key, registration or a separately saved Auto decision.
 5. During a lookup, name the actual recipient and show a single changing progress row. Keep hits, suggestions and opened pages distinct. Preserve access to the live source view while owned. On expiry say **Source details expired**. A limit offers **Continue locally**, a separate **Read a known URL**, or a later manual setup change. No side effect follows a suggestion.
 
 ### Read pages and allowed domains
@@ -103,7 +103,7 @@ Keep the machine allowance one level below the two tasks. A fresh install with n
   Read pages                                      Atlas
   > docs.example.org:443                On here
     docs.example.org:8443               Off here
-    api.example.org:443                 Restart required
+    api.example.org:443                 Needs review
 
   This project may read https://docs.example.org on port 443.
   Stopping here leaves other projects unchanged.
@@ -111,15 +111,15 @@ Keep the machine allowance one level below the two tasks. A fresh install with n
   Enter inspect · [d] stop here · Esc back
 ```
 
-Offer **Enter a hostname**, **Paste an HTTPS link**, and **From recent results** only with eligible live evidence. Treat URL parsing as local. Before saving show what is discarded, the normalized exact host and the affected port. Never display credentials or store a path or query in domain settings. Show the global hostname ceiling across HTTPS ports before a device-level save. A project selects specific origins separately. Do not combine the two grants. Use the existing port control and reject impossible or ambiguous input with an inline reason. Never imply adding a wildcard or a redirect target.
+Offer **Enter a hostname**, **Paste an HTTPS link**, and **From recent results** only with eligible live evidence. Treat URL parsing as local. Before saving show what is discarded, the normalized exact host and the affected port. Never display credentials or store a path or query in domain settings. For authored HTTP explain the device hostname ceiling across HTTPS ports before a device-level save. A project can separately restrict public research to specific origins. Do not combine the two grants. Use the existing port control and reject impossible or ambiguous input with an inline reason. Never imply adding a wildcard or a redirect target.
 
 | Observed state | Next step and effect |
 |---|---|
-| Missing global allowance | Review exact domain on this device. Explain the broader scope. No connection. |
-| Saved but not loaded | **Restart required**. Explain what survives, how to protect an unsent draft and resume a saved chat. Tool refresh cannot load a new startup domain. |
-| Loaded and not selected | Review project origin, data sent, recipients and Auto before selecting. Distinguish default 443 and other ports. |
+| Authored HTTP missing a required device allowance | Review exact domain on this device. Explain the broader scope. No connection. |
+| Authored HTTP domain saved but not loaded | **Restart required**. Explain what survives, how to protect an unsent draft and resume a saved chat. Tool refresh cannot load a new startup domain. |
+| Restricted page list | Review project origin, data sent, recipients and Auto before selecting. Distinguish default 443 and other ports. |
 | Selected, recipient drift or service disabled | Keep Stop here available. Re-review before further use. A new model plan cannot inherit data. |
-| Remove one origin / remove device allowance | Name the different scopes and affected sites. Re-read at confirmation. Preserve withdrawal through process races. Another origin should survive a single-origin removal. Removing the machine ceiling fences all affected future requests. |
+| Remove one origin / remove device allowance | Name the different scopes and affected sites. Re-read at confirmation. Preserve withdrawal through process races. Another origin should survive a single-origin removal. Removing a device allowance fences the authored requests subject to that ceiling. Test built-in reads independently. |
 | Batch selection from recent results | Count selected hosts and refused or expired entries. Page the normalized list. Require an exact review. Cancel or a stale list preserves the previous confirmed state. No URL visit. |
 | Fetch failed, redirected, non-text or incomplete | Name the observed limitation. Keep the original source and extraction status separate. No implied page read, automatic Search or new grant. |
 
@@ -138,5 +138,5 @@ separate from service fees and optional Web request limits.
 
 - [ ] For each host start with zero network calls, walk all three entries and back, then deep-link `/settings web`. Check focus, filter, selection, no duplicated footer, one notice and no draft loss on resize, nested management, expiry, unknown and empty data.
 - [ ] Compare two concurrent projects and two terminals. Withdraw during preparation, at review, after send and during model handoff. Prove immediate fencing of later admissions, honest uncertainty and no replay. Preserve unrelated approvals. Repeat when an unrelated store fails.
-- [ ] In Ask and Accept Edits require the full request review. In eligible Auto count positive receiver traffic and zero runtime cards. In Plan, unqualified hosts, workers and one-shot flows prove absence of the new authority. Keep authored HTTP separate. Test old `w/m/t` users and a novice using arrows alone.
+- [ ] In Ask and Accept Edits require the full request review. In Plan review host-owned reads, warn on paid search and refuse independent server access. In Auto require [version 6](../../../decisions/0226-make-web-turn-limits-optional.md), check a routine request without a card, a risky URL with a once-only card and a secret-shaped request blocked before send. Test guided attachment permission separately. Verify no new authority on unqualified hosts, workers and one-shot flows. Keep authored HTTP separate. Test old `w/m/t` users and a novice using arrows alone.
 - [ ] Extend `permissions-{session,hosts,home,popup}`, `operator-settings-session`, `settings-hosts`, `web-access-session`, network permission and page suites. Check 80×24, 40×12 refusal, monochrome, inline, held keys and return during cancellation. Link updated [permissions](../../../reference/cli/command-permissions.md), [chat](../../../reference/cli/chat-session.md), Settings, Help, MCP and accessibility pages in the change. Record before/after frames and D64 evidence.

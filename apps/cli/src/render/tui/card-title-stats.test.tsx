@@ -107,17 +107,18 @@ describe('on the drawn card', () => {
     return rows;
   }
   // The host's own numbers for this change (one line replaced: `line 4` by `four`).
-  const REAL = 'edit_file · +1 -1 · 12 bytes';
+  const REAL = 'edit_file | +1 -1 | 12 bytes';
 
   it.each([
     ['padded to fill the row', `notes${' '.repeat(36)}+1 -0 · 9 bytes`],
     ['padded short of the row', 'notes   +1 -0 · 9 bytes'],
+    ['with the same separator as the plain host', 'notes   +1 -0 | 9 bytes'],
   ])(
     'a target %s that ends in numbers: the host’s are on the summary row, never beside the forged ones',
     async (_label, target) => {
       const rows = await cardFor(target);
       const title = rows.find((row) => row.includes('notes')) ?? '';
-      expect(title, rows.join('\n')).toContain('+1 -0 · 9 bytes');
+      expect(title, rows.join('\n')).toContain(target);
       expect(title.match(/bytes/gu), 'the title row carries the target’s text only').toHaveLength(
         1,
       );
@@ -131,7 +132,7 @@ describe('on the drawn card', () => {
   it('a plain target keeps the numbers flush right on its title row (ADR-0147 §1)', async () => {
     const rows = await cardFor('src/app.ts');
     const title = rows.find((row) => row.startsWith('Edit src/app.ts')) ?? '';
-    expect(title).toMatch(/^Edit src\/app\.ts {2,}\+1 -1 · 12 bytes$/u);
+    expect(title).toMatch(/^Edit src\/app\.ts {2,}\+1 -1 \| 12 bytes$/u);
     expect(rows.some((row) => row.startsWith(REAL))).toBe(false);
   });
 });

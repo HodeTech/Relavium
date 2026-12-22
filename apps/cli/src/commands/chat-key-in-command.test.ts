@@ -141,9 +141,9 @@ describe('a key typed into a chat command line', () => {
 
     it('still answers an ordinary unknown command, a bad argument and a bad /trim in their own words', async () => {
       const { text } = await typed(interactive, ['/bogus', '/exit now', '/trim abc']);
-      expect(text).toContain("unknown command '/bogus'");
-      expect(text).toContain("/exit: unknown argument 'now'");
-      expect(text).toContain("/trim: <n> must be a positive whole number (got 'abc')");
+      expect(text).toContain('Unknown command.');
+      expect(text).toContain('/exit accepts no arguments.');
+      expect(text).toContain('/trim needs a positive whole number.');
       expect(text).not.toContain(KEY_SHAPED_COMMAND_NOTICE);
     });
   });

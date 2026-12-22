@@ -8,3 +8,11 @@ export function isAbsolutePathPrompt(text: string): boolean {
 export function isSlashCommandLine(text: string): boolean {
   return text.trimStart().startsWith('/') && !isAbsolutePathPrompt(text);
 }
+
+/** Parse before palette matching, recall, attachment expansion or skill lookup.
+ * Keep control separators for the editor to reject, including a final LF. */
+export function renameArgument(raw: string): string | undefined {
+  const line = raw.trimStart();
+  if (!/^\/rename(?=$|\s)/u.test(line)) return undefined;
+  return line.slice('/rename'.length).replace(/^ +/u, '');
+}

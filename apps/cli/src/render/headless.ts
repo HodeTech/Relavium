@@ -1,4 +1,5 @@
-import { detectOutputMode, isCiEnv } from '../process/output-mode.js';
+import { terminalDisplay } from '../process/terminal-display.js';
+import { isInteractiveTerminal } from '../process/output-mode.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
 import type { RendererCreationOwner } from '../commands/workflow-terminal.js';
@@ -12,12 +13,13 @@ type RendererSelector = (
 
 /** Choose a synchronous factory without acquiring a terminal or importing its renderer. */
 export function headlessRenderer(io: CliIo, global: GlobalOptions): RendererSelector | undefined {
-  const mode = detectOutputMode({
+  const interactive = isInteractiveTerminal({
+    stdinIsTty: io.stdinIsTty,
     stdoutIsTty: io.stdoutIsTty,
     json: global.json,
-    ci: isCiEnv(io.env),
+    env: io.env,
   });
-  if (mode === 'tui') return undefined;
+  if (interactive && terminalDisplay(io).cursor) return undefined;
   return (output, options, creation) => {
     creation?.acknowledgeNoAcquisition();
     return options.json ? createJsonRenderer(output) : createPlainRenderer(output);

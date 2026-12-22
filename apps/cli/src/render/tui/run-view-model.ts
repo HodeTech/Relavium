@@ -1,3 +1,4 @@
+import type { GateNotice as GateIdentity } from '../run-result.js';
 import {
   collectDurableMediaHandles,
   type BudgetAllowanceState,
@@ -6,6 +7,8 @@ import {
   type NodeCompletedEvent,
   type RunEvent,
   type UsageCoverage,
+  WorkflowAttemptEvidenceSchema,
+  type WorkflowAttemptEvidence,
 } from '@relavium/shared';
 import {
   budgetAllowanceLabel,
@@ -14,8 +17,9 @@ import {
   budgetPromptContext,
   budgetPromptDetails,
 } from '../../gate/budget.js';
+import type { RunReceipts } from '../receipt-text.js';
 import { formatDuration, formatUsdExact } from '../notation.js';
-import { glyph, wordOf } from './glyphs.js';
+import { glyph, plainFormInForce, wordOf } from './glyphs.js';
 
 /**
  * The pure, framework-free view model for the `ink` streaming TUI (workstream **2.E**). It reduces the
@@ -44,6 +48,11 @@ export interface NodeView {
   readonly errorCode?: string;
   /** The 1-based node-retry dispatch attempt (present once a retry has occurred). */
   readonly attempt?: number;
+  readonly failure?: {
+    readonly evidence: WorkflowAttemptEvidence;
+    readonly retryable: boolean;
+    readonly lastTool: string | undefined;
+  };
 }
 
 /**
@@ -66,19 +75,13 @@ export interface RunSummary {
   /** Present on a failed run — the root-cause error. */
   readonly errorCode?: string;
   readonly errorMessage?: string;
+  readonly failedNodeId?: string;
   /** Present on a paused run — the gate ids the run is parked on. */
   readonly pausedGateIds?: readonly string[];
   /** Real admission suspension, distinct from a gate or background media job. */
   readonly dispatchBlocked?: true;
   /** Present on a completed run — the workflow's outputs, for the final summary (MVP-A1). Raw; render sanitizes. */
   readonly outputs?: Readonly<Record<string, unknown>>;
-}
-
-/** A gate's raw identity — the triple `budgetGateIdentity` keys on. */
-export interface GateIdentity {
-  readonly runId: string;
-  readonly nodeId: string;
-  readonly gateId: string;
 }
 
 export interface RunViewState {
@@ -99,6 +102,7 @@ export interface RunViewState {
   /** The run-wide cost running total (integer micro-cents — 1e-8 USD; database-schema.md). */
   readonly cumulativeCostMicrocents: number;
   readonly usageCoverage?: UsageCoverage;
+  readonly receipts?: RunReceipts;
   readonly unpricedCalls?: number;
   /** The last observed `sequenceNumber`, for gap detection. */
   readonly lastSequenceNumber?: number;
@@ -187,6 +191,20 @@ function attemptPatch(attemptNumber: number | undefined): { attempt?: number } {
   return attemptNumber === undefined ? {} : { attempt: attemptNumber };
 }
 
+/** The engine omits attempt one. A capped trace retains only the first calls. */
+function failedAttempt(event: Extract<RunEvent, { type: 'node:failed' }>): Partial<NodeView> {
+  const evidence = WorkflowAttemptEvidenceSchema.safeParse(event.evidence);
+  if (!evidence.success) return attemptPatch(event.attemptNumber);
+  return {
+    attempt: event.attemptNumber ?? 1,
+    failure: {
+      evidence: evidence.data,
+      retryable: event.error.retryable,
+      lastTool: event.toolActivityTruncated ? undefined : event.toolActivity?.at(-1)?.toolId,
+    },
+  };
+}
+
 /** Upsert a node (append to `nodeOrder` on first sight), merging `patch` over any existing fields. */
 function withNode(
   state: RunViewState,
@@ -226,7 +244,7 @@ function trackSeq(state: RunViewState, event: RunEvent): SeqTracking {
         gapDetected: true,
         warnings: pushBounded(
           state.warnings,
-          `event gap: #${last} → #${seq} (some events were not observed)`,
+          `event gap: #${last} ${plainFormInForce() ? '->' : '→'} #${seq} (some events were not observed)`,
           MAX_WARNINGS,
         ),
       },
@@ -259,7 +277,10 @@ function trackSeq(state: RunViewState, event: RunEvent): SeqTracking {
 function clip(text: string, max = 80): string {
   const oneLine = text.replace(/\s+/g, ' ').trim();
   const chars = [...oneLine]; // code-point array — never split a surrogate pair mid-character
-  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : oneLine;
+  const ellipsis = plainFormInForce() ? '...' : '…';
+  return chars.length > max
+    ? `${chars.slice(0, max - ellipsis.length).join('')}${ellipsis}`
+    : oneLine;
 }
 
 /**
@@ -351,6 +372,8 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
   // from its first applied event: the footer, the summary and its outputs note all name it (MVP-A2). An event newer
   // than this reducer leaves the state as it was (the `default` arm below).
   const unlatched = base;
+  // A media completion or a new node can resume a parked branch.
+  if (event.type.startsWith('node:')) base = afterPark(base);
   const eventRunId: string | undefined = event.runId;
   if (base.runId === undefined && eventRunId !== undefined) {
     base = { ...base, runId: eventRunId };
@@ -389,6 +412,16 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
       };
 
     case 'agent:tool_result': {
+      if (event.offlineExit !== undefined) {
+        const role = event.offlineExit === 0 ? 'completed' : 'failed';
+        const separator = plainFormInForce() ? ' - ' : ' · ';
+        const line = [
+          `${glyph(role)} ${wordOf(role)} (exit ${String(event.offlineExit)})`,
+          'offline, private loopback only, removed',
+          clip(budgetIdentifier(event.nodeId), 40),
+        ].join(separator);
+        return { ...base, toolLines: pushBounded(base.toolLines, line, MAX_TOOL_LINES) };
+      }
       const role = event.success ? 'completed' : 'failed';
       // The glyph is never alone: its word stands beside it, and the row (cut at the terminal's edge) loses the summary first.
       const mark = `${glyph(role)} ${wordOf(role)}`;
@@ -404,7 +437,7 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
         ...base,
         toolLines: pushBounded(
           base.toolLines,
-          `✎ patch proposed (${event.patches.length} file${event.patches.length === 1 ? '' : 's'})`,
+          `${glyph('pencil')} patch proposed (${event.patches.length} file${event.patches.length === 1 ? '' : 's'})`,
           MAX_TOOL_LINES,
         ),
       };
@@ -430,7 +463,7 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
         ...withNode(base, event.nodeId, {
           status: 'failed',
           errorCode: event.error.code,
-          ...attemptPatch(event.attemptNumber),
+          ...failedAttempt(event),
         }),
         // The common absolute-snapshot fold above also includes billed-but-failed media costs.
         // Optional on older logs; a lower parallel sibling snapshot cannot erase the live sum.
@@ -457,7 +490,7 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
         ...base,
         toolLines: pushBounded(
           base.toolLines,
-          `⧗ media job (${event.modality}) submitted`,
+          `${plainFormInForce() ? 'Waiting:' : '⧗'} media job (${event.modality}) submitted`,
           MAX_TOOL_LINES,
         ),
       };
@@ -473,11 +506,19 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
         return base;
       return {
         ...base,
+        ...(base.nodes[event.nodeId]?.nodeType === 'human_in_the_loop'
+          ? withNode(base, event.nodeId, { status: 'running' })
+          : {}),
         pendingHumanGates: [
           ...base.pendingHumanGates.filter(
             (gate) => gate.runId !== event.runId || gate.nodeId !== event.nodeId,
           ),
-          { runId: event.runId, nodeId: event.nodeId, gateId: event.gateId },
+          {
+            runId: event.runId,
+            nodeId: event.nodeId,
+            gateId: event.gateId,
+            gateType: event.gateType,
+          },
         ],
         warnings: pushBounded(
           base.warnings,
@@ -486,13 +527,25 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
         ),
       };
 
-    case 'human_gate:resumed':
+    case 'human_gate:resumed': {
+      const pendingHumanGates = withoutResolvedGate(base.pendingHumanGates, event);
+      const pendingBudgetNotices = withoutResolvedGate(base.pendingBudgetNotices, event);
+      // The engine completes an answered human vertex without a
+      // node:completed event. A budget companion does not end its node.
+      const answered =
+        pendingHumanGates.length < base.pendingHumanGates.length &&
+        base.nodes[event.nodeId]?.nodeType === 'human_in_the_loop';
+      const current =
+        pendingBudgetNotices.length < base.pendingBudgetNotices.length ||
+        pendingHumanGates.length < base.pendingHumanGates.length;
       return {
-        ...base,
-        pendingBudgetNotices: withoutResolvedGate(base.pendingBudgetNotices, event),
-        pendingHumanGates: withoutResolvedGate(base.pendingHumanGates, event),
+        ...(current ? afterPark(base) : base),
+        ...(answered ? withNode(base, event.nodeId, { status: 'completed' }) : {}),
+        pendingBudgetNotices,
+        pendingHumanGates,
         warnings: pushBounded(base.warnings, `gate resumed: ${event.decision}`, MAX_WARNINGS),
       };
+    }
 
     case 'budget:warning':
       return {
@@ -519,7 +572,12 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
       if (event.authorization.state === 'paused')
         return reduceBudgetNotice(base, event, event.authorization.allowance);
       return {
-        ...base,
+        ...(event.authorization.state === 'decided' &&
+        base.pendingBudgetNotices.some(
+          (gate) => budgetGateIdentity(gate) === budgetGateIdentity(event),
+        )
+          ? afterPark(base)
+          : base),
         pendingBudgetNotices: base.pendingBudgetNotices.filter(
           (gate) => budgetGateIdentity(gate) !== budgetGateIdentity(event),
         ),
@@ -585,6 +643,13 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
   }
 }
 
+function afterPark(state: RunViewState) {
+  if (state.summary?.outcome !== 'paused' || state.summary.dispatchBlocked) return state;
+  const active = { ...state };
+  delete active.summary;
+  return active;
+}
+
 /** Drop the gate a `human_gate:resumed` resolved: by its id, or — a log that predates gate ids — by its run and node. */
 function withoutResolvedGate(
   gates: readonly GateIdentity[],
@@ -607,9 +672,10 @@ function reduceBudgetNotice(
     base.pendingBudgetNotices.some((gate) => budgetGateIdentity(gate) === budgetGateIdentity(event))
   )
     return base;
-  const details = budgetPromptDetails(budgetPromptContext(allowance));
+  const context = budgetPromptContext(allowance);
+  const details = budgetPromptDetails(context);
   const notice = [
-    `budget gate ${budgetIdentifier(event.gateId)} at ${budgetIdentifier(event.nodeId)} — ${budgetAllowanceLabel(allowance)}`,
+    `budget gate ${budgetIdentifier(event.gateId)} at ${budgetIdentifier(event.nodeId)} ${plainFormInForce() ? '-' : '—'} ${budgetAllowanceLabel(allowance)}`,
     ...details,
   ].join('; ');
   return {
@@ -618,7 +684,7 @@ function reduceBudgetNotice(
       ...base.pendingBudgetNotices.filter(
         (gate) => gate.runId !== event.runId || gate.nodeId !== event.nodeId,
       ),
-      { runId: event.runId, nodeId: event.nodeId, gateId: event.gateId },
+      { runId: event.runId, nodeId: event.nodeId, gateId: event.gateId, allowance: context },
     ],
     warnings: pushBounded(base.warnings, notice, MAX_WARNINGS),
   };
@@ -659,7 +725,9 @@ function reduceTerminal(
         summary: {
           outcome: 'failed',
           errorCode: event.error.code,
-          errorMessage: event.error.message,
+          ...(event.error.nodeId === undefined
+            ? { errorMessage: event.error.message }
+            : { failedNodeId: event.error.nodeId }),
           ...(event.cumulativeCostMicrocents === undefined
             ? {}
             : { totalCostMicrocents: event.cumulativeCostMicrocents }),

@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import {
   decideNoteCapture,
   verifyNoteQuote,
@@ -25,7 +26,7 @@ import {
   type NotesSection,
 } from './projection.js';
 import { NoteQuoteSources, type SubmittedNoteSource } from './quote-sources.js';
-import { NotesStore, type NotesSnapshot } from './store.js';
+import { NotesStore, type NotesSnapshot, type NotesChange } from './store.js';
 
 export class ChatNotes implements NotesSessionPort {
   readonly store: NotesStore;
@@ -255,6 +256,7 @@ export class ChatNotes implements NotesSessionPort {
       },
       input.scope === 'project' ? this.#boundProject : undefined,
     );
+    observeNotesChange(changed);
     if (changed.kind !== 'saved') {
       if (changed.kind === 'recovering') this.refreshAfterWrite();
       if (changed.kind === 'duplicate' || changed.kind === 'limit' || changed.kind === 'recovering')
@@ -296,10 +298,12 @@ export class ChatNotes implements NotesSessionPort {
     if (content.kind === 'secret') return 'Not saved · the text looks like a secret';
     if (content.kind !== 'ready') return 'Not saved · notes are not available';
     this.ready();
-    if (scope === 'project' && this.#boundProject === undefined)
-      return this.#snapshot.kind === 'ready'
-        ? 'Not saved · there is no project here · use /remember --global'
-        : 'Not saved · notes are not available';
+    if (scope === 'project' && this.#boundProject === undefined) {
+      if (this.#snapshot.kind === 'ready')
+        return 'Not saved · there is no project here · use /remember --global';
+      observeNotesChange({ kind: this.#snapshot.kind });
+      return 'Not saved · notes are not available';
+    }
     const result = this.store.save(
       scope,
       () => ({
@@ -311,6 +315,7 @@ export class ChatNotes implements NotesSessionPort {
       }),
       scope === 'project' ? this.#boundProject : undefined,
     );
+    observeNotesChange(result);
     if (result.kind === 'saved' || result.kind === 'recovering') this.refreshAfterWrite();
     switch (result.kind) {
       case 'saved':
@@ -329,4 +334,10 @@ export class ChatNotes implements NotesSessionPort {
         return 'Not saved · notes are not available';
     }
   }
+}
+
+/** Classify only the storage result, regardless of who proposed the note. */
+export function observeNotesChange(result: Pick<NotesChange, 'kind'>) {
+  if (result.kind === 'unavailable') incident('persistence_failed');
+  if (result.kind === 'recovering') incident('write_uncertain');
 }

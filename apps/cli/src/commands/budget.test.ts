@@ -24,6 +24,7 @@ import type { LlmProvider, ModelPricing } from '@relavium/llm';
 import { buildServerToolDefs, type McpClient } from '@relavium/mcp';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { buildEngine } from '../engine/build-engine.js';
+import * as checkpoints from '../engine/checkpointer.js';
 import { createCliHost } from '../engine/host.js';
 import { captureIo, CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { budgetCommand, gateCommand, type GateCommandDeps } from './gate.js';
@@ -61,6 +62,7 @@ let factories: number;
 let builds: number;
 let prices: Map<string, ModelPricing>;
 let toolMode: boolean;
+let holdReply: Promise<void> | undefined;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'relavium-budget-command-'));
   client = createClient(':memory:');
@@ -105,6 +107,7 @@ const provider: LlmProvider = {
   stream: async function* () {
     await Promise.resolve();
     calls++;
+    if (holdReply) await holdReply;
     if (toolMode && calls === 1) {
       yield { type: 'tool_call_start', id: 'mcp-read-1', name: 'mcp_fs_read' };
       yield { type: 'tool_call_delta', id: 'mcp-read-1', argsJsonDelta: '{}' };
@@ -745,13 +748,13 @@ it('secret stdin resumes the native budget and leaves a later ordinary gate pend
   );
 });
 
-async function seedHumanMcp(): Promise<{ runId: string; gateId: string }> {
+async function seedHumanMcp(withTools = true): Promise<{ runId: string; gateId: string }> {
   const workflow = parseWorkflow(`schema_version: '1.0'
 workflow:
   id: budget-command
   budget: {max_cost_microcents: 100000, on_exceed: pause_for_approval, strict_cost_cap: true}
   agents:
-    - {id: worker, model: ${MODEL}, provider: openai, system_prompt: go, tools: [mcp_fs_read], mcp_servers: [{id: fs, transport: stdio, command: node}]}
+    - {id: worker, model: ${MODEL}, provider: openai, system_prompt: go${withTools ? ', tools: [mcp_fs_read], mcp_servers: [{id: fs, transport: stdio, command: node}]' : ''}}
   nodes:
     - {id: before, type: human_gate, gate_type: approval}
     - {id: agent, type: agent, agent_ref: worker, prompt_template: hello, max_tokens: 64}
@@ -792,6 +795,88 @@ workflow:
   expect(keyReads).toBe(0);
   return { runId: handle.runId, gateId };
 }
+
+it.each(['human', 'budget'] as const)(
+  'classifies %s retries while the original dispatch is pending',
+  async (kind) => {
+    const paused = kind === 'human' ? await seedHumanMcp(false) : await seed();
+    const { runId, gateId } = paused;
+    const answer = (gate: string, options: GateCommandDeps) =>
+      'amount' in paused
+        ? budgetCommand({ runId, gate, approveAmount: String(paused.amount) }, options)
+        : gateCommand({ runId, gate, approve: true }, options);
+    let release = () => {};
+    holdReply = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const owner = answer(gateId, deps(captureIo().io));
+    try {
+      await vi.waitFor(() => expect(calls).toBe(1));
+      const events = reader().loadRunEventLogForReplay(runId);
+      const before = { factories, builds, keyReads };
+      const second = captureIo();
+      const options = deps(second.io);
+      await expect(
+        answer(gateId, { ...options, global: { ...options.global, json: true } }),
+      ).resolves.toBe(0);
+      expect(second.out()).toBe('');
+      expect(second.err()).toContain('already resolved');
+      const unknown = answer('unknown', deps(captureIo().io));
+      await expect(unknown).rejects.toMatchObject({ code: 'invalid_invocation' });
+      await expect(unknown).rejects.toThrow(/no pending (?:budget )?gate/u);
+      // With no ID the human selector recognizes a resolved gate, while
+      // the budget selector still requires a pending allowance.
+      const unpinned = captureIo();
+      if ('amount' in paused) {
+        await expect(
+          budgetCommand({ runId, approveAmount: String(paused.amount) }, deps(unpinned.io)),
+        ).rejects.toThrow(/not paused at a budget gate/u);
+      } else {
+        await expect(gateCommand({ runId, approve: true }, deps(unpinned.io))).resolves.toBe(0);
+        expect(unpinned.out()).toContain('already resolved');
+      }
+      const lease = await createRunLeasePort(reader()).read(runId);
+      if (!lease) throw new Error('Expected a live owner.');
+      // The snapshot cannot see a renewal during a long fold. Compare its
+      // lease with the time of that read, even if the caller was suspended.
+      const read = checkpoints.readHistoryCheckpoint;
+      const clock = vi.spyOn(Date, 'now');
+      const replay = vi
+        .spyOn(checkpoints, 'readHistoryCheckpoint')
+        .mockImplementationOnce((...args) => {
+          expect(client.sqlite.inTransaction).toBe(true);
+          const state = read(...args);
+          clock.mockReturnValue(lease.expiresAt + 1);
+          return state;
+        });
+      try {
+        await expect(answer(gateId, deps(captureIo().io))).resolves.toBe(0);
+        expect(replay).toHaveBeenCalledOnce();
+      } finally {
+        replay.mockRestore();
+        clock.mockRestore();
+      }
+      // With no live owner the same receipt is ambiguous. Keep the spending guard.
+      const expiry = client.sqlite.prepare('UPDATE run_leases SET expires_at = ? WHERE run_id = ?');
+      expiry.run(0, runId);
+      try {
+        const ambiguous = answer(gateId, deps(captureIo().io));
+        await expect(ambiguous).rejects.toMatchObject({ code: 'invalid_invocation' });
+        await expect(ambiguous).rejects.toThrow(/charged/u);
+      } finally {
+        expiry.run(lease.expiresAt, runId);
+      }
+      expect({ factories, builds, keyReads }).toEqual(before);
+      expect(reader().loadRunEventLogForReplay(runId)).toEqual(events);
+    } finally {
+      release();
+      holdReply = undefined;
+      expect(await owner).toBe(0);
+    }
+    expect(await answer(gateId, deps(captureIo().io))).toBe(0);
+    expect(calls).toBe(1);
+  },
+);
 
 it('ordinary human resume reconnects frozen MCP with the original workspace and releases signal handlers', async () => {
   const paused = await seedHumanMcp();
@@ -1057,6 +1142,44 @@ ${secret ? '  inputs: [{name: api_key, type: secret}]\n' : ''}  budget: {max_cos
   return { runId: handle.runId, budgetGates, humanGateId };
 }
 
+it.each([
+  ['ordinary', 'preparing', /held by preparing.*check again in [0-9]+s/u],
+  [
+    'malformed',
+    'private-marker\nlog-line',
+    /^another process owns this run — retry once it finishes or check again in [0-9]+s\.$/u,
+  ],
+] as const)(
+  'refuses a sibling before asking for a secret, even before dispatch (%s owner)',
+  async (_kind, ownerId, expectedMessage) => {
+    const { runId, humanGateId, budgetGates } = await seedMultipleGates(true);
+    const first = budgetGates[0];
+    if (!first) throw new Error('Missing budget gate.');
+    const leases = createRunLeasePort(reader());
+    const owner = await leases.acquire(runId, ownerId, 60000);
+    if (!owner) throw new Error('Missing owner.');
+    const events = reader().loadRunEventLogForReplay(runId);
+    try {
+      const expectRefusal = async (command: Promise<unknown>) => {
+        await expect(command).rejects.toMatchObject({ code: 'run_owned_elsewhere', exitCode: 6 });
+        await expect(command).rejects.toThrow(expectedMessage);
+      };
+      const options = deps(captureIo().io);
+      await expectRefusal(gateCommand({ runId, gate: humanGateId, approve: true }, options));
+      await expectRefusal(
+        budgetCommand(
+          { runId, gate: first.gateId, approveAmount: String(first.amount) },
+          deps(captureIo().io),
+        ),
+      );
+      expect([calls, keyReads, builds, factories]).toEqual([0, 0, 0, 0]);
+      expect(reader().loadRunEventLogForReplay(runId)).toEqual(events);
+    } finally {
+      await leases.release(runId, owner);
+    }
+  },
+);
+
 it('multiple native budget gates require an explicit selection and preserve an ordinary sibling across resumes', async () => {
   const paused = await seedMultipleGates();
   const [first, second] = paused.budgetGates;
@@ -1071,16 +1194,34 @@ it('multiple native budget gates require an explicit selection and preserve an o
   expect(keyReads).toBe(0);
   expect(calls).toBe(0);
   expect(reader().loadRunEventLogForReplay(paused.runId)).toEqual(before);
-  expect(
-    await budgetCommand(
-      {
-        runId: paused.runId,
-        gate: first.gateId,
-        approveAmount: String(first.amount),
-      },
-      deps(io),
-    ),
-  ).toBe(3);
+  let release = () => {};
+  holdReply = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const owner = budgetCommand(
+    { runId: paused.runId, gate: first.gateId, approveAmount: String(first.amount) },
+    deps(io),
+  );
+  try {
+    await vi.waitFor(() => expect(calls).toBe(1));
+    const events = reader().loadRunEventLogForReplay(paused.runId);
+    const work = { keyReads, builds, factories };
+    await expect(
+      gateCommand({ runId: paused.runId, gate: paused.humanGateId, approve: true }, deps(io)),
+    ).rejects.toMatchObject({ code: 'run_owned_elsewhere' });
+    await expect(
+      budgetCommand(
+        { runId: paused.runId, gate: second.gateId, approveAmount: String(second.amount) },
+        deps(io),
+      ),
+    ).rejects.toMatchObject({ code: 'run_owned_elsewhere' });
+    expect(reader().loadRunEventLogForReplay(paused.runId)).toEqual(events);
+    expect({ keyReads, builds, factories }).toEqual(work);
+  } finally {
+    release();
+    holdReply = undefined;
+    expect(await owner).toBe(3);
+  }
   const checkpoint = reconstructCheckpointState(reader().loadRunEventLogForReplay(paused.runId));
   expect(checkpoint?.pendingGates.map((gate) => gate.gateId).sort()).toEqual(
     [second.gateId, paused.humanGateId].sort(),

@@ -1,3 +1,5 @@
+import { MAX_CATALOG_FILES } from '../workflows/catalog.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 /**
  * The stand-alone chat through its real start path (`chatCommand` → `createChatLineHandler`) over a real operator config file
  * ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) §3): a configured `auto` start
@@ -105,7 +107,8 @@ function chatDeps(drive: ChatDriver, turns: number) {
     global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
     providers: scriptedResolver(Array.from({ length: turns }, () => textTurn('ok'))),
     openSessionStore: () => ({ store: sessions, db: client.db, close: () => undefined }),
-    uuid: () => `auto-start-${String(id++)}`,
+    // The real Undo store validates the session identity even on a read.
+    uuid: () => `00000000-0000-4000-8000-${String(id++).padStart(12, '0')}`,
     drive,
     buildSession: async (options) => {
       const built = await buildChatSession(options);
@@ -205,10 +208,11 @@ describe('a chat in `auto` whose operator file changes while it runs', () => {
     writeGlobal({ mode: 'ask', accepted: true });
     let seen: readonly string[] = [];
     let mode: string | undefined;
-    const { deps } = chatDeps(async (ctx) => {
+    const { deps, policy } = chatDeps(async (ctx) => {
       ctx.startSession();
       await ctx.onActivated?.(() => !ctx.shouldStop());
       ctx.onModeChange?.('auto');
+      expect(ctx.store.getSnapshot().mode).toBe('auto');
       writeFileSync(configFile(), '[preferences\nauto_risks_accepted = = 1\n'); // not TOML
       await ctx.processLine('hello');
       seen = noticesOf(ctx.store);
@@ -217,7 +221,208 @@ describe('a chat in `auto` whose operator file changes while it runs', () => {
     }, 1);
     await chatCommand({ agent: undefined }, deps);
     expect(mode).toBe('ask');
+    expect(policy()?.hostLabel).toBe('ask');
+    expect(modeRecords()).toEqual(['ask→auto', 'auto→ask']);
+    expect(seen.some((text) => text.includes('Cannot verify the token budget'))).toBe(true);
     expect(seen.filter((text) => text === AUTO_UNREADABLE_NOTICE)).toHaveLength(1);
     expect(seen).not.toContain(AUTO_WITHDRAWN_NOTICE);
   });
 });
+
+it.each([
+  { accepted: true, preflight: false },
+  { accepted: false, preflight: false },
+  { accepted: true, preflight: true },
+  { accepted: false, preflight: true },
+])(
+  'keeps the budget pause and independently samples Auto acceptance (accepted=$accepted, preflight=$preflight)',
+  async ({ accepted, preflight }) => {
+    writeGlobal({ mode: 'ask', accepted: true });
+    const paused = vi.fn();
+    const { deps, policy } = chatDeps(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      ctx.onModeChange?.('auto');
+      await ctx.processLine('first');
+      expect(ctx.store.getSnapshot().mode).toBe('auto');
+      writeFileSync(
+        configFile(),
+        '[preferences]\nchat_max_total_tokens = 15\n' +
+          (accepted ? 'auto_risks_accepted = ' + String(AUTO_RISKS_VERSION) + '\n' : ''),
+      );
+      const reached = { kind: 'reached', used: 15, cap: 15 };
+      if (preflight) {
+        // The composer returns before processLine. Rechecking from the
+        // budget popup should not duplicate the withdrawal record.
+        expect(ctx.reports?.cost?.checkBudget?.()).toMatchObject(reached);
+        expect(ctx.store.getSnapshot().mode).toBe(accepted ? 'auto' : 'ask');
+        expect(ctx.reports?.cost?.checkBudget?.()).toMatchObject(reached);
+      } else {
+        await ctx.processLine('held', undefined, undefined, undefined, paused);
+        expect(paused).toHaveBeenCalledWith(expect.objectContaining(reached));
+      }
+      expect(ctx.store.getSnapshot().mode).toBe(accepted ? 'auto' : 'ask');
+      expect(noticesOf(ctx.store).filter((text) => text === AUTO_WITHDRAWN_NOTICE)).toHaveLength(
+        accepted ? 0 : 1,
+      );
+      return { kind: 'exit' };
+    }, 1);
+    await chatCommand({ agent: undefined }, deps);
+    expect(policy()?.hostLabel).toBe(accepted ? 'auto' : 'ask');
+    expect(modeRecords()).toEqual(accepted ? ['ask→auto'] : ['ask→auto', 'auto→ask']);
+  },
+);
+
+recordingCase(
+  'reports the Auto reread and blocked admission, without counting the cost probe',
+  async () => {
+    writeGlobal({ mode: 'ask', accepted: true });
+    const { deps } = chatDeps(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      ctx.onModeChange?.('auto');
+      writeFileSync(configFile(), 'PRIVATE_FILE = [');
+      await ctx.processLine('/cost');
+      await ctx.processLine('hello');
+      expect(ctx.store.getSnapshot().mode).toBe('ask');
+      expect(noticesOf(ctx.store)).toContain(AUTO_UNREADABLE_NOTICE);
+      return { kind: 'exit' };
+    }, 1);
+    await verifyRecording(['budget_unverified', 'auto_consent_unreadable'], async () => {
+      await chatCommand({ agent: undefined }, deps);
+    });
+  },
+);
+
+recordingCase(
+  'records two distinct handled commands and a failed submission, excluding /cost',
+  async () => {
+    writeGlobal({ mode: 'ask', accepted: false });
+    const { deps } = chatDeps(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      writeFileSync(configFile(), 'PRIVATE_BROKEN = [');
+      for (const line of ['/workflows', '/export', '/cost', 'hello']) await ctx.processLine(line);
+      const notices = noticesOf(ctx.store).join(' ');
+      expect(notices).toContain('could not list workflows');
+      expect(notices).toContain('export failed');
+      expect(notices).toContain('Cannot verify the token budget');
+      return { kind: 'exit' };
+    }, 0);
+    await verifyRecording(
+      ['configuration_invalid', 'configuration_invalid', 'budget_unverified'],
+      async () => {
+        await chatCommand({ agent: undefined }, deps);
+      },
+    );
+  },
+);
+recordingCase('records a catalog above the cap once and keeps no project quiet', async () => {
+  const { deps } = chatDeps(async (ctx) => {
+    ctx.startSession();
+    await ctx.onActivated?.(() => !ctx.shouldStop());
+    await ctx.processLine('/workflows');
+    expect(noticesOf(ctx.store).join(' ')).toContain('No .relavium/ project');
+    const folder = join(cwd, '.relavium', 'workflows');
+    mkdirSync(folder, { recursive: true });
+    for (let i = 0; i <= MAX_CATALOG_FILES; i++)
+      writeFileSync(join(folder, 'w' + String(i) + '.relavium.yaml'), '');
+    await ctx.processLine('/workflows');
+    expect(noticesOf(ctx.store).join(' ')).toContain('too many workflow files');
+    return { kind: 'exit' };
+  }, 0);
+  await verifyRecording(['invocation_refused'], async () => {
+    await chatCommand({ agent: undefined }, deps);
+  });
+});
+recordingCase('a budget recheck and the cost panel do not repeat a composer pause', async () => {
+  writeGlobal({ mode: 'ask', accepted: false });
+  const { deps } = chatDeps(async (ctx) => {
+    ctx.startSession();
+    await ctx.onActivated?.(() => !ctx.shouldStop());
+    await ctx.processLine('first');
+    writeFileSync(configFile(), '[preferences]\nchat_max_total_tokens=15\n');
+    expect(ctx.reports?.cost?.checkBudget?.('submit').kind).toBe('reached');
+    expect(ctx.reports?.cost?.checkBudget?.().kind).toBe('reached');
+    await ctx.processLine('/cost');
+    return { kind: 'exit' };
+  }, 1);
+  await verifyRecording(['budget_exhausted'], async () => {
+    await chatCommand({ agent: undefined }, deps);
+  });
+});
+
+recordingCase(
+  'records live report failures at the popup, with separate usage and budget reads',
+  async () => {
+    const { reportRig, settleWork } = await import('../popups/report.test-support.js');
+    const { CliError } = await import('../process/errors.js');
+    writeGlobal({ mode: 'ask', accepted: false });
+    const { deps } = chatDeps(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      const reports = ctx.reports;
+      if (!reports) throw Error('reports missing');
+      const open = async (kind: 'cost' | 'workflows' | 'export') => {
+        const r = reportRig();
+        expect(r.open(reports, { kind }).opened).toBe(true);
+        r.show();
+        await settleWork();
+        return r.words();
+      };
+      const fail = () => {
+        throw new CliError('storage_unavailable', 'PRIVATE_HISTORY');
+      };
+      writeFileSync(configFile(), '[preferences]\nchat_max_total_tokens = 15\n');
+      const read = vi.spyOn(sessions, 'loadSessionCostBreakdown').mockImplementation(fail);
+      expect(await open('cost')).toContain('Could not read the session cost');
+      expect(reports.cost?.checkBudget?.('submit').kind).toBe('hold');
+      read.mockRestore();
+      writeFileSync(configFile(), 'PRIVATE_BROKEN = [');
+      expect(await open('export')).toContain('Not exported');
+      expect(await open('workflows')).toContain('TOML');
+      return { kind: 'exit' };
+    }, 0);
+    await verifyRecording(
+      [
+        'storage_failed',
+        'budget_usage_unverified',
+        'configuration_invalid',
+        'configuration_invalid',
+      ],
+      async () => {
+        await chatCommand({ agent: undefined }, deps);
+      },
+    );
+  },
+);
+
+recordingCase(
+  'reports failed skill activation and withdrawal, preserving the actual selection',
+  async () => {
+    const { deps } = chatDeps(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      const skills = ctx.reports?.skills;
+      const skill = (await skills?.read())?.builtins[0];
+      if (!skills?.use || !skills.stop || !skills.isActive || !skill)
+        throw Error('missing fixture');
+      try {
+        client.sqlite.pragma('query_only=ON');
+        expect(skills.use(skill).used).toBe(false);
+        client.sqlite.pragma('query_only=OFF');
+        expect(skills.use(skill).used).toBe(true);
+        client.sqlite.pragma('query_only=ON');
+        expect(skills.stop(skill)).toContain('could not be saved');
+        expect(skills.isActive(skill)).toBe(true);
+      } finally {
+        client.sqlite.pragma('query_only=OFF');
+      }
+      expect(skills.stop(skill)).toContain('Stopped');
+      return { kind: 'exit' };
+    }, 0);
+    await verifyRecording(['persistence_failed', 'persistence_failed'], async () => {
+      await chatCommand({ agent: undefined }, deps);
+    });
+  },
+);

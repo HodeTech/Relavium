@@ -1,3 +1,7 @@
+import { shellTable } from '../render/shell-table.js';
+import { interactiveReport } from '../process/terminal-display.js';
+import { formatDateTime } from '../render/notation.js';
+import { runWord } from '../render/run-words.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { globalArtifactsNotice } from '../authoring/global-artifacts.js';
 import { acquireCommandResource, type CommandLifetime } from '../process/command-lifetime.js';
@@ -154,12 +158,31 @@ function listRuns(deps: ListCommandDeps, homeDir: string): void {
       deps.io.writeOut('No runs recorded.\n');
       return;
     }
+    const row = interactiveReport(deps.io)
+      ? shellTable(deps.io, [
+          ['Run', 36],
+          ['Status', 9],
+          ['Workflow', 19],
+          ['Started', 20],
+        ])
+      : undefined;
     for (const run of runs) {
       const workflow = sanitizeUntrustedInline(slugById.get(run.workflowId) ?? run.workflowId);
       const started = run.startedAt ?? run.createdAt;
+      if (row) {
+        row([
+          run.id,
+          runWord(run.status),
+          workflow,
+          run.startedAt === undefined
+            ? 'Not started'
+            : formatDateTime(run.startedAt) || 'Not recorded',
+        ]);
+        continue;
+      }
       // The run id is read back from history.db: one line, controls stripped, never masked (it is copied).
       deps.io.writeOut(
-        `${sanitizeInline(run.id)}  ${sanitizeInline(run.status).padEnd(9)}  ${workflow}  ${started}\n`,
+        `${sanitizeInline(run.id)}  ${sanitizeInline(runWord(run.status)).padEnd(9)}  ${workflow}  ${started}\n`,
       );
     }
   } finally {
@@ -192,28 +215,7 @@ function toJson(entry: CatalogEntry, kind: CatalogKind, last: RunRecord | undefi
   };
 }
 
-/** Render the catalog grouped by tag (workflows) or flat (agents) to a terse, human-readable listing. */
-function renderHuman(
-  io: CliIo,
-  entries: readonly CatalogEntry[],
-  kind: CatalogKind,
-  lookupHistory: (entry: CatalogEntry) => RunRecord | undefined,
-): void {
-  const heading = kind === 'workflows' ? 'Workflows' : 'Agents';
-  if (entries.length === 0) {
-    io.writeOut(`No ${kind} found under .relavium/${kind}/.\n`);
-    return;
-  }
-  io.writeOut(`${heading} (${entries.length}):\n`);
-
-  if (kind === 'agents') {
-    for (const entry of entries) {
-      io.writeOut(`  ${entryLine(entry, undefined)}\n`);
-    }
-    return;
-  }
-
-  // Workflows: group by tag (an entry appears under each of its tags; untagged → one bucket), sorted.
+function groupWorkflows(entries: readonly CatalogEntry[]) {
   const byTag = new Map<string, CatalogEntry[]>();
   for (const entry of entries) {
     const tags = entry.tags.length > 0 ? entry.tags : [UNTAGGED];
@@ -229,15 +231,69 @@ function renderHuman(
     if (b === UNTAGGED) return -1;
     return byCodeUnit(a, b);
   });
+  return { tags, byTag };
+}
+
+/** Render the catalog grouped by tag (workflows) or flat (agents) to a terse, human-readable listing. */
+function renderHuman(
+  io: CliIo,
+  entries: readonly CatalogEntry[],
+  kind: CatalogKind,
+  lookupHistory: (entry: CatalogEntry) => RunRecord | undefined,
+): void {
+  const heading = kind === 'workflows' ? 'Workflows' : 'Agents';
+  if (entries.length === 0) {
+    io.writeOut(`No ${kind} found under .relavium/${kind}/.\n`);
+    return;
+  }
+  io.writeOut(`${heading} (${entries.length}):\n`);
+
+  const table = () =>
+    interactiveReport(io)
+      ? shellTable(
+          io,
+          [
+            ['ID', 23],
+            ['Name', 27],
+            [kind === 'agents' ? 'Definition' : 'Last run', 19],
+          ],
+          '    ',
+        )
+      : undefined;
+  const entryStatus = (entry: CatalogEntry, last?: RunRecord) => {
+    if (entry.valid) {
+      if (kind === 'agents') return 'Available';
+      if (last) return runWord(last.status);
+      return 'No run recorded';
+    }
+    return (
+      'Invalid' + (entry.error === undefined ? '' : ' - ' + sanitizeUntrustedInline(entry.error))
+    );
+  };
+  const cells = (entry: CatalogEntry, last?: RunRecord) => [
+    sanitizeUntrustedInline(entry.slug),
+    entry.name === undefined ? '-' : sanitizeUntrustedInline(entry.name),
+    entryStatus(entry, last),
+  ];
+  const renderEntries = (rows: readonly CatalogEntry[]) => {
+    const row = table();
+    for (const entry of rows) {
+      const last = kind === 'agents' ? undefined : lookupHistory(entry);
+      if (row) row(cells(entry, last));
+      else if (kind === 'agents') io.writeOut(`  ${entryLine(entry, undefined)}\n`);
+      // A workflow without history has a last-run label, while agents have no such field.
+      else io.writeOut(`    ${entryLine(entry, last ?? null)}\n`);
+    }
+  };
+  if (kind === 'agents') return renderEntries(entries);
+
+  // Workflows: group by tag (an entry appears under each of its tags; untagged → one bucket), sorted.
+  const { tags, byTag } = groupWorkflows(entries);
   for (const tag of tags) {
     // An authored tag is artifact text, sanitized at the sink like every catalog field this listing prints.
     const header = tag === UNTAGGED ? UNTAGGED : `#${sanitizeUntrustedInline(tag)}`;
     io.writeOut(`  ${header}\n`);
-    for (const entry of byTag.get(tag) ?? []) {
-      // `?? null` so a valid never-run workflow (and any invalid entry, which never gets an overlay) shows
-      // `[last: —]`; `undefined` would omit the label entirely (that is the agents-only case).
-      io.writeOut(`    ${entryLine(entry, lookupHistory(entry) ?? null)}\n`);
-    }
+    renderEntries(byTag.get(tag) ?? []);
   }
 }
 

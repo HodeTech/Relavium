@@ -1,3 +1,6 @@
+import { withRowKeys } from './row-keys.js';
+import { ROLE_COLOUR } from './display-colours.js';
+import { DecisionLegend } from './decision-legend.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
 import {
   useEffect,
@@ -18,11 +21,12 @@ import {
   reviewTerminalFits,
   TERMINAL_TOO_SMALL_TEXT,
 } from './measured-frame-acknowledgement.js';
-import { colorProps, dimProps } from './projection.js';
+import { colorProps } from './projection.js';
 import { sheetRule } from './sheet-frame.js';
 import { withGlyphForm } from './glyphs.js';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import { displayWidth } from './viewport.js';
+import { useInlineDecision } from './inline-decision.js';
 import { useWaitClock, type WaitClockForm } from './wait-clock.js';
 
 export function InstructionConsentHost(
@@ -46,6 +50,19 @@ export function InstructionConsentHost(
   const clock = useWaitClock(
     card?.screen === 'sheet' ? snapshot.state.approvalSinceMs : undefined,
     props.waitClock,
+  );
+  const reviewLabel = () => {
+    if (card?.request.projectReview) return 'Review project work';
+    if (card?.request.modelReview) return 'Review models';
+    return 'Review instructions';
+  };
+  useInlineDecision(
+    props.waitClock,
+    clock,
+    card?.screen === 'sheet' ? card.request : undefined,
+    reviewLabel(),
+    0,
+    props.hasCustody,
   );
   const app = useApp();
   const { stdout } = useStdout();
@@ -75,14 +92,15 @@ export function InstructionConsentHost(
   );
   const { cols, rows } = props.size;
   const color = props.color === true;
+  const plain = usePlainGlyphs(color);
   const projection = useMemo(
     () =>
       card === undefined
         ? undefined
-        : withGlyphForm(!color, () =>
+        : withGlyphForm(plain, () =>
             projectInstructionCard(card, { cols, rows }, locked, props.canCopy),
           ),
-    [card, cols, rows, locked, props.canCopy, color],
+    [card, cols, rows, locked, props.canCopy, plain],
   );
   useEffect(() => {
     if (pending === undefined) rang.current = undefined;
@@ -134,10 +152,13 @@ export function InstructionConsentHost(
   });
   if (card === undefined || projection === undefined) return null;
   if (!reviewTerminalFits(props.size) || blocked === frame) {
-    const escape =
-      card.screen === 'sheet'
-        ? exitKey.decide('skips this session', ['Ctrl+N', 'Esc'])
-        : exitKey.step(['b', 'Esc']);
+    const consentExit = () => {
+      if (card.request.modelReview) return exitKey.decide('cancel', 'Ctrl+N');
+      if (card.request.projectReview) return exitKey.decide('cancel', ['Ctrl+N', 'Esc']);
+      if (card.screen === 'sheet') return exitKey.decide('skips for now', ['Ctrl+N', 'Esc']);
+      return exitKey.step(['b', 'Esc']);
+    };
+    const escape = consentExit();
     return (
       <Text>
         {legendRows(
@@ -145,21 +166,27 @@ export function InstructionConsentHost(
           escape,
           props.size.cols,
           displayWidth,
+          true,
         ).join('\n')}
       </Text>
     );
   }
+  const sheetTitle = () => {
+    if (card.request.projectReview) return 'Project workflow';
+    if (card.request.modelReview) return 'Review models for this task';
+    return 'Instruction files';
+  };
   const rule =
     card.screen === 'sheet'
       ? withGlyphForm(
-          !color,
-          () => sheetRule('Instruction files', clock ?? '', Math.min(96, cols - 2)).text,
+          plain,
+          () => sheetRule(sheetTitle(), clock ?? '', Math.min(96, cols - 2)).text,
         )
       : undefined;
   return (
     <Box ref={ref} flexDirection="column" flexShrink={0} alignSelf="stretch">
       {rule === undefined ? null : (
-        <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
+        <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
           {rule}
         </Text>
       )}
@@ -168,10 +195,8 @@ export function InstructionConsentHost(
           {row}
         </Text>
       ))}
-      {projection.keys.map((row, index) => (
-        <Text key={`keys-${String(index)}`} {...dimProps(color)} wrap="truncate-end">
-          {row}
-        </Text>
+      {withRowKeys(projection.keyRows, (row) => row.text).map(({ row, key }) => (
+        <DecisionLegend key={key} row={row} color={color} />
       ))}
     </Box>
   );

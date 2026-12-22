@@ -54,6 +54,9 @@ stay inside that service. A project selects a binding in the private
 Display reads only local metadata. There is no fallback to an environment
 variable, legacy account, MCP credential or provider key. Auto requires
 verified noninteractive access. Leave unsupported backends unavailable.
+A [separate recovery account](../../decisions/0261-review-a-new-search-account-after-a-store-change.md)
+uses the identity of its own journal. No lookup or copy from the
+previous keychain service takes place.
 
 **Inbound MCP named secrets** (2.R, [ADR-0052](../../decisions/0052-inbound-mcp-client-package-lifecycle-registration.md) §6) live in a **separate, isolated namespace**:
 

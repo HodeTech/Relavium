@@ -6,7 +6,7 @@
  *   saved default); the highlighted mode's whole effect under the list (amber for the two that approve without a card);
  * - the keys follow the row: in a chat `Enter` uses the mode in this chat now, or keeps on the one in force; `[s]` saves it as the startup default
  *   and is absent on the mode that already is the default; on the Home `Enter` sets the startup default or, on the saved value, keeps;
- * - what is DRAWN: the grid at 80×24 and 100×30, in the alternate screen and inline, with colour and without, the legend fitted (`[s] startup` where
+ * - what is DRAWN: the grid at 80×24 and 100×30, in the alternate screen and inline, with colour and without, the legend fitted (`[s] save startup` where
  *   the whole legend does not fit), the state words never cut;
  * - the answers: through the real popup host on a manual clock (the opening guard's real timings), every no-op path closes with its one line and
  *   changes nothing, and the hand-off to the startup-default writer's confirmation (`mode-confirm.ts`) says what it came to.
@@ -231,7 +231,7 @@ describe('the list: one step, no rail', () => {
   });
 
   it('`Enter` says what it does to the row it is on: use / keep in a chat, set / keep on the Home', () => {
-    expect(modeEnterVerb(chat('ask'), 'plan')).toBe('use in this chat');
+    expect(modeEnterVerb(chat('ask'), 'plan')).toBe('use in chat');
     expect(modeEnterVerb(chat('ask'), 'ask')).toBe('keep');
     expect(modeEnterVerb(home('ask'), 'plan')).toBe('set as startup default');
     expect(modeEnterVerb(home('ask'), 'ask')).toBe('keep');
@@ -261,7 +261,7 @@ describe('what is drawn: the grid', () => {
     ]);
   });
 
-  it('another mode highlighted at 80×24: `Enter use in this chat`, and `[s] startup` (the whole legend is 69 columns against a row of 66)', () => {
+  it('another mode highlighted at 80×24: `Enter use in chat`, and `[s] save startup` (the full actions fit at 66 columns)', () => {
     expect(trimmed(drawn(chat('ask', 'ask'), 'plan')).slice(2)).toEqual([
       '   ask           every action asks first        this chat · startup',
       ' › plan          read-only, nothing is changed',
@@ -276,16 +276,14 @@ describe('what is drawn: the grid', () => {
       '',
       '',
       '',
-      ' ↑/↓ select · Enter use in this chat · [s] startup · Esc close',
+      ' ↑/↓ select · Enter use in chat · [s] save startup · Esc close',
       ' ──────────────────────────────────────────────────────────────────',
     ]);
   });
 
-  it('at 100×30 the popup is wider (74 columns of row) and the legend says `[s] startup default` whole', () => {
+  it('at 100×30 the popup is wider (74 columns of row) and the legend says `[s] save startup` whole', () => {
     const rows = trimmed(drawn(chat('ask', 'ask'), 'plan', 100, 30));
-    expect(rows.at(-2)).toBe(
-      ' ↑/↓ select · Enter use in this chat · [s] startup default · Esc close',
-    );
+    expect(rows.at(-2)).toBe(' ↑/↓ select · Enter use in chat · [s] save startup · Esc close');
     expect(displayWidth(rows.at(-2) ?? '')).toBeLessThanOrEqual(INNER_100 + 2);
   });
 
@@ -332,7 +330,7 @@ describe('what is drawn: the grid', () => {
     expect(inline[0]).toBe(' ─ /mode ────────────────────────────────────────────── from chat ─');
     expect(inline).toContain(rowWith('› plan          read-only, nothing is changed', 'this chat'));
     expect(inline).toContain(rowWith('  ask           every action asks first', 'startup'));
-    expect(inline.at(-2)).toBe(' ↑/↓ select · Enter keep · [s] startup default · Esc close');
+    expect(inline.at(-2)).toBe(' ↑/↓ select · Enter keep · [s] save startup · Esc close');
     expect(inline.length).toBeLessThanOrEqual(23);
     const plain = trimmed(drawn(chat('plan', 'ask'), 'plan', 80, 24, 'alt', false));
     expect(plain[0]).toBe(' - /mode ---------------------------------------------- from chat -');
@@ -477,41 +475,48 @@ describe('the effect under the list without colour: a leading mark carries the w
 });
 
 describe('the legend follows the row', () => {
-  it('another mode: `Enter use in this chat` and `[s] startup`; the mode in force: `Enter keep`; the startup default: no `[s]`', () => {
+  it('names the risk review before using or saving Auto without a current acceptance', () => {
+    const facts = { ...chat('ask', 'plan'), autoAccepted: false };
+    const legend = legendAt(facts, 'auto', INNER);
+    expect(legend).toContain('Enter review risks');
+    expect(legend).toContain('startup risks');
+    expect(modeEnterVerb({ ...home('auto'), autoAccepted: false }, 'auto')).toBe('review risks');
+  });
+  it('another mode: `Enter use in chat` and `[s] save startup`; the mode in force: `Enter keep`; the startup default: no `[s]`', () => {
     expect(legendAt(chat('ask', 'plan'), 'auto', INNER)).toBe(
-      '↑/↓ select | Enter use in this chat | s startup | Esc close',
+      '↑/↓ select | Enter use in chat | s save startup | Esc close',
     );
     expect(legendAt(chat('ask', 'plan'), 'ask', INNER)).toBe(
-      '↑/↓ select | Enter keep | s startup default | Esc close',
+      '↑/↓ select | Enter keep | s save startup | Esc close',
     );
     // the mode that already is the startup default: `[s]` leaves the legend (it would save nothing)
     expect(legendAt(chat('ask', 'plan'), 'plan', INNER)).toBe(
-      '↑/↓ select | Enter use in this chat | Esc close',
+      '↑/↓ select | Enter use in chat | Esc close',
     );
     expect(legendAt(chat('plan', 'plan'), 'plan', INNER)).toBe(
       '↑/↓ select | Enter keep | Esc close',
     );
   });
 
-  it('`[s] startup default` where the whole legend fits (74 columns), `[s] startup` where it does not (66): the fit is judged on the whole row', () => {
+  it('names the startup save at both 66 and 74 columns', () => {
     expect(legendAt(chat('ask', 'ask'), 'plan', INNER_100)).toBe(
-      '↑/↓ select | Enter use in this chat | s startup default | Esc close',
+      '↑/↓ select | Enter use in chat | s save startup | Esc close',
     );
     expect(legendAt(chat('ask', 'ask'), 'plan', INNER)).toBe(
-      '↑/↓ select | Enter use in this chat | s startup | Esc close',
+      '↑/↓ select | Enter use in chat | s save startup | Esc close',
     );
   });
 
   it('the drop order on a short row: `↑/↓ select` first, then `[s]`; the `Enter` verb and `Esc close` never drop', () => {
     const facts = chat('ask', 'ask');
     // 50 columns: the whole legend (61 with the short verb) does not fit, select goes first
-    expect(legendAt(facts, 'plan', 50)).toBe('Enter use in this chat | s startup | Esc close');
+    expect(legendAt(facts, 'plan', 50)).toBe('Enter use in chat | s startup | Esc close');
     // 40 columns: `[s]` goes before the `Enter` verb
-    expect(legendAt(facts, 'plan', 40)).toBe('Enter use in this chat | Esc close');
+    expect(legendAt(facts, 'plan', 40)).toBe('Enter use in chat | Esc close');
     // far too short: the Enter verb and the way back stay (the frame cuts the row, it never drops them)
     for (const width of [34, 36]) {
       const text = legendAt(facts, 'plan', width);
-      expect(text).toContain('Enter use in this chat');
+      expect(text).toContain('Enter use in chat');
       expect(text.endsWith('Esc close')).toBe(true);
     }
   });
@@ -525,7 +530,7 @@ describe('the legend follows the row', () => {
 
   it('`[s]` is offered on every row when the startup default could not be read (nothing is known to be the default)', () => {
     for (const mode of CHAT_MODES)
-      expect(legendAt(chat('ask', 'unknown'), mode, INNER)).toContain('s startup');
+      expect(legendAt(chat('ask', 'unknown'), mode, INNER)).toContain('s save startup');
   });
 });
 
@@ -1010,7 +1015,7 @@ it.each(['alt', 'inline'] as const)(
     const flat = screen.replace(/\s+/gu, ' ');
     expect(AUTO_RISK_ROWS).toHaveLength(4);
     for (const row of AUTO_RISK_ROWS) expect(flat).toContain(row);
-    expect(screen).toContain('Enter use in this chat');
+    expect(screen).toContain('Enter use in chat');
     expect(screen).toContain('Esc close');
   },
 );
@@ -1027,3 +1032,24 @@ it('discloses prospective Auto approvals on the Home before starting a chat', ()
   const view = popupBoxOf(frame, { renderer: 'alt', color: false, size: { cols: 100, rows: 30 } });
   expect(view.rows.join(' ')).toContain('the reviewer may approve some stops');
 });
+
+it.each(['protected', 'isolated'] as const)(
+  'explains the pinned %s ceiling across modes',
+  (commandIsolation) => {
+    const result = modeContent({
+      ...chat('auto', 'auto'),
+      confinement: { kind: 'off', commandIsolation },
+      reviewerOn: true,
+      autoAccepted: true,
+    });
+    if (result.kind !== 'list') throw new Error('Expected approval modes');
+    const auto = result.rows.find((row) => row.id === 'auto');
+    expect(auto?.detail).toContain(
+      commandIsolation === 'protected' ? 'local commands' : 'isolated commands',
+    );
+    expect(auto?.effect).not.toContain('reviewer');
+    expect(result.rows.find((row) => row.id === 'ask')?.effect).toContain(
+      'Verify grants do not apply',
+    );
+  },
+);

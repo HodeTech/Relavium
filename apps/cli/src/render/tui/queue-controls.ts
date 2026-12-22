@@ -1,18 +1,22 @@
 import type { ChordKey } from './chord-guard.js';
-import { legend, exitKey, keyToken } from './legend.js';
+import { exitRow } from './legend-row.js';
+import { exitKey, keyToken } from './legend.js';
 
 export const QUEUE_KEYS = `${keyToken('Ctrl+X')} ${keyToken('q')}`;
 export const QUEUE_ACTIONS_MIN_COLUMNS = 72;
 export const QUEUE_REMOVED_NOTICE = 'Removed the waiting message';
-export const QUEUE_PREFIX_HINT = legend(
-  [{ keys: 'q', verb: 'Queue' }],
-  exitKey.close('Esc', 'back'),
-);
-export const QUEUE_REMOVE_HINT = legend(
-  [{ keys: 'd', verb: 'Remove message' }],
-  exitKey.close('Esc', 'back'),
-);
-export const QUEUE_BACK_HINT = legend([], exitKey.close('Esc', 'back'));
+export const queuePrefixHint = (plain: boolean, hasHead = true, rename = false) =>
+  exitRow(
+    [
+      ...(hasHead ? [{ keys: 'q', verb: 'Queue' }] : []),
+      ...(rename ? [{ keys: 'r', verb: 'Rename chat' }] : []),
+    ],
+    exitKey.close('Esc', 'back'),
+    plain,
+  );
+export const queueRemoveHint = (plain: boolean) =>
+  exitRow([{ keys: 'd', verb: 'Remove message' }], exitKey.close('Esc', 'back'), plain);
+export const queueBackHint = (plain: boolean) => exitRow([], exitKey.close('Esc', 'back'), plain);
 
 export function plainQueueKey(key: ChordKey): boolean {
   return !key.ctrl && !key.meta && !key.shift && !key.super && !key.hyper;

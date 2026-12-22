@@ -11,10 +11,15 @@ Yerel öncelikli çalışma, iş akışı motorunun ve geçmişin bilgisayarın�
 
 ## Diskte neler tutulur?
 
+[Tanılama modu](diagnose-mode.md) başlangıçta kapalıdır. Açıldığında aynı kullanıcı dizini altındaki farklı projelerden teknik olayları kaydedebilir. Günlükler ve destek raporları özel düz metin dosyalarıdır. Raporları günlüklerden ve geçmişten ayrı silin.
+
 - **Sağlayıcı kimlik bilgileri** işletim sistemi anahtarlığını kullanır. Etkileşimsiz işler ortam değişkenlerini kullanabilir. Yerel kaydı kaldırın ve açığa çıkan anahtarları sağlayıcıda iptal edin.
 - **Geçmiş** `~/.relavium/history.db` içinde dosya izinleriyle korunur ve şifrelenmez. Mesajlar, araç sonuçları ve çalıştırma kayıtları özel içerik barındırabilir.
 - **Notlar** `~/.relavium/notes-v1/` altında tutulur. Proje ve genel kayıtları ayrı inceleyin.
 - **Dışa aktarılan dosyalar** ve kopyalanan konuşmalar özel metin içerebilir. Git'e eklemeden, CI çıktısı yüklemeden veya ekran görüntüsü paylaşmadan önce kontrol edin.
+- **Sohbet adları** ilk görevinizi içerebilir. Gizlenen eski adlar diskte kalabilir. [Ad değiştirmek](../chat/sessions.md) önceki dosyaları ve dışa aktarma adlarını korur. Model önerileri ayrı izin gerektirir. **Deleted chats** geri alınabilir ve diskte alan açmaz. Sohbetleri proje arşivlerinden ayrı olarak buradan geri yükleyin.
+
+Home’da `/settings maintenance` ile [iş akışı çalıştırmalarını](../workflows/runs.md) ve [ajan özetlerini](../agents/delegation.md) tek tek veya topluca gizleyebilirsiniz. Bir çalıştırmayı gizlemek iş akışı dosyasını değiştirmez ve disk alanı açmaz. Silinenler dahil sohbet başına en yeni 32 özet saklanır.
 
 ## Arşivleyin ve geri yükleyin
 

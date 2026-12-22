@@ -1,6 +1,6 @@
 # ADR-0232: Delete selected chats with a recoverable record
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-16
 - **Related**: [D33](../roadmap/current.md#wave-gating-decisions), [ADR-0050](0050-cli-history-db-at-rest-posture.md), [ADR-0173](0173-settings-maintenance-keeps-preferences-and-history-separate.md), [ADR-0221](0221-protect-unsent-work-and-keep-decisions-in-context.md), [history maintenance safeguards](../standards/security-review.md#d64-settings-maintenance)
 
@@ -48,3 +48,10 @@ and the existing release order remain separate.
   that no space is reclaimed and avoid any promise of secure erasure.
 - A second open connection can delay the operation. Show how to retry with
   a new preview and keep the old selection inert.
+
+> Accepted 2026-12-17 under delegated authority for MVP-12.
+> The [implementation review](../roadmap/phases/mvp-12/findings.md#implementation-decisions--2026-12-17)
+> records the owner and outstanding verification.
+
+> Amended 2026-12-21 by [ADR-0258](0258-allow-readers-during-selective-history-changes.md).
+> Selective moves and restores require one writer and allow concurrent readers.

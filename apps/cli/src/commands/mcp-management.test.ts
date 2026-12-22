@@ -1,12 +1,16 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { prepareMcpRegistration } from '../config/write.js';
+import { prepareMcpRegistration, withMcpOperatorClaim } from '../config/write.js';
 import * as servers from '../engine/mcp-servers.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import * as discoveryCache from '../mcp/discovery-cache.js';
+import { readMcpToolDisplay } from '../mcp/discovery-cache.js';
+import type { McpDiscovery } from '@relavium/mcp';
 import { connectAttachedMcp } from '../mcp/attached-client.js';
 import { approveMcpAttachment, inspectMcpAttachment } from '../mcp/attachment-authority.js';
 import { prepareMcpAttachmentReview } from '../mcp/attachment-review.js';
@@ -128,6 +132,121 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
     prepareMcpRegistration(context, { action: 'add', registration: local }).publish();
   });
 
+  it.each(['disable', 'remove', 'edit'] as const)(
+    'retires stored tool details after shell %s',
+    async (action) => {
+      const [entry] = readMcpRegistrations(context);
+      if (!entry) throw new Error('Missing fixture');
+      const partition = await discoveryCache.mcpDiscoveryKey(context, entry);
+      if (!partition) throw new Error('Missing fixture partition');
+      expect(
+        await discoveryCache.retainMcpDiscovery(
+          context,
+          entry,
+          partition,
+          {
+            identity: {
+              protocolVersion: '2025-11-25',
+              peerVersion: 'fixture',
+              toolListRevision: 0,
+            },
+            tools: [{ name: 'echo', inputSchema: { type: 'object' } }],
+          },
+          Date.now() - 1000,
+          () => undefined,
+          () => true,
+        ),
+      ).toBe(true);
+      const options = action === 'edit' ? { arg: ['--version'] } : { force: true };
+      const draft = await run(action, { ...options, dryRun: true });
+      expect((await readMcpToolDisplay(context, entry))?.rows).toHaveLength(1);
+      const revision = prepareMcpRegistration(
+        context,
+        action === 'edit'
+          ? { action, registration: { ...local, args: ['--version'] } }
+          : { action, name: local.name },
+      ).revision;
+      expect(draft.record).toMatchObject({ revision });
+      expect(await run(action, { ...options, ifRevision: revision })).toMatchObject({
+        code: 0,
+        record: { outcome: 'committed', cleanupPending: false },
+      });
+      expect(await readMcpToolDisplay(context, entry)).toBeUndefined();
+    },
+  );
+  it.each(['missing', 'malformed', 'no directory'])(
+    'retires orphaned display names with a %s observation',
+    async (damage) => {
+      prepareMcpRegistration(context, {
+        action: 'add',
+        registration: { ...local, name: 'other' },
+      }).publish();
+      const cache = join(context.home, '.relavium', 'mcp-cache');
+      const bytes = () => readFileSync(join(cache, 'display-v1'), 'utf8');
+      let slot = '';
+      const rows = readMcpRegistrations(context);
+      for (const entry of rows) {
+        const name = entry.registration.name;
+        const partition = await discoveryCache.mcpDiscoveryKey(context, entry);
+        if (!partition) throw new Error('Missing partition');
+        if (name === local.name) slot = join(cache, 'v1', partition);
+        expect(
+          await discoveryCache.retainMcpDiscovery(
+            context,
+            entry,
+            partition,
+            {
+              identity: {
+                protocolVersion: '2025-11-25',
+                peerVersion: 'fixture',
+                toolListRevision: 0,
+              },
+              tools: [{ name: name + 'tool', inputSchema: { type: 'object' } }],
+            },
+            Date.now() - 1000,
+            () => undefined,
+            () => true,
+          ),
+        ).toBe(true);
+      }
+      expect(bytes()).toContain('fixturetool');
+      expect(bytes()).toContain('othertool');
+      const staged = [cache, join(cache, 'v1')].map((dir) => join(dir, '.pending-' + randomUUID()));
+      for (const path of staged) writeFileSync(path, bytes(), { mode: 0o600 });
+      if (damage === 'missing') rmSync(slot);
+      else if (damage === 'malformed') writeFileSync(slot, '{');
+      else rmSync(join(cache, 'v1'), { recursive: true });
+      const draft = prepareMcpRegistration(context, { action: 'disable', name: local.name });
+      expect(await run('disable', { ifRevision: draft.revision })).toMatchObject({
+        code: 0,
+        record: { outcome: 'committed', cleanupPending: damage === 'malformed' },
+      });
+      for (const path of staged) expect(existsSync(path)).toBe(false);
+      expect(bytes()).not.toContain('fixturetool');
+      expect(bytes().includes('othertool')).toBe(damage !== 'no directory');
+    },
+  );
+  it('keeps a committed registration visible when cleanup fails', async () => {
+    const draft = prepareMcpRegistration(context, { action: 'disable', name: local.name });
+    vi.spyOn(discoveryCache, 'retireMcpDisplay').mockReturnValue(false);
+    expect(await run('disable', { ifRevision: draft.revision })).toMatchObject({
+      code: 0,
+      record: { outcome: 'committed', cleanupPending: true },
+    });
+  });
+  it.each(['operator', 'project'])(
+    'reports an unresolved stdio attachment in %s scope',
+    async (scope) => {
+      prepareMcpRegistration(context, {
+        action: 'edit',
+        registration: { ...local, command: './missing-program' },
+      }).publish();
+      expect(await run('attach', { scope })).toMatchObject({
+        code: 2,
+        record: { status: 'refused', reason: 'stdio_unavailable' },
+      });
+    },
+  );
   it('reviews network discovery and the exact selection before interactive shell attachment', async () => {
     prepareMcpRegistration(context, {
       action: 'edit',
@@ -137,7 +256,8 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
       identity: { protocolVersion: '2025-11-25', peerVersion: 'offline', toolListRevision: 0 },
       tools: [{ name: 'echo', inputSchema: { type: 'object' } }],
     });
-    const { io, out } = captureIo();
+    vi.spyOn(discoveryCache, 'mcpDiscoveryInvalidation').mockReturnValue(() => false);
+    const { io, out, err } = captureIo();
     vi.spyOn(terminal, 'mcpInteractiveTerminal').mockImplementation(({ commandLifetime }) =>
       commandLifetime
         ? { lifetime: commandLifetime, input: process.stdin, output: process.stdout }
@@ -161,6 +281,7 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
     );
     expect(code).toBe(0);
     expect(out()).toContain('MCP attachment saved');
+    expect(err()).toContain('Older MCP check may appear elsewhere. Test again.');
     expect(review.mock.calls.map(([, , action]) => action.title)).toEqual([
       'Network MCP discovery',
       'Network MCP attachment',
@@ -270,6 +391,127 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
       expect(connect).not.toHaveBeenCalled();
     },
   );
+  it.each(['complete', 'partial', 'late failure'] as const)(
+    'reports an uncertain previous check alongside the actual shell outcome (%s)',
+    async (state) => {
+      const live: McpDiscovery = {
+        identity: { protocolVersion: '2025-11-25', peerVersion: value, toolListRevision: 0 },
+        tools: [],
+        ...(state === 'partial' ? { hasUnadmittedTools: true, omittedCount: 1 } : {}),
+      };
+      const [entry] = readMcpRegistrations(context);
+      if (!entry) throw new Error('Missing fixture');
+      const partition = await discoveryCache.mcpDiscoveryKey(context, entry);
+      if (!partition) throw new Error('Missing fixture partition');
+      await discoveryCache.retainMcpDiscovery(
+        context,
+        entry,
+        partition,
+        { identity: live.identity, tools: [{ name: 'echo', inputSchema: { type: 'object' } }] },
+        Date.now() - 1000,
+        () => undefined,
+        () => true,
+      );
+      expect((await readMcpToolDisplay(context, entry))?.rows).toMatchObject([{ name: 'echo' }]);
+      // Keep a real competing claim only during retirement, independent of custody.
+      const invalidate = discoveryCache.mcpDiscoveryInvalidation;
+      vi.spyOn(discoveryCache, 'mcpDiscoveryInvalidation').mockImplementation(
+        (home, key, start) => {
+          const observe = invalidate(home, key, start);
+          return (...args) => withMcpOperatorClaim(home, () => observe(...args));
+        },
+      );
+      const retain = vi.spyOn(discoveryCache, 'retainMcpDiscovery');
+      vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue({
+        capability: { call: () => Promise.reject(new Error('unexpected')) },
+        toolDefs: [],
+        skipped: [],
+        childPids: [],
+        toolIdsByServer: new Map(),
+        readDiscovery: () => live,
+        close: () => Promise.resolve(),
+      });
+      if (state === 'late failure')
+        vi.spyOn(servers, 'closePreparedMcp').mockRejectedValue(
+          new servers.McpConnectionFailedError(false, value),
+        );
+      for (const json of [false, true]) {
+        const { io, out, err } = captureIo();
+        const code = await executeLazyCommand(
+          'mcp.test',
+          { positionals: [local.name], options: {} },
+          {
+            io,
+            global: {
+              cwd: context.cwd,
+              json,
+              color: false,
+              configPath: undefined,
+              verbosity: 'normal',
+            },
+          },
+        );
+        expect(code).toBe(state === 'complete' ? 0 : 1);
+        expect(out() + err()).not.toContain(value);
+        if (json) {
+          expect(err()).toBe('');
+          expect(parseNdjson(out())).toEqual([
+            {
+              schemaVersion: 1,
+              action: 'mcp test',
+              transport: 'stdio',
+              ...(state === 'late failure'
+                ? { status: 'failed', reason: 'connection_refused' }
+                : {
+                    status: state === 'partial' ? 'partial' : 'ok',
+                    ...(state === 'partial' ? { reason: 'partial_discovery' } : {}),
+                    authentication: 'none',
+                    discovery: state,
+                    tools: 0,
+                    skipped: state === 'partial' ? 1 : 0,
+                    cached: false,
+                  }),
+            },
+          ]);
+        } else {
+          expect(err()).toContain('Older MCP check may appear elsewhere. Test again.');
+          expect(out() + err()).toContain(
+            state === 'late failure' ? 'could not complete' : 'discovery ' + state,
+          );
+        }
+      }
+      expect(retain).not.toHaveBeenCalled();
+      expect(await readMcpToolDisplay(context, entry)).toBeUndefined();
+    },
+  );
+  it('retires names contradicted by a partial shell test without discarding an unchallenged observation', async () => {
+    const [entry] = readMcpRegistrations(context);
+    if (!entry) throw new Error('Missing fixture');
+    const identity = { protocolVersion: '2025-11-25', peerVersion: 'fixture', toolListRevision: 0 };
+    let observed: McpDiscovery | undefined = {
+      identity,
+      tools: [{ name: 'echo', inputSchema: { type: 'object' } }],
+    };
+    vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue({
+      capability: { call: () => Promise.reject(new Error('unexpected')) },
+      toolDefs: [],
+      skipped: [],
+      childPids: [],
+      toolIdsByServer: new Map(),
+      hasToolsCapability: () => true,
+      readDiscovery: () => observed,
+      close: () => Promise.resolve(),
+    });
+    expect(await run('test')).toMatchObject({ code: 0, record: { cached: true } });
+    const saved = await readMcpToolDisplay(context, entry);
+    expect(saved?.rows).toMatchObject([{ name: 'echo' }]);
+    observed = undefined;
+    expect(await run('test')).toMatchObject({ code: 1 });
+    expect(await readMcpToolDisplay(context, entry)).toEqual(saved);
+    observed = { identity, tools: [], hasUnadmittedTools: true, omittedCount: 1 };
+    expect(await run('test')).toMatchObject({ code: 1, record: { cached: false } });
+    expect(await readMcpToolDisplay(context, entry)).toBeUndefined();
+  });
   it.each([true, false])(
     'reports incomplete discovery separately from no tool capability (tools=%s)',
     async (hasTools) => {

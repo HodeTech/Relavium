@@ -44,6 +44,8 @@ export interface NativeProcessReservation {
 }
 
 export interface NativeProcessController {
+  /** Local engine admission has no native child PID in the CLI. */
+  readonly assertAdmitting?: () => void;
   readonly reserve: (kind: 'group' | 'pid') => Promise<NativeProcessReservation>;
   readonly observeMcp: () => Promise<McpNativeReservation>;
 }
@@ -141,6 +143,7 @@ export function createNativeProcessController(
     }
   };
   return Object.freeze({
+    assertAdmitting: () => registry?.assertAdmitting(),
     reserve: async (kind: 'group' | 'pid') => (await prepare(kind)).reservation(),
     observeMcp: async () => {
       const creation = await prepare('pid');

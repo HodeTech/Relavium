@@ -87,9 +87,33 @@ export interface HistoryRead {
 
 /** What a run's cost says. */
 export type HistoryCost =
-  | { readonly kind: 'text'; readonly text: string }
+  | {
+      readonly kind: 'text';
+      readonly text: string;
+      readonly tokenSummary?: string;
+      readonly qualifications?: readonly string[];
+    }
   | { readonly kind: 'unreadable' }
   | { readonly kind: 'not-final' };
+
+/** A qualification has priority over a number when only one fact fits. */
+function conciseUsage(read: ReturnType<typeof readRunUsageCoverage>) {
+  const { usageCoverage: coverage, unpricedCalls, tokenSummary } = read;
+  const resolveQualifier = () => {
+    if (coverage.pendingInvocations > 0) return 'Usage pending';
+    if (coverage.unverified) return 'usage unverified';
+    if (coverage.unknownCalls > 0) return 'Usage incomplete';
+    return undefined;
+  };
+  const qualifier = resolveQualifier();
+  return {
+    ...(tokenSummary === undefined ? {} : { tokenSummary }),
+    qualifications: [
+      ...(qualifier === undefined ? [] : [qualifier]),
+      ...(unpricedCalls > 0 ? ['price unknown'] : []),
+    ],
+  };
+}
 
 export interface HistorySource {
   readonly read: (query: HistoryQuery) => HistoryRead;
@@ -317,11 +341,14 @@ export function createHistorySource(
           ? { kind: 'unreadable' }
           : {
               kind: 'text',
-              text: formatCostShort(
-                read.value.totalCostMicrocents,
-                read.value.usageCoverage,
-                read.value.unpricedCalls,
-              ),
+              ...conciseUsage(read.value),
+              text:
+                read.value.summary ??
+                formatCostShort(
+                  read.value.totalCostMicrocents,
+                  read.value.usageCoverage,
+                  read.value.unpricedCalls,
+                ),
             };
       costs.set(row.id, cost);
       if (costs.size > HISTORY_COST_CACHE_MAX) {

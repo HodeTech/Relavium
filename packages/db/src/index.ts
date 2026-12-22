@@ -61,6 +61,7 @@ export {
   openReadOnlyClient,
   openExistingRegistryWriter,
   acquireProviderKeyClaim,
+  acquireHistoryClaim,
   runMigrations,
   DbOpenError,
   type Db,
@@ -86,6 +87,10 @@ export {
 } from './signed-catalog-store.js';
 export {
   createRouteSpendStore,
+  nonMeteredTitleBasis,
+  reserveTitleSpend,
+  previewTitleSpend,
+  type RouteSpendOutcome,
   spendOwnerSha256,
   spendUsageSha256,
   RouteSpendStateError,
@@ -126,6 +131,7 @@ export {
 export {
   listSessionActivity,
   recordSessionActivity,
+  withActivityWrite,
   SESSION_ACTIVITY_LIMIT,
   type SessionActivityRecord,
 } from './session-activity.js';
@@ -351,6 +357,28 @@ export type {
   SessionUsageInvocationInput,
   SessionUsageOwner,
 } from './session-usage-receipt.js';
+export {
+  createTitleAuthority,
+  titleDatabase,
+  openTitleDatabase,
+  checkTitlePublication,
+  checkTitleHandoff,
+  type TitleClaim,
+  type TitleSubtotals,
+} from './chat-title-accounting.js';
+export { ChatNameError, createChatNameStore, type SavedChatName } from './chat-name-store.js';
+export { createActivityHistoryStore, createWorkflowHistoryStore } from './run-removal-store.js';
+export {
+  createChatHistoryStore,
+  CHAT_HISTORY_SELECTION_LIMIT,
+  type ChatHistoryAction,
+  type ChatHistoryCursor,
+  type ChatHistoryPage,
+  type ChatHistoryReview,
+  type ChatHistoryRow,
+  type ChatHistoryOptions,
+  type ChatHistoryStore,
+} from './chat-history-store.js';
 export { SessionDiscoveryBoundaryError } from './session-discovery.js';
 export type {
   SessionPage,

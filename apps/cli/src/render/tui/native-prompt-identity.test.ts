@@ -22,6 +22,9 @@ import {
 /** Every field of a snapshot, the optional ones too: a field added to the type without a value here does not compile. */
 const FULL: Required<NativePromptSnapshot> = {
   active: true,
+  chatNameField: false,
+  titleSuggestion: false,
+  fieldCursor: 0,
   kind: 'select',
   picker: {
     allDirectories: false,
@@ -75,6 +78,8 @@ function changed(key: keyof NativePromptSnapshot): NativePromptSnapshot {
     readonly [K in keyof Required<NativePromptSnapshot>]: NativePromptSnapshot[K];
   } = {
     active: false,
+    chatNameField: true,
+    titleSuggestion: true,
     kind: 'text',
     picker: { ...FULL.picker },
     message: 'Pick another',
@@ -82,6 +87,7 @@ function changed(key: keyof NativePromptSnapshot): NativePromptSnapshot {
     options: [...FULL.options],
     selected: 1,
     display: '••••',
+    fieldCursor: 2,
     error: 'Required.',
     escape: 'cancel',
     details: [...FULL.details],
@@ -122,9 +128,9 @@ describe('every field of the snapshot is identity or excluded with a reason', ()
     }
   });
 
-  it('the exclusion list names only fields the snapshot has, and only `display` today', () => {
+  it('the exclusion list names only fields the snapshot has, and the display and its cursor', () => {
     for (const key of Object.keys(NATIVE_PROMPT_IDENTITY_EXCLUDED)) expect(KEYS).toContain(key);
-    expect(Object.keys(NATIVE_PROMPT_IDENTITY_EXCLUDED)).toEqual(['display']);
+    expect(Object.keys(NATIVE_PROMPT_IDENTITY_EXCLUDED)).toEqual(['fieldCursor', 'display']);
   });
 
   it('`note` and `picker` are identity (they carry the key step’s destination and the config-rewrite notice)', () => {

@@ -48,6 +48,47 @@ function countingMount(): {
 }
 
 describe('createInkRenderer', () => {
+  it.each(['unconfirmed', 'taken-over'] as const)(
+    'offers inspection for %s recording without continuing stale work',
+    async (notice) => {
+      const { mount } = fakeMount();
+      const summaries: string[] = [];
+      const renderer = createInkRenderer({
+        color: false,
+        mount,
+        writeSummary: (text) => summaries.push(text),
+      });
+      if (notice === 'taken-over') {
+        renderer.onEvent({
+          type: 'human_gate:paused',
+          runId: RUN,
+          timestamp: TS,
+          sequenceNumber: 1,
+          nodeId: 'g',
+          gateId: 'gate-old',
+          gateType: 'approval',
+          message: '',
+        });
+        renderer.onEvent({
+          type: 'run:paused',
+          runId: RUN,
+          timestamp: TS,
+          sequenceNumber: 2,
+          pendingGateCount: 1,
+          gateIds: ['gate-old'],
+        });
+      } else
+        renderer.onEvent({ ...COMPLETED, outputs: { demo: 'x'.repeat(4001) }, sequenceNumber: 1 });
+      await renderer.finalize?.(notice);
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0]).toContain('relavium status run-1');
+      expect(summaries[0]).toContain(
+        notice === 'taken-over' ? 'another process' : 'recording unconfirmed',
+      );
+      if (notice === 'unconfirmed') expect(summaries[0]).toContain('outputs shortened');
+      expect(summaries[0]).not.toMatch(/gate-old|--approve|--reject|relavium logs/u);
+    },
+  );
   it('finalize unmounts, awaits exit, then writes the persistent summary — and is idempotent', async () => {
     const { mount, unmount, waitUntilExit } = fakeMount();
     const summaries: string[] = [];
@@ -85,6 +126,33 @@ describe('createInkRenderer', () => {
     expect(summaries).toHaveLength(1); // written exactly once
     expect(summaries[0]).toContain('run completed');
     expect(summaries[0]).toContain('ok completed a');
+  });
+
+  it('keeps ten idle seconds silent while coalescing a final token burst', async () => {
+    vi.useFakeTimers();
+    const painted = vi.fn<(text: string) => void>();
+    const renderer = createInkRenderer({
+      color: true,
+      mount: (store) => {
+        const unsubscribe = store.subscribe(() => painted(store.getSnapshot().state.activeTokens));
+        return { unmount: unsubscribe, waitUntilExit: () => Promise.resolve() };
+      },
+      writeSummary: () => {},
+    });
+    try {
+      const base = { runId: RUN, timestamp: TS, nodeId: 'a' };
+      renderer.onEvent({ ...base, type: 'node:started', sequenceNumber: 1, nodeType: 'agent' });
+      painted.mockClear();
+      vi.advanceTimersByTime(10_000);
+      expect(painted).not.toHaveBeenCalled();
+      renderer.onEvent({ ...base, type: 'agent:token', sequenceNumber: 2, model: 'm', token: 'a' });
+      renderer.onEvent({ ...base, type: 'agent:token', sequenceNumber: 3, model: 'm', token: 'b' });
+      vi.advanceTimersByTime(10_000);
+      expect(painted).toHaveBeenCalledExactlyOnceWith('ab');
+    } finally {
+      await renderer.finalize?.();
+      vi.useRealTimers();
+    }
   });
 
   it('writes the summary via the injected writeSummary, not stdout', async () => {

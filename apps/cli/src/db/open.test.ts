@@ -138,6 +138,24 @@ describe('openLocalDb — the at-rest 0600 (#28, ADR-0050)', () => {
   );
 });
 
+it.runIf(process.platform === 'darwin' || process.platform === 'linux')(
+  'observes a deferred opening checkpoint independently of a failed notice',
+  async () => {
+    const actual = await import('@relavium/db');
+    vi.doMock('@relavium/db', () => ({ ...actual, runMigrations: () => 'deferred' }));
+    vi.resetModules();
+    const { openLocalDb } = await import('./open.js');
+    const { verifyRecording } = await import('../diagnostics/recording.test-support.js');
+    await verifyRecording(['checkpoint_deferred'], () => {
+      const opened = openLocalDb(home, () => {
+        throw new Error('PRIVATE_NOTICE');
+      });
+      expect(opened.db.$client.open).toBe(true);
+      opened.close();
+    });
+  },
+);
+
 for (const checkpoint of ['complete', 'deferred'] as const)
   it(`reports only a deferred opening checkpoint (${checkpoint})`, async () => {
     const actual = await import('@relavium/db');

@@ -125,8 +125,21 @@ export function evaluateInstruction(
   if (
     config.reconfirmDays > 0 &&
     evidence.now - Date.parse(baseline.ts) > config.reconfirmDays * DAY_MS
-  )
-    return { kind: 'needs_consent', reasons: ['age'], approvedAt: baseline.ts };
+  ) {
+    // Age decides before the comparison (ADR-0151). The comparison only
+    // supplies disclosure for that prompt, never silent acceptance.
+    const reasons: InstructionRiskReason[] = ['age'];
+    if (baseline.real !== source.realDigest) reasons.push('symlink');
+    if (baseline.sha256 === source.sha256)
+      return { kind: 'needs_consent', reasons, approvedAt: baseline.ts };
+    const changes = compareChanges(source, evidence, baseline.sha256);
+    return {
+      kind: 'needs_consent',
+      approvedAt: baseline.ts,
+      ...changes,
+      reasons: [...reasons, ...(changes?.reasons ?? (['baseline_missing'] as const))],
+    };
+  }
   if (exact) return { kind: 'approved' };
 
   const exactAuto = saved?.autoAcceptances.findLast(
@@ -152,10 +165,19 @@ export function evaluateInstruction(
   )
     return { kind: 'needs_consent', reasons: ['symlink'] };
 
-  const prior = evidence.readBaseline(baseline.sha256);
+  const changes = compareChanges(source, evidence, baseline.sha256);
+  if (changes === undefined) return { kind: 'needs_consent', reasons: ['baseline_missing'] };
+  const { reasons, diff } = changes;
+  if (reasons.length !== 0 || diff.kind === 'unknown')
+    return { kind: 'needs_consent', ...changes, approvedAt: baseline.ts };
+  return { kind: 'auto_accepted', changed: diff.changed, baselineId: baseline.id, diff };
+}
+
+function compareChanges(source: InstructionSource, evidence: Evaluation, digest: string) {
+  const { config } = evidence;
+  const prior = evidence.readBaseline(digest);
   const previous = prior === undefined ? undefined : decodeInstructionText(prior);
-  if (prior === undefined || previous === undefined)
-    return { kind: 'needs_consent', reasons: ['baseline_missing'] };
+  if (prior === undefined || previous === undefined) return undefined;
   const diff = diffInstructionLines(previous, source.normalizedText, config.silentDriftLines);
   const { reasons, newTargets } = addCatalogFindings(
     diff.kind === 'known'
@@ -176,7 +198,5 @@ export function evaluateInstruction(
     (source.bytes.length >= prior.length && source.tokens - previousTokens > 1_500)
   )
     reasons.push('growth');
-  if (reasons.length !== 0 || diff.kind === 'unknown')
-    return { kind: 'needs_consent', reasons, diff, newTargets, approvedAt: baseline.ts };
-  return { kind: 'auto_accepted', changed: diff.changed, baselineId: baseline.id, diff };
+  return { reasons, diff, newTargets };
 }

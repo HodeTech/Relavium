@@ -125,10 +125,20 @@ export function readKeyedSetup(
   const actions: Action[] = [];
   try {
     const account = searchAccount(home, profile);
+    if (choice && account.searchReviewScope !== choice.searchReviewScope)
+      return permissionConflict();
+    const recovery = account.searchReviewScope
+      ? [
+          'Keys and permissions from the original store stay blocked.',
+          'This separate key is shared only with projects you approve here. Restoring or replacing the permissions file can make it inaccessible.',
+          'Remove this key before restoring the file. Check earlier charges in your Exa account.',
+        ]
+      : [];
 
     const eligible = () => {
       try {
         return (
+          !!choice &&
           access?.tty.isTTY === true &&
           access.profiles.keyed === profile &&
           !!profile.egress &&
@@ -158,6 +168,7 @@ export function readKeyedSetup(
         label,
         lines: [
           ...scopeLines,
+          ...recovery,
           ...(id === 'save' || id === 'finish'
             ? [
                 ...searchAccountTerms,
@@ -193,6 +204,8 @@ export function readKeyedSetup(
         },
       });
     }
+    // A missing project decision disables grants above. Keep independent
+    // account receipts and any prior generation's charge warning visible.
     const staged = account.state === 'staged';
     const qualified = eligible();
     const source = qualified
@@ -213,31 +226,33 @@ export function readKeyedSetup(
       home,
       account.savedVersion ? { version: account.savedVersion } : undefined,
     );
+    if (test.searchReviewScope !== account.searchReviewScope) return permissionConflict();
     if (!access?.profiles.keyed && account.state === 'empty' && !test.pending) return undefined;
     const checked =
       test.checked !== undefined
         ? 'Checked · ' + formatDateTime(new Date(test.checked).toISOString())
         : 'Key saved · not checked';
     const cleanup = account.state === 'ready' && account.allowed.includes('cleanup');
-    const state = cleanup
-      ? 'Key saved · cleanup pending'
-      : account.state === 'empty'
-        ? 'No key saved'
-        : account.state === 'ready'
-          ? checked
-          : account.state === 'lost'
-            ? 'Key missing or changed · remove to reset'
-            : account.state === 'removing'
-              ? 'Removal incomplete · retry removal'
-              : account.state === 'repair'
-                ? 'Review local key storage'
-                : 'Key change incomplete';
+    const resolveState = () => {
+      if (cleanup) return 'Key saved · cleanup pending';
+      if (account.state === 'empty') {
+        if (account.searchReviewScope) return 'Previous keys unavailable · Save a separate key';
+        return 'No key saved';
+      }
+      if (account.state === 'ready') return checked;
+      if (account.state === 'lost') return 'Key missing or changed · remove to reset';
+      if (account.state === 'removing') return 'Removal incomplete · retry removal';
+      if (account.state === 'repair') return 'Review local key storage';
+      return 'Key change incomplete';
+    };
+    const state = resolveState();
     const observation = [
       state,
       ...(cleanup ? ['Active key · ' + checked] : previous ? ['Previous key · ' + checked] : []),
     ];
     const lines = [
       ...scopeLines,
+      ...recovery,
       ...searchAccountTerms,
       ...observation,
       ...(previous
@@ -311,6 +326,7 @@ export function readKeyedSetup(
         id: 'test',
         label: 'Test key · may use credits',
         lines: [
+          ...recovery,
           ...searchAccountTerms,
           'Send once · “' + ACCOUNT_TEST_PHRASE + '” · one result. No model receives it.',
           'This test may use search credits. No project access granted.',
@@ -328,6 +344,7 @@ export function readKeyedSetup(
           label: 'Use in this project',
           lines: [
             ...scopeLines,
+            ...recovery,
             ...searchAccountTerms,
             ...observation,
             'Results go to ' +
@@ -356,7 +373,13 @@ export function readKeyedSetup(
         });
       }
     }
-    return { status, tag, lines, actions, ...(readiness ? { readiness } : {}) };
+    return {
+      status: test.pending ? 'May have been charged · Inspect account test' : status,
+      tag,
+      lines,
+      actions,
+      ...(readiness ? { readiness } : {}),
+    };
   } catch {
     return {
       status: 'Cannot read search account',

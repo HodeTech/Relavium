@@ -1,3 +1,4 @@
+import { RUN_WORD, runWord } from '../run-words.js';
 import type { RunStatus } from '@relavium/shared';
 
 import { RUN_STATUS_ROLE, nextStatusFilter, type HistoryRow } from '../../history/history-model.js';
@@ -47,17 +48,21 @@ import {
   moreAboveText,
   moreBelowText,
 } from './sheet-frame.js';
-import { glyph, glyphWithWord, statusCell } from './glyphs.js';
+import { glyph, glyphWithWord, statusCell, plainFormInForce } from './glyphs.js';
 import { RUN_AGAIN_CHANGED, decideRunAgain, runAgainOffered } from './run-again.js';
 import {
   NODE_FAULT,
   NODE_KEYS,
   NODE_NOT_A_NODE,
   NODE_NOT_HERE,
+  NODE_WRAP_COLUMNS,
   foldNodeKey,
   nodeBody,
   nodeLegendItems,
   openNodeTab,
+  usageDetailLines,
+  usageText,
+  wrapUsageGroup,
   type NodeLoader,
   type NodeTabState,
 } from './tab-host-node.js';
@@ -274,7 +279,7 @@ export const HISTORY_LIST_ENTRIES_MAX = HISTORY_BODY_ROOM_MAX - LIST_CHROME_ROWS
 export const HISTORY_COST_REACH = HISTORY_LIST_ENTRIES_MAX;
 /** How far `PgUp` and `PgDn` move. */
 export const HISTORY_PAGE_STEP = 8;
-/** The widest the cost column is drawn inside a row; the whole text is on the line under the list. */
+/** Keep one whole fact in a list row. The selected row has a summary below the list. */
 const COST_COLUMN = 18;
 
 const clamp = (value: number, last: number): number => Math.max(0, Math.min(value, last));
@@ -705,8 +710,8 @@ function pinSelected(
     state,
     context.history,
     { ...read.query },
-    // The run stays where it was in the page; in the pinned section it may be gone, and then it is the page's row.
-    [state.focus, runId === undefined ? undefined : `row:${runId}`],
+    // The reread can move the run into or out of the pinned section.
+    runId === undefined ? [state.focus] : [state.focus, `row:${runId}`, `pin:${runId}`],
     state.cursor,
   );
   return withHistoryMessage(
@@ -905,7 +910,7 @@ const SCOPE_WORDS: Readonly<Record<HistoryScope, string>> = {
 function statusLine(read: HistoryRead): string {
   const { scope, status, page } = read.query;
   const last = read.hasNext ? '' : ' (last)';
-  return `${SCOPE_WORDS[scope]} · ${status ?? 'every finished run'} · page ${String(page + 1)}${last}`;
+  return `${SCOPE_WORDS[scope]} ${plainFormInForce() ? '|' : '·'} ${status ?? 'every finished run'} ${plainFormInForce() ? '|' : '·'} page ${String(page + 1)}${last}`;
 }
 
 /**
@@ -913,8 +918,11 @@ function statusLine(read: HistoryRead): string {
  * read, `not read` for a read that failed just now (never a bare dash).
  */
 function costWords(cost: CostSlot | undefined): string {
-  if (cost === undefined) return '…';
-  if (cost.kind === 'text') return clipLine(cost.text, COST_COLUMN);
+  if (cost === undefined) return plainFormInForce() ? '...' : '…';
+  if (cost.kind === 'text') {
+    const label = cost.qualifications?.[0] ?? cost.tokenSummary ?? cost.text;
+    return displayWidth(label) <= COST_COLUMN ? label : 'See details';
+  }
   if (cost.kind === 'fault') return 'not read';
   return cost.kind === 'not-final' ? 'not final' : 'unreadable';
 }
@@ -970,7 +978,7 @@ function costSentence(cost: CostSlot | undefined, row: HistoryRow): string {
   }
 }
 
-/** What the selected entry says about itself, under the list: the whole id and project, and the whole cost text. */
+/** Fit complete usage facts first and put the id and project in the space left. */
 function detailLine(
   entry: HistoryEntry | undefined,
   state: HistoryTabState,
@@ -983,12 +991,34 @@ function detailLine(
       text: clipLine(`No run has this id any more; ${keyToken('p')} removes the pin.`, width),
     };
   const { row } = entry;
-  const money = costSentence(costOf(state, row), row);
+  const cost = costOf(state, row);
+  if (cost?.kind === 'text' && cost.tokenSummary !== undefined) {
+    const separator = plainFormInForce() ? ' | ' : ' · ';
+    const full = usageText(cost.text);
+    const warnings = cost.qualifications ?? [];
+    const brief = [usageText(cost.tokenSummary), ...warnings].join(separator);
+    const facts =
+      [full, brief, warnings.join(separator), costWords(cost)].find(
+        (value) => value.length > 0 && displayWidth(value) <= width,
+      ) ?? '';
+    // Never let the clipping of an identifier cut a price or a qualification.
+    const identity = [scrubbedBounded(row.id), row.projectRoot].filter(Boolean).join(separator);
+    const room = width - displayWidth(facts + separator);
+    const historyLabel = () => {
+      if (room < 8) return facts;
+      return facts + separator + clipLine(identity, room, plainFormInForce() ? '...' : '…');
+    };
+    return {
+      kind: 'text',
+      text: historyLabel(),
+    };
+  }
+  const money = costSentence(cost, row);
   // What the run cost (or why it has no figure) comes first, so a long id or project path is the part a narrow terminal cuts.
   const parts = [money, scrubbedBounded(row.id), row.projectRoot ?? ''].filter(
     (part) => part !== '',
   );
-  return { kind: 'text', text: clipLine(parts.join(' · '), width) };
+  return { kind: 'text', text: clipLine(parts.join(plainFormInForce() ? ' | ' : ' · '), width) };
 }
 
 interface ListLine {
@@ -1023,7 +1053,8 @@ function entriesIn(lines: readonly ListLine[], from: number, to: number): number
 
 function emptyText(read: HistoryRead): string {
   const { scope, status } = read.query;
-  if (read.hasNext) return HISTORY_EMPTY_PAGE;
+  if (read.hasNext)
+    return plainFormInForce() ? HISTORY_EMPTY_PAGE.replace('↓', 'Down') : HISTORY_EMPTY_PAGE;
   if (status !== undefined) return `No ${status} run here. ${keyToken('f')} changes the filter.`;
   return scope === 'project'
     ? 'No finished run in this project yet. Start one from the Home.'
@@ -1039,10 +1070,19 @@ function listBody(state: HistoryTabState, width: number, room: number): readonly
   const read = state.read;
   if (read === undefined) return [{ kind: 'failed', text: HISTORY_UNREADABLE }];
   const status: SheetLine = { kind: 'hint', text: clipLine(statusLine(read), width) };
-  const footer: SheetLine =
-    state.message === undefined
-      ? { kind: 'hint', text: clipLine(read.hasNext ? HISTORY_HINT_MORE : HISTORY_HINT, width) }
-      : { kind: 'notice', text: clipLine(state.message, width) };
+  const pageHint = () => {
+    if (!read.hasNext) return HISTORY_HINT;
+    return plainFormInForce() ? HISTORY_HINT_MORE.replace('↓', 'Down') : HISTORY_HINT_MORE;
+  };
+  const historyFooter = (): SheetLine => {
+    if (state.message === undefined)
+      return {
+        kind: 'hint',
+        text: clipLine(pageHint(), width),
+      };
+    return { kind: 'notice', text: clipLine(state.message, width) };
+  };
+  const footer: SheetLine = historyFooter();
   const count = read.pinned.length + read.rows.length;
   if (count === 0) {
     const empty: SheetLine = { kind: 'text', text: clipLine(emptyText(read), width) };
@@ -1096,8 +1136,8 @@ function nodeCells(row: NodeRow): readonly string[] {
     nodeAttempts(row),
     row.durationMs === undefined ? '' : formatDuration(row.durationMs),
     row.skippedReason === undefined ? '' : `${SKIPPED}: ${row.skippedReason}`,
-    row.tokens.text,
-    row.cost.text,
+    usageText(row.tokens.text),
+    usageText(row.cost.text),
   ];
 }
 
@@ -1146,8 +1186,8 @@ function fitParts(left: string, parts: readonly string[], width: number): string
 /** The word and the glyph of the run in the header: `held` for a run whose end is in the outbox, else its status. */
 function headerState(read: RunDetailRead): { mark: string; word: string } {
   return read.terminalHeld
-    ? { mark: glyph('held'), word: 'held' }
-    : { mark: glyph(RUN_STATUS_ROLE[read.status]), word: read.status };
+    ? { mark: glyph('held'), word: RUN_WORD.held }
+    : { mark: glyph(RUN_STATUS_ROLE[read.status]), word: runWord(read.status) };
 }
 
 /** When a run started, as a person reads it (`2026-11-22 10:00 UTC`); a stored text that is not a time is drawn as it is, and none is `not recorded`. */
@@ -1174,8 +1214,11 @@ function headerLines(read: RunDetailRead, pinned: boolean): DetailLine[] {
   if (header.durationMs !== undefined) duration = formatDuration(header.durationMs);
   else if (read.terminalHeld) duration = 'end held';
   lines.push(
-    { kind: 'text', left: `Started ${startedWords(header.startedAt)}  ·  took ${duration}` },
-    { kind: 'text', left: `Tokens ${header.tokensText}  ·  cost ${header.costText}` },
+    {
+      kind: 'text',
+      left: `Started ${startedWords(header.startedAt)}  ${plainFormInForce() ? '|' : '·'}  took ${duration}`,
+    },
+    ...usageDetailLines(header.tokensText, header.costText),
   );
   if (header.error !== undefined) {
     const { code, message, nodeId } = header.error;
@@ -1224,8 +1267,14 @@ function nodeTableLines(read: RunDetailRead): DetailLine[] {
   const widths = cellWidths(cells);
   const fitLeft = Math.max(0, ...rows.map((row) => displayWidth(nodeLeft(row))));
   rows.forEach((row, at) => lines.push(nodeLine(row, cells[at] ?? [], widths, fitLeft)));
-  if (unattributedRow !== undefined)
-    lines.push({ kind: 'row', left: `    ${unattributedRow.label}`, right: unattributedRow.text });
+  if (unattributedRow !== undefined) {
+    // This residual has no node page. Keep every qualification here even when the right cell cannot fit.
+    const left = `    ${unattributedRow.label}`;
+    const right = unattributedRow.text;
+    if (displayWidth(left) + 2 + displayWidth(right) <= NODE_WRAP_COLUMNS)
+      lines.push({ kind: 'row', left, right: usageText(right) });
+    else lines.push({ kind: 'row', left }, ...wrapUsageGroup(`    ${right}`));
+  }
   return lines;
 }
 
@@ -1286,7 +1335,8 @@ function detailBody(
   width: number,
   room: number,
 ): readonly SheetLine[] {
-  if (detail.phase === 'loading') return [{ kind: 'text', text: HISTORY_LOADING }];
+  if (detail.phase === 'loading')
+    return [{ kind: 'text', text: plainFormInForce() ? 'Reading the run...' : HISTORY_LOADING }];
   if (detail.phase === 'missing')
     return [{ kind: 'notice', text: clipLine(HISTORY_DETAIL_MISSING, width) }];
   const read = detail.read;
@@ -1364,7 +1414,7 @@ function runAgainLegendItems(
     HISTORY_KEYS.pin,
     HISTORY_KEYS.run,
   );
-  if (displayWidth(legend(whole, exit)) <= usableColumns(columns)) return whole;
+  if (displayWidth(legend(whole, exit, plainFormInForce())) <= usableColumns(columns)) return whole;
   return detail.read?.model.firstFailedNodeId !== undefined
     ? named(HISTORY_KEYS.open, HISTORY_KEYS.firstFailed, HISTORY_KEYS.pin, HISTORY_KEYS.run)
     : named(HISTORY_KEYS.scroll, HISTORY_KEYS.open, HISTORY_KEYS.pin, HISTORY_KEYS.run);
@@ -1416,5 +1466,6 @@ export function historyLegendItems(
     exit,
     usableColumns(columns),
     displayWidth,
+    plainFormInForce(),
   );
 }

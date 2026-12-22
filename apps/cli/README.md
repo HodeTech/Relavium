@@ -38,13 +38,15 @@ interactive build on `main` for maintainer validation.
 remain open.
 
 ```bash
-# 1 · Open Home and connect a provider through its native masked setup
+# 1 · Open Home. The development build offers Try a sample workflow on first launch.
 relavium
-#     /providers manages keys; eligible standard environment keys ask for consent.
+#     Review Ada and 3, then use Ctrl+Y to run the example locally.
+#     /providers manages connections and reviews eligible environment keys.
 
-# 2 · Initialize this project, then start talking in the same Home
-#     /init previews its directories before creation; /resume finds saved conversations.
-#     /export ships a proven conversation into .relavium/workflows/.
+# 2 · Type a message on Home to start a chat.
+#     /resume finds saved conversations. Tab searches other folders.
+#     /init previews optional project setup. /create starts a definition.
+#     /export in a chat saves a scaffold in .relavium/workflows/.
 
 # 3 · Own every run — execute the workflow, streaming live (or --json for CI)
 relavium run ./my-workflow.relavium.yaml --input file=./src/index.ts
@@ -147,7 +149,7 @@ apply throughout. Run `relavium --help` or `relavium <command> --help` for the f
 
 ## Exit codes
 
-Deterministic, for CI:
+For scripts, see the [exit and recovery contract](../../docs/reference/cli/commands.md#exit-codes).
 
 | Code | Meaning                                                                |
 | ---- | --------------------------------------------------------------------- |
@@ -155,7 +157,12 @@ Deterministic, for CI:
 | `1`  | Workflow failed (a node errored and exhausted retries / fallbacks)     |
 | `2`  | Invalid invocation (bad arguments, not found, schema error)            |
 | `3`  | Run paused at a human gate (non-interactive) — resume with `relavium gate` |
-| `4`  | A `relavium chat` / `chat-resume` session ended (`/exit`, `/cancel`, or input EOF) |
+| `4`  | A `relavium chat` / `chat resume` session ended (`/exit`, `/cancel`, or input EOF) |
+| `5` | Terminal outcome awaiting durable confirmation. Inspect the outbox. |
+| `6` | Run ownership refused or lost. Check the current owner. |
+| `7` | An external effect needs reconciliation before retrying. |
+| `8` | Money receipts unconfirmed. Check the ledger before repeating paid work. |
+| `9` | CLI infrastructure or output failed. Inspect existing work before retrying. |
 
 For a workflow run or agent session, `--json` makes stdout a pure NDJSON stream — `RunEvent`s for `run` /
 `gate`, `SessionEvent`s for `chat` / `agent run` — with all diagnostics on stderr. (`--help`, `--version`,
@@ -163,8 +170,9 @@ and a bare invocation stay human-readable on stdout.)
 
 ## Keys & configuration
 
-Provider keys resolve **OS keychain → `RELAVIUM_<PROVIDER>_API_KEY` env var → error** — no plaintext
-fallback, and only a 4-character hint is ever displayed. Configuration layers from `~/.relavium/`
+Built-in providers check the OS keychain, then `RELAVIUM_<PROVIDER>_API_KEY`,
+then an eligible standard provider variable. The [provider reference](../../docs/reference/cli/commands.md)
+explains eligibility, custom endpoints and imported connections. Configuration layers from `~/.relavium/`
 (global) and a project `.relavium/`, with CLI flags and env vars overriding. Run history persists locally
 to `~/.relavium/history.db`.
 

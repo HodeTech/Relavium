@@ -1,8 +1,10 @@
-import { interruptionPhrase } from '@relavium/core';
+import { interruptionPhrase, reconstructSessionState } from '@relavium/core';
 import {
   projectSessionHistory,
+  resemblesLegacyDelivery,
   SESSION_ASK_TOOL_NAME,
   type Memory,
+  type AgentSessionRecord,
   type SessionAskRecord,
   type SessionInterruption,
   type SessionMessage,
@@ -36,6 +38,15 @@ interface Unit {
   readonly asks?: readonly SessionAskRecord[];
   readonly omittedAsks?: number;
 }
+/** A successful dispatch may have refused the launch. Group only those
+ * recorded calls. Keep failures, denials and missing results visible. */
+function recordedLaunch(call: ToolCallView): boolean {
+  return (
+    (call.toolId === 'delegate_task' || call.toolId === 'invoke_agent') &&
+    call.outcome === 'success'
+  );
+}
+
 /** The most question records one restored turn shows; the rest are counted, like omitted tool calls. */
 const MAX_RESTORED_ASKS = 16;
 /** Correlate only already-retained structural identities inside this completed turn. */
@@ -85,20 +96,71 @@ function restoredToolOutcome(
   }
 }
 type Region = 'summary' | 'trim' | 'retained';
-const textOf = (message: SessionMessage): string =>
-  message.content
-    .filter((part) => part.type === 'text')
-    .map((part) => part.text)
+function historyBoundary(region: Region, withheld: boolean, hasSummary: boolean) {
+  if (region === 'summary')
+    return {
+      text: 'Archived history — compaction produced a saved summary. Summaries are lossy and may omit details or previously trimmed messages.',
+      summary: 'Archived · Summary may omit details',
+    };
+  if (region === 'trim')
+    return hasSummary
+      ? {
+          text: 'Later history removed by /trim — outside retained conversation text. A saved summary may still survive.',
+          summary: 'Trimmed · Saved summary may remain',
+        }
+      : { text: 'Archived history removed by /trim.', summary: 'Archived · Removed by /trim' };
+  return withheld
+    ? { text: 'Saved conversation history begins here.', summary: 'Saved history begins here' }
+    : {
+        text: 'Retained conversation text begins here.',
+        summary: 'Retained conversation begins here',
+      };
+}
+
+function interruptedLabel({ reason }: SessionInterruption) {
+  if (reason === 'aborted') return 'Interrupted by you';
+  if (reason === 'failed') return 'Interrupted · failed';
+  return reason === 'denied' ? 'Interrupted · denied' : 'Interrupted · limit';
+}
+function recordedAnswer(message: SessionMessage): string {
+  return message.content
+    .flatMap((part) => {
+      if (part.type === 'text') return [part.text];
+      return part.type === 'session_derivative' ? [part.body] : [];
+    })
     .join('\n\n');
+}
+
+function automatic(message: SessionMessage) {
+  const part = message.content[0];
+  return part?.type === 'session_evidence' && part.purpose === 'automatic';
+}
+
+function ambiguous(message: SessionMessage) {
+  return (
+    message.role === 'user' &&
+    message.content.some((part) => part.type === 'text' && resemblesLegacyDelivery(part.text))
+  );
+}
 
 /** Presentation projection only. Canonical user text is never used as a display fallback. */
 export function restoreSessionTranscript(options: {
+  readonly record?: AgentSessionRecord;
   readonly messages: readonly SessionMessage[];
   readonly memory: Readonly<Memory> | undefined;
   readonly transcriptBound: TranscriptBound;
   readonly readDisplay: (sequences: readonly number[]) => ReadonlyMap<number, string>;
 }): readonly TranscriptEntry[] {
   const projection = projectSessionHistory(options.messages, false);
+  const withheld = options.record
+    ? reconstructSessionState(options.record, options.messages).evidenceWithheld === true
+    : options.messages.some(
+        (row) =>
+          ambiguous(row) ||
+          row.content.some(
+            (part) => part.type === 'session_evidence' || part.type === 'session_derivative',
+          ),
+      );
   const units: Unit[] = projection.turns.flatMap((turn) => [
     ...turn.legacyUserPrefix.map((user) => ({ user })),
     {
@@ -113,7 +175,10 @@ export function restoreSessionTranscript(options: {
   const askEntries = (unit: Unit): number =>
     (unit.asks?.length ?? 0) + ((unit.omittedAsks ?? 0) > 0 ? 1 : 0);
   const size = (unit: Unit): number =>
-    conversationSize(unit) + Math.ceil((unit.tools?.length ?? 0) / 4) + askEntries(unit);
+    conversationSize(unit) +
+    Math.ceil((unit.tools?.length ?? 0) / 4) +
+    askEntries(unit) +
+    Number(unit.tools?.some(recordedLaunch) === true);
   const total = units.reduce((count, unit) => count + conversationSize(unit), 0);
   const totalCalls = units.reduce(
     (count, unit) => count + (unit.tools?.length ?? 0) + (unit.omittedCalls ?? 0),
@@ -156,7 +221,7 @@ export function restoreSessionTranscript(options: {
     (max, row) => Math.max(max, row.compaction?.droppedThroughSequence ?? -1),
     -1,
   );
-  const summaryBoundary = markers.findLast((row) => textOf(row).length > 0)?.compaction
+  const summaryBoundary = markers.findLast((row) => recordedAnswer(row).length > 0)?.compaction
     ?.droppedThroughSequence;
   const regionOf = (unit: Unit): Region =>
     summaryBoundary !== undefined && unit.user.sequenceNumber <= summaryBoundary
@@ -178,7 +243,7 @@ export function restoreSessionTranscript(options: {
     const unit = candidates[index];
     if (unit === undefined) continue;
     const region = regionOf(unit);
-    const missing = display.get(unit.user.sequenceNumber) === undefined;
+    const missing = !automatic(unit.user) && display.get(unit.user.sequenceNumber) === undefined;
     const next =
       budget + size(unit) + (region === leadingRegion ? 0 : 1) + (missing && !legacy ? 1 : 0);
     if (next > cap) break;
@@ -192,15 +257,43 @@ export function restoreSessionTranscript(options: {
   const visibleCalls = selected.reduce((count, unit) => count + (unit.tools?.length ?? 0), 0);
   const omitted = total - visible;
   const retained = selected.some((unit) => regionOf(unit) === 'retained');
-  const notice = (text: string): TranscriptEntry => ({ role: 'notice', text });
+  const notice = (
+    text: string,
+    disclosure?: { id: string; summary: string; warning?: string },
+  ): TranscriptEntry => ({
+    role: 'notice',
+    text,
+    ...(disclosure && options.transcriptBound !== INLINE_TRANSCRIPT_BOUND ? { disclosure } : {}),
+  });
   const omittedNotice = omitted === 0 ? '.' : `; ${omitted} earlier entries remain in history.`;
+  const hiddenCalls = totalCalls - visibleCalls;
+  const summarized = selected.reduce(
+    (count, unit) => count + (unit.tools?.filter(recordedLaunch).length ?? 0),
+    0,
+  );
+  const grouped = summarized ? ` (${summarized} summarized as delegation)` : '';
+  const callWord = (count: number) => (count === 1 ? 'call' : 'calls');
   const toolNotice =
     totalCalls === 0
       ? ''
-      : `${visibleCalls} structural tool calls restored; ${totalCalls - visibleCalls} omitted tool calls. Targets, previews, results and diff statistics are unavailable. `;
+      : `${visibleCalls} structural tool ${callWord(visibleCalls)} restored${grouped}; ${hiddenCalls} omitted tool ${callWord(hiddenCalls)}. Targets, previews, results and diff statistics are unavailable. `;
+  const overview = [
+    `Restored ${visible} entries`,
+    // Prioritize omitted evidence over counts that can be inspected in the body.
+    ...(visibleCalls && !omitted && !hiddenCalls && !withheld && retained
+      ? [`${visibleCalls} tool ${callWord(visibleCalls)}`]
+      : []),
+    ...(omitted ? [`${omitted} earlier`] : []),
+    ...(hiddenCalls ? [`${hiddenCalls} ${callWord(hiddenCalls)} omitted`] : []),
+  ].join(' · ');
+  const warning = [
+    ...(withheld ? ['Worker evidence withheld'] : []),
+    ...(retained ? [] : ['No retained text visible']),
+  ].join(' · ');
   const entries: TranscriptEntry[] = [
     notice(
-      `Restored ${visible} history entries${omittedNotice} ${toolNotice}Display limits do not change model context.${retained ? '' : ' No retained conversation text is visible.'}`,
+      `Restored ${visible} history entries${omittedNotice} ${toolNotice}Display limits do not change model context.${withheld ? ' Earlier worker evidence and related text are withheld from model context.' : ''}${retained ? '' : ' No retained conversation text is visible.'}`,
+      { id: 'resume:history', summary: overview, ...(warning ? { warning } : {}) },
     ),
   ];
   if (policy !== undefined) entries.push(notice(policy));
@@ -209,40 +302,51 @@ export function restoreSessionTranscript(options: {
   for (const unit of selected) {
     const region = regionOf(unit);
     if (region !== previous) {
-      entries.push(
-        notice(
-          region === 'summary'
-            ? 'Archived history — compaction produced a saved summary. Summaries are lossy and may omit details or previously trimmed messages.'
-            : region === 'trim'
-              ? summaryBoundary === undefined
-                ? 'Archived history removed by /trim.'
-                : 'Later history removed by /trim — outside retained conversation text. A saved summary may still survive.'
-              : 'Retained conversation text begins here.',
-        ),
-      );
+      const boundary = historyBoundary(region, withheld, summaryBoundary !== undefined);
+      if (region === 'retained' && entries.length === 1)
+        entries.push({ role: 'notice', text: boundary.text, retainedBoundary: true });
+      else
+        entries.push(
+          notice(boundary.text, {
+            id: 'resume:boundary:' + unit.user.sequenceNumber,
+            summary: boundary.summary,
+          }),
+        );
       previous = region;
     }
     const recorded = display.get(unit.user.sequenceNumber);
     const restored = recorded === undefined ? undefined : stripTerminalControls(recorded);
     // A host-authored delivery is not the person's turn. The live renderer already draws it as a notice; a resumed
     // chat must not turn the model's worker result into a sentence the person appears to have written.
-    const canonical = textOf(unit.user);
     if (
-      restored !== undefined &&
-      /^(?:Worker result|Worker question):/u.test(restored) &&
-      /^\[Delegated worker (?:result|question)\b/u.test(canonical)
+      automatic(unit.user) ||
+      (ambiguous(unit.user) &&
+        restored !== undefined &&
+        /^Worker (?:results?|questions?):/u.test(restored))
     )
-      entries.push({ role: 'notice', text: restored, hostLead: 'yourTurn' });
+      entries.push({
+        role: 'notice',
+        text: restored || 'Earlier worker delivery',
+        hostLead: 'yourTurn',
+      });
     else
       entries.push({
         role: 'user',
         text: restored ?? LEGACY_USER_DISPLAY,
       });
-    if ((unit.tools?.length ?? 0) > 0)
+    const calls = unit.tools?.filter((call) => !recordedLaunch(call)) ?? [];
+    const recordedLaunches = (unit.tools?.length ?? 0) - calls.length;
+    if (recordedLaunches)
+      entries.push(
+        notice(
+          'Delegation calls · ' + String(recordedLaunches) + ' recorded · launch status unknown',
+        ),
+      );
+    if (calls.length || unit.omittedCalls)
       entries.push({
         role: 'tools',
         text: '',
-        calls: unit.tools ?? [],
+        calls,
         omitted: unit.omittedCalls ?? 0,
       });
     // ADR-0133: what the person was asked and answered, rebuilt from the stored record — where the live card left it.
@@ -257,9 +361,27 @@ export function restoreSessionTranscript(options: {
     // ADR-0119: an interrupted turn has no answer. Show its fixed dim row where the answer would be, built from the
     // closed phrase table — never from stored text — so it restores no argument, target, diff or result.
     if (unit.interruption !== undefined)
-      entries.push(notice(`Interrupted — ${interruptionPhrase(unit.interruption)}`));
+      entries.push(
+        notice(
+          `Interrupted — ${interruptionPhrase(unit.interruption)}. Stop marker saved. Unfinished answer omitted.` +
+            (unit.tools?.length || unit.omittedCalls
+              ? ' Live previews expired. Check any effects before continuing.'
+              : ''),
+          {
+            id: 'resume:stop:' + unit.user.sequenceNumber,
+            summary: [
+              interruptedLabel(unit.interruption),
+              'stop saved',
+              ...(unit.tools?.length || unit.omittedCalls ? ['Check effects first'] : []),
+            ].join(' · '),
+          },
+        ),
+      );
     else if (unit.terminal !== undefined)
-      entries.push({ role: 'assistant', text: stripTerminalControls(textOf(unit.terminal)) });
+      entries.push({
+        role: 'assistant',
+        text: stripTerminalControls(recordedAnswer(unit.terminal)),
+      });
   }
   return entries;
 }

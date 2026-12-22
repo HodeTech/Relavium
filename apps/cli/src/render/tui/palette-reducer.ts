@@ -1,12 +1,14 @@
-import type { ReplCommand } from '../../commands/repl-commands.js';
-import { isAbsolutePathPrompt } from '../../commands/slash-line.js';
+import { homeOnlyPointer, type ReplCommand } from '../../commands/repl-commands.js';
+import { isAbsolutePathPrompt, renameArgument } from '../../commands/slash-line.js';
 import { isUnmarkedBulkInput } from '../../notes/quote-sources.js';
-import { dropLastCodePoint } from './chat-input.js';
+import { dropLastCodePoint, isBareEnter } from './chat-input.js';
 import {
   bestMatchIndex,
   filterPaletteEntries,
   firstEnabledIndex,
   lastEnabledIndex,
+  mustTypeName,
+  isExactNameMatch,
   type PaletteEntry,
 } from './palette-entries.js';
 
@@ -25,6 +27,10 @@ import {
 
 /** The `ink` `Key` fields the palette reads (a structural subset, so a test needs no ink import). */
 export interface PaletteKey {
+  readonly shift?: boolean;
+  readonly hyper?: boolean;
+  readonly super?: boolean;
+  readonly eventType?: 'press' | 'repeat' | 'release' | undefined;
   readonly upArrow?: boolean;
   readonly downArrow?: boolean;
   readonly home?: boolean;
@@ -42,7 +48,8 @@ export interface PaletteState {
   readonly query: string;
   readonly index: number;
   readonly navigated?: true;
-  readonly unmarkedBulk?: true;
+  readonly changed?: true;
+  readonly unmarkedBulk?: true | undefined;
 }
 
 /**
@@ -94,11 +101,20 @@ export function refreshPaletteEntries(
     palette.state.navigated === true && selected !== undefined
       ? rows.findIndex((row) => row.command === selected.command && row.skill === selected.skill)
       : -1;
+  const index = retained < 0 ? bestMatchIndex(rows, query) : retained;
+  const next = rows[index];
+  const changed =
+    selected !== undefined &&
+    next !== undefined &&
+    (selected.command !== next.command ||
+      selected.skill !== next.skill ||
+      selected.enabled !== next.enabled);
   return {
     list: { ...palette.list, entries, rows },
     state: {
       query,
-      index: retained < 0 ? bestMatchIndex(rows, query) : retained,
+      index,
+      ...(changed || palette.state.changed ? { changed: true } : {}),
       ...(retained < 0 ? {} : { navigated: true }),
       ...(palette.state.unmarkedBulk === true ? { unmarkedBulk: true } : {}),
     },
@@ -128,7 +144,7 @@ export function reducePaletteKey(
   layout: PaletteLayout = 'down',
 ): PaletteKeyAction {
   if (key.escape === true) return { kind: 'cancel' };
-  if (key.return === true) return { kind: 'select' };
+  if (key.return === true) return isBareEnter(char, key) ? { kind: 'select' } : { kind: 'none' };
   const next = layout === 'down' ? 1 : -1;
   if (key.upArrow === true) return { kind: 'move', delta: -next };
   if (key.downArrow === true) return { kind: 'move', delta: next };
@@ -176,7 +192,8 @@ export function foldPaletteKey(char: string, key: PaletteKey, palette: OpenPalet
   return stepPalette(palette, reducePaletteKey(char, key, palette.list.layout));
 }
 
-/** A pasted absolute path leaves the picker in the editable prompt. Other pastes keep the picker open. */
+/** Preserve a local name, including a command split across typing and
+ * paste, as an editable draft. Pasting never runs a command. */
 export function pathPastedInPalette(
   palette: OpenPalette | undefined,
   paste: string,
@@ -184,7 +201,11 @@ export function pathPastedInPalette(
   if (palette === undefined) return;
   const query = palette.state.query;
   const text = query === '' && paste.startsWith('/') ? paste : `/${query}${paste}`;
-  return isAbsolutePathPrompt(text) ? text : undefined;
+  return isAbsolutePathPrompt(text) ||
+    renameArgument(text) !== undefined ||
+    (text.length > 1 && '/rename'.startsWith(text))
+    ? text
+    : undefined;
 }
 
 /** The next row from `from` in `direction` that can act, or `from` itself when there is none (no wrap-around). */
@@ -207,21 +228,49 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
     case 'cancel':
       return { kind: 'close' };
     case 'select': {
-      const typed = state.query.trim();
-      if (
-        list.entries.some(
-          ({ skill }) =>
-            skill !== undefined &&
-            typed.startsWith(skill) &&
-            /\s/u.test(typed.charAt(skill.length)),
+      const selectEntry = (): PaletteStep => {
+        // An exact typed /rename at Home has no entry there. Keep it
+        // literal even when another row's description happens to match.
+        if (
+          !state.navigated &&
+          state.query === 'rename' &&
+          list.rows[state.index]?.command.name !== 'rename'
         )
-      )
-        return { kind: 'run', command: undefined };
-      const row = list.rows[state.index];
-      if (row === undefined) return { kind: 'run', command: undefined };
-      if (!row.enabled) return { kind: 'unavailable', reason: row.reason ?? 'unavailable' };
-      if (row.skill !== undefined) return { kind: 'draft', text: `/${row.skill} ` };
-      return { kind: 'run', command: row.command };
+          return { kind: 'run', command: undefined };
+        const typed = state.query.trim();
+        // Dropping --here would send the transcript to an external editor.
+        // Preserve even invalid arguments for validation after Home/End or a move.
+        if (/^edit\s/iu.test(typed)) return { kind: 'run', command: undefined };
+        if (
+          list.entries.some(
+            ({ skill }) =>
+              skill !== undefined &&
+              typed.startsWith(skill) &&
+              /\s/u.test(typed.charAt(skill.length)),
+          )
+        )
+          return { kind: 'run', command: undefined };
+        const row = list.rows[state.index];
+        if (row === undefined) return { kind: 'run', command: undefined };
+        if (state.changed && row.skill === undefined)
+          return { kind: 'unavailable', reason: 'list changed. Move to the row again' };
+        if (mustTypeName(row, typed))
+          return { kind: 'unavailable', reason: 'type the command name to review it' };
+        // A host pointer and an explicit command line with arguments take precedence
+        // over a match in another description. A skill with this name still wins.
+        if (
+          !state.navigated &&
+          !isExactNameMatch(row, typed) &&
+          (typed === 'runs' ||
+            homeOnlyPointer(typed, 'standalone-chat') !== undefined ||
+            /\s/u.test(typed))
+        )
+          return { kind: 'run', command: undefined };
+        if (!row.enabled) return { kind: 'unavailable', reason: row.reason ?? 'unavailable' };
+        if (row.skill !== undefined) return { kind: 'draft', text: `/${row.skill} ` };
+        return { kind: 'run', command: row.command };
+      };
+      return selectEntry();
     }
     case 'append':
       return edited(
@@ -236,7 +285,10 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
       return {
         kind: 'state',
         palette: {
-          state: index === state.index ? state : { ...state, index, navigated: true },
+          state:
+            index === state.index
+              ? state
+              : { query: state.query, unmarkedBulk: state.unmarkedBulk, index, navigated: true },
           list,
         },
       };
@@ -244,7 +296,13 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
     case 'jump': {
       const index =
         action.to === 'first' ? firstEnabledIndex(list.rows) : lastEnabledIndex(list.rows);
-      return { kind: 'state', palette: { state: { ...state, index, navigated: true }, list } };
+      return {
+        kind: 'state',
+        palette: {
+          state: { query: state.query, unmarkedBulk: state.unmarkedBulk, index, navigated: true },
+          list,
+        },
+      };
     }
     case 'none':
       return { kind: 'state', palette };
@@ -255,7 +313,8 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
 function edited(list: PaletteList, query: string, unmarkedBulk: boolean): PaletteStep {
   const text = `/${query}`;
   const provenance = unmarkedBulk && query.length > 0 ? { unmarkedBulk: true as const } : {};
-  if (isAbsolutePathPrompt(text)) return { kind: 'draft', text, ...provenance };
+  if (isAbsolutePathPrompt(text) || (text !== '/rename' && renameArgument(text) !== undefined))
+    return { kind: 'draft', text, ...provenance };
   const rows = filterPaletteEntries(list.entries, query);
   return {
     kind: 'state',

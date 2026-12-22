@@ -4,8 +4,8 @@
  * session's spend to the report, receipt review, release confirmation and result. The state machine that reads, answers
  * the keys and releases is `cost-session.ts`; neither is loaded until the person first opens a report (`report-port.ts`).
  *
- * **The report is `costNotice`'s facts and `costNotice`'s words** (`costParts`, `chat/repl-info.ts`): the total with its coverage qualifier, the
- * notes (the durability warning), the models seen only by usage and one row per model with its share, calls, tokens, the unpriced note, the
+ * **The report groups the same facts as `costNotice`** (`costParts`, `chat/repl-info.ts`): the total with its coverage qualifier, the
+ * notes (the durability warning), the models seen only by usage and one row per model with calls, tokens, the unpriced note, the
  * legacy line and the held estimate. A model id is a provider's text and a shared database's, so it is the one thing the popup does not take from
  * the notice's own sanitiser: every model passes the FULL scrub of the run cards ({@link scrubPopupText}).
  *
@@ -15,15 +15,21 @@
  * persistent step that `Enter` and `Esc` close.
  */
 
-import { costLineText, costParts, receiptReviewLines } from '../chat/repl-info.js';
+import { type CostLine, costLineText, costParts, receiptReviewLines } from '../chat/repl-info.js';
 import { formatUsdExact } from '../render/notation.js';
 import { keyToken } from '../render/tui/legend.js';
 import { CHORD_REFUSAL_PHRASE } from './chord-refusal.js';
-import type { PopupContent, PopupOrigin } from './frame-model.js';
+import type { PopupContent, PopupOrigin, ReportEmphasis } from './frame-model.js';
 import { COPY_CONTROL } from './popup-copy.js';
 import type { ChordRefusal } from './popup-host.js';
 import type { PopupControl, PopupSpec } from './popup-reducer.js';
-import { POPUP_TEXT_COLUMNS, scrubPopupText, wrapHanging, wrapPopupText } from './popup-text.js';
+import {
+  POPUP_TEXT_COLUMNS,
+  scrubPopupText,
+  wrapHanging,
+  wrapPopupText,
+  wrapUsage,
+} from './popup-text.js';
 import type { CostReading, CostRelease } from './report-port.js';
 
 /** The popup's steps: the report, the release's confirmation line (reached from the report, or opened on by `/cost --release`) and its result. */
@@ -98,9 +104,10 @@ export function releasable(reading: CostReading): boolean {
  */
 export function costControls(reading: CostReading): readonly PopupControl[] {
   const controls: PopupControl[] = [];
-  if ((reading.presentation?.receipts?.length ?? 0) > 0)
-    controls.push({ key: 'v', verb: 'view receipts' });
-  if (releasable(reading)) controls.push(RELEASE_CONTROL);
+  const receipts = !!reading.presentation?.receipts?.length;
+  if (receipts) controls.push({ key: 'v', verb: 'view receipts', short: 'receipts' });
+  if (releasable(reading))
+    controls.push(receipts ? { ...RELEASE_CONTROL, short: 'release' } : RELEASE_CONTROL);
   return [...controls, COPY_CONTROL];
 }
 
@@ -120,27 +127,90 @@ function partsOf(reading: CostReading) {
   });
 }
 
-/**
- * The report's lines: the total, its notes and one row per model, in `costNotice`'s order and words, each wrapped to the popup's width (a row
- * that is wider than it continues indented under itself, nothing is cut). A model id is scrubbed with the full floor.
- */
+function limitsOff({ presentation }: CostReading): boolean {
+  const active = presentation?.activeBudgets;
+  return (
+    presentation?.budget?.kind === 'off' &&
+    active?.worker !== undefined &&
+    !active.strict &&
+    (active.chatCost ?? 0) === 0 &&
+    (active.worker.tokens ?? 0) === 0 &&
+    (active.worker.cost ?? 0) === 0
+  );
+}
+
+/** One layout for screen and clipboard. Keep a held amount, missing evidence or a durability warning near the total. */
+export function costReportContent(reading: CostReading, columns = POPUP_TEXT_COLUMNS) {
+  const parts = partsOf(reading);
+  const lines = wrapUsage(parts.total, columns);
+  const emphasis = new Map<number, ReportEmphasis>(lines.map((_, i) => [i, 'total']));
+  const section = (title: string) => {
+    emphasis.set(lines.length, 'section');
+    lines.push(title);
+  };
+  const print = (note: CostLine) => {
+    for (const line of wrapUsage(costLineText(note, scrubPopupText), columns, 4)) {
+      if (note.group === 'warning') emphasis.set(lines.length, 'warning');
+      lines.push(line);
+    }
+  };
+  const models: CostLine[] = [];
+  const budgets: CostLine[] = [];
+  const collectNote = (note: CostLine) => {
+    switch (note.group) {
+      case 'model':
+        models.push(note);
+        break;
+      case 'settings':
+      case 'policy':
+      case 'limit':
+        budgets.push(note);
+        break;
+      case 'rates':
+      case 'billing':
+        break;
+      default:
+        if (note.tokenPairs)
+          for (const pair of note.tokenPairs) lines.push(...wrapUsage(pair, columns, 4));
+        else print(note);
+    }
+  };
+  for (const note of parts.notes) collectNote(note);
+  if (models.length || parts.rows.length) {
+    section('Models');
+    for (const model of [...models, ...parts.rows]) print(model);
+  }
+  if (parts.context.length) {
+    section('Context');
+    for (const text of parts.context) lines.push(...wrapHanging(text, columns));
+  }
+  const printBudgets = () => {
+    if (!budgets.length) return;
+    section('Budgets');
+    const inactive = limitsOff(reading);
+    if (inactive)
+      lines.push(...wrapPopupText('Chat and workers · Token and cost limits off', columns));
+    for (const note of budgets) {
+      if (note.group === 'settings')
+        lines.push(...wrapPopupText('/settings delegation · /cost to refresh', columns));
+      else if (note.group !== 'limit' || !inactive) print(note);
+    }
+  };
+  printBudgets();
+  const rates = parts.notes.some((note) => note.group === 'rates');
+  const billing = (rates ? 'Rates may vary. ' : '') + 'Check your provider for usage and billing.';
+  for (const line of wrapPopupText(billing, columns)) {
+    emphasis.set(lines.length, 'hint');
+    lines.push(line);
+  }
+  return { kind: 'report', page: true, lines, emphasis } as const satisfies PopupContent;
+}
+
 export function costReportLines(
   reading: CostReading,
   columns = POPUP_TEXT_COLUMNS,
 ): readonly string[] {
-  const parts = partsOf(reading);
-  return [
-    ...wrapPopupText(parts.total, columns),
-    ...[...parts.notes, ...parts.rows].flatMap((line) =>
-      wrapHanging(costLineText(line, scrubPopupText), columns),
-    ),
-    ...parts.context.flatMap((line) => wrapHanging(line, columns)),
-  ];
-}
-
-/** The report step's content. */
-export function costReportContent(reading: CostReading): PopupContent {
-  return { kind: 'report', page: true, lines: costReportLines(reading) };
+  return costReportContent(reading, columns).lines;
 }
 
 /**
@@ -210,7 +280,7 @@ export function releaseDoneContent(
         : 'Nothing was held against the cap, so nothing was released.',
     ),
   ];
-  if (after !== undefined) lines.push('', ...wrapPopupText(partsOf(after).total));
+  if (after !== undefined) lines.push('', ...wrapUsage(partsOf(after).total));
   return { kind: 'report', lines };
 }
 
@@ -230,13 +300,13 @@ export const COST_LOADING_CONTENT: PopupContent = { kind: 'loading', what: COST_
 export function costSpec(origin: PopupOrigin, onRelease: boolean, receipts = false): PopupSpec {
   return {
     id: 'cost',
-    title: '/cost',
+    title: 'Usage & cost',
     origin,
     rail: 'path',
     initialStep: receipts ? COST_STEP.receipts : onRelease ? COST_STEP.release : COST_STEP.cost,
     steps: [
       // The copy stays on the legend row ahead of the release and the scroll hint when the row is short: it is the one control every report has.
-      { name: 'Cost', content: COST_LOADING_CONTENT, legendKeep: ['c', 'r'] },
+      { name: 'Cost', content: COST_LOADING_CONTENT, legendKeep: ['c', 'r', 'v'] },
       {
         name: 'Release',
         content: COST_LOADING_CONTENT,

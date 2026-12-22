@@ -1,72 +1,16 @@
-import { useRef, useState } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
+import { reflowTranscriptOffset, transcriptAnchor } from './chat-projection.js';
 
 import type { ChatStoreController } from './chat-store.js';
+import { useMouseHints } from './text.js';
 import { chatGrid } from './chat-grid.js';
 import type { MouseEvent } from './mouse.js';
-import type { ViewportGeometry } from './scroll.js';
-import type { TranscriptEntry, ToolCallView } from './session-view-model.js';
+import type { ScrollState, ViewportGeometry } from './scroll.js';
+import type { TranscriptEntry } from './session-view-model.js';
 import type { DisplayLine, TranscriptAction } from './viewport.js';
 
-export const NO_EXPANDED_GROUPS: ReadonlySet<string> = new Set();
-
-type ToolEntry = Extract<TranscriptEntry, { role: 'tools' }>;
-const projectionCache = new WeakMap<
-  readonly TranscriptEntry[],
-  { expanded: ReadonlySet<string>; entries: readonly TranscriptEntry[] }
->();
-
-/** Presentation only: never replace the store's transcript or lose the original notice identities. */
-export function groupToolCalls(
-  transcript: readonly TranscriptEntry[],
-  expanded: ReadonlySet<string>,
-): readonly TranscriptEntry[] {
-  const cached = projectionCache.get(transcript);
-  if (cached?.expanded === expanded) return cached.entries;
-  const entries: TranscriptEntry[] = [];
-  for (let index = 0; index < transcript.length; ) {
-    const entry = transcript[index];
-    if (entry === undefined) break;
-    if (entry.role !== 'tools') {
-      entries.push(entry);
-      index += 1;
-      continue;
-    }
-    const start = index;
-    const calls: ToolCallView[] = [];
-    let omitted = 0;
-    while (index < transcript.length) {
-      const next = transcript[index];
-      if (next?.role !== 'tools') break;
-      for (const call of next.calls) calls.push(call);
-      omitted += next.omitted ?? 0;
-      index += 1;
-    }
-    if (calls.length + omitted < 2) {
-      for (let i = start; i < index; i += 1) {
-        const original = transcript[i];
-        if (original !== undefined) entries.push(original);
-      }
-      continue;
-    }
-    // Position disambiguates restored histories with repeated provider call IDs.
-    const id = `tools:${start}:${calls[0]?.id ?? 'omitted'}`;
-    const group: ToolEntry = {
-      role: 'tools',
-      text: '',
-      calls,
-      omitted,
-      group: { id, expanded: expanded.has(id) },
-    };
-    entries.push(group);
-  }
-  const projected =
-    entries.length === transcript.length &&
-    entries.every((entry, index) => entry === transcript[index])
-      ? transcript
-      : entries;
-  projectionCache.set(transcript, { expanded, entries: projected });
-  return projected;
-}
+import { NO_EXPANDED_GROUPS } from './tool-fold.js';
+export { NO_EXPANDED_GROUPS, groupToolCalls, noteMode } from './tool-fold.js';
 
 export interface ToolInteractionFrame {
   readonly source: readonly TranscriptEntry[];
@@ -108,6 +52,12 @@ export function sameSelectionAnchor(
   if (before === undefined || after === undefined) return false;
   if (before.text !== after.text || before.style !== after.style || before.margin !== after.margin)
     return false;
+  if (
+    before.toolOrigin !== after.toolOrigin &&
+    (before.toolOrigin?.length !== after.toolOrigin?.length ||
+      before.toolOrigin?.some((call, index) => after.toolOrigin?.[index] !== call))
+  )
+    return false;
   if (before.action === undefined) return after.action === undefined;
   if (after.action === undefined) return false;
   return sameAction(before.action, after.action);
@@ -139,6 +89,8 @@ export function selectionStillPinned(
   return true;
 }
 
+const noSubscription = () => () => {};
+
 /** Shared by both interactive chat hosts. A plain click acts; a drag always remains text selection. */
 export function useToolGroups(
   owner: ChatStoreController | undefined,
@@ -147,13 +99,9 @@ export function useToolGroups(
    * created in the same tick must pin that live row; otherwise the release compares against a frame that never
    * contained it and silently drops the copy.
    */
-  liveFrame?: () => ToolInteractionFrame | undefined,
+  liveFrame: () => ToolInteractionFrame | undefined,
+  reflow: (offset: number | undefined) => void,
 ) {
-  const [state, setState] = useState<{
-    owner: ChatStoreController | undefined;
-    expanded: ReadonlySet<string>;
-  }>({ owner, expanded: NO_EXPANDED_GROUPS });
-  const current = useRef(state);
   const visible = useRef<ToolInteractionFrame | undefined>(undefined);
   const anchor = useRef<{ owner: ChatStoreController; frame: ToolInteractionFrame } | undefined>(
     undefined,
@@ -169,15 +117,46 @@ export function useToolGroups(
     | undefined
   >(undefined);
 
-  const expanded = state.owner === owner ? state.expanded : NO_EXPANDED_GROUPS;
-  const currentExpanded = () =>
-    current.current.owner === owner ? current.current.expanded : NO_EXPANDED_GROUPS;
-
+  const currentExpanded = () => owner?.getSnapshot().expandedGroups ?? NO_EXPANDED_GROUPS;
+  // Home normally repaints only its chat region. The root also owns the
+  // selection and scroll position, so subscribe to just the disclosure set.
+  const expanded = useSyncExternalStore(owner?.subscribe ?? noSubscription, currentExpanded);
+  const displayedGroups = useRef(expanded);
+  const openedByClick = useRef<string | undefined>(undefined);
+  // Keep the exact pause we introduced. Any deliberate navigation replaces
+  // the anchor and therefore cancels the automatic return to the tail.
+  const notePause = useRef<object | undefined>(undefined);
+  const mouse = useMouseHints();
   return {
+    mouse,
     expanded,
     currentExpanded,
     onFrame: (frame: ToolInteractionFrame) => {
+      const before = visible.current;
+      const changed = displayedGroups.current !== expanded;
+      displayedGroups.current = expanded;
       visible.current = frame;
+      // Expansion changes the wrapped rows but leaves one entry per group.
+      // Map the first visible row within its entry, even when /details owns input.
+      const clicked = openedByClick.current;
+      if (changed) openedByClick.current = undefined;
+      if (changed && before?.source === frame.source) {
+        const point = transcriptAnchor(before.lines, before.firstRow);
+        let offset = point && reflowTranscriptOffset(frame.lines, point);
+        if (clicked && expanded.has(clicked)) {
+          // A disclosure on the last visible row would otherwise open below
+          // the viewport. Keep the header and make room for its first rows.
+          const head = frame.lines.findIndex(
+            (line) => line.action?.kind === 'tool-group' && line.action.id === clicked,
+          );
+          if (head >= 0) {
+            const height = before.endRow - before.firstRow;
+            const reveal = Math.min(head, Math.min(head + 6, frame.lines.length) - height);
+            offset = Math.min(head, Math.max(offset ?? 0, reveal));
+          }
+        }
+        reflow(offset);
+      }
     },
     cancelClick: () => {
       pressed.current = undefined;
@@ -188,7 +167,11 @@ export function useToolGroups(
       if (pin.owner !== owner) return false;
       return selectionStillPinned(pin.frame.lines, rows, startLine, endLine);
     },
-    routeClick: (event: MouseEvent, geometry: ViewportGeometry) => {
+    routeClick: (
+      event: MouseEvent,
+      geometry: ViewportGeometry,
+      scroll: ScrollState,
+    ): ScrollState | undefined => {
       const frame = visible.current;
       if (event.kind !== 'press' && event.kind !== 'release') {
         pressed.current = undefined;
@@ -196,23 +179,30 @@ export function useToolGroups(
       }
       const action = frame === undefined ? undefined : toolActionAt(frame, geometry, event);
       if (event.kind === 'press') {
-        const pinned = liveFrame?.() ?? frame;
-        anchor.current =
-          owner !== undefined && frame !== undefined && event.button === 'left'
-            ? { owner, frame: pinned ?? frame }
-            : undefined;
-        pressed.current =
-          owner !== undefined &&
-          frame !== undefined &&
-          frame.source === owner.getSnapshot().state.transcript &&
-          event.button === 'left' &&
-          action !== undefined &&
-          !event.modifiers.shift &&
-          !event.modifiers.alt &&
-          !event.modifiers.ctrl
-            ? { owner, action, frame, row: event.row, column: event.column }
-            : undefined;
-        return undefined;
+        const pressRow = (): undefined => {
+          if (event.row <= geometry.top || event.row > geometry.top + geometry.height) {
+            pressed.current = undefined;
+            return undefined;
+          }
+          const pinned = liveFrame() ?? frame;
+          anchor.current =
+            owner !== undefined && frame !== undefined && event.button === 'left'
+              ? { owner, frame: pinned ?? frame }
+              : undefined;
+          pressed.current =
+            owner !== undefined &&
+            frame !== undefined &&
+            frame.source === owner.getSnapshot().state.transcript &&
+            event.button === 'left' &&
+            action !== undefined &&
+            !event.modifiers.shift &&
+            !event.modifiers.alt &&
+            !event.modifiers.ctrl
+              ? { owner, action, frame, row: event.row, column: event.column }
+              : undefined;
+          return undefined;
+        };
+        return pressRow();
       }
       const press = pressed.current;
       pressed.current = undefined;
@@ -235,13 +225,35 @@ export function useToolGroups(
         owner.openDetails(action.id);
         return undefined;
       }
-      const next = new Set(currentExpanded());
-      if (next.has(action.id)) next.delete(action.id);
-      else next.add(action.id);
-      current.current = { owner, expanded: next };
-      setState(current.current);
-      // Keep the disclosure in place, rather than following the newly grown tail.
-      return frame.firstRow;
+      const toggleGroup = (): ScrollState | undefined => {
+        const opening = !currentExpanded().has(action.id);
+        openedByClick.current = opening ? action.id : undefined;
+        owner.toggleToolGroup(action.id);
+        const pause = { offset: frame.firstRow, following: false, noteAnchor: {} };
+        const row = event.row - 1 - geometry.top + frame.firstRow;
+        if (frame.lines[row]?.margin === 'notice') {
+          // A click already restored the pre-gesture follow state. Keep it for
+          // notes unless following the new tail would scroll the heading away.
+          // onFrame still reflows a reader who deliberately scrolled up.
+          const after = liveFrame();
+          // Other notes may be inspected during this pause. Only user
+          // navigation cancels it. Closing the last obstructing note restores it.
+          const pausedForNotes = !!scroll.noteAnchor && notePause.current === scroll.noteAnchor;
+          if (
+            !opening &&
+            pausedForNotes &&
+            after &&
+            after.lines.length - frame.firstRow <= geometry.height
+          ) {
+            notePause.current = undefined;
+            return { offset: frame.firstRow, following: true };
+          }
+          if (after && after.lines.length - row <= geometry.height) return undefined;
+          if (scroll.following || pausedForNotes) notePause.current = pause.noteAnchor;
+        }
+        return pause;
+      };
+      return toggleGroup();
     },
   };
 }

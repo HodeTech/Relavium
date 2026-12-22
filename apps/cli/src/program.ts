@@ -1,3 +1,4 @@
+import { parserGuidance } from './commands/shell-guidance.js';
 import { Command } from 'commander';
 
 import { registerCommands, type CommandContext } from './commands/specs.js';
@@ -45,6 +46,16 @@ export function buildProgram(io: CliIo, options?: BuildProgramOptions): Command 
     .name('relavium')
     .description('Relavium — run agent workflows from the terminal.')
     .version(CLI_VERSION, '-V, --version', 'output the version number')
+    .configureHelp({
+      subcommandDescription: (command) => {
+        const name = command.name();
+        if (name === 'chat')
+          return command.description() + ' See chat list, chat resume and chat export.';
+        if (name === 'chat-list' || name === 'chat-resume' || name === 'chat-export')
+          return 'Compatibility alias for ' + name.replace('-', ' ') + '.';
+        return command.description();
+      },
+    })
     .configureOutput({
       writeOut: (str) => {
         io.writeOut(str);
@@ -53,7 +64,8 @@ export function buildProgram(io: CliIo, options?: BuildProgramOptions): Command 
         // Under --json the caller re-renders commander's parse errors as a JSON envelope on
         // stderr (ADR-0049), so commander's own human stderr message is suppressed to avoid a double.
         if (options?.suppressErrorOutput !== true) {
-          io.writeErr(str);
+          const hint = parserGuidance(str);
+          io.writeErr(hint ? 'relavium: ' + hint + '\n' : str);
         }
       },
     })
@@ -63,7 +75,12 @@ export function buildProgram(io: CliIo, options?: BuildProgramOptions): Command 
   // version — so run.ts maps every outcome to a deterministic exit code. MUST be set BEFORE
   // `registerCommands`: commander copies `_exitCallback` to each subcommand at creation, so a
   // later call would leave subcommands (e.g. a missing-argument on `run`) calling process.exit.
-  program.exitOverride();
+  program.exitOverride((error) => {
+    // The JSON boundary renders the thrown message independently of writeErr.
+    const hint = parserGuidance(error.message);
+    if (hint) error.message = hint;
+    throw error;
+  });
 
   // NB: no `program.action()` — a default action would make `commander` treat an unknown
   // subcommand as a positional argument (swallowing the unknown-command error). The bare

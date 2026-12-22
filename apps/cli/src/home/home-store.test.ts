@@ -1,3 +1,4 @@
+import { nameFixture } from '../chat/name-test-support.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -160,6 +161,7 @@ describe('buildHomeSnapshot (2.5.B Home aggregation; MVP-11 unit 7: this directo
         startedAt: ISO(T0 + 2_000),
         completedAt: ISO(T0 + 2_000),
         totalCostMicrocents: 100,
+        usage: 'Usage unavailable · Est. $0.000001 recorded · usage unverified',
         usageCoverage: { unverified: true, pendingInvocations: 0, unknownCalls: 0 },
         unpricedCalls: 0,
       },
@@ -174,6 +176,7 @@ describe('buildHomeSnapshot (2.5.B Home aggregation; MVP-11 unit 7: this directo
         startedAt: ISO(T0 + 1_000),
         completedAt: ISO(T0 + 1_000),
         totalCostMicrocents: 100,
+        usage: 'Usage unavailable · Est. $0.000001 recorded · usage unverified',
         usageCoverage: { unverified: true, pendingInvocations: 0, unknownCalls: 0 },
         unpricedCalls: 0,
       },
@@ -361,6 +364,7 @@ describe('buildHomeSnapshot (2.5.B Home aggregation; MVP-11 unit 7: this directo
     createSessionStore(client.db).createSession(
       session({ id: 's1', title: 'Plan the launch', agentSlug: 'planner' }),
     );
+    nameFixture(client.db, 's1', HERE, 'Plan the launch');
     const [row] = buildHomeSnapshot(deps).recentSessions;
     // No directory: every session listed is this directory's, and a session row draws none.
     expect(row).toEqual({
@@ -371,11 +375,25 @@ describe('buildHomeSnapshot (2.5.B Home aggregation; MVP-11 unit 7: this directo
       status: 'active',
       updatedAt: ISO(T0),
       totalCostMicrocents: 0,
+      usage: 'Usage unavailable · usage unverified',
       usageCoverage: { unverified: true, pendingInvocations: 0, unknownCalls: 0 },
       unpricedCalls: 0,
     });
   });
 
+  it('carries the host clipping flag separately from a local label', () => {
+    createSessionStore(client.db).createSession(session({ id: 'clip' }));
+    nameFixture(client.db, 'clip', HERE, 'Retry…');
+    client.sqlite
+      .prepare(
+        "UPDATE session_names SET seed='fixed',source='local',clipped=1 WHERE session_id='clip'",
+      )
+      .run();
+    expect(buildHomeSnapshot(deps).recentSessions[0]).toMatchObject({
+      title: 'Retry…',
+      titleClipped: true,
+    });
+  });
   it('carries the session cost on the row (parity with run rows — the agent-first primary glances with cost)', () => {
     createSessionStore(client.db).createSession(session({ id: 's1', totalCostMicrocents: 4_200 }));
     expect(buildHomeSnapshot(deps).recentSessions[0]?.totalCostMicrocents).toBe(4_200);
@@ -1002,6 +1020,7 @@ it('Home qualifies the atomic current amount when another SQLite writer settles 
     const row = snapshot.recentRuns[0];
     expect(row).toMatchObject({
       runId: 'race',
+      usage: '15 tokens · Est. $0.0007',
       totalCostMicrocents: 70_000,
       usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
     });

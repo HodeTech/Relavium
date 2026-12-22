@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { join } from 'node:path';
 import { setImmediate, setTimeout } from 'node:timers/promises';
 import { openExistingRegistryWriter, type Db, type TxDb } from '@relavium/db';
@@ -136,6 +137,11 @@ export async function changePortableProviderKey(
     } else {
       const answer = await ui.prompt.select({
         message: `Remove the saved key for ${provider} / ${route}?`,
+        details: [
+          'Removes this saved key. The connection and past runs stay.',
+          'Environment keys and defaults stay. Models may stop working.',
+          ...(ui.references ? [ui.references(provider)] : []),
+        ],
         initialValue: 'cancel',
         options: [
           { value: 'cancel', label: 'Keep key' },
@@ -172,8 +178,11 @@ export async function changePortableProviderKey(
         expectedBindingRevision: binding?.revision ?? null,
         expectedLatestRevision: latestRevision,
       };
-      const cleanupPending = async () =>
-        !ui.signal.aborted && !(await cleanKeys(store, subject, keychain, guards));
+      const cleanupPending = async () => {
+        const pending = !ui.signal.aborted && !(await cleanKeys(store, subject, keychain, guards));
+        if (pending) incident('cleanup_pending');
+        return pending;
+      };
       if (key !== undefined && approval !== undefined && preview !== undefined) {
         const outcome = await persistKey(
           store,

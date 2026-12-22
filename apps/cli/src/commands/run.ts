@@ -24,6 +24,7 @@ import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
 import type { RunRenderer } from '../render/renderer.js';
+import { startDisplay } from '../render/surface-display.js';
 import { headlessRenderer } from '../render/headless.js';
 import type { McpSecretResolver } from '../secrets/mcp-secret.js';
 import { parseSecretLines } from '../secrets/parse-secret-lines.js';
@@ -132,9 +133,10 @@ async function runOwned(
   lifetime: WorkflowLifetime,
 ): Promise<ExitCode> {
   lifetime.checkpoint();
+  const headless = headlessRenderer(deps.io, deps.global);
   const selectRenderer =
     deps.selectRenderer ??
-    headlessRenderer(deps.io, deps.global) ??
+    headless ??
     (await import('../render/tui/interactive.js')).selectRenderer;
   if (lifetime.stopped) {
     deps.io.writeErr('run interrupted before the workflow started\n');
@@ -175,18 +177,28 @@ async function runOwned(
             homeDir,
             allowedDigests: args.allowMcpStdio,
             signal: lifetime.signal,
-            prompt: mayPrompt
-              ? (subject, options) => {
-                  const prompt = createBoundConsentPrompter(promptIo);
-                  return lifetime.terminal.runPrompt(() => prompt(subject, options));
-                }
-              : undefined,
+            prompt:
+              mayPrompt && headless === undefined
+                ? (subject, options) => {
+                    const prompt = createBoundConsentPrompter(promptIo);
+                    return lifetime.terminal.runPrompt(() => prompt(subject, options));
+                  }
+                : undefined,
           }),
       },
       lifetime,
       resources,
     );
     const { engine, history } = prepared;
+    // The standalone run always shares the shell's scrollback, including after a gate.
+    const global = headless
+      ? deps.global
+      : startDisplay(deps.io, deps.global, {
+          ...prepared.displayPreferences,
+          altScreen: false,
+          mouse: false,
+          copyOnSelect: false,
+        });
     const handle = prepared.start();
 
     // Hand the live run and the already-registered command lifetime to the shared driver (2.G). It owns
@@ -198,11 +210,9 @@ async function runOwned(
       lifetime,
       engine,
       handle,
-      makeRenderer: (creation) => selectRenderer(deps.io, deps.global, creation),
+      makeRenderer: (creation) => selectRenderer(deps.io, global, creation),
       makeGatePrompter: () =>
-        mayPrompt
-          ? (deps.selectGatePrompter ?? selectGatePrompter)(deps.io, deps.global)
-          : undefined,
+        mayPrompt ? (deps.selectGatePrompter ?? selectGatePrompter)(deps.io, global) : undefined,
       io: deps.io,
       json: deps.global.json,
     });

@@ -211,8 +211,8 @@ describe('the highlight of a typed query (A2)', () => {
       hasKey: true,
       hasSavedSessions: false,
     });
-    const rows = filterPaletteEntries(home, 'resume');
-    expect(rows[bestMatchIndex(rows, 'resume')]?.enabled, 'the dim /resume explains itself').toBe(
+    const rows = filterPaletteEntries(home, 'clear');
+    expect(rows[bestMatchIndex(rows, 'clear')]?.enabled, 'the dim /clear explains itself').toBe(
       false,
     );
     const none = filterPaletteEntries(home, 'zzz');

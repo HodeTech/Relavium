@@ -8,6 +8,7 @@ import {
 } from '@relavium/shared';
 import { and, eq, sql } from 'drizzle-orm';
 
+import { claimTitle, settleTitle, type TitleClaim } from './chat-title-accounting.js';
 import type { Db, TxDb } from './client.js';
 import { captureSessionAttempt, settleSelectedAttempt } from './model-selection-store.js';
 import {
@@ -26,6 +27,7 @@ export interface SessionUsageReceipt {
   readonly invocation: UsageInvocation;
 }
 export interface SessionUsageInvocationInput {
+  readonly chatTitle?: TitleClaim;
   /** Present only for a producer admitted against a versioned session selection. */
   readonly selection?: { readonly revision: number; readonly slot: number };
   readonly sessionId: string;
@@ -52,6 +54,7 @@ export function createFreshOneShotUsageOwner(
 }
 
 interface ReceiptAuthority {
+  readonly title?: TitleClaim;
   readonly db: Db;
   readonly selected: boolean;
   disposition?: string;
@@ -65,6 +68,9 @@ function authority(db: Db, receipt: SessionUsageReceipt): ReceiptAuthority {
   const held = authorities.get(receipt);
   if (held === undefined || held.db !== db) throw new SessionUsageError('receipt_invalid');
   return held;
+}
+export function hasTitleReceipt(db: Db, receipt: SessionUsageReceipt | undefined) {
+  return receipt !== undefined && authority(db, receipt).title !== undefined;
 }
 export function settlementGuard(db: Db, receipt: SessionUsageReceipt | undefined) {
   return receipt !== undefined && authority(db, receipt).selected
@@ -159,6 +165,10 @@ export function beginSessionUsageInvocation(
     (oneShotOwners.get(ownerAuthority) !== db || ownerAuthority.sessionId !== input.sessionId)
   )
     throw new SessionUsageError('receipt_invalid');
+  const title = input.chatTitle
+    ? Object.freeze({ ...input.chatTitle, limits: Object.freeze({ ...input.chatTitle.limits }) })
+    : undefined;
+  if (title && (ownerAuthority || input.selection)) throw new SessionUsageError('receipt_invalid');
   const selection = input.selection;
   const revision = selection?.revision;
   const slot = selection?.slot;
@@ -202,6 +212,7 @@ export function beginSessionUsageInvocation(
         throw new SessionUsageError('revision_exhausted');
       const invocation = Object.freeze({ ...context, ordinal: owner.highWater + 1 });
       const result = Object.freeze({ sessionId: input.sessionId, model, invocation });
+      if (title) claimTitle(tx, result, title);
       const advanced = tx
         .update(agentSessions)
         .set({ usageInvocationHighWater: invocation.ordinal })
@@ -231,8 +242,15 @@ export function beginSessionUsageInvocation(
       return result;
     },
     revision,
+    undefined,
+    title ? 'optional' : 'ordinary',
   );
-  authorities.set(receipt, { db, retired: false, selected: revision !== undefined });
+  authorities.set(receipt, {
+    db,
+    ...(title ? { title } : {}),
+    retired: false,
+    selected: revision !== undefined,
+  });
   return receipt;
 }
 
@@ -245,8 +263,8 @@ export function disposeSessionUsageInvocation(
   if (!parsed.success) throw new SessionUsageError('receipt_invalid');
   const disposition = parsed.data;
   const held = authority(db, receipt);
-  const summary = held.selected ? canonicalJson(disposition) : undefined;
-  if (held.selected && (held.retired || held.disposition !== undefined)) {
+  const summary = held.selected || held.title ? canonicalJson(disposition) : undefined;
+  if ((held.selected || held.title) && (held.retired || held.disposition !== undefined)) {
     // A timeout/cancellation may publish a provisional missing receipt and
     // later report different incomplete evidence. Coverage stays unknown
     // once. Only the still-live owner can refine it before final retirement.
@@ -265,6 +283,13 @@ export function disposeSessionUsageInvocation(
     (tx) => {
       const current = state(tx, receipt);
       if (current === 'incomplete') return false;
+      if (held.title)
+        settleTitle(
+          tx,
+          receipt,
+          held.title,
+          disposition.kind === 'incomplete' ? 'incomplete' : 'closed',
+        );
       if (held.selected) setDisposition(tx, receipt, disposition.kind);
       changeCoverage(tx, receipt, -1, disposition.kind === 'incomplete' ? 1 : 0);
       if (disposition.kind === 'incomplete') {
@@ -286,6 +311,7 @@ export function disposeSessionUsageInvocation(
 
 type SelectedTotals = Pick<
   import('./session-store.js').SessionCostEntry,
+  | 'ts'
   | 'inputTokens'
   | 'outputTokens'
   | 'costMicrocents'
@@ -317,11 +343,12 @@ export function completeSessionUsageInvocation(
   if (receipt.sessionId !== sessionId || receipt.model !== model)
     throw new SessionUsageError('receipt_invalid');
   if (held.retired) {
-    if (held.selected && held.completed !== totalsSummary(totals))
+    if ((held.selected || held.title) && held.completed !== totalsSummary(totals))
       throw new SessionUsageError('receipt_invalid');
     return false;
   }
   const current = state(tx, receipt);
+  if (held.title) settleTitle(tx, receipt, held.title, totals);
   if (held.selected)
     setDisposition(tx, receipt, 'complete', {
       inputTokens: totals.inputTokens,
@@ -331,7 +358,7 @@ export function completeSessionUsageInvocation(
     });
   changeCoverage(tx, receipt, current === 'pending' ? -1 : 0, current === 'incomplete' ? -1 : 0);
   removeInvocation(tx, receipt);
-  const summary = held.selected ? totalsSummary(totals) : undefined;
+  const summary = held.selected || held.title ? totalsSummary(totals) : undefined;
   // The caller invokes this only after both cost writes have committed.
   return () => {
     held.retired = true;
@@ -347,6 +374,7 @@ export function retireSessionUsageInvocation(db: Db, receipt: SessionUsageReceip
     [receipt.sessionId],
     (tx) => {
       state(tx, receipt);
+      if (held.title) settleTitle(tx, receipt, held.title, 'closed');
       removeInvocation(tx, receipt);
     },
     settlementGuard(db, receipt),

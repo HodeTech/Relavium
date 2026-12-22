@@ -21,6 +21,7 @@ export { reviewTerminalFits as nativePromptFits } from './measured-frame-acknowl
 export const NATIVE_PROMPT_IDENTITY_EXCLUDED: Readonly<
   Partial<Record<keyof NativePromptSnapshot, string>>
 > = {
+  fieldCursor: 'Position inside the displayed value. Movement changes no prompt identity.',
   display:
     'what is typed into the open field: the card stays the card the person is typing into, and a keystroke must not restart its dwell (a secret would never be answerable)',
 };
@@ -34,6 +35,8 @@ export function sameNativePromptFrame(a: NativePromptSnapshot, b: NativePromptSn
   return (
     a.active === b.active &&
     a.kind === b.kind &&
+    a.chatNameField === b.chatNameField &&
+    a.titleSuggestion === b.titleSuggestion &&
     a.picker === b.picker &&
     a.message === b.message &&
     a.note === b.note &&
@@ -93,6 +96,7 @@ export function createNativePromptAcknowledgement(
    */
   let notedSize = getSize();
   /** The page a framed select's `PgUp`/`PgDn` move by, bound by the popup slot that draws it (its window); `undefined` while none is. */
+  let cardPage: (() => number | undefined) | undefined;
   let framedPage: (() => number | undefined) | undefined;
   let observed:
     | {
@@ -145,7 +149,10 @@ export function createNativePromptAcknowledgement(
     a.kind === 'picker' &&
     b.kind === 'picker' &&
     a.message === b.message &&
-    a.note === b.note;
+    // Result notes and row actions can change on every background read.
+    // Only edits may use this continuity, never selection or actions.
+    a.picker?.editorId !== undefined &&
+    a.picker.editorId === b.picker?.editorId;
   const unsubscribe = ui.subscribe(() => {
     const current = ui.getSnapshot();
     if (!sameCard(previous, current)) invalidateCard(samePickerPrompt(previous, current));
@@ -190,6 +197,7 @@ export function createNativePromptAcknowledgement(
     !key.downArrow &&
     !key.escape &&
     !key.meta &&
+    !(key.ctrl && /^[xr]$/iu.test(input)) &&
     // eslint-disable-next-line no-control-regex -- Raw submission/cancellation bytes never use editing-only custody.
     !/[\r\n\x1b\x03]/u.test(input) &&
     reduceEditorMotion(input, key) !== undefined;
@@ -212,7 +220,8 @@ export function createNativePromptAcknowledgement(
   // A card pages by the window it draws itself; a prompt drawn in the popup frame by the window the slot draws it in.
   ui.bindPageRows(() => {
     const snapshot = ui.getSnapshot();
-    return nativeFramed(snapshot) ? framedPage?.() : selectPageRows(snapshot, getSize());
+    if (nativeFramed(snapshot)) return framedPage?.();
+    return cardPage === undefined ? selectPageRows(snapshot, getSize()) : cardPage();
   });
   return {
     invalidate,
@@ -229,6 +238,10 @@ export function createNativePromptAcknowledgement(
      */
     bindFramedPage: (page: (() => number | undefined) | undefined): void => {
       framedPage = page;
+    },
+    /** Follow the exact window the native card drew, including its locale and locked legend. */
+    bindCardPage: (page: (() => number | undefined) | undefined): void => {
+      cardPage = page;
     },
     current: () => ui.getSnapshot(),
     /**

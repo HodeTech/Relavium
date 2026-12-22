@@ -12,16 +12,25 @@ import {
   contextDetailControls,
   contextEnvironmentDetails,
   contextList,
+  contextSectionDetail,
   contextSpec,
   managedContextControls,
   managedContextDetails,
   withdrawInstructionLine,
+  withdrawalNotice,
+  withdrawalRefused,
 } from './context-popup.js';
-import type { ContextPort, ContextReading, ContextRow, ManagedContextRow } from './context-port.js';
+import {
+  approvalWriteNotice,
+  type ContextPort,
+  type ContextReading,
+  type ContextRow,
+  type ManagedContextRow,
+} from './context-port.js';
 import type { PopupListRow } from './frame-model.js';
 import { copyReport } from './popup-copy.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
-import { macrotask, startPopupWork } from './popup-work.js';
+import { macrotask, popupFailure, startPopupWork } from './popup-work.js';
 import type { ReportOpenRequest } from './report-port.js';
 
 export function openContextPopup(
@@ -33,7 +42,7 @@ export function openContextPopup(
   let read: ContextReading | undefined;
   let detailed: ContextRow | undefined;
   let managed: ManagedContextRow | undefined;
-  let armed: InstructionSubject | undefined;
+  let armed: { source: InstructionSubject; ids: readonly string[] } | undefined;
   let loading = false;
   const find = (row: PopupListRow | undefined): ContextRow | undefined =>
     row === undefined ? undefined : read?.rows[Number(row.id)];
@@ -65,21 +74,19 @@ export function openContextPopup(
             await action?.();
             if (context.signal.aborted) return;
             value = await contextPort.read();
-          } catch {
+          } catch (cause) {
+            if (!context.signal.aborted) popupFailure(cause);
             readFailed(context);
             return;
           }
           if (context.signal.aborted) return;
           read = value;
+          const content = contextList(value);
           context.setContent(
             CONTEXT_STEP.list,
-            contextList(value),
+            content,
             value.memoryOff === true ? [] : CONTEXT_CONTROLS,
-            value.rows.length === 0 &&
-              value.environment === undefined &&
-              (value.managed?.length ?? 0) === 0
-              ? false
-              : 'details',
+            content.kind === 'list' ? 'details' : false,
           );
         } catch (cause) {
           if (cause !== context.signal.reason) throw cause;
@@ -87,7 +94,10 @@ export function openContextPopup(
           loading = false;
         }
       },
-      () => readFailed(context),
+      (cause) => {
+        if (!context.signal.aborted) popupFailure(cause);
+        readFailed(context);
+      },
     );
   }
 
@@ -99,7 +109,7 @@ export function openContextPopup(
         managed = item;
         context.setContent(
           CONTEXT_STEP.detail,
-          managedContextDetails(item),
+          managedContextDetails(item, read),
           managedContextControls(item),
         );
         context.goToStep(CONTEXT_STEP.detail);
@@ -110,6 +120,16 @@ export function openContextPopup(
           CONTEXT_STEP.detail,
           contextEnvironmentDetails(read.environment),
           contextDetailControls(),
+        );
+        context.goToStep(CONTEXT_STEP.detail);
+        return;
+      }
+      const extra = row && contextSectionDetail(read, row.id);
+      if (extra) {
+        context.setContent(
+          CONTEXT_STEP.detail,
+          extra,
+          read.memoryOff ? [] : contextDetailControls(),
         );
         context.goToStep(CONTEXT_STEP.detail);
         return;
@@ -143,16 +163,16 @@ export function openContextPopup(
       }
       const active = step === CONTEXT_STEP.detail ? managed : findManaged(row);
       if (key === 't' && active?.mayWithdraw === true) {
-        armed = active.source;
-        context.setContent(CONTEXT_STEP.withdraw, withdrawInstructionLine(armed));
+        armed = { source: active.source, ids: active.withdrawalIds ?? [] };
+        context.setContent(CONTEXT_STEP.withdraw, withdrawInstructionLine(armed.source));
         context.goToStep(CONTEXT_STEP.withdraw);
         return;
       }
-      const selected = step === CONTEXT_STEP.detail ? detailed : find(row);
+      const selected = active?.automatic ?? (step === CONTEXT_STEP.detail ? detailed : find(row));
       const source = selected?.entry.source;
       if (source?.kind !== 'source') return;
       if (key === 't' && selected?.mayWithdraw === true) {
-        armed = source;
+        armed = { source, ids: selected.withdrawalIds ?? [] };
         context.setContent(CONTEXT_STEP.withdraw, withdrawInstructionLine(source));
         context.goToStep(CONTEXT_STEP.withdraw);
       }
@@ -168,7 +188,11 @@ export function openContextPopup(
               result = await contextPort.approve(
                 source,
                 confirmInstructionInPopup(context, turnInFlight, (consent) =>
-                  contextApprovalSpec(consent, origin),
+                  contextApprovalSpec(
+                    consent,
+                    origin,
+                    source.layer === 'skill' || source.layer === 'rule',
+                  ),
                 ),
                 context.signal,
               );
@@ -185,7 +209,7 @@ export function openContextPopup(
             } else if (result === 'stale') {
               context.notify('The file changed. Reload before approving it.');
             } else if (result === 'full' || result === 'unavailable') {
-              context.notify('Instruction approval could not be saved.');
+              context.notify(approvalWriteNotice(result));
             }
           },
           () => {
@@ -196,19 +220,17 @@ export function openContextPopup(
       }
     },
     chord: (context) => {
-      const source = armed;
+      const review = armed;
       armed = undefined;
-      if (source === undefined || turnInFlight()) return;
-      const confirmed = contextPort.withdraw(source);
+      if (review === undefined || turnInFlight()) return;
+      const confirmed = contextPort.withdraw(review.source, review.ids);
       context.goToStep(CONTEXT_STEP.list);
       refresh(context, undefined, false);
-      context.notify(
-        confirmed ? 'Instruction approval withdrawn.' : 'Withdrawal could not be verified.',
-      );
+      context.notify(withdrawalNotice(confirmed));
     },
-    chordRefused: (context) => {
+    chordRefused: (context, reason) => {
       armed = undefined;
-      context.notify('Instruction approval remains in place.');
+      context.notify(withdrawalRefused(reason));
     },
     stepChanged: (_context, from) => {
       if (from === CONTEXT_STEP.withdraw) armed = undefined;

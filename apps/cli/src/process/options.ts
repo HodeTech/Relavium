@@ -15,6 +15,10 @@ import type { InvocationFsGrants } from '../engine/tool-host/fs-policy.js';
  */
 
 export interface GlobalOptions {
+  /** Passive capabilities captured on interactive admission, before the renderer loads. */
+  readonly terminal?: import('./terminal-display.js').TerminalDisplay;
+  /** Native interactive invocation only, after loading operator preferences. */
+  readonly display?: import('../render/surface-display.js').SurfaceDisplay;
   readonly json: boolean;
   readonly color: boolean;
   readonly cwd: string;

@@ -1,3 +1,4 @@
+import { visibleSession } from './session-visibility.js';
 import { createHash } from 'node:crypto';
 import {
   canonicalJson,
@@ -320,7 +321,15 @@ export function createModelSelectionStore(db: Db) {
       }),
     compareAndSet: (owner: Owner, expected: number, input: LocalModelSelection | null) =>
       transaction((tx) => {
-        if (owner.scope === 'session' && expected === 0)
+        if (
+          owner.scope === 'session' &&
+          (expected === 0 ||
+            !tx
+              .select({ id: agentSessions.id })
+              .from(agentSessions)
+              .where(visibleSession(owner.ownerId))
+              .get())
+        )
           throw new ModelSelectionError('unavailable');
         if (
           owner.scope === 'project' &&

@@ -47,10 +47,12 @@ import {
 } from '../../../process/native-process-owner.js';
 import { throwIfAborted } from '../errors.js';
 import { trustedExecutableRoute } from '../executable-route.js';
-import { isProtectedPath, type NodeFsCapability } from '../fs.js';
+import { offlineProfile } from './offline-profile.js';
+import { createNodeFsCapability, isProtectedPath, type NodeFsCapability } from '../fs.js';
 import {
   loadLinuxOverlayInspection,
   loadNativeMetadataProtocol,
+  macosImageBackingObserver,
   loadNativeMetadataWriteAdapter,
   preparePermissionState,
   nativeMetadataRuntimeRoot,
@@ -78,6 +80,7 @@ import {
   rootOwnedRuntime,
   type LinuxPackageProfile,
 } from './linux-package-runtime.js';
+import { awaitConfinementCheck } from './await-check.js';
 import { createLinuxWorkspace, pinLinuxLayers } from './linux-run.js';
 import {
   expectedLinuxView,
@@ -88,6 +91,16 @@ import {
   prepareLinuxLowerTree,
   sameLinuxFileVersion,
 } from './linux-worktree.js';
+import { otherPrivateNodeTarget } from './node-artifact.js';
+import { currentProjectNodeVersions, hostNodeRelease } from './node-distribution.js';
+import { nodeSignatureFailure, mismatchedNodeVersion } from './macos-node-diagnostic.js';
+import {
+  assertRuntimeProof,
+  checkRuntimeReceipt,
+  claimRuntimeUse,
+  isPrivateRuntime,
+} from './node-install.js';
+import { hasCode, localNodePath, NodeSetupError } from './node-local.js';
 import { createMacDeveloperToolVerifier } from './macos-developer-tools.js';
 import { createMacosAttachmentInspector } from './macos-attachment-inspector.js';
 import { macosAttachmentIdentity, type OwnedMacosAttachment } from './macos-managed-attachment.js';
@@ -108,6 +121,8 @@ import {
   supportsNodeTestMajor,
   type ConfinementAvailability,
   type ConfinementState,
+  type NodeCheck,
+  type NodeRuntimeProbe,
 } from './state.js';
 import { confinedCompletion } from './status.js';
 
@@ -161,6 +176,8 @@ export interface LaunchConfinement extends ConfinementAvailability {
 }
 
 export interface SessionConfinement extends LaunchConfinement {
+  /** Host-only. A reviewed project runtime is never a local executable fallback. */
+  readonly projectTestRuntime?: (major: '22' | '24') => string | undefined;
   /** Typed Git uses the checked live repository without a writable command view. */
   readonly gitRead?: LaunchConfinement;
   readonly close: () => Promise<void>;
@@ -173,6 +190,11 @@ type StoppedReason = Extract<
   Unavailable,
   'start-failed' | 'workspace-protection' | 'linux-workspace-output'
 >;
+
+// A host can be replaced inside a single chat. Its stop must survive the
+// replacement without becoming a global failure for unrelated conversations.
+const stoppedProjectGit = new WeakSet<ProjectConfinementObservation>();
+const projectStops = new WeakMap<ProjectConfinementObservation, StoppedReason>();
 
 interface Backend {
   readonly executable: string;
@@ -474,9 +496,12 @@ function unavailable(reason: Unavailable): ConfinementState {
 
 function unavailablePlatform(
   qualified: ReadonlySet<Mechanism> | undefined,
+  currentProject: boolean,
 ): Unavailable | undefined {
   switch (process.platform) {
     case 'darwin':
+      if (currentProject && qualified === undefined)
+        return hostNodeRelease() ? undefined : 'current-project-qualification-pending';
       return (qualified?.has('seatbelt') ??
         qualifications.some(
           ({ mechanism, arch, kernel }) =>
@@ -949,10 +974,50 @@ function probeBackend(
       cause instanceof LinuxWorkspaceUnsupportedError ? 'linux-workspace-output' : 'probe-failed',
   );
   verifiedBackends.set(key, result);
+  if (!workspaceWrites) {
+    // A completed, inconclusive self-check may be retried. Session-level
+    // launch failures and uncertain outcomes remain sticky in stopGit.
+    void result.then((reason) => {
+      if (
+        (reason === 'probe-failed' || reason === 'start-failed') &&
+        verifiedBackends.get(key) === result
+      )
+        verifiedBackends.delete(key);
+    });
+  }
   return result;
 }
 
-const verifiedManagedNodes = new Map<string, Promise<string | undefined>>();
+function nodeProbeFailure(cause: unknown): Exclude<NodeCheck, { kind: 'verified' }> {
+  if (cause instanceof NodeSetupError) {
+    if (
+      cause.reason === 'withdrawn' ||
+      cause.reason === 'architecture' ||
+      cause.reason === 'file' ||
+      cause.reason === 'selection'
+    )
+      return { kind: cause.reason };
+    if (cause.reason === 'integrity') return { kind: 'file' };
+  }
+  if (hasCode(cause, 'ENOENT') || hasCode(cause, 'ENOTDIR') || hasCode(cause, 'EACCES'))
+    return { kind: 'file' };
+  return { kind: 'unknown' };
+}
+
+function nodeCheckFailure(cause: unknown): Exclude<NodeCheck, { kind: 'verified' }> {
+  if (
+    (cause instanceof NodeSetupError && cause.reason === 'file') ||
+    hasCode(cause, 'ENOENT') ||
+    hasCode(cause, 'ENOTDIR')
+  )
+    return { kind: 'file' };
+  return { kind: 'unknown' };
+}
+
+const verifiedManagedNodes = new Map<string, Promise<NodeCheck>>();
+type CheckedRuntime =
+  | (Extract<NodeCheck, { kind: 'verified' }> & { readonly identity: BigIntStats })
+  | Exclude<NodeCheck, { kind: 'verified' }>;
 
 async function probeManagedNode(
   work: ProbeWork,
@@ -960,7 +1025,8 @@ async function probeManagedNode(
   workspace: Workspace,
   executable: string,
   versions: readonly string[],
-): Promise<{ readonly version: string; readonly identity: BigIntStats } | undefined> {
+  scope: 'managed' | 'project' = 'managed',
+): Promise<CheckedRuntime> {
   const identity = await lstat(executable, { bigint: true });
   if (
     !identity.isFile() ||
@@ -969,14 +1035,39 @@ async function probeManagedNode(
     identity.size < 1n ||
     identity.size > 192n * 1024n * 1024n
   )
-    return undefined;
+    return { kind: 'file' };
   const recheck = () => {
     if (
       realpathSync.native(executable) !== executable ||
       !sameLinuxFileVersion(identity, lstatSync(executable, { bigint: true }))
     )
       throw new Error('The Node runtime changed during confinement verification.');
+    if (scope === 'project') assertRuntimeProof(workspace.home, executable);
   };
+  // Repeat project checks independently. Neither a cancelled Settings review
+  // nor a cached managed-checkout result can satisfy a current-project probe.
+  if (scope === 'project') {
+    if (identity.uid !== 0n && identity.uid !== BigInt(process.geteuid?.() ?? -1))
+      return { kind: 'file' };
+    await access(executable, constants.X_OK);
+    await checkRuntimeReceipt(workspace.home, executable);
+    const release = claimRuntimeUse(workspace.home, executable);
+    try {
+      recheck();
+      const result = await runManagedNodeProbe(
+        work,
+        workspace,
+        executable,
+        versions,
+        recheck,
+        true,
+      );
+      recheck();
+      return result.kind === 'verified' ? { ...result, identity } : result;
+    } finally {
+      release();
+    }
+  }
   const key = JSON.stringify([
     backend.version,
     release(),
@@ -989,19 +1080,19 @@ async function probeManagedNode(
   ]);
   let checked = verifiedManagedNodes.get(key);
   if (checked === undefined) {
-    checked = runManagedNodeProbe(work, workspace, executable, versions, recheck).catch(
-      () => undefined,
+    checked = runManagedNodeProbe(work, workspace, executable, versions, recheck, false).catch(
+      (): NodeCheck => ({ kind: 'unknown' }),
     );
     if (verifiedManagedNodes.size < 16) {
       verifiedManagedNodes.set(key, checked);
-      void checked.then((version) => {
-        if (version === undefined) verifiedManagedNodes.delete(key);
+      void checked.then((result) => {
+        if (result.kind !== 'verified') verifiedManagedNodes.delete(key);
       });
     }
   }
-  const version = await checked;
+  const result = await checked;
   recheck();
-  return version === undefined ? undefined : { version, identity };
+  return result.kind === 'verified' ? { ...result, identity } : result;
 }
 
 async function runManagedNodeProbe(
@@ -1010,7 +1101,8 @@ async function runManagedNodeProbe(
   executable: string,
   versions: readonly string[],
   recheck: () => void,
-): Promise<string | undefined> {
+  project: boolean,
+): Promise<NodeCheck> {
   const owned = await createMacProbeScratch(work, workspace);
   const root = owned.anchor;
   const image = join(root, 'node');
@@ -1026,7 +1118,7 @@ async function runManagedNodeProbe(
   });
   try {
     await verifyScratch(owned);
-    // Sign and execute a private copy. A runtime replacement on its original
+    // Verify and execute a private copy. A runtime replacement on its original
     // route cannot substitute the image before the probe applies Seatbelt.
     recheck();
     await copyFile(executable, image, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
@@ -1050,7 +1142,30 @@ async function runManagedNodeProbe(
       '=anchor apple generic and identifier "node" and certificate leaf[subject.OU] = "HX7739G8FX"',
       image,
     ]);
-    if (signature.code !== 0) return undefined;
+    verifyImage();
+    if (!project && signature.code !== 0) return { kind: 'unknown' };
+    if (project) {
+      const failure = nodeSignatureFailure(signature, image);
+      if (failure !== undefined) return failure;
+      // Match the original launch route, dependencies and signing identity to
+      // the isolated diagnostic image before starting its fixed workload.
+      const addon = await loadNativeMetadataProtocol();
+      const remaining = Math.floor(work.deadline - performance.now());
+      recheck();
+      if (remaining < 1 || work.signal?.aborted) return { kind: 'unknown' };
+      const result = await addon.checkMacosNodeRuntime?.(executable, image, remaining);
+      recheck();
+      verifyImage();
+      const runtimeIssue = () => {
+        if (result === false && addon.macosTestRuntimeArchitecture?.() === process.arch)
+          return { kind: 'architecture' as const };
+        if (result !== true) return { kind: 'unknown' as const };
+
+        return undefined;
+      };
+      const issue = runtimeIssue();
+      if (issue) return issue;
+    }
     await mkdir(view, { mode: 0o700 });
     await Promise.all(
       [credential, protectedPath].map((path) =>
@@ -1062,7 +1177,7 @@ async function runManagedNodeProbe(
       listener.listen(0, '127.0.0.1', resolve);
     });
     const address = listener.address();
-    if (address === null || typeof address === 'string') return undefined;
+    if (address === null || typeof address === 'string') return { kind: 'unknown' };
     const loader = join(await realpath(nativeMetadataRuntimeRoot), 'loader.cjs');
     const { profile, parameters } = managedProfileFor(
       image,
@@ -1084,7 +1199,10 @@ async function runManagedNodeProbe(
 const startup = ${startup};
 const bootstrapFs = require('node:fs');
 const spawnSync = require('node:child_process').spawnSync;
-if (!startup.versions.includes(process.versions.node)) process.exit(1);
+if (!startup.versions.includes(process.versions.node)) {
+  bootstrapFs.writeSync(1, 'unsupported:' + process.versions.node);
+  process.exit(42);
+}
 const loaderInfo = bootstrapFs.lstatSync(startup.loader);
 if (!loaderInfo.isFile() || loaderInfo.size < 1 || loaderInfo.size > 65536 ||
     require('node:crypto').createHash('sha256').update(bootstrapFs.readFileSync(startup.loader)).digest('hex') !== ${JSON.stringify(FS_NATIVE_LOADER_SHA256)}) process.exit(1);
@@ -1118,7 +1236,10 @@ ${PROBE}`;
         credential,
         String(address.port),
       ],
-      recheck: verifyImage,
+      recheck: () => {
+        if (project) recheck();
+        verifyImage();
+      },
     };
     const result = await run(
       { ...work, verifyRetirement: true },
@@ -1127,6 +1248,8 @@ ${PROBE}`;
       launch,
     );
     retired = result.retired;
+    const other = mismatchedNodeVersion(result, versions);
+    if (other !== undefined && !connected) return { kind: 'version', version: other };
     const version = versions.find((version) => result.stdout === `${version}:confined`);
     if (
       result.code !== 0 ||
@@ -1140,8 +1263,8 @@ ${PROBE}`;
       (await readFile(join(view, 'out'), 'utf8')) !== 'test' ||
       (await readFile(join(scratch, 'out'), 'utf8')) !== 'test'
     )
-      return undefined;
-    return version;
+      return { kind: 'unknown' };
+    return { kind: 'verified', version };
   } finally {
     if (listener.listening) await new Promise<void>((resolve) => listener.close(() => resolve()));
     if (retired) await removeScratch(root, owned.anchorIdentity);
@@ -1174,32 +1297,6 @@ async function createMacProbeScratch(work: ProbeWork, workspace: Workspace): Pro
 interface LinuxRuntimeFile {
   readonly path: string;
   readonly version: BigIntStats;
-}
-
-/** Cancel this wait without cancelling an identity probe another command may use. */
-async function awaitConfinementCheck<T>(
-  start: () => Promise<T>,
-  signal?: AbortSignalLike,
-): Promise<T> {
-  const aborted = () => new DOMException('Confinement check cancelled.', 'AbortError');
-  if (signal?.aborted === true) throw aborted();
-  if (signal === undefined) return start();
-  let cancel: (() => void) | undefined;
-  const cancelled = new Promise<never>((_resolve, reject) => {
-    cancel = () => reject(aborted());
-    signal.addEventListener('abort', cancel);
-  });
-  try {
-    return await Promise.race([
-      cancelled,
-      Promise.resolve().then(() => {
-        if (signal.aborted) throw aborted();
-        return start();
-      }),
-    ]);
-  } finally {
-    if (cancel !== undefined) signal.removeEventListener('abort', cancel);
-  }
 }
 
 /** Inspect the running Node executable or one of the fixed system runtime binaries. */
@@ -1585,7 +1682,7 @@ async function probe(
       wrapped,
     );
     retired = result.retired;
-    if (!retired) return 'probe-failed';
+    if (!retired) return workspaceWrites ? 'probe-failed' : 'start-failed';
     if (
       result.code === 0 &&
       result.verified &&
@@ -1657,16 +1754,15 @@ const qualifications: readonly Qualification[] = [
   },
 ];
 
-// ADR-0189 admits the exact profile exercised from a normal checkout.
-const currentProjectQualifications: readonly Qualification[] = [
-  {
-    mechanism: 'seatbelt',
-    arch: 'arm64',
-    kernel: '27.0.0',
-    version: '26A434',
-    nodeVersion: '22.23.1',
-  },
-];
+// ADR-0265 applies only to the opt-in current-project route. Managed
+// checkouts and the evidence harness keep their exact qualification list.
+function qualifiedMacProfiles(build: string) {
+  return qualifications.filter(
+    ({ arch, kernel, version }) =>
+      arch === process.arch && kernel === release() && version === build,
+  );
+}
+
 const liveExcludedComponents: ReadonlySet<string> = new Set([
   'node_modules',
   '.pnpm-store',
@@ -1681,6 +1777,7 @@ export function createSessionConfinement(
     readonly home?: string | undefined;
     readonly operatorConfigPath?: string | undefined;
     readonly preference?: 'auto' | 'off' | undefined;
+    readonly commandIsolation?: import('./isolation.js').CommandIsolation | undefined;
     readonly nodeTestOptIn?: boolean | undefined;
     readonly onStopped?: (reason: StoppedReason) => void;
     readonly nativeProcesses?: NativeProcessController | undefined;
@@ -1691,6 +1788,7 @@ export function createSessionConfinement(
     readonly hasExtraFilesystemRoots?: () => boolean;
     readonly managedMacos?: OwnedMacosAttachment;
     readonly currentProject?: boolean;
+    readonly offlineFs?: () => FsCapability;
     readonly currentProjectObservation?: ProjectConfinementObservation;
     readonly observeManagedCandidateRefusal?: (phase: ManagedProbePhase, cause: unknown) => void;
   },
@@ -1719,6 +1817,20 @@ export function createSessionConfinement(
           options.currentProjectObservation,
         )
       : undefined;
+  const projectStop = () =>
+    live && options.currentProjectObservation
+      ? projectStops.get(options.currentProjectObservation)
+      : undefined;
+  let setup:
+    | {
+        readonly identity: string;
+        readonly found: Backend;
+        readonly workspace: Workspace;
+        readonly versions: readonly string[];
+      }
+    | undefined;
+  let setupTail: Promise<unknown> | undefined;
+  const stopSetup = new AbortController();
   let currentVolume: Awaited<ReturnType<NonNullable<typeof live>['attach']>> | undefined;
   let inspectedProjectSettings: string | undefined;
   let currentVolumeOpening: ReturnType<NonNullable<typeof live>['attach']> | undefined;
@@ -1777,7 +1889,11 @@ export function createSessionConfinement(
     let gitState: ConfinementState | undefined =
       options.preference === 'off' ? { kind: 'off' } : undefined;
     let checked: { workspace: Workspace; backend: Backend } | undefined;
-    const peekGit = () => (closed ? unavailable('start-failed') : gitState);
+    const observation = live ? options.currentProjectObservation : undefined;
+    const peekGit = () =>
+      closed || (observation && stoppedProjectGit.has(observation))
+        ? unavailable('start-failed')
+        : gitState;
     const inspectGit = async (): Promise<ConfinementState> => {
       const work = { native, deadline: performance.now() + 3_000 };
       const [root, home] = await Promise.all([
@@ -1790,13 +1906,9 @@ export function createSessionConfinement(
         if (found === 'macos-version') return unavailable('qualification-pending');
         return unavailable(found);
       }
-      const profiles = live === undefined ? qualifications : currentProjectQualifications;
       if (
         candidateMechanisms?.has('seatbelt') !== true &&
-        !profiles.some(
-          ({ arch, kernel, version }) =>
-            arch === process.arch && kernel === release() && version === found.version,
-        )
+        (live ? !hostNodeRelease() : qualifiedMacProfiles(found.version).length === 0)
       )
         return unavailable('qualification-pending');
       if (
@@ -1812,6 +1924,7 @@ export function createSessionConfinement(
       return { kind: 'active', mechanism: 'seatbelt', version: found.version };
     };
     const stopGit = () => {
+      if (observation) stoppedProjectGit.add(observation);
       gitState = unavailable('start-failed');
     };
     return {
@@ -1819,10 +1932,14 @@ export function createSessionConfinement(
       detect: (signal) =>
         awaitConfinementCheck(() => {
           const known = peekGit();
-          if (known !== undefined) return Promise.resolve(known);
+          if (known?.kind === 'unavailable' && known.reason === 'probe-failed') {
+            gitInspection = undefined;
+            gitState = undefined;
+          } else if (known !== undefined) return Promise.resolve(known);
           gitInspection ??= inspectGit()
             .catch(() => unavailable('probe-failed'))
             .then((result) => {
+              if (result.kind === 'unavailable' && result.reason === 'start-failed') stopGit();
               gitState ??= result;
               return peekGit() ?? result;
             });
@@ -1835,8 +1952,11 @@ export function createSessionConfinement(
           basename(command.executable) !== 'git'
         )
           throw new Error('Git read confinement is unavailable.');
-        scratch ??= createScratch(checked.workspace);
-        const ownedScratch = await scratch;
+        const allocation = (scratch ??= createScratch(checked.workspace));
+        const ownedScratch = await allocation.catch((cause: unknown) => {
+          if (scratch === allocation) scratch = undefined;
+          throw cause;
+        });
         const scratchPath = await verifyScratch(ownedScratch);
         return prepareSeatbeltLaunch(
           checked.backend,
@@ -1987,7 +2107,16 @@ export function createSessionConfinement(
     const tools = [
       ...new Set([backend.executable, managedShell, managedStat, ...(isNode ? [] : [executable])]),
     ];
+    let releaseRuntime: (() => void) | undefined;
     try {
+      if (current !== undefined) {
+        try {
+          await checkRuntimeReceipt(workspace.home, executable);
+          releaseRuntime = claimRuntimeUse(workspace.home, executable);
+        } catch (cause) {
+          throw new CurrentProjectConfinementRefusal('runtime', { cause });
+        }
+      }
       const bootstrap = inProcess ? await realpath(nativeMetadataRuntimeRoot) : undefined;
       if (
         bootstrap !== undefined &&
@@ -2029,11 +2158,15 @@ export function createSessionConfinement(
         managedTools.set(tool, current);
       }
       const recheck = () => {
-        if (
-          current !== undefined &&
-          !sameLinuxFileVersion(current.identity, lstatSync(executable, { bigint: true }))
-        )
-          throw new CurrentProjectConfinementRefusal('runtime');
+        if (current !== undefined) {
+          try {
+            assertRuntimeProof(workspace.home, executable);
+            if (!sameLinuxFileVersion(current.identity, lstatSync(executable, { bigint: true })))
+              throw new Error('The Node runtime changed.');
+          } catch (cause) {
+            throw new CurrentProjectConfinementRefusal('runtime', { cause });
+          }
+        }
         for (const tool of tools) {
           const previous = managedTools.get(tool);
           const current = lstatSync(tool, { bigint: true });
@@ -2240,9 +2373,16 @@ export function createSessionConfinement(
                 `data:text/javascript;base64,${Buffer.from(`const startup = ${JSON.stringify(preload)};\n${managedSingleProcessPrelude}`).toString('base64')}`,
                 ...command.args,
               ],
-        async verifyInputsBeforeSpawn(current, boundary = deadline) {
+        async verifyInputsBeforeSpawn(cancel, boundary = deadline) {
           await view.verify(boundary);
-          if (current?.aborted === true || !(await view.recheckLaunch(boundary))) throw refuse();
+          if (cancel?.aborted === true || !(await view.recheckLaunch(boundary))) throw refuse();
+          if (current !== undefined) {
+            try {
+              await checkRuntimeReceipt(workspace.home, executable);
+            } catch (cause) {
+              throw new CurrentProjectConfinementRefusal('runtime', { cause });
+            }
+          }
         },
         recheck() {
           recheck();
@@ -2280,6 +2420,7 @@ export function createSessionConfinement(
             throw new Error('Managed macOS workspace cleanup is unconfirmed.', { cause });
           } finally {
             managedBusy = false;
+            releaseRuntime?.();
           }
         },
       };
@@ -2288,6 +2429,7 @@ export function createSessionConfinement(
         await discardManagedView();
       } finally {
         managedBusy = false;
+        releaseRuntime?.();
       }
       if (signal?.aborted || cause instanceof ConfinementToolchainUnavailableError) throw cause;
       throw refuse(cause);
@@ -2585,8 +2727,116 @@ export function createSessionConfinement(
   }
 
   function projectSettingsStamp(status: ReturnType<NonNullable<typeof live>['status']>): string {
-    return status.kind === 'unavailable' ? status.kind : `${status.kind}:${status.revision ?? ''}`;
+    return status.kind === 'unavailable'
+      ? status.kind
+      : JSON.stringify([
+          status.kind,
+          status.identity,
+          status.revision,
+          status.runtime,
+          status.replaced,
+        ]);
   }
+
+  function currentSetup() {
+    if (
+      closed ||
+      projectStop() !== undefined ||
+      setup === undefined ||
+      state === undefined ||
+      state.kind === 'off' ||
+      (state.kind === 'unavailable' &&
+        ['start-failed', 'workspace-protection', 'probe-failed'].includes(state.reason)) ||
+      failedBackends.has('seatbelt') ||
+      options.hasExtraFilesystemRoots?.()
+    )
+      return undefined;
+    const status = live?.status();
+    if (
+      status === undefined ||
+      status.kind === 'unavailable' ||
+      status.replaced === true ||
+      status.identity !== setup.identity
+    )
+      return undefined;
+    return setup;
+  }
+
+  function queueSetupCheck<T>(inspect: () => Promise<T>) {
+    const check = Promise.resolve(setupTail).then(inspect);
+    setupTail = check;
+    const retire = () => {
+      if (setupTail === check) setupTail = undefined;
+    };
+    void check.then(retire, retire);
+    return check;
+  }
+
+  let downloadCheck: object | undefined;
+  const nodeSetup: NodeRuntimeProbe = {
+    async prepareDownload(signal) {
+      const generation = {};
+      downloadCheck = generation;
+      const context = currentSetup();
+      if (!context || !gitRead) return undefined;
+      const cancel = AbortSignal.any([signal, stopSetup.signal, AbortSignal.timeout(3000)]);
+      // Only after an explicit scan with no local match. Check the same
+      // read-only Git launcher used for inventory, without reading project data.
+      const inspect = async () => {
+        cancel.throwIfAborted();
+        const path = process.env['PATH'] ?? process.env['Path'];
+        const ready = await currentProjectGit(context.workspace.root).availability?.(cancel);
+        if (ready === 'missing') return 'git-missing' as const;
+        if (ready === 'unsupported') return 'git-unsupported' as const;
+        const guard = () =>
+          downloadCheck === generation &&
+          currentSetup() === context &&
+          (process.env['PATH'] ?? process.env['Path']) === path &&
+          gitRead.peek()?.kind === 'active';
+        return !cancel.aborted && ready === 'ready' && guard() ? guard : undefined;
+      };
+      const check = queueSetupCheck(() => inspect().catch(() => undefined));
+      const result = await awaitConfinementCheck(() => check, cancel).catch(() => undefined);
+      const git = gitRead.peek();
+      if (git?.kind === 'unavailable') {
+        if (git.reason === 'start-failed') return 'git-stopped';
+        if (git.reason === 'nested-sandbox') return 'git-nested';
+      }
+      return result;
+    },
+    profile() {
+      const context = currentSetup();
+      return context === undefined
+        ? undefined
+        : { versions: [...context.versions], home: context.workspace.home };
+    },
+    async check(path, signal) {
+      const context = currentSetup();
+      if (context === undefined) return { kind: 'unknown' };
+      const cancel = AbortSignal.any([signal, stopSetup.signal, AbortSignal.timeout(3_000)]);
+      const work = { native, signal: cancel, deadline: performance.now() + 3_000 };
+      const inspectCandidate = async (): Promise<NodeCheck> => {
+        const { found, workspace, versions } = context;
+        cancel.throwIfAborted();
+        const canonical = await localNodePath(workspace.home, workspace.root, path).catch(
+          nodeCheckFailure,
+        );
+        if (typeof canonical !== 'string') return canonical;
+        if (canonical !== path) return { kind: 'file' };
+        cancel.throwIfAborted();
+        const result = await probeManagedNode(work, found, workspace, path, versions, 'project');
+        if (currentSetup() !== context || cancel.aborted) return { kind: 'unknown' };
+        // An identity held by the probe is never authority to launch a command.
+        return result.kind === 'verified' ? { kind: 'verified', version: result.version } : result;
+      };
+      // Race only the caller's wait. A second check on this provider joins
+      // the previous scratch cleanup even after cancellation or a timeout.
+      const check = queueSetupCheck(() => inspectCandidate().catch(nodeProbeFailure));
+      return awaitConfinementCheck(() => check, cancel).catch(
+        (): NodeCheck => ({ kind: 'unknown' }),
+      );
+    },
+  };
 
   async function inspectCurrentProject(
     found: Backend,
@@ -2601,29 +2851,69 @@ export function createSessionConfinement(
     const current = live.status();
     inspectedProjectSettings = projectSettingsStamp(current);
     if (current.kind === 'unavailable') return unavailable('current-project-unverified');
-    const records =
-      candidateMechanisms?.has('seatbelt') === true ? qualifications : currentProjectQualifications;
-    const matches = records.filter(
-      ({ arch, kernel, version }) =>
-        arch === process.arch && kernel === release() && version === found.version,
-    );
-    if (matches.length === 0) return unavailable('current-project-qualification-pending');
-    const selected = await realpath(current.runtime ?? process.execPath).catch(() => undefined);
-    if (selected === undefined || (current.runtime !== undefined && selected !== current.runtime))
-      return unavailable('current-project-runtime-required');
-    const versions = new Map<'22' | '24', string>();
-    for (const { nodeVersion } of matches) {
-      const major = nodeVersion?.split('.')[0];
+    const eligible =
+      candidateMechanisms?.has('seatbelt') === true
+        ? qualifiedMacProfiles(found.version).flatMap(({ nodeVersion }) =>
+            nodeVersion ? [nodeVersion] : [],
+          )
+        : currentProjectNodeVersions(process.platform, process.arch, release(), found.version);
+    if (eligible.length === 0) return unavailable('current-project-qualification-pending');
+    if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
+    if (options.hasExtraFilesystemRoots?.()) return unavailable('workspace-extra-roots');
+    const adapter = await loadNativeMetadataProtocol();
+    if (
+      !adapter.checkMacosNodeRuntime ||
+      !adapter.applyMacosManagedWorkloadProfile ||
+      !(await macosImageBackingObserver())
+    )
+      return unavailable('probe-failed');
+    setup = { identity: current.identity, found, workspace, versions: eligible };
+    const selected = await localNodePath(
+      workspace.home,
+      root,
+      current.runtime ?? process.execPath,
+    ).catch(nodeCheckFailure);
+    if (typeof selected !== 'string')
+      return {
+        kind: 'unavailable',
+        reason: 'current-project-runtime-required',
+        nodeIssue: selected,
+      };
+    if (otherPrivateNodeTarget(workspace.home, selected))
+      return {
+        kind: 'unavailable',
+        reason: 'current-project-runtime-required',
+        nodeIssue: { kind: 'architecture' },
+      };
+    if (current.runtime === undefined && isPrivateRuntime(workspace.home, selected))
+      return {
+        kind: 'unavailable',
+        reason: 'current-project-runtime-required',
+        nodeIssue: { kind: 'selection' },
+      };
+    if (current.runtime !== undefined && selected !== current.runtime)
+      return {
+        kind: 'unavailable',
+        reason: 'current-project-runtime-required',
+        nodeIssue: { kind: 'file' },
+      };
+    const versions: (readonly ['22' | '24', string])[] = [];
+    for (const nodeVersion of eligible) {
+      const major = nodeVersion.split('.')[0];
       if (
-        nodeVersion !== undefined &&
         (major === '22' || major === '24') &&
         (current.runtime !== undefined || nodeVersion === process.versions.node)
       ) {
-        if (versions.has(major)) return unavailable('current-project-runtime-required');
-        versions.set(major, nodeVersion);
+        versions.push([major, nodeVersion]);
       }
     }
-    const [major] = versions.keys();
+    const major = versions[0]?.[0];
+    if (major === undefined && current.runtime === undefined)
+      return {
+        kind: 'unavailable',
+        reason: 'current-project-runtime-required',
+        nodeIssue: { kind: 'version', version: process.versions.node },
+      };
     if (
       major === undefined ||
       basename(selected) !== 'node' ||
@@ -2636,12 +2926,16 @@ export function createSessionConfinement(
       return { kind: 'unavailable', reason: 'current-project-grant-required', ...knownMajor };
     if (options.nodeTestOptIn !== true && candidateMechanisms === undefined)
       return { kind: 'unavailable', reason: 'node-test-opt-in', ...knownMajor };
-    if (options.hasExtraFilesystemRoots?.()) return unavailable('workspace-extra-roots');
-    if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
-    const checked = await probeManagedNode(work, found, workspace, selected, [
-      ...versions.values(),
-    ]);
-    if (checked === undefined) return unavailable('node-launch-unverified');
+    const checked = await probeManagedNode(
+      work,
+      found,
+      workspace,
+      selected,
+      versions.map(([, version]) => version),
+      'project',
+    ).catch(nodeProbeFailure);
+    if (checked.kind !== 'verified')
+      return { kind: 'unavailable', reason: 'node-launch-unverified', nodeIssue: checked };
     try {
       const remaining = Math.ceil(work.deadline - performance.now());
       if (
@@ -2652,7 +2946,7 @@ export function createSessionConfinement(
     } catch {
       return unavailable('current-project-git-unverified');
     }
-    const admitted = [...versions].filter(([, version]) => version === checked.version);
+    const admitted = versions.filter(([, version]) => version === checked.version);
     if (admitted.length !== 1) return unavailable('node-launch-unverified');
     currentProfile = {
       executable: selected,
@@ -2813,9 +3107,11 @@ export function createSessionConfinement(
     if (
       nodeTestQualified &&
       options.nodeTestOptIn === true &&
-      (await probeManagedNode(work, found, workspace, await realpath(process.execPath), [
-        process.versions.node,
-      ])) === undefined
+      (
+        await probeManagedNode(work, found, workspace, await realpath(process.execPath), [
+          process.versions.node,
+        ])
+      ).kind !== 'verified'
     )
       return unavailable('node-launch-unverified');
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
@@ -2842,15 +3138,27 @@ export function createSessionConfinement(
   }
 
   function peek(): ConfinementState | undefined {
-    if (state === undefined) return undefined;
-    let result = state;
+    const stop = projectStop();
+    const initial = stop === undefined ? state : unavailable(stop);
+    if (initial === undefined) return undefined;
+    let result = initial;
     if (result.kind === 'active' && failedBackends.has(result.mechanism))
       result = unavailable('start-failed');
     if (result.kind === 'active' && result.currentProject === true) {
       const current = live?.status();
       if (current?.kind !== 'granted' || current.revision !== currentProfile?.revision)
         result = unavailable('current-project-grant-changed');
+      else if (gitRead?.peek()?.kind !== 'active')
+        result = unavailable('current-project-git-unverified');
     }
+    if (
+      result.kind === 'unavailable' &&
+      live &&
+      inspectedProjectSettings !== undefined &&
+      !refreshBlocked() &&
+      projectSettingsStamp(live.status()) !== inspectedProjectSettings
+    )
+      result = unavailable('current-project-grant-changed');
     return live?.requiresConfinement() === true
       ? { ...result, currentProjectRequired: true }
       : result;
@@ -2860,12 +3168,9 @@ export function createSessionConfinement(
     if (closed) return Promise.resolve(unavailable('start-failed'));
     if (live !== undefined && inspectedProjectSettings !== undefined && state !== undefined) {
       const latest = live.status();
-      if (
-        latest.kind === 'granted' &&
-        projectSettingsStamp(latest) !== inspectedProjectSettings &&
-        state.kind !== 'off' &&
-        !(state.kind === 'unavailable' && state.reason === 'start-failed')
-      ) {
+      if (projectSettingsStamp(latest) !== inspectedProjectSettings && !refreshBlocked()) {
+        // A timed-out inspection may still be retiring its processes and view.
+        if (state.kind === 'unavailable' && state.reason === 'probe-failed') return refresh();
         // A new grant or runtime selection can come from another invocation.
         // The prepared launch still retains its original revision independently.
         state = undefined;
@@ -2877,7 +3182,7 @@ export function createSessionConfinement(
     const previous = peek();
     if (previous !== undefined) return Promise.resolve(previous);
     if (detection !== undefined) return detection;
-    const platform = unavailablePlatform(candidateMechanisms);
+    const platform = unavailablePlatform(candidateMechanisms, live !== undefined);
     if (platform !== undefined) {
       state = unavailable(platform);
       return Promise.resolve(peek() ?? state);
@@ -2886,6 +3191,7 @@ export function createSessionConfinement(
     // lease. Ordinary platform detection keeps its existing budget.
     const budgetMs = options.managedMacos === undefined ? 3_000 : 8_000;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    setup = undefined;
     inspection = inspect(performance.now() + budgetMs).catch(() => unavailable('probe-failed'));
     detection = Promise.race([
       inspection,
@@ -2905,7 +3211,55 @@ export function createSessionConfinement(
   const detect = (signal?: AbortSignalLike): Promise<ConfinementState> =>
     awaitConfinementCheck(detectShared, signal);
 
+  function refreshBlocked(): boolean {
+    return (
+      closed ||
+      projectStop() !== undefined ||
+      state?.kind === 'off' ||
+      (state?.kind === 'unavailable' &&
+        (state.reason === 'start-failed' ||
+          state.reason === 'workspace-protection' ||
+          state.reason === 'linux-workspace-output')) ||
+      (backend !== undefined && failedBackends.has(backend.mechanism))
+    );
+  }
+  let refreshing: Promise<ConfinementState> | undefined;
+  function refresh(): Promise<ConfinementState> {
+    if (refreshBlocked()) return detect().then(present);
+    if (refreshing !== undefined) return refreshing;
+    refreshing = (async () => {
+      // After a timeout the inspection still owns its resources. Never allow
+      // it to race a new inspection or undo a stop recorded during the wait.
+      const pending = inspection;
+      const joined = Promise.all([pending, detection]);
+      if (live === undefined) await joined;
+      else {
+        const settled = await awaitConfinementCheck(() => joined, AbortSignal.timeout(3_000)).catch(
+          () => undefined,
+        );
+        if (settled === undefined)
+          return live.requiresConfinement()
+            ? { ...unavailable('probe-failed'), currentProjectRequired: true as const }
+            : unavailable('probe-failed');
+      }
+      if (refreshBlocked() || pending !== inspection) return detect();
+      if (candidate !== undefined) verifiedBackends.delete(backendKey(candidate));
+      state = undefined;
+      detection = undefined;
+      currentProfile = undefined;
+      inspectedProjectSettings = undefined;
+      return detect();
+    })()
+      .then(present)
+      .finally(() => {
+        refreshing = undefined;
+      });
+    return refreshing;
+  }
+
   function stopped(reason: StoppedReason): void {
+    if (live && options.currentProjectObservation)
+      projectStops.set(options.currentProjectObservation, reason);
     if (state?.kind === 'unavailable' && state.reason === reason) return;
     state = unavailable(reason);
     try {
@@ -2915,13 +3269,58 @@ export function createSessionConfinement(
     }
   }
 
+  let offlineReader: ReturnType<typeof createNodeFsCapability> | undefined;
+  const offline =
+    options.currentProject && options.home && options.commandIsolation
+      ? offlineProfile({
+          workspace: options.workspace,
+          home: options.home,
+          interactive: options.offlineFs !== undefined,
+          preparePackages: options.commandIsolation !== 'standard',
+          observation: options.currentProjectObservation,
+          fs:
+            options.offlineFs ??
+            (() =>
+              (offlineReader ??= createNodeFsCapability({
+                workspaceDir: options.workspace,
+                tier: 'sandboxed',
+                operatorHomeDir: configuredHome,
+                readOnly: true,
+              }))),
+          extraInstructions: () => [
+            ...(options.extraInstructionPaths ?? []),
+            ...(options.discoveredInstructionPaths?.() ?? []),
+          ],
+        })
+      : undefined;
+  const present = (value: ConfinementState): ConfinementState =>
+    options.commandIsolation === undefined
+      ? value
+      : {
+          ...value,
+          commandIsolation: options.commandIsolation,
+          nodeRequested: options.nodeTestOptIn === true,
+          ...(offline && options.commandIsolation !== 'standard'
+            ? { offlineTools: offline.state() }
+            : {}),
+        };
   return {
-    detect,
+    ...(offline ? { offline } : {}),
+    detect: (signal) => detect(signal).then(present),
     ...(gitRead === undefined ? {} : { gitRead }),
     ...(live === undefined
       ? {}
       : {
           currentProject: live,
+          projectTestRuntime(major: '22' | '24') {
+            const ready = peek();
+            return ready?.kind === 'active' &&
+              ready.currentProject &&
+              currentProfile?.versions.has(major)
+              ? currentProfile.executable
+              : undefined;
+          },
+          nodeSetup,
           async requiresCurrentProjectConfinement() {
             await preparePermissionState();
             return live.requiresConfinement();
@@ -2955,26 +3354,12 @@ export function createSessionConfinement(
         return false;
       }
     },
-    refresh: async () => {
-      if (
-        closed ||
-        state?.kind === 'off' ||
-        (state?.kind === 'unavailable' &&
-          (state.reason === 'start-failed' ||
-            state.reason === 'workspace-protection' ||
-            state.reason === 'linux-workspace-output')) ||
-        (backend !== undefined && failedBackends.has(backend.mechanism))
-      )
-        return detect();
-      await Promise.all([inspection, detection]);
-      if (closed) return detect();
-      if (candidate !== undefined) verifiedBackends.delete(backendKey(candidate));
-      state = undefined;
-      detection = undefined;
-      return detect();
-    },
+    refresh,
     /* Cached reads never start a subprocess. */
-    peek,
+    peek: () => {
+      const value = peek();
+      return value && present(value);
+    },
     wrap: async (command, signal, deadline) => {
       const ready = peek();
       if (closed || ready?.kind !== 'active' || workspace === undefined || backend === undefined)
@@ -3238,7 +3623,9 @@ export function createSessionConfinement(
     outcomeUnverified: () => stopped('start-failed'),
     close: async () => {
       closed = true;
-      await Promise.all([inspection, gitInspection]);
+      stopSetup.abort();
+      offline?.close();
+      await Promise.all([inspection, gitInspection, setupTail]);
       await Promise.allSettled([
         ...macChecks,
         ...linuxRuntimes.values(),

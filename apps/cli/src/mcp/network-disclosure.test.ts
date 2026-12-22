@@ -51,3 +51,21 @@ it.each([
 ])('rejects unusable server reply %#', (result) => {
   expect(readGuidedReply(result).kind).toBe('No usable response');
 });
+
+it.each([
+  [{ isError: true, content: [{ type: 'text', text: 'PRIVATE_ERROR' }] }, 'Search service error'],
+  [{ isError: false, content: [] }, 'Empty response'],
+  [{ isError: false, content: [{ type: 'text', text: '  ' }] }, 'Empty response'],
+  [
+    { isError: false, content: [{ type: 'image', text: 'PRIVATE_ERROR' }] },
+    'Unsupported response format',
+  ],
+  [
+    { isError: false, content: [{ type: 'text', text: 'PRIVATE_ERROR\u202e' }] },
+    'Response could not be displayed safely',
+  ],
+] as const)('explains the failure without passing on server data %#', (input, reason) => {
+  const result = readGuidedReply(input);
+  expect(result).toMatchObject({ kind: 'No usable response', reason });
+  expect(JSON.stringify(result)).not.toContain('PRIVATE_ERROR');
+});

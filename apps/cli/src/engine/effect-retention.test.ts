@@ -11,7 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { sanitizeInline } from '../render/sanitize.js';
 import { captureIo } from '../test-support.js';
-import { reconcileResumedSessionEffects, sweepOneShotSessionEffects } from './effect-retention.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { closeQuietly } from '../process/close-quietly.js';
+import {
+  reconcileResumedSessionEffects,
+  sweepCommittedEffects,
+  sweepOneShotSessionEffects,
+} from './effect-retention.js';
 
 let client: DbClient;
 let count: number;
@@ -43,6 +49,38 @@ afterEach(() => {
   client.sqlite.close();
 });
 
+recordingCase(
+  'records retention and teardown warnings once despite failed notice delivery',
+  async () => {
+    const empty = createClient();
+    try {
+      await verifyRecording(
+        ['cleanup_failed', 'cleanup_failed', 'cleanup_failed', 'cleanup_failed'],
+        async () => {
+          const { io } = captureIo();
+          const broken = () => {
+            throw Error('PRIVATE_DETAIL');
+          };
+          const opts = {
+            db: empty.db,
+            sessionId: 's1',
+            io,
+            sanitize: sanitizeInline,
+            deliverNotice: broken,
+          };
+          await reconcileResumedSessionEffects({ ...opts, isActive: () => false });
+          closeQuietly(io, 'tool previews', () => {});
+          sweepCommittedEffects(io, empty.db, 'r');
+          sweepOneShotSessionEffects(io, empty.db, 's1');
+          await reconcileResumedSessionEffects(opts);
+          closeQuietly({ writeErr: broken }, 'tool previews', broken);
+        },
+      );
+    } finally {
+      empty.sqlite.close();
+    }
+  },
+);
 describe('active session disclosure before exact retention (ADR-0098)', () => {
   it.each(['synchronous throw', 'promise rejection'] as const)(
     'keeps audit evidence when the fallback diagnostic writer fails with %s',

@@ -194,6 +194,7 @@ describe.each([false, true])('actual workflow settlement ACK (refused=%s)', (ref
           undefined,
         );
         expect(heldSummary).toContain('1 usage pending');
+        expect(heldSummary).not.toContain(' tokens');
         expect(departure).toMatchObject({
           kind: 'closed',
           moneyDurability: refused ? 'uncertain' : 'durable',
@@ -207,7 +208,8 @@ describe.each([false, true])('actual workflow settlement ACK (refused=%s)', (ref
         if (refused) {
           const state = view.getSnapshot().state;
           expect(view.summaryText()).toContain('run failed');
-          expect(view.summaryText()).toContain('known; 1 usage pending');
+          expect(view.summaryText()).not.toContain(' tokens');
+          expect(view.summaryText()).toContain('1 usage pending');
           expect(view.summaryText()).not.toContain('free');
           expect(
             formatReportedCost(
@@ -215,7 +217,7 @@ describe.each([false, true])('actual workflow settlement ACK (refused=%s)', (ref
               state.usageCoverage,
               state.unpricedCalls,
             ),
-          ).toContain('known; 1 usage pending');
+          ).toContain('1 usage pending');
           expect(parseNdjson<RunEvent>(json.out()).at(-1)?.usageCoverage).toEqual(pending);
         }
         const settled = events.filter((event) => event.type === 'cost:attempt_settled');
@@ -244,6 +246,16 @@ describe.each([false, true])('actual workflow settlement ACK (refused=%s)', (ref
           expect(durable.at(-1)?.usageCoverage).toEqual(finalCoverage);
           expect(restored.getSnapshot().state.usageCoverage).toEqual(finalCoverage);
           expect(restored.summaryText().includes('1 usage pending')).toBe(refused);
+          if (!refused) {
+            const tokens = String(inputTokens) + ' tokens';
+            expect(view.summaryText()).toContain(tokens);
+            // SQLite excludes transient rows. The live reader cannot prove
+            // completeness across the resulting sequence gaps.
+            expect(restored.getSnapshot().state.gapDetected).toBe(true);
+            expect(restored.summaryText()).toContain(
+              String(inputTokens) + ' known tokens | incomplete',
+            );
+          }
         } finally {
           reopened.sqlite.close();
         }

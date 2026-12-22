@@ -5,6 +5,7 @@
 import type { SessionPage, SessionPageOptions, SessionPageRow } from '@relavium/db';
 import { describe, expect, it, vi } from 'vitest';
 
+import { createNativePicker, type NativePickerSnapshot } from '../render/tui/native-picker.js';
 import { createSessionPickerSource } from './session-picker.js';
 
 const NOW = Date.parse('2026-11-26T01:00:00.000Z');
@@ -26,6 +27,58 @@ const sourceOf = (listSessionPage: ListPage, assertAdmitting: () => void = () =>
   });
 
 describe('the session picker source pages in the cursor’s own direction', () => {
+  it('retains a renamed bookmark across a failed first refresh and demands a new choice on retry', async () => {
+    const list = vi
+      .fn<ListPage>(() => ({ sessions: [row('other')] }))
+      .mockImplementationOnce(() => {
+        throw new Error('busy');
+      });
+    const onChoose = vi.fn();
+    const states: NativePickerSnapshot[] = [];
+    const picker = createNativePicker({
+      message: 'Resume a session',
+      signal: new AbortController().signal,
+      onChoose,
+      onAction: vi.fn(),
+      onChange: (state) => states.push(state),
+      onFailure: vi.fn(),
+      initialQuery: 'Session',
+      load: createSessionPickerSource({
+        store: { listSessionPage: list },
+        cwd: '/w/project',
+        now: () => NOW,
+        assertAdmitting: () => {},
+        runRead: (operation) => operation(),
+        memory: {
+          current: {
+            query: 'Session',
+            allDirectories: false,
+            page: 1,
+            row: row('renamed'),
+            index: 0,
+          },
+          notice: 'Chat renamed.',
+        },
+      }),
+    });
+    picker.start();
+    await picker.whenSettled();
+    expect(states.at(-1)?.retryable).toBe(true);
+    picker.input('', { return: true });
+    await picker.whenSettled();
+    expect(states.at(-1)?.selected).toBe(-1);
+    expect(states.at(-1)?.notice).toContain('Chat renamed.');
+    picker.input('', { return: true });
+    picker.input('x', { ctrl: true });
+    await picker.whenSettled();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(onChoose).not.toHaveBeenCalled();
+    picker.input('', { downArrow: true });
+    picker.input('', { return: true });
+    await picker.whenSettled();
+    expect(onChoose).toHaveBeenCalledWith('other');
+  });
+
   it('the next page is read forward from the page’s own cursor and the previous page backward from its', async () => {
     const next = { updatedAt: '2026-11-25T00:00:00.000Z', id: 'n' };
     const previous = { updatedAt: '2026-11-27T00:00:00.000Z', id: 'p' };

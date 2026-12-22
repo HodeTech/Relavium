@@ -19,7 +19,6 @@ import type { AgentsPort } from '../../home/agents-port.js';
 import type { HomeSnapshot } from '../../home/home-store.js';
 import type { HomePopupKind, HomePopupsPort } from '../../popups/home-port.js';
 import {
-  ATTACHMENTS_CLEARED,
   createHomeController,
   type HomeChatSession,
   type HomeControllerDeps,
@@ -101,6 +100,7 @@ interface RigOptions {
   /** Reads answered by hand (`reads`), instead of at once with {@link CONTENT}. */
   readonly manualReads?: boolean;
   readonly read?: MentionReader['read'];
+  readonly hostedRuns?: HomeControllerDeps['hostedRuns'];
   readonly startChat?: HomeControllerDeps['startChat'];
 }
 
@@ -148,6 +148,7 @@ function rig(options: RigOptions = {}) {
   let clock = 10_000;
   const c = createHomeController({
     startChat,
+    ...(options.hostedRuns ? { hostedRuns: options.hostedRuns, schedule: () => () => {} } : {}),
     homeStore: { read: () => options.snapshot ?? EMPTY },
     onExit,
     onError: (cause) => {
@@ -273,6 +274,26 @@ describe('a chosen file is queued exactly as in a chat', () => {
     expect(r.sources.at(-1)).toBeUndefined();
   });
 
+  it.each(['erase', 'submit whitespace'])(
+    'drops a delayed file if the draft is cleared before the next one (%s)',
+    async (route) => {
+      const r = rig({ manualReads: true });
+      r.type(route === 'erase' ? 'first ' : ' ');
+      await openPicker(r);
+      r.c.handleKey('', DOWN);
+      r.c.handleKey('', route === 'erase' ? ENTER : { tab: true });
+      expect(r.pending).toHaveLength(1);
+      if (route === 'erase') r.c.handleKey('u', { ctrl: true });
+      else r.c.handleKey('', ENTER);
+      expect(r.c.getSnapshot().input.text).toBe('');
+      r.type('second ');
+      r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+      await settle();
+      expect(r.c.getSnapshot().input.text).toBe('second ');
+      expect(r.c.getSnapshot().attachments).toHaveLength(0);
+    },
+  );
+
   it('withholds a picked filename inserted inside a word after an asynchronous read', async () => {
     const r = rig({ manualReads: true });
     r.type('Daily preference ');
@@ -315,7 +336,14 @@ describe('a chosen file is queued exactly as in a chat', () => {
       expect(r.sent.at(-1)?.display).toContain(
         at === 'start' ? '@notes.md notes.md' : 'notes.md @notes.md',
       );
-      expect(r.sources.at(-1)).toBeUndefined();
+      // Routing retains only the surviving prose. Neither marker can be
+      // attributed to a trusted edit, so no evidence crosses either boundary.
+      expect(r.sources.at(-1)).toEqual({
+        text: '',
+        noteEligible: false,
+        reviewerEligible: false,
+        intentText: 'notes.md',
+      });
     },
   );
 
@@ -492,13 +520,48 @@ describe('the landing’s send carries them into the FIRST message, by the chat�
 });
 
 describe('the attachments go with the draft', () => {
-  it('Esc on the landing drops them (the chat’s clear) and says so once; the draft stays', async () => {
+  it('Esc on the landing reviews the draft with its attachments and lets the person keep both', async () => {
     const r = rig();
     await pickNotes(r);
+    const before = r.c.getSnapshot();
     r.c.handleKey('', ESC);
-    expect(r.c.getSnapshot().attachments).toEqual([]);
+    expect(r.c.discard.getSnapshot()?.question).toBe('Discard this draft and 1 attachment?');
+    r.c.handleKey('', ESC);
+    expect(r.c.getSnapshot().input).toBe(before.input);
+    expect(r.c.getSnapshot().attachments).toBe(before.attachments);
+    expect(r.announce).not.toHaveBeenCalled();
+  });
+
+  it('claims an empty Enter until its pending Tab selection can be reviewed', async () => {
+    const r = rig({ manualReads: true });
+    await openPicker(r);
+    r.c.handleKey('', DOWN);
+    r.c.handleKey('', { tab: true });
+    r.c.handleKey('', ENTER);
+    r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+    await settle();
+    r.advance(250);
+    r.c.handleKey('', ENTER);
+    await settle();
+    expect(r.startChat).not.toHaveBeenCalled();
     expect(r.c.getSnapshot().input.text).toBe('@notes.md ');
-    expect(r.announce).toHaveBeenCalledExactlyOnceWith(ATTACHMENTS_CLEARED);
+    expect(r.c.getSnapshot().attachments).toHaveLength(1);
+    r.c.handleKey('', { return: true, eventType: 'press' });
+    await until(() => r.sent.length > 0);
+    expect(r.sent[0]?.line).toContain(CONTENT);
+  });
+
+  it('disarms the empty landing when a pending file arrives between interrupts', async () => {
+    const r = rig({ manualReads: true });
+    await pickNotes(r);
+    r.c.handleKey('c', CTRL);
+    expect(r.c.getSnapshot().interruptArmed).toBe(true);
+    r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+    await settle();
+    expect(r.c.getSnapshot().interruptArmed).toBe(false);
+    r.c.handleKey('c', CTRL);
+    expect(r.onExit).not.toHaveBeenCalled();
+    expect(r.c.discard.getSnapshot()?.question).toBe('Discard this draft and 1 attachment?');
   });
 
   it('the second Ctrl+C leaves the Home, and a read on its way lands nowhere', async () => {
@@ -523,6 +586,158 @@ describe('the attachments go with the draft', () => {
     r.c.handleKey('', ENTER);
     expect(r.c.getSnapshot().attachments).toEqual([]);
   });
+
+  it.each(['command', 'path'])(
+    'keeps a file that finishes in the palette before a %s can replace its marker',
+    async (route) => {
+      const r = rig({ manualReads: true });
+      await openPicker(r);
+      r.c.handleKey('', DOWN);
+      r.c.handleKey('', { tab: true });
+      r.c.handleKey('/', {});
+      if (route === 'command') r.type('agents');
+      r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+      await settle();
+      if (route === 'path') r.c.handlePaste('/tmp/example.txt');
+      else r.c.handleKey('', ENTER);
+      r.c.handleKey('', ENTER);
+      expect(r.startChat).not.toHaveBeenCalled();
+      expect(r.c.getSnapshot().input.text).toBe('@notes.md ');
+      expect(r.c.getSnapshot().attachments).toHaveLength(1);
+    },
+  );
+
+  it.each(['arrived', 'pending'])(
+    'keeps a disabled row’s Enter on the palette with an %s file',
+    async (when) => {
+      const r = rig({ manualReads: true });
+      await openPicker(r);
+      r.c.handleKey('', DOWN);
+      r.c.handleKey('', { tab: true });
+      r.c.handleKey('/', {});
+      r.type('clear');
+      const finish = async () => {
+        r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+        await settle();
+      };
+      if (when === 'arrived') await finish();
+      r.c.handleKey('', ENTER);
+      expect(r.c.getSnapshot().palette).toBeDefined();
+      r.c.handleKey('', { escape: true });
+      if (when === 'pending') await finish();
+      r.c.handleKey('', ENTER);
+      expect(r.startChat).not.toHaveBeenCalled();
+      expect(r.c.getSnapshot().input.text).toBe('@notes.md ');
+      expect(r.c.getSnapshot().attachments).toHaveLength(1);
+      r.c.handleKey('', { return: true, eventType: 'press' });
+      expect(r.startChat).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('retires the loading exit confirmation when a failed agent returns the same Home files', async () => {
+    const build = deferred<HomeChatSession>();
+    const cancel = vi.fn(() => true);
+    const r = rig({
+      manualReads: true,
+      startChat: () => build.promise,
+      hostedRuns: {
+        snapshot: () => ({
+          launching: false,
+          active: { leg: 'start', runId: 'run-1', cancelling: false },
+          last: undefined,
+        }),
+        cancel,
+        close: async () => {},
+      },
+    });
+    await openPicker(r);
+    r.c.handleKey('', DOWN);
+    r.c.handleKey('', { tab: true });
+    r.c.handleKey('/', {});
+    r.type('agents');
+    r.c.handleKey('', ENTER);
+    const agents = r.popups[0]?.port.agents;
+    const listed = agents?.read();
+    const path = listed?.pathOf(0);
+    const definition = listed?.definitionOf(0);
+    if (agents === undefined || path === undefined || definition === undefined)
+      throw new Error('missing agent');
+    r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+    await settle();
+    agents.chat({ path, listed: definition });
+    r.c.handleKey('c', { ctrl: true });
+    expect(r.c.getSnapshot().exitGuard).toBe('confirm');
+    build.reject(new Error('cancelled'));
+    await settle();
+    expect(r.c.getSnapshot().mode).toBe('home');
+    expect(r.c.getSnapshot().input.text).toBe('@notes.md ');
+    expect(r.c.getSnapshot().attachments).toHaveLength(1);
+    expect(r.c.getSnapshot().exitGuard).toBeUndefined();
+    r.c.handleKey('y', { ctrl: true, eventType: 'press' });
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it.each(['choosing', 'loading'])(
+    'keeps and counts a file that finishes while %s an agent on the Home draft',
+    async (when) => {
+      let finish = (): void => undefined;
+      const held = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      let stopped = false;
+      const r = rig({
+        manualReads: true,
+        startChat: () =>
+          held.then(() => ({
+            store: createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND),
+            sessionId: 'agent',
+            processLine: (line) => {
+              stopped = line === '/exit';
+              return Promise.resolve();
+            },
+            shouldStop: () => stopped,
+            stopReason: () => 'exit',
+            teardown: () => Promise.resolve(),
+          })),
+      });
+      await openPicker(r);
+      r.c.handleKey('', DOWN);
+      r.c.handleKey('', { tab: true });
+      expect(r.pending).toHaveLength(1);
+      r.c.handleKey('/', {});
+      r.type('agents');
+      r.c.handleKey('', ENTER);
+      const agents = r.popups[0]?.port.agents;
+      const listed = agents?.read();
+      const path = listed?.pathOf(0);
+      const definition = listed?.definitionOf(0);
+      if (agents === undefined || path === undefined || definition === undefined)
+        throw new Error('missing agent');
+      if (when === 'loading') {
+        agents.chat({ path, listed: definition });
+        expect(r.c.getSnapshot().startupRecovery).toMatchObject({ drafts: 0, reading: 1 });
+      }
+      r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+      await settle();
+      if (when === 'choosing') {
+        expect(r.c.getSnapshot().attachments).toHaveLength(1);
+        agents.chat({ path, listed: definition });
+      }
+      expect(r.c.getSnapshot().mode).toBe('loading');
+      expect(r.c.getSnapshot().startupRecovery).toMatchObject({ drafts: 1, messages: 0, files: 1 });
+      finish();
+      await settle();
+      expect(r.c.getSnapshot().mode).toBe('chat');
+      expect(r.c.getSnapshot().input.text).toBe('');
+      expect(r.c.getSnapshot().attachments).toEqual([]);
+      r.c.handlePaste('/exit');
+      r.c.handleKey('', ENTER);
+      await until(() => r.c.getSnapshot().mode === 'home');
+      expect(r.c.getSnapshot().mode).toBe('home');
+      expect(r.c.getSnapshot().input.text).toBe('@notes.md ');
+      expect(r.c.getSnapshot().attachments).toHaveLength(1);
+    },
+  );
 
   it('a chat the draft did not start (an agent’s, chosen from its detail) begins with nothing pending', async () => {
     const r = rig();
@@ -687,17 +902,14 @@ describe.each(['the landing', 'the chat in front'] as const)(
       expect(await sentLine(r)).toContain(CONTENT);
     });
 
-    it('the first Ctrl+C: a draft it clears (in a chat) takes its files along; a draft it keeps (the landing arms the exit) keeps them', async () => {
+    it('the first Ctrl+C reviews the draft with its files and arms nothing', async () => {
       const r = await begin();
       await pickNotes(r);
       r.c.handleKey('c', CTRL);
-      if (where === 'the chat in front') {
-        expect(r.c.getSnapshot().input.text).toBe('');
-        expect(r.c.getSnapshot().attachments).toEqual([]);
-      } else {
-        expect(r.c.getSnapshot().input.text).toBe('@notes.md ');
-        expect(r.c.getSnapshot().attachments).toHaveLength(1);
-      }
+      expect(r.c.discard.getSnapshot()?.question).toBe('Discard this draft and 1 attachment?');
+      expect(r.c.getSnapshot().interruptArmed).toBe(false);
+      expect(r.c.getSnapshot().input.text).toBe('@notes.md ');
+      expect(r.c.getSnapshot().attachments).toHaveLength(1);
     });
   },
 );
@@ -723,6 +935,45 @@ describe.each(['the landing', 'the chat in front'] as const)(
       if (where === 'the chat in front') await inChat(r);
       return r;
     };
+
+    it('keeps directory Enter out of the draft after the picker closes', async () => {
+      const r = await begin();
+      const chats = r.startChat.mock.calls.length;
+      r.type('private ');
+      await openPicker(r);
+      r.c.handleKey('', ENTER);
+      await settle();
+      expect(r.c.getSnapshot().mention?.dir).toBe('src');
+      r.c.handleKey('', { escape: true });
+      r.c.handleKey('', ENTER);
+      await settle();
+      expect(r.startChat).toHaveBeenCalledTimes(chats);
+      expect(r.c.getSnapshot().input.text).toBe('private @');
+    });
+
+    it.each(['loading', 'no match'])(
+      'keeps the restored filter and previous attachment on held Enter (%s)',
+      async (route) => {
+        const r = await begin();
+        const chats = r.startChat.mock.calls.length;
+        await pickNotes(r);
+        r.type('private draft @');
+        if (route === 'no match') await settle();
+        r.type('zzz');
+        r.c.handleKey('', ENTER);
+        await settle();
+        r.advance(300);
+        r.c.handleKey('', ENTER);
+        await settle();
+        expect(r.startChat).toHaveBeenCalledTimes(chats);
+        expect(r.sent).toEqual([]);
+        expect(r.c.getSnapshot().input.text).toBe('@notes.md private draft @zzz');
+        expect(r.c.getSnapshot().attachments).toHaveLength(1);
+        r.c.handleKey('', { return: true, eventType: 'press' });
+        await until(() => r.sent.length > 0);
+        expect(r.sent[0]?.line).toContain(CONTENT);
+      },
+    );
 
     it.each(HELD_GRID)(
       'first repeat after %i ms, then every %i ms, for twice the lockout: one file chosen, nothing sent, no chat started',

@@ -1,23 +1,16 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import { Box } from 'ink';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import type { ReactElement } from 'react';
 
 import { sanitizeInline } from '../sanitize.js';
 import { screenText } from './screen-text.js';
 import { Emph } from './emphasis-view.js';
 import { reverseSearchMatchText, type ReverseSearchState } from './input-history.js';
-import { exitKey, legend } from './legend.js';
-import { colorProps, dimProps } from './projection.js';
+import { DecisionLegend } from './decision-legend.js';
+import { pickerLegend } from './legend-row.js';
+import { colorProps } from './projection.js';
 import { clipPieces } from './sheet-frame.js';
-
-/** The hint under the search line: `Esc` leaves the search, and the draft it replaced is as it was (ADR-0145 §2, close). */
-const SEARCH_LEGEND = legend(
-  [
-    { keys: 'Ctrl+R', verb: 'older' },
-    { keys: 'Enter', verb: 'accept' },
-  ],
-  exitKey.close(),
-);
 
 /**
  * A stored line (the query and the recalled history line) as the screen draws it: the inline sanitiser, then the screen's filter (unit 9, review round
@@ -43,25 +36,39 @@ export function ReverseSearchView(
   }>,
 ): ReactElement {
   const { state, entries, color } = props;
+  const plain = usePlainGlyphs(color);
   const match = reverseSearchMatchText(entries, state);
   const failed = state.query.length > 0 && match === undefined;
+  const searchMatch = () => {
+    if (match === undefined) return '';
+    return ` ${plain ? '->' : '→'} ${screenName(match)}`;
+  };
   const pieces = [
     failed ? '(failed reverse-i-search) ' : '(reverse-i-search) ',
     screenName(state.query),
-    match === undefined ? '' : ` → ${screenName(match)}`,
+    searchMatch(),
   ];
   const [lead = '', query = '', found = ''] =
     props.columns === undefined ? pieces : clipPieces(pieces, Math.max(1, props.columns));
   return (
     <Box flexDirection="column" flexShrink={0} marginTop={1}>
-      <Text {...colorProps(color, failed ? 'yellow' : 'cyan')} wrap="truncate-end">
+      <Text
+        {...colorProps(color, failed ? ROLE_COLOUR.attention : ROLE_COLOUR.accent)}
+        wrap="truncate-end"
+      >
         {lead}
         <Emph kinds="bold">{query}</Emph>
-        {found !== '' && <Text {...dimProps(color)}>{found}</Text>}
+        {found !== '' && <Text>{found}</Text>}
       </Text>
-      <Text {...dimProps(color)} wrap="truncate-end">
-        {SEARCH_LEGEND}
-      </Text>
+      <DecisionLegend
+        color={color}
+        row={pickerLegend(
+          { keys: 'Ctrl+R', verb: 'older' },
+          { keys: 'Enter', verb: 'accept' },
+          props.columns,
+          plain,
+        )}
+      />
     </Box>
   );
 }

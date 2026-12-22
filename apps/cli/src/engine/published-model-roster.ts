@@ -50,6 +50,7 @@ import { CatalogWireError } from './signed-catalog/wire-json.js';
 
 type PublishedModel = NonNullable<ProviderDefinitionV1['models']>[number];
 type PublishedTariff = {
+  readonly schedule?: import('../providers/route-spending.js').ReviewedModelPrice['schedule'];
   readonly label: string;
   readonly unit: string;
   readonly effectiveFrom: string;
@@ -181,7 +182,16 @@ export function readPublishedModelRoster(
         if (route === undefined) return undefined;
         const deployment = catalogDeploymentId(definition.id, routeId, model.id);
         if (!selected.hasRoute(route.routeKey, deployment)) return undefined;
-        const effective = store.price(active.manifest.channel, deployment, route.routeKey, now);
+        let effective: ReturnType<typeof store.price>;
+        try {
+          effective = store.price(active.manifest.channel, deployment, route.routeKey, now);
+        } catch (cause) {
+          // Price projection runs later, outside the roster read transaction.
+          // Never substitute an unverified price or discard an otherwise valid model.
+          if (cause instanceof SignedCatalogStateError || isOwnedStorageFailure(cause))
+            return undefined;
+          throw cause;
+        }
         if (
           effective === undefined ||
           effective.manifestSha256 !== active.manifest.manifestSha256 ||
@@ -199,6 +209,12 @@ export function readPublishedModelRoster(
               ? `${input.amount} / ${output.amount} ${rate.unit} per 1M · signed catalog`
               : `${rate.unit} schedule · signed catalog`,
           unit: rate.unit,
+          schedule: {
+            unit: rate.unit,
+            rates: rate.rates,
+            contextTiers: rate.contextTiers,
+            ...(rate.timeRules?.length ? { timeRules: rate.timeRules } : {}),
+          },
           effectiveFrom: rate.effectiveFrom,
         };
       },
@@ -305,13 +321,12 @@ export function nativeApiFacts(
 }
 
 /** The native selector cannot bind a named route or change the adapter's protocol. */
-function nativePriceMatches(
+function matchesNativeEndpoint(
   definition: ProviderDefinitionV1,
-  model: PublishedModel,
   provider: BuiltInLlmProviderId,
   endpoint: string | undefined,
 ): boolean {
-  if (endpoint === undefined || (model.route ?? 'default') !== 'default') return false;
+  if (endpoint === undefined) return false;
   const route = prepareProviderRouteReview(definition, 'default');
   const wire = NATIVE_WIRE[provider];
   if (
@@ -327,6 +342,20 @@ function nativePriceMatches(
     published.pathname.replace(/\/$/u, '') === base.pathname.replace(/\/$/u, '') + wire.path
   );
 }
+
+// Display only. relavium-catalog at 3d7f957a95da8d5403afcacb0d353d2a87e530c4,
+// curation/models/anthropic/{id}.toml and each limits.context_evidence_ref,
+// dated 2026-12-17. Remove as signed setup supplies the missing facts.
+const anthropicMillionTokenReferences = new Set([
+  'claude-fable-5',
+  'claude-fable-5-1',
+  'claude-fable-5-2',
+  'claude-haiku-5-5',
+  'claude-opus-5',
+  'claude-opus-5-5',
+  'claude-sonnet-5',
+  'claude-sonnet-5-5',
+]);
 
 /** Project published model facts. The native cache can confirm an ID was seen, but has no complete account marker. */
 export function projectPublishedBuiltInModels(
@@ -352,6 +381,7 @@ export function projectPublishedBuiltInModels(
     if (!isBuiltInLlmProviderId(provider)) continue;
     const keyed = input.keyedProviders?.has(provider) ?? true;
     const endpoint = input.endpointBaseIdentity?.(provider);
+    const matchesEndpoint = matchesNativeEndpoint(definition, provider, endpoint);
     if (provider === 'anthropic' && input.presentation === 'picker' && endpoint !== undefined)
       collapsePins = true;
     const seen = new Set<string>();
@@ -370,7 +400,7 @@ export function projectPublishedBuiltInModels(
       seen.add(id);
       const price = input.prices?.get(id);
       const override = price?.provider === provider ? price : undefined;
-      const exactNativeRoute = nativePriceMatches(definition, model, provider, endpoint);
+      const exactNativeRoute = matchesEndpoint && (model.route ?? 'default') === 'default';
       const tariff =
         override === undefined && input.roster.tariff !== undefined && exactNativeRoute
           ? input.roster.tariff(definition, model)
@@ -434,16 +464,34 @@ export function projectPublishedBuiltInModels(
         model.limits?.context_tokens === undefined ? undefined : decision.limits.context;
       const output =
         model.limits?.max_output_tokens === undefined ? undefined : decision.limits.output;
+      // A coincidentally equal native ceiling does not verify a named deployment.
+      const verifiedWindow = exactNativeRoute;
       entries.push({
         modelId: id,
         provider,
         ...native,
         catalogRouteId: model.route ?? 'default',
+        ...(input.presentation === 'picker' && !verifiedWindow
+          ? { unverifiedWindow: true as const }
+          : {}),
+        ...(input.presentation === 'picker' &&
+        provider === 'anthropic' &&
+        exactNativeRoute &&
+        model.limits?.context_tokens === undefined &&
+        anthropicMillionTokenReferences.has(id)
+          ? { catalogContextReference: 1_000_000 }
+          : {}),
         displayName: sanitizeUntrustedInline(model.name ?? id),
         ...(context === undefined ? {} : { contextWindowTokens: context }),
         ...(output === undefined ? {} : { maxOutputTokens: output }),
         ...(override === undefined
           ? {
+              ...(tariff
+                ? {
+                    verifiedUsd: tariff.unit === 'USD',
+                    ...(tariff.schedule ? { schedule: tariff.schedule } : {}),
+                  }
+                : {}),
               effectiveRateLabel: tariff?.label ?? 'No verified catalog tariff for this connection',
             }
           : { pricing: override }),

@@ -47,7 +47,9 @@ the copied, pinned source graph. A stale later declaration therefore stops the
 whole selection without completing earlier mechanisms; mutation-time exact checks
 remain in place as a second integrity check.
 
-Each phase retains the existing 90-second joined process and 15-second case/hook
+The joined process has 90 seconds per phase, or 150 seconds for the native
+temporary-file cohort that launches 46 workers and the two live export controls
+that collect the full CLI chat suite. Each phase keeps 15-second case/hook
 bounds, one fork and a combined decoded-output limit of 8,388,608 UTF-16 code units.
 An owned Vitest setup hook checks each collected case's effective timeout and
 refuses `vi.setConfig` test/hook overrides above 15 seconds. A copied-source

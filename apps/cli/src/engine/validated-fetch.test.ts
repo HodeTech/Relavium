@@ -2,7 +2,7 @@ import { SafeEgressError, type EgressDeps, type HopRequest, type HopResponse } f
 import { createCustomOpenAiProvider, FallbackChain } from '@relavium/llm';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createValidatedFetch } from './validated-fetch.js';
+import { createValidatedFetch, isValidatedFetch } from './validated-fetch.js';
 
 /** An async-iterable body from fixed byte chunks (the live streaming shape connectValidated returns). */
 async function* bytes(chunks: readonly string[]): AsyncGenerator<Uint8Array> {
@@ -48,6 +48,12 @@ function fakeDeps(opts: {
 }
 
 describe('createValidatedFetch', () => {
+  it('limits deferred dispatch to the exact transport that checks it', () => {
+    const fetch = createValidatedFetch();
+    expect(isValidatedFetch(fetch)).toBe(true);
+    expect(isValidatedFetch((input, init) => fetch(input, init))).toBe(false);
+  });
+
   it.each([false, true])(
     'reports dispatch only after DNS permits the pinned connection (valid address=%s)',
     async (allowed) => {
@@ -81,6 +87,7 @@ describe('createValidatedFetch', () => {
       providerId: 'openai',
       // The official-host spelling still routes through the supplied host guard.
       baseURL: 'https://api.openai.com/v1/',
+      fetchChecksBeforeDispatch: true,
       fetch: createValidatedFetch(fakeDeps({ ips: ['10.0.0.1'], onConnect })),
     });
     const chain = new FallbackChain([{ provider, model: 'gpt-4o-mini', maxAttempts: 1 }], {

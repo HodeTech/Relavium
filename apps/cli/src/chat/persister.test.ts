@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { prepareOutputCapPlan } from '@relavium/llm';
 import { noInstructions } from '../instructions/options.js';
 import { DEFAULT_CHAT_MODEL } from './default-agent.js';
@@ -5,6 +6,7 @@ import type { PreEgressInfo, SessionStreamHandleEvent } from '@relavium/core';
 import { reconstructSessionState, unwrapUntrusted } from '@relavium/core';
 import type { StreamChunk } from '@relavium/llm';
 import {
+  createChatNameStore,
   createClient,
   createModelCatalogStore,
   createProviderStore,
@@ -18,6 +20,7 @@ import type { AgentSessionRecord, SessionContentPart, SessionMessage } from '@re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ResolvedChatConfig } from '../config/resolve.js';
+import { authoredChatName } from './session-title.js';
 import { buildDefaultChatAgent } from './default-agent.js';
 import { createSessionPersister, makeCatalogIdResolver } from './persister.js';
 import { buildChatSession, buildGovernorWiring, buildResumedChatSession } from './session-host.js';
@@ -148,6 +151,200 @@ describe('createSessionPersister', () => {
         [2, ''],
       ]);
       expect(persister.hasSavedTurns).toBe(true);
+      expect(listenerNotes).toEqual([]);
+    } finally {
+      built.session.cancel();
+      await built.whenHostSafeToClose();
+      persister.close();
+    }
+  });
+
+  it('retains typed worker evidence without persisting its live wrapper, title or reference', async () => {
+    const { built, persister } = await setup(
+      scriptedResolver([textTurn('report from LIVE_ID'), textTurn('received')]),
+    );
+    const scope = {
+      audience: 'a'.repeat(32),
+      reuse: 'live-parent',
+      retention: 'local',
+      export: 'omit',
+    } as const;
+    const excerpt = 'inert report';
+    const frame = {
+      source: 'worker-result',
+      assignment: 'b'.repeat(32),
+      revision: 1,
+      scope,
+      excerpt,
+      clipped: false,
+    } as const;
+    const evidence = {
+      type: 'session_evidence',
+      purpose: 'automatic',
+      version: 1,
+      frames: [frame],
+    } as const;
+    const binding = {
+      current: () => scope,
+      inert: (text: string) => text.replaceAll('LIVE_ID', '[worker]'),
+    };
+    try {
+      persister.start();
+      built.session.start();
+      const live = '[Delegated worker result] LIVE_ID ' + excerpt;
+      persister.beginUserTurn(live, 'Worker result', binding, { ...evidence, frames: [frame] });
+      await built.session.sendMessage(live);
+      const first = store.loadFull(built.sessionId);
+      expect(first?.messages.map((m) => m.content)).toEqual([
+        [evidence],
+        [
+          {
+            type: 'session_derivative',
+            version: 1,
+            purpose: 'answer',
+            scope,
+            body: 'report from [worker]',
+          },
+        ],
+      ]);
+      expect(first?.session.title).toBeUndefined();
+      const typed = '[Delegated worker result] I typed';
+      persister.beginUserTurn(
+        typed,
+        undefined,
+        binding,
+        undefined,
+        undefined,
+        authoredChatName([{ text: typed }]),
+      );
+      await built.session.sendMessage(typed);
+      const saved = store.loadFull(built.sessionId);
+      // The retained delivery fixed an ID seed. The later authored task supplies a display name only.
+      expect(saved?.session.title).toBeUndefined();
+      expect(
+        createChatNameStore(client.db).read(built.sessionId, built.context.workingDir)?.title,
+      ).toBe(typed);
+      expect(saved?.messages[2]?.content).toEqual([
+        { type: 'session_instruction', version: 1, instruction: typed },
+      ]);
+      expect(saved?.messages[3]?.content[0]).toMatchObject({
+        type: 'session_derivative',
+        body: 'received',
+      });
+      const rows = client.db.$client
+        .prepare('SELECT * FROM session_messages WHERE session_id = ? ORDER BY sequence_number')
+        .all(built.sessionId);
+      expect(JSON.stringify(rows)).not.toContain('LIVE_ID');
+      expect(rows[0]).toMatchObject({ content: null, user_display_text: 'Worker result' });
+      expect(listenerNotes).toEqual([]);
+    } finally {
+      built.session.cancel();
+      await built.whenHostSafeToClose();
+      persister.close();
+    }
+  });
+
+  it('persists a protected summary through the private binding while public consumers see the omission', async () => {
+    const { built, persister } = await setup(
+      scriptedResolver([textTurn('first'), textTurn('second'), textTurn('protected excerpt')]),
+    );
+    const live = built.liveEvidence;
+    if (!live) throw new Error('Expected a live host.');
+    const events: SessionStreamHandleEvent[] = [];
+    const off = built.handle.subscribe((event) => events.push(event));
+    try {
+      persister.start();
+      built.session.start();
+      live.protectLaunch();
+      const scope = live.current();
+      if (!scope) throw new Error('Missing scope.');
+      const input = {
+        type: 'session_evidence' as const,
+        version: 1 as const,
+        purpose: 'automatic' as const,
+        frames: [
+          {
+            source: 'worker-result' as const,
+            assignment: 'a'.repeat(32),
+            revision: 1,
+            scope,
+            excerpt: 'report',
+            clipped: false,
+          },
+        ],
+      };
+      persister.beginUserTurn('first', undefined, live, input);
+      await built.session.sendMessage('first', undefined, input);
+      persister.beginUserTurn('second', undefined, live);
+      await built.session.sendMessage('second');
+      const result = await built.session.compact();
+      expect(result).toMatchObject({
+        kind: 'compacted',
+        summary: '[Earlier evidence withheld. Do not assume its contents.]',
+      });
+      expect(JSON.stringify(events)).not.toContain('protected excerpt');
+      expect(live.retainedSummary()).toBeUndefined();
+      expect(store.loadMessages(built.sessionId).at(-1)?.content).toEqual([
+        {
+          type: 'session_derivative',
+          version: 1,
+          purpose: 'summary',
+          scope,
+          body: 'protected excerpt',
+        },
+      ]);
+      expect(listenerNotes).toEqual([]);
+    } finally {
+      off();
+      built.session.cancel();
+      await built.whenHostSafeToClose();
+      persister.close();
+    }
+  });
+
+  it('binds an attachment to its instruction and combines all frame restrictions before the write', async () => {
+    const { built, persister } = await setup(scriptedResolver([textTurn('answer')]));
+    const scope = {
+      audience: 'a'.repeat(32),
+      reuse: 'live-parent',
+      retention: 'local',
+      export: 'omit',
+    } as const;
+    const frame = {
+      source: 'worker-result',
+      assignment: 'c'.repeat(32),
+      revision: 1,
+      scope,
+      excerpt: 'bounded',
+      clipped: false,
+    } as const;
+    const stronger = { ...scope, export: 'refuse' } as const;
+    const evidence = {
+      type: 'session_evidence' as const,
+      purpose: 'attachment' as const,
+      version: 1 as const,
+      instruction: 'Compare',
+      frames: [frame, { ...frame, assignment: 'd'.repeat(32), scope: stronger }],
+    };
+    try {
+      persister.start();
+      built.session.start();
+      persister.beginUserTurn(
+        'combined wrapper',
+        'Compare',
+        { current: () => scope, inert: (value) => value },
+        evidence,
+        undefined,
+        authoredChatName([{ text: 'Compare' }]),
+      );
+      await built.session.sendMessage('combined wrapper');
+      const saved = store.loadFull(built.sessionId);
+      expect(saved?.session.title).toBe('Compare');
+      expect(saved?.messages[0]?.content).toEqual([evidence]);
+      expect(saved?.messages[1]?.content[0]).toMatchObject({
+        type: 'session_derivative',
+        scope: stronger,
+      });
       expect(listenerNotes).toEqual([]);
     } finally {
       built.session.cancel();
@@ -379,6 +576,25 @@ describe('createSessionPersister', () => {
     persister.close();
   });
 
+  recordingCase(
+    'records one failed durable turn while preserving the original failure latch',
+    async () => {
+      await verifyRecording(['persistence_failed'], async () => {
+        const { built, persister } = await setup(scriptedResolver([textTurn('PRIVATE_REPLY')]));
+        built.session.start();
+        persister.start();
+        const blocked = new Error('PRIVATE_DB_FAILURE');
+        vi.spyOn(store, 'writeTurn').mockImplementationOnce(() => {
+          throw blocked;
+        });
+        persister.beginUserTurn('PRIVATE_INPUT');
+        await built.session.sendMessage('PRIVATE_INPUT');
+        expect(persister.durabilityFailure).toBe(blocked);
+        expect(listenerNotes).toHaveLength(1);
+        expect(store.loadMessages('sess-1')).toHaveLength(0);
+      });
+    },
+  );
   /* --- #228: a failed turn write must leave NOTHING, not half a turn --- */
 
   it('SELF-ATTACHES to a real governor, so a commitment reaches the db with no manual wiring', async () => {
@@ -1097,9 +1313,23 @@ describe('createSessionPersister', () => {
     const { built, persister } = await setup(scriptedResolver([textTurn('a'), textTurn('b')]));
     persister.start();
     built.session.start();
-    persister.beginUserTurn('Plan the launch for next week');
+    persister.beginUserTurn(
+      'Plan the launch for next week',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      authoredChatName([{ text: 'Plan the launch for next week' }]),
+    );
     await built.session.sendMessage('Plan the launch for next week');
-    persister.beginUserTurn('and a follow-up question');
+    persister.beginUserTurn(
+      'and a follow-up question',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      authoredChatName([{ text: 'and a follow-up question' }]),
+    );
     await built.session.sendMessage('and a follow-up question');
 
     // The title is the (trimmed, ~40-char) FIRST message — the second turn must not re-title the session.
@@ -1172,14 +1402,28 @@ describe('createSessionPersister', () => {
     const { built, persister } = await setup(scriptedResolver([textTurn('kept-reply')]));
     persister.start();
     built.session.start();
-    persister.beginUserTurn('abort me');
+    persister.beginUserTurn(
+      'abort me',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      authoredChatName([{ text: 'abort me' }]),
+    );
     const p = built.session.sendMessage('abort me');
     built.session.abort(); // mid-turn abort (pre-egress → the turn settles 'aborted', no provider script used)
     await p;
     expect(store.loadFull('sess-1')?.messages).toHaveLength(0); // the aborted turn left no rows
 
     // pendingUserText was reset by the aborted turn, so the next successful turn persists cleanly.
-    persister.beginUserTurn('kept');
+    persister.beginUserTurn(
+      'kept',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      authoredChatName([{ text: 'kept' }]),
+    );
     await built.session.sendMessage('kept');
     const full = store.loadFull('sess-1');
     expect(full?.messages).toHaveLength(2); // ONLY the kept turn's user + assistant
@@ -1209,9 +1453,16 @@ describe('createSessionPersister', () => {
       const { built, persister } = await setup(scriptedResolver(toolThenFailure()));
       persister.start();
       built.session.start();
-      persister.beginUserTurn('read it', 'read it (display)');
+      const receipt = { saved: false };
+      persister.beginUserTurn('read it', 'read it (display)', undefined, undefined, receipt);
       await built.session.sendMessage('read it');
 
+      expect(receipt).toMatchObject({
+        saved: true,
+        earlier: false,
+        sessionId: 'sess-1',
+      });
+      expect(receipt).toHaveProperty('sequenceNumber');
       const full = store.loadFull('sess-1');
       expect(full?.messages.map((message) => message.role)).toEqual([
         'user',
@@ -1260,12 +1511,14 @@ describe('createSessionPersister', () => {
       vi.spyOn(store, 'writeTurn').mockImplementationOnce(() => {
         throw boom;
       });
-      persister.beginUserTurn('read it', 'read it (display)');
+      const receipt = { saved: false };
+      persister.beginUserTurn('read it', 'read it (display)', undefined, undefined, receipt);
       await built.session.sendMessage('read it');
       // All of the turn or none of it: not the user row, not the call/result pairs, not the interruption row, and
       // not the display text that would have ridden the same transaction.
       expect(store.loadMessages('sess-1')).toHaveLength(0);
       expect([...store.loadUserDisplayTexts('sess-1', [0])]).toEqual([]);
+      expect(receipt).toEqual({ saved: false, earlier: false });
       expect(persister.durabilityFailure).toBe(boom);
       expect(listenerNotes.join('\n')).toMatch(/database is locked/);
       expect(persister.hasSavedTurns).toBe(false);

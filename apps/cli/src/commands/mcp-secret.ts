@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import { realpathSync } from 'node:fs';
 
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
@@ -48,12 +49,20 @@ export function mcpSecretCommand(
       else io.writeErr(message + '\n');
       return code;
     };
-    const refuse = (reason: string, message: string, outcome?: 'conflict') =>
-      report(
+    const refuse = (reason: string, message: string, outcome?: 'conflict') => {
+      if (
+        reason === 'invalid_scope' ||
+        reason === 'invalid_secret_name' ||
+        reason === 'invalid_input' ||
+        reason === 'credential_invalid'
+      )
+        incident('invocation_refused');
+      return report(
         { status: 'refused', reason, ...(outcome === undefined ? {} : { outcome }) },
         message,
         EXIT_CODES.invalidInvocation,
       );
+    };
     const cancelled = () =>
       report({ status: 'ok', outcome: 'cancelled' }, 'MCP credential change cancelled.');
     const name = input.positionals[0];
@@ -248,6 +257,7 @@ export function mcpSecretCommand(
         revisionToken = result.mutationVersion;
         cleanupPending = result.cleanupPending;
       }
+      if (cleanupPending) incident('cleanup_pending');
       return report(
         { status: 'ok', outcome: 'committed', revision: revisionToken, cleanupPending },
         (remove ? 'MCP credential withdrawn.' : 'MCP credential stored.') +
@@ -277,12 +287,19 @@ export function mcpSecretCommand(
         error instanceof McpAuthorityDatabaseError ||
         error instanceof KeychainUnavailableError ||
         isOwnedStorageFailure(error)
-      )
+      ) {
+        const failureSite = () => {
+          if (error instanceof KeychainUnavailableError) return 'credential_failed';
+          if (error instanceof ConfigWriteRefusedError) return 'access_failed';
+          return 'storage_failed';
+        };
+        classified(failureSite(), error);
         return report(
           { status: 'failed', reason: 'custody_unavailable', outcome: 'failed' },
           'MCP credential custody is unavailable. Check the local keychain and operator state.',
           EXIT_CODES.workflowFailed,
         );
+      }
       if (error instanceof CliError && error.code === 'invalid_invocation')
         return refuse('invalid_input', 'Review the registration or bounded credential input.');
       throw error;

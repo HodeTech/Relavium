@@ -10,13 +10,16 @@
 
 /** Production files that write hint-shaped strings by hand, and how many such strings each writes (`apps/cli/src`, `/` separators). */
 export const HINT_LITERAL_FILES: Readonly<Record<string, number>> = {
+  // Later actions in /context. Neither key answers the current consent sheet.
+  'render/tui/instruction-consent-card.ts': 1,
   'render/tui/tab-host-history.ts': 1,
   // `Any other key cancels`: a sentence that says what every key but the listed ones does. It names no key to bracket, so it stays prose
   // beside the legend (ADR-0145 §3: free text between the keys); the handler is the one `any other key` branch of the card it sits on.
-  'render/tui/tool-review-card.ts': 2,
+  'render/tui/tool-review-card.ts': 1,
   'render/tui/tool-review-screen.ts': 2,
   // The compact newline key label the legend builder receives, not a sentence of its own.
   'render/tui/chat-ink.tsx': 1,
+  'render/tui/discard-review-view.tsx': 1,
 };
 
 /**
@@ -55,6 +58,11 @@ export const NOT_A_LEGEND: readonly NotALegend[] = [
   },
   {
     file: 'render/tui/chat-keys.ts',
+    contains: 'Ctrl+X then r',
+    reason: 'the shortcut label in the /help table, tested on both mounted chat hosts',
+  },
+  {
+    file: 'render/tui/chat-keys.ts',
     contains: 'Ctrl+X then q',
     reason: 'the key sequence label in the /help table, with its description in the next column',
   },
@@ -64,6 +72,17 @@ export const NOT_A_LEGEND: readonly NotALegend[] = [
     reason: 'the key sequence label in the /help table, with its description in the next column',
   },
 
+  {
+    file: 'popups/doctor-confinement.ts',
+    contains: 'Press Esc, then [r] to check again.',
+    reason: 'Recovery text in the local diagnosis report. The Checks list owns the retry control.',
+  },
+  {
+    file: 'popups/node-setup-session.ts',
+    contains: 'Enter completes a unique match or checks the selected file.',
+    reason:
+      'Explanatory prose inside file entry. The popup host draws the current action separately.',
+  },
   {
     file: 'popups/page-session.ts',
     contains: 'Select new domains with Space, then review the selection.',

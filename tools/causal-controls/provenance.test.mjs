@@ -291,22 +291,23 @@ test('secrets workload corrections retain independent complete-count and reader-
     556,
   );
   for (const [id, file, expectedTests] of [
-    ['run-default-secret-reader', 'apps/cli/src/commands/run.test.ts', 85],
-    ['snapshot-run-warning', 'apps/cli/src/commands/run.test.ts', 85],
-    ['gate-consumed-stdin-prompt-authority', 'apps/cli/src/commands/gate.test.ts', 78],
+    ['run-commander-diagnostic-projection', 'apps/cli/src/run.test.ts', 48],
+    ['run-default-secret-reader', 'apps/cli/src/commands/run.test.ts', 87],
+    ['snapshot-run-warning', 'apps/cli/src/commands/run.test.ts', 87],
+    ['gate-consumed-stdin-prompt-authority', 'apps/cli/src/commands/gate.test.ts', 79],
     ['export-command-review-notice', 'apps/cli/src/commands/chat-export.test.ts', 20],
     // Seventeen interruption-disclosure and five denial-printer cases extend 143; MVP-4's chat `/permissions` cases and the chat-mode wiring take it to 171; MVP-8 step 3's /workflows case takes it to 172; MVP-8 step 5 and its follow-ups (the /agent, /agents, /import and /pricing entries and the typed-word rule) take it to 185; MVP-6's delegation, activity and authoring cases take it to 201.
     // PR #106 adds five provider-selection and restored-chat cases.
     // MVP-9 adds account changes during both teardown and construction of the replacement chat.
     // MVP-7 adds ten chat cases and two standalone starting-mode cases.
     // PR #107 adds the mode-filtered agent view and two session-only MCP export cases.
-    ['export-title-ascii-normalization', 'packages/core/src/export/serializer.test.ts', 38],
-    ['export-session-identity-fallback', 'packages/core/src/export/serializer.test.ts', 38],
-    ['export-odd-session-id-bound', 'packages/core/src/export/serializer.test.ts', 38],
+    ['export-title-ascii-normalization', 'packages/core/src/export/serializer.test.ts', 52],
+    ['export-session-identity-fallback', 'packages/core/src/export/serializer.test.ts', 52],
+    ['export-odd-session-id-bound', 'packages/core/src/export/serializer.test.ts', 52],
     // PR #108 adds two plain chat cases for the bounded provider diagnostics.
-    ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 225],
-    ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 225],
-    ['startup-live-config-observation', 'apps/cli/src/commands/chat-starting-mode.test.ts', 25],
+    ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 231],
+    ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 231],
+    ['startup-live-config-observation', 'apps/cli/src/commands/chat-starting-mode.test.ts', 28],
   ]) {
     const control = secretsControls.find((entry) => entry.id === id);
     assert.ok(control, `${id}: missing control`);
@@ -320,7 +321,7 @@ test('secrets workload corrections retain independent complete-count and reader-
         'apps/cli/src/commands/chat-starting-mode.test.ts',
         'apps/cli/src/home/starting-mode.test.ts',
       ],
-      39,
+      42,
     ],
     [
       'diagnostic-residual-scrub',
@@ -384,7 +385,7 @@ test('secrets workload corrections retain independent complete-count and reader-
     ].map((id) => [id, ['packages/core/src/tools/bounding.test.ts'], 234]),
     ['url-nested-ambiguity', ['packages/core/src/tools/url-credentials.test.ts'], 45],
     ['url-journal-ambiguity', ['packages/core/src/tools/url-credentials.test.ts'], 45],
-    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 153],
+    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 161],
     ...[
       'diagnostic-joined-before-masking',
       'diagnostic-joined-original-boundary',

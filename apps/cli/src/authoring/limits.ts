@@ -1,1 +1,2 @@
 export const MAX_AUTHORING_REQUEST_CHARS = 4096;
+export const MAX_DRAFT_CHARS = 48_000;

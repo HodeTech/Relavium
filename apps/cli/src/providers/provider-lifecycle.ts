@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import {
@@ -43,6 +44,11 @@ export const lifecycleRepair = {
   upgrade_required: 'Re-import the provider definition to initialize the registry, then retry.',
 } as const;
 
+function unavailable() {
+  incident('storage_failed');
+  return { kind: 'unavailable' } as const;
+}
+
 export async function changeProviderLifecycle(
   directory: string,
   provider: string,
@@ -54,13 +60,13 @@ export async function changeProviderLifecycle(
   await preparePermissionState();
   assertAdmitting();
   const registry = approvalRegistryState(directory);
-  if (registry.kind !== 'regular') return { kind: 'unavailable' } as const;
+  if (registry.kind !== 'regular') return unavailable();
   const verifyRegistry = () => sameRegistry(registry, approvalRegistryState(directory));
   const path = join(directory, 'history.db');
   try {
     if (state === 'removed') {
       const scope = providerKeyRegistryScope(registry);
-      if (scope === undefined) return { kind: 'unavailable' } as const;
+      if (scope === undefined) return unavailable();
       const verifyScope = () => {
         const current = approvalRegistryState(directory);
         return (
@@ -88,7 +94,7 @@ export async function changeProviderLifecycle(
         (claim !== undefined && claim.kind !== 'held') ||
         (!supported && removal.routes.length > 0)
       )
-        return { kind: 'unavailable' } as const;
+        return unavailable();
       try {
         const writer = openExistingRegistryWriter(path);
         try {
@@ -132,6 +138,7 @@ export async function changeProviderLifecycle(
               throw error;
             cleanupPending = true;
           }
+          if (cleanupPending) incident('cleanup_pending');
           return { ...result, cleanupPending } as const;
         } finally {
           writer.sqlite.close();
@@ -172,7 +179,7 @@ export async function changeProviderLifecycle(
     if (error instanceof ProviderKeyStorageUpgradeRequired)
       return { kind: 'upgrade_required' } as const;
     if (error instanceof ProviderDraftStorageError || isOwnedStorageFailure(error))
-      return { kind: 'unavailable' } as const;
+      return unavailable();
     throw error;
   }
 }

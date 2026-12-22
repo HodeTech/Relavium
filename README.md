@@ -51,14 +51,14 @@ workflow:
   id: hello-pipeline
   name: Hello pipeline
   inputs:
-    - { name: who, type: string }
-    - { name: times, type: number }
+    - { name: who, type: string, required: true }
+    - { name: times, type: number, required: true, validation: { min: -999999, max: 999999 } }
   nodes:
     - { id: start, type: input }
     - {
         id: greet,
         type: transform,
-        transform: "({ greeting: 'Hello, ' + inputs.who + '!', count: inputs.times * 2 })",
+        transform: "({ greeting: 'Hello, ' + (inputs.who.trim() || 'world') + '!', count: inputs.times * 2 })",
       }
     - { id: out, type: output }
   edges:
@@ -93,10 +93,25 @@ printf '%s\n' "$ANTHROPIC_API_KEY" |
 relavium chat
 ```
 
+In a development build, use `relavium chat --no-alt-screen` for screen readers or native terminal scrollback. Version 0.1.1 predates that flag.
+The [inline view](docs/reference/cli/accessibility.md) keeps progress markers still
+and announces each new question once.
+
 Try giving the agent the same job as the team above.
 
 > Draft a release note from these changes. We added CSV export and made column filters
 > survive a refresh. Check every claim against those two facts.
+
+After leaving chat, list saved sessions and copy the full session ID.
+Use the commands for your installed version.
+
+| Action | Published 0.1.1 | Development build |
+|---|---|---|
+| List | `relavium chat-list` | `relavium chat list` |
+| Continue | `relavium chat-resume <sessionId>` | `relavium chat resume <sessionId>` |
+| Export | `relavium chat-export <sessionId>` | `relavium chat export <sessionId>` |
+
+The development build also has `/help` inside the current chat.
 
 Type `/export` in chat to create a starter `.relavium.yaml` file. **The export includes
 your conversation.** Review it for private content, replace one-off details with inputs,
@@ -136,10 +151,20 @@ pnpm turbo run build --filter=relavium
 node apps/cli/dist/index.js
 ```
 
+On a first launch of the development build, choose
+[Try a sample workflow](docs/reference/cli/home.md#try-a-sample-workflow).
+Review the inputs and press `Ctrl+Y` when **Run sample** is ready. Look for
+`Hello, Ada!` and `6`. This uses the same example as the file above, without
+a key or a saved run. From sample review, `Esc` returns to the list.
+Release the key, wait for `(wait)` to disappear and press `Esc` again
+on the setup list to explore Home.
+Use `/providers` to connect later, or `/resume` then Tab to find conversations
+in other folders.
+
 The [CLI](apps/cli/) runs chat sessions and workflows through one
 [TypeScript engine](packages/core/). It uses [shared schemas](packages/shared/),
-[model adapters](packages/llm/), [MCP connections](packages/mcp/) and
-[local storage](packages/db/).
+[model adapters](packages/llm/), [MCP connections](packages/mcp/),
+[authoring checks](packages/authoring/) and [local storage](packages/db/).
 
 [Repository map](docs/project-structure.md) ·
 [Architecture](docs/architecture/) ·

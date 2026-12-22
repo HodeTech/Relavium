@@ -1,5 +1,8 @@
+import { withRowKeys } from './row-keys.js';
+import { ROLE_COLOUR } from './display-colours.js';
+import { DecisionLegend } from './decision-legend.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import {
   useEffect,
   useLayoutEffect,
@@ -19,30 +22,31 @@ import { sanitizeInline } from '../sanitize.js';
 import { EmphText } from './emphasis-view.js';
 import { SELECTED_ROW, type EmphasisSet } from './emphasis.js';
 import { withGlyphForm } from './glyphs.js';
-import { colorProps, dimProps } from './projection.js';
-import { legend, legendRows } from './legend.js';
+import { colorProps } from './projection.js';
+import { legendRows } from './legend.js';
 import { displayWidth } from './viewport.js';
 import {
-  QUESTION_STOP,
+  questionExit,
   projectQuestionCard,
   questionRule,
   type QuestionRowTone,
 } from './question-card.js';
+import { useInlineDecision } from './inline-decision.js';
 import { useWaitClock, type WaitClockForm } from './wait-clock.js';
 
 /** The colour of a row by its tone (none with colour off); the weight of a row is {@link toneEmphasis}, which colour does not switch. */
 function toneProps(tone: QuestionRowTone, color: boolean): Record<string, unknown> {
   switch (tone) {
     case 'highlight':
-      return colorProps(color, 'cyan');
+      return colorProps(color, ROLE_COLOUR.accent);
     case 'chosen':
-      return colorProps(color, 'green');
+      return colorProps(color, ROLE_COLOUR.success);
     case 'description':
     case 'own':
     case 'pending':
-      return dimProps(color);
+      return {};
     case 'hint':
-      return colorProps(color, 'yellow');
+      return colorProps(color, ROLE_COLOUR.attention);
     default:
       return {};
   }
@@ -72,15 +76,28 @@ export function QuestionCardHost(
   }>,
 ): ReactElement | null {
   const snapshot = useSyncExternalStore(props.store.subscribe, props.store.getSnapshot);
+  const plain = usePlainGlyphs(props.color !== false);
   const card = snapshot.question;
   // The wait clock: this host's display value, in no snapshot and read by no guard (ADR-0147 §2).
   const clock = useWaitClock(
     card === undefined ? undefined : snapshot.state.approvalSinceMs,
     props.waitClock ?? 'static',
   );
+  useInlineDecision(
+    props.waitClock,
+    clock,
+    card?.instance,
+    card && card.index === card.request.questions.length
+      ? 'Review answers'
+      : 'Question from the agent',
+    card?.index,
+    props.hasCustody,
+    card?.request.questions.length,
+  );
   const app = useApp();
   const { stdout } = useStdout();
   const ref = useRef<DOMElement | null>(null);
+  const reviewPages = useRef(0);
   const latest = useRef(props);
   latest.current = props;
   const [blocked, setBlocked] = useState<object | undefined>(undefined);
@@ -104,8 +121,9 @@ export function QuestionCardHost(
     }),
   );
   useEffect(() => {
-    props.store.bindQuestionVisibility(() =>
-      acknowledgement.visible(props.store.getSnapshot().questionFrame),
+    props.store.bindQuestionVisibility(
+      () => acknowledgement.visible(props.store.getSnapshot().questionFrame),
+      () => reviewPages.current,
     );
     return () => props.store.bindQuestionVisibility(undefined);
   }, [props.store, acknowledgement]);
@@ -130,34 +148,29 @@ export function QuestionCardHost(
       setBlocked(shown);
   });
   if (card === undefined) return null;
-  if (!reviewTerminalFits(props.size))
+  if (!reviewTerminalFits(props.size) || blocked === shown) {
+    const { required, exit } = questionExit(card);
+    const text = reviewTerminalFits(props.size)
+      ? 'Question unavailable — enlarge the terminal'
+      : TERMINAL_TOO_SMALL_TEXT;
     return (
       <Text>
-        {legendRows(
-          [{ text: TERMINAL_TOO_SMALL_TEXT }],
-          QUESTION_STOP,
-          props.size.cols,
-          displayWidth,
-        ).join('\n')}
+        {legendRows([{ text }, ...required], exit, props.size.cols, displayWidth, true).join('\n')}
       </Text>
     );
-  if (blocked === shown)
-    return (
-      <Text>
-        {legend([{ text: 'Question unavailable — enlarge the terminal' }], QUESTION_STOP)}
-      </Text>
-    );
+  }
   const color = props.color === true;
   // The card's marks are the glyph table's; an absent `color` is the Unicode form (a view mounted without the prop draws as it always did).
-  const view = withGlyphForm(props.color === false, () =>
+  const view = withGlyphForm(plain, () =>
     projectQuestionCard(card, props.size.cols, {
       guideNote: snapshot.mode === 'accept-edits' || snapshot.mode === 'auto',
     }),
   );
+  reviewPages.current = view.reviewPages ?? 0;
   return (
     <Box ref={ref} flexDirection="column" flexShrink={0}>
-      <Text {...colorProps(color, 'cyan')} wrap="truncate-end">
-        {withGlyphForm(props.color === false, () => questionRule(props.size.cols, clock))}
+      <Text {...colorProps(color, ROLE_COLOUR.accent)} wrap="truncate-end">
+        {withGlyphForm(plain, () => questionRule(props.size.cols, clock))}
       </Text>
       {view.body.map((row, index) => (
         <EmphText
@@ -172,10 +185,8 @@ export function QuestionCardHost(
           {sanitizeInline(row.text) || ' '}
         </EmphText>
       ))}
-      {view.keys.map((row, index) => (
-        <Text key={`keys-${String(index)}`} {...dimProps(color)} wrap="truncate-end">
-          {row}
-        </Text>
+      {withRowKeys(view.keyRows, (row) => row.text).map(({ row, key }) => (
+        <DecisionLegend key={key} row={row} color={color} />
       ))}
     </Box>
   );

@@ -16,7 +16,13 @@ import { parseWorkflow } from '@relavium/core';
 
 import type { HostedLaunch, HostedStartRequest } from '../../home/run-host.js';
 import { createRunLaunch } from '../../home/run-launch.js';
-import { createNativePromptChannel, NATIVE_PROMPT_CANCEL } from './native-prompt-channel.js';
+import {
+  createNativePromptChannel,
+  NATIVE_PROMPT_BACK,
+  NATIVE_PROMPT_CANCEL,
+  NATIVE_TITLE_SUGGEST,
+  type OrdinaryDraft,
+} from './native-prompt-channel.js';
 
 const none: Key = {
   upArrow: false,
@@ -44,6 +50,8 @@ const enter: Key = { ...none, return: true };
 const backspace: Key = { ...none, backspace: true };
 const ch = (code: number): string => String.fromCharCode(code);
 const REFUSED = 'Input contains unsupported control characters';
+const MASKED_REFUSAL = 'Use one line without special spaces or controls.';
+const spaceNotice = (code: number) => 'Unsupported space U+' + hex(code) + '. Use a regular space.';
 
 /** Every C1 control, U+0080 to U+009F. */
 const C1 = Array.from({ length: 0x20 }, (_, index) => 0x80 + index);
@@ -102,14 +110,166 @@ function open(kind: 'text' | 'password') {
   return { ...channel, answer };
 }
 
+it.each(['value\n', 'value\r', 'value\r\n'])(
+  'keeps coalesced text %j without submitting the field',
+  async (value) => {
+    const { ui, flow, answer } = open('text');
+    try {
+      ui.input(value, enter);
+      expect(ui.getSnapshot()).toMatchObject({ kind: 'text', display: 'value', error: '' });
+      ui.input('', enter);
+      expect(await answer).toBe('value');
+    } finally {
+      flow.cancel();
+      await flow.end();
+      ui.dispose();
+    }
+  },
+);
+
+it.each(['Name\n', 'Name\r\n', 'A\nB', 'A\r\nB\r\n', 'A\n\n', 'A\tB\n'])(
+  'takes one copied title line, never a carried Enter (%j)',
+  async (value) => {
+    for (const paste of [true, false]) {
+      const { flow, ui } = createNativePromptChannel();
+      flow.begin();
+      ui.bindVisibility(() => true);
+      try {
+        const answer = flow.text({ message: 'Name', chatNameField: true });
+        if (paste) ui.paste(value);
+        else ui.input(value, { ...none, return: true });
+        const field = ui.getSnapshot();
+        expect(field.kind).toBe('text');
+        if (value.startsWith('Name')) {
+          expect(field.display).toBe('Name');
+          expect(field.error).toBe('');
+          ui.input('', { ...none, return: true });
+          expect(ui.getSnapshot().kind).toBe('text');
+          ui.input('', { ...none, tab: true });
+          expect(await answer).toBe('Name');
+        } else {
+          expect(field.display).toBe('');
+          expect(field.error).toContain('unsupported control');
+          flow.cancel();
+          await answer;
+        }
+      } finally {
+        flow.cancel();
+        await flow.end();
+        ui.dispose();
+      }
+    }
+  },
+);
+
+it.each(['A ', 'İş ', '👩‍💻', 'O\u0308'])(
+  'restores the caret after a title suggestion following %s',
+  async (prefix) => {
+    const { flow, ui } = createNativePromptChannel();
+    const value = prefix + 'B';
+    let saved: OrdinaryDraft | undefined;
+    flow.begin();
+    ui.bindVisibility(() => true);
+    try {
+      const opening = flow.text({
+        message: 'Name',
+        initialValue: value,
+        chatNameField: true,
+        titleSuggestion: true,
+        onBack: (draft) => {
+          saved = draft;
+        },
+      });
+      ui.input('', { ...none, leftArrow: true });
+      expect(ui.getSnapshot().fieldCursor).toBe(prefix.length);
+      ui.input('g', { ...none, ctrl: true });
+      expect(await opening).toBe(NATIVE_TITLE_SUGGEST);
+      if (!saved) throw new Error('Missing draft');
+      const resumed = flow.text({
+        message: 'Name',
+        initialValue: saved.value,
+        chatNameField: true,
+        initialCursor: saved.cursor,
+      });
+      expect(ui.getSnapshot().fieldCursor).toBe(prefix.length);
+      ui.input('x', none);
+      expect(ui.getSnapshot().display).toBe(prefix + 'xB');
+      flow.cancel();
+      await resumed;
+    } finally {
+      flow.cancel();
+      await flow.end();
+      ui.dispose();
+    }
+  },
+);
+
 describe('a value the field could not show as it is, is refused whole', () => {
+  for (const edge of ['start', 'end'] as const) {
+    const boundary = edge === 'start' ? { ...none, home: true } : { ...none, end: true };
+    const ineffective = edge === 'start' ? backspace : { ...none, delete: true };
+    const correction = edge === 'start' ? { ...none, delete: true } : backspace;
+    it.each(['text', 'password'] as const)(
+      'keeps the refusal at the ' + edge + ' of a nonempty %s field',
+      async (kind) => {
+        const f = open(kind);
+        f.ui.paste('ab');
+        f.ui.paste(PROBE_D);
+        const issue = f.ui.getSnapshot().error;
+        expect(issue).toContain('Backspace / Delete edit');
+        f.ui.input('', boundary);
+        f.ui.input('', ineffective);
+        expect(f.ui.getSnapshot().error).toBe(issue);
+        f.ui.input('', enter);
+        expect(f.ui.getSnapshot().kind).toBe(kind);
+        f.ui.input('', correction);
+        expect(f.ui.getSnapshot().error).toBe('');
+        f.ui.input('', enter);
+        expect(await f.answer).toBe(edge === 'start' ? 'b' : 'a');
+      },
+    );
+    it('keeps a refused draft on return and an ineffective deletion at the ' + edge, async () => {
+      const { flow, ui } = createNativePromptChannel();
+      flow.begin();
+      let draft: OrdinaryDraft | undefined;
+      const first = flow.text({
+        message: 'Region',
+        escape: 'back',
+        onBack: (value) => {
+          draft = value;
+        },
+      });
+      ui.paste('ab');
+      ui.paste(PROBE_D);
+      ui.input('', { ...none, escape: true });
+      expect(await first).toBe(NATIVE_PROMPT_BACK);
+      if (!draft?.needsEdit) throw new Error('Missing refused draft');
+      const answer = flow.text({
+        message: 'Region',
+        initialValue: draft.value,
+        needsEdit: draft.needsEdit,
+      });
+      ui.input('', boundary);
+      ui.input('', ineffective);
+      ui.input('', enter);
+      expect(ui.getSnapshot().error).toContain('Previous edit refused');
+      expect(ui.getSnapshot().error).toContain('Backspace / Delete');
+      ui.input('', correction);
+      ui.input('', enter);
+      expect(await answer).toBe(edge === 'start' ? 'b' : 'a');
+    });
+  }
+
   it.each(['text', 'password'] as const)(
     '%s: probe D pasted is refused with the field’s closed sentence, nothing of it is kept, and Enter submits nothing',
     async (kind) => {
       const f = open(kind);
       expect(f.ui.paste(PROBE_D)).toBe(true);
       const snapshot = f.ui.getSnapshot();
-      expect(snapshot.error.startsWith(REFUSED), snapshot.error).toBe(true);
+      expect(
+        snapshot.error.startsWith(kind === 'password' ? MASKED_REFUSAL : REFUSED),
+        snapshot.error,
+      ).toBe(true);
       expect(snapshot.display, 'nothing of the refused paste is in the field').toBe('');
       expect(snapshot.error, 'the refusal names no character of the paste').not.toMatch(/2J|bc/u);
       f.ui.input('', enter);
@@ -140,7 +300,7 @@ describe('a value the field could not show as it is, is refused whole', () => {
           f.ui.input('x', none);
           deliver(f);
           expect(
-            f.ui.getSnapshot().error.startsWith(REFUSED),
+            f.ui.getSnapshot().error.startsWith(kind === 'password' ? MASKED_REFUSAL : REFUSED),
             `${kind} U+${code.toString(16)}`,
           ).toBe(true);
           expect(f.ui.getSnapshot().display, 'only the key typed before it').toBe(
@@ -168,7 +328,15 @@ describe('a value the field could not show as it is, is refused whole', () => {
           f.ui.input('x', none);
           deliver(f);
           expect(
-            f.ui.getSnapshot().error.startsWith(REFUSED),
+            f.ui
+              .getSnapshot()
+              .error.startsWith(
+                kind === 'password'
+                  ? MASKED_REFUSAL
+                  : /\p{Zs}/u.test(char)
+                    ? spaceNotice(code)
+                    : REFUSED,
+              ),
             `${kind} U+${code.toString(16)}`,
           ).toBe(true);
           expect(f.ui.getSnapshot().display, 'only the key typed before it').toBe(
@@ -351,7 +519,9 @@ workflow:
     channel.ui.shown(channel.ui.getSnapshot());
     clock += 1_000;
     channel.ui.paste(value);
-    const refused = channel.ui.getSnapshot().error.startsWith(REFUSED);
+    const refused =
+      channel.ui.getSnapshot().error.startsWith(REFUSED) ||
+      channel.ui.getSnapshot().error.startsWith('Unsupported space U+');
     let question = '';
     if (!refused) {
       channel.ui.input('', enter);

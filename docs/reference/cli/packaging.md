@@ -72,7 +72,13 @@ narrow build plugin to `./native-fs/loader.cjs`. The byte-equivalent pinned CJS
 shim has eight literal binary requires. No other chunk may acquire a loader,
 declare this edge, choose a library path or search workspace/PATH/configuration.
 Bootstrap witnesses refuse shim evaluation on meta paths. Missing native assets
-leave meta/read-only behavior available and refuse dependent writes.
+leave meta commands and ordinary reads available and refuse dependent writes.
+On macOS and Linux the open-file marker also protects [private diagnostic
+files](diagnose-mode.md). When that component cannot verify a candidate,
+file tools and attachment discovery withhold mode `0600` and multiply linked
+files, including unrelated ones in full access. Restore the matching native
+component to read them. This applies while recording is Off and on builds
+that cannot start a new recording.
 
 `dist/native-fs/` has a separate finite inventory: the shim, public
 `native-assets.json`, `THIRD_PARTY_NOTICES.txt` and one binary per required target.
@@ -351,6 +357,11 @@ describes the implemented mechanism; independent acceptance is recorded in the
   refuses any map a build outside prepack leaves in `dist`. The ordinary
   closure check also applies the finalizer's 256 runtime module limit.
   Each runtime module needs exactly one private map in a candidate.
+  Both dispatchers use the same lazy entries for MCP management,
+  provider accounts and provider route operations. Keep these groups
+  behind command selection. Offline definition and file commands have
+  their own guarded entries. Verify the emitted dependency graph and
+  bootstrap checks after changing a group.
 - **Finalizer.** Before any write it accounts for every emitted file (each runtime JS
   output paired with exactly one map, plus the metafile, nothing else). It validates every
   consumed upstream tsc map: exact terminal map link, version 3, matching `file`, empty

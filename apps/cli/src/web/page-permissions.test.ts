@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -85,6 +86,32 @@ describe.skipIf(process.platform === 'win32')('page access across invocations', 
       permits: (url = address) => !!effective()?.permits(url),
     };
   }
+  recordingCase(
+    'records failed confirmed domain withdrawal and leaves stale choices quiet',
+    async () => {
+      const anchor = await import('../mcp/attachment-anchor.js');
+      const { McpAuthorityDatabaseError } = await import('@relavium/db');
+      const a = await start();
+      await verifyRecording(['storage_failed'], () => {
+        const stale = a.pages().prepare(host, 443, false);
+        a.allow();
+        expect(stale).toThrow();
+        const withdraw = a.pages().prepare(host, 443, true);
+        const fail = vi.spyOn(anchor, 'publishMcpAttachmentAnchor').mockImplementationOnce(() => {
+          throw new McpAuthorityDatabaseError('unavailable');
+        });
+        try {
+          expect(withdraw).toThrow();
+          expect(fail).toHaveBeenCalledOnce();
+        } finally {
+          fail.mockRestore();
+        }
+        expect(a.permits()).toBe(true);
+        a.pages().prepare(host, 443, true)();
+        expect(a.permits()).toBe(false);
+      });
+    },
+  );
   it('limits each project, origin, recipient and outstanding review', async () => {
     const a = await start(),
       b = await start();

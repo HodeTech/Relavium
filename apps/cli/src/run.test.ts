@@ -64,6 +64,36 @@ function isErrorEnvelope(value: unknown): value is { type: string; code: string;
 }
 
 describe('run', () => {
+  it.each([
+    ['--json', 'chat', 'list', '--help'],
+    ['chat', 'list', '-h', '--json'],
+    ['chat-list', '--json', '--help'],
+    ['--help', '--json'],
+    ['--json', 'help', 'chat', 'list'],
+    ['models', 'pricing', '--help', '--json'],
+  ])('prints text for help request %# starting with %s', async (...args) => {
+    const screen = captureIo();
+    expect(await run(argv(...args), screen.io)).toBe(0);
+    expect(screen.err()).toBe('');
+    expect(screen.out()).toContain('Usage: relavium');
+    if (args[0] === 'models') {
+      expect(screen.out()).toContain('--input <usd-per-mtok>');
+      expect(screen.out()).toContain('--output <usd-per-mtok>');
+      expect(screen.out()).not.toMatch(/--(?:input|output)-price/u);
+    }
+  });
+  it.each(['--input-price', '--output-price'])(
+    'refuses future pricing flag %s at the parser',
+    async (flag) => {
+      const screen = captureIo();
+      expect(await run(argv('models', 'pricing', 'fixture', flag, '2', '--json'), screen.io)).toBe(
+        2,
+      );
+      expect(screen.out()).toBe('');
+      expect(screen.err()).toContain('invalid_invocation');
+    },
+  );
+
   it('prints help and exits 0 for --help', async () => {
     const { io, out } = captureIo();
     expect(await run(argv('--help'), io)).toBe(0);
@@ -114,11 +144,53 @@ describe('run', () => {
     expect(isErrorEnvelope(JSON.parse(lines[0] ?? ''))).toBe(true);
   });
 
+  it.each(['unknown-operand', '--unknown-operand'])(
+    'offers static help without echoing %s on a terminal',
+    async (value) => {
+      const { io, out, err } = interactiveIo({ TERM: 'xterm' });
+      expect(await run(argv(value), io)).toBe(2);
+      expect(err()).toContain('relavium: Unknown');
+      expect(err()).toContain('relavium --help');
+      expect(err()).not.toContain(value);
+      expect(out()).toBe('');
+    },
+  );
+  it('teaches the chat subtree before the flat compatibility names', async () => {
+    const { io, out } = captureIo();
+    expect(await run(argv('--help'), io)).toBe(0);
+    const text = out().replace(/\s+/gu, ' ');
+    for (const name of ['resume', 'list', 'export']) {
+      expect(text).toContain('Compatibility alias for chat ' + name);
+      expect(text.indexOf('chat ' + name)).toBeLessThan(text.indexOf('chat-' + name));
+    }
+  });
+
   it('exits 2 for an unknown command', async () => {
     const { io, err } = captureIo();
     expect(await run(argv('bogus'), io)).toBe(2);
     expect(err().toLowerCase()).toContain('unknown command');
   });
+
+  it.each(['pipe', 'CI', 'JSON'])(
+    'keeps rejected parser tokens and suggestions out of %s',
+    async (mode) => {
+      for (const [token, kind] of [
+        ['provieder', 'command'],
+        ['--verssion', 'option'],
+      ] as const) {
+        const { io, err, out } = captureIo(mode === 'CI' ? { CI: 'true' } : {});
+        const flags = mode === 'JSON' ? ['--json'] : [];
+        expect(await run(argv(...flags, token), io)).toBe(2);
+        expect(out()).toBe('');
+        expect(err()).toContain('Unknown ' + kind);
+        expect(err()).toContain('relavium --help');
+        expect(err()).not.toContain(token);
+        expect(err()).not.toContain('Did you mean');
+        if (mode === 'JSON')
+          expect(JSON.parse(err())).toMatchObject({ code: 'invalid_invocation' });
+      }
+    },
+  );
 
   it('exits 2 when a required argument is missing', async () => {
     const { io } = captureIo();
@@ -255,8 +327,8 @@ describe('run parser diagnostics (ADR-0107)', () => {
     expect(await run(argv('provider', 'list', '--opaque-provider-option'), unrelated.io)).toBe(
       EXIT_CODES.invalidInvocation,
     );
-    expect(unrelated.err()).toContain('unknown option');
-    expect(unrelated.err()).toContain('--opaque-provider-option');
+    expect(unrelated.err()).toContain('Unknown option');
+    expect(unrelated.err()).not.toContain('--opaque-provider-option');
   });
 
   it('retains Commander code/status while replacing the thrown parser message', async () => {

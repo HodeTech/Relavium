@@ -101,7 +101,7 @@ describe.each(RENDERERS)('a long draft on the Home in the %s renderer', (rendere
           // The rule, the status line and the hint are under the draft and on screen.
           const rule = ruleOf(frame);
           expect(rule).toBeGreaterThan(0);
-          expect(frame[rule + 1]).toContain('anthropic · claude-haiku-5-5 · ask mode');
+          expect(frame[rule + 1]).toContain('anthropic | claude-haiku-5-5 | ask mode');
           expect(frame.at(-1)).toContain('Enter start the chat');
           // The window says what it hides: one marker above, counting every row it hides (the marker's own row included).
           const markers = draftRows(frame).filter((row) => /more/u.test(row));
@@ -126,7 +126,7 @@ describe.each(RENDERERS)('a long draft on the Home in the %s renderer', (rendere
           frame.some((row) => row.trim() === WORDMARK),
           'the wordmark is still drawn',
         ).toBe(true);
-        expect(frame.some((row) => row.includes('Start as an agent'))).toBe(true);
+        expect(frame.some((row) => row.includes('This folder'))).toBe(true);
         // The window is the most the landing leaves: 12 rows at 80×24 (the frame's 23, less the 11 of the block and what is under the prompt).
         expect(draftRows(frame).length).toBe(size.rows - 12);
       } finally {
@@ -161,7 +161,7 @@ describe.each(RENDERERS)('a long draft on the Home in the %s renderer', (rendere
           const rule = ruleOf(frame);
           // the row above the rule ends the text, and the rule, the status line and the hint are there
           expect(frame[rule - 1]?.trimEnd().endsWith('word')).toBe(true);
-          expect(frame[rule + 1]).toContain('anthropic · claude-haiku-5-5 · ask mode');
+          expect(frame[rule + 1]).toContain('anthropic | claude-haiku-5-5 | ask mode');
         } finally {
           m.unmount();
         }

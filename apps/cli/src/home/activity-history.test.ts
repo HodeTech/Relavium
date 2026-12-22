@@ -80,7 +80,44 @@ describe('merging the activity journal into a chat’s live views', () => {
     expect(merged.history.inline.has('run-old')).toBe(true);
   });
 
+  it('repaints a worker-only history once when the last earlier worker is pruned', () => {
+    const merged = activityWithHistory(
+      undefined,
+      undefined,
+      restored({ workers: [worker('old', 'completed')] }),
+    );
+    let calls = 0;
+    const detach = merged?.inline?.subscribe?.(() => {
+      calls++;
+    });
+    merged?.retain([]);
+    merged?.retain([]);
+    expect(calls).toBe(1);
+    expect(merged?.history.earlier).toEqual([]);
+    detach?.();
+  });
+
   it('returns nothing when the chat has neither live nor restored activity', () => {
     expect(activityWithHistory(undefined, undefined, restored())).toBeUndefined();
   });
+});
+
+it('does not fall back to a prior result when the same live id refuses a read', () => {
+  const active = worker('same', 'running');
+  const old = worker('same', 'completed');
+  const merged = activityWithHistory(
+    {
+      list: () => [active],
+      result: () => ({ status: 'refused', reason: 'busy' }),
+      stop: () => false,
+    },
+    undefined,
+    restored({
+      workers: [old],
+      workerResults: new Map([['same', 'old answer']]),
+      workerEvidence: new Map([['same', { delivery: 'earlier' }]]),
+    }),
+  );
+  expect(merged?.delegations.result('same')).toEqual({ status: 'refused', reason: 'busy' });
+  expect(merged?.history.workerEvidence?.has('same')).toBe(false);
 });

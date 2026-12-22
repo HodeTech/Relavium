@@ -13,6 +13,7 @@ import {
   COST_STEP,
   costControls,
   costReportLines,
+  costReportContent,
   costSpec,
   heldMicrocents,
   NOTHING_HELD,
@@ -70,22 +71,79 @@ const READINGS: Readonly<Record<string, CostReading>> = {
   },
 };
 
-describe('the report says what costNotice says', () => {
+describe('the interactive cost overview', () => {
+  const limits = { chatCost: 0, warnOnly: false, strict: false, worker: { tokens: 0, cost: 0 } };
+  const example = (activeBudgets = limits): CostReading => ({
+    ...costReading(0, undefined, [
+      costRow({
+        model: 'deepseek-v4-pro',
+        inputTokens: 18539,
+        outputTokens: 6491,
+        cacheReadTokens: 87040,
+        costMicrocents: 2700280,
+        callCount: 5,
+      }),
+    ]),
+    totalCostMicrocents: 2700280,
+    presentation: { budget: { kind: 'off' }, activeBudgets },
+  });
+  it('separates usage, model, context and limits without four inactive rows', () => {
+    const report = costReportContent(example());
+    if (report.kind !== 'report') throw new Error('Expected report');
+    expect(report.lines.slice(0, 3)).toEqual([
+      '112,070 tokens · Est. $0.0270028',
+      '18,539 net input · 6,491 output',
+      '87,040 cache read · 0 cache write',
+    ]);
+    expect(report.lines).toContain('Chat and workers · Token and cost limits off');
+    expect(report.lines).toContain('Models');
+    expect(report.lines).toContain('Context');
+    expect(report.lines).toContain('Budgets');
+    expect(report.lines.join(' ')).toContain(
+      'deepseek-v4-pro  (5 calls, 112,070 tokens)  Est. $0.0270028',
+    );
+    for (const line of report.lines)
+      expect(displayWidth(line)).toBeLessThanOrEqual(POPUP_TEXT_COLUMNS);
+  });
+  it('never groups away strict pricing or an active limit', () => {
+    for (const budgets of [
+      { ...limits, strict: true },
+      { ...limits, warnOnly: true, chatCost: 75000 },
+      { ...limits, worker: { tokens: 999, cost: 10 } },
+    ]) {
+      const words = costReportLines(example(budgets)).join(' ');
+      expect(words).not.toContain('Token and cost limits off');
+      expect(words).toContain(
+        budgets.strict ? 'strict pricing' : budgets.warnOnly ? 'warn only' : '999 per worker',
+      );
+    }
+  });
+});
+describe('the report preserves the notice’s usage, coverage and estimates', () => {
   it.each(Object.entries(READINGS))(
-    '%s: at a width nothing wraps at, its lines are the notice’s lines',
+    '%s: at full width and the popup floor, no figure, qualifier or model is lost',
     (_name, reading) => {
-      expect(costReportLines(reading, 1000).join('\n')).toBe(noticeOf(reading));
-    },
-  );
-
-  it.each(Object.entries(READINGS))(
-    '%s: at the popup’s width no line is wider, a row that is continues indented, and no word is lost',
-    (_name, reading) => {
-      const lines = costReportLines(reading);
-      for (const line of lines)
-        expect(displayWidth(line), line).toBeLessThanOrEqual(POPUP_TEXT_COLUMNS);
-      const words = (text: string): string[] => text.split(/\s+/u).filter((word) => word !== '');
-      expect(words(lines.join(' '))).toEqual(words(noticeOf(reading)));
+      const notice = noticeOf(reading);
+      const expected = notice
+        .split('\n')
+        .filter(
+          (line) => !line.startsWith('Your provider') && !line.startsWith('Check your provider'),
+        );
+      const words = (text: string) =>
+        text.replaceAll(' output · ', ' output ').split(/\s+/u).filter(Boolean);
+      for (const width of [1000, POPUP_TEXT_COLUMNS]) {
+        const report = costReportContent(reading, width);
+        for (const line of report.lines)
+          expect(displayWidth(line), line).toBeLessThanOrEqual(width);
+        const body = report.lines
+          .slice(0, -1)
+          .filter((_, i) => report.emphasis.get(i) !== 'section');
+        expect(words(body.join(' '))).toEqual(words(expected.join(' ')));
+        expect(report.lines.at(-1)).toContain('billing');
+        expect(report.lines.at(-1)?.includes('Rates may vary')).toBe(
+          notice.includes('different rates'),
+        );
+      }
     },
   );
 
@@ -93,8 +151,11 @@ describe('the report says what costNotice says', () => {
     const lines = costReportLines(READINGS['legacy'] ?? costReading());
     const continued = lines.filter((line) => line.startsWith('    ') && !line.startsWith('     '));
     expect(continued.length).toBeGreaterThan(0);
-    expect(lines.at(-1)).toBe('Cache: no cache tokens recorded');
-    for (const line of lines.slice(1, -1)) expect(line.startsWith('  ')).toBe(true);
+    expect(lines).toContain('Cache: no cache tokens recorded');
+    const firstRow = lines.findIndex((line) => line.startsWith('  Est. '));
+    expect(firstRow).toBeGreaterThan(0);
+    for (const line of lines.slice(firstRow, lines.indexOf('Context')))
+      expect(line.startsWith('  ')).toBe(true);
   });
 });
 
@@ -186,7 +247,7 @@ describe('the confirmation line and the result', () => {
     const done = releaseDoneContent({ durable: 450, live: 450 }, costReading(0, undefined, []));
     if (done.kind !== 'report') throw new Error('a report');
     expect(done.lines[0]).toBe('Released ~$0.0000045 back to the cap.');
-    expect(done.lines.join('\n')).toContain('Session cost: $0.0001');
+    expect(done.lines.join('\n')).toContain('Est. $0.0001');
     const zero = releaseDoneContent({ durable: 0, live: undefined }, undefined);
     expect(zero.kind === 'report' && zero.lines[0]).toBe(
       'Nothing was held against the cap, so nothing was released.',
@@ -197,6 +258,7 @@ describe('the confirmation line and the result', () => {
 describe('the spec', () => {
   it('has the report, a chord step that holds its answer, and a final result; a typed release opens on the line', () => {
     const spec = costSpec('chat', false);
+    expect(spec.title).toBe('Usage & cost');
     expect(spec.steps.map((step) => step.name)).toEqual(['Cost', 'Release', 'Done', 'Receipts']);
     expect(spec.steps[COST_STEP.receipts]?.back).toBe(COST_STEP.cost);
     expect(costSpec('chat', false, true).initialStep).toBe(COST_STEP.receipts);
@@ -211,11 +273,21 @@ describe('the spec', () => {
     // The report is not offered a control before its reading says something is held.
     expect(spec.steps[COST_STEP.cost]?.controls).toBeUndefined();
     // The copy outlasts the release and the scroll hint on a short legend row.
-    expect(spec.steps[COST_STEP.cost]?.legendKeep).toEqual(['c', 'r']);
+    expect(spec.steps[COST_STEP.cost]?.legendKeep).toEqual(['c', 'r', 'v']);
   });
 });
 
 describe('the total wraps like every other line (the notice’s words, the popup’s width)', () => {
+  it('wraps every estimate with its amount while retaining incomplete coverage', () => {
+    const reading = { ...costReading(), coverage: { ...COMPLETE, unknownCalls: 1 } };
+    for (const width of [12, 25, 30, 45, 60]) {
+      const lines = costReportLines(reading, width);
+      const amounts = lines.filter((line) => line.includes('$'));
+      expect(amounts).toHaveLength(width === 12 ? 0 : 2);
+      for (const amount of amounts) expect(amount).toContain('Est. $0.00012');
+      expect(lines.join(' ').replaceAll(/\s+/gu, ' ')).toContain('usage unknown for 1 call');
+    }
+  });
   it('a total wider than the popup continues on the next line and no word is lost', () => {
     const reading: CostReading = {
       ...costReading(0, undefined, []),

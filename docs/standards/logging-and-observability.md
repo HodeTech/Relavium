@@ -9,6 +9,29 @@ How Relavium logs and stays observable without compromising the
 [secrets-never-leak](architectural-principles.md#6-secrets-never-touch-disk-or-the-frontend)
 principles. The run-event stream — not a logging vendor — is the observability backbone.
 
+## CLI failure observations
+
+[ADR-0234](../decisions/0234-record-classified-cli-failures-without-user-content.md)
+settles [D34](../roadmap/current.md#wave-gating-decisions) for the CLI.
+Use existing typed outcomes and event consumers. For an otherwise
+unobservable failure, document the reproduction and review the smallest
+optional observation at its owner. Construct a closed, bounded fact
+there. No general logger port in core. The CLI alone owns activation
+and private persistence under [ADR-0235](../decisions/0235-keep-diagnostic-recordings-under-local-operator-control.md).
+
+The general logging examples below never apply to Diagnose mode or its
+support copies. Exclude all user content and identifiers, including
+hashes, correlation IDs, exception bodies, event payloads, endpoints
+and request or response text. Neither debug mode nor consent relaxes
+this rule. Reject extra fields before enqueueing. Observation failures
+must leave command output, control flow and event order unchanged.
+
+Use the [recording contract](../reference/cli/diagnose-mode.md) and
+the [source register](../roadmap/phases/mvp-12/diagnose-sources.md)
+when adding a producer. Prove recovery, propagation, cancellation and
+the contents of the resulting private file. Never emit an incident
+about recorder failure into the recorder itself.
+
 ## Structured logging
 
 - Logs are **structured** (one JSON object per line: `level`, `timestamp` (ISO 8601),
@@ -19,9 +42,8 @@ principles. The run-event stream — not a logging vendor — is the observabili
 - Levels are used with intent: `error` (a failure needing attention), `warn` (a recovered
   or degraded condition, e.g. a retryable provider failure that triggered failover),
   `info` (lifecycle: run started/completed), `debug` (developer detail, off by default).
-- The engine logs through an injected logger interface, not a global `console`, so a
-  surface (CLI, desktop, Phase-2 worker) supplies its own sink. `packages/core` keeps its
-  [zero platform-specific imports](../project-structure.md).
+- Surfaces supply any logging sink. The engine has no global console
+  dependency and keeps [zero platform-specific imports](../project-structure.md).
 
 ## No secrets in logs
 

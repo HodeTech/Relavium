@@ -7,11 +7,15 @@ import {
   DelegatedTaskInputSchema,
   DelegatedTaskOutputSchema,
   DelegationControlSchema,
+  DelegationGrantSchema,
+  DELEGATION_MAX_DEPTH,
   DelegationLaunchSchema,
   DelegationResultSchema,
   DelegationSaveResultSchema,
   DelegationSnapshotSchema,
   EphemeralAgentSpecSchema,
+  ModelInquirySchema,
+  WorkerChoiceSchema,
   isDelegableReadTool,
 } from './delegation.js';
 
@@ -90,7 +94,102 @@ describe('the standardized delegation I/O contract', () => {
   });
 });
 
+describe('model discovery and selection', () => {
+  it('refuses conflicting grant receipts and excessive combined depth', () => {
+    const grant = {
+      selection: 'inherited',
+      depth: 1,
+      remainingDepth: DELEGATION_MAX_DEPTH - 1,
+      relay: false,
+      granted: ['read_file'],
+      omitted: [{ tool: 'edit_file', reason: 'excluded' }],
+      unknown: 0,
+    };
+    expect(DelegationGrantSchema.parse(grant)).toEqual(grant);
+    for (const patch of [
+      { depth: 2 },
+      { granted: ['edit_file'] },
+      { granted: ['read_file', 'read_file'] },
+      { omitted: [...grant.omitted, ...grant.omitted] },
+    ])
+      expect(DelegationGrantSchema.safeParse({ ...grant, ...patch }).success).toBe(false);
+  });
+  it('accepts bounded requirements and refuses missing or untrusted routing fields', () => {
+    const inquiry = {
+      purpose: 'worker',
+      tools: true,
+      inputTokens: 500,
+      review: true,
+      query: 'local',
+      effort: 'high',
+    };
+    for (const purpose of ['worker', 'workflow', 'authoring', 'synthesis']) {
+      const input = { ...inquiry, purpose };
+      expect(ModelInquirySchema.parse(input)).toEqual(input);
+    }
+    for (const patch of [
+      { tools: undefined },
+      { purpose: 'root' },
+      { inputTokens: 0 },
+      { inputTokens: 1.5 },
+      { query: ' ' },
+      { query: 'x'.repeat(161) },
+      { account: 'other' },
+      { effort: 'unknown' },
+    ])
+      expect(ModelInquirySchema.safeParse({ ...inquiry, ...patch }).success).toBe(false);
+  });
+  it('only admits inheritance or an opaque choice and a recognized effort', () => {
+    const key = 'choice-' + '09af'.repeat(8);
+    for (const choice of [{ key: 'inherit' }, { key, effort: 'high' }])
+      expect(WorkerChoiceSchema.parse(choice)).toEqual(choice);
+    for (const choice of [
+      { key: 'model' },
+      { key: key.slice(0, -1) },
+      { key: key + 'f' },
+      { key: key.toUpperCase() },
+      { key, account: 'other' },
+      { key, effort: 'unknown' },
+    ])
+      expect(WorkerChoiceSchema.safeParse(choice).success).toBe(false);
+  });
+});
+
 describe('delegation control and receipts', () => {
+  it('requires a revision only for report and allows deliverable only on send', () => {
+    const report = { action: 'report', id: 'w1', reportRevision: 1 };
+    const send = { action: 'send', id: 'w1', message: 'check', assignmentRevision: 2 };
+    expect(DelegationControlSchema.parse(report)).toEqual(report);
+    for (const deliverable of ['additional', 'replacement'])
+      expect(DelegationControlSchema.parse({ ...send, deliverable })).toEqual({
+        ...send,
+        deliverable,
+      });
+    for (const input of [
+      { ...report, message: 'check' },
+      { ...report, deliverable: 'additional' },
+      { ...send, reportRevision: 2 },
+      { ...send, deliverable: 'edit' },
+      { action: 'stop', id: 'w1', deliverable: 'replacement' },
+    ])
+      expect(DelegationControlSchema.safeParse(input).success).toBe(false);
+    for (const reportRevision of [undefined, 0, 1.5, Number.MAX_SAFE_INTEGER + 1])
+      expect(DelegationControlSchema.safeParse({ ...report, reportRevision }).success).toBe(false);
+  });
+  it('binds an answer to a live question and keeps its character limit separate from send', () => {
+    const answer = { action: 'answer', id: 'w1', message: '🟢'.repeat(500) };
+    expect(DelegationControlSchema.safeParse(answer).success).toBe(false);
+    const valid = { ...answer, questionRevision: 1 };
+    expect(DelegationControlSchema.parse(valid)).toEqual(valid);
+    for (const message of ['🟢'.repeat(501), ' ', 'a\nb', '\u001b', '\ud800']) {
+      expect(DelegationControlSchema.safeParse({ ...valid, message }).success).toBe(false);
+    }
+    expect(DelegationControlSchema.safeParse({ ...valid, action: 'send' }).success).toBe(false);
+    expect(
+      DelegationControlSchema.safeParse({ action: 'send', id: 'w1', message: 'a'.repeat(8000) })
+        .success,
+    ).toBe(true);
+  });
   it('requires a message for send and refuses one for stop', () => {
     expect(
       DelegationControlSchema.safeParse({ action: 'send', id: 'w1', message: 'also check x' })

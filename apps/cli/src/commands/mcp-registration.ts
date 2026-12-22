@@ -1,3 +1,6 @@
+import { classified, incident, CLI_FAILURE_SITE } from '../diagnostics/source.js';
+import { shellDetails, shellTableLine } from '../render/shell-table.js';
+import { interactiveReport } from '../process/terminal-display.js';
 import { select } from '@clack/prompts';
 import { McpServerRegistrationSchema, type McpServerRegistration } from '@relavium/shared';
 
@@ -22,10 +25,12 @@ import {
   readMcpRegistrationInventory,
   readMcpRegistrations,
 } from '../mcp/registrations.js';
-import { McpBearerEndpointError } from '../mcp/endpoint.js';
+import { McpBearerEndpointError, RemoteMcpWebSocketError } from '../mcp/endpoint.js';
 import {
   describeMcpRegistrationImpact,
   exactMcpRegistrationReview,
+  mcpRegistrationNotice,
+  publishMcpChange,
 } from '../mcp/registration-review.js';
 import { scrubPopupText } from '../popups/popup-text.js';
 import { MCP_MANAGEMENT_PAGE_SIZE, readMcpManagementView } from '../mcp/management-view.js';
@@ -200,12 +205,19 @@ export function mcpRegistrationCommand(
       text: string,
       code: ExitCode = EXIT_CODES.success,
     ) => writeOutcome(owned, action, fields, text, code);
-    const refuse = (reason: string, text: string, outcome?: 'conflict') =>
-      report(
+    const refuse = (reason: string, text: string, outcome?: 'conflict') => {
+      if (
+        reason === 'invalid_offset' ||
+        reason === 'invalid_name' ||
+        reason === 'invalid_bearer_destination'
+      )
+        incident('invocation_refused');
+      return report(
         { status: 'refused', reason, ...(outcome === undefined ? {} : { outcome }) },
         text,
         EXIT_CODES.invalidInvocation,
       );
+    };
     try {
       await preparePermissionState();
       if (action === 'list') {
@@ -221,6 +233,15 @@ export function mcpRegistrationCommand(
         const { registrations, conflicted, ...page } = await readMcpManagementView(options, {
           offset,
         });
+        const line =
+          !global.json && interactiveReport(io)
+            ? shellTableLine(io, [
+                ['Server', 26],
+                ['Source', 14],
+                ['Transport', 12],
+                ['State', 18],
+              ])
+            : undefined;
         let revision: string | undefined;
         if (global.configPath === undefined) {
           try {
@@ -240,42 +261,57 @@ export function mcpRegistrationCommand(
           registrations.length === 0
             ? 'No MCP registrations.'
             : registrations
-                .map(
-                  (row) =>
-                    `${row.serverId} · ${row.source} · ${row.transport} · ${row.state}` +
-                    (row.transport === 'stdio'
+                .map((row) => {
+                  const transportDetails = () => {
+                    if (row.transport === 'stdio') return [];
+                    return [
+                      row.attachmentScope ?? 'this project',
+                      'Auto ' +
+                        (row.unattended === 'none' ? 'off' : row.unattended.replaceAll('_', ' ')),
+                    ];
+                  };
+                  const details = [
+                    ...transportDetails(),
+                    ...(row.namespace.startsWith('legacy/') ? [row.namespace] : []),
+                    ...(row.credential === 'none' ? [] : [row.credential.replaceAll('_', ' ')]),
+                    ...(row.lastCheck === 'never' ? [] : ['discovery ' + row.lastCheck]),
+                    ...(row.attachment === 'detached' ? [] : [row.attachment.replaceAll('_', ' ')]),
+                  ];
+                  const attachments = row.attachments.flatMap((att) => [
+                    att.scope + ' attachment revision ' + att.revision,
+                    ...(att.auto
+                      ? [
+                          'Auto ' +
+                            att.auto.state.replaceAll('_', ' ') +
+                            (line ? ' - ' : ' · ') +
+                            'revision ' +
+                            att.auto.version,
+                        ]
+                      : []),
+                  ]);
+                  const repair = row.needsCredentialRepair ? 'repair connection' : '';
+                  const revision =
+                    row.credentialRevision === undefined
                       ? ''
-                      : ' · ' +
-                        (row.attachmentScope ?? 'this project') +
-                        ' · Auto ' +
-                        (row.unattended === 'none' ? 'off' : row.unattended.replaceAll('_', ' '))) +
-                    (row.namespace.startsWith('legacy/') ? ` · ${row.namespace}` : '') +
-                    (row.credential === 'none' ? '' : ` · ${row.credential.replaceAll('_', ' ')}`) +
-                    (row.lastCheck === 'never' ? '' : ` · discovery ${row.lastCheck}`) +
-                    (row.attachment === 'detached'
-                      ? ''
-                      : ` · ${row.attachment.replaceAll('_', ' ')}`) +
-                    row.attachments
-                      .map(
-                        (att) =>
-                          '\n  ' +
-                          att.scope +
-                          ' attachment revision ' +
-                          att.revision +
-                          (att.auto
-                            ? '\n  Auto ' +
-                              att.auto.state.replaceAll('_', ' ') +
-                              ' · revision ' +
-                              att.auto.version
-                            : ''),
-                      )
-                      .join('') +
-                    (row.needsCredentialRepair ? ' · repair connection' : '') +
-                    (row.credentialRevision === undefined
-                      ? ''
-                      : `
-  Credential revision: ${row.credentialRevision}`),
-                )
+                      : 'Credential revision: ' + row.credentialRevision;
+                  const fields = [row.serverId, row.source, row.transport, row.state];
+                  if (line)
+                    return (
+                      line(fields).trimEnd() +
+                      shellDetails(io, [
+                        ...details,
+                        ...attachments,
+                        ...(repair ? [repair] : []),
+                        ...(revision ? [revision] : []),
+                      ])
+                    );
+                  return (
+                    [...fields, ...details].join(' · ') +
+                    attachments.map((value) => '\n  ' + value).join('') +
+                    (repair ? ' · ' + repair : '') +
+                    (revision ? '\n  ' + revision : '')
+                  );
+                })
                 .join('\n') +
                 (conflicted
                   ? '\nMCP registration collision. Use an operator row to disable or remove it. Duplicate names in one file need manual repair.'
@@ -403,13 +439,21 @@ export function mcpRegistrationCommand(
         return report({ status: 'ok', outcome: 'cancelled' }, 'Registration change cancelled.');
       if (commandLifetime?.work.signal.aborted === true)
         return report({ status: 'ok', outcome: 'cancelled' }, 'Registration change cancelled.');
-      const saved = draft.publish(commandLifetime?.work.assertAdmitting);
+      const saved = publishMcpChange(home, selected, draft, commandLifetime?.work.assertAdmitting);
+      if (saved.cleanupPending) incident('cleanup_pending');
       return report(
-        { status: 'ok', outcome: 'committed', durability: saved.durability, preview },
-        'MCP registration change saved.',
+        {
+          status: 'ok',
+          outcome: 'committed',
+          durability: saved.durability,
+          preview,
+          ...(saved.cleanupPending !== undefined ? { cleanupPending: saved.cleanupPending } : {}),
+        },
+        mcpRegistrationNotice(action, saved),
       );
     } catch (error) {
-      if (error instanceof McpRegistrationRestrictedError)
+      if (error instanceof McpRegistrationRestrictedError) {
+        classified('access_failed', error);
         return report(
           {
             status: 'failed',
@@ -423,18 +467,32 @@ export function mcpRegistrationCommand(
             ' Reload to review it.',
           EXIT_CODES.workflowFailed,
         );
+      }
       if (error instanceof ConfigRevisionChangedError)
         return refuse(
           'revision_conflict',
           'The registration or a related approval changed. Refresh the preview.',
           'conflict',
         );
-      if (error instanceof ConfigWriteRefusedError)
+      if (error instanceof ConfigWriteRefusedError) {
+        classified('access_failed', error);
         return refuse('unsafe_operator_target', 'The operator config could not be opened safely.');
+      }
       if (error instanceof McpBearerEndpointError)
         return refuse('invalid_bearer_destination', error.message);
-      if (error instanceof McpRegistrationCredentialFieldsError)
+      if (error instanceof RemoteMcpWebSocketError) {
+        classified('validation_failed', error);
+        return refuse(
+          'invalid_registration',
+          'WebSocket is local only. For a remote server use Streamable HTTP over HTTPS with --transport http.',
+        );
+      }
+      if (error instanceof McpRegistrationCredentialFieldsError) {
+        classified('validation_failed', error);
         return refuse('invalid_registration', error.message);
+      }
+      if (error instanceof ConfigError) classified('configuration_invalid', error);
+      else if (error instanceof CliError) classified(CLI_FAILURE_SITE[error.code], error);
       if (error instanceof ConfigError || error instanceof CliError)
         return refuse('invalid_registration', 'Check the MCP registration and operator config.');
       throw error;

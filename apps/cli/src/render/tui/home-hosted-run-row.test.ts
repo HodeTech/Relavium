@@ -33,7 +33,7 @@ describe('the hosted run’s row names the run by its short id', () => {
 
   it('in the plain glyph forms without colour, and `starting` while the engine has not named the run', () => {
     expect(withGlyphForm(true, () => hostedRunLabel(live(RUN_ID)))).toBe(
-      '~ 5e2f2a1b  ·  running  ·  Enter show it',
+      '~ 5e2f2a1b  |  running  |  Enter show it',
     );
     expect(hostedRunLabel(live(undefined))).toBe('◌ run  ·  starting');
   });

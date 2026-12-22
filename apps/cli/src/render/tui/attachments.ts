@@ -2,6 +2,7 @@ import { scrubbedCommandDisplay } from '@relavium/core';
 
 import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
 
+import type { ChatKey } from './chat-input.js';
 import { MAX_PENDING_ATTACHMENTS } from './attachment-limits.js';
 import { boundInjection, injectionNonce, INJECT_MAX_CHARS } from './injection.js';
 import {
@@ -53,10 +54,7 @@ export function mentionMarker(path: string): string {
 export function mentionPresent(line: string, path: string): boolean {
   const marker = mentionMarker(path);
   for (let i = line.indexOf(marker); i >= 0; i = line.indexOf(marker, i + 1)) {
-    const before = i === 0 ? ' ' : line.charAt(i - 1);
-    const afterIdx = i + marker.length;
-    const after = afterIdx >= line.length ? ' ' : line.charAt(afterIdx);
-    if (/\s/.test(before) && /\s/.test(after)) return true;
+    if (markerAt(line, marker, i)) return true;
   }
   return false;
 }
@@ -149,6 +147,13 @@ export const PICK_ENTER_LOCKOUT_MS = 2000;
  * typing: the next `Enter` is theirs. Pure but for the clock the caller passes, so the Home's controller and `ChatApp` share it.
  */
 export interface PickEnterLock {
+  /** Track the owner before reducing a key. Even a disabled row or a key
+   * that leaves the picker open can precede an unmarked repeat on return. */
+  readonly observe: (
+    key: Pick<ChatKey, 'return' | 'eventType'>,
+    owner: 'overlay' | 'input',
+    now: () => number,
+  ) => void;
   /** An `Enter` chose a file in the picker at `at`. */
   readonly chosen: (at: number) => void;
   /** A key other than `Enter`, or a paste: the window ends. */
@@ -160,6 +165,11 @@ export interface PickEnterLock {
 export function createPickEnterLock(): PickEnterLock {
   let since: number | undefined;
   return {
+    observe: (key, owner, now) => {
+      if (owner === 'overlay') {
+        if (key.return) since = now();
+      } else if (!key.return || key.eventType === 'press') since = undefined;
+    },
     chosen: (at) => {
       since = at;
     },
@@ -207,9 +217,43 @@ export interface Outbound {
   readonly consumed: readonly PendingAttachment[];
 }
 
+/** Evaluate the editor text before expanding files or command chips.
+ * Count display markers only when the same attachment will be consumed. */
+export function hasInstruction(line: string, consumed: readonly PendingAttachment[]): boolean {
+  return instructionText(line, consumed).length > 0;
+}
+
+export function instructionText(line: string, consumed: readonly PendingAttachment[]): string {
+  // Keep offsets in the original draft. Typed lookalikes, including
+  // email addresses, must not join two words into a routing phrase.
+  const ranges: { start: number; end: number }[] = [];
+  for (const item of consumed) {
+    if (item.kind !== 'file') continue;
+    const marker = mentionMarker(item.path);
+    const pick = (start: number) => {
+      if (markerAt(line, marker, start)) ranges.push({ start, end: start + marker.length });
+    };
+    if (item.markerStarts) item.markerStarts.forEach(pick);
+    else {
+      // Legacy drafts have no selection offsets.
+      for (let i = line.indexOf(marker); i >= 0; i = line.indexOf(marker, i + 1)) pick(i);
+    }
+  }
+  if (ranges.length === 0) return line.trim();
+  const prose: string[] = [];
+  let at = 0;
+  for (const { start, end } of ranges.sort((a, b) => a.start - b.start || b.end - a.end)) {
+    if (start >= at) prose.push(line.slice(at, start));
+    at = Math.max(at, end);
+  }
+  prose.push(line.slice(at));
+  return prose.join(' ').trim();
+}
+
 export function withSubmittedFileTouches(
   source: SubmittedNoteSource | undefined,
   consumed: readonly PendingAttachment[],
+  original?: string,
 ): SubmittedNoteSource | undefined {
   const fileTouches = [
     ...new Set(
@@ -218,6 +262,15 @@ export function withSubmittedFileTouches(
       ),
     ),
   ];
+  if (original !== undefined && consumed.length > 0) {
+    const intentText = instructionText(original, consumed);
+    return {
+      ...(source ?? { text: '', reviewerEligible: false, noteEligible: false }),
+      intentText,
+      ...(!intentText ? { attachmentOnly: true } : {}),
+      ...(fileTouches.length ? { fileTouches } : {}),
+    };
+  }
   return fileTouches.length === 0 ? source : { ...source, text: source?.text ?? '', fileTouches };
 }
 

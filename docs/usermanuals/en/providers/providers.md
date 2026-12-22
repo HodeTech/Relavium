@@ -2,6 +2,8 @@
 
 A provider receives model requests. Use an account you control or [connect a local server](local-models.md). Your provider can charge for calls. A keyless workflow needs neither option.
 
+If setup finds a key, choose **Review source** to check where it comes from before connecting. Choose **Not now** to leave it unused and [try a local example](../getting-started/first-run.md).
+
 ## Add a hosted account
 
 1. Open `relavium`, then `/providers` from Home. Choose **Add from catalog** and search for the provider you use. For a first chat, prefer a supported connection with a chat model.

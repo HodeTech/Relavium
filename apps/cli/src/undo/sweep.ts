@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, opendirSync, readSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -75,7 +76,7 @@ function checkEnded(root: InstructionStateDirectory, id: string) {
   };
 }
 
-type NameBudget = { names: number };
+type NameBudget = { names: number; failed: boolean };
 type OwnedFile = { path: string; stat: ReturnType<typeof assertStateFilePath> };
 type SweepCandidate = { id: string; at: number };
 
@@ -124,6 +125,7 @@ function scanSessions(
             if (ended !== undefined) candidates.push({ id, at: ended.at });
           } catch {
             // Unknown directory, owner or path evidence is retained.
+            budget.failed = true;
           }
         }
         return { visited, slots };
@@ -233,6 +235,15 @@ function removeSessionFolder(
   return true;
 }
 
+function claimBusy(cause: unknown): boolean {
+  return (
+    cause instanceof Error &&
+    'code' in cause &&
+    typeof cause.code === 'string' &&
+    /^SQLITE_BUSY(?:_|$)/u.test(cause.code)
+  );
+}
+
 export async function sweepEndedUndo(
   home: string,
   retentionDays: number,
@@ -241,10 +252,10 @@ export async function sweepEndedUndo(
   const deadline = performance.now() + 100;
   // Leave room to persist progress even when checking local session folders is slow.
   const scanDeadline = deadline - 50;
+  const budget = { names: 512, failed: false };
   try {
     const root = openUndoRoot(home, false);
     if (root === undefined) return 'complete';
-    const budget = { names: 512 };
     const candidates: SweepCandidate[] = [];
     let scanned = 0;
     let slots = Infinity;
@@ -264,9 +275,7 @@ export async function sweepEndedUndo(
     let unfinished = scanned < slots;
     let trim = false;
     const now = Date.now();
-    for (const candidate of candidates.sort((left, right) => left.at - right.at)) {
-      await yieldToLoop();
-      if (performance.now() >= deadline - 10 || budget.names === 0) return 'incomplete';
+    const retire = (candidate: SweepCandidate) => {
       try {
         const removed = withUndoRootClaim(
           root,
@@ -293,13 +302,24 @@ export async function sweepEndedUndo(
           0,
         );
         if (!removed) unfinished = true;
-      } catch {
+      } catch (cause) {
+        if (!claimBusy(cause)) budget.failed = true;
         unfinished = true;
       }
+    };
+    for (const candidate of candidates.sort((left, right) => left.at - right.at)) {
+      await yieldToLoop();
+      if (performance.now() >= deadline - 10 || budget.names === 0) return 'incomplete';
+      retire(candidate);
     }
     return !unfinished && performance.now() < deadline ? 'complete' : 'incomplete';
-  } catch {
+  } catch (cause) {
+    // The zero-timeout root claim deliberately skips a competing writer.
+    if (!claimBusy(cause)) budget.failed = true;
     return 'incomplete';
+  } finally {
+    // One warning per pass. Reaching the time or name budget is routine.
+    if (budget.failed) incident('cleanup_failed', { stage: 'cleanup' });
   }
 }
 

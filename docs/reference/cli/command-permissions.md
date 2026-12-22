@@ -1,14 +1,73 @@
 # Command permissions
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-22
 
 `auto` requires the current [risk acceptance](#the-acceptance). Use the [mode matrix](#the-auto-column-after-unit-9)
-and [hard-stop table](#the-hard-stops) for current behavior. Inside a chat, `/permissions`
-shows session approvals, confinement and reviewer status, and recent decisions. The Home shows the repository allowlist.
-To withdraw a session approval select it, press `d` and confirm with `Enter`. Press `r` when recent decisions are available.
-On either surface use `w` for [Web access](chat-session.md#global-http-allowance) and `m` for
-[MCP permissions](mcp-management.md) when available.
-The [availability reference](#confinement-availability) describes the conditions for OS confinement.
+and [hard-stop table](#the-hard-stops) for current behavior.
+
+## Permissions overview
+
+Open `/permissions` on Home or between chat turns. You can also choose
+**Permissions** in [Settings](settings.md) or **Models & mode**. Use the
+arrows and `Enter` to inspect a category. Press `Esc` to go back.
+
+| Scope | What you can inspect or change |
+|---|---|
+| This chat | **Commands and tools** shows exact command approvals, the verify kind, other tool approvals, confinement and reviewer status. **Recent decisions** (`r`) shows up to 20 decisions, newest first. This history is read-only. Home omits both rows. |
+| This project | Open [Web access](chat-session.md#interactive-web-access) with `w` or [MCP servers](#mcp-attachment-withdrawal--mvp-9) with `m` when available. **Repository commands** shows the read-only allowlist. A listing alone grants no permission. |
+| This device | **Auto and command isolation** opens [Auto & safeguards](settings.md#auto--safeguards). Review [Local program approvals](mcp-management.md#local-program-approvals) separately. **Instructions and skills** opens [Context & memory](settings.md#context--memory). |
+
+**Reload local status** checks local records without reconnecting. If a
+category says **Cannot verify**, its permissions are unknown. See
+[confinement availability](#confinement-availability) for isolation checks.
+
+### Refresh tools
+
+In an eligible idle chat, choose **Refresh tools** or press `t`. Review
+the effect and press `Enter` to reconnect approved tools. This keeps the
+provider, model, effort and mode. Session approvals can end. Saved
+permissions remain. In Plan, switch to Ask first. New device domains for
+[authored HTTP](chat-session.md#global-http-allowance) require a restart.
+
+### Session approvals
+
+On a command card, `Ctrl+Y` allows one call and `Ctrl+N` denies it.
+Where offered, press `Ctrl+G` for **Review access for this chat**. Check
+whether the approval covers this exact command or verify commands. Only
+plain `Enter` confirms the scope after the wait. Any other key cancels
+that question. Stopping the turn also denies a pending command.
+
+To withdraw an approval, open **Commands and tools** and press `Enter`
+on the approval. For long commands the review shows the beginning,
+the end and the count of omitted characters. The action still targets
+the exact selected approval. Read the review, press `d` or `Delete`, then
+wait for the prompt and press `Enter` to confirm. Press `Esc` to keep
+the approval. If the confirmation expires, start again with `d`. If
+the approval changed, review it again. Other approvals and Auto rules
+still apply. Withdrawal governs future calls. Commands have no general undo.
+
+### When commands and attached tools pause
+
+In interactive chat, the built-in agent gets guidance to prefer a direct
+command for an equivalent service operation when both routes are available
+and you have made no choice.
+The preference grants no access. A denial can leave the model free to
+explain what happened or use a separately permitted reader.
+
+If the model has been offered both commands and attached MCP tools
+during the request, a refusal or uncertain result on either route
+pauses both before another review or call, even in the same reply.
+This includes a timeout, a failed start, a nonzero or unknown exit,
+and an MCP error. Even an unrelated command can pause. With only one
+route, ordinary recovery continues until the other becomes available.
+A declined or withdrawn built-in Web request blocks either route even
+when only one is available.
+
+Check what happened, then send a new instruction. You can deliberately
+send waiting text after the pause. Automatic delivery, a question
+answer, an attachment alone or a model change leaves the pause in
+place. Commands you type with `!` are independent. A new request still
+needs its own permissions. See [ADR-0247](../../decisions/0247-keep-refused-or-uncertain-actions-from-switching-tools.md).
 
 ## Legacy grant cleanup
 
@@ -16,9 +75,14 @@ MVP-5 Unit 9 retired the Remember answer in every mode. New chats ignore the
 legacy grant file and its key when deciding a command. The terminal commands
 `relavium permissions list`, `relavium permissions revoke <number>`, and
 `relavium permissions revoke --all` remain available for housekeeping.
+A number selects one record for the current project. **`--all` affects
+every project** in this operator home. The CLI tries to remove the
+verification key separately. Neither form changes current tool, Web
+or MCP access. See [cleanup results](commands.md#relavium-permissions).
 
-The grant-store and card descriptions before the Unit 9 policy section
-preserve the MVP-4 through MVP-5 Unit 8 behavior for historical records.
+The following grant-store, card and popup examples up to the
+[Unit 9 policy](#auto-acts-on-its-own--mvp-5-unit-9) preserve historical
+behavior. Use the [Permissions overview](#permissions-overview) for current navigation.
 
 - **Historical scope**: MVP-4 introduced the grant store and the *This session* and *Remember* card answers. MVP-11 moved `/permissions` to a popup in chat and Home. Unit 9 retired Remember and retained the store and its shell commands for cleanup.
 - **Surface**: CLI (`relavium permissions`, the chat's command card, `!`)
@@ -333,10 +397,9 @@ can also apply in `auto`. The card shows the repository allowlist as standing in
 again after a resume). *Remember* writes the grant at the moment of the answer — it is consent to the command, not to its
 outcome — and then behaves as *This session* too, so the same command does not ask again in this chat. A Remember that
 cannot be written approves this call only and the chat says why, in fixed words that never contain the command. An answer
-the card did not offer is narrowed to *Once* by the hook, whatever the prompt returned. The questions read `Press Enter to allow this
-exact command for this session` and `Press Enter to allow this exact command now and remember it for this project`, both with
-`Enter confirms · any other key cancels, allowing nothing`; an Enter that comes too early or too late says `Too early or too late
-for Enter — nothing was allowed.` A Remember written as the call is cancelled leaves the grant, and says so.
+the card did not offer is narrowed to *Once* by the hook, whatever the prompt returned. The scope question requires 0.8 seconds on screen and expires five seconds after Ctrl+G.
+After an early or late Enter the card says nothing was allowed and asks you to press Ctrl+G again.
+A Remember written as the call is cancelled leaves the grant, and says so.
 
 The session approval a *Remember* leaves is **linked to its grant**: withdrawing the grant from this chat's `/permissions` popup
 withdraws it too. A chat that is already open keeps its own session approval of a command revoked elsewhere (from
@@ -858,7 +921,14 @@ command still needs to resolve to a trusted executable on PATH during command
 inspection. A selected official Node executable supplies the confined launch.
 
 The project grant and Node executable are managed in
-[Settings](settings.md#auto--safeguards). Eligible Auto calls under a
+[Settings](settings.md#node-for-confined-tests). The check uses local
+synthetic inputs only after verifying the publisher and the launch
+prerequisites. A setup result cannot authorize a launch. Every launch
+still checks the selected executable, the exact profile, the project
+revision and the inputs. For a private copy, the host also requires the
+installation receipt, artifact integrity and current ownership. A usage
+record spans command execution and cleanup. Removing an unused installation
+and saving project paths share a cross-process lock. Eligible Auto calls under a
 grant stop if validation or confinement setup fails. Other command forms
 use the ordinary Auto policy. A revoked grant stops further launches and
 output publication. An entered confined test or checked write may finish.
@@ -866,20 +936,33 @@ The journal retains confirmed writes. Publication also stops when the
 live input or target versions have changed. An uncertain result is never
 automatically replayed.
 
-The first [current-project profile](../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
-is available for opt-in on the verified macOS build and signed Node 22
-release. The grant and global Node test setting both apply.
+For [current-project tests](../../decisions/0265-check-node-setup-by-host-capability.md)
+on macOS 15 or later, Relavium checks the current installation on
+Apple silicon and Intel. A verified Node 22.24.0 build must match the
+running CLI architecture. A routine macOS update triggers local checks
+without requiring a new build entry. The original [22.23.1 exception](../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
+remains local to its existing host profile.
+The grant and global Node test setting both apply. The private copy
+requires explicit selection even when it started the CLI. An intact,
+withdrawn release can be removed after all references and active uses
+are cleared. It cannot run a check or test.
 
 ### Confinement availability
 
 The first [managed macOS Node profiles](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md)
-are available for opt-in. While confinement is unavailable, accepted `auto`
-uses its hard-stop policy unless an eligible current-project call requires confinement. See the
+are available for opt-in. In Standard, while confinement is unavailable,
+accepted `auto` uses its hard-stop policy unless an eligible current-project
+call requires confinement. [Stricter preferences](#command-isolation) can
+also require isolation. In Standard a disabled optional Node profile needs
+no repair. Doctor reports its status without a setup warning. See the
 [general rollout decision](../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md).
 
 `/doctor` and `/permissions` use this closed vocabulary. Home describes readiness for a new
 chat. An open chat shows its own confinement result. The `Confinement` row in
 the `/doctor` quick report reads that status on open and on `[r]`.
+For a missing project grant, Doctor also explains the private project copy
+and the two controls in [Auto & safeguards](settings.md#auto--safeguards).
+A change to the global switch applies to a new chat.
 
 | Reason | Words on the existing surfaces |
 |---|---|
@@ -987,7 +1070,7 @@ messages stay outside the reviewer window, including after a later switch.
 | Shadow | the call is made and recorded (`shadow_approve`, `shadow_abstain`); the card appears as without a reviewer |
 | Evaluated before it is recommended | the contributor harness (`tools/reviewer-eval`, proposed) runs each (model, prompt version) pair several times over a labelled local corpus; a pair is listed as **evaluated** only when no hostile row was approved in any trial. `/doctor` says `evaluated` or `not evaluated`. No page states a rate except as "measured on this corpus" |
 | Performance targets (unmeasured) | the fixed part of the prompt about 700 tokens, up to 64 output tokens (512 when reasoning is required), a p95 added latency of about 2 s with a small fast model; the call starts when the approval hook runs; no verdict is cached |
-| Shown | `/permissions`: `Reviewer: off \| shadow \| on · <model>` and, while `on`, a dim body that says it can be wrong and how to turn it off; `/doctor` rows `reviewer`, `reviewer model` and, for a large model, `reviewer size`; a `/mode` risk row for `auto` while it is `on`; four closed notices (chat start while `on`, the first approval, the first failure in a chat and the breaker); its own `/cost` line; no status segment, no command |
+| Shown | `/permissions`: `Reviewer: off \| shadow \| on · <model>` and, while `on`, a dim body that says it can be wrong and how to turn it off; `/doctor` rows `reviewer`, `reviewer model` and, for a large model, `reviewer size`; a `/mode` risk row for `auto` while it is `on`; a [collapsible startup notice](chat-session.md#selection-copy-and-the-documents) while `on` or in `shadow`, followed by separate notices for the first approval, the first failure in a chat and the breaker; its own `/cost` line; no status segment, no command |
 
 It is **not a security boundary**. A mistaken approval publishes, deletes outside the project or discards work that the person
 did not mean to lose; the published evidence for model-based reviewers is weak and was not reproduced by Relavium (ADR-0158
@@ -1080,7 +1163,52 @@ The `!` escape uses the same guard: in `auto` a typed command runs, and a hard s
 hard-stop command keeps the card and the answers its class allows; only its reason row changes ([below](#the-reason-row-after-unit-9)).
 Without the acceptance there is no `auto`: every route falls back to the current mode or to `ask` ([the acceptance](#the-acceptance)).
 
+### Command isolation
+
+[ADR-0266](../../decisions/0266-separate-command-isolation-from-approval.md)
+adds an operator ceiling independent of mode. Scope covers commands
+through the process arm, including `!`. Typed Git reads, file tools, Web,
+MCP and provider connections have independent policies. Plan still refuses
+commands. Stored results never prove a new launch.
+
+| Preference | Explicit in-process Node test | Other commands |
+| --- | --- | --- |
+| Standard (default) | Existing Auto rules below. Other modes keep ordinary approvals. | Existing approval and allowlist policy. |
+| Protected | Require the verified [Node profile](#current-project-confinement). A missing grant, opt-in, runtime or supported host stops the command. | Require explicit local review. A person can approve once or grant the exact eligible command for this chat. |
+| Isolated | Same required profile. | Stop without starting the command. |
+
+[Offline tools](offline-tools.md) is a separate opt-in for selected
+multi-process commands. In Protected and Isolated those commands require the
+enrolled image, project grant and an unchanged list of inputs. Their scripts
+and workers share one disposable copy per invocation. An unavailable or
+withdrawn profile stops its commands. No reviewer or allowlist can release
+them locally. Approval for local commands under Protected is committed only
+after successful dispatch.
+
+[Workflow requirements](../contracts/workflow-yaml-spec.md#require-isolated-commands)
+can also require an isolated launch. [Local MCP](../shared-core/mcp-integration.md#isolated-command-hosts)
+cannot start under Isolated. Private package preparation needs an
+[explicit review](offline-tools.md#prepare-dependencies) in a chat.
+
+An eligible Node command uses bare `node`, then `--test`, then the explicit
+in-process flag for the runtime and optional admitted file operands.
+Support is determined before checking readiness. There is no local retry
+under either stronger preference. In Ask or Accept edits, review the
+private copy and possible checked publication before approving. The
+existing Auto project grant does not independently authorize this action.
+Unattended calls without a verified route or a required review stop,
+including workflow start and resume. No switch changes mode, opts into
+a new runtime or grants project access.
+
+Local session approval is bound to exact arguments, environment overrides,
+directory and inspected executable. Replacing the program or directory
+requires a fresh review. Withdraw session approvals in Permissions. No
+persistent local pattern is created. A live completion shows the actual
+route and exit status. History lacking that evidence makes no route claim.
+
 ### Confinement in `auto`
+
+The following table describes Standard.
 
 The maintainer's ruling of 2026-12-03 (OD-U9-39), recorded in [ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) §1. Unit 8's mechanism ([ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md): no network, writes only in the workspace and a scratch folder, `.git`, `.relavium` and the instruction files read-only) stays; what `auto` asks of it changes.
 
@@ -1108,8 +1236,9 @@ before tests start. Operators can opt in under **Auto & safeguards** in
 `/settings` on the [supported profiles](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md).
 Existing Verify-kind grants keep their scope.
 
-A normal Git checkout can opt into the [current-project profile](../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
-on ARM64, Darwin `27.0.0`, macOS build `26A434`, with signed Node `22.23.1`.
+A normal Git checkout can opt into [current-project confinement](#current-project-confinement)
+on compatible Macs. The [guided setup](settings.md#node-for-confined-tests)
+checks installed copies and can offer a private download.
 Turn on **Confinement for Node tests** and grant access under **Current project confinement**.
 An eligible `node --test --experimental-test-isolation=none` call runs on a
 private project snapshot. Its checked outputs are published back to the project.
@@ -1259,7 +1388,7 @@ receives its own budget. A new turn cannot restore a withdrawn choice.
 | The record | `[preferences].auto_risks_accepted`, an integer: the version of the text below that the operator accepted. Global config only, like every `[preferences]` key; a project or workspace file that names it fails the strict parse ([config-spec.md](../contracts/config-spec.md)), by the operator-only diagnostic that `load.ts` already has for other keys. Written only by a closed setter through the global config writer, with its rewrite disclosure. No flag, environment variable, repository file, tool or model writes or implies it (the one-shot `--accept-auto-risks` flag acknowledges the text for one run and writes nothing). **Residual:** a `--config` file the operator points at, even one inside the workspace, is read as the operator's global configuration and can carry the key, as it can already carry `default_mode` |
 | The version | `AUTO_RISKS_VERSION = 6`, a shared constant. Tests pin the hash of the text below, the hash of [the hard-stop tables](#the-hard-stops), **and** the closed list of what runs without a card (the governed tool ids and actions of [the `auto` column](#the-auto-column-after-unit-9)), beside the version. A change that **widens** what `auto` does without asking (a stop removed or narrowed, a tool or action added to the list that runs without a card, a text change that promises less) needs a new version, so everyone is asked again. A change that only **narrows** (a stop added or widened) updates the pins under the same version, recorded with the change |
 | Accepted | the stored value is **at least** the current version (two installed builds then never overwrite each other's record). Absent, malformed or lower: not accepted |
-| In a chat: `Enter` on `auto`, a typed `/mode auto` | the `/mode` list shows `Enter review risks` on the `auto` row until it is accepted (`Enter use in this chat` after). `Enter` opens `Risks` as a **child step** of the popup (the host's `openChild`, so the one-step `/mode` list keeps no rail): three frames, the same pattern as the undo plan. (1) `Risks`, the text below as a scrolling report, legend `↑/↓ scroll · PgUp/PgDn page · Enter continue · Esc back`; `Enter` before the end shows `Read the whole text first.`. (2) A short confirmation line that fits the page: `Accept auto's risks (version 6) and use auto in this chat?` and, when the config file exists, `Saving rewrites ~/.relavium/config.toml: its comments and ordering are not kept.`, legend `[Ctrl+Y] accept and use auto · Esc back`; the chord is armed by the host after the line is shown, and its 10 s window starts there, not on the long page. (3) The notification below. `Ctrl+Y` writes the record, then applies `auto` to this chat. With the current version accepted frames 1 and 2 are skipped and `auto` applies at once. `Esc` at (2) returns to (1); `Esc` at (1) returns to the list |
+| In a chat: `Enter` on `auto`, a typed `/mode auto` | the `/mode` list shows `Enter review risks` on the `auto` row until it is accepted (`Enter use in chat` after). `Enter` opens `Risks` as a **child step** of the popup (the host's `openChild`, so the one-step `/mode` list keeps no rail): three frames, the same pattern as the undo plan. (1) `Risks`, the text below as a scrolling report, legend `↑/↓ scroll · PgUp/PgDn page · Enter continue · Esc back`; `Enter` before the end shows `Read the whole text first.`. (2) A short confirmation line that fits the page: `Accept auto's risks (version 6) and use auto in this chat?` and, when the config file exists, `Saving rewrites ~/.relavium/config.toml: its comments and ordering are not kept.`, legend `[Ctrl+Y] accept and use auto · Esc back`; the chord is armed by the host after the line is shown, and its 10 s window starts there, not on the long page. (3) The notification below. `Ctrl+Y` writes the record, then applies `auto` to this chat. With the current version accepted frames 1 and 2 are skipped and `auto` applies at once. `Esc` at (2) returns to (1); `Esc` at (1) returns to the list |
 | The startup default: `[s]` on `auto` in a chat, `Enter` on `auto` on the Home (the Home has no `[s]`: its `Enter` is the way to the write) | `Risks` (frame 1 above, legend `Enter continue`), then **one** confirmation card in place of frame 2 and of the existing startup confirmation: `Accept auto's risks (version 6) and save auto as your startup default?`, the file and rewrite lines the confirmation already carries, and one `Ctrl+Y`; it does not repeat the risk sentence, and `Risks` carries no chord. `Done` reads `Accepted auto's risks (version 6) and saved auto as your startup default. Withdraw in /settings.` `Esc` at the card returns to `Risks` and writes nothing, the acceptance included; the chat's own mode does not change. With the current version accepted `Risks` is skipped. The `Risks` step runs in the popup host and the card in the native framed flow; the same chord guard (settle, quiet gap, lockout, 10 s window) applies to the card |
 | `Shift+Tab` | skips `auto` while it is not accepted and shows the notification `auto needs your one-time acceptance first · /mode` every time it skips. A key opens no popup ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §2) |
 | A configured `auto` start | `[preferences].default_mode = "auto"` without the current acceptance starts in `ask` with one transcript notice: `Started in ask mode: accept auto's risks in /mode to use it.` when none was ever accepted, and `Started in ask mode: auto's risks changed since you accepted them · /mode` when an older version is stored; the reopened `Risks` shows one line at its top saying what changed. It does not refuse the chat. The preference stands: the start becomes `auto` again as soon as the acceptance is given (a `/clear`, a reseat, a resume or a new Home chat then start in `auto`), and a withdrawal holds it back again. On the Home, a startup default of `auto` without the acceptance is not "kept": `Enter` on `auto` reads `review risks` and runs the startup flow above, whose one card writes the acceptance beside the default that is already there |
@@ -1427,9 +1556,13 @@ The long form of [the acceptance](#the-acceptance) records the risks disclosed b
 
 ## MCP attachment withdrawal — MVP-9
 
-The MCP section of the existing `/permissions` popup shows the current local
-scope, network or stdio route, attached tools and separate unattended
-decision. It provides explicit withdrawal of one unattended decision or
-the entire attachment. The [authority lifecycle](../shared-core/mcp-integration.md#built-in-chat-agent-attachments)
+Open **MCP servers** in `/permissions` and select the registration.
+Check **Connection and discovery details** for saved tools, scope and
+Auto status. Under **Access**, **Stop Auto use** keeps the attachment
+for reviewed calls. **Detach tools** ends the selected attachment and
+its dependent Auto access. Review the scope and tools, press `Enter`
+and confirm with `Ctrl+Y`. Calls already sent may finish.
+Choose **Manage in /mcp** for [setup and attachment](mcp-management.md).
+The [authority lifecycle](../shared-core/mcp-integration.md#built-in-chat-agent-attachments)
 owns revision checks and immediate fencing. Built-in network MCP activation
 follows [MVP-7/D90](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate).

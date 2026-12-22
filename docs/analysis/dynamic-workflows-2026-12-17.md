@@ -4,6 +4,10 @@
 
 **Extended investigation** · 2026-12-17 · `development` at `3ae919ba7` · [Agent continuity](../roadmap/phases/mvp-12/agent-continuity.md)
 
+> [2026-12-18 qualification](dynamic-workflows-2026-12-18.md) clarifies
+> that “None is unsupported” below means the literal value `none` is
+> rejected, and records the later Savant catalog evidence.
+
 ## Reading guide
 
 - [Incident](#what-the-record-establishes) separates the retained evidence

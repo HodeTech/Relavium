@@ -56,7 +56,11 @@ const initialize = `
 `;
 
 export class McpAuthorityDatabaseError extends Error {
-  constructor(readonly reason: 'unavailable' | 'conflict') {
+  constructor(
+    readonly reason: 'unavailable' | 'conflict',
+    /** Opaque scope for a separate review. Never authorizes reading the old store. */
+    readonly changedStore?: string,
+  ) {
     super(
       reason === 'conflict' ? 'MCP authority changed.' : 'MCP authority storage requires repair.',
     );
@@ -141,11 +145,20 @@ export function withMcpAuthorityDatabase<T>(
           identity === null ||
           typeof identity !== 'object' ||
           !('identity' in identity) ||
-          identity.identity !== options.identity ||
+          typeof identity.identity !== 'string' ||
+          !digest.test(identity.identity) ||
           !('version' in identity) ||
           identity.version !== 1
         )
           throw new McpAuthorityDatabaseError('unavailable');
+        if (identity.identity !== options.identity) {
+          // ADR-0259. Keep the old journal inaccessible. Classify only a
+          // supported identity mismatch, never a failed filesystem check.
+          const scope = createHash('sha256')
+            .update(JSON.stringify(['mcp-store-change-v1', options.identity, identity.identity]))
+            .digest('hex');
+          throw new McpAuthorityDatabaseError('unavailable', scope);
+        }
       };
       const read = <Value>(
         subject: McpDecisionSubject<Value>,

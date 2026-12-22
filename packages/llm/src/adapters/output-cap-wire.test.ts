@@ -8,6 +8,7 @@ import { catalogModelFixture } from '../conformance/fixtures/catalog.js';
 import { FallbackChain } from '../fallback-chain.js';
 import { outputTokensReservation, prepareOutputCapPlan } from '../output-cap.js';
 import type { LlmProvider, LlmRequest, BuiltInProviderId } from '../types.js';
+import type { LlmRequestEvidence } from '../request-evidence.js';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -113,14 +114,14 @@ async function call(
   adapter: Pick<LlmProvider, 'generate' | 'stream'>,
   request: LlmRequest,
   path: 'generate' | 'stream',
-): Promise<void> {
-  if (path === 'generate') {
-    await adapter.generate(request, 'test-key');
-    return;
-  }
+): Promise<LlmRequestEvidence | undefined> {
+  if (path === 'generate') return (await adapter.generate(request, 'test-key')).requestEvidence;
+  let evidence: LlmRequestEvidence | undefined;
   for await (const chunk of adapter.stream(request, 'test-key')) {
     if (chunk.type === 'error') throw new Error(`unexpected adapter error ${chunk.error.kind}`);
+    if (chunk.type === 'stop') evidence = chunk.requestEvidence;
   }
+  return evidence;
 }
 
 describe('wire/admission parity through actual adapter paths (ADR-0101)', () => {
@@ -228,7 +229,12 @@ describe('wire/admission parity through actual adapter paths (ADR-0101)', () => 
           maxTokens,
           providerOptions: native,
         });
-        await call(adapter, { ...request, preparedOutputCaps: [plan] }, path);
+        const evidence = await call(adapter, { ...request, preparedOutputCaps: [plan] }, path);
+        expect(evidence).toEqual(
+          typeof expected === 'string'
+            ? undefined
+            : { effort: 'omitted', outputTokens: expected ?? 'omitted' },
+        );
         expect(bodies).toHaveLength(1);
         expect(bodies[0]?.[field]).toBe(expected);
         const reserved = typeof expected === 'number' ? expected : 23;
@@ -418,7 +424,9 @@ describe('wire/admission parity through actual adapter paths (ADR-0101)', () => 
     'Gemini %s: native reservation does not become a thinking budget',
     async (path) => {
       const { adapter, bodies } = captureAdapter('gemini');
-      await call(adapter, { model: 'gemini-2.5-pro', messages, reasoningEffort: 'max' }, path);
+      expect(
+        await call(adapter, { model: 'gemini-2.5-pro', messages, reasoningEffort: 'max' }, path),
+      ).toEqual({ effort: 'max', outputTokens: 'omitted' });
       await call(
         adapter,
         {

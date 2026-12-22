@@ -16,6 +16,7 @@ import {
   type SessionAskRecord,
 } from '@relavium/shared';
 import { z } from 'zod';
+import { ownAnswerIssue, OWN_ANSWER_CODE_POINTS } from '@relavium/shared';
 
 import { redactSecretShapedText } from './bounding.js';
 import type { JsonSchema } from './types.js';
@@ -29,7 +30,7 @@ export const ASK_USER_BOUNDS = {
   questionsPerCall: 4,
   optionsPerQuestion: 4,
   /** The person's own text — one line, in code points. */
-  ownTextCodePoints: 500,
+  ownTextCodePoints: OWN_ANSWER_CODE_POINTS,
 } as const;
 
 /** The host's own last row; no model label may stand in for it (ADR-0132 §2). */
@@ -59,7 +60,9 @@ const INVISIBLE_LETTER = new RegExp(
 // differently-spelled twin of the same label.
 const NON_ASCII_SPACE = /\p{Zs}/u;
 const COMBINING_RUN = /\p{M}{4,}/u;
-/** A single grapheme cluster built from more than this many code points is refused (a 50-jamo Hangul run is ONE grapheme). */
+// ADR-0253. Check only a single segmented cluster. Three linked letters can
+// take five code points plus a vowel sign. A jamo run still has the old cap.
+const BOUNDED_CONJUNCT = /^\p{L}\p{M}\p{L}\p{M}\p{L}\p{M}?$/u;
 const MAX_CODE_POINTS_PER_GRAPHEME = 4;
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 // A marker a list could draw, which a model could use to impersonate the host's own numbers and ticks.
@@ -83,10 +86,10 @@ const APPROVAL_KEY_TOKEN = /\[(?:[yYaAnNcCvV]|[Cc][Tt][Rr][Ll]\+[A-Za-z]|[Ee][Ss
 const CHORD_SPELLING =
   /\[[^\]\n]{0,12}[+\uFF0B^][^\]\n]{0,12}\]|\[\s*(?:ctrl|ctl|control|esc|escape)\b[^\]\n]{0,8}\]/iu;
 
-/** True when some grapheme cluster of `value` is built from more than {@link MAX_CODE_POINTS_PER_GRAPHEME} code points. */
 function hasOversizedGrapheme(value: string): boolean {
   for (const { segment } of GRAPHEMES.segment(value))
-    if ([...segment].length > MAX_CODE_POINTS_PER_GRAPHEME) return true;
+    if ([...segment].length > MAX_CODE_POINTS_PER_GRAPHEME && !BOUNDED_CONJUNCT.test(segment))
+      return true;
   return false;
 }
 
@@ -419,11 +422,6 @@ export class AskUserAnswerError extends Error {
   }
 }
 
-// Control characters, line and paragraph separators and UNPAIRED surrogates. The stored record's schema refuses the same
-// set (`ASK_FORBIDDEN`): a host answer the model could be given but the record could not hold would silently cost the whole
-// call's record (D64 round), so the engine refuses it here as a host fault instead.
-const OWN_TEXT_FORBIDDEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u;
-
 /**
  * Check the host's answer against the request and build the model-facing result. The person's own text is masked of
  * secret-shaped runs here, in the engine, so every surface gets the same backstop (ADR-0132 §3); it is one line of at
@@ -448,14 +446,8 @@ export function buildAnsweredResult(
     }
     let other: string | undefined;
     if (given.other !== undefined) {
-      if (OWN_TEXT_FORBIDDEN.test(given.other))
-        throw new AskUserAnswerError(
-          "the person's own text must be one line without control characters",
-        );
-      if ([...given.other].length > ASK_USER_BOUNDS.ownTextCodePoints)
-        throw new AskUserAnswerError("the person's own text is over its limit");
-      if (given.other.trim().length === 0)
-        throw new AskUserAnswerError("the person's own text is empty");
+      const issue = ownAnswerIssue(given.other);
+      if (issue !== undefined) throw new AskUserAnswerError(issue);
       other = redactSecretShapedText(given.other.trim());
     }
     const chosen = given.selected.length + (other === undefined ? 0 : 1);

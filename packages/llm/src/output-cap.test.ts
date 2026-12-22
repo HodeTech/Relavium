@@ -78,6 +78,24 @@ describe('effective wire-cap plans (ADR-0101)', () => {
     providerOptions?: Record<string, unknown>,
   ): OutputCapIdentity => ({ model, provider, endpoint, maxTokens, providerOptions });
 
+  it.each([
+    ['official', model, 200_000, 128_000],
+    ['official', model, 512, 512],
+    ['official', model, 128_000, 128_000],
+    ['official', model, undefined, undefined],
+    ['official', 'unknown', 200_000, 200_000],
+    ['custom', model, 200_000, 200_000],
+  ] as const)(
+    'agrees with the standalone clamp for %s %s with canonical cap %s',
+    (endpoint, id, requested, expected) => {
+      expect(cappedMaxTokens(requested, id, endpoint)).toBe(expected);
+      const plan = prepareOutputCapPlan({ ...identity('openai', endpoint, requested), model: id });
+      expect(plan.mappedValue).toBe(expected);
+      expect(plan.effectiveCap).toBe(expected);
+      expect(outputTokensReservation(plan, 333)).toBe(expected ?? 333);
+    },
+  );
+
   it.each(['openai', 'deepseek', 'gemini', 'anthropic'] as const)(
     'authored %s caps win configured estimates and native fields',
     (provider) => {

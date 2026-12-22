@@ -166,11 +166,11 @@ describe('the gate card says (wait) from its appearance', () => {
   it('Approve and Reject wait, and the rule says Waiting for you', async () => {
     const m = await opened(PARKED_SINCE);
     expect(m.frame()).toContain(
-      '[Ctrl+Y] Approve (wait) · [Ctrl+N] Reject (wait) · Esc leaves it pending',
+      '[Ctrl+Y] Approve (wait) | [Ctrl+N] Reject (wait) | Esc leaves it pending',
     );
     // The product's lockout opens two seconds after the card appeared: the legend flips once then.
     await eventually(
-      () => m.frame().includes('[Ctrl+Y] Approve · [Ctrl+N] Reject · Esc leaves it pending'),
+      () => m.frame().includes('[Ctrl+Y] Approve | [Ctrl+N] Reject | Esc leaves it pending'),
       'the legend flipped',
     );
   });

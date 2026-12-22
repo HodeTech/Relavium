@@ -5,6 +5,7 @@ import { GlobalConfigSchema, isAutoRisksAccepted, type ChatMode } from '@relaviu
 
 import {
   loadConfigFile,
+  loadChatBudgetConfig,
   loadResolvedConfig,
   type LoadedConfig,
   type LoadConfigOptions,
@@ -47,9 +48,11 @@ export function startingModePreference(
 export function loadStartingModeConfig(
   authority: StartingModeAuthority,
   options: LoadConfigOptions,
+  purpose?: 'budget',
 ): LoadedConfig {
   try {
-    const loaded = loadResolvedConfig(options);
+    const loaded =
+      purpose === 'budget' ? loadChatBudgetConfig(options) : loadResolvedConfig(options);
     authority.observe(startingModePreference(loaded));
     // Every strict load of an invocation sees the operator's record afresh, so a session build, a reseat, a `/clear` and a resume read it.
     authority.acceptance.observe(loaded.globalConfig?.preferences?.auto_risks_accepted);
@@ -66,7 +69,8 @@ export interface StartingModeRuntime {
   readonly configPath: string;
   /** The current and initial lookup starts can discover different repository layers. */
   configWriteDirectories(cwd: string): readonly string[];
-  read(cwd: string): LoadedConfig;
+  read(cwd: string, purpose?: 'budget'): LoadedConfig;
+  inspectHttp?(cwd: string): Pick<ChatBuild, 'loaded' | 'http'>;
   refreshHttp(cwd: string, onIgnored?: PendingDomainNotice): ChatBuild;
   observeHttp(listener: () => void): () => void;
   httpSuspended(): boolean;
@@ -138,12 +142,16 @@ export function createStartingModeRuntime(
     acceptance,
     unattended !== undefined,
   );
-  const read = (cwd: string): LoadedConfig =>
-    loadStartingModeConfig(authority, {
-      cwd,
-      home: initial.homeDir,
-      configPath: initial.globalConfigPath,
-    });
+  const read = (cwd: string, purpose?: 'budget'): LoadedConfig =>
+    loadStartingModeConfig(
+      authority,
+      {
+        cwd,
+        home: initial.homeDir,
+        configPath: initial.globalConfigPath,
+      },
+      purpose,
+    );
   const refreshHttp = (cwd: string, onIgnored?: PendingDomainNotice): ChatBuild => {
     try {
       const build = http.begin(cwd, onIgnored);
@@ -180,6 +188,7 @@ export function createStartingModeRuntime(
     configPath: initial.globalConfigPath,
     configWriteDirectories: writeDirectories,
     read,
+    inspectHttp: (cwd: string) => http.inspect(cwd),
     refreshHttp,
     observeHttp: (listener: () => void) => http.observe(listener),
     httpSuspended: () => http.suspended(),

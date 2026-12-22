@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { setImmediate } from 'node:timers/promises';
 import type {
   createProviderKeyStore,
@@ -67,7 +68,10 @@ export async function persistKey(
     guards.assertKeyWrite?.();
     const ref = keychainAccount(target.provider, write.keyId);
     keychain.set(ref, raw);
-    if (keychain.get(ref) !== raw) return { kind: 'credential_unavailable' as const };
+    if (keychain.get(ref) !== raw) {
+      incident('credential_failed');
+      return { kind: 'credential_unavailable' as const };
+    }
     // Deliver queued stop signals before a native keychain call can lead to a commit.
     await setImmediate();
     const result = await store.publish(write, guards);

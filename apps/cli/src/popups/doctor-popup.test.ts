@@ -172,10 +172,8 @@ describe('the provider-keys row (presence only)', () => {
 describe('remedies exist on the surface that shows them, and name no shell command', () => {
   it('the Home names /providers; a chat says to go back to the Home and use it', () => {
     expect(providersRemedy('home', false)).toContain('/providers');
-    expect(providersRemedy('home-chat', false)).toMatch(/^Go back to the Home .* use \/providers/u);
-    expect(providersRemedy('standalone-chat', false)).toMatch(
-      /^Go back to the Home .* use \/providers/u,
-    );
+    expect(providersRemedy('home-chat', false)).toMatch(/\/exit.*\/providers.*\/resume/u);
+    expect(providersRemedy('standalone-chat', false)).toMatch(/\/exit.*\/providers.*\/resume/u);
   });
 
   it.each(['home', 'home-chat', 'standalone-chat'] as const)(
@@ -351,15 +349,11 @@ describe('the words the popup says, pinned by literal', () => {
   it.each([
     ['home', false, 'Open /providers to connect a key or review its source.'],
     ['home', true, 'Press Enter to open /providers and connect a key or review its source.'],
-    [
-      'home-chat',
-      false,
-      'Go back to the Home ([Ctrl+C] twice) and use /providers to connect a key or review its source.',
-    ],
+    ['home-chat', false, '/exit to Home, then /providers. Return to a saved chat with /resume.'],
     [
       'standalone-chat',
       false,
-      'Go back to the Home (start Relavium without arguments) and use /providers to connect a key or review its source.',
+      'End with /exit. Start Relavium without arguments, open /providers, then /resume for a saved chat.',
     ],
   ] as const)('providersRemedy on %s (offered: %s)', (surface, offered, words) => {
     expect(providersRemedy(surface, offered)).toBe(words);
@@ -379,12 +373,12 @@ describe('the words the popup says, pinned by literal', () => {
     [
       'home-chat',
       false,
-      'If the key is right, check your network; otherwise go back to the Home ([Ctrl+C] twice) and review it with /providers.',
+      'If the key is right, check your network; otherwise use /exit to Home, then /providers. Use /resume for a saved chat.',
     ],
     [
       'standalone-chat',
       false,
-      'If the key is right, check your network; otherwise go back to the Home (start Relavium without arguments) and review it with /providers.',
+      'If the key is right, check your network; otherwise end with /exit. Start Relavium without arguments, open /providers, then /resume for a saved chat.',
     ],
   ] as const)(
     'a failed request says what is true of a wrong key AND of a network that did not answer, on %s (offered: %s)',
@@ -941,4 +935,27 @@ describe('the confirmation line fits the page whole, or is not offered (ADR-0148
       }
     }
   });
+});
+
+it('distinguishes incomplete observations and repair from absence', () => {
+  expect(providerKeysCheck(new Map(), ['openai']).detail).toContain(
+    'Connection status unavailable',
+  );
+  const row = providerKeysCheck(
+    new Map(),
+    [],
+    new Map([
+      ['anthropic', 'present-standard-not-allowed'],
+      ['openai', 'repair-required'],
+      ['deepseek', 'ineligible-custom-endpoint'],
+      ['gemini', 'unavailable'],
+    ]),
+  );
+  for (const words of [
+    'Review source',
+    'Interrupted key change',
+    'custom address',
+    'OS keychain unavailable',
+  ])
+    expect(row.detail).toContain(words);
 });

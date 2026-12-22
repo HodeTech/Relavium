@@ -1,6 +1,10 @@
+import type { ReportsPort } from '../../popups/report-port.js';
+import { skillInvocationFromLine } from '../../popups/skills-port.js';
+import { isSlashCommandLine } from '../../commands/slash-line.js';
 import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
 import {
   buildOutbound,
+  instructionText,
   mentionMarker,
   refreshAttachments,
   restoreQueuedAttachments,
@@ -27,6 +31,8 @@ export const QUEUE_FILE_REFUSED =
 const QUEUE_SEND_PAUSED = 'Send unconfirmed · review waiting messages';
 
 export interface QueuedTurnAdmission {
+  readonly manualInstruction?: boolean;
+  readonly intentText?: string;
   readonly signal: AbortSignal;
   readonly noteSources: readonly SubmittedNoteSource[];
   /**
@@ -39,6 +45,108 @@ export interface QueuedTurnAdmission {
   readonly refuse: (notice: string) => void;
 }
 
+/**
+ * The host can be waiting for the turn slot after preflight (ADR-0233). A
+ * later Enter must leave space for the earlier unsent draft. This is a
+ * capacity reservation only. It is never visible to release or recall.
+ */
+const reservations = new WeakMap<ChatStoreController, QueuedMessage | 'editor'>();
+
+export type BudgetRestorer = (() => void) & {
+  readonly reserve?: (holdCommand?: boolean) => (admitted: boolean) => void;
+};
+
+// A late budget check can put an earlier draft behind a paused queue.
+// Its only recall entry then belongs to the eventual confirmed release.
+// Keep ordinary local commands on their synchronous history path.
+export function recallAfterAdmission(
+  restore: BudgetRestorer,
+  reports: ReportsPort | undefined,
+  line: string,
+  remember: () => void,
+): BudgetRestorer {
+  const command = isSlashCommandLine(line.trim());
+  if (
+    !reports?.cost?.checkBudget ||
+    (command && skillInvocationFromLine(line, reports.skills?.peek?.()) === undefined)
+  ) {
+    remember();
+    return restore;
+  }
+  return Object.assign(() => restore(), {
+    reserve: () => {
+      const release = restore.reserve?.(command);
+      let settled = false;
+      return (admitted: boolean) => {
+        if (settled) return;
+        settled = true;
+        release?.(admitted);
+        if (admitted) remember();
+      };
+    },
+  });
+}
+
+export function budgetRestorerFor(
+  store: ChatStoreController,
+  draft: {
+    readonly text: string;
+    readonly files: readonly PendingAttachment[];
+    readonly noteEligible: boolean;
+    readonly reviewerBulk: boolean;
+    readonly busy: () => boolean;
+    readonly restore: () => void;
+    readonly clearUnchanged: () => void;
+  },
+): BudgetRestorer {
+  const earlier = new Set(store.getSnapshot().queue.items);
+  let reserved: QueuedMessage | 'editor' | undefined;
+  const reserve = (holdCommand = false) => {
+    const before = store.getSnapshot().queue;
+    const accepted = enqueueDraft(
+      before,
+      draft.text,
+      draft.files,
+      draft.noteEligible,
+      draft.reviewerBulk ? false : undefined,
+    );
+    if (typeof accepted !== 'string' && accepted !== before) reserved = accepted.items.at(-1);
+    // Skill arguments cannot enter a plain-text queue. Keep those and
+    // oversized drafts in the editor until admission.
+    if (!reserved && (holdCommand || !isSlashCommandLine(draft.text.trim())) && !draft.busy()) {
+      reserved = 'editor';
+      draft.restore();
+    }
+    if (reserved) reservations.set(store, reserved);
+    return (admitted: boolean) => {
+      if (!reserved || reservations.get(store) !== reserved) return;
+      reservations.delete(store);
+      if (reserved === 'editor' && admitted) draft.clearUnchanged();
+    };
+  };
+  const restore = () => {
+    if (reserved === 'editor') return;
+    const { items } = store.getSnapshot().queue;
+    if (!draft.busy() && !items.some((item) => !earlier.has(item))) {
+      draft.restore();
+      return;
+    }
+    if (!reserved) {
+      store.note('Message paused. Recall your earlier command with Up.');
+      return;
+    }
+    const held = reserved;
+    store.updateQueue((state) => {
+      const next = state.items.slice();
+      const firstNew = next.findIndex((item) => !earlier.has(item));
+      next.splice(firstNew < 0 ? next.length : firstNew, 0, held);
+      return pauseQueue({ ...state, items: next });
+    });
+    store.note('Message paused. Take it back from the queue to edit.');
+  };
+  return Object.assign(restore, { reserve });
+}
+
 export function queueDraft(
   store: ChatStoreController,
   text: string,
@@ -48,13 +156,21 @@ export function queueDraft(
 ): boolean {
   store.noteClaimedEnter();
   const before = store.getSnapshot().queue;
-  const next = enqueueDraft(before, text, attachments, noteEligible, reviewerEligible);
+  const pending = reservations.get(store);
+  if (pending === 'editor') {
+    store.note(QUEUE_NOTICE['opening-turn']);
+    return false;
+  }
+  const capacity = pending ? { ...before, items: [...before.items, pending] } : before;
+  const next = enqueueDraft(capacity, text, attachments, noteEligible, reviewerEligible);
   if (typeof next === 'string') {
     store.note(QUEUE_NOTICE[next]);
     return false;
   }
-  if (next === before) return false;
-  store.updateQueue(() => next);
+  if (next === capacity) return false;
+  store.updateQueue(() =>
+    pending ? { ...next, items: next.items.filter((item) => item !== pending) } : next,
+  );
   return true;
 }
 
@@ -157,6 +273,10 @@ export function releaseQueuedDrafts(args: {
         typedSources.push(undefined);
       }
     }
+    const intentText = release.messages
+      .map((item, index) => instructionText(item.text, prepared[index]?.consumed ?? []))
+      .join('\n\n')
+      .trim();
     await args.submit(
       prepared.map(({ message }) => message).join('\n\n'),
       prepared.map(({ display }) => display).join('\n\n'),
@@ -168,6 +288,8 @@ export function releaseQueuedDrafts(args: {
         signal: scope.signal,
         noteSources,
         typedSources,
+        intentText,
+        manualInstruction: args.manual && intentText.length > 0,
         refuse,
         begin: () => {
           if (!claimedByCaller() || !args.canCommit()) return false;

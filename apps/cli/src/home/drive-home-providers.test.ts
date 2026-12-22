@@ -86,13 +86,46 @@ type PromptUi = NonNullable<RootAppProps['nativePrompt']>;
  * step that is closed. `choose` (the support's) highlights a row with the popup's arrows, which stop at the ends, and presses `Enter` once.
  */
 const choose = (ui: PromptUi, value: string): Promise<void> => choosePopup(ui, value);
+/** Even with an environment source present, Home first offers an offline sample.
+ * The provider's source review or key field follows an explicit choice. */
+async function chooseFirstProvider(p: RootAppProps): Promise<void> {
+  const ui = p.nativePrompt;
+  if (!ui) throw new Error('Native setup missing');
+  await vi.waitFor(
+    () => expect(ui.getSnapshot().message).toBe('Try a workflow or connect a provider'),
+    { timeout: STEP_WAIT_MS },
+  );
+  const first = ui.getSnapshot();
+  expect(first.popup?.origin).toBe('first-run');
+  expect(first.options[first.selected]).toMatchObject({
+    value: ':sample',
+    label: 'Try a sample workflow',
+    hint: 'No account or key needed',
+  });
+  await choose(ui, 'openai');
+}
+
+/** Esc on the nested source review or key field returns to the same provider row. */
+async function backToProviderList(ui: PromptUi): Promise<void> {
+  ui.input('', { ...key, escape: true });
+  await vi.waitFor(
+    () => expect(ui.getSnapshot().message).toBe('Try a workflow or connect a provider'),
+    { timeout: STEP_WAIT_MS },
+  );
+  const list = ui.getSnapshot();
+  expect(list.options[list.selected]?.value).toBe('openai');
+  expect(list.options.some((option) => option.value === ':sample')).toBe(true);
+}
+
 /**
  * `Esc` on the first step of the automatic first run skips it. On this hand-made config the skip is NOT remembered (a skip never rewrites a
  * config that exists, C-F3): the popup closes and the config is byte for byte as it was. Returns the config as the skip left it.
  */
 async function skipFirstRun(ui: PromptUi, path: string): Promise<string> {
   const before = readFileSync(path, 'utf8');
-  ui.input('', { ...key, escape: true });
+  // Wait for the visible setup skip lock to lift after leaving a nested field.
+  await vi.waitFor(() => expect(ui.lock.read()).toBe(false), { timeout: STEP_WAIT_MS });
+  ui.input('', { ...key, escape: true, eventType: 'press' });
   await vi.waitFor(() => expect(ui.getSnapshot().active).toBe(false), { timeout: STEP_WAIT_MS });
   const text = readFileSync(path, 'utf8');
   expect(text).toBe(before);
@@ -236,6 +269,10 @@ function setup(
       if (holdNotice && notices === 1) await held;
     });
   const end = async (p: RootAppProps): Promise<void> => {
+    // Failed builds give the draft back. Remove it before the empty Home exit.
+    for (let n = p.controller.getSnapshot().input.text.length; n > 0; n--)
+      p.controller.handleKey('', { backspace: true });
+    expect(p.controller.getSnapshot().input.text).toBe('');
     p.controller.handleKey('c', { ctrl: true });
     p.controller.handleKey('c', { ctrl: true }); // two presses leave: the first arms (ADR-0115 §1)
     await running;
@@ -337,6 +374,18 @@ describe('driveHome native provider setup', () => {
     if (!ui) throw new Error('Native setup missing');
     try {
       f.announce(p);
+      // A detected source must not bypass the sample or authorize anything on the way back.
+      await choose(ui, ':sample');
+      await vi.waitFor(() => expect(ui.getSnapshot().kind).toBe('chord'), {
+        timeout: STEP_WAIT_MS,
+      });
+      expect(ui.getSnapshot().message).toBe('Run sample workflow?');
+      expect(ui.getSnapshot().details.join(' ')).toContain('who (text) = Ada');
+      ui.input('', { ...key, escape: true });
+      await chooseFirstProvider(p);
+      expect(readFileSync(f.path, 'utf8')).toBe(baseline);
+      expect(p.controller.getSnapshot().keyless).toBe(true);
+      expect(f.built).toEqual([]);
       await choose(ui, 'defer');
       await vi.waitFor(() => expect(ui.getSnapshot().active).toBe(false), {
         timeout: STEP_WAIT_MS,
@@ -380,6 +429,7 @@ describe('driveHome native provider setup', () => {
       rmSync(f.path);
       symlinkSync(original, f.path);
       f.announce(p);
+      await chooseFirstProvider(p);
       const labelOf = async (value: string): Promise<string | undefined> => {
         await vi.waitFor(
           () =>
@@ -555,6 +605,7 @@ describe('driveHome native provider setup', () => {
     expect(p.nativePrompt?.getSnapshot().active).toBe(false);
     expect(p.controller.getSnapshot().keyless).toBe(true);
     f.announce(p);
+    await chooseFirstProvider(p);
     await vi.waitFor(
       () => expect(p.nativePrompt?.getSnapshot().message).toContain('OPENAI_API_KEY'),
       { timeout: STEP_WAIT_MS },
@@ -584,6 +635,7 @@ describe('driveHome native provider setup', () => {
       const f = setup(false, false, project);
       const p = await f.ready();
       f.announce(p);
+      await chooseFirstProvider(p);
       await vi.waitFor(
         () => expect(p.nativePrompt?.getSnapshot().message).toContain('OPENAI_API_KEY'),
         { timeout: STEP_WAIT_MS },
@@ -612,6 +664,7 @@ describe('driveHome native provider setup', () => {
       const f = setup();
       const p = await f.ready();
       f.announce(p);
+      await chooseFirstProvider(p);
       await vi.waitFor(
         () => expect(p.nativePrompt?.getSnapshot().message).toContain('OPENAI_API_KEY'),
         { timeout: STEP_WAIT_MS },
@@ -629,7 +682,7 @@ describe('driveHome native provider setup', () => {
         });
         expect(readFileSync(f.path, 'utf8'), '`Not now` is no remembered skip').toBe(baseline);
       } else {
-        // `Esc` on the first step skips the first run; on this hand-made config the skip is not remembered (C-F3), and the consent is not.
+        await backToProviderList(ui);
         const skipped = await skipFirstRun(ui, f.path);
         expect(skipped).not.toContain('OPENAI_API_KEY');
       }
@@ -641,6 +694,7 @@ describe('driveHome native provider setup', () => {
     const f = setup(false, true);
     const p = await f.ready();
     f.announce(p);
+    await chooseFirstProvider(p);
     await vi.waitFor(() => expect(p.nativePrompt?.getSnapshot().kind).toBe('password'), {
       timeout: STEP_WAIT_MS,
     });
@@ -648,8 +702,7 @@ describe('driveHome native provider setup', () => {
     expect(p.nativePrompt?.getSnapshot().note).not.toContain('/private/path');
     expect(p.nativePrompt?.getSnapshot().note).not.toContain('secret');
     if (p.nativePrompt === undefined) throw new Error('Native prompt missing');
-    // `Esc` at a key step with no step before it leaves the first run, as a skip (not remembered on this hand-made config); the key was
-    // never written.
+    await backToProviderList(p.nativePrompt);
     const skipped = await skipFirstRun(p.nativePrompt, f.path);
     expect(skipped).not.toContain('OPENAI_API_KEY');
     expect(p.controller.getSnapshot().keyless).toBe(true);
@@ -659,6 +712,7 @@ describe('driveHome native provider setup', () => {
     const f = setup(false, false, undefined, false, 'none');
     const p = await f.ready();
     f.announce(p);
+    await chooseFirstProvider(p);
     await vi.waitFor(
       () => expect(p.nativePrompt?.getSnapshot().message).toContain('OPENAI_API_KEY'),
       { timeout: STEP_WAIT_MS },
@@ -679,6 +733,7 @@ describe('driveHome native provider setup', () => {
     const f = setup(true);
     const p = await f.ready();
     f.announce(p);
+    await chooseFirstProvider(p);
     await vi.waitFor(
       () => expect(p.nativePrompt?.getSnapshot().message).toContain('OPENAI_API_KEY'),
       { timeout: STEP_WAIT_MS },

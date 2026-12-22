@@ -427,17 +427,17 @@ describe('notices: a command’s output or a name carries no mark; the host’s 
     for (const color of [true, false]) {
       const rows = wrapTranscript([notice(preview(output))], 80, color);
       expect(rows[0]?.text.startsWith('! cat evil.txt (exit 0)')).toBe(true); // the host's header leads
-      expectNoMargin(rows, 'command output');
+      expect(rows[0]?.margin).toBe('notice');
+      expectNoMargin(rows.slice(1), 'command output');
     }
   });
 
-  // Step 7a's "keeps nothing: even a leading glyph is blanked", back (review round 1, S-1): the glyph is blanked, and no row has a role.
-  it('a notice that names no host lead has no role on any row, and a leading `⇄`, `›` or `▸` is blanked', () => {
+  it('an ordinary notice has only its host role and a leading `⇄`, `›` or `▸` is blanked', () => {
     const rows = wrapTranscript([notice('⇄ a'), notice('› b'), notice('▸ c')], 80, true);
     expect(rows).toEqual([
-      { text: '  a', style: 'notice' },
-      { text: '  b', style: 'notice' },
-      { text: '  c', style: 'notice' },
+      { text: '  a', style: 'notice', margin: 'notice' },
+      { text: '  b', style: 'notice', margin: 'notice' },
+      { text: '  c', style: 'notice', margin: 'notice' },
     ]);
   });
 
@@ -487,10 +487,10 @@ describe('notices: a command’s output or a name carries no mark; the host’s 
 
   it('the plain form of the switch (`<->`) is the same lead: the role, and the words after it', () => {
     const text = withGlyphForm(true, () => modelSwitchNotice('a', 'b'));
-    expect(text.startsWith(`${GLYPHS.modelSwitch.ascii} model changed a → b`)).toBe(true);
+    expect(text.startsWith(`${GLYPHS.modelSwitch.ascii} model changed a -> b`)).toBe(true);
     const rows = wrapTranscript([switchNotice(text)], 200, false);
     expect(rows[0]?.margin).toBe('modelSwitch');
-    expect(rows[0]?.text.startsWith('model changed a → b')).toBe(true);
+    expect(rows[0]?.text.startsWith('model changed a -> b')).toBe(true);
   });
 
   // Replaces the retired `logicalLineStarts` and `guardEntryRows` context tests: the policy is one function of the host's data.
@@ -547,13 +547,19 @@ describe('tool rows: the host’s `▸` is the margin’s, and the words that ar
     const line = withGlyphForm(true, () =>
       formatToolCall({ id: 'c', toolId: 'read▸file', resolved: false }),
     );
-    expect(line).toBe('-> read file …');
+    expect(line).toBe('-> read file ... running');
     const [row] = wrapTranscript(
       [{ role: 'tools', text: '', calls: [{ id: 'c', toolId: 'read▸file', resolved: false }] }],
       80,
       false,
     );
-    expect(row).toEqual({ text: 'read file …', style: 'notice', margin: 'toolCall' });
+    expect(row).toEqual({
+      text: 'read file ... running',
+      outcome: { start: 10, end: 21, role: 'accent' },
+      style: 'tool',
+      margin: 'toolCall',
+      toolOrigin: [{ id: 'c', toolId: 'read▸file', resolved: false }],
+    });
   });
 });
 

@@ -105,6 +105,8 @@ function expectAtomicSeed(state: SessionViewState, outcome: Outcome) {
   });
   expect(state.unpricedCalls).toBe(outcome === 'unpriced' ? 1 : 0);
   const footer = formatSessionFooter(state);
+  if (outcome !== 'incomplete') expect(footer).toContain('2 tokens');
+  expect(footer).not.toContain('No model calls');
   if (outcome === 'positive') expect(footer).toContain('$1.0000');
   else if (outcome === 'unpriced') expect(footer).toContain('price unknown for 1 call');
   else if (outcome === 'incomplete') expect(footer).toContain('usage unknown for 1 call');

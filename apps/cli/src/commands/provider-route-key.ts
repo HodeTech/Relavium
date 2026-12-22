@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import {
   assertProviderRouteCatalogTrust,
   ProviderRouteAdmissionError,
@@ -105,17 +106,30 @@ function keyOutcome(
   reason: KeyFailure,
   route?: ProviderKeyRoute,
 ): ExitCode {
-  const failed =
-    reason === 'registry_unavailable' ||
-    reason === 'invalid_saved_draft' ||
-    reason === 'commit_failed';
+  const recordIncident = () => {
+    const failed =
+      reason === 'registry_unavailable' ||
+      reason === 'invalid_saved_draft' ||
+      reason === 'commit_failed';
+    if (failed) incident(reason === 'invalid_saved_draft' ? 'validation_failed' : 'storage_failed');
+    else if (
+      reason === 'invalid_definition' ||
+      reason === 'binding_policy_invalid' ||
+      reason === 'invalid_draft_version' ||
+      reason === 'credential_invalid'
+    )
+      incident('validation_failed');
+    return failed;
+  };
+  const failed = recordIncident();
   const declined = action === 'provider remove-key' && reason === 'cancelled';
   if (ctx.global.json) {
+    const failureStatus = failed ? 'failed' : 'refused';
     writeRecordLines(ctx.io, [
       {
         schemaVersion: 1,
         action,
-        status: declined ? 'ok' : failed ? 'failed' : 'refused',
+        status: declined ? 'ok' : failureStatus,
         reason,
         ...route,
         ...(declined ? { state: 'draft', credentialState: 'unchanged' } : {}),
@@ -247,6 +261,7 @@ async function reportKeyChange(
   cleanupComplete: boolean,
   revision?: number,
 ): Promise<ExitCode> {
+  if (!cleanupComplete) incident('cleanup_pending');
   // This projection has already committed. The captured terminal port
   // can deliver it during finite shutdown without admitting another mutation.
   const lifetime = ctx.commandLifetime;

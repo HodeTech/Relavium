@@ -34,9 +34,7 @@ export type ChordAnswer = 'allow' | 'deny';
  * "report event types", which Ink 7 parses: `ESC[121;5:2u` is a held `Ctrl+Y`'s repeat, `ESC[121;5:3u` its release), which event it was.
  * The CLI never enables that mode, but a terminal another program left in it sends the repeat and the release as keys of their own.
  */
-export interface ChordKey extends ChatKey {
-  readonly eventType?: 'press' | 'repeat' | 'release' | undefined;
-}
+export type ChordKey = ChatKey;
 
 /**
  * Which chord this key is, whatever its event (a press, a held key's repeat, its release), or `undefined` for every key that is not one.
@@ -72,6 +70,7 @@ export function pressesOnly<Key extends { readonly eventType?: ChordKey['eventTy
  */
 export function reduceChordKey(input: string, key: ChordKey): ChordAnswer | undefined {
   if (key.eventType === 'repeat' || key.eventType === 'release') return undefined;
+  if (key.shift || key.super || key.hyper) return undefined;
   return chordOf(input, key);
 }
 
@@ -136,6 +135,8 @@ export interface ChordGuard {
     painted: boolean,
     strict?: boolean,
   ) => ChordAnswer | undefined;
+  /** End of the current typing, quiet and measured-frame waits. For editable cards only. */
+  readonly inputReadyAt: () => number;
   /**
    * Until when, on this guard's clock, an affirmative chord judged on `evidence` (default: the history as the next key's stamp would carry it)
    * is refused by the LOCKOUT, the layer {@link decide} restarts with every refused press inside it: `lockoutMs` after `evidence.lastResolvedAt`,
@@ -272,6 +273,12 @@ export function createChordGuard(options: {
         history.lastResolvedAt = stamp.now;
       return undefined;
     },
+    inputReadyAt: () =>
+      Math.max(
+        history.lastForeignKeyAt + numbers.typeaheadMs,
+        history.previousKeyAt + numbers.quietMs,
+        (shownAt ?? Number.NEGATIVE_INFINITY) + numbers.settleMs,
+      ),
     lockedUntil: (evidence = { lastResolvedAt: history.lastResolvedAt }) =>
       numbers.lockoutMs > 0
         ? evidence.lastResolvedAt + numbers.lockoutMs

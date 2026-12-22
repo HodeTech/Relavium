@@ -288,7 +288,7 @@ function historyOpenRunStore(db: Db): NonNullable<RunCommandDeps['openRunStore']
     db,
     // CR-92's outbox lives beside history.db; a fixture points it at a temp path so nothing touches
     // the developer's ~/.relavium (ADR-0078 §4).
-    terminalOutboxPath: join(tmpdir(), 'relavium-test-outbox.ndjson'),
+    terminalOutboxPath: join(home, 'relavium-test-outbox.ndjson'),
     close: () => {},
   });
 }
@@ -1108,6 +1108,57 @@ describe('runCommand', () => {
     }
     expect(isCliError(caught)).toBe(true);
     if (isCliError(caught)) expect(caught.code).toBe('invalid_invocation');
+  });
+
+  it('leaves a gate pending on a cursorless terminal even with colour forced', async () => {
+    const path = writeWorkflow('gated.relavium.yaml', GATED);
+    const { io, out } = captureIo({ TERM: 'dumb' });
+    const code = await runCommand(
+      { workflow: path, input: [], allowMcpStdio: [] },
+      deps({ ...io, stdoutIsTty: true, stdinIsTty: true }, globalOptions({ color: true })),
+    );
+    expect(code).toBe(EXIT_CODES.gatePaused);
+    expect(out()).toContain('paused at gate');
+    expect(out()).not.toContain('\x1b');
+  });
+
+  it('shares the configured inline display across the run renderer and gate', async () => {
+    const path = writeWorkflow('gated.relavium.yaml', GATED);
+    const { io } = captureIo({ TERM: 'xterm', LC_ALL: 'C', COLORTERM: 'truecolor' });
+    const configPath = join(home, 'explicit.toml');
+    writeFileSync(
+      configPath,
+      '[preferences]\nterminal_palette_v1 = "pastel-light"\nreduce_motion = true\n',
+    );
+    const seen: GlobalOptions[] = [];
+    const code = await runCommand(
+      { workflow: path, input: [], allowMcpStdio: [] },
+      deps(
+        { ...io, stdoutIsTty: true, stdinIsTty: true },
+        globalOptions({ color: true, configPath }),
+        {
+          selectRenderer: (_, global) => {
+            seen.push(global);
+            return { onEvent: () => {} };
+          },
+          selectGatePrompter: (_, global) => {
+            seen.push(global);
+            return undefined;
+          },
+        },
+      ),
+    );
+    expect(code).toBe(EXIT_CODES.gatePaused);
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toBe(seen[0]);
+    expect(seen[0]?.display?.snapshot()).toEqual({
+      mode: 'inline',
+      mouse: false,
+      copyOnSelect: false,
+      plainGlyphs: true,
+      palette: 'pastel-light',
+      reduceMotion: true,
+    });
   });
 
   it('pauses at a human_gate node and exits 3 (gate-paused)', async () => {

@@ -1,6 +1,6 @@
 # Deferred tasks — parked work
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-20
 
 These 638 entries are outside the current delivery plan. Some have a
 later owner or a trigger. Others still need a decision. Preserve the original
@@ -1865,7 +1865,7 @@ severity, the trigger and the product claim each narrows, per exit criterion 2.
 
 ### MVP-11 PR #103 review follow-ups (2026-11-28)
 
-[Closed findings](deferred-tasks-history.md#mvp-11-pr-103-review-follow-ups-2026-11-28--december-sweep) · See [layout and input](deferred-tasks.md#layout-and-input), [popup coverage](deferred-tasks.md#baseline-and-inventory) and [the workspace decision](#mvp-11-unit-7-follow-ups-2026-11-27).
+[Closed findings](deferred-tasks-history.md#mvp-11-pr-103-review-follow-ups-2026-11-28--december-sweep) · See [layout and input](deferred-tasks-history.md#layout-and-input), [popup coverage](deferred-tasks-history.md#baseline-and-inventory) and [the workspace decision](#mvp-11-unit-7-follow-ups-2026-11-27).
 
 > What the external review of [PR #103](https://github.com/HodeTech/Relavium/pull/103) (MVP-11) found that was verified and **left open on purpose**: a decision only the maintainer can make, or a low finding whose fix is structural. Findings that were fixed in the pull request are in its verification record, not here. The ids in brackets (A1, B4, D1, E8 and so on) are the verification ledger's own. Each decision entry names its options; none is decided here.
 
@@ -1918,7 +1918,7 @@ severity, the trigger and the product claim each narrows, per exit criterion 2.
 
 ### MVP-11 close-out follow-ups (2026-11-28)
 
-See [the command inventory](deferred-tasks.md#baseline-and-inventory) and [release notes](deferred-tasks.md#release-notes).
+See [the command inventory](deferred-tasks-history.md#baseline-and-inventory) and [release notes](deferred-tasks.md#release-notes).
 
 > What the close-out audit ([closeout-evidence.md](phases/mvp-11/closeout-evidence.md)) found and left open on purpose: the code was final at `03d923f3` when the audit was written, so tests and comments were not touched in unit 10 (the CI fixes of the pull request changed a little production code afterwards: see the evidence's header). None is a blocker.
 
@@ -1929,7 +1929,7 @@ See [the command inventory](deferred-tasks.md#baseline-and-inventory) and [relea
 
 ### MVP-11 unit 9 follow-ups (2026-11-27)
 
-The [conjunct script decision](deferred-tasks.md#layout-and-input) also covers the PR #103 finding.
+The [conjunct script decision](deferred-tasks-history.md#layout-and-input) also covers the PR #103 finding.
 
 > What the six review rounds and security sittings of [unit 9](phases/mvp-11/implementation-log.md) (the transcript grid) left open on purpose. None is a blocker, high or medium finding at the final head; the log's "Unit 9: decisions, accepted limits and what is owed" table is the longer record. Several need the maintainer.
 
@@ -1971,7 +1971,7 @@ The [conjunct script decision](deferred-tasks.md#layout-and-input) also covers t
 
 ### MVP-11 unit 8 follow-ups (2026-11-27)
 
-[Closed findings](deferred-tasks-history.md#mvp-11-unit-8-follow-ups-2026-11-27--december-sweep) · The [inspection height decision](deferred-tasks.md#layout-and-input) also covers unit 8.
+[Closed findings](deferred-tasks-history.md#mvp-11-unit-8-follow-ups-2026-11-27--december-sweep) · The [inspection height decision](deferred-tasks-history.md#layout-and-input) also covers unit 8.
 
 > What the three review rounds of [unit 8](phases/mvp-11/implementation-log.md) (the sheets with a wait clock, the inspection popup, the Home's management popups and the Runs screen, the `/mode` redesign) left open on purpose. None is a blocker, high or medium finding at the final head; the log's "Unit 8: decisions, accepted limits and what is owed" table is the longer record. Several need the maintainer.
 
@@ -3574,7 +3574,7 @@ See the [MCP compiler case](deferred-tasks-history.md#schema-and-validation).
   The legacy withdrawal path still writes tombstones. Check a short
   append separately from a multi-record withdrawal interrupted between records.
 - [~] **`revoke --all` clears an account-wide key while the file is per home (B·H15).** Documented in [command-permissions.md](../reference/cli/command-permissions.md) on 2026-11-21 (one keychain entry per account, one file per `HOME`). The design option is to scope the keychain account by home, so a test home cannot clear the real key. **Owner: maintainer decision.** *(medium · apps/cli/src/permissions, apps/cli/src/commands/permissions.ts)*
-- [~] **UI and code, from Report B's medium table.** (a) The sheet's window can hide the recovery note when the project section is unreadable or empty and there are many session rows (`permissions-sheet.ts`): make the section fixed chrome or add a marker. (b) [Card height is tracked with D7](deferred-tasks.md#layout-and-input). (c) `chat.ts` counts a stdout TTY with piped stdin as interactive, so the `/permissions` sheet can open with no keyboard: gate on `stdinIsTty`. (d) `HOME=''` or a relative `.relavium` can write into the working directory, and a parent workspace's `.relavium` shares one grant set with every project below it: clarify or document the scope. (e) The registry records a delivery-card rejection plus a same-tick abort as `cancelled` after the effect (the pre-effect case was fixed): decide and test. (f) `invocationKey` is keyed on the raw arguments, so `{"command":"ls"}` and `{"command":"ls","args":[]}` (one argv) get different keys and a denied repeat can open a new card (`agent-turn.ts`). **Owner: not assigned.** *(low to medium · apps/cli/src/render/tui, apps/cli/src/commands, packages/core)*
+- [~] **UI and code, from Report B's medium table.** (a) The sheet's window can hide the recovery note when the project section is unreadable or empty and there are many session rows (`permissions-sheet.ts`): make the section fixed chrome or add a marker. (b) [Card height is tracked with D7](deferred-tasks-history.md#layout-and-input). (c) `chat.ts` counts a stdout TTY with piped stdin as interactive, so the `/permissions` sheet can open with no keyboard: gate on `stdinIsTty`. (d) `HOME=''` or a relative `.relavium` can write into the working directory, and a parent workspace's `.relavium` shares one grant set with every project below it: clarify or document the scope. (e) The registry records a delivery-card rejection plus a same-tick abort as `cancelled` after the effect (the pre-effect case was fixed): decide and test. (f) `invocationKey` is keyed on the raw arguments, so `{"command":"ls"}` and `{"command":"ls","args":[]}` (one argv) get different keys and a denied repeat can open a new card (`agent-turn.ts`). **Owner: not assigned.** *(low to medium · apps/cli/src/render/tui, apps/cli/src/commands, packages/core)*
 - [~] **Tests, from Report B's medium and low lists.** The Windows symlink-swap test of `appendLine` is skipped on Windows (`command-grants.test.ts`); the non-TTY bare `permissions` test does not assert exit 2, empty stdout, the help on stderr and the `--json` envelope (`run.test.ts`); the "home cannot be resolved" test does not run the real `catch` (`chat-command-grants.test.ts`); the checkpoint suite has no "a continue does not reset the correction budget" test (`agent-turn.test.ts`); `permissions-sheet-view.test.tsx` (a 5 s timeout) and the grant store's FIFO test (an 800 ms wall-clock bound) fail under load while the assertion holds; the case-variant-root test returns early on Linux and proves nothing there; `run.test.ts` Home and bare-permissions cases can read a real `~/catalog/models-dev.json` through `seedFileCatalogOnce` (inject a temp home). **Owner: not assigned.** *(low · apps/cli)*
 - [~] **Report B lows.** (1) The question card's `onAbort` is optional, so a host that omits it leaves `Esc` and `Ctrl+C` unable to close the card (`chat-ink.tsx`). (2) `CARD_ENTER_NOTE` says "Press the key again": an early `Enter` cancels the question, and `Ctrl+G` or `Ctrl+O` must be pressed again. (3) The Home sheet's key-time close is unreachable while a card is open; close in an effect. (4) `Ctrl+Shift+C/Y/N` does not exclude the shift, so a terminal's copy chord can arrive as an interrupt or an answer (`interrupt-keymap.ts`). (5) `answerApproval` carries no request or call id (a stale answer is theoretical). (6) `run_command`'s parameter description says "permitted by the configured command policy", which does not describe the interactive card (`builtins.ts`). (7) Model-controlled command text can imitate a key token such as `[Ctrl+Y]`; `ask_user` filters them, the command card does not (a fixed warning or a data marker is the cure). (8) `default-agent.ts`'s headless prompt mentions `run_command`, which is hidden on plain, `--json` and one-shot surfaces. (9) `CHAT_LIMIT_KEYS` is exported and unused. (10) `render/editor.ts` holds a second tokenizer that extends an open quote to the end of the line (older than this PR, and at odds with the "one grammar" claim). (11) A hand-built `argv: []` target produces an empty preview that the event schema rejects: normalize it. (12) The armed sheet's `Backspace` arming key is not on its legend. **Owner: not assigned.** *(low · apps/cli, packages/core)*
 - [~] **Code comments and messages that the documents now contradict (found by this sweep, which edits documents only).** `chat-mode.ts` ~91 says *Remember* "writes the exact argv to the project's grants file" (it writes a keyed digest, never the argv); `packages/shared/src/config.ts` ~286 says "both empty/absent ⇒ `!` denied" (true only where nothing can ask; an interactive chat shows a card); `apps/cli/src/commands/permissions.ts` ~69 to 78 say `revoke --all` "clears the entry" and removes an unreadable path (a locked keychain keeps the entry, and a directory at the path is exit `1`); `session-host.ts` ~889 says a one-shot `agent run` "reads none of these keys" while it passes `max_turns` (moot for one turn); the card's not-shown sentence names *This session* and *Remember* even where *Remember* is withheld for another reason (a code carrier, a covered command); `tool-review-card.ts` could build that sentence from `offers`. **Owner: not assigned.** *(low · apps/cli)*
@@ -3760,7 +3760,7 @@ Step 5 had a reviewer for each increment, three security sittings (increment 5a,
 
 ### Decisions the maintainer owes
 
-[Closed findings](deferred-tasks-history.md#pr-102-decisions-and-catalog-limits--december-sweep) · See [local MCP approval withdrawal](deferred-tasks.md#reviews-and-permissions).
+[Closed findings](deferred-tasks-history.md#pr-102-decisions-and-catalog-limits--december-sweep) · See [local MCP approval withdrawal](deferred-tasks-history.md#reviews-and-permissions).
 
 - [~] **The node page's whole-text scrub corrupts indented JSON where a header- or query-named member holds an object or an array** (`{"x-api-key":{"nested":"x"}}`): the page masks its emitted pretty-printed text once more as a whole after the member rule, which rewrites the serialization; the summary has no such pass (it masks leaf by leaf and by member). [home.md](../reference/cli/home.md) describes the second pass and two tests pin it. Removing it is a behaviour change to a documented guarantee. *Trigger:* the maintainer decides. *(low-medium · apps/cli/src/history/node-detail-model.ts, `buildOutputPreview`; P2 "Render"; **MAINTAINER DECISION**)*
 - [~] **[ADR-0142](../decisions/0142-a-literal-search-is-linear-and-its-work-budget-charges-what-it-reads.md) was accepted without the separate security sitting it named while Proposed.** The ADR says so itself and records the maintainer's acceptance on the evidence under Verification; the per-line charge it calls the worst case is what a sitting would examine. *Trigger:* the maintainer asks for the sitting. *(low, process · docs/decisions/0142; **MAINTAINER DECISION**)*

@@ -15,6 +15,7 @@ import type { LlmProvider, LlmRequest } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { ResolvedChatConfig } from '../config/resolve.js';
+import { claimSessionWriter } from '../history/session-writer.js';
 import { exportSession } from '../chat/export.js';
 import { cassetteResolver, type Cassette } from '../chat/fixture.js';
 import { createSessionPersister } from '../chat/persister.js';
@@ -243,18 +244,25 @@ describe('session chain e2e (2.5.I S4) — Home→chat→resume→export over a 
       expect(full.session.totalCostMicrocents).toBe(2 * freshCost);
 
       // 3. EXPORT → a share-safe `.relavium.yaml`; both turns (user + the replayed assistant reply) survive.
-      const result = exportSession({
-        store: second.store,
-        sessionId: SESSION_ID,
-        cwd: dir,
-        homeDir: tmpdir(), // a home that is not the project
-        force: false,
-      });
-      const yaml = readFileSync(result.path, 'utf8');
-      expect(yaml).toContain('first user message');
-      expect(yaml).toContain('reply from the fresh session');
-      expect(yaml).toContain('second user message');
-      expect(yaml).toContain('reply from the resumed session');
+      let release: (() => void) | undefined = claimSessionWriter(dir, SESSION_ID);
+      try {
+        const result = exportSession({
+          ownsWriter: () => release !== undefined,
+          store: second.store,
+          sessionId: SESSION_ID,
+          cwd: dir,
+          homeDir: tmpdir(), // a home that is not the project
+          force: false,
+        });
+        const yaml = readFileSync(result.path, 'utf8');
+        expect(yaml).toContain('first user message');
+        expect(yaml).toContain('reply from the fresh session');
+        expect(yaml).toContain('second user message');
+        expect(yaml).toContain('reply from the resumed session');
+      } finally {
+        release();
+        release = undefined;
+      }
     } finally {
       second.client.sqlite.close();
     }

@@ -27,6 +27,16 @@ const definition = (over: Partial<Agent> = {}): Agent => ({
 });
 
 describe('the tools the chat does not offer', () => {
+  it('reports a question relay only when the parent can ask and return the answer', () => {
+    const tools = ['invoke_agent', 'ask_user', 'delegation_control'];
+    const agent = definition({ tools });
+    const relay = (wiredTools: string[]) =>
+      boundAgentView(agent, undefined, { wiredTools }).assignments?.relay;
+    expect(relay(tools.slice(0, 2))).toBe(false);
+    expect(relay(['invoke_agent', 'delegation_control'])).toBe(false);
+    expect(relay(tools)).toBe(true);
+  });
+
   it.each(['ask', 'auto', 'plan', 'accept-edits'] as const)(
     'applies the same %s filter to declared grants and runtime network tools',
     (mode) => {

@@ -56,8 +56,8 @@ it.each(['unexpected_native_clock', 'known_storage_refusal'] as const)(
         });
       let clockCalls = 0;
       let updateCalls = 0;
-      const actualUpdate = store.updateSession.bind(store);
-      store.updateSession = (record) => {
+      const actualUpdate = store.markExported.bind(store);
+      store.markExported = (record) => {
         updateCalls += 1;
         if (mode === 'known_storage_refusal') {
           rawCause = new CliError('storage_unavailable', '');

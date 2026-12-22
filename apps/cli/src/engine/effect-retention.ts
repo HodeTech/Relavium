@@ -1,4 +1,5 @@
 /** Disclosure-before-retention for sessions; terminal-only retention for runs (ADR-0080/0098). */
+import { incident } from '../diagnostics/source.js';
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -64,6 +65,7 @@ export function sweepCommittedEffects(
   try {
     createEffectJournalStore(db, { uuid: randomUUID, now: Date.now }).sweepCommittedForRun(runId);
   } catch {
+    incident('cleanup_failed', { stage: 'cleanup' });
     warn(io, RETENTION_FAILED, owner);
   }
 }
@@ -97,8 +99,14 @@ export function reconcileResumedSessionEffects(
   let notice: string | undefined;
   let published = false;
   let delivered: Promise<boolean> | undefined;
-  const warning = (text: string): void | Promise<void> => {
+  const warning = (
+    text: string,
+    site: 'checkpoint_deferred' | 'cleanup_failed' = 'cleanup_failed',
+  ): void | Promise<void> => {
     if (!active()) return;
+    incident(site, {
+      stage: 'cleanup',
+    });
     try {
       const warningDelivery = deliver(options.owner, () => options.deliverNotice(text));
       if (warningDelivery !== undefined)
@@ -119,7 +127,8 @@ export function reconcileResumedSessionEffects(
     if (!active()) return;
     try {
       const swept = store.sweepCommittedForSession(options.sessionId, snapshot.committed);
-      if (swept.checkpoint === 'deferred') return warning(CHECKPOINT_DEFERRED);
+      if (swept.checkpoint === 'deferred')
+        return warning(CHECKPOINT_DEFERRED, 'checkpoint_deferred');
     } catch (error) {
       if (error instanceof SessionEffectTurnError && error.code === 'history_invalid')
         return warning(IDENTITY_HISTORY_INVALID);
@@ -170,8 +179,12 @@ export function sweepOneShotSessionEffects(
     const store = createEffectJournalStore(db, { uuid: randomUUID, now: Date.now });
     const snapshot = store.readSessionDisclosureSnapshot(sessionId);
     const swept = store.sweepCommittedForSession(sessionId, snapshot.committed);
-    if (swept.checkpoint === 'deferred') warn(io, CHECKPOINT_DEFERRED, owner);
+    if (swept.checkpoint === 'deferred') {
+      incident('checkpoint_deferred', { stage: 'cleanup' });
+      warn(io, CHECKPOINT_DEFERRED, owner);
+    }
   } catch {
+    incident('cleanup_failed', { stage: 'cleanup' });
     warn(io, 'warning: one-shot effect retention or WAL erasure could not be completed.', owner);
   }
 }

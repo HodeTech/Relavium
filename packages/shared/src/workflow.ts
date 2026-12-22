@@ -583,6 +583,9 @@ export type ContextEntry = z.infer<typeof ContextEntrySchema>;
  */
 export const ToolPolicySchema = z
   .object({
+    /** Additional command restrictions. Neither option supplies a grant. */
+    requireIsolation: z.literal(true).optional(),
+    isolatedSteps: z.array(kebabIdSchema).min(1).max(256).optional(),
     allowedCommands: z.array(commandLineEntry).optional(),
     allowedCommandGlobs: z.array(nonEmptyString).optional(),
     allowedDomains: z.array(nonEmptyString).optional(),
@@ -733,6 +736,17 @@ function validateWorkflow(doc: z.infer<typeof WorkflowDocumentFields>, ctx: z.Re
     ['workflow', 'agents'],
   );
 
+  const isolated = doc.workflow.tools?.isolatedSteps ?? [];
+  reportDuplicates(isolated, 'isolated agent step(s)', ['workflow', 'tools', 'isolatedSteps']);
+  const agentSteps = new Set(nodes.flatMap((node) => (node.type === 'agent' ? [node.id] : [])));
+  isolated.forEach((id, index) => {
+    if (!agentSteps.has(id))
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['workflow', 'tools', 'isolatedSteps', index],
+        message: 'An isolated step must name an agent node in this workflow.',
+      });
+  });
   // Both authored and historical node schemas own the prior parallel member uniqueness rule.
   // Do not add a second duplicate diagnostic at the workflow level.
 

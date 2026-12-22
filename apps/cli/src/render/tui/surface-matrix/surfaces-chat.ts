@@ -1,12 +1,16 @@
+import { liveRenamePopup, requestChatName } from '../../../chat/rename.js';
 import type { AskUserRequest, ToolApprovalRequest, ToolPreview } from '@relavium/core';
 
 import type { CommandCardFacts } from '../../../chat/command-facts.js';
 import { editedFilePreview } from '../fixtures/edit-diff.js';
 import type { MentionReader } from '../mention.js';
 import type { ChatMount, ChatSetup } from './chat-host.js';
-import { openModeFlow } from './home-flows.js';
-import { liveModeBox, openModeTo } from './mode-home-fixture.js';
+import { livePromptBox, openModeTo, recordChatPrompt } from './mode-home-fixture.js';
 import { KEYS } from './home-host.js';
+import { ChatUndo } from '../../../undo/session.js';
+import { createAuthoringPort } from '../../../authoring/flow.js';
+import { createNativePromptChannel } from '../native-prompt-channel.js';
+import { queueDraft } from '../queue-host.js';
 import type { KnownFailure, SurfaceBase } from './registry.js';
 import { PALETTE_LEGEND_ROW } from './palette-legend.js';
 import {
@@ -31,7 +35,7 @@ import {
   type ReportState,
 } from './report-fixture.js';
 import { chatExportSurface } from './export-fixture.js';
-import { contextSurfacePort, instructionRequest } from './instruction-fixture.js';
+import { contextSurfacePort, instructionRequest, reviewRequest } from './instruction-fixture.js';
 import {
   driveOperatorSettings,
   driveSettings,
@@ -93,8 +97,10 @@ export function chatSurfaces(definitions: readonly ChatSurfaceDefinition[]): Cha
         title: `${definition.title} (${host === 'chat' ? 'in the Home' : 'stand-alone chat'})`,
         exitKey: definition.exitKey,
         landmark: definition.landmark,
+        inlineAnnouncement: definition.inlineAnnouncement,
         selectedRow: definition.selectedRow,
         legendRow: definition.legendRow,
+        plain: definition.plain,
         belowFloor: definition.belowFloor,
         variants: definition.variants,
         knownFailure: asList(definition.knownFailure?.[host]),
@@ -289,7 +295,7 @@ function chatDoctorSurface(
     landmark: DOCTOR_LANDMARKS[state],
     ...(DOCTOR_LEGEND_ROW[state] === undefined ? {} : { legendRow: DOCTOR_LEGEND_ROW[state] }),
     ...(state === 'checks' ? { selectedRow: 'OS keychain' } : {}),
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: doctorPopupBox,
     setup: () => ({
       seed: SHORT_CONVERSATION,
@@ -325,7 +331,7 @@ function chatReportSurface(state: ReportState, title: string): ChatSurfaceDefini
     exitKey: 'Esc',
     landmark: REPORT_LANDMARKS[state],
     ...(REPORT_LEGEND_ROW[state] === undefined ? {} : { legendRow: REPORT_LEGEND_ROW[state] }),
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: reportPopupBox,
     setup: () => ({
       seed: SHORT_CONVERSATION,
@@ -342,7 +348,7 @@ function chatReportSurface(state: ReportState, title: string): ChatSurfaceDefini
 
 /** The legend row of each `/models` step, whole on one row of every cell. */
 const MODELS_LEGEND_ROW: Readonly<Record<ModelsState, string | readonly string[]>> = {
-  list: '↑/↓ select · Enter next · Esc close',
+  list: '↑/↓ select · Enter review · Esc close',
   // A guarded form (the provider changes): its `Enter` waits (`(wait)`, dim) for the lockout after the `Enter` that reached it; at 80 columns
   // the longer part drops `↑/↓ scope` (the form keeps `Enter` first, `legendKeep`); once the lock has opened, the row is whole again.
   form: [
@@ -364,8 +370,17 @@ function chatModelsSurface(state: ModelsState, title: string): ChatSurfaceDefini
     exitKey: 'Esc',
     landmark: MODELS_LANDMARKS[state],
     legendRow: MODELS_LEGEND_ROW[state],
+    plain:
+      state === 'form'
+        ? () => ({
+            legendRow: [
+              'Left/Right effort | Enter apply (wait) | [Ctrl+C] close | Esc back',
+              'Left/Right effort | Enter apply | [Ctrl+C] close | Esc back',
+            ],
+          })
+        : undefined,
     ...(state === 'list' ? { selectedRow: MODELS_SELECTED_ROW } : {}),
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: modelsPopupBox,
     setup: () => ({
       seed: { ...SHORT_CONVERSATION, model: MODELS_CURRENT },
@@ -403,8 +418,13 @@ function chatSettingsSurface(state: SettingsState, title: string): ChatSurfaceDe
     exitKey: 'Esc',
     landmark: SETTINGS_LANDMARKS[state],
     legendRow: SETTINGS_LEGEND_ROW[state],
+    // The plain form with both directions needs 75 cells, one more than the widest popup body.
+    plain:
+      state === 'form'
+        ? () => ({ legendRow: 'Left/Right effort | Enter apply | [Ctrl+C] close | Esc back' })
+        : undefined,
     ...(selected === undefined ? {} : { selectedRow: selected }),
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: settingsPopupBox,
     setup: () => ({
       seed: SHORT_CONVERSATION,
@@ -440,8 +460,8 @@ function chatModeSaveSurface(
     exitKey: 'Esc',
     landmark,
     ...(upTo === 'done' ? { legendRow: 'Enter / Esc close' } : {}),
-    belowFloor: /too small for this popup/iu,
-    popup: liveModeBox,
+    belowFloor: /Enlarge to 80[x×]24/iu,
+    popup: livePromptBox,
     setup: { seed: SHORT_CONVERSATION, nativePrompt: true },
     notes:
       'the body behind the popup: one short exchange (a strong word in the answer) and the prompt; the flow is the product’s own run function on the channel the chat wires, over a temporary operator home, its guards passed by moving the process clock on',
@@ -464,7 +484,7 @@ function chatPermissionsSurface(state: PermissionsState, title: string): ChatSur
     landmark: PERMISSIONS_LANDMARKS[state],
     legendRow: PERMISSIONS_LEGEND_ROW[state],
     ...(state === 'list' ? { selectedRow: 'npm test' } : {}),
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: settingsPopupBox,
     setup: () => ({
       seed: SHORT_CONVERSATION,
@@ -481,7 +501,164 @@ function chatPermissionsSurface(state: PermissionsState, title: string): ChatSur
   };
 }
 
+const activitySetup: ChatSetup = {
+  seed: SHORT_CONVERSATION,
+  reports: {
+    surface: 'standalone-chat',
+    activity: {
+      snapshot: () => ({
+        active: { leg: 'start', runId: 'matrix-workflow', cancelling: false },
+        launching: false,
+        last: undefined,
+      }),
+      watch: () => Promise.resolve(),
+      stop: () => Promise.resolve(),
+    },
+  },
+};
+
+// Only open the initial chooser. No proposal, model call, or file operation is requested.
+function chooser(
+  command: 'create' | 'author' | 'library' | 'skills' | 'undo',
+  landmark: string,
+): ChatSurfaceDefinition {
+  return {
+    name: command,
+    title: 'The /' + command + ' entry in chat',
+    exitKey: 'Esc',
+    landmark,
+    popup: reportPopupBox,
+    setup: () => {
+      const commandPort = () => {
+        if (command === 'skills') return { skills: { read: () => undefined } };
+        if (command === 'undo')
+          return {
+            undo: {
+              session: new ChatUndo({
+                home: '',
+                workspace: '',
+                sessionId: 'matrix',
+                config: {
+                  enabled: false,
+                  retentionDays: 14,
+                  maxSessionMb: 256,
+                  maxStoreMb: 1024,
+                },
+              }),
+              markMutation: () => {},
+              applied: () => {},
+              needsInspection: () => {},
+            },
+          };
+        return {
+          [command]: createAuthoringPort({ cwd: '', home: '' }, createNativePromptChannel().flow),
+        };
+      };
+      const port = commandPort();
+      return { seed: SHORT_CONVERSATION, reports: { surface: 'standalone-chat', ...port } };
+    },
+    open: async (m) => {
+      recordBaseline(m);
+      await m.typeLine('/' + command);
+      await m.until(() => m.text().includes(landmark));
+      if (m.popupFrame()?.spec.id !== command)
+        throw new Error('Expected /' + command + ' to open its own popup');
+    },
+  };
+}
+
 export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
+  chooser('skills', 'Skills are unavailable for this folder.'),
+  chooser('undo', 'Undo is off for this chat.'),
+  chooser('create', 'Choose an authoring action.'),
+  chooser('author', 'Choose an authoring action.'),
+  chooser('library', 'Choose a source.'),
+  {
+    name: 'web-review',
+    title: 'A Web request before any reply',
+    exitKey: 'Esc',
+    landmark: 'search.example',
+    open: async (m) => {
+      m.store
+        .requestApproval(
+          { toolId: 'web_search', action: 'egress', preview: {} },
+          false,
+          undefined,
+          {
+            callId: 'web-review',
+            preview: { kind: 'operation', fields: [] },
+            privateReview: {
+              kind: 'operation',
+              target: 'https://search.example',
+              fields: [{ name: 'Query', value: 'project guide' }],
+            },
+          },
+        )
+        .catch(() => undefined);
+      await m.until(() => m.text().includes('search.example'));
+    },
+  },
+
+  {
+    name: 'queue',
+    title: 'A waiting message in the running chat',
+    exitKey: 'Esc',
+    landmark: 'queued follow-up',
+    belowFloor: 'renders',
+    open: async (m) => {
+      m.store.apply({
+        type: 'session:turn_started',
+        sessionId: 'matrix-session',
+        sequenceNumber: 1,
+        timestamp: '2026-12-18T00:00:00.000Z',
+      });
+      queueDraft(m.store, 'queued follow-up', [], true);
+      await m.until(() => m.text().includes('queued follow-up'));
+    },
+  },
+  {
+    name: 'attachment',
+    title: 'A file selected with the mention picker before submission',
+    exitKey: 'Esc',
+    landmark: /@README\.md.*Esc review draft/u,
+    belowFloor: 'renders',
+    setup: setupWith({
+      mentionReader: {
+        ...MENTION_READER,
+        list: () => Promise.resolve([{ name: 'README.md', type: 'file', path: 'README.md' }]),
+      },
+    }),
+    open: async (m) => {
+      m.key('@');
+      await m.until(() => m.text().includes('README.md'));
+      m.key(KEYS.enter);
+      await m.until(() => m.text().includes('@README.md'));
+    },
+  },
+  {
+    name: 'dock',
+    title: 'A hosted workflow in the work dock',
+    exitKey: 'Ctrl+C',
+    landmark: '1 workflow',
+    belowFloor: 'renders',
+    setup: activitySetup,
+    open: async () => {},
+  },
+  {
+    name: 'activity',
+    title: 'The active saved workflow in the Activity sheet',
+    exitKey: 'Esc',
+    landmark: 'matrix-workflow',
+    setup: activitySetup,
+    popup: reportPopupBox,
+    open: async (m) => {
+      recordBaseline(m);
+      await m.typeLine('/activity');
+      await m.until(() => m.popupFrame() !== undefined);
+      if (m.submitted.length !== 0) throw new Error('Activity was sent to the chat');
+    },
+  },
+
   chatDoctorSurface('checks', 'The /doctor popup over the chat: the quick tier’s checks'),
   chatDoctorSurface('line', 'The /doctor popup over the chat: the deep tier’s confirmation line'),
   chatDoctorSurface('done', 'The /doctor popup over the chat: the deep result with MCP rows'),
@@ -540,7 +717,7 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
   ),
   chatSettingsSurface(
     'mode-use',
-    'The /mode popup over the chat: another mode highlighted, its effect stated before Enter, `Enter use in this chat` and `[s]`',
+    'The /mode popup over the chat: another mode highlighted, its effect stated before Enter, `Enter use in chat` and `[s]`',
   ),
   {
     name: 'popup',
@@ -549,7 +726,7 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
     landmark: TEST_POPUP_TITLE,
     selectedRow: 'alpha check',
     legendRow: TEST_POPUP_LEGEND_ROW,
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: testPopupBox('chat'),
     // The body is one short exchange with a strong word in it: a chat with an empty transcript has no bold at all, and the backdrop check
     // refuses a body it could pass on without a bold, an inverse and a coloured cell.
@@ -568,7 +745,7 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
     exitKey: 'Esc',
     landmark: TEST_POPUP_TITLE,
     selectedRow: 'alpha check',
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: testPopupBox('chat'),
     setup: { seed: RICH_CONVERSATION },
     notes:
@@ -594,6 +771,7 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
     title: 'The / palette, laid out upwards from the prompt',
     exitKey: 'Esc',
     landmark: 'select · Enter run',
+    plain: () => ({ landmark: 'select | Enter run' }),
     legendRow: PALETTE_LEGEND_ROW,
     selectedRow: '/models  ',
     belowFloor: 'renders',
@@ -630,14 +808,37 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
     'done',
   ),
   {
-    name: 'mode-prompt',
-    title: 'The /mode flow’s native card (the startup default)',
+    name: 'rename',
+    title: 'The local chat name editor',
     exitKey: 'Esc',
-    landmark: 'Choose a global startup default',
-    setup: { nativePrompt: true },
+    landmark: 'Rename chat',
+    belowFloor: /Enlarge to 80[x×]24/iu,
+    popup: livePromptBox,
+    setup: { seed: SHORT_CONVERSATION, nativePrompt: true },
     open: async (m) => {
-      openModeFlow(m);
-      await m.until(() => m.text().includes('Choose a global startup default'));
+      recordBaseline(m);
+      const channel = recordChatPrompt(m);
+      const flow = liveRenamePopup(channel.flow);
+      let failure: Error | undefined;
+      m.defer(() => {
+        if (failure) throw failure;
+      });
+      m.store.bindRenameChat(() => {
+        flow.begin();
+        void requestChatName(flow, 'matrix-session', 'Review the home page')
+          .finally(flow.end)
+          .catch((cause: unknown) => {
+            failure = new Error('Rename prompt failed', { cause });
+          });
+      });
+      m.key('\x18');
+      m.key('r');
+      await m.until(
+        () => m.text().includes('Rename chat') || m.text().includes('Enlarge to 80x24'),
+      );
+      const popup = channel.ui.getSnapshot().popup;
+      if (popup?.title !== '/rename' || popup.origin !== 'chat' || popup.stepIndex !== 0)
+        throw new Error('Expected chat name popup');
     },
   },
   {
@@ -694,23 +895,41 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
     title: 'Repository instruction consent',
     exitKey: 'Esc',
     landmark: 'Read this instruction file from this project?',
-    belowFloor: /terminal too small/iu,
+    belowFloor: /Enlarge to 80x24/u,
     open: async (m) => {
       const signal = new AbortController().signal;
       void m.store.requestInstructionConsent(instructionRequest(), signal).catch(() => undefined);
       await m.until(
         () =>
           m.text().includes('Read this instruction file from this project?') ||
-          m.text().includes('Terminal too small'),
+          m.text().includes('Enlarge to 80x24'),
       );
     },
   },
+  ...(['model-review', 'project-review'] as const).map((name): ChatSurfaceDefinition => {
+    const landmark = name === 'model-review' ? 'Compact model' : 'Review project plan';
+    return {
+      name,
+      title:
+        name === 'model-review'
+          ? 'Model selection and permission review'
+          : 'Project workflow plan review',
+      exitKey: 'Esc',
+      landmark,
+      belowFloor: /Enlarge to 80x24/u,
+      open: async (m) => {
+        const signal = new AbortController().signal;
+        void m.store.requestInstructionConsent(reviewRequest(name), signal).catch(() => undefined);
+        await m.until(() => m.text().includes(landmark) || m.text().includes('Enlarge to 80x24'));
+      },
+    };
+  }),
   {
     name: 'report-context',
     title: 'The /context report with a loaded instruction',
     exitKey: 'Esc',
     landmark: 'Instructions · 1 loaded',
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: reportPopupBox,
     setup: () => ({
       seed: SHORT_CONVERSATION,
@@ -720,17 +939,18 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
       recordBaseline(m);
       await m.typeLine('/context');
       await m.until(
-        () =>
-          m.text().includes('Instructions · 1 loaded') ||
-          m.text().includes('too small for this popup'),
+        () => m.text().includes('Instructions · 1 loaded') || m.text().includes('Enlarge to 80x24'),
       );
     },
   },
   {
     name: 'full-view',
+    inlineAnnouncement: /^ +Approval needed - waiting since \d\d:\d\d$/u,
     title: 'The approval card’s full view ([v])',
     exitKey: 'Esc',
     landmark: 'Review · tool edit_file',
+    plain: () => ({ landmark: 'Review | tool edit_file' }),
+    legendRow: '[Ctrl+N] Deny · [b] back to card · [Ctrl+C] stops the turn · Esc back',
     open: async (m) => {
       askFileEdit(m);
       await m.until(() => m.text().includes('[v]'));

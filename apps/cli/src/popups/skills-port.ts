@@ -1,5 +1,7 @@
+import type { WithdrawalOutcome } from '../chat/instruction-session.js';
 import { isBuiltInSlashName } from '../commands/repl-commands.js';
 import { resolveWorkRoot } from '../config/work-root.js';
+import type { InstructionSubject } from '../instructions/discover.js';
 import type { InstructionConsentDelegate } from '../instructions/loader.js';
 import type {
   BuiltinSkillEntry,
@@ -75,7 +77,13 @@ export function skillInvocationFromLine(
   return { ...parsed, display: slash };
 }
 
+export interface SkillWithdrawal {
+  readonly source: InstructionSubject;
+  readonly withdraw: () => WithdrawalOutcome;
+}
+
 export interface SkillsPort {
+  readonly withdrawalFor?: (entry: SkillPopupRow) => SkillWithdrawal | undefined;
   readonly read: () => SkillsInventory | undefined | Promise<SkillsInventory | undefined>;
   readonly peek?: () => SkillsInventory | undefined;
   readonly imports?: SkillImportPort;

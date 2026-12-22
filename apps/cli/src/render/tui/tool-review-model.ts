@@ -4,7 +4,7 @@ import {
   sanitizeApprovalReason,
 } from './chat-projection.js';
 import type { CommandCardFacts } from '../../chat/command-facts.js';
-import type { ChatKey } from './chat-input.js';
+import { isBareEnter, type ChatKey } from './chat-input.js';
 import type { ChordKey } from './chord-guard.js';
 import { isInterruptKey } from './interrupt-keymap.js';
 import {
@@ -18,6 +18,7 @@ import {
 } from './tool-review-card.js';
 import {
   CARD_CONTEXT_LINES,
+  MIN_REVIEW_COLUMNS,
   cardStartLine,
   projectReviewPage,
   REVIEW_START,
@@ -82,7 +83,7 @@ export const APPROVAL_LOCKOUT_MS = 2000;
 /**
  * The wider grant is a TWO-step answer, and the second step is a DIFFERENT key: the first `Ctrl+G` (this tool, command or verify kind for the
  * session) asks, and only ENTER — no other key between, and pressed
- * at least {@link APPROVAL_CONFIRM_MIN_MS} and at most {@link APPROVAL_CONFIRM_MAX_MS} after the chord — grants. A second press of
+ * at least {@link APPROVAL_CONFIRM_MIN_MS} after the scope is shown and at most {@link APPROVAL_CONFIRM_MAX_MS} after the chord — grants. A second press of
  * the same chord can never be the confirmation: the same key twice is what a held key and its auto-repeat produce, whatever the
  * gap between them (PR #99 security sitting H1, when the grant was still a bare `a`, measured a gap-based second `a` granting at
  * 350 ms per key, and a held `a` granting at its first auto-repeat for initial delays of 375 ms to 1 s; the chord keeps that rule,
@@ -169,6 +170,8 @@ export function approvalKeyRefusal(
 }
 
 export interface ToolReviewState {
+  /** Stable read-only row identity. Never alias a tool call or an approval. */
+  readonly stop?: import('./session-view-model.js').TurnSummary | undefined;
   readonly kind: 'approval' | 'details';
   readonly detailsOrigin?: 'transcript' | undefined;
   readonly screen: 'card' | 'full' | 'list';
@@ -236,8 +239,16 @@ export function inspectionPending(
   return {
     target:
       (target !== undefined && !seen(target)) ||
-      (state.document?.network === true &&
-        state.document.lines.some((line) => line.field !== 0 && !seen(line))),
+      (state.document?.wholeRequest === true &&
+        state.document.fields.some(
+          (field, index) =>
+            index !== 0 &&
+            !seen({
+              field: index,
+              start: 0,
+              end: field.text.length,
+            }),
+        )),
     masks: (state.document?.required ?? []).filter((required) => !seen(required)).length,
   };
 }
@@ -297,7 +308,7 @@ export function acknowledgeToolReview(state: ToolReviewState, page: ReviewPage):
       }),
     );
   const needed =
-    state.document?.network === true
+    state.document?.wholeRequest === true
       ? page.visibleSource
       : state.screen !== 'full'
         ? []
@@ -333,7 +344,7 @@ export type ReviewKeyAction =
   | { readonly kind: 'state'; readonly state: ToolReviewState }
   | { readonly kind: 'approve'; readonly scope: 'once' | 'always' | 'kind' }
   | { readonly kind: 'deny'; readonly reason?: string }
-  | { readonly kind: 'abort' | 'copy' | 'close' | 'select' | 'none' };
+  | { readonly kind: 'abort' | 'copy' | 'close' | 'toggle-group' | 'select' | 'none' };
 
 /**
  * What an answer key says. Every key that answers an approval card is a CTRL CHORD, never a bare letter: while a turn runs
@@ -352,7 +363,8 @@ export type ReviewKeyAction =
  */
 export type ReviewAnswer = 'allow' | 'always' | 'deny' | 'reason';
 export function reviewAnswerKey(input: string, key: ChordKey): ReviewAnswer | undefined {
-  if (key.ctrl !== true || key.meta === true) return undefined;
+  if (key.ctrl !== true || key.meta || key.shift || key.hyper || key.super || key.return)
+    return undefined;
   if (
     (input === 'y' || input === 'g') &&
     (key.eventType === 'repeat' || key.eventType === 'release')
@@ -471,17 +483,13 @@ export function isAffirmativeReviewKey(
  * selects. Enter answers nothing else: the confirmation also needs the question to be open (the store), so this is a
  * necessary condition, never a sufficient one.
  */
-export function isAlwaysConfirmKey(state: ToolReviewState, key: ChordKey): boolean {
+export function isAlwaysConfirmKey(state: ToolReviewState, key: ChordKey, input = ''): boolean {
   return (
     state.kind === 'approval' &&
     state.screen !== 'list' &&
     state.denial === undefined &&
     !state.searching &&
-    key.eventType !== 'repeat' &&
-    key.eventType !== 'release' &&
-    key.return === true &&
-    !key.ctrl &&
-    !key.meta
+    isBareEnter(input, key)
   );
 }
 
@@ -512,12 +520,17 @@ export function toolReviewTarget(
       0,
     ],
   };
+  // The title replaces the projection's literal "target " prefix with the
+  // operation. Check usable space before crediting a label that is never drawn.
+  const available = Math.max(0, columns - 2 - (rows === undefined ? 0 : CARD_VERB_COLUMNS));
+  const removed =
+    rows !== undefined && line.label === 'target' && available >= MIN_REVIEW_COLUMNS
+      ? 'target '.length
+      : 0;
   return projectReviewPage(
     target,
     REVIEW_START,
-    // The card's title row is `<verb> <target>`: project into what the longest verb leaves, so nothing the
-    // projection calls shown is cut by the row it is drawn in.
-    Math.max(0, columns - 2 - (rows === undefined ? 0 : CARD_VERB_COLUMNS)),
+    available + removed,
     // Full network inspection reserves the complete bounded ASCII title.
     rows === undefined ? 12 : Math.max(1, Math.min(2, rows - 16)),
     false,
@@ -641,7 +654,12 @@ export function toolReviewPage(
   return {
     ...page,
     ...(requiredTarget === undefined ? {} : { requiredTarget }),
-    valid: page.valid && (state.screen !== 'card' || target?.valid !== false),
+    valid:
+      page.valid &&
+      (!card ||
+        (target?.valid !== false &&
+          (document.preview.foldersToCreate === undefined ||
+            cardRowsFor(page.hiddenChanges, page.hiddenLines) >= page.rows.length))),
   };
 }
 
@@ -938,8 +956,22 @@ function reduceModalReviewKey(
 ): ReviewKeyAction | undefined {
   if (state.denial !== undefined)
     return visible ? reduceDenialKey(state, input, key) : { kind: 'none' };
-  if (state.screen === 'list')
+  if (state.screen === 'list') {
+    if (
+      visible &&
+      state.kind === 'details' &&
+      input === 't' &&
+      !key.ctrl &&
+      !key.meta &&
+      !key.shift &&
+      !key.super &&
+      !key.hyper &&
+      key.eventType !== 'repeat' &&
+      key.eventType !== 'release'
+    )
+      return { kind: 'toggle-group' };
     return visible ? reduceListKey(state, key, callCount) : { kind: 'none' };
+  }
   if (state.searching) return visible ? reduceSearchKey(state, input, key) : { kind: 'none' };
   return undefined;
 }

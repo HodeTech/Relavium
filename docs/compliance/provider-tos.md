@@ -10,8 +10,9 @@
 > apply**.
 
 This is the **R1 go/no-go gate** and the single most important file in
-[compliance/](README.md). **Managed mode is not built until R1 is cleared, per
-provider.** Getting this wrong at scale is account termination, not a fine — one
+[compliance/](README.md). **Real Managed integration requires prior R1 clearance for each
+provider.** [ADR-0252](../decisions/0252-allow-isolated-managed-development.md) permits isolated
+development against local substitutes. It grants no provider access. Getting this wrong at scale is account termination, not a fine — one
 ToS-violating arrangement can get Relavium's provider account suspended, taking every
 managed customer offline at once.
 
@@ -28,11 +29,13 @@ Managed mode leans to the allowed side **only if positioned and operated as a pr
 not a token reseller** (this is also the [ADR-0012](../decisions/0012-managed-inference-dual-mode.md)
 strategy — managed is a convenience lane, BYOK is the unlimited lane, orchestration is
 the moat). But "leans allowed" is **not** a substitute for written confirmation. R1
-requires the paper, per provider, **before** building.
+requires written evidence for each provider at
+[P00-07](../roadmap/phases/phase-5-managed-inference.md#p00-07-real-integration),
+**before building or connecting a real integration**, including a test account or staging.
 
 ## R1 — the go/no-go gate
 
-> **R1.** Managed mode is **not built** until, for **each** provider Relavium intends to
+> **R1.** Before building or connecting a real integration, verify that for **each** provider Relavium intends to
 > proxy, there is **written confirmation or the appropriate commercial/partner
 > agreement** that the arrangement *"Relavium holds the key, customers consume metered
 > usage under Relavium's account, Relavium keeps the margin"* is **permitted**.
@@ -51,7 +54,7 @@ requires the paper, per provider, **before** building.
 
 | Provider | Reselling / ToS position | Line | Action for managed mode | R1 status |
 |----------|--------------------------|------|-------------------------|-----------|
-| **Anthropic** | Building **for your own users** is expressly allowed. **Reselling requires express Anthropic approval.** Consumer Pro/Max plans may **not** back a service. | Allowed as a product on API-key (org) auth; reselling needs the paper. | Use API-key (organization) auth, **never** consumer plans. Pursue a commercial/enterprise agreement at scale. **Never market as "reselling".** Get written confirmation before building. | Not started |
+| **Anthropic** | Building **for your own users** is expressly allowed. **Reselling requires express Anthropic approval.** Consumer Pro/Max plans may **not** back a service. | Allowed as a product on API-key (org) auth; reselling needs the paper. | Use API-key (organization) auth, **never** consumer plans. Pursue a commercial/enterprise agreement at scale. **Never market as "reselling".** Get written confirmation at P00-07 before building or connecting a real integration. | Not started |
 | **OpenAI** | Explicit prohibition: *"may not resell or lease access to its Account or any End User Account."* Building a product for your users is fine, with **moderation and disclosure duties**. | Product use OK; **account/token resale banned**. | Standard product use; move volume onto **Scale Tier / enterprise**. **Never** raw resale of account access. Meet the moderation/disclosure obligations (see [security-and-soc2.md](security-and-soc2.md)). | Not started |
 | **Google (Gemini)** | Has an **official Partner / Reseller program** — a clean contractual path. The consumer "AI Studio" key is *not for consumer use*; the unpaid tier **trains on data**. | Cleanest path of the four — there is a sanctioned way to resell. | Build on **Vertex AI / Gemini Enterprise, paid tier** (DPA, no training on data). **Enroll in the Partner/Reseller program** to actually resell. Never ship on the unpaid AI Studio tier. | Not started |
 | **DeepSeek** | ToS is **permissive** on reselling — **but** data routes to **China**, the service **trains on inputs by default**, there is **no SOC 2 / HIPAA**, and GDPR coverage is contested. | Reselling allowed, **but the data-handling profile is the blocker**, not the ToS. | Treat as **opt-in, disclosed, non-China-hosted** (open weights on a Western host) for anything sensitive. **Exclude from EU / regulated data.** Disclose clearly to the user. See [data-protection.md](data-protection.md). | Not started |

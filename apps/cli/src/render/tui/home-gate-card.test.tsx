@@ -7,13 +7,14 @@
  * `run-card-keys.test.ts` owns the card's guard, `home-budget-card.test.ts` the budget card's words and `home-attention.test.ts` the rows'
  * read; this file owns the wiring above them. The run host and the reads are scripted: no engine is built and no operator home is read.
  */
+import { createNativePromptChannel } from './native-prompt-channel.js';
 import { cleanup, render } from 'ink-testing-library';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { HomeSnapshot } from '../../home/home-store.js';
 import type { RunGates } from '../../home/run-gates.js';
 import type { HostedLaunch, HostedLegEnd, RunHostSnapshot } from '../../home/run-host.js';
-import { flush, settleFrames, withoutStyles } from './harness-util.js';
+import { bracketed, flush, settleFrames, withoutStyles } from './harness-util.js';
 import { RootApp } from './home-app.js';
 import type { ParkedRunRow } from './home-attention.js';
 import {
@@ -22,8 +23,12 @@ import {
   type HomeControllerState,
   type HomeGateCardsPort,
 } from './home-controller.js';
-import type { RunCard, RunCardSnapshot } from './run-card-model.js';
-import type { ApprovalGuard } from './tool-review-model.js';
+import type { RunCard, RunCardDeps } from './run-card-model.js';
+import {
+  APPROVAL_LOCKOUT_MS,
+  APPROVAL_TYPEAHEAD_MS,
+  type ApprovalGuard,
+} from './tool-review-model.js';
 
 afterEach(cleanup);
 
@@ -114,12 +119,16 @@ const STARTED: HostedLaunch = {
 };
 
 interface Options {
+  readonly native?: ReturnType<typeof createNativePromptChannel>;
+  readonly alternateScreen?: boolean;
   readonly rows?: readonly ParkedRunRow[];
   /** What the log says when the card opens: `undefined` is a run that is not parked here. */
   readonly run?: RunGates | undefined;
   readonly guard?: ApprovalGuard;
   /** The controller's monotonic clock, which the card's guard runs on (default the real one): a test of a dwell moves it by hand. */
   readonly now?: () => number;
+  readonly wallClock?: () => number;
+  readonly read?: HomeGateCardsPort['read'];
   readonly host?: RunHostSnapshot;
   readonly size?: { cols: number; rows: number };
   readonly snapshot?: HomeSnapshot;
@@ -127,13 +136,13 @@ interface Options {
 }
 
 function mount(options: Options = {}) {
-  const resume = vi.fn(() => Promise.resolve(options.reply ?? STARTED));
+  const resume = vi.fn<RunCardDeps['resume']>(() => Promise.resolve(options.reply ?? STARTED));
   const rows = options.rows ?? [ROW];
   const run = 'run' in options ? options.run : APPROVAL_RUN;
   const list = vi.fn((): readonly ParkedRunRow[] => rows);
   const gateCards: HomeGateCardsPort = {
     list,
-    read: (runId) => (runId === RUN ? run : undefined),
+    read: options.read ?? ((runId) => (runId === RUN ? run : undefined)),
     resume,
     guard: options.guard ?? OFF,
   };
@@ -148,6 +157,7 @@ function mount(options: Options = {}) {
       close: () => Promise.resolve(),
     },
     gateCards,
+    ...(options.wallClock ? { epochNow: options.wallClock } : {}),
     ...(options.now === undefined ? {} : { now: options.now }),
     schedule: () => () => {},
     onExit: vi.fn(),
@@ -155,7 +165,7 @@ function mount(options: Options = {}) {
   });
   // The host's own evidence that a frame is on screen, as `RootApp` binds it: kept here so a test waits on THAT, not on a count of yields.
   let homeVisible: ((state: HomeControllerState) => boolean) | undefined;
-  let cardVisible: ((snapshot: RunCardSnapshot) => boolean) | undefined;
+  let cardVisible: RunCardDeps['painted'];
   const controller: HomeController = {
     ...real,
     bindHomeFrame: (visible) => {
@@ -167,25 +177,40 @@ function mount(options: Options = {}) {
       real.bindGateCardFrame(visible);
     },
   };
-  const size = options.size ?? { cols: 100, rows: 30 };
+  let size = options.size ?? { cols: 100, rows: 30 };
+  const resizeListeners = new Set<() => void>();
+  const resize = (cols: number, rows: number) => {
+    size = { cols, rows };
+    for (const notify of resizeListeners) notify();
+  };
   const harness = render(
     <RootApp
       controller={controller}
-      nowMs={() => 0}
+      {...(options.native ? { nativePrompt: options.native.ui } : {})}
+      alternateScreen={options.alternateScreen ?? false}
+      nowMs={options.wallClock ?? (() => 0)}
       color={false}
       getSize={() => size}
-      subscribeResize={() => () => {}}
+      subscribeResize={(notify) => {
+        resizeListeners.add(notify);
+        return () => {
+          resizeListeners.delete(notify);
+        };
+      }}
     />,
   );
   const frame = (): string => withoutStyles(harness.lastFrame() ?? '');
   /** The landing's exact current state has been measured and flushed. */
   const homePainted = (): boolean => homeVisible?.(controller.getSnapshot()) === true;
   /** The open card's exact current snapshot has been measured and flushed. */
-  const cardPainted = (): boolean => {
+  const cardPainted = (requireUnlocked = false): boolean => {
     const screen = controller.getSnapshot().screen;
-    return screen?.kind === 'gate-card' && cardVisible?.(screen.card.getSnapshot()) === true;
+    return (
+      screen?.kind === 'gate-card' &&
+      cardVisible?.(screen.card.getSnapshot(), requireUnlocked) === true
+    );
   };
-  return { controller, harness, resume, list, frame, homePainted, cardPainted };
+  return { controller, harness, resume, list, frame, homePainted, cardPainted, resize };
 }
 
 type Mounted = ReturnType<typeof mount>;
@@ -242,13 +267,13 @@ describe('the Attention rows', () => {
     const m = mount();
     await settleFrames();
     // the landing names it (MVP-11 unit 7, `run` and its id when no workflow names it): the rows themselves are the work page's
-    expect(m.frame()).toContain('↓ run run-0001 needs approval');
+    expect(m.frame()).toContain('Down run run-0001 needs approval');
     expect(m.frame()).not.toContain('|| approval');
     await toWorkPagePrompt(m);
     const frame = m.frame();
     expect(frame).toContain('Attention required');
-    expect(frame).toContain('|| approval · run-0001');
-    expect(frame).not.toContain('|| approval · run-0001 ·');
+    expect(frame).toContain('|| approval | run-0001');
+    expect(frame).not.toContain('|| approval | run-0001 |');
     expect(frame.split('\n').filter((line) => line.includes('run-0001'))).toHaveLength(1);
   });
 
@@ -259,20 +284,20 @@ describe('the Attention rows', () => {
     expect(frame).not.toContain('||');
     expect(frame).not.toContain('Attention required');
     expect(frame).not.toContain('need');
-    expect(frame).toContain('Start as an agent'); // the empty Home's landing (ADR-0146 §1)
+    expect(frame).toContain('Chat with an agent'); // the empty Home's landing (ADR-0146 §1)
   });
 
-  it('`↓` at the empty prompt goes down onto the row, which then names Enter, and `Esc` goes back up to the landing', async () => {
+  it('`Down` at the empty prompt goes down onto the row, which then names Enter, and `Esc` goes back up to the landing', async () => {
     const m = mount();
     await settleFrames();
     m.harness.stdin.write(DOWN);
-    await eventually(() => m.frame().includes('> || approval · run-0001'));
+    await eventually(() => m.frame().includes('> || approval | run-0001'));
     // the row names no key; the hint names the focused row's `Enter` (MVP-11 unit 7)
-    expect(m.frame()).toContain('↑/↓ select · Enter open · type to chat · Esc start page');
+    expect(m.frame()).toContain('Up/Down select | Enter open | type to chat | Esc start page');
     expect(m.controller.getSnapshot().stripFocus?.id).toBe(RUN);
     m.harness.stdin.write(ESC);
     await eventually(() => m.controller.getSnapshot().stripFocus?.id === undefined);
-    await eventually(() => m.frame().includes('↓ run run-0001 needs approval'));
+    await eventually(() => m.frame().includes('Down run run-0001 needs approval'));
     expect(m.frame()).not.toContain('Enter open');
   });
 
@@ -296,7 +321,7 @@ describe('the Attention rows', () => {
     await toWorkPagePrompt(m);
     await eventually(() => m.frame().includes('Continue'), 'the Continue list');
     const frame = m.frame();
-    expect(frame, 'the parked row, once').toContain('|| approval · run-0001');
+    expect(frame, 'the parked row, once').toContain('|| approval | run-0001');
     expect(frame.split('\n').filter((line) => line.includes('run-0001'))).toHaveLength(1);
     expect(frame, 'its recent-run row is not repeated under Runs').not.toContain('deploy-flow');
     expect(frame, 'a recent run that is not parked still is').toContain('nightly-flow');
@@ -319,7 +344,7 @@ describe('the Attention rows', () => {
       .split('\n')
       .filter((line) => /^\s*(?:> )?(?:!|\|\|) /u.test(line));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain('|| approval · run-0001');
+    expect(lines[0]).toContain('|| approval | run-0001');
     expect(m.frame()).not.toContain('Ship the release?');
   });
 });
@@ -334,7 +359,7 @@ describe('the Attention rows keep a row on screen at 80×24, whatever else the H
     '\n',
   );
 
-  it('with a 16-line notice, `↓` never focuses a row that is not drawn: every focus is a row the frame shows', async () => {
+  it('with a 16-line notice, `Down` never focuses a row that is not drawn: every focus is a row the frame shows', async () => {
     const m = mount({ rows: ROWS, size: { cols: 80, rows: 24 } });
     m.controller.setProviderState(false, LONG_NOTICE);
     await settleFrames();
@@ -347,7 +372,7 @@ describe('the Attention rows keep a row on screen at 80×24, whatever else the H
         `focus on ${expected.runId}`,
       );
       await eventually(
-        () => m.frame().includes(`> || approval · ${expected.runId}`),
+        () => m.frame().includes(`> || approval | ${expected.runId}`),
         `the row of ${expected.runId} drawn when it is focused`,
       );
       seen.push(expected.runId);
@@ -362,19 +387,19 @@ describe('opening the card', () => {
     const m = mount({ rows: [{ ...ROW, workflow: 'release-notes' }] });
     await openCard(m);
     const frame = m.frame();
-    expect(frame).toContain('|| release-notes  ·  run run-0001');
+    expect(frame).toContain('|| release-notes  |  run run-0001');
     expect(frame).not.toContain('waiting for you');
     expect(frame).toMatch(/^== Waiting for you =+/mu);
   });
 
   it.each([
     // The chord is made inert by the row scrub, and its brackets folded as page 1's hint folds them (unit 8 fix wave 3, S3-2).
-    ['a key token', '[Ctrl+Y] Approve', '|| ((chord)) Approve  ·  run run-0001'],
-    ['a list marker', 'release ▼ 9 more', '|| release 9 more  ·  run run-0001'],
+    ['a key token', '[Ctrl+Y] Approve', '|| ((chord)) Approve  |  run run-0001'],
+    ['a list marker', 'release ▼ 9 more', '|| release 9 more  |  run run-0001'],
     [
       'an invisible character',
       `rel${String.fromCharCode(0x200b)}ease`,
-      '|| release  ·  run run-0001',
+      '|| release  |  run run-0001',
     ],
   ])(
     'a stored slug with %s is drawn as the Home’s row draws it, at 80 columns (unit 8 fix wave 2, S2-1)',
@@ -383,18 +408,18 @@ describe('opening the card', () => {
       await openCard(m);
       const frame = m.frame();
       expect(frame).toContain(title);
-      expect(frame).not.toContain('Ctrl+Y] Approve  ·');
+      expect(frame).not.toContain('Ctrl+Y] Approve  |');
       expect(frame).not.toMatch(/▼|\u200b/u);
     },
   );
 
   it.each([
-    [80, '[Enter] Allow', '|| (Enter) Allow  ·  run run-0001'],
-    [100, '[Enter] Allow', '|| (Enter) Allow  ·  run run-0001'],
-    [80, '[Ctrl+Y]', '|| ((chord))  ·  run run-0001'],
-    [100, '[Ctrl+Y]', '|| ((chord))  ·  run run-0001'],
-    [80, '▼ 9 more', '|| 9 more  ·  run run-0001'],
-    [100, '▼ 9 more', '|| 9 more  ·  run run-0001'],
+    [80, '[Enter] Allow', '|| (Enter) Allow  |  run run-0001'],
+    [100, '[Enter] Allow', '|| (Enter) Allow  |  run run-0001'],
+    [80, '[Ctrl+Y]', '|| ((chord))  |  run run-0001'],
+    [100, '[Ctrl+Y]', '|| ((chord))  |  run run-0001'],
+    [80, '▼ 9 more', '|| 9 more  |  run run-0001'],
+    [100, '▼ 9 more', '|| 9 more  |  run run-0001'],
   ] as const)(
     'at %i columns a slug `%s` reads as no key beside the card’s real ones (unit 8 fix wave 3, S3-2: the key lookalikes are folded)',
     async (cols, slug, title) => {
@@ -431,7 +456,7 @@ describe('opening the card', () => {
     m.harness.stdin.write(ENTER);
     await eventually(() => m.controller.getSnapshot().screen?.kind === 'gate-card', 'the card');
     await eventually(() => m.frame().includes('Waiting for you'), 'the card`s frame');
-    expect(m.frame()).toContain('|| release-notes  ·  run run-0001');
+    expect(m.frame()).toContain('|| release-notes  |  run run-0001');
     expect(m.frame()).not.toContain('first-flow');
   });
 
@@ -440,10 +465,10 @@ describe('opening the card', () => {
     await openCard(m);
     const frame = m.frame();
     // This row names no workflow: the title says the state's word.
-    expect(frame).toContain('|| waiting for you  ·  run run-0001');
+    expect(frame).toContain('|| waiting for you  |  run run-0001');
     expect(frame).toContain('│ Ship the release?');
-    expect(frame).toContain('node review-step · approval gate');
-    expect(frame).toContain('[Ctrl+Y] Approve · [Ctrl+N] Reject · Esc leaves it pending');
+    expect(frame).toContain('node review-step | approval gate');
+    expect(frame).toContain('[Ctrl+Y] Approve | [Ctrl+N] Reject | Esc leaves it pending');
     expect(frame).not.toContain('Attention required');
     expect(m.controller.getSnapshot().screen).toMatchObject({ kind: 'gate-card', back: 'landing' });
   });
@@ -511,7 +536,7 @@ describe('opening the card', () => {
     await settleFrames();
     expect(m.controller.openScreen('run-view', { runId: RUN })).toBe(true);
     await eventually(() => m.frame().includes('Enter open the gate'));
-    expect(m.frame()).toContain('Enter open the gate · Esc / [Ctrl+C] close');
+    expect(m.frame()).toContain('Enter open the gate | Esc / [Ctrl+C] close');
     m.harness.stdin.write(ENTER);
     await eventually(() => m.controller.getSnapshot().screen?.kind === 'gate-card');
     await eventually(() => m.frame().includes('Waiting for you'));
@@ -534,7 +559,7 @@ describe('opening the card', () => {
       'the reason in the run view',
     );
     expect(m.frame()).toContain('note: Not parked in this directory any more: run run-0001.');
-    expect(m.frame()).toContain('Enter try the gate again · Esc / [Ctrl+C] close');
+    expect(m.frame()).toContain('Enter try the gate again | Esc / [Ctrl+C] close');
     expect(m.controller.getSnapshot().screen, 'the view stays; no card opened').toMatchObject({
       kind: 'run-view',
       runId: RUN,
@@ -618,7 +643,7 @@ describe('Ctrl+Y answers the gate once', () => {
     });
     await openCard(m);
     expect(m.frame()).toContain('no priced allowance');
-    expect(m.frame()).toContain('[Ctrl+N] Abort · Esc leaves it pending');
+    expect(m.frame()).toContain('[Ctrl+N] Abort | Esc leaves it pending');
     expect(m.frame()).not.toContain('Ctrl+Y');
     for (let press = 0; press < 20; press += 1) {
       m.harness.stdin.write(CTRL_Y);
@@ -678,7 +703,7 @@ describe('a card that has not been painted refuses an answer', () => {
     m.controller.handleKey('', { downArrow: true });
     m.controller.handleKey('', { return: true });
     await eventually(() => m.controller.getSnapshot().screen?.kind === 'gate-card');
-    await eventually(() => m.frame().includes('Terminal too small (60×20)'));
+    await eventually(() => m.frame().includes('Enlarge to 80x24'));
     for (let press = 0; press < 10; press += 1) {
       m.harness.stdin.write(CTRL_Y);
       await flush();
@@ -736,7 +761,7 @@ describe('Esc and Ctrl+C close the card and decide nothing', () => {
     expect(m.resume, 'Esc decides nothing').not.toHaveBeenCalled();
     expect(m.controller.getSnapshot().screen).toBeUndefined();
     await eventually(() => m.frame().includes('Attention required'));
-    expect(m.frame()).toContain('|| approval · run-0001');
+    expect(m.frame()).toContain('|| approval | run-0001');
     expect(m.controller.getSnapshot().parkedRuns).toEqual([ROW]);
   });
 
@@ -872,12 +897,50 @@ describe('the message and the input gate, at 80×24 through the mounted app', ()
     expect(m.frame(), 'the tail is not on screen').not.toContain('step 30');
     expect(m.frame()).toContain('The message continues. To read all of it, run:');
     expect(m.frame()).toContain('relavium gate list run-0001');
-    expect(m.frame()).toContain('[Ctrl+Y] Approve · [Ctrl+N] Reject · Esc leaves it pending');
+    expect(m.frame()).toContain('[Ctrl+Y] Approve | [Ctrl+N] Reject | Esc leaves it pending');
     await answerOnceThePaintLanded(m);
     expect(m.resume).toHaveBeenCalledOnce();
   });
 
-  it('an input gate shows the whole command that takes its value, wrapped, says that rejecting continues the run, and its row says how', async () => {
+  it.each([true, false])(
+    'keeps Meta separate from coalesced Escape in a gate field, alternate=%s',
+    async (alternateScreen) => {
+      const m = mount({
+        alternateScreen,
+        size: { cols: 80, rows: 24 },
+        rows: [{ runId: RUN, kind: 'input', gates: 1 }],
+        run: {
+          ...APPROVAL_RUN,
+          gates: [
+            {
+              runId: RUN,
+              gateId: 'region',
+              nodeId: 'ask',
+              gateType: 'input',
+              message: 'Which region?',
+              accepts: ['input_provided', 'rejected'],
+            },
+          ],
+        },
+      });
+      await openCard(m);
+      await eventually(m.cardPainted, 'gate prompt');
+      m.harness.stdin.write(ENTER);
+      await eventually(() => m.frame().includes('Type a value') && m.cardPainted(), 'input field');
+      m.harness.stdin.write('\x1bs');
+      await settleFrames();
+      expect(m.frame()).toContain('Type a value');
+      m.harness.stdin.write(bracketed('east'));
+      await eventually(() => m.frame().includes('east') && m.cardPainted(), 'ordinary paste');
+      m.harness.stdin.write('\x1bsuffix');
+      await settleFrames();
+      expect(m.controller.getSnapshot().screen).toBeUndefined();
+      expect(m.controller.getSnapshot().input.text).toBe('');
+      expect(m.resume).not.toHaveBeenCalled();
+    },
+  );
+
+  it('answers an input gate only through the measured raw-text field at the terminal floor', async () => {
     const m = mount({
       size: { cols: 80, rows: 24 },
       rows: [{ runId: RUN, kind: 'input', gates: 1 }],
@@ -886,10 +949,10 @@ describe('the message and the input gate, at 80×24 through the mounted app', ()
         gates: [
           {
             runId: RUN,
-            gateId: 'collect-the-token',
+            gateId: 'destination',
             nodeId: 'ask',
             gateType: 'input',
-            message: 'Paste the deploy token',
+            message: 'Choose a region',
             accepts: ['input_provided', 'rejected'],
           },
         ],
@@ -898,25 +961,36 @@ describe('the message and the input gate, at 80×24 through the mounted app', ()
     await settleFrames();
     m.harness.stdin.write(DOWN);
     await eventually(
-      () => m.frame().includes('Enter show how to answer') && m.homePainted(),
+      () => m.frame().includes('Enter open input gate') && m.homePainted(),
       'the focused input row, which says what Enter does',
     );
     // the row names its kind; the hint says what `Enter` does on it (MVP-11 unit 7)
-    expect(m.frame()).toContain('> || input · run-0001');
-    expect(m.frame()).toContain('Enter show how to answer');
+    expect(m.frame()).toContain('> || input | run-0001');
+    expect(m.frame()).toContain('Enter open input gate');
     m.harness.stdin.write(ENTER);
     await eventually(() => m.controller.getSnapshot().screen?.kind === 'gate-card', 'the card');
     await eventually(() => m.frame().includes('Waiting for you'), 'the card`s frame');
     const frame = m.frame();
-    expect(frame).toContain(
-      'This gate takes a typed value, which this card cannot take. In a shell:',
-    );
-    expect(frame.replace(/\s+/g, ' ')).toContain(
-      'relavium gate run-0001 --gate collect-the-token --input <json>',
-    );
+    expect(frame).toContain('Text is saved with this run. Do not enter secrets.');
+    expect(frame).toContain('Gate destination');
     expect(frame).toContain('Rejecting does not stop the run: the workflow routes on a rejection.');
-    expect(frame).toContain('[Ctrl+N] Reject · Esc leaves it pending');
+    expect(frame).toContain('[Ctrl+N] Reject | Esc leave');
     expect(frame).not.toContain('[Ctrl+Y] Approve');
+    await settleFrames();
+    m.harness.stdin.write(ENTER);
+    await eventually(() => m.frame().includes('Type a value'), 'measured field');
+    m.controller.handlePaste('0042');
+    await eventually(() => m.frame().includes('0042'), 'raw text');
+    await settleFrames();
+    expect(m.resume).not.toHaveBeenCalled();
+    m.harness.stdin.write(ENTER);
+    await eventually(() => m.resume.mock.calls.length === 1, 'one answer');
+    expect(m.resume.mock.calls[0]?.[0]).toMatchObject({
+      gate: 'destination',
+      decision: { decision: 'input_provided', payload: '0042' },
+    });
+    expect(m.controller.getSnapshot().input.text).toBe('');
+    expect(m.controller.getSnapshot().historyEntries).toHaveLength(0);
   });
 });
 
@@ -926,8 +1000,8 @@ describe('what an Attention row says of the run it names', () => {
   // MVP-11 unit 7 (the maintainer's simplified rows): `workflow · kind · deadline · short id`, no key on the row (the hint names the focused
   // row's `Enter`), the same words at 80 and 100 columns: the row fits both whole.
   it.each([
-    [80, '|| deploy · approval · expires in 5m · 0b8f3a52', '> || deploy · approval · expires in 5m · 0b8f3a52'],
-    [100, '|| deploy · approval · expires in 5m · 0b8f3a52', '> || deploy · approval · expires in 5m · 0b8f3a52'],
+    [80, '|| deploy | approval | expires in 5m | 0b8f3a52', '> || deploy | approval | expires in 5m | 0b8f3a52'],
+    [100, '|| deploy | approval | expires in 5m | 0b8f3a52', '> || deploy | approval | expires in 5m | 0b8f3a52'],
   ] as const)(
     'at %i columns it keeps the workflow, the kind, the deadline and the short id',
     async (cols, unfocused, focusedRow) => {
@@ -978,6 +1052,250 @@ describe('what an Attention row says of the run it names', () => {
       ],
     });
     await toWorkPagePrompt(m);
-    expect(m.frame()).toContain('|| deploy · approval · expired · run-0001');
+    expect(m.frame()).toContain('|| deploy | approval | expired | run-0001');
+  });
+});
+
+describe('reading a fresh input gate frame', () => {
+  const run: RunGates = {
+    ...APPROVAL_RUN,
+    parkedSince: new Date(1).toISOString(),
+    gates: [
+      {
+        gateType: 'input',
+        accepts: ['input_provided', 'rejected'],
+        gateId: 'destination',
+        runId: RUN,
+        nodeId: 'choose',
+        message: 'Choose a region',
+        expiresAt: new Date(1000).toISOString(),
+        timeoutAction: 'reject',
+      },
+    ],
+  };
+  async function fill(m: Mounted) {
+    await openCard(m);
+    await eventually(m.cardPainted);
+    m.harness.stdin.write(ENTER);
+    await eventually(() => m.frame().includes('Type a value') && m.cardPainted());
+    m.controller.handlePaste('west');
+    await eventually(() => m.frame().includes('west') && m.cardPainted());
+  }
+  it.each([false, true])(
+    'retires expired text and reopens with the expired deadline, alternate=%s',
+    async (alternateScreen) => {
+      let wall = 100;
+      const m = mount({
+        alternateScreen,
+        run,
+        wallClock: () => wall,
+        size: { cols: 80, rows: 24 },
+      });
+      await fill(m);
+      wall = 1000;
+      m.harness.stdin.write(ENTER);
+      await eventually(() => m.frame().includes('Deadline passed') && m.cardPainted());
+      expect(m.frame()).not.toContain('west');
+      expect(m.frame()).toContain('Deadline expired');
+      m.harness.stdin.write(ENTER);
+      await eventually(() => m.frame().includes('Type a value'));
+      expect(m.frame()).toContain('Deadline expired');
+      expect(m.resume).not.toHaveBeenCalled();
+    },
+  );
+  it('does not accept Enter while the unlocked legend has not been painted', async () => {
+    let now = 100;
+    const m = mount({
+      run,
+      wallClock: () => 0,
+      guard: { ...OFF, typeaheadMs: 1500 },
+      now: () => now,
+    });
+    await fill(m);
+    expect(m.frame()).toContain('send value (wait)');
+    now += 1501;
+    m.harness.stdin.write(ENTER);
+    await settleFrames();
+    expect(m.resume).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['send', ENTER],
+    ['reject', '\x0e'],
+  ])('a held %s from below the terminal floor cannot answer on return', async (_, press) => {
+    let now = 0;
+    const m = mount({
+      run,
+      wallClock: () => 0,
+      now: () => now,
+      guard: { ...OFF, lockoutMs: APPROVAL_LOCKOUT_MS, typeaheadMs: APPROVAL_TYPEAHEAD_MS },
+    });
+    await fill(m);
+    const screen = m.controller.getSnapshot().screen;
+    if (screen?.kind !== 'gate-card') throw new Error('Expected gate card');
+    now = 3000;
+    screen.card.lock.sync();
+    await eventually(() => m.cardPainted(true));
+    m.resize(60, 20);
+    await eventually(() => m.frame().includes('Enlarge to 80x24'));
+    m.harness.stdin.write(press);
+    await settleFrames();
+    m.resize(80, 24);
+    await eventually(() => m.frame().includes('west') && m.cardPainted());
+    now += 1800;
+    screen.card.lock.sync();
+    await settleFrames();
+    m.harness.stdin.write(press);
+    await settleFrames();
+    expect(m.resume).not.toHaveBeenCalled();
+    expect(m.frame()).toContain('(wait)');
+    now += APPROVAL_LOCKOUT_MS;
+    screen.card.lock.sync();
+    await eventually(() => m.cardPainted(true));
+    m.harness.stdin.write(press);
+    await eventually(() => m.resume.mock.calls.length === 1);
+  });
+  it.each([
+    ['legacy', '\x0e', false],
+    ['CSI-u', '\x1b[110;5u', false],
+    ['legacy during a busy prompt', '\x0e', true],
+    ['CSI-u during a busy prompt', '\x1b[110;5u', true],
+  ] as const)(
+    'keeps a held %s rejection off the next budget after a long handoff',
+    async (_, press, busy) => {
+      let now = 0;
+      let current = run;
+      let handoff: ((end: HostedLegEnd) => void) | undefined;
+      const ended = new Promise<HostedLegEnd>((resolve) => {
+        handoff = resolve;
+      });
+      const native = createNativePromptChannel({ now: () => now, guard: OFF });
+      const m = mount({
+        ...(busy ? { native } : {}),
+        read: () => current,
+        wallClock: () => 0,
+        now: () => now,
+        guard: { ...OFF, lockoutMs: APPROVAL_LOCKOUT_MS },
+        reply: { kind: 'started', leg: 'resume', runId: RUN, ended },
+      });
+      await fill(m);
+      const screen = m.controller.getSnapshot().screen;
+      if (screen?.kind !== 'gate-card') throw new Error('Expected gate card');
+      now += APPROVAL_LOCKOUT_MS;
+      screen.card.lock.sync();
+      await eventually(() => m.cardPainted(true));
+      if (busy) {
+        let release: (() => void) | undefined;
+        const wait = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        m.resume.mockImplementationOnce(async () => {
+          native.flow.begin();
+          native.flow.busy('Answering the gate…');
+          await wait;
+          await native.flow.end();
+          return { kind: 'started', leg: 'resume', runId: RUN, ended };
+        });
+        m.harness.stdin.write(ENTER);
+        await eventually(() => m.frame().includes('Answering the gate'));
+        m.harness.stdin.write(press);
+        await settleFrames();
+        release?.();
+      } else m.harness.stdin.write(press);
+      await eventually(() => m.frame().includes('Response submitted'));
+      current = BUDGET_RUN;
+      now += 5000;
+      handoff?.(PAUSED_END);
+      await eventually(() => m.frame().includes('Abort') && m.cardPainted());
+      expect(m.resume).toHaveBeenCalledOnce();
+      for (const elapsed of [1800, 100, 100, 100]) {
+        now += elapsed;
+        m.harness.stdin.write(press);
+        await settleFrames();
+      }
+      expect(m.resume).toHaveBeenCalledOnce();
+      now += APPROVAL_LOCKOUT_MS;
+      m.resume.mockResolvedValueOnce(STARTED);
+      m.harness.stdin.write(press);
+      await settleFrames();
+      expect(m.resume).toHaveBeenCalledTimes(2);
+      expect(m.resume.mock.calls[1]?.[0]).toMatchObject({
+        gate: 'b1',
+        kind: 'budget',
+        decision: { decision: 'rejected' },
+      });
+      native.ui.dispose();
+    },
+  );
+  it.each(['run completed; nothing to resume', 'gate destination already resolved'])(
+    'keeps the verified no-op after the park disappears: %s',
+    async (message) => {
+      let current: RunGates | undefined = run;
+      const m = mount({
+        read: () => current,
+        wallClock: () => 0,
+        reply: { kind: 'settled', message },
+      });
+      await fill(m);
+      current = undefined;
+      m.harness.stdin.write(ENTER);
+      await eventually(() => m.resume.mock.calls.length === 1);
+      await settleFrames();
+      expect(m.frame()).toContain(message);
+      expect(m.frame()).not.toMatch(/send value|Type a value|west/u);
+      m.harness.stdin.write(ENTER);
+      await settleFrames();
+      expect(m.resume).toHaveBeenCalledOnce();
+    },
+  );
+  it('treats a missing park as unverified, without offering the old field', async () => {
+    let current: RunGates | undefined = run;
+    const m = mount({
+      read: () => current,
+      wallClock: () => 0,
+      reply: { kind: 'started', leg: 'resume', runId: RUN, ended: Promise.resolve(PAUSED_END) },
+    });
+    await fill(m);
+    current = undefined;
+    m.harness.stdin.write(ENTER);
+    await eventually(() => m.frame().includes('unverified'));
+    expect(m.frame()).not.toMatch(/Run paused|already decided|west/u);
+    expect(m.frame()).toContain('/workflows');
+    expect(m.resume).toHaveBeenCalledOnce();
+  });
+  it('does not restore a card closed while its next park is being read', async () => {
+    let read = (): RunGates => run;
+    const m = mount({
+      read: () => read(),
+      wallClock: () => 0,
+      reply: { kind: 'started', leg: 'resume', runId: RUN, ended: Promise.resolve(PAUSED_END) },
+    });
+    await fill(m);
+    read = () => {
+      m.controller.handleKey('', { escape: true });
+      return { ...APPROVAL_RUN, parkedSince: new Date(2000).toISOString() };
+    };
+    m.harness.stdin.write(ENTER);
+    await eventually(() => m.resume.mock.calls.length > 0);
+    await settleFrames();
+    expect(m.controller.getSnapshot().screen).toBeUndefined();
+    expect(m.resume).toHaveBeenCalledOnce();
+  });
+  it('uses the new park and question without carrying over the answer', async () => {
+    let current = run;
+    const m = mount({
+      read: () => current,
+      wallClock: () => 0,
+      reply: { kind: 'started', leg: 'resume', runId: RUN, ended: Promise.resolve(PAUSED_END) },
+    });
+    await fill(m);
+    current = { ...APPROVAL_RUN, parkedSince: new Date(2000).toISOString() };
+    m.harness.stdin.write(ENTER);
+    await eventually(() => m.frame().includes('Ship the release?'));
+    expect(m.frame()).not.toContain('west');
+    expect(m.controller.getSnapshot().screen).toMatchObject({
+      kind: 'gate-card',
+      waitingSinceMs: 2000,
+    });
+    expect(m.resume).toHaveBeenCalledOnce();
   });
 });

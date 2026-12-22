@@ -1,13 +1,26 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  renameSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { McpDiscovery } from '@relavium/mcp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createNetworkSession } from '../mcp/network-session.js';
+import { searchAccount } from '../web/keyed-account.js';
+import { keyedSession } from '../web/keyed-session.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { McpRegistrationRestrictedError } from '../config/write.js';
 import * as registration from '../mcp/registration-review.js';
 import { loadChatConfig } from '../config/load.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import * as discoveryCache from '../mcp/discovery-cache.js';
 import * as local from '../mcp/anchored-permission.js';
 import * as servers from '../engine/mcp-servers.js';
 import { autoSubject } from '../mcp/attachment-records.js';
@@ -107,6 +120,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     publicWeb = false,
   ) => {
     const authored = keyed?.authored;
+    const closed = vi.fn();
     const rig = settingsRig(surface === 'standalone-chat' ? 'replace' : 'overlay');
     const runtime = createStartingModeRuntime(loadChatConfig(context), true);
     const models = fakeModels({ scope: surface === 'home' ? 'home' : 'chat' });
@@ -242,14 +256,16 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         },
         'permissions',
         surface,
+        surface === 'home' ? { closed } : {},
       ).opened,
     ).toBe(true);
     key('w');
-    await until('Domains');
-    for (const renderer of ['alt', 'inline'] as const) expect(screen(renderer)).toContain('[s]');
+    await until('Tasks');
+    for (const renderer of ['alt', 'inline'] as const)
+      expect(screen(renderer)).toContain('Search the web');
     key('s');
     await until('Project');
-    return { ...rig, models, key, enter, escape, choose, step, screen, until, confirm };
+    return { ...rig, closed, models, key, enter, escape, choose, step, screen, until, confirm };
   };
   it('preserves the project choice and withdrawal in keyed-only chats', () => {
     const readProject = () =>
@@ -273,16 +289,180 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     const ui = await open('home-chat', true, undefined, true, undefined, false, true);
     try {
       expect(ui.screen('inline')).toContain('/models');
-      expect(ui.screen('inline')).not.toContain('On demand');
+      expect(ui.screen('inline')).not.toContain('Available on request');
       expect(connect).not.toHaveBeenCalled();
     } finally {
       ui.host.dispose();
     }
   });
+  function changeStore() {
+    prepareSearchChoice(context, projectSearch(context).version, 'disabled').publish(accept);
+    const file = join(context.home, '.relavium', 'mcp-authority.db');
+    renameSync(file, file + '.prior');
+    copyFileSync(file + '.prior', file);
+    return file;
+  }
+
+  it('requires a new account-free review after the permission store changes', async () => {
+    const file = changeStore();
+    const prior = readFileSync(file);
+    const ui = await open('home', true, undefined, false, undefined, false, true);
+    try {
+      expect(ui.screen('inline')).toContain('Permission store changed');
+      expect(projectSearch(context).state).toBe('review_required');
+      ui.choose('guide');
+      await ui.until('Use account-free Search');
+      expect(ui.screen('inline')).toContain('Previous permissions stay blocked');
+      ui.confirm();
+      await ui.until('Project');
+      expect(projectSearch(context).value?.route).toBe('exa-public');
+      const other = join(context.home, 'another');
+      mkdirSync(other);
+      expect(projectSearch({ ...context, cwd: other }).state).toBe('review_required');
+      ui.choose('off');
+      await ui.until('Turn off search');
+      ui.confirm();
+      await ui.until('Project');
+      expect(projectSearch(context).value?.route).toBe('disabled');
+      expect(readFileSync(file)).toEqual(prior);
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      ui.host.dispose();
+    }
+  });
+
+  it.each([true, false])(
+    'can refuse or withdraw recovery while offline (previously enabled %s)',
+    (enabled) => {
+      changeStore();
+      const runtime = createStartingModeRuntime(loadChatConfig(context), true);
+      const profiles = { ...policy.profiles, publicWeb: true as const };
+      const network = createNetworkSession(
+        profiles,
+        policy.recipients(),
+        runtime.authority.explicit('ask'),
+      );
+      const tool = keyedSession(
+        context,
+        {
+          current: () => true,
+          noninteractive: () => false,
+          egress: undefined,
+        },
+        network,
+        true,
+      );
+      expect(tool.available()).toBe(false);
+      if (enabled) {
+        readGuidedSetup(
+          context,
+          { assertAdmitting: accept },
+          { ...policy, profiles },
+        ).publicSearch?.enable?.();
+        expect(tool.available()).toBe(true);
+      }
+      const offline = readGuidedSetup(context, { assertAdmitting: accept });
+      expect(offline.offReview).toBeDefined();
+      offline.offReview?.publish();
+      expect(projectSearch(context).value?.route).toBe('disabled');
+      expect(tool.available()).toBe(false);
+      expect(connect).not.toHaveBeenCalled();
+    },
+  );
+
+  it('directs a keyed-only chat to the built-in agent while saved keys are unavailable', () => {
+    changeStore();
+    const view = readGuidedSetup(
+      context,
+      { assertAdmitting: accept },
+      { ...policy, keyedOnly: true, profiles: { ...policy.profiles, publicWeb: true } },
+    );
+    expect(view.reason).toContain('Start a built-in chat');
+    expect(view.reason).not.toContain('Use your search key');
+    expect(view.keyed).toBeUndefined();
+    expect(view.publicSearch).toBeUndefined();
+    expect(view.offReview).toBeDefined();
+  });
+
+  it('keeps only local maintenance when the recovery project marker is unreadable', async () => {
+    changeStore();
+    const entries = new Map<string, string>();
+    const profile = {
+      current: () => true,
+      noninteractive: () => true,
+      egress: offlineWebEgress(),
+      keychain: () => ({
+        get: (id: string) => entries.get(id) ?? null,
+        set: (id: string, value: string) => {
+          entries.set(id, value);
+        },
+        delete: (id: string) => entries.delete(id),
+      }),
+    };
+    searchAccount(context.home, profile).change('save', accept, 'temporary-recovery-key');
+    const marker = join(
+      context.home,
+      '.relavium',
+      'mcp-attachment-anchors-v1',
+      mcpDigest([
+        'chat-permission-v1',
+        'destination',
+        'project-search',
+        mcpAttachmentProjectIdentity(context),
+      ]),
+    );
+    const original = readFileSync(marker);
+    const read = () =>
+      readGuidedSetup(
+        context,
+        { assertAdmitting: accept },
+        { ...policy, profiles: { ...policy.profiles, publicWeb: true, keyed: profile } },
+        createNativePromptChannel().flow,
+      );
+    const signal = new AbortController().signal;
+    const test = read().keyed?.actions.find((action) => action.id === 'test');
+    if (!test) throw new Error('Missing test action');
+    profile.egress.resolveHost.mockResolvedValueOnce(['93.184.216.34']);
+    profile.egress.openConnection.mockRejectedValueOnce(new Error('No reply'));
+    await test.run('home', signal);
+    writeFileSync(marker, 'damaged');
+    const state = read();
+    expect(state.keyed?.actions.map((action) => action.id)).toEqual(['remove']);
+    expect(state.keyed?.status).toContain('May have been charged');
+    expect(state.keyed?.lines.join(' ')).toContain('Outcome unknown');
+    expect(state.publicSearch).toBeUndefined();
+    const stale = state.keyed?.actions[0];
+    if (!stale) throw new Error('Missing withdrawal');
+    writeFileSync(marker, original);
+    await expect(stale.run('home', signal)).rejects.toThrow();
+    writeFileSync(marker, 'damaged');
+    await read().keyed?.actions[0]?.run('home', signal);
+    expect(searchAccount(context.home, profile).state).toBe('empty');
+    expect(readFileSync(marker, 'utf8')).toBe('damaged');
+    expect(read().keyed?.lines.join(' ')).toContain('may have used credits');
+    expect(profile.egress.openConnection).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a stale recovery after the original store returns', () => {
+    const file = changeStore();
+    const setup = readGuidedSetup(
+      context,
+      { assertAdmitting: accept },
+      {
+        ...policy,
+        profiles: { ...policy.profiles, publicWeb: true },
+      },
+    );
+    expect(setup.publicSearch?.enable).toBeDefined();
+    renameSync(file + '.prior', file);
+    expect(() => setup.publicSearch?.enable?.()).toThrow();
+    expect(projectSearch(context).value?.route).toBe('disabled');
+  });
+
   it('can disable and restore on-demand search with no connection or registration', async () => {
     const ui = await open('home', true, undefined, false, undefined, false, true);
     try {
-      expect(ui.screen('inline')).toContain('On demand');
+      expect(ui.screen('inline')).toContain('Available on request');
       ui.choose('off');
       await ui.until('Turn off search');
       ui.confirm();
@@ -299,9 +479,12 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       ui.host.dispose();
     }
   });
-  it.each(['home', 'home-chat', 'standalone-chat'] as const)(
+  it.each(['home', 'home-chat', 'standalone-chat', 'recovery'] as const)(
     'saves a masked key separately from test and selection in %s',
-    async (surface) => {
+    async (scenario) => {
+      const recovery = scenario === 'recovery';
+      if (recovery) changeStore();
+      const surface = recovery ? 'home' : scenario;
       let now = 0;
       const channel = createNativePromptChannel({ now: () => now });
       const keys = new Map<string, string>();
@@ -317,7 +500,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
           delete: (id: string) => keys.delete(id),
         }),
       };
-      const ui = await open(surface, true, undefined, false, { channel, profile });
+      const ui = await open(surface, true, undefined, false, { channel, profile }, false, recovery);
       const key = 'example-masked-value';
       const submit = {
         upArrow: false,
@@ -347,6 +530,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         await ui.until('With my search key');
         ui.choose('save');
         await ui.until('Review key change');
+        if (recovery) expect(JSON.stringify(ui.step().state.content)).toContain('separate key');
         ui.confirm();
         await vi.waitFor(() => expect(input.getSnapshot().kind).toBe('password'));
         input.shown(input.getSnapshot());
@@ -354,7 +538,26 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         input.paste(key);
         input.input('', { ...submit, return: false, escape: true });
         await ui.until('With my search key');
+        expect(ui.closed).not.toHaveBeenCalled();
         expect(keys.size).toBe(0);
+        ui.escape();
+        await ui.until('Project');
+        ui.escape();
+        await ui.until('Tasks');
+        ui.escape();
+        await ui.until('Permissions');
+        await vi.waitFor(() =>
+          expect(ui.rows().all.join()).toContain(
+            recovery ? 'Search · Needs review' : 'Search · Unavailable',
+          ),
+        );
+        expect(ui.rows().highlighted).toBe('web');
+        ui.key('w');
+        await ui.until('Tasks');
+        ui.key('s');
+        await ui.until('Project');
+        ui.choose('key');
+        await ui.until('With my search key');
         ui.choose('save');
         await ui.until('Review key change');
         ui.confirm();
@@ -370,8 +573,9 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         now += 2000;
         input.input('\r', submit);
         await ui.until('With my search key');
+        expect(ui.closed).not.toHaveBeenCalled();
         expect(keys.size).toBe(2);
-        expect(projectSearch(context).state).toBe('off');
+        expect(projectSearch(context).state).toBe(recovery ? 'review_required' : 'off');
         ui.choose('test');
         await ui.until('Review test');
         const preview = JSON.stringify(ui.step().state.content);
@@ -419,6 +623,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         await vi.waitFor(() => expect(input.getSnapshot().active).toBe(false));
         await new Promise((resolve) => setImmediate(resolve));
         expect(ui.host.getSnapshot().frame).toBeUndefined();
+        expect(ui.closed).toHaveBeenCalledTimes(surface === 'home' ? 1 : 0);
         expect(keys.size).toBe(1);
       } finally {
         ui.host.dispose();
@@ -535,6 +740,47 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       }
     },
   );
+  it.each(['removed', 'replaced', 'removed before /mcp'] as const)(
+    'does not focus another registration when the Search connection was %s',
+    async (change) => {
+      read().save?.().publish();
+      registration
+        .prepareMcpRegistrationReview(context, {
+          action: 'add',
+          name: 'other',
+          transport: 'http',
+          target: 'https://other.example/mcp',
+        })
+        .publish();
+      const ui = await open();
+      try {
+        if (change === 'removed before /mcp') {
+          ui.choose('manage');
+          await ui.until('MCP permissions');
+        }
+        const selection = { namespace: name, source: 'operator' };
+        registration
+          .prepareMcpRegistrationReview(context, { action: 'remove', selection })
+          .publish();
+        if (change === 'replaced') read().save?.().publish();
+        ui.choose('manage');
+        await ui.until(change === 'removed before /mcp' ? 'MCP servers' : 'MCP permissions');
+        expect(ui.screen('alt')).toContain('Search connection changed');
+        expect(ui.screen('alt')).toContain('Esc');
+        expect(ui.screen('alt')).not.toContain('other');
+        ui.escape();
+        if (change === 'removed before /mcp') {
+          await ui.until('MCP permissions');
+          expect(ui.screen('alt')).not.toContain('other');
+          ui.escape();
+        }
+        await ui.until('Project');
+        expect(connect).not.toHaveBeenCalled();
+      } finally {
+        ui.host.dispose();
+      }
+    },
+  );
   it.each(['standalone-chat', 'home-chat', 'home'] as const)(
     'restores the Search row after details and connection management from %s',
     async (surface) => {
@@ -568,7 +814,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         expect(ui.rows().highlighted).toBe('guide');
         expect(ui.screen('alt')).not.toContain('Manage connection');
         ui.escape();
-        await ui.until('Domains');
+        await ui.until('Tasks');
         expect(ui.rows().highlighted).toBe('search');
         expect(connect).not.toHaveBeenCalled();
       } finally {
@@ -583,6 +829,8 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       try {
         expect(ui.models.switched).toHaveLength(0);
         ui.choose('refresh-tools');
+        expect(ui.models.switched).toHaveLength(0);
+        ui.enter();
         expect(ui.host.getSnapshot().frame).toBeUndefined();
         expect(ui.models.switched).toEqual([
           {
@@ -606,13 +854,14 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       try {
         expect(JSON.stringify(ui.step().state.content)).toContain('Other approved servers');
         ui.escape();
-        await ui.until('Domains');
+        await ui.until('Tasks');
         ui.escape();
         await ui.until('Permissions');
         for (const renderer of ['alt', 'inline'] as const)
           expect(ui.screen(renderer)).toContain('Refresh tools');
         auto.configured = false;
         ui.key('t');
+        ui.enter();
         expect(ui.models.switched).toMatchObject([{ refreshTools: 'auto' }]);
         expect(connect).not.toHaveBeenCalled();
       } finally {
@@ -626,7 +875,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       ui.choose('link');
       await ui.until('Read pages');
       ui.escape();
-      await ui.until('Domains');
+      await ui.until('Tasks');
       expect(ui.rows().highlighted).toBe('pages');
       expect(connect).not.toHaveBeenCalled();
     } finally {
@@ -642,12 +891,16 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       ui.escape();
       await ui.until('Project');
       ui.choose('link');
+      await ui.until('Tasks');
+      expect(ui.rows().highlighted).toBe('pages');
+      expect(ui.screen('inline')).toContain('Use the default configuration');
+      ui.choose('domains');
       await ui.until('Domains');
-      expect(ui.rows().highlighted).toBe('link');
+      expect(ui.rows().all.join(' ')).toContain('Use host from HTTPS link');
       ui.key('s');
       await ui.until('Project');
       ui.escape();
-      await ui.until('Domains');
+      await ui.until('Tasks');
       expect(ui.rows().highlighted).toBe('search');
       expect(connect).not.toHaveBeenCalled();
     } finally {
@@ -690,8 +943,11 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       ui.enter();
       await ui.until('Check available tools');
       expect(connect).toHaveBeenCalledTimes(1);
+      vi.spyOn(discoveryCache, 'mcpDiscoveryInvalidation').mockReturnValue(() => false);
       ui.confirm();
       await ui.until('Use in this project');
+      for (const renderer of ['alt', 'inline'] as const)
+        expect(ui.screen(renderer)).toContain('Older MCP check may appear elsewhere. Test again.');
       ui.enter();
       ui.choose('review');
       ui.confirm();
@@ -915,6 +1171,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     expect(auto().state).toBe('off');
   });
   const aliases = [
+    'https://mcp.exa.ai/mcp',
     'https://mcp.exa.ai:443/mcp',
     'https://MCP.exa.ai/mcp',
     'https://mcp.exa.ai/mcp?',
@@ -938,7 +1195,10 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       'tools',
     );
     if (!general) throw new Error('no target');
+    const previous = read().manage;
+    if (target === 'https://mcp.exa.ai/mcp') expect(previous?.isSearchCurrent?.()).toBe(true);
     approveMcpAttachment(general, live, ['mcp_team_web_search_exa'], undefined, accept);
+    if (target === 'https://mcp.exa.ai/mcp') expect(previous?.isSearchCurrent?.()).toBe(false);
     expect(read().reason).toContain('/mcp');
     const conflict = read();
     expect(conflict).not.toHaveProperty('save');
@@ -1205,12 +1465,13 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       const ui = await open(surface);
       try {
         ui.escape();
-        await ui.until('Domains');
+        await ui.until('Tasks');
         mkdirSync(join(context.cwd, '.relavium'), { recursive: true });
         writeFileSync(join(context.cwd, '.relavium', 'project.toml'), 'invalid [');
         ui.key('r');
-        expect(ui.screen('alt')).toContain('Could not refresh');
-        expect(ui.screen('inline')).toContain('[s] search');
+        await ui.until('Tasks');
+        expect(ui.screen('alt')).toContain('Cannot verify');
+        expect(ui.screen('inline')).toContain('Search the web');
         ui.key('s');
         await ui.until('Project');
         ui.choose('off');

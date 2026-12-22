@@ -37,6 +37,7 @@ import {
 
 /** The session-scoped environment a mode is applied against — built once per session. */
 export interface ChatModeEnv {
+  readonly liveEvidence?: TurnPolicyDeps['liveEvidence'];
   readonly interactive: boolean;
   readonly startingModeAuthority?: StartingModeAuthority;
   readonly onToolLiveEvent?: ToolLiveObserver;
@@ -76,6 +77,7 @@ export interface ChatModeEnv {
 }
 
 export interface MakeChatModeEnvOptions {
+  readonly liveEvidence?: TurnPolicyDeps['liveEvidence'];
   readonly interactive?: boolean;
   readonly startingModeAuthority?: StartingModeAuthority;
   /**
@@ -191,6 +193,7 @@ export function makeChatModeEnv(opts: MakeChatModeEnvOptions): ChatModeEnv {
     decisionLog: opts.decisionLog,
     instructionFloor: opts.instructionFloor,
     reviewer: opts.reviewer,
+    liveEvidence: opts.liveEvidence,
     ...(opts.onReviewed === undefined ? {} : { onReviewed: opts.onReviewed }),
     ...(opts.confinement === undefined ? {} : { confinement: opts.confinement }),
     commandCwd: opts.workspaceDir,
@@ -286,6 +289,7 @@ export function applyChatMode(
     commandPaths: env.commandPaths,
     instructionFloor: env.instructionFloor,
     reviewer: env.reviewer,
+    liveEvidence: env.liveEvidence,
     ...(env.onReviewed === undefined ? {} : { onReviewed: env.onReviewed }),
     ...(env.notify === undefined ? {} : { notify: env.notify }),
     ...(env.onAutoLost === undefined ? {} : { onAutoLost: env.onAutoLost }),

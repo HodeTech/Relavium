@@ -1,3 +1,4 @@
+import type { ReviewedGate } from '../engine/checkpointer.js';
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 
@@ -22,6 +23,8 @@ import { loadResolvedConfig } from '../config/load.js';
 import { createConsentGate, type ConsentPrompter } from '../engine/mcp-consent-gate.js';
 import type { StdioConsentGate } from '../engine/mcp-servers.js';
 import { sweepHostMediaBestEffort } from '../engine/media-gc.js';
+import { globalConfigDir } from '../config/paths.js';
+import { holdHostedRun } from '../history/session-writer.js';
 import { terminalOutboxPath, type OpenedHistory } from '../history/open.js';
 import { isProjectRootHere, projectRootOf, recordedProjectRoot } from '../history/project-root.js';
 import { CliError, isCliError, toUserFacing } from '../process/errors.js';
@@ -55,6 +58,7 @@ import {
   type HostedRunTerminal,
   type HostedRunTerminalInput,
 } from './hosted-run-terminal.js';
+import { cardGatesOf, readRunGates } from './run-gates.js';
 import { RunNotices } from './run-notices.js';
 
 /**
@@ -100,6 +104,7 @@ export interface HostedStartRequest {
 
 /** Answer a parked run: the next leg, on a fresh engine, through the one resume core. */
 export interface HostedResumeRequest {
+  readonly reviewedGate?: ReviewedGate | undefined;
   readonly runId: string;
   /** Which pending gate (required only when more than one is pending). */
   readonly gate?: string | undefined;
@@ -191,7 +196,10 @@ export interface HostedExitFact {
   readonly line: string;
 }
 
+export type HostedDecision = 'pending' | 'none' | 'unavailable';
 export interface RunHostSnapshot {
+  /** Two resumes can share a run id and leg kind. Keep a confirmation bound to one launch. */
+  readonly generation?: number;
   /** A request is between its confirmation and the engine's start result. */
   readonly launching: boolean;
   /** The leg that is preparing or executing, if any. */
@@ -279,6 +287,7 @@ interface LegContext {
    * cancelling it takes the run view's two presses (ADR-0139 §5), never the one Esc on "Answering the gate…". Idempotent.
    */
   readonly commit: () => void;
+  readonly protectHistory: (id: string) => void;
 }
 
 interface ActiveLeg {
@@ -514,6 +523,11 @@ export class RunHost {
   readonly #schedule: (callback: () => void, delayMs: number) => () => void;
   #launching: { readonly kind: LegKind; readonly promise: Promise<HostedLaunch> } | undefined;
   #active: ActiveLeg | undefined;
+  #generation = 0;
+  readonly #listeners = new Set<() => void>();
+  // A terminal event and an expired lease do not prove the host drained.
+  // Retained owners keep the OS claim until process exit.
+  readonly #historyClaims = new Map<HostedRunLifetime, () => void>();
   #last: HostedLegEnd | undefined;
   /** The leg that ended with the most serious workflow safety fact so far (8, then 7, 5, 6): the Home's exit code carries it. */
   #safetyEnd: HostedLegEnd | undefined;
@@ -576,9 +590,74 @@ export class RunHost {
     }
   }
 
+  /** Activity asks only on open, explicit refresh and leg transitions. Never poll the log or answer a gate. */
+  decision(): HostedDecision {
+    const last = this.#last;
+    if (this.#closing || this.#launching || this.#active || last?.terminal.disposition !== 'paused')
+      return 'none';
+    try {
+      const parked = readRunGates(createRunHistoryReader(this.#db), this.#projectRoot, last.runId);
+      if (parked === undefined) return 'none';
+      if (parked.degraded) return 'unavailable';
+      return cardGatesOf(parked).length ? 'pending' : 'none';
+    } catch {
+      return 'unavailable';
+    }
+  }
+
+  subscribe(listener: () => void): () => void {
+    if (!this.#closing) this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  #changed(): void {
+    for (const listener of this.#listeners) {
+      try {
+        listener();
+      } catch {
+        // A failed observer is not a workflow fault and cannot change the terminal projection.
+      }
+    }
+  }
+
+  /** Drop only the display receipt. Exit safety stays with its own owner. */
+  forgetHistoryResult(id: string): void {
+    if (this.#last?.runId !== id || this.#last.retirement === 'retained') return;
+    // A handoff is a historical observation. Another host may have
+    // finished this run before the original Home removed it.
+    if (
+      this.#last.handedOff &&
+      createRunHistoryReader(this.#db).loadRunSummariesByIds([id]).has(id)
+    )
+      return;
+    this.#last = undefined;
+    this.#changed();
+  }
+
+  /** A chat pauses Home polling. Recheck the last retired run when opening
+   * Activity or watching it, without altering independent exit safety facts. */
+  activitySnapshot(): RunHostSnapshot {
+    const state = this.snapshot();
+    const last = state.last;
+    if (last?.retirement !== 'retired') return state;
+    try {
+      if (createRunHistoryReader(this.#db).loadRunSummariesByIds([last.runId]).has(last.runId))
+        return state;
+    } catch {
+      // Withhold the unverified receipt. A later refresh can retry the read.
+      return { ...state, last: undefined };
+    }
+    this.#last = undefined;
+    this.#changed();
+    return this.snapshot();
+  }
+
   snapshot(): RunHostSnapshot {
     const leg = this.#active;
     return Object.freeze({
+      generation: this.#generation,
       launching: this.#launching !== undefined,
       active:
         leg === undefined
@@ -641,6 +720,7 @@ export class RunHost {
    * process's exit.
    */
   close(): Promise<void> {
+    this.#listeners.clear();
     this.#closing ??= this.#teardown();
     return this.#closing;
   }
@@ -791,9 +871,14 @@ export class RunHost {
     signal: AbortSignal | undefined,
   ): Promise<HostedLaunch> {
     const promise: Promise<HostedLaunch> = this.#hostLeg(kind, acquire, signal).finally(() => {
-      if (this.#launching?.promise === promise) this.#launching = undefined;
+      if (this.#launching?.promise === promise) {
+        this.#launching = undefined;
+        this.#changed();
+      }
     });
     this.#launching = { kind, promise };
+    this.#generation++;
+    this.#changed();
     return promise;
   }
 
@@ -824,6 +909,13 @@ export class RunHost {
       done: Promise.resolve(),
     };
     this.#active = leg;
+    lifetime.signal.addEventListener(
+      'abort',
+      () => {
+        if (this.#active === leg) this.#changed();
+      },
+      { once: true },
+    );
     // The flow that asked for this leg may be cancelled while the leg prepares (Esc or Ctrl+C on `Starting the run…`): the cancel
     // stops THIS leg's lifetime, so the connect and the consent card close and the run core's next checkpoint throws before the engine
     // takes the run. It governs the preparation only: the run core lets go of it at the leg's COMMIT POINT (`context.commit`, after its
@@ -831,7 +923,16 @@ export class RunHost {
     const untie = this.#stopWhenAborted(signal, lifetime);
     let acquired: Acquisition;
     try {
-      acquired = await acquire({ lifetime, resources, io, commit: untie });
+      acquired = await acquire({
+        lifetime,
+        resources,
+        io,
+        commit: untie,
+        protectHistory: (id) => {
+          if (!this.#db.$client.memory && !this.#historyClaims.has(lifetime))
+            this.#historyClaims.set(lifetime, holdHostedRun(globalConfigDir(this.#homeDir), id));
+        },
+      });
     } catch (cause) {
       const stopped = lifetime.isStoppedFailure(cause);
       // The directory that moved during the preparation is the host's own refusal, never a fault of the leg (nothing failed).
@@ -879,6 +980,12 @@ export class RunHost {
     return sanitizeUntrustedInline(toUserFacing(pathFree).message);
   }
 
+  async #finishLifetime(lifetime: HostedRunLifetime): Promise<HostedLegRetirement> {
+    const retirement = await lifetime.finish(this.#historyClaims.get(lifetime));
+    if (retirement === 'retired') this.#historyClaims.delete(lifetime);
+    return retirement;
+  }
+
   /** The teardown tail of a leg that never ran: what it acquired is released and its owner retires. */
   async #release(leg: ActiveLeg, resources: RunResources): Promise<void> {
     // Each release on its own: one that throws (a host bug: the one-use guards) is a release nobody acknowledged (`retained`, L5), and
@@ -890,7 +997,7 @@ export class RunHost {
       await guarded(() => resources.releaseMcp(), unreleased);
       await guarded(() => resources.closeHistoryDb(), unreleased);
     } finally {
-      await leg.lifetime.finish();
+      await this.#finishLifetime(leg.lifetime);
       if (this.#active === leg) this.#active = undefined;
     }
   }
@@ -910,7 +1017,7 @@ export class RunHost {
     const { runId } = acquired;
     const result = await this.#runLeg(leg, acquired, io);
     const tailFault = await this.#cleanupTail(leg, resources);
-    const retirement = await lifetime.finish();
+    const retirement = await this.#finishLifetime(lifetime);
     const terminal = this.#terminalOf({ kind, runId, ...result });
     const end: HostedLegEnd = Object.freeze({
       leg: kind,
@@ -931,6 +1038,7 @@ export class RunHost {
     )
       this.#safetyEnd = end;
     if (this.#active === leg) this.#active = undefined;
+    this.#changed();
     return end;
   }
 
@@ -1083,18 +1191,26 @@ export class RunHost {
     workflow: WorkflowDefinition,
     homeDir: string,
     projectRoot: string,
+    protectHistory: (id: string) => void,
   ): OpenedHistory {
+    const store = createRunHistoryStore(this.#db, {
+      uuid: () => randomUUID(),
+      now: () => Date.now(),
+      projectRoot,
+      workflow: {
+        slug: workflow.workflow.id,
+        name: workflow.workflow.name ?? workflow.workflow.id,
+        definitionJson: JSON.stringify(workflow),
+      },
+    });
     return {
-      store: createRunHistoryStore(this.#db, {
-        uuid: () => randomUUID(),
-        now: () => Date.now(),
-        projectRoot,
-        workflow: {
-          slug: workflow.workflow.id,
-          name: workflow.workflow.name ?? workflow.workflow.id,
-          definitionJson: JSON.stringify(workflow),
+      store: {
+        ...store,
+        persistEvent: (event, context) => {
+          if (event.type === 'run:started') protectHistory(event.runId);
+          return store.persistEvent(event, context);
         },
-      }),
+      },
       db: this.#db,
       terminalOutboxPath: terminalOutboxPath(homeDir),
       close: () => undefined,
@@ -1161,7 +1277,7 @@ export class RunHost {
         ...this.#services,
         openRunStore: (workflow, homeDir, projectRoot) => {
           recordedRoot = projectRoot;
-          return this.#historyOverHome(workflow, homeDir, projectRoot);
+          return this.#historyOverHome(workflow, homeDir, projectRoot, context.protectHistory);
         },
       },
       {
@@ -1212,6 +1328,7 @@ export class RunHost {
         : {
             runId: request.runId,
             gate: request.gate,
+            reviewedGate: request.reviewedGate,
             secretStdin,
             kind: request.kind,
             decision: request.decision,
@@ -1227,7 +1344,10 @@ export class RunHost {
         openDb: () => ({ db: this.#db, close: () => undefined }),
         secretInputs: ({ maskedSlots }) => refuseBlankSecrets(request.secrets, maskedSlots),
         consentGate: (homeDir) => this.#consentGate(context, homeDir),
-        commit: context.commit,
+        commit: () => {
+          context.protectHistory(request.runId);
+          context.commit();
+        },
       },
       lifetime,
       resources,

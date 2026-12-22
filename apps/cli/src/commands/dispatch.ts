@@ -1,3 +1,5 @@
+import { shellProgress } from '../process/terminal-display.js';
+export { runTitleAccountant } from '../chat/title-accountant.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -563,7 +565,7 @@ function chatKeyResolvers(
   return {
     providers,
     mcpSecretResolver: createMcpSecretResolver(ctx.io.env, keychain),
-    prepareInteractiveSetup: (lifetime, liveDb, configReadObserver, cwd) => {
+    prepareInteractiveSetup: (lifetime, liveDb, configReadObserver, global) => {
       if (lifetime === undefined || liveDb === undefined) throw new CliError('cli_internal', '');
       const store = createProviderStore(liveDb, {
         uuid: () => randomUUID(),
@@ -573,7 +575,7 @@ function chatKeyResolvers(
         ...(configReadObserver === undefined ? {} : { configReadObserver }),
         lifetime,
         loaded,
-        global: cwd === undefined ? ctx.global : { ...ctx.global, cwd },
+        global: global ?? ctx.global,
         io: ctx.io,
         resolver: providers,
         policy,
@@ -883,7 +885,10 @@ async function withModelsDepsOwned(
     }
     const resolver = ports.makeResolver(ctx.io, providerStore); // store-aware ⇒ a custom base_url is used (S9)
     const catalogStore = createModelCatalogStore(db, storeDeps);
+    const progress = shellProgress(ctx.io, ctx.global);
+    const checking = () => progress('accounts');
     const service = createModelRefreshService({
+      beforeListing: checking,
       accountOwner: db,
       ...(owner === undefined
         ? {}
@@ -919,7 +924,14 @@ async function withModelsDepsOwned(
         const check = async () => {
           const native = await service.refresh({ ...options, signal });
           signal.throwIfAborted();
-          const routes = await reviewed.refreshReviewedModels(db, Date.now, signal, owner?.work);
+          const routes = await reviewed.refreshReviewedModels(
+            db,
+            Date.now,
+            signal,
+            owner?.work,
+            false,
+            checking,
+          );
           return { providers: [...native.providers, ...routes] };
         };
         owner?.assertAdmitting();
@@ -961,14 +973,16 @@ async function withModelsDepsOwned(
       // `persistCatalog` (ADR-0072) mirrors the fetch into `model_metadata` over this command's open db.
       refreshCatalog: () => {
         owner?.assertAdmitting();
-        const fetch = () =>
-          ports.refreshCatalog(
+        const fetch = () => {
+          progress('catalog');
+          return ports.refreshCatalog(
             homeDir,
             persistCatalog,
             owner === undefined
               ? undefined
               : { signal: owner.signal, assertAdmitting: owner.assertAdmitting },
           );
+        };
         return owner === undefined ? fetch() : owner.work.retainWork(fetch);
       },
       // Default OFF (ADR-0071 §4): absent config ⇒ no standing egress, and the shipped snapshot answers everything.
@@ -1012,7 +1026,7 @@ const executeModelsPricing: CommandExecutor = (input, ctx) => {
       (key) => input.options[key] !== undefined,
     )
   )
-    return import('./models-route-pricing.js').then(({ modelsRoutePricingCommand }) =>
+    return import('./provider-commands.js').then(({ modelsRoutePricingCommand }) =>
       modelsRoutePricingCommand(input, ctx),
     );
   const args = buildModelsPricingArgs(input); // a bad/absent flag is an invocation fault before any db work
@@ -1130,7 +1144,7 @@ function providerKeyExecutor(action: 'set-key' | 'remove-key'): CommandExecutor 
         );
       return withProviderDeps(ctx, (deps) => runProviderCommand({ action, name }, deps));
     }
-    const { providerRouteKeyCommand } = await import('./provider-route-key.js');
+    const { providerRouteKeyCommand } = await import('./provider-account-commands.js');
     if (ctx.invocation?.registry.termination !== undefined) return EXIT_CODES.success;
     return providerRouteKeyCommand(`provider ${action}`, input, ctx);
   };
@@ -1178,7 +1192,7 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
   [
     'models.add',
     async (input, ctx) => {
-      const { addManualModelCommand } = await import('./provider-manual.js');
+      const { addManualModelCommand } = await import('./provider-commands.js');
       return addManualModelCommand(input, ctx);
     },
   ],
@@ -1201,42 +1215,42 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
   ...PROVIDER_LIFECYCLE_COMMANDS.map((operation): [string, CommandExecutor] => [
     'provider.' + operation.action,
     async (input, ctx) => {
-      const { providerLifecycleCommand } = await import('./provider-lifecycle.js');
+      const { providerLifecycleCommand } = await import('./provider-account-commands.js');
       return providerLifecycleCommand(operation, input, ctx);
     },
   ]),
   [
     'mcp.test',
     async (input, ctx) => {
-      const { mcpTestCommand } = await import('./mcp-test.js');
+      const { mcpTestCommand } = await import('./mcp-commands.js');
       return mcpTestCommand(input, ctx);
     },
   ],
   ...MCP_REGISTRATION_ACTIONS.map(({ action }): [string, CommandExecutor] => [
     'mcp.' + action,
     async (input, ctx) => {
-      const { mcpRegistrationCommand } = await import('./mcp-registration.js');
+      const { mcpRegistrationCommand } = await import('./mcp-commands.js');
       return mcpRegistrationCommand(action, input, ctx);
     },
   ]),
   ...MCP_ATTACHMENT_ACTIONS.map((action): [string, CommandExecutor] => [
     'mcp.' + action,
     async (input, ctx) => {
-      const { mcpAttachmentCommand } = await import('./mcp-attachment.js');
+      const { mcpAttachmentCommand } = await import('./mcp-commands.js');
       return mcpAttachmentCommand(action, input, ctx);
     },
   ]),
   ...MCP_SECRET_ACTIONS.map((action): [string, CommandExecutor] => [
     'mcp.' + action,
     async (input, ctx) => {
-      const { mcpSecretCommand } = await import('./mcp-secret.js');
+      const { mcpSecretCommand } = await import('./mcp-commands.js');
       return mcpSecretCommand(action, input, ctx);
     },
   ]),
   [
     'provider.checks',
     async (input, ctx) => {
-      const { providerChecksCommand } = await import('./provider-checks.js');
+      const { providerChecksCommand } = await import('./provider-commands.js');
       return providerChecksCommand(input, ctx);
     },
   ],
@@ -1251,7 +1265,7 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
         KNOWN_PROVIDER_IDS.some((id) => id === name)
       )
         return providerExecutor(buildProviderAddArgs)(input, ctx);
-      const { addCustomProviderCommand } = await import('./provider-manual.js');
+      const { addCustomProviderCommand } = await import('./provider-commands.js');
       return addCustomProviderCommand(input, ctx);
     },
   ],
@@ -1274,21 +1288,21 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
           'invalid_invocation',
           'Test the custom route without --model to verify its listing.',
         );
-      const { providerRouteDiscoveryCommand } = await import('./provider-route-discovery.js');
+      const { providerRouteDiscoveryCommand } = await import('./provider-commands.js');
       return providerRouteDiscoveryCommand('provider test', input, ctx);
     },
   ],
   [
     'provider.refresh',
     async (input, ctx) => {
-      const { providerRouteDiscoveryCommand } = await import('./provider-route-discovery.js');
+      const { providerRouteDiscoveryCommand } = await import('./provider-commands.js');
       return providerRouteDiscoveryCommand('provider refresh', input, ctx);
     },
   ],
   [
     'provider.probe',
     async (input, ctx) => {
-      const { providerRouteProbeCommand } = await import('./provider-route-probe.js');
+      const { providerRouteProbeCommand } = await import('./provider-commands.js');
       return providerRouteProbeCommand(input, ctx);
     },
   ],
@@ -1330,7 +1344,7 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
   [
     'provider.rebind',
     async (input, ctx) => {
-      const { providerRebindCommand } = await import('./provider-rebind.js');
+      const { providerRebindCommand } = await import('./provider-account-commands.js');
       return providerRebindCommand(input, ctx);
     },
   ],

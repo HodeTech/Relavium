@@ -145,7 +145,7 @@ describe('every cutter family holds its width with a chain across its cut (revie
       }
       // the field scrolls to where one types: its row keeps the END of what was typed, after a leading ellipsis
       const field = rows.find((row) => row.startsWith('> '));
-      expect(field, rows.join('\n')).toMatch(/^> ….*a$/u);
+      expect(field, rows.join('\n')).toMatch(/^> ….*a {3}62\/62$/u);
     }
   });
 

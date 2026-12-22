@@ -132,23 +132,23 @@ describe('the landing names the most urgent item', () => {
   it('with a draft: `[Ctrl+J] newline` gives way first, then the head shrinks as above, then it says the count, and only then does it go', () => {
     const at = (columns: number): string => landing({ columns, draft: DRAFT }).text;
     expect(at(200)).toBe(
-      'Enter start the chat · [Ctrl+J] newline · ↓ release-notes needs approval · expires in 5m · +2 more need you · [Ctrl+C] exit (twice)',
+      'Enter start the chat · [Ctrl+J] newline · ↓ release-notes needs approval · expires in 5m · +2 more need you · [Ctrl+C] review draft',
     );
     expect(at(112)).toBe(
-      'Enter start the chat · ↓ release-notes needs approval · expires in 5m · +2 more need you · [Ctrl+C] exit (twice)',
+      'Enter start the chat · ↓ release-notes needs approval · expires in 5m · +2 more need you · [Ctrl+C] review draft',
     );
     // 80: the name keeps exactly its floor; 74: below it, the count
-    expect(at(80)).toBe('Enter start the chat · ↓ relea… needs approval · 5m left · [Ctrl+C] exit (twice)');
-    expect(at(74)).toBe('Enter start the chat · ↓ 3 need you · [Ctrl+C] exit (twice)');
-    expect(at(60)).toBe('Enter start the chat · ↓ 3 need you · [Ctrl+C] exit (twice)');
-    expect(at(40)).toBe('Enter start the chat · [Ctrl+C] exit (twice)');
+    expect(at(80)).toBe('Enter start the chat · ↓ relea… needs approval · 5m left · [Ctrl+C] review draft');
+    expect(at(74)).toBe('Enter start the chat · ↓ 3 need you · [Ctrl+C] review draft');
+    expect(at(60)).toBe('Enter start the chat · ↓ 3 need you · [Ctrl+C] review draft');
+    expect(at(40)).toBe('Enter start the chat · [Ctrl+C] review draft');
   }); // prettier-ignore
 
-  it('with no key the call to connect gives way before any part of the head', () => {
+  it('the status row owns the invitation to connect, leaving the hint for the urgent item', () => {
     expect(landing({ columns: 140, keyless: true }).text).toBe(
       '[/] commands · ↓ release-notes needs approval · expires in 5m · +2 more need you · 4 sessions · 5 runs · [Ctrl+C] exit (twice)',
     );
-    expect(landing({ columns: 200, keyless: true }).text.startsWith('Enter connect a provider · ')).toBe(true);
+    expect(landing({ columns: 200, keyless: true }).text).not.toContain('connect a provider');
   }); // prettier-ignore
 });
 
@@ -169,8 +169,8 @@ describe('the work page’s hint names the focused row’s `Enter`', () => {
     ).text;
 
   it('fits 80 columns whole, and gives up `type to chat` first: the arrows, the `Enter` and the way back never', () => {
-    expect(work(74)).toBe('↑/↓ select · Enter show how to answer · type to chat · Esc start page');
-    expect(work(60)).toBe('↑/↓ select · Enter show how to answer · Esc start page');
-    expect(work(30)).toBe('↑/↓ select · Enter show how to answer · Esc start page');
+    expect(work(74)).toBe('↑/↓ select · Enter open input gate · type to chat · Esc start page');
+    expect(work(60)).toBe('↑/↓ select · Enter open input gate · Esc start page');
+    expect(work(30)).toBe('↑/↓ select · Enter open input gate · Esc start page');
   });
 });

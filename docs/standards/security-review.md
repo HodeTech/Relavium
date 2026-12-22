@@ -139,7 +139,14 @@ A chat-only relaxation of any rule here is a security violation, not a feature �
   bytes as **UNTRUSTED, nonce-fenced, bounded** context. **Editing the chat `allowed_commands` set, the input-layer
   boundary reuse, or the read-side confidentiality floor is a mandatory-review trigger** (below).
 
-## Network and outbound URLs (SSRF — four attacker-influenceable egress paths, all on one primitive; plus one fixed-host path)
+## Network and outbound URLs (SSRF — four attacker-influenceable egress paths, all on one primitive; plus fixed-host transfers)
+
+> [Offline dependency preparation](../reference/cli/offline-tools.md#prepare-dependencies)
+> is a separate operator-confirmed transfer under [ADR-0268](../decisions/0268-scope-dependency-transfers-and-workflow-isolation-to-the-operation.md).
+> Only the reviewed public package names and versions go to the fixed npm
+> registry over validated HTTPS GET without credentials or redirects. Check
+> workstation policy and current inputs before each connection. The private
+> installer and command inherit no external network access.
 
 > **Amended 2026-07-13 ([ADR-0071](../decisions/0071-models-dev-as-the-model-metadata-source.md)) — a FIFTH
 > outbound path exists: the model-catalog refresh.** It is listed apart from the four below **on purpose**, and
@@ -150,7 +157,7 @@ A chat-only relaxation of any rule here is a security violation, not a feature �
 > category as the provider fetch of [ADR-0064](../decisions/0064-live-model-catalog.md) §9, not the same as
 > `http_request`.
 >
-> It is nonetheless **egress**, and this inventory is a closed list, so it is recorded here rather than left to
+> The provider refresh is nonetheless **egress**, and this inventory is a closed list, so it is recorded here rather than left to
 > be discovered. Its posture:
 >
 > - **HTTPS only**, to a fixed hostname; certificate validation never disabled. A **cross-host redirect is an
@@ -1240,7 +1247,24 @@ safe path display and preserved startup-mode revocation. Keep opening and filter
 
 [ADR-0173](../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md) adds two Home maintenance boundaries. Preference restore validates the selected operator configuration and its path, checks private custody before writing the exact recovery copy, and requires the completed preview and guarded answer. On macOS, descriptor checks also reject filesystem ACLs that would grant access to the copy. A stale source or unverified recovery copy prevents replacement. Windows does not expose the bulk operation until private recovery publication can be verified.
 
-History maintenance uses the originally admitted SQLite location, the preview's database revision, an exclusive WAL lock, and a single transactional archive or restore. Pending and conservative usage, unresolved effects, parked or live runs, held receipts, and chat shutdown owners stay outside selection. Preserve the accounting rows and pins through both visibility changes. Keep OS keychain credentials outside the operation. See the [review and verification record](../roadmap/phases/mvp-5/implementation-log.md#u10-maintenance-acceptance).
+Project archives and archive restoration use the originally admitted SQLite location, the preview's database revision, an exclusive WAL lock, and a single transactional archive or restore. Pending and conservative usage, unresolved effects, parked or live runs, held receipts, and chat shutdown owners stay outside selection. Preserve the accounting rows and pins through both visibility changes. Keep OS keychain credentials outside the operation. See the [review and verification record](../roadmap/phases/mvp-5/implementation-log.md#u10-maintenance-acceptance).
+
+For [selective recovery](../decisions/0256-recover-individual-workflow-and-agent-history-items.md),
+review archive and removal provenance together. Verify the USD amount
+and invocation including zero, grants, local leases and writer claims.
+Check hidden pins, cached results, retained exit facts, collision guards,
+summary expiry with earlier writers and the rollback of a later failed
+batch. Under [ADR-0258](../decisions/0258-allow-readers-during-selective-history-changes.md),
+test concurrent readers, conflicting writers and a resume during
+publication. Verify identity and revision before guard writes in the same
+immediate transaction. Require a fresh review of the same members after
+contention and fresh consent. Check that no user input holds the history
+writer and that a refresh failure cannot invite replay. Test a competing
+older session claimant and a title worker after the final probe. Check
+retained drafts, delayed hosted cleanup, Activity adoption and both Home
+exit paths with a second connection. Review the
+disclosure and confirmation at the terminal floor.
+Restoring history cannot grant access, deliver a report or start work.
 
 #### U1 model-bound context
 
@@ -1369,3 +1393,13 @@ path, and the master-key vault. When in doubt, run the checklist.
 > limits the Linux native exception to host-only read-only inspection in the
 > existing adapter. The current Linux mount profile and qualification gates
 > are in [Unit 8](../roadmap/phases/mvp-5/unit-8-os-confinement.md#36-linux-the-bubblewrap-argument-template).
+
+## Command isolation review (2026-12-22)
+
+[ADR-0266](../decisions/0266-separate-command-isolation-from-approval.md)
+amends S12 and the naming rule above. Command isolation is the user-facing
+choice. OS confinement describes the actual process limits. Standard retains
+the existing rules. Verify that stronger choices never authorize a call,
+never permit fallback from required isolation and hold without a prompter,
+including resumed runs. Check each receipt against execution and keep
+previews, saved results and live access distinct.

@@ -261,8 +261,8 @@ function withPublishedToolQualification(
         ) ?? [],
     },
     startConnection: (signal, start, assertDeployment) =>
-      connection.startConnection(signal, start, (transaction) => {
-        assertDeployment?.(transaction);
+      connection.startConnection(signal, start, (transaction, writer) => {
+        assertDeployment?.(transaction, writer);
         if (tools)
           assertPublishedTools(transaction, connection, directory, model, signal, catalogAttempt);
       }),
@@ -280,6 +280,8 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
     string,
     {
       readonly adapter: LlmProvider;
+      readonly observe: (signal: AbortSignal) => Promise<void>;
+      readonly observed: () => boolean;
       readonly assertCurrent: (
         signal: AbortSignal,
         published: ProviderDefinitionV1 | undefined,
@@ -407,6 +409,10 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         );
         cache.set(key, {
           adapter,
+          observe: async (signal) => {
+            await connection.readCredential?.(signal);
+          },
+          observed: () => connection.assertAccountCurrent?.() !== 'pending',
           assertCurrent: (signal, current, currentRoundTrip) => {
             connection.assertCurrent(signal);
             if (
@@ -652,6 +658,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
     signal: AbortSignal,
     work?: EgressWorkOptions,
     staleOnly = false,
+    beforeListing?: () => void,
   ): Promise<readonly RefreshProviderResult[]> => {
     const preparation = prepareReviewedProviderRegistry(db);
     if (preparation !== undefined) await preparation;
@@ -693,9 +700,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
           connection,
           now,
           signal,
-          work,
-          undefined,
-          false,
+          { work, foreground: false, beforeListing },
         );
         signal.throwIfAborted();
         if (superseded) return { ...target, status: 'superseded' };
@@ -731,6 +736,25 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
     return results;
   };
   return Object.assign(resolve, {
+    // Bind the exact cached transport to the local account before a worker
+    // permission takes effect. No credential or fingerprint leaves the resolver.
+    captureWorkerAccount: async (selected: ReviewedModelDeployment, signal: AbortSignal) => {
+      const { provider, model, route, routeKey } = selected;
+      signal.throwIfAborted();
+      const adapter = resolve(provider, model, selected);
+      const key = JSON.stringify([provider, route, model, routeKey]);
+      const saved = cache.get(key);
+      if (!saved || saved.adapter !== adapter) return;
+      await saved.observe(signal);
+      signal.throwIfAborted();
+      return () => {
+        try {
+          return cache.get(key) === saved && saved.observed();
+        } catch {
+          return false;
+        }
+      };
+    },
     inspectRoute,
     inspectInventory: (db: Db) =>
       options.bindingPolicy === undefined

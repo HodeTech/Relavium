@@ -153,10 +153,17 @@ describe('a start leg loads its configuration from the home the host was handed'
       notice: vi.fn(),
     });
     try {
+      const observer = vi.fn();
+      const unsubscribe = port.subscribe?.(observer);
       const launch = await r.host.start({ workflow: r.path, rawInputs: { n: '3' } });
       if (launch.kind !== 'started') throw new Error(`expected started: ${messageOf(launch)}`);
       expect((await launch.ended).terminal.disposition).toBe('completed');
-      const viewing = port.watch({ runId: launch.runId, leg: launch.leg });
+      expect(observer).toHaveBeenCalled();
+      unsubscribe?.();
+      expect(port.decision?.()).toBe('none');
+      const generation = port.snapshot().generation;
+      if (generation === undefined) throw new Error('Missing hosted generation');
+      const viewing = port.watch({ runId: launch.runId, leg: launch.leg, generation });
       await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('select'));
       expect(channel.ui.getSnapshot().details.join('\n')).toContain('6');
       expect(r.host.snapshot().last?.runId).toBe(launch.runId);

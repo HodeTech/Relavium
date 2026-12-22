@@ -1,3 +1,5 @@
+import { paintRoot } from '../render/tui/text.js';
+import { withoutLegacyMouse } from '../render/tui/legacy-mouse.js';
 import { render } from 'ink';
 import { createElement } from 'react';
 import type { SessionChatLifetime } from '../chat/session-chat-lifetime.js';
@@ -19,6 +21,7 @@ import {
 import {
   createNativePromptChannel,
   type NativePromptFlow,
+  type NativeChordPort,
   type NativePromptUi,
 } from '../render/tui/native-prompt-channel.js';
 import { NativePromptHost } from '../render/tui/native-prompt-host.js';
@@ -28,12 +31,12 @@ export async function runStandaloneNativeFlow<T>(
   deps: {
     readonly lifetime: SessionChatLifetime;
     readonly io: CliIo;
-    readonly global: Pick<GlobalOptions, 'color' | 'noAltScreen'>;
+    readonly global: Pick<GlobalOptions, 'color' | 'noAltScreen' | 'display'>;
     readonly altScreen: boolean | undefined;
     readonly jobControlLifecycle?: JobControlLifecycle;
   },
   run: (context: {
-    readonly flow: NativePromptFlow;
+    readonly flow: NativePromptFlow & NativeChordPort;
     readonly ui: NativePromptUi;
     readonly flushVisible: NoticeFlush;
   }) => Promise<T>,
@@ -84,11 +87,12 @@ export async function runStandaloneNativeFlow<T>(
   let jobOwner: SessionTerminalOwner | undefined;
   try {
     const alternateScreen =
-      resolveRenderMode({
-        outputMode: 'tui',
-        noAltScreenFlag: deps.global.noAltScreen === true,
-        configAltScreen: deps.altScreen,
-      }) === 'alt';
+      (deps.global.display?.snapshot().mode ??
+        resolveRenderMode({
+          outputMode: 'tui',
+          noAltScreenFlag: deps.global.noAltScreen === true,
+          configAltScreen: deps.altScreen,
+        })) === 'alt';
     const jobNative: { binding?: JobControlBinding } = {};
     jobOwner = new SessionTerminalOwner(lifetime.surface.invocation, owner.assertAdmitting, fail);
     const job = jobOwner.acquire((creation) => {
@@ -138,20 +142,23 @@ export async function runStandaloneNativeFlow<T>(
     });
     mount.acquire(() =>
       render(
-        createElement(NativePromptHost, {
-          ui,
-          color: deps.global.color,
-          inputEnabled: () => !sealed,
-          suspendPort: mount?.port,
-          onSuspend: job.requestSuspend,
-          onRendererReady: (flush: NoticeFlush) => {
-            flushVisible = flush;
-            acknowledgeReady();
-          },
-          onRendererError: (cause) => fail(new CliError('output_unavailable', '', { cause })),
-        }),
+        paintRoot(
+          createElement(NativePromptHost, {
+            ui,
+            color: deps.global.color,
+            inputEnabled: () => !sealed,
+            suspendPort: mount?.port,
+            onSuspend: job.requestSuspend,
+            onRendererReady: (flush: NoticeFlush) => {
+              flushVisible = flush;
+              acknowledgeReady();
+            },
+            onRendererError: (cause) => fail(new CliError('output_unavailable', '', { cause })),
+          }),
+          deps.global.display,
+        ),
         {
-          stdin,
+          stdin: withoutLegacyMouse(stdin),
           stdout,
           stderr,
           interactive: true,

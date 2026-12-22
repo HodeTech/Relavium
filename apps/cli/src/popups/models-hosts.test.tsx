@@ -13,10 +13,12 @@ import '../render/tui/force-color.js';
  * row (a refusal included), never as the Home's notice; the inline popup holds the tallest second step whole, so its `Enter` applies there
  * too; `/models x` and a host with no switch or no catalog dispatch the line; and the retired picker draws nothing.
  */
+import { modelRowId } from './models-popup.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ReasoningEffort } from '@relavium/shared';
 
+import type { MentionReader } from '../render/tui/mention.js';
 import type { ReseatTarget } from '../commands/chat.js';
 import { ConfigWriteRefusedError } from '../config/write.js';
 import type { HomeChatSession, HomeModelsPort } from '../render/tui/home-controller.js';
@@ -28,7 +30,7 @@ import {
 import { KEYS, mountHome, type HomeMount } from '../render/tui/surface-matrix/home-host.js';
 import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
 import type { Variant } from '../render/tui/surface-matrix/variants.js';
-import { CATALOG, fakeModels, GRADED, OPENAI } from './models.test-support.js';
+import { CATALOG, model, fakeModels, GRADED, OPENAI } from './models.test-support.js';
 import { currentStep, visibleRows } from './popup-reducer.js';
 import { MODEL_SWITCH_FAILED, type SettingsPort } from './settings-port.js';
 
@@ -110,6 +112,8 @@ function chatSetup(
       bound = announce;
     },
     standalone: {
+      runShellCommand: () =>
+        Promise.resolve({ kind: 'ran' as const, exitCode: 0, stdout: 'fixture', stderr: '' }),
       ...(options.switchless === true
         ? {}
         : {
@@ -132,6 +136,8 @@ function chatSetup(
         },
       },
       session: {
+        runShellCommand: () =>
+          Promise.resolve({ kind: 'ran' as const, exitCode: 0, stdout: 'fixture', stderr: '' }),
         onSetEffort: (tier: ReasoningEffort) => {
           tiers.push(tier);
         },
@@ -144,18 +150,26 @@ async function mountChat(
   host: Host,
   variant: Variant,
   setup: ReturnType<typeof chatSetup>,
+  mentionReader?: MentionReader,
 ): Promise<ChatMount> {
   const m =
     host === 'chat'
       ? await mountHostedChat(variant, {
           settings: setup.port,
           seed: { model: GRADED, transcript: [] },
-          hosted: setup.hosted,
+          hosted: {
+            ...setup.hosted,
+            session: { ...setup.hosted.session, ...(mentionReader ? { mentionReader } : {}) },
+          },
         })
       : mountStandaloneChat(variant, {
           settings: setup.port,
           seed: { model: GRADED, transcript: [] },
-          standalone: { ...setup.standalone, setAnnouncer: setup.bind },
+          standalone: {
+            ...setup.standalone,
+            ...(mentionReader ? { mentionReader } : {}),
+            setAnnouncer: setup.bind,
+          },
         });
   // The Home binds the session's announcements to its channel in `driveHome`; the matrix Home has no line handler, so the test binds it.
   if (host === 'chat')
@@ -216,8 +230,8 @@ const highlighted = (m: { readonly popups: ChatMount['popups'] }): string | unde
 async function toOpenAiForm(m: ChatMount | HomeMount): Promise<void> {
   await vi.waitFor(
     () => {
-      if (highlighted(m) !== OPENAI) m.key(KEYS.down);
-      expect(highlighted(m)).toBe(OPENAI);
+      if (highlighted(m) !== modelRowId(model(OPENAI, 'openai'))) m.key(KEYS.down);
+      expect(highlighted(m)).toBe(modelRowId(model(OPENAI, 'openai')));
     },
     { timeout: WAIT_MS, interval: 50 },
   );
@@ -235,9 +249,169 @@ const residue = (m: ChatMount) => ({
       : undefined,
 });
 
+it('retains the selected file when a read finishes behind the standalone model picker', async () => {
+  const setup = chatSetup();
+  let finish = (): void => undefined;
+  const read = vi.fn(
+    () =>
+      new Promise<{ content: string; sizeBytes: number }>((resolve) => {
+        finish = () => resolve({ content: 'x', sizeBytes: 1 });
+      }),
+  );
+  const m = mountStandaloneChat(variantOf('alt'), {
+    settings: setup.port,
+    seed: { model: GRADED, transcript: [] },
+    standalone: {
+      ...setup.standalone,
+      mentionReader: {
+        list: () => Promise.resolve([{ type: 'file', name: 'notes', path: 'notes' }]),
+        read,
+      },
+    },
+  });
+  try {
+    await m.settle();
+    m.key('@');
+    await m.settle();
+    m.key(KEYS.enter);
+    await m.settle();
+    expect(read).toHaveBeenCalledOnce();
+    m.skip(3000);
+    await openModels(m, async () => {
+      for (const ch of '/models') {
+        m.key(ch);
+        await m.settle();
+      }
+      await m.settle();
+      m.key(KEYS.enter);
+      await m.settle();
+    });
+    finish();
+    await m.settle();
+    expect(popupId(m)).toBe('models');
+    m.key('\x1b');
+    await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false));
+    await m.settle();
+    expect(m.text()).toContain('@notes');
+  } finally {
+    finish();
+    m.unmount();
+  }
+});
 describe.each(HOSTS)('/models in the %s host', (host) => {
   describe.each(RENDERERS)('%s', (renderer) => {
     const variant = variantOf(renderer);
+
+    it('does not send a file that arrives after Enter on the effort form', async () => {
+      const setup = chatSetup();
+      let finish = (): void => undefined;
+      const read = vi.fn(
+        () =>
+          new Promise<{ content: string; sizeBytes: number }>((resolve) => {
+            finish = () => resolve({ content: 'x', sizeBytes: 1 });
+          }),
+      );
+      const m = await mountChat(host, variant, setup, {
+        list: () => Promise.resolve([{ type: 'file', name: 'notes', path: 'notes' }]),
+        read,
+      });
+      try {
+        m.key('@');
+        await m.settle();
+        m.key(KEYS.enter);
+        await m.settle();
+        expect(read).toHaveBeenCalledOnce();
+        m.skip(3000);
+        await openModels(m, async () => {
+          for (const ch of '/models') {
+            m.key(ch);
+            await m.settle();
+          }
+          m.key(KEYS.enter);
+          await m.settle();
+        });
+        await pressUntil(m, KEYS.enter, () => popupStep(m) === 1);
+        m.skip(PATIENT_MS);
+        m.key(KEYS.right);
+        await m.settle();
+        await pressUntil(m, KEYS.enter, () => !m.popups.getSnapshot().open);
+        expect(setup.tiers).toEqual(['high']);
+        finish();
+        await m.settle();
+        expect(m.text()).toContain('@notes');
+        m.key(KEYS.enter);
+        await m.settle();
+        expect(m.submitted).toEqual([]);
+        expect(m.text()).toContain('@notes');
+      } finally {
+        finish();
+        m.unmount();
+      }
+    });
+
+    it('keeps a report-only draft across model selection and opens discard review before leaving', async () => {
+      const setup = chatSetup();
+      const m = await mountChat(host, variant, setup);
+      const clear = vi.fn();
+      try {
+        await openModels(m, () => m.typeLine('/models'));
+        await toOpenAiForm(m);
+        m.key(KEYS.up);
+        await m.settle();
+        m.store.showReports?.({
+          mode: 'ask',
+          phase: 'draft',
+          labels: ['Report only'],
+          remove: vi.fn(),
+          clear,
+          submit: vi.fn(() => Promise.resolve()),
+        });
+        await m.settle();
+        await pressUntil(m, KEYS.enter, () => !m.popups.getSnapshot().open);
+        await m.settle();
+        expect(setup.reseats).toHaveLength(0);
+        expect(setup.builds).toHaveLength(0);
+        expect(setup.exits).toHaveLength(0);
+        expect(m.text()).toContain('Report only');
+        expect(m.text()).toContain('Draft kept');
+        m.key('\x03');
+        await m.settle();
+        expect(m.text()).toContain('Discard 1 report?');
+        expect(clear).not.toHaveBeenCalled();
+        expect(m.submitted).toEqual([]);
+      } finally {
+        m.unmount();
+      }
+    });
+
+    it('keeps the current chat and its command attachment when a switch would lose it', async () => {
+      const setup = chatSetup();
+      const m = await mountChat(host, variant, setup);
+      try {
+        await m.typeLine('!pwd');
+        await vi.waitFor(() => expect(m.text()).toContain('Esc review draft'));
+        await openModels(m, () => m.typeLine('/models'));
+        await toOpenAiForm(m);
+        m.key(KEYS.up);
+        await m.settle();
+        await pressUntil(m, KEYS.enter, () => !m.popups.getSnapshot().open);
+        await m.settle();
+        expect(setup.reseats).toHaveLength(0);
+        expect(setup.builds).toHaveLength(0);
+        expect(setup.exits).toHaveLength(0);
+        expect(m.text()).toContain('Esc review draft');
+        expect(m.text()).toContain('Draft kept');
+        const before = [...m.submitted];
+        for (const enter of ['\x1b[13;1:2u', KEYS.enter]) {
+          m.key(enter);
+          await m.settle();
+          expect(m.submitted).toEqual(before);
+          expect(m.text()).toContain('Esc review draft');
+        }
+      } finally {
+        m.unmount();
+      }
+    });
 
     it('a typed bare /models opens on the bound model from the host’s routing; This chat with another model is the host’s reseat; nothing is written', async () => {
       const setup = chatSetup();
@@ -253,6 +427,8 @@ describe.each(HOSTS)('/models in the %s host', (host) => {
         await m.settle();
         // The data-leaves line is on the page before Enter (and the inline page holds the form whole, so Enter is offered there too).
         expect(m.text()).toContain('This chat moves from Anthropic to OpenAI.');
+        expect(m.text()).toContain('startup mode may be Auto');
+        expect(m.text()).not.toContain('keeps mode');
         expect(m.text()).toContain('Enter apply');
         await pressUntil(m, KEYS.enter, () => !m.popups.getSnapshot().open);
         if (host === 'standalone-chat') {

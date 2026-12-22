@@ -30,7 +30,20 @@ export function ensureGlobalConfigDir(home: string = homedir()): string {
   return dir;
 }
 
-function isDirectory(path: string): boolean {
+// A missing marker permits ascent. A marker we cannot verify must not
+// select a less restrictive ancestor during a token budget check.
+function isDirectory(path: string, strict: boolean): boolean {
+  if (strict) {
+    try {
+      const entry = statSync(path, { throwIfNoEntry: false });
+      if (entry === undefined && lstatSync(path, { throwIfNoEntry: false }) === undefined)
+        return false;
+      if (entry?.isDirectory()) return true;
+    } catch (cause) {
+      if (errorCode(cause) === undefined) throw cause;
+    }
+    throw new CliError('invalid_invocation', 'Cannot verify the project configuration directory.');
+  }
   try {
     return statSync(path).isDirectory();
   } catch {
@@ -47,8 +60,10 @@ export function findProjectConfigDir(
   startCwd: string,
   home: string = homedir(),
   maxDirectories = Number.POSITIVE_INFINITY,
+  policy?: 'verify-budget',
 ): string | undefined {
-  const allowed = projectBoundary(home);
+  const strict = policy === 'verify-budget';
+  const allowed = projectBoundary(home, strict);
   if (allowed === undefined)
     throw new CliError(
       'invalid_invocation',
@@ -59,7 +74,7 @@ export function findProjectConfigDir(
     // Stop at home, including canonical aliases, and never walk out of global state.
     if (!allowed(current)) return undefined;
     const candidate = join(current, '.relavium');
-    if (isDirectory(candidate) && allowed(candidate)) {
+    if (isDirectory(candidate, strict) && allowed(candidate)) {
       return candidate;
     }
     const parent = dirname(current);
@@ -104,12 +119,17 @@ export function canonicalProjectPath(path: string): string | undefined {
   }
 }
 
-function projectBoundary(home: string): ((path: string) => boolean) | undefined {
+function projectBoundary(home: string, strict = false): ((path: string) => boolean) | undefined {
   const canonicalHome = canonicalProjectPath(home);
   const canonicalGlobal = canonicalProjectPath(globalConfigDir(home));
   if (canonicalHome === undefined || canonicalGlobal === undefined) return undefined;
   return (path) => {
     const canonical = canonicalProjectPath(path);
+    if (strict && canonical === undefined)
+      throw new CliError(
+        'invalid_invocation',
+        'Cannot verify the project configuration directory.',
+      );
     if (canonical === undefined || relative(canonicalHome, canonical) === '') return false;
     const fromGlobal = relative(canonicalGlobal, canonical);
     return (

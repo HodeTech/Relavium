@@ -1,7 +1,9 @@
+import { incident } from '../diagnostics/source.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { acquireCommandResource, type CommandLifetime } from '../process/command-lifetime.js';
 import { closeQuietly } from '../process/close-quietly.js';
 import { toUserFacing } from '../process/errors.js';
+import { ChatNameError } from '@relavium/db';
 import { SessionExportedEventSchema } from '@relavium/shared';
 
 import { exportSession, SESSION_EXPORT_REVIEW_NOTICE } from '../chat/export.js';
@@ -11,6 +13,7 @@ import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
 import { displayPathHere } from '../render/display-roots.js';
+import { PLAIN_SESSION_EXPORT_NOTICE } from './plain-export-notice.js';
 import { sanitizeInline, stringifyJsonLine } from '../render/sanitize.js';
 
 /**
@@ -59,8 +62,13 @@ export function chatExportCommand(
       invocation: deps.commandLifetime?.invocation,
     }),
   );
+  let release: (() => void) | undefined;
   try {
+    release = opened.claimSessionWriter?.(args.sessionId);
+    const verify =
+      opened.claimSessionWriter === undefined ? undefined : () => release !== undefined;
     const result = exportSession({
+      ownsWriter: verify,
       store: opened.store,
       sessionId: args.sessionId,
       cwd: deps.global.cwd,
@@ -69,7 +77,7 @@ export function chatExportCommand(
       force: args.force,
     });
 
-    deps.io.writeErr(SESSION_EXPORT_REVIEW_NOTICE);
+    deps.io.writeErr(deps.global.json ? SESSION_EXPORT_REVIEW_NOTICE : PLAIN_SESSION_EXPORT_NOTICE);
 
     // A human line names the file project-relative or from ~ (ADR-0145 §8); the machine event below keeps the path as written.
     const shownPath = displayPathHere(result.path, deps.global.cwd, homeDir);
@@ -83,20 +91,20 @@ export function chatExportCommand(
       );
     }
 
-    // Mark the session `exported` + record the path (provenance, ADR-0026). Safe here — this is a NON-live
-    // session (no concurrent persister), unlike the in-REPL `/export` which deliberately does not mark the row.
-    // The file write is durable: a classified storage refusal degrades to a stderr warning
-    // (keeping --json stdout pure). Unexpected metadata faults still propagate; the scaffold remains.
+    // A successful placement is final. Stale provenance, like a storage refusal,
+    // is reported separately without replaying a write or reinstalling a snapshot.
     const exportedAt = new Date(now()).toISOString();
     try {
-      opened.store.updateSession({
-        ...result.record,
-        status: 'exported',
-        exportedWorkflowPath: result.path,
-        updatedAt: exportedAt,
+      opened.store.markExported({
+        source: result.source,
+        path: result.path,
+        at: exportedAt,
+        verify,
       });
     } catch (cause) {
-      if (toUserFacing(cause).code !== 'storage_unavailable') throw cause;
+      if (!(cause instanceof ChatNameError) && toUserFacing(cause).code !== 'storage_unavailable')
+        throw cause;
+      incident('persistence_failed');
       deps.io.writeErr('note: scaffold written but could not mark the session exported\n');
     }
 
@@ -116,7 +124,12 @@ export function chatExportCommand(
     }
     return EXIT_CODES.success;
   } finally {
-    if (deps.commandLifetime === undefined)
-      closeQuietly(deps.io, 'session store', () => opened.close());
+    try {
+      release?.();
+    } finally {
+      release = undefined;
+      if (deps.commandLifetime === undefined)
+        closeQuietly(deps.io, 'session store', () => opened.close());
+    }
   }
 }

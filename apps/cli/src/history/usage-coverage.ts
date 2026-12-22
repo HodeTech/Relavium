@@ -1,3 +1,4 @@
+import { receiptParts, RunReceiptText } from '../render/receipt-text.js';
 import type { RunHistoryReader, StepRecord } from '@relavium/db';
 import { UsageCoverageFold, type RunEvent, type UsageCoverage } from '@relavium/shared';
 
@@ -71,16 +72,45 @@ export function readRunUsageCoverage(
   readonly usageCoverage: UsageCoverage;
   readonly unpricedCalls: number;
   readonly nodes: ReadonlyMap<string, UsageCoverage>;
+  readonly completedDurationMs?: number;
+  readonly summary?: string;
+  readonly tokenSummary?: string;
 } {
   const facts = createUsageAccumulator();
-  const run = reader.visitRunEventsForReplay(runId, (event) => facts.apply(event), {
-    streamingIncluded: false,
-    ...(visitSteps === undefined ? {} : { visitSteps }),
-  });
+  const receipts = new RunReceiptText();
+  let completedDurationMs: number | undefined;
+  const run = reader.visitRunEventsForReplay(
+    runId,
+    (event) => {
+      facts.apply(event);
+      receipts.apply(event);
+      if (event.type === 'run:completed') completedDurationMs = event.durationMs;
+    },
+    {
+      streamingIncluded: false,
+      ...(visitSteps === undefined ? {} : { visitSteps }),
+    },
+  );
+  const usageCoverage = run === undefined ? UNVERIFIED_USAGE : facts.coverage();
+  const unpricedCalls = facts.unpricedCalls();
+  const parts = receiptParts(
+    receipts.snapshot(),
+    usageCoverage,
+    run?.totalCostMicrocents,
+    unpricedCalls,
+    {
+      live: !run || run.status === 'running' || run.status === 'paused' || run.status === 'pending',
+    },
+  );
   return {
     totalCostMicrocents: run?.totalCostMicrocents ?? 0,
-    usageCoverage: run === undefined ? UNVERIFIED_USAGE : facts.coverage(),
-    unpricedCalls: facts.unpricedCalls(),
+    usageCoverage,
+    unpricedCalls,
     nodes: facts.nodes(),
+    ...(run?.status === 'completed' && completedDurationMs !== undefined
+      ? { completedDurationMs }
+      : {}),
+    summary: parts.join(' · '),
+    ...(parts[0] === undefined ? {} : { tokenSummary: parts[0] }),
   };
 }

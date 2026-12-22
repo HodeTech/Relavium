@@ -1,3 +1,5 @@
+import { blankMarkerLookalikes, inertHomeField } from './home-row-text.js';
+import { chatReference, safeChatTitle } from '../../chat/session-title.js';
 import { DEFAULT_CHAT_AGENT_ID } from '../../chat/default-agent.js';
 import type {
   HomeAgentRow,
@@ -12,8 +14,18 @@ import { sanitizeInline } from '../sanitize.js';
 import { flowLine } from './flow-text.js';
 import { expiryLabel } from './home-deadline.js';
 import { formatCostShort } from './format.js';
-import { glyph, glyphOf } from './glyphs.js';
-import { exitKey, keyLabel, legend, waitMark, type LegendExit, type LegendKey } from './legend.js';
+import { glyph, glyphOf, plainFormInForce } from './glyphs.js';
+import { exitRow } from './legend-row.js';
+import {
+  exitKey,
+  LEGEND_SEPARATOR,
+  legendSeparator,
+  keyLabel,
+  type LegendRender,
+  waitMark,
+  type LegendExit,
+  type LegendKey,
+} from './legend.js';
 import { clipLine } from './sheet-frame.js';
 import { displayWidth } from './viewport.js';
 
@@ -72,7 +84,9 @@ export function waitingLabel(since: string | undefined, nowMs: number): string |
   return unit === 'd' && Number(count) >= 365 ? 'waiting 1y+' : `waiting ${count}${unit}`;
 }
 
-const SEP = '  ·  ';
+function cutRow(text: string, width: number): string {
+  return clipLine(text, width, plainFormInForce() ? '...' : '…');
+}
 
 // ---- The work page's rows (MVP-11 unit 7: the rows simplified) --------------------------------------------------------------------
 // One row per item, its fields joined by the legend's own ` · `, cut at its width and never wrapped. Every stored field (a title, an agent,
@@ -80,12 +94,7 @@ const SEP = '  ·  ';
 // characters, host glyphs, answer chords, and the legend's separators and key tokens made inert) and then the triangles that pass for the
 // page's own `▲`/`▼ N more` marker are blanked ({@link workRowText}) BEFORE it is cut, so the row's own
 // separators are the only ones on it and a cut never splits an escape. A run is named by the first eight characters of its id (`shortId`),
-// last on its row: the whole id is in its detail. A cut is ALWAYS the one ellipsis glyph `…` (the glyph table's), and a stored `…` is never
-// drawn as it is: the scrub's compatibility fold makes it three dots (`rec…` is drawn `rec...`, the rule the status line keeps too), so on one
-// screen a `…` is the Home's own cut and `...` is text a title or a name brought, and the two can never be mistaken for each other.
-
-/** The separator between a work-page row's fields. */
-const ROW_SEP = ' · ';
+// last on its row: the whole id is in its detail. Reserve the cut's actual width before shortening the name.
 
 /**
  * What a field of a row is, for the order a narrow row gives its fields up in ({@link fitRow}): its `name` (cut at its tail), its `cost`, its
@@ -136,7 +145,7 @@ export const SESSION_ROW_FIT: RowFit = {
 
 /** What joins `field` to the field before it: a space for a glued one (`failed 2h ago`), else the separator. */
 function joinerOf(field: RowField): string {
-  return field.glued === true ? ' ' : ROW_SEP;
+  return field.glued === true ? ' ' : legendSeparator(plainFormInForce());
 }
 
 /** The words a field draws: the name as the row has it now for the name field, else its own. */
@@ -174,7 +183,7 @@ function fittedWith(
   if (displayWidth(full) <= max) return full;
   if (name === undefined) return undefined;
   const room = max - (displayWidth(full) - displayWidth(name));
-  return room >= floor ? joinRow(lead, fields, dropped, clipLine(name, room)) : undefined;
+  return room >= floor ? joinRow(lead, fields, dropped, cutRow(name, room)) : undefined;
 }
 
 /**
@@ -195,7 +204,7 @@ export function fitRow(
     : Math.max(1, Math.floor(maxColumns));
   const named = fields.find((field) => field.role === 'name')?.text;
   const name =
-    named === undefined || named.trim().length === 0 ? undefined : clipLine(named, fit.nameColumns);
+    named === undefined || named.trim().length === 0 ? undefined : cutRow(named, fit.nameColumns);
   const dropped: RowFieldRole[] = [];
   let floor = Number.POSITIVE_INFINITY;
   for (const step of [undefined, ...fit.order]) {
@@ -213,76 +222,24 @@ export function fitRow(
   }
   const bare = joinRow(lead, fields, dropped, name);
   const room = name === undefined ? 0 : max - (displayWidth(bare) - displayWidth(name));
-  const kept = room >= 2 && name !== undefined ? clipLine(name, room) : undefined;
-  return clipLine(joinRow(lead, fields, dropped, kept), max);
+  const kept = room >= 2 && name !== undefined ? cutRow(name, room) : undefined;
+  return cutRow(joinRow(lead, fields, dropped, kept), max);
 }
 
-/** An inclusive range of code points: a block of Unicode, or the part of it that is named. */
-export type CodeRange = readonly [from: number, to: number];
-
-/** A character class (the inside of a regular expression's brackets) of `ranges`, built from the code points so no escape is written in the source. */
-export function classOfRanges(ranges: readonly CodeRange[]): string {
-  return ranges
-    .map(([from, to]) =>
-      from === to
-        ? String.fromCodePoint(from)
-        : `${String.fromCodePoint(from)}-${String.fromCodePoint(to)}`,
-    )
-    .join('');
-}
-
-/**
- * The triangles a stored name may not carry onto the work page (MVP-11 unit 7, round 2: F3): every one that draws like the page's own overflow
- * marker, `▲ N more` and `▼ N more`, which stands in the marker column of a row, where a session's or a run's name starts. The shared scrub
- * leaves `▲` and `▼` alone ({@link blankHostGlyphs}: they are ordinary text in a path, a name, a rating) so the work page blanks them in the
- * names it draws, and nowhere else. The ranges, each named:
- *
- * - U+23E9 to U+23EF the media triangles (`⏩ ⏪ ⏫ ⏬ ⏭ ⏮ ⏯`), U+23F4 to U+23F7 the medium triangles (`⏴ ⏵ ⏶ ⏷`);
- * - U+25B2 to U+25C5 the black and white triangles and pointers (`▲ △ ▴ ▵ ▶ ▷ ▸ ▹ ► ▻ ▼ ▽ ▾ ▿ ◀ ◁ ◂ ◃ ◄ ◅`);
- * - U+25E2 to U+25E5 the black corner triangles, U+25EC to U+25EE the triangles with a dot or a black half, U+25F8 to U+25FA and U+25FF the
- *   corner triangles;
- * - U+2B9C to U+2BA0 the equilateral arrowheads and the triangle-headed arrow `⮠` that follows them, U+2BC5 to U+2BC8 the centred medium
- *   triangles (`⯅ ⯆ ⯇ ⯈`);
- * - U+1F53A to U+1F53D the red triangles (`🔺 🔻 🔼 🔽`), U+1F780 to U+1F783 the black isosceles right triangles.
- */
-export const MARKER_LOOKALIKE_RANGES: readonly CodeRange[] = [
-  [0x23e9, 0x23ef],
-  [0x23f4, 0x23f7],
-  [0x25b2, 0x25c5],
-  [0x25e2, 0x25e5],
-  [0x25ec, 0x25ee],
-  [0x25f8, 0x25fa],
-  [0x25ff, 0x25ff],
-  [0x2b9c, 0x2ba0],
-  [0x2bc5, 0x2bc8],
-  [0x1f53a, 0x1f53d],
-  [0x1f780, 0x1f783],
-];
-
-const MARKER_LOOKALIKES = new RegExp(`[${classOfRanges(MARKER_LOOKALIKE_RANGES)}]`, 'gu');
-
-/**
- * The plain form of the marker, `^ N more` and `v N more` (the form without colour draws these, never a triangle), at the START of a name: a
- * lone `^` or `v`, a space, a number and the word `more`. A name that only begins with the letter `v` (`v2 migration`, `vet`) is not this shape.
- */
-const PLAIN_MARKER_SHAPE = /^(\s*)[\^v](?=\s+\d[\d,]*\s+more(?![\p{L}\p{N}]))/iu;
-
-/**
- * A stored name with every triangle that could pass for the work page's `▲`/`▼ N more` marker replaced by a space ({@link MARKER_LOOKALIKE_RANGES}),
- * and the plain form's `^ N more` or `v N more` at its start blanked the same way: a name that was changed loses the spaces it begins with, so no
- * row of the page begins with a marker the allocator did not draw. A name with none of them comes back exactly as it was.
- */
-export function blankMarkerLookalikes(text: string): string {
-  const blanked = text.replace(MARKER_LOOKALIKES, ' ').replace(PLAIN_MARKER_SHAPE, '$1 ');
-  return blanked === text ? text : blanked.trimStart();
-}
+export {
+  blankMarkerLookalikes,
+  inertHomeField,
+  MARKER_LOOKALIKE_RANGES,
+  classOfRanges,
+  type CodeRange,
+} from './home-row-text.js';
 
 /**
  * A stored field as a work-page row draws it: the Home's full row scrub ({@link flowLine}), then {@link blankMarkerLookalikes}. Every stored
  * field of a row (a title, an agent, a workflow, a run id) passes it before the row is cut.
  */
 export function workRowText(stored: string): string {
-  return blankMarkerLookalikes(flowLine(stored));
+  return inertHomeField(blankMarkerLookalikes(flowLine(stored)));
 }
 
 /** A run's id as its row names it: the first eight characters of the scrubbed id. The work page dims it where a row ends with it. */
@@ -328,64 +285,64 @@ function runAnchor(row: HomeRunRow): string {
   return anchor ?? row.createdAt;
 }
 
-/** What {@link formatReportedCost} puts between an amount and the one note a verified-nothing run has (`$0.0002 known; usage unverified`). */
-const KNOWN_UNVERIFIED = ' known; usage unverified';
-
-/**
- * A row's cost: the Home's compact cost ({@link formatCostShort}), and for the one qualifier every unverified run carries SHORTER than the
- * report's sentence: `$0.0002 usage unverified` (24 columns) for `$0.0002 known; usage unverified` (31). The qualifier's words stay (a qualified
- * cost never reads as clean, ADR-0145; `free` is only ever a verified, fully priced zero): only the connective `known;` goes, and the full sentence
- * is in the run's own views. Every other qualified cost (pending usage, unknown calls, unknown prices) keeps its words as they are.
- */
-function rowCost(
-  microcents: number,
-  coverage: HomeRunRow['usageCoverage'],
-  unpricedCalls: number | undefined,
-): string {
-  const cost = formatCostShort(microcents, coverage, unpricedCalls);
-  return cost.endsWith(KNOWN_UNVERIFIED)
-    ? `${cost.slice(0, -KNOWN_UNVERIFIED.length)} usage unverified`
-    : cost;
-}
-
 function costOf(row: HomeRunRow | HomeSessionRow): string {
-  return rowCost(row.totalCostMicrocents, row.usageCoverage, row.unpricedCalls);
+  // The store prepares this host-owned field before the renderer selects a glyph form.
+  const usage =
+    row.usage ?? formatCostShort(row.totalCostMicrocents, row.usageCoverage, row.unpricedCalls);
+  return plainFormInForce() ? usage.replaceAll(LEGEND_SEPARATOR, legendSeparator(true)) : usage;
 }
 
 /**
- * The fields that name a session: its title, and the agent that ran it unless that is the built-in chat agent (MVP-11 unit 7, round 2: every
- * row of a Home that mostly chats said `relavium-chat`, which tells the rows nothing). An UNTITLED session shows its agent ONCE, as its name,
- * whichever agent it is: it is all the row has to be known by. The built-in agent is told by its id ({@link DEFAULT_CHAT_AGENT_ID}); a file
- * of the repository that is named the same is shown as the built-in agent here, and is told apart in the chat's own views.
+ * Preserve the validated spelling of an editable chat name. A compatibility
+ * fold belongs only to matching. An unnamed chat always shows a stable
+ * reference and agent, including the built-in agent. No seed is consulted.
  */
 function sessionHead(row: HomeSessionRow): readonly RowField[] {
   const agent = workRowText(row.agentSlug);
-  const title = rowName(row.title);
-  if (title === undefined || title.trim().length === 0) return [{ text: agent, role: 'name' }];
-  if (row.agentSlug === DEFAULT_CHAT_AGENT_ID) return [{ text: title, role: 'name' }];
+  const title = safeChatTitle(row.title);
+  if (title === undefined)
+    return [
+      { text: 'Untitled #' + chatReference(row.sessionId), role: 'keep' },
+      { text: cutRow(agent, 20), role: 'name' },
+    ];
+  const displayTitle = () => {
+    if (row.titleClipped) return title + (plainFormInForce() ? '...' : '…');
+    return title;
+  };
+  const text = displayTitle();
+  if (row.agentSlug === DEFAULT_CHAT_AGENT_ID) return [{ text, role: 'name' }];
   return [
-    { text: title, role: 'name' },
+    { text, role: 'name' },
     { text: agent, role: 'detail' },
   ];
 }
 
 /**
  * A session row: `title · agent · age · cost`, one row (every session the Home lists is this directory's, so no directory line; the built-in
- * chat agent is not named, {@link sessionHead}). A narrow row gives up the cost, the age, the title's tail, then the agent
+ * chat agent is omitted only when a title is available, {@link sessionHead}). A narrow row gives up the cost, the age, the title's tail, then the agent
  * ({@link SESSION_ROW_FIT}).
  */
-export function sessionLabel(row: HomeSessionRow, nowMs: number, maxColumns?: number): string {
-  const head = sessionHead(row);
-  return fitRow(
-    undefined,
-    [
-      ...head,
-      { text: formatAgeOfIso(row.updatedAt, nowMs), role: 'age' },
-      { text: costOf(row), role: 'cost' },
-    ],
-    maxColumns,
-    SESSION_ROW_FIT,
-  );
+export function sessionLabel(
+  row: HomeSessionRow,
+  nowMs: number,
+  maxColumns?: number,
+  duplicateTitle = false,
+): string {
+  const fields: RowField[] = [
+    ...sessionHead(row),
+    { text: formatAgeOfIso(row.updatedAt, nowMs), role: 'age' },
+    { text: costOf(row), role: 'cost' },
+  ];
+  const title = fields[0];
+  const fit = () => fitRow(undefined, fields, maxColumns, SESSION_ROW_FIT);
+  // Untitled already carries its reference. Keep a unique name alone if it survived fitting whole.
+  if (title?.role !== 'name') return fit();
+  if (!duplicateTitle && !row.titleClipped) {
+    const label = fit();
+    if (label.startsWith(title.text)) return label;
+  }
+  fields.splice(1, 0, { text: '#' + chatReference(row.sessionId), role: 'keep', glued: true });
+  return fit();
 }
 
 /**
@@ -467,11 +424,12 @@ export function hostedRunIsLive(snapshot: RunHostSnapshot | undefined): boolean 
 export function hostedRunLabel(snapshot: RunHostSnapshot | undefined): string | undefined {
   if (snapshot === undefined || !hostedRunIsLive(snapshot)) return undefined;
   const active = snapshot.active;
-  if (active?.runId === undefined) return `${glyph('starting')} run${SEP}starting`;
+  const separator = ` ${legendSeparator(plainFormInForce())} `;
+  if (active?.runId === undefined) return `${glyph('starting')} run${separator}starting`;
   // Once the engine has named the run, `Enter` at the empty prompt brings its view back: the row says so, because nothing else does. The glyph
   // is the run view's own for the same state (`◐ running`, `■ cancelling`), and the word stands beside it.
   const cancelling = active.cancelling;
-  return `${glyph(cancelling ? 'stopping' : 'running')} ${shortId(flowLine(active.runId))}${SEP}${cancelling ? 'cancelling' : 'running'}${SEP}${HOSTED_RUN_ENTER_CUE}`;
+  return `${glyph(cancelling ? 'stopping' : 'running')} ${inertHomeField(shortId(flowLine(active.runId)))}${separator}${cancelling ? 'cancelling' : 'running'}${separator}${HOSTED_RUN_ENTER_CUE}`;
 }
 
 /** What `Enter` at the empty prompt does while a leg is live and has a run to show: the item the landing's hint draws. */
@@ -525,42 +483,55 @@ export function exitGuardLines(
   /** The columns the card's rows are drawn in (the width of its rule); unset, the lines are not fitted. */
   width?: number,
 ): readonly string[] {
-  const lines = exitGuardText(phase, snapshot, boundSeconds, waitMark(locked), width);
-  return width === undefined ? lines : lines.map((line) => clipLine(line, width));
+  const lines = exitGuardContent(phase, snapshot, boundSeconds, locked, width).map((row) =>
+    typeof row === 'string' ? row : row.text,
+  );
+  return width === undefined ? lines : lines.map((line) => cutRow(line, width));
 }
 
-function exitGuardText(
+export function exitGuardContent(
   phase: ExitGuardPhase,
   snapshot: RunHostSnapshot | undefined,
   boundSeconds: number,
-  wait: ReturnType<typeof waitMark>,
+  locked: boolean,
   width: number | undefined,
-): readonly string[] {
+): readonly (string | LegendRender)[] {
+  const wait = waitMark(locked);
   const active = hostedRunIsLive(snapshot) ? snapshot?.active : undefined;
   // `: <run id>` for a leg that has named its run, nothing for one that has not: the card's title names the run when it can.
   const named = active?.runId === undefined ? '' : `: ${sanitizeInline(active.runId)}`;
   if (phase === 'stopping')
     return [
-      `${glyph('stopping')} Stopping the run…`,
+      `${glyph('stopping')} Stopping the run${plainFormInForce() ? '...' : '…'}`,
       `The Home leaves as soon as it has stopped, within about ${formatElapsed(boundSeconds * 1000)}.`,
     ];
   if (!hostedRunIsLive(snapshot))
     return [
       `${glyph('ended')} The run has ended.`,
-      legend([{ keys: 'Ctrl+Y', verb: 'leave the Home', ...wait }], EXIT_GUARD_STAY),
+      exitRow(
+        [{ keys: 'Ctrl+Y', verb: 'leave the Home', ...wait }],
+        EXIT_GUARD_STAY,
+        plainFormInForce(),
+      ),
     ];
   if (active?.cancelling === true) {
-    const leave = (verb: string): string =>
-      legend([{ keys: 'Ctrl+Y', verb, ...wait }], EXIT_GUARD_STAY);
+    const leave = (verb: string): LegendRender =>
+      exitRow([{ keys: 'Ctrl+Y', verb, ...wait }], EXIT_GUARD_STAY, plainFormInForce());
     const whole = leave(`leave once it stops (about ${formatElapsed(boundSeconds * 1000)})`);
     return [
       `${glyph('warning')} The run is stopping${named}.`,
-      width === undefined || displayWidth(whole) <= width ? whole : leave('leave once it stops'),
+      width === undefined || displayWidth(whole.text) <= width
+        ? whole
+        : leave('leave once it stops'),
     ];
   }
   return [
     `${glyph('warning')} A workflow run is executing${named}.`,
     'Leaving stops it, and a stopped run cannot be resumed.',
-    legend([{ keys: 'Ctrl+Y', verb: 'stop the run and leave', ...wait }], EXIT_GUARD_STAY),
+    exitRow(
+      [{ keys: 'Ctrl+Y', verb: 'stop the run and leave', role: 'danger', ...wait }],
+      EXIT_GUARD_STAY,
+      plainFormInForce(),
+    ),
   ];
 }

@@ -301,3 +301,91 @@ it('bounds write, edit and list path and glob in UTF-8 bytes', () => {
     }
   }
 });
+
+it.each(['find_files', 'search_files', 'list_directory'])(
+  'shows the selected directory and recursive examples for %s in both layers of model help',
+  (name) => {
+    const tool = BUILTIN_TOOLS.find((candidate) => candidate.id === name);
+    const properties: unknown = tool?.llmVisibleParams?.['properties'];
+    const glob = isRecord(properties) ? properties['glob'] : undefined;
+    for (const help of [tool?.description, isRecord(glob) ? glob['description'] : undefined]) {
+      expect(help).toContain('SKILL.md');
+      expect(help).toContain('**/SKILL.md');
+      expect(help).toMatch(/SKILL\.md .*\*\*\/SKILL\.md/);
+      if (name === 'list_directory') expect(help).toContain('recursive');
+    }
+  },
+);
+
+it('projects the scan before mapping and clipping while keeping both delivery paths intact', async () => {
+  const result = {
+    matches: [{ path: 'one', line: 1, content: 'observed text', omittedBytes: 0 }],
+    stats: {
+      ...stats,
+      filesScanned: 3,
+      matchingLines: 1,
+      matchingFiles: 1,
+      textFilesSearched: 1,
+      incomplete: true,
+      skippedHardLink: 1,
+      skippedBinary: 1,
+    },
+  };
+  const searchFiles = vi.fn<NonNullable<FsCapability['searchFiles']>>(() =>
+    Promise.resolve(result),
+  );
+  const registry = createToolRegistry({
+    tools: BUILTIN_TOOLS,
+    host: { fs: filesystem({ searchFiles }) },
+  });
+  const call = {
+    type: 'tool_call' as const,
+    name: 'search_files',
+    id: 's',
+    args: { pattern: 'observed', glob: '*.ts' },
+  };
+  const config = context({
+    config: { outputMapping: { selected: 'matches' } },
+    limits: { maxBytes: 40, maxLines: 1 },
+  });
+  const withoutObserver = await registry.dispatch(call, config);
+  let live: string | undefined;
+  const observed = await registry.dispatch(call, {
+    ...config,
+    onToolLiveEvent: (event) => {
+      if (event.phase === 'completed') live = event.summary;
+    },
+  });
+  expect(searchFiles).toHaveBeenCalledTimes(2);
+  expect(observed).toEqual(withoutObserver);
+  expect(observed.truncated).toBe(true);
+  expect(observed.output).toEqual({ selected: result.matches });
+  expect(live).toContain('Partial scan');
+  expect(live).toContain('Candidates 3');
+  expect(live).toContain('Hard links skipped 1');
+  expect(live).toContain('shortened');
+  expect(live).not.toMatch(/observed|\*\.ts|total|Stopped/);
+});
+
+it('omits unmeasured counters and does not copy a host hint into live details', async () => {
+  const registry = createToolRegistry({
+    tools: BUILTIN_TOOLS,
+    host: {
+      fs: filesystem({
+        searchFiles: () => Promise.resolve({ matches: [], stats, scopeHint: 'host free text' }),
+      }),
+    },
+  });
+  let live: string | undefined;
+  await registry.dispatch(
+    { type: 'tool_call', id: 's', name: 'search_files', args: { pattern: 'missing' } },
+    context({
+      onToolLiveEvent: (event) => {
+        if (event.phase === 'completed') live = event.summary;
+      },
+    }),
+  );
+  expect(live).toContain('No glob filter');
+  expect(live).toContain('Candidates 1');
+  expect(live).not.toMatch(/host free text|Text files fully searched|Distinct files/);
+});

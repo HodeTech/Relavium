@@ -19,6 +19,7 @@ export const APPROVAL_WHY = {
   reviewer_abstained: 'reviewer was not sure',
   kind_paused_by_edit: 'a file edit paused your verify grant',
   mode_accept_edits: 'accept-edits applies file edits only',
+  protected_local: 'Protected requires approval for direct access',
   mode_ask: 'ask mode asks before every action',
   plan_web: 'plan asks before each Web request',
   auto_web: 'auto flagged this Web request for review',

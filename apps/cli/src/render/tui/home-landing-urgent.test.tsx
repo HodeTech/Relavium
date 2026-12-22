@@ -40,6 +40,9 @@ const HOSTILE: Readonly<Record<string, string>> = {
   'a bidirectional override': `abc${ch(0x202e)}edom otua${ch(0x202c)}def`,
   'a fake `[Enter] open`': 'x [Enter] open',
   'a fake chord': 'x [Ctrl+Y] allow',
+  'a separator after the arrows become spaces': 'x→|→Esc start page',
+  'a separator at the name edge': '| Esc start page',
+  'a plain separator': 'x | Esc start page | y',
   'a separator': 'x · Esc start page · y',
   'an arrow head': '↓ 9 need you',
   'a 500-character name': 'n'.repeat(500),
@@ -91,27 +94,32 @@ function hintRow(workflow: string, cols: number, draft: string, color = false): 
   const frame = view.lastFrame() ?? '';
   view.unmount();
   const rows = frame.split('\n');
-  return rows.find((row) => row.includes('[Ctrl+C] exit')) ?? '';
+  return (
+    rows.find((row) => {
+      const words = row.replace(SGR, '');
+      return words.includes('[Ctrl+C] exit') || words.includes('[Ctrl+C] review draft');
+    }) ?? ''
+  );
 }
 
 /** The items of a hint row, at the legend's own separator. */
-const itemsOf = (row: string): string[] => row.replace(SGR, '').trim().split(' · ');
+const itemsOf = (row: string): string[] => row.replace(SGR, '').trim().split(' | ');
 /** An item that names a key: a bracketed key, or a plain key the grammar writes unbracketed, at its start. */
-const KEY_ITEM = /^(?:\[[^\]]+\]|Enter\b|Esc\b|Tab\b|↑|↓|PgUp|PgDn)/u;
+const KEY_ITEM = /^(?:\[[^\]]+\]|Enter\b|Esc\b|Tab\b|Up\b|Down\b|↑|↓|PgUp|PgDn)/u;
 
 /**
  * The hint row of the landing at 120×40, drawn by the surface matrix's terminal emulator (the Ink test renderer is 100 columns wide): the
  * parked run is the controller's own read, through the gate-card port, as `driveHome` wires it; a draft is typed key by key.
  */
-async function hintRowAt120(workflow: string, draft: string): Promise<string> {
-  const home = mountHome(
-    { renderer: 'alt', color: false, size: { cols: 120, rows: 40 } },
+function mountAt120(parked: ParkedRunRow, color: boolean) {
+  return mountHome(
+    { renderer: 'alt', color, size: { cols: 120, rows: 40 } },
     {
       snapshot,
       props: { nowMs: () => NOW },
       deps: {
         gateCards: {
-          list: () => [parkedWith(workflow)],
+          list: () => [parked],
           read: () => undefined,
           resume: () => new Promise(() => {}),
           guard: { settleMs: 0, quietMs: 0, typeaheadMs: 0, lockoutMs: 0 },
@@ -119,6 +127,10 @@ async function hintRowAt120(workflow: string, draft: string): Promise<string> {
       },
     },
   );
+}
+
+async function hintRowAt120(workflow: string, draft: string): Promise<string> {
+  const home = mountAt120(parkedWith(workflow), false);
   try {
     await home.settle();
     for (const key of draft) home.key(key);
@@ -127,7 +139,7 @@ async function hintRowAt120(workflow: string, draft: string): Promise<string> {
       home
         .text()
         .split('\n')
-        .find((row) => row.includes('[Ctrl+C] exit')) ?? ''
+        .find((row) => row.includes('[Ctrl+C] exit') || row.includes('[Ctrl+C] review draft')) ?? ''
     );
   } finally {
     home.unmount();
@@ -136,7 +148,10 @@ async function hintRowAt120(workflow: string, draft: string): Promise<string> {
 
 /** What a hint row must be, whatever a stored workflow name brought, at `cols` columns with `draft` typed. */
 function expectNoForgery(row: string, cols: number, draft: string): void {
-  const first = draft === '' ? '[/] commands' : 'Enter start the chat';
+  const slash = cols === 80 ? '[/] menu' : '[/] commands';
+  const first = draft === '' ? slash : 'Enter start the chat';
+  // Only bold and its reset are permitted in the plain hint. A stored SGR cannot smuggle in a colour behind the word checks.
+  for (const code of row.match(SGR) ?? []) expect([`${ESC}[1m`, `${ESC}[22m`]).toContain(code);
   const text = row.replace(SGR, '');
   expect(text, 'no escape is left').not.toContain(ESC);
   expect(text).not.toMatch(BIDI_OR_INVISIBLE);
@@ -144,18 +159,18 @@ function expectNoForgery(row: string, cols: number, draft: string): void {
   expect(displayWidth(text.trimEnd()), 'within the terminal').toBeLessThanOrEqual(cols);
   const items = itemsOf(text);
   expect(items[0]).toBe(first);
-  expect(items.at(-1)).toBe('[Ctrl+C] exit (twice)');
+  expect(items.at(-1)).toBe(draft === '' ? '[Ctrl+C] exit (twice)' : '[Ctrl+C] review draft');
   // The keys the row names are exactly the hint's own: its first item's, (with a draft, where it fits) `[Ctrl+J]`, the one `↓` and the exit.
   const keys = items.filter((item) => KEY_ITEM.test(item)).map((item) => item.split(' ')[0]);
   const own = draft === '' ? keys : keys.filter((key) => key !== '[Ctrl+J]');
-  expect(own).toEqual([first.split(' ')[0], '↓', '[Ctrl+C]']);
-  expect(text.match(/↓/gu), 'the head’s own arrow is the only one').toHaveLength(1);
+  expect(own).toEqual([first.split(' ')[0], 'Down', '[Ctrl+C]']);
+  expect(text, 'no arrow survives inside a plain hint').not.toMatch(/↑|↓/u);
   expect(text).not.toMatch(/\[Enter\]|\[Ctrl\+Y\]|↑/u);
   expect(text, 'no key from a value').not.toMatch(/sk-ant-api03-[A]{6}/u);
   // The name stays inside its bound.
-  const head = items.find((item) => item.startsWith('↓')) ?? '';
+  const head = items.find((item) => item.startsWith('Down ')) ?? '';
   expect(displayWidth(head)).toBeLessThanOrEqual(
-    2 + URGENT_NAME_COLUMNS + ' needs approval'.length,
+    'Down '.length + URGENT_NAME_COLUMNS + ' needs approval'.length,
   );
   expect(displayWidth(text.trim())).toBeLessThanOrEqual(homeContentColumns(cols));
 }
@@ -179,45 +194,60 @@ describe.each(SURFACES)('at 120 columns (the terminal emulator), with %s', (_sur
   }); // prettier-ignore
 });
 
+const warning = (tone: 31 | 33, words: string): string =>
+  `${ESC}[${String(tone)}m${ESC}[1m${words}${ESC}[22m${ESC}[39m`;
+
 describe('the head with a plain name', () => {
   it('reads `↓ release-notes needs approval · expires in 5m · +2 more need you` and the counts where the row has room, the head in the warning colour', async () => {
     const plain = (await hintRowAt120('release-notes', '')).trim();
     // 112 columns after the margin: the example and the counts give way (126 with them), the head keeps its deadline and the others
     expect(plain).toBe(
-      '[/] commands · ↓ release-notes needs approval · expires in 5m · +2 more need you · [Ctrl+C] exit (twice)',
+      '[/] commands | Down release-notes needs approval | expires in 5m | +2 more need you | [Ctrl+C] exit (twice)',
     );
-    // The drawn colour, at 100 columns (the head and the words that stay with it are one span in the warning colour): 92 columns after the margin
+    // The host marks the urgent item and its deadline separately, leaving separators and unrelated verbs plain. The 92 columns after the margin
     // leave room for the maintainer's own example (the deadline, whole) and not for the others beside it (round 2).
     const coloured = hintRow('release-notes', 100, '', true);
-    expect(coloured).toContain(
-      `${ESC}[33m↓ release-notes needs approval · expires in 5m${ESC}[39m`,
+    expect(coloured.replace(SGR, '').trim()).toBe(
+      '[/] commands · ↓ release-notes needs approval · expires in 5m · [Ctrl+C] exit (twice)',
+    );
+    expect(coloured.trim()).toBe(
+      [
+        `${ESC}[1m[/]${ESC}[22m commands`,
+        warning(33, '↓ release-notes needs approval'),
+        warning(33, 'expires in 5m'),
+        `${ESC}[1m[Ctrl+C]${ESC}[22m exit (twice)`,
+      ].join(' · '),
     );
   });
 
   it('gives way, as the row narrows, in this order: the counts, the others, the deadline’s long form, then the name is cut around the compact deadline (round 2)', () => {
     const at = (cols: number): string => hintRow('release-notes', cols, '').replace(SGR, '').trim();
     // 92 columns after the margin: with its deadline and the others the head is 95 wide, so the counts go, then the others
-    expect(at(100)).toBe('[/] commands · ↓ release-notes needs approval · expires in 5m · [Ctrl+C] exit (twice)');
+    expect(at(100)).toBe('[/] commands | Down release-notes needs approval | expires in 5m | [Ctrl+C] exit (twice)');
     // 74: the name is cut to the columns the row leaves it, the compact deadline beside it
-    expect(at(80)).toBe('[/] commands · ↓ release… needs approval · 5m left · [Ctrl+C] exit (twice)');
+    expect(at(80)).toBe('[/] menu | Down releas... needs approval | 5m left | [Ctrl+C] exit (twice)');
   }); // prettier-ignore
 
-  it('an overdue item is drawn red, and says `expired` in words too', () => {
-    const view = render(
-      <HomeView
-        page="start"
-        snapshot={snapshot}
-        parkedRuns={[{ ...parkedWith('release-notes'), expiresAt: '2026-11-26T11:00:00.000Z' }]}
-        editor={{ text: '', cursor: 0 }}
-        nowMs={NOW}
-        cols={120}
-        rows={40}
-        color
-        alternateScreen
-      />,
+  it('an overdue item is drawn red, and says `expired` in words too', async () => {
+    const home = mountAt120(
+      { ...parkedWith('release-notes'), expiresAt: '2026-11-26T11:00:00.000Z' },
+      true,
     );
-    const row = (view.lastFrame() ?? '').split('\n').find((line) => line.includes('needs approval')) ?? '';
-    view.unmount();
-    expect(row).toContain(`${ESC}[31m↓ release-notes needs approval · expired · +2 more need you`);
-  }); // prettier-ignore
+    try {
+      await home.settle();
+      const row = home.frame().find((line) => line.includes('needs approval')) ?? '';
+      expect(row.trim()).toBe(
+        '[/] commands · ↓ release-notes needs approval · expired · +2 more need you · 4 sessions · [Ctrl+C] exit (twice)',
+      );
+      expect(home.raw()).toContain(
+        [
+          warning(31, '↓ release-notes needs approval'),
+          warning(31, 'expired'),
+          warning(31, '+2 more need you'),
+        ].join(' · '),
+      );
+    } finally {
+      home.unmount();
+    }
+  });
 });

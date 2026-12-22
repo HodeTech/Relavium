@@ -1,3 +1,6 @@
+import { classified, propagateFailure } from '../diagnostics/source.js';
+import { shellTable } from '../render/shell-table.js';
+import { interactiveReport } from '../process/terminal-display.js';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { createModelDiagnosticStore, openReadOnlyClient } from '@relavium/db';
@@ -89,10 +92,13 @@ export function providerChecksCommand(input: CommandInput, ctx: DispatchContext)
   try {
     history = readPage(ctx, page);
   } catch (error) {
+    classified('storage_failed', error);
     if (error instanceof CliError) throw error;
-    throw new CliError(
-      'invalid_invocation',
-      'Cannot read model checks. Open Home to check the local history before trying again.',
+    throw propagateFailure(
+      new CliError(
+        'invalid_invocation',
+        'Cannot read model checks. Open Home to check the local history before trying again.',
+      ),
     );
   }
   const { rows, more } = history;
@@ -106,13 +112,32 @@ export function providerChecksCommand(input: CommandInput, ctx: DispatchContext)
           ? 'No model checks recorded. Saving a key runs no test.\n'
           : 'No checks on this page. Try --page 1.\n',
       );
+    const table = interactiveReport(ctx.io)
+      ? shellTable(ctx.io, [
+          ['Model', 24],
+          ['Check', 16],
+          ['Started', 24],
+          ['Binding', 8],
+        ])
+      : undefined;
     for (const row of rows) {
       const date = new Date(row.startedAt).toJSON() ?? 'Unknown date';
-      ctx.io.writeOut(
-        sanitizeUntrustedInline(
-          `${date} · ${row.operation} · ${row.provider}/${row.model} · route ${row.routeKey.slice(0, 12)} · binding ${row.bindingRevision}`,
-        ) + '\n',
-      );
+      if (table) {
+        table([
+          sanitizeUntrustedInline(row.provider + '/' + row.model),
+          row.operation,
+          date,
+          String(row.bindingRevision),
+        ]);
+        ctx.io.writeOut(
+          '    Route fingerprint ' + sanitizeUntrustedInline(row.routeKey.slice(0, 12)) + '\n',
+        );
+      } else
+        ctx.io.writeOut(
+          sanitizeUntrustedInline(
+            `${date} · ${row.operation} · ${row.provider}/${row.model} · route ${row.routeKey.slice(0, 12)} · binding ${row.bindingRevision}`,
+          ) + '\n',
+        );
       ctx.io.writeOut('  ' + sanitizeUntrustedInline(diagnosticSummary(row)) + '\n');
     }
     if (rows.some(({ status }) => status === 'pending' || status === 'unknown'))

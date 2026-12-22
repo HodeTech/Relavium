@@ -684,6 +684,47 @@ Unknown outcomes retain their exposure, and a call that proves it never
 dispatched releases its reservation. See the [database
 schema](database-schema.md) for the durable fields.
 
+[ADR-0257](../../decisions/0257-bound-local-chat-requests-and-wait-for-route-capacity.md)
+separates the token estimate from the transport limit for an operator-defined
+OpenAI Chat deployment on keyless loopback. It must declare local execution
+and use a verified non-metered operator price, without an unpriced grant.
+Estimate the current request including tool definitions and history. Reserve
+space for the effective output allowance within the tighter of declared and
+account context limits. When the deployment declares an output maximum
+and the request omits a cap, use at most 4,096 tokens and half the effective
+window, respecting any tighter model or account limit. Quote and send the
+same allowance. Cap the serialized body at four bytes per input token
+of that context, up to 8 MiB. This estimate cannot guarantee a particular
+tokenization. Check reported input and output separately and enforce the
+shared window on their sum and on any reported total. Charged,
+unpriced and catalog connections retain their existing byte checks.
+
+For governed generation the physical concurrency ceiling is eight per
+provider and route in this process, or the smaller configured limit. Up to
+16 requests may wait in order. Waiting consumes the original deadline and
+does not extend a quote. Cancellation removes a waiter. Recheck the route
+after admission and before dispatch. Actual transport work retains its slot
+through disposal. Discovery and probes do not join the queue.
+
+[ADR-0246](../../decisions/0246-reserve-answer-space-on-the-reviewed-savant-connection.md)
+sets one deployment preference. For the reviewed personal Savant 1.4
+connection, prefer 16,384 when the context exceeds that amount and the
+request omits an allowance. Keep the 4,096 default in narrower windows.
+Respect explicit limits and tighter account bounds. Apply the effective
+output allowance while retaining the approved input ceiling for the
+reservation. A larger allowance can increase the charge. Lower
+`max_tokens` to keep the request small.
+
+The exact direct route shares up to four million tokens between input
+and output. The [binding check](../../../apps/cli/src/providers/shared-output-window.ts)
+also applies the fit check without the preference. First compare the
+estimated input with the window left by output. Then check the serialized
+body's UTF-8 byte length and the actual output allowance before transport.
+The conservative estimate may reject a prompt the tokenizer could fit.
+An oversized receipt or conflicting usage leaves settlement uncertain.
+Cache and reasoning subsets count once. The policy introduces no
+catalog field, new probe or model-wide output maximum.
+
 The portable text transport bounds the serialized request before DNS and
 credentials. It sends the explicit output cap or a qualified model limit.
 A receipt outside the admitted bounds remains uncertain, and the chain

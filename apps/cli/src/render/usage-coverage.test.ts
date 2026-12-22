@@ -62,9 +62,10 @@ describe('usage coverage across live and persisted cost projections', () => {
         }),
       );
     apply({ type: 'cost:coverage_started', basis: 'complete' });
-    expect(formatCostShort(0, store.getSnapshot().state.usageCoverage)).toBe('free');
+    expect(formatCostShort(0, store.getSnapshot().state.usageCoverage)).toBe('Est. $0.0000');
     apply({ type: 'cost:usage_pending', nodeId: 'worker', model: 'model', invocation });
-    expect(store.summaryText()).toContain('$0.0000 known; 1 usage pending');
+    expect(store.summaryText()).toContain('1 usage pending');
+    expect(store.summaryText()).not.toContain('$0.0000');
     apply({
       type: 'cost:usage_disposition',
       nodeId: 'worker',

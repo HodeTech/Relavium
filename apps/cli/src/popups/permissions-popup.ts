@@ -1,3 +1,5 @@
+import { optionalIsolation, isolationSummary } from '../engine/tool-host/confinement/isolation.js';
+import { scrubbedCommandDisplay } from '@relavium/core';
 /**
  * The `/permissions` popup in a chat ([ADR-0137](../../../../docs/decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md)
  * §2, [ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §3, §10; MVP-11 step 5c,
@@ -31,6 +33,7 @@ import {
   type ReviewerFacts,
 } from '../chat/reviewer-surfaces.js';
 import {
+  HOME_ACCESS_WITHDRAWN,
   qualifiedNodeTestCommand,
   unavailableDetail,
   type ConfinementState,
@@ -196,6 +199,16 @@ function sentence(prefix: string, text: string): PopupListRow[] {
 }
 
 function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
+  const rows = state && optionalIsolation(state) ? [] : profileRows(state);
+  return state?.commandIsolation
+    ? [
+        section('command-isolation', 'Command isolation'),
+        ...sentence('isolation-summary', isolationSummary(state)),
+        ...rows,
+      ]
+    : rows;
+}
+function profileRows(state: ConfinementState | undefined): PopupListRow[] {
   if (state === undefined) return [];
   switch (state.kind) {
     case 'active': {
@@ -224,24 +237,35 @@ function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
           : []),
       ];
     }
-    case 'unavailable':
+    case 'unavailable': {
+      const requiredEffect = () => {
+        if (state.homeAccessWithdrawn) return HOME_ACCESS_WITHDRAWN + ' ';
+        if (state.currentProjectRequired === true) return 'Eligible Auto commands stop. ';
+        return '';
+      };
       return [
         section('confinement', 'Confinement · unavailable'),
         ...sentence(
           'confinement-body',
-          `Not confined: ${unavailableDetail(state)}. ${state.currentProjectRequired === true ? 'Eligible Auto commands stop. ' : ''}/doctor has the details.`,
+          `Not confined: ${unavailableDetail(state)}. ${requiredEffect()}/doctor has the details.`,
         ),
       ];
-    case 'off':
+    }
+
+    case 'off': {
+      const disabledEffect = () => {
+        if (state.homeAccessWithdrawn) return HOME_ACCESS_WITHDRAWN;
+        if (state.currentProjectRequired === true)
+          return 'Turned off in your settings. Eligible Auto commands stop under the project grant.';
+        if (state.commandIsolation && state.commandIsolation !== 'standard')
+          return 'Node isolation is off. Required tests stop.';
+        return 'Turned off in your settings. Commands run unconfined.';
+      };
       return [
         section('confinement', 'Confinement · off'),
-        ...sentence(
-          'confinement-body',
-          state.currentProjectRequired === true
-            ? 'Turned off in your settings. Eligible Auto commands stop under the project grant.'
-            : 'Turned off in your settings. Commands run unconfined.',
-        ),
+        ...sentence('confinement-body', disabledEffect()),
       ];
+    }
   }
 }
 
@@ -345,6 +369,7 @@ export function recentDecisionsContent(
   const lines = [
     `${decisions.rows.length} of ${decisions.total} decisions · newest first`,
     'Command text is never stored here.',
+    ...(decisions.dropped ? ['Some approval decisions could not be recorded.'] : []),
   ];
   for (const record of decisions.rows) {
     const label =
@@ -394,10 +419,14 @@ export function permissionsContent(
   const protection = [...confinementRows(confinement), ...reviewerRows(snapshot.reviewer)];
   if (
     entries.length === 0 &&
+    !snapshot.decisions?.unavailable &&
     (snapshot.decisions?.rows.length ?? 0) === 0 &&
     (snapshot.decisions?.dropped ?? 0) === 0
   ) {
-    const next = emptyNextText(mode);
+    const next =
+      mode === 'auto' && confinement?.commandIsolation === 'protected'
+        ? 'Review local commands on their cards. Eligible exact approvals can last this chat.'
+        : emptyNextText(mode);
     if (protection.length === 0) return { kind: 'empty', what: EMPTY_SESSION_TEXT, next };
     return {
       kind: 'report',
@@ -405,7 +434,10 @@ export function permissionsContent(
     };
   }
   const rows = [
-    ...sentence('note', `${mode} mode · ${grantNote(mode)}`),
+    ...sentence(
+      'note',
+      `${mode} mode · ${mode === 'auto' && confinement?.commandIsolation === 'protected' ? 'Local commands require explicit approval.' : grantNote(mode)}`,
+    ),
     ...(autoAccepted === undefined ? [] : sentence('auto-risks', autoRisksLine(autoAccepted))),
     ...sentence('lifetime', 'Session approvals end on /clear, a model change or resume.'),
     ...protection,
@@ -413,6 +445,9 @@ export function permissionsContent(
     section('blank-session', ''),
     ...sessionRows(snapshot, entries),
     ...sessionGrantRows(entries),
+    ...(snapshot.decisions?.unavailable
+      ? sentence('decision-unavailable', 'Approval history could not be read.')
+      : []),
     ...(snapshot.decisions?.dropped
       ? sentence('decision-failure', 'Some approval decisions could not be recorded.')
       : []),
@@ -542,7 +577,54 @@ export function withdrawLineContent(entry: PermissionEntry): PopupContent {
   };
 }
 
-/** The popup's spec: the lists, and the withdrawal's line reached from them (`rail: 'path'`: the lists alone draw no rail). */
+/** Scrub the complete command before cutting. Withdrawal still targets the exact reviewed argv and generation. */
+function approvalLines(text: string): string[] {
+  const wrap = (part: string) =>
+    wrapPopupText(part, POPUP_TEXT_COLUMNS - 2).map((line) => '  ' + line);
+  const chars = Array.from(text);
+  if (chars.length <= 512) return wrap(text);
+  const head = 192;
+  const tail = 128;
+  return [
+    ...wrap(chars.slice(0, head).join('')),
+    '  … ' + String(chars.length - head - tail) + ' characters omitted …',
+    ...wrap(chars.slice(-tail).join('')),
+  ];
+}
+
+export function permissionReview(
+  entry: PermissionEntry,
+  snapshot: PermissionsSnapshot,
+): Extract<PopupContent, { kind: 'report' }> {
+  const text =
+    entry.kind === 'session'
+      ? permissionText(scrubbedCommandDisplay(entry.row.argv))
+      : entryText(entry);
+  const withdrawalImpact = () => {
+    if (entry.kind === 'kind-grant') {
+      if (entry.row.state === 'paused') return 'This kind is paused. Exact approvals still apply.';
+      return 'Other exact approvals still apply.';
+    }
+    if (entry.kind === 'session' && snapshot.kindGrant) {
+      if (snapshot.kindGrant.state === 'paused') return 'The verify kind remains paused.';
+      return 'The verify kind can still cover a matching command.';
+    }
+    return WITHDRAW_EFFECT[entry.kind];
+  };
+  const impact = withdrawalImpact();
+  return {
+    kind: 'report',
+    page: true,
+    lines: [
+      WITHDRAW_QUESTION[entry.kind],
+      ...approvalLines(text),
+      impact,
+      'This chat loses this approval.',
+      'Other permissions and Auto rules still apply.',
+    ],
+  };
+}
+
 export function permissionsSpec(
   origin: PopupOrigin,
   content: PopupContent,

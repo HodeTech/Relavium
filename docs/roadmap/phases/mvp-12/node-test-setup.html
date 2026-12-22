@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-YtQK1Z1g8hMR2DWFM/Pv5VOUGHm0MEXaxPCLaURWbCM='; base-uri 'none'; form-action 'none'">
+    <title>Relavium · Node for isolated Auto tests</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #10131a;
+        --surface: #171b24;
+        --fg: #e4e8ef;
+        --secondary: #adb9ca;
+        --line: #364352;
+        --select: #293747;
+        --accent: #99d8e4;
+        --attention: #f2d299;
+        --good: #a8debc;
+      }
+      * { box-sizing: border-box }
+      body {
+        margin: 0 auto;
+        width: min(100% - 36px, 920px);
+        padding-block: clamp(20px, 5vh, 68px);
+        font: 16px/1.55 system-ui, sans-serif;
+        color: var(--fg);
+        background: var(--bg);
+      }
+      h1 { letter-spacing: -.035em; font-size: clamp(24px, 4vw, 34px); line-height: 1.2; margin: 6px 0 8px }
+      header p, footer { color: var(--secondary); font-size: 14px; margin: 0 }
+      header b { font-size: 12px; letter-spacing: .15em; text-transform: uppercase; color: var(--accent) }
+      nav { display: flex; flex-wrap: wrap; gap: 5px; margin: 22px 0 12px }
+      nav a {
+        font-size: 13px; font-weight: 540; border: 1px solid var(--line);
+        border-radius: 5px; padding: 6px 11px; color: var(--secondary);
+      }
+      a { text-decoration: none; color: var(--accent) }
+      a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+      a:hover { text-decoration: underline }
+      nav a:first-child { color: var(--fg) }
+      nav a:hover { background: var(--select); text-decoration: none }
+      main {
+        padding: 22px clamp(14px, 3vw, 36px);
+        font: 16px/1.45 "SFMono-Regular", Menlo, Consolas, monospace;
+        background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+        overflow-wrap: anywhere;
+      }
+      .terminal { margin: auto; max-width: 80ch }
+      .brand { color: var(--accent); font-weight: bold; letter-spacing: .4em; font-size: 15px }
+      .home { color: var(--secondary); margin-bottom: 1em }
+      section { display: none; padding: 0 1ch; max-width: 68ch; margin: auto; scroll-margin-top: 9rem }
+      section:focus { outline: 0 }
+      section:target, .terminal:not(:has(section:target)) #doctor { display: block }
+      h2 {
+        font: inherit; font-weight: bold; display: flex; align-items: center;
+        gap: 1ch; flex-wrap: wrap; margin: 0 0 .25em;
+      }
+      h2::before, h2 i { height: 1px; background: var(--secondary); opacity: .62 }
+      h2::before { content: ""; width: 1ch }
+      h2 i { flex: 1 }
+      h2 span, .rail, .sub, .legend { font-weight: 400; color: var(--secondary) }
+      .rail { margin-bottom: 1em }
+      h3 { font: inherit; font-weight: bold; margin: .95em 0 .25em }
+      p { margin: .3em 0 .8em }
+      .warn { color: var(--attention) }
+      .ok { color: var(--good) }
+      strong { color: var(--accent) }
+      .item {
+        display: flex; flex-wrap: wrap; gap: 0 2ch; justify-content: space-between;
+        margin: 0 -1ch; padding: .12em 1ch; color: var(--fg);
+      }
+      .item span { color: var(--secondary) }
+      .item .warn { color: var(--attention) }
+      .item:hover, .item:focus-visible, .chosen { background: var(--select); text-decoration: none }
+      .item:hover, .chosen { color: var(--accent) }
+      .facts { margin-top: .8em; display: grid; grid-template-columns: 12ch minmax(0,1fr); gap: 2px 1ch }
+      .facts span { color: var(--secondary) }
+      .legend {
+        display: flex; flex-wrap: wrap; gap: .45em 2ch; margin-top: 1.2em;
+        padding: .45em 0; border-bottom: 1px solid var(--line);
+      }
+      .legend a { color: var(--fg) }
+      .legend a:first-child { color: var(--accent); font-weight: 700 }
+      .legend kbd { font: inherit; font-weight: 700 }
+      .legend .muted { color: var(--secondary) }
+      footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; margin-top: 15px }
+      footer a { text-decoration: underline }
+      @media (max-width: 660px) {
+        body { width: calc(100% - 22px) }
+        main { padding: 16px 10px; font-size: 14px }
+        .facts { grid-template-columns: 1fr }
+        .facts span { margin-top: 7px }
+        .item { padding-block: .4em }
+        .item span { width: 100%; padding-left: 2ch }
+        .legend { gap: 1em }
+        h2 span { width: 100% }
+        section { scroll-margin-top: 1em }
+      }
+      @media (forced-colors: active) { a { text-decoration: underline } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <b>Relavium &nbsp; / &nbsp; Design preview</b>
+      <h1>Node for isolated Auto tests</h1>
+      <p>Choose a scenario, then follow the highlighted actions. All files, checks and downloads are simulated.</p>
+    </header>
+    <nav aria-label="Start a scenario">
+      <a href="#doctor">Reported warning</a>
+      <a href="#local">Local match</a>
+      <a href="#offline">Offline</a>
+      <a href="#progress">Cancel download</a>
+      <a href="#unknown">Check incomplete</a>
+      <a href="#unsupported">Unsupported Mac</a>
+      <a href="#next">New chat needed</a>
+    </nav>
+    <main>
+      <div class="terminal">
+        <div class="brand">RELAVIUM</div>
+        <div class="home">This folder · Atlas</div>
+
+        <section id="doctor" tabindex="-1" aria-label="Doctor warning">
+          <h2>/doctor <i></i><span>from Home · step 2 of 2</span></h2>
+          <div class="rail">✓ Checks &nbsp; <strong>› Detail</strong></div>
+          <h3 class="warn">! Auto can’t run isolated Node tests in this project</h3>
+          <p>This copy didn’t pass the official Node.js signature check.<br>
+          Chat still works. You can keep your current Node setup.</p>
+          <p>Check this Mac first. Nothing will be downloaded.</p>
+          <div class="legend">
+            <a href="#none"><kbd>Enter</kbd> find Node</a>
+            <a href="#closed"><kbd>[Ctrl+C]</kbd> close</a>
+            <a href="#checks"><kbd>Esc</kbd> back</a>
+          </div>
+        </section>
+
+        <section id="checks" tabindex="-1" aria-label="Doctor checks">
+          <h2>/doctor <i></i><span>from Home · step 1 of 2</span></h2>
+          <div class="rail"><strong>› Checks</strong> &nbsp; Detail</div>
+          <div class="ok">✓ Project access granted</div>
+          <a class="item chosen" href="#doctor">› Confinement <span class="warn">Node needs attention</span></a>
+          <div class="legend"><a href="#doctor">Enter details</a><a href="#closed">Esc close</a></div>
+        </section>
+
+        <section id="none" tabindex="-1" aria-label="Local search result">
+          <h2>Node for confined tests <i></i><span>from Home · step 1 of 3</span></h2>
+          <div class="rail"><strong>› Choose</strong> &nbsp; Review &nbsp; Result</div>
+          <p>No verified copy found in the locations checked.</p>
+          <div class="sub">Current · Relavium’s Node · Signature check failed</div>
+          <p class="sub">Required here · Node 22.24.0 or 22.23.1<br>
+          Your terminal will keep using its current Node.</p>
+          <a class="item chosen" href="#download">› Review download <span>nodejs.org · Apple silicon</span></a>
+          <a class="item" href="#file">Choose an existing file <span>Offline</span></a>
+          <a class="item" href="#retry">Check again</a>
+          <div class="legend"><a href="#download">Enter review</a><a href="#closed">[Ctrl+C] close</a><a href="#doctor">Esc back</a></div>
+        </section>
+
+        <section id="download" tabindex="-1" aria-label="Review download">
+          <h2>Download Node <i></i><span>from Home · step 1 of 3</span></h2>
+          <div class="rail"><strong>› Choose</strong> &nbsp; Review &nbsp; Result</div>
+          <h3>Keep a private copy for isolated tests?</h3>
+          <div class="facts">
+            <span>From</span>https://nodejs.org/dist/v22.24.0/node-v22.24.0-darwin-arm64.tar.gz
+            <span>For</span>Apple silicon · Node 22.24.0
+            <span>Size</span>50,034,294 bytes · up to 114 MB on disk
+            <span>Save to</span>/Users/demo/Library/Application Support/Relavium/Test Runtimes/22.24.0/arm64/node
+          </div>
+          <p>nodejs.org sees the request and your IP address.<br>
+          The download sends no project or chat content.</p>
+          <p class="sub">The copy stays here even if you skip project setup.<br>System Node and Homebrew stay unchanged.</p>
+          <div class="legend"><a href="#confirm-download">Enter continue</a><a href="#closed">[Ctrl+C] close</a><a href="#none">Esc back</a></div>
+        </section>
+
+        <section id="confirm-download" tabindex="-1" aria-label="Confirm download">
+          <h2>Confirm download <i></i><span>from Home · step 1 of 3</span></h2>
+          <div class="rail"><strong>› Choose</strong> &nbsp; Review &nbsp; Result</div>
+          <h3>Download Node 22.24.0 from nodejs.org?</h3>
+          <p>50,034,294 bytes · Apple silicon · Private copy for isolated tests</p>
+          <p class="sub">You’ll choose whether to use it in Atlas after verification.</p>
+          <div class="legend"><a href="#progress">[Ctrl+Y] download</a><a href="#closed">[Ctrl+C] close</a><a href="#download">Esc back</a></div>
+        </section>
+
+        <section id="progress" tabindex="-1" aria-label="Simulated download in progress">
+          <h2>Download Node <i></i><span>from Home · step 1 of 3</span></h2>
+          <div class="rail"><strong>› Choose</strong> &nbsp; Review &nbsp; Result</div>
+          <p>Downloading Node · 24%</p>
+          <p class="sub">Relavium will check the download before offering it for use.</p>
+          <div class="legend"><a href="#closed">[Ctrl+C] close</a><a href="#cancelled">Esc cancel</a></div>
+          <p class="sub">Preview only · <a href="#downloaded">Simulate completion</a> or <a href="#offline">connection loss</a></p>
+        </section>
+
+        <section id="cancelled" tabindex="-1" aria-label="Download cancelled">
+          <h2>Download Node <i></i><span>from Home · step 1 of 3</span></h2>
+          <div class="rail"><strong>› Choose</strong> &nbsp; Review &nbsp; Result</div>
+          <p>Download cancelled. Partial file removed.</p>
+          <p class="sub">Your project’s Node selection is unchanged.</p>
+          <div class="legend"><a href="#none">Esc back</a><a href="#closed">[Ctrl+C] close</a></div>
+        </section>
+
+        <section id="downloaded" tabindex="-1" aria-label="Review downloaded Node">
+          <h2>Node for confined tests <i></i><span>from Home · step 2 of 3</span></h2>
+          <div class="rail">✓ Choose &nbsp; <strong>› Review</strong> &nbsp; Result</div>
+          <h3 class="ok">✓ Verified private copy · Node 22.24.0</h3>
+          <p>Use this copy for isolated tests across this project’s chats?</p>
+          <div class="facts">
+            <span>Project</span>/Users/demo/Projects/Atlas
+            <span>Node</span>/Users/demo/Library/Application Support/Relavium/Test Runtimes/22.24.0/arm64/node
+            <span>Applies to</span>node --test --experimental-test-isolation=none
+          </div>
+          <p>Tests share one process. Pending tests or writes using the previous choice may stop.</p>
+          <p class="sub">Your shell and project access stay unchanged.</p>
+          <div class="legend"><a href="#confirm-project">Enter continue</a><a href="#closed-kept">[Ctrl+C] close</a><a href="#kept">Esc back</a></div>
+        </section>
+
+        <section id="confirm-project" tabindex="-1" aria-label="Confirm project choice">
+          <h2>Confirm Node for Atlas <i></i><span>from Home · step 2 of 3</span></h2>
+          <div class="rail">✓ Choose &nbsp; <strong>› Review</strong> &nbsp; Result</div>
+          <h3>Use Node 22.24.0 for isolated tests in this project?</h3>
+          <div class="facts">
+            <span>Project</span>/Users/demo/Projects/Atlas
+            <span>Node</span>/Users/demo/Library/Application Support/Relavium/Test Runtimes/22.24.0/arm64/node
+          </div>
+          <div class="legend"><a href="#ready">[Ctrl+Y] use for project</a><a href="#closed-kept">[Ctrl+C] close</a><a href="#downloaded">Esc back</a></div>
+        </section>
+
+        <section id="local" tabindex="-1" aria-label="Review verified local Node">
+          <h2>Node for confined tests <i></i><span>from Home · step 2 of 3</span></h2>
+          <div class="rail">✓ Choose &nbsp; <strong>› Review</strong> &nbsp; Result</div>
+          <h3 class="ok">✓ Found a verified copy on this Mac · Node 22.24.0</h3>
+          <p>Use this copy for isolated tests across this project’s chats?</p>
+          <div class="facts">
+            <span>Project</span>/Users/demo/Projects/Atlas
+            <span>Local Node</span>/Users/demo/.nvm/versions/node/v22.24.0/bin/node
+            <span>Applies to</span>node --test --experimental-test-isolation=none
+          </div>
+          <p>Tests share one process. Pending tests or writes using the previous choice may stop.</p>
+          <p class="sub">No download. Your shell and project access stay unchanged.</p>
+          <div class="legend"><a href="#confirm-local">Enter continue</a><a href="#closed">[Ctrl+C] close</a><a href="#options">Esc other options</a></div>
+        </section>
+
+        <section id="confirm-local" tabindex="-1" aria-label="Confirm project choice">
+          <h2>Confirm Node for Atlas <i></i><span>from Home · step 2 of 3</span></h2>
+          <div class="rail">✓ Choose &nbsp; <strong>› Review</strong> &nbsp; Result</div>
+          <h3>Use Node 22.24.0 for isolated tests in this project?</h3>
+          <div class="facts">
+            <span>Project</span>/Users/demo/Projects/Atlas
+            <span>Node</span>/Users/demo/.nvm/versions/node/v22.24.0/bin/node
+          </div>
+          <div class="legend"><a href="#ready">[Ctrl+Y] use for project</a><a href="#closed">[Ctrl+C] close</a><a href="#local">Esc back</a></div>
+        </section>
+
+        <section id="options" tabindex="-1" aria-label="Choose a local copy">
+          <h2>Node for confined tests <i></i><span>from Home · step 1 of 3</span></h2>
+          <div class="rail"><strong>› Choose</strong> &nbsp; Review &nbsp; Result</div>
+          <p class="warn">Current · Signature check failed</p>
+          <a class="item chosen" href="#local">› Node 22.24.0 · nvm <span>Verified</span></a>
+          <a class="item" href="#doctor-found">Keep current choice <span>Tests unavailable</span></a>
+          <div class="legend"><a href="#local">Enter review</a><a href="#closed">[Ctrl+C] close</a><a href="#doctor-found">Esc back</a></div>
+        </section>
+
+        <section id="doctor-found" tabindex="-1" aria-label="Doctor warning">
+          <h2>/doctor <i></i><span>from Home · step 2 of 2</span></h2>
+          <div class="rail">✓ Checks &nbsp; <strong>› Detail</strong></div>
+          <h3 class="warn">! Auto can’t run isolated Node tests in this project</h3>
+          <p>This copy didn’t pass the official Node.js signature check.<br>
+          Chat still works. You can keep your current Node setup.</p>
+          <p>Review the compatible copy found on this Mac.</p>
+          <div class="legend">
+            <a href="#local"><kbd>Enter</kbd> review copy</a>
+            <a href="#closed"><kbd>[Ctrl+C]</kbd> close</a>
+            <a href="#checks-found"><kbd>Esc</kbd> back</a>
+          </div>
+        </section>
+
+        <section id="checks-found" tabindex="-1" aria-label="Doctor checks">
+          <h2>/doctor <i></i><span>from Home · step 1 of 2</span></h2>
+          <div class="rail"><strong>› Checks</strong> &nbsp; Detail</div>
+          <div class="ok">✓ Project access granted</div>
+          <a class="item chosen" href="#doctor-found">› Confinement <span class="warn">Node needs attention</span></a>
+          <div class="legend"><a href="#doctor-found">Enter details</a><a href="#closed">Esc close</a></div>
+        </section>
+
+        <section id="offline" tabindex="-1" aria-label="Download failed offline">
+          <h2>Node for confined tests <i></i><span>from Home · step 1 of 3</span></h2>
+          <div class="rail"><strong>› Choose</strong> &nbsp; Review &nbsp; Result</div>
+          <h3 class="warn">! Couldn’t reach nodejs.org</h3>
+          <p>The previous choice is unchanged. You can use an official copy already on this Mac or try again when you’re online.</p>
+          <a class="item chosen" href="#none">› Back to local options</a>
+          <a class="item" href="#download">Review download again</a>
+          <div class="legend"><a href="#none">Enter options</a><a href="#closed">[Ctrl+C] close</a><a href="#none">Esc back</a></div>
+        </section>
+
+        <section id="file" tabindex="-1" aria-label="Example file selection">
+          <h2>Choose a Node file <i></i><span>from Home · step 1 of 3</span></h2>
+          <div class="rail"><strong>› Choose</strong> &nbsp; Review &nbsp; Result</div>
+          <p>Choose the Node executable outside this project.<br>
+          Relavium checks the file before offering it for use.</p>
+          <div class="sub">Example selection</div>
+          <a class="item chosen" href="#manual">› /Users/demo/Tools/node-22/bin/node</a>
+          <div class="legend"><a href="#manual">Enter check file</a><a href="#closed">[Ctrl+C] close</a><a href="#none">Esc back</a></div>
+        </section>
+
+        <section id="manual" tabindex="-1" aria-label="Review verified local Node">
+          <h2>Node for confined tests <i></i><span>from Home · step 2 of 3</span></h2>
+          <div class="rail">✓ Choose &nbsp; <strong>› Review</strong> &nbsp; Result</div>
+          <h3 class="ok">✓ Selected file verified · Node 22.24.0</h3>
+          <p>Use this copy for isolated tests across this project’s chats?</p>
+          <div class="facts">
+            <span>Project</span>/Users/demo/Projects/Atlas
+            <span>Chosen file</span>/Users/demo/Tools/node-22/bin/node
+            <span>Applies to</span>node --test --experimental-test-isolation=none
+          </div>
+          <p>Tests share one process. Pending tests or writes using the previous choice may stop.</p>
+          <p class="sub">No download. Your shell and project access stay unchanged.</p>
+          <div class="legend"><a href="#confirm-manual">Enter continue</a><a href="#closed">[Ctrl+C] close</a><a href="#file">Esc back</a></div>
+        </section>
+
+        <section id="confirm-manual" tabindex="-1" aria-label="Confirm project choice">
+          <h2>Confirm Node for Atlas <i></i><span>from Home · step 2 of 3</span></h2>
+          <div class="rail">✓ Choose &nbsp; <strong>› Review</strong> &nbsp; Result</div>
+          <h3>Use Node 22.24.0 for isolated tests in this project?</h3>
+          <div class="facts">
+            <span>Project</span>/Users/demo/Projects/Atlas
+            <span>Node</span>/Users/demo/Tools/node-22/bin/node
+          </div>
+          <div class="legend"><a href="#ready">[Ctrl+Y] use for project</a><a href="#closed">[Ctrl+C] close</a><a href="#manual">Esc back</a></div>
+        </section>
+
+        <section id="retry" tabindex="-1" aria-label="Repeat local check">
+          <h2>Node for confined tests <i></i><span>from Home · step 1 of 3</span></h2>
+          <div class="rail"><strong>› Choose</strong> &nbsp; Review &nbsp; Result</div>
+          <h3>Checked this Mac again</h3>
+          <p>No verified copy found in the locations checked.<br>
+          You can keep chatting without setting up isolated tests.</p>
+          <div class="legend"><a href="#none">Enter options</a><a href="#closed">[Ctrl+C] close</a><a href="#none">Esc back</a></div>
+        </section>
+
+        <section id="kept" tabindex="-1" aria-label="Cancelled project selection">
+          <h2>Node for confined tests <i></i><span>from Home · step 1 of 3</span></h2>
+          <div class="rail"><strong>› Choose</strong> &nbsp; Review &nbsp; Result</div>
+          <h3>Downloaded · No project change</h3>
+          <p>Relavium kept a verified copy for later. Auto still can’t run isolated Node tests in Atlas.</p>
+          <a class="item chosen" href="#downloaded">› Review downloaded copy <span>Node 22.24.0</span></a>
+          <div class="legend"><a href="#downloaded">Enter review</a><a href="#closed-kept">[Ctrl+C] close</a><a href="#doctor-saved">Esc back</a></div>
+        </section>
+
+        <section id="doctor-saved" tabindex="-1" aria-label="Doctor warning">
+          <h2>/doctor <i></i><span>from Home · step 2 of 2</span></h2>
+          <div class="rail">✓ Checks &nbsp; <strong>› Detail</strong></div>
+          <h3 class="warn">! Auto can’t run isolated Node tests in this project</h3>
+          <p>This copy didn’t pass the official Node.js signature check.<br>
+          Chat still works. You can keep your current Node setup.</p>
+          <p>Recheck your downloaded copy and review it for Atlas.</p>
+          <div class="legend">
+            <a href="#downloaded"><kbd>Enter</kbd> review copy</a>
+            <a href="#closed-kept"><kbd>[Ctrl+C]</kbd> close</a>
+            <a href="#checks-saved"><kbd>Esc</kbd> back</a>
+          </div>
+        </section>
+
+        <section id="checks-saved" tabindex="-1" aria-label="Doctor checks">
+          <h2>/doctor <i></i><span>from Home · step 1 of 2</span></h2>
+          <div class="rail"><strong>› Checks</strong> &nbsp; Detail</div>
+          <div class="ok">✓ Project access granted</div>
+          <a class="item chosen" href="#doctor-saved">› Confinement <span class="warn">Node needs attention</span></a>
+          <div class="legend"><a href="#doctor-saved">Enter details</a><a href="#closed-kept">Esc close</a></div>
+        </section>
+
+        <section id="ready" tabindex="-1" aria-label="Successful project selection">
+          <h2>Node for confined tests <i></i><span>from Home · step 3 of 3</span></h2>
+          <div class="rail">✓ Choose &nbsp; ✓ Review &nbsp; <strong>› Result</strong></div>
+          <h3 class="ok">✓ Ready for eligible Auto tests in new chats</h3>
+          <div class="facts">
+            <span>Project</span>Atlas · Access granted
+            <span>Runtime</span>Node 22.24.0 · Verified and saved
+            <span>Applies to</span>node --test --experimental-test-isolation=none
+          </div>
+          <p>No project tests ran. Ask to run the test when you’re ready.</p>
+          <div class="legend"><a href="#checked">Enter done</a><a href="#closed">[Ctrl+C] close</a><a href="#checked">Esc back</a></div>
+        </section>
+
+        <section id="checked" tabindex="-1" aria-label="Doctor after refresh">
+          <h2>/doctor <i></i><span>from Home · step 2 of 2</span></h2>
+          <div class="rail">✓ Checks &nbsp; <strong>› Detail</strong></div>
+          <h3 class="ok">✓ Isolated Node tests · Ready for new chats</h3>
+          <p>Auto can use Node 22.24.0 for eligible tests in Atlas.<br>
+          Relavium checks the files and permissions again at launch.</p>
+          <div class="legend"><a href="#closed">[Ctrl+C] close</a><a href="#passed">Esc back</a></div>
+        </section>
+
+        <section id="passed" tabindex="-1" aria-label="Refreshed checks">
+          <h2>/doctor <i></i><span>from Home · step 1 of 2</span></h2>
+          <div class="rail"><strong>› Checks</strong> &nbsp; Detail</div>
+          <div class="ok">✓ Project access granted</div>
+          <a class="item chosen" href="#checked">› Confinement <span>Ready for isolated Node tests</span></a>
+          <div class="legend"><a href="#checked">Enter details</a><a href="#closed">Esc close</a></div>
+        </section>
+
+        <section id="unknown" tabindex="-1" aria-label="Inconclusive result">
+          <h2>/doctor <i></i><span>from Home · step 2 of 2</span></h2>
+          <div class="rail">✓ Checks &nbsp; <strong>› Detail</strong></div>
+          <h3 class="warn">! Couldn’t finish checking Node</h3>
+          <p>The check timed out. Isolated Auto tests in Atlas are paused.<br>Chat still works.</p>
+          <p class="sub">Return to Checks and press r to check again.</p>
+          <div class="legend"><a href="#timeout">Esc back</a><a href="#closed">[Ctrl+C] close</a></div>
+        </section>
+
+        <section id="timeout" tabindex="-1" aria-label="Retry Doctor">
+          <h2>/doctor <i></i><span>from Home · step 1 of 2</span></h2>
+          <div class="rail"><strong>› Checks</strong> &nbsp; Detail</div>
+          <a class="item chosen" href="#unknown">› Confinement <span>Check timed out</span></a>
+          <div class="legend"><a href="#passed">[r] check again</a><a href="#unknown">Enter details</a><a href="#closed">Esc close</a></div>
+        </section>
+
+        <section id="unsupported" tabindex="-1" aria-label="Unsupported system">
+          <h2>/doctor <i></i><span>from Home · step 2 of 2</span></h2>
+          <div class="rail">✓ Checks &nbsp; <strong>› Detail</strong></div>
+          <h3 class="warn">! Isolated Node tests are unavailable on this Mac</h3>
+          <p>Test isolation requires macOS 15 or later. Changing Node won’t resolve this check.</p>
+          <p class="sub">You can continue chatting. Covered Auto tests stay blocked.</p>
+          <div class="legend"><a href="#unsupported-list">Esc back</a><a href="#closed">[Ctrl+C] close</a></div>
+        </section>
+
+        <section id="unsupported-list" tabindex="-1" aria-label="Unavailable check">
+          <h2>/doctor <i></i><span>from Home · step 1 of 2</span></h2>
+          <div class="rail"><strong>› Checks</strong> &nbsp; Detail</div>
+          <a class="item chosen" href="#unsupported">› Confinement <span>Requires macOS 15 or later</span></a>
+          <div class="legend"><a href="#unsupported">Enter details</a><a href="#closed">Esc close</a></div>
+        </section>
+
+        <section id="next" tabindex="-1" aria-label="New chat required">
+          <h2>Node for confined tests <i></i><span>from chat · step 3 of 3</span></h2>
+          <div class="rail">✓ Choose &nbsp; ✓ Review &nbsp; <strong>› Result</strong></div>
+          <h3 class="ok">✓ Node saved for Atlas</h3>
+          <p class="warn">Start a new chat to enable isolated Node tests.</p>
+          <p>You turned on the setting during this chat. This session still uses its previous setting. Your current draft is safe.</p>
+          <div class="legend"><a href="#chat">[Ctrl+C] close</a><a href="#settings">Esc back</a></div>
+        </section>
+
+        <section id="settings" tabindex="-1" aria-label="Settings">
+          <h2>Auto &amp; safeguards <i></i><span>from chat</span></h2>
+          <div class="rail">All &nbsp; Auto &nbsp; <strong>Confinement</strong> &nbsp; Reviewer</div>
+          <div class="item">Confinement for Node tests <span>On for new chats</span></div>
+          <div class="item">Current project confinement <span>Access granted</span></div>
+          <a class="item chosen" href="#next">› Node for confined tests <span>22.24.0 · New chat needed</span></a>
+          <div class="legend"><a href="#next">Enter details</a><a href="#chat">[Ctrl+C] close</a></div>
+        </section>
+
+        <section id="closed" tabindex="-1" aria-label="Return to Home">
+          <h2>Home <i></i></h2>
+          <p>Back in Atlas. No project tests ran.</p>
+          <p class="sub">End of this example. Choose another scenario above.</p>
+        </section>
+
+        <section id="closed-kept" tabindex="-1" aria-label="Return to Home after download">
+          <h2>Home <i></i></h2>
+          <p>Downloaded · No project change</p>
+          <p class="sub">The private copy is available later in Settings.</p>
+        </section>
+        <section id="chat" tabindex="-1" aria-label="Return to chat">
+          <h2>Chat <i></i></h2>
+          <p><strong>›</strong> Review the last change to the test suite</p>
+          <p class="sub">Draft preserved · No message sent</p>
+        </section>
+      </div>
+    </main>
+    <footer>
+      <span>Click an action or focus a link and press Enter. Key labels show the proposed terminal controls.</span>
+      <a href="#doctor">Restart preview</a>
+      <span>Illustrative paths, versions and sizes. This page runs offline and changes nothing.</span>
+    </footer>
+  </body>
+</html>

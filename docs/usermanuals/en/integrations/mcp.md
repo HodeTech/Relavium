@@ -7,13 +7,13 @@ Model Context Protocol (MCP) servers expose tools to an agent. Registering a ser
 1. Open `/mcp` from Home or chat. The list shows saved state without starting a process or connecting. Choose **Add MCP server**.
 2. For a local program choose stdio and review the executable, arguments and environment references. A test may start that program with your account's privileges.
 3. For a remote server prefer Streamable HTTP over public HTTPS. Verify the full URL. If needed, use a named Bearer credential and the masked secret field. Keep credentials out of URLs. Supported local endpoints require separate approval.
-4. Review the scope and configuration change. Save and select **Test connection** to inspect live discovery. Check the actual tool names and inputs.
+4. Check scope and save. Use **Review connection test** when offered or choose **Test connection** on the server. Read the launch details. A local program approval with Ctrl+Y can persist on this device across projects. Ctrl+N refuses. Esc cancels this start.
 
 ## Attach and verify
 
-Choose **Attach to built-in chat agent**. Select the project and exact tools you need. Confirm the destination and list. Start a fresh chat, ask for a small read and inspect `/details`. A successful connection test alone gives the agent no tool access.
+Open **Tools** or **View tools** after testing. Browsing saved results works offline. Check the date, especially after a failed test. A partial result can omit tools. If an older check may still appear elsewhere, run **Test connection** again before relying on the list. Open a tool with Enter to compare its scope, saved attachment and actual permission. If it says **Needs review**, inspect the current description and inputs. Choose **Attach tools to built-in chat**, check the project and select every tool to keep. Review the attachment. Start a fresh chat and inspect a small read in `/details`.
 
-Unattended network tools in Auto require a separate choice and can change remote data. In `/permissions` press `m` to review MCP access. Withdraw Auto access or detach the tools when finished. Disabling, removing a registration and deleting a credential have different effects. New tools or changed schemas can require another review.
+Auto use of network tools needs separate approval and can change remote data. Open `/permissions`, press `m` and choose **Manage in /mcp**. **Stop Auto use** leaves the attachment. **Detach tools** blocks future use through that attachment. Disabling, removing the registration and deleting a credential are separate. To withdraw a local launch approval, use **This device** → **Local program approvals**, open the entry and choose **Forget approval on this device**. Check the exact program and confirm. This affects future matching starts across projects.
 
 ## From the shell
 

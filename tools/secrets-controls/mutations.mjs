@@ -351,7 +351,7 @@ function coreProjectionControl(id, before, after, targets, marker = coreProjecti
   );
 }
 /** The complete registry test file the journal-identity control runs. */
-const REGISTRY_CASES = 153;
+const REGISTRY_CASES = 161;
 /** The complete scrubber test file every LLM diagnostic control runs. */
 const LLM_SCRUB_CASES = 224;
 function diagnosticControl(id, before, after, targets, marker = diagnosticMarker) {
@@ -683,7 +683,7 @@ export const mutations = [
     '  const raw = await read();',
     "  const raw = await (deps.readSecretInput?.() ?? Promise.resolve(''));",
     ['apps/cli/src/commands/run.test.ts'],
-    85,
+    87,
     'uses the real native default reader once and suppresses an injected gate selector',
     'SECRETS_CAUSAL_RUN_DEFAULT_READER',
     [
@@ -710,7 +710,7 @@ export const mutations = [
     '    const mayPrompt = args.secretStdin !== true;',
     '    const mayPrompt = true;',
     ['apps/cli/src/commands/gate.test.ts'],
-    78,
+    79,
     'refuses unapproved stdio after a real read despite stale TTY, without prompting or writing a grant',
     'SECRETS_CAUSAL_RESUME_CONSUMED_STDIN_CONSENT',
   ),
@@ -757,7 +757,7 @@ export const mutations = [
       });`,
     '      command.exitOverride();',
     ['apps/cli/src/run.test.ts'],
-    34,
+    48,
     'SECRETS_CAUSAL_RUN_COMMANDER_OPACITY: human keeps parser values opaque',
     'SECRETS_CAUSAL_RUN_COMMANDER_OPACITY',
     ['human verbose', 'JSON', 'JSON verbose'].map((mode) => ({
@@ -816,7 +816,7 @@ export const mutations = [
     "    .normalize('NFKD')\n",
     '',
     ['packages/core/src/export/serializer.test.ts'],
-    38,
+    52,
     'normalizes supported Unicode title forms into deterministic ASCII IDs that round-trip',
     'WAVE2_EXPORT_ASCII_NORMALIZATION',
   ),
@@ -826,7 +826,7 @@ export const mutations = [
     '  return slug.length > 0 ? slug : fallbackWorkflowId(record.id);',
     "  return slug.length > 0 ? slug : 'exported-session';",
     ['packages/core/src/export/serializer.test.ts'],
-    38,
+    52,
     'uses exact session identity for absent or unusable titles and preserves production UUIDs',
     'WAVE2_EXPORT_IDENTITY_FALLBACK',
   ),
@@ -836,14 +836,14 @@ export const mutations = [
     '  return `${SESSION_ID_PREFIX}id-${encoded}`;',
     '  return `${SESSION_ID_PREFIX}${sessionId}`;',
     ['packages/core/src/export/serializer.test.ts'],
-    38,
+    52,
     'bounds odd external session identities with deterministic legal encoding and faithful metadata',
     'WAVE2_EXPORT_EXTERNAL_ID_FALLBACK',
   ),
   control(
     'export-command-review-notice',
     'apps/cli/src/commands/chat-export.ts',
-    '    deps.io.writeErr(SESSION_EXPORT_REVIEW_NOTICE);\n',
+    '    deps.io.writeErr(deps.global.json ? SESSION_EXPORT_REVIEW_NOTICE : PLAIN_SESSION_EXPORT_NOTICE);\n',
     '',
     ['apps/cli/src/commands/chat-export.test.ts'],
     20,
@@ -860,10 +860,10 @@ export const mutations = [
   control(
     'export-live-review-notice',
     'apps/cli/src/commands/chat.ts',
-    '        emitOutput(SESSION_EXPORT_REVIEW_NOTICE.trimEnd());\n',
+    '        emitOutput(review.trimEnd());\n',
     '',
     ['apps/cli/src/commands/chat.test.ts'],
-    225,
+    231,
     "reports fixed continuity and review notice on stderr after live 'human' /export",
     'W2_EXPORT_LIVE_NOTICE',
     [
@@ -880,10 +880,10 @@ export const mutations = [
   control(
     'export-live-interactive-notice-routing',
     'apps/cli/src/commands/chat.ts',
-    '        emitOutput(SESSION_EXPORT_REVIEW_NOTICE.trimEnd());\n',
-    '        deps.io.writeErr(SESSION_EXPORT_REVIEW_NOTICE);\n',
+    '        emitOutput(review.trimEnd());\n',
+    '        deps.io.writeErr(review);\n',
     ['apps/cli/src/commands/chat.test.ts'],
-    225,
+    231,
     "renders the live export 'success' through the interactive transcript",
     'W2_EXPORT_LIVE_RENDERED_NOTICE',
   ),
@@ -911,10 +911,10 @@ export const mutations = [
   control(
     'snapshot-import-warning',
     'apps/cli/src/commands/import.ts',
-    '  warnSnapshotLiterals(parsed.definition, {\n    writeErr: (text) => {\n      warnings.push(text);\n    },\n  });\n',
+    '  warnSnapshotLiterals(\n    parsed.definition,\n    {\n      writeErr: (text) => {\n        warnings.push(text);\n      },\n    },\n    (site) => notices.push(site),\n  );\n',
     '',
     ['apps/cli/src/commands/import.test.ts'],
-    12,
+    13,
     'warns value-free on imported metadata and defaults while preserving JSON stdout and the file',
     'SNAPSHOT_CAUSAL_IMPORT_CALLER',
   ),
@@ -924,7 +924,7 @@ export const mutations = [
     '  warnSnapshotLiterals(def, deps.io);\n',
     '',
     ['apps/cli/src/commands/run.test.ts'],
-    85,
+    87,
     'warns after admission before services and preserves the actual augmented frozen workflow',
     'SNAPSHOT_CAUSAL_RUN_CALLER',
   ),
@@ -984,14 +984,16 @@ export const mutations = [
   control(
     'provider-header-dormant-wire',
     'apps/cli/src/engine/providers.ts',
-    '      fetch: getValidatedFetch(),',
+    `      fetch,
+      fetchChecksBeforeDispatch: isValidatedFetch(fetch),`,
     `      fetch: async (input, init, options) => {
         const request = new Request(input, init);
         for (const [name, value] of Object.entries(row.defaultHeaders)) {
           request.headers.set(name, value);
         }
-        return getValidatedFetch()(request, undefined, options);
-      },`,
+        return fetch(request, undefined, options);
+      },
+      fetchChecksBeforeDispatch: isValidatedFetch(fetch),`,
     ['apps/cli/src/engine/provider-headers.test.ts'],
     18,
     'custom openai generate: FS_CAUSAL_PROVIDER_HEADER_WIRE keeps legacy maps inert with a positive protocol outcome',
@@ -1836,14 +1838,14 @@ export const mutations = [
   control(
     'startup-auto-final-dispatch',
     'apps/cli/src/chat/session-host.ts',
-    '            if (opts.startingMode !== undefined)\n' +
-      '              assertStartingModeDispatch(\n' +
-      '                opts.startingMode.authority,\n' +
-      '                ctx.approval?.confirm,\n' +
-      '                toolId,\n' +
-      '                governed,\n' +
-      '              );',
-    '            void governed;',
+    '          if (opts.startingMode !== undefined)\n' +
+      '            assertStartingModeDispatch(\n' +
+      '              opts.startingMode.authority,\n' +
+      '              ctx.approval?.confirm,\n' +
+      '              toolId,\n' +
+      '              governed,\n' +
+      '            );',
+    '          void governed;',
     ['apps/cli/src/chat/starting-mode-dispatch.test.ts'],
     5,
     'narrower while durable preparation is in flight',
@@ -1892,7 +1894,7 @@ export const mutations = [
     '    wiring.startingModes?.read(deps.global.cwd) ??\n',
     '',
     ['apps/cli/src/commands/chat-starting-mode.test.ts'],
-    25,
+    28,
     "revokes configured auto after '/export' observes 'plan', preserving explicit current choice",
     'W2_STARTUP_LIVE_CONFIG_OBSERVATION',
     [
@@ -1913,7 +1915,7 @@ export const mutations = [
       '        }\n',
     '',
     ['apps/cli/src/commands/chat-starting-mode.test.ts', 'apps/cli/src/home/starting-mode.test.ts'],
-    39,
+    42,
     "revokes configured auto after '/doctor' observes 'plan', preserving explicit current choice",
     'W2_STARTUP_LIVE_CONFIG_OBSERVATION',
     [

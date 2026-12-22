@@ -97,6 +97,48 @@ describe('operator and project model scopes', () => {
     expect(scopes).not.toContain('This project');
   });
 
+  it.each([true, false])(
+    'writes a new project override only when not explicitly saved already (inherited %s)',
+    async (inherited) => {
+      const fake = fakeModels({ scope: 'home' });
+      const saveProjectDefault = vi.fn(() => true);
+      const readDefaults = () => ({
+        effective: {
+          current: GRADED,
+          provider: 'anthropic',
+          effort: 'medium' as const,
+          deployment: undefined,
+        },
+        project: {
+          key: 'fixture',
+          revision: 0,
+          choice: inherited
+            ? undefined
+            : { provider: 'anthropic', model: GRADED, reasoningEffort: 'medium' as const },
+        },
+        operator: {
+          modelId: GRADED,
+          provider: 'anthropic',
+          reasoningEffort: 'medium' as const,
+          deployment: undefined,
+        },
+        notesForNewChats: false,
+      });
+      const rig = modelsRig({ ...fake.member, readDefaults, saveProjectDefault });
+      rig.open();
+      rig.settle();
+      rig.press('', ENTER);
+      const scope = formOf(rig).radio?.options.find(({ label }) => label === 'This project');
+      expect(scope?.detail).toContain(inherited ? 'inherited' : 'new chats');
+      rig.press('', DOWN);
+      rig.settle();
+      rig.press('', ENTER);
+      await settleWork();
+      expect(saveProjectDefault).toHaveBeenCalledTimes(inherited ? 1 : 0);
+      expect(fake.saved).toEqual([]);
+    },
+  );
+
   it('checks even a project default hidden behind a one-shot choice', async () => {
     const fake = fakeModels({ scope: 'home' });
     const saveProjectDefault = vi.fn(() => true);
@@ -293,8 +335,10 @@ describe('operator and project model scopes', () => {
     rig.press('', ESC);
     const list = rig.step()?.content;
     if (list?.kind !== 'list') throw new Error('Expected the model list.');
-    expect(list.rows.find((row) => row.id === OPENAI)?.detail).toContain('current');
-    expect(rig.step()?.highlighted).toBe(GRADED);
+    expect(list.rows.find((row) => row.id === modelRowId(model(OPENAI, 'openai')))?.tag).toBe(
+      'current',
+    );
+    expect(rig.step()?.highlighted).toBe(modelRowId(model(GRADED, 'anthropic')));
   });
 
   it('updates the scope on retry after a change while confirming', () => {
@@ -431,7 +475,7 @@ describe('operator and project model scopes', () => {
     const rig = modelsRig({ ...fake.member, changePreference: () => 'saved' });
     expect(rig.open().opened).toBe(true);
     rig.settle();
-    highlight(rig, entry.modelId);
+    highlight(rig, modelRowId(entry));
     rig.press('', ENTER);
     expect(rig.step()?.content).toMatchObject({ kind: 'report' });
     expect(JSON.stringify(rig.step()?.content)).toContain(
@@ -439,7 +483,7 @@ describe('operator and project model scopes', () => {
     );
     expect(fake.saved).toEqual([]);
     rig.press('', ESC);
-    expect(rig.step()).toMatchObject({ index: 0, highlighted: entry.modelId });
+    expect(rig.step()).toMatchObject({ index: 0, highlighted: modelRowId(entry) });
   });
 
   it('saves an effective project model as the operator default when explicitly selected', async () => {
@@ -451,7 +495,7 @@ describe('operator and project model scopes', () => {
     const rig = modelsRig(member);
     expect(rig.open().opened).toBe(true);
     rig.settle();
-    highlight(rig, OPENAI);
+    highlight(rig, modelRowId(model(OPENAI, 'openai')));
     rig.press('', ENTER);
     rig.settle();
     rig.press('', ENTER);
@@ -465,7 +509,10 @@ describe('opening', () => {
     const fake = fakeModels();
     const rig = modelsRig(fake.member);
     expect(rig.open().opened).toBe(true);
-    expect(rig.step()).toMatchObject({ index: 0, highlighted: GRADED });
+    expect(rig.step()).toMatchObject({
+      index: 0,
+      highlighted: modelRowId(model(GRADED, 'anthropic')),
+    });
     // The read is the key's handler's; the refresh waits for a macrotask (popup work, never while a frame is drawn).
     expect(fake.calls).toEqual(['load']);
   });
@@ -504,19 +551,19 @@ describe('opening', () => {
     });
     expect(rig.open().opened).toBe(true);
     rig.settle();
-    expect(rig.step()?.rows).toContain(OPENAI);
-    expect(rig.step()?.rows).not.toContain(GRADED);
+    expect(rig.step()?.rows).toContain(modelRowId(model(OPENAI, 'openai')));
+    expect(rig.step()?.rows).not.toContain(modelRowId(model(GRADED, 'anthropic')));
     highlight(rig, MODELS_VIEW_ROW);
     rig.press('', ENTER);
-    expect(rig.step()?.rows).toContain(GRADED);
-    expect(rig.step()?.rows).not.toContain(OPENAI);
+    expect(rig.step()?.rows).toContain(modelRowId(model(GRADED, 'anthropic')));
+    expect(rig.step()?.rows).not.toContain(modelRowId(model(OPENAI, 'openai')));
     highlight(rig, MODELS_VIEW_ROW);
     rig.press('', ENTER);
-    expect(rig.step()?.rows).toContain(BUDGET);
-    expect(rig.step()?.rows).not.toContain(GRADED);
+    expect(rig.step()?.rows).toContain(modelRowId(model(BUDGET, 'anthropic')));
+    expect(rig.step()?.rows).not.toContain(modelRowId(model(GRADED, 'anthropic')));
     highlight(rig, MODELS_VIEW_ROW);
     rig.press('', ENTER);
-    expect(rig.step()?.rows).toContain(OPENAI);
+    expect(rig.step()?.rows).toContain(modelRowId(model(OPENAI, 'openai')));
     expect(scopes).toEqual(['connected', 'all', 'connected']);
   });
 
@@ -536,7 +583,7 @@ describe('opening', () => {
     rig.settle();
     highlight(rig, MODELS_VIEW_ROW);
     rig.press('', ENTER);
-    highlight(rig, NO_TIER);
+    highlight(rig, modelRowId(model(NO_TIER, 'openai')));
     rig.press('', ENTER);
     rig.settle();
     rig.press('', ENTER);
@@ -551,7 +598,7 @@ describe('opening', () => {
     });
     const rig = modelsRig(fake.member);
     rig.open();
-    expect(rig.step()?.highlighted).toBe('claude-sonnet-4-5');
+    expect(rig.step()?.highlighted).toBe(modelRowId(model('claude-sonnet-4-5', 'anthropic')));
   });
 
   it.each([false, true])('reapplies the exact model in a recovered chat (%s)', (recovered) => {
@@ -594,7 +641,7 @@ describe('opening', () => {
     const entry = { ...model(BUDGET, 'anthropic'), nativeApi: 'Messages', connectionRevision: '1' };
     const fake = fakeModels({ current: BUDGET + '-20250929', entries: [entry], effort: undefined });
     const rig = opened(fake);
-    expect(rig.step()?.highlighted).toBe(BUDGET);
+    expect(rig.step()?.highlighted).toBe(modelRowId(model(BUDGET, 'anthropic')));
     rig.press('', ENTER);
     expect(formOf(rig).radio?.options.map(({ id }) => id)).not.toContain('reconnect');
     rig.settle();
@@ -630,7 +677,7 @@ describe('opening', () => {
     });
     rig.open();
     rig.settle();
-    highlight(rig, BUDGET);
+    highlight(rig, modelRowId(model(BUDGET, 'anthropic')));
     rig.press('', ENTER);
     expect(formOf(rig).guarded).toBe(true);
     expect(formOf(rig).radio?.options[0]?.warning).toContain('eligible Notes with this account');
@@ -712,6 +759,7 @@ describe('opening', () => {
     rig.settle();
     rig.press('', ENTER);
     expect(formOf(rig).radio?.options[0]?.detail).toContain('connection update');
+    expect(formOf(rig).radio?.options[0]?.detail).toContain('startup mode may be Auto');
     rig.settle();
     rig.press('', ENTER);
     expect(fake.switched).toEqual([
@@ -749,7 +797,7 @@ describe('opening', () => {
       const rows = formLines(form, { selected: chosen }, 66, 'compact')
         .map((line) => line.text)
         .join('\n');
-      expect(rows).toContain('Reconnect this chat');
+      expect(rows).toMatch(/Reconnect this chat +may start in Auto, resets approvals/u);
       expect(rows).toContain('eligible Notes');
       if (action !== 'keep') for (let index = 0; index < chosen; index++) rig.press('', DOWN);
       if (action === 'rotate') {
@@ -826,7 +874,7 @@ describe('the refresh (popup work; the list keeps its rows meanwhile)', () => {
     if (after?.kind !== 'list') throw new Error('a list');
     expect(after.heading).toMatchObject({ status: 'warning' });
     expect(after.lead).toContain("couldn't refresh OpenAI");
-    expect(after.rows.map((row) => row.id)).toContain('o3');
+    expect(after.rows.map((row) => row.id)).toContain(modelRowId(model('o3', 'openai')));
   });
 
   it('settles a skipped background refresh without re-reading the catalog or losing the filter', async () => {
@@ -878,13 +926,13 @@ describe('the refresh (popup work; the list keeps its rows meanwhile)', () => {
   it('the highlight stays on the model in force when the refreshed rows land (a new model sorts before it): a bare `Enter` chain still changes nothing', async () => {
     const fake = fakeModels();
     const rig = opened(fake);
-    expect(rig.step()?.highlighted).toBe(GRADED);
+    expect(rig.step()?.highlighted).toBe(modelRowId(model(GRADED, 'anthropic')));
     await settleWork();
     fake.setEntries([model('aaa-new-model', 'anthropic'), ...fake.member.load().entries]);
     fake.stale[0]?.resolve({ providers: [{ provider: 'anthropic', status: 'refreshed' }] });
     await settleWork();
-    expect(rig.step()?.rows).toContain('aaa-new-model');
-    expect(rig.step()?.highlighted).toBe(GRADED);
+    expect(rig.step()?.rows).toContain(modelRowId(model('aaa-new-model', 'anthropic')));
+    expect(rig.step()?.highlighted).toBe(modelRowId(model(GRADED, 'anthropic')));
   });
 
   it('a refresh that lands on step 1 while the person reads step 2 is not a new frame of the form: its settle is not restarted', async () => {
@@ -992,12 +1040,15 @@ describe('the steps', () => {
   it('`Enter` on a model goes to its form; `Esc` comes back to the list with its highlight; `Esc` there closes and changes nothing', () => {
     const fake = fakeModels();
     const rig = opened(fake);
-    highlight(rig, OPENAI);
+    highlight(rig, modelRowId(model(OPENAI, 'openai')));
     rig.press('', ENTER);
     expect(rig.step()?.index).toBe(1);
     expect(formOf(rig).summary).toContain('gpt-5');
     rig.press('', ESC);
-    expect(rig.step()).toMatchObject({ index: 0, highlighted: OPENAI });
+    expect(rig.step()).toMatchObject({
+      index: 0,
+      highlighted: modelRowId(model(OPENAI, 'openai')),
+    });
     rig.press('', ESC);
     expect(rig.host.getSnapshot().open).toBe(false);
     expect(fake.switched).toEqual([]);
@@ -1133,7 +1184,7 @@ describe('the steps', () => {
   it('returns to the list when a route loses access while its selection is open', () => {
     const fake = fakeModels();
     const rig = opened(fake);
-    highlight(rig, OPENAI);
+    highlight(rig, modelRowId(model(OPENAI, 'openai')));
     rig.press('', ENTER);
     rig.settle();
     fake.setEntries([
@@ -1148,7 +1199,7 @@ describe('the steps', () => {
   it('a form entered again opens on its initial options: a scope or tier left on it for another model is not carried over', () => {
     const fake = fakeModels();
     const rig = opened(fake);
-    highlight(rig, OPENAI);
+    highlight(rig, modelRowId(model(OPENAI, 'openai')));
     rig.press('', ENTER);
     const before = rig.host.getSnapshot().frame?.steps[1];
     rig.press('', RIGHT); // a tier
@@ -1157,7 +1208,7 @@ describe('the steps', () => {
     expect(moved?.selected).toBe(1);
     expect(moved?.tab).not.toBe(before?.tab);
     rig.press('', ESC);
-    highlight(rig, GRADED);
+    highlight(rig, modelRowId(model(GRADED, 'anthropic')));
     rig.press('', ENTER);
     const again = rig.host.getSnapshot().frame?.steps[1];
     expect(again?.selected).toBe(0); // "This chat"
@@ -1167,7 +1218,7 @@ describe('the steps', () => {
   it('a model this person cannot use cannot be highlighted, so it is never chosen', () => {
     const rig = opened(fakeModels());
     for (let i = 0; i < 10; i += 1) rig.press('', DOWN);
-    expect(rig.step()?.highlighted).not.toBe('gemini-2.5-pro');
+    expect(rig.step()?.highlighted).not.toBe(modelRowId(model('gemini-2.5-pro', 'gemini')));
     expect(rig.step()?.highlighted).not.toBe('unavailable-section');
   });
 
@@ -1175,7 +1226,11 @@ describe('the steps', () => {
     const rig = opened(fakeModels());
     for (const letter of 'openai') rig.press(letter);
     // The row that refreshes the list stays under any filter (it was `Ctrl+R` on the picker this replaced).
-    expect(rig.step()?.rows).toEqual([OPENAI, NO_TIER, MODELS_REFRESH_ROW]);
+    expect(rig.step()?.rows).toEqual([
+      modelRowId(model(OPENAI, 'openai')),
+      modelRowId(model(NO_TIER, 'openai')),
+      MODELS_REFRESH_ROW,
+    ]);
   });
 
   it('the filter finds a model by the name its provider gives it, which the row does not draw', () => {
@@ -1187,7 +1242,7 @@ describe('the steps', () => {
     });
     const rig = opened(fake);
     for (const letter of 'sonnet 4.6') rig.press(letter);
-    expect(rig.step()?.rows).toEqual([GRADED, MODELS_REFRESH_ROW]);
+    expect(rig.step()?.rows).toEqual([modelRowId(model(GRADED, 'anthropic')), MODELS_REFRESH_ROW]);
   });
 
   it('a filter that matches no model leaves the refresh row, which still asks the providers again', async () => {
@@ -1218,7 +1273,7 @@ describe('applying in a chat (the popup closes first)', () => {
   it('`This chat` with another model is the host’s reseat, with the tier chosen; nothing is announced (the reseat writes its marker)', () => {
     const fake = fakeModels();
     const rig = opened(fake);
-    highlight(rig, OPENAI);
+    highlight(rig, modelRowId(model(OPENAI, 'openai')));
     rig.press('', ENTER);
     rig.press('', RIGHT);
     rig.press('', UP); // another provider: "This chat" is chosen, not pre-selected (ADR-0148 §3)
@@ -1237,7 +1292,7 @@ describe('applying in a chat (the popup closes first)', () => {
   it('a model with no tier is switched to with none (the reseat drops the old tier)', () => {
     const fake = fakeModels();
     const rig = opened(fake);
-    highlight(rig, NO_TIER);
+    highlight(rig, modelRowId(model(NO_TIER, 'openai')));
     rig.press('', ENTER);
     rig.press('', UP); // another provider: "This chat" is chosen, not pre-selected (ADR-0148 §3)
     rig.settle();
@@ -1260,7 +1315,7 @@ describe('applying in a chat (the popup closes first)', () => {
   it('with no tier in force, another model is switched to with the tier the form showed (ADR-0066 §6), and with the one it was moved to', () => {
     const left = fakeModels({ effort: undefined });
     const a = opened(left);
-    highlight(a, OPENAI);
+    highlight(a, modelRowId(model(OPENAI, 'openai')));
     a.press('', ENTER);
     a.press('', UP); // another provider: "This chat" is chosen (ADR-0148 §3)
     a.settle();
@@ -1270,7 +1325,7 @@ describe('applying in a chat (the popup closes first)', () => {
     ]);
     const moved = fakeModels({ effort: undefined });
     const b = opened(moved);
-    highlight(b, OPENAI);
+    highlight(b, modelRowId(model(OPENAI, 'openai')));
     b.press('', ENTER);
     b.press('', RIGHT);
     b.press('', UP);
@@ -1286,7 +1341,7 @@ describe('applying in a chat (the popup closes first)', () => {
     const bound = (modelId: string) => {
       const fake = fakeModels({ current: OPENAI, provider: 'openai', defaultModel: GRADED });
       const rig = opened(fake);
-      highlight(rig, modelId);
+      highlight(rig, modelRowId(model(modelId, modelId === GRADED ? 'anthropic' : 'openai')));
       rig.press('', ENTER);
       return { rig, form: formOf(rig) };
     };
@@ -1306,14 +1361,14 @@ describe('applying in a chat (the popup closes first)', () => {
     // The zero-config chat: the key-aware fallback gives new chats the provider the person already uses; nothing is read to say otherwise.
     const fake = fakeModels({ current: OPENAI, provider: 'openai', defaultModel: undefined });
     const rig = opened(fake);
-    highlight(rig, NO_TIER);
+    highlight(rig, modelRowId(model(NO_TIER, 'openai')));
     rig.press('', ENTER);
     const form = formOf(rig);
     expect(form.guarded).toBeUndefined();
     expect(form.radio?.options[1]?.warning).toBeUndefined();
     // ... and another provider's model still is, with where new chats would go.
     const other = opened(fakeModels({ current: OPENAI, provider: 'openai' }));
-    highlight(other, GRADED);
+    highlight(other, modelRowId(model(GRADED, 'anthropic')));
     other.press('', ENTER);
     expect(formOf(other).guarded).toBe(true);
   });
@@ -1322,7 +1377,7 @@ describe('applying in a chat (the popup closes first)', () => {
     // The default model is Anthropic's in the catalog, but the config persists `default_provider = "openai"` for it: new chats go to OpenAI.
     const fake = fakeModels({ defaultModel: GRADED, defaultProvider: 'openai' });
     const rig = opened(fake);
-    highlight(rig, BUDGET); // an Anthropic model, the chat's own provider and the catalog's reading of the default
+    highlight(rig, modelRowId(model(BUDGET, 'anthropic'))); // an Anthropic model, the chat's own provider and the catalog's reading of the default
     rig.press('', ENTER);
     const form = formOf(rig);
     expect(form.guarded).toBe(true); // the chats to come DO change provider
@@ -1381,7 +1436,7 @@ describe('applying in a chat (the popup closes first)', () => {
   it('`New chats` hands off to the writer once the key was handled, and announces its result; this chat is untouched', async () => {
     const fake = fakeModels();
     const rig = opened(fake);
-    highlight(rig, BUDGET);
+    highlight(rig, modelRowId(model(BUDGET, 'anthropic')));
     rig.press('', ENTER);
     rig.press('', DOWN);
     rig.settle(); // the form as it is now is seen and settles (its own frame)
@@ -1455,7 +1510,7 @@ describe('applying in a chat (the popup closes first)', () => {
   it('a chat that cannot save a default offers no `New chats`: its `Enter` is this chat', () => {
     const fake = fakeModels({ noWriter: true });
     const rig = opened(fake);
-    highlight(rig, OPENAI);
+    highlight(rig, modelRowId(model(OPENAI, 'openai')));
     rig.press('', ENTER);
     expect(formOf(rig).radio).toBeUndefined();
     rig.settle();
@@ -1468,7 +1523,7 @@ describe('applying on the bare Home (the default of new chats)', () => {
   it('another model is handed off to the writer, its tier with it', async () => {
     const fake = fakeModels({ scope: 'home' });
     const rig = opened(fake);
-    highlight(rig, OPENAI);
+    highlight(rig, modelRowId(model(OPENAI, 'openai')));
     rig.press('', ENTER);
     expect(formOf(rig).radio).toBeUndefined();
     rig.settle();

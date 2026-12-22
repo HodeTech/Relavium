@@ -8,6 +8,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
+  chmod,
   lstat,
   link,
   mkdir,
@@ -726,6 +727,8 @@ describe('private session-instance output store', () => {
     await rm(join(home, '.relavium'));
     if (process.platform !== 'win32') {
       await mkdir(join(home, '.relavium'), { mode: 0o755 });
+      await chmod(join(home, '.relavium'), 0o755); // fixture must be permissive
+      expect((await lstat(join(home, '.relavium'))).mode & 0o777).toBe(0o755);
       await expect(create()).rejects.toMatchObject({ reason: 'unsafe_path' });
     }
   });

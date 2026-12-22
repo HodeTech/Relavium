@@ -124,7 +124,7 @@ const CARDS: readonly CardKind[] = [
 ];
 
 /** The words of the hints the chat itself draws on its hint row. */
-const CHAT_HINT = /\(twice\)|\(again\)|\[\/\] commands|clear the draft|Enter send/u;
+const CHAT_HINT = /\(twice\)|\(again\)|\[\/\] commands|review draft|Enter send/u;
 
 async function mountIn(
   host: (typeof HOSTS)[number],
@@ -146,7 +146,7 @@ async function mountIn(
 /** The row under the status line: the hint row of the prompt block. */
 function hintRowOf(mount: ChatMount): string | undefined {
   const rows = mount.frame();
-  const status = rows.findLastIndex((row) => /ask mode · \d+ turn/u.test(row));
+  const status = rows.findLastIndex((row) => /ask mode \| \d+ turn/u.test(row));
   return status < 0 ? undefined : rows[status + 1];
 }
 
@@ -179,8 +179,15 @@ describe.each(HOSTS)('the hint row while a card is docked, in the %s host', (hos
         await m.settle();
         // answered through the store, as the card's own host does once it has custody of the keys
         m.store.answerApproval({ outcome: 'reject' });
-        const back = await m.until(() => !m.text().includes('Approval needed'));
+        const back = await m.until(() => !m.text().includes('Esc stops the turn'));
         expect(back, m.text()).toBe(true);
+        // Inline scrollback retains the one-time announcement, never the
+        // actionable approval sheet. No such line survives on alternate.
+        const approvalRows = m.frame().filter((row) => row.includes('Approval needed'));
+        expect(approvalRows).toHaveLength(renderer === 'inline' ? 1 : 0);
+        if (renderer === 'inline')
+          expect(approvalRows[0]).toMatch(/^\s*Approval needed - waiting since \d{2}:\d{2}\s*$/u);
+        expect(m.text()).not.toMatch(/^== .+ ==$/mu);
         const returned = await m.until(() => CHAT_HINT.test(hintRowOf(m) ?? ''));
         expect(returned, m.text()).toBe(true);
       } finally {

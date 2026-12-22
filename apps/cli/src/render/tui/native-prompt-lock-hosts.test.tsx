@@ -3,7 +3,7 @@ import './force-color.js';
 /**
  * The guarded wait drawn by the real views (the maintainer's ruling of 2026-11-26 on ADR-0145 §3, MVP-11 step 6 round 1, O4): a chord CARD's
  * `[Ctrl+Y]` row and a chord step framed as a POPUP in the Home's slot both say `(wait)` while the lockout holds and lose it with one repaint at
- * the unlock instant; the part is dim with colour and the word stays without it (`NO_COLOR`: dim is dropped, `(wait)` is not); and a `Ctrl+Y`
+ * the unlock instant; the key warns with colour and the word stays without it (`NO_COLOR`: dim is dropped, `(wait)` is not); and a `Ctrl+Y`
  * pressed right after that repaint is answered, so the repaint restarted no dwell, no opening settle and no acknowledgement. The card runs on a
  * manual clock through the real measured-frame acknowledgement; the popup runs in the Home's real hosts on the real clock (named waits).
  */
@@ -82,7 +82,7 @@ function rowWith(frame: string, needle: string): string {
 
 describe('a chord card (the card form): its `[Ctrl+Y]` row waits, then acts', () => {
   it.each([true, false])(
-    'colour %s: `[Ctrl+Y] Create them (wait)` (dim only with colour) until the lockout ends, one repaint without it, and Ctrl+Y then answers',
+    'colour %s: `[Ctrl+Y] Create them (wait)` (yellow only with colour) until the lockout ends, one repaint without it, and Ctrl+Y then answers',
     async (color) => {
       const time = manualTimers();
       const { ui, flow } = createNativePromptChannel({ now: time.now, schedule: time.schedule });
@@ -99,7 +99,9 @@ describe('a chord card (the card form): its `[Ctrl+Y]` row waits, then acts', ()
       await settleFrames();
       const locked = rowWith(h.lastFrame() ?? '', '[Ctrl+Y]');
       expect(plain(locked).trim()).toBe('[Ctrl+Y] Create them (wait)');
-      expect(locked.includes(DIM)).toBe(color);
+      expect(locked.includes(DIM)).toBe(false);
+      expect(locked.includes('\u001b[33m')).toBe(color);
+      expect(locked).toContain('\u001b[1m');
       // The refusal row acts now and is never drawn as waiting.
       expect(plain(rowWith(h.lastFrame() ?? '', '[Ctrl+N]')).trim()).toBe(
         '[Ctrl+N] Create nothing',
@@ -110,6 +112,8 @@ describe('a chord card (the card form): its `[Ctrl+Y]` row waits, then acts', ()
       const open = rowWith(h.lastFrame() ?? '', '[Ctrl+Y]');
       expect(plain(open).trim()).toBe('[Ctrl+Y] Create them');
       expect(open.includes(DIM)).toBe(false);
+      expect(open.includes('\u001b[32m')).toBe(color);
+      expect(open).toContain('\u001b[1m');
       // At that same instant a Ctrl+Y answers: the repaint was no new frame (the dwell still counts from 0).
       h.stdin.write(KEYS.ctrlY);
       expect(await answer).toBe('allow');
@@ -137,12 +141,12 @@ describe('a guarded select (the card form of the first run’s environment-key c
     await waitFor(() => plain(h.lastFrame() ?? '').includes('Use it'));
     await settleFrames();
     expect(plain(rowWith(h.lastFrame() ?? '', 'Enter choose')).trim()).toBe(
-      '↑/↓ select · Enter choose (wait) · Esc close',
+      'Up/Down select | Enter choose (wait) | Esc close',
     );
     time.advance(APPROVAL_LOCKOUT_MS);
     await waitFor(() => !plain(h.lastFrame() ?? '').includes('(wait)'));
     expect(plain(rowWith(h.lastFrame() ?? '', 'Enter choose')).trim()).toBe(
-      '↑/↓ select · Enter choose · Esc close',
+      'Up/Down select | Enter choose | Esc close',
     );
     h.stdin.write('\r');
     expect(await answer).toBe('use');
@@ -184,13 +188,13 @@ describe('a chord step framed as a popup in the Home', () => {
         await m.until(() => m.frame().join('\n').includes('/init'));
         await m.settle();
         expect(m.frame().join('\n')).toContain(
-          '[Ctrl+Y] Create them (wait) · [Ctrl+N] Create nothing · Esc denies',
+          '[Ctrl+Y] Create them (wait) | [Ctrl+N] Create nothing | Esc denies',
         );
         expect(
           await watchFor(() => !m.frame().join('\n').includes('(wait)'), UNLOCK_WATCH_MS),
         ).toBe(true);
         expect(m.frame().join('\n')).toContain(
-          '[Ctrl+Y] Create them · [Ctrl+N] Create nothing · Esc denies',
+          '[Ctrl+Y] Create them | [Ctrl+N] Create nothing | Esc denies',
         );
         // Pressed at once: had the repaint been taken for a new frame (a dwell from it, or the popup's opening settle again), this is refused.
         m.key(KEYS.ctrlY);

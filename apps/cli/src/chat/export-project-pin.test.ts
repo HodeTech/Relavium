@@ -20,6 +20,7 @@ import {
   symlinkSync,
 } from 'node:fs';
 import * as fs from 'node:fs';
+import { seedProjectExport } from './export-fixture.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -63,6 +64,12 @@ beforeEach(() => {
   client = createClient(':memory:');
   runMigrations(client.db);
   store = createSessionStore(client.db);
+  const root = mkdtempSync(join(tmpdir(), 'relavium-export-project-pin-'));
+  cwd = join(root, 'project');
+  homeDir = join(root, 'home');
+  outside = join(root, 'outside');
+  for (const dir of [cwd, homeDir, outside]) mkdirSync(dir, { recursive: true });
+  mkdirSync(join(cwd, '.relavium', 'workflows'), { recursive: true });
   const record: AgentSessionRecord = {
     id: 's1',
     agentSlug: AGENT.id,
@@ -77,7 +84,7 @@ beforeEach(() => {
     createdAt: ISO,
     updatedAt: ISO,
   };
-  store.createSession(record);
+  seedProjectExport(client, store, cwd, record);
   const message = (seq: number, role: 'user' | 'assistant', text: string): SessionMessage => ({
     id: `m${seq}`,
     sessionId: 's1',
@@ -88,13 +95,6 @@ beforeEach(() => {
   });
   store.appendMessage(message(0, 'user', 'hello'));
   store.appendMessage(message(1, 'assistant', 'hi there'));
-  // Not made canonical on purpose: the project's spelling and the canonical path differ where the temporary directory is a link.
-  const root = mkdtempSync(join(tmpdir(), 'relavium-export-project-pin-'));
-  cwd = join(root, 'project');
-  homeDir = join(root, 'home');
-  outside = join(root, 'outside');
-  for (const dir of [cwd, homeDir, outside]) mkdirSync(dir, { recursive: true });
-  mkdirSync(join(cwd, '.relavium', 'workflows'), { recursive: true });
 });
 afterEach(() => {
   client.sqlite.close();

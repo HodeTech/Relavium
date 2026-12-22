@@ -23,6 +23,7 @@ import {
 } from '../render/tui/surface-matrix/report-fixture.js';
 import type { Variant } from '../render/tui/surface-matrix/variants.js';
 import { COST_STEP } from './cost-popup.js';
+import { catalogEntry } from './report.test-support.js';
 import { reportCopyText } from './popup-copy.js';
 import { openReport, type ReportsPort } from './report-port.js';
 
@@ -87,17 +88,52 @@ const residue = (m: ChatMount) => ({
       : undefined,
 });
 
-const LINES: readonly (readonly [string, string, ReportState])[] = [
+const LINES = [
   ['/agent', 'agent', 'agent'],
   ['/cost', 'cost', 'cost-held'],
   ['/workflows', 'workflows', 'workflows'],
   ['/help', 'help', 'help'],
-];
+] as const satisfies readonly (readonly [string, string, ReportState])[];
 
 describe.each(HOSTS)('the reports in the %s host', (host) => {
   describe.each(RENDERERS)('%s', (renderer) => {
     const variant = variantOf(renderer);
 
+    it.each(['/edit', '/edit --here'])(
+      '%s opens a searchable read-only transcript and returns to the composer',
+      async (line) => {
+        const m = await mountWith(host, variant, {
+          surface: 'standalone-chat',
+          edit: {
+            external: line.endsWith('--here'),
+            read: () => ({ transcript: [{ role: 'user', text: 'Example question' }] }),
+          },
+        });
+        try {
+          const before = residue(m);
+          await m.typeLine(line);
+          await opens(m, 'edit');
+          expect(m.text()).toContain('Example question');
+          m.skip(800);
+          m.key(KEYS.enter);
+          await m.settle();
+          expect(popupStep(m)).toBe(1);
+          expect(m.text()).toContain('Example question');
+          m.skip(1000);
+          m.key(KEYS.escape);
+          await m.settle();
+          await vi.waitFor(() => expect(popupStep(m)).toBe(0), { timeout: WAIT_MS, interval: 15 });
+          m.skip(1000);
+          m.key(KEYS.escape);
+          await m.settle();
+          await closes(m);
+          expect(residue(m)).toEqual(before);
+          expect(m.submitted).toEqual([]);
+        } finally {
+          m.unmount();
+        }
+      },
+    );
     it.each(LINES)(
       '%s opens the popup from the host’s routing, and writes nothing into the transcript or the Home’s notice',
       async (line, id, state) => {
@@ -147,9 +183,15 @@ describe.each(HOSTS)('the reports in the %s host', (host) => {
           const shown = frame?.steps[frame.stepIndex]?.content;
           if (shown?.kind !== 'report') throw new Error('the step shows a report');
           expect(shown.lines.length).toBeGreaterThan(1);
+          if (id === 'help') {
+            // This host supplies reports but no permission settings port.
+            const text = shown.lines.join(' ').replaceAll(/\s+/gu, ' ');
+            expect(text).toContain('no permission controls here');
+            expect(text).not.toContain('withdraws a session approval');
+          }
           expect(written[0]).toBe(reportCopyText(shown.lines, false));
           expect(written[0]?.split('\n')).toHaveLength(shown.lines.length);
-          const said = `${{ agent: 'Agent', cost: 'Cost', workflows: 'Workflows', help: 'Help' }[id as 'agent']}: sent ${String(written[0]?.length)} characters to the clipboard.`;
+          const said = `${{ agent: 'Agent', cost: 'Usage & cost', workflows: 'Workflows', help: 'Help' }[id]}: Sent to terminal · paste to check`;
           expect(m.submitted).toEqual([]);
           // One notification, and it is the popup's: it is said in the popup's own legend row while the popup is open (the host's hint row is
           // under it, and the inline block hides it), and it goes with the popup (a note about this popup's keys is not left after it).
@@ -164,6 +206,66 @@ describe.each(HOSTS)('the reports in the %s host', (host) => {
         }
       },
     );
+
+    it('reviews and confirms only the selected workflow names within this chat', async () => {
+      const review = {
+        destination: 'This chat / atlas-v2',
+        names: ['deploy', 'verify'],
+        selected: ['verify'],
+      };
+      const apply = vi.fn(() => true);
+      const reports = reportsPortFor('standalone-chat', 'workflows');
+      const m = await mountWith(host, variant, {
+        ...reports,
+        workflows: {
+          read: () => ({
+            kind: 'catalog',
+            workflows: review.names.map((name) => catalogEntry(name)),
+            agents: [],
+          }),
+          sharing: { review: () => review, apply },
+        },
+      });
+      try {
+        const before = residue(m);
+        await m.typeLine('/workflows');
+        await opens(m, 'workflows');
+        await vi.waitFor(() =>
+          expect(m.text()).toContain('[s] Share workflow names with this chat'),
+        );
+        const press = async (key: string) => {
+          await m.settle();
+          m.skip(2500);
+          m.key(key);
+          await m.settle();
+        };
+        await press('s');
+        await opens(m, 'workflow-names');
+        await vi.waitFor(() => expect(m.text()).toContain('1 of 32 selected'));
+        await press('x');
+        await press(KEYS.enter);
+        expect(m.text()).toContain('[r] review');
+        await press('r');
+        expect(m.text()).toContain('Receiver');
+        expect(m.text()).toContain(review.destination);
+        expect(m.text()).toContain('deploy');
+        expect(m.text()).toContain('verify');
+        await press(KEYS.enter);
+        expect(m.text()).toContain('Ctrl+Y');
+        expect(apply).not.toHaveBeenCalled();
+        await press(KEYS.ctrlY);
+        await vi.waitFor(() => expect(m.text()).toContain('Shared workflow names in this chat'));
+        expect(apply).toHaveBeenCalledExactlyOnceWith(review, ['deploy'], expect.any(AbortSignal));
+        await press(KEYS.escape);
+        await opens(m, 'workflows');
+        await press(KEYS.escape);
+        await closes(m);
+        expect(residue(m)).toEqual(before);
+        expect(m.submitted).toEqual([]);
+      } finally {
+        m.unmount();
+      }
+    });
 
     it('a line selected in the palette opens the popup as the same line typed does', async () => {
       const m = await mountWith(host, variant, reportsPortFor('standalone-chat', 'cost-held'));

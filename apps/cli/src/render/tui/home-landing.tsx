@@ -1,3 +1,5 @@
+import { useDiagnosticStatus } from './diagnostic-status.js';
+import { ROLE_COLOUR } from './display-colours.js';
 import { Box } from 'ink';
 import { useMemo, type ReactElement, type ReactNode } from 'react';
 
@@ -10,20 +12,20 @@ import {
   homeMargin,
   homeRailWidth,
   landingGapRows,
-  railRows,
   thinRule,
   WORDMARK,
-  type RailPlacement,
 } from './home-layout.js';
 import { homeContentColumns } from './home-notice.js';
-import type { HintRow } from './home-pages.js';
+import { DecisionLegend } from './decision-legend.js';
+import { legendSeparator, keyToken } from './legend.js';
+import type { HintRow, WorkCounts } from './home-pages.js';
 import { paletteQueryEditor, type PaletteBlockPalette } from './palette-block.js';
 import { paletteLegend, PaletteView } from './palette-view.js';
 import { colorProps, dimProps } from './projection.js';
 import { PromptEditor } from './prompt-view.js';
 import { PROMPT_WINDOW_MIN_ROWS } from './prompt-window.js';
 import { statusLine } from './status-line.js';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 
 /**
  * The Home's LANDING ([ADR-0146](../../../../../docs/decisions/0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md)
@@ -31,7 +33,7 @@ import { Text } from './text.js';
  * its drawing in one place so that the page that leads to the rest of the Home can reuse it as its first. Left-hung at {@link homeMargin} (6 columns
  * at 80, 8 from 100), top to bottom:
  *
- * - **the head**: the block (the wordmark in the accent and bold, a blank row, the rail with its three nodes, the three labels, the three dim notes),
+ * - **the head**: the block (the wordmark, summary, blank row and two secondary actions),
  *   or the one-line title (the spaced wordmark) when the block is not shown ({@link HomeLandingProps.showBlock});
  * - a notice when there is one, in the blank rows above the prompt (OB76: a short notice moves nothing);
  * - **the prompt block**: the prompt (the `›` in the accent and the dim example inside the row, never sent, with the cursor on its first letter; a
@@ -68,8 +70,10 @@ interface HomeLandingProps {
    * be pushed into the terminal's scrollback). The caller computes it so that what it sizes with it (the palette's rows) cannot differ from what is drawn.
    */
   readonly topGap: number;
-  /** The block (wordmark, rail, labels, notes) or the one-line title: `showsLandingBlock`'s answer. */
+  /** The block (wordmark, summary and secondary actions) or the one-line title: `showsLandingBlock`'s answer. */
   readonly showBlock: boolean;
+  readonly counts?: WorkCounts | undefined;
+  readonly unavailable?: boolean | undefined;
   readonly editor: EditorState;
   readonly status: LandingStatus;
   /** The most rows the prompt's editor may take (`landingEditorRows`): a longer draft is drawn as a window of its rows (OB71). */
@@ -90,52 +94,48 @@ function Blank(props: Readonly<{ rows: number }>): ReactElement | null {
   return props.rows > 0 ? <Box height={props.rows} /> : null;
 }
 
-/** The node row: the current step in the accent, the line and the pending nodes dim. */
-function NodeRow(props: Readonly<{ node: string; color: boolean }>): ReactElement {
-  const [first = '', ...rest] = Array.from(props.node);
-  return (
-    <Text wrap="truncate-end">
-      <Text {...colorProps(props.color, 'cyan')}>{first}</Text>
-      <Text {...dimProps(props.color)}>{rest.join('')}</Text>
-    </Text>
-  );
-}
-
-/** The labels row: the label where the user starts strong (bold, whatever the colour), the others dim, each at its own column. */
-function LabelsRow(
-  props: Readonly<{ placements: readonly RailPlacement[]; color: boolean }>,
-): ReactElement {
-  let at = 0;
-  const pieces = props.placements.map((place) => {
-    const lead = ' '.repeat(Math.max(0, place.labelStart - at));
-    at = Math.max(at, place.labelStart) + place.label.length;
-    return (
-      <Text key={place.label}>
-        {lead}
-        {place.strong ? (
-          <EmphText emphasis="bold">{place.label}</EmphText>
-        ) : (
-          <Text {...dimProps(props.color)}>{place.label}</Text>
-        )}
-      </Text>
-    );
-  });
-  return <Text wrap="truncate-end">{pieces}</Text>;
-}
-
-/** The block: the wordmark, a blank row, the rail's nodes, its labels and its notes (five rows: `LANDING_BLOCK_HEAD_ROWS`). */
-function LandingBlock(props: Readonly<{ cols: number; color: boolean }>): ReactElement {
-  const rail = railRows(homeRailWidth(props.cols), !props.color);
+// Five measured rows in every state. Progress belongs to setup alone.
+function LandingBlock({
+  color,
+  counts,
+  unavailable,
+}: Readonly<Pick<HomeLandingProps, 'color' | 'counts' | 'unavailable'>>): ReactElement {
+  const sep = legendSeparator(usePlainGlyphs(color));
+  const landingSummary = () => {
+    if (unavailable) return ['History unavailable', 'retrying'];
+    if (counts)
+      return [
+        'This folder',
+        String(counts.attention) +
+          (counts.attention === 1 ? ' needs attention' : ' need attention'),
+        String(counts.sessions) + (counts.sessions === 1 ? ' chat' : ' chats'),
+        String(counts.runs) + (counts.runs === 1 ? ' run' : ' runs'),
+      ];
+    return ['Chat with an agent or run a workflow on this device.'];
+  };
+  const summary = landingSummary();
+  const landingHint = () => {
+    if (unavailable) {
+      if (counts) return 'Last known history only.';
+      return 'Waiting for history in this folder.';
+    }
+    if (counts) return 'Down to continue work in this folder';
+    return [
+      'Other folders',
+      `/resume then ${keyToken('Tab')}`,
+      `Runs via /workflows ${keyToken('h')}`,
+    ].join(sep);
+  };
   return (
     <Box flexDirection="column">
-      <EmphText {...colorProps(props.color, 'cyan')} emphasis="bold" wrap="truncate-end">
-        {WORDMARK}
-      </EmphText>
+      <LandingTitle color={color} />
+      <Text wrap="truncate-end">{summary.join(sep)}</Text>
       <Blank rows={1} />
-      <NodeRow node={rail.node} color={props.color} />
-      <LabelsRow placements={rail.placements} color={props.color} />
-      <Text {...dimProps(props.color)} wrap="truncate-end">
-        {rail.notes}
+      <Text {...dimProps(color)} wrap="truncate-end">
+        {landingHint()}
+      </Text>
+      <Text {...dimProps(color)} wrap="truncate-end">
+        {['Screen reader', 'restart with --no-alt-screen'].join(sep)}
       </Text>
     </Box>
   );
@@ -144,7 +144,7 @@ function LandingBlock(props: Readonly<{ cols: number; color: boolean }>): ReactE
 /** The one-line title the Home draws when the block is not shown (the spaced wordmark: the same form of the name as the chat's header). */
 function LandingTitle(props: Readonly<{ color: boolean }>): ReactElement {
   return (
-    <EmphText {...colorProps(props.color, 'cyan')} emphasis="bold" wrap="truncate-end">
+    <EmphText {...colorProps(props.color, ROLE_COLOUR.accent)} emphasis="bold" wrap="truncate-end">
       {WORDMARK}
     </EmphText>
   );
@@ -155,12 +155,18 @@ function FactsRow(
   props: Readonly<{ facts: HomeStatusFacts; cols: number; color: boolean }>,
 ): ReactElement {
   const { facts, cols, color } = props;
+  const diagnostic = useDiagnosticStatus();
+  const plain = usePlainGlyphs(color);
   const text = useMemo(
-    () => withGlyphForm(!color, () => statusLine({ surface: 'home', ...facts }, cols).text),
-    [facts, cols, color],
+    () =>
+      withGlyphForm(
+        plain,
+        () => statusLine({ surface: 'home', ...facts }, cols, undefined, diagnostic).text,
+      ),
+    [facts, cols, plain, diagnostic],
   );
   return (
-    <Text {...colorProps(props.color, 'gray')} wrap="truncate-end">
+    <Text {...colorProps(props.color, ROLE_COLOUR.secondary)} wrap="truncate-end">
       {text}
     </Text>
   );
@@ -171,15 +177,18 @@ export function StatusRow(
   props: Readonly<{ status: LandingStatus; cols: number; color: boolean }>,
 ): ReactElement {
   const { status } = props;
+  const plain = usePlainGlyphs(props.color);
+  const diagnostic = useDiagnosticStatus();
   if (status.kind === 'facts')
     return <FactsRow facts={status.facts} cols={props.cols} color={props.color} />;
   if (status.kind === 'keyless')
     return (
-      <Text {...colorProps(props.color, 'cyan')} wrap="truncate-end">
+      <Text {...colorProps(props.color, ROLE_COLOUR.accent)} wrap="truncate-end">
+        {diagnostic ? diagnostic + legendSeparator(plain) : ''}
         {status.line}
       </Text>
     );
-  return <Blank rows={1} />;
+  return diagnostic ? <Text wrap="truncate-end">{diagnostic}</Text> : <Blank rows={1} />;
 }
 
 /**
@@ -189,6 +198,8 @@ export function StatusRow(
  */
 export function HomeHintText(props: Readonly<{ hint: HintRow; color: boolean }>): ReactElement {
   const { hint, color } = props;
+  if (hint.spans !== undefined)
+    return <DecisionLegend color={color} row={{ text: hint.text, spans: hint.spans }} />;
   const warn = hint.warn;
   if (warn === undefined || !color)
     return (
@@ -199,7 +210,9 @@ export function HomeHintText(props: Readonly<{ hint: HintRow; color: boolean }>)
   return (
     <Text wrap="truncate-end">
       <Text {...dimProps(color)}>{hint.text.slice(0, warn.from)}</Text>
-      <Text {...colorProps(color, warn.tone === 'danger' ? 'red' : 'yellow')}>
+      <Text
+        {...colorProps(color, warn.tone === 'danger' ? ROLE_COLOUR.failure : ROLE_COLOUR.attention)}
+      >
         {hint.text.slice(warn.from, warn.to)}
       </Text>
       <Text {...dimProps(color)}>{hint.text.slice(warn.to)}</Text>
@@ -223,23 +236,24 @@ function LandingPromptBlock(
   }>,
 ): ReactElement {
   const { cols, color, editor } = props;
+  const plain = usePlainGlyphs(color);
   return (
     <Box flexDirection="column">
       <PromptEditor
         editor={editor}
         color={color}
-        glyph={glyphOf('yourTurn', !color)}
-        placeholder={exampleText(!color)}
+        glyph={glyphOf('yourTurn', plain)}
+        placeholder={exampleText(plain)}
         cursor={editor.cursor >= 0}
         maxRows={props.editorRows}
         columns={homeContentColumns(cols)}
       />
       <Text {...dimProps(color)} wrap="truncate-end">
-        {thinRule(homeRailWidth(cols), !color)}
+        {thinRule(homeRailWidth(cols), plain)}
       </Text>
       <StatusRow status={props.status} cols={cols} color={color} />
       {props.runRow !== undefined && (
-        <Text {...colorProps(color, 'cyan')} wrap="truncate-end">
+        <Text {...colorProps(color, ROLE_COLOUR.accent)} wrap="truncate-end">
           {props.runRow}
         </Text>
       )}
@@ -282,17 +296,18 @@ export function LandingPalette(
   }>,
 ): ReactElement {
   const { palette, color } = props;
+  const plain = usePlainGlyphs(color);
   return (
     <Box flexDirection="column" flexShrink={0}>
       <PromptEditor
         editor={paletteQueryEditor(palette.state.query)}
         color={color}
-        glyph={glyphOf('yourTurn', !color)}
+        glyph={glyphOf('yourTurn', plain)}
         maxRows={PROMPT_WINDOW_MIN_ROWS}
         columns={homeContentColumns(props.cols)}
       />
       <Text {...dimProps(color)} wrap="truncate-end">
-        {thinRule(homeRailWidth(props.cols), !color)}
+        {thinRule(homeRailWidth(props.cols), plain)}
       </Text>
       <PaletteView
         list={palette.list}
@@ -304,7 +319,7 @@ export function LandingPalette(
       />
       <Blank rows={props.fillRows} />
       <Text {...dimProps(color)} wrap="truncate-end">
-        {paletteLegend(palette.list, palette.state.index)}
+        {paletteLegend(palette.list, palette.state.index, plain)}
       </Text>
     </Box>
   );
@@ -312,15 +327,27 @@ export function LandingPalette(
 
 export function HomeLanding(props: Readonly<HomeLandingProps>): ReactElement {
   const { cols, color, showBlock, notice } = props;
+  const plain = usePlainGlyphs(color);
   // The rows between the head and the prompt: the block's two (the title's one), and a notice stands in them directly over the prompt with
   // a blank row above it, so a short notice moves nothing (`landingGapRows`). The hosted run's row is part of the prompt block. The footer
   // is a row of the notice and counts as one: dropping it would draw the same rows today (the resting gap is at most two and a notice has
   // a line), but only because of that constant, so the count stays true to what is drawn.
   const noticeRows =
     notice === undefined ? 0 : notice.lines.length + (notice.footer === undefined ? 0 : 1);
+  const landingHeading = () => {
+    if (showBlock)
+      return <LandingBlock counts={props.counts} unavailable={props.unavailable} color={color} />;
+    if (props.unavailable)
+      return (
+        <Text wrap="truncate-end">
+          {['History unavailable', 'retrying'].join(legendSeparator(plain))}
+        </Text>
+      );
+    return <LandingTitle color={color} />;
+  };
   return (
     <Box flexDirection="column" marginTop={props.topGap} marginLeft={homeMargin(cols)}>
-      {showBlock ? <LandingBlock cols={cols} color={color} /> : <LandingTitle color={color} />}
+      {landingHeading()}
       <Blank rows={landingGapRows(showBlock, noticeRows) - noticeRows} />
       {notice !== undefined && <NoticeRows notice={notice} color={color} />}
       {props.promptShown && (

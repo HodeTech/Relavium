@@ -1,3 +1,4 @@
+import { classified, propagateFailure } from '../diagnostics/source.js';
 import {
   AuthoringError,
   REVIEWED_DRAFT_MAX_CHARS,
@@ -8,7 +9,7 @@ import {
   type AuthoredKind,
 } from '@relavium/authoring';
 import { byCodeUnit, isBuiltInLlmProviderId } from '@relavium/shared';
-import { AgentParseError, WorkflowParseError } from '@relavium/core';
+import { AgentParseError, WorkflowParseError, WorkflowValidationError } from '@relavium/core';
 import { isDeepStrictEqual } from 'node:util';
 
 import { CliError } from '../process/errors.js';
@@ -117,23 +118,99 @@ function candidateGuidance(kind: AuthoredKind, error: unknown): string {
   return `The ${kind} definition failed local validation. Use the requested schema and explicit empty tool grants.`;
 }
 
-function agentCandidateGuidance(cause: AgentParseError): string {
-  if (cause.code === 'agent_syntax')
-    return 'The agent YAML syntax was invalid. Return a single valid YAML mapping.';
-  const fields = [
+function knownAgentFields(cause: AgentParseError): string[] {
+  return [
     ...new Set(
       cause.fields
         .map((field) => field.split('.')[0])
         .filter((field): field is string => field !== undefined && AGENT_FIELDS.has(field)),
     ),
   ].slice(0, 6);
+}
+
+function agentCandidateGuidance(cause: AgentParseError): string {
+  if (cause.code === 'agent_syntax')
+    return 'The agent YAML syntax was invalid. Return a single valid YAML mapping.';
+  const fields = knownAgentFields(cause);
   return fields.length === 0
     ? 'The agent definition used unsupported fields or an incorrect top-level structure. Use the example mapping.'
     : `The agent definition failed validation for: ${fields.join(', ')}. Use the example mapping and correct these fields.`;
 }
 
+// Workflow fields may embed user-defined IDs. Select only fixed messages.
+function workflowPasteIssue(cause: WorkflowParseError): string {
+  if (cause.code === 'invalid_yaml') return 'Check YAML syntax. Enter one workflow document.';
+  if (cause.code === 'secret_interpolation') return 'Remove secret references from templates.';
+  if (cause.code === 'invalid_graph')
+    return 'Check workflow nodes, references and edge directions.';
+  return workflowFieldIssue(
+    cause instanceof WorkflowValidationError ? (cause.issues[0]?.field ?? '') : '',
+  );
+}
+function workflowFieldIssue(field: string) {
+  if (field === 'schema_version') return 'Use schema_version "1.0" and a workflow mapping.';
+  if (field === 'description') return 'Use text for the workflow description.';
+  if (field === 'inputs' || field.startsWith('input ') || field.startsWith('inputs['))
+    return 'Check each input name, type and validation rules.';
+  if (field === 'agents' || field.startsWith('agent ') || field.startsWith('agents['))
+    return 'Check inline agent definitions and model names.';
+  if (field === 'nodes' || field.startsWith('node ') || field.startsWith('nodes['))
+    return 'Check workflow nodes, their types and required fields.';
+  if (field === 'edges' || field.startsWith('edge ') || field.startsWith('edges['))
+    return 'Check workflow edges and their source and target IDs.';
+  return 'Check the workflow ID and field types. Remove unsupported keys.';
+}
+
+function generatedPolicyIssue(error: GeneratedPolicyError): string {
+  if (error.field === 'model') return 'Choose a configured, verified text model.';
+  if (error.field === 'workflow.tools') return 'Remove the workflow tool policy.';
+  if (error.field === 'tools' || error.field.endsWith('.tools'))
+    return 'Use tools: [] on each agent and omit node tool grants.';
+  if (error.field.startsWith('workflow.inputs['))
+    return 'Use ordinary inputs without secrets, paths or patterns.';
+  if (error.field.endsWith('_schema')) return 'Use a smaller schema without regex constraints.';
+  if (error.field.endsWith('.save_to')) return 'Remove save_to from output nodes.';
+  if (error.field === 'workflow.trigger') return 'Use a manual workflow trigger.';
+  if (error.field.endsWith('.output_modalities')) return 'Use text output only.';
+  if (
+    error.field === 'agent_ref' ||
+    error.field.startsWith('workflow.agents[') ||
+    error.field.endsWith('.mcp_servers')
+  )
+    return 'Declare inline agents without external references or MCP.';
+  return 'Use input and node references without context or filters.';
+}
+// Only known, local input errors belong in the editable field. Never render parser
+// messages, user-defined field paths, or generation/retry advice for a paste.
+export function pastedDraftIssue(kind: AuthoredKind, error: unknown): string | undefined {
+  if (error instanceof LocalAuthoringMetadataError) return error.message;
+  if (error instanceof DraftCandidateError) return 'Use a shorter definition without credentials.';
+  if (!(error instanceof AuthoringError || error instanceof WorkflowParseError)) return undefined;
+  classified('validation_failed', error, { stage: 'validation' });
+  if (error instanceof GeneratedPolicyError) return generatedPolicyIssue(error);
+  const cause = error instanceof AuthoringError ? error.cause : error;
+  if (cause instanceof AgentParseError) {
+    if (cause.code === 'agent_syntax') return 'Check YAML syntax. Enter one agent mapping.';
+    const fields = knownAgentFields(cause);
+    if (fields.length) return `Check agent fields ${fields.join(', ')}.`;
+  }
+  if (kind === 'workflow' && cause instanceof WorkflowParseError) return workflowPasteIssue(cause);
+  return kind === 'agent'
+    ? 'Check the agent ID, provider, model, system_prompt and tools.'
+    : 'Check schema_version "1.0" and the workflow ID, nodes and edges.';
+}
+
 function sameRoute(candidate: DraftRoute | undefined, expected: DraftRoute): boolean {
   return candidate?.provider === expected.provider && candidate.model === expected.model;
+}
+
+export function incompleteDraft(stop: string, message: string): CliError {
+  const error = new CliError('invalid_invocation', message);
+  // The provider observer owns these normalized stops, before a
+  // candidate exists. Only an unusable response needs a validation row.
+  return stop === 'content_filter' || stop === 'error'
+    ? propagateFailure(error)
+    : classified('validation_failed', error, { stage: 'validation' });
 }
 
 function refuse(message: string): never {
@@ -360,7 +437,7 @@ export async function generatePrivateDraft(
           : 'The authoring request did not complete.',
       );
     if (result.stopReason !== 'stop' || result.text.length > REVIEWED_DRAFT_MAX_CHARS)
-      refuse('The draft was incomplete or too large.');
+      throw incompleteDraft(result.stopReason, 'The draft was incomplete or too large.');
     try {
       const prepared = preparePrivateDraft(
         kind,
@@ -387,12 +464,15 @@ export async function generatePrivateDraft(
         )
       )
         throw error;
+      classified('validation_failed', error, { stage: 'validation' });
       correction = candidateGuidance(kind, error);
     }
   }
-  throw new CliError(
-    'invalid_invocation',
-    `The model could not produce a valid ${kind} draft in two attempts. ${correction} No draft was created. Edit your description and retry.`,
+  throw propagateFailure(
+    new CliError(
+      'invalid_invocation',
+      `The model could not produce a valid ${kind} draft in two attempts. ${correction} No draft was created. Edit your description and retry.`,
+    ),
   );
 }
 

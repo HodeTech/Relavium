@@ -24,7 +24,7 @@ vi.mock('../secrets/os-keychain.js', () => ({
 }));
 
 /** A line of the Home's first frame. */
-const FIRST_FRAME = 'Start as an agent';
+const FIRST_FRAME = 'Chat with an agent';
 
 /** What ink writes to enter the alternate screen on its own: the first half of {@link ENTER_ALT_SCREEN}. */
 const INK_ENTER = '\u001b[?1049h';
@@ -88,7 +88,7 @@ async function mountHome(shape: {
     io: {
       ...(shape.owned ? { nativeStdin: input, nativeStdout: owned, nativeStderr: stderr } : {}),
       stdin: input,
-      env: {},
+      env: { TERM: 'xterm-256color' },
       stdoutIsTty: true,
       stdinIsTty: true,
       writeOut: () => undefined,

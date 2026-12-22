@@ -242,7 +242,7 @@ export function doctorRig(
         ...port,
       },
       deep,
-      origin: 'home',
+      origin: port.surface === undefined || port.surface === 'home' ? 'home' : 'chat',
       now: clock.now,
       yieldToLoop,
     });

@@ -59,8 +59,12 @@ it('never substitutes a legacy call for an unavailable or mismatched binding', (
       agent.model,
       2,
     );
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain('fallback 1');
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'validation',
+      deploymentIndex: 1,
+      message: 'Review the saved deployment for fallback 1 before continuing.',
+    });
   }
   expect(legacy).not.toHaveBeenCalled();
 });

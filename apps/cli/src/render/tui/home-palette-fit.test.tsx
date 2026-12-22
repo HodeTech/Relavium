@@ -50,7 +50,7 @@ const snapshotWith = (sessions: number): HomeSnapshot => ({
   isEmpty: sessions === 0,
 });
 
-const FOOTER = '↑/↓ select · Enter run · Esc close';
+const FOOTER = 'Up/Down select | Enter run | Esc close';
 
 function mount(size: { cols: number; rows: number }, sessions: number, alternateScreen: boolean) {
   const onExit = vi.fn();
@@ -136,10 +136,13 @@ const gapsOf = (frame: readonly string[]): number => {
   return body.slice(first, last + 1).filter((line) => line.trim() === '').length;
 };
 
-/** The entries an arrow key can reach on a Home with no saved session: /resume and /clear are dim, so the arrows skip them. */
-const REACHABLE = HOME_PALETTE_COMMANDS.map((command) => command.name).filter(
-  (name) => name !== 'resume' && name !== 'clear',
-);
+/** No recent chat in this folder. Keep /resume available after the default /run. */
+const EMPTY_HOME = [
+  'run',
+  'resume',
+  ...HOME_PALETTE_COMMANDS.slice(2).map((command) => command.name),
+];
+const REACHABLE = EMPTY_HOME.filter((name) => name !== 'clear' && name !== 'permissions');
 
 describe.each([
   ['the inline renderer', false],
@@ -151,7 +154,7 @@ describe.each([
     const frame = m.frame();
     expect(frame, 'the block is drawn').toContain(WORDMARK);
     expect(
-      frame.some((row) => row.startsWith('Start as an agent') && row.includes('Ship the workflow')),
+      frame.some((row) => row.startsWith('Chat with an agent') && row.includes('run a workflow')),
       'the block is drawn',
     ).toBe(true);
     expect(frame.length, 'a frame of the whole terminal makes Ink clear it').toBeLessThanOrEqual(
@@ -161,16 +164,9 @@ describe.each([
     // The palette is half the terminal, as a chat's is (12 rows at 24): the prompt row, the rule, the legend and a window of nine lines, eight
     // entries and the marker. (OB72: 13 entries and `v 2 more` fitted when the full-screen head gave its gap up; page 1 now stays where it is.)
     expect(markersOf(frame)).toEqual(['  v 14 more']);
-    expect(entriesOf(frame)).toEqual(
-      HOME_PALETTE_COMMANDS.slice(0, 8).map((command) => command.name),
-    );
-    // `/` then `Enter` must never leave the application: the highlight is the first row that can act. /resume has nothing to resume, so it
-    // is dim and says so in words, and the highlight is /run.
-    // (the names are padded to the widest in view, `/permissions`, so the words start in one column: OB7-L8)
-    expect(
-      frame.some((row) => /^ {2}\/resume {2,}unavailable · nothing to resume/u.test(row)),
-      'the dim row says why',
-    ).toBe(true);
+    expect(entriesOf(frame)).toEqual(EMPTY_HOME.slice(0, 8));
+    // The default opens the run picker. A deliberate /resume can search other folders.
+    expect(frame.some((row) => /^ {2}\/resume {2,}Search saved/u.test(row))).toBe(true);
     expect(highlightedOf(frame)).toBe('run');
     expect(gapsOf(frame), 'no room for a gap: the entries are windowed').toBe(0);
   });
@@ -188,7 +184,7 @@ describe.each([
     const promptRow = promptRowOf(frame);
     expect(frame[promptRow]?.trimEnd()).toBe('> /mo');
     expect(frame[promptRow + 1], 'the rule is under the prompt row').toMatch(/^-{68}$/u);
-    expect(entriesOf(frame)).toEqual(['models', 'mode', 'create', 'pricing']);
+    expect(entriesOf(frame)).toEqual(['models', 'mode', 'create', 'author', 'pricing']);
     expect(frame.at(-1)).toBe(FOOTER);
     // Everything above the prompt row is what the closed landing drew, row for row.
     const closedPrompt = closed.findIndex((row) => row.startsWith('> '));
@@ -247,7 +243,7 @@ describe.each([
       await settleFrames();
       const frame = m.frame();
       expect(frame.length).toBeLessThanOrEqual(23);
-      expect(frame.some((line) => line.startsWith('Notice 1–'))).toBe(true);
+      expect(frame.some((line) => line.startsWith('Notice 1-'))).toBe(true);
       expect(frame, 'the report is drawn').toContain('doctor line 0');
       expect(frame.at(-1)).toBe(FOOTER);
       expect(highlightedOf(frame)).toBe(sessions === 0 ? 'run' : 'resume');
@@ -265,9 +261,7 @@ describe.each([
     await openPalette(m);
     const frame = m.frame();
     expect(frame.length).toBeLessThanOrEqual(29);
-    expect(entriesOf(frame)).toEqual(
-      HOME_PALETTE_COMMANDS.slice(0, 11).map((command) => command.name),
-    );
+    expect(entriesOf(frame)).toEqual(EMPTY_HOME.slice(0, 11));
     expect(markersOf(frame)).toEqual(['  v 11 more']);
     expect(frame.at(-1)).toBe(FOOTER);
     expect(gapsOf(frame), 'no room for a gap: the entries are windowed').toBe(0);
@@ -298,7 +292,7 @@ describe.each([
       const frame = m.frame();
       expect(frame.length).toBeLessThanOrEqual(rows - 1);
       expect(gapsOf(frame)).toBe(gaps);
-      expect(entriesOf(frame)).toEqual(HOME_PALETTE_COMMANDS.map((command) => command.name));
+      expect(entriesOf(frame)).toEqual(EMPTY_HOME);
       expect(markersOf(frame)).toEqual([]);
       expect(entriesOf(frame).at(-1), 'a gap never costs /exit its row').toBe('exit');
     },
@@ -373,9 +367,9 @@ describe.each([
       expect(highlightedOf(frame), `↑ ${String(step)}`).toBe(REACHABLE[Math.max(0, last - step)]);
       expect(frame.length, `↑ ${String(step)}`).toBeLessThanOrEqual(23);
     }
-    // Back at the top: /run, and never /resume, which is dim and above it; the window shows the head of the list again.
+    // Back at the top, /run leads with no recent chats.
     expect(highlightedOf(m.frame())).toBe('run');
-    expect(entriesOf(m.frame())[0]).toBe('resume');
+    expect(entriesOf(m.frame())[0]).toBe('run');
   });
 
   it('Enter runs the highlighted entry of a window, which is one the first frame did not show', async () => {

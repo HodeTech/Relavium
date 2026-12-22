@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { byCodeUnit } from '@relavium/shared';
 import {
   instructionDisplayPath,
@@ -11,13 +12,18 @@ import {
   type SkillImportReview,
 } from '../skills/import-candidates.js';
 import type { SkillsInventory } from '../skills/inventory.js';
-import { contextApprovalSpec } from './context-popup.js';
+import {
+  contextApprovalSpec,
+  withdrawInstructionLine,
+  withdrawalNotice,
+  withdrawalRefused,
+} from './context-popup.js';
 import { copyReport } from './popup-copy.js';
 import type { PopupListRow, PopupRowControl } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { wrapPopupText } from './popup-text.js';
-import { macrotask, startPopupWork } from './popup-work.js';
-import type { SkillPopupRow, SkillsOpenRequest } from './skills-port.js';
+import { macrotask, popupFailure, startPopupWork } from './popup-work.js';
+import type { SkillPopupRow, SkillsOpenRequest, SkillWithdrawal } from './skills-port.js';
 import { confirmInstructionInPopup } from './instruction-confirmation.js';
 import { skillImportReviewLines, type SkillImportRefusal } from './skill-import-review.js';
 
@@ -25,9 +31,10 @@ const LIST = 0;
 const DETAIL = 1;
 const IMPORT_REVIEW = 2;
 const IMPORT_RESULT = 3;
+const WITHDRAW = 4;
 const BUILTIN_TAB = 2;
 const IMPORT_TAB = 3;
-const COPY = { key: 'c', verb: 'copy details' } as const;
+const COPY = { key: 'c', verb: 'copy details', short: 'copy' } as const;
 const VIEW = { key: 'v', verb: 'details' } as const;
 const LOADING = { kind: 'loading', what: 'Reading Skills and rules' } as const;
 
@@ -126,6 +133,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
   let inventory: SkillsInventory | undefined;
   let visible: readonly SkillPopupRow[] = [];
   let selected: SkillPopupRow | undefined;
+  let withdrawal: SkillWithdrawal | undefined;
   let details: readonly string[] = [];
   let working = false;
   let candidates: readonly SkillImportCandidate[] = [];
@@ -163,7 +171,9 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     const keys: PopupRowControl[] = detail ? [COPY] : [];
     if (readonly) return keys;
     if (!detail && skillAction(entry) !== undefined) keys.push(VIEW);
-    if (skills.isActive?.(entry) === true) keys.push({ key: 'd', verb: 'stop' });
+    if (detail && withdrawal) keys.push({ key: 't', verb: 'withdraw approval', short: 'withdraw' });
+    if (skills.isActive?.(entry) === true)
+      keys.push({ key: 'd', verb: 'stop using', short: 'stop' });
     else if (entry.status === 'available' && !('file' in entry && entry.header.mode === 'always'))
       keys.push({ key: 'u', verb: 'use now', short: 'use' });
     if (
@@ -280,6 +290,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
       importReadFailed = false;
     } catch (cause) {
       if (context.signal.aborted) return;
+      popupFailure(cause);
       workOwner?.failure(cause);
       candidates = [];
       selectAll = [];
@@ -335,7 +346,8 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           }
         }
       },
-      () => {
+      (cause) => {
+        if (!context.signal.aborted) popupFailure(cause);
         working = false;
         context.notify('Skills could not finish this action.');
         if (context.stepIndex() !== LIST) context.goToStep(LIST);
@@ -349,13 +361,17 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     context.setContent(DETAIL, LOADING, [], false);
     context.goToStep(DETAIL);
     work(context, () => {
-      details = describe(entry, status(entry));
-      context.setContent(
-        DETAIL,
-        { kind: 'report', page: true, lines: details },
-        controls(entry, true),
-        false,
-      );
+      withdrawal = readonly ? undefined : skills.withdrawalFor?.(entry);
+      const actions = controls(entry, true);
+      details = [
+        ...(withdrawal ? ['Withdrawal affects future use.'] : []),
+        ...(actions.some((action) => action.key === 'd')
+          ? ['Stopping use in this chat keeps saved approvals.']
+          : []),
+        ...describe(entry, status(entry)),
+        ...(readonly && !('builtin' in entry) ? ['Manage approvals in a chat with /context.'] : []),
+      ];
+      context.setContent(DETAIL, { kind: 'report', page: true, lines: details }, actions, false);
     });
   }
 
@@ -531,6 +547,10 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           return;
         }
         const outcomes = await imports.publish(plan.ready, signal);
+        for (const outcome of outcomes) {
+          if (outcome.kind === 'unconfirmed') incident('write_uncertain');
+          else if (outcome.kind === 'failed' && !signal.aborted) incident('access_failed');
+        }
         if (context.signal.aborted) {
           if (outcomes.some(importMayHavePublished)) refreshClosedImport();
           return;
@@ -554,7 +574,12 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
       origin,
       steps: [
         { name: 'Catalog', content: LOADING },
-        { name: 'Details', content: LOADING },
+        {
+          name: 'Details',
+          content: LOADING,
+          legendKeep: ['t', 'd', 'u', 'a'],
+          closeGivesWay: true,
+        },
         {
           name: 'Review import',
           content: LOADING,
@@ -564,6 +589,14 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           chord: { verb: 'copy' },
         },
         { name: 'Import results', content: LOADING, back: LIST },
+        {
+          name: 'Withdraw approval',
+          content: LOADING,
+          back: DETAIL,
+          holds: 'chord',
+          chord: { verb: 'withdraw', key: 'enter', armedBy: 't' },
+          exitVerb: 'cancel',
+        },
       ],
     },
     {
@@ -633,6 +666,11 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           return;
         }
         if (readonly || turnInFlight()) return;
+        if (key === 't' && context.stepIndex() === DETAIL && withdrawal) {
+          context.setContent(WITHDRAW, withdrawInstructionLine(withdrawal.source));
+          context.goToStep(WITHDRAW);
+          return;
+        }
         if (key === 'u') {
           useInChat(context, entry, false);
           return;
@@ -651,7 +689,30 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           render(context);
         });
       },
-      chord: copySkills,
+      chord: (context) => {
+        if (context.stepIndex() !== WITHDRAW) {
+          copySkills(context);
+          return;
+        }
+        const offer = withdrawal;
+        withdrawal = undefined;
+        if (!offer || working || turnInFlight()) {
+          context.goToStep(LIST);
+          context.notify('Nothing withdrawn. Review the approval again.');
+          return;
+        }
+        const confirmed = offer.withdraw();
+        context.goToStep(LIST);
+        context.notify(withdrawalNotice(confirmed));
+        work(context, async () => {
+          inventory = await skills.read();
+          if (context.signal.aborted) return;
+          render(context);
+        });
+      },
+      chordRefused: (context, reason) => {
+        if (context.stepIndex() === DETAIL && withdrawal) context.notify(withdrawalRefused(reason));
+      },
       stepChanged: (context, from, to) => {
         if (from === IMPORT_REVIEW) {
           pendingImport = undefined;

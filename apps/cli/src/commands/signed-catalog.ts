@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -104,6 +105,13 @@ function refuse(
   statusOnly = false,
   detail?: Readonly<Record<string, unknown>>,
 ): CatalogOperationOutcome {
+  const catalogFailure = () => {
+    if (reason === 'storage_unavailable') return 'storage_failed';
+    if (reason === 'invalid_file' || reason === 'invalid_generation') return 'validation_failed';
+    return 'catalog_unavailable';
+  };
+  if (reason !== 'cancelled' && !(statusOnly && (reason === 'empty' || reason === 'unconfigured')))
+    incident(catalogFailure());
   return {
     record: {
       status: statusOnly ? 'partial' : 'refused',

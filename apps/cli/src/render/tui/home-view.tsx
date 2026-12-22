@@ -1,5 +1,9 @@
+import { withRowKeys } from './row-keys.js';
+import { ROLE_COLOUR } from './display-colours.js';
+import { clipLine, sheetRule } from './sheet-frame.js';
+import { DecisionLegend } from './decision-legend.js';
 import { Box, type DOMElement } from 'ink';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import { useLayoutEffect, useRef, type ReactElement, type RefObject } from 'react';
 import { isSlashCommandLine } from '../../commands/slash-line.js';
 
@@ -8,9 +12,9 @@ import type { HomeSnapshot } from '../../home/home-store.js';
 import type { RunHostSnapshot } from '../../home/run-host.js';
 import type { EditorState } from './chat-input.js';
 import { EmphText } from './emphasis-view.js';
-import { withGlyphForm } from './glyphs.js';
+import { withGlyphForm, plainFormInForce } from './glyphs.js';
 import {
-  exitGuardLines,
+  exitGuardContent,
   homeFitsTerminal,
   homeIsEmpty,
   HOSTED_RUN_ENTER_ITEM,
@@ -20,7 +24,8 @@ import {
   type ExitGuardPhase,
 } from './home-projection.js';
 import { attentionOrder, urgentHeadOf, type ParkedRunRow } from './home-attention.js';
-import { keyHint, legend } from './legend.js';
+import { exitRow } from './legend-row.js';
+import { exitKey, keyHint, legend } from './legend.js';
 import { HomeLanding, LandingPalette, type LandingStatus } from './home-landing.js';
 import { LandingMention, landingMentionRows } from './mention-home.js';
 import { MENTION_WINDOW } from './mention-view.js';
@@ -58,9 +63,14 @@ import {
   paletteLines,
   paletteRowBudget,
 } from './palette-window.js';
-import { colorProps, dimProps } from './projection.js';
-import { sheetRule } from './sheet-frame.js';
-import { homeContentColumns, homePromptRows, layoutHomeNotice } from './home-notice.js';
+import { colorProps } from './projection.js';
+
+import {
+  homeContentColumns,
+  homePromptRows,
+  layoutHomeNotice,
+  type HomeNoticeLayout,
+} from './home-notice.js';
 import { stripReach, stripRows, isFocused, type StripFocus } from './strip-focus.js';
 import { HOSTED_RUN_EXIT_BOUND_MS } from './tui-constants.js';
 import { displayWidth } from './viewport.js';
@@ -82,6 +92,8 @@ interface HomeViewProps {
   readonly snapshot: HomeSnapshot;
   /** The current prompt editor — text + cursor (owned by the `RootApp`): the ONE draft both pages' prompts draw. */
   readonly editor: EditorState;
+  readonly hasAttachments?: boolean | undefined;
+  readonly recovery?: boolean | undefined;
   /** Transient command output (a refusal, a flow's closing sentence, a failed build), shown on the page in front, cleared on the next
    *  edit/submit. Multi-line; each line is sanitised as it is laid out (`layoutHomeNotice`). */
   readonly notice?: string | undefined;
@@ -110,6 +122,8 @@ interface HomeViewProps {
   readonly status?: HomeStatusFacts | undefined;
   /** Cached key availability, sampled by the host on opening and changes. */
   readonly keyless?: boolean;
+  readonly connectionIssue?: import('./home-controller.js').HomeConnectionIssue | undefined;
+  readonly fileCount?: number | undefined;
   readonly modelSetupRequired?: boolean | undefined;
   readonly noticePage?: number;
   /** The interrupt keymap is armed (ADR-0115 §1): a second `Ctrl+C` exits the Home, and the hint says so. */
@@ -124,7 +138,7 @@ interface HomeViewProps {
   readonly parkedRuns?: readonly ParkedRunRow[] | undefined;
   /** The work page's focused row (ADR-0140 §6), by its identity: marked `›` and always one of the rows drawn. `undefined`: no row. */
   readonly stripFocus?: StripFocus | undefined;
-  /** The one notification of the Home's channel, drawn on the hint row in place of the hint for its few seconds (ADR-0148 §2). */
+  /** The one notification of the Home's channel, drawn on the hint row, beside the exit inline (ADR-0148 §2). */
   readonly notification?: string | undefined;
   /** Which page is in front (MVP-11 unit 7): the landing, or the work page. Absent ⇒ the landing. */
   readonly page?: HomePage | undefined;
@@ -148,6 +162,7 @@ export const EXIT_GUARD_RULE_LABEL = 'Leaving the Home';
 export function ExitGuardCard(
   props: Readonly<{
     phase: ExitGuardPhase;
+    suspended?: boolean;
     hostedRun: RunHostSnapshot | undefined;
     color: boolean;
     /** The columns the card's rule is drawn across (the content column it stands in). Default: the 80-column floor's. */
@@ -159,8 +174,17 @@ export function ExitGuardCard(
   // The sheet's heavy rule (ADR-0147 §1): the exit guard takes the prompt block's place and wears the frame the other sheets wear. Its lines
   // are fitted to the rule's width, so no row runs past the rule's end (unit 8 fix wave, S-11).
   const width = Math.max(1, (props.columns ?? 80) - 2);
-  const lines = withGlyphForm(!props.color, () =>
-    exitGuardLines(
+  const plain = usePlainGlyphs(props.color);
+  if (props.suspended) {
+    // No proof of a visible decision is possible below the floor. Name only the way back.
+    return props.phase === 'stopping' ? (
+      <Text>Stopping the run</Text>
+    ) : (
+      <DecisionLegend color={props.color} row={exitRow([], exitKey.close('Esc', 'stay'), plain)} />
+    );
+  }
+  const lines = withGlyphForm(plain, () =>
+    exitGuardContent(
       props.phase,
       props.hostedRun,
       HOSTED_RUN_EXIT_BOUND_MS / 1000,
@@ -168,50 +192,63 @@ export function ExitGuardCard(
       width,
     ),
   );
-  const rule = withGlyphForm(!props.color, () => sheetRule(EXIT_GUARD_RULE_LABEL, '', width).text);
+  const rule = withGlyphForm(plain, () => sheetRule(EXIT_GUARD_RULE_LABEL, '', width).text);
   return (
     <Box flexDirection="column">
-      <Text {...colorProps(props.color, 'yellow')} wrap="truncate-end">
+      <Text {...colorProps(props.color, ROLE_COLOUR.attention)} wrap="truncate-end">
         {rule}
       </Text>
-      {lines.map((line, row) => (
-        <EmphText
-          key={line}
-          {...(row === 0 ? colorProps(props.color, 'yellow') : dimProps(props.color))}
-          emphasis={row === 0 ? 'bold' : undefined}
-          wrap="truncate-end"
-        >
-          {line}
-        </EmphText>
-      ))}
+      {withRowKeys(lines, (line) => (typeof line === 'string' ? line : line.text)).map(
+        ({ row: line, key }, row) => {
+          if (typeof line !== 'string')
+            return <DecisionLegend key={key} row={line} color={props.color} />;
+          return (
+            <EmphText
+              key={key}
+              {...(row === 0 ? colorProps(props.color, ROLE_COLOUR.attention) : {})}
+              emphasis={row === 0 ? 'bold' : undefined}
+              wrap="truncate-end"
+            >
+              {clipLine(line, width, plain ? '...' : '…')}
+            </EmphText>
+          );
+        },
+      )}
     </Box>
   );
 }
 
-/**
- * The standing call to action of a Home with no key (ADR-0146 §5): `Enter` opens the provider setup. A key and a command word, so it has no leaving
- * key of its own: the hint bar under it carries that. On both pages it takes the place of the status line.
- */
-const KEYLESS_SETUP_LINE = keyHint([
-  { text: 'No provider key yet' },
-  { keys: 'Enter', verb: 'connect' },
-  { text: '/providers' },
-]);
-/** The same call to action while something else owns `Enter` (a focused row, a live run, a command being typed): only the command word is promised. */
-const KEYLESS_SETUP_LINE_ENTER_TAKEN = 'No provider key yet · /providers connects one';
-
-/**
- * What the status row says (ADR-0146 §2, §5): with no provider key the call to connect (promising `Enter` only where `Enter` does connect),
- * else the facts of the next chat when the controller holds them, else nothing.
- */
 function landingStatusOf(view: HomeViewProps, enterIsTaken: boolean): LandingStatus {
-  if (view.modelSetupRequired === true)
-    return { kind: 'keyless', line: 'Provider configured · Choose a chat model · /models' };
-  if (view.keyless === true)
+  const plain = plainFormInForce();
+  if (view.snapshot.unavailable && view.keyless)
+    return { kind: 'keyless', line: 'Provider setup paused until history returns.' };
+  if (view.connectionIssue === 'unchecked')
     return {
       kind: 'keyless',
-      line: enterIsTaken ? KEYLESS_SETUP_LINE_ENTER_TAKEN : KEYLESS_SETUP_LINE,
+      line: keyHint([{ text: 'Connection status unavailable' }, { text: '/doctor' }], plain),
     };
+  if (view.modelSetupRequired || view.keyless) {
+    const [fact, verb, route] = view.modelSetupRequired
+      ? (['Connected', 'choose chat model', '/models'] as const)
+      : (
+          {
+            missing: ['No provider connected', 'connect', '/providers'],
+            'present-standard-not-allowed': ['Key found', 'review source', '/providers'],
+            'ineligible-custom-endpoint': [
+              'Key ineligible for custom address',
+              'review connection',
+              '/providers',
+            ],
+            unavailable: ['OS keychain unavailable', 'review connection', '/providers'],
+            'repair-required': ['Interrupted key change', 'review connection', '/providers'],
+          } as const
+        )[view.connectionIssue ?? 'missing'];
+    const taken = enterIsTaken || view.editor.text.trimStart().startsWith('!');
+    return {
+      kind: 'keyless',
+      line: keyHint([{ text: fact }, taken ? { text: route } : { keys: 'Enter', verb }], plain),
+    };
+  }
   return view.status === undefined ? { kind: 'none' } : { kind: 'facts', facts: view.status };
 }
 
@@ -306,7 +343,7 @@ interface PageInput {
 
 /** What the landing's rows are made of, worked out once from the page, the notice and the palette (`home-layout.ts`'s one accounting). */
 interface LandingGeometry {
-  readonly noticeLayout: ReturnType<typeof layoutHomeNotice>;
+  readonly noticeLayout: HomeNoticeLayout | undefined;
   readonly editorRows: number;
   readonly topGap: number;
   /** The rows above the prompt row, the top gap included: where the palette's block begins. */
@@ -370,14 +407,18 @@ function urgentOf(input: PageInput): UrgentHead | undefined {
   return urgentHeadOf(items, view.snapshot.totals.attention, view.nowMs);
 }
 
-/** The landing's hint row: the one notification of the Home's channel in its place for its few seconds, else the hint of the draft and the Home's state. */
+/** The landing's hint row: inline feedback keeps the exit of the draft or the current Home state. */
 function landingHintOf(input: PageInput, editor: EditorState): HintRow {
   const { view } = input;
-  if (view.notification !== undefined) return { text: view.notification };
+  if (view.alternateScreen && view.notification !== undefined) return { text: view.notification };
   return landingHint(
     {
+      inlineNotice: view.notification,
       interruptArmed: view.interruptArmed === true,
       draft: editor,
+      hasAttachments: view.hasAttachments,
+      fileCount: view.fileCount,
+      recovery: view.recovery,
       keyless: view.keyless === true,
       modelSetupRequired: view.modelSetupRequired,
       runCanBeShown: input.runCanBeShown,
@@ -436,6 +477,8 @@ function landingPage(
         color={color}
         topGap={geometry.topGap}
         showBlock={showsLandingBlock(view.showBanner)}
+        counts={input.canContinue ? input.counts : undefined}
+        unavailable={view.snapshot.unavailable}
         editor={editor}
         editorRows={geometry.editorRows}
         status={landingStatusOf(view, enterIsTaken)}
@@ -516,49 +559,54 @@ function workPage(input: PageInput, frame: RefObject<DOMElement | null> | undefi
   const cue = rowCueOf(focus, view, parked);
   const promptFocused = input.page === 'work' && cue === undefined;
   const editor = promptFocused ? view.editor : withoutCursor(view.editor);
-  const bottom = workBottomBlock({
-    exitGuard,
-    hostedRun: view.hostedRun,
-    palette,
-    paletteMaxRows: palette === undefined ? 0 : chatPaletteRows(rows, palette.list),
-    mention:
-      mention === undefined
-        ? undefined
-        : { state: mention, listRows: mentionListRows(rows, MENTION_WINDOW) },
-    editor,
-    cols,
-    rows,
-    color,
-  });
-  // The notice leaves an open palette what its block needs beyond the docked prompt's.
-  const docked = workBottomBlock({
-    exitGuard: undefined,
-    hostedRun: undefined,
-    palette: undefined,
-    paletteMaxRows: 0,
-    editor,
-    cols,
-    rows,
-    color,
-  });
-  const noticeLayout = layoutHomeNotice({
-    notice: exitGuard === undefined ? view.notice : undefined,
-    editor,
-    cols,
-    rows,
-    showBanner: view.showBanner,
-    onLanding: false,
-    hasSessions: view.snapshot.recentSessions.length > 0,
-    ...stripReach(parked, view.snapshot),
-    reservedRows: Math.max(0, bottom.rows - docked.rows),
-    ...(view.noticePage === undefined ? {} : { page: view.noticePage }),
-  });
+  const layoutWorkPage = () => {
+    const bottom = workBottomBlock({
+      exitGuard,
+      hostedRun: view.hostedRun,
+      palette,
+      paletteMaxRows: palette === undefined ? 0 : chatPaletteRows(rows, palette.list),
+      mention:
+        mention === undefined
+          ? undefined
+          : { state: mention, listRows: mentionListRows(rows, MENTION_WINDOW) },
+      editor,
+      cols,
+      rows,
+      color: color && !plainFormInForce(),
+    });
+    // The notice leaves an open palette what its block needs beyond the docked prompt's.
+    const docked = workBottomBlock({
+      exitGuard: undefined,
+      hostedRun: undefined,
+      palette: undefined,
+      paletteMaxRows: 0,
+      editor,
+      cols,
+      rows,
+      color: color && !plainFormInForce(),
+    });
+    const noticeLayout = layoutHomeNotice({
+      notice: exitGuard === undefined ? view.notice : undefined,
+      editor,
+      cols,
+      rows,
+      showBanner: view.showBanner,
+      onLanding: false,
+      hasSessions: view.snapshot.recentSessions.length > 0,
+      ...stripReach(parked, view.snapshot),
+      reservedRows: Math.max(0, bottom.rows - docked.rows),
+      ...(view.noticePage === undefined ? {} : { page: view.noticePage }),
+    });
+    return { bottom, noticeLayout };
+  };
+  const { bottom, noticeLayout } = layoutWorkPage();
   const enterIsTaken =
     cue !== undefined || input.slashDraft || (input.runCanBeShown && view.editor.text.length === 0);
   const hint: HintRow =
-    view.notification === undefined
+    !view.alternateScreen || view.notification === undefined
       ? workHint(
           {
+            inlineNotice: view.notification,
             interruptArmed: view.interruptArmed === true,
             row: cue,
             draft: view.editor,
@@ -581,7 +629,7 @@ function workPage(input: PageInput, frame: RefObject<DOMElement | null> | undefi
     budget,
     columns: homeContentColumns(cols),
     nowMs: view.nowMs,
-    color,
+    color: color && !plainFormInForce(),
   });
   return (
     <HomeWorkPage
@@ -590,8 +638,22 @@ function workPage(input: PageInput, frame: RefObject<DOMElement | null> | undefi
       budget={budget}
       editor={editor}
       promptFocused={promptFocused}
-      status={landingStatusOf(view, enterIsTaken)}
-      hint={hint}
+      status={
+        view.snapshot.unavailable
+          ? {
+              kind: 'keyless',
+              line: keyHint(
+                [{ text: 'History unavailable' }, { text: 'retrying' }],
+                plainFormInForce(),
+              ),
+            }
+          : landingStatusOf(view, enterIsTaken)
+      }
+      hint={
+        view.snapshot.unavailable && cue && cue.role !== 'unreadable'
+          ? { text: legend([], exitKey.step('Esc', 'start page'), plainFormInForce()) }
+          : hint
+      }
       notice={noticeLayout}
       bottom={bottom}
       guardCard={
@@ -617,7 +679,7 @@ function workPage(input: PageInput, frame: RefObject<DOMElement | null> | undefi
  * body runs inside {@link withGlyphForm}, so every table glyph a row carries is the form that is drawn and every row is measured on it.
  */
 export function HomeView(props: Readonly<HomeViewProps>): ReactElement {
-  return withGlyphForm(!props.color, () => HomeViewBody(props));
+  return withGlyphForm(usePlainGlyphs(props.color), () => HomeViewBody(props));
 }
 
 function HomeViewBody(props: Readonly<HomeViewProps>): ReactElement {
@@ -631,19 +693,23 @@ function HomeViewBody(props: Readonly<HomeViewProps>): ReactElement {
   });
 
   // Below the minimum, render ONLY the resize line (+ the exit affordance) — the RootApp suspends the pages
-  // until a resize arrives, so the user must still be able to leave without resizing.
+  // until a resize arrives. A destructive decision requires its visible frame.
   if (!homeFitsTerminal(cols, rows)) {
+    const resizeNotice = () => {
+      if (props.editor.text || props.hasAttachments || props.recovery)
+        return 'Work kept. Resize to review before leaving.';
+      return legend([], interruptArmed ? EXIT_AGAIN : EXIT_TWICE);
+    };
     return (
       <Box flexDirection="column">
-        <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
-          {tooSmallMessage(cols, rows)}
+        <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
+          {tooSmallMessage(cols, rows, true)}
         </Text>
         {exitGuard === undefined ? (
-          <Text {...dimProps(color)} wrap="truncate-end">
-            {legend([], interruptArmed ? EXIT_AGAIN : EXIT_TWICE)}
-          </Text>
+          <Text>{resizeNotice()}</Text>
         ) : (
           <ExitGuardCard
+            suspended
             phase={exitGuard}
             hostedRun={props.hostedRun}
             color={color}

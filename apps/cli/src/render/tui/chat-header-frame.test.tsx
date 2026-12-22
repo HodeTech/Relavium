@@ -1,3 +1,4 @@
+import { confirmClear } from './confirm-clear.test-support.js';
 import './force-color.js';
 
 import { cleanup, render } from 'ink-testing-library';
@@ -115,10 +116,10 @@ describe.each(HOSTS)('the full-screen chat frame, in the %s host', (host) => {
       expect(rows[CHAT_HEADER_ROWS + 16]?.trim(), shown).toBe('');
       expect(rows[CHAT_HEADER_ROWS + 17], shown).toBe(indent(80, '> reply to continue'));
       expect(rows[CHAT_HEADER_ROWS + 18], shown).toBe(indent(80, '-'.repeat(chatGrid(80).content)));
-      expect(rows[CHAT_HEADER_ROWS + 19], shown).toContain(' · ask mode · ');
+      expect(rows[CHAT_HEADER_ROWS + 19], shown).toContain(' | ask mode | ');
       expect(
         rows[CHAT_HEADER_ROWS + 20]?.startsWith(
-          indent(80, '[/] commands · Shift+Tab mode · [Ctrl+C] '),
+          indent(80, '[/] commands | Shift+Tab mode | [Ctrl+C] '),
         ),
         shown,
       ).toBe(true);
@@ -377,6 +378,7 @@ describe('the chat the Home hosts, inline: the header belongs to a chat’s star
     // printed by the NEW tree, which is what a swap must not do.
     controller.handlePaste('/clear');
     controller.handleKey('', ENTER);
+    confirmClear(controller);
     await waitFor(() => controller.getSnapshot().session === fresh);
     await waitFor(() => frame().includes('Started a fresh conversation'));
     expect(frame(), 'a swapped conversation is not a new introduction').not.toContain(WORDMARK);

@@ -141,7 +141,7 @@ describe('chatExportCommand (2.P)', () => {
 
   it('preserves the written artifact but does not swallow a native invalid-timestamp fault as provenance refusal', () => {
     const { io, out, err } = captureIo();
-    const update = vi.spyOn(opened.store, 'updateSession');
+    const update = vi.spyOn(opened.store, 'markExported');
     expect(() =>
       chatExportCommand({ sessionId: 's1', force: false }, { ...deps(io), now: () => Number.NaN }),
     ).toThrow(RangeError);
@@ -256,7 +256,7 @@ describe('chatExportCommand (2.P)', () => {
       ...opened,
       store: {
         ...opened.store,
-        updateSession: () => {
+        markExported: () => {
           throw primary;
         },
       },
@@ -321,6 +321,7 @@ describe('chatExportCommand (2.P)', () => {
       );
       expect(err(), 'W2_EXPORT_MISSING_AGENT_POSITIVE').toContain('no stored agent');
       expect(err()).toContain('note: exported workflow is a scaffold');
+      expect(err().includes('relavium provider explain <provider>')).toBe(!json);
       if (json) expect(parseNdjson(out())).toHaveLength(1);
     },
   );

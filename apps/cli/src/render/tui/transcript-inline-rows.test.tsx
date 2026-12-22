@@ -1,3 +1,4 @@
+import './force-color.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { chatGrid, MARGIN_WORDS } from './chat-grid.js';
@@ -8,8 +9,7 @@ import { mountStandaloneChat, type ChatMount } from './surface-matrix/chat-host.
  * The inline renderer on the grid (MVP-11 unit 9, plan §3.3 and §4 invariant 6, OQ7): each row it prints through `<Static>` is the margin in its
  * WORD form and the content, a wrapped row hangs, and one blank row separates the turns exactly as the full-screen viewport does (the inline
  * renderer prints one entry at a time, so each entry is handed the one before it). The words are a closed, ASCII set: `you` on the first row of
- * the person's turn and of the question record, `agent` on the first row of a reply, `tool` on each tool row, `model` on the model-switch
- * notice, none on an ordinary notice.
+ * the person's turn and of the question record, `agent` on the first row of a reply, `tool` on each tool row, `note` on ordinary notices and model switches.
  */
 
 const mounts: ChatMount[] = [];
@@ -46,6 +46,10 @@ describe.each([true, false])('the inline transcript, colour %s', (color) => {
       const first = frame.findIndex((row) => row.endsWith('one'));
       expect(first, frame.join('\n')).toBeGreaterThanOrEqual(0);
       const margin = chatGrid(cols).margin;
+      const name = mount.cells()[first + 3]?.[margin];
+      expect(name?.char).toBe('r');
+      expect(name?.style.fg).toBe(color ? '90' : undefined);
+      expect(name?.style.dim).toBe(false);
       const word = (role: keyof typeof MARGIN_WORDS, content: string): string =>
         `${MARGIN_WORDS[role].padEnd(margin)}${content}`;
       const tool = color ? 'read_file ✓ completed' : 'read_file ok completed';
@@ -54,7 +58,7 @@ describe.each([true, false])('the inline transcript, colour %s', (color) => {
         '',
         word('agent', 'two'),
         word('toolCall', tool),
-        `${' '.repeat(margin)}an ordinary notice`,
+        word('notice', 'an ordinary notice'),
         word('yourTurn', 'Asked: Scope — which?'),
         `${' '.repeat(margin)}  └ alpha`,
         word('modelSwitch', 'model changed a → b'),

@@ -219,6 +219,15 @@ describe('/edit', () => {
     expect(notes).toEqual([]);
   });
 
+  it('offers the local reader after a non-zero exit', async () => {
+    const { deps, notes } = harness();
+    await createHatches({
+      ...deps,
+      editor: { ...deps.editor, spawnEditor: () => Promise.resolve({ code: 2, signal: null }) },
+    }).editTranscript();
+    expect(notes).toEqual(['/edit: editor exited with code 2. Read here with /edit --here.']);
+  });
+
   it('a dead editor is a notice, not a crash — and the terminal is restored first', async () => {
     const { deps, trace, notes } = harness({
       editor: {
@@ -230,10 +239,10 @@ describe('/edit', () => {
     });
     await createHatches(deps).editTranscript();
     expect(trace).toContain(ENABLE_MOUSE);
-    expect(notes).toEqual(['/edit: could not start vim']);
-    expect(trace.indexOf('NOTE:/edit: could not start vim')).toBeGreaterThan(
-      trace.indexOf('ink:end'),
-    );
+    expect(notes).toEqual(['/edit: could not start vim. Read here with /edit --here.']);
+    expect(
+      trace.indexOf('NOTE:/edit: could not start vim. Read here with /edit --here.'),
+    ).toBeGreaterThan(trace.indexOf('ink:end'));
   });
 
   it('an EMPTY transcript notices without spawning anything', async () => {
@@ -446,7 +455,7 @@ describe('createHatches — /copy', () => {
     // The clipboard write happens, then the notice — and no `ink:begin` / `ink:end` between them.
     expect(trace[0]).toBe('clipboard');
     expect(trace.filter((t) => t.startsWith('ink:'))).toEqual([]);
-    expect(notes[0]).toMatch(/^\/copy: sent \d+ characters to the terminal clipboard\.$/);
+    expect(notes[0]).toBe('/copy: Sent to terminal · paste to check');
   });
 
   it('an EMPTY transcript is a notice, and the clipboard is never touched', async () => {
@@ -468,7 +477,7 @@ describe('createHatches — /copy', () => {
   it('reports what it WROTE, never that it was copied — OSC 52 has no acknowledgement', async () => {
     const { deps, notes } = harness();
     await createHatches(deps).copyTranscript();
-    expect(notes[0]).toContain('sent');
+    expect(notes[0]).toContain('Sent to terminal');
     expect(notes[0]).not.toContain('copied');
   });
 
@@ -480,6 +489,33 @@ describe('createHatches — /copy', () => {
 });
 
 describe('/copy-last', () => {
+  it('discloses the boundary before each inline operation without changing the document', async () => {
+    const entries: TranscriptEntry[] = [];
+    const { deps, trace, copied, edited } = harness({ transcriptEntries: entries });
+    const boundary =
+      'This view starts at the model switch. Earlier messages are in terminal scrollback if retained.';
+    const hatches = createHatches({ ...deps, viewBoundary: boundary });
+    await hatches.copyLastAnswer();
+    expect(trace).toEqual([
+      `NOTE:${boundary}`,
+      'NOTE:/copy-last: No assistant answer in this view.',
+    ]);
+    expect(copied).toEqual([]);
+    entries.push({ role: 'assistant', text: '## New answer' });
+    for (const run of [
+      hatches.copyLastAnswer,
+      hatches.copyTranscript,
+      hatches.editTranscript,
+      hatches.dumpScrollback,
+    ]) {
+      trace.length = 0;
+      await run();
+      expect(trace[0]).toBe(`NOTE:${boundary}`);
+    }
+    expect(copied).toEqual(['## New answer', '## New answer']);
+    expect(edited).toEqual(['## New answer']);
+  });
+
   it('copies only the latest nonempty answer, without wrapping, notices or statistics', async () => {
     const { deps, copied, notes } = harness({
       transcriptEntries: [
@@ -493,13 +529,13 @@ describe('/copy-last', () => {
     });
     await createHatches(deps).copyLastAnswer();
     expect(copied).toEqual(['## Yanıt\nTürkçe içerik\n\n- Son madde']);
-    expect(notes[0]).toMatch(/^\/copy-last: sent /u);
+    expect(notes[0]).toBe('/copy-last: Sent to terminal · paste to check');
   });
 
   it('does not touch the clipboard without an answer', async () => {
     const { deps, copied, notes } = harness({ transcriptEntries: [userEntry('hello')] });
     await createHatches(deps).copyLastAnswer();
     expect(copied).toEqual([]);
-    expect(notes).toEqual(['/copy-last: No assistant answer yet.']);
+    expect(notes).toEqual(['/copy-last: No assistant answer in this view.']);
   });
 });

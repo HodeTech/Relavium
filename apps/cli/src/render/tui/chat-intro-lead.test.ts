@@ -45,10 +45,7 @@ describe('which full-screen intro may lead with the model-switch glyph', () => {
     }
   });
 
-  it('a banner that is forged to start with the glyph still draws no mark: a notice with no lead has no margin role on any row', () => {
-    // not reachable (the banner starts with its own word), and not enough on its own to draw the mark if it were. Moved in unit 9: the guard is
-    // structural now (the grid): the glyph is not blanked, it stays TEXT in the content column, and the margin, the only place a mark is drawn,
-    // carries no role, because only the host's `hostLead` gives one.
+  it('a forged glyph on a banner keeps the ordinary notice role', () => {
     const forged = `${SWITCH} Resuming session x`;
     const store = createChatStore(true, undefined, INLINE_TRANSCRIPT_BOUND);
     emitIntro('Resuming session x', true, {
@@ -57,7 +54,7 @@ describe('which full-screen intro may lead with the model-switch glyph', () => {
     });
     const rows = transcriptRows(store.getSnapshot().state.transcript, chatGrid(80), true);
     expect(forged.startsWith(SWITCH)).toBe(true);
-    expect(rows.map((row) => row.margin)).toEqual(rows.map(() => undefined));
+    expect(rows.map((row) => row.margin)).toEqual(['notice']);
     // the words in the content column, the glyph blanked (review round 1, S-1: OQ4 as revised)
     expect(rows[0]?.text).toBe(`  ${forged.slice(2)}`);
   });

@@ -16,6 +16,7 @@ import { openHostedActivityPopup } from './activity-session.js';
  */
 
 import { agentContent, agentSpec, agentUnreadableContent } from './agent-popup.js';
+import { openTranscriptPopup } from './edit-session.js';
 import { openCostPopup } from './cost-session.js';
 import { openContextPopup } from './context-session.js';
 import { openExportPopup } from './export-session.js';
@@ -26,8 +27,9 @@ import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.
 import { openNotesPopup } from './notes-session.js';
 import { openSkillsPopup } from './skills-session.js';
 import { openUndoPopup } from './undo-session.js';
-import { macrotask, startPopupWork } from './popup-work.js';
+import { macrotask, popupFailure, startPopupWork } from './popup-work.js';
 import type { ReportKind, ReportOpenRequest, ReportsPort } from './report-port.js';
+import { openWorkflowNames, SHARE_NAMES } from './workflow-names.js';
 import {
   workflowsContent,
   workflowsFailedContent,
@@ -60,6 +62,7 @@ function openAgent(request: ReportOpenRequest): PopupOpenResult {
     content = agentContent(view());
   } catch (cause) {
     // A defect in the view's builder must not take the prompt down with it: the popup opens and says it could not show the agent.
+    popupFailure(cause);
     port.workOwner?.failure(cause);
     content = agentUnreadableContent();
   }
@@ -70,7 +73,7 @@ function openHelp(request: ReportOpenRequest): PopupOpenResult {
   const { host, port, origin } = request;
   const help = port.help;
   if (help === undefined) return MISSING;
-  const content = helpContent(port.surface, help.keys);
+  const content = helpContent(port.surface, help.keys, help.hasPermissions);
   return host.openForUser(helpSpec(origin, content), copyHandlers(port, 'Help', content));
 }
 
@@ -81,10 +84,18 @@ function openWorkflows(request: ReportOpenRequest): PopupOpenResult {
   const pause = request.yieldToLoop ?? macrotask;
   // What the step shows now, for `[c] copy`: the catalog once it has landed (the control is offered only then).
   let shown: PopupContent = WORKFLOWS_LOADING_CONTENT;
+  const sharing = workflows.sharing;
+  // Withdrawal remains reachable even when the ordinary catalog scan fails.
+  const present = (context: PopupContext) => {
+    const controls = copyControlsFor(shown);
+    context.setContent(0, shown, sharing === undefined ? controls : [...controls, SHARE_NAMES]);
+  };
   const opened = host.openForUser(workflowsSpec(origin), {
     control: (context, key) => {
       if (key === 'c' && shown.kind === 'report')
         copyReport(context, port, 'Workflows', shown.lines);
+      if (key === SHARE_NAMES.key && sharing !== undefined)
+        openWorkflowNames(context, request, sharing);
     },
   });
   if (!opened.opened) return opened;
@@ -98,12 +109,13 @@ function openWorkflows(request: ReportOpenRequest): PopupOpenResult {
       const reading = await workflows.read();
       if (!live()) return;
       shown = workflowsContent(reading);
-      context.setContent(0, shown, copyControlsFor(shown));
+      present(context);
     },
-    () => {
+    (cause) => {
       if (!live()) return;
+      popupFailure(cause);
       shown = workflowsFailedContent();
-      context.setContent(0, shown, copyControlsFor(shown));
+      present(context);
     },
   );
   return opened;
@@ -131,6 +143,8 @@ const OPENERS: Readonly<Record<ReportKind, (request: ReportOpenRequest) => Popup
   workflows: openWorkflows,
   help: openHelp,
   context: openContext,
+  edit: (request) =>
+    request.port.edit ? openTranscriptPopup(request, request.port.edit) : MISSING,
   notes: (request) =>
     request.port.notes === undefined
       ? MISSING

@@ -1,9 +1,8 @@
 # Phase 7 — Relavium Hub & Agent/Workflow Marketplace
 
 > Status: Draft — **PRODUCT PHASE 2**, planned. Depends on Phase 1 (engine + CLI feature-complete),
-> Phase 2.6 (child-session + nested workflows + standardized I/O), and the Relavium account
-> infrastructure from Phase 5 (managed inference). This is a **draft for future planning**;
-> detailed analysis and scoping will follow before the phase is committed.
+> Phase 2.6 (child-session + nested workflows + standardized I/O), and approval of the
+> [account and organization contracts](#dependencies). Ownership remains open.
 
 - **Related**: [phase-6-cloud-execution-portal.md](phase-6-cloud-execution-portal.md),
   [phase-5-managed-inference.md](phase-5-managed-inference.md),
@@ -60,7 +59,7 @@ workflows are downloaded as git-committable YAML files; execution stays local.
 - **Starter packs**: Relavium-curated agents for code review, security audit, documentation
   generation, data analysis, deployment — high-quality, maintained, verified.
 - **Private registries**: organization-scoped publish/install, role-based access, member
-  management (via the existing Relavium account org model from Phase 5).
+  management through the approved organization contract.
 - **YAML validation + secret scan pipeline**: every published artifact is schema-validated
   and scanned for secrets before acceptance — no manual review bottleneck.
 - **Versioning**: agents and workflows carry a `version` field; the Hub tracks versions and
@@ -87,7 +86,7 @@ workflows are downloaded as git-committable YAML files; execution stays local.
 
 ### 7.A — Hub web portal foundation
 
-The `apps/portal` surface expanded with marketplace pages.
+Marketplace pages extend the planned control plane, subject to the [Phase 6 ownership review](phase-6-cloud-execution-portal.md#ownership-review).
 
 **Tasks:**
 
@@ -99,9 +98,9 @@ The `apps/portal` surface expanded with marketplace pages.
 - Search with tag-based filtering (language, task category, provider, modality).
 - Responsive design — usable from mobile for browsing (install requires CLI).
 
-**Acceptance:** the portal is live at `hub.relavium.com`; an anonymous user can browse,
-search, and read agent details; creating an account (Phase 5 auth) enables install and
-publish.
+**Acceptance.** An anonymous visitor can browse, search and read details at
+`hub.relavium.com`. Signing in through the approved identity service enables
+installation and publication within the user's permissions.
 
 ### 7.B — Publish flow + validation pipeline
 
@@ -135,7 +134,7 @@ a second publish of the same slug fails with a suggested alternative.
   validate locally, write to `.relavium/agents/` or `.relavium/workflows/`, record
   provenance metadata (source Hub slug, version, installed timestamp).
 - `relavium hub publish <path> [--public|--private]` — upload to the Hub. Requires
-  authentication (Relavium account from Phase 5). Prompts for description, tags, README.
+  authentication through the approved identity service. Prompts for description, tags, README.
 - `relavium hub list` — list the authenticated user's published items with status.
 - `relavium hub update <user/agent>` — pull the latest version of an installed agent.
 - `relavium hub uninstall <user/agent>` — remove from the local catalog (the file is
@@ -168,7 +167,7 @@ agents; each starter agent is independently usable and documented.
 
 **Tasks:**
 
-- Organization creation and management (rides Phase 5 org model).
+- Create and manage organizations through the approved organization contract.
 - Private publish: an agent/workflow published to an org is visible only to org members.
 - Role-based access: admin (manage org, publish, remove), editor (publish, edit listings),
   viewer (install only).
@@ -190,8 +189,11 @@ members can install them; non-members cannot see or install them.
 
 ## Dependencies
 
-- **Phase 5 (managed inference)** — the Relavium account system (auth, user identity,
-  organizations) is the prerequisite for Hub authentication and private registries.
+- **Accounts and organizations** — Hub sign-in and private registries require
+  approved identity, membership and permission contracts. [ADR-0251](../../decisions/0251-align-managed-clients-and-account-ownership.md)
+  proposes Portal ownership. Confirm the service owners at [R5-00](phase-5-managed-inference.md#r5-00-reconcile-product-decisions)
+  and reconcile the Hub integration with the [Phase 6 ownership review](phase-6-cloud-execution-portal.md#ownership-review)
+  before implementation.
 - **Phase 2.6** — the standardized agent/workflow I/O contract (2.6.N) and the
   conversational authoring package (2.6.A) are the substrate agents published to the
   Hub consume; the Hub validates against the same schemas.

@@ -6,6 +6,7 @@ import { lineSpan, splitRow, type SelectionRange } from './selection.js';
 import { effectiveOffset, type ScrollState, type ViewportGeometry } from './scroll.js';
 import { windowLines, type DisplayLine } from './viewport.js';
 import { TranscriptRow } from './transcript-row.js';
+import { usePlainGlyphs } from './text.js';
 import { marginFormFor } from './margin-row.js';
 
 /**
@@ -32,6 +33,9 @@ import { marginFormFor } from './margin-row.js';
 export interface TranscriptViewportProps {
   /** The full transcript already flattened to the grid's rows (`transcriptRows`, at {@link ChatGrid.content}). */
   readonly lines: readonly DisplayLine[];
+  /** Bounded, already screened tail while following. Keep the completed layout cached. */
+  readonly clipped?: boolean;
+  readonly live?: readonly DisplayLine[] | undefined;
   /**
    * The chat's grid the rows were laid for (MVP-11 unit 9): each row is drawn as its margin cell and its content cell. The viewport's box stays
    * the terminal's full width (the measured-frame acknowledgement compares it with the columns), and the geometry it lifts reports the left edge
@@ -79,6 +83,7 @@ function frameOffset(node: DOMElement): { top: number; left: number } {
 
 export function TranscriptViewport(props: Readonly<TranscriptViewportProps>): ReactElement {
   const ref = useRef<DOMElement | null>(null);
+  const plain = usePlainGlyphs(props.color);
   // Seed 0 (a one-frame blank transcript before the post-commit measure lands) — the SAFE transient. Seeding an
   // over-estimated terminal-rows height instead windowed past the real box capacity and rendered a garbled,
   // non-contiguous slice on the first frame (Step-4b-1 Sonnet review).
@@ -101,23 +106,38 @@ export function TranscriptViewport(props: Readonly<TranscriptViewportProps>): Re
       props.terminalRows === undefined ? measured.height : Math.max(0, props.terminalRows - top);
     props.onDisplay?.(
       offset,
-      offset + Math.max(0, Math.min(visible.length, measured.height, terminalHeight)),
+      offset + Math.max(0, Math.min(history.length, measured.height, terminalHeight)),
       measured.width,
     );
     props.onMeasure?.({
-      totalLines: props.lines.length,
+      totalLines: props.lines.length + tail.length,
       height: measured.height,
       width: measured.width,
       top,
       // The left edge of the rows' TEXT: a selection's columns are content columns (`selection.ts` is unchanged by the grid).
+      boxLeft: left,
       left: left + props.grid.margin,
     });
     if (measured.height !== height) setHeight(measured.height);
   });
   // The effective top-line offset from the scroll state: the tail (maxOffset) while following, else the clamped
   // frozen offset (Step 4b-2). `windowLines` re-clamps too (belt-and-suspenders against a stale offset).
-  const offset = effectiveOffset(props.scroll, { totalLines: props.lines.length, height });
-  const visible = windowLines(props.lines, offset, height);
+  // A blank separator matches entryGap on completion. Slice only visible rows, even in very long chats.
+  const tail = props.live?.length && height > 0 ? props.live.slice(-height) : [];
+  // A tall screen can have more rows than the bounded preview. Do not imply continuity
+  // between a partial paragraph and history when a source cut is visible.
+  if (tail.length && tail.length < height) {
+    if (props.clipped)
+      tail.unshift({ style: 'notice', muted: true, text: 'Earlier text available with Page Up' });
+    else if (props.lines.length) tail.unshift({ style: 'assistant', text: '' });
+  }
+  const historyHeight = height - tail.length;
+  const offset = effectiveOffset(props.scroll, {
+    totalLines: props.lines.length,
+    height: historyHeight,
+  });
+  const history = windowLines(props.lines, offset, historyHeight);
+  const visible = tail.length ? history.concat(tail) : history;
   return (
     <Box ref={ref} flexGrow={1} flexShrink={1} flexDirection="column" overflowY="hidden">
       {/* The array index IS the row identity: `visible` is a positional `slice` of the wrapped transcript (a fixed
@@ -133,7 +153,9 @@ export function TranscriptViewport(props: Readonly<TranscriptViewportProps>): Re
         const text = line.text === '' ? ' ' : line.text;
         // `index` is the row on screen; the SELECTION lives in absolute wrapped-transcript coordinates, so translate.
         const span =
-          props.selection === undefined ? undefined : lineSpan(offset + index, props.selection);
+          props.selection === undefined || index >= history.length
+            ? undefined
+            : lineSpan(offset + index, props.selection);
         const segments = span === undefined ? undefined : splitRow(text, span);
         return (
           <TranscriptRow
@@ -141,7 +163,7 @@ export function TranscriptViewport(props: Readonly<TranscriptViewportProps>): Re
             line={line}
             grid={props.grid}
             color={props.color}
-            form={marginFormFor(true, props.color)}
+            form={marginFormFor(true, !plain)}
             segments={segments}
           />
         );

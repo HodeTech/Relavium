@@ -1,3 +1,7 @@
+import { displayWidth, wrapWords } from '../render/tui/viewport.js';
+import { reportColumns, shellTable } from '../render/shell-table.js';
+import { formatDateTime } from '../render/notation.js';
+import { safeChatTitle } from '../chat/session-title.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { acquireCommandResource, type CommandLifetime } from '../process/command-lifetime.js';
 import { closeQuietly } from '../process/close-quietly.js';
@@ -8,7 +12,9 @@ import { openSessionStore, type OpenedSessionStore } from '../history/session-op
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
+import { interactiveReport } from '../process/terminal-display.js';
 import { sanitizeInline } from '../render/sanitize.js';
+import { usageHeadline } from '../render/usage-summary.js';
 import { writeRecordLines } from '../render/records.js';
 
 export interface ChatListCommandDeps {
@@ -25,9 +31,9 @@ export interface ChatListCommandDeps {
 
 /**
  * The `relavium chat-list` core (**2.O**) — list the past agent sessions (id, agent, title, last activity)
- * from durable `history.db`, the session counterpart of `relavium list`. JSON uses bounded summary
- * pages; human output uses full-record `listSessions`. Both exclude deleted rows and order by last
- * activity. Framework-free
+ * from durable `history.db`, the session counterpart of `relavium list`. JSON and interactive output use bounded summary
+ * pages. Plain stdout retains the original full-record read and output. All exclude deleted rows
+ * and order by last activity. Framework-free
  * (no commander/ink). `--json` emits one NDJSON record per session ([ADR-0049](../../../docs/decisions/0049-cli-machine-output-contract.md));
  * an empty history is reported clearly (exit `0` — no sessions is not a fault).
  */
@@ -55,21 +61,52 @@ export function chatListCommand(deps: ChatListCommandDeps): ExitCode {
       });
       return EXIT_CODES.success;
     }
-    const sessions = opened.store.listSessions();
-
-    if (sessions.length === 0) {
-      deps.io.writeOut('No agent sessions yet.\n');
+    if (interactiveReport(deps.io)) {
+      const row = shellTable(deps.io, [
+        ['Session', 36],
+        ['Agent', 8],
+        ['Status', 8],
+        ['Last activity', 20],
+      ]);
+      opened.store.visitSessionSummaries({
+        start: (count) => deps.io.writeOut(heading(count)),
+        row: (session, usage) => {
+          const headline = usageHeadline(usage, session.totalCostMicrocents, session.usageCoverage);
+          row([
+            session.id,
+            session.agentSlug,
+            session.status,
+            formatDateTime(session.updatedAt) || 'Not recorded',
+          ]);
+          const title = safeChatTitle(session.title);
+          const ellipsis = session.titleClipped ? '…' : '';
+          const label =
+            '"' + (title === undefined ? 'Untitled' : sanitizeInline(title) + ellipsis) + '"';
+          const receipt = sanitizeInline(headline);
+          const combined = label + '  ' + receipt;
+          const columns = Math.max(1, reportColumns(deps.io) - 4);
+          const details =
+            displayWidth(combined) <= columns
+              ? [combined]
+              : [...wrapWords(label, columns), ...wrapWords(receipt, columns)];
+          deps.io.writeOut(details.map((line) => '    ' + line + '\n').join(''));
+        },
+      });
       return EXIT_CODES.success;
     }
-    deps.io.writeOut(`Agent sessions (${sessions.length}):\n`);
-    for (const session of sessions) {
-      deps.io.writeOut(renderLine(session));
-    }
+    const sessions = opened.store.listSessions();
+
+    deps.io.writeOut(heading(sessions.length));
+    for (const session of sessions) deps.io.writeOut(renderLine(session));
     return EXIT_CODES.success;
   } finally {
     if (deps.commandLifetime === undefined)
       closeQuietly(deps.io, 'session store', () => opened.close());
   }
+}
+
+function heading(count: number): string {
+  return count === 0 ? 'No agent sessions yet.\n' : `Agent sessions (${count}):\n`;
 }
 
 /**
@@ -78,14 +115,21 @@ export function chatListCommand(deps: ChatListCommandDeps): ExitCode {
  * (`updatedAt` — the "last activity" chat-session.md promises; raw ISO/UTC, deterministic and unambiguous),
  * and the title (if any).
  */
-function renderLine(session: AgentSessionRecord): string {
+function renderLine(
+  session: Pick<AgentSessionRecord, 'id' | 'agentSlug' | 'title' | 'status' | 'updatedAt'> & {
+    readonly titleClipped?: true;
+  },
+  usage?: string,
+): string {
   // The title is user/model-supplied persisted text, and `id` is only schema-constrained to a non-empty
   // string (the CLI mints a UUID, but `history.db` is shared with other surfaces) — so sanitize BOTH:
   // strip ANSI/OSC/control bytes + collapse tab/newline so neither can break the one-row layout or inject a
   // terminal escape. The remaining fields are byte-constrained (agentSlug a kebab id, status an enum,
   // updatedAt an ISO timestamp).
-  const title = session.title === undefined ? '' : `  "${sanitizeInline(session.title)}"`;
-  return `  ${sanitizeInline(session.id)}  ${session.agentSlug}  [${session.status}]  ${session.updatedAt}${title}\n`;
+  const label = safeChatTitle(session.title);
+  const ellipsis = session.titleClipped ? '…' : '';
+  const title = label === undefined ? '  "Untitled"' : `  "${sanitizeInline(label)}${ellipsis}"`;
+  return `  ${sanitizeInline(session.id)}  ${session.agentSlug}  [${session.status}]  ${session.updatedAt}${title}${usage === undefined ? '' : '  ' + usage}\n`;
 }
 
 /**
@@ -108,7 +152,7 @@ function toJson(
   return {
     sessionId: session.id,
     agentSlug: session.agentSlug,
-    title: session.title ?? null,
+    title: safeChatTitle(session.title) ?? null,
     status: session.status,
     modelId: session.modelId ?? null,
     createdAt: session.createdAt,

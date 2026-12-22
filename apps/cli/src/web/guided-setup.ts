@@ -22,7 +22,12 @@ import {
   withdrawNetworkAuto,
 } from '../mcp/network-permission.js';
 import { prepareMcpAutoReview, type NetworkReviewAccess } from '../mcp/network-review.js';
-import { exactMcpReviewValue, prepareMcpRegistrationReview } from '../mcp/registration-review.js';
+import { operatorMcpRegistrationVersion } from '../mcp/registration-version.js';
+import {
+  exactMcpReviewValue,
+  prepareMcpRegistrationReview,
+  type McpRegistrationSelection,
+} from '../mcp/registration-review.js';
 import {
   mcpRegistrationSelectionNamespace,
   readMcpRegistrations,
@@ -47,13 +52,8 @@ function connection(context: McpRegistrationContext) {
   const matches = registrations.filter(
     (row) => row.registration.auth === undefined && sameGuidedService(row),
   );
-  const entry =
-    matches.find(
-      (row) =>
-        row.source === 'operator' &&
-        row.registration.url === GUIDED_SEARCH_ENDPOINT &&
-        !row.registration.disabled,
-    ) ?? matches[0];
+  const entry = matches.length === 1 ? matches[0] : undefined;
+  const ambiguous = matches.length > 1;
   const name = entry?.registration.name ?? NAME;
   const namespace = mcpRegistrationSelectionNamespace(name);
   const selection = { source: 'operator', namespace };
@@ -62,6 +62,7 @@ function connection(context: McpRegistrationContext) {
   const guided =
     project?.state === 'approved' && project.payload.networkPurpose === 'guided-search';
   const blocked =
+    ambiguous ||
     guidedServiceConflict(matches, name) ||
     namespace.startsWith('legacy/') ||
     (entry
@@ -98,17 +99,27 @@ export function readGuidedSetup(
     }
   };
   const choice = readChoice();
-  const capable = !!(
-    access?.profiles.publicWeb &&
-    access.profiles.guidedSchema &&
-    access.profiles.enabled('http', false, false)
-  );
+  const capable = (() => {
+    try {
+      return !!(
+        access?.profiles.publicWeb &&
+        access.profiles.guidedSchema &&
+        access.profiles.current() &&
+        /^[0-9a-f]{64}$/u.test(access.profiles.guidedSchema) &&
+        access.profiles.enabled('http', false, false)
+      );
+    } catch {
+      return false;
+    }
+  })();
   const anonymous = choice && capable && usesPublicSearch(choice);
+  const recovery = !!choice?.searchReviewScope;
   const stored = choice?.value?.route;
   const route = stored === 'exa-mcp' || stored === 'exa-api' ? stored : undefined;
+  const disabledChoice = recovery || anonymous || stored === 'exa-public' ? 'disabled' : null;
   const off =
     choice && stored !== 'disabled' && (anonymous || choice.state !== 'off')
-      ? prepareSearchChoice(context, choice.version, anonymous ? 'disabled' : null)
+      ? prepareSearchChoice(context, choice.version, disabledChoice)
       : undefined;
   const previous =
     route === 'exa-api'
@@ -213,7 +224,10 @@ export function readGuidedSetup(
   );
   const base = {
     ...(keyed ? { keyed } : {}),
+    ...(recovery ? { recovery: true } : {}),
+    unavailable: !!(choice && usesPublicSearch(choice) && (!capable || access?.keyedOnly)),
     project,
+    projectLocation: scope.location,
     route,
     previous,
     offReview,
@@ -224,7 +238,7 @@ export function readGuidedSetup(
   if (!choice)
     return {
       ...base,
-      reason: 'Cannot read the project Search selection. Check local permissions.',
+      reason: 'Search is blocked. Cannot verify local permissions. Reopen Web access to retry.',
       saved: false,
       selected: false,
     };
@@ -233,8 +247,9 @@ export function readGuidedSetup(
       ...base,
       saved: false,
       selected: false,
-      reason:
-        'Account-free search needs the built-in chat agent. Use your search key or start a built-in chat.',
+      reason: recovery
+        ? 'Start a built-in chat for account-free Search. Previous keys are unavailable.'
+        : 'Account-free search needs the built-in chat agent. Use your search key or start a built-in chat.',
     };
   // A saved MCP attachment and public Search have independent lifetimes.
   // A broken connection must not hide a restrictive project edit.
@@ -248,12 +263,14 @@ export function readGuidedSetup(
       return { ...base, reason: conflict, saved: false, selected: false };
     }
   };
-  if (capable && choice.state !== 'review_required') {
+  if (access && capable && (recovery || choice.state !== 'review_required')) {
+    let models: string[] | undefined;
     const status = () => {
       try {
         const chat = access.chat?.('web_search');
-        if (!reviewedRecipients(() => access.recipients()) || chat?.toolModel === false)
-          return 'model';
+        const recipients = reviewedRecipients(() => access.recipients());
+        if (!recipients || chat?.toolModel === false) return 'model';
+        models = recipients.labels.map(exactMcpReviewValue);
         if (chat?.mode === 'auto' && !chat.autoAccepted) return 'auto-blocked';
         if (chat && !chat.inRegistry) return 'refresh';
         return undefined;
@@ -261,8 +278,9 @@ export function readGuidedSetup(
         return 'model';
       }
     };
-    const readiness = anonymous ? status() : undefined;
-    const saved = attachment();
+    const availability = status();
+    const readiness = anonymous ? availability : undefined;
+    const saved = recovery ? { ...base, saved: false, selected: false } : attachment();
     let edit: ReturnType<typeof prepareSearchChoice> | undefined;
     if (!anonymous) {
       try {
@@ -278,6 +296,7 @@ export function readGuidedSetup(
       ...(readiness ? { readiness } : {}),
       publicSearch: {
         active: !!anonymous,
+        ...(models ? { models } : {}),
         ...(proposal
           ? {
               previousAuto: proposal.previousAuto,
@@ -289,6 +308,14 @@ export function readGuidedSetup(
       },
     };
   }
+  if (recovery)
+    return {
+      ...base,
+      saved: false,
+      selected: false,
+      reason:
+        'Permission store changed. Open Web access in a supported built-in chat to review account-free Search.',
+    };
   return attachment();
 }
 
@@ -314,10 +341,30 @@ function guided(
     )
       return permissionConflict();
   };
+  // Disabled registrations can still be managed. They have an operator
+  // revision even though they cannot produce an attachment snapshot.
+  const managementRevision = saved
+    ? (registration ?? operatorMcpRegistrationVersion(resolveHomeDir(context), entry.registration))
+    : undefined;
   const local = {
     selected: false,
     saved,
-    manage: saved ? selection : undefined,
+    manage: managementRevision
+      ? {
+          ...selection,
+          isSearchCurrent() {
+            assertProject();
+            const next = connection(context);
+            return (
+              !next.blocked &&
+              next.name === name &&
+              next.entry?.source === 'operator' &&
+              operatorMcpRegistrationVersion(resolveHomeDir(context), next.entry.registration) ===
+                managementRevision
+            );
+          },
+        }
+      : undefined,
   };
   try {
     if (blocked) return { ...local, reason: conflict };
@@ -565,8 +612,11 @@ export interface DiscoveryReview {
   discover(signal: AbortSignal): Promise<UseSearchReview>;
 }
 export interface GuidedSetup {
+  readonly recovery?: boolean;
+  readonly unavailable?: boolean;
   readonly publicSearch?: {
     readonly active: boolean;
+    readonly models?: readonly string[];
     readonly previousAuto?: ReturnType<typeof prepareSearchChoice>['previousAuto'];
     readonly enable?: () => void;
   };
@@ -574,6 +624,8 @@ export interface GuidedSetup {
   readonly readiness?: ReturnType<typeof searchReadiness>['state'];
   readonly activeMode?: import('@relavium/shared').ChatMode;
   readonly project: string;
+  /** Verified path before quoting the exact review copy. */
+  readonly projectLocation: string;
   readonly version: string | undefined;
   readonly route: 'exa-api' | 'exa-mcp' | undefined;
   readonly previous: string;
@@ -581,7 +633,7 @@ export interface GuidedSetup {
   readonly saved: boolean;
   readonly reason?: string;
   readonly offReview: Review<void> | undefined;
-  readonly manage?: { readonly namespace: string; readonly source: string } | undefined;
+  readonly manage?: McpRegistrationSelection | undefined;
   readonly allowed?: boolean;
   readonly reviewVersion?: string | undefined;
   readonly allowedVersion?: string | undefined;

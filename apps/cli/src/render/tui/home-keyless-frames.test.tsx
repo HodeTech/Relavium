@@ -57,10 +57,12 @@ describe('a failed build at 80 columns', () => {
     expect(words(frame)).toContain(`Couldn’t start the chat: ${REMEDY}`);
     expect(frame, 'the remedy is not the part that is cut').toContain('review its source.');
     // Across rows: it wrapped, instead of being truncated with an ellipsis on one row.
-    expect(
-      frame.split('\n').filter((row) => row.includes('provider') || row.includes('source')).length,
-    ).toBeGreaterThan(1);
     expect(frame).not.toContain('…');
+    const reportRows = frame
+      .split('\n')
+      .filter((row) => row.includes('provider') || row.includes('source'));
+    expect(reportRows.length).toBeGreaterThan(1);
+    expect(reportRows.join(' ')).not.toContain('...');
     // (Measured without the bold pair the landing writes round its strong label: it is zero-width on a terminal.)
     for (const row of withoutStyles(frame).split('\n'))
       expect(row.length, row).toBeLessThanOrEqual(80);
@@ -86,18 +88,44 @@ describe('the keyless hint bar', () => {
     );
     const frame = view.lastFrame() ?? '';
     view.unmount();
-    return frame;
+    return withoutStyles(frame);
   };
 
-  it('keyless and idle: Enter connects a provider, / opens the commands, Ctrl+C twice exits', () => {
+  it.each([
+    ['present-standard-not-allowed', 'Key found | Enter review source'],
+    ['repair-required', 'Interrupted key change | Enter review connection'],
+    ['unavailable', 'OS keychain unavailable | Enter review connection'],
+    ['ineligible-custom-endpoint', 'Key ineligible for custom address | Enter review connection'],
+    ['unchecked', 'Connection status unavailable | /doctor'],
+  ] as const)('gives the next action once for %s, with the draft intact', (issue, expected) => {
+    const view = render(
+      <HomeView
+        snapshot={EMPTY}
+        editor={{ text: 'hello', cursor: 5 }}
+        nowMs={0}
+        cols={80}
+        rows={24}
+        color={false}
+        keyless
+        connectionIssue={issue}
+      />,
+    );
+    const frame = withoutStyles(view.lastFrame() ?? '');
+    view.unmount();
+    expect(frame).toContain(expected);
+    expect(frame).toContain('your message is kept');
+    expect(frame).not.toContain('Enter connect');
+    expect(frame).not.toContain('[Ctrl+D]');
+  });
+  it('keyless and idle: Enter connects a provider, / opens the commands, Ctrl+D exits', () => {
     const frame = frameOf('', true);
-    expect(frame).toContain('No provider key yet · Enter connect · /providers');
-    expect(frame).toContain('Enter connect a provider · [/] commands · [Ctrl+C] exit (twice)');
+    expect(frame).toContain('No provider connected | Enter connect');
+    expect(frame).toContain('[/] commands | Tab fill the example | [Ctrl+D] exit');
   });
 
   it('keyless with a draft: Enter connects a provider and says the message is kept', () => {
     const frame = frameOf('hello', true);
-    expect(frame).toContain('Enter connect a provider · your message is kept');
+    expect(frame).toContain('your message is kept');
     expect(frame, 'the keyed draft hint would promise a chat that cannot start').not.toContain(
       'Enter start the chat',
     );
@@ -105,10 +133,10 @@ describe('the keyless hint bar', () => {
 
   it('with a key the hints are the ones they were', () => {
     expect(frameOf('hello', false)).toContain(
-      'Enter start the chat · [Ctrl+J] newline · [Ctrl+C] exit (twice)',
+      'Enter start the chat | [Ctrl+J] newline | [Ctrl+C] review draft',
     );
     expect(frameOf('', false)).toContain(
-      '[/] commands · Tab fill the example · [Ctrl+C] exit (twice)', // 80 columns: the standing sentence is what does not fit
+      '[/] commands | Tab fill the example | [Ctrl+D] exit', // 80 columns: the standing sentence is what does not fit
     );
   });
 });

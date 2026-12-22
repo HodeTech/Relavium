@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { parseWorkflow, type WorkflowDefinition } from '@relavium/core';
 import {
   McpError,
@@ -12,7 +13,7 @@ import {
   type StdioServerSpec,
 } from '@relavium/mcp';
 import type { Agent, McpServerRef, McpServerRegistration } from '@relavium/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { CliError, isCliError } from '../process/errors.js';
 import { createMcpFetch, type McpFetch, type McpFetchConfig } from './mcp-fetch.js';
@@ -1042,6 +1043,24 @@ describe('connectAgentMcp', () => {
     expect(client).toBe(expected);
   });
 
+  recordingCase(
+    'distinguishes discovery loss from intentional allowlist exclusions without reading the reason',
+    async () => {
+      await verifyRecording(['mcp_partial'], async () => {
+        for (const partial of [false, true]) {
+          const client = fakeClient({
+            skipped: [{ server: 'fs', name: 'PRIVATE_TOOL', reason: 'PRIVATE_REASON' }],
+            ...(partial ? { partialDiscovery: true as const } : {}),
+          });
+          await connectAgentMcp([stdioRef()], {
+            cwd: '/work',
+            consentGate: PASS_CONSENT,
+            startMcpClient: () => Promise.resolve(client),
+          });
+        }
+      });
+    },
+  );
   it('keeps connection timeouts distinct from consent refusals', async () => {
     await expect(
       connectAgentMcp([stdioRef()], {
@@ -1079,6 +1098,23 @@ describe('connectAgentMcp', () => {
     ).toThrow(/must not embed credentials/);
   });
 
+  recordingCase(
+    'classifies a typed connection refusal and a separate opaque failure once each',
+    async () => {
+      await verifyRecording(['mcp_failed', 'mcp_failed'], async () => {
+        for (const cause of [new McpError('PRIVATE_ENDPOINT'), new Error('PRIVATE_STARTUP')]) {
+          const result = connectAgentMcp([stdioRef()], {
+            cwd: '/work',
+            consentGate: PASS_CONSENT,
+            startMcpClient: () => Promise.reject(cause),
+          });
+          if (cause instanceof McpError)
+            await expect(result).rejects.toMatchObject({ code: 'invalid_invocation' });
+          else await expect(result).rejects.toBe(cause);
+        }
+      });
+    },
+  );
   it('wraps an McpError connect failure as a typed CliError with the secret-free message, no cause', async () => {
     const promise = connectAgentMcp([stdioRef()], {
       cwd: '/work',
@@ -1163,6 +1199,60 @@ describe('connectWorkflowMcp (run path)', () => {
     (toolIdsByServer: ReadonlyMap<string, readonly string[]>) => (): Promise<McpClient> =>
       Promise.resolve(fakeClient({ toolIdsByServer }));
 
+  recordingCase(
+    'reports mixed workflow discovery once and ignores intentional omissions',
+    async () => {
+      await verifyRecording(['mcp_partial'], async () => {
+        for (const limited of [true, false]) {
+          const ref = limited ? ', tools_allowlist: [good]' : '';
+          const definition = wf(
+            '    - { id: scanner, model: claude-sonnet-4-6, provider: anthropic, system_prompt: go, mcp_servers: [{ id: fs, transport: stdio, command: node' +
+              ref +
+              ' }] }\n',
+          );
+          const runtime = await connectWorkflowMcp(definition, {
+            cwd: '/work',
+            consentGate: PASS_CONSENT,
+            startMcpClient: (configs) =>
+              startMcpClient(
+                configs.map((config) => ({
+                  ...config,
+                  open: () =>
+                    Promise.resolve({
+                      listTools: () =>
+                        Promise.resolve([
+                          { name: 'good', inputSchema: { type: 'object' } },
+                          {
+                            name: 'PRIVATE_TOOL',
+                            inputSchema: { type: 'object', oneOf: [{ type: 'string' }] },
+                          },
+                        ]),
+                      close: () => Promise.resolve(),
+                      callTool: () => Promise.resolve({ content: [], isError: false }),
+                    }),
+                })),
+              ),
+          });
+          expect(runtime?.client.skipped).toHaveLength(1);
+          expect(runtime?.client.toolIdsByServer.get('fs')).toHaveLength(1);
+          await runtime?.client.close();
+        }
+      });
+    },
+  );
+  it('refuses an isolated local service before sharing, consent or secret resolution', async () => {
+    const def = wf(
+      '    - { id: scanner, model: claude-sonnet-4-6, provider: anthropic, system_prompt: go, mcp_servers: [{ id: fs, transport: stdio, command: node }] }\n',
+    );
+    const opts = { cwd: '/w', requireIsolation: true };
+    await expect(connectAgentMcp([stdioRef()], opts)).rejects.toThrow('local MCP server');
+    await expect(connectWorkflowMcp(def, opts)).rejects.toThrow('local MCP server');
+    for (const tools of [{ requireIsolation: true as const }, { isolatedSteps: ['a'] }]) {
+      await expect(
+        connectWorkflowMcp({ ...def, workflow: { ...def.workflow, tools } }, { cwd: '/w' }),
+      ).rejects.toThrow('local MCP server');
+    }
+  });
   it('refuses missing stdio consent wiring as fixed infrastructure failure (ADR-0084 §1)', async () => {
     const def = wf(
       `    - { id: scanner, model: claude-sonnet-4-6, provider: anthropic, system_prompt: go, mcp_servers: [{ id: fs, transport: stdio, command: node }] }\n`,
@@ -1508,6 +1598,36 @@ describe('connectWorkflowMcp (run path)', () => {
     ).rejects.toThrow(/ref 'unknown' is not registered/);
   });
 
+  it('checks both agents before deduplicating a local registration on start or resume', async () => {
+    const def = wf(
+      ['writer', 'scanner']
+        .map(
+          (id) =>
+            '    - { id: ' +
+            id +
+            ', model: claude-sonnet-4-6, provider: anthropic, system_prompt: go, mcp_servers: [{ ref: shared }] }\n',
+        )
+        .join(''),
+    );
+    const consentGate = vi.fn(PASS_CONSENT);
+    const startMcpClient = vi.fn(fakeStart(new Map()));
+    for (const preserveFrozenGrants of [true, false]) {
+      await expect(
+        connectWorkflowMcp(
+          { ...def, workflow: { ...def.workflow, tools: { isolatedSteps: ['a'] } } },
+          {
+            cwd: '/w',
+            registrations: [{ name: 'shared', transport: 'stdio', command: 'x' }],
+            preserveFrozenGrants,
+            consentGate,
+            startMcpClient,
+          },
+        ),
+      ).rejects.toThrow('local MCP server');
+    }
+    expect(consentGate).not.toHaveBeenCalled();
+    expect(startMcpClient).not.toHaveBeenCalled();
+  });
   it('dedups two agents each referencing the SAME registration by name to one connection (both granted)', async () => {
     const def = wf(
       [
@@ -1541,6 +1661,7 @@ describe('connectWorkflowMcp (run path)', () => {
       cwd: '/w',
       consentGate: PASS_CONSENT,
       registrations: [{ name: 'remote', transport: 'http', url: 'https://api.example/mcp' }],
+      requireIsolation: true,
       startMcpClient: fakeStart(new Map([['remote', ['mcp_remote_x']]])),
     });
     expect(runtime).toBeDefined(); // a remote https ref resolves + passes the SSRF floor (no fail-loud)

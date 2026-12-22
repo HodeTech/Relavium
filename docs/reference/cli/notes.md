@@ -1,7 +1,7 @@
 # Notes
 
 > Status: Implemented on `development`. Unit 4 passed local acceptance on 2026-12-01.
-> Last updated: 2026-12-01
+> Last updated: 2026-12-20
 
 - **Surface**: the interactive CLI: `/remember`, `/notes`, two model tools, the context region and the status line.
 - **Decisions**: D88 (capture: saved at once in `auto` when a proposal passes the content gate, an inbox elsewhere), D93 (the product term is **Notes**), D98 (the text of a note is written by the model, with a quote of the person's own words as evidence). Security floor S1, S6, S7, S8, S14 of the milestone.
@@ -110,7 +110,7 @@ A note with a body puts it, on one line, after the closing `---`.
 | `touched` | `YYYY-MM-DD`, the local day, optional | the last **act of a person** (created, edited, accepted, pinned, kept). Absent: no person has looked at it |
 | `session` | string, optional | the session the note was saved in |
 | `summary` | JSON string | **required**: one line, 1 to 120 code points. The model's headline (`origin: model`), or the first 120 code points of the person's text (`origin: user`) |
-| `quote` | JSON string | **model-origin only, required**: the original characters of the span of the person's own text that evidenced the proposal (12 to 300 code points), whitespace collapsed. Shown as `from your words:`; **never sent to the model** in the notes section |
+| `quote` | JSON string | **model-origin only, required**: the original characters of the span of the person's own text that evidenced the proposal (12 to 300 code points), whitespace collapsed. Shown as `From your words:`; **never sent to the model** in the notes section |
 | `held` | bare token, optional | model-origin inbox notes only: why a proposal that the capture table would have saved at once waits: `answer`, `exposure`, `scope`, `characters`, `address`, `code`, `lead_in` or `unreviewed` (proposed — OD-N13) |
 
 The optional **body** is one line: whitespace collapsed, 0 to 600 code points and 2,048 bytes. **The text of a note is its body when it has one, else its summary.** The summary is the headline of lists, of the index and of the transcript notice; the body, when the model or the person wrote one, is the fuller statement and replaces the summary where the whole text is sent ([§8](#8-how-notes-reach-the-model)). Neither holds a control or invisible character (the set the sanitiser escapes). A file is at most 6 KiB, read with a 12 KiB bound. The grammar is **strict and in-house** (no YAML parser): the lines between two `---` lines are `key: value`, a value being a JSON scalar or a bare token `[A-Za-z0-9_.:+-]+`; an unknown, duplicate or missing key or a bad value skips the note with a visible reason (`quote` without `origin: model`, or `held` outside the inbox, is a bad value). No key can carry a permission, a mode or a scope of authority (S8). The schemas (`NoteFrontmatterSchema`, `ProjectNotesMetaSchema`) live in `@relavium/shared`; only the CLI host reads and writes the files.
@@ -269,7 +269,7 @@ flowchart TD
     G -- none --> A["saved: write, whole summary in the transcript"]
 ```
 
-**What the quote proves, and what it does not.** It proves the person typed those words in this chat, so a tool result, a file or the model's own text cannot supply the evidence. It does **not** prove the summary says what the person meant; the host cannot check a paraphrase. The person can: `/notes` shows `from your words: <quote>` under the text, and the transcript line of an auto-save shows the whole summary.
+**What the quote proves, and what it does not.** It proves the person typed those words in this chat, so a tool result, a file or the model's own text cannot supply the evidence. It does **not** prove the summary says what the person meant; the host cannot check a paraphrase. The person can: `/notes` shows `From your words: <quote>` under the text, and the transcript line of an auto-save shows the whole summary.
 
 Accept and reject examples of the quote step (the tests are generated from this table):
 
@@ -349,12 +349,12 @@ A chat-only **instant** ([surface-language.md](surface-language.md)): the person
 
 ### `/notes`
 
-A **popup** in the Home and in chats ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)) with a tab strip **Inbox**, **Project** and **Global** and these actions: accept or dismiss a proposal (dismiss removes it and records its digest), edit, delete (an armed line), move between scopes, pin and unpin, **keep** (touch a note so it stops being stale or new) and export (a Check, Confirm, Done flow that writes one Markdown file the person names, never into `.relavium/`). The Inbox lists the proposals of this project and the global ones (a `global` tag). The list row shows the **summary**; `Enter` opens the detail step, which shows the note's text, where it came from and, for a model-written note, **`from your words: <quote>`** under it, and for a held proposal the reason it waits (`Held for review: <reason>`). An edit uses the native prompt text step; the replacement text is processed as `/remember` does (summary and body derived, secret and sanitiser checks), the note becomes the person's own (`origin: user`; the quote, `source` and `held` are dropped) and `touched` is set. **Moving a note to Global, and accepting a proposal for the global scope,** show `Applies to every project and every model you chat with` on an armed confirmation line (Enter, [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §3): it widens where a sentence is shown, not what the agent may do, so it is not a chord. Every write ends in a persistent Done step. **Every note, every quote and every reason is drawn through the popup scrub and the `<U+XXXX>` escapes** (S14), so a note cannot forge a key token.
+A **popup** in the Home and in chats ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)) with a tab strip **Inbox**, **Project** and **Global** and these actions: accept or dismiss a proposal (dismiss removes it and records its digest), edit, delete (an armed line), move between scopes, pin and unpin, **keep** (touch a note so it stops being stale or new) and export (a Check, Confirm, Done flow that writes one Markdown file the person names, never into `.relavium/`). The Inbox lists the proposals of this project and the global ones (a `global` tag). The list row shows the **summary**; `Enter` opens the detail step, which shows the note's text, where it came from and, for a model-written note, **`From your words: <quote>`** under it, and for a held proposal the reason it waits (`Held for review: <reason>`). An edit uses the native prompt text step; the replacement text is processed as `/remember` does (summary and body derived, secret and sanitiser checks), the note becomes the person's own (`origin: user`; the quote, `source` and `held` are dropped) and `touched` is set. **Moving a note to Global, and accepting a proposal for the global scope,** show `Applies to every project and every model you chat with.` on an armed confirmation line (Enter, [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §3): it widens where a sentence is shown, not what the agent may do, so it is not a chord. Every write ends in a persistent Done step. **Every note, every quote and every reason is drawn through the popup scrub and the `<U+XXXX>` escapes** (S14), so a note cannot forge a key token.
 
 | Key | Does |
 |---|---|
 | `↑/↓` | select (`←/→` switches tab) |
-| `Enter` | details: the text, its origin, `from your words: <quote>`, the reason it waits |
+| `Enter` | details: the text, its origin, `From your words: <quote>`, the reason it waits |
 | `[e]` | edit (the text is replaced by the person's; the quote rule does not apply; `touched` set) |
 | `[p]` | pin or unpin (a pinned note is never stale) |
 | `[m]` | move to the other scope (a new id; deduped against the target) |
@@ -367,7 +367,7 @@ A **popup** in the Home and in chats ([ADR-0148](../../decisions/0148-a-user-sta
 
 The letters are proposed — OD-N8; the rule they were chosen by is the surface language's: one letter keeps one meaning across popups (`[x]` is export, `[p]` pins, `[a]` accepts or approves, `[d]` removes behind a guard), delete is never a single key, and dismiss is a different key from delete.
 
-The tabs show counts. Notes opens on the Inbox when a proposal is waiting and on Project otherwise. Inbox merges the project's and global proposals by most recent update. Project and Global show pinned notes first, then the most recent updates. The lists keep the selection for each tab. Rows show the summary, with `pinned`, `new` or `stale` at the right when applicable. An unreadable note shows its local failure reason. The popup offers deletion when it can verify the file. The detail legend shows the actions that apply to the selected note. An edited proposal stays in the Inbox and can be deleted there before it enters model context. Deleting an untouched model-written note within 24 hours of `created` increments the `autoSavedDeleted24h` counter ([§2](#metajson-indexmd-and-statejson)).
+A successful move names the destination and the scope it left. Dismissal records a fingerprint to prevent repeated proposals. The deletion confirmation identifies the scope of a note. The tabs show counts. Notes opens on the Inbox when a proposal is waiting and on Project otherwise. Inbox merges the project's and global proposals by most recent update. Project and Global show pinned notes first, then the most recent updates. The lists keep the selection for each tab. Rows show the summary, with `pinned`, `new` or `stale` at the right when applicable. An unreadable note shows its local failure reason. The popup offers deletion when it can verify the file. The detail legend shows the actions that apply to the selected note. An edited proposal stays in the Inbox and can be deleted there before it enters model context. Deleting an untouched model-written note within 24 hours of `created` increments the `autoSavedDeleted24h` counter ([§2](#metajson-indexmd-and-statejson)).
 
 Export includes active and pinned text from the selected scope, including stale entries, as literal Markdown. Confirm the relative destination and note count with `Ctrl+Y`. The native adapter pins the checked destination directory, verifies operator-only permissions on the stage and the published leaf, and publishes exclusively. A changed scope, content or destination requires fresh review. An interrupted flow retains confirmed publication or uncertain settlement for the host to display. If completion cannot be confirmed, check the destination before trying again. [ADR-0159](../../decisions/0159-notes-export-publishes-a-private-file-through-a-pinned-directory.md)
 
@@ -455,7 +455,7 @@ sequenceDiagram
   H-->>M: "Note saved."
   H-->>U: notice: saved note "Deploys come only from release branches." · /notes
   Note over H,M: the next turn's single capture carries the note in the notes section
-  U->>H: /notes, then Enter: from your words: "we deploy from release/* only"
+  U->>H: /notes, then Enter: From your words: "we deploy from release/* only"
   U->>H: [d] on the note, within 24 hours
   H->>S: remove the file, rewrite index.md; counter autoSavedDeleted24h + 1
 ```

@@ -81,3 +81,12 @@ describe('a Home command given arguments is answered alike typed and pasted', ()
     },
   );
 });
+
+it.each(['/rename', '/rename private name', '/rename /run'])(
+  'directs %s to Resume without starting a chat or echoing a name',
+  (line) => {
+    for (const answer of [typed, pasted]) {
+      expect(answer(line)).toBe('Open /resume, choose a chat and press [Ctrl+R] to rename it.');
+    }
+  },
+);

@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+import { OWN_ANSWER_CODE_POINTS, OWN_ANSWER_FORBIDDEN } from './ask-answer.js';
+import {
+  SessionEvidenceInputSchema,
+  SessionDerivativeSchema,
+  SessionInstructionSchema,
+} from './session-origin.js';
 import { utf8ByteLength } from './bytes.js';
 import { SessionNonToolContentPartSchema, SessionToolMediaPartSchema } from './content.js';
 
@@ -65,12 +71,12 @@ export const SESSION_ASK_BOUNDS = Object.freeze({
   questionsPerRecord: 4,
   optionsPerQuestion: 4,
   /** The person's own text — one line, in code points. */
-  ownTextCodePoints: 500,
+  ownTextCodePoints: OWN_ANSWER_CODE_POINTS,
 });
 
 // Control characters (a newline or an escape included), line and paragraph separators and unpaired surrogates have no
 // place in a one-line stored string: the record is replayed into a model request and a terminal.
-const ASK_FORBIDDEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u;
+const ASK_FORBIDDEN = OWN_ANSWER_FORBIDDEN;
 
 const askText = (maxBytes: number) =>
   z
@@ -184,5 +190,8 @@ export const SessionContentPartSchema = z.union([
   SessionNonToolContentPartSchema,
   SessionToolCallPartSchema,
   SessionToolResultPartSchema,
+  SessionEvidenceInputSchema,
+  SessionDerivativeSchema,
+  SessionInstructionSchema,
 ]);
 export type SessionContentPart = z.infer<typeof SessionContentPartSchema>;

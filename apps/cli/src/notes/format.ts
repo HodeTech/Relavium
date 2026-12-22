@@ -2,13 +2,12 @@ import {
   NOTE_BOUNDS,
   NoteFrontmatterSchema,
   sanitizeModelBoundText,
-  utf8ByteLength,
   type NoteRecord,
   type NoteScope,
 } from '@relavium/shared';
 
 const decode = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-const FRONTMATTER_LINE = /^(?<key>[a-z]+): (?<value>.+)$/u;
+const FRONTMATTER_LINE = /^([a-z]+): (.+)$/u;
 const BARE_TOKEN = /^[A-Za-z0-9_.:+-]+$/u;
 const QUOTED_KEYS = new Set(['summary', 'quote']);
 
@@ -36,17 +35,17 @@ export function parseNote(bytes: Uint8Array, id: string, scope: NoteScope): Note
     const close = lines.indexOf('---', 1);
     if (close < 2 || lines.length - close > 2) return undefined;
 
-    const fields = new Map<string, unknown>();
-    for (const line of lines.slice(1, close)) {
-      const match = FRONTMATTER_LINE.exec(line);
-      const key = match?.groups?.['key'];
-      const raw = match?.groups?.['value'];
-      if (key === undefined || raw === undefined || fields.has(key)) return undefined;
+    const fields: Record<string, unknown> = {};
+    for (let i = 1; i < close; i++) {
+      const match = FRONTMATTER_LINE.exec(lines[i] ?? '');
+      const key = match?.[1];
+      const raw = match?.[2];
+      if (key === undefined || raw === undefined || Object.hasOwn(fields, key)) return undefined;
       if (QUOTED_KEYS.has(key) && !raw.startsWith('"')) return undefined;
       const value: unknown = BARE_TOKEN.test(raw) ? raw : JSON.parse(raw);
-      fields.set(key, value);
+      fields[key] = value;
     }
-    const parsed = NoteFrontmatterSchema.safeParse(Object.fromEntries(fields));
+    const parsed = NoteFrontmatterSchema.safeParse(fields);
     if (!parsed.success || parsed.data.id !== id || parsed.data.scope !== scope) return undefined;
     const body = lines[close + 1];
     if (body !== undefined && !plainNoteLine(body, NOTE_BOUNDS.bodyPoints, NOTE_BOUNDS.bodyBytes))
@@ -62,8 +61,8 @@ export function parseNote(bytes: Uint8Array, id: string, scope: NoteScope): Note
 
 export function plainNoteLine(value: string, maxPoints: number, maxBytes = maxPoints * 4): boolean {
   return (
-    [...value].length <= maxPoints &&
-    utf8ByteLength(value) <= maxBytes &&
+    (value.length <= maxPoints || [...value].length <= maxPoints) &&
+    Buffer.byteLength(value) <= maxBytes &&
     !/[\r\n]/u.test(value) &&
     sanitizeModelBoundText(value, { singleLine: true }).findings.length === 0
   );

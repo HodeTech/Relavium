@@ -17,7 +17,7 @@ import type {
 import { CliError } from '../process/errors.js';
 import { permissionEntries, PERMISSIONS_STEP, WITHDRAW_CONTROL } from './permissions-popup.js';
 import { currentStep, visibleRows } from './popup-reducer.js';
-import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
+import { DOWN, ENTER, ESC, settingsRig, fakeModeMember } from './settings.test-support.js';
 
 const FULL: PermissionsSnapshot = {
   session: [
@@ -75,6 +75,47 @@ function opened(port: PermissionsPort, mode: () => 'ask' | 'auto' | 'plan' = () 
 }
 
 describe('opening', () => {
+  it.each(['mode', 'permissions'] as const)(
+    'rechecks a cached project grant on opening %s in an idle chat',
+    async (command) => {
+      const { port } = fakePort();
+      const r = settingsRig();
+      const detect = vi.fn(() =>
+        Promise.resolve({
+          kind: 'active' as const,
+          mechanism: 'seatbelt' as const,
+          version: 'fixture',
+          currentProject: true as const,
+        }),
+      );
+      expect(
+        r.open(
+          {
+            mode: fakeModeMember({ current: 'ask', startup: 'ask' }).member,
+            permissions: {
+              port,
+              mode: () => 'ask',
+              confinement: {
+                peek: () => ({ kind: 'unavailable', reason: 'current-project-grant-required' }),
+                detect,
+                currentProject: {
+                  root: '/checkout',
+                  status: () => ({ kind: 'granted', identity: 'project' }),
+                  requiresConfinement: () => true,
+                  enterUnconfined: (run) => run(),
+                  resolveRuntime: (path) => path,
+                  save: () => Promise.resolve(),
+                },
+              },
+            },
+          },
+          command,
+        ).opened,
+      ).toBe(true);
+      await vi.waitFor(() => expect(detect).toHaveBeenCalledOnce());
+    },
+  );
+
   it('shows the full confinement explanation when a pending check settles', async () => {
     const { port } = fakePort();
     const r = settingsRig();

@@ -228,11 +228,8 @@ export function screenSlotBlocked(flags: OverlayFlags): boolean {
   return closes(flags, 'screenSlot');
 }
 
-/** The overlay half of the shared paste gate ({@link PasteEditableFlags}); the caller adds the work flags (`running`, `shellBusy`, `submitBusy`). */
-export type OverlayPasteFlags = Pick<
-  PasteEditableFlags,
-  'paletteOpen' | 'searchOpen' | 'mentionOpen' | 'approvalPending'
->;
+/** The busy composer accepts type-ahead. Only keyboard ownership matters here. */
+export type OverlayPasteFlags = PasteEditableFlags;
 
 /**
  * The overlay half of the paste gate. A paste is never typed into the composer while a submode is open or an approval is pending

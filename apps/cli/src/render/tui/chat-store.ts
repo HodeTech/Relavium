@@ -12,11 +12,12 @@ import {
   type ToolRoundLimitDecision,
 } from '@relavium/core';
 
-import { createPickEnterLock } from './attachments.js';
+import { createPickEnterLock, PICK_ENTER_LOCKOUT_MS } from './attachments.js';
 import {
   createReviewDocument,
   maskedReviewTarget,
   networkReviewDocument,
+  workflowReviewDocument,
   reviewBytes,
   type ReviewPage,
 } from './tool-review-projection.js';
@@ -44,6 +45,11 @@ import {
   type ChordKey,
   type LockDisplay,
 } from './chord-guard.js';
+import { detailRows, groupToolCalls, NO_EXPANDED_GROUPS, type DetailRow } from './tool-fold.js';
+import { attemptClipboardWrite, maskedCopyNotice, type ClipboardWriter } from '../clipboard.js';
+import { addReceipt, seedMeter, type Meter, type UsageRow } from '../usage-summary.js';
+import { TurnUsage } from './turn-usage.js';
+import type { LiveSources } from '../../web/live-sources.js';
 import type { ToolDisplay } from './tool-display.js';
 import {
   initialQuestionCard,
@@ -74,6 +80,7 @@ import {
 } from './queue-controls.js';
 import {
   EMPTY_QUEUE,
+  isQueueReleasing,
   pauseQueue,
   removeQueuedHead,
   settleQueueTurn,
@@ -83,7 +90,9 @@ import {
   type QueueState,
   type QueuedMessage,
 } from './type-ahead-queue.js';
-import { sanitizeUntrustedInline } from '../sanitize.js';
+import type { LaunchObservation } from '../../delegation/port.js';
+import { createLaunchSummary } from './launch-summary.js';
+
 import {
   REVIEWER_BOUNDS,
   type AbortSignalLike,
@@ -100,23 +109,37 @@ import {
   type ApprovalPrompt,
   type ChatMode,
 } from '../../chat/chat-mode.js';
-import { formatSessionFooter, hasUnconfirmedProviderOutcome } from './chat-projection.js';
-import { sanitizeInline, stripTerminalControls } from '../sanitize.js';
+import {
+  formatSessionFooter,
+  PRIVATE_INSTALL_FAILURE,
+  hasUnconfirmedProviderOutcome,
+  stoppedTurnFields,
+} from './chat-projection.js';
+import {
+  redactSourceExcerpt,
+  sanitizeUntrustedInline,
+  sanitizeInline,
+  stripTerminalControls,
+} from '../sanitize.js';
 import { withGlyphForm } from './glyphs.js';
 import { ScreenStream, screenText } from './screen-text.js';
 import {
   appendNotice,
   appendUserMessage,
   appendWarning,
+  afterBusy,
   approvalClosed,
   approvalOpened,
   checkpointStopped,
   initialSessionViewState,
   reduceSessionEvent,
+  commandOutcome,
   reduceToolLiveEvent,
   type SessionViewSeed,
   type SessionViewState,
+  type NoticeHeading,
   type TranscriptBound,
+  type TurnStage,
   type WarningLifetime,
 } from './session-view-model.js';
 
@@ -169,10 +192,17 @@ export interface PendingApproval {
 }
 
 /** The immutable snapshot the ink component reads each frame (a stable reference between flushes). */
+import type { ResultChips } from '../../delegation/report-selection.js';
 export interface ChatStoreSnapshot {
+  readonly chatTitle?: { readonly value: string; readonly clipped: boolean } | undefined;
+  readonly resultChips?: ResultChips | undefined;
   readonly queue: QueueState;
   readonly queueControls: QueueControls | undefined;
-  readonly markdown: Pick<MarkdownStream, 'tail' | 'plainTail' | 'sourceTail' | 'elided'>;
+  readonly markdown: Pick<
+    MarkdownStream,
+    'tail' | 'plainTail' | 'sourceTail' | 'elided' | 'viewportTail' | 'viewportSourceClipped'
+  >;
+  readonly readStream: ReturnType<MarkdownStream['reader']>;
   readonly displaySuspended: boolean;
   readonly state: SessionViewState;
   /** The active chat mode (ADR-0057) — REPL-set (Shift+Tab / `/mode`), shown in the footer. */
@@ -226,6 +256,7 @@ export interface ChatStoreSnapshot {
   readonly instructionFrame?: object;
   /** Identity of the frame the checkpoint card is showing: fresh when it opens and when the terminal is resized or resumed. */
   readonly checkpointFrame: object | undefined;
+  readonly expandedGroups?: ReadonlySet<string>;
   readonly toolDisplays: ReadonlyMap<string, ToolDisplay>;
   readonly tick: number;
   readonly color: boolean;
@@ -239,6 +270,7 @@ export interface ChatStore {
 
 /** The store plus the control surface the renderer's frame loop + REPL drive. */
 export interface ChatStoreController extends ChatStore {
+  readonly showReports?: (value: ResultChips | undefined) => void;
   updateQueue: (update: (queue: QueueState) => QueueState) => void;
   beginComposerStop: (canContinue: boolean, repeat: boolean) => boolean;
   pauseQueueForStop: () => void;
@@ -249,6 +281,7 @@ export interface ChatStoreController extends ChatStore {
     key: ChordKey,
     composerOwnsInput: () => boolean,
     onRemoved: () => void,
+    renameAllowed?: () => boolean,
   ) => boolean;
   bindQueueFrame: (
     head: QueuedMessage,
@@ -257,9 +290,11 @@ export interface ChatStoreController extends ChatStore {
   ) => () => void;
   invalidateQueueFrame: () => void;
   approvalConfirmationUntil: () => number | undefined;
-  bindSources?: (sources: import('../../web/live-sources.js').LiveSources) => void;
+  bindSources?: (sources: LiveSources) => void;
   setAttentionBell: (enabled: boolean) => void;
   attentionBellEnabled: () => boolean;
+  observeLaunch: (callId: string, launch: LaunchObservation) => boolean;
+  launchAttention: (workerId: string) => void;
   applyToolLiveEvent: (event: ToolLiveEvent) => void;
   /**
    * The reviewer's memory of this chat (ADR-0158 section 11). It rides the store because the store is what a `/models` reseat carries to
@@ -269,7 +304,10 @@ export interface ChatStoreController extends ChatStore {
   adoptReviewer: (from: Pick<ChatStoreController, 'reviewerState' | 'getSnapshot'>) => void;
   /** A command ran without a card because the reviewer approved it: its row says so (`· reviewed`). */
   markReviewed: (callId: string) => void;
+  /** A retired writer clears its transient queue without a user edit. */
+  readonly isSealed: () => boolean;
   sealToolPreviews: () => void;
+  toggleToolGroup: (id: string) => void;
   openDetails: (callId?: string) => void;
   closeDetails: () => void;
   invalidateToolReview: () => void;
@@ -286,7 +324,7 @@ export interface ChatStoreController extends ChatStore {
    */
   readonly answerLock: LockDisplay;
   bindReviewVisibility: (visible: (() => boolean) | undefined) => void;
-  bindReviewClipboard: (copy: ((text: string) => Promise<boolean>) | undefined) => void;
+  bindReviewClipboard: (copy: ClipboardWriter | undefined) => void;
   acknowledgeReviewFrame: (review: ToolReviewState, page: ReviewPage | undefined) => void;
   /**
    * The single keyboard owner of every card. `'abort'`: a card was settled as a stop and the surface must now abort the turn (an
@@ -302,10 +340,15 @@ export interface ChatStoreController extends ChatStore {
   /** Bind the frozen instance policy before the session receives input. */
   setMemoryPolicy: (memory: Readonly<Memory> | undefined) => void;
   /** Bind actual endpoint capacity; undefined deliberately clears a catalog alias. */
+  setChatTokenCap?: (cap: number | 'unverified' | undefined) => void;
   setContextWindow?: (window: number | undefined) => void;
-  /** Reduce a session event; flush immediately for a lifecycle event, else mark dirty (coalesced). */
+  /** One private conversation receipt, policy at submission and the actual inspection route. */
+  stageTurnDetails: (receipt: TurnStage['receipt'], mode: ChatMode, activity?: boolean) => void;
+  /** Stage the next accounting event. A forwarded request belongs to a worker or inline call. */
+  stageUsage: (snapshot: { readonly rows: readonly UsageRow[] }, forwarded?: boolean) => void;
   apply: (event: SessionStreamHandleEvent) => void;
   /** Bind the current session's authority for a cap already reached on restore or during a turn. */
+  bindTurnAdvice?: (read: () => import('./chat-recovery.js').TurnAdvice) => void;
   bindSessionTurnCap: (readReachedCap: () => number | undefined) => void;
   /** Add the user's typed text as a transcript entry (REPL submit) — flushes immediately. */
   appendUser: (text: string) => void;
@@ -317,21 +360,32 @@ export interface ChatStoreController extends ChatStore {
    * message does not change (an MCP tool the build skipped), which stays on the lead row until the chat ends ({@link WarningLifetime}).
    */
   note: (message: string, lifetime?: WarningLifetime) => void;
+  clearBusyHint: () => void;
   /** Append command output (e.g. `/workflows`, `/cost`) as a notice transcript entry — control sequences
    *  stripped (newlines kept for multi-line output), flushes immediately. `hostLead` names the one glyph of the speaker marker's set that the
-   *  host's own sentence leads its logical lines with (the model-switch notice's `⇄`); every other glyph of the set is blanked from the rows. */
-  notice: (text: string, hostLead?: 'yourTurn' | 'modelSwitch') => void;
+   *  host's own sentence leads its logical lines with (the model-switch notice's `⇄`); every other glyph of the set is blanked from the rows.
+   *  Only host-owned informational receipts may opt in to a compact display. Leave actionable output unmarked. */
+  notice: (text: string, hostLead?: 'yourTurn' | 'modelSwitch', summary?: NoticeHeading) => void;
   /**
    * The frame loop: advance the spinner tick and repaint when there is coalesced (dirty) state, when a turn is in flight and not blocked on the
    * person, or while the confirmation of a wider grant is shown. A card that waits is not repainted by it (ADR-0147 §2).
    */
-  tick: () => void;
+  tick: (animate?: boolean) => void;
   /** Force a repaint (used on finalize to paint the last frame). */
   flush: () => void;
   /** The persistent one-line session summary (model · cost · turns) for after-unmount output (Step-5 teardown). */
   summaryText: () => string;
   /** Set the active chat mode (Shift+Tab / `/mode`) — updates the footer; the caller also re-applies the turn
    *  policy via `applyChatMode`. Flushes immediately (a mode switch feels instant). */
+  bindRenameChat: (open: (raw: string) => void) => void;
+  renameChat: (raw: string) => boolean;
+  bindTitleInput?: (interrupt: () => void) => void;
+  noteTitleInput?: () => void;
+  /** Consult the live editor at every automatic title admission, including a
+   * queued turn that started after the last drafting key. Never retain its text. */
+  bindTitleIdle?: (read: () => boolean) => () => void;
+  titleInputIdle?: () => boolean;
+  setChatTitle: (value: string, clipped?: boolean) => void;
   setMode: (mode: ChatMode) => void;
   /** Set the active reasoning-effort tier for the footer + the `/models`/`/effort` reads (ADR-0066) — `undefined`
    *  clears it (a non-reasoning model / no tier). The caller also pushes the session override via
@@ -373,7 +427,10 @@ export interface ChatStoreController extends ChatStore {
   /** An Enter spent on the composer or picker cannot repeat into a question that opens next. */
   noteClaimedEnter: () => void;
   /** Bind whether the question card's exact frame has been acknowledged visible (the host component owns the measurement). */
-  bindQuestionVisibility: (visible: (() => boolean) | undefined) => void;
+  bindQuestionVisibility: (
+    visible: (() => boolean) | undefined,
+    reviewPages?: () => number,
+  ) => void;
   /**
    * The checkpoint hook the session is given on an interactive driver (ADR-0136 §2): publish the checkpoint card and RESOLVE with
    * the person's answer. Honors the abort signal: an abort while open REJECTS with an `AbortError`, and so does a sealed store. The
@@ -459,7 +516,15 @@ export function createChatStore(
   // width, so the tail must be laid out from the text as it is drawn. Chunk-safe: it holds back what a later chunk could still change.
   const screen = new ScreenStream();
   let state = initialSessionViewState(seed, transcriptBound);
+  const launches = createLaunchSummary();
+  const refusalReasons = new Map<string, string>();
+  let recorded: Meter | undefined;
+  const turnUsage = new TurnUsage();
+  let stage: TurnStage | undefined;
+  let forwarded = false;
+  let reports: ResultChips | undefined;
   let queue = EMPTY_QUEUE;
+  let turnAdvice: (() => import('./chat-recovery.js').TurnAdvice) | undefined;
   let readReachedCap: (() => number | undefined) | undefined;
   let turnStopRequested = false;
   let managedCommandNeedsAttention = false;
@@ -476,20 +541,28 @@ export function createChatStore(
   const claimedQueueInput = createPickEnterLock();
   let reportedQueueEscapeClaimed = false;
   let reportedQueueInterruptClaimed = false;
-  const reportedQueueLetters = new Set<'q' | 'd'>();
-  let claimedQueueLetter: 'q' | 'd' | undefined;
+  const reportedQueueLetters = new Set<'q' | 'd' | 'r'>();
+  const claimedQueueLetters = new Set<string>();
   let claimedQueueLetterIsStale = false;
   const claimQueueEscape = (at: number): void => {
     reportedQueueEscapeClaimed = true;
     claimedQueueEscape.chosen(at);
   };
   const claimQueueLetter = (kind: QueueControls['kind'], stale = false): void => {
-    claimedQueueLetter = kind === 'prefix' ? 'q' : 'd';
+    const letter = kind === 'prefix' ? 'q' : 'd';
+    claimedQueueLetters.clear();
+    if (!stale || kind === 'remove' || queueControls?.head) claimedQueueLetters.add(letter);
+    if (stale && queueControls?.kind === 'prefix' && queueControls.rename)
+      claimedQueueLetters.add('r');
     claimedQueueLetterIsStale = stale;
-    if (!stale) reportedQueueLetters.add(claimedQueueLetter);
+    if (!stale) reportedQueueLetters.add(letter);
     claimedQueueInput.chosen(performance.now());
   };
   const claimedEnter = createPickEnterLock();
+  const sheetEnter = createPickEnterLock();
+  let reportedSheetEnter = false;
+  let chatTitle: ChatStoreSnapshot['chatTitle'];
+  let rename: ((raw: string) => void) | undefined;
   let mode: ChatMode = DEFAULT_CHAT_MODE;
   let reasoningEffort: ReasoningEffort | undefined;
   let effortTiers: readonly ReasoningEffort[] | undefined;
@@ -509,6 +582,34 @@ export function createChatStore(
   // The open `ask_user` card and the settle pair of its pending promise (ADR-0132).
   let question: QuestionCardState | undefined;
   let questionTypingUntil = Number.NEGATIVE_INFINITY;
+  // Ink can report an unmarked CSI-u repeat as a press. No release
+  // reaches this store, so neither press nor an absent event proves one.
+  // A new frame's settle alone is shorter than the first repeat delay.
+  // Keep the key across requests, but only show feedback on the affected card.
+  let lastChoice: { key: string; at: number } | undefined;
+  let questionChoiceHeld = false;
+  function observeQuestionChoice(input: string, key: ChordKey, now: number): boolean {
+    if (!question && !lastChoice) return false;
+    const choiceKey = () => {
+      if (key.return) return 'Enter';
+      if (key.ctrl && input === 's') return 'Ctrl+S';
+      if (!question?.field && /^[1-4]$/u.test(input)) return input;
+      return undefined;
+    };
+    const choice = choiceKey();
+    if (!choice || key.eventType === 'release') {
+      lastChoice = undefined;
+      return false;
+    }
+    const same = lastChoice?.key === choice;
+    const held =
+      key.eventType === 'repeat' ||
+      (lastChoice?.key === choice && now - lastChoice.at < PICK_ENTER_LOCKOUT_MS);
+    // A repeat between two requests extends the same hold, even when
+    // another surface consumes it. Don't start a new one off the card.
+    lastChoice = question || (same && held) ? { key: choice, at: now } : undefined;
+    return held;
+  }
   let pendingQuestion:
     | {
         readonly resolve: (answer: AskUserAnswer) => void;
@@ -516,6 +617,7 @@ export function createChatStore(
       }
     | undefined;
   let questionVisible: (() => boolean) | undefined;
+  let questionReviewPages: (() => number) | undefined;
   let questionFrame: object | undefined;
   // When the current question frame was minted, on the MONOTONIC clock like every other guard: a wall clock stepped back would refuse every
   // choosing key for as long as it was stepped, one stepped forward would skip the settle (ADR-0147 §2; unit 8 fix wave, S-5).
@@ -613,11 +715,47 @@ export function createChatStore(
   // The frame last flushed still asks the confirmation of a wider grant, which lapses with time: the tick repaints until it is gone.
   const confirmationShown = (): boolean => snapshot.alwaysConfirm;
   let toolDisplays = new Map<string, ToolDisplay>();
-  let sources: import('../../web/live-sources.js').LiveSources | undefined;
+  let expandedGroups = NO_EXPANDED_GROUPS;
+  const listCalls = () => detailRows(state.transcript, expandedGroups, toolDisplays);
+  const toggleToolGroup = (id: string) => {
+    if (
+      sealed ||
+      waitingOnPerson() ||
+      (review && !(review.kind === 'details' && review.screen === 'list'))
+    )
+      return;
+    // A narrow pointer view can collapse notes that always fit above the keyboard floor.
+    const groups = groupToolCalls(state.transcript, expandedGroups, toolDisplays, 'narrowMouse');
+    const active = new Set<string>();
+    for (const row of groups) {
+      if (row.role === 'tools' && row.group) active.add(row.group.id);
+      if (row.role === 'notice' && row.disclosure) active.add(row.disclosure.id);
+    }
+    if (!active.has(id)) return;
+    const next = new Set([...expandedGroups].filter((k) => active.has(k)));
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    expandedGroups = next;
+    if (review) {
+      const rows = listCalls();
+      const selected = rows.findIndex((item) => item.group?.id === id);
+      review = {
+        ...review,
+        selected: Math.max(0, selected),
+        callId: rows[selected]?.callId,
+        stop: undefined,
+      };
+      reviewPage = undefined;
+    }
+    flush();
+  };
+  let sources: LiveSources | undefined;
   let unbindSources: (() => void) | undefined;
   let sealed = false;
+  let titleIdle: (() => boolean) | undefined;
+  let titleInput: (() => void) | undefined;
   let reviewVisible: (() => boolean) | undefined;
-  let reviewClipboard: ((text: string) => Promise<boolean>) | undefined;
+  let reviewClipboard: ClipboardWriter | undefined;
   let reviewPage: ReviewPage | undefined;
   // A read-only inspection must never cover a newly arrived decision card.
   const dismissDetails = (): boolean => {
@@ -674,6 +812,7 @@ export function createChatStore(
     queue,
     queueControls,
     markdown,
+    readStream: markdown.reader(),
     displaySuspended: false,
     state,
     mode,
@@ -711,6 +850,9 @@ export function createChatStore(
     if (
       queueControls !== undefined &&
       (queueControls.head !== queue.items[0] ||
+        (queueControls.kind === 'prefix' &&
+          queueControls.rename &&
+          (state.status === 'running' || state.compacting)) ||
         queue.release !== undefined ||
         queue.opening !== undefined ||
         waitingOnPerson() ||
@@ -719,7 +861,18 @@ export function createChatStore(
       claimQueueLetter(queueControls.kind, true);
       queueControls = undefined;
     }
+    if (isQueueReleasing(snapshot.queue) && !isQueueReleasing(queue))
+      state = { ...state, warnings: afterBusy(state) };
+    const heldQuestion = () => {
+      if (question !== undefined && questionChoiceHeld)
+        return { ...question, heldChoice: true } as const;
+      if (question !== undefined && questionTypingPending(performance.now()))
+        return { ...question, hint: 'Typed keys are ignored for a moment' } as const;
+      return question;
+    };
     snapshot = {
+      chatTitle,
+      resultChips: reports,
       queue,
       queueControls,
       state,
@@ -731,10 +884,7 @@ export function createChatStore(
       approval,
       review,
       alwaysConfirm: alwaysAsked(performance.now()),
-      question:
-        question !== undefined && questionTypingPending(performance.now())
-          ? { ...question, hint: 'Typed keys are ignored for a moment' }
-          : question,
+      question: heldQuestion(),
       questionFrame,
       checkpoint,
       checkpointFrame,
@@ -742,9 +892,11 @@ export function createChatStore(
         ? {}
         : { instructionConsent, instructionFrame }),
       toolDisplays,
+      expandedGroups,
       tick: tickCount,
       color,
       markdown,
+      readStream: markdown.reader(),
       displaySuspended: terminal.overflowed,
     };
     for (const listener of listeners) {
@@ -753,6 +905,20 @@ export function createChatStore(
     dirty = false;
   };
 
+  const canRename = () =>
+    rename !== undefined &&
+    !sealed &&
+    !waitingOnPerson() &&
+    !review &&
+    !state.compacting &&
+    state.status !== 'running' &&
+    !queue.opening &&
+    !queue.release;
+  const renameChat = (raw: string) => {
+    if (!canRename()) return false;
+    rename?.(raw);
+    return true;
+  };
   const invalidateQueueFrame = (): void => {
     if (queueControls === undefined) return;
     claimQueueLetter(queueControls.kind, true);
@@ -788,29 +954,54 @@ export function createChatStore(
       return;
     }
     const masked = reviewPage.maskedRows.join('\n');
-    void reviewClipboard(masked).then(
-      (ok) => {
-        if (review !== expected || sealed) return;
-        review = {
-          ...review,
-          message: ok ? 'Masked page sent to terminal clipboard.' : 'Clipboard write failed.',
-        };
-        flush();
-      },
-      () => {
-        if (review === expected && !sealed) {
-          review = { ...review, message: 'Clipboard write failed.' };
-          flush();
-        }
-      },
-    );
+    void attemptClipboardWrite(reviewClipboard, masked).then((outcome) => {
+      if (review !== expected || sealed) return;
+      review = { ...review, message: maskedCopyNotice(outcome) };
+      flush();
+    });
+  };
+
+  // A running call can become a non-leading member of a collapsed group
+  // while the list or preview is open. Reveal that call without publishing
+  // an intermediate selection, and never substitute another member.
+  const revealListCall = (rows: readonly DetailRow[], callId: string): number => {
+    const selected = rows.findIndex((row) => row.callId === callId);
+    if (selected >= 0 || !toolDisplays.has(callId)) return selected;
+    for (const entry of groupToolCalls(state.transcript, expandedGroups, toolDisplays)) {
+      if (entry.role !== 'tools' || !entry.group || entry.group.expanded) continue;
+      if (!entry.calls.some((call) => call.id === callId)) continue;
+      expandedGroups = new Set(expandedGroups).add(entry.group.id);
+      return listCalls().findIndex((row) => row.callId === callId);
+    }
+    return -1;
   };
 
   const reconcileListSelection = (): void => {
     if (review?.screen !== 'list') return;
-    const callId = review.callId ?? toolDisplays.keys().next().value;
-    const selected = callId === undefined ? -1 : [...toolDisplays.keys()].indexOf(callId);
-    review = selected < 0 ? undefined : { ...review, callId, selected };
+    const rows = listCalls();
+    const previous = review.callId;
+    if (previous !== undefined || review.stop) {
+      const stop = review.stop;
+      const selected =
+        previous === undefined
+          ? rows.findIndex((row) => row.stop === stop)
+          : revealListCall(rows, previous);
+      if (selected < 0) {
+        dismissDetails();
+        return;
+      }
+      review = { ...review, selected };
+    } else {
+      const before = detailRows(snapshot.state.transcript, expandedGroups, snapshot.toolDisplays)[
+        review.selected
+      ];
+      const group = before?.group;
+      const selected =
+        group && !group.expanded ? rows.findIndex((row) => row.group?.id === group.id) : -1;
+      const index =
+        selected < 0 ? Math.max(0, Math.min(rows.length - 1, review.selected)) : selected;
+      review = { ...review, callId: rows[index]?.callId, stop: rows[index]?.stop, selected: index };
+    }
     reviewPage = undefined;
   };
 
@@ -859,17 +1050,19 @@ export function createChatStore(
   const transitionReviewState = (
     previous: ToolReviewState,
     next: ToolReviewState,
-    calls: readonly ToolDisplay[],
-  ): ToolReviewState => {
+    calls: readonly DetailRow[],
+  ): ToolReviewState | undefined => {
     if (next.screen !== 'list') return next;
-    return {
-      ...next,
-      callId: previous.screen === 'list' ? calls[next.selected]?.callId : previous.callId,
-      selected:
-        previous.screen === 'list'
-          ? next.selected
-          : calls.findIndex((call) => call.callId === previous.callId),
-    };
+    if (previous.screen === 'list')
+      return { ...next, callId: calls[next.selected]?.callId, stop: calls[next.selected]?.stop };
+    if (previous.stop) {
+      const selected = calls.findIndex((row) => row.stop === previous.stop);
+      return selected < 0 ? undefined : { ...next, selected, stop: previous.stop };
+    }
+    const callId = previous.callId;
+    if (callId === undefined) return undefined;
+    const selected = revealListCall(calls, callId);
+    return selected < 0 ? undefined : { ...next, callId, selected };
   };
 
   /** Settle the open question with the person's answer (or a skip) and leave a record of it in the transcript. */
@@ -917,7 +1110,7 @@ export function createChatStore(
     flush();
   };
 
-  // Every input owner, including a popup, can precede an HTTP card.
+  // Every input owner, including a popup, can precede a private review.
   // Keep the stamp on the shared history across host replacements.
   const observeAllowChord = (
     now: number,
@@ -928,7 +1121,7 @@ export function createChatStore(
     if (input !== 'y' || key?.ctrl !== true || key.meta === true) return;
     const previous = keyHistory.lastAllowChordAt;
     keyHistory.lastAllowChordAt = now;
-    if (review?.document?.network !== true || approvalGuard.lockoutMs === 0) return;
+    if (review?.document?.wholeRequest !== true || approvalGuard.lockoutMs === 0) return;
     // Only the owner of an actual grant decision can compare against the
     // previous press. Every other consumer starts the wait immediately,
     // including search, denial text, popup input and reported repeats.
@@ -953,14 +1146,17 @@ export function createChatStore(
     // Reported repeats keep their originating owner even across other keystrokes. The terminal's
     // release reports are already filtered, so a fresh press is the next gesture for that key.
     const reportedLetter =
-      key.eventType !== undefined && (input === 'q' || input === 'd') && plainQueueKey(key)
+      key.eventType !== undefined &&
+      (input === 'q' || input === 'd' || input === 'r') &&
+      plainQueueKey(key)
         ? input
         : undefined;
+    const first = input.at(0);
     const heldQueueLetter =
-      claimedQueueLetter !== undefined &&
+      first !== undefined &&
+      claimedQueueLetters.has(first) &&
       (key.eventType !== 'press' || claimedQueueLetterIsStale) &&
-      input[0] === claimedQueueLetter &&
-      (claimedQueueLetter === 'd' ? /^d+$/u.test(input) : /^q+$/u.test(input)) &&
+      input === first.repeat(input.length) &&
       plainQueueKey(key) &&
       claimedQueueInput.holds(now);
     if (reportedLetter !== undefined && key.eventType === 'press') {
@@ -969,7 +1165,7 @@ export function createChatStore(
       claimedQueueLetterIsStale = false;
     }
     if (!heldQueueLetter) {
-      claimedQueueLetter = undefined;
+      claimedQueueLetters.clear();
       claimedQueueInput.typed();
     }
     const claimedInterrupt = reportedQueueInterruptClaimed && isInterruptKey(input, key);
@@ -990,6 +1186,11 @@ export function createChatStore(
   };
 
   return {
+    showReports: (next) => {
+      if (sealed || reports === next) return;
+      reports = next;
+      flush();
+    },
     updateQueue: (update) => {
       if (sealed) return;
       const next = update(queue);
@@ -1029,13 +1230,40 @@ export function createChatStore(
       if (queue.items.length > 0) claimQueueEscape(performance.now());
     },
     consumeHeldQueueInput,
-    handleQueueInput: (input, key, composerOwnsInput, onRemoved) => {
+    handleQueueInput: (input, key, composerOwnsInput, onRemoved, renameAllowed = () => true) => {
       const controls = queueControls;
       const open = input === COALESCED_QUEUE_OPEN;
-      const bundled = coalescedQueueAction(input);
+      const renameNow = input === '\x18r';
+      const bundled = coalescedQueueAction(input) || input.startsWith('\x18r');
       if (controls === undefined && !open && !bundled && !queuePrefixKey(input, key)) return false;
       if (!composerOwnsInput() || waitingOnPerson() || review !== undefined) return false;
-      if (bundled) return true;
+      const launchRename = () => {
+        queueControls = undefined;
+        claimedQueueLetters.clear();
+        claimedQueueLetters.add('r');
+        claimedQueueLetterIsStale = false;
+        reportedQueueLetters.add('r');
+        claimedQueueInput.chosen(performance.now());
+        flush();
+        if (renameAllowed()) renameChat('/rename');
+      };
+      if (bundled) {
+        const handleBundled = () => {
+          if (
+            renameNow &&
+            plainQueueKey(key) &&
+            !key.return &&
+            key.eventType !== 'repeat' &&
+            key.eventType !== 'release' &&
+            controls === undefined &&
+            renameAllowed() &&
+            canRename()
+          )
+            launchRename();
+          return true;
+        };
+        return handleBundled();
+      }
       const head =
         queue.release === undefined && queue.opening === undefined ? queue.items[0] : undefined;
       const frameMatches =
@@ -1043,41 +1271,66 @@ export function createChatStore(
       const plain = plainQueueKey(key);
       const press = key.eventType !== 'repeat' && key.eventType !== 'release';
       if (controls === undefined) {
-        if (press && frameMatches) {
-          if (open && plain) reportedQueueLetters.add('q');
-          queueControls = { kind: open && plain ? 'remove' : 'prefix', head };
+        const showQueueControls = () => {
+          const editing = !open && renameAllowed() && canRename();
+          if (press && (frameMatches || editing)) {
+            if (open && plain) reportedQueueLetters.add('q');
+            queueControls =
+              open && plain && head
+                ? { kind: 'remove', head }
+                : { kind: 'prefix', head, ...(editing ? { rename: true } : {}) };
+            flush();
+          }
+          return true;
+        };
+        return showQueueControls();
+      }
+      const routeQueueControls = () => {
+        if (key.eventType === 'press' && plain && (input === 'q' || input === 'd'))
+          reportedQueueLetters.add(input);
+        const interrupt = isInterruptKey(input, key);
+        if (key.escape === true || key.return === true || interrupt) {
+          if (key.return === true) claimedEnter.chosen(performance.now());
+          if (key.escape === true) claimQueueEscape(performance.now());
+          if (interrupt) reportedQueueInterruptClaimed = true;
+          queueControls = undefined;
           flush();
+        } else if (
+          plain &&
+          press &&
+          controls.kind === 'prefix' &&
+          controls.rename &&
+          input === 'r'
+        ) {
+          launchRename();
+        } else if (
+          plain &&
+          press &&
+          controls.kind === 'prefix' &&
+          input === 'q' &&
+          controls.head &&
+          frameMatches
+        ) {
+          claimQueueLetter('prefix');
+          queueControls = { kind: 'remove', head: controls.head };
+          flush();
+        } else if (
+          plain &&
+          press &&
+          controls.kind === 'remove' &&
+          input === 'd' &&
+          frameMatches &&
+          queueFrame?.visible() === true
+        ) {
+          queueControls = undefined;
+          claimQueueLetter('remove');
+          queue = removeQueuedHead(queue, controls.head);
+          flush();
+          onRemoved();
         }
         return true;
-      }
-      if (key.eventType === 'press' && plain && (input === 'q' || input === 'd'))
-        reportedQueueLetters.add(input);
-      const interrupt = isInterruptKey(input, key);
-      if (key.escape === true || key.return === true || interrupt) {
-        if (key.return === true) claimedEnter.chosen(performance.now());
-        if (key.escape === true) claimQueueEscape(performance.now());
-        if (interrupt) reportedQueueInterruptClaimed = true;
-        queueControls = undefined;
-        flush();
-      } else if (plain && press && controls.kind === 'prefix' && input === 'q') {
-        claimQueueLetter('prefix');
-        queueControls = { kind: 'remove', head: controls.head };
-        flush();
-      } else if (
-        plain &&
-        press &&
-        controls.kind === 'remove' &&
-        input === 'd' &&
-        frameMatches &&
-        queueFrame?.visible() === true
-      ) {
-        queueControls = undefined;
-        claimQueueLetter('remove');
-        queue = removeQueuedHead(queue, controls.head);
-        flush();
-        onRemoved();
-      }
-      return true;
+      };
+      return routeQueueControls();
     },
     bindQueueFrame: (head, controls, visible) => {
       const frame = { head, controls, visible };
@@ -1094,6 +1347,9 @@ export function createChatStore(
     reviewerState,
     adoptReviewer(from) {
       reviewerState.adopt(from.reviewerState);
+      // An inline reseat keeps the reviewer policy but its transcript starts here.
+      // Summary-only displays without their rows would sort after the newest call.
+      if (state.viewBoundary !== undefined) return;
       const next = new Map(toolDisplays);
       for (const [id, display] of from.getSnapshot().toolDisplays) {
         if (display.reviewed !== true) continue;
@@ -1116,20 +1372,52 @@ export function createChatStore(
       retainToolDisplays();
       flush();
     },
+    observeLaunch: (callId, launch) => {
+      if (sealed) return false;
+      const next = launches.observe(state, callId, launch);
+      if (next === state) return false;
+      state = next;
+      if (launch.status === 'refused')
+        refusalReasons.set(callId, boundedDisplayText(redactSourceExcerpt(launch.reason), 500));
+      flush();
+      return true;
+    },
+    launchAttention: (workerId) => {
+      if (sealed) return;
+      const next = launches.attention(state, workerId);
+      if (next !== state) {
+        state = next;
+        flush();
+      }
+    },
     applyToolLiveEvent: (event) => {
       if (sealed) return;
       const observation = event.phase === 'completed' ? sources?.display(event.callId) : undefined;
-      state = reduceToolLiveEvent(state, event, observation);
+      state = reduceToolLiveEvent(
+        state,
+        event,
+        observation,
+        toolDisplays.get(event.callId)?.reviewed === true,
+      );
       if (event.phase === 'started') {
         markdown.reset();
         terminal.reset();
         screen.reset();
       }
+      const refusal = refusalReasons.get(event.callId);
       toolDisplays = new Map(toolDisplays).set(
         event.callId,
         // A read-only turn refuses a governed call, so no card ever shows its preview: do not project it.
-        updateToolDisplay(toolDisplays.get(event.callId), event, mode !== 'plan', observation),
+        updateToolDisplay(
+          toolDisplays.get(event.callId),
+          event.phase === 'completed' && event.outcome === 'success' && refusal !== undefined
+            ? { ...event, summary: refusal }
+            : event,
+          mode !== 'plan',
+          observation,
+        ),
       );
+      if (event.phase === 'completed') refusalReasons.delete(event.callId);
       retainToolDisplays();
       if (
         event.phase === 'completed' &&
@@ -1153,6 +1441,7 @@ export function createChatStore(
         }
       });
     },
+    isSealed: () => sealed,
     sealToolPreviews: () => {
       unbindSources?.();
       unbindSources = undefined;
@@ -1160,6 +1449,7 @@ export function createChatStore(
       sources = undefined;
       if (sealed) return;
       sealed = true;
+      stage = undefined;
       queue = EMPTY_QUEUE;
       toolDisplays = new Map();
       review = undefined;
@@ -1188,6 +1478,7 @@ export function createChatStore(
       if (pendingInstruction !== undefined) closeInstructionCard()?.reject(abortError());
       flush();
     },
+    toggleToolGroup,
     openDetails: (callId) => {
       if (
         !sealed &&
@@ -1208,11 +1499,12 @@ export function createChatStore(
           }
           return;
         }
-        // The list opens on the newest call: the one the person has just seen happen is the one they are asking about.
-        const ids = [...toolDisplays.keys()];
+        // Open on the newest call or stopped turn.
+        const rows = listCalls();
         review = {
-          ...initialToolReview('details', ids.at(-1)),
-          selected: Math.max(0, ids.length - 1),
+          ...initialToolReview('details', rows.at(-1)?.callId),
+          stop: rows.at(-1)?.stop,
+          selected: Math.max(0, rows.length - 1),
         };
         flush();
       }
@@ -1224,6 +1516,7 @@ export function createChatStore(
       invalidateQueueFrame();
       // A resize or a resume from suspend: the open question's frame must be measured and flushed again.
       if (question !== undefined) {
+        if (question.reviewPage) question = { ...question, reviewPage: 0 };
         mintQuestionFrame();
         flush();
       }
@@ -1275,7 +1568,28 @@ export function createChatStore(
       observeQueuedTurn?.();
       // The input route includes keys the composer takes or drops and keys a card swallows.
       const now = performance.now();
+      const repeatedChoice = observeQuestionChoice(input, key, now);
       if (consumeHeldQueueInput(input, key, now, true)) return 'handled';
+      // Enter can still be down when Esc or an asynchronous settlement
+      // closes the sheet. Keep its repeats off the composer without
+      // delaying another Enter within the sheet (e.g. the next question).
+      if (waitingOnPerson() || review !== undefined) {
+        if (key.return) {
+          sheetEnter.chosen(now);
+          reportedSheetEnter = true;
+        }
+      } else if (
+        key.return &&
+        ((key.eventType === 'repeat' && reportedSheetEnter) ||
+          (key.eventType === undefined && sheetEnter.holds(now)))
+      ) {
+        keyHistory.previousKeyAt = now;
+        keyHistory.lastForeignKeyAt = now;
+        return 'handled';
+      } else {
+        sheetEnter.typed();
+        if (key.return && key.eventType === 'press') reportedSheetEnter = false;
+      }
       const heldEnter = key.return === true && claimedEnter.holds(now);
       if (key.return !== true) claimedEnter.typed();
       const previousKeyAt = keyHistory.previousKeyAt;
@@ -1310,6 +1624,15 @@ export function createChatStore(
             )
           ) {
             keyHistory.lastResolvedAt = now;
+            if (instructionConsent.request.modelReview) {
+              const state = instructionConsent.models;
+              if (!state?.confirming || !state.selected.length) return 'handled';
+              instructionConsent.request.modelReview.decision(
+                state.selected,
+                state.scope,
+                state.effort,
+              );
+            }
             closeInstructionCard()?.resolve('approve');
           } else if (
             approvalGuard.lockoutMs > 0 &&
@@ -1321,6 +1644,34 @@ export function createChatStore(
           return 'handled';
         }
         if (action.kind === 'navigate') {
+          const model = action.next.models;
+          const prepare = action.next.request.modelReview?.prepare;
+          if (
+            prepare &&
+            model?.confirming &&
+            !instructionConsent.models?.confirming &&
+            model.scope !== 'discover'
+          ) {
+            // Verify exactly the checked rows before painting any approval
+            // page. A late observation cannot unlock a replacement card.
+            const pending = { ...model, verifying: true, confirming: false, failed: false };
+            instructionConsent = { ...action.next, models: pending };
+            resetInstructionFrame();
+            flush();
+            const complete = (ready: boolean) => {
+              if (sealed || instructionConsent?.models !== pending) return;
+              instructionConsent = {
+                ...instructionConsent,
+                models: { ...model, confirming: ready, failed: !ready },
+                page: 0,
+                inspected: new Set(),
+              };
+              resetInstructionFrame();
+              flush();
+            };
+            void prepare(model.selected).then(complete, () => complete(false));
+            return 'handled';
+          }
           instructionConsent = action.next;
           resetInstructionFrame();
           flush();
@@ -1329,11 +1680,29 @@ export function createChatStore(
           if (
             action.kind === 'copy' &&
             instructionVisible?.() === true &&
-            instructionFrameContent?.review?.valid === true
-          )
-            void reviewClipboard?.(instructionFrameContent.review.maskedRows.join('\n')).catch(
-              () => false,
-            );
+            instructionFrameContent?.review?.valid === true &&
+            reviewClipboard !== undefined
+          ) {
+            const expected = instructionFrame;
+            const masked = instructionFrameContent.review.maskedRows.join('\n');
+            void attemptClipboardWrite(reviewClipboard, masked).then((outcome) => {
+              if (
+                sealed ||
+                expected !== instructionFrame ||
+                instructionConsent?.textReview === undefined
+              )
+                return;
+              instructionConsent = {
+                ...instructionConsent,
+                textReview: {
+                  ...instructionConsent.textReview,
+                  message: maskedCopyNotice(outcome),
+                },
+              };
+              resetInstructionFrame();
+              flush();
+            });
+          }
         }
         return 'handled';
       }
@@ -1341,23 +1710,28 @@ export function createChatStore(
       // once the card's exact frame has been acknowledged visible, and every other key is consumed.
       if (question !== undefined) {
         const waiting = questionTypingPending(now);
+        const heldChoice = repeatedChoice || heldEnter;
+        const feedbackChanged = questionChoiceHeld !== heldChoice;
+        questionChoiceHeld = heldChoice;
         const action = reduceQuestionKey(
           question,
           input,
           key,
-          !heldEnter && !waiting && questionAcceptsKeys(),
+          !heldChoice && !waiting && questionAcceptsKeys(),
+          questionReviewPages?.(),
         );
         // Everything the question card takes — the characters of an own answer, the Enter that submits it, a choosing key, a
         // key typed before its frame settled — is a person at the keyboard, and the governed call the model made right after
         // the question opens its card a few milliseconds later: a key typed into the question is not an answer to THAT card
         // (PR #99 security sitting H3). Only the stop keys are exempt: they leave the turn, they do not type.
         if (action.kind !== 'stop') keyHistory.lastForeignKeyAt = now;
+        const waitEnded = !waiting && questionTypingUntil !== Number.NEGATIVE_INFINITY;
         if (waiting && action.kind === 'none') {
           questionTypingUntil = now + approvalGuard.typeaheadMs;
-        } else if (!waiting && questionTypingUntil !== Number.NEGATIVE_INFINITY) {
+        } else if (waitEnded) {
           questionTypingUntil = Number.NEGATIVE_INFINITY;
-          if (action.kind === 'none') flush();
         }
+        if (action.kind === 'none' && (feedbackChanged || waitEnded)) flush();
         switch (action.kind) {
           case 'stop': {
             reviewerState.personSpoke();
@@ -1370,7 +1744,12 @@ export function createChatStore(
           }
           case 'state':
             // The next question is a new frame the person has not seen: it needs its own acknowledgement and settle time.
-            if (action.state.index !== question.index) mintQuestionFrame();
+            if (
+              action.state.index !== question.index ||
+              action.state.skipFocused !== question.skipFocused ||
+              action.state.reviewPage !== question.reviewPage
+            )
+              mintQuestionFrame();
             question = action.state;
             flush();
             break;
@@ -1431,7 +1810,8 @@ export function createChatStore(
         keyHistory.lastForeignKeyAt = now;
         return undefined;
       }
-      const calls = [...toolDisplays.values()];
+      const calls: readonly DetailRow[] =
+        review.kind === 'details' ? listCalls() : [...toolDisplays.values()];
       const cacheable = approval?.cacheable === true;
       const visible = reviewVisible?.() === true;
       const action = reduceToolReviewKey(
@@ -1453,8 +1833,9 @@ export function createChatStore(
       const asked = alwaysAsk !== undefined && alwaysAsked(now) ? alwaysAsk : undefined;
       const mayConfirm =
         asked !== undefined &&
-        isAlwaysConfirmKey(review, key) &&
-        now - asked.at >= APPROVAL_CONFIRM_MIN_MS;
+        isAlwaysConfirmKey(review, key, input) &&
+        acknowledgedReview === review &&
+        now - acknowledgedAt >= APPROVAL_CONFIRM_MIN_MS;
       const grant = mayConfirm
         ? reduceToolReviewKey(
             review,
@@ -1498,8 +1879,8 @@ export function createChatStore(
       // on a frame not yet acknowledged is no answer either, and it must not let the window run out.
       const affirmative = isAffirmativeReviewKey(review, input, key);
       // Untagged CSI-u repeats can arrive as 'press'. Treat every refused
-      // network grant as the start of a hold, even before a frame is painted.
-      const networkGrant = review.document?.network === true && affirmative;
+      // private review grant as the start of a hold, even before a frame is painted.
+      const privateGrant = review.document?.wholeRequest === true && affirmative;
       const restartLock = (): void => {
         keyHistory.lastResolvedAt = now;
         answerLock.sync();
@@ -1507,7 +1888,7 @@ export function createChatStore(
       if (
         affirmative &&
         approvalGuard.lockoutMs > 0 &&
-        ((networkGrant && action.kind !== 'approve') ||
+        ((privateGrant && action.kind !== 'approve') ||
           now - keyHistory.lastResolvedAt < approvalGuard.lockoutMs)
       )
         restartLock();
@@ -1541,14 +1922,17 @@ export function createChatStore(
       const refuse = (refusal: ApprovalRefusal): void => {
         if (refusal === 'dwell' || refusalNoted || review === undefined) return;
         refusalNoted = true;
+        const refusalMessage = () => {
+          if (refusal === 'lockout') {
+            if (privateGrant)
+              return 'Release the keys and wait for (wait) to clear before approving.';
+            return CARD_LOCKOUT_NOTE;
+          }
+          return CARD_TYPEAHEAD_NOTE;
+        };
         review = {
           ...review,
-          message:
-            refusal === 'lockout'
-              ? networkGrant
-                ? 'Release the keys and wait for (wait) to clear before approving.'
-                : CARD_LOCKOUT_NOTE
-              : CARD_TYPEAHEAD_NOTE,
+          message: refusalMessage(),
         };
         reviewPage = undefined;
         flush();
@@ -1600,13 +1984,18 @@ export function createChatStore(
             lastResolvedAt: keyHistory.lastResolvedAt,
           });
           if (refusal !== undefined) {
-            if (networkGrant && approvalGuard.lockoutMs > 0) restartLock();
+            if (privateGrant && approvalGuard.lockoutMs > 0) restartLock();
             refuse(refusal);
             break;
           }
           if (action.scope !== 'once' && approvalGuard.confirmAlways) {
             // A grant that outlasts this call (the session-wide one) takes two presses: this one only
             // asks; ENTER, no other key between, grants.
+            // The next frame discloses the scope. Only its own flush can
+            // start the minimum reading time. Expiry still runs from Ctrl+G.
+            review = { ...review, message: '' };
+            reviewPage = undefined;
+            refusalNoted = false;
             alwaysAsk = { review, at: now, scope: action.scope };
             flush();
             break;
@@ -1622,7 +2011,26 @@ export function createChatStore(
           reviewPage = undefined;
           flush();
           break;
+        case 'toggle-group': {
+          const group = calls[review.selected]?.group;
+          if (group) toggleToolGroup(group.id);
+          break;
+        }
         case 'select': {
+          const stop = review.stop;
+          if (
+            review.kind === 'details' &&
+            stop?.recovery &&
+            calls[review.selected]?.stop === stop
+          ) {
+            const document = createReviewDocument({
+              kind: 'operation',
+              fields: stoppedTurnFields(stop, stop.recovery),
+            });
+            review = { ...initialToolReview('details', undefined, document), stop };
+            flush();
+            break;
+          }
           const selected =
             review.callId === undefined ? undefined : toolDisplays.get(review.callId);
           if (selected !== undefined) {
@@ -1649,6 +2057,14 @@ export function createChatStore(
       state = memory === undefined ? rest : { ...rest, memoryPolicy: Object.freeze({ ...memory }) };
       flush();
     },
+    setChatTokenCap: (cap) => {
+      const limit = cap === 0 ? undefined : cap;
+      if (state.chatTokenCap === limit) return;
+      const next = { ...state };
+      delete next.chatTokenCap;
+      state = limit === undefined ? next : { ...next, chatTokenCap: limit };
+      flush();
+    },
     setContextWindow: (window) => {
       const rest = { ...state };
       delete rest.contextWindowTokens;
@@ -1666,6 +2082,9 @@ export function createChatStore(
       };
     },
     getSnapshot: () => snapshot,
+    bindTurnAdvice: (read) => {
+      turnAdvice = read;
+    },
     bindSessionTurnCap: (read) => {
       readReachedCap = read;
       const cap = read();
@@ -1673,11 +2092,44 @@ export function createChatStore(
       state = { ...state, sessionTurnCap: cap };
       flush();
     },
+    stageTurnDetails: (receipt, mode, activity = false) => {
+      if (!sealed) stage = { receipt, mode, activity };
+    },
+    stageUsage: ({ rows }, otherOwner = false) => {
+      forwarded = otherOwner;
+      // No independent repaint or attempt count here. The next accounting
+      // event publishes this durable snapshot and its coverage together.
+      recorded = seedMeter(rows);
+    },
     apply: (event) => {
       observeQueuedTurn?.();
-      const next = reduceSessionEvent(state, event);
       const fresh =
         state.lastSequenceNumber === undefined || event.sequenceNumber > state.lastSequenceNumber;
+      if (
+        fresh &&
+        (event.type === 'session:turn_completed' ||
+          event.type === 'session:cancelled' ||
+          event.type === 'session:turn_started')
+      ) {
+        state = launches.finish(state);
+        refusalReasons.clear();
+      }
+      const projected = fresh
+        ? turnUsage.project(event, !forwarded && state.status === 'running' && !state.compacting)
+        : event;
+      const next = reduceSessionEvent(
+        state,
+        event.type === 'session:turn_completed'
+          ? {
+              ...projected,
+              ...(stage ? { stage } : {}),
+              advice: fresh && event.error ? turnAdvice?.() : undefined,
+            }
+          : projected,
+      );
+      if (fresh && (event.type === 'session:turn_completed' || event.type === 'session:cancelled'))
+        stage = undefined;
+      if (event.type === 'cost:usage_pending') forwarded = false;
       if (fresh) {
         if (event.type === 'session:turn_started') {
           turnStopRequested = false;
@@ -1724,21 +2176,28 @@ export function createChatStore(
           screen.reset();
         }
       }
-      state = fresh
-        ? {
-            ...next,
-            ...('usageCoverage' in event && event.usageCoverage !== undefined
-              ? { usageCoverage: event.usageCoverage }
-              : {}),
-            ...(event.cumulativeCostMicrocents === undefined
-              ? {}
-              : { cumulativeCostMicrocents: event.cumulativeCostMicrocents }),
-            unpricedCalls:
-              event.cumulativeUnpricedCalls ??
-              (state.unpricedCalls ?? 0) +
-                (event.type === 'cost:updated' && event.priced === false ? 1 : 0),
-          }
-        : next;
+      if (fresh) {
+        const meterUpdate = () => {
+          if (recorded && event.cumulativeCostMicrocents !== undefined) return { meter: recorded };
+          if (event.type === 'cost:updated')
+            return { meter: addReceipt(state.meter ?? seedMeter([]), event) };
+          return {};
+        };
+        state = {
+          ...next,
+          ...meterUpdate(),
+          ...('usageCoverage' in event && event.usageCoverage !== undefined
+            ? { usageCoverage: event.usageCoverage }
+            : {}),
+          ...(event.cumulativeCostMicrocents === undefined
+            ? {}
+            : { cumulativeCostMicrocents: event.cumulativeCostMicrocents }),
+          unpricedCalls:
+            event.cumulativeUnpricedCalls ??
+            (state.unpricedCalls ?? 0) +
+              (event.type === 'cost:updated' && event.priced === false ? 1 : 0),
+        };
+      } else state = next;
       if (
         fresh &&
         event.type === 'session:compaction_failed' &&
@@ -1785,29 +2244,63 @@ export function createChatStore(
         if (observeQueuedTurn === observe) observeQueuedTurn = undefined;
       };
     },
+    clearBusyHint: () => {
+      if (sealed) return;
+      const warnings = afterBusy(state);
+      if (warnings === state.warnings) return;
+      state = { ...state, warnings };
+      flush();
+    },
     note: (message, lifetime) => {
       // sanitized — a config-derived note can't inject ANSI — and through the screen's filter, as every drawn row of text that is not the host's own
       state = appendWarning(state, screenText(sanitizeInline(message)), lifetime);
       flush();
     },
-    notice: (text, hostLead) => {
+    notice: (text, hostLead, summary) => {
       // Strip control sequences (keep intended newlines) — command output can't inject ANSI/OSC into the view.
-      state = appendNotice(state, stripTerminalControls(text), hostLead);
+      const noticeHeading = () => {
+        if (summary === undefined || (typeof summary === 'object' && 'informational' in summary))
+          return summary;
+        if (typeof summary === 'string') return sanitizeInline(summary);
+        return {
+          summary: sanitizeInline(summary.summary),
+          compact: sanitizeInline(summary.compact),
+        };
+      };
+      state = appendNotice(state, stripTerminalControls(text), hostLead, noticeHeading());
       flush();
     },
-    tick: () => {
+    tick: (animate = true) => {
+      // Cosmetic motion never owns delivery, release or a time-limited choice.
       observeQueuedTurn?.();
-      tickCount += 1;
-      // Repaint when there is coalesced state, or a turn is streaming and NOT blocked on the person (so the spinner animates live). A card
-      // that waits keeps the turn `running`, and nothing it draws animates: its wait clock is its host's own display value, re-rendered by
-      // the host's one-second timer (ADR-0147 §2), so a pending card no longer repaints twelve times a second. The open confirmation of a
-      // wider grant is the one thing on a card that changes with time (it lapses), so the tick goes on until the frame no longer shows it.
-      if (dirty || (state.status === 'running' && !waitingOnPerson()) || confirmationShown()) {
+      if (animate) tickCount += 1;
+      const expired = confirmationShown() && !alwaysAsked(performance.now());
+      if (dirty || expired || (animate && state.status === 'running' && !waitingOnPerson())) {
         flush();
       }
     },
     flush,
     summaryText: () => formatSessionFooter(state),
+    bindRenameChat: (open) => {
+      rename = open;
+    },
+    renameChat,
+    bindTitleInput: (interrupt) => {
+      titleInput = interrupt;
+    },
+    noteTitleInput: () => titleInput?.(),
+    bindTitleIdle: (read) => {
+      titleIdle = read;
+      return () => {
+        if (titleIdle === read) titleIdle = undefined;
+      };
+    },
+    titleInputIdle: () => titleIdle?.() === true,
+    setChatTitle: (value, clipped = false) => {
+      if (chatTitle?.value === value && chatTitle.clipped === clipped) return;
+      chatTitle = { value, clipped };
+      flush();
+    },
     setMode: (next) => {
       mode = next;
       flush();
@@ -1876,8 +2369,22 @@ export function createChatStore(
           });
           return;
         }
-        const disclosure =
-          live?.privateReview === undefined ? undefined : networkReviewDocument(live.privateReview);
+        const workflow =
+          request.toolId === 'author_workflow' && live?.preview.kind !== 'saved-result';
+        if (workflow && !live?.privateReview) {
+          resolve({
+            outcome: 'reject',
+            denialClass: 'mode',
+            reason: 'The workflow is unavailable for review.',
+          });
+          return;
+        }
+        const reviewDocument = () => {
+          if (live?.privateReview === undefined) return undefined;
+          if (workflow) return workflowReviewDocument(live.privateReview);
+          return networkReviewDocument(live.privateReview);
+        };
+        const disclosure = reviewDocument();
         if (
           disclosure !== undefined &&
           (!disclosure.valid || disclosure.masks.length !== 0 || !disclosure.preview.target)
@@ -1885,7 +2392,9 @@ export function createChatStore(
           resolve({
             outcome: 'reject',
             denialClass: 'mode',
-            reason: 'The network request cannot be reviewed safely.',
+            reason: workflow
+              ? 'The workflow cannot be reviewed safely.'
+              : 'The network request cannot be reviewed safely.',
           });
           return;
         }
@@ -1923,13 +2432,16 @@ export function createChatStore(
           resolve(answer);
         };
         cancelPendingApproval = onAbort;
-        approval = {
-          request,
-          cacheable: disclosure === undefined && cacheable,
-          ...(live === undefined ? {} : { live: { callId: live.callId, preview: live.preview } }),
-          ...(facts === undefined ? {} : { facts }),
-          ...(presentation === undefined ? {} : { why: presentation.why }),
+        const installApproval = () => {
+          approval = {
+            request,
+            cacheable: disclosure === undefined && cacheable,
+            ...(live === undefined ? {} : { live: { callId: live.callId, preview: live.preview } }),
+            ...(facts === undefined ? {} : { facts }),
+            ...(presentation === undefined ? {} : { why: presentation.why }),
+          };
         };
+        installApproval();
         alwaysAsk = undefined;
         // A first repeat can arrive after the ordinary typing window.
         if (disclosure && keyHistory.lastAllowChordAt !== undefined)
@@ -2009,6 +2521,7 @@ export function createChatStore(
           },
         };
         dismissDetails();
+        questionChoiceHeld = false;
         question = initialQuestionCard(request);
         questionTypingUntil = keyHistory.lastForeignKeyAt + approvalGuard.typeaheadMs;
         mintQuestionFrame();
@@ -2016,10 +2529,12 @@ export function createChatStore(
         flush();
       }),
     noteForeignInput: (input, key) => {
+      titleInput?.();
       const now = performance.now();
       observeAllowChord(now, input, key);
+      if (!waitingOnPerson() && review === undefined && !key?.return) sheetEnter.typed();
       claimedQueueEscape.typed();
-      claimedQueueLetter = undefined;
+      claimedQueueLetters.clear();
       claimedQueueInput.typed();
       keyHistory.previousKeyAt = now;
       keyHistory.lastForeignKeyAt = now;
@@ -2042,13 +2557,16 @@ export function createChatStore(
         ineligible,
       );
       if (next !== question) {
+        lastChoice = undefined;
+        questionChoiceHeld = false;
         question = next;
         flush();
       }
       return true;
     },
-    bindQuestionVisibility: (visible) => {
+    bindQuestionVisibility: (visible, pages) => {
       questionVisible = visible;
+      questionReviewPages = pages;
     },
     requestCheckpoint: (info, signal) =>
       new Promise<ToolRoundLimitDecision>((resolve, reject) => {
@@ -2252,7 +2770,7 @@ function updateToolDisplay(
   previous: ToolDisplay | undefined,
   event: ToolLiveEvent,
   withDocument: boolean,
-  observation: Pick<ToolDisplay, 'hadSources' | 'target'> | undefined,
+  observation: ReturnType<LiveSources['display']>,
 ): ToolDisplay {
   let next: ToolDisplay = previous ?? {
     callId: event.callId,
@@ -2280,33 +2798,90 @@ function updateToolDisplay(
       ...(document === undefined ? {} : { document }),
     };
   }
-  if (event.phase === 'completed')
+  if (event.phase === 'completed') {
+    const completionSummary = () => {
+      const command = event.commandExecution;
+      if (!command) {
+        if (
+          event.summary === undefined ||
+          (event.outcome === 'success' && observation?.guidedSearch === 'Server text')
+        )
+          return {};
+        return { summary: boundedDisplayText(event.summary, 2048) };
+      }
+      if (command.route === 'blocked') {
+        if (command.privateInstallFailed) return { summary: PRIVATE_INSTALL_FAILURE };
+        return {
+          summary: command.inspection
+            ? 'Not started. Check the program installation and working directory.'
+            : 'Not started. Review Command isolation in /settings safeguards.',
+        };
+      }
+      let location = 'Local · files and network may be accessible.';
+      if (command.route === 'isolated')
+        location = command.offline ? offlineSummary(command.offline) : 'Isolated · network off.';
+      const extra =
+        event.summary && (event.outcome === 'success' || event.outcome === 'failure')
+          ? '\n' + boundedDisplayText(event.summary, 1900)
+          : '';
+      return { summary: location + ' Exit ' + String(command.exitCode) + '.' + extra };
+    };
     return {
       ...next,
-      outcome: event.outcome,
+      outcome: commandOutcome(event),
       ...(event.networkNotSent ? { networkNotSent: true as const } : {}),
+      ...(event.searchSkipped ? { searchSkipped: true as const } : {}),
       ...(observation?.hadSources ? { hadSources: true as const } : {}),
+      ...(observation?.expiredSummary ? { expiredSummary: observation.expiredSummary } : {}),
       ...(observation?.target ? { target: observation.target } : {}),
-      ...(event.summary === undefined ? {} : { summary: boundedDisplayText(event.summary, 2048) }),
+      // The typed search observation already supplies a readable Outcome in /details.
+      // Do not repeat the network journal's technical label above it.
+      ...completionSummary(),
       ...(event.undoUncovered === undefined ? {} : { undoUncovered: event.undoUncovered }),
     };
+  }
   return next;
 }
-function detailsDocument(
-  selected: ToolDisplay,
-  sources?: import('../../web/live-sources.js').LiveSources,
-) {
+function offlineSummary(receipt: {
+  review: number;
+  omitted: boolean;
+  setupMs: number;
+  workMs: number;
+  cleanupMs: number;
+}) {
+  return (
+    'Isolated Linux · private loopback only · temporary files removed. Setup ' +
+    String(receipt.setupMs) +
+    ' ms · execution ' +
+    String(receipt.workMs) +
+    ' ms · cleanup ' +
+    String(receipt.cleanupMs) +
+    ' ms.' +
+    (receipt.review
+      ? ' Review ' + String(receipt.review) + ' files in /settings safeguards.'
+      : '') +
+    (receipt.omitted ? ' Some outputs were skipped.' : '')
+  );
+}
+function detailsDocument(selected: ToolDisplay, sources?: LiveSources) {
   const retained = sources?.details(selected.callId) ?? [];
-  const unavailable = selected.networkNotSent
-    ? 'Request not sent.'
-    : selected.hadSources
-      ? 'Live details expired or unavailable. No request repeated.'
-      : selected.outcome !== 'running' &&
-          (selected.toolId === 'web_search' || selected.toolId === 'http_request')
-        ? selected.outcome === 'denied'
-          ? 'Request denied. No sources retained.'
-          : 'No live sources retained. No request repeated.'
-        : undefined;
+  const missingSources = () => {
+    if (selected.networkNotSent) return 'Request not sent.';
+    if (selected.hadSources)
+      return (
+        (selected.expiredSummary ? selected.expiredSummary + ' ' : '') +
+        'Source details expired or unavailable. No request repeated.'
+      );
+    if (
+      selected.outcome !== 'running' &&
+      (selected.toolId === 'web_search' || selected.toolId === 'http_request')
+    ) {
+      if (selected.outcome === 'denied') return 'Request denied. No sources retained.';
+      return 'No live sources retained. No request repeated.';
+    }
+    return undefined;
+  };
+  const unavailable = missingSources();
   const evidence = retained.length
     ? retained
     : unavailable

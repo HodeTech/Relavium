@@ -1,10 +1,11 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 /**
  * The `/workflows` popup on the Home through the opener and a real popup host on a manual clock ([MVP-11 unit 8](../../../../docs/roadmap/phases/mvp-11/unit-8-plan.md)
  * §4 D1): the catalogue is read in the popup's own work; `Enter` opens one workflow's detail (its description, inputs, nodes, file and last three
  * runs); `[r]`, `[x]` and `[h]` close the popup and ask the host; `[p]` pins in place; `Esc` steps back and closes; a stored word is the Home's row
  * scrub's; a read that lands late lands nowhere; and a held key answers nothing.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { CliError } from '../process/errors.js';
 import {
@@ -37,6 +38,65 @@ async function opened(fakes = fakeWorkflows(), at?: WorkflowsAt) {
 }
 
 describe('the catalogue', () => {
+  it.each(['invalid', 'stale', 'other'] as const)(
+    'still offers sample review alongside %s rows',
+    async (kind) => {
+      const rig = homeRig();
+      const fakes = fakeWorkflows(
+        kind === 'invalid' ? [invalidWorkflowEntry('broken', 'Invalid definition')] : [],
+        {
+          pinned: kind === 'stale' ? ['gone'] : [],
+          otherPins: kind === 'other' ? [{ ref: 'remote', projectRoot: '/another' }] : [],
+        },
+      );
+      const sample = vi.fn();
+      rig.open('workflows', { workflows: { ...fakes.port, sample } });
+      await settleWork();
+      rig.settle();
+      expect(rig.content().kind).toBe('list');
+      expect(rig.controls()).toEqual(['s', 'h']);
+      rig.press('s');
+      expect(sample).toHaveBeenCalledOnce();
+      expect(fakes.asked).toEqual([]);
+    },
+  );
+
+  it('returns from the sample to the selected pin even when it has no catalogue entry', async () => {
+    const rig = homeRig();
+    const fakes = fakeWorkflows([], { pinned: ['gone', 'missing'] });
+    const sample = vi.fn<(at?: WorkflowsAt) => void>();
+    rig.open('workflows', { workflows: { ...fakes.port, sample } });
+    await settleWork();
+    rig.settle();
+    const first = rig.highlighted();
+    rig.press('', DOWN);
+    const target = rig.highlighted();
+    expect(target).not.toBe(first);
+    rig.press('s');
+    const reopened = await opened(fakes, sample.mock.calls[0]?.[0]);
+    expect(reopened.rig.highlighted()).toBe(target);
+  });
+
+  it('offers sample review on an empty catalog and run on a usable catalog', async () => {
+    for (const empty of [false, true]) {
+      const fakes = fakeWorkflows(empty ? [] : undefined);
+      const calls: string[] = [];
+      const rig = homeRig();
+      rig.open('workflows', {
+        workflows: {
+          ...fakes.port,
+          sample: () => calls.push('sample'),
+          onCatalogRead: (seen) => calls.push(String(seen)),
+        },
+      });
+      await settleWork();
+      rig.settle();
+      expect(rig.controls()).toEqual(empty ? ['s', 'h'] : ['r', 'h']);
+      rig.press('s');
+      expect(calls).toEqual(empty ? ['true', 'sample'] : ['false']);
+      expect(fakes.asked).toEqual([]);
+    }
+  });
   it('opens loading, then lists the workflows: a heading with the count, a row each, the first highlighted, `[r]` and `[h]` offered', async () => {
     const rig = homeRig();
     const fakes = fakeWorkflows();
@@ -87,7 +147,8 @@ describe('the catalogue', () => {
     const { rig } = await opened(fakeWorkflows([]));
     expect(rig.content().kind).toBe('empty');
     expect(rig.words()).toContain('No workflows in this project.');
-    expect(rig.words()).toContain('/init');
+    expect(rig.words()).toContain('/create');
+    expect(rig.words()).toContain('[h] Runs');
     expect(rig.controls()).toEqual(['h']);
   });
 
@@ -243,6 +304,11 @@ describe('the detail', () => {
     rig.press('p');
     expect(rig.step(), 'back on the catalogue').toBe(WORKFLOWS_STEP.list);
     expect(rig.words()).toContain('aaa-added');
+    expect(rig.highlighted()).toBe('wf:1');
+    rig.clock.advance(700);
+    rig.press('r');
+    expect(fakes.asked).toHaveLength(1);
+    expect(JSON.stringify(fakes.asked)).toContain('backup-db');
     expect(fakes.pins.calls, 'the pin was written for the workflow that was in front').toEqual([
       'pin backup-db',
     ]);
@@ -268,6 +334,12 @@ describe('the detail', () => {
       fakes.entries[0] = { ...workflowEntry('backup-db'), ...over };
       rig.press('p');
       expect(rig.step(), 'back on the catalogue').toBe(WORKFLOWS_STEP.list);
+      expect(rig.highlighted()).toBe('removed-workflow');
+      rig.clock.advance(700);
+      rig.press('r');
+      rig.press('', ENTER);
+      expect(fakes.asked).toEqual([]);
+      expect(rig.step()).toBe(WORKFLOWS_STEP.list);
     },
   );
 
@@ -844,4 +916,21 @@ describe('the catalog’s own words of a failed read are stored words too', () =
       expect(words).not.toMatch(/Ctrl\+Y/u);
     },
   );
+});
+
+recordingCase('records a failed Home workflows scan once, independent of display', async () => {
+  const rig = homeRig();
+  await verifyRecording(['invocation_refused'], async () => {
+    rig.open('workflows', {
+      workflows: {
+        ...fakeWorkflows().port,
+        read() {
+          throw new CliError('invalid_invocation', 'PRIVATE_CATALOG');
+        },
+      },
+    });
+    await settleWork();
+    expect(rig.content().kind).toBe('error');
+    expect(rig.words()).toContain('PRIVATE_CATALOG');
+  });
 });

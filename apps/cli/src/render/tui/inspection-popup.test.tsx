@@ -158,6 +158,19 @@ describe('one geometry for the frame and the page (ADR-0148 §7)', () => {
     expect(geometry?.page).toEqual({ cols, rows: h - INSPECTION_EDGE_ROWS + FULL_SPARE_ROWS });
   });
 
+  it.each([133, 134, 135, 200])(
+    'caps both full views together with their pages at %i columns',
+    (cols) => {
+      const size = { cols, rows: 50 };
+      for (const geometry of [inspectionGeometry(size), inspectionGeometry(size, true, 260)]) {
+        const width = Math.min(cols - 2, 132);
+        expect(geometry?.box).toMatchObject({ width, left: Math.floor((cols - width) / 2) });
+        expect(geometry?.page.cols).toBe(width + 2);
+      }
+      expect(inspectionGeometry(size, true)?.box.width).toBe(110);
+    },
+  );
+
   it('below the floor there is no popup: the host draws the refusal', () => {
     expect(inspectionGeometry({ cols: 79, rows: 24 })).toBeUndefined();
     expect(inspectionGeometry({ cols: 80, rows: 23 })).toBeUndefined();
@@ -191,7 +204,7 @@ describe('a short change leaves the page as tall as a long one', () => {
     await pause(80);
     const frame = m.rowsWith('Full diff');
     return {
-      status: frame.findIndex((row) => /^ - \d+% · /u.test(row)),
+      status: frame.findIndex((row) => /^ - \d+% \| /u.test(row)),
       keys: frame.findLastIndex((row) => row.trim() !== '' && !BOTTOM.test(row)),
       frame,
     };
@@ -226,7 +239,7 @@ describe('the popup on the grid', () => {
         expect(row === '' || row.startsWith(' '), `one column in: ${row}`).toBe(true);
       }
       // The edges and the screen they frame start and end at the same columns (unit 8 fix wave, O-12): the box's first and last.
-      const status = frame.findIndex((row) => /^ - \d+% · /u.test(row));
+      const status = frame.findIndex((row) => /^ - \d+% \| /u.test(row));
       expect(status, frame.join('\n')).toBeGreaterThan(0);
       for (const edge of [frame[0] ?? '', frame[rows - 2] ?? '']) {
         expect(edge.search(/\S/u), `the edge starts with the screen: ${edge}`).toBe(1);
@@ -239,7 +252,7 @@ describe('the popup on the grid', () => {
       const text = frame.join('\n');
       expect(text).toContain('[Ctrl+Y] Allow');
       expect(text).toContain(
-        '[Ctrl+N] Deny · [b] back to the card · [Ctrl+C] stops the turn · Esc back',
+        '[Ctrl+N] Deny | [b] back to card | [Ctrl+C] stops the turn | Esc back',
       );
     },
   );
@@ -255,6 +268,48 @@ describe('the popup on the grid', () => {
     expect(frame.some((row) => TOP.test(row))).toBe(true);
     expect(frame.some((row) => BOTTOM.test(row))).toBe(true);
   });
+
+  it.each([true, false])(
+    'opens a stopped turn in /details and steps back without an approval (alternate %s)',
+    async (alternate) => {
+      const m = mount(alternate, { cols: 80, rows: 24 });
+      const stamp = { sessionId: 'chat', timestamp: '2026-12-18T00:00:00.000Z' };
+      m.store.stageTurnDetails(
+        { saved: true, earlier: true, sessionId: 'chat', sequenceNumber: 2 },
+        'ask',
+        true,
+      );
+      m.store.apply({ ...stamp, type: 'session:turn_started', sequenceNumber: 1 });
+      m.store.apply({
+        ...stamp,
+        type: 'session:turn_completed',
+        sequenceNumber: 2,
+        stopReason: 'aborted',
+        interruption: { reason: 'aborted' },
+        tokensUsed: { input: 21, output: 1 },
+        toolStop: { uncertain: true },
+      });
+      m.store.openDetails();
+      await vi.waitFor(() => expect(m.rowsWith('Stopped turn').length).toBeGreaterThan(1));
+      await pause(80);
+      m.input.push('\r');
+      await vi.waitFor(() => expect(m.store.getSnapshot().review?.screen).toBe('full'));
+      await vi.waitFor(() =>
+        expect(m.rowsWith('Earlier chat').join(' ')).toContain('Saved through the stop'),
+      );
+      const frame = m.rowsWith('Earlier chat').join(' ');
+      expect(frame).toContain('The file may have changed.');
+      expect(frame).toContain('Worker results');
+      expect(frame).toContain('/activity');
+      expect(frame).toContain('What a new message can include');
+      expect(frame).not.toMatch(/Details expired|Ctrl\+Y|outcome unknown/u);
+      m.input.push(ESC);
+      await vi.waitFor(() => expect(m.store.getSnapshot().review?.screen).toBe('list'));
+      expect(m.store.getSnapshot().review?.selected).toBe(0);
+      m.input.push(ESC);
+      await vi.waitFor(() => expect(m.store.getSnapshot().review).toBeUndefined());
+    },
+  );
 
   it('/details opens the call list in the same container, from chat, with no answer rows', async () => {
     const m = mount(true, { cols: 80, rows: 24 });
@@ -336,8 +391,8 @@ describe('the sheet’s keys in its popup (ADR-0148 §7, MVP-11 §5.5 rule 17)',
     expect(m.rowsWith('Full diff')).toHaveLength(30);
     expect(m.rowsWith('Full diff')[28]).toMatch(BOTTOM);
     m.resize(60, 20);
-    await vi.waitFor(() => expect(m.rowsWith('Terminal too small').length).toBeGreaterThan(0));
-    expect(m.rowsWith('Terminal too small').join('\n')).not.toMatch(TOP);
+    await vi.waitFor(() => expect(m.rowsWith('Enlarge to 80x24').length).toBeGreaterThan(0));
+    expect(m.rowsWith('Enlarge to 80x24').join('\n')).not.toMatch(TOP);
     await pause(60);
     m.input.push(CTRL_Y);
     await pause(120);

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { BigIntStats } from 'node:fs';
 
+import { incident } from '../diagnostics/source.js';
 import type { TextFinding } from '@relavium/shared';
 
 import {
@@ -48,7 +49,19 @@ export type InstructionLedgerRead =
   | { readonly kind: 'unavailable' };
 
 export type RecordInstructionResult = 'saved' | 'full' | 'unavailable' | 'stale';
-export type WithdrawInstructionResult = 'withdrawn' | 'unconfirmed';
+export type WithdrawInstructionResult = 'withdrawn' | 'unconfirmed' | 'stale' | 'full';
+type ApprovalChange =
+  | RecordInstructionResult
+  | readonly RecordInstructionResult[]
+  | WithdrawInstructionResult;
+
+function observeChange(result: ApprovalChange): void {
+  const outcomes: readonly (RecordInstructionResult | WithdrawInstructionResult)[] =
+    typeof result === 'string' ? [result] : result;
+  if (outcomes.some((item) => item === 'unavailable' || item === 'unconfirmed'))
+    incident('instruction_approval_unconfirmed');
+  else if (outcomes.includes('full')) incident('instruction_approvals_full');
+}
 
 interface AutomaticAcceptance {
   readonly source: InstructionSource;
@@ -194,7 +207,18 @@ export class InstructionLedger {
     this.now = now;
   }
 
+  // A loaded snapshot and its open reviews can recheck the same log.
+  // Only a healthy read starts a new observation window.
+  private unreadable = false;
   read(): InstructionLedgerRead {
+    const result = this.readLog();
+    if (result.kind === 'unavailable' && !this.unreadable)
+      incident('instruction_approvals_unreadable');
+    this.unreadable = result.kind === 'unavailable';
+    return result;
+  }
+
+  private readLog(): InstructionLedgerRead {
     try {
       const folder = instructionStateDirectory(this.home, false);
       const read =
@@ -258,11 +282,22 @@ export class InstructionLedger {
     }
   }
 
+  // One physical write may serve a batch of automatic acceptances.
+  // Ignore stale comparisons and keep cache maintenance outside this path.
+  private change<T extends ApprovalChange>(
+    failure: T,
+    run: (file: StateFile, stat: BigIntStats, state: FoldedInstructionLedger) => T,
+  ): T {
+    const result = this.write(failure, run);
+    observeChange(result);
+    return result;
+  }
+
   approve(
     sources: readonly InstructionSource[],
     how: InstructionApproval['how'],
   ): RecordInstructionResult {
-    return this.write<RecordInstructionResult>('unavailable', (file, stat, state) => {
+    return this.change<RecordInstructionResult>('unavailable', (file, stat, state) => {
       const used = new Set(state.usedIds);
       const now = new Date(this.now()).toISOString();
       const records: InstructionApproval[] = [];
@@ -294,7 +329,7 @@ export class InstructionLedger {
   autoAccept(requests: readonly AutomaticAcceptance[]): readonly RecordInstructionResult[] {
     if (requests.length === 0) return [];
     const unavailable = requests.map((): RecordInstructionResult => 'unavailable');
-    return this.write(unavailable, (file, stat, state) => {
+    return this.change(unavailable, (file, stat, state) => {
       const outcomes = requests.map((): RecordInstructionResult => 'stale');
       const pending: number[] = [];
       const records: InstructionLedgerRecord[] = [];
@@ -325,7 +360,7 @@ export class InstructionLedger {
   }
 
   recordNotice(source: InstructionSource): RecordInstructionResult {
-    return this.write<RecordInstructionResult>('unavailable', (file, stat, state) => {
+    return this.change<RecordInstructionResult>('unavailable', (file, stat, state) => {
       const consent = state.byKey.get(instructionLedgerKey(sourceConsentKey(source)));
       if (consent?.lastNotice?.sha256 === source.sha256) return 'saved';
       const now = new Date(this.now()).toISOString();
@@ -346,19 +381,22 @@ export class InstructionLedger {
     });
   }
 
-  withdraw(key: InstructionLedgerKey): WithdrawInstructionResult {
-    return this.write<WithdrawInstructionResult>('unconfirmed', (file, stat, state) => {
+  withdraw(key: InstructionLedgerKey, reviewed?: readonly string[]): WithdrawInstructionResult {
+    return this.change<WithdrawInstructionResult>('unconfirmed', (file, stat, state) => {
       const index = instructionLedgerKey(key);
       const ids = state.byKey.get(index)?.withdrawableIds ?? [];
+      if (reviewed && (reviewed.length !== ids.length || ids.some((id, i) => id !== reviewed[i])))
+        return 'stale';
       const now = new Date(this.now()).toISOString();
       const records = ids.map((revoked) => ({ v: 1, kind: 'revoke', ts: now, revoked }) as const);
       if (records.length === 0) {
         // A previous writer might have made all tombstones visible and failed their file flush.
         appendStateFile(file, stat, []);
-      } else if (
-        appendFrames(file, stat, records, state.withdrawableCount - records.length) !== 'saved'
-      )
-        return 'unconfirmed';
+      } else {
+        const result = appendFrames(file, stat, records, state.withdrawableCount - records.length);
+        if (result === 'full') return result;
+        if (result !== 'saved') return 'unconfirmed';
+      }
       const verified = foldInstructionLedger(
         readStateFile(file, MAX_INSTRUCTION_LEDGER_BYTES).bytes,
       );

@@ -685,6 +685,51 @@ describe('custom provider invocation authority (ADR-0103)', () => {
   });
 });
 
+it.each(['cancelled', 'timeout'] as const)(
+  'retires a stream interrupted during construction exactly once (%s)',
+  async (kind) => {
+    const abort = new AbortController();
+    const clock = timer();
+    const tracked = tracking();
+    const attempts: AttemptRecord[] = [];
+    let calls = 0;
+    const provider = source({
+      stream: () => {
+        calls++;
+        if (kind === 'cancelled') abort.abort();
+        else clock.fire();
+        throw new Error('construction stopped');
+      },
+    });
+    const c = chain(provider, {
+      newAbortController: () => new AbortController(),
+      setTimer: clock.set,
+      onAttempt: (attempt) => {
+        attempts.push(attempt);
+      },
+      // The engine's receipt registry converts a synchronous throw into a
+      // rejected promise. The deadline can win before that promise settles.
+      retainWork: <T>(factory: () => Promise<T>): Promise<T> =>
+        tracked.retain(() => {
+          try {
+            return factory();
+          } catch (error) {
+            return Promise.resolve().then(() => {
+              throw error;
+            });
+          }
+        }),
+    });
+    const errors: string[] = [];
+    for await (const chunk of c.stream({ ...request, signal: abort.signal }))
+      if (chunk.type === 'error') errors.push(chunk.error.kind);
+    expect(errors).toEqual([kind]);
+    expect(calls).toBe(1);
+    expect(attempts).toHaveLength(1);
+    await until(() => tracked.pending.size === 0);
+  },
+);
+
 for (const mode of ['generate', 'stream'] as const)
   for (const stopAt of ['live', 'outer-cancel', 'aggregate-cancel', 'aggregate-deadline'] as const)
     it(`${mode} rechecks cancellation after invocation transfer: ${stopAt}`, async () => {

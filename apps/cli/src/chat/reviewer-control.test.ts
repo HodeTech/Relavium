@@ -3,7 +3,7 @@ import { resolveReviewerSettings, type ReviewerSettings } from '@relavium/shared
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
-import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
+import { FULLSCREEN_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { enqueueDraft } from '../render/tui/type-ahead-queue.js';
 import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
 import { createReviewerControl, type ReviewerControlInput } from './reviewer-control.js';
@@ -20,7 +20,8 @@ const MODEL = 'claude-haiku-4-5';
 const APPROVE = '{"verdict":"approve","code":"serves_request"}';
 const ARGV: readonly string[] = ['git', 'push', '--force-with-lease', 'origin', 'feature/cart'];
 
-const store = (): ChatStoreController => createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+const store = (): ChatStoreController =>
+  createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
 
 const completed = (text: string): AuxiliaryRequestResult => ({
   kind: 'completed',
@@ -63,6 +64,7 @@ const live: ReviewerLive = {
 function control(
   settings: ReviewerSettings | undefined,
   options: {
+    readonly isolation?: 'protected' | 'isolated';
     readonly interactive?: boolean;
     readonly modelOrigin?: 'operator' | 'repository' | 'omitted';
     readonly hasKey?: boolean | 'omitted';
@@ -79,6 +81,20 @@ function control(
     session,
     agent,
     ...(settings === undefined ? {} : { reviewer: settings }),
+    ...(options.isolation
+      ? {
+          projectConfinementObservation: {
+            root: '/project',
+            sessionId: 's',
+            granted: false,
+            preferences: {
+              commandIsolation: options.isolation,
+              nodeTestConfinement: undefined,
+              confinement: undefined,
+            },
+          },
+        }
+      : {}),
     ...(options.current === 'omitted' ||
     (options.current === undefined && endpointKind !== 'official')
       ? {}
@@ -96,7 +112,8 @@ function control(
       store: {
         reviewerState: real.reviewerState,
         getSnapshot: real.getSnapshot,
-        notice: (text) => {
+        notice: (text, hostLead, summary) => {
+          real.notice(text, hostLead, summary);
           notices.push(text);
         },
       },
@@ -110,6 +127,17 @@ const shadow = resolveReviewerSettings({ mode: 'shadow' });
 const TYPED = { text: 'rebase onto main and force-push my branch' };
 
 describe('the port a chat holds', () => {
+  it.each(['protected', 'isolated'] as const)(
+    'keeps the reviewer idle when %s owns the command decision',
+    (isolation) => {
+      const { control: c, notices } = control(on, { isolation });
+      expect(c.port).toBeUndefined();
+      expect(c.facts()).toBeUndefined();
+      c.typedTurn([TYPED]);
+      expect(notices).toEqual([]);
+    },
+  );
+
   it('is there when the reviewer is on and a person can answer', () => {
     const { control: c } = control(on);
     expect(c.model.ok).toBe(true);
@@ -128,6 +156,7 @@ describe('the port a chat holds', () => {
       expect(t.control.model).toEqual({ ok: false, reason: 'connection_changed' });
       expect(t.control.state.window()).toEqual([]);
       expect(t.notices[0]).toContain('Reconnect in /models');
+      expect(t.store.getSnapshot().state.transcript[0]).not.toHaveProperty('disclosure');
     }
   });
   it('is there in shadow too', () => {
@@ -192,6 +221,20 @@ describe('the port a chat holds', () => {
     spoken.control.typedTurn([TYPED]);
     spoken.control.typedTurn([TYPED]);
     expect(spoken.notices).toHaveLength(1);
+    expect(spoken.store.getSnapshot().state.transcript).toMatchObject([
+      {
+        text: spoken.notices[0],
+        disclosure: { summary: 'Reviewer on · Extra call may approve in error' },
+      },
+    ]);
+    const observing = control(shadow);
+    observing.control.typedTurn([TYPED]);
+    expect(observing.store.getSnapshot().state.transcript).toMatchObject([
+      {
+        text: observing.notices[0],
+        disclosure: { summary: 'Shadow review · Extra model call, no approvals' },
+      },
+    ]);
   });
 });
 

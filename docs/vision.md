@@ -104,9 +104,9 @@ editor, file browser, or terminal — it refines that boundary without reversing
   - **Managed inference** — an opt-in *convenience* mode and the **first** Phase-2
     deliverable: a thin **gateway** that proxies only **LLM egress** through
     Relavium's own keys (metered, billed), so users who would rather not manage
-    keys can run with zero setup. Crucially, **the engine still runs locally** —
-    managed inference is *not* cloud execution; only LLM calls are routed through
-    `gateway.relavium.com`. See
+    keys can select a Managed model. **The engine still runs locally.**
+    The [Phase 5 review](roadmap/phases/phase-5-managed-inference.md#p00-07-real-integration)
+    must authorize the gateway destination before integration. See
     [decisions/0012-managed-inference-dual-mode.md](decisions/0012-managed-inference-dual-mode.md)
     and [architecture/managed-inference.md](architecture/managed-inference.md).
   - **Cloud execution** — a *separate*, later capability: cloud execution workers

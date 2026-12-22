@@ -37,6 +37,16 @@ describe('selectGatePrompter', () => {
     expect(selectGatePrompter(io(), global())).toBeDefined();
   });
 
+  it('leaves the gate parked when the terminal cannot position a cursor', () => {
+    expect(selectGatePrompter(io({ env: { TERM: 'dumb' } }), global())).toBeUndefined();
+    expect(
+      selectGatePrompter(io(), {
+        ...global(),
+        terminal: { cursor: false, unicode: true, trueColor: true },
+      }),
+    ).toBeUndefined();
+  });
+
   it('returns undefined with a PIPED STDIN, even though stdout is a TTY', () => {
     expect(selectGatePrompter(io({ stdinIsTty: false }), global())).toBeUndefined();
   });

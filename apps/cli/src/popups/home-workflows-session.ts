@@ -26,6 +26,7 @@
 import type { DefinedRead, DefinedRow } from '../history/defined-model.js';
 import { isCliError } from '../process/errors.js';
 import type { WorkflowDetail } from '../home/workflow-detail.js';
+import { keyToken } from '../render/tui/legend.js';
 import type { PinPort, PinToggle } from '../render/tui/tab-host-pin.js';
 import { toggleWorkflowPin } from '../render/tui/tab-host-pin.js';
 import type { PopupContent } from './frame-model.js';
@@ -34,6 +35,7 @@ import type {
   HomePopupOpenRequest,
   HomeWorkflowRun,
   HomeWorkflowsPort,
+  WorkflowsAt,
   WorkflowsStep,
 } from './home-port.js';
 import {
@@ -56,7 +58,7 @@ import {
 } from './home-workflows-popup.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
 import { fitNotice } from './popup-text.js';
-import { macrotask, startPopupWork } from './popup-work.js';
+import { macrotask, popupFailure, startPopupWork } from './popup-work.js';
 
 /**
  * The sentence for a row that cannot be run, exported or pinned: what it cannot do, then why, in whole words. An invalid file's own reason (the
@@ -87,7 +89,8 @@ type DetailRead =
 function lastRunsOf(workflows: HomeWorkflowsPort, slug: string): readonly HomeWorkflowRun[] {
   try {
     return workflows.lastRuns?.(slug, LAST_RUNS) ?? [];
-  } catch {
+  } catch (cause) {
+    popupFailure(cause);
     return [];
   }
 }
@@ -107,6 +110,7 @@ function readDetail(
     return { kind: 'read', detail: workflows.describe(path), runs: lastRunsOf(workflows, slug) };
   } catch (cause) {
     if (!isCliError(cause)) throw cause;
+    popupFailure(cause);
     return { kind: 'failed', reason: stored(cause.message, 90) };
   }
 }
@@ -131,6 +135,27 @@ function sameRow(
     previous?.slugOf(row.entryIndex) === next.slugOf(found.entryIndex) &&
     previous?.pathOf(row.entryIndex) === next.pathOf(found.entryIndex);
   return same ? found : undefined;
+}
+
+/** Remember the selected file or pin, without retaining the catalogue or relying on its order. */
+function sampleReturn(read: DefinedRead, row: DefinedRow | undefined): WorkflowsAt | undefined {
+  if (row?.entryIndex === undefined)
+    return row?.pinRowid === undefined ? undefined : { step: 'list', pinRowid: row.pinRowid };
+  const slug = read.slugOf(row.entryIndex);
+  const path = read.pathOf(row.entryIndex);
+  return slug === undefined || path === undefined ? undefined : { step: 'list', slug, path };
+}
+
+function returnRow(read: DefinedRead, at: WorkflowsAt | undefined): DefinedRow | undefined {
+  if (!at) return;
+  return read.model.rows.find((row) => {
+    if ('pinRowid' in at) return row.pinRowid === at.pinRowid;
+    return (
+      row.entryIndex !== undefined &&
+      read.slugOf(row.entryIndex) === at.slug &&
+      (at.path === undefined || read.pathOf(row.entryIndex) === at.path)
+    );
+  });
 }
 
 /** What a pin the store did not refuse says on the channel: its own sentence, or the short form that fits 54 columns. */
@@ -239,7 +264,8 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
         view = { row, detail: result.detail, runs: result.runs };
         showDetail(context, initialRow);
       },
-      () => {
+      (cause) => {
+        if (live()) popupFailure(cause);
         failed();
       },
     );
@@ -280,13 +306,23 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
     let next: DefinedRead;
     try {
       next = workflows.read();
-    } catch {
+    } catch (cause) {
+      popupFailure(cause);
       context.notify(fitNotice(`${toggled.message} The list could not be read again.`, note));
       return;
     }
     const previous = read;
+    const identity = previous && sampleReturn(previous, row);
+    const selected = returnRow(next, identity);
     read = next;
-    land(context, next);
+    // Index IDs belong to one read. Rebind the selection using the original
+    // slug and exact path first, before publishing any replacement rows.
+    land(
+      context,
+      next,
+      selected && workflowRowId(selected),
+      !selected && row.entryIndex !== undefined,
+    );
     if (context.stepIndex() === WORKFLOWS_STEP.detail) {
       const after = sameRow(previous, next, row);
       if (after === undefined || view === undefined) context.goToStep(WORKFLOWS_STEP.list);
@@ -299,12 +335,44 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
   };
 
   /** The catalogue as the list step shows it, with its controls (none for a state that has no row to act on, but `[h]`: the runs are there). */
-  const land = (context: PopupContext, data: DefinedRead, initialRow?: string): void => {
-    const content = workflowsListContent(data, workflows.now(), initialRow);
+  const land = (
+    context: PopupContext,
+    data: DefinedRead,
+    initialRow?: string,
+    missing = false,
+  ): void => {
+    workflows.onCatalogRead?.(data.model.total === 0);
+    let content = workflowsListContent(data, workflows.now(), initialRow);
+    if (content.kind === 'list') {
+      if (missing) {
+        const id = 'removed-workflow';
+        content = {
+          ...content,
+          focusRow: id,
+          rows: [
+            {
+              id,
+              label: 'Workflow changed. Use arrows to choose again.',
+              withdrawn: true,
+              enabled: false,
+            },
+            ...content.rows,
+          ],
+        };
+      } else if (initialRow !== undefined) content = { ...content, focusRow: initialRow };
+    } else if (content.kind === 'empty' && !workflows.sample) {
+      content = { ...content, next: `Use /create or /author. ${keyToken('h')} Runs and history.` };
+    }
+    const workflowControls = () => {
+      if (!data.model.hasRunnable && workflows.sample !== undefined)
+        return [{ key: 's', verb: 'Try sample' }, RUNS_CONTROL];
+      if (content.kind === 'list') return LIST_CONTROLS;
+      return [RUNS_CONTROL];
+    };
     context.setContent(
       WORKFLOWS_STEP.list,
       content,
-      content.kind === 'list' ? LIST_CONTROLS : [RUNS_CONTROL],
+      workflowControls(),
       content.kind === 'list' ? LIST_ENTER : false,
     );
   };
@@ -323,7 +391,16 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
       const onList = context.stepIndex() === WORKFLOWS_STEP.list;
       // The workflow a letter acts on: the highlighted row of the catalogue, or the one whose detail is open.
       const target = onList ? definedRowOf(read, row) : view?.row;
-      if (key === 'r') startFlow(context, 'run', target, row?.id);
+      if (
+        key === 's' &&
+        onList &&
+        read?.model.hasRunnable === false &&
+        workflows.sample !== undefined
+      ) {
+        const at = sampleReturn(read, target);
+        context.close();
+        workflows.sample(at);
+      } else if (key === 'r') startFlow(context, 'run', target, row?.id);
       else if (key === 'h' && onList) leaveForRuns(context);
       else if (key === 'x' && !onList) startFlow(context, 'export', target, row?.id);
       else if (key === 'p' && !onList) pin(context, target);
@@ -337,6 +414,7 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
   // What the flow this popup was reopened from said is this popup's own first word: its next word replaces it at once, and it goes with the popup.
   if (request.at?.said !== undefined) context.notify(request.at.said);
   const landed = (content: PopupContent): void => {
+    workflows.onCatalogRead?.(undefined);
     context.setContent(WORKFLOWS_STEP.list, content, [RUNS_CONTROL], false);
   };
   startPopupWork(
@@ -349,23 +427,24 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
       } catch (cause) {
         // A catalogue the project cannot give is a state in the popup, in the catalogue's own words; anything else is a fault of the Home's.
         if (!isCliError(cause)) throw cause;
+        popupFailure(cause);
         if (live()) landed(workflowsUnreadableContent(stored(cause.message, 120)));
         return;
       }
       if (!live()) return;
       // Reopened on a workflow (a flow handed it back): the highlight is on it, and its detail is open when the flow was started from the detail.
-      const at = request.at?.slug;
-      const back =
-        at === undefined
-          ? undefined
-          : read.model.rows.find(
-              (row) => row.entryIndex !== undefined && read?.slugOf(row.entryIndex) === at,
-            );
-      land(context, read, back === undefined ? undefined : workflowRowId(back));
+      const back = returnRow(read, request.at);
+      land(
+        context,
+        read,
+        back === undefined ? undefined : workflowRowId(back),
+        request.at !== undefined && !back,
+      );
       if (back !== undefined && request.at?.step === 'detail')
         openDetail(context, back, request.at.row);
     },
-    () => {
+    (cause) => {
+      if (live()) popupFailure(cause);
       if (live()) landed(workflowsUnreadableContent());
     },
   );

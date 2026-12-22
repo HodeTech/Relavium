@@ -1,6 +1,6 @@
 # MVP-12 unit 3 — Follow delegated work from the chat
 
-> Planned on 2026-12-14 · [Phase plan](../mvp-12.md) · [Failed turns and result reuse](recovery.md)
+> [Development results](results.md#integrated-chat-and-history) · Plan dated 2026-12-14 · [Phase plan](../mvp-12.md) · [Failed turns and result reuse](recovery.md)
 
 A person who starts a large review should see the answer take shape, know which worker needs attention and be able to check the assignment, model and result of a worker three levels down. Opening Activity must never change what the main agent receives.
 
@@ -193,7 +193,7 @@ E found zero matches for `SKILL.md` and twelve for `**/SKILL.md` under a specifi
 
 ## 3E · Find and review workflows without expanding worker authority
 
-The model can discover catalog agents, while the operator can browse project workflows in `/workflows`. W correctly identifies the gap between these actions. The existing queue accepts a syntactically valid slug before testing catalog membership. Also, W's statement about the absence of history needs qualification. Live inline activity holds eight runs. The separate mixed journal can retain settled summaries after resume, without a durable workflow run or live node detail.
+The model can discover catalog agents, while the operator can browse project workflows in `/workflows`. W correctly identifies the gap between these actions. The existing queue accepts a syntactically valid slug before testing catalog membership. Also, W's statement about the absence of history needs qualification. Inline Activity keeps eight recent runs and preserves the stop control for every active run admitted by the engine. If more than eight are active, the list shrinks as they settle. The separate mixed journal can retain settled summaries after resume, without a durable workflow run or live node detail.
 
 1. Add **Share workflow names with this chat** as a deliberate action in the interactive chat’s `/workflows` report. Home keeps its existing catalog actions. Default off. Review the exact valid project slugs to share, the receiving chat and model, and let the person select or withdraw names. Keep this choice in memory for this project and chat only. Clear on reset, project or route change and restart. Newly discovered names require fresh selection. Never include personal library entries, invalid items, paths, YAML, descriptions, secrets or input values. Exclude credential-shaped slugs and ambiguous collisions.
 2. Add the delegate-backed, read-only `list_workflows` to the interactive root only when explicitly shared, granted and wired. Update the built-in registry, delegate availability, typed host, receipt labels and tests. Use existing catalog discovery, recheck the current identity and permission on each read and return only still-valid selected names, in bounded deterministic pages. Provide distinct empty and unavailable responses. Keep the general `.relavium` read refusal. No catalog contents in the always-on prompt.

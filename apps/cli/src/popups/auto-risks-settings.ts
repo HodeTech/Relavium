@@ -1,5 +1,5 @@
 /**
- * `/settings`: the row `auto mode risks` and its two child popups ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
+ * `/settings`: the row `Auto mode risks` and its two child popups ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
  * §3). The row shows `accepted (version N)` or `not accepted`; `Enter read` opens the text read-only, and `[d] withdraw` (offered only while the
  * current text is accepted) opens a short confirmation line answered by `Ctrl+Y` through the host's chord guard, which removes the key through the
  * closed setter. **The row can never write the acceptance**: its only write is the withdrawal.
@@ -49,7 +49,7 @@ export function autoRisksRow(
   const stored = port.stored();
   return {
     id: AUTO_RISKS_ROW_ID,
-    label: 'auto mode risks',
+    label: 'Auto mode risks',
     detail: accepted ? `accepted (version ${String(stored ?? '?')})` : 'not accepted',
     effect: accepted
       ? 'Review the risks you accepted for Auto. Withdrawing makes Auto chats return to Ask.'

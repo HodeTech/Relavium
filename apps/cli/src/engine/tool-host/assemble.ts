@@ -17,6 +17,7 @@ import type { FsPathPolicy, HostScratchRoot } from './fs-policy.js';
 import { createNodeGitReadCapability } from './git-read.js';
 import type { SessionConfinement } from './confinement/provider.js';
 import { createNodeOsCapability } from './os.js';
+import { offlineProfile } from './confinement/offline-profile.js';
 import { createNodeProcessCapability } from './process.js';
 
 // Re-export the host-arm error vocabulary from the factory so a consumer narrowing on a denial/transient failure
@@ -67,6 +68,8 @@ export function unwiredToolArms(profile: ToolEnvProfile): readonly ToolHostArm[]
 export interface AssembleToolEnvOptions {
   /** Invocation-owned native creation authority, inert until a capability actually spawns. */
   readonly nativeProcesses?: NativeProcessController;
+  readonly extraInstructionPaths?: readonly string[] | undefined;
+  readonly commandIsolation?: import('./confinement/isolation.js').CommandIsolation | undefined;
   readonly confinement?: SessionConfinement;
   /**
    * How long a command may run, in ms: the capability's default AND its ceiling, so a repository agent's own `timeout_ms` can
@@ -74,6 +77,7 @@ export interface AssembleToolEnvOptions {
    * `agent run`, workflows and the other surfaces keep.
    */
   readonly commandTimeoutMs?: number;
+  readonly projectRead?: (relativePath: string) => boolean;
   readonly profile: ToolEnvProfile;
   /** The active filesystem scope tier (chat: `[chat].fs_scope` ?? sandboxed; run: the workflow's `fs_scope`). */
   readonly fsScopeTier: FsScopeTier;
@@ -142,6 +146,7 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
     ...(opts.operatorHomeDir === undefined ? {} : { operatorHomeDir: opts.operatorHomeDir }),
     ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
     readOnly,
+    ...(opts.projectRead ? { projectRead: opts.projectRead } : {}),
     ...(opts.undo === undefined || opts.profile !== 'chat-read-write'
       ? {}
       : { undo: opts.undo, structuralOperations: true }),
@@ -157,6 +162,18 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
     // the mode-aware approval hook, where a command outside the allowlist is a card or a refusal (ADR-0118 §1). `git_status` exposes
     // no model-controlled command. Loosening the chat `allowedCommands` in a future profile is a security-review trigger.
     process: createNodeProcessCapability({
+      commandIsolation: opts.commandIsolation,
+      offline:
+        opts.confinement?.offline ??
+        (opts.operatorHomeDir && !readOnly
+          ? offlineProfile({
+              workspace: opts.workspaceDir,
+              home: opts.operatorHomeDir,
+              extraInstructions: () => opts.extraInstructionPaths ?? [],
+              fs: () => fs,
+              interactive: false,
+            })
+          : undefined),
       workspaceDir: opts.workspaceDir,
       ...(opts.commandTimeoutMs === undefined
         ? {}
@@ -224,9 +241,8 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
  *
  * **`delegates` defaults to NONE, and that default is the fix.** Omitting it means "this caller wires no
  * dispatch delegates", so a delegate-backed tool is dropped rather than falsely advertised. An interactive
- * chat passes its delegation delegates (the `DelegationPort`); a workflow host and a delegated child pass
- * none, which is exactly the boundary that keeps delegation depth one. The opposite default would have
- * re-created `CR-73` for the next caller that forgot.
+ * chat supplies the delegates from its delegation port. A child can supply its own narrower port
+ * while depth remains. Neither presence nor nesting grants a workflow or save delegate.
  */
 export function wiredToolIds(
   grantedIds: Iterable<string>,

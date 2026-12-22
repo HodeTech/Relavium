@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { join } from 'node:path';
 import { isOwnedStorageFailure, openExistingRegistryWriter } from '@relavium/db';
 import { ProviderDraftStorageError } from '@relavium/db/provider-drafts';
@@ -22,6 +23,7 @@ import {
   matchPublishedDiscovery,
   type RouteDiscovery,
 } from '../providers/route-discovery.js';
+import { shellProgress } from '../process/terminal-display.js';
 import { refreshReviewedProviderModels } from '../providers/reviewed-model-refresh.js';
 import { writeRecordLines } from '../render/records.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
@@ -69,6 +71,9 @@ function refused(
   exit: ExitCode,
   identity?: { readonly provider: string; readonly route: string },
 ): ExitCode {
+  if (reason === 'registry_unavailable' || reason === 'cache_unavailable')
+    incident('storage_failed');
+  if (reason === 'invalid_route') incident('invocation_refused');
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [
       { schemaVersion: 1, action, ...identity, status: 'refused', reason },
@@ -170,9 +175,16 @@ export async function providerRouteDiscoveryCommand(
     const signal = owner?.signal ?? new AbortController().signal;
     const canPersist =
       action === 'provider refresh' && connection.credentialSource !== 'environment';
+    const progress = shellProgress(owned.io, owned.global);
+    const beforeListing = () => progress('accounts');
     const discover = async () => {
       if (!canPersist) {
-        const result = await discoverApprovedProviderModels(connection, signal, owner?.work);
+        const result = await discoverApprovedProviderModels(
+          connection,
+          signal,
+          owner?.work,
+          beforeListing,
+        );
         return { result, saved: false, superseded: false };
       }
       const resource = acquireCommandResource(owned.commandLifetime, (captureClose) => {
@@ -180,14 +192,11 @@ export async function providerRouteDiscoveryCommand(
         return { db: opened.db, close: () => opened.sqlite.close() };
       });
       try {
-        return await refreshReviewedProviderModels(
-          resource.db,
-          connection,
-          Date.now,
-          signal,
-          owner?.work,
-          () => owner?.assertAdmitting(),
-        );
+        return await refreshReviewedProviderModels(resource.db, connection, Date.now, signal, {
+          work: owner?.work,
+          assertAdmitting: () => owner?.assertAdmitting(),
+          beforeListing,
+        });
       } finally {
         if (owned.commandLifetime === undefined) resource.close();
       }

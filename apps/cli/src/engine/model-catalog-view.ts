@@ -22,8 +22,13 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly protocol?: string;
   readonly rateRevision?: string;
   readonly catalogRouteId?: string;
+  /** ADR-0255. Display reference only. Never a runtime or token budget input. */
+  readonly catalogContextReference?: number;
+  /** An official provider limit cannot describe a custom or unchecked endpoint. */
+  readonly unverifiedWindow?: true;
   /** Current built-in transport, independent of the published deployment. */
   readonly nativeApi?: string;
+  readonly nativeEndpoint?: 'official' | 'custom';
   readonly toolRestriction?: string;
   readonly toolsQualified?: boolean;
   readonly streamAttempt?: boolean;
@@ -34,10 +39,14 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly connectionCapabilities?: {
     readonly streaming: boolean | undefined;
     readonly tools: boolean | undefined;
+    readonly parallelToolCalls?: true;
     readonly reasoning: boolean | undefined;
   };
   readonly effortTiers?: readonly ReasoningEffort[];
   readonly effectiveRateLabel?: string;
+  readonly verifiedUsd?: boolean;
+  readonly schedule?: import('../providers/route-spending.js').ReviewedModelPrice['schedule'];
+  readonly independentAttempt?: boolean;
   readonly priceKind?: 'no-charge' | 'metered' | 'unpriced';
   readonly rateEffectiveFrom?: string;
   readonly routePriceSource?: 'operator' | 'catalog' | 'organization';

@@ -8,6 +8,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { seedProjectExport } from './export-fixture.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -87,6 +88,20 @@ describe('exportSession (2.P)', () => {
     store.appendMessage(message(1, 'assistant', 'hi there'));
   }
 
+  it.each(['admission', 'staging'])(
+    'refuses shell export on loss of its writer during %s',
+    (at) => {
+      seedOneTurn();
+      let calls = 0;
+      const ownsWriter = () => ++calls === 1 && at === 'staging';
+      expect(() =>
+        exportSession({ store, sessionId: 's1', cwd, homeDir, force: false, ownsWriter }),
+      ).toThrow('The chat or its workspace changed');
+      expect(calls).toBe(at === 'staging' ? 2 : 1);
+      expect(existsSync(join(cwd, 's1.relavium.yaml'))).toBe(false);
+    },
+  );
+
   it('writes a .relavium.yaml scaffold named from the UNIQUE session id, and returns the path', () => {
     seedOneTurn();
     const result = exportSession({ store, sessionId: 's1', cwd, homeDir, force: false });
@@ -105,7 +120,7 @@ describe('exportSession (2.P)', () => {
   });
 
   it('refuses to publish or preview a conversation that exceeds the workflow node ceiling', () => {
-    store.createSession(record());
+    seedProjectExport(client, store, cwd, record());
     for (let turn = 0; turn < ADMISSION_CEILINGS.nodes - 1; turn += 1) {
       store.appendMessage(message(turn * 2, 'user', 'hello'));
       store.appendMessage(message(turn * 2 + 1, 'assistant', 'hi'));

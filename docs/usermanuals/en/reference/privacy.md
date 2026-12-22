@@ -11,10 +11,15 @@ Local-first means the workflow engine and history live on your machine. Data can
 
 ## Know what stays on disk
 
+[Diagnose mode](diagnose-mode.md) is off by default. When active it can record technical events across projects under your operator home. Logs and saved support reports are private plaintext files. Remove reports separately from logs and history.
+
 - **Provider credentials** use the OS keychain. Headless jobs may use environment credentials. Remove the local credential and revoke exposed keys with the provider.
 - **History** in `~/.relavium/history.db` uses file permissions and is unencrypted. Messages, tool results and run records may contain private material.
 - **Notes** live under `~/.relavium/notes-v1/`. Inspect project and global entries separately.
 - **Exports** and copied transcripts can include private text. Review files before committing them, uploading a CI artifact or sharing a screenshot.
+- **Chat names** can include your first task. Hidden older labels can still exist on disk. [Renaming](../chat/sessions.md) leaves earlier files and export names intact. Model suggestions require separate permission. **Deleted chats** is reversible and frees no disk space. Restore chats there, separately from project archives.
+
+Use `/settings maintenance` on Home to hide individual or multiple [workflow runs](../workflows/runs.md) and [agent summaries](../agents/delegation.md). Hiding a run leaves its workflow file intact and frees no disk space. Each chat retains its newest 32 summaries including removed ones.
 
 ## Archive and restore
 

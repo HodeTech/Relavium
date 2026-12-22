@@ -47,7 +47,7 @@ export function chatExportSurface(seed: SessionViewSeed): ChatSurfaceDefinition 
     exitKey: 'Esc',
     landmark: EXPORT_LANDMARK,
     legendRow: EXPORT_LEGEND_ROW,
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: reportPopupBox,
     setup: () => ({ seed, reports: exportReportsPort('standalone-chat') }),
     notes:

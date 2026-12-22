@@ -15,7 +15,7 @@ import { EMPTY_OUTPUT, NOT_RECORDED, NO_OUTPUT, SKIPPED, UNAVAILABLE } from '../
 import { sanitizeInline } from '../sanitize.js';
 import type { ChatKey } from './chat-input.js';
 import { formatDuration } from '../notation.js';
-import { blankHostGlyphs, glyph, statusCell } from './glyphs.js';
+import { blankHostGlyphs, glyph, statusCell, statusCellWidth, plainFormInForce } from './glyphs.js';
 import { exitKey, keyToken, type LegendItem, type LegendKey } from './legend.js';
 import { screenText } from './screen-text.js';
 import {
@@ -36,7 +36,7 @@ import { displayWidth } from './viewport.js';
  * masked, so the page has no way of its own to show a value raw.
  *
  * - **What it shows.** The node's place and type in the frozen workflow (`Order in the workflow: 2 of 5`), what the workflow authored and what the
- *   node actually ran on, its tokens, cost and time, every attempt (one row each, the last row of an attempt number), the inspected attempt's tool
+ *   node actually ran on, its tokens, cost and time, every attempt (the last row of an attempt number), the inspected attempt's tool
  *   activity (content-free), its error and its output (the output through the masking seam: forty lines, 4,000 code points a value, nothing over
  *   1 MiB read at all), and the node's own events. A node's INPUT is not shown: no value of it is recorded.
  * - **Which attempt.** The node's last. `n` shows the first attempt that failed, but only for a node whose LAST attempt failed: a node that was
@@ -197,7 +197,9 @@ function outputLines(model: NodeDetailModel): readonly NodeLine[] {
   // The notes are a row of their own under the heading, not its right-hand side: the heading's room is what a narrow terminal drops first,
   // and `masked` and `shortened` are what the person most needs to read beside an output.
   const noted: readonly NodeLine[] =
-    notes.length === 0 ? [] : [{ kind: 'notice', left: `${INDENT}${notes.join(' · ')}` }];
+    notes.length === 0
+      ? []
+      : [{ kind: 'notice', left: `${INDENT}${notes.join(plainFormInForce() ? ' | ' : ' · ')}` }];
   return [heading, ...noted, ...(preview.text === '' ? [empty] : textRows(preview.text, INDENT))];
 }
 
@@ -234,35 +236,95 @@ function toolLines(model: NodeDetailModel): readonly NodeLine[] {
   if (!trace.recorded) return [heading, { kind: 'text', left: `${INDENT}${trace.text}` }];
   const rest: readonly NodeLine[] =
     trace.truncated > 0
-      ? [{ kind: 'marker', left: `${INDENT}… ${String(trace.truncated)} more, not stored` }]
+      ? [
+          {
+            kind: 'marker',
+            left: `${INDENT}${plainFormInForce() ? '...' : '…'} ${String(trace.truncated)} more, not stored`,
+          },
+        ]
       : [];
   return [
     heading,
     { kind: 'text', left: `${INDENT}${trace.text}` },
     ...trace.entries.map(
-      (entry): NodeLine => ({ kind: 'row', left: `${INDENT}${entry.toolId}`, right: entry.text }),
+      (entry): NodeLine =>
+        entry.offlineExit === undefined
+          ? { kind: 'row', left: `${INDENT}${entry.toolId}`, right: entry.text }
+          : { kind: 'row', left: `${INDENT}${entry.toolId}  ${entry.text}` },
     ),
     ...rest,
   ];
 }
 
+/** Only host-formatted usage, never model names, identifiers or authored text. */
+function plainUsage(text: string): string {
+  return text.replaceAll('↑', 'in ').replaceAll('↓', 'out ').replaceAll(' · ', ' | ');
+}
+export function usageText(text: string): string {
+  return plainFormInForce() ? plainUsage(text) : text;
+}
+
+/** Keep the same physical rows for navigation and both glyph forms. */
+const usageWidth = (text: string) => displayWidth(plainUsage(text));
+
+/**
+ * Both detail pages count rows before a terminal width is known. Keep the compact line when
+ * it fits the floor, then break only between complete facts from the token and price formatters.
+ * A recorded amount and its coverage notes start on a fresh row when the tokens are long.
+ */
+export function usageDetailLines(
+  tokens: string,
+  cost: string,
+  duration?: string,
+): readonly NodeLine[] {
+  const mark = plainFormInForce() ? '|' : '·';
+  const groups = [`Tokens ${tokens}`, `cost ${cost}`];
+  if (duration !== undefined) groups.push(`took ${duration}`);
+  const compact = groups.join(`  ${mark}  `);
+  if (usageWidth(compact) <= NODE_WRAP_COLUMNS) return [{ kind: 'text', left: usageText(compact) }];
+
+  return groups.flatMap(wrapUsageGroup);
+}
+
+/** One group of bounded numeric facts separated by the formatters' middle dot. */
+export function wrapUsageGroup(group: string): readonly NodeLine[] {
+  const lines: NodeLine[] = [];
+  const mark = plainFormInForce() ? '|' : '·';
+  let left = '';
+  for (const part of group.split(' · ')) {
+    const next = left === '' ? part : `${left} ${mark} ${part}`;
+    if (usageWidth(next) <= NODE_WRAP_COLUMNS) left = next;
+    else {
+      lines.push({ kind: 'text', left: usageText(left) });
+      left = INDENT + part;
+    }
+  }
+  lines.push({ kind: 'text', left: usageText(left) });
+  return lines;
+}
+
 function attemptLines(model: NodeDetailModel): readonly NodeLine[] {
   return [
     { kind: 'heading', left: `Attempts (${String(model.attempts.length)})` },
-    ...model.attempts.map((attempt): NodeLine => {
-      const right = [
-        attempt.attempt === model.attemptNumber ? 'shown below' : '',
-        attempt.durationMs === undefined ? '' : formatDuration(attempt.durationMs),
-        attempt.tokens.text,
-        attempt.cost.text,
-      ]
+    ...model.attempts.flatMap((attempt): NodeLine[] => {
+      const shown = attempt.attempt === model.attemptNumber ? 'shown below' : '';
+      const duration =
+        attempt.durationMs === undefined ? undefined : formatDuration(attempt.durationMs);
+      const right = [shown, duration ?? '', attempt.tokens.text, attempt.cost.text]
         .filter((part) => part !== '')
         .join('  ');
-      return {
-        kind: 'row',
-        left: `${INDENT}${statusCell(NODE_ROW_ROLE[attempt.status])} attempt ${String(attempt.attempt)}  ${attempt.status.padEnd(WORD_WIDTH)}`,
-        right,
-      };
+      const label = ` attempt ${String(attempt.attempt)}  ${attempt.status.padEnd(WORD_WIDTH)}`;
+      const left = INDENT + statusCell(NODE_ROW_ROLE[attempt.status]) + label;
+      // Always reserve the wider plain status cell so changing the glyph form keeps the cursor's row.
+      if (
+        displayWidth(INDENT + label) + statusCellWidth(true) + 2 + usageWidth(right) <=
+        NODE_WRAP_COLUMNS
+      )
+        return [{ kind: 'row', left, right: usageText(right) }];
+      return [
+        { kind: 'row', left, right: shown },
+        ...usageDetailLines(attempt.tokens.text, attempt.cost.text, duration),
+      ];
     }),
   ];
 }
@@ -272,13 +334,18 @@ function timelineLines(model: NodeDetailModel): readonly NodeLine[] {
   const more = model.timelineOmitted > 0 ? `+${String(model.timelineOmitted)}` : '';
   return [
     { kind: 'heading', left: `Timeline (${String(model.timeline.length)}${more})` },
-    ...model.timeline.map(
-      (row): NodeLine => ({
-        kind: 'row',
-        left: `${INDENT}#${String(row.sequenceNumber)}  ${row.label}`,
-        ...(row.detail === undefined ? {} : { right: row.detail }),
-      }),
-    ),
+    ...model.timeline.flatMap((row): NodeLine[] => {
+      const left = INDENT + '#' + String(row.sequenceNumber) + '  ' + row.label;
+      if (row.price === undefined)
+        return [{ kind: 'row', left, ...(row.detail === undefined ? {} : { right: row.detail }) }];
+      // The model can fill a line by itself. Give the host price and its
+      // qualification their own line, independent of the model's width.
+      return [
+        { kind: 'row', left },
+        { kind: 'row', left: INDENT + INDENT + 'Model ' + (row.detail ?? '') },
+        { kind: 'row', left: INDENT + INDENT + usageText(row.price) },
+      ];
+    }),
   ];
 }
 
@@ -288,9 +355,15 @@ function readyLines(read: NodeDetailRead): readonly NodeLine[] {
     model.authored.agent === undefined ? '' : `agent ${model.authored.agent}`,
     model.authored.model === undefined ? '' : `model ${model.authored.model}`,
   ].filter((part) => part !== '');
-  const took = model.durationText === undefined ? '' : `  ·  took ${model.durationText}`;
   const authoredLine: readonly NodeLine[] =
-    authored.length === 0 ? [] : [{ kind: 'text', left: `Authored: ${authored.join('  ·  ')}` }];
+    authored.length === 0
+      ? []
+      : [
+          {
+            kind: 'text',
+            left: `Authored: ${authored.join(plainFormInForce() ? '  |  ' : '  ·  ')}`,
+          },
+        ];
   const ranOn: readonly NodeLine[] =
     model.modelsUsed.length === 0
       ? []
@@ -303,10 +376,13 @@ function readyLines(read: NodeDetailRead): readonly NodeLine[] {
       kind: 'heading',
       left: `${glyph(NODE_ROW_ROLE[model.status])} ${model.status}  ${model.label}`,
     },
-    { kind: 'text', left: `${positionText(read.position)}  ·  type ${typeText(read)}` },
+    {
+      kind: 'text',
+      left: `${positionText(read.position)}  ${plainFormInForce() ? '|' : '·'}  type ${typeText(read)}`,
+    },
     ...authoredLine,
     ...ranOn,
-    { kind: 'text', left: `Tokens ${model.tokens.text}  ·  cost ${model.cost.text}${took}` },
+    ...usageDetailLines(model.tokens.text, model.cost.text, model.durationText),
     ...partial,
     ...attemptLines(model),
     ...toolLines(model),
@@ -333,9 +409,12 @@ function noAttemptLines(
   const why = row.status === 'skipped' ? skippedWhy : absence;
   return [
     { kind: 'heading', left: `${glyph(NODE_ROW_ROLE[row.status])} ${row.status}  ${row.label}` },
-    { kind: 'text', left: `${positionText(load.position)}  ·  type ${type}` },
+    {
+      kind: 'text',
+      left: `${positionText(load.position)}  ${plainFormInForce() ? '|' : '·'}  type ${type}`,
+    },
     { kind: 'text', left: why },
-    { kind: 'text', left: `Tokens ${row.tokens.text}  ·  cost ${row.cost.text}` },
+    ...usageDetailLines(row.tokens.text, row.cost.text),
     { kind: 'text', left: `Tool activity: ${row.toolActivity.text}` },
     { kind: 'text', left: `Output: ${absence}` },
   ];

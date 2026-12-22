@@ -4,6 +4,8 @@
 - **Date**: 2026-06-03
 - **Related**: [0003-pure-ts-engine-not-langgraph-python.md](0003-pure-ts-engine-not-langgraph-python.md), [0005-sqlite-drizzle-local-postgres-cloud.md](0005-sqlite-drizzle-local-postgres-cloud.md), [0006-os-keychain-for-api-keys.md](0006-os-keychain-for-api-keys.md), [0009-git-native-workflow-yaml.md](0009-git-native-workflow-yaml.md), [0012-managed-inference-dual-mode.md](0012-managed-inference-dual-mode.md) (amends framing: local-first Phase 1 reaffirmed), [product-constraints.md](../product-constraints.md), [tech-stack.md](../tech-stack.md)
 
+> Amended 2026-12-19 by [ADR-0252](0252-allow-isolated-managed-development.md) for isolated Phase 5 development only. The prerequisites for real integration and release remain in force.
+
 > Amended 2026-06-23: "run history and cost data live in a local **encrypted** SQLite file"
 > (below) is the **desktop** SQLCipher mechanism. For the **CLI/Node** surface,
 > [ADR-0050](0050-cli-history-db-at-rest-posture.md) settles the at-rest posture:

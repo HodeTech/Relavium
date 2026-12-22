@@ -8,7 +8,10 @@ import {
   type InstructionSnapshot,
 } from '../../../instructions/loader.js';
 import type { ContextPort } from '../../../popups/context-port.js';
-import { prepareInstructionCard } from '../instruction-consent-card.js';
+import {
+  prepareInstructionCard,
+  type InstructionCardRequest,
+} from '../instruction-consent-card.js';
 
 const body = 'Use a small local test fixture.\n';
 const source: InstructionSource = {
@@ -48,6 +51,29 @@ export function instructionRequest(hidden = false) {
     purpose: 'load',
     ledgerUnreadable: false,
   });
+}
+
+export function reviewRequest(kind: 'model-review' | 'project-review'): InstructionCardRequest {
+  const base = { questions: [], ledgerUnreadable: false };
+  return kind === 'model-review'
+    ? {
+        ...base,
+        modelReview: {
+          purpose: 'worker',
+          decision: () => {},
+          options: [
+            { title: 'Compact model', connection: 'Local account', facts: 'Tools supported' },
+          ],
+        },
+      }
+    : {
+        ...base,
+        projectReview: {
+          title: 'Review project plan',
+          action: 'Begin work',
+          lines: ['Read three project files.', 'Share the results with the parent agent.'],
+        },
+      };
 }
 
 const entry = { status: 'loaded', source, verdict: { kind: 'approved' } } as const;

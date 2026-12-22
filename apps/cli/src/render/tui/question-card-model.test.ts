@@ -145,6 +145,51 @@ describe('the stop keys (ADR-0132 §3, ADR-0115 §1 and §3)', () => {
   });
 });
 
+describe('a deliberate answer', () => {
+  const start = initialQuestionCard(requestOf(single));
+  it('Tab focuses skip as a fallback for terminal flow control', () => {
+    for (const state of [
+      start,
+      run(initialQuestionCard(requestOf(single, multi)), [K.right, K.right]).state,
+    ]) {
+      const skip = press(state, '', K.tab).state;
+      expect(skip.skipFocused).toBe(true);
+      expect(press(skip, '', K.enter).action.kind).toBe('skip');
+      expect(press(skip, 's').action.kind).toBe('none');
+      expect(press(skip, '', K.tab).state.skipFocused).toBe(false);
+      expect(reduceQuestionKey(skip, '', K.enter, false).kind).toBe('none');
+    }
+  });
+  it('ignores held decisions, modified input and the terminal resume key', () => {
+    for (const eventType of ['repeat', 'release'] as const) {
+      expect(reduceQuestionKey(start, '1', { eventType }, true).kind).toBe('none');
+      expect(reduceQuestionKey(start, '', { eventType, return: true }, true).kind).toBe('none');
+      expect(reduceQuestionKey(start, 's', { eventType, ctrl: true }, true).kind).toBe('none');
+    }
+    for (const modifier of [{ shift: true }, { super: true }, { hyper: true }, { meta: true }]) {
+      expect(reduceQuestionKey(start, '1', modifier, true).kind).toBe('none');
+      expect(reduceQuestionKey(start, 's', { ...modifier, ctrl: true }, true).kind).toBe('none');
+    }
+    expect(reduceQuestionKey(start, 'q', { ctrl: true }, true).kind).toBe('none');
+    expect(press(start, '文字').state.field?.text).toBe('文字');
+  });
+  it('only a bare Enter can confirm a choice, text or Skip', () => {
+    for (const state of [start, press(start, 'text').state, press(start, '', K.tab).state]) {
+      for (const modifier of [
+        K.ctrl,
+        { shift: true },
+        { super: true },
+        { hyper: true },
+        { meta: true },
+      ])
+        expect(press(state, '', { ...K.enter, ...modifier }).action.kind).toBe('none');
+      expect(press(state, 'text\r', K.enter).action.kind).toBe('none');
+      expect(press(state, 's', { ...K.enter, ...K.ctrl }).action.kind).toBe('none');
+      expect(press(state, '\r', K.enter).action.kind).toBe(state.skipFocused ? 'skip' : 'submit');
+    }
+  });
+});
+
 describe('Ctrl+S skips — and no bare letter ever does', () => {
   it('skips the whole call from the list, from the open field and from the review tab', () => {
     const two = initialQuestionCard(requestOf(single, single));
@@ -226,7 +271,7 @@ describe('a single-select question', () => {
   it('a one-question call has no tabs and no review: ← and → do nothing', () => {
     const start = initialQuestionCard(requestOf(single));
     expect(hasReview(start)).toBe(false);
-    for (const key of [K.left, K.right, K.tab, K.shiftTab])
+    for (const key of [K.left, K.right, K.shiftTab])
       expect(press(start, '', key).action.kind).toBe('none');
   });
 });

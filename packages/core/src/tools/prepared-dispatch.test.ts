@@ -777,6 +777,36 @@ function writeFixture(variant: (typeof WRITE_VARIANTS)[number]) {
   } as const;
   return { ...f, call };
 }
+it('a missing parent permits correction only during write preparation', async () => {
+  const create = WRITE_VARIANTS.find((variant) => variant.name === 'create');
+  if (!create) throw new Error('missing write fixture');
+  for (const beforeEffect of [true, false]) {
+    const f = writeFixture(create);
+    const effects = port();
+    const failure = new ToolPreparationError('missing_parent');
+    if (beforeEffect) f.prepareWrite.mockRejectedValue(failure);
+    else f.execute.mockRejectedValue(failure);
+    const live: ToolLiveEvent[] = [];
+    await expect(
+      f.registry.dispatch(
+        f.call,
+        context({ effects, onToolLiveEvent: (event) => live.push(event) }),
+      ),
+    ).rejects.toMatchObject({
+      recoverable: beforeEffect,
+      retryable: false,
+    });
+    expect(live.at(-1)).toMatchObject({
+      phase: 'completed',
+      writeOutcome: beforeEffect ? 'missing_parent' : 'uncertain',
+    });
+    if (beforeEffect) {
+      expect(effects.prepare).not.toHaveBeenCalled();
+      expect(f.execute).not.toHaveBeenCalled();
+    } else expect(effects.settle).toHaveBeenCalledWith(0, 'write_file', 'ambiguous');
+  }
+});
+
 describe.each(WRITE_VARIANTS)('ADR-0125 $name dispatch', (variant) => {
   it('requires a wired journal before any filesystem preparation', async () => {
     const f = writeFixture(variant);

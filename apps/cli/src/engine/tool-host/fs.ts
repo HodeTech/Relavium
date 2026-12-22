@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, type BigIntStats, type Dirent, type Stats } from 'node:fs';
-import { lstat, mkdir, open, opendir, realpath, stat } from 'node:fs/promises';
+import { access, lstat, mkdir, open, opendir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import {
@@ -43,6 +43,7 @@ import {
 } from '../../undo/plan.js';
 import {
   captureNativeRuntimeWriteFloor,
+  diagnosticObject,
   loadNativeMetadataWriteAdapter,
   readNativeUndoMetadataProfile,
   supportsStructuralChanges,
@@ -118,6 +119,21 @@ import {
 
 type FsReadRange = NonNullable<FsReadOpts['range']>;
 type FsFindOpts = Parameters<NonNullable<FsCapability['findFiles']>>[1];
+type OfflineInventory = (
+  select: (name: string) => boolean,
+  signal: AbortSignalLike,
+  observeDirectory?: (path: string) => void,
+) => Promise<FsFindResult>;
+const projectInventories = new WeakMap<FsCapability, OfflineInventory>();
+/** Host-only selection before the result cap. Ordinary find_files keeps its own limits. */
+export function offlineInventory(
+  fs: FsCapability,
+  select: (name: string) => boolean,
+  signal: AbortSignalLike,
+  observeDirectory?: (path: string) => void,
+) {
+  return projectInventories.get(fs)?.(select, signal, observeDirectory);
+}
 type FsFindResult = Awaited<ReturnType<NonNullable<FsCapability['findFiles']>>>;
 type FsSearchOpts = Parameters<NonNullable<FsCapability['searchFiles']>>[1];
 type FsSearchResult = Awaited<ReturnType<NonNullable<FsCapability['searchFiles']>>>;
@@ -153,6 +169,8 @@ const DEFAULT_MAX_GLOB_MATCHES = 200;
 const MAX_LIST_ENTRIES = 1000;
 
 export interface NodeFsCapabilityConfig {
+  /** Further narrow the ordinary jail for one generated read-only occurrence. */
+  readonly projectRead?: (relativePath: string) => boolean;
   /** The active filesystem scope tier — `sandboxed` (default) / `project` / `full` (built-in-tools.md). */
   readonly tier: FsScopeTier;
   /** The session/run working directory (absolute) — the jail anchor and the base for a relative tool path. */
@@ -206,8 +224,10 @@ class FsReadBudgetError extends HostCapabilityError {}
  * lexical protected-path arm ({@link protectedPathRefusal}), for every file tool that writes.
  */
 export class FsScopeDeniedError extends HostDeniedError {
-  constructor(message: string, opts?: { recoverable?: boolean }) {
+  constructor(message: string, opts?: { recoverable?: boolean; protectedWrite?: true }) {
     super(message, opts?.recoverable ?? false);
+    if (opts?.protectedWrite === true)
+      Object.defineProperty(this, 'protectedWrite', { value: true });
   }
 }
 
@@ -372,6 +392,14 @@ export function createNodeFsEnvironment(input: NodeFsCapabilityConfig): {
         listOne(owned(), maxGlobMatches, path, opts, signal, await inventory(path, signal)),
       ),
   };
+  projectInventories.set(capability, (select, signal, observeDirectory) =>
+    guarded(async () =>
+      discover(owned(), '.', { glob: '**/*' }, undefined, signal, await inventory('.', signal), {
+        select,
+        observeDirectory,
+      }),
+    ),
+  );
   evidenceAccess.set(capability, (scope, path, digest, start, end) => {
     if (start < 0 || end < start) return false;
     const intervals = (scopes.get(scope) ?? [])
@@ -506,6 +534,8 @@ async function readOne(
   if (result.kind === 'special') {
     throw new FsCapabilityError('read_file: the path is not a regular file');
   }
+  if (result.kind === 'private' || result.kind === 'unverified')
+    throw new FsScopeDeniedError(privateReadRefusal(result.kind));
   if (result.kind === 'aliased') {
     throw new FsScopeDeniedError(
       'read_file: refusing to read a hard-linked file — its content may be shared with a file outside the sandbox (only pnpm virtual-store links under node_modules/.pnpm are exempt)',
@@ -620,7 +650,13 @@ async function readGlob(
     // already filters to regular, in-scope, non-sensitive files — but it does NOT check nlink, so the
     // hard-link (`aliased`) skip is enforced HERE by readJailedFile's per-fd guard (the primary aliasing
     // filter for a glob read); `directory`/`special` are the belt-and-suspenders for a post-walk swap.
-    if (result.kind === 'directory' || result.kind === 'special' || result.kind === 'aliased')
+    if (
+      result.kind === 'directory' ||
+      result.kind === 'special' ||
+      result.kind === 'aliased' ||
+      result.kind === 'private' ||
+      result.kind === 'unverified'
+    )
       continue;
     if (result.kind === 'oversize') {
       throw new FsCapabilityError(
@@ -657,6 +693,8 @@ export type JailedRead =
   | { kind: 'directory' }
   | { kind: 'special' }
   | { kind: 'aliased' }
+  | { kind: 'private' }
+  | { kind: 'unverified' }
   | { kind: 'binary'; fullReadBytes: number }
   | { kind: 'oversize'; size: number }
   | {
@@ -822,6 +860,8 @@ export async function readJailedFile(
     // with a name outside the jail, so a jailed tier refuses it here — race-free on the OPENED fd, before any
     // byte is read. `full` (unjailed) passes `rejectAliased: false` so a benign in-scope hard link still reads.
     if (rejectAliased && st.nlink > 1) return { kind: 'aliased' };
+    const privacy = await diagnosticObject(handle.fd, st.nlink > 1 || (st.mode & 0o777) === 0o600);
+    if (privacy) return { kind: privacy };
     const probe = Buffer.allocUnsafe(Math.min(BINARY_PROBE_BYTES, st.size));
     const probed = probe.length > 0 ? await readChunk(probe, 0, probe.length, 0) : 0;
     if (probe.subarray(0, probed).includes(0)) return { kind: 'binary', fullReadBytes: 0 };
@@ -981,6 +1021,7 @@ export function isFsStagePath(path: string): boolean {
 }
 const PROTECTED_DIR_SEGMENTS: ReadonlySet<string> = new Set([
   '.git',
+  '.relavium-diagnostics',
   '.relavium',
   '.ssh',
   FS_STAGE_DIRECTORY,
@@ -1091,12 +1132,21 @@ function assertLexicalPathNotProtected(
 ): void {
   const views =
     policy === undefined ? [lexicalTarget] : fsPolicyLexicalFloorPaths(policy, lexicalTarget);
-  if (views.some(isProtectedLexicalPath)) {
-    throw new FsScopeDeniedError(protectedPathRefusal(tool), { recoverable: true });
+  if (
+    views.some(isProtectedLexicalPath) ||
+    (tool === 'write_file' && views.some(protectedWriteParent))
+  ) {
+    throw new FsScopeDeniedError(protectedPathRefusal(tool), {
+      recoverable: true,
+      protectedWrite: true,
+    });
   }
   if (policy !== undefined && fsPolicyOperatorSkillPath(policy, lexicalTarget)) return;
   if (views.some(isSensitiveReadPath)) {
-    throw new FsScopeDeniedError(protectedPathRefusal(tool), { recoverable: true });
+    throw new FsScopeDeniedError(protectedPathRefusal(tool), {
+      recoverable: true,
+      protectedWrite: true,
+    });
   }
 }
 
@@ -1112,6 +1162,7 @@ function assertLexicalPathNotProtected(
  */
 const SENSITIVE_READ_DIR_SEGMENTS: ReadonlySet<string> = new Set([
   '.ssh',
+  '.relavium-diagnostics',
   '.relavium',
   FS_STAGE_DIRECTORY,
   FS_PRIVATE_INDEX_PARENT,
@@ -1186,26 +1237,36 @@ export function isSensitiveReadPath(absoluteTarget: string): boolean {
   const significant = folded.filter((_, index) => raw[index] !== '' && raw[index] !== '.');
   if (SENSITIVE_READ_DIR_RUNS.some((run) => hasSegmentRun(significant, run))) return true;
   const base = folded.at(-1) ?? '';
-  // GitHub CLI `hosts.yml` holds the OAuth token; pinned to its `gh` parent (`GitHub CLI` on Windows) so an ordinary
-  // `hosts.yml` (an Ansible inventory, say) elsewhere stays readable.
-  if (base === 'hosts.yml' && GITHUB_CLI_DIRECTORIES.has(significant.at(-2) ?? '')) return true;
-  // dotenv secret files — `.env`, `.env.local`, `.env.production`, … (foldPathComponent strips a trailing dot, so
-  // `.env.` folds to `.env`). The single most common in-repo secret store.
+  return sensitiveFileName(base, significant.at(-2), folded);
+}
+
+// A proposed directory can itself occupy the name of a credential file.
+// Check the lexical components before the first lookup, including the
+// absent, regular-file and alias cases. Scratch exemptions apply to views.
+function protectedWriteParent(path: string): boolean {
+  const parts = path.split(/[\\/]/).map((part) => foldPathComponent(part));
+  return parts.some(
+    (base, index) =>
+      index < parts.length - 1 &&
+      (PROTECTED_RC_BASENAMES.has(base) || sensitiveFileName(base, parts[index - 1], parts, index)),
+  );
+}
+
+function sensitiveFileName(
+  base: string,
+  parent: string | undefined,
+  folded: readonly string[],
+  end = folded.length,
+): boolean {
+  if (base === 'hosts.yml' && GITHUB_CLI_DIRECTORIES.has(parent ?? '')) return true;
   if (base === '.env' || base.startsWith('.env.')) return true;
-  // Docker registry auth (`~/.docker/config.json` or a project `.docker/config.json`) — base64-embedded creds.
-  if (base === 'config.json' && folded.includes('.docker')) return true;
-  // Git `config` and `config.worktree` can embed remote-URL credentials: catch either under a `.git` dir
-  // (repo / submodule / linked worktree) or a bare-repo dir. Over-denying a stray `x.git/config.worktree`
-  // that isn't a repo is the safe direction for a read floor.
+  if (base === 'config.json' && folded.slice(0, end).includes('.docker')) return true;
   if (
     (base === 'config' || base === 'config.worktree') &&
-    folded.some((segment) => segment === '.git' || segment.endsWith('.git'))
-  ) {
+    folded.some((segment, index) => index < end && (segment === '.git' || segment.endsWith('.git')))
+  )
     return true;
-  }
-  // git's XDG credential store `$XDG_CONFIG_HOME/git/credentials` — same plaintext `user:TOKEN@host` lines as
-  // `.git-credentials`, but the basename is a bare `credentials` under a `git` dir (no leading dot).
-  if (base === 'credentials' && folded.includes('git')) return true;
+  if (base === 'credentials' && folded.slice(0, end).includes('git')) return true;
   return SENSITIVE_READ_BASENAMES.has(base);
 }
 
@@ -1288,6 +1349,36 @@ interface PreparedSnapshot {
   readonly text: string;
 }
 
+// Discovery does not read file contents. Check a private or multiply linked
+// candidate through its own handle before admitting its name or metadata.
+async function hiddenDiagnosticEntry(path: string, identity: BigIntStats): Promise<boolean> {
+  if (!identity.isFile() || (identity.nlink === 1n && (identity.mode & 0o777n) !== 0o600n))
+    return false;
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return false;
+  try {
+    const handle = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const current = await handle.stat({ bigint: true });
+      if (!current.isFile() || current.dev !== identity.dev || current.ino !== identity.ino)
+        return true;
+      return (await diagnosticObject(handle.fd, true)) !== false;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return true;
+  }
+}
+
+function privateReadRefusal(reason: 'private' | 'unverified') {
+  return reason === 'private'
+    ? 'Refusing a private diagnostic file.'
+    : 'Cannot check file privacy. Verify the native filesystem component in this installation.';
+}
+
 async function openFileSnapshot(
   target: string,
   maxBytes: number,
@@ -1312,6 +1403,8 @@ async function openFileSnapshot(
     if (info.isDirectory()) throw new FsCapabilityError('the target is a directory');
     if (!info.isFile() || info.nlink !== 1n)
       throw new FsScopeDeniedError('refusing a non-regular or hard-linked file');
+    const privacy = await diagnosticObject(handle.fd, (info.mode & 0o777n) === 0o600n);
+    if (privacy) throw new FsScopeDeniedError(privateReadRefusal(privacy));
     if (info.size > BigInt(maxBytes)) {
       if (allowLarge) return { info, bytes: undefined };
       throw new ToolPreparationError('diff_limit');
@@ -1421,12 +1514,17 @@ async function missingParentChain(start: string): Promise<{ existing: string; mi
 async function predictCreatedParent(
   parent: string,
   deepest: string,
-): Promise<{ existing: string; canonical: string }> {
-  const { existing } = await missingParentChain(parent);
+): Promise<{ existing: string; canonical: string; count: number; missing: readonly string[] }> {
+  const { existing, missing } = await missingParentChain(parent);
   // `deepest` came from the same lexical climb; if the two disagree the tree changed under us.
   if ((await realpath(existing).catch(() => undefined)) !== deepest)
     throw new ToolPreparationError('stale_file');
-  return { existing, canonical: join(deepest, relative(existing, parent)) };
+  return {
+    existing,
+    canonical: join(deepest, relative(existing, parent)),
+    count: missing.length,
+    missing,
+  };
 }
 
 async function admitWriteTarget(
@@ -1472,10 +1570,19 @@ async function admitWriteTarget(
   const predicted =
     parentReal === undefined
       ? await predictCreatedParent(parent, deepest)
-      : { existing: parent, canonical: parentReal };
+      : { existing: parent, canonical: parentReal, count: 0, missing: [] };
   const intendedParent = predicted.canonical;
   const intendedTarget = join(intendedParent, basename(lexical));
+  function admitResolvedParents(path: string): void {
+    if (tool !== 'write_file') return;
+    const views =
+      config.pathPolicy === undefined ? [path] : fsPolicyFloorPaths(config.pathPolicy, path);
+    // Resolving an alias can expose a protected component above even the
+    // deepest existing directory. A refusal based on resolution stays fatal.
+    if (views.some(protectedWriteParent)) throw new FsScopeDeniedError(PROTECTED_PATH_REFUSAL);
+  }
   function admitTarget(targetPath: string): void {
+    admitResolvedParents(targetPath);
     nativeFloor.assertPath(targetPath);
     assertInScope(inScope, intendedParent);
     assertFsPolicyPath(config.pathPolicy, lexical, targetPath);
@@ -1490,6 +1597,7 @@ async function admitWriteTarget(
     });
     if (canonicalTarget !== undefined) {
       nativeFloor.assertPath(canonicalTarget);
+      admitResolvedParents(canonicalTarget);
       assertNotProtectedPath(canonicalTarget, config.pathPolicy);
       assertNotSensitiveReadPath(canonicalTarget, config.pathPolicy);
       stage.assertIdentity(await stat(canonicalTarget, { bigint: true }));
@@ -1500,6 +1608,21 @@ async function admitWriteTarget(
   // Same floors on the predicted canonical path as an existing parent gets: a credential store or protected location
   // that only the canonical spelling reveals is refused here, before the card exists.
   if (target === undefined) admitTarget(intendedTarget);
+  if (tool === 'write_file') {
+    // Resolve the *entire* plan before disclosing absence or offering to
+    // create anything. An alias can expose a protected compound name.
+    for (const directory of predicted.missing) {
+      const resolved = join(deepest, relative(predicted.existing, directory));
+      nativeFloor.assertPath(directory);
+      nativeFloor.assertPath(resolved);
+      assertInScope(inScope, resolved);
+      assertFsPolicyPath(config.pathPolicy, directory, resolved);
+      for (const path of [directory, resolved]) {
+        assertNotProtectedPath(path, config.pathPolicy);
+        assertNotSensitiveReadPath(path, config.pathPolicy);
+      }
+    }
+  }
   return {
     lexical,
     inScope,
@@ -2260,10 +2383,52 @@ async function prepareWrite(
     stage,
     request.kind === 'edit' ? 'edit_file' : 'write_file',
   );
-  if (parentReal === undefined && (request.kind === 'edit' || request.createDirs !== true))
-    throw new FsCapabilityError(
-      'write_file: the target directory does not exist (set createDirs to create it)',
-    );
+  if (parentReal === undefined) {
+    const verifyStructuralRequest = () => {
+      if (
+        managed !== undefined ||
+        request.kind !== 'write' ||
+        !ancestor.isDirectory() ||
+        predicted.count === 0
+      )
+        throw new FsCapabilityError('The target directory is unavailable.');
+      // Native preparation uses a temporary name in the ancestor. Check
+      // the actual destination before offering or creating a missing parent.
+      assertStructuralPath(lexical);
+      assertStructuralPath(intendedTarget);
+    };
+    verifyStructuralRequest();
+    // This is only an early refusal. The native operation rechecks at use.
+    // Only check proposed names. Existing paths have already been resolved
+    // by the host. Reject impossible leaves before creating any parent.
+    // POSIX pathname limits include the final NUL. Check the canonical
+    // destination too, as resolving a short alias can lengthen the path.
+    const verifyProposedPaths = () => {
+      const pathLimit = process.platform === 'darwin' ? 1024 : 4096;
+      if (
+        process.platform !== 'win32' &&
+        [lexical, intendedTarget].some((value) => Buffer.byteLength(value, 'utf8') >= pathLimit)
+      )
+        throw new HostDeniedError('The target path is too long.');
+      for (const component of [...predicted.missing, intendedTarget]) {
+        const name = basename(component);
+        const length = process.platform === 'linux' ? Buffer.byteLength(name, 'utf8') : name.length;
+        if (
+          process.platform === 'win32' &&
+          (/(?:[<>"|?*]|[. ]$)/u.test(name) ||
+            Array.from(name).some((character) => (character.codePointAt(0) ?? 0) < 32))
+        )
+          throw new HostDeniedError('The target name is unsupported.');
+        if (length > 255) throw new HostDeniedError('The target name is too long.');
+      }
+    };
+    verifyProposedPaths();
+    try {
+      await access(deepest, constants.W_OK | constants.X_OK);
+    } catch {
+      throw new HostDeniedError('The target directory is unavailable.');
+    }
+  }
   const proposedText = request.kind === 'write' ? request.content : request.newString;
   if (Buffer.byteLength(proposedText, 'utf8') > maxBytes)
     throw new ToolPreparationError('diff_limit');
@@ -2438,7 +2603,38 @@ async function prepareWrite(
     }
     return nativePrepared;
   }
+  const requireParentCreation = () => {
+    if (parentReal !== undefined) return;
+    if (
+      !supportsStructuralChanges(native) ||
+      typeof native.makeCheckedDirectory !== 'function' ||
+      typeof native.prepareSkillNewMetadata !== 'function'
+    )
+      throw new HostDeniedError('checked parent creation is unavailable');
+    undoIdentity(ancestor);
+  };
+  requireParentCreation();
   let nativePrepared = await prepareNative();
+  const needsParentReview = () =>
+    parentReal === undefined && request.kind === 'write' && request.createDirs !== true;
+  if (needsParentReview()) {
+    // Native preparation captured the ancestor without creating anything.
+    // Release it first, then confirm that the same admitted plan is missing.
+    await releaseFailedPreparation(nativePrepared);
+    const chain = await missingParentChain(parent);
+    const current = await stat(chain.existing, { bigint: true });
+    throwIfAborted(signal);
+    if (
+      chain.existing !== predicted.existing ||
+      chain.missing.length !== predicted.count ||
+      !current.isDirectory() ||
+      !sameUndoIdentity(undoIdentity(current), undoIdentity(ancestor)) ||
+      (await realpath(chain.existing)) !== deepest
+    )
+      throw new FsCapabilityError('The target directory is unavailable.');
+    throwIfAborted(signal);
+    throw new ToolPreparationError('missing_parent');
+  }
   let claimed = false;
   let used = false;
   let pending: Promise<FileWritten> | undefined;
@@ -2502,10 +2698,16 @@ async function prepareWrite(
     let createdParent = false;
     let publicationStarted = false;
     const createdDirs: UndoDirectory[] = [];
+    async function reviewedDirectories(): Promise<string[]> {
+      const chain = await missingParentChain(parent);
+      if (chain.existing !== predicted.existing || chain.missing.length !== predicted.count)
+        throw new ToolPreparationError('stale_file');
+      return chain.missing;
+    }
     const plannedDirs =
       undo === undefined || target !== undefined
         ? []
-        : (await missingParentChain(parent)).missing
+        : (await reviewedDirectories())
             .reverse()
             .map((directory) => join(deepest, relative(predicted.existing, directory)));
     const afterDigest = undo === undefined ? undefined : undoDigest(output);
@@ -2551,9 +2753,9 @@ async function prepareWrite(
         else capture = captured;
       }
     }
-    async function createParents(): Promise<void> {
-      const { missing } = await missingParentChain(parent);
-      let parentIdentity = capture === undefined ? undefined : undoIdentity(freshAncestor);
+    async function createParents(): Promise<UndoIdentity> {
+      const missing = await reviewedDirectories();
+      let parentIdentity = undoIdentity(ancestor);
       for (const directory of missing.reverse()) {
         throwIfAborted(executeSignal);
         const mask = await executionCreationMask();
@@ -2570,25 +2772,25 @@ async function prepareWrite(
         const expectedParent = dirname(join(deepest, relative(predicted.existing, directory)));
         if ((await realpath(dirname(directory)).catch(() => undefined)) !== expectedParent)
           throw new ToolPreparationError('stale_file');
-        let created = false;
-        let witnessed: UndoIdentity | undefined;
+        let witnessed: UndoIdentity;
+        let nativeInvoked = false;
         try {
-          if (parentIdentity === undefined) await mkdir(directory, { mode: 0o700 });
-          else
-            witnessed = await makeNativeDirectory(
-              config,
-              native,
-              join(expectedParent, basename(directory)),
-              parentIdentity,
-              executeSignal,
-            );
-          created = true;
+          witnessed = await makeNativeDirectory(
+            config,
+            native,
+            join(expectedParent, basename(directory)),
+            parentIdentity,
+            executeSignal,
+            () => {
+              nativeInvoked = true;
+            },
+          );
           createdParent = true;
         } catch (error) {
-          const nativeFailure = nativeWriteFailureFacts(error);
-          if (nativeFailure?.primary === 'possibly_published') createdParent = true;
-          if (errnoCode(error) !== 'EEXIST' && nativeFailure?.primary !== 'changed') throw error;
-          if ((await statIfPresent(directory))?.isDirectory() !== true) throw error;
+          // As for make_directory, an unverified result after invocation
+          // cannot retire the undo record as if nothing had been created.
+          if (nativeInvoked && !nativeProvedNoEffect(error)) createdParent = true;
+          throw error;
         }
         const actual = await realpath(directory);
         executionNativeFloor.assertPath(actual);
@@ -2596,20 +2798,18 @@ async function prepareWrite(
         assertNotProtectedPath(actual, config.pathPolicy);
         assertFsPolicyPath(config.pathPolicy, lexical, actual);
         const info = await lstat(directory, { bigint: true });
-        if (!info.isDirectory() || info.isSymbolicLink())
-          throw new ToolPreparationError('stale_file');
-        if (capture !== undefined) {
+        const verifyDirectoryIdentity = () => {
+          if (!info.isDirectory() || info.isSymbolicLink())
+            throw new ToolPreparationError('stale_file');
           parentIdentity = undoIdentity(info);
-          if (created) {
-            if (
-              witnessed === undefined ||
-              !plannedDirs.includes(actual) ||
-              !sameUndoIdentity(witnessed, parentIdentity)
-            )
-              throw nativeWriteAttentionFailure();
-            createdDirs.push({ path: actual, identity: witnessed });
-            await capture.createdDirectory({ path: actual, identity: witnessed });
-          }
+          if (!sameUndoIdentity(witnessed, parentIdentity)) throw nativeWriteAttentionFailure();
+          if (capture !== undefined && !plannedDirs.includes(actual))
+            throw nativeWriteAttentionFailure();
+        };
+        verifyDirectoryIdentity();
+        if (capture !== undefined) {
+          createdDirs.push({ path: actual, identity: witnessed });
+          await capture.createdDirectory({ path: actual, identity: witnessed });
         }
         try {
           await native.recheckNewMetadata(nativePrepared, mask);
@@ -2617,9 +2817,10 @@ async function prepareWrite(
           throw nativeWriteAttentionFailure(error);
         }
       }
+      return parentIdentity;
     }
     try {
-      if (target === undefined) await createParents();
+      const createdIdentity = target === undefined ? await createParents() : undefined;
       const jailed = await jailWriteTarget(config, inScope, request.path, false);
       const finalTarget = jailed.finalTarget;
       executionNativeFloor.assertPath(finalTarget);
@@ -2636,8 +2837,21 @@ async function prepareWrite(
           // A new parent can only be pinned after it has been created. Retain the original
           // native handle when the destination already had a parent at preparation.
           if (parentReal === undefined) {
+            if (
+              !createdIdentity ||
+              !supportsStructuralChanges(native) ||
+              !native.prepareSkillNewMetadata
+            )
+              throw nativeWriteAttentionFailure();
             await native.releaseNewMetadata(nativePrepared);
-            nativePrepared = await native.prepareNewMetadata(finalTarget, stageMask);
+            // This native entry point verifies dev, inode and birth time on
+            // the opened parent handle. Use ordinary non-executable output.
+            nativePrepared = await native.prepareSkillNewMetadata(
+              finalTarget,
+              stageMask,
+              createdIdentity,
+              false,
+            );
           }
         } catch (error) {
           throw nativeWriteAttentionFailure(error);
@@ -2702,12 +2916,15 @@ async function prepareWrite(
           capture.leaveUnsettled();
         else await capture.voidBeforeEffect().catch(() => undefined);
       }
+      // A folder is a published effect, even without an undo capture.
+      if (createdParent) throw nativeWriteAttentionFailure(error);
       throw error;
     }
   };
   return Object.freeze({
     path: relWorkspace(config, intendedTarget),
     before: before?.text ?? null,
+    foldersToCreate: predicted.count,
     after,
     execute: (executeSignal?: AbortSignalLike, options?: ToolHostCallOptions) => {
       // `claimed` is the single-use guard and is taken synchronously, before anything can re-enter; `used` means
@@ -2798,6 +3015,7 @@ async function listOne(
       const linkIdentity = await identityIfPresent(lstat(real, { bigint: true }));
       if (linkIdentity === undefined) return true;
       stage.assertIdentity(linkIdentity);
+      if (await hiddenDiagnosticEntry(real, linkIdentity)) return true;
       if (entries.length >= cap) {
         truncated = true;
         return false;
@@ -2813,10 +3031,30 @@ async function listOne(
   );
   return {
     entries,
+    ...scopeHint(opts.glob, entries.length, truncated || !complete, opts.recursive !== true),
     ...(truncated || !complete ? { truncated: true, omittedEntries: null } : {}),
     ...(truncated ? { entryLimit: cap } : {}),
     ...(!complete ? { incomplete: true } : {}),
   };
+}
+
+// A standalone ** consumes whole path segments. Other single segments match only this level.
+// Keep the advice independent of the caller's text and of any entries outside the filter.
+function scopeHint(
+  glob: string | undefined,
+  returned: number,
+  partial: boolean,
+  oneLevelList = false,
+): { scopeHint?: string } {
+  if (returned || !glob) return {};
+  if (!oneLevelList && (glob === '**' || glob.includes('/'))) return {};
+  const observation = partial
+    ? 'Partial results. No match returned at this level.'
+    : 'No match at this level.';
+  const guidance = oneLevelList
+    ? 'Set recursive to true and use a matching glob such as **/name to include subdirectories.'
+    : 'Use **/name to include subdirectories.';
+  return { scopeHint: observation + ' ' + guidance };
 }
 
 // Independent traversal and result ceilings. No directory is materialized in full.
@@ -2900,6 +3138,10 @@ function assertDiscoveryArguments(
     throw new FsCapabilityError(SEARCH_PATTERN_LINE_BREAK);
 }
 
+interface DiscoveryFilters {
+  readonly select: (name: string) => boolean;
+  readonly observeDirectory: ((path: string) => void) | undefined;
+}
 async function discover(
   config: NodeFsCapabilityConfig,
   path: string,
@@ -2907,6 +3149,7 @@ async function discover(
   search: undefined,
   signal: AbortSignalLike | undefined,
   stage: FsStageInventory,
+  filters?: DiscoveryFilters,
 ): Promise<FsFindResult>;
 async function discover(
   config: NodeFsCapabilityConfig,
@@ -2923,8 +3166,10 @@ async function discover(
   search: FsSearchOpts | undefined,
   signal: AbortSignalLike | undefined,
   stage: FsStageInventory,
+  filters?: DiscoveryFilters,
 ): Promise<FsFindResult | FsSearchResult> {
   throwIfAborted(signal);
+  const { select, observeDirectory } = filters ?? {};
   const glob = find?.glob ?? search?.glob;
   assertDiscoveryArguments(path, glob, search);
   const inScope = buildScopeChecker(config);
@@ -2971,6 +3216,18 @@ async function discover(
     stats.incomplete = true;
     stats.limit ??= limit;
   };
+  const overWorkLimit = (work: number) => {
+    if (work <= SCAN_SEARCH_WORK) return false;
+    stop('work');
+    return true;
+  };
+
+  function stopOnMatchLimit(lastLine: boolean) {
+    if (matches.length < SCAN_MATCHES) return false;
+    if (lastLine) textFilesSearched++;
+    stop('matches');
+    return true;
+  }
   /**
    * An entry the walk reached and could not read is one counted skip: a vanished entry (`ENOENT`) by that name, anything else (a
    * permission or I/O failure) as unreadable. The caller goes on to the next entry; the verdict is set once, after the walk.
@@ -2985,6 +3242,10 @@ async function discover(
    * counts with the ones that vanished (MISC-2). Each is a file inside the searched scope that was never read, and `incomplete` says so.
    */
   const skippedFileKind = (read: JailedRead): boolean => {
+    if (read.kind === 'private' || read.kind === 'unverified') {
+      stats.unreadable++;
+      return true;
+    }
     if (read.kind === 'aliased') {
       stats.skippedHardLink++;
       return true;
@@ -2995,9 +3256,15 @@ async function discover(
     }
     return false;
   };
+  let textFilesSearched = 0;
   const sourceBudget = { remaining: SCAN_BYTES };
   const bodies: string[] = [];
   const workspaceRoot = fsPolicyWorkspace(config.pathPolicy ?? createFsPathPolicy(config));
+  // A narrowed job still inherits the workspace's mandatory ignore
+  // policy. These host-only checks never authorize a visible read.
+  const policyScope: ScopeChecker = config.projectRead
+    ? (path) => isWithinFsRoot(workspaceRoot, path)
+    : inScope;
   async function loadIgnore(name: string): Promise<boolean> {
     const target = join(workspaceRoot, name);
     let present = false;
@@ -3005,7 +3272,7 @@ async function discover(
       await lstat(target);
       present = true;
       const real = await realpath(target);
-      if (!inScope(real) || isSensitivePolicyReadPath(real, config.pathPolicy)) {
+      if (!policyScope(real) || isSensitivePolicyReadPath(real, config.pathPolicy)) {
         stop('ignore');
         return false;
       }
@@ -3088,7 +3355,7 @@ async function discover(
     while (
       !halted &&
       relative(workspaceRoot, ancestor) !== '' &&
-      inScope(ancestor) &&
+      policyScope(ancestor) &&
       !isSensitivePolicyReadPath(ancestor, config.pathPolicy)
     ) {
       throwIfAborted(signal);
@@ -3096,7 +3363,7 @@ async function discover(
         stop('depth');
         break;
       }
-      const admitted = await resolveInScope(ancestor, inScope);
+      const admitted = await resolveInScope(ancestor, policyScope);
       if (admitted === undefined) {
         stats.unreadable++;
         stop('ignore');
@@ -3155,6 +3422,7 @@ async function discover(
     }
     const resolved = await resolveDirectory(next.dir);
     if (resolved === undefined) return true;
+    observeDirectory?.(resolved);
     const nestedIgnore = await probeNestedIgnore(resolved);
     if (nestedIgnore === undefined) {
       // The probe is a `lstat` inside the directory: it fails where the directory cannot be searched, so nothing in it can be read.
@@ -3229,6 +3497,7 @@ async function discover(
           return 'next';
         }
         stage.assertIdentity(identity);
+        if (await hiddenDiagnosticEntry(candidate, identity)) return 'next';
         function queueDirectory(): 'next' | 'stop' {
           if (depth >= SCAN_DEPTH) {
             stop('depth');
@@ -3278,6 +3547,7 @@ async function discover(
           if (isLink) stats.skippedSymlink++;
           return 'next';
         }
+        if (select && !select(relWorkspace(config, candidate))) return 'next';
         if (stats.filesScanned >= (find !== undefined ? FIND_FILES : SCAN_FILES)) {
           stop('files');
           return 'stop';
@@ -3312,7 +3582,7 @@ async function discover(
             lastModified: fileInfo.mtime.toISOString(),
             mtimeMs: fileInfo.mtimeMs,
           });
-          if (files.length >= SCAN_MATCHES) {
+          if (files.length >= (select ? 513 : SCAN_MATCHES)) {
             stop('matches');
             return 'stop';
           }
@@ -3383,20 +3653,14 @@ async function discover(
               const line = lines[i] ?? '';
               // The cheapest a line can cost is its own length and the loop's unit. A line that cannot fit even at that
               // price is not folded: the ceiling is a hard limit, so the work it names is not done first (ADR-0142).
-              if (searchWork + line.length + 1 > SCAN_SEARCH_WORK) {
-                stop('work');
-                break;
-              }
+              if (overWorkLimit(searchWork + line.length + 1)) break;
               const folded = insensitive ? await foldWithSpans(line, signal) : undefined;
               const haystack = folded?.text ?? line;
               // Charge the units each line is read in: the fold reads the line once, the matcher reads the haystack once,
               // and one unit covers the loop. Linear in the text, so the budget bounds real work (ADR-0142). The charge is
               // a lower bound of the reads: the ASCII test and the whole-word test read a little more, a constant factor.
               searchWork += (folded === undefined ? 0 : line.length) + haystack.length + 1;
-              if (searchWork > SCAN_SEARCH_WORK) {
-                stop('work');
-                break;
-              }
+              if (overWorkLimit(searchWork)) break;
               const at = firstLiteralStart(
                 line,
                 haystack,
@@ -3411,13 +3675,10 @@ async function discover(
                 line: i + 1,
                 ...searchExcerpt(line, at),
               });
-              if (matches.length >= SCAN_MATCHES) {
-                stop('matches');
-                break;
-              }
+              if (stopOnMatchLimit(i + 1 === lines.length)) break;
             }
             if (halted) return 'stop';
-
+            textFilesSearched++;
             return 'next';
           }
           return searchLines(text);
@@ -3464,10 +3725,20 @@ async function discover(
         sizeBytes: file.sizeBytes,
         lastModified: file.lastModified,
       })),
-      stats,
+      stats: { ...stats, filesReturned: files.length },
+      ...scopeHint(glob, files.length, stats.incomplete),
     };
   }
-  return { matches, stats };
+  return {
+    matches,
+    stats: {
+      ...stats,
+      textFilesSearched,
+      matchingLines: matches.length,
+      matchingFiles: new Set(matches.map((match) => match.path)).size,
+    },
+    ...scopeHint(glob, matches.length, stats.incomplete),
+  };
 }
 function searchExcerpt(line: string, at: number): { content: string; omittedBytes: number } {
   const bytes = Buffer.from(line);
@@ -3572,6 +3843,15 @@ type ScopeChecker = (real: string) => boolean;
 /** Precompute the tier's realpath'd scope roots ONCE, returning a sync membership predicate. */
 function buildScopeChecker(config: NodeFsCapabilityConfig): ScopeChecker {
   const roots = fsPolicyScopeRoots(config.pathPolicy, config.workspaceDir, config.tier);
+  if (config.projectRead) {
+    const root = roots[0];
+    const allowed = config.projectRead;
+    return (real) =>
+      config.readOnly &&
+      root !== undefined &&
+      isWithinFsRoot(root, real) &&
+      allowed(relative(root, real).split(sep).join('/') || '.');
+  }
   if (config.tier === 'full') return () => true;
   // Native relative membership handles Windows drive/directory case returned differently
   // by synchronous policy admission and asynchronous realpath, without admitting siblings.
@@ -3589,6 +3869,11 @@ async function jailExisting(
     throw new FsCapabilityError('the path does not exist or is not accessible');
   });
   assertInScope(inScope, real);
+  if (config.projectRead) {
+    const root = fsPolicyScopeRoots(config.pathPolicy, config.workspaceDir, config.tier)[0];
+    if (!root || relative(config.workspaceDir, lexical) !== relative(root, real))
+      throw new FsCapabilityError('Use the reviewed project path.');
+  }
   assertFsPolicyPath(config.pathPolicy, lexical, real);
   return real;
 }
@@ -3793,6 +4078,7 @@ async function collectGlobFiles(
       const matchIdentity = await identityIfPresent(stat(realResolved, { bigint: true }));
       if (matchIdentity === undefined) return true; // vanished after the stat above: skipped, never fatal
       stage.assertIdentity(matchIdentity);
+      if (await hiddenDiagnosticEntry(realResolved, matchIdentity)) return true;
       if (out.length >= maxMatches) {
         matchCap = true;
         return false;

@@ -1,5 +1,6 @@
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
+import { terminalDisplay } from '../process/terminal-display.js';
 import { isInteractiveTerminal } from '../process/output-mode.js';
 import { createBoundClackGatePrompter } from './clack-prompter.js';
 import type { GatePrompter } from './prompter.js';
@@ -17,12 +18,20 @@ import type { GatePrompter } from './prompter.js';
  * three copies of it is how one of them silently loses a signal.
  */
 export function selectGatePrompter(io: CliIo, global: GlobalOptions): GatePrompter | undefined {
-  return isInteractiveTerminal({
-    stdoutIsTty: io.stdoutIsTty,
-    stdinIsTty: io.stdinIsTty,
-    json: global.json,
-    env: io.env,
-  })
-    ? createBoundClackGatePrompter(io, !global.color)
-    : undefined;
+  if (
+    !isInteractiveTerminal({
+      stdoutIsTty: io.stdoutIsTty,
+      stdinIsTty: io.stdinIsTty,
+      json: global.json,
+      env: io.env,
+    })
+  )
+    return undefined;
+  // An unsupported screen keeps the existing parked gate and out-of-band resume path.
+  const terminal = global.display?.terminal ?? global.terminal ?? terminalDisplay(io);
+  if (!terminal.cursor) return undefined;
+  return createBoundClackGatePrompter(
+    io,
+    global.display?.snapshot().plainGlyphs ?? (!global.color || !terminal.unicode),
+  );
 }

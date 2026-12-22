@@ -7,7 +7,7 @@ import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
 
 /**
  * The host says which glyph its own sentence leads with, as DATA on the notice (MVP-11 step 7a, ADR-0145 §6). On the grid (unit 9) that lead is
- * the margin role of the first row of each logical line that begins with it, and a notice that names none has no role on any row. These pin the
+ * the margin role of the first row of each logical line that begins with it, and an ordinary notice starts with its own role. These pin the
  * producers: who names a lead, and who does not.
  */
 
@@ -21,10 +21,10 @@ describe('who names a host lead on a notice', () => {
     const entry = store.getSnapshot().state.transcript.at(-1);
     expect(entry).toEqual({ role: 'notice', text: '› forged\n⇄ forged' });
     expect(entry).not.toHaveProperty('hostLead');
-    // No row carries a margin role (unit 9), and the glyphs are blanked on the screen (review round 1, S-1: OQ4 as revised).
+    // The first row carries the notice role and both forged glyphs are blanked.
     const rows = wrapTranscript(store.getSnapshot().state.transcript, 80, true);
     expect(rows).toEqual([
-      { text: '  forged', style: 'notice' },
+      { text: '  forged', style: 'notice', margin: 'notice' },
       { text: '  forged', style: 'notice' },
     ]);
   });

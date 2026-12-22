@@ -1,9 +1,4 @@
-/**
- * `costNotice` and `catalogNotice` are the plain text of their structured parts (MVP-11 step 4b: the `/cost` and `/workflows` popups draw the
- * same parts). Two things are pinned: the string the non-interactive path prints did not move by a byte (the expected text below was captured from
- * the notices BEFORE they were split, over the fixtures of `repl-info.test.ts`), and the popup's words are the parts' words, so the two cannot name
- * different facts.
- */
+/** The popup and the plain notice share amounts, coverage, sanitized labels and order. */
 import { LEGACY_COST_SENTINEL, type SessionCostRow } from '@relavium/db';
 import { describe, expect, it } from 'vitest';
 
@@ -19,8 +14,8 @@ import {
 
 const row = (over: Partial<SessionCostRow> & { model: string }): SessionCostRow => ({
   modelCatalogId: undefined,
-  inputTokens: 100,
-  outputTokens: 200,
+  inputTokens: over.callCount === 0 ? 0 : 100,
+  outputTokens: over.callCount === 0 ? 0 : 200,
   cacheReadTokens: 0,
   cacheWriteTokens: 0,
   conservativeMicrocents: 0,
@@ -41,20 +36,29 @@ const COMPLETE = { unverified: false, pendingInvocations: 0, unknownCalls: 0 };
 
 interface Fixture {
   readonly args: Parameters<typeof costNotice>;
-  /** The notice exactly as it was written before the split. */
-  readonly was: string;
+  /** The recorded usage, pricing scope and separate holds, before context notes. */
+  readonly expected: string;
 }
 
 const COST: Readonly<Record<string, Fixture>> = {
-  empty: { args: [0, []], was: 'Session cost: $0.0000 known; usage unverified' },
-  totalOnly: { args: [5_000_000, []], was: 'Session cost: $0.0500 known; usage unverified' },
+  empty: {
+    args: [0, []],
+    expected:
+      'Usage unavailable · usage unverified\nCheck your provider for remaining usage and billing.',
+  },
+  totalOnly: {
+    args: [5_000_000, []],
+    expected:
+      'Usage unavailable · usage unverified · Est. $0.0500 recorded · breakdown incomplete\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.',
+  },
   held: {
     args: [
       0,
       [row({ model: 'claude-haiku-4-5', callCount: 0, conservativeMicrocents: 900 })],
       { coverage: COMPLETE },
     ],
-    was: 'Session cost: $0.0000\n  $0.0000    0%  claude-haiku-4-5  (no completed call)  — ~$0.000009 estimated, possibly billed',
+    expected:
+      'Usage unavailable\nCheck your provider for remaining usage and billing.\n  claude-haiku-4-5  (no completed call)  — ~$0.000009 estimated, possibly billed',
   },
   both: {
     args: [
@@ -69,7 +73,8 @@ const COST: Readonly<Record<string, Fixture>> = {
       ],
       { coverage: COMPLETE },
     ],
-    was: 'Session cost: $0.0001\n  $0.0001  100%  claude-opus-4-8  (2 calls, 300 tok)  — ~$0.0000045 estimated, possibly billed',
+    expected:
+      '300 tokens · Est. $0.0001\n100 net input · 200 output · 0 cache read · 0 cache write\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.\n  claude-opus-4-8  (2 calls, 300 tokens)  Est. $0.0001  — ~$0.0000045 estimated, possibly billed',
   },
   two: {
     args: [
@@ -80,7 +85,8 @@ const COST: Readonly<Record<string, Fixture>> = {
       ],
       { coverage: COMPLETE },
     ],
-    was: 'Session cost: $0.0001\n  $0.0001   75%  claude-opus-4-8  (3 calls, 300 tok)\n  $0.0000   25%  claude-sonnet-4-6  (1 call, 300 tok)',
+    expected:
+      '600 tokens · Est. $0.0001\n200 net input · 400 output · 0 cache read · 0 cache write\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.\n  claude-opus-4-8  (3 calls, 300 tokens)  Est. $0.000075\n  claude-sonnet-4-6  (1 call, 300 tokens)  Est. $0.000025',
   },
   unpriced: {
     args: [
@@ -88,14 +94,16 @@ const COST: Readonly<Record<string, Fixture>> = {
       [row({ model: 'gpt-5.4-pro', callCount: 2, unpricedCalls: 2 })],
       { coverage: COMPLETE },
     ],
-    was: 'Session cost: $0.0000 known; price unknown for 2 calls\n  $0.0000 known; price unknown for 2 calls    0%  gpt-5.4-pro  (2 calls, 300 tok)  — price unknown for 2 of 2 calls',
+    expected:
+      '300 tokens · price unknown\n100 net input · 200 output · 0 cache read · 0 cache write\nCheck your provider for remaining usage and billing.\n  gpt-5.4-pro  (2 calls, 300 tokens)  price unknown',
   },
   partlyUnpriced: {
     args: [
       500,
       [row({ model: 'gpt-5.4-pro', costMicrocents: 500, callCount: 5, unpricedCalls: 2 })],
     ],
-    was: 'Session cost: $0.0000 known; usage unverified; price unknown for 2 calls\n  $0.0000 known; usage unverified; price unknown for 2 calls  100%  gpt-5.4-pro  (5 calls, 300 tok)  — price unknown for 2 of 5 calls',
+    expected:
+      '300 known tokens · incomplete · usage unverified · Est. $0.000005 recorded · 3 of 5 calls fully priced · price unknown for 2\n100 net input · 200 output · 0 cache read · 0 cache write\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.\n  gpt-5.4-pro  (5 calls, 300 known tokens · incomplete · usage unverified)  Est. $0.000005 recorded · 3 of 5 calls fully priced · price unknown for 2',
   },
   legacy: {
     args: [
@@ -112,7 +120,8 @@ const COST: Readonly<Record<string, Fixture>> = {
       ],
       { coverage: COMPLETE },
     ],
-    was: 'Session cost: $0.0000\n  $0.0000  100%  before per-model attribution — breakdown unavailable (this spend predates it)',
+    expected:
+      'Usage unavailable · Est. $0.000042 recorded · breakdown incomplete\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.\n  Est. $0.000042  before per-model attribution — breakdown unavailable (this spend predates it)',
   },
   legacyBeside: {
     args: [
@@ -130,7 +139,8 @@ const COST: Readonly<Record<string, Fixture>> = {
       ],
       { coverage: COMPLETE },
     ],
-    was: 'Session cost: $0.0001\n  $0.0001   60%  claude-opus-4-8  (3 calls, 300 tok)\n  $0.0000   40%  before per-model attribution — breakdown unavailable (this spend predates it)',
+    expected:
+      '300 known tokens · incomplete · Est. $0.0001 recorded · breakdown incomplete\n100 net input · 200 output · 0 cache read · 0 cache write\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.\n  claude-opus-4-8  (3 calls, 300 tokens)  Est. $0.00006\n  Est. $0.00004  before per-model attribution — breakdown unavailable (this spend predates it)',
   },
   sentinelNamed: {
     args: [
@@ -138,23 +148,28 @@ const COST: Readonly<Record<string, Fixture>> = {
       [row({ model: LEGACY_COST_SENTINEL, isLegacy: false, costMicrocents: 3000, callCount: 4 })],
       { coverage: COMPLETE },
     ],
-    was: 'Session cost: $0.0000\n  $0.0000  100%  (pre-2.6.C)  (4 calls, 300 tok)',
+    expected:
+      '300 tokens · Est. $0.00003\n100 net input · 200 output · 0 cache read · 0 cache write\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.\n  (pre-2.6.C)  (4 calls, 300 tokens)  Est. $0.00003',
   },
   escape: {
     args: [100, [row({ model: `evil\u001b[31m`, costMicrocents: 100 })]],
-    was: 'Session cost: $0.0000 known; usage unverified\n  $0.0000 known; usage unverified  100%  evil  (1 call, 300 tok)',
+    expected:
+      '300 known tokens · incomplete · usage unverified · Est. $0.000001 recorded\n100 net input · 200 output · 0 cache read · 0 cache write\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.\n  evil  (1 call, 300 known tokens · incomplete · usage unverified)  Est. $0.000001 recorded',
   },
   released: {
     args: [500, [], { released: 1_200 }],
-    was: 'Session cost: $0.0000 known; usage unverified\nReleased ~$0.000012 of estimated-but-unconfirmed spend back to the cap.',
+    expected:
+      'Usage unavailable · usage unverified · Est. $0.000005 recorded · breakdown incomplete\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.\nReleased ~$0.000012 of estimated-but-unconfirmed spend back to the cap.',
   },
   releasedZero: {
     args: [500, [], { released: 0 }],
-    was: 'Session cost: $0.0000 known; usage unverified',
+    expected:
+      'Usage unavailable · usage unverified · Est. $0.000005 recorded · breakdown incomplete\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.',
   },
   broken: {
     args: [500, [], { durabilityBroken: true }],
-    was: 'Session cost: $0.0000 known; usage unverified\nwarning: a conservative commitment could not be written durably — the cap still holds in this session, but a resume would not see it. Use /cost --release to clear it deliberately.',
+    expected:
+      'Usage unavailable · usage unverified · Est. $0.000005 recorded · breakdown incomplete\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.\nwarning: a conservative commitment could not be written durably — the cap still holds in this session, but a resume would not see it. Use /cost --release to clear it deliberately.',
   },
   usageOnly: {
     args: [
@@ -171,7 +186,8 @@ const COST: Readonly<Record<string, Fixture>> = {
         ],
       },
     ],
-    was: 'Session cost: $0.0000\n  usage-only-model — $0.0000 known; 1 usage pending; usage unknown for 2 calls\n  $0.0000  100%  a-model  (1 call, 300 tok)',
+    expected:
+      '300 tokens · Est. $0.000005\n100 net input · 200 output · 0 cache read · 0 cache write\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.\n  usage-only-model — Usage unavailable · 1 usage pending · usage unknown for 2 calls\n  a-model  (1 call, 300 tokens)  Est. $0.000005',
   },
   everything: {
     args: [
@@ -204,7 +220,8 @@ const COST: Readonly<Record<string, Fixture>> = {
         ],
       },
     ],
-    was: 'Session cost: $0.0001 known; usage unverified; 1 usage pending; usage unknown for 2 calls; price unknown for 1 call\nReleased ~$0.00003 of estimated-but-unconfirmed spend back to the cap.\nwarning: a conservative commitment could not be written durably — the cap still holds in this session, but a resume would not see it. Use /cost --release to clear it deliberately.\n  only-usage — $0.0000\n  $0.0001 known; price unknown for 1 call   60%  claude-opus-4-8  (3 calls, 300 tok)  — price unknown for 1 of 3 calls  — ~$0.0000045 estimated, possibly billed\n  $0.0000 known; usage unverified; 1 usage pending; usage unknown for 2 calls    0%  zz  (no completed call)  — ~$0.0000007 estimated, possibly billed\n  $0.0000 known; usage unverified; 1 usage pending; usage unknown for 2 calls   40%  before per-model attribution — breakdown unavailable (this spend predates it)',
+    expected:
+      '300 known tokens · incomplete · usage unverified · 1 usage pending · usage unknown for 2 calls · Est. $0.0001 recorded · breakdown incomplete · price unknown for 1 call\n100 net input · 200 output · 0 cache read · 0 cache write\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.\nReleased ~$0.00003 of estimated-but-unconfirmed spend back to the cap.\nwarning: a conservative commitment could not be written durably — the cap still holds in this session, but a resume would not see it. Use /cost --release to clear it deliberately.\n  only-usage — No recorded usage\n  claude-opus-4-8  (3 calls, 300 tokens)  Est. $0.00006 recorded · 2 of 3 calls fully priced · price unknown for 1  — ~$0.0000045 estimated, possibly billed\n  zz  (no completed call)  — ~$0.0000007 estimated, possibly billed\n  Est. $0.00004  before per-model attribution — breakdown unavailable (this spend predates it)',
   },
 };
 
@@ -212,7 +229,7 @@ describe('costNotice preserves the money and coverage lines when it adds cache u
   it.each(Object.entries(COST))('%s', (_name, fixture) => {
     const totalIncludesUsage = fixture.args[1].some((row) => !row.isLegacy && row.callCount > 0);
     const suffix = totalIncludesUsage ? '\nCache: no cache tokens recorded' : '';
-    expect(costNotice(...fixture.args)).toBe(fixture.was + suffix);
+    expect(costNotice(...fixture.args)).toBe(fixture.expected + suffix);
   });
 });
 
@@ -231,7 +248,7 @@ describe('the parts of the notice', () => {
           ),
         ),
       ];
-      expect(lines.join('\n')).toBe(fixture.was);
+      expect(lines.join('\n')).toBe(fixture.expected);
     },
   );
 
@@ -243,7 +260,7 @@ describe('the parts of the notice', () => {
     expect(parts.total).not.toContain('\u001b');
     // A usage-only model is a note with the same field.
     const only = costParts(0, [], { models: [{ model: 'only\u001b[31m', coverage: COMPLETE }] });
-    expect(only.notes[0]?.model).toBe('only\u001b[31m');
+    expect(only.notes.find((note) => note.model !== undefined)?.model).toBe('only\u001b[31m');
   });
 
   it('a legacy row, a released note and the durability warning carry no model', () => {
@@ -253,7 +270,7 @@ describe('the parts of the notice', () => {
       { released: 100, durabilityBroken: true },
     );
     expect(legacy.rows[0]?.model).toBeUndefined();
-    expect(legacy.notes.map((note) => note.model)).toEqual([undefined, undefined]);
+    expect(legacy.notes.every((note) => note.model === undefined)).toBe(true);
   });
 });
 
@@ -293,4 +310,30 @@ describe('catalogNotice is exactly what it was before the split', () => {
   it('the no-project line is one constant, path-free', () => {
     expect(NO_PROJECT_NOTICE).toBe('No .relavium/ project found from the current directory.');
   });
+});
+
+it('separates the live chat cap from per-worker limits and exact money policies', () => {
+  const report = costNotice(0, [row({ model: 'unpriced', unpricedCalls: 1 })], {
+    coverage: COMPLETE,
+    budget: { kind: 'available', used: 200, cap: 1500 },
+    activeBudgets: {
+      chatCost: 1,
+      warnOnly: true,
+      strict: false,
+      worker: { tokens: 4000, cost: 0 },
+    },
+  });
+  expect(report).toContain('300 tokens · price unknown');
+  expect(report).toContain('Chat token budget · 200 of 1,500 tokens used');
+  expect(report).toContain('Worker token budget · 4,000 per worker · before each follow-up');
+  expect(report).toContain('Chat cost budget · $0.00000001 · warn only');
+  expect(report).toContain('Worker cost budget · Off');
+  const strict = costNotice(0, [], {
+    coverage: COMPLETE,
+    budget: { kind: 'off' },
+    activeBudgets: { chatCost: 0, warnOnly: true, strict: true },
+  });
+  expect(strict).toContain('Chat cost budget · Off · strict pricing');
+  expect(strict).not.toContain('warn only');
+  expect(strict).not.toContain('Worker');
 });

@@ -1,3 +1,4 @@
+import type { SurfaceDisplay } from '../surface-display.js';
 import type { RunRenderer } from '../renderer.js';
 import { createRunStore, type RunStore, type RunStoreController } from './run-store.js';
 import { FRAME_MS } from './tui-constants.js';
@@ -29,6 +30,7 @@ export interface RunViewFeed {
 export interface RunViewFeedOptions {
   /** Colour on the live output (`false` under `--no-color`); read when a leg starts, so a late decision still applies. */
   readonly color: () => boolean;
+  readonly display?: SurfaceDisplay;
   /** The frame loop's timer; a test injects its own. Default `setInterval` with an unreferenced handle. */
   readonly everyFrame?: ((tick: () => void) => () => void) | undefined;
   /**
@@ -52,7 +54,14 @@ export function createRunViewFeed(options: RunViewFeedOptions): RunViewFeed {
   return {
     renderer: ({ runId }) => {
       current?.stop();
-      const store = createRunStore(options.color());
+      const color = options.color();
+      const store = createRunStore(color, {
+        plainGlyphs: options.display?.snapshot().plainGlyphs ?? !color,
+        animate: () => {
+          const display = options.display?.snapshot();
+          return display?.mode === 'alt' && !display.reduceMotion;
+        },
+      });
       let stop: () => void = () => undefined;
       let sealed = false;
       const halt = (): void => {

@@ -1,6 +1,6 @@
 # MVP-12 unit 10.7 · Name a chat and find it again
 
-> Planned · 2026-12-17 · MVP-A43 · Phase 2.6.E/G/Q · [Phase](../mvp-12.md) · [Saved chats](chat-history.md) · [Usage](usage-and-budgets.md) · [Q30–Q33](verification.md#repeatable-integration-journeys)
+> [Development results](results.md#diagnostics-and-chat-titles) · Plan · 2026-12-17 · MVP-A43 · Phase 2.6.E/G/Q · [Phase](../mvp-12.md) · [Saved chats](chat-history.md) · [Usage](usage-and-budgets.md) · [Q30–Q33](verification.md#repeatable-integration-journeys)
 
 Two chats begin with the same long introduction. One concerns a login
 timeout and the other a failed import. Use the known reference for the
@@ -14,14 +14,14 @@ survives.
 
 Both stages belong to MVP-12 under [D106](../../current.md#wave-gating-decisions).
 The maintainer added user editing and optional generation on 2026-12-17.
-The technical choices below are proposed. Neither stage has shipped.
+The amended designs are accepted for implementation. Neither stage has shipped.
 The [review register](findings.md#chat-title-review) assigns twelve
 findings to this plan and to Q30–Q33. Keep them open until verified.
 
 | Stage | Start and dependency | Exit |
 |---|---|---|
-| 10.7a · Local names | Reproduce in unit 0. Settle [ADR-0243](../../../decisions/0243-keep-chat-names-separate-from-workflow-identity.md) before the storage change. Integrate the [field editor](visual-system.md), [draft guard](transcript.md#2a-stop-discard-and-leave), [Resume picker](chat-history.md) and [export review](entry-and-discovery.md). | Manual edits and safe names work without a model. Pass Q30–31 before enabling 10.7b. |
-| 10.7b · Model titles | Settle [ADR-0244](../../../decisions/0244-generate-chat-titles-on-the-selected-connection.md). Require 10.7a, [unit 6](reviews-and-questions.md), [10.2](management.md) and [10.4a–b](usage-and-budgets.md). Verify applicable spending checks before sending. | Pass Q32–33 with actual host wiring, a controlled provider, a disabled path and a race against a manual edit. |
+| 10.7a · Local names | Reproduce in unit 0. Apply [ADR-0243](../../../decisions/0243-keep-chat-names-separate-from-workflow-identity.md) before the storage change. Integrate the [field editor](visual-system.md), [draft guard](transcript.md#2a-stop-discard-and-leave), [Resume picker](chat-history.md) and [export review](entry-and-discovery.md). | Manual edits and safe names work without a model. Pass Q30–31 before enabling 10.7b. |
+| 10.7b · Model titles | Apply [ADR-0244](../../../decisions/0244-generate-chat-titles-on-the-selected-connection.md). Require 10.7a, [unit 6](reviews-and-questions.md), [10.2](management.md) and [10.4a–b](usage-and-budgets.md). Verify applicable spending checks before sending. | Pass Q32–33 with actual host wiring, a controlled provider, a disabled path and a race against a manual edit. |
 
 Unit 5.4 navigation does not depend on naming. Neither stage needs selective
 deletion or a new token policy to start. Recheck with 10.5 and 10.4c when

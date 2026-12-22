@@ -27,6 +27,8 @@ export interface KnownFailure {
 
 /** What every host's entry says, whatever the host. */
 export interface SurfaceBase {
+  /** A single, separate write to native history before opening this view. */
+  readonly inlineAnnouncement?: RegExp | undefined;
   /** `<host>.<name>`, matching a row of `PRODUCT_SURFACES`. */
   readonly id: string;
   readonly title: string;
@@ -51,9 +53,13 @@ export interface SurfaceBase {
    * so this is the property that names it. Absent for a surface whose legend is not one fixed row.
    */
   readonly legendRow?: string | readonly string[] | undefined;
+  /** Only host labels change form. Report values and other content are literal in both variants. */
+  readonly plain?:
+    | ((columns: number) => Partial<Pick<SurfaceBase, 'landmark' | 'selectedRow' | 'legendRow'>>)
+    | undefined;
   /**
-   * What the surface does below the floor (60×20): a pattern its below-floor text matches (the default is the Home's "too small" notice and
-   * the sheets' "enlarge the terminal"), or `'renders'` for a surface that draws normally there and keeps every property, exit key included.
+   * What the surface does below the floor (60×20): a pattern its below-floor text matches (the default is the shared resize
+   * instruction), or `'renders'` for a surface that draws normally there and keeps every property, exit key included.
    */
   readonly belowFloor?: RegExp | 'renders' | undefined;
   /** The cells to mount in, when it is not all of them (a surface that exists in one renderer only). Absent ⇒ every cell. */
@@ -107,4 +113,4 @@ export const knownFailuresOf = (entry: SurfaceBase): readonly KnownFailure[] => 
 };
 
 /** The notice a surface is expected to show below the floor unless it says otherwise. */
-export const DEFAULT_BELOW_FLOOR = /too small|nlarge the terminal/iu;
+export const DEFAULT_BELOW_FLOOR = /Enlarge to 80x24/u;

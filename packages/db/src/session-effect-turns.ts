@@ -1,5 +1,5 @@
 /** ADR-0098: durable session effect identity, separate from the reconstructed max_turns counter. */
-import { RelaviumError } from '@relavium/shared';
+import { RelaviumError, SessionDerivativeSchema } from '@relavium/shared';
 
 import { and, eq, gte, inArray, lt, or } from 'drizzle-orm';
 
@@ -43,6 +43,12 @@ function completedAssistant(contentParts: string | null, content: string | null)
     }
     if (part.type === 'tool_call') return false;
     if (part.type === 'text') text = true;
+    if (part.type === 'session_derivative') {
+      const parsed = SessionDerivativeSchema.safeParse(part);
+      if (!parsed.success || parsed.data.purpose !== 'answer' || values.length !== 1)
+        throw new SessionEffectTurnError('history_invalid');
+      text = true;
+    }
   }
   return text;
 }

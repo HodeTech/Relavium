@@ -48,6 +48,11 @@ describe('a native card the screen cannot hold: the landing root is one row (HA0
       );
       try {
         await m.settle();
+        if (renderer === 'alt') {
+          const notice = lastFrameRows(m.raw());
+          expect(notice[0]).toContain('Enlarge to 80x24');
+          expect(notice.length).toBeLessThan(19);
+        }
         const channel = m.channel;
         if (channel === undefined) throw new Error('no native channel');
         channel.flow.begin();
@@ -56,10 +61,44 @@ describe('a native card the screen cannot hold: the landing root is one row (HA0
         await m.settle();
         const rows = lastFrameRows(m.raw());
         expect(rows).toHaveLength(1);
-        expect(rows[0]).toContain('Terminal too small');
+        expect(rows[0]).toContain('Enlarge to 80x24');
       } finally {
         m.unmount();
       }
     },
   );
+});
+
+it('does not erase terminal scrollback when crossing the Home width floor and returning', async () => {
+  let size = { cols: 80, rows: 24 };
+  let resize = () => {};
+  const m = mountHome(
+    { renderer: 'alt', color: false, size },
+    {
+      getSize: () => size,
+      subscribeResize: (cb) => {
+        resize = cb;
+        return () => {};
+      },
+    },
+  );
+  try {
+    await m.settle();
+    const offset = m.raw().length;
+    for (const rows of [24, 23, 21, 15, 12]) {
+      size = { cols: 70, rows };
+      m.resize(size.cols, size.rows);
+      resize();
+      await m.settle();
+      expect(m.frame().join(' ')).toContain('Enlarge to 80x24');
+    }
+    size = { cols: 80, rows: 24 };
+    m.resize(size.cols, size.rows);
+    resize();
+    await m.settle();
+    expect(m.frame().join(' ')).not.toContain('Enlarge');
+    expect(m.raw().slice(offset)).not.toContain('\u001b[3J');
+  } finally {
+    m.unmount();
+  }
 });

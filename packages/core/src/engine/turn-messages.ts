@@ -34,6 +34,8 @@ export interface RequestMessageDecoration {
 }
 
 export interface SessionRequestProjection extends RequestMessageDecoration {
+  /** Project only selected slots, before receipt decoration and same-role folding. */
+  readonly project?: (message: LlmMessage) => LlmMessage;
   readonly memory?: Readonly<Memory>;
   readonly completedTurnSpans: readonly CompletedTurnSpan[];
   /** Explicitly pending, never inferred from a trailing user-role message. */
@@ -81,10 +83,12 @@ export function buildTurnMessages(
   } else if (memory?.type === 'window') {
     selectedSpans = spans.slice(-memory.window_size);
     selected = [
-      ...selectedSpans.flatMap((span) => withReceiptBlocks(messages, [span], span.start, span.end)),
+      ...selectedSpans.flatMap((span) =>
+        withReceiptBlocks(messages, [span], span.start, span.end, projection?.project),
+      ),
       ...pending,
     ];
-  } else selected = withReceiptBlocks(messages, spans, 0, messages.length);
+  } else selected = withReceiptBlocks(messages, spans, 0, messages.length, projection?.project);
   const allowedSummary = memory?.type === 'none' || memory?.type === 'window' ? undefined : summary;
   const notice = renderReceiptNotice(selectedSpans.map((span) => span.receipts));
   const decoration = projection?.decorate?.(selected) ?? projection;
@@ -137,13 +141,15 @@ function withReceiptBlocks(
   spans: readonly CompletedTurnSpan[],
   from: number,
   to: number,
+  project?: (message: LlmMessage) => LlmMessage,
 ): LlmMessage[] {
   const blocks = new Map<number, string>();
   for (const span of spans) {
     const block = renderTurnBlock(span);
     if (block !== undefined) blocks.set(span.start, block);
   }
-  return messages.slice(from, to).map((message, offset) => {
+  return messages.slice(from, to).map((slot, offset) => {
+    const message = project?.(slot) ?? slot;
     const block = blocks.get(from + offset);
     return block === undefined
       ? message

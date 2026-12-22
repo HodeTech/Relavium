@@ -113,7 +113,7 @@ describe.each(['home', 'standalone'] as const)('mounted searchable picker in %s'
           if (surface === 'home') expect(controller.getSnapshot().session?.store).toBe(store);
           output.columns = 40;
           output.emit('resize');
-          await vi.waitFor(() => expect(output.frames.join('')).toContain('Terminal too small'));
+          await vi.waitFor(() => expect(output.frames.join('')).toContain('Enlarge to 80x24'));
           input.push('\r');
           await new Promise<void>((resolve) => setTimeout(resolve, 30));
           expect(channel.ui.getSnapshot().kind).toBe('picker');

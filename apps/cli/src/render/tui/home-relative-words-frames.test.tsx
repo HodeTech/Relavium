@@ -111,25 +111,25 @@ const hintOf = (home: HomeMount): string =>
   home
     .text()
     .split('\n')
-    .find((row) => row.includes('[Ctrl+C] exit')) ?? '';
+    .find((row) => row.includes('[Ctrl+C] exit') || row.includes('[Ctrl+C] review draft')) ?? '';
 
 describe('page 1: a deadline in the head counts down with no key', () => {
   it('`expires in 5m` becomes `expires in 4m` and then `expired`, the Home repainting itself', async () => {
     const { home, time } = landing(gated());
     await home.settle();
-    expect(hintOf(home)).toContain('↓ release-notes needs approval · expires in 5m');
+    expect(hintOf(home)).toContain('Down release-notes needs approval | expires in 5m');
     expect(time.pending(), 'the repaint timer is armed').toBeGreaterThan(0);
 
     // a minute and a half later (three ticks): the deadline is 3m30s away
     time.advance(RELATIVE_WORDS_REPAINT_MS * 3);
     await home.until(() => hintOf(home).includes('expires in 3m'));
-    expect(hintOf(home)).toContain('↓ release-notes needs approval · expires in 3m');
+    expect(hintOf(home)).toContain('Down release-notes needs approval | expires in 3m');
     expect(hintOf(home)).not.toContain('expires in 5m');
 
     // past the deadline (11 more ticks, to 5m): the head says so, with no key and no read
     time.advance(RELATIVE_WORDS_REPAINT_MS * 11);
     await home.until(() => hintOf(home).includes('expired'));
-    expect(hintOf(home)).toContain('↓ release-notes needs approval · expired');
+    expect(hintOf(home)).toContain('Down release-notes needs approval | expired');
     expect(hintOf(home)).not.toContain('expires in');
   });
 
@@ -162,10 +162,10 @@ describe('page 2: how long a run has waited moves with the clock', () => {
         .text()
         .split('\n')
         .find((line) => line.includes('release-notes')) ?? '';
-    expect(row()).toContain('approval · waiting 2h · p1000000');
+    expect(row()).toContain('approval | waiting 2h | p1000000');
     time.advance(HOUR + RELATIVE_WORDS_REPAINT_MS);
     await home.until(() => row().includes('waiting 3h'));
-    expect(row()).toContain('approval · waiting 3h · p1000000');
+    expect(row()).toContain('approval | waiting 3h | p1000000');
   });
 
   it('a row with a deadline counts it down in its slot (`expires in 5m` then `expires in 4m`)', async () => {
@@ -178,9 +178,9 @@ describe('page 2: how long a run has waited moves with the clock', () => {
         .text()
         .split('\n')
         .find((line) => line.includes('release-notes')) ?? '';
-    expect(row()).toContain('approval · expires in 5m · p1000000');
+    expect(row()).toContain('approval | expires in 5m | p1000000');
     time.advance(MINUTE + RELATIVE_WORDS_REPAINT_MS);
     await home.until(() => row().includes('expires in 3m'));
-    expect(row()).toContain('approval · expires in 3m · p1000000');
+    expect(row()).toContain('approval | expires in 3m | p1000000');
   });
 });

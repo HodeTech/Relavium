@@ -334,6 +334,7 @@ export const GlobalConfigSchema = z
       .object({
         prompt_cache: z.enum(['auto', 'off']).optional(),
         confinement: z.enum(['auto', 'off']).optional(),
+        command_isolation: z.enum(['standard', 'protected', 'isolated']).optional(),
         node_test_confinement: z.boolean().optional(),
         prompt_cache_ttl: z.enum(['5m', '1h']).optional(),
         auto_compact: z.boolean().optional(),
@@ -376,7 +377,10 @@ export const GlobalConfigSchema = z
         // Home does not open it by itself again (`/providers` and the keyless `Enter` still open it at any time). Written only by its own
         // closed setter (`prepareFirstRunSetupSkipped`); it records the skip, never anything the person typed.
         first_run_setup_skipped: z.boolean().optional(),
+        // The historical theme string never opted an operator into a palette.
         theme: z.string().optional(),
+        terminal_palette_v1: z.enum(['terminal', 'pastel-dark', 'pastel-light']).optional(),
+        reduce_motion: z.boolean().optional(),
         // The GLOBAL default reasoning-effort tier (ADR-0066 §6) — the effort counterpart of `default_model`, the
         // write target of the `/models` picker's effort sub-step. Resolved BELOW project/workspace
         // `[chat].reasoning_effort` (config-spec.md), so a project override still wins; absent ⇒ the provider default.

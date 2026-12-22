@@ -11,7 +11,7 @@ import { captureIo, OwnedTtyInput, OwnedTtyOutput } from '../test-support.js';
 import { chatCommand, chatResumeCommand, drivePlain } from './chat.js';
 
 /**
- * The stand-alone resume picker's "All directories" scope names each session's directory as the rest of the CLI does ([ADR-0145](../../../../docs/decisions/0145-the-cli-has-one-surface-language.md)
+ * The stand-alone resume picker's "All folders" scope names each session's directory as the rest of the CLI does ([ADR-0145](../../../../docs/decisions/0145-the-cli-has-one-surface-language.md)
  * §8): the project in words, one inside it from the project, one outside both whole. The picker's own tests hand it roots; this drives the real
  * `chatResumeCommand` and reads the screen, because the wire from the handler to the picker (`paths`) is the part a unit test of the picker cannot prove.
  */
@@ -45,6 +45,10 @@ it('the picker `chat resume` opens names each directory from the project, and wh
     verbosity: 'normal' as const,
   };
   const stdin = new OwnedTtyInput();
+  // The handle-free fixture never connects. Repeated Ink mounts should not queue
+  // Socket ref/unref callbacks waiting for a connection that does not exist.
+  vi.spyOn(stdin, 'ref').mockReturnThis();
+  vi.spyOn(stdin, 'unref').mockReturnThis();
   const stdout = new OwnedTtyOutput();
   const stderr = new OwnedTtyOutput();
   stdout.columns = 80;
@@ -81,6 +85,10 @@ it('the picker `chat resume` opens names each directory from the project, and wh
         updatedAt: new Date(Date.parse(seeded.updatedAt) + (index + 1) * 1000).toISOString(),
       });
     });
+    const load = vi.spyOn(store, 'loadFull').mockReturnValueOnce(undefined);
+    const history = vi.spyOn(store, 'loadUserDisplayTexts').mockImplementationOnce(() => {
+      throw new Error('private display read failed');
+    });
     const running = chatResumeCommand(
       { sessionId: undefined },
       {
@@ -104,18 +112,49 @@ it('the picker `chat resume` opens names each directory from the project, and wh
       },
     );
     await vi.waitFor(() => expect(stdout.frames.join('')).toContain('Resume a session'));
-    stdin.push('\t'); // This directory -> All directories
+    stdin.push('\t'); // This folder -> All folders
     await vi.waitFor(() => expect(stdout.frames.join('')).toContain('elsewhere-directory'), {
       timeout: 30_000,
       interval: 20,
     });
     const screen = stdout.frames.join('');
-    expect(screen).toContain('All directories');
+    expect(screen).toContain('All folders');
     expect(screen, 'the project itself, in words').toContain('. (project root)');
     expect(screen, 'inside the project, from the project').toContain('packages/app');
     expect(screen, 'outside both, whole').toContain('/opt/shared/elsewhere-directory');
     // The absolute path of the project is never what a row says (it is what the picker drew before it was given the roots).
     expect(screen).not.toContain(join(cwd, 'packages'));
+    expect(screen).toContain('Open Home in that folder');
+    stdin.push('\r');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    stdin.push('\t');
+    await vi.waitFor(() =>
+      expect(stdout.frames.join('').slice(screen.length)).toContain('This folder'),
+    );
+    expect(load).not.toHaveBeenCalled();
+    // A different process removes the row between affirmative re-read and restore.
+    stdin.push('\r');
+    await vi.waitFor(() => expect(stdout.frames.join('')).toContain('Saved chat changed'));
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(history).not.toHaveBeenCalled();
+    stdin.push('\r'); // A repeat must not activate a reopened picker.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(load).toHaveBeenCalledTimes(1);
+    stdin.push('\x1b[13;1:1u');
+    await vi.waitFor(() => expect(stdout.frames.join('')).toContain('Retry reading history'));
+    stdin.push('\r'); // Return to the picker, no automatic restore.
+    await vi.waitFor(() => expect(stdout.frames.join('')).toContain('Restore cancelled'));
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(history).toHaveBeenCalledOnce();
+    // A fresh activation rechecks again after the asynchronous history handoff.
+    vi.spyOn(store, 'loadSession').mockReturnValueOnce(undefined);
+    stdin.push('\x1b[13;1:1u');
+    await vi.waitFor(() =>
+      expect(stdout.frames.join('')).toContain('Saved chat changed. Choose again.'),
+    );
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(history).toHaveBeenCalledTimes(2);
+    expect(stdout.frames.join('')).not.toContain('private display read failed');
     stdin.push('\x1b');
     await running;
   } finally {

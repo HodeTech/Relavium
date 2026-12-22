@@ -84,8 +84,8 @@ it.each([4096, 4097, 10_000])(
         models: breakdown.models,
       });
       const notice = costNotice(breakdown.totalCostMicrocents, breakdown.rows, breakdown);
-      expect(notice).toContain('Session cost: $1.0000 known; usage unverified');
-      expect(notice).toContain('(1 call, 5 tok)');
+      expect(notice).toContain('usage unverified · Est. $1.0000 recorded');
+      expect(notice).toContain('(1 call, 5 known tokens · incomplete · usage unverified)');
       expect(notice).not.toContain('breakdown unavailable');
       expect(notice).not.toContain('$0.0000');
       if (length > 4096) {
@@ -119,7 +119,7 @@ it('a migrated legacy aggregate stays unavailable without inventing a zero-cost 
     expect(createSessionUsageStore(client.db).loadCoverage('legacy')?.models).toEqual([]);
     const notice = costNotice(breakdown.totalCostMicrocents, breakdown.rows, breakdown);
     expect(notice).toContain('before per-model attribution — breakdown unavailable');
-    expect(notice).toContain('Session cost: $1.0000 known; usage unverified');
+    expect(notice).toContain('usage unverified · Est. $1.0000 recorded');
     expect(notice).not.toContain(LEGACY_COST_SENTINEL);
     expect(notice).not.toContain('$0.0000');
   } finally {
@@ -151,7 +151,7 @@ it('an attributable historical money row remains a model without a coverage row'
       },
     ]);
     const notice = costNotice(breakdown.totalCostMicrocents, breakdown.rows, breakdown);
-    expect(notice).toContain('(1 call, 5 tok)');
+    expect(notice).toContain('(1 call, 5 known tokens · incomplete · usage unverified)');
     expect(notice).toContain('breakdown unavailable');
     expect(notice).not.toContain('$0.0000');
     expect(breakdown.totalCostMicrocents).toBe(300_000_000);
@@ -216,7 +216,7 @@ it.each(['complete', 'unknown'] as const)(
       expect(notice.match(/breakdown unavailable/g)).toHaveLength(1);
       expect(notice.match(/\(pre-2\.6\.C\)/g)).toHaveLength(1);
       if (kind === 'complete') {
-        expect(notice).toContain('(1 call, 5 tok)');
+        expect(notice).toContain('(1 call, 5 known tokens · incomplete · usage unverified)');
         expect(notice).not.toContain('$0.0000');
         expect(breakdown.totalCostMicrocents).toBe(300_000_000);
       } else {

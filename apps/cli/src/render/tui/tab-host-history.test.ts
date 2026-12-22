@@ -948,7 +948,7 @@ describe('the 80×24 budget', () => {
     expect(lines.length).toBeLessThanOrEqual(TAB_HOST_ROWS);
     expect(lines.at(-1)?.kind).toBe('legend');
     const small = tabHostLines(r.state, { columns: 79, terminalRows: 23 }).map((l) => l.text);
-    expect(small.join('\n')).toContain('Enlarge the terminal');
+    expect(small.join('\n')).toContain('Enlarge to 80x24');
   });
 });
 
@@ -1154,4 +1154,22 @@ describe('the node table of a run detail is a table: its cells line up from row 
       build.indexOf('↑'),
     );
   });
+});
+
+it('keeps focus on a newly pinned run that is no longer in the ordinary page', () => {
+  const run = summary(2, 'cancelled');
+  const store = new Set<string>();
+  const r = rig({ pinStore: store });
+  r.press('', DOWN);
+  r.press('', DOWN);
+  const read = r.port.read;
+  vi.spyOn(r.port, 'read').mockImplementation((query) => ({
+    ...read(query),
+    pinned: rowsOf([run], store),
+    rows: rowsOf([summary(0, 'completed'), summary(1, 'failed')]),
+  }));
+  r.press('p');
+  expect(store.has(run.id)).toBe(true);
+  expect(r.state.history?.focus).toBe('pin:' + run.id);
+  expect(r.cursor()).toBe(0);
 });

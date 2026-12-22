@@ -7,6 +7,7 @@
 import './force-color.js';
 
 import type { DOMElement } from 'ink';
+import { ScreenEmulator } from './surface-matrix/terminal.js';
 import { cleanup, render } from 'ink-testing-library';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,6 +21,7 @@ import {
   type RunCardState,
 } from './run-card-model.js';
 import { RunCardView } from './run-card-view.js';
+import { terminalColumns } from './terminal-wrap.test-support.js';
 import { GLYPH_ROLES, GLYPHS, glyphOf } from './glyphs.js';
 
 afterEach(cleanup);
@@ -54,6 +56,7 @@ function snapshot(over: Partial<RunCardSnapshot> = {}): RunCardSnapshot {
 }
 
 interface ViewOptions {
+  readonly locked?: boolean;
   readonly snapshot?: RunCardSnapshot;
   readonly columns?: number;
   readonly rows?: number;
@@ -70,6 +73,7 @@ function rawView(options: ViewOptions = {}) {
       rows={options.rows ?? 24}
       nowMs={options.nowMs ?? 0}
       color={options.color ?? false}
+      locked={options.locked}
       onFrame={options.onFrame}
     />,
   );
@@ -92,6 +96,25 @@ const linesOf = (frame: string | undefined): string[] => (frame ?? '').split('\n
 const TITLE = 1;
 
 describe('at 80×24', () => {
+  it.each([true, false])('checks the actual key, verb and wait cells with colour %s', (color) => {
+    for (const locked of [true, false]) {
+      const screen = new ScreenEmulator();
+      screen.feed(rawView({ color, locked }).lastFrame() ?? '');
+      const label = '[Ctrl+Y] Approve' + (locked ? ' (wait)' : '');
+      const index = screen.lines().findIndex((line) => line.includes(label));
+      expect(index).toBeGreaterThanOrEqual(0);
+      const from = screen.lines()[index]?.indexOf(label) ?? -1;
+      const cells = screen.cells()[index]?.slice(from, from + label.length) ?? [];
+      expect(cells).toHaveLength(label.length);
+      for (const [position, cell] of cells.entries()) {
+        const key = position < '[Ctrl+Y]'.length;
+        expect(cell.style.dim).toBe(false);
+        expect(cell.style.bold).toBe(key);
+        expect(cell.style.fg).toBe(color && key ? (locked ? '33' : '32') : undefined);
+      }
+    }
+  });
+
   it('shows the title, the author`s message behind the gutter, the gate`s facts and the keys it accepts', () => {
     const { lastFrame } = view({
       snapshot: snapshot({ gates: [gate('a', { message: 'Ship build 42 to production?' })] }),
@@ -100,11 +123,11 @@ describe('at 80×24', () => {
     expect(lines[0], 'the sheet’s heavy rule, `=` without colour').toMatch(
       /^== Waiting for you =+$/u,
     );
-    expect(lines[TITLE]).toBe('|| waiting for you  ·  run run-0001');
+    expect(lines[TITLE]).toBe('|| waiting for you  |  run run-0001');
     expect(lines).toContain(`${RUN_CARD_GUTTER}Ship build 42 to production?`);
-    expect(lines).toContain('node node-a · approval gate');
+    expect(lines).toContain('node node-a | approval gate');
     expect(lines).toContain('Rejecting does not stop the run: the workflow routes on a rejection.');
-    expect(lines.at(-1)).toBe('[Ctrl+Y] Approve · [Ctrl+N] Reject · Esc leaves it pending');
+    expect(lines.at(-1)).toBe('[Ctrl+Y] Approve | [Ctrl+N] Reject | Esc leaves it pending');
   });
 
   it('lists several gates with a cursor on the one an answer applies to', () => {
@@ -112,12 +135,12 @@ describe('at 80×24', () => {
       snapshot: snapshot({ gates: [gate('a'), gate('b'), gate('c')], cursor: 1 }),
     });
     const frame = lastFrame() ?? '';
-    expect(linesOf(frame)[TITLE]).toBe('|| waiting for you  ·  gate 2 of 3  ·  run run-0001');
-    expect(frame).toContain('> b · approval · node node-b');
-    expect(frame).toContain('  a · approval · node node-a');
-    expect(frame).toContain('  c · approval · node node-c');
+    expect(linesOf(frame)[TITLE]).toBe('|| waiting for you  |  gate 2 of 3  |  run run-0001');
+    expect(frame).toContain('> b | approval | node node-b');
+    expect(frame).toContain('  a | approval | node node-a');
+    expect(frame).toContain('  c | approval | node node-c');
     expect(linesOf(frame).at(-1)).toBe(
-      '↑/↓ choose a gate · [Ctrl+Y] Approve · [Ctrl+N] Reject · Esc leaves it pending',
+      'Up/Down choose | [Ctrl+Y] Approve | [Ctrl+N] Reject | Esc leaves it pending',
     );
   });
 
@@ -128,8 +151,8 @@ describe('at 80×24', () => {
       nowMs: Date.parse(at) + 1000,
     });
     const frame = lastFrame() ?? '';
-    expect(linesOf(frame)[TITLE]).toBe('! expired  ·  run run-0001');
-    expect(frame).toContain('node node-a · approval gate · expired');
+    expect(linesOf(frame)[TITLE]).toBe('! expired  |  run run-0001');
+    expect(frame).toContain('node node-a | approval gate | expired');
     expect(frame).not.toContain('Overdue');
     expect(frame, 'the stored timestamp is never drawn').not.toContain(at);
     expect(frame).toContain('On timeout: the gate is approved.');
@@ -142,7 +165,7 @@ describe('at 80×24', () => {
       nowMs: Date.parse(at) - 5 * 60_000,
     });
     const frame = lastFrame() ?? '';
-    expect(frame).toContain('node node-a · approval gate · expires in 5m');
+    expect(frame).toContain('node node-a | approval gate | expires in 5m');
     expect(frame).not.toContain(at);
   });
 
@@ -185,6 +208,14 @@ describe('at 80×24', () => {
 });
 
 describe('below the minimum', () => {
+  it.each([16, 22, 27, 28])('keeps a gate pending and shows the exit at %i columns', (columns) => {
+    const { lastFrame } = view({ columns, rows: 12, snapshot: snapshot({ gates: [gate('a')] }) });
+    const lines = linesOf(lastFrame());
+    expect(lines[0]).toBe('Enlarge to 80x24');
+    expect(lines[1]).toMatch(/^Esc (?:leaves it|keep) pending$/u);
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(columns);
+  });
+
   it.each([
     [79, 24],
     [80, 23],
@@ -198,9 +229,7 @@ describe('below the minimum', () => {
         snapshot: snapshot({ gates: [gate('a', { message: 'PRIVATE-MESSAGE' })] }),
       });
       const lines = linesOf(lastFrame());
-      expect(lines[0]).toMatch(
-        new RegExp(`^Terminal too small \\(${String(columns)}×${String(rows)}\\)`, 'u'),
-      );
+      expect(lines[0]).toBe('Enlarge to 80x24 | relavium --help');
       expect(lines).toHaveLength(2);
       expect(lines[1], 'the way out, cut to the width: no key answers here').toMatch(
         /^Esc leaves it pending/u,
@@ -232,7 +261,7 @@ describe('with colour off', () => {
       (text, role) => text.replaceAll(GLYPHS[role].glyph, GLYPHS[role].ascii),
       coloured.replace(STYLING, ''),
     );
-    expect(inPlainForms).toBe(plain.replace(STYLING, ''));
+    expect(inPlainForms.replaceAll(' · ', ' | ')).toBe(plain.replace(STYLING, ''));
   });
 
   it('draws the gate under the cursor as the selected row: bold and inverse, with colour on and off alike', () => {
@@ -242,11 +271,15 @@ describe('with colour off', () => {
           color,
           snapshot: snapshot({ gates: [gate('a'), gate('b'), gate('c')], cursor: 1 }),
         }).lastFrame() ?? '';
-      const row = frame.split('\n').find((line) => line.includes('b · approval · node'));
+      const row = frame
+        .split('\n')
+        .find((line) => line.includes(color ? 'b · approval · node' : 'b | approval | node'));
       const open = `${ESC}[1m${ESC}[7m`;
       expect(row, `colour ${String(color)}`).toContain(open);
       expect(row, `colour ${String(color)}`).toContain(`${ESC}[27m${ESC}[22m`);
-      const others = frame.split('\n').find((line) => line.includes('a · approval · node'));
+      const others = frame
+        .split('\n')
+        .find((line) => line.includes(color ? 'a · approval · node' : 'a | approval | node'));
       expect(others, 'a gate that is not under the cursor is not inverse').not.toContain(
         `${ESC}[7m`,
       );
@@ -308,7 +341,7 @@ describe('a glyph and a word for every state', () => {
     const keys = (state: RunCardSnapshot): string =>
       linesOf(view({ snapshot: state }).lastFrame()).at(-1) ?? '';
     expect(keys(snapshot({ phase: 'answering', gates: [] }))).toBe(
-      'Answering… · Esc leaves the view',
+      'Answering... | Esc leaves the view',
     );
     expect(keys(snapshot({ phase: 'answered', gates: [] }))).toBe('Esc close');
     expect(keys(snapshot({ phase: 'settled', gates: [] }))).toBe('Esc close');
@@ -332,7 +365,7 @@ describe('what an author can put in a gate`s message', () => {
     expect(authored.length).toBeGreaterThan(0);
     expect(authored.join('\n')).not.toMatch(/ctrl\s*[+-]\s*[yn]/iu);
     expect(lines.filter((line) => /Ctrl\+Y/u.test(line))).toEqual([
-      '[Ctrl+Y] Approve · [Ctrl+N] Reject · Esc leaves it pending',
+      '[Ctrl+Y] Approve | [Ctrl+N] Reject | Esc leaves it pending',
     ]);
     // the list cursor is `›` (`>` with colour off): no row of this one-gate card starts with a marker, whatever the author wrote
     expect(lines.filter((line) => /^[›>▸]/u.test(line))).toEqual([]);
@@ -340,3 +373,22 @@ describe('what an author can put in a gate`s message', () => {
     expect(lastFrame()).not.toContain('pwned\u0007');
   });
 });
+
+it.each([0, 20, 40])(
+  'fits a parked answer at raw offset %i on the reference terminal',
+  (cursor) => {
+    const text = '\u261d'.repeat(40);
+    const editor = { text, cursor };
+    const frame =
+      rawView({
+        snapshot: snapshot({
+          gates: [gate('typed', { gateType: 'input', accepts: ['input_provided', 'rejected'] })],
+          field: { editor, overdue: false },
+        }),
+      }).lastFrame() ?? '';
+    const lines = linesOf(withoutStyles(frame));
+    expect(lines.filter((line) => line.includes('\u261d')).length).toBeGreaterThan(0);
+    for (const line of lines) expect(terminalColumns(line)).toBeLessThanOrEqual(80);
+    expect(editor).toEqual({ text, cursor });
+  },
+);

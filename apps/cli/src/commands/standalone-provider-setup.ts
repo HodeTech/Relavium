@@ -38,7 +38,7 @@ export type PrepareStandaloneProviders = (
   lifetime?: SessionChatLifetime,
   liveDb?: Db,
   configReadObserver?: ConfigReadObserver,
-  cwd?: string,
+  global?: GlobalOptions,
 ) => Promise<StandaloneProviderSetupResult>;
 
 /** This mount precedes the normal chat host and borrows no ambient stream or Clack input owner. */

@@ -48,8 +48,24 @@ export function deferred() {
   return { promise, release: () => release() };
 }
 
-export async function expectRestartFrame(stdout: OwnedTtyOutput): Promise<void> {
-  // A fresh chat can still have its initial context announcement ahead of this one.
+export async function expectRestartFrame({
+  stdout,
+  input,
+  props,
+}: {
+  stdout: OwnedTtyOutput;
+  input: OwnedTtyInput;
+  props: RootAppProps;
+}): Promise<void> {
+  // Inline notices wait for input. Drive Ink, since directly calling the
+  // controller would skip the acknowledgement of the displayed frame.
+  const shown = props.notifications?.getSnapshot().current;
+  if (!props.alternateScreen && shown && !shown.text.includes('Added HTTP domains')) {
+    await vi.waitFor(() =>
+      expect(stdout.frames.some((frame) => plain(frame).includes(shown.text))).toBe(true),
+    );
+    input.push('\x1b[D');
+  }
   await vi.waitFor(
     () =>
       expect(stdout.frames.some((line) => plain(line).includes('Added HTTP domains'))).toBe(true),
@@ -80,6 +96,8 @@ export async function fixture(
     readonly seedAgent?: AgentDefinition;
     readonly refuseFreshAttempt?: number;
     readonly claimWriter?: boolean;
+    readonly fileHistory?: boolean;
+    readonly beforeClaim?: (id: string) => void;
     readonly buildResumed?: typeof buildResumedChatSession;
     readonly beforeFreshReturn?: (
       built: BuiltChatSession,
@@ -107,7 +125,9 @@ export async function fixture(
   if (options.domains !== undefined) writeDomains(...options.domains);
   const hintRecorded = () =>
     /default_mode_hint_shown\s*=\s*true/.test(readFileSync(configPath, 'utf8'));
-  const client = createClient(':memory:');
+  const client = createClient(
+    options.fileHistory ? join(home, '.relavium', 'history.db') : ':memory:',
+  );
   runMigrations(client.db);
   const store = createSessionStore(client.db);
   if (options.seedAgent !== undefined) {
@@ -236,7 +256,7 @@ export async function fixture(
       nativeStdout: stdout,
       nativeStderr: stderr,
       stdin: input,
-      env: {},
+      env: { TERM: 'xterm' },
       stdoutIsTty: true,
       stdinIsTty: true,
       writeOut: (text) => {
@@ -295,8 +315,10 @@ export async function fixture(
       close: () => undefined,
       ...(options.claimWriter
         ? {
-            claimSessionWriter: (sessionId: string) =>
-              claimSessionWriter(join(home, '.relavium'), sessionId),
+            claimSessionWriter: (sessionId: string) => {
+              options.beforeClaim?.(sessionId);
+              return claimSessionWriter(join(home, '.relavium'), sessionId);
+            },
           }
         : {}),
     }),
@@ -399,12 +421,28 @@ export async function fixture(
     mounted.controller.handleKey('', ENTER);
     return ready();
   };
+  const confirmDiscard = async () => {
+    const review = mounted.controller.discard.getSnapshot();
+    if (!review) throw new Error('Expected a discard review');
+    await vi.waitFor(
+      () => {
+        const frame = plain(stdout.frames.findLast((line) => plain(line).trim().length > 0) ?? '');
+        expect(frame).toContain(review.question);
+        expect(frame).not.toContain('(wait)');
+      },
+      { timeout: 5000 },
+    );
+    await instance?.waitUntilRenderFlush();
+    mounted.controller.handleKey('y', { ctrl: true });
+    expect(mounted.controller.discard.getSnapshot()).toBeUndefined();
+  };
   const close = async () => {
     try {
       if (error === undefined) {
         mounted.controller.handleKey('', { escape: true }); // release an open picker before normal exit
         if (mounted.controller.getSnapshot().session !== undefined) {
           command('/exit');
+          if (mounted.controller.discard.getSnapshot()) await confirmDiscard();
           await vi.waitFor(() => expect(mounted.controller.getSnapshot().mode).toBe('home'));
         }
         if (error === undefined) mounted.controller.handleKey('c', { ctrl: true });
@@ -428,6 +466,7 @@ export async function fixture(
     client,
     store,
     props: mounted,
+    input,
     stdout,
     fresh,
     restored,
@@ -441,6 +480,7 @@ export async function fixture(
     writeDomains,
     hintRecorded,
     command,
+    confirmDiscard,
     ready,
     resume,
     resize,

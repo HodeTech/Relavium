@@ -158,10 +158,10 @@ describe.each(PATHS)('a write to a path with %s', (_name, path, token) => {
       await mount.settle();
       const frame = mount.frame();
       const label = frame.join('\n');
-      const title = frame.find((row) => row.includes('Create report')) ?? '';
+      const title = frame.find((row) => row.includes('Create file report')) ?? '';
       // escaped, never dropped: the code points are on the card as tokens
       expect(title, label).toContain(`report${token}`);
-      expect(label).toContain('+1 -0 · 2 bytes');
+      expect(label).toContain(variant.color ? '+1 -0 · 2 bytes' : '+1 -0 | 2 bytes');
       // the card's header is drawn and no row of the frame is wider than the terminal draws it
       expect(label).toContain('Approval needed');
       const cols = variant.size.cols;
@@ -178,7 +178,7 @@ describe.each(PATHS)('a write to a path with %s', (_name, path, token) => {
  * points from author text). The checkpoint card draws no text of a model's; the docked tool row above a sheet is the turn's row, filtered.
  */
 /**
- * What the core lets a question hold (`plainTextRefusal`: 150 bytes, at most four code points to a character): five letters with three tones
+ * What the core lets a question hold (`plainTextRefusal`: 150 bytes, the four-point default outside bounded conjuncts): five letters with three tones
  * each (5 columns to the layout, 35 on the terminal), then a word that fills the rest of the card's row as the layout measures it.
  */
 const TONED_QUESTION = `${`x${TONE.repeat(3)}`.repeat(5)} ${'a'.repeat(80)}`;

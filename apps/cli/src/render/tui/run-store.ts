@@ -1,5 +1,7 @@
 import { UsageCoverageFold, type RunEvent } from '@relavium/shared';
 
+import { RunReceiptText } from '../receipt-text.js';
+import type { RecordingNotice } from '../run-result.js';
 import { renderFinalSummary } from './final-summary.js';
 import { withGlyphForm } from './glyphs.js';
 import { initialRunViewState, reduceRunEvent, type RunViewState } from './run-view-model.js';
@@ -21,6 +23,7 @@ export interface RunStoreSnapshot {
   readonly state: RunViewState;
   readonly tick: number;
   readonly color: boolean;
+  readonly animate?: boolean;
 }
 
 /** The read surface `RunApp` subscribes to via `useSyncExternalStore`. */
@@ -38,7 +41,7 @@ export interface RunStoreController extends RunStore {
   /** Force a repaint (used on finalize to paint the last frame). */
   flush: () => void;
   /** The persistent plain-text final summary for after-unmount output. */
-  summaryText: () => string;
+  summaryText: (notice?: RecordingNotice) => string;
 }
 
 /**
@@ -55,23 +58,30 @@ const HIGH_FREQUENCY_EVENTS: ReadonlySet<RunEvent['type']> = new Set([
   'cost:updated',
 ]);
 
-export function createRunStore(color: boolean): RunStoreController {
+export function createRunStore(
+  color: boolean,
+  presentation?: { readonly plainGlyphs: boolean; readonly animate: () => boolean },
+): RunStoreController {
+  // Locale and colour are fixed at admission. Motion can change in Settings mid-run.
+  const plain = !color || presentation?.plainGlyphs === true;
+  const mayAnimate = () => !plain && (presentation?.animate() ?? true);
+  let animate = mayAnimate();
   const listeners = new Set<() => void>();
   let state = initialRunViewState();
   let runId: string | undefined;
   const coverage = new UsageCoverageFold();
+  const receipts = new RunReceiptText();
   let localCoverage = coverage.snapshot().coverage;
   let tickCount = 0;
   let dirty = false;
-  let snapshot: RunStoreSnapshot = { state, tick: tickCount, color };
+  let snapshot: RunStoreSnapshot = { state, tick: tickCount, color, animate };
 
-  // The lines the reducer bakes into the state (a tool call, a tool result) are built in the form the colour setting asks for: the plain
-  // forms when colour is off (ADR-0145 §5).
+  // The reducer and final summary both run outside the mounted view.
   const reduce = (event: RunEvent): RunViewState =>
-    withGlyphForm(!color, () => reduceRunEvent(state, event));
+    withGlyphForm(plain, () => reduceRunEvent(state, event));
 
   const flush = (): void => {
-    snapshot = { state, tick: tickCount, color };
+    snapshot = { state, tick: tickCount, color, animate };
     for (const listener of listeners) {
       listener();
     }
@@ -141,8 +151,19 @@ export function createRunStore(color: boolean): RunStoreController {
             ? (state.unpricedCalls ?? 0) +
               (event.type === 'cost:updated' && event.priced === false ? 1 : 0)
             : Math.max(state.unpricedCalls ?? 0, event.cumulativeUnpricedCalls);
+        // Count acknowledged attempts once, after the same owner and sequence
+        // checks as coverage. Never rebuild the receipt snapshot per token.
+        const refresh =
+          !unacknowledgedAccounting &&
+          (event.type === 'cost:coverage_started' ||
+            event.type === 'cost:attempt_settled' ||
+            event.type === 'cost:usage_disposition' ||
+            event.type === 'media_job:submitted' ||
+            (event.type === 'cost:usage_pending' && event.mediaSubmission));
+        if (refresh) receipts.apply(event);
         state = {
           ...reduce(event),
+          ...(refresh ? { receipts: receipts.snapshot() } : {}),
           usageCoverage,
           unpricedCalls,
         };
@@ -154,12 +175,13 @@ export function createRunStore(color: boolean): RunStoreController {
       }
     },
     tick: () => {
-      tickCount += 1;
-      if (dirty || hasRunningNode()) {
-        flush();
-      }
+      const next = mayAnimate();
+      const changed = next !== animate;
+      animate = next;
+      if (animate) tickCount += 1;
+      if (dirty || changed || (animate && hasRunningNode())) flush();
     },
     flush,
-    summaryText: () => withGlyphForm(!color, () => renderFinalSummary(state)),
+    summaryText: (notice) => withGlyphForm(plain, () => renderFinalSummary(state, notice)),
   };
 }

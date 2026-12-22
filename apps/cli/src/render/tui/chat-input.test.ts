@@ -20,6 +20,17 @@ import {
 /** A bare key (no modifiers/specials set) — overlay only what a case exercises. */
 const KEY: ChatKey = {};
 
+it.each(['repeat', 'release'] as const)(
+  'reported Return %s cannot submit or enqueue a draft',
+  (eventType) => {
+    for (const running of [false, true]) {
+      expect(reduceChatKey('', { return: true, eventType }, 'unsent', running)).toEqual({
+        kind: 'none',
+      });
+    }
+  },
+);
+
 describe('reduceChatKey', () => {
   it('Ctrl+C is not a key action: the interrupt keymap decides it before this reducer runs (ADR-0115), and it is never typing', () => {
     expect(reduceChatKey('c', { ctrl: true }, 'hi', false)).toEqual({ kind: 'none' });
@@ -511,9 +522,6 @@ describe('pasteIsEditable (the SHARED bracketed-paste gate — ADR-0068 / ADR-00
   // The single source of truth both interactive surfaces call (the Home's HomeController.pasteEditable and the
   // standalone ChatApp's usePaste handler), so their paste gates can never drift. Testing it here proves BOTH.
   const ALL_CLEAR: PasteEditableFlags = {
-    running: false,
-    shellBusy: false,
-    submitBusy: false,
     paletteOpen: false,
     searchOpen: false,
     mentionOpen: false,
@@ -528,9 +536,7 @@ describe('pasteIsEditable (the SHARED bracketed-paste gate — ADR-0068 / ADR-00
     expect(pasteIsEditable({ ...ALL_CLEAR, approvalPending: true })).toBe(false);
   });
 
-  it('admits busy editing and gates every keyboard-owning overlay', () => {
-    for (const gate of ['running', 'shellBusy', 'submitBusy'] as const)
-      expect(pasteIsEditable({ ...ALL_CLEAR, [gate]: true })).toBe(true);
+  it('gates every keyboard-owning overlay', () => {
     for (const gate of ['paletteOpen', 'searchOpen', 'mentionOpen', 'approvalPending'] as const)
       expect(pasteIsEditable({ ...ALL_CLEAR, [gate]: true })).toBe(false);
   });

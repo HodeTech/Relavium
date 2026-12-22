@@ -1,3 +1,6 @@
+import { incident } from '../diagnostics/source.js';
+import { shellTable } from '../render/shell-table.js';
+import { interactiveReport } from '../process/terminal-display.js';
 import {
   bundledFeatures,
   isBundledSetup,
@@ -35,6 +38,10 @@ function refuse(
   detail: { readonly routes?: readonly string[] } = {},
   code: ExitCode = EXIT_CODES.invalidInvocation,
 ): ExitCode {
+  if (code === EXIT_CODES.workflowFailed)
+    incident(reason === 'invalid_saved_draft' ? 'validation_failed' : 'storage_failed');
+  if (reason === 'invalid_model_reference' || reason === 'invalid_route')
+    incident('invocation_refused');
   if (ctx.global.json) {
     const status = code === EXIT_CODES.workflowFailed ? 'failed' : 'refused';
     writeRecordLines(ctx.io, [{ ...record, status, reason, message, ...detail }]);
@@ -116,8 +123,17 @@ function showLimits(ctx: DispatchContext, explanation: ModelExplanation): void {
     (snapshot.contextWindowTokens !== contextTokens ||
       snapshot.maxOutputTokens !== maxOutputTokens);
   const label = different ? 'Published catalog · ' : '';
-  ctx.io.writeOut(label + 'Context window  ' + (contextTokens ?? 'Unknown') + '\n');
-  ctx.io.writeOut(label + 'Maximum output  ' + (maxOutputTokens ?? 'Unknown') + '\n');
+  if (interactiveReport(ctx.io)) {
+    const row = shellTable(ctx.io, [
+      [different ? 'Published catalog' : 'Limit', 24],
+      ['Tokens', 18],
+    ]);
+    row(['Context window', contextTokens?.toLocaleString('en-US') ?? 'Unknown']);
+    row(['Maximum output', maxOutputTokens?.toLocaleString('en-US') ?? 'Unknown']);
+  } else {
+    ctx.io.writeOut(label + 'Context window  ' + (contextTokens ?? 'Unknown') + '\n');
+    ctx.io.writeOut(label + 'Maximum output  ' + (maxOutputTokens ?? 'Unknown') + '\n');
+  }
   if (snapshot === undefined) return;
   const differences = [];
   if (snapshot.contextWindowTokens !== explanation.contextTokens)

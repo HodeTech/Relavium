@@ -1,6 +1,6 @@
 # MVP-12 unit 10.6 — Diagnose mode and local support reports
 
-> Planned · 2026-12-16 · MVP-A40 · Phase 2.6.L · [Management](management.md) · [Research and design](../../../analysis/diagnose-mode-2026-12-16.md) · [Q18–Q19](verification.md#repeatable-integration-journeys) · [Manuals and website](manuals.md)
+> [Development results](results.md#diagnostics-and-chat-titles) · Plan · 2026-12-16 · MVP-A40 · Phase 2.6.L · [Management](management.md) · [Research and design](../../../analysis/diagnose-mode-2026-12-16.md) · [Q18–Q19](verification.md#repeatable-integration-journeys) · [Manuals and website](manuals.md)
 
 **Outcome.** A user who encounters a failure can start a short recording in Settings, reproduce the issue if safe, see whether the failure was saved and inspect exactly one report before deciding whether to share it. A support engineer can identify the failed operation, its layer, any recovery and whether a repeat could duplicate an effect.
 
@@ -30,12 +30,13 @@ Preserve the draft, Settings filter and focus on return. Esc cancels an edit. He
 
 ## Decisions before code
 
-| Proposed decision | Work to settle | Evidence needed |
+| Accepted decision | Implementation scope | Evidence needed |
 |---|---|---|
 | [ADR-0234](../../../decisions/0234-record-classified-cli-failures-without-user-content.md) | Where classified facts may cross a package boundary and how to reconcile the logging standard with D34. | For each missing fact show why existing results and events are insufficient. Record review of any new port. Keep [2.5.5.H](../phase-2.5.5-hardening-and-remediation.md) and its separate obligations visible. |
 | [ADR-0235](../../../decisions/0235-keep-diagnostic-recordings-under-local-operator-control.md) | Authority for activation, expiry and stop across processes, private folders, retention and separate support copies. | Verify the destination, permission checks, publication and revocation strategy on each target platform. Unproven protection leaves that path unavailable with an explanation. |
+| [ADR-0250](../../../decisions/0250-coordinate-private-diagnostic-files-in-the-cli-adapter.md) | Serialize publication and withdrawal in the existing CLI adapter. Keep the writer inside the invocation lifetime. | Prove private access, generation checks, writer settlement and the installed entry for each supported profile. |
 
-Begin the inventory and synthetic reproductions with unit 0. Resolve each proposal before its dependent implementation. Record the decision and any explicit scope change in the [register](findings.md). A proposal does not authorize a new storage path, engine port or network recipient.
+Begin the inventory and synthetic reproductions with unit 0. Follow the [decision record](findings.md#implementation-decisions--2026-12-17). Verify each storage path, review any new engine boundary and keep all reports local.
 
 ## Delivery sequence
 
@@ -43,7 +44,7 @@ Begin the inventory and synthetic reproductions with unit 0. Resolve each propos
 
 Recheck the integrated [MVP-9 handover](../mvp-9/handover-2026-12-15.md), [review corrections](../mvp-9/pr-106-corrections.md) and [Web results](../mvp-7/results.md). Use [the measured baseline](../../../analysis/diagnose-mode-2026-12-16.md#planning-evidence) to repeat the scan and focused tests. Counts of catch clauses cannot establish coverage.
 
-Track **all observable Relavium warnings, errors and fatal conditions** during an authorized CLI invocation, including handled failures, returned errors, background work and suppressed cleanup warnings. Use the [source and ownership matrix](../../../analysis/diagnose-mode-2026-12-16.md#source-inventory-and-implementation-owners). For every family record its producer, activation boundary, level, fixed reason, expected count, negative control, privacy test, real-host proof and owner of any gap. Include native, process, startup, terminal, CLI, shared, authoring, engine, LLM, delegated work, tools, Web, MCP, keychain and database paths. Review newly added sources through the final integrated revision.
+Keep the [source and observation register](diagnose-sources.md) current. Track **all observable Relavium warnings, errors and fatal conditions** during an authorized CLI invocation, including handled failures, returned errors, background work and suppressed cleanup warnings. Use the [source and ownership matrix](../../../analysis/diagnose-mode-2026-12-16.md#source-inventory-and-implementation-owners). For every family record its producer, activation boundary, level, fixed reason, expected count, negative control, privacy test, real-host proof and owner of any gap. Include native, process, startup, terminal, CLI, shared, authoring, engine, LLM, delegated work, tools, Web, MCP, keychain and database paths. Review newly added sources through the final integrated revision.
 
 Apply the [severity rules](../../../analysis/diagnose-mode-2026-12-16.md#what-counts-as-an-incident). A recovered provider attempt can warn. A failed child can be an error even when the parent succeeds. Reserve process fatal for termination. Preserve separate attempts and avoid counting the same propagation, redraw or history replay twice. Do not infer failure from a routine probe or user cancellation. Document pre-activation, hard kill, native abort, power loss and resource exhaustion limits.
 
@@ -79,4 +80,4 @@ Once the feature works on the built CLI, update the [Settings reference](../../.
 - [ ] Measure startup, interaction latency, memory, disk usage and shutdown under sustained warnings with mode Off and On. Record platform-specific limitations. Keep strict TypeScript, no `any` or unsafe casts, import-zone checks, `pnpm run ci`, `pnpm coverage:enforced` and the [90% line and branch targets](../../../standards/testing.md#coverage-expectations) for core, LLM and MCP. Report core separately from the enforced LLM and MCP gates.
 - [ ] Complete [D64](../../current.md#next-work--the-cli-mvp) rigor and a fresh cumulative round with zero blocker, high or medium findings plus a separate [security review](../../../standards/security-review.md). Capture macOS, Linux and Windows evidence. This review cannot grant release approval or close unrelated roadmap items.
 - [ ] Verify the report's bytes match the last confirmed preview exactly. Demonstrate removal, interrupted shutdown and rollback with recording disabled, private copies under user control and existing commands still working.
-- [ ] Record the [English and Turkish manuals and generated website](manuals.md#after-diagnose-mode) against the same build. Carry the independent phase-wide check into unit 11.
+- [x] Record the [English and Turkish manuals and generated website](manuals.md#after-diagnose-mode) against the same build. Carry the independent phase-wide check into unit 11.

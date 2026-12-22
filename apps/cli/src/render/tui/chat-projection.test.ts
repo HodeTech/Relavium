@@ -1,3 +1,4 @@
+import { liveAnswerRowBudget } from './chat-layout.js';
 import { describe, expect, it } from 'vitest';
 
 import { ERROR_CODES, SCOPED_REFUSAL_NOTICE } from '@relavium/shared';
@@ -19,11 +20,13 @@ import {
   reasoningLabelActive,
   sanitizeApprovalReason,
   transcriptDocument,
+  transcriptAnchor,
+  reflowTranscriptOffset,
   streamingAbortHint,
   wrapTranscript,
-  liveAnswerRowBudget,
 } from './chat-projection.js';
 import { sanitizeInline, stripTerminalControls } from '../sanitize.js';
+import { displayWidth } from './viewport.js';
 import { formatTokens } from './format.js';
 import { formatDuration } from '../notation.js';
 import {
@@ -33,6 +36,29 @@ import {
 } from './session-view-model.js';
 
 describe('chat-projection', () => {
+  it('anchors a mixed-width reading position in display columns across resizes', () => {
+    const entries: TranscriptEntry[] = [{ role: 'user', text: '東京🧑‍💻ab休e\u0301'.repeat(36) }];
+    const before = wrapTranscript(entries, 41);
+    const anchor = transcriptAnchor(before, 3);
+    if (!anchor) throw new Error('No anchor');
+    const prefix = before
+      .slice(0, 3)
+      .map((row) => row.text)
+      .join('');
+    expect(anchor.position).toBe(displayWidth(prefix));
+    for (const width of [18, 84, 41]) {
+      const rows = wrapTranscript(entries, width);
+      const offset = reflowTranscriptOffset(rows, anchor);
+      if (offset === undefined) throw new Error('No mapped row');
+      const shown = rows
+        .slice(0, offset)
+        .map((row) => row.text)
+        .join('');
+      expect(prefix.startsWith(shown)).toBe(true);
+      expect((shown + rows[offset]?.text).startsWith(prefix)).toBe(true);
+      if (width === 41) expect(offset).toBe(3);
+    }
+  });
   it.each([20, 32, 78, 80])(
     'preserves the complete denial privacy disclosure at %s columns',
     (columns) => {
@@ -112,6 +138,16 @@ describe('chat-projection', () => {
         expect(errorRecoveryHint(errorCode, errorMessage)).toContain('/cost --receipts');
       },
     );
+    it('reports observed tool-free replies without guessing for older or failed turns', () => {
+      const base = { stopReason: 'stop' as const, tokensUsed: { input: 1, output: 1 } };
+      expect(formatTurnSummary({ ...base, toolsRan: false })).toContain('No tool calls');
+      expect(formatTurnSummary(base)).not.toContain('No tool');
+      expect(formatTurnSummary({ ...base, toolsRan: true })).not.toContain('No tool');
+      expect(
+        formatTurnSummary({ ...base, toolsRan: false, errorCode: 'validation' }),
+      ).not.toContain('No tool');
+    });
+
     it('renders the stop reason, the token counts, and the duration for a successful turn', () => {
       const line = formatTurnSummary({
         stopReason: 'stop',
@@ -212,18 +248,16 @@ describe('chat-projection', () => {
       expect(line).not.toContain('model-derived context');
     });
 
-    it('shows a STATIC actionable hint for a tool_failed turn, never echoing the (context-carrying) message', () => {
-      // ADR-0057 (A): a tool_failed message MAY carry model/MCP-server context (so it stays OUT of
-      // SAFE_MESSAGE_CODES), but a bare `error: tool_failed` is unhelpful — render a host-authored STATIC hint
-      // at the #1 real cause (a path outside the session workspace) WITHOUT echoing errorMessage.
+    it('keeps the cause unknown without direct evidence and never echoes diagnostics', () => {
       const line = formatTurnSummary({
         stopReason: 'error',
         tokensUsed: { input: 0, output: 0 },
         errorCode: 'tool_failed',
         errorMessage: 'some model/MCP-derived context that must not be shown',
       });
-      expect(line).toContain('error: tool_failed —'); // an actionable hint, not the bare code
-      expect(line).toContain("outside this session's workspace");
+      expect(line).toContain('error: tool_failed'); // an actionable hint, not the bare code
+      expect(line).toContain('A tool failed. The outcome is unclear.');
+      expect(line).not.toContain('workspace');
       expect(line).not.toContain('model/MCP-derived context'); // the raw message is NOT echoed (F4 constraint)
     });
 
@@ -240,16 +274,17 @@ describe('chat-projection', () => {
           { toolId: `${ESC}]0;pwn\u0007${'x'.repeat(80)}`, count: 1 },
         ],
       });
-      expect(line).toContain('failed calls ended the turn: read_file \u00d72, search_files, ');
+      expect(line).toContain('Unsuccessful calls read_file \u00d72, search_files, ');
       expect(line).not.toContain('must not be shown');
       // eslint-disable-next-line no-control-regex -- asserting NO control byte survives the sanitizer
       expect(/[\u0000-\u001f\u007f]/.test(line)).toBe(false);
-      expect(line).toContain("outside this session's workspace");
+      expect(line).toContain('A tool failed. The outcome is unclear.');
+      expect(line).not.toContain('workspace');
       // A hostile tool name is cut to 40 code points, never echoed whole.
       expect(line).not.toContain('x'.repeat(41));
     });
 
-    it('names the time limit, not a path, when a command was one of the calls that ended the turn', () => {
+    it('does not diagnose a timeout from command failure counts', () => {
       const line = formatTurnSummary({
         stopReason: 'error',
         tokensUsed: { input: 0, output: 0 },
@@ -257,10 +292,9 @@ describe('chat-projection', () => {
         errorMessage: 'must not be shown',
         failedTools: [{ toolId: 'run_command', count: 4 }],
       });
-      expect(line).toContain('failed calls ended the turn: run_command \u00d74');
-      expect(line).toContain(
-        'a command may have run past its time limit: /settings > Command time limit',
-      );
+      expect(line).toContain('Unsuccessful calls run_command \u00d74');
+      expect(line).not.toContain('time limit');
+      expect(line).toContain('outcome is unclear');
       expect(line).not.toContain("outside this session's workspace");
       expect(line).not.toContain('must not be shown');
     });
@@ -272,8 +306,46 @@ describe('chat-projection', () => {
         errorCode: 'tool_failed',
         failedTools: [],
       });
-      expect(line).toContain('a tool call failed (');
+      expect(line).toContain('A tool failed. The outcome is unclear.');
       expect(line).not.toContain('failed calls ended the turn');
+    });
+
+    it('separates a final refusal from an earlier committed write and earlier failed reads', () => {
+      const line = formatTurnSummary({
+        stopReason: 'error',
+        tokensUsed: { input: 10, output: 7 },
+        errorCode: 'tool_failed',
+        errorMessage: 'wrong context',
+        failedTools: [{ toolId: 'read_file', count: 1 }],
+        toolStop: { written: true, refusal: 'missing_parent', limit: 'correction_limit' },
+      });
+      expect(line).toContain('File written. A later step failed.');
+      expect(line).toContain('Last write attempt — File not written. The folder is missing.');
+      expect(line).toContain('Stopped after repeated tool errors.');
+      expect(line).toContain('Unsuccessful calls read_file');
+      expect(line).not.toMatch(/workspace|wrong context/u);
+    });
+
+    it('warns on an aborted write without inventing a failure, receipt or retry', () => {
+      const line = formatTurnSummary({
+        stopReason: 'aborted',
+        tokensUsed: { input: 0, output: 0 },
+        toolStop: { uncertain: true },
+      });
+      expect(line.startsWith('The file may have changed. Check it before continuing.')).toBe(true);
+      expect(line).not.toMatch(/resend|saved|failed/u);
+    });
+
+    it('distinguishes an uncertain publication from a different, completed write', () => {
+      const line = formatTurnSummary({
+        stopReason: 'error',
+        errorCode: 'effect_needs_attention',
+        tokensUsed: { input: 5, output: 4 },
+        toolStop: { uncertain: true, written: true },
+      });
+      expect(line).toContain('The file may have changed.');
+      expect(line).toContain('An earlier write completed.');
+      expect(line).toContain('effect_needs_attention');
     });
 
     it('shows the time the system took and, separately, the time spent waiting for the person', () => {
@@ -403,9 +475,7 @@ describe('chat-projection', () => {
     });
 
     it('names the Home’s /providers for a rejected key and no shell command in any hint (ADR-0146 §6)', () => {
-      expect(errorRecoveryHint('provider_auth')).toContain(
-        'fix the key from the Home (/providers)',
-      );
+      expect(errorRecoveryHint('provider_auth')).toContain('Providers on the Home (/providers)');
       for (const code of ERROR_CODES) {
         expect(errorRecoveryHint(code) ?? '', code).not.toMatch(
           /`relavium|relavium (provider|models|chat|run|gate|status|logs|import|export|doctor)/u,
@@ -413,7 +483,17 @@ describe('chat-projection', () => {
       }
     });
 
-    it('hints /compact·/trim for a context-overflow validation (the message heuristic), else no hint', () => {
+    it('checks for earlier effects after a generic validation stop without guessing a cause', () => {
+      const message = 'PRIVATE_SENTINEL';
+      const hint = errorRecoveryHint('validation', message, { toolsRan: true });
+      expect(hint).toContain('/models');
+      expect(hint).toContain('repeat an action');
+      expect(hint).not.toMatch(/PRIVATE|exceeded|resend|retry/iu);
+      expect(errorRecoveryHint('validation', undefined, { toolsRan: true })).toBe(hint);
+      expect(errorRecoveryHint('validation', message, { toolsRan: false })).toBeUndefined();
+    });
+
+    it('hints /compact·/trim for a context-overflow validation (the message heuristic), else no hint before tools', () => {
       for (const msg of [
         "This model's maximum context length is 8192 tokens", // OpenAI
         'prompt is too long: 210000 tokens > 200000 maximum', // Anthropic form 1
@@ -424,7 +504,7 @@ describe('chat-projection', () => {
         expect(hint, msg).toContain('/compact');
         expect(hint, msg).toContain('context window');
       }
-      // A generic validation error (no context markers) has no chat-side remedy ⇒ no hint (just the bare code shows).
+      // With no prior tool action a generic validation error has no chat-side remedy.
       expect(errorRecoveryHint('validation', 'field `model` is required')).toBeUndefined();
       expect(errorRecoveryHint('validation')).toBeUndefined();
     });
@@ -466,7 +546,7 @@ describe('chat-projection', () => {
   describe('formatToolCall', () => {
     it('marks an unresolved call as pending and a resolved call as done — id only, no arguments', () => {
       expect(formatToolCall({ id: 'tc-1', toolId: 'read_file', resolved: false })).toBe(
-        '▸ read_file …',
+        '▸ read_file … running',
       );
       expect(formatToolCall({ id: 'tc-1', toolId: 'read_file', resolved: true })).toBe(
         '▸ read_file ? outcome unknown',
@@ -481,7 +561,7 @@ describe('chat-projection', () => {
       });
       // eslint-disable-next-line no-control-regex -- asserting the ABSENCE of control bytes
       expect(line).not.toMatch(/[\x00-\x1f\x7f]/); // no ESC/CR/NUL/tab/newline survived
-      expect(line).toBe('▸ read file …'); // escapes stripped; the bare newline collapsed to a space
+      expect(line).toBe('▸ read file … running'); // escapes stripped; the bare newline collapsed to a space
     });
   });
 
@@ -607,6 +687,15 @@ describe('chat-projection', () => {
 
   describe('formatReasoningPanel (2.5.H thinking panel)', () => {
     const base = { liveReasoning: 'weighing the options', liveReasoningTruncated: false } as const;
+    it('uses plain host marks without rewriting model text', () => {
+      const panel = formatReasoningPanel({
+        liveReasoning: '日本語',
+        liveReasoningTruncated: true,
+        visible: true,
+        plain: true,
+      });
+      expect(panel).toEqual({ header: '* Reasoning | [Ctrl+T] hide', body: '...日本語' });
+    });
 
     it('collapsed: a header with the "show" hint and NO body', () => {
       const panel = formatReasoningPanel({ ...base, visible: false });
@@ -793,7 +882,7 @@ describe('chat-projection', () => {
         initialSessionViewState(undefined, INLINE_TRANSCRIPT_BOUND),
       );
       expect(footer).toContain('0 turns');
-      expect(footer).toMatch(/^\$/); // starts with the cost (no leading model segment / separator)
+      expect(footer).toBe('Usage unavailable · usage unverified · 0 turns');
     });
 
     it('sanitizes the model name so it cannot inject control sequences into the footer', () => {
@@ -814,7 +903,7 @@ describe('chat-projection', () => {
         contextWindowTokens: 1_000_000,
         turnCount: 2,
       });
-      expect(footer).toContain('50% ctx');
+      expect(footer).toContain('Window used 50%');
     });
 
     it('omits the fullness segment with no completed turn OR an unknown (custom-model) window', () => {
@@ -824,14 +913,14 @@ describe('chat-projection', () => {
           ...initialSessionViewState(undefined, INLINE_TRANSCRIPT_BOUND),
           contextWindowTokens: 1_000_000,
         }),
-      ).not.toContain('% ctx');
+      ).not.toContain('Window used');
       // A last-turn count but an unknown window (a custom base-URL model) ⇒ no segment.
       expect(
         formatSessionFooter({
           ...initialSessionViewState(undefined, INLINE_TRANSCRIPT_BOUND),
           lastInputTokens: 100,
         }),
-      ).not.toContain('% ctx');
+      ).not.toContain('Window used');
     });
 
     it('clamps the fullness to 100% for a preamble-heavy over-window turn', () => {
@@ -840,7 +929,7 @@ describe('chat-projection', () => {
         lastInputTokens: 1_500_000,
         contextWindowTokens: 1_000_000,
       });
-      expect(footer).toContain('100% ctx');
+      expect(footer).toContain('Window used 100%');
     });
   });
 
@@ -1021,15 +1110,15 @@ describe('chat-projection', () => {
       ]);
     });
 
-    it('flattens a notice entry to dim lines, splitting on embedded newlines', () => {
+    it('marks the first row of a notice and splits on embedded newlines', () => {
       const entries: TranscriptEntry[] = [{ role: 'notice', text: 'line one\nline two' }];
       expect(wrapTranscript(entries, 80)).toEqual([
-        { text: 'line one', style: 'notice' },
+        { text: 'line one', style: 'notice', margin: 'notice' },
         { text: 'line two', style: 'notice' },
       ]);
     });
 
-    it('flattens an assistant entry to its text, then the gray summary, then (if any) the yellow hint', () => {
+    it('flattens an assistant entry to its text, then the summary and any recovery hint', () => {
       const okEntry: TranscriptEntry = {
         role: 'assistant',
         text: 'the answer',
@@ -1041,7 +1130,8 @@ describe('chat-projection', () => {
       expect(okLines[1]?.style).toBe('summary');
       // On the grid the summary stands at the content column without the document's leading space (OQ8; `entryLines` keeps it).
       expect(okLines[1]?.text.startsWith(' ')).toBe(false);
-      expect(okLines[1]?.text).toBe(
+      expect(okLines[1]?.text).toBe('stop | 10 in 5 out');
+      expect(wrapTranscript([okEntry], 80, true)[1]?.text).toBe(
         formatTurnSummary({ stopReason: 'stop', tokensUsed: { input: 10, output: 5 } }),
       );
       expect(okLines).toHaveLength(2); // a successful turn has NO recovery-hint line
@@ -1058,7 +1148,8 @@ describe('chat-projection', () => {
       };
       const failLines = wrapTranscript([failEntry], 200);
       expect(failLines.at(-1)?.style).toBe('hint');
-      expect(failLines.at(-1)?.text.startsWith('→ ')).toBe(true); // the document's ` → {hint}` at the content column
+      expect(failLines.at(-1)?.text.startsWith('-> ')).toBe(true);
+      expect(wrapTranscript([failEntry], 200, true).at(-1)?.text.startsWith('→ ')).toBe(true); // the document's ` → {hint}` at the content column
     });
 
     it('strips terminal control sequences at the display boundary (no ANSI/OSC injection through the viewport)', () => {
@@ -1268,9 +1359,9 @@ describe('transcriptDocument — what `/edit` hands to $EDITOR', () => {
  * the "Esc stops the turn" hint and the streamed text landed on the SAME frame row, overwriting each other.
  */
 describe('liveAnswerRowBudget', () => {
-  it('is a third of the terminal, so the viewport, prompt and footer all survive', () => {
-    expect(liveAnswerRowBudget(24)).toBe(8);
-    expect(liveAnswerRowBudget(60)).toBe(20);
+  it('uses the available rows after preserving the conversation and controls', () => {
+    expect(liveAnswerRowBudget(23)).toBe(15);
+    expect(liveAnswerRowBudget(59)).toBe(51);
   });
 
   it('never returns zero — a one-row terminal still shows one row of the answer', () => {
@@ -1279,9 +1370,9 @@ describe('liveAnswerRowBudget', () => {
   });
 
   it('falls back for a detached / zero-sized TTY rather than dividing by nothing', () => {
-    expect(liveAnswerRowBudget(undefined)).toBe(8);
-    expect(liveAnswerRowBudget(0)).toBe(8);
-    expect(liveAnswerRowBudget(-5)).toBe(8);
+    expect(liveAnswerRowBudget(undefined)).toBe(1);
+    expect(liveAnswerRowBudget(0)).toBe(1);
+    expect(liveAnswerRowBudget(-5)).toBe(1);
   });
 });
 
@@ -1472,4 +1563,62 @@ describe('policy-aware overflow display (ADR-0096)', () => {
       });
     }
   }
+});
+
+it('keeps a complete stop action after long commands in the plain host form', () => {
+  const busy = formatBusyLine({
+    spinner: '*',
+    plain: true,
+    compacting: false,
+    liveTokens: '',
+    liveTokensTruncated: false,
+    busyCommand: 'run ' + 'x'.repeat(180),
+    columns: 68,
+  });
+  expect(busy.text).toMatch(/^~ ! run x+\.{3} \| Esc cancels it$/u);
+  expect(busy.text.length).toBeLessThanOrEqual(68);
+});
+
+it.each([false, true])(
+  'marks only the actual error after a tool notice (written %s)',
+  (written) => {
+    const rows = wrapTranscript(
+      [
+        {
+          role: 'assistant',
+          text: '',
+          summary: {
+            stopReason: 'error',
+            errorCode: 'tool_failed',
+            tokensUsed: { input: 0, output: 0 },
+            toolStop: { ...(written ? { written: true } : {}), limit: 'correction_limit' },
+          },
+        },
+      ],
+      200,
+    );
+    const marked = rows.flatMap((row) =>
+      row.outcome ? [row.text.slice(row.outcome.start, row.outcome.end)] : [],
+    );
+    expect(marked).toEqual(['error: tool_failed']);
+  },
+);
+
+it('leaves provider prose unmarked when the summary has no error code label', () => {
+  const rows = wrapTranscript(
+    [
+      {
+        role: 'assistant',
+        text: '',
+        summary: {
+          stopReason: 'error',
+          tokensUsed: { input: 0, output: 0 },
+          errorCode: 'provider_auth',
+          errorMessage: SCOPED_REFUSAL_NOTICE[401],
+        },
+      },
+    ],
+    80,
+  );
+  expect(rows.find((row) => row.style === 'summary')?.outcome).toBeUndefined();
 });

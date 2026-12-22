@@ -3,6 +3,17 @@ import { setTimeout, clearTimeout } from 'node:timers';
 
 export const maxProcessOutputUnits = 8 * 1024 * 1024;
 
+// The temporary-claim cohort opens 46 real Node workers. The two live
+// export controls run the whole chat suite in one fork. Bound the process
+// separately from the unchanged 15s limits on individual cases and hooks.
+export function phaseDeadlineMs(control) {
+  const media =
+    control.nativeChild?.program === 'packages/db/src/fixtures/media-temporary-worker.ts';
+  const chat =
+    control.files?.length === 1 && control.files[0] === 'apps/cli/src/commands/chat.test.ts';
+  return media || chat ? 150_000 : 90_000;
+}
+
 /** Join the runner's close after bounded output/time enforcement and kill its owned POSIX worker group. */
 export function spawnJoined(command, args, options, timeoutMs = 90000) {
   return new Promise((resolve) => {

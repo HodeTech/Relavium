@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { displayWidth } from '../render/tui/viewport.js';
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -71,6 +72,45 @@ describe.skipIf(process.platform === 'win32')(
           },
         });
         const name = ['local-tools'];
+        const remote = {
+          transport: 'websocket',
+          url: 'wss://docs.example/private-path',
+          dryRun: true,
+        };
+        const shell = captureIo({});
+        expect(
+          await executeLazyCommand(
+            'mcp.add',
+            { positionals: name, options: remote },
+            {
+              io: shell.io,
+              global: {
+                cwd,
+                json: false,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          ),
+        ).toBe(2);
+        expect(shell.err()).toMatch(/WebSocket.*local.*Streamable HTTP/u);
+        expect(shell.err()).not.toContain('docs.example');
+        expect(await run('add', name, remote)).toMatchObject({
+          code: 2,
+          result: { reason: 'invalid_registration' },
+          err: '',
+        });
+        for (const candidate of [
+          { ...remote, url: 'ws://127.0.0.1:15743/mcp', allowLocalEndpoint: true },
+          { ...remote, transport: 'http', url: 'https://docs.example/mcp' },
+          { ...remote, transport: 'sse', url: 'https://docs.example/sse' },
+        ])
+          expect(await run('add', name, candidate)).toMatchObject({
+            code: 0,
+            result: { outcome: 'draft' },
+          });
+        expect(existsSync(target)).toBe(false);
         const declaration = {
           transport: 'stdio',
           command: '/bin/echo',
@@ -148,7 +188,24 @@ describe.skipIf(process.platform === 'win32')(
         expect(readFileSync(target, 'utf8')).toBe(saved);
         expect(readFileSync(authored, 'utf8')).toBe(project);
         const removal = { ifRevision: inspectMcpConfigRevision(home), force: true };
-        expect(await run('remove', name, removal)).toMatchObject({ code: 0 });
+        const removed = captureIo({});
+        expect(
+          await executeLazyCommand(
+            'mcp.remove',
+            { positionals: name, options: removal },
+            {
+              io: removed.io,
+              global: {
+                cwd,
+                json: false,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          ),
+        ).toBe(0);
+        expect(removed.out()).toContain('MCP registration removed.');
         expect(await run('remove', name, removal)).toMatchObject(conflict);
       } finally {
         vi.unstubAllEnvs();
@@ -220,6 +277,36 @@ describe.skipIf(process.platform === 'win32')(
             `[[mcp_servers]]\nname = "server-${index}"\ntransport = "http"\nurl = "https://fixture.invalid/mcp"\n`,
         );
         writeFileSync(globalConfigPath(home), rows.join('\n'), { mode: 0o600 });
+        for (const width of [80, 100]) {
+          const screen = captureIo({ TERM: 'xterm', COLUMNS: String(width), NO_COLOR: '1' });
+          const code = await executeLazyCommand(
+            'mcp.list',
+            { positionals: [], options: {} },
+            {
+              io: { ...screen.io, stdinIsTty: true, stdoutIsTty: true },
+              global: {
+                cwd: home,
+                json: false,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          );
+          expect(code).toBe(0);
+          expect(screen.err()).toBe('');
+          expect(screen.out()).toContain('Server');
+          expect(screen.out()).toContain('server-0');
+          expect(screen.out()).toContain('Auto off');
+          expect(
+            screen
+              .out()
+              .split('\n')
+              .every((line) => displayWidth(line) <= width),
+          ).toBe(true);
+          expect(screen.out()).toContain('--offset 512');
+          expect(screen.out()).not.toContain('https://fixture.invalid');
+        }
         const list = async (options: CommandInput['options'] = {}) => {
           const io = captureIo({});
           const code = await executeLazyCommand(
@@ -530,6 +617,29 @@ describe.skipIf(process.platform === 'win32')(
         expect(review).toMatchObject({ code: 2, record: { reason: 'stdio_consent_required' } });
         const digest = /v1:[0-9a-f]{64}/u.exec(review.err)?.[0];
         if (digest === undefined) throw new Error('The test did not show the consent digest.');
+        const live = async (allowed: readonly string[]) => {
+          const screen = captureIo({ TERM: 'xterm' });
+          const code = await executeLazyCommand(
+            'mcp.test',
+            { positionals: ['local-test'], options: { allowMcpStdio: allowed } },
+            {
+              io: { ...screen.io, stdinIsTty: true, stdoutIsTty: true },
+              global: {
+                cwd: home,
+                json: false,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          );
+          return {
+            code,
+            notices: screen.err().split('Checking tools on the local MCP server...').length - 1,
+          };
+        };
+        expect(await live([])).toEqual({ code: 2, notices: 0 });
+        expect(await live([digest])).toEqual({ code: 0, notices: 1 });
         const actual = await run([digest]);
         expect(actual, actual.err).toMatchObject({
           code: 0,

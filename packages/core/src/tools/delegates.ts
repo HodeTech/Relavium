@@ -11,11 +11,13 @@ export type ToolDelegates = Pick<
   ToolDispatchContext,
   | 'invokeAgent'
   | 'listAgents'
+  | 'listWorkflows'
   | 'delegateTask'
   | 'delegationStatus'
   | 'delegationControl'
   | 'saveAgent'
   | 'authorWorkflow'
+  | 'adaptive'
   | 'runWorkflow'
   | 'mediaRead'
   | 'askUser'
@@ -51,6 +53,8 @@ export function delegateAvailable(def: ToolDef, ctx: ToolDelegates): boolean {
     case 'invokeAgent':
       // ADR-0151: child instructions are off. This delegate receives only the explicit tool input.
       return ctx.invokeAgent !== undefined;
+    case 'listWorkflows':
+      return ctx.listWorkflows !== undefined;
     case 'listAgents':
       return ctx.listAgents !== undefined;
     case 'delegateTask':

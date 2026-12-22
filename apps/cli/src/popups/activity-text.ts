@@ -7,15 +7,24 @@
  * blocks, a two-column body indent and JSON flattened into labelled rows — so the words stay complete while the shape is
  * easy to scan.
  */
-import type { DelegationSnapshot, DelegationTranscriptEntry } from '@relavium/shared';
+import {
+  isUsageCoverageComplete,
+  type DelegationSnapshot,
+  type DelegationTranscriptEntry,
+  type InlineWorkflowNodeReceipt,
+  type WorkflowAttemptEvidence,
+} from '@relavium/shared';
 
 import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
 
+import { displayText } from '../delegation/worker-assignment.js';
+import { clipLine } from '../render/tui/sheet-frame.js';
 import { formatElapsed, formatWorkerCost } from '../render/notation.js';
-import { sanitizeUntrusted, sanitizeUntrustedInline } from '../render/sanitize.js';
+import { sanitizeUntrusted } from '../render/sanitize.js';
+import { flowLine } from '../render/tui/flow-text.js';
 import { displayWidth } from '../render/tui/viewport.js';
 import { wrapRows } from './frame-model.js';
-import { POPUP_TEXT_COLUMNS, wrapHanging } from './popup-text.js';
+import { POPUP_TEXT_COLUMNS, wrapHanging, wrapUsage } from './popup-text.js';
 
 const WIDTH = POPUP_TEXT_COLUMNS;
 const INDENT = '  ';
@@ -43,7 +52,7 @@ function parsed(text: string): unknown {
 
 /** One field's row: `label: value`, its continuation rows under the value. */
 function field(label: string, value: string, indent: string, width: number): string[] {
-  const lead = `${indent}${label.padEnd(LABEL_WIDTH)}`;
+  const lead = `${indent}${label.padEnd(Math.max(label.length + 1, LABEL_WIDTH))}`;
   return wrapHanging(
     `${lead}${sanitizeUntrusted(value).replace(/\s+/gu, ' ').trim() || 'none'}`,
     width,
@@ -56,12 +65,16 @@ function field(label: string, value: string, indent: string, width: number): str
  * The secret scrub runs on the whole source BEFORE wrapping, so a credential split across two report rows
  * cannot evade the per-row display scrub.
  */
-function prose(text: string, indent = INDENT, width = WIDTH): string[] {
+function prose(text: string, indent = INDENT, width = WIDTH, host = false): string[] {
   return sanitizeUntrusted(text)
     .split('\n')
     .flatMap((line) => {
       if (line.trim() === '') return [''];
-      return wrapHanging(`${indent}${line.trimEnd()}`, width, indent.length);
+      return wrapHanging(
+        `${indent}${(host ? line : flowLine(line)).trimEnd()}`,
+        width,
+        indent.length,
+      );
     });
 }
 
@@ -70,7 +83,7 @@ function valueLines(value: unknown, indent: string, width: number): string[] {
   const simple = scalarText(value);
   if (simple !== undefined) {
     if (simple.includes('\n')) return prose(simple, indent, width);
-    return wrapHanging(`${indent}${sanitizeUntrusted(simple)}`, width, indent.length);
+    return wrapHanging(`${indent}${flowLine(simple)}`, width, indent.length);
   }
   if (Array.isArray(value)) {
     if (value.length === 0) return [`${indent}none`];
@@ -92,7 +105,7 @@ function valueLines(value: unknown, indent: string, width: number): string[] {
  * past the right edge or hang them under a label that is not there.
  */
 function labelled(key: string, value: string, indent: string, width: number): string[] {
-  const label = sanitizeUntrustedInline(key);
+  const label = flowLine(key);
   const lead = `${indent}${label}: `;
   if (displayWidth(lead) >= width)
     return [
@@ -108,16 +121,16 @@ function fieldValueLines(key: string, value: unknown, indent: string, width: num
   if (simple !== undefined)
     return simple.includes('\n')
       ? [
-          ...wrapHanging(`${indent}${sanitizeUntrustedInline(key)}:`, width, displayWidth(indent)),
+          ...wrapHanging(`${indent}${flowLine(key)}:`, width, displayWidth(indent)),
           ...prose(simple, `${indent}${INDENT}`, width),
         ]
-      : labelled(key, sanitizeUntrusted(simple), indent, width);
+      : labelled(key, flowLine(simple), indent, width);
   if (Array.isArray(value) && value.every((item) => scalarText(item) !== undefined)) {
     const joined = value.map((item) => scalarText(item) ?? '').join(', ');
-    return labelled(key, joined === '' ? 'none' : sanitizeUntrusted(joined), indent, width);
+    return labelled(key, joined === '' ? 'none' : flowLine(joined), indent, width);
   }
   return [
-    ...wrapHanging(`${indent}${sanitizeUntrustedInline(key)}:`, width, displayWidth(indent)),
+    ...wrapHanging(`${indent}${flowLine(key)}:`, width, displayWidth(indent)),
     ...valueLines(value, `${indent}${INDENT}`, width),
   ];
 }
@@ -165,13 +178,10 @@ function entryBlock(entry: DelegationTranscriptEntry, width: number): string[] {
     case 'assistant':
       return ['Assistant', ...prose(entry.text, INDENT, width)];
     case 'tool':
-      return [
-        `→ ${sanitizeUntrustedInline(entry.toolId ?? 'tool')}`,
-        ...toolInputLines(entry.text, width),
-      ];
+      return [`→ ${flowLine(entry.toolId ?? 'tool')}`, ...toolInputLines(entry.text, width)];
     case 'tool_result':
       return [
-        `← ${sanitizeUntrustedInline(entry.toolId ?? 'tool')} ${entry.ok === false ? 'failed' : 'ok'}`,
+        `← ${flowLine(entry.toolId ?? 'tool')} ${entry.ok === false ? 'failed' : 'ok'}`,
         ...toolResultLines(entry.text, entry.ok !== false, width),
       ];
     case 'question':
@@ -224,7 +234,13 @@ export function workerChatLines(
 }
 
 /** The word an inline run's status carries in its heading and summary. */
-export function inlineWorkflowStatusWord(run: Pick<InlineWorkflowSnapshot, 'status'>): string {
+export function inlineWorkflowStatusWord(
+  run: Pick<InlineWorkflowSnapshot, 'status'> & { readonly workflowId?: string },
+): string {
+  if (run.status === 'failed') {
+    if (run.workflowId === 'Project review · partial') return 'partial coverage';
+    if (run.workflowId === 'Project review · interrupted') return 'interrupted';
+  }
   switch (run.status) {
     case 'running':
       return 'running';
@@ -237,31 +253,173 @@ export function inlineWorkflowStatusWord(run: Pick<InlineWorkflowSnapshot, 'stat
   }
 }
 
-/**
- * An inline run's detail as the same kind of page as a worker result: identity and one summary line, then Reason,
- * Definition, Nodes and Outputs sections. Node statuses are words in a column, and the outputs are flattened JSON rows
- * rather than one escaped object.
- */
+/** Mask the whole identifier before shortening it or folding it to a row. */
+function receiptLabel(value: string): string {
+  return clipLine(flowLine(displayText(value)), 128);
+}
+
+function attemptDetails(evidence: WorkflowAttemptEvidence): string[] {
+  const { stage, send, cause, stopReason, delivery, requestEvidence, usageCoverage } = evidence;
+  const deliveryWords = {
+    missing: 'no answer',
+    whitespace: 'blank answer',
+    'reasoning-only': 'reasoning only',
+    truncated: 'answer cut short',
+    malformed: 'invalid answer',
+    refused: 'answer refused',
+    'empty-collection': 'empty collection',
+    visible: 'visible answer',
+    structured: 'structured answer',
+    'tool-calls': 'tool calls',
+  };
+  const sendWords = {
+    'not-invoked': 'provider not called',
+    invoked: 'provider called, delivery unconfirmed',
+    received: 'response received',
+    unknown: 'send unknown',
+  };
+  const stopWords = {
+    stop: 'normal stop',
+    length: 'length limit',
+    tool_use: 'tool use',
+    content_filter: 'content filter',
+    error: 'error',
+  };
+  const facts = ['Stage ' + stage, sendWords[send]];
+  if (cause) {
+    const limits = {
+      response_call_limit: 'too many tool calls in one response',
+      tool_limit: 'tool limit reached',
+      round_limit: 'tool round limit reached',
+      correction_limit: 'correction limit reached',
+      deadline: 'deadline reached',
+      route_admission_limit: 'check the price and token limits',
+      route_request_limit: 'request exceeds the approved route limit',
+      route_usage_limit: 'reported usage exceeds the approved route limit',
+    };
+    facts.push(limits[cause]);
+  }
+  if (stopReason) facts.push('Stop reason · ' + stopWords[stopReason]);
+  if (delivery) facts.push(deliveryWords[delivery]);
+  if (requestEvidence) {
+    const { effort, outputTokens } = requestEvidence;
+    const cap =
+      outputTokens === 'omitted' ? 'omitted' : outputTokens.toLocaleString('en-US') + ' tokens';
+    facts.push('Requested effort ' + effort, 'output cap ' + cap);
+  }
+  if (usageCoverage) {
+    facts.push(isUsageCoverageComplete(usageCoverage) ? 'Usage complete' : 'Usage unverified');
+    if (usageCoverage.pendingInvocations)
+      facts.push(String(usageCoverage.pendingInvocations) + ' pending');
+    if (usageCoverage.unknownCalls) facts.push(String(usageCoverage.unknownCalls) + ' unknown');
+  }
+  return facts;
+}
+
+/** A retry classification describes the error. It never authorizes another request. */
+function nextStep(node: InlineWorkflowNodeReceipt): string {
+  const evidence = node.evidence;
+  if (node.code === 'effect_needs_attention')
+    return 'Verify the effect before taking any further action.';
+  if (evidence?.cause === 'route_request_limit') return 'Shorten the prompt or lower max_tokens.';
+  if (evidence?.cause === 'route_admission_limit')
+    return 'Check connection pricing and token limits.';
+  if (evidence?.cause === 'route_usage_limit') return 'Check reported usage before repeating work.';
+  if (evidence?.deploymentIndex !== undefined)
+    return evidence.deploymentIndex === 0
+      ? 'Review the primary model connection.'
+      : 'Review the connection for fallback ' + String(evidence.deploymentIndex) + '.';
+  if (
+    evidence?.send === 'invoked' ||
+    evidence?.send === 'unknown' ||
+    (evidence?.usageCoverage && !isUsageCoverageComplete(evidence.usageCoverage))
+  )
+    return 'Check provider usage before sending anything again.';
+  if (evidence?.stopReason === 'length')
+    return 'Review the output limit and split the task if needed.';
+  return 'Review the task and any completed work before continuing.';
+}
+
+function failureDetails(node: InlineWorkflowNodeReceipt): string[] {
+  const { attemptNumber, failure, status, code, stoppedBy } = node;
+  const details: string[] = [];
+  if (attemptNumber) details.push('attempt ' + String(attemptNumber));
+  if (failure === 'independent') details.push('Independent failure');
+  if (failure === 'unattributed') details.push('Cause unknown');
+  if (failure === 'cancelled' && status !== 'cancelled' && code !== 'cancelled')
+    details.push('Cancelled');
+  if (code && code !== status) {
+    const causes = {
+      validation: 'Validation failed',
+      context_overflow: 'Context window exceeded',
+      content_filter: 'Content blocked',
+      provider_auth: 'Provider authentication failed',
+      provider_rate_limit: 'Provider rate limit reached',
+      provider_unavailable: 'Provider unavailable',
+      tool_denied: 'Tool denied',
+      tool_failed: 'Tool failed',
+      tool_unavailable: 'Tool unavailable',
+      budget_exceeded: 'Budget exceeded',
+      effect_needs_attention: 'Effect unconfirmed',
+      run_timeout: 'Run timed out',
+      turn_limit: 'Turn limit reached',
+      cancelled: 'Cancelled',
+      sandbox_error: 'Sandbox error',
+      internal: 'Internal error',
+    };
+    details.push(causes[code]);
+  }
+  if (stoppedBy) {
+    const stops = {
+      'run-failure': 'Run failed',
+      operator: 'Stopped by operator',
+      timeout: 'Time limit reached',
+      budget: 'Budget limit reached',
+      accounting: 'Usage recording failed',
+      pause: 'Run paused',
+      unknown: 'Stop reason unknown',
+    };
+    details.push(stops[stoppedBy]);
+  }
+  return details;
+}
+function nodeLines(node: InlineWorkflowNodeReceipt, width: number): string[] {
+  const { status, waitingFor, moreDependencies, lastTool, retryable, evidence } = node;
+  const words = status === 'not-started' ? 'not started' : status;
+  const lead = INDENT + words.padEnd(9) + ' ';
+  const rows = wrapHanging(
+    lead + receiptLabel(node.nodeId),
+    width,
+    Math.min(lead.length, width - 1),
+  );
+  const details = failureDetails(node);
+  if (waitingFor?.length) details.push('Waiting for ' + waitingFor.map(receiptLabel).join(', '));
+  if (moreDependencies)
+    details.push(
+      String(moreDependencies) +
+        (moreDependencies === 1 ? ' more dependency' : ' more dependencies'),
+    );
+  if (evidence) details.push(...attemptDetails(evidence));
+  if (lastTool) details.push('Last tool ' + receiptLabel(lastTool));
+  if (retryable !== undefined) details.push(retryable ? 'Retryable error' : 'Error not retryable');
+  if (details.length) rows.push(...wrapHanging(INDENT + INDENT + details.join(' · '), width, 4));
+  return rows;
+}
+
+/** Show the initiating task ahead of other nodes, even if siblings settled first. */
 export function inlineWorkflowReportLines(
   run: InlineWorkflowSnapshot,
   width = WIDTH,
 ): readonly string[] {
   const done = run.summary.filter((node) => node.status === 'completed').length;
-  const counts = `${String(run.tokens.input)} in / ${String(run.tokens.output)} out`;
   const tokens =
-    run.status === 'running'
-      ? 'Usage pending'
-      : run.usageComplete === true
-        ? counts
-        : run.tokens.input === 0 && run.tokens.output === 0
-          ? 'Token usage unverified'
-          : counts + ' known · token totals unverified';
+    run.status === 'running' ? 'Usage pending' : activityTokens(run.tokens, run.usageComplete);
   const summary = [
     inlineWorkflowStatusWord(run),
-    `${String(done)}/${String(run.summary.length)} nodes`,
+    `${String(done)}/${String(run.definition?.nodes.length ?? run.summary.length)} nodes`,
     formatElapsed(run.elapsedMs),
-    run.status === 'running' ? 'Cost pending' : formatWorkerCost(run).full,
     tokens,
+    run.status === 'running' ? 'Cost pending' : formatWorkerCost(run).full,
   ].join(' · ');
   const definition =
     run.definition === undefined
@@ -273,11 +431,14 @@ export function inlineWorkflowReportLines(
             ? [`${INDENT}${INDENT}none`]
             : run.definition.agents.flatMap((agent) =>
                 prose(
-                  `${agent.id} · ${agent.provider}/${agent.model}${
-                    agent.tools.length === 0 ? ' · no tools' : ` · ${agent.tools.join(', ')}`
+                  `${receiptLabel(agent.id)} · ${flowLine(agent.provider)}/${flowLine(agent.model)}${
+                    agent.tools.length === 0
+                      ? ' · no tools'
+                      : ` · ${agent.tools.map(flowLine).join(', ')}`
                   }`,
                   `${INDENT}${INDENT}`,
                   width,
+                  true,
                 ),
               )),
           `${INDENT}Nodes`,
@@ -285,51 +446,82 @@ export function inlineWorkflowReportLines(
             ? [`${INDENT}${INDENT}none`]
             : run.definition.nodes.flatMap((node) =>
                 prose(
-                  `${node.id} · ${node.type}${
-                    node.agentRef === undefined ? '' : ` · ${node.agentRef}`
+                  `${receiptLabel(node.id)} · ${flowLine(node.type)}${
+                    node.agentRef === undefined ? '' : ` · ${receiptLabel(node.agentRef)}`
                   }`,
                   `${INDENT}${INDENT}`,
                   width,
+                  true,
                 ),
               )),
           `${INDENT}Edges  ${String(run.definition.edgeCount)}`,
         ];
-  const nodes = [
-    'Nodes',
-    ...(run.summary.length === 0
-      ? [`${INDENT}none yet`]
-      : run.summary.flatMap((node) => {
-          const lead = `${INDENT}${node.status.padEnd(9)} `;
-          const id = sanitizeUntrustedInline(node.nodeId);
-          const [first = '', ...rest] = wrapRows(id, Math.max(1, width - displayWidth(lead)));
-          return [
-            `${lead}${first}`,
-            ...rest.map((row) => `${' '.repeat(displayWidth(lead))}${row}`),
-          ];
-        })),
-  ];
+  const first = run.summary.find((node) => node.failure === 'initiating');
+  const others = run.summary.filter((node) => node !== first);
+  const nodes =
+    first && !others.length
+      ? []
+      : [
+          first ? 'Other nodes' : 'Nodes',
+          ...(others.length === 0
+            ? [INDENT + (run.status === 'running' ? 'none yet' : 'none recorded')]
+            : others.flatMap((node) => nodeLines(node, width))),
+        ];
   const outputs =
     run.outputs === undefined
       ? []
       : ['Outputs', ...boundedLines(valueLines(run.outputs, INDENT, width))];
   return joinBlocks([
-    [...wrapRows(sanitizeUntrustedInline(run.workflowId), width), ...wrapRows(summary, width)],
+    [...wrapRows(receiptLabel(run.workflowId), width), ...wrapUsage(summary, width)],
+    ...(first
+      ? [
+          [
+            'First failure',
+            ...nodeLines(first, width),
+            ...prose(nextStep(first), INDENT, width, true),
+          ],
+        ]
+      : []),
     ...(run.historyNote === undefined
       ? []
       : [['Notice', ...prose(run.historyNote, INDENT, width)]]),
     ...(run.reason === undefined ? [] : [['Reason', ...prose(run.reason, INDENT, width)]]),
-    ...(definition.length === 0 ? [] : [definition]),
     nodes,
+    ...(definition.length === 0 ? [] : [definition]),
     outputs,
   ]);
 }
 
-/** The one-line state beside a worker's name: `status · elapsed · spend · tokens`. */
+// These historical counters contain input and output only. They cannot
+// establish a total including cache or prove that an earlier worker made no call.
+export function activityTokens(
+  tokens: DelegationSnapshot['tokens'],
+  complete: boolean | undefined,
+): string {
+  const { input, output } = tokens;
+  if (![input, output, input + output].every((n) => Number.isSafeInteger(n) && n >= 0))
+    return 'Token total out of range';
+  if (!complete && input === 0 && output === 0) return 'Token usage unverified';
+  const text = input.toLocaleString('en-US') + ' in / ' + output.toLocaleString('en-US') + ' out';
+  return complete ? text : text + ' known · token totals unverified';
+}
+
+/** A priced, completed worker may still have an unrecorded compaction.
+ * The journal's price flag cannot vouch for token coverage. */
+export function workerTokens(
+  worker: DelegationSnapshot & { readonly usageComplete?: boolean },
+): string {
+  if (worker.status === 'starting' || worker.status === 'running') return 'Usage pending';
+  return activityTokens(worker.tokens, worker.usageComplete === true);
+}
+
 function workerSummary(worker: DelegationSnapshot, status: string): string {
-  const tokens = `${String(worker.tokens.input)} in / ${String(worker.tokens.output)} out`;
-  return [status, formatElapsed(worker.elapsedMs), formatWorkerCost(worker).full, tokens].join(
-    ' · ',
-  );
+  return [
+    status,
+    formatElapsed(worker.elapsedMs),
+    workerTokens(worker),
+    formatWorkerCost(worker).full,
+  ].join(' · ');
 }
 
 /** The worker's identity header, shared by its chat flow and its result so the two name the same state. */
@@ -339,9 +531,40 @@ export function workerSummaryLines(
   width = WIDTH,
 ): readonly string[] {
   return [
-    ...wrapRows(sanitizeUntrustedInline(worker.name), width),
-    ...wrapRows(workerSummary(worker, status), width),
+    ...wrapRows(flowLine(worker.name), width),
+    ...wrapUsage(workerSummary(worker, status), width),
   ];
+}
+
+/** The live host distinguishes its admission decision from actual child wiring.
+ * Legacy records carry neither and keep their existing tools row. */
+function grantFields(worker: DelegationSnapshot, width: number): string[] {
+  const grant = worker.grant;
+  if (!grant) return toolsField(worker.tools, width);
+  const reasons = {
+    excluded: 'outside worker permissions',
+    depth: 'depth limit',
+    no_relay: 'no question relay',
+    not_granted: 'unavailable to parent',
+    not_requested: 'not selected',
+  };
+  const lines = [
+    ...field('Granted', grant.granted.join(', '), '', width),
+    ...field('Wired', worker.wiredTools?.join(', ') ?? 'unavailable', '', width),
+  ];
+  for (const { tool, reason } of grant.omitted)
+    lines.push(...field('Omitted', tool + ' · ' + reasons[reason], '', width));
+  if (grant.unknown)
+    lines.push(
+      ...field(
+        'Unknown',
+        String(grant.unknown) +
+          (grant.unknown === 1 ? ' unrecognized tool' : ' unrecognized tools'),
+        '',
+        width,
+      ),
+    );
+  return lines;
 }
 
 /** The Tools row, or no row when the snapshot has no grant list. */
@@ -364,9 +587,9 @@ export function workerReportLines(
   return joinBlocks([
     workerSummaryLines(worker, status, width),
     [
-      ...field('Agent', `${worker.agentId} (${worker.source})`, '', width),
-      ...field('Worker', worker.id, '', width),
-      ...toolsField(worker.tools, width),
+      ...field('Agent', `${flowLine(worker.agentId)} (${worker.source})`, '', width),
+      ...field('Worker', flowLine(worker.id), '', width),
+      ...grantFields(worker, width),
     ],
     ['Task', ...prose(worker.task, INDENT, width)],
     ...(worker.question === undefined

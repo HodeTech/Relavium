@@ -135,39 +135,80 @@ literal patterns are at most 1,024 and hold no line break. Case-insensitive sear
 per-code-point lowercase with source-offset mapping; it is not full Unicode
 case folding. Word boundaries are tested on the original source.
 
-Find returns `{ files: [{ path, sizeBytes, lastModified }], stats }`; search
-returns `{ matches: [{ path, line, content, omittedBytes }], stats }`. Stats
-contain visited entries, scanned files/bytes, the files skipped without being
-read by cause (`skippedBinary`, `skippedOversize`, `skippedHardLink`,
-`skippedVanished`, `skippedSymlink`), unreadable count, `incomplete` and optional
-limiting category. `incomplete` is true when a ceiling stopped the walk (`limit`
-names it) or when something inside the scope was reached and not read: a file
-over the 1 MiB per-file search ceiling (`skippedOversize`), refused by the jail's
-hard-link guard (`skippedHardLink`), gone or no longer the listed regular file
-when it was read (`skippedVanished`; an `ENOENT` on any entry the walk reached
-counts here), a link the walk did not follow (`skippedSymlink`), or a file or
-directory it could not read for a permission or I/O failure (`unreadable`). A
-skip alone sets no `limit` and does not stop the walk, so the rest is still
-searched, and the skips are summed into `incomplete` once, after the walk. Only a
-ceiling or an ignore input the walk cannot apply (`limit: 'ignore'`) ends it.
-`skippedSymlink` counts every link the walk did not follow, whatever its target
-(a directory, a file outside the scope or a protected one, or nothing) and never
-says which; a link to a regular file inside the scope is read as that file and is
-not counted. Binary and invalid UTF-8 files are the one skip that leaves
-`incomplete` false: the tool searches UTF-8 text, so they lie outside what a
-result claims, and `skippedBinary` still counts them (a literal inside a
-non-UTF-8 file is not found, and the count says that such files were passed
-over). Files, and links, hidden by an ignore rule or whose own name is
-confidential are likewise outside the claim, as they always were, and are counted
-nowhere. `skippedHardLink`, `skippedVanished` and `skippedSymlink` are optional
-in the contract: a host that does not report them omits them. `find_files` counts
-the same skips, since a hard-linked file is left out of its list. Search byte accounting charges
-actual source reads, including skipped binary/invalid UTF-8 candidates; every
-descriptor read observes the remaining aggregate budget. Capped traversal does not
-invent an unvisited total or global-newest claim. Each clipped line states its
-exact omitted byte count. Root ignore files use the declared subset; unreadable
-or unsupported rules/nested ignore files produce incomplete results rather than
-pretending to apply those rules.
+#### Which files can match?
+
+Globs match paths relative to the selected directory. A single `*` or
+`?` stays inside one path segment. A whole segment `**` can span zero
+or more directories. Use `/` between segments.
+
+| Tool | Selected directory only | Include subdirectories |
+|---|---|---|
+| `find_files` | `glob: "SKILL.md"` | `glob: "**/SKILL.md"` |
+| `search_files` with a literal `pattern` | `glob: "SKILL.md"` | `glob: "**/SKILL.md"` |
+| `list_directory` | `glob: "SKILL.md"` | `recursive: true` and `glob: "**/SKILL.md"` |
+
+Find and search may visit subdirectories even with a single-level filter.
+Listing defaults to one level. With a filter, listing a nested entry
+requires both recursion and a matching relative path. Listing applies
+its own access checks and filter. Discovery ignore rules apply to find
+and search only.
+
+An empty CLI result for a single-level glob can include a fixed
+`scopeHint`, such as “No match at this level. Use `**/name` to include
+subdirectories.” An unfinished scan qualifies the observation as partial.
+A filtered one-level listing also explains how to enable recursion.
+The hint never copies the supplied pattern or runs another search.
+
+#### How much did the scan cover?
+
+Find returns `files` with a path, size and modification time. Search
+returns `matches` with a path, line number, excerpt and omitted byte
+count. Both include `stats`. In live chat, `/details` shows the selected
+scope, examples and measured counts. A partial result describes only
+what this call reached or returned. An absent count is unknown.
+
+| Field in `stats` | What the CLI counts |
+|---|---|
+| `entriesVisited` | Entries encountered before filtering. When the entry limit stops the walk, this includes the entry that triggered the stop. |
+| `filesScanned` | Regular file candidates before the final open, read and skip checks. |
+| `filesReturned` | File records returned by find. |
+| `textFilesSearched` | UTF-8 text files searched through the last line. A file stopped partway through can contribute hits. |
+| `matchingLines` | Lines returned by search, at most one hit per line. |
+| `matchingFiles` | Distinct paths among the returned lines. |
+| `bytesScanned` | Source bytes read by search, including reads later skipped as binary or invalid UTF-8. |
+
+Find opens candidates to check their identity. The CLI reader can probe up
+to 8 KiB of a nonempty file for binary content before checking the zero
+size limit that find passes. Find never searches those bytes. Its
+`bytesScanned` stays zero because that field tracks search reads.
+
+`incomplete: false` applies only within the admitted scope. It tells
+you nothing about ignored paths, confidential entries, files outside
+the glob or text inside a binary file. A true value means a
+limit ended the walk, an ignore input could not be applied, or an
+in-scope entry was skipped. The first two cases set `limit`. Skips
+alone allow the walk to continue and leave `limit` absent.
+
+- `skippedOversize` counts files over the 1 MiB search ceiling.
+- `skippedHardLink` counts files refused by the jail’s alias check.
+- `skippedVanished` counts entries that disappeared or changed type
+  before the reader could check them.
+- `skippedSymlink` counts links the walk did not follow without
+  disclosing their targets. A link to an admitted regular file can be
+  read as a file. The walk never descends a directory link.
+- `unreadable` counts permission or I/O failures for files or directories.
+
+Hosts may omit the hard link, vanished and symlink counts if unmeasured.
+Find also reports skips, including refused hard links. Search counts
+binary and invalid UTF-8 files in `skippedBinary`. They are outside
+its text scope, so that counter alone leaves `incomplete` false. Files
+and links hidden by ignore or confidentiality rules can count toward
+`entriesVisited` without adding to a skip counter.
+
+Each search read observes the remaining aggregate byte budget.
+Each clipped line states its exact omitted byte count. Unsupported
+rules, unreadable ignore inputs and nested ignore files cause an
+incomplete result.
 Ignore matching uses canonical workspace-relative candidates, including an
 invocation whose working directory is a permitted symlink. A present but
 unresolvable root ignore entry is unreadable input, not a proven absent file.
@@ -186,7 +227,7 @@ An exhausted ancestor check reports the depth limit rather than a complete scan.
 |---|---|
 | Visited entries / directories / depth | 10,000 / 1,000 / 32 |
 | Additional admitted ancestor directories checked for ignore files | 32; up to two fixed-name presence probes per directory |
-| Candidate files / results (search: files scanned; find: files opened) | search 10,000, find 1,000 / 200 |
+| File candidates / returned records | search 10,000, find 1,000 / 200 |
 | Search bytes per file / call | 1 MiB / 64 MiB |
 | Literal search work units per call (`search_files`, ADR-0142) | 67,108,864 |
 | Conservative matcher work units (ignore and glob rules) | 16,777,216 per call, including failed matches. The same limit applies to `list_directory` and `read_file` globs. Those tools refuse an exhausted walk. |
@@ -250,6 +291,19 @@ process (ADR-0105). A host lacking the required prepared-write capability fails
 closed for the new interactive contract; it never shows a diff then dispatches
 an unbound legacy write.
 
+For an admitted `write_file` without parent creation, the CLI can prove
+a parent folder is missing before any effect. On a surface with tool
+correction enabled, this consumes the ordinary no-progress allowance.
+A new call with `createDirs: true` needs fresh validation and approval
+under the current policy. No folder is created on refusal. The review
+uses the host's prepared folder count and distinguishes append from
+replacement. The host checks proposed and resolved folder names and
+the existing ancestor before offering this correction. Each new folder
+must belong to this write. A failure after creating a directory requires
+attention even if the file was never published. Git ignore rules affect discovery independently of direct
+write scope. Never move the report to a different location implicitly.
+See [ADR-0222](../../decisions/0222-inspect-delegated-work-and-recover-without-replay.md).
+
 <a id="ask-the-user--mvp-3d"></a>
 
 ## Ask the user — MVP-3d
@@ -284,7 +338,9 @@ tab), a line or paragraph separator, a format character (bidirectional controls,
 tag characters, the byte-order mark), a private-use, unassigned or unpaired-surrogate code point, or a run of more than
 three combining marks; contains a **default-ignorable or invisible** code point (a Hangul filler, a combining grapheme joiner,
 a variation selector, the braille blank — only the variation selector-16 that makes an emoji an emoji, or precedes a keycap, is
-admitted); uses any space but the ordinary one; builds one character (grapheme) from more than four code points; is not NFC;
+admitted); uses any space but the ordinary one; builds one grapheme from more than four code points outside
+the [conjunct exception](../../decisions/0253-admit-bounded-conjuncts-in-structured-questions.md) (letter, mark, letter, mark,
+letter and one optional final mark in a single segment, using Unicode categories L and M); is not NFC;
 has leading or trailing whitespace; or begins with a marker a list could draw (`1.`, `2)`, `[x]`, `[ ]`, `( )`, a bullet). The
 host's own drawing is refused **anywhere** in the string, not only at its start — the cursor `›`, the own-answer glyph `✎`, the
 field cursor `█`, the box-drawing range `─`–`╿` (including the gutter `│`), the tick shapes `(•)`, `( )`, `[x]`, `[ ]`, and the
@@ -297,9 +353,9 @@ accepts that residual.
 **Layout.** The host adds a final **type-your-own-answer** row (`✎`, unnumbered, not a model label). At the 80×24
 floor the docked card has twelve rows (`cardRowBudget(24)`): the rule, two key rows and nine body rows — progress and
 header (1), question (≤ 2), options (≤ 4), the type-your-own row (1), the highlighted option's description (1). The
-bounds above make each part fit: a code point is never wider in columns than it is in bytes, and every model-authored
-line is **hard-wrapped by display width** (not word-wrapped), so a line takes `⌈width / 78⌉` rows and an over-long word is
-broken, not cut. A terminal smaller than 80×24 gets the approval card's "too small" state; only the stop keys work.
+question uses 76 cells after the two-cell gutter inside the 78-cell body. The host wraps by measured
+display width at whole grapheme boundaries. A cluster that will not fit moves to the next row.
+The byte limits still apply independently to each field. A terminal smaller than 80×24 gets the approval card's "too small" state; only the stop keys work.
 The rule row is the sheet's heavy rule and reads **`Question from the agent · not an approval`** (fixed host text, cyan where colour is on — never the
 approval card's amber `Approval needed` — with the wait clock on its right, `waiting 0:41`; [chat-session.md](../cli/chat-session.md#the-sheet-frame-and-the-wait-clock-mvp-11-unit-8-2026-11-27) owns the frame). **A call with one question has no tabs.** A call with several shows them as **tabs** — one dot
 per question (`●` answered, `○` not yet, the tab on screen in brackets) and a final **Review** tab — in the progress row, and the person moves
@@ -334,9 +390,9 @@ satisfies this by requiring an answer on every question's own acknowledged frame
 | Case | Model-facing result |
 | --- | --- |
 | Answered | `{ "status": "answered", "answers": [{ "header", "selected": [<labels>], "other"? }] }` — one entry per question in order; `selected` is empty when only text of the person's own was given; `other` is present only when given, one line, secret-shaped runs masked |
-| Skipped (`Ctrl+S`) | `{ "status": "skipped", "message": "The user chose to skip this question. Continue with your best judgment, or ask in your reply. Do not ask again this turn." }` |
+| Skipped (`Ctrl+S`, or `Enter` on Skip) | `{ "status": "skipped", "message": "The user chose to skip this question. Continue with your best judgment, or ask in your reply. Do not ask again this turn." }` |
 | After a skip, same turn | `{ "status": "not_asked", "reason": "skipped_earlier", "message": "The user already skipped a question in this turn, so no question was shown. Continue with your best judgment, or ask in your reply." }` |
-| Stopped (`Esc`, `Ctrl+C`; `Esc` first closes an open own-answer field) | no result: the call is recorded `cancelled` and the turn ends ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) |
+| Stopped (`Esc`, `Ctrl+C`; `Esc` first leaves Skip or closes an open own-answer field) | no result: the call is recorded `cancelled` and the turn ends ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) |
 | No delegate | the typed `tool_unavailable` (a throw, not a result; the tool is not offered in that case) |
 
 A skip closes questions for the rest of the turn. That is enforced inside the tool from per-turn state (`skipped`) on the dispatch
@@ -351,20 +407,28 @@ A session-ending cancel (`/cancel`, a second `Ctrl+C` inside the arming window, 
 **Keys** (the card is routed before the composer and before `Shift+Tab`, and ignores choosing keys until its exact frame
 has been acknowledged visible — the approval card's measured-frame acknowledgement, keyed on a **frame the store mints** when the card
 opens, moves to its next question, or is resized or resumed from suspend — **and has been on screen for 250 ms**, so a held or
-auto-repeating key cannot answer a question the person has not had time to read; the stop keys always work and never wait):
+auto-repeating key cannot answer a question the person has not had time to read; the stop keys always work and never wait).
+Release Enter, the choice digit or `Ctrl+S` and
+wait two seconds before using the same key again. Each repeat extends the wait.
+A distinct key or an accepted paste breaks the sequence. Some terminals report auto-repeat as a fresh press.
 
 | Key | On a question | In the text field | On the Review tab |
 | --- | --- | --- | --- |
-| `↑` / `↓` | move the highlight (no wrap; it starts on the first option, and nothing is pre-chosen) | `↑` returns to the list, keeping the text as a draft | — |
-| `←` / `→` (`Shift+Tab` / `Tab`) | previous / next question **without answering**; `→` from the last question opens Review; ignored when the call has one question | `←` / `→` move the cursor | `←` back to the last question |
+| `↑` / `↓` | move the highlight (no wrap; it starts on the first option, and nothing is pre-chosen) | `↑` returns to the list, keeping the text as a draft | page through answers |
+| `←` / `→` (`Shift+Tab` / `Tab`) | previous / next question **without answering**; `→` from the last question opens Review; on a single question, `Tab` focuses Skip | `←` / `→` move the cursor | `←` back to the last question. `Tab` focuses Skip |
 | `1`–`4` | single-select: choose that option and move on; multi-select: toggle it; a digit with no such option is ignored | typed as text | `1`–`n` jump to that question |
 | `Space` | multi-select: toggle the highlighted option; single-select and the `✎` row: ignored | typed as text | — |
-| **any other printable key** (letters, punctuation, a pasted or fast-typed chunk) | **starts the person's own answer**: the field opens on the `✎` row with that text, wherever the highlight was | typed as text | — |
+| **any other printable key** (letters, punctuation or a fast-typed chunk) | **starts the person's own answer**: the field opens on the `✎` row with that text, wherever the highlight was | typed as text | — |
 | `Enter` | single-select: choose the highlighted option and move on; multi-select: **confirm** the question (needs a tick or text; otherwise a hint) and move on; on the `✎` row: open the field — except in a multi-select question whose text is already saved, where it confirms | non-empty: **save** the text. Single-select: it is the answer, move on. Multi-select: it is **saved and counts, but the question stays open** (a note says so) — the person may keep picking, and the next `Enter` confirms. Empty: back to the list and **clear** any saved text and draft | all answered: **send**. Otherwise: go to the first unanswered question with a note — a hole is never sent |
 | `Backspace` | on the `✎` row with saved text: reopen the field to edit it | deletes | — |
 | `Ctrl+S` | **skip the whole call**; answers given so far are discarded | skip | skip |
 | `Esc` | **stop the turn** | **close the field** (the typed text discarded, the call still pending); a second `Esc` stops the turn | **stop the turn** |
 | `Ctrl+C` | **stop the turn** (and arm the interrupt keymap) | **stop the turn** | **stop the turn** |
+
+When Skip has focus, `Enter` skips the entire call. `Esc`, `Tab`, `←` or `↑`
+returns without skipping. Use this route if the terminal intercepts `Ctrl+S`.
+`Ctrl+Q` never answers a question. A bracketed paste inserts text only when
+the own-answer field is open.
 
 No bare letter is a command, so typing — including an `s` — never skips. A one-question call sends from the question itself (there is no
 Review tab); a call with several questions sends only from Review, so every answer can be seen and changed first.
@@ -428,14 +492,22 @@ changes no permission; and know that the question and the answer are kept with t
 
 ## The built-in tools
 
+[Workflow isolation](../contracts/workflow-yaml-spec.md#require-isolated-commands)
+selects the host's optional `ProcessCapability.spawnIsolated` for the
+affected `run_command` or `git_commit` dispatch only. An absent capability
+is unavailable. No invocation of ordinary `spawn` may replace it.
+Approval and existing checks, including the commit gate, still apply.
+The CLI implementation supports the [offline profile](../cli/offline-tools.md)
+for unattended execution. Typed Git inspection has its own read policy.
+
 | Tool id | Purpose | Returns (shape) | Notes |
 | --- | --- | --- | --- |
 | `read_file` | Read UTF-8 text, optionally by line/byte range or multi-file glob. | `{ content, mimeType, sizeBytes, lastModified, range? }`; generic media-capable hosts may use durable handles, while CLI hosts refuse binary/invalid UTF-8 text | Respects FS scope; source evidence requires an untruncated result and a later model response. A multi-file glob read grants **no** edit evidence — re-read a file by its own path before `edit_file`. In a glob view each file's header name has control characters, line separators and Unicode format characters (bidi controls, zero-width marks, a BOM, tag characters) written as `\uXXXX` (`\u{XXXXX}` above the BMP). |
-| `search_files` | Bounded literal single-line content search with case/word options and root ignore rules. | `{ matches: [{ path, line, content, omittedBytes }], stats }` | Idempotent; no edit evidence from snippets. |
-| `find_files` | Find by bounded glob, newest-first within the scanned set. | `{ files: [{ path, sizeBytes, lastModified }], stats }` | Idempotent; incomplete traversal is explicit. |
+| `search_files` | Bounded literal single-line content search with case/word options and root ignore rules. | `{ matches: [{ path, line, content, omittedBytes }], stats, scopeHint? }` | Idempotent. Snippets give no edit evidence. |
+| `find_files` | Find by bounded glob, newest-first within the scanned set. | `{ files: [{ path, sizeBytes, lastModified }], stats, scopeHint? }` | Idempotent. Incomplete traversal is explicit. |
 | `write_file` | Write or append content to a file. Optionally creates parent directories. | `{ path, bytesWritten }` | Within the allowed scope only. |
 | `edit_file` | Replace exact text in a previously observed unchanged UTF-8 file. | `{ path, bytesWritten }` | Scoped read evidence, exact matching, bounded diff approval and durable effect admission; binary or stale sources refuse. |
-| `list_directory` | List directory contents, optional recursive + glob filter. | `{ entries: [{ name, type, sizeBytes, lastModified }] }`; `type` is `file`, `directory` or `symlink` (a link is reported from its own directory entry; its target is never resolved or followed; any other kind of entry, a FIFO, a socket or a device, is reported as `file`, because the type has no fourth value) | Respects FS scope. |
+| `list_directory` | List directory contents with optional recursion and a glob filter. | `{ entries: [{ name, type, sizeBytes, lastModified }], scopeHint? }` with optional [truncation fields](#how-much-did-the-scan-cover). `type` is `file`, `directory` or `symlink`. Links use their own entries without resolving or following the target. Other entries such as FIFOs, sockets and devices use `file`. | Respects FS scope. |
 | `run_command` | Spawn an OS process with **`shell: false`** (no shell interpretation) and return its byte-bounded captured output. | `{ exitCode, stdout, stderr, durationMs }` | **Exact-match allowlist required** in a workflow — see below; a headless chat surface refuses every governed call, and in an interactive chat a command outside it needs a person's approval ([ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §1). |
 | `http_request` | HTTPS request. The [built-in chat page reader](#interactive-web-tools) accepts a URL only. | response body or bounded page evidence | Block private, loopback, link-local and metadata addresses. Enforce the applicable host policy below. |
 | `web_search` | Search a host-selected endpoint. [Interactive chat](#interactive-web-tools) uses the fixed account-free Exa MCP route or a selected Exa key. | bounded search results | The host controls the route and any credential. Guided MCP search has a separate namespaced tool. |
@@ -446,11 +518,12 @@ changes no permission; and know that the question and the answer are kept with t
 | `mcp_call` | Connect to a registered MCP server and invoke one of its tools by name. | the MCP tool result as JSON | Server resolved from config; see [mcp-integration.md](mcp-integration.md). |
 | `invoke_agent` | Start one **catalog agent** from an interactive chat (or dispatch a workflow agent node in a future host), with a task string or `{ task, context?, files? }` input. | a launch receipt (`{ status: 'accepted', worker, note }`) or a typed refusal | Read-only delegation floor, parent-grant clamp; the child has no approval hook, and its delegation tools are present only while depth remains. Interactive chat wires it; a workflow host does not yet. Powers [`/activity`](../cli/chat-session.md#delegated-work-in-chat) and the [delegation I/O contract](../contracts/delegation-io.md). |
 | `list_agents` | List the catalog agents the chat may delegate to. | `{ id, name?, description?, tools }[]` | Read-only; starts nothing. Offered with the delegation host, including to a worker that may still delegate. |
-| `delegate_task` | Start one ephemeral read-only specialist from a bounded `{ name, role?, task, context?, files?, tools? }` spec. | a launch receipt or a typed refusal | Tools are clamped to the parent grant and the depth-appropriate floor; the role is bounded data in the first user message and cannot widen authority. |
-| `delegation_status` | Inspect delegated workers, optionally waiting up to 30 s for them to settle. | `DelegationResult[]` | A model read consumes the automatic delivery, so a result is never delivered twice. A live snapshot carries a pending `question`. |
-| `delegation_control` | Send a labelled follow-up to a live worker, answer the question it waits on, or stop it. | the worker's current snapshot/result | Follow-ups and answers are data with sender and ordering; they are never approval and cannot widen a tool grant. A stop spends no parent turn. |
-| `save_agent` | Save a completed ephemeral specialist as a reusable agent definition. | `{ status: 'saved', destination, path }` or a typed refusal | `fs_write`-governed, but chat cannot supply the separate human gate: model-driven saves **fail closed in every chat mode** with `gate_required`. A persistent definition comes from operator-owned authoring. Project accepts any validated definition; the personal library accepts a tool-free generated definition only. |
-| `author_workflow` | Create one new project workflow from strict model-supplied YAML. | `{ status: 'saved', slug, path, display, note }` or a typed refusal | `fs_write`-governed reviewed write to the protected `.relavium/workflows/<slug>.relavium.yaml`, so the approval card is shown in every acting mode, including `auto`; an existing file is never overwritten. It declares the tier-3 native-write effect. The YAML is parsed and validated as a **generated** workflow: read-only project tools only, no secrets, no MCP servers, manual trigger, text output only, sandboxed project scope. Before authoring, the model is told to open the `workflow-authoring` built-in skill for the generated subset. The approval card names the destination; review the saved YAML with `/workflows`. |
+| `delegate_task` | Start one ephemeral read-only specialist from a bounded `{ name, role?, task, context?, files?, tools?, choice? }` spec. | a launch receipt or a typed refusal | Tools are clamped to the parent grant and the depth-appropriate floor; the role is bounded data in the first user message and cannot widen authority. |
+| `delegation_status` | Inspect delegated workers, optionally waiting up to 30 s, or page through contexts or live model choices. | `DelegationResult[]` or a [lookup](../contracts/delegation-io.md#status-and-control) | A complete matching result read consumes that delivery. Lookup leaves it pending. A live snapshot carries a pending `question`. |
+| `delegation_control` | Send a labelled follow-up, collect a specific report revision, answer a pending question or stop a worker. | the worker's current snapshot/result | Follow-ups and answers are data with sender and ordering; they are never approval and cannot widen a tool grant. A stop spends no parent turn. |
+| `save_agent` | Save a completed ephemeral specialist as a reusable agent definition. | `{ status: 'saved', destination, path }` or a typed refusal | `fs_write`-governed, but the built-in chat omits this offer because it has no separate human gate. An older definition that reaches the gate without approval receives `gate_required`. A persistent definition comes from operator-owned authoring. Project accepts any validated definition; the personal library accepts a tool-free generated definition only. |
+| `author_workflow` | Create one new project workflow from strict model-supplied YAML. | `{ status: 'saved', slug, path, display, note }` or a typed refusal | `fs_write`-governed reviewed write to the protected `.relavium/workflows/<slug>.relavium.yaml`, so the approval card is shown in every acting mode, including `auto`; an existing file is never overwritten. It declares the tier-3 native-write effect. The YAML is parsed and validated as a **generated** workflow: read-only project tools only, no secrets, no MCP servers, manual trigger, text output only, sandboxed project scope. Before authoring, the model is told to open the `workflow-authoring` built-in skill for the generated subset. The [chat review](../cli/chat-session.md#model-authored-workflows-in-chat) covers the destination and exact file before publication. Saving grants no run. |
+| `list_workflows` | Read a page of project names explicitly shared with the current chat. | `{ status: 'ok', names, nextPage? }` or `{ status: 'unavailable' }` | Root chat delegate, read-only. [Selection and limits](#workflow-name-sharing). |
 | `run_workflow` | Run a generated workflow inline, or request a saved project workflow by its catalog slug. | `{ status: 'completed', workflowId, outputs, summary, costMicrocents, costComplete?, usageComplete?, tokens, durationMs, note }`, `{ status: 'failed', reason, cancelled?, partialOutputs?, summary?, tokens?, costMicrocents?, costComplete?, usageComplete? }`, `{ status: 'queued', workflow, note }` or a typed refusal | With `yaml`, the YAML is validated as a **generated** read-only workflow, its tool grants are clamped to the read-only tools this chat itself offers, and it runs inside the turn on a `chat-read-only` host (no write, command, egress or MCP), returning its output nodes and node summary; a human gate, secret, output write, effectful grant or a tool outside the parent's offer is refused. It creates no project file and the host records its spend in the parent session's durable ledger, so the cap and a resume both see it. Before authoring, the model is told to open the `workflow-authoring` built-in skill. With `workflow`, it is a catalog slug, never a path: the host queues it and the ordinary launch view takes the operator's confirmation, inputs and secret prompts after the turn. |
 | `text_perspectives` | Two or three distinct fixed benign text assessment perspectives on the host-captured current literal user turn. | `{ status, results }` with bounded per-perspective text/status; [chat behavior](../cli/chat-session.md#independent-text-perspectives-in-auto-chat) | One batch per interactive built-in Auto turn, no model-supplied source or instructions, tool-free accounted requests, no general child-session authority (ADR-0199). |
 | `ask_user` | Ask the person one to four structured questions mid-turn (two to four options each, multi-select, always a type-your-own row) and return the selection. | `{ status: 'answered', answers }`, `{ status: 'skipped' }` or `{ status: 'not_asked' }` — see [Ask the user](#ask-the-user--mvp-3d) | **Not governed** (no approval, effect or cache) and never a permission. Dispatches through the `askUser` engine delegate, so it is offered **only** on a surface with a person at it (the standalone chat and the Home); a workflow node or a one-shot run never sees it. A delegated worker's `ask_user` is a host relay to its parent model (ADR-0203), not a direct card. |
@@ -468,16 +541,26 @@ changes no permission; and know that the question and the answer are kept with t
 > the model, so a grant of it is inert rather than failing. `ask_user` is delegate-backed and wired only by the
 > interactive chat surfaces, so a grant of it on a workflow node is inert in the same way. The six delegation tools
 > (`list_agents`, `invoke_agent`, `delegate_task`, `delegation_status`, `delegation_control`, `save_agent`) are wired only
-> by an interactive chat's delegation host; `save_agent` is never offered to a worker. A worker below the depth ceiling
+> through a chat delegation host. Chat hides `save_agent` because there is no separate save gate. A worker below the depth ceiling
 > receives the other five and a nested host; a workflow host still wires none of them, so a workflow grant is inert.
 > A worker's `ask_user` is a host relay: the child asks, its parent model asks the person, and the answer returns through
-> `delegation_control {action:'answer'}` (ADR-0203). The two workflow tools are wired by the same interactive chat host
+> `delegation_control {action:'answer'}` (ADR-0203). Authoring, inline execution and optional workflow name discovery belong to that interactive chat host
 > (they are absent wherever delegation is absent, including every worker). `run_workflow` runs a generated read-only
 > workflow inline, clamps its grants to the chat's own offered read tools, and returns its outputs; a saved slug still
 > reaches the operator's own launch confirmation
 > ([ADR-0204](../../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md)).
 
 > **Mandatory guardrails (security tightenings — [ADR-0029](../../decisions/0029-tool-policy-hardening.md)):** `run_command` only executes commands that **exactly match** (element by element, [ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §3) the workflow's `allowedCommands` allowlist (opt-in glob via `allowedCommandGlobs`; defined under `spec.tools.allowedCommands` — see [workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md#tool-policy-spectools); empty or absent ⇒ disabled). For `http_request` the host supplies an exact `allowedDomains` entry for each eligible built-in page request under [the interactive policy](#interactive-web-tools). Other uses require an existing **exact FQDN** allowance (empty/absent ⇒ disabled). The tool is **HTTPS-only** and **blocks private/loopback/link-local/metadata IP ranges** — the same vetted SSRF primitive applied to provider base URLs and MCP server URLs ([security-review.md](../../standards/security-review.md)). `git_commit` retains its registry gate floor and is refused by current production agent producers, as the table records. All are enforced by the engine, not by convention. `run_command` is the **only** allowlisted shell-exec built-in — there is no separate `run_javascript` tool (sandboxed JS evaluation is the engine's job for `condition`/`transform` expressions, not a callable tool).
+
+**Interactive command choice.** The CLI can describe `run_command` from
+the eligible tools at request time. The engine uses that description for
+request sizing and submission and reports the tools offered on an actual
+invocation. The CLI can then pause general routes before another dispatch,
+including a sibling call in a single reply. A held call gets fixed
+correction feedback without argument values. The original result,
+dispatch policy and effect journal remain authoritative. See
+[choosing between a command and a server](../cli/chat-session.md#choosing-between-a-command-and-a-server).
+A workflow or authored agent does not inherit this built-in chat preference.
 
 > **Command timeout and failed start.** Interactive chat and one-shot runs return the bounded output and an explanation to the model. The timeout line reads `[host: the command did not finish within <N> s and was stopped]`. A failed start reads `[host: the command could not be started]`. The host does not retry, and records an ambiguous dispatch when it cannot prove the effects. The third consecutive timeout counts against the correction budget. Chat and print use `[preferences].command_timeout_seconds` from the [operator configuration](../contracts/config-spec.md). A workflow node keeps its own retry policy. See the [command recovery rules](../cli/command-permissions.md#what-no-longer-ends-a-turn).
 >
@@ -487,6 +570,110 @@ For prepared `write_file`, `bytesWritten` is the UTF-8 byte size of the supplied
 `content` payload. With append, it counts only the appended fragment and excludes
 the retained prefix. For `edit_file`, it is the UTF-8 byte size of the complete
 published file. Neither value counts filesystem write syscalls.
+
+## Adaptive project workflow
+
+The interactive root can bind `run_workflow` to one foreground project
+review under [ADR-0241](../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md).
+This binding replaces the YAML and slug inputs for that turn. Ordinary
+workflows retain the inputs in the table. A script, a pasted example or
+a workflow output cannot activate the interactive execution path.
+
+Use `{ adaptive: { action, operation, … } }` with one decision per reply.
+The [strict request schema](../../../packages/shared/src/adaptive-workflow.ts)
+defines the fields for each action. A preview binding offers only `preview`.
+The project turn limits `delegation_status` to `view: "models"` and an
+inquiry for `workflow` or `synthesis`. The initial execution offer takes
+`start` or `preview` with a complete plan. After host admission the tool
+offers live actions without a second plan. Keep input IDs and paths
+distinct within each job. Use an object for `adaptive` and supply only
+the fields that belong to the action.
+A `start` proposes a goal, required coverage, discovery assignment,
+eligible reviewers and optional synthesis. The host verifies the user's
+intent, available read tools and [recipient choices](../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md).
+Only discovery runs first. A linked `follow` uses the operator's selected
+reviewer and instruction. It cannot add a team. The host only treats a
+complete, direct project-wide imperative as a start without further scope
+review. Embedded examples and translation requests remain previews. If the
+scope or recipient is uncertain, review the proposed plan before any work.
+A scout restricted to part of the project also requires review before
+the host can accept its findings as the basis for project coverage.
+
+Use a new operation ID for a new decision. Supply the live `run` and current
+revision as `base` on subsequent calls that address a run. In an open
+project review, `lookup` takes only the action, operation ID and a `page`
+from 1 to 4. Each page returns up to four task IDs with role, attempt,
+state, revision, coverage, question ID if present and continuation
+availability in the current project. It returns the run, sequence and
+revision without exposing paths or acknowledging a report. It cannot
+select a reviewer from another run or restore an expired permission.
+
+Use `observe` with `after` set to
+the last sequence and optional `waitMs` up to 300000. A bounded wait needs
+no provider polling. When `information.moreReports` is true, observe again
+before joining. The host pages questions, attempt usage and reports
+together. Usage identifies the planner's choice and actual effort. It
+separates known microcents and tokens from their completeness flags.
+Connection labels stay in the operator view. A short, unchanged poll
+can park the next planning request until progress or intervention.
+The [model-facing result](../../../packages/core/src/tools/types.ts)
+limits each delivery. Leave 20 KiB for the observation and refuse an
+individual report that needs more than the remaining 30 KiB after JSON
+string encoding. If project inputs change during planning, the host can
+drop the current turn's intermediate messages before building the next
+request. It retains the cost and tool record. Use `lookup` and then
+`observe` from sequence zero to collect current evidence again. `revise` names dependent tasks, input scopes and
+coverage. Adding a new eligible reviewer choice or effort after discovery
+requires approval on the affected revision and keeps the original limit
+of eight reviewer options. Reserve a synthesis edge even on an intermediate
+review. `answer` and `skip` target a question on a particular attempt.
+`repair` requests one replacement for a settled failure. A changed
+task label cannot reopen a held input scope. Admitting synthesis fixes
+its source set. A continuation names the exact earlier attempt and
+can only narrow its reads. `pause` holds new
+tasks, `resume` rechecks eligibility and `stop` targets a task or the run.
+`join` names omissions for explicit partial review or supplies an empty
+list. Report `optionalOmissions` separately from the required gaps.
+An omitted optional check alone does not require partial approval.
+Synthesis receives both sets of omissions. A successful decision can
+still report a failed or incomplete run.
+See [decision outcomes](tool-registry.md) and [Activity](../cli/chat-session.md#adaptive-project-reviews).
+
+One clock covers all revisions. The default is 15 minutes with a maximum
+of 30. Lower operator limits apply. Allow up to 16 tasks, depth and fan-out
+eight, four concurrent tasks, 16 revisions, 32 decisions and four repairs,
+at most one per task. A recorded refusal uses a decision. Use a fresh
+operation ID for each observation, including the final read after a
+separate synthesis. At the revision limit a matching question may
+still be skipped. Count physical requests including planning, retries
+and synthesis against 32 per revision and 128 total. Allow up to eight
+retries, one per logical request. Bound evidence to 64 KiB per task and
+1 MiB per run. A handle expires with its owner. No saved workflow, history
+record or model output can restore it.
+
+## Workflow name sharing
+
+`list_workflows` requires a grant, an interactive root delegate and the
+operator's explicit [selection in this chat](../cli/chat-session.md#model-authored-workflows-in-chat).
+The catalog scan returns only eligible project workflows. Exclude ambiguous
+slugs, credential-shaped names and personal library items. Use the optional
+integer `page` from 1 through 4. Each page lists up to eight selected names in
+code-unit order. An empty page is a successful read. A missing or changed
+recipient, inaccessible catalog or unusable response cannot supply names.
+If a bounded file read fails, the host withholds the entire name list.
+It cannot establish that another file does not claim an otherwise eligible slug.
+Recheck source identity and remove stale selections. Do not include paths,
+descriptions, definitions or inputs. The worker host receives no delegate.
+
+`run_workflow` accepts a literal user-supplied name, a name saved in this
+chat or a shared name. The launch view rechecks the reviewed source, project
+and references. A request cannot enumerate the rest of the catalog.
+An abandoned turn clears its pending requests. A generated draft retains
+its isolation requirement even if a later message mentions its name.
+
+For `author_workflow`, review the proposed file and its destination
+before checking name availability. A refused publication does not name
+an existing artifact or offer an overwrite.
 
 ## Interactive Web tools
 
@@ -581,11 +768,12 @@ description, so the two must change together.
 | Class | Model-facing text |
 |---|---|
 | Local chat search limit ([ADR-0225](../../decisions/0225-keep-web-evidence-at-the-turn-limit.md)) | Search limit reached for this turn. This search was not sent. Answer from available results, state any gaps and do not retry. |
+| Local skip after a failed search ([ADR-0260](../../decisions/0260-finish-chat-after-a-failed-search.md)) | The previous search failed. This search was not sent. Answer from available results, state any gaps and do not retry or switch services. |
 | Local chat page limit | Page limit reached for this turn. This page was not requested. Use the available evidence, state any gaps and do not retry. |
-| `user` | The user declined this tool call. Nothing was run or changed, and the call must not be repeated. Suggest a different approach, or ask the user what they prefer. *(+ ` The user's reason: "<their words>"` when they gave one.)* |
+| `user` | The user declined this tool call. Nothing was run or changed, and the call must not be repeated. Stop this action and wait for new instructions. Do not retry by changing content, targets or tools, or by creating parent folders. *(+ ` The user's reason: "<their words>"` when they gave one.)* A declined class F command also adds `For future authorized file operations use make_directory, move_file or delete_file.` |
 | `mode` | This action is not available in the current mode *(+ ` (<mode label>)`, e.g. `plan mode is read-only`)*. Nothing was run or changed. Describe what you would do, so the user can switch modes or do it themselves. |
 | `unavailable` | No one is available to approve this action in this session, so it was not run. Nothing was changed. Continue without it, or describe what you would have done. |
-| repeat | The user already declined an identical call in this turn, so it was not run again. Nothing was run or changed. Propose something different, or ask the user what they prefer. |
+| repeat | The user already declined an identical call in this turn, so it was not run again. Nothing was run or changed. Stop this action and wait for new instructions. Do not retry by changing content, targets or tools, or by creating parent folders. |
 | protected path *(a write the host refuses from the path text alone)* | `write_file: this path is protected and cannot be written; choose a different path`. A fixed string (`PROTECTED_PATH_REFUSAL` in `apps/cli/src/engine/tool-host/fs.ts`) that names neither the protected list nor the target, so it is the same whether or not the target exists. |
 | confidential path *(a read the host refuses from the path text alone)* | `<tool>: this path is confidential and cannot be read; ask the user to share any content you need`, with `<tool>` one of `read_file` (a single read and a glob read), `list_directory` or `discovery` (`find_files`, `search_files`). One fixed sentence per tool (`sensitiveReadRefusal` in `apps/cli/src/engine/tool-host/fs.ts`) that names neither the confidential list nor the target, so it is the same whether or not the target exists. |
 
@@ -1023,10 +1211,10 @@ not restate; field names are final only when the owning unit's design review has
 
 The catalog afterwards, in code order (`BUILTIN_TOOL_IDS`, sorted by code unit): `ask_user`, `author_workflow`,
 `delegate_task`, `delegation_control`, `delegation_status`, `delete_file`, `edit_file`, `find_files`, `git_commit`,
-`git_inspect`, `git_status`, `http_request`, `invoke_agent`, `list_agents`, `list_directory`, `make_directory`,
+`git_inspect`, `git_status`, `http_request`, `invoke_agent`, `list_agents`, `list_directory`, `list_workflows`, `make_directory`,
 `mcp_call`, `move_file`, `notify`, `propose_note`, `read_clipboard`, `read_file`, `read_media`, `read_skill_file`,
 `recall_note`, `run_command`, `run_workflow`, `save_agent`, `search_files`, `text_perspectives`, `use_skill`,
-`web_search`, `write_file` (33).
+`web_search`, `write_file` (34).
 `git_status` stays. The ADR-0128 receipt labels and the `approval_decisions.tool_label` set derive from this list
 automatically, so the eight ids become closed labels with no second list to edit. The pins that count or order the catalog
 change in the same commit (`builtins-identifier-order.test.ts`, `builtins.test.ts`, `registry.test.ts` and
@@ -1044,6 +1232,7 @@ owns the modes):
 | `list_agents`, `invoke_agent`, `delegate_task`, `delegation_status`, `delegation_control` | none (delegate) | offered | offered | offered | offered |
 | `save_agent` | `fs_write` | hidden and refused (`plan mode is read-only`) | refused (`gate_required`) | refused (`gate_required`) | refused (`gate_required`) |
 | `author_workflow` | `fs_write` | hidden and refused (`plan mode is read-only`) | once for each call | once for each call (the `.relavium` target is protected) | always asks (the `.relavium` target is protected) |
+| `list_workflows` | none, needs explicit sharing | read selected names | read selected names | read selected names | read selected names |
 | `run_workflow` | none (generated YAML runs read-only inline; a saved slug is only a request) | offered; inline runs read-only, a saved slug still confirms | offered; inline runs read-only, a saved slug still confirms | offered; inline runs read-only, a saved slug still confirms | offered; inline runs read-only, a saved slug still confirms |
 | `recall_note`, `use_skill`, `read_skill_file` | none | runs | runs | runs | runs |
 | `propose_note` | none; the capture policy decides, never a card | inbox | inbox | inbox | saved at once when the auto-save content gate passes (project scope only), else inbox |
@@ -1164,7 +1353,7 @@ existing admitted callers.
 These built-ins dispatch through separate interactive session delegates. The agent must grant each tool.
 `memory: none` and `[notes].index_tokens = 0` withhold both. `[notes].capture = "off"` withholds proposal
 only. Workflow nodes, delegated children, one-shot calls and non-interactive sessions have no Notes
-delegates. See [Notes](../cli/notes.md#6-the-two-tools) for the request shapes, fixed results, capture
+delegates. See [Notes](../cli/notes.md#6-the-two-model-tools) for the request shapes, fixed results, capture
 policy, and retention rules. Tool events carry closed summaries and empty inputs. Saved session tool
 structure carries only the names and outcomes. The session exporter omits the tools.
 
@@ -1260,7 +1449,7 @@ UTF-8 bytes, checked before policy-target construction, confirmation, effect pre
 ### Availability in the default chat grant
 
 The built-in chat definition grants eleven tools, including the typed Git inspector and both Notes
-tools. At runtime the host admits each Notes delegate according to the [Notes reference](../cli/notes.md#6-the-two-tools).
+tools. At runtime the host admits each Notes delegate according to the [Notes reference](../cli/notes.md#6-the-two-model-tools).
 Resumed definitions are recognised by the exact frozen prompt and grant, and receive the current
 built-in tool additions without rewriting their saved configuration. Authored definitions retain
 their declared grants. The remaining additions are gated by their owning MVP-5 units.

@@ -129,7 +129,7 @@ describe('standalone rewrite visibility at actual publication', () => {
       stdin.push('\x1b[B');
       await until(() => stdout.frames.join('').includes('> Use it'));
       stdin.push('\r');
-      await until(() => changedSize && stdout.frames.join('').includes('Terminal too small'));
+      await until(() => changedSize && stdout.frames.join('').includes('Enlarge to 80x24'));
       expect(readFileSync(selected, 'utf8')).toBe(initial);
       expect(readdirSync(root).filter((name) => name.endsWith('.tmp'))).toEqual([]);
       expect(() => resolver.keyFor('openai')).toThrow('has not been allowed');

@@ -38,6 +38,78 @@ const t = (name: string): DiscoveredTool => ({
 });
 
 describe('startMcpClient', () => {
+  it.each([
+    [1, false],
+    [256, false],
+    [256, true],
+  ] as const)(
+    'retains the enumeration verdict for %i valid tools (complete=%s)',
+    async (count, complete) => {
+      const tools = Array.from({ length: count }, (_, index) => t('echo' + String(index)));
+      const connection = {
+        ...fakeConnection(tools),
+        discoverTools: () => Promise.resolve({ tools, complete }),
+        discoveryIdentity: () => ({ protocolVersion: '1', peerVersion: '2', toolListRevision: 0 }),
+      };
+      const client = await startMcpClient([
+        { id: 'docs', captureDiscovery: true, open: () => Promise.resolve(connection) },
+      ]);
+      try {
+        expect(client.toolDefs).toHaveLength(count);
+        expect(client.partialDiscovery === true).toBe(!complete);
+        expect(client.readDiscovery?.('docs') !== undefined).toBe(complete);
+      } finally {
+        await client.close();
+      }
+    },
+  );
+
+  it('explains missing live proof without exposing unverified tool names', async () => {
+    const connection = fakeConnection([t('private_name')]);
+    const client = await startMcpClient([
+      { id: 'docs', authenticated: true, open: () => Promise.resolve(connection) },
+    ]);
+    try {
+      expect(client.toolDefs).toEqual([]);
+      expect(client.partialDiscovery).toBe(true);
+      expect(client.skipped).toEqual([
+        {
+          server: 'docs',
+          name: 'tools',
+          reason: 'live tool access could not be verified',
+        },
+      ]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('discloses a reviewed tool hidden by an unselected sibling with the same id', async () => {
+    const connection: McpConnection = {
+      ...fakeConnection([t('note.title'), t('note_title')]),
+      discoveryIdentity: () => ({ protocolVersion: '1', peerVersion: '2', toolListRevision: 0 }),
+      installNetworkToolAdmission: () => true,
+    };
+    const client = await startMcpClient([
+      {
+        id: 'fixture',
+        reviewedNetwork: true,
+        toolsAllowlist: ['note.title'],
+        open: () => Promise.resolve(connection),
+      },
+    ]);
+    try {
+      expect(client.toolDefs).toEqual([]);
+      expect(client.partialDiscovery).toBe(true);
+      expect(client.skipped).toContainEqual({
+        server: 'fixture',
+        name: 'tools',
+        reason: 'ambiguous tool identifiers',
+      });
+    } finally {
+      await client.close();
+    }
+  });
   it('preserves ambiguity evidence and counts for the captured listing and its refresh', async () => {
     const descriptor = [
       t('echo'),
@@ -59,6 +131,7 @@ describe('startMcpClient', () => {
       { id: 'fixture', captureDiscovery: true, open: () => Promise.resolve(connection) },
     ]);
     try {
+      expect(client.partialDiscovery).toBe(true);
       const expected = {
         omittedCount: 3,
         hasUnadmittedTools: true,

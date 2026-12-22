@@ -1,3 +1,7 @@
+import { ROLE_COLOUR } from './display-colours.js';
+import { ignoredFieldChord } from './native-prompt-guards.js';
+import { DiscardReviewView } from './discard-review-view.js';
+import { decisionReadingKey, useDecisionScroll } from './decision-scroll.js';
 import { createMeasuredFrameAcknowledgement } from './measured-frame-acknowledgement.js';
 import { ToolReviewHost } from './tool-review-view.js';
 import { QuestionCardHost } from './question-card-view.js';
@@ -27,10 +31,11 @@ import {
   nativePromptFits,
 } from './native-prompt-acknowledgement.js';
 import { displayWidth } from './viewport.js';
-import { inkRows } from './sheet-frame.js';
+import { withGlyphForm } from './glyphs.js';
+import { clipLine } from './sheet-frame.js';
 import { screenText } from './screen-text.js';
 import { Box, useApp, useInput, usePaste, useStdout, type DOMElement, type Key } from 'ink';
-import { BackdropDim, Text } from './text.js';
+import { BackdropDim, Text, usePlainGlyphs } from './text.js';
 import {
   useEffect,
   useLayoutEffect,
@@ -62,10 +67,11 @@ import {
 } from './transcript-acknowledgement.js';
 import type { EditorState } from './chat-input.js';
 import { useDragAutoScroll } from './selection-autoscroll.js';
-import { pressesOnly } from './chord-guard.js';
+import { chordOf, pressesOnly } from './chord-guard.js';
 import { isInterruptKey } from './interrupt-keymap.js';
 import {
   groupToolCalls,
+  noteMode,
   scrollToolDetails,
   useToolGroups,
   type ToolInteractionFrame,
@@ -103,9 +109,12 @@ import { currentStep } from '../../popups/popup-reducer.js';
 import { wheelPopupReport } from '../../popups/popup-wheel.js';
 import type { GateCardFrame } from './gate-card-frame.js';
 import { ExitGuardCard, HomeView } from './home-view.js';
-import { exitKey, keyToken, legend } from './legend.js';
+import { exitKey, keyToken, legend, legendSeparator } from './legend.js';
 import { RunScreenView } from './run-screen-view.js';
+import { runCardAnnouncement } from './run-card-model.js';
 import { RunCardView } from './run-card-view.js';
+import { createNoticeKeys } from './notice-keys.js';
+import { useInlineDecision } from './inline-decision.js';
 import { useWaitClock, waitClockForm, type WaitClockForm } from './wait-clock.js';
 import { createGateCardFrame } from './gate-card-frame.js';
 import {
@@ -120,7 +129,7 @@ import { stripReach } from './strip-focus.js';
 import { layoutColumns } from './layout-columns.js';
 import type { ReverseSearchState } from './input-history.js';
 import type { MentionState } from './mention.js';
-import { MentionView } from './mention-view.js';
+import { mentionListLines, MentionView } from './mention-view.js';
 import { TabHostView } from './tab-host-view.js';
 import { chatPaletteRows } from './palette-view.js';
 import type { OpenPalette } from './palette-reducer.js';
@@ -144,6 +153,13 @@ import {
   type ViewportGeometry,
   type ScrollState,
 } from './scroll.js';
+import {
+  readReply,
+  readingTranscript,
+  moveTranscript,
+  withReading,
+  type ReadingReply,
+} from './live-reply.js';
 
 export type { HomeChatSession } from './home-controller.js';
 
@@ -206,6 +222,7 @@ export interface RootAppProps {
  *  raw-mode owner and forwards keys to the controller. */
 function ChatRegion(
   props: Readonly<{
+    discardOpen: boolean;
     store: ChatStoreController;
     reviewSize: { cols: number; rows: number };
     inspectionOverlay: boolean;
@@ -237,6 +254,7 @@ function ChatRegion(
           readonly scroll: ScrollState;
           readonly expandedToolGroups?: ReadonlySet<string>;
           readonly onToolFrame?: (frame: ToolInteractionFrame) => void;
+          readonly onReplyReflow?: (offset: number) => void;
           /** The active mouse selection, document-ordered (2.6.F Step 6). */
           readonly selection?: SelectionRange | undefined;
           readonly onMeasure: (geom: ViewportGeometry) => void;
@@ -274,7 +292,9 @@ function ChatRegion(
   }
   const {
     state,
+    chatTitle,
     queue,
+    resultChips,
     queueControls,
     tick,
     color,
@@ -312,10 +332,12 @@ function ChatRegion(
     // height to fill below any keyboard-owning overlay (palette / search / model-picker / …); inline ⇒ unbounded.
     <Box
       flexDirection="column"
+      display={props.discardOpen ? 'none' : 'flex'}
       width={layoutColumns(props.cols)}
       {...(boundedRows === undefined ? {} : { height: boundedRows, overflowY: 'hidden' })}
     >
       <ChatView
+        chatTitle={chatTitle}
         hidden={!props.inspectionOverlay && review !== undefined && review.screen !== 'card'}
         toolDisplays={toolDisplays}
         markdown={markdown}
@@ -341,10 +363,13 @@ function ChatRegion(
         reasoningEffort={reasoningEffort}
         effortTiers={effortTiers}
         reasoningVisible={reasoningVisible}
-        workers={props.delegationHost?.list() ?? []}
+        workers={
+          props.reports?.activity?.delegations?.operator ? undefined : props.delegationHost?.list()
+        }
         agentsPanel={agentsPanel}
         reports={props.reports}
         attachments={props.attachments}
+        resultChips={resultChips}
         queue={queue}
         queueControls={queueControls}
         queueStore={props.store}
@@ -353,6 +378,9 @@ function ChatRegion(
         viewport={viewport}
         interruptArmed={props.interruptArmed}
         copied={props.copied}
+        accessoryRows={
+          (props.mention ? 3 + mentionListLines(props.mention) : 0) + (props.search ? 3 : 0)
+        }
         paletteOpen={promptHidden(props.overlays)}
         palette={
           props.palette === undefined
@@ -365,6 +393,7 @@ function ChatRegion(
         }
         notification={props.notification}
         cardDocked={sheetDocked}
+        readingKey={decisionReadingKey(props.store.getSnapshot())}
         terminalRows={props.reviewSize.rows}
       />
       {/* The docked approval card (ADR-0129), below the live region like the other overlays. */}
@@ -412,7 +441,7 @@ function ChatRegion(
             state={props.search}
             entries={props.historyEntries}
             color={color}
-            columns={chromeGridFor(props.cols).text}
+            columns={chromeGridFor(props.cols).content}
           />
         </ChromeColumn>
       )}
@@ -421,7 +450,7 @@ function ChatRegion(
           <MentionView
             state={props.mention}
             color={color}
-            columns={chromeGridFor(props.cols).text}
+            columns={chromeGridFor(props.cols).content}
           />
         </ChromeColumn>
       )}
@@ -539,6 +568,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     };
   }, []);
   const { controller, getSize, subscribeResize, color } = props;
+  const plain = usePlainGlyphs(color);
   const { stdout } = useStdout();
   const getSizeRef = useRef(getSize);
   getSizeRef.current = getSize;
@@ -570,8 +600,20 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   );
   useEffect(() => () => nativeAcknowledgement?.dispose(), [nativeAcknowledgement]);
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const discardPrompt = useSyncExternalStore(
+    controller.discard.subscribe,
+    controller.discard.getSnapshot,
+  );
   // Only the open/closed bit crosses into the root; normal streaming frames stay in ChatRegion.
   const reviewStore = state.mode === 'chat' ? state.session?.store : undefined;
+  // Queue changes normally stay inside ChatRegion. A visible decision
+  // needs immediate invalidation even if no other key arrives.
+  useEffect(() => {
+    if (!discardPrompt || !reviewStore) return;
+    const unbind = reviewStore.subscribe(controller.discard.check);
+    controller.discard.check();
+    return unbind;
+  }, [controller, discardPrompt, reviewStore]);
   const detailsOpen = useSyncExternalStore(
     reviewStore?.subscribe ?? noPopupSubscribe,
     () => reviewStore?.getSnapshot().review?.kind === 'details',
@@ -720,6 +762,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         homePopupRefusal(controller.getSnapshot(), propsRef.current.nativePrompt?.getSnapshot()),
       // A popup that opens over a card (only a race can do it) resets the card's acknowledgement and dwell origin: the card is measured again
       // on a new frame before anything on it counts. Synchronous, in the popup host's own publication.
+      onReturn: controller.promptRestored,
       onRevoke: () => {
         homeFrame.invalidate();
         cardFrame.invalidate();
@@ -739,20 +782,23 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     if (notifications === undefined) return;
     const sync = (): void => {
       notifications.hold(
-        notificationHeld(
-          controller.getSnapshot(),
-          propsRef.current.nativePrompt?.getSnapshot() ?? emptyPrompt,
-          propsRef.current.popups?.getSnapshot() ?? CLOSED_POPUPS,
-          liveOverlays(),
-          getSizeRef.current(),
-        ),
+        controller.discard.getSnapshot() !== undefined ||
+          notificationHeld(
+            controller.getSnapshot(),
+            propsRef.current.nativePrompt?.getSnapshot() ?? emptyPrompt,
+            propsRef.current.popups?.getSnapshot() ?? CLOSED_POPUPS,
+            liveOverlays(),
+            getSizeRef.current(),
+          ),
       );
     };
     const popups = props.popups;
     return watchHomeSources(
       controller,
       props.nativePrompt,
-      popups === undefined ? [] : [popups.subscribe],
+      popups === undefined
+        ? [controller.discard.subscribe]
+        : [controller.discard.subscribe, popups.subscribe],
       sync,
     );
     // `size` re-runs it on a resize: the hint row is not drawn below the floor.
@@ -778,17 +824,36 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // NOT session state), ref-shadowed for coalesced-chunk safety, and the viewport's live geometry lifted into
   // `scrollGeomRef` via `onMeasure` so a scroll key reduces against the SAME geometry the viewport windows with.
   const liveToolFrameRef = useRef<(() => ToolInteractionFrame | undefined) | undefined>(undefined);
-  const groups = useToolGroups(state.session?.store, () => liveToolFrameRef.current?.());
+  const groups = useToolGroups(
+    state.session?.store,
+    () => liveToolFrameRef.current?.(),
+    (offset) => {
+      applySelection(undefined);
+      if (
+        offset !== undefined &&
+        !scrollRef.current.following &&
+        offset !== scrollRef.current.offset
+      )
+        applyScroll({ ...scrollRef.current, offset, following: false });
+    },
+  );
   liveToolFrameRef.current = () => {
     const store = state.session?.store;
     if (store === undefined) return undefined;
     const snapshot = store.getSnapshot();
-    const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
+    const transcript = groupToolCalls(
+      snapshot.state.transcript,
+      groups.currentExpanded(),
+      snapshot.toolDisplays,
+      noteMode(groups.mouse, size.cols, size.rows),
+    );
     const lines = transcriptRows(
-      transcript,
+      readingTranscript(transcript, snapshot.state, readReply(snapshot, scrollRef.current.reading)),
       chatGrid(size.cols),
       snapshot.color,
       snapshot.toolDisplays,
+      undefined,
+      plain,
     );
     return {
       source: snapshot.state.transcript,
@@ -829,8 +894,11 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     setSelection(next);
   };
   const applyScroll = (next: ScrollState): void => {
-    scrollRef.current = next;
-    setScroll(next);
+    const updated = withReading(next, scrollRef.current, state.session?.store.getSnapshot());
+    if (scrollRef.current.reading && !updated.reading && !gestureActiveRef.current)
+      applySelection(undefined);
+    scrollRef.current = updated;
+    setScroll(updated);
   };
 
   // Tell the controller the size, so a sheet or a popup knows whether it can show its question (ADR-0147 §1, ADR-0148 §2).
@@ -841,6 +909,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   useEffect(
     () =>
       subscribeResize(() => {
+        controller.discard.keep();
         nativeAcknowledgement?.invalidate();
         homeFrame.invalidate();
         cardFrame.invalidate();
@@ -888,17 +957,26 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // `settle` resume-follow against a stale bottom (Step-4b-2 Sonnet review). `getSnapshot()` reads the store fresh
   // regardless of closure staleness; no session (bare Home) ⇒ the lifted geometry, nothing to move. Hoisted out of
   // `useInput` at Step 6 so the scroll keymap and the selection reducer share ONE definition.
-  const liveGeom = (): ScrollGeometry => {
-    const store = state.session?.store;
-    return store === undefined
-      ? scrollGeomRef.current
-      : transcriptScrollGeometry(
-          groupToolCalls(store.getSnapshot().state.transcript, groups.currentExpanded()),
-          chatGrid(size.cols), // the grid the hosted `ChatView` draws with: its viewport's columns are these
-          scrollGeomRef.current.height,
-          store.getSnapshot().color,
-          store.getSnapshot().toolDisplays,
-        );
+  const liveGeom = (reading?: ReadingReply): ScrollGeometry => {
+    const snapshot = state.session?.store.getSnapshot();
+    if (!snapshot) return scrollGeomRef.current;
+    return transcriptScrollGeometry(
+      readingTranscript(
+        groupToolCalls(
+          snapshot.state.transcript,
+          groups.currentExpanded(),
+          snapshot.toolDisplays,
+          noteMode(groups.mouse, size.cols, size.rows),
+        ),
+        snapshot.state,
+        reading ?? readReply(snapshot, scrollRef.current.reading),
+      ),
+      chatGrid(size.cols), // the grid the hosted `ChatView` draws with: its viewport's columns are these
+      scrollGeomRef.current.height,
+      snapshot.color,
+      snapshot.toolDisplays,
+      plain,
+    );
   };
 
   /** Reduce one non-wheel mouse report into the in-Home chat's selection (2.6.F Step 6) — the same reducer, the same
@@ -915,6 +993,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     };
   };
   const routeSelection = (event: TerminalMouseEvent, scrollAtEdge = true): void => {
+    const measured = scrollGeomRef.current;
+    if (
+      event.kind === 'press' &&
+      (event.row <= measured.top || event.row > measured.top + measured.height)
+    )
+      return;
     routeMouseSelection(
       event,
       {
@@ -1000,9 +1084,26 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       return;
     // The content a person sees, without the margin (OQ9): the one copy path of both chat hosts.
     const snapshot = store.getSnapshot();
-    const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
+    const transcript = groupToolCalls(
+      snapshot.state.transcript,
+      groups.currentExpanded(),
+      snapshot.toolDisplays,
+      noteMode(groups.mouse, size.cols, size.rows),
+    );
     const grid = chatGrid(size.cols);
-    const rows = transcriptRows(transcript, grid, snapshot.color, snapshot.toolDisplays);
+    const projected = readingTranscript(
+      transcript,
+      snapshot.state,
+      readReply(snapshot, scrollRef.current.reading),
+    );
+    const rows = transcriptRows(
+      projected,
+      grid,
+      snapshot.color,
+      snapshot.toolDisplays,
+      undefined,
+      plain,
+    );
     const range = normalizeSelection(state_);
     if (!groups.canCopySelection(range.start.line, range.end.line, rows)) {
       applySelection(undefined);
@@ -1010,11 +1111,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       return;
     }
     const selected = transcriptSelectionText(
-      transcript,
+      projected,
       grid,
-      normalizeSelection(state_),
+      range,
       snapshot.color,
       snapshot.toolDisplays,
+      plain,
     );
     void attemptClipboardWrite(clipboard, selected)
       .then((outcome) => {
@@ -1059,10 +1161,14 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
 
   /** One wheel notch. Kept beside `routeSelection` so the two mouse verbs read alike. */
   const routeWheel = (direction: 'up' | 'down'): void => {
-    const geom = liveGeom();
     const motion = direction === 'up' ? 'line-up' : 'line-down';
-    let next = scrollRef.current;
-    for (let i = 0; i < WHEEL_LINES; i += 1) next = reduceScroll(next, motion, geom);
+    const next = moveTranscript(
+      scrollRef.current,
+      motion,
+      WHEEL_LINES,
+      state.session?.store.getSnapshot(),
+      liveGeom,
+    );
     applyScroll(gestureActiveRef.current ? { ...next, following: false } : next);
     dragAutoScroll.wheel();
   };
@@ -1100,6 +1206,18 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     return true;
   };
 
+  const decisionScroll = useDecisionScroll({
+    plain,
+    notes: noteMode(groups.mouse, size.cols, size.rows),
+    columns: size.cols,
+    expanded: groups.currentExpanded,
+    store: state.session?.store,
+    overlays: liveOverlays,
+    measured: scrollGeomRef,
+    geometry: liveGeom,
+    scroll: scrollRef,
+    apply: applyScroll,
+  });
   const consumeMouseReport = (input: string): boolean => {
     if (props.alternateScreen !== true) return false;
     const read = mouseReaderRef.current.read(input);
@@ -1109,6 +1227,16 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     const latest = controller.getSnapshot();
     if (wheelOverPopup(mouse)) return true;
     if (wheelToolDetails(mouse, latest)) return true;
+    if (
+      mouse?.kind === 'wheel' &&
+      latest.mode === 'chat' &&
+      latest.session?.store === state.session?.store &&
+      decisionScroll.wheel(mouse)
+    ) {
+      controller.disarmInterrupt();
+      cancelSelectionDrag();
+      return true;
+    }
     if (
       mouse !== undefined &&
       controller.getSnapshot().session?.store === state.session?.store &&
@@ -1121,18 +1249,21 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         popup: props.popups?.getSnapshot().open === true,
       })
     ) {
-      if (mouse.kind === 'wheel') {
-        groups.cancelClick();
-        routeWheel(mouse.direction);
-      } else {
-        routeSelection(mouse);
-        observeSelectionDrag(mouse);
-        const anchor = groups.routeClick(mouse, scrollGeomRef.current);
-        if (anchor !== undefined) {
-          applySelection(undefined);
-          applyScroll({ offset: anchor, following: false });
+      const routeChatPointer = () => {
+        if (mouse.kind === 'wheel') {
+          groups.cancelClick();
+          routeWheel(mouse.direction);
+        } else {
+          routeSelection(mouse);
+          observeSelectionDrag(mouse);
+          const anchor = groups.routeClick(mouse, scrollGeomRef.current, scrollRef.current);
+          if (anchor !== undefined) {
+            applySelection(undefined);
+            applyScroll(anchor);
+          }
         }
-      }
+      };
+      routeChatPointer();
     } else {
       cancelSelectionDrag();
     }
@@ -1174,15 +1305,19 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   const routeBelowFloor = (current: HomeControllerState, input: string, key: Key): void => {
     if (deliveredBelowMinimum(input, key, current.exitGuard !== undefined))
       controller.handleKey(input, key);
-    else if (current.screen?.kind === 'gate-card') current.screen.card.unseenInput();
+    else if (current.screen?.kind === 'gate-card') current.screen.card.unseenInput(input, key);
   };
 
   const routeHomeInput = (input: string, key: Key): boolean => {
     const current = controller.getSnapshot();
     if (current.mode === 'chat') return false;
     const live = getSizeRef.current();
-    if (enterOnUnseenRow(current, key)) return true;
+    if (enterOnUnseenRow(current, key)) {
+      controller.holdOverlayEnter();
+      return true;
+    }
     if (!homeFitsTerminal(live.cols, live.rows)) {
+      if (key.return) controller.holdOverlayEnter();
       routeBelowFloor(current, input, key);
       return true;
     }
@@ -1195,18 +1330,20 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     // The notice is laid out for the page in front, exactly as the view lays it out (the landing keeps the hosted run's row under its status line).
     const onLanding =
       current.homePage !== 'work' || homeIsEmpty(current.snapshot, current.parkedRuns);
-    const layout = layoutHomeNotice({
-      notice: current.notice,
-      editor: current.input,
-      cols: live.cols,
-      rows: live.rows,
-      showBanner: props.showBanner,
-      onLanding,
-      hasSessions: current.snapshot.recentSessions.length > 0,
-      ...stripReach(current.parkedRuns, current.snapshot),
-      reservedRows: onLanding && hostedRunLabel(current.hostedRun) !== undefined ? 1 : 0,
-      page: same ? previous.page : 0,
-    });
+    const layout = withGlyphForm(plain, () =>
+      layoutHomeNotice({
+        notice: current.notice,
+        editor: current.input,
+        cols: live.cols,
+        rows: live.rows,
+        showBanner: props.showBanner,
+        onLanding,
+        hasSessions: current.snapshot.recentSessions.length > 0,
+        ...stripReach(current.parkedRuns, current.snapshot),
+        reservedRows: onLanding && hostedRunLabel(current.hostedRun) !== undefined ? 1 : 0,
+        page: same ? previous.page : 0,
+      }),
+    );
     if (layout === undefined || layout.maxPage === 0) return false;
     const next = {
       revision: current.noticeRevision,
@@ -1221,7 +1358,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
 
   const readHomeKey = (input: string, key: Key): void => {
     const chatStore = controller.getSnapshot().session?.store;
-    if (props.inputEnabled?.() === false) {
+    const disabled = props.inputEnabled?.() === false;
+    // A swallowed repeat also interrupts a two-key exit sequence.
+    if (!isInterruptKey(input, key)) controller.disarmInterrupt();
+    if (key.return && (disabled || overlayOwnsKeyboard(liveOverlays())))
+      controller.holdOverlayEnter();
+    if (disabled) {
       cancelSelectionDrag();
       chatStore?.noteForeignInput(input, key);
       return;
@@ -1233,6 +1375,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       (key.ctrl === true && key.meta !== true && input.toLowerCase() === 'z')
     ) {
       chatStore?.noteForeignInput(input, key);
+      controller.discard.keep();
       chatStore?.invalidateToolReview();
       homeFrame.invalidate();
       cardFrame.invalidate();
@@ -1241,11 +1384,38 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       props.onSuspend?.();
       return;
     }
-    if (props.nativePrompt?.getSnapshot().active === true) {
+    if (controller.discard.getSnapshot()) {
+      if (props.nativePrompt?.getSnapshot().active || props.popups?.getSnapshot().open)
+        controller.discard.keep();
+      else controller.handleKey(input, key);
+      return;
+    }
+    // A held Enter still belongs to the dismissed decision. Consume it
+    // before the chat store records the same key on the shared clock.
+    if (key.return) {
+      // The workflow question owns Enter even on a reduced frame. It
+      // cannot confirm an exit and its repeats cannot reach a restored draft.
+      if (controller.getSnapshot().exitGuard !== undefined) {
+        controller.handleKey(input, key);
+        return;
+      }
+      if (controller.discard.input(input, key)) return;
+    }
+    // A native wait may end on a new budget card. A first repeat of
+    // Ctrl+N there belongs to the wait. Never forward a field's contents.
+    const owner = controller.getSnapshot();
+    const nativeActive = props.nativePrompt?.getSnapshot().active === true;
+    if (owner.screen?.kind === 'gate-card' && (nativeActive || owner.nativeActionBusy))
+      owner.screen.card.nativeDenial(chordOf(input, key) === 'deny');
+    if (nativeActive && props.nativePrompt) {
       cancelSelectionDrag();
       if (consumeMouseReport(input)) return;
       if (chatStore?.consumeHeldQueueInput(input, key) === true) return;
       if (nativeAcknowledgement?.inputVisible(input, key) !== true) {
+        if (ignoredFieldChord(props.nativePrompt.getSnapshot(), input, key)) {
+          props.nativePrompt.unseenInput(input, key);
+          return;
+        }
         if (
           key.escape ||
           key.meta ||
@@ -1277,9 +1447,24 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         chatStore?.noteQueueOverlayEscape();
       return;
     }
+    if (props.popups?.consumeActivityRepeat?.(key)) return;
     if (consumeMouseReport(input)) return;
     cancelSelectionDrag();
-    if (routeKeyThroughCards(controller, chatStore, input, key)) return;
+    if (
+      props.alternateScreen === true &&
+      controller.getSnapshot().mode === 'chat' &&
+      chatStore === state.session?.store &&
+      decisionScroll.key(key)
+    ) {
+      controller.disarmInterrupt();
+      return;
+    }
+    if (routeKeyThroughCards(controller, chatStore, input, key)) {
+      // Closing a sheet returns Enter to a possibly nonempty composer.
+      if (key.return && !Object.values(cardFlagsFrom(chatStore?.getSnapshot())).some(Boolean))
+        controller.discard.restored();
+      return;
+    }
     if (routeHomeInput(input, key)) return;
     if (altChat) {
       // Esc DISMISSES a live selection. Gated on an IDLE chat: while a turn streams, Esc is the mid-turn ABORT that
@@ -1303,7 +1488,15 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       }
       const motion = scrollMotionForKey(key);
       if (motion !== undefined) {
-        applyScroll(reduceScroll(scrollRef.current, motion, liveGeom()));
+        applyScroll(
+          moveTranscript(
+            scrollRef.current,
+            motion,
+            1,
+            state.session?.store.getSnapshot(),
+            liveGeom,
+          ),
+        );
         return;
       }
     }
@@ -1311,11 +1504,27 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   };
   // The Home's one reader never hears a key's release (`pressesOnly`: a release would type a letter twice and give a card or a line a second
   // `Ctrl+Y`).
-  useInput(pressesOnly(readHomeKey));
-  // Bracketed paste arrives on ink 7's native `usePaste` channel (separate from `useInput`): the whole paste is
-  // one `text` event, so a multi-line block appends verbatim and a pasted approval token never reaches the key
-  // reducers (ADR-0068). The controller gates it (drops behind an overlay / pending approval / mid-turn).
+  const [noticeKeys] = useState(createNoticeKeys);
+  useInput(
+    pressesOnly<Key>((input, key) => {
+      const advance =
+        props.alternateScreen !== true &&
+        props.inputEnabled?.() !== false &&
+        props.nativePrompt?.getSnapshot().active !== true &&
+        !notification.held &&
+        noticeKeys(input, key, performance.now());
+      // Finish routing against the displayed frame first. A notice posted by
+      // this very interaction must remain until the next deliberate input.
+      readHomeKey(input, key);
+      if (advance) props.notifications?.advance(notification.current);
+    }),
+  );
+  // Bracketed paste is one text event on Ink's separate channel (ADR-0068).
+  // A busy composer accepts type-ahead. A card or overlay gets first
+  // refusal and a pasted chord never reaches the key reducers.
   usePaste((text) => {
+    controller.disarmInterrupt();
+    if (controller.discard.paste()) return;
     const current = controller.getSnapshot();
     if (props.inputEnabled?.() === false) {
       current.session?.store.noteForeignInput();
@@ -1333,11 +1542,13 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     // A paste goes into a popup's text field or nowhere: never to the composer behind it.
     if (props.popups?.getSnapshot().open === true) {
       props.popups.paste(text);
+      if (text) props.notifications?.advance(notification.current);
       return;
     }
     const live = getSizeRef.current();
     if (current.mode !== 'chat' && !homeFitsTerminal(live.cols, live.rows)) return;
     controller.handlePaste(text);
+    if (text) props.notifications?.advance(notification.current);
   });
   const flushVisible = useVisibleRenderFlush(
     props.onRendererError,
@@ -1396,11 +1607,23 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // In the overlay the root must be as tall as the screen less a row, so the absolutely positioned popup lies inside it.
   const overlayOpen =
     placement === 'overlay' && (popupSnapshot.open || (prompt.active && nativeFramed(prompt)));
+  const discardCard = discardPrompt ? (
+    <DiscardReviewView
+      review={controller.discard}
+      frame={discardPrompt}
+      getSize={getSize}
+      hasCustody={reviewCustody}
+      flush={flushVisible}
+      color={color}
+    />
+  ) : null;
   if (state.mode === 'chat' && state.session !== undefined) {
     return (
       <>
         <BackdropDim dimmed={dimmed}>
+          {discardCard}
           <ChatRegion
+            discardOpen={discardPrompt !== undefined}
             acknowledgement={acknowledgement}
             store={state.session.store}
             reviewSize={size}
@@ -1429,6 +1652,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
                     scroll,
                     expandedToolGroups: groups.expanded,
                     onToolFrame: groups.onFrame,
+                    onReplyReflow: (offset: number) => {
+                      if (scrollRef.current !== scroll) return;
+                      cancelSelectionDrag();
+                      applySelection(undefined);
+                      applyScroll({ ...scroll, offset });
+                    },
                     // Document-ordered here, once: the viewport draws it, `copySelection` re-derives it for the clipboard.
                     ...(selection === undefined
                       ? {}
@@ -1462,7 +1691,10 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       </>
     );
   }
+  if (discardCard) return discardCard;
   if (state.mode === 'loading') {
+    const suspended = !homeFitsTerminal(size.cols, size.rows);
+    const separator = legendSeparator(plain || suspended);
     return (
       <LoadingEcho
         width={layoutColumns(size.cols)}
@@ -1473,31 +1705,35 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         }}
       >
         <BackdropDim dimmed={dimmed}>
-          {state.pendingMessage !== '' && (
+          {!suspended && state.pendingMessage !== '' && (
             // A chat that starts with no typed message (an agent's `c`, ADR-0140 §3) has nothing to echo: no bare `>` is drawn for it.
-            <Text {...colorProps(color, 'cyan')} wrap="truncate-end">
-              {
-                inkRows(
-                  `> ${screenText(sanitizeInline(state.pendingMessage))}`,
-                  layoutColumns(size.cols),
-                  'truncate',
-                )[0]
-              }
+            <Text {...colorProps(color, ROLE_COLOUR.accent)} wrap="truncate-end">
+              {clipLine(
+                `> ${screenText(sanitizeInline(state.pendingMessage))}`,
+                layoutColumns(size.cols),
+                plain ? '...' : '…',
+              )}
             </Text>
           )}
-          {!homeFitsTerminal(size.cols, size.rows) && (
-            // The landing says so below 80×24 and so does its echo: a card drawn in the degrade, and a `Ctrl+Y` that answers nothing
-            // there, are explained by the one line that says what to do about it.
-            <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
-              {tooSmallMessage(size.cols, size.rows)}
+          {suspended && (
+            <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
+              {tooSmallMessage(size.cols, size.rows, true)}
+            </Text>
+          )}
+          {state.startupRecovery && (
+            <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
+              {`Exit loses${separator}drafts ${state.startupRecovery.drafts}${separator}waiting ${state.startupRecovery.messages}${separator}attachments ${state.startupRecovery.files}${state.startupRecovery.reading ? separator + 'reading ' + String(state.startupRecovery.reading) : ''}`}
             </Text>
           )}
           {state.exitGuard === undefined ? (
-            <Text {...dimProps(color)} wrap="truncate-end">
-              {STARTING_CHAT_LINE}
+            <Text {...dimProps(color)} wrap={suspended ? 'wrap' : 'truncate-end'}>
+              {state.pendingMessage
+                ? startingMessageLine(state.pendingFiles ?? 0, plain || suspended)
+                : startingChatLine(plain || suspended)}
             </Text>
           ) : (
             <ExitGuardCard
+              suspended={suspended}
               phase={state.exitGuard}
               hostedRun={state.hostedRun}
               color={color}
@@ -1555,7 +1791,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             flush={() => app.waitUntilRenderFlush()}
             columns={size.cols}
             rows={size.rows}
-            nowMs={props.nowMs()}
+            nowMs={props.nowMs}
             color={color}
             waitClock={waitClockForm(props.alternateScreen)}
           />
@@ -1575,6 +1811,9 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             }}
             snapshot={state.snapshot}
             editor={composer}
+            hasAttachments={state.attachments.length > 0}
+            fileCount={state.attachments.filter((a) => a.kind === 'file').length}
+            recovery={state.recovery}
             notice={state.notice}
             nowMs={props.nowMs()}
             cols={Number.isFinite(size.cols) ? size.cols : 0}
@@ -1587,6 +1826,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             alternateScreen={props.alternateScreen === true}
             status={state.status}
             keyless={state.keyless}
+            connectionIssue={state.connectionIssue}
             modelSetupRequired={state.modelSetupRequired}
             parkedRuns={state.parkedRuns}
             stripFocus={state.stripFocus}
@@ -1608,10 +1848,24 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
 }
 
 /** The line under the echo of a message while the first chat is built: `Ctrl+C` leaves the Home from here (ADR-0145 §3). Exported for the legend golden. */
-export const STARTING_CHAT_LINE = legend(
-  [{ text: 'Starting chat…' }],
-  exitKey.leave('exit', 'Ctrl+C'),
-);
+export function startingMessageLine(files: number, plain = false): string {
+  const attachmentLoss = () => {
+    if (files) return ' + ' + String(files) + (files === 1 ? ' attachment' : ' attachments');
+    return '';
+  };
+  const loss = 'loses message' + attachmentLoss();
+  return startingChatLine(plain, 'exits Relavium and ' + loss);
+}
+
+function startingChatLine(plain: boolean, verb = 'exits Relavium'): string {
+  return legend(
+    [{ text: plain ? 'Starting chat...' : 'Starting chat…' }],
+    exitKey.leave(verb, 'Ctrl+C'),
+    plain,
+  );
+}
+
+export const STARTING_CHAT_LINE = startingChatLine(false);
 
 /**
  * The echo shown while the first chat is being built: the person's first line, and the exit-guard card when one is open. Every commit of
@@ -1662,7 +1916,7 @@ function GateCardScreenView(
     flush: () => Promise<void>;
     columns: number;
     rows: number;
-    nowMs: number;
+    nowMs: () => number;
     color: boolean;
     /** The sheet's wait clock: ticking in the alternate screen, static inline (ADR-0147 §2). */
     waitClock: WaitClockForm;
@@ -1676,6 +1930,15 @@ function GateCardScreenView(
     snapshot.phase === 'open' ? props.screen.waitingSinceMs : undefined,
     props.waitClock,
   );
+  const waitingGate = snapshot.phase === 'open' ? snapshot.gates[snapshot.cursor] : undefined;
+  useInlineDecision(
+    props.waitClock,
+    clock,
+    runCardAnnouncement(snapshot),
+    waitingGate && 'allowance' in waitingGate
+      ? 'Budget decision needed'
+      : 'Workflow decision needed',
+  );
   // The lockout as the legend draws it (`(wait)`): the card's display value, one repaint when it opens; no frame's identity changes.
   const locked = useSyncExternalStore(card.lock.subscribe, card.lock.read);
   return (
@@ -1683,12 +1946,12 @@ function GateCardScreenView(
       snapshot={snapshot}
       columns={props.columns}
       rows={props.rows}
-      nowMs={props.nowMs}
+      nowMs={props.nowMs()}
       clock={clock}
       locked={locked}
       color={props.color}
       onFrame={(node) => {
-        props.frame.commit(snapshot, node, props.flush);
+        props.frame.commit(snapshot, node, props.flush, locked);
       }}
     />
   );

@@ -1,3 +1,4 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import type { Text } from './text.js';
 import type { ComponentProps } from 'react';
 import type { DisplayLine } from './viewport.js';
@@ -30,12 +31,12 @@ export function dimProps(enabled: boolean): { dimColor?: true } {
 }
 
 /** The trailing detail shown after a node's id: duration when completed, the error code when failed, etc. */
-export function nodeSuffix(node: NodeView): string {
+export function nodeSuffix(node: NodeView, plain = false): string {
   if (node.status === 'completed' && node.durationMs !== undefined) {
     return ` (${formatDuration(node.durationMs)})`;
   }
   if (node.status === 'failed' && node.errorCode !== undefined) {
-    return ` — ${node.errorCode}`;
+    return ` ${plain ? '-' : '—'} ${node.errorCode}`;
   }
   if (node.status === 'retrying' && node.attempt !== undefined) {
     return ` (retry ${node.attempt})`;
@@ -56,12 +57,20 @@ export function transcriptStyleProps(
     case 'user':
       return {};
     case 'notice':
+    case 'tool':
       return dimProps(color);
     case 'summary':
-      return colorProps(color, 'gray');
+      return colorProps(color, ROLE_COLOUR.secondary);
     case 'hint':
-      return colorProps(color, 'yellow');
+      return colorProps(color, ROLE_COLOUR.attention);
     case 'assistant':
       return {};
   }
+}
+
+/** Body ink is independent of the margin and the nested, typed outcome. */
+export function transcriptContentProps(style: DisplayLine['style'], color: boolean) {
+  if (style === 'tool') return colorProps(color, ROLE_COLOUR.secondary);
+  if (style === 'summary' || style === 'notice') return {};
+  return transcriptStyleProps(style, color);
 }

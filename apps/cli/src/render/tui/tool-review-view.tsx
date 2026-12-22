@@ -1,10 +1,12 @@
+import { ROLE_COLOUR } from './display-colours.js';
+import { detailRows, NO_EXPANDED_GROUPS } from './tool-fold.js';
 import { Placed } from '../../popups/popup-slot.js';
 import { topCursor } from './tool-review-scroll.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
 import { approvalReasonWords } from '../../chat/approval-why.js';
 import { armApprovalBell } from './approval-bell.js';
 import { wrapWords } from './tool-review-card.js';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import { denialReasonDisclosure } from './chat-projection.js';
 import {
   useEffect,
@@ -53,21 +55,23 @@ import {
   type InspectionGeometry,
   type InspectionPending,
 } from './tool-review-screen.js';
-import { glyph, glyphOf, withGlyphForm } from './glyphs.js';
+import { glyph, glyphOf, plainFormInForce, withGlyphForm } from './glyphs.js';
 import {
   exitKey,
   keyToken,
-  legend,
   legendItems,
+  legendSeparator,
   legendRows,
   type LegendExit,
   type LegendItem,
-  type LegendRender,
 } from './legend.js';
-import { rowSegments } from './legend-row.js';
+import { exitRow } from './legend-row.js';
+import { DecisionLegend as KeyRow } from './decision-legend.js';
+export { keyTone } from './decision-legend.js';
 import { EmphText } from './emphasis-view.js';
-import { emphasisDescription, SELECTED_ROW, type EmphasisSet } from './emphasis.js';
-import { inkRows, sheetRule, type SheetRole } from './sheet-frame.js';
+import { SELECTED_ROW, type EmphasisSet } from './emphasis.js';
+import { inkRows, sheetRule } from './sheet-frame.js';
+import { useInlineDecision } from './inline-decision.js';
 import { useWaitClock, type WaitClockForm } from './wait-clock.js';
 import { colorProps, dimProps } from './projection.js';
 import {
@@ -77,13 +81,13 @@ import {
   REVIEW_START,
   type ReviewPage,
 } from './tool-review-projection.js';
-import { attemptClipboardWrite, type ClipboardWriter } from '../clipboard.js';
+import type { ClipboardWriter } from '../clipboard.js';
 import { sanitizeUntrustedInline } from '../sanitize.js';
 import { displayWidth } from './viewport.js';
 
 const escaped = (text: string): string => escapeReviewText(text).join('');
 
-function inputDisplay(text: string): string {
+function inputDisplay(text: string, plain: boolean): string {
   let output = '',
     count = 0;
   const chars = [...text];
@@ -93,9 +97,12 @@ function inputDisplay(text: string): string {
     output += token;
     count++;
   }
-  return (
-    output + (count < chars.length ? `… (${chars.length - count} input characters omitted)` : '')
-  );
+  const omission = () => {
+    if (count < chars.length)
+      return `${plain ? '...' : '…'} (${chars.length - count} input characters omitted)`;
+    return '';
+  };
+  return output + omission();
 }
 
 /** Identity is mandatory, never abbreviated into another tool's apparent grant scope. */
@@ -104,6 +111,7 @@ export function toolReviewIdentity(
   label: 'action' | 'outcome',
   value: string,
   columns: number,
+  full = false,
 ): Pick<ReviewPage, 'rows' | 'valid'> {
   const document = createReviewDocument({
     kind: 'operation',
@@ -124,10 +132,17 @@ export function toolReviewIdentity(
     },
     REVIEW_START,
     Math.max(0, columns - 2),
-    2,
+    // A full view has measured header rows. Keep wrapped identities above the body on every page.
+    full ? 6 : 2,
   );
   return {
-    rows: page.rows,
+    // A wrapped suffix belongs to the preceding field. Repeating the field name
+    // could make it look like a second tool or action.
+    rows: page.rows.map((row, index) => {
+      const field = page.labels[index];
+      if (!field || field !== page.labels[index - 1] || !row.startsWith(field + ' ')) return row;
+      return ' '.repeat(field.length) + row.slice(field.length);
+    }),
     valid:
       page.valid &&
       page.next === undefined &&
@@ -161,6 +176,14 @@ export function ToolReviewHost(
   // The wait clock: a display value of this host, not of the store's snapshot, re-rendered by the host's own one-second timer while the card
   // is on screen; no guard reads it (ADR-0147 §2).
   const clock = useWaitClock(cardWaitOrigin(snapshot), props.waitClock);
+  useInlineDecision(
+    props.waitClock,
+    clock,
+    review?.screen === 'card' && !props.overlay ? snapshot.approval : undefined,
+    'Approval needed',
+    0,
+    props.hasCustody,
+  );
   // The answer lockout as the grants draw it (`(wait)`): the store's display value, beside the snapshot; one repaint when it opens.
   const locked = useSyncExternalStore(
     props.store.answerLock.subscribe,
@@ -220,12 +243,7 @@ export function ToolReviewHost(
     props.store.bindReviewVisibility(() =>
       acknowledgement.visible(props.store.getSnapshot().review),
     );
-    const clipboard = props.clipboard;
-    props.store.bindReviewClipboard(
-      clipboard === undefined
-        ? undefined
-        : async (text) => (await attemptClipboardWrite(clipboard, text)).kind === 'written',
-    );
+    props.store.bindReviewClipboard(props.clipboard);
     return () => {
       props.store.bindReviewVisibility(undefined);
       props.store.bindReviewClipboard(undefined);
@@ -240,9 +258,7 @@ export function ToolReviewHost(
   // from the one geometry that also sizes the popup's frame below.
   const pageSize = reviewPageSize(snapshot, props.size);
   const identity = reviewIdentity(snapshot, pageSize.cols);
-  // The rows the card is built from carry glyphs of the table: the plain forms when colour is explicitly off (an absent `color` is the Unicode
-  // form, as a view mounted without the prop always drew), and none of them is wider than its Unicode glyph, so the measured frame is the same.
-  const plain = props.color === false;
+  const plain = usePlainGlyphs(props.color !== false);
   const { page, chrome } = withGlyphForm(plain, () =>
     reviewScreen(snapshot, props.size, props.clipboard !== undefined, identity, locked),
   );
@@ -269,7 +285,7 @@ export function ToolReviewHost(
       <InspectionNotice
         overlay={overlay}
         columns={props.size.cols}
-        text={reviewExitHint(review, TERMINAL_TOO_SMALL_TEXT, props.size.cols)}
+        text={reviewExitHint(review, TERMINAL_TOO_SMALL_TEXT, props.size.cols, true)}
       />
     );
   if (blocked === review || page?.valid === false || identity?.valid === false)
@@ -279,12 +295,15 @@ export function ToolReviewHost(
         columns={props.size.cols}
         text={reviewExitHint(
           review,
-          reviewUnavailableText({
-            identityInvalid: identity?.valid === false,
-            commandTooLarge: review.facts !== undefined && review.document?.valid === false,
-            onCard: review.screen === 'card',
-          }),
+          review.denial !== undefined || review.searching
+            ? 'Review unavailable — enlarge terminal.'
+            : reviewUnavailableText({
+                identityInvalid: identity?.valid === false,
+                commandTooLarge: review.facts !== undefined && review.document?.valid === false,
+                onCard: review.screen === 'card',
+              }),
           props.size.cols,
+          plain,
         )}
       />
     );
@@ -357,7 +376,7 @@ export function ToolReviewHost(
           ? 'Tool details'
           : inspectionTitle(
               review.kind,
-              review.facts !== undefined || review.document?.network === true,
+              review.facts !== undefined || review.document?.wholeRequest === true,
             )
       }
       origin={inspectionOrigin(review.kind)}
@@ -406,7 +425,7 @@ export function reviewPageSize(
 }
 
 // Grow a read-only frame only when the selected tool's complete identity needs
-// more than the preferred width. Approval keeps its original geometry.
+// more than the preferred width. Both full views share the 132-column ceiling.
 function inspectionGeometryForReview(
   snapshot: ChatStoreSnapshot,
   size: { readonly cols: number; readonly rows: number },
@@ -576,12 +595,12 @@ function buildFullChrome(
   const cacheable = reviewOffersAlways(review, page, snapshot.approval?.cacheable === true);
   // Keep the full destination, port, effect and model count above every
   // later page. Project them through the same escaping as the body.
-  const networkTitle =
-    document?.network === true && (review.cursor.line > 0 || review.cursor.offset > 0);
-  const targetRows = networkTitle ? (toolReviewTarget(review, columns, undefined)?.rows ?? []) : [];
+  const pinnedTitle =
+    document?.wholeRequest === true && (review.cursor.line > 0 || review.cursor.offset > 0);
+  const targetRows = pinnedTitle ? (toolReviewTarget(review, columns, undefined)?.rows ?? []) : [];
   const chrome = fullChrome({
     kind: review.kind,
-    title: reviewTitle(review),
+    title: reviewTitle(review, snapshot.approval?.request.toolId),
     transcriptDetails: review.detailsOrigin === 'transcript',
     columns,
     document,
@@ -589,7 +608,7 @@ function buildFullChrome(
     // A row is kept for the target whatever the cursor does, so the body's height never depends on where it is: the target is
     // drawn there while the body is scrolled away from it, and the row is blank at the top, where the body's own first row IS the
     // target (and, when it was shortened, the only place to read all of it).
-    hasTarget: !networkTitle && document?.preview.target !== undefined,
+    hasTarget: !pinnedTitle && document?.preview.target !== undefined,
     pending,
     nav: {
       hasChanges: (document?.changeStarts.length ?? 0) > 0,
@@ -604,7 +623,7 @@ function buildFullChrome(
           cacheable,
           scope: escaped(cardScopePhrase(snapshot.approval?.request.toolId ?? '')),
           confirmAlways: snapshot.alwaysConfirm && cacheable,
-          network: review.document?.network === true,
+          wholeRequest: review.document?.wholeRequest === true,
           ...commandKeys(review),
           locked,
           columns: Math.max(1, columns - 2),
@@ -635,11 +654,16 @@ const STOP_KEY: LegendItem = { keys: 'Ctrl+C', verb: 'stops the turn', role: 'wa
  * those states act on a frame the person can read — so only the two exits are true there: Esc closes the box and `Ctrl+C` stops the turn.
  * The explanation is the legend's first item, its closing full stop dropped (a legend has none).
  */
-function reviewExitHint(review: ToolReviewState, explanation: string, columns: number): string {
+function reviewExitHint(
+  review: ToolReviewState,
+  explanation: string,
+  columns: number,
+  plain: boolean,
+): string {
   const because: LegendItem = { text: explanation.replace(/\.$/u, '') };
   // Drawn in rows cut between items, so a terminal too narrow for one row never splits `[Ctrl+C]` from what it does.
   const rows = (items: readonly LegendItem[], exit: LegendExit): string =>
-    legendRows(items, exit, columns, displayWidth).join('\n');
+    legendRows(items, exit, columns, displayWidth, plain).join('\n');
   if (review.kind !== 'approval') return rows([because], exitKey.close());
   const modal = review.denial !== undefined || review.searching;
   if (modal) return rows([because, STOP_KEY], exitKey.close('Esc', 'close the box'));
@@ -656,10 +680,16 @@ function approvalNoteRows(snapshot: ChatStoreSnapshot, columns: number) {
   if (approval?.why === undefined || snapshot.review?.denial !== undefined)
     return { shown: [], reserved: 0 };
   const width = Math.max(1, columns - 2);
-  const reason = wrapWords(
-    'Asked because: ' + approvalReasonWords(approval.why, approval.facts?.stop),
-    width,
-  );
+  // Keep priority reasons (such as protected paths) intact. A distinct file
+  // action in the same turn still requires its own decision in Ask.
+  const afterDenial =
+    approval.why === 'mode_ask' &&
+    approval.request.action === 'fs_write' &&
+    snapshot.state.fileActionDenied === true;
+  const why = afterDenial
+    ? 'Ask reviews each new file action. Earlier denial stands.'
+    : approvalReasonWords(approval.why, approval.facts?.stop);
+  const reason = wrapWords('Asked because: ' + why, width);
   const kind = approval.facts?.offers.kind === 'verify';
   const disclosure = kind
     ? wrapWords('A file edit pauses the grant. /clear, a model change or resume ends it.', width)
@@ -688,6 +718,7 @@ export function reviewUnavailableText(why: {
 
 /** The card's title rows: a delivered saved result's, an unlabelled call's, or the verb and the target's rows. */
 export function cardTitleRows(input: {
+  readonly plain?: boolean;
   readonly savedResult: boolean;
   readonly verb: string;
   readonly toolId: string;
@@ -702,7 +733,7 @@ export function cardTitleRows(input: {
       ...targetRows.map((row) => `  ${row}`),
     ];
   if (targetRows.length === 0)
-    return [`${verb} ${inputDisplay(sanitizeUntrustedInline(input.toolId))}`];
+    return [`${verb} ${inputDisplay(sanitizeUntrustedInline(input.toolId), input.plain === true)}`];
   // A command's title wraps under its own first word, so a continuation of the line is not mistaken for an argument's row below.
   const indent = ' '.repeat(input.command ? verb.length + 1 : 2);
   return targetRows.map((row, index) => (index === 0 ? `${verb} ${row}` : `${indent}${row}`));
@@ -744,7 +775,7 @@ function CardTitleRows(
 function summaryText(identity: string, stats: string, gap: number | undefined): string {
   return [identity, gap === undefined ? stats : '']
     .filter((part) => part.length > 0)
-    .join(' \u00b7 ');
+    .join(legendSeparator(plainFormInForce()));
 }
 
 /**
@@ -773,40 +804,12 @@ function approvalRule(
   clock: string,
   mode?: ChatStoreSnapshot['mode'],
   command = false,
+  plain = false,
 ): string {
-  const label = mode === undefined ? RULE_LABEL : RULE_LABEL + ' · ' + mode + ' mode';
-  return sheetRule(command ? `${label} · no undo` : label, clock, Math.max(1, columns - 1)).text;
-}
-
-/** The colour of a key stretch by the role its builder gave it: allow green, deny red, a stop yellow, other keys cyan, the words dim; nothing with colour off. */
-function keyColour(role: SheetRole, color: boolean): Record<string, unknown> {
-  if (!color) return {};
-  switch (role) {
-    case 'ok':
-      return { color: 'green' };
-    case 'danger':
-      return { color: 'red' };
-    case 'warn':
-      return { color: 'yellow' };
-    case 'strong':
-      return { color: 'cyan' };
-    case 'dim':
-      return { dimColor: true };
-  }
-}
-
-/** The weight of a key stretch, with colour on and off alike: a key is bold, the words around it are not. */
-function keyEmphasis(role: SheetRole): EmphasisSet | undefined {
-  return role === 'dim' ? undefined : 'bold';
-}
-
-/**
- * A key legend's stretch as a description: its colour (none with colour off) and its weight, which is there with colour off too. The view
- * draws the colour as a prop and the weight with the one emphasis rule ({@link keyColour}, {@link keyEmphasis}); the description is what
- * a test and the legend golden read.
- */
-export function keyTone(role: SheetRole, color: boolean): Record<string, unknown> {
-  return { ...keyColour(role, color), ...emphasisDescription(keyEmphasis(role)) };
+  const separator = legendSeparator(plain);
+  const label = mode === undefined ? RULE_LABEL : RULE_LABEL + separator + mode + ' mode';
+  return sheetRule(command ? `${label}${separator}no undo` : label, clock, Math.max(1, columns - 1))
+    .text;
 }
 
 /**
@@ -824,32 +827,6 @@ function keyed<T>(
     seen.set(text, earlier + 1);
     return { key: `${earlier}:${text}`, item, index };
   });
-}
-
-function KeyRow({
-  row,
-  color,
-  question = false,
-}: Readonly<{ row: LegendRender; color: boolean; question?: boolean }>): ReactElement {
-  if (question)
-    return (
-      <EmphText wrap="truncate-end" emphasis="bold">
-        {row.text}
-      </EmphText>
-    );
-  return (
-    <Text wrap="truncate-end">
-      {keyed(rowSegments(row), (segment) => segment.text).map(({ key, item: segment }) => (
-        <EmphText
-          key={key}
-          {...keyColour(segment.role, color)}
-          emphasis={keyEmphasis(segment.role)}
-        >
-          {segment.text}
-        </EmphText>
-      ))}
-    </Text>
-  );
 }
 
 /** Strip a framing label (`target `, `tool `) from a projected row: it is generated text, never source. */
@@ -879,8 +856,8 @@ function cardBodyRow(row: string, kind: ReviewPage['kinds'][number]): string {
 
 /** The colour of a diff row by its role: additions green, removals red, context dim, anything else plain. */
 function rowTone(kind: ReviewPage['kinds'][number], color: boolean): Record<string, unknown> {
-  if (kind === 'added') return colorProps(color, 'green');
-  if (kind === 'removed') return colorProps(color, 'red');
+  if (kind === 'added') return colorProps(color, ROLE_COLOUR.success);
+  if (kind === 'removed') return colorProps(color, ROLE_COLOUR.failure);
   return kind === 'context' ? dimProps(color) : {};
 }
 
@@ -897,7 +874,7 @@ interface ReviewCardProps {
   readonly columns: number;
   readonly rows: number;
   readonly color: boolean;
-  /** The glyph table's plain forms: colour is explicitly off. */
+  /** Use the plain forms selected by the mounted surface. */
   readonly plain: boolean;
   /** The wait clock's text (the host's display value, ADR-0147 §2): drawn in the rule, read by nothing else. */
   readonly clock: string;
@@ -931,6 +908,7 @@ function ReviewCardBody({
   // A delivered saved result is not a new operation: its card says so, and shows no invented fresh diff.
   const savedResult = document?.preview.kind === 'saved-result';
   const titleRows = cardTitleRows({
+    plain,
     savedResult,
     verb,
     toolId,
@@ -961,7 +939,7 @@ function ReviewCardBody({
     confirmAlways:
       snapshot.alwaysConfirm &&
       reviewOffersAlways(review, page, snapshot.approval?.cacheable === true),
-    network: review.document?.network === true,
+    wholeRequest: review.document?.wholeRequest === true,
     ...commandKeys(review),
     locked,
     columns: Math.max(1, columns - 2),
@@ -974,12 +952,13 @@ function ReviewCardBody({
   const statsGap = titleStatsGap(titleRows[0], stats, columns);
   return (
     <>
-      <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
+      <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
         {approvalRule(
           columns,
           clock,
           snapshot.approval?.why === undefined ? undefined : snapshot.mode,
           toolId === 'run_command',
+          plain,
         )}
       </Text>
       <CardTitleRows rows={titleRows} stats={stats} gap={statsGap} color={color} />
@@ -1001,7 +980,7 @@ function ReviewCardBody({
           <Text {...dimProps(color)}>{summaryText(identityText, stats, statsGap)}</Text>
           {cut && (
             <Text {...dimProps(color)}>
-              {`\u2026 ${page?.hiddenLines ?? 0} more line${page?.hiddenLines === 1 ? '' : 's'} (${page?.hiddenBytes ?? 0} bytes hidden)`}
+              {`${plain ? '...' : '…'} ${page?.hiddenLines ?? 0} more line${page?.hiddenLines === 1 ? '' : 's'} (${page?.hiddenBytes ?? 0} bytes hidden)`}
             </Text>
           )}
         </Box>
@@ -1014,7 +993,7 @@ function ReviewCardBody({
           !warning.startsWith(glyph('warning')) &&
           !warning.startsWith(' ')
             ? dimProps(color)
-            : colorProps(color, 'yellow'))}
+            : colorProps(color, ROLE_COLOUR.attention))}
         >
           {warning}
         </Text>
@@ -1032,18 +1011,20 @@ function ReviewCardBody({
           <Text wrap="truncate-end">
             {
               inkRows(
-                `Reason to deny: ${inputDisplay(review.denial)}${glyphOf('caret', plain)}`,
+                `Reason to deny: ${inputDisplay(review.denial, plain)}${glyphOf('caret', plain)}`,
                 Math.max(1, columns - 2),
                 'truncate',
               )[0]
             }
           </Text>
-          <Text wrap="truncate-end">
-            {legend(
-              [{ keys: 'Enter', verb: 'deny and continue' }, STOP_KEY],
+          <KeyRow
+            color={color}
+            row={exitRow(
+              [{ keys: 'Enter', verb: 'deny and continue', role: 'danger' }, STOP_KEY],
               exitKey.close('Esc', 'close this box'),
+              plain,
             )}
-          </Text>
+          />
         </Box>
       ) : (
         keyed(keys, (row) => row.text).map(({ key, item: row, index }) => (
@@ -1066,13 +1047,14 @@ function reviewIdentity(
   columns: number,
 ): Pick<ReviewPage, 'rows' | 'valid'> | undefined {
   const review = snapshot.review;
-  if (review === undefined || review.screen === 'list') return undefined;
+  if (review === undefined || review.screen === 'list' || review.stop) return undefined;
   if (review.kind === 'approval' && snapshot.approval !== undefined)
     return toolReviewIdentity(
       snapshot.approval.request.toolId,
       'action',
       snapshot.approval.request.action,
       columns,
+      review.screen === 'full',
     );
   const selectedCall =
     review.callId === undefined ? undefined : snapshot.toolDisplays.get(review.callId);
@@ -1081,12 +1063,18 @@ function reviewIdentity(
     'outcome',
     selectedCall?.outcome ?? 'unknown',
     columns,
+    review.screen === 'full',
   );
 }
-function reviewTitle(review: ToolReviewState): string {
+function reviewTitle(review: ToolReviewState, toolId: string | undefined): string {
+  if (review.stop) return 'Stopped turn';
   if (review.kind !== 'approval') return 'Details';
   if (review.document?.preview.kind === 'saved-result')
     return 'Deliver saved result — no new filesystem operation';
+  const preview = review.document?.preview;
+  if (toolId === 'author_workflow') return 'Review workflow';
+  if (toolId === 'delete_file' || (toolId === 'write_file' && preview?.diff !== undefined))
+    return `Review${legendSeparator(plainFormInForce())}${cardVerb(toolId, 'fs_write', preview)}`;
   return 'Review';
 }
 /** The tool-call list ([ADR-0134](../../../../../docs/decisions/0134-the-full-view-and-the-tool-details-are-one-readable-inspection-screen.md) §5). */
@@ -1103,12 +1091,16 @@ function ReviewCallList({
   columns: number;
   rows: number;
   color: boolean;
-  /** The glyph table's plain forms: colour is explicitly off. */
+  /** Use the plain forms selected by the mounted surface. */
   plain: boolean;
 }>): ReactElement {
   const view = withGlyphForm(plain, () =>
     callListView({
-      calls: [...snapshot.toolDisplays.values()],
+      calls: detailRows(
+        snapshot.state.transcript,
+        snapshot.expandedGroups ?? NO_EXPANDED_GROUPS,
+        snapshot.toolDisplays,
+      ),
       selected: review.selected,
       columns,
       terminalRows: rows,
@@ -1135,16 +1127,14 @@ function ReviewCallList({
           {view.status}
         </Text>
       )}
-      <Text wrap="truncate-end" {...dimProps(color)}>
-        {view.hint}
-      </Text>
+      <KeyRow row={view.hint} color={color} />
     </>
   );
 }
 
 function callToneProps(tone: CallListRow['tone'], color: boolean): Record<string, unknown> {
-  if (tone === 'bad') return colorProps(color, 'red');
-  if (tone === 'warn') return colorProps(color, 'yellow');
+  if (tone === 'bad') return colorProps(color, ROLE_COLOUR.failure);
+  if (tone === 'warn') return colorProps(color, ROLE_COLOUR.attention);
   if (tone === 'dim') return dimProps(color);
   return {};
 }
@@ -1193,7 +1183,7 @@ function ReviewScreen({
   columns: number;
   rows: number;
   color: boolean;
-  /** The glyph table's plain forms: colour is explicitly off. */
+  /** Use the plain forms selected by the mounted surface. */
   plain: boolean;
 }>): ReactElement {
   const document = review.document;
@@ -1201,7 +1191,14 @@ function ReviewScreen({
   const targetText = withoutLabel(target?.rows[0] ?? '', 'target');
   const drawn = page?.rows.length ?? 0;
   const body = compact ? drawn : fullBodyRows(rows, chrome.rows);
-  const targetEllipsis = target?.next !== undefined || (target?.rows.length ?? 0) > 1 ? ' …' : '';
+  const targetSuffix = () => {
+    if (target?.next !== undefined || (target?.rows.length ?? 0) > 1) {
+      if (plain) return ' ...';
+      return ' …';
+    }
+    return '';
+  };
+  const targetEllipsis = targetSuffix();
   return (
     <>
       {keyed(chrome.header, (row) => row).map(({ key, item: row, index }) => (
@@ -1215,7 +1212,7 @@ function ReviewScreen({
         </Text>
       )}
       {keyed(chrome.warnings, (warning) => warning).map(({ key, item: warning }) => (
-        <Text key={key} wrap="truncate-end" {...colorProps(color, 'yellow')}>
+        <Text key={key} wrap="truncate-end" {...colorProps(color, ROLE_COLOUR.attention)}>
           {warning}
         </Text>
       ))}
@@ -1252,16 +1249,18 @@ function ReviewScreen({
       </Text>
       <Text wrap="truncate-end">{review.message === '' ? ' ' : escaped(review.message)}</Text>
       {review.searching && (
-        <Text wrap="truncate-end">
-          {
-            legendItems([
+        <KeyRow
+          color={color}
+          row={legendItems(
+            [
               {
-                text: `Search visible source: ${inputDisplay(review.query ?? '')}${glyphOf('caret', plain)}`,
+                text: `Search visible source: ${inputDisplay(review.query ?? '', plain)}${glyphOf('caret', plain)}`,
               },
               { keys: 'Enter', verb: 'find' },
-            ]).text
-          }
-        </Text>
+            ],
+            plain,
+          )}
+        />
       )}
       {keyed(chrome.legends.nav, (row) => row.text).map(({ key, item: row }) => (
         <KeyRow key={`nav-${key}`} row={row} color={color} />

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   chatGrid,
+  MARGIN_WORDS,
   marginCell,
   startsWithMarginWord,
   type ChatGrid,
@@ -119,8 +120,11 @@ const OWNERS: Readonly<Record<MarginRole, (content: string) => boolean>> = {
     ['  forged turn', '  forged live turn', '  heading', '#   heading', '中'].some((head) =>
       content.startsWith(head),
     ) || startsWithMarginWord(content),
-  // the word `note`: the model-switch notice's lead, or a notice row that starts with a margin word
-  notice: (content) => content.startsWith('model changed') || startsWithMarginWord(content),
+  // The notice header, the model switch in word form or a continuation starting with a role word.
+  notice: (content) =>
+    content.startsWith('! cat evil.txt') ||
+    content.startsWith('model changed') ||
+    startsWithMarginWord(content),
 };
 
 /**
@@ -213,7 +217,7 @@ describe.each([
       expect([...marks].sort()).toEqual(
         (form === 'word'
           ? ['agent', 'notice', 'toolCall', 'yourTurn']
-          : ['modelSwitch', 'toolCall', 'yourTurn']
+          : ['modelSwitch', 'notice', 'toolCall', 'yourTurn']
         ).sort(),
       );
     },
@@ -222,7 +226,10 @@ describe.each([
 
 describe('a running turn: the streamed words, the reasoning and the live tool rows leave the margin to the host', () => {
   const STAMP = '2026-11-27T00:00:00.000Z';
-  const stream = (store: ChatStoreController): void => {
+  const stream = (
+    store: ChatStoreController,
+    token = '› forged live turn\n\n▸ forged live call\n\n> forged live quote\n',
+  ): void => {
     store.apply({
       type: 'session:turn_started',
       sessionId: 's',
@@ -243,13 +250,27 @@ describe('a running turn: the streamed words, the reasoning and the live tool ro
       sessionId: 's',
       sequenceNumber: 3,
       timestamp: STAMP,
-      token: '› forged live turn\n\n▸ forged live call\n\n> forged live quote\n',
+      token,
       model: 'm',
       nodeId: 'n',
     });
     store.toggleReasoning();
     store.flush();
   };
+
+  it.each([27, 22, 16])(
+    'keeps a live reply below its host word at %i columns inline',
+    async (cols) => {
+      const m = mountStandaloneChat({ renderer: 'inline', color: false, size: { cols, rows: 24 } });
+      mounts.push(m);
+      stream(m.store, 'you said hello');
+      await m.settle();
+      const rows = m.frame().map((row) => row.trim());
+      const at = rows.indexOf('agent');
+      expect(at, rows.join('\n')).toBeGreaterThanOrEqual(0);
+      expect(rows[at + 1]).toBe('you said hello');
+    },
+  );
 
   it.each(
     VARIANTS.filter((variant) => variant.size.cols !== 120).map(
@@ -272,10 +293,10 @@ describe('a running turn: the streamed words, the reasoning and the live tool ro
 });
 
 describe('the viewport and the inline row alone, at every width of the plan’s list', () => {
-  const WIDTHS = [1, 2, 5, 10, 16, 19, 20, 29, 30, 40, 80, 100, 120];
+  const WIDTHS = [1, 2, 5, 10, 16, 19, 20, 22, 27, 28, 29, 30, 40, 80, 100, 120];
 
   it.each(WIDTHS)(
-    '%i columns: margin ownership, and one drawn row per row of the model (no row wraps into the next)',
+    '%i columns: margin ownership, and one content row per model row, plus any separate host words',
     async (columns) => {
       const grid = chatGrid(columns);
       for (const color of [true, false]) {
@@ -298,15 +319,27 @@ describe('the viewport and the inline row alone, at every width of the plan’s 
                 />
               </Box>
             );
+          const leads = rows.map(({ margin }) => {
+            if (form !== 'word' || columns < 5 || margin === undefined) return undefined;
+            const word = MARGIN_WORDS[margin];
+            return word.length + 1 > grid.margin ? word : undefined;
+          });
+          const height = rows.length + leads.filter(Boolean).length;
           const mount = mountInk(tree, {
             renderer: form === 'word' ? 'inline' : 'alt',
             color,
-            size: { cols: columns, rows: rows.length + 2 },
+            size: { cols: columns, rows: height + 2 },
           });
           mounts.push(mount);
           await mount.settle();
-          const frame = mount.frame().slice(0, rows.length);
+          const drawn = mount.frame().slice(0, height);
           const where = `${columns} ${form}`;
+          let index = 0;
+          const frame = leads.map((lead) => {
+            if (lead !== undefined) expect(drawn[index++]?.trimEnd(), where).toBe(lead);
+            return drawn[index++] ?? '';
+          });
+          expect(drawn.length, where).toBe(height);
           expect(marginViolations(frame, grid, form), `${where}\n${frame.join('\n')}`).toEqual([]);
           // every drawn row is its model row: the content column holds exactly the row's text, so nothing reflowed into the margin of the next
           expect(
@@ -317,6 +350,89 @@ describe('the viewport and the inline row alone, at every width of the plan’s 
           mounts.splice(mounts.indexOf(mount), 1);
         }
       }
+    },
+  );
+});
+
+describe('host roles survive changes in colour and width', () => {
+  it.each([true, false])(
+    'distinguishes a host notice from matching reply text in both chats, colour %s',
+    async (color) => {
+      const variant = { renderer: 'alt', color, size: { cols: 80, rows: 24 } } as const;
+      const transcript: TranscriptEntry[] = [
+        { role: 'assistant', text: 'Budget paused.' },
+        { role: 'notice', text: 'Budget paused.' },
+      ];
+      const options = { seed: { transcript } };
+      for (const m of [
+        mountStandaloneChat(variant, options),
+        await mountHostedChat(variant, options),
+      ]) {
+        mounts.push(m);
+        await m.settle();
+        expect(
+          m
+            .frame()
+            .filter((row) => row.includes('Budget paused.'))
+            .map((row) => row.trimEnd()),
+        ).toEqual(['      Budget paused.', 'note  Budget paused.']);
+      }
+    },
+  );
+
+  it('defers a new inline entry until its role fits and prints it once', async () => {
+    const m = mountStandaloneChat(
+      { renderer: 'inline', color: false, size: { cols: 4, rows: 24 } },
+      {
+        seed: { initialRestore: true, transcript: [{ role: 'assistant', text: 'XYZ' }] },
+      },
+    );
+    mounts.push(m);
+    await m.settle();
+    expect(m.raw()).not.toContain('XYZ');
+    m.resize(5, 24);
+    await m.settle();
+    const rows = m.frame().map((row) => row.trim());
+    expect(rows.indexOf('agent')).toBeGreaterThanOrEqual(0);
+    expect(rows[rows.indexOf('agent') + 1]).toBe('XYZ');
+    m.resize(80, 24);
+    await m.settle();
+    expect(m.raw().match(/XYZ/gu)).toHaveLength(1);
+  });
+
+  it.each([28, 27, 22, 16])(
+    'keeps speaker and content separate at %i columns inline',
+    async (cols) => {
+      const m = mountStandaloneChat(
+        { renderer: 'inline', color: false, size: { cols, rows: 24 } },
+        {
+          seed: {
+            initialRestore: true,
+            transcript: [
+              { role: 'user', text: 'Hello' },
+              { role: 'assistant', text: 'you said hello' },
+            ],
+          },
+        },
+      );
+      mounts.push(m);
+      await m.settle();
+      const rows = m
+        .frame()
+        .map((line) => line.trim())
+        .filter(Boolean);
+      if (cols >= 24) expect(rows).toContain('you'.padEnd(chatGrid(cols).margin) + 'Hello');
+      else
+        expect(rows.slice(rows.indexOf('you'), rows.indexOf('you') + 2)).toEqual(['you', 'Hello']);
+      if (cols >= 28) expect(rows).toContain('agent you said hello');
+      else {
+        const at = rows.indexOf('agent');
+        expect(at).toBeGreaterThanOrEqual(0);
+        expect(rows[at + 1]).toBe('you said hello');
+      }
+      m.resize(80, 24);
+      await m.settle();
+      expect(m.raw().match(/you said hello/gu)).toHaveLength(1);
     },
   );
 });

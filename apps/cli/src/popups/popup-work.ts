@@ -10,7 +10,9 @@
  */
 
 import { tryCall } from '../process/attempt.js';
-import { CliError } from '../process/errors.js';
+import { classified, CLI_FAILURE_SITE } from '../diagnostics/source.js';
+import { projectCliError } from '../process/cli-error.js';
+import { CliError, toUserFacing } from '../process/errors.js';
 import type { InvocationWorkOwner } from '../process/invocation-work-owner.js';
 import type { PopupCopyPort } from './popup-copy.js';
 
@@ -18,7 +20,8 @@ import type { PopupCopyPort } from './popup-copy.js';
  * The owner a popup's work is entered on (`enter`: the session's database stays open until the read has settled) and a fault of it goes to
  * (`failure`), never to an unhandled rejection. The one owner type of every popup's port: the doctor's and the four reports'.
  */
-export type PopupWorkOwner = Pick<InvocationWorkOwner, 'enter' | 'failure'>;
+export type PopupWorkOwner = Pick<InvocationWorkOwner, 'enter' | 'failure'> &
+  Partial<Pick<InvocationWorkOwner, 'signal'>>;
 
 /**
  * What every popup's port holds in common, written once for the two ports (`DoctorPort`, `ReportsPort`) to extend: the owner its work starts on
@@ -26,6 +29,12 @@ export type PopupWorkOwner = Pick<InvocationWorkOwner, 'enter' | 'failure'>;
  */
 export interface PopupPortBase extends PopupCopyPort {
   readonly workOwner?: PopupWorkOwner | undefined;
+}
+
+/** Call at a live, failed action, before projecting its error into display
+ * text. A changed selection or an aborted question is not an action fault. */
+export function popupFailure(cause: unknown) {
+  classified(CLI_FAILURE_SITE[toUserFacing(cause).code], cause);
 }
 
 /** A macrotask: the event loop renders and reads keys before the next read. */
@@ -62,5 +71,12 @@ export function startPopupWork(
     report(started.cause);
     return;
   }
-  started.value.catch(report);
+  started.value.catch((cause: unknown) => {
+    // Only typed resource failures of entered work. Rejection on owner
+    // entry and expected selection or cancellation outcomes stay quiet.
+    const code = projectCliError(cause)?.code;
+    if (code === 'storage_unavailable' || code === 'config_write_refused')
+      classified(CLI_FAILURE_SITE[code], cause);
+    report(cause);
+  });
 }

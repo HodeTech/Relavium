@@ -97,7 +97,8 @@ describe('the question card: every key its lines name does what they say (ADR-01
               .entries[0]?.highlight,
           ).toBe(0);
         },
-        'Enter choose': () => {
+        'Enter / [1–2] continue': () => {
+          expect(stateOf(ask(state, '2')).entries[0]?.ticked).toEqual([1]);
           const chosen = stateOf(ask(state, '', { return: true }));
           expect(chosen.entries[0]?.ticked).toEqual([0]);
           expect(chosen.index).toBe(1);
@@ -106,7 +107,7 @@ describe('the question card: every key its lines name does what they say (ADR-01
         '←/→ questions': () => expect(stateOf(ask(state, '', { rightArrow: true })).index).toBe(1),
         '[Ctrl+S] skip all': () => expect(ask(state, 's', CTRL)).toEqual({ kind: 'skip' }),
       }),
-    ).toEqual(['↑/↓ move', 'Enter choose', 'type your own', '←/→ questions', '[Ctrl+S] skip all']);
+    ).toEqual(['↑/↓ move', 'Enter / [1–2] continue', '←/→ questions', '[Ctrl+S] skip all']);
     expect(check(stop, stops(state))).toEqual(['Esc / [Ctrl+C] stops the turn']);
   });
 
@@ -117,8 +118,9 @@ describe('the question card: every key its lines name does what they say (ADR-01
       check(answers, {
         '↑/↓ move': () =>
           expect(stateOf(ask(state, '', { downArrow: true })).entries[1]?.highlight).toBe(1),
-        'Space tick': () => expect(stateOf(ask(state, ' ')).entries[1]?.ticked).toEqual([0]),
-        'Enter continue': () => {
+        'Space toggle': () => expect(stateOf(ask(state, ' ')).entries[1]?.ticked).toEqual([0]),
+        'pick one or more': () => {
+          expect(stateOf(ask(state, '', { return: true })).hint).toContain('Pick at least one');
           const ticked = stateOf(ask(state, ' '));
           const next = stateOf(ask(ticked, '', { return: true }));
           expect(next.index).toBe(2);
@@ -126,7 +128,13 @@ describe('the question card: every key its lines name does what they say (ADR-01
         '←/→ questions': () => expect(stateOf(ask(state, '', { leftArrow: true })).index).toBe(0),
         '[Ctrl+S] skip all': () => expect(ask(state, 's', CTRL)).toEqual({ kind: 'skip' }),
       }),
-    ).toEqual(['↑/↓ move', 'Space tick', 'Enter continue', '←/→ questions', '[Ctrl+S] skip all']);
+    ).toEqual([
+      '↑/↓ move',
+      'Space toggle',
+      'pick one or more',
+      '←/→ questions',
+      '[Ctrl+S] skip all',
+    ]);
   });
 
   it('with the own-answer field open: save, back to the list, skip all; Esc closes it and Ctrl+C stops', () => {
@@ -134,7 +142,7 @@ describe('the question card: every key its lines name does what they say (ADR-01
     const [answers, stop] = lines(open);
     expect(
       check(answers, {
-        'Enter save': () => {
+        'Enter continue': () => {
           const saved = stateOf(ask(open, '', { return: true }));
           expect(saved.entries[0]?.own).toBe('x');
         },
@@ -143,7 +151,7 @@ describe('the question card: every key its lines name does what they say (ADR-01
         },
         '[Ctrl+S] skip all': () => expect(ask(open, 's', CTRL)).toEqual({ kind: 'skip' }),
       }),
-    ).toEqual(['Enter save', '↑ back to the list', '[Ctrl+S] skip all']);
+    ).toEqual(['Enter continue', '↑ back to the list', '[Ctrl+S] skip all']);
     expect(
       check(stop, {
         '[Ctrl+C] stops the turn': () => expect(ask(open, 'c', CTRL)).toEqual({ kind: 'stop' }),
@@ -165,11 +173,12 @@ describe('the question card: every key its lines name does what they say (ADR-01
     const [answers, stop] = lines(review);
     expect(
       check(answers, {
+        'Tab skip…': () => expect(stateOf(ask(review, '', { tab: true })).skipFocused).toBe(true),
         'Enter send answers': () => expect(ask(review, '', { return: true }).kind).toBe('submit'),
-        '←/→ questions': () => expect(stateOf(ask(review, '', { leftArrow: true })).index).toBe(1),
+        '← questions': () => expect(stateOf(ask(review, '', { leftArrow: true })).index).toBe(1),
         '[Ctrl+S] skip all': () => expect(ask(review, 's', CTRL)).toEqual({ kind: 'skip' }),
       }),
-    ).toEqual(['Enter send answers', '←/→ questions', '[Ctrl+S] skip all']);
+    ).toEqual(['Enter send answers', '← questions', 'Tab skip…', '[Ctrl+S] skip all']);
     check(stop, stops(review));
   });
 

@@ -1,14 +1,91 @@
-/**
- * Derive a readable session title from the FIRST user message (2.5.B) so the Home list shows a glance-able label
- * instead of a bare session id. Pure + framework-free; the persister sets it on the first turn of every chat
- * session (so `relavium chat` and a Home-started chat both get one). An LLM-summarised title is Phase 3.
- *
- * The title is STORAGE-shaped here (whitespace collapsed to one line, trimmed, truncated to ~40 chars with an
- * ellipsis); CONTROL-char sanitization is the display's job (the Home projection runs `sanitizeInline` on the
- * title when it renders), mirroring the chat transcript's "raw in storage, sanitized at the boundary" rule.
- */
+import { createHash } from 'node:crypto';
+import { secretShapedRanges } from '@relavium/core';
+import { titleExcerpt, captureChatTitle, chatName, type ChatTitleSource } from '@relavium/shared';
 
-/** The max length of a derived session title, in Unicode code points — the readable width of the Home strip. */
+import type { SubmittedNoteSource } from '../notes/quote-sources.js';
+import { INVISIBLE_CHARS } from '../render/invisible-chars.js';
+import { looksLikeProviderKey } from '../render/provider-key-shape.js';
+import { sanitizeUntrusted, sanitizeUntrustedInline } from '../render/sanitize.js';
+import { fieldFits, fieldRefuses } from '../render/tui/field-line.js';
+import { flowLine } from '../render/tui/flow-text.js';
+import { blankMarkerLookalikes, inertHomeField } from '../render/tui/home-row-text.js';
+import { screenText } from '../render/tui/screen-text.js';
+
+// Check the complete input and each representation the sink might show.
+// A cut can erase the key or the evidence that a value was assigned.
+function sensitive(text: string): boolean {
+  return looksLikeProviderKey(text) || secretShapedRanges(text).length !== 0;
+}
+
+/** A comparison may fold compatibility forms. The editor must keep the
+ * literal, validated spelling, including contextual emoji and punctuation. */
+export function project(text: string): string {
+  const comparison = text.normalize('NFKC').replace(INVISIBLE_CHARS, '');
+  return !sensitive(text) &&
+    !fieldRefuses(text) &&
+    fieldFits(text) &&
+    sanitizeUntrustedInline(text) === text &&
+    screenText(text) === text &&
+    inertHomeField(blankMarkerLookalikes(text)) === text &&
+    flowLine(text) === comparison
+    ? text
+    : '';
+}
+export function editableChatName(input: string) {
+  return chatName(input, project);
+}
+export function safeChatTitle(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  return editableChatName(value)?.value === value ? value : undefined;
+}
+export function isDisplayableChatTitle(value: string): boolean {
+  return safeChatTitle(value) !== undefined;
+}
+// The maintenance surface verifies distinct references before review.
+// A valid name newly withheld for privacy can use that reference alone.
+export const chatHistoryTitlePolicy = Object.freeze({
+  acceptTitle: isDisplayableChatTitle,
+  withholdRejectedTitle: true,
+});
+function authored(sources: readonly (SubmittedNoteSource | undefined)[]) {
+  return sources.map(
+    (source): ChatTitleSource =>
+      !source || source.attachmentOnly || (source.noteEligible === false && !source.literalEligible)
+        ? { origin: 'unavailable' }
+        : {
+            origin: 'authored',
+            text: source.text,
+            ...(source.fileMarkers ? { fileMarkers: source.fileMarkers } : {}),
+          },
+  );
+}
+export function maskTitleSource(text: string) {
+  return sensitive(text) ? '' : sanitizeUntrusted(text);
+}
+export function authoredTitleExcerpt(sources: readonly (SubmittedNoteSource | undefined)[]) {
+  return titleExcerpt(authored(sources), maskTitleSource);
+}
+export function authoredChatName(sources: readonly (SubmittedNoteSource | undefined)[]) {
+  const candidates = authored(sources);
+  // Check the entire bounded input, including both normalized forms, before
+  // making a compact seed. A cut can destroy the evidence of a credential.
+  return captureChatTitle(candidates, maskTitleSource, project);
+}
+
+/** Display only. Selection and writes always use the original bound ID. */
+export function chatReference(id: string) {
+  return createHash('sha256').update('chat-reference-v1\0').update(id).digest('hex').slice(0, 12);
+}
+
+/** A saved worker or inline reference is scoped to the parent chat.
+ * The operator can match it without exposing arbitrary stored IDs. */
+export function activityReference(kind: 'worker' | 'inline_workflow', id: string) {
+  return chatReference(JSON.stringify([kind, id]));
+}
+
+// A legacy transcript preview has no saved name. Its caller supplies a
+// scrubbed first line, and this display-only fallback cuts by code point.
+// Durable labels and the first-use seed come from authoredChatName.
 export const SESSION_TITLE_MAX = 40;
 
 /** The first user message → a one-line, trimmed, truncated title, or `undefined` for an empty/blank message. */

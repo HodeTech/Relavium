@@ -34,8 +34,36 @@ const UNDO_APPROVAL_EFFECT = 'Moves, deletes and new folders ask unless undo cov
  * (it acts on its own whether or not undo covers a change; a change undo does not cover says `not undoable` on its transcript row), so its
  * sentence is the same either way.
  */
-export function modeEffectForUndo(mode: ChatMode, available: boolean): string {
-  const effect = MODE_EFFECT[mode].full;
+type Isolation = import('../engine/tool-host/confinement/isolation.js').CommandIsolation;
+export function effectiveMode(mode: ChatMode, isolation?: Isolation): ModeEffect {
+  if (!isolation || isolation === 'standard' || mode === 'plan') return MODE_EFFECT[mode];
+  const local = isolation === 'protected';
+  const command = local ? 'Direct commands need local approval.' : 'Unsupported commands stop.';
+  if (mode === 'auto')
+    return {
+      short: local ? 'local commands require approval' : 'only isolated commands can run',
+      full:
+        'Auto can edit files, run eligible isolated commands and use routine Web without asking. ' +
+        command +
+        ' Authored HTTP is off. Sensitive actions still require review.',
+    };
+  const edit =
+    mode === 'ask' ? 'Writes ask first.' : 'Edits apply without asking. ' + UNDO_APPROVAL_EFFECT;
+  return {
+    ...MODE_EFFECT[mode],
+    full:
+      edit +
+      ' Commands, network and OS actions need approval. ' +
+      command +
+      ' Verify grants do not apply.',
+  };
+}
+export function modeEffectForUndo(
+  mode: ChatMode,
+  available: boolean,
+  isolation?: Isolation,
+): string {
+  const effect = effectiveMode(mode, isolation).full;
   if (available) return effect;
   return effect.replace(UNDO_APPROVAL_EFFECT, 'Undo unavailable. Moves, deletes and folders ask.');
 }
@@ -118,8 +146,8 @@ export function announcesEffect(mode: ChatMode): boolean {
 }
 
 /** The notification after a change into `mode` (or a typed `/mode <name>` that found it already in force): its name and its short effect. */
-export function modeChangedNotice(mode: ChatMode): string {
-  return `${mode} mode · ${MODE_EFFECT[mode].short}`;
+export function modeChangedNotice(mode: ChatMode, isolation?: Isolation): string {
+  return `${mode} mode · ${effectiveMode(mode, isolation).short}`;
 }
 
 /**

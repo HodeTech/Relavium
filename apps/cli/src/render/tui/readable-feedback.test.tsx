@@ -50,7 +50,7 @@ describe('MVP-2 truthful feedback', () => {
     if (call === undefined) return;
     expect(formatToolCall(call)).toBe('▸ read_file ✗ failed');
     expect(formatToolCall({ ...call, success: true })).toBe('▸ read_file ✓ completed');
-    expect(formatToolCall({ ...call, resolved: false })).toBe('▸ read_file …');
+    expect(formatToolCall({ ...call, resolved: false })).toBe('▸ read_file … running');
   });
 
   it('turns a local clipboard failure into a content-free failed outcome', async () => {
@@ -78,7 +78,9 @@ describe('MVP-2 truthful feedback', () => {
           copied
         />,
       );
-      await waitFor(() => (capture.lastFrame() ?? '').includes('Sent to terminal clipboard'));
+      await waitFor(() =>
+        (capture.lastFrame() ?? '').includes('Sent to terminal · paste to check'),
+      );
       expect(capture.lastFrame()).not.toContain('Copied');
     },
   );
@@ -160,16 +162,18 @@ describe('MVP-2 truthful feedback', () => {
       store.flush();
       const snapshot = store.getSnapshot();
       const capture = render(
-        <ChatView
-          {...snapshot}
-          nowMs={0}
-          editor={emptyEditor()}
-          running
-          mode="ask"
-          reasoningVisible={false}
-          columns={80}
-          viewport={{ rows: 24, cols: 80, scroll: INITIAL_SCROLL, onMeasure: () => {} }}
-        />,
+        <Box height={24} flexDirection="column">
+          <ChatView
+            {...snapshot}
+            nowMs={0}
+            editor={emptyEditor()}
+            running
+            mode="ask"
+            reasoningVisible={false}
+            columns={80}
+            viewport={{ rows: 24, cols: 80, scroll: INITIAL_SCROLL, onMeasure: () => {} }}
+          />
+        </Box>,
       );
       await waitFor(() => (capture.lastFrame() ?? '').includes('literal'));
       const frame = stripTerminalControls(capture.lastFrame() ?? '');
@@ -222,6 +226,7 @@ describe('MVP-2 truthful feedback', () => {
           <Box flexDirection="column" {...(alternate ? { height: 24 } : {})}>
             <ChatView
               {...store.getSnapshot()}
+              terminalRows={24}
               nowMs={0}
               editor={emptyEditor()}
               running

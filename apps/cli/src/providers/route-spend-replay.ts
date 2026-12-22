@@ -1,5 +1,4 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { AgentSessionRecord } from '@relavium/shared';
 import {
   createRouteSpendStore,
   createModelSelectionStore,
@@ -161,30 +160,32 @@ export function readNativeCreditSpending(db: Db, kind: 'run' | 'session', id: st
 
 export function verifyAdoptedSessionSpend(
   db: Db,
-  store: Pick<ReturnType<typeof createSessionStore>, 'loadSession'>,
+  store: Pick<ReturnType<typeof createSessionStore>, 'loadFull'>,
   id: string,
   expected: {
     readonly cumulativeCostMicrocents: number;
     readonly conservativeCostMicrocents: number;
   },
   nextSequence: number,
-  observed: Pick<AgentSessionRecord, 'agentSnapshot' | 'context'>,
-): void {
-  db.transaction(() => {
-    const session = store.loadSession(id);
+  observed: Pick<NonNullable<ReturnType<typeof loadSessionSpendSnapshot>>, 'session' | 'messages'>,
+) {
+  return db.transaction(() => {
+    // Re-read the whole exchange under the writer claim. An unchanged high
+    // water mark says nothing about a replaced message or its restrictions.
+    const loaded = store.loadFull(id);
+    const session = loaded?.session;
     const sequence: unknown = db.$client
       .prepare(
         'SELECT COALESCE(MAX(sequence_number), -1) + 1 AS next FROM session_messages WHERE session_id = ?',
       )
       .get(id);
     if (
+      loaded === undefined ||
       session === undefined ||
-      !isDeepStrictEqual(session.agentSnapshot, observed.agentSnapshot) ||
-      !isDeepStrictEqual(session.context.modelDeployment, observed.context.modelDeployment) ||
-      !isDeepStrictEqual(
-        session.context.fallbackDestinations,
-        observed.context.fallbackDestinations,
-      ) ||
+      !isDeepStrictEqual(loaded.messages, observed.messages) ||
+      // Compare the parsed record, including workspace, scope and agent identity.
+      // A change can narrow authority without advancing the message sequence.
+      !isDeepStrictEqual(session, observed.session) ||
       session.totalCostMicrocents !== expected.cumulativeCostMicrocents ||
       addRecoveredExposure(
         session.totalConservativeMicrocents,
@@ -199,5 +200,6 @@ export function verifyAdoptedSessionSpend(
         'invalid_invocation',
         'The conversation changed while it was opening. Resume it again.',
       );
+    return loaded.messages;
   });
 }

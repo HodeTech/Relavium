@@ -11,13 +11,19 @@ Home veya sohbette `/doctor` ile başlayın. Home'da `/settings install` ile pro
 - **Anahtar veya bağlantı eksik** — `/providers` içinde **Needs attention** bölümüne bakın. İşletim sistemi anahtarlığının kilidini açıp doğru hesabı kontrol edin. Anahtar değişikliği test yürütmez.
 - **Model yok veya uyumsuz** — Hesabın listesini yenileyin. `/models` içinde bağlantı yolunu ve araç gereksinimlerini inceleyin. [Yerel modellerde](../providers/local-models.md) sunucunun çalıştığını ve modelin yüklendiğini doğrulayın.
 - **Bağlam çok büyük** — Gereksiz ekleri kaldırıp `/trim` veya `/compact` deneyin. Gerekirse yeni oturum açın. Ücretli bir isteği tekrarlamadan önce [maliyeti](../providers/costs.md) inceleyin.
+- **The request exceeds the approved route limit** — Son deneme gönderilmeden durdu. Önceki çağrılar sağlayıcıya ulaşmış olabilir. `/details` kayıtlarını ve ilgili dosyaları kontrol edin. Mesajı kısaltın, ayarladıysanız `max_tokens` değerini düşürün veya `/models` içinde bağlam sınırını kontrol edin.
+- **Ücretsiz bağlantıda sonuç belirsiz** — Bu bağlantıda para ayrılmaz. İsteğin ulaşıp ulaşmadığı ve kullanılan token sayısı yine de bilinmeyebilir. Yeniden denemeden önce `/cost` ekranını ve işlemin olası etkilerini kontrol edin.
 - **Araç reddedildi** — `/mode`, `/permissions` ve `/details` içindeki gerçek çağrıyı kontrol edin. Web ve MCP ayarlarına ayrı bakın. Kilitli onay için tam görünüm gerekebilir. Mod değişikliği ajana eksik bir aracı eklemez.
+- **Geçmişten kaldıramıyorum** — Proje klasöründe Home’a dönün. `/settings maintenance` ile ilgili listeyi açın. Boştaki terminaller açık kalabilir. **In use** görünen işin bitmesini bekleyin veya taslağınızı kaydedip ilgili sohbetten çıkın. Kesinleşmemiş maliyetler de işlemi engelleyebilir. **History is busy** görürseniz biraz bekleyip `v` ile aynı seçimi yeniden inceleyin. Baştan seçmek için `r` tuşuna basın. [Seçimin](../chat/sessions.md) her sayfasını okuyup Enter’a ve ardından Ctrl+Y’ye basın. [Proje arşivleri](privacy.md) için veritabanını kullanan diğer oturumları kapatmanız gerekir.
+- **Eksik sohbet veya ad** — Klasörü kontrol edin. Resume filtresini temizleyip referansı **Untitled** veya **Deleted chats** altında arayın. Otomatik ad kullanılamıyorsa [yerel ad düzenleyicisini](../chat/sessions.md) açın. Başarısız veya iptal edilmiş bir öneri de token tüketebilir. `/cost` ile kontrol edin.
 
 ## İş akışı kayıp veya takılmış
 
 `/workflows` içinde geçersiz dosyaları inceleyin. UTF-8 kodlamasını, girintileri, kimlikleri, başvuruları ve girdi türlerini kontrol edin. Katalog dışında kaydedilmiş dosyayı içe aktarın. Tamamlanmamış işlerde önce **Attention required**, sonra History bölümüne bakın. Bekleyen kararları, medya işlerini ve asıl hesabı inceleyin.
 
 ## Kabuk komutlarıyla
+
+Hatayı güvenle tekrarlayabiliyorsanız [sorunu kaydedin](diagnose-mode.md) ve tek bir olayı inceleyin. Komutu yinelemeden önce gerçekleşmiş olabilecek işlemleri kontrol edin.
 
 ```bash
 relavium --help

@@ -45,9 +45,9 @@ function deferred() {
 
 describe('W8 review: actual persisted usage projections', () => {
   it.each([
-    { imageRate: undefined, formatted: '$0.0000 known; price unknown for 1 call' },
-    { imageRate: 0, formatted: 'free' },
-    { imageRate: 120_000, formatted: '$0.0012' },
+    { imageRate: undefined, formatted: 'price unknown for 1 call' },
+    { imageRate: 0, formatted: 'Est. $0.0000' },
+    { imageRate: 120_000, formatted: 'Est. $0.0012' },
   ])(
     'preserves native media step coverage with image rate $imageRate through durable readers',
     async ({ imageRate, formatted }) => {
@@ -196,6 +196,22 @@ describe('W8 review: actual persisted usage projections', () => {
         expect(
           formatCostShort(usage.totalCostMicrocents, usage.usageCoverage, usage.unpricedCalls),
         ).toBe(formatted);
+        expect(usage.summary).toContain(formatted);
+        expect(usage.summary).not.toContain('0 tokens');
+        const human = captureIo({ TERM: 'xterm-256color' });
+        await statusCommand({
+          io: { ...human.io, stdinIsTty: true, stdoutIsTty: true },
+          global: {
+            json: false,
+            color: false,
+            cwd: process.cwd(),
+            configPath: undefined,
+            verbosity: 'normal',
+          },
+          openDb: () => ({ db: client.db, close: () => {} }),
+          readTerminalOutbox: () => Promise.resolve([]),
+        });
+        expect(human.out()).toContain(formatted);
         const home = buildHomeSnapshot({
           sessions: createSessionStore(client.db),
           runs: createRunHistoryReader(client.db),

@@ -22,6 +22,26 @@ An agent declares the MCP servers it uses in its `mcp_servers` list (see [../con
 
 The `mcp_call` built-in tool is the lower-level path for invoking a registered server's tool by name (see [built-in-tools.md](built-in-tools.md)). In Phase-1/2 it is reached as a granted built-in **inside an agent node**; the dedicated `tool`-node form is an engine-internal node type, not yet an authorable workflow node (see [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md#nodes)).
 
+### Isolated command hosts
+
+[ADR-0268](../../decisions/0268-scope-dependency-transfers-and-workflow-isolation-to-the-operation.md)
+applies to agent and workflow startup, including resume. Under Isolated the
+CLI refuses required local stdio programs and omits optional local chat
+attachments. Resolve registered names before this check. A workflow can also
+[require isolated commands](../contracts/workflow-yaml-spec.md#require-isolated-commands).
+Check each agent before sharing servers. If an agent is used in any required
+step its local process cannot be started for another step. Use a separate
+agent with its own services when the desired access differs. In other modes
+local startup still requires the existing program consent. Service management
+and explicit connection tests are separate operator actions.
+This restriction covers startup. If a sibling already connected a service,
+an independently granted tool or generic `mcp_call` can still reach that
+service. Review those grants separately when assigning a private step.
+
+Remote servers execute outside the command environment. Their connection,
+credentials, tool grants, visibility to the model and permission to use a
+specific tool remain independent. A command grant supplies none of them.
+
 ### `McpServerRef` shape
 
 In an **agent** declaration (`agent.mcp_servers`), each entry is an `McpServerRef` — one of two mutually-exclusive forms ([ADR-0052](../../decisions/0052-inbound-mcp-client-package-lifecycle-registration.md) §5):
@@ -370,7 +390,14 @@ On the desktop, stdio MCP servers are managed as child processes by the Rust bac
 
 A `stdio` MCP server is a **local program the artifact chooses**. Before any surface spawns one, the user must
 have consented to that exact program on that machine ([ADR-0084](../../decisions/0084-consent-before-a-local-mcp-spawn.md)).
-Network transports need no consent — there is no local process — and this is a **host** decision at one
+Authored stdio references recheck the registration and credential revisions
+at send time. The spawn decision covers the program. Tool grants and the
+authored allowlist still govern the namespaced registry. A built-in chat
+attachment also checks the specific approved tool name and its live proof
+under the operator claim at dispatch. The manager passes through the host
+admission check for that connection.
+
+Network transports need no spawn consent. This is a **host** decision at one
 chokepoint, never an engine one: `packages/core` neither knows nor asks.
 
 This section is the contract, not one surface's implementation. The Node hosts (CLI, VS Code) implement it
@@ -536,7 +563,8 @@ The writer contract is in [config](../contracts/config-spec.md#mcp-registration-
 
 Bearer is supported over certificate-validated public HTTPS with Streamable
 HTTP or its supported legacy SSE transport. Reject Bearer on stdio, WebSocket,
-plaintext HTTP and any declaration with `allow_local_endpoint`. An
+plaintext HTTP and any declaration with `allow_local_endpoint: true`.
+An explicit `false` leaves the public HTTPS requirement in force. An
 unauthenticated admitted local server retains its existing transport policy.
 Reject redirects. Qualify continuation paths from the approved connection.
 A continuation may send a credential only to the exact endpoint or another
@@ -670,8 +698,13 @@ proof, registration and credential revisions, the negotiated protocol, and a
 digest of the peer version. Use owner-only directories/files and bounded atomic publication.
 Serialize competing publishers per key and retain the newer complete
 observation. Admit at most the existing discovery count and schema limits,
-a 2 MiB record and 64 retained records per operator. Reclaim expired records
-first, then the oldest observations. A complete result is fresh for at most
+a 2 MiB record and 64 retained records per operator. The same slot can instead hold a
+private ordering record (`retired-v1`, opaque connection digest, excluded
+start time and observation time). It contains no server data and supplies
+no evidence. Count it against the same limits. Reclaim expired records
+first, then the oldest observations. Protect an ordering record until
+the last excluded check has aged out of the one-hour publication window.
+If all slots are protected, skip optional publication. A complete result is fresh for at most
 one hour. Use fixed timestamps, reason codes and safe labels to distinguish
 complete, partial, stale and invalid observations. Keep only the complete
 projection in this cache. A fully enumerated listing may still contain
@@ -702,6 +735,64 @@ an unannounced remote change may remain undetected until explicit refresh,
 reconnect, expiry or a refusal. The host checks the latest admitted live
 schema on every dispatch and retires an older grant as soon as it learns of a
 difference. Lazy connect remains a separate decision.
+
+#### Optional discovery display index
+
+[ADR-0223](../../decisions/0223-separate-configuration-from-effective-access-in-the-cli.md)
+allows the interactive browser to remember admitted names. The
+digest-only v1 file still owns the observation. A single private sibling
+file `~/.relavium/mcp-cache/display-v1` pairs each connection key with
+the digest of its entire validated v1 observation, including registration,
+protocol, peer, times and ordered tool digests. From the very same
+admission map take the tool digest and at most the admitted ID and
+original name in position order. Use an opaque position and fixed reason
+for unsafe, altered or ambiguous names. Never store descriptions, schemas,
+values, credentials or arbitrary server prose here.
+
+Checksum the canonical version, connection, full observation digest
+and ordered display rows together with a distinct domain. This detects
+accidental corruption. It cannot prove an original name from a mapped
+ID. Recheck positions, digests, unique IDs, name mapping and text safety
+on read. Do not reconstruct a wire name from a normalized identifier.
+Ambiguity, including two indistinguishable observations with different
+original names, requires an opaque result or fresh check.
+
+Only the winning complete check can publish display data. A previous
+observation with an equal or later start supersedes a check. Under the
+same operator claim, verify the registration and connection revision,
+current discovery generation, cancellation and claim at publication.
+Commit the digest record first. A display write failure can leave a
+dated count. Revalidate the same winner and partition before showing
+names. An explicit partial listing supersedes strictly older observations.
+Record the exclusion through the partial check's start even on an empty
+slot. A complete check contradicting older evidence excludes earlier
+starts and can still publish its own result. A saved observation that
+already won a tie stays in place. A delayed writer must respect these
+exclusions and the original one-hour window. A failure before observation
+can preserve unchallenged evidence for its remaining lifetime. Runtime
+notifications still retire only the generation they observed.
+
+Retain up to 64 connections and 256 positions per connection. Count
+serialized UTF-8 bytes including headers and orphans. The display file
+has a 2 MiB limit and each v1 observation with its display entry must
+fit in 2 MiB. The combined operator limit remains 128 MiB. Reclaim
+orphans and expired entries first, then oldest observation time with
+a stable connection key tie break. Require bounded directory access and
+owner checks. Stage one bounded replacement at a time, atomically
+replace it and remove abandoned staging files under the claim. Never
+publish on an incomplete inventory or extend the budget on cleanup failure.
+
+An expired, invalidated or changed proof cannot supply a name. Before
+claiming cross-process retirement, require durable invalidation or an
+observably changed registration or credential revision. If cleanup is
+uncertain, report it and retire local names. Detach and Stop Auto change
+separate permissions. Check freshness again while browsing. Preserve
+unsupported, empty, partial and unavailable observations separately.
+A missing index or earlier client can leave just a dated count and
+an explicit check action. Browsing never starts a program or connection,
+reads a credential value or sends a model request. A highlighted name
+is a navigation hint. Attachment and execution still require fresh
+evidence from their existing owners.
 
 ### Cancellation and outcomes
 

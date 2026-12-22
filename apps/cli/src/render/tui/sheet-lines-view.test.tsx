@@ -79,12 +79,12 @@ const LINES: readonly SheetLine[] = [
 describe('SheetLinesView with colour on', () => {
   const text = frame(LINES, true);
 
-  it('draws the rule dim with its title in bold, a heading in bold and a note dim', () => {
+  it('draws the rule dim with its title in bold, a heading in bold and a note in the normal foreground', () => {
     const rule = lineWith(text, 'Permissions · ask mode');
     expect(rule.startsWith(`${DIM}─ `)).toBe(true);
     expect(rule).toContain(`${BOLD}Permissions · ask mode`);
     expect(lineWith(text, 'This project · remembered (2)')).toContain(BOLD);
-    expect(lineWith(text, 'Session-approved commands')).toContain(DIM);
+    expect(lineWith(text, 'Session-approved commands')).not.toContain(DIM);
   });
 
   it('draws the selected row in cyan with its key in red and its value dimmed; an unselected row has no colour', () => {

@@ -1,5 +1,5 @@
 import type { NativeCreditSpending } from '@relavium/db';
-import type { DelegationSnapshot } from '@relavium/shared';
+import type { DelegationSnapshot, ModelInquiry } from '@relavium/shared';
 import { sanitizeUntrustedInline } from './sanitize.js';
 /**
  * One notation for money, time, identifiers and paths ([ADR-0145](../../../../docs/decisions/0145-the-cli-has-one-surface-language.md) §8,
@@ -18,6 +18,14 @@ import { sanitizeUntrustedInline } from './sanitize.js';
  */
 
 import { displayWidth, fitColumns } from './tui/viewport.js';
+
+/** User-facing names shared by selection, permission and consent surfaces. */
+export const purposeLabel = {
+  worker: 'Worker assignment',
+  workflow: 'Workflow role',
+  synthesis: 'Final synthesis',
+  authoring: 'Draft authoring',
+} satisfies Readonly<Record<ModelInquiry['purpose'], string>>;
 
 const lineCount = new Intl.NumberFormat('en-US');
 
@@ -87,7 +95,7 @@ export function formatUsd(microcents: number): string {
 export function formatWorkerCost(
   worker: Pick<DelegationSnapshot, 'costMicrocents' | 'costComplete'>,
 ) {
-  const amount = formatUsd(worker.costMicrocents);
+  const amount = 'Est. ' + formatUsdExact(worker.costMicrocents);
   if (worker.costComplete === true) return { full: amount, tag: undefined, subtotal: undefined };
   if (worker.costMicrocents === 0) {
     const tag = 'Cost unverified';
@@ -286,6 +294,13 @@ export function formatClock(iso: string): string {
 export function formatDateTime(iso: string): string {
   const date = formatDate(iso);
   return date === '' ? '' : `${date} ${formatClock(iso)} UTC`;
+}
+
+/** Display a stored millisecond timestamp without inventing a date for missing evidence. */
+export function formatTimestamp(ms: number | undefined): string {
+  if (ms === undefined) return 'unknown';
+  const at = new Date(ms);
+  return Number.isFinite(at.getTime()) ? formatDateTime(at.toISOString()) || 'unknown' : 'unknown';
 }
 
 /** The freshness of the newest live refresh: `never refreshed` when there is none (or its time is not a number), else `updated` and its {@link formatAge}. */
@@ -591,13 +606,14 @@ export function directoryLabel(
 }
 
 /** Format the native decimal unit exactly, without converting it to USD. */
-export function formatNativeCreditSpending(row: NativeCreditSpending): string {
+export function formatNativeCreditSpending(row: NativeCreditSpending, plain = false): string {
   const decimal = (amount: number) => {
     const digits = String(amount).padStart(row.scale + 1, '0');
     const split = digits.length - row.scale;
     return row.scale === 0 ? digits : digits.slice(0, split) + '.' + digits.slice(split);
   };
   const name = sanitizeUntrustedInline(row.unit);
-  const held = row.held > 0 ? ' · ' + decimal(row.held) + ' reserved or uncertain' : '';
-  return name + ' · ' + decimal(row.realized) + ' settled' + held;
+  const separator = plain ? ' - ' : ' · ';
+  const held = row.held > 0 ? separator + decimal(row.held) + ' reserved or uncertain' : '';
+  return name + separator + decimal(row.realized) + ' settled' + held;
 }

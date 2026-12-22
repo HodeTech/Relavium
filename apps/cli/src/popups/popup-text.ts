@@ -1,3 +1,4 @@
+import { wrapEstimate } from './wrap-estimate.js';
 /**
  * The text of every popup that shows a project's, a provider's or a catalog's words ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §8,
  * [ADR-0145](../../../../docs/decisions/0145-the-cli-has-one-surface-language.md) §5): the ONE scrub every untrusted string passes before a popup
@@ -105,4 +106,12 @@ export function wrapHanging(text: string, columns = POPUP_TEXT_COLUMNS, hang = 4
 export function fitNotice(...forms: readonly string[]): string {
   const fits = forms.find((text) => displayWidth(text) <= POPUP_NOTICE_MAX_COLUMNS);
   return fits ?? clipLine(forms.at(-1) ?? '', POPUP_NOTICE_MAX_COLUMNS);
+}
+
+/** An estimate is a single word for layout. Restore the ordinary space
+ * before display and copy. Approval amounts never take this path. */
+export function wrapUsage(text: string, columns = POPUP_TEXT_COLUMNS, hang = 0): string[] {
+  return wrapEstimate(text, columns - hang, (grouped) =>
+    hang === 0 ? wrapPopupText(grouped, columns) : wrapHanging(grouped, columns, hang),
+  );
 }

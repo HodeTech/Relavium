@@ -4,6 +4,7 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  opendirSync,
   readSync,
   readdirSync,
   realpathSync,
@@ -12,6 +13,8 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, relative, resolve, win32 } from 'node:path';
 import { createHash, type Hash } from 'node:crypto';
+import { observePathIdentity } from '../run-core/artifact-identity.js';
+import { workflowSourceDigest } from '../run-core/source-digest.js';
 import { byCodeUnit } from '@relavium/shared';
 
 import {
@@ -20,12 +23,17 @@ import {
   MAX_YAML_TOKENS,
   WorkflowParseError,
   countYamlTokens,
+  readSessionExportMarker,
   parseAgent,
   parseWorkflow,
+  serializeWorkflow,
   type AgentDefinition,
   type WorkflowDefinition,
 } from '@relavium/core';
 
+import { findProjectConfigDir } from '../config/paths.js';
+import { looksLikeProviderKey } from '../render/provider-key-shape.js';
+import { redactSourceExcerpt } from '../render/sanitize.js';
 import { CliError } from '../process/errors.js';
 import { sourceLabel } from '../process/source-label.js';
 import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
@@ -92,6 +100,7 @@ export function fileStem(name: string): string {
  * rather than silently listing a prefix that hides the rest (a file the listing does not show cannot be told apart from one that is not there).
  */
 export const MAX_CATALOG_FILES = 500;
+export const MAX_CATALOG_DIRECTORY_ENTRIES = MAX_CATALOG_FILES * 8;
 
 /**
  * The most bytes of file text ONE catalog scan reads, 16 MiB. {@link MAX_CATALOG_FILES} bounds how many files a scan opens and the
@@ -136,6 +145,391 @@ export function discoverCatalog(opts: {
     readEntry(join(scan.dir, name), opts.cwd, opts.kind, scan.root, scan.budget, opts.homeDir),
   );
   return entries.sort((a, b) => byCodeUnit(a.slug, b.slug));
+}
+
+/** Listing can show skipped entries by stem. Publication needs every admitted
+ * document's slug, and must leave the next catalog scan within the same limits. */
+export function scanExportCatalog(opts: Parameters<typeof discoverCatalog>[0]) {
+  const room = exportCapacity();
+  const scan = scanCatalogDirectory(opts, { owners: new Map(), countEntries: room.countEntries });
+  const entries: CatalogEntry[] = [];
+  if (scan) {
+    for (const name of scan.names) {
+      const entry = readEntry(
+        join(scan.dir, name),
+        opts.cwd,
+        opts.kind,
+        scan.root,
+        scan.budget,
+        opts.homeDir,
+      );
+      if (scan.budget.spent()) throw catalogFull();
+      room.record(name, scan.budget);
+      entries.push(entry);
+    }
+  }
+  return { entries, assertFits: room.assertFits };
+}
+
+function catalogFull(): CliError {
+  return new CliError(
+    'invalid_invocation',
+    'The project catalog is too large to verify this export. Move some files out of the catalog and try again.',
+  );
+}
+
+/** Record the charges of the actual bounded reads, including malformed documents.
+ * Only the file at the proven replacement path can give back its slot and charges. */
+function exportCapacity() {
+  const files = new Map<string, { bytes: number; tokens: number }>();
+  let used = { bytes: 0, tokens: 0 };
+  let entries = 0;
+  return {
+    countEntries: (total: number) => {
+      entries = total;
+    },
+    record(name: string, budget: ScanBudget) {
+      const next = budget.used;
+      files.set(name, { bytes: next.bytes - used.bytes, tokens: next.tokens - used.tokens });
+      used = next;
+    },
+    assertFits: (name: string, yaml: string) => {
+      const prior = files.get(name);
+      if (
+        // A create briefly holds both the staging file and its exclusive link.
+        entries + (prior ? 1 : 2) > MAX_CATALOG_DIRECTORY_ENTRIES ||
+        (!prior && files.size >= MAX_CATALOG_FILES) ||
+        used.bytes - (prior?.bytes ?? 0) + Buffer.byteLength(yaml) > MAX_CATALOG_SCAN_BYTES ||
+        used.tokens - (prior?.tokens ?? 0) + countYamlTokens(yaml) > MAX_CATALOG_SCAN_TOKENS
+      )
+        throw catalogFull();
+    },
+  };
+}
+
+interface WorkflowScanProof {
+  readonly owners: Map<string, string | undefined>;
+  readonly checks?: (() => boolean)[];
+  readonly countEntries?: (total: number) => void;
+}
+
+export interface WorkflowSelection {
+  readonly digest: string;
+  readonly expectedSourceDigest: string;
+  readonly expectedArtifactIdentity: import('../run-core/artifact-identity.js').AuthoredLaunchIdentity;
+  readonly reviewedReferences: string | null;
+}
+
+interface WorkflowNameOptions {
+  readonly cwd: string;
+  readonly projectConfigDir: string | undefined;
+  readonly homeDir: string;
+}
+
+/**
+ * The chat's name selector uses the same declared id as Home. A filename need not match
+ * the id, but another file claiming it (even by an invalid file's stem) is ambiguous.
+ * Keep the digest local. An incomplete scan cannot establish uniqueness for ANY prefix.
+ */
+export async function readWorkflowNames(
+  opts: WorkflowNameOptions,
+): Promise<ReadonlyMap<string, WorkflowSelection> | undefined> {
+  try {
+    // Preserve the lazy popup boundary for the ordinary CLI catalog consumers.
+    const [{ scrubPopupText }, { validateAuthoredWorkflow }] = await Promise.all([
+      import('../popups/popup-text.js'),
+      import('@relavium/authoring'),
+    ]);
+    const { projectConfigDir, cwd, homeDir } = opts;
+    const current = () =>
+      findProjectConfigDir(cwd, homeDir, Number.POSITIVE_INFINITY, 'verify-budget');
+    if (current() !== projectConfigDir) return undefined;
+    if (projectConfigDir === undefined) return new Map();
+    const project = referenceDirectoryIdentity(realpathSync.native(dirname(projectConfigDir)));
+    const config = referenceDirectoryIdentity(join(project.path, '.relavium'));
+    const dir = join(config.path, 'workflows');
+    const initial = lstatSync(dir, { bigint: true, throwIfNoEntry: false });
+    if (initial === undefined) return new Map();
+    const directory = referenceDirectoryIdentity(dir);
+    const owners = new Map<string, string | undefined>();
+    const checks: (() => boolean)[] = [];
+    const scan = scanCatalogDirectory(
+      { projectConfigDir, homeDir, kind: 'workflows' },
+      { owners, checks },
+    );
+    if (scan?.root !== config.path || realpathSync.native(scan.dir) !== dir) return undefined;
+    const names = collectWorkflowNames({
+      workspace: observePathIdentity(cwd, 'directory'),
+      project: observePathIdentity(project.path, 'directory'),
+      cwd,
+      homeDir,
+      scan,
+      directory,
+      owners,
+      validateAuthoredWorkflow,
+      scrubPopupText,
+    });
+    if (names === undefined) return undefined;
+    const after = lstatSync(dir, { bigint: true });
+    if (
+      current() !== projectConfigDir ||
+      ![project, config, directory].every(referenceDirectoryMatches) ||
+      realpathSync.native(projectConfigDir) !== config.path ||
+      initial.dev !== after.dev ||
+      initial.ino !== after.ino ||
+      initial.ctimeNs !== after.ctimeNs ||
+      initial.mtimeNs !== after.mtimeNs ||
+      !checks.every((check) => check())
+    )
+      return undefined;
+    return names;
+  } catch {
+    // Never expose a filesystem, validation or loader diagnostic to a catalog consumer.
+    return undefined;
+  }
+}
+
+/**
+ * An old ID-based export and a later text-named file can both exist. Check the
+ * whole bounded directory, including names outside the current candidate set.
+ * Refuse uncertain reads and duplicate owners before returning any target.
+ */
+export function legacyExportCatalog(
+  dir: string,
+  root: string,
+  cwd: string,
+  homeDir: string,
+  sessionId: string,
+) {
+  const uncertain = () =>
+    new CliError(
+      'invalid_invocation',
+      'Cannot verify this chat’s earlier workflow. Check the project catalog and reconcile any conflicting exports before trying again.',
+    );
+  const taken = new Set<string>();
+  let owner: string | undefined;
+  const room = exportCapacity();
+  const guards: ((target?: string) => boolean)[] = [];
+  function inspect(path: string, kind: CatalogKind) {
+    assertProjectArtifactPath(path, homeDir);
+    const exists = lstatSync(path, { throwIfNoEntry: false });
+    const directory = exists ? referenceDirectoryIdentity(path) : undefined;
+    const owners = new Map<string, string | undefined>();
+    const entryCounter = kind === 'workflows' ? room.countEntries : undefined;
+    const files = directory ? boundedWorkflowFiles(path, owners, true, entryCounter) : [];
+    if (files.length > MAX_CATALOG_FILES) throw uncertain();
+    const checks: (() => boolean)[] = [];
+    const budget = newScanBudget(kind, checks);
+    function inspectExport(name: string, yaml: string) {
+      room.record(name, budget);
+      const definition = parseWorkflow(yaml);
+      const slug = definition.workflow.id;
+      claimWorkflowName(owners, slug.toLowerCase(), name);
+      if (
+        definition.workflow.metadata?.['relaviumExport'] === undefined ||
+        readSessionExportMarker(yaml) !== sessionId
+      )
+        return;
+      if (owner !== undefined || name !== `${slug}.relavium.yaml`) throw uncertain();
+      owner = slug;
+    }
+    for (const name of files) {
+      if (!directory) throw uncertain();
+      // Both catalogs require exact regular files. No linked names or external reference resolution.
+      const text = readCatalogText(join(path, name), cwd, path, budget, homeDir, {
+        kind: 'workflow',
+        root: directory,
+      });
+      if (!text.ok) throw uncertain();
+      if (kind === 'agents') {
+        const agent = parseAgent(text.yaml);
+        claimWorkflowName(owners, agent.id.toLowerCase(), name);
+        continue;
+      }
+      inspectExport(name, text.yaml);
+    }
+    if (
+      owner !== undefined &&
+      (kind === 'agents' ? owners.has(owner) : owners.get(owner) !== owner + '.relavium.yaml')
+    )
+      throw uncertain();
+    for (const name of owners.keys()) taken.add(name);
+    guards.push((target) => {
+      if (directory && !referenceDirectoryMatches(directory)) return false;
+      if (!directory && !lstatSync(path, { throwIfNoEntry: false })) return true;
+      if (!directory) referenceDirectoryIdentity(path);
+      const names = boundedWorkflowFiles(path, new Map(), true);
+      // Placement is allowed to change only the reviewed target. Its identity
+      // is pinned and checked separately by the exclusive or replacement write.
+      const skip = kind === 'workflows' ? target : undefined;
+      const present = new Set(names.filter((name) => name !== skip));
+      return (
+        files.every(
+          (name, index) => name === skip || (present.delete(name) && checks[index]?.()),
+        ) && present.size === 0
+      );
+    });
+  }
+  try {
+    inspect(dir, 'workflows');
+    inspect(join(root, 'agents'), 'agents');
+    const verify = (target?: string) => {
+      try {
+        if (!guards.every((guard) => guard(target))) throw uncertain();
+      } catch {
+        throw uncertain();
+      }
+    };
+    verify();
+    return { owner, taken, verify, assertFits: room.assertFits };
+  } catch {
+    throw uncertain();
+  }
+}
+
+function collectWorkflowNames(context: {
+  readonly workspace: ReturnType<typeof observePathIdentity>;
+  readonly project: ReturnType<typeof observePathIdentity>;
+  readonly cwd: string;
+  readonly homeDir: string;
+  readonly scan: CatalogScan;
+  readonly directory: ReferenceDirectoryIdentity;
+  readonly owners: Map<string, string | undefined>;
+  readonly validateAuthoredWorkflow: (definition: WorkflowDefinition) => void;
+  readonly scrubPopupText: (text: string) => string;
+}): ReadonlyMap<string, WorkflowSelection> | undefined {
+  const { homeDir, cwd, scan, directory, owners } = context;
+  const { budget } = scan;
+  const dir = directory.path;
+  const eligible = new Map<string, WorkflowSelection>();
+  let references = 0;
+  const selectionFor = (
+    authored: WorkflowDefinition,
+    path: string,
+    text: Extract<CatalogText, { ok: true }>,
+  ): WorkflowSelection | undefined => {
+    references += authored.workflow.agents?.filter((agent) => '$ref' in agent).length ?? 0;
+    if (references > MAX_CATALOG_FILES) return undefined;
+    const resolved = resolveWorkflowAgents(authored, path, homeDir, budget);
+    // Repeat the parser's static gates after references are materialised, as preflight does.
+    context.validateAuthoredWorkflow(
+      resolved.referenceDigest === undefined
+        ? authored
+        : parseWorkflow(serializeWorkflow(resolved.definition)),
+    );
+    const digest = createHash('sha256')
+      .update('relavium-chat-workflow-v1\0')
+      .update(
+        JSON.stringify([
+          context.workspace,
+          context.project,
+          String(directory.dev),
+          String(directory.ino),
+          text.canonical,
+          text.identity,
+          text.yaml,
+          resolved.referenceDigest,
+        ]),
+      )
+      .digest('hex');
+    const artifact = observePathIdentity(text.canonical, 'file');
+    if (artifact.dev + ':' + artifact.ino !== text.identity) return undefined;
+    return {
+      digest,
+      expectedSourceDigest: workflowSourceDigest(text.yaml),
+      expectedArtifactIdentity: {
+        artifact,
+        workspace: context.workspace,
+        project: context.project,
+      },
+      reviewedReferences: resolved.referenceDigest ?? null,
+    };
+  };
+  for (const name of scan.names) {
+    const path = join(dir, name);
+    const text = readCatalogText(path, cwd, dir, budget, homeDir, {
+      kind: 'workflow',
+      root: directory,
+    });
+    if (!text.ok) return undefined;
+    try {
+      const authored = parseWorkflow(text.yaml, { source: text.rel });
+      const slug = authored.workflow.id;
+      claimWorkflowName(owners, slug.toLowerCase(), name);
+      if (owners.get(slug) !== name || !shareableSlug(slug, context.scrubPopupText)) continue;
+      const selection = selectionFor(authored, path, text);
+      if (!selection) return undefined;
+      eligible.set(slug, selection);
+    } catch (error) {
+      // An invalid document never supplies a name. Keep its prior claims to reject shadows.
+      if (!(error instanceof WorkflowParseError || error instanceof CliError)) return undefined;
+    }
+    if (budget.spent()) return undefined;
+  }
+  return new Map(
+    [...eligible]
+      .filter(([slug]) => owners.get(slug) !== undefined)
+      .sort(([a], [b]) => byCodeUnit(a, b)),
+  );
+}
+
+function claimWorkflowName(
+  owners: Map<string, string | undefined>,
+  slug: string,
+  name: string,
+): void {
+  owners.set(slug, owners.has(slug) && owners.get(slug) !== name ? undefined : name);
+}
+
+function shareableSlug(slug: string, scrub: (text: string) => string): boolean {
+  return (
+    slug.length <= 63 &&
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(slug) &&
+    !looksLikeProviderKey(slug) &&
+    redactSourceExcerpt(slug) === slug &&
+    scrub(slug) === slug
+  );
+}
+
+function eligibleWorkflowFile(
+  entry: import('node:fs').Dirent,
+  owners: Map<string, string | undefined>,
+  strict: boolean,
+): boolean {
+  if (!/\.ya?ml$/iu.test(entry.name)) return false;
+  if (entry.name.includes('\ufffd'))
+    throw new CliError('invalid_invocation', 'Could not distinguish workflow filenames.');
+  // Reserve possible bare selectors even for case-insensitive or non-file shadows.
+  claimWorkflowName(owners, fileStem(entry.name.toLowerCase()), entry.name);
+  if (strict && (!entry.isFile() || !/\.ya?ml$/u.test(entry.name)))
+    throw new CliError('invalid_invocation', 'A catalog file is ambiguous.');
+  if (!/\.ya?ml$/u.test(entry.name)) return false;
+  return entry.isFile() || entry.isSymbolicLink();
+}
+/** Streaming limit for chat discovery, including unrelated entries that readdir would allocate. */
+function boundedWorkflowFiles(
+  dir: string,
+  owners: Map<string, string | undefined>,
+  strict = false,
+  countEntries?: (total: number) => void,
+): string[] {
+  const files: string[] = [];
+  const stream = opendirSync(dir);
+  try {
+    for (let count = 0; ; count += 1) {
+      const entry = stream.readSync();
+      if (entry === null) {
+        countEntries?.(count);
+        return files;
+      }
+      if (count >= MAX_CATALOG_DIRECTORY_ENTRIES)
+        throw new CliError('invalid_invocation', 'Too many workflow directory entries.');
+      if (eligibleWorkflowFile(entry, owners, strict)) files.push(entry.name);
+      if (files.length > MAX_CATALOG_FILES) return files;
+    }
+  } finally {
+    stream.closeSync();
+  }
 }
 
 /** Inspect authored MCP registration references through the same bounded catalog read. */
@@ -214,6 +608,9 @@ interface CatalogScan {
 
 /** What one scan may still read and parse, kept per scan (never across scans) and handed to every file read of it. */
 interface ScanBudget {
+  readonly used: { readonly bytes: number; readonly tokens: number };
+  /** When collecting names, recheck all source and reference identities before returning. */
+  readonly checks: (() => boolean)[] | undefined;
   /** Charge `bytes` to the scan; `false` (and `false` for every later charge) when they would take it past {@link MAX_CATALOG_SCAN_BYTES}. */
   readonly charge: (bytes: number) => boolean;
   /** Charge `tokens` to the scan; `false` (and `false` for every later charge) when they would take it past {@link MAX_CATALOG_SCAN_TOKENS}. */
@@ -224,7 +621,7 @@ interface ScanBudget {
   readonly reason: string;
 }
 
-function newScanBudget(kind: CatalogKind): ScanBudget {
+function newScanBudget(kind: CatalogKind, checks?: (() => boolean)[]): ScanBudget {
   let bytes = 0;
   let tokens = 0;
   let why: string | undefined;
@@ -233,6 +630,10 @@ function newScanBudget(kind: CatalogKind): ScanBudget {
     return false;
   };
   return {
+    checks,
+    get used() {
+      return { bytes, tokens };
+    },
     charge: (count) => {
       if (why !== undefined) return false;
       if (bytes + count > MAX_CATALOG_SCAN_BYTES) {
@@ -266,11 +667,14 @@ function newScanBudget(kind: CatalogKind): ScanBudget {
  * ({@link MAX_CATALOG_SCAN_BYTES}): the one place every kind and both discovery functions pass through. `undefined` when the directory
  * does not exist.
  */
-function scanCatalogDirectory(opts: {
-  readonly projectConfigDir: string;
-  readonly kind: CatalogKind;
-  readonly homeDir: string;
-}): CatalogScan | undefined {
+function scanCatalogDirectory(
+  opts: {
+    readonly projectConfigDir: string;
+    readonly kind: CatalogKind;
+    readonly homeDir: string;
+  },
+  proof?: WorkflowScanProof,
+): CatalogScan | undefined {
   const dir = join(opts.projectConfigDir, opts.kind);
   assertProjectArtifactPath(dir, opts.homeDir);
   let names: readonly string[];
@@ -279,12 +683,15 @@ function scanCatalogDirectory(opts: {
     root = realpathSync.native(opts.projectConfigDir);
     const realDir = realpathSync.native(dir);
     if (!isWithinFsRoot(root, realDir)) throw new Error('outside catalog authority');
-    names = readdirSync(realDir, { withFileTypes: true })
-      // Include symlinks (a `.yaml` may be symlinked into the catalog) so `list` matches `run`, which
-      // resolves a symlinked workflow path; a dangling/dir symlink simply fails the read → a flagged entry.
-      .filter((d) => d.isFile() || d.isSymbolicLink())
-      .map((d) => d.name)
-      .filter((name) => name.endsWith('.yaml') || name.endsWith('.yml'));
+    names =
+      proof !== undefined
+        ? boundedWorkflowFiles(realDir, proof.owners, false, proof.countEntries)
+        : readdirSync(realDir, { withFileTypes: true })
+            // Include symlinks (a `.yaml` may be symlinked into the catalog) so `list` matches `run`, which
+            // resolves a symlinked workflow path; a dangling/dir symlink simply fails the read → a flagged entry.
+            .filter((d) => d.isFile() || d.isSymbolicLink())
+            .map((d) => d.name)
+            .filter((name) => name.endsWith('.yaml') || name.endsWith('.yml'));
   } catch (err) {
     if (errnoCode(err) === 'ENOENT') {
       return undefined; // no workflows/ (or agents/) directory — an empty catalog, not an error
@@ -303,7 +710,12 @@ function scanCatalogDirectory(opts: {
   }
   // The order the budget is spent in: a directory listing is in whatever order the filesystem keeps, which must not decide which files
   // are read and which are skipped. Sorted only after the count is known to be within the ceiling, so a runaway directory is refused, not sorted.
-  return { dir, root, names: [...names].sort(byCodeUnit), budget: newScanBudget(opts.kind) };
+  return {
+    dir,
+    root,
+    names: [...names].sort(byCodeUnit),
+    budget: newScanBudget(opts.kind, proof?.checks),
+  };
 }
 
 /**
@@ -437,7 +849,7 @@ function readCatalogText(
   root: string,
   budget: ScanBudget,
   homeDir: string,
-  referenceRoot?: ReferenceDirectoryIdentity,
+  exact?: { readonly kind: 'agent' | 'workflow'; readonly root: ReferenceDirectoryIdentity },
 ): CatalogText {
   const rel = sourceLabel(cwd, path);
   if (budget.spent()) return refused(path, rel, budget.reason);
@@ -446,16 +858,18 @@ function readCatalogText(
     if (!admittedCatalogArtifact(canonical, homeDir))
       return refused(path, rel, 'not an admitted project artifact; check global catalog links');
     if (!isWithinFsRoot(root, canonical)) return refused(path, rel, 'outside the project catalog');
-    if (referenceRoot !== undefined && !allowedReferencePath(referenceRoot.path, canonical))
+    if (exact?.kind === 'workflow' && canonical !== path)
+      return refused(path, rel, 'not the declared workflow file');
+    if (exact?.kind === 'agent' && !allowedReferencePath(exact.root.path, canonical))
       return refused(path, rel, 'outside the admitted project catalog');
     const verifyDirectories =
-      referenceRoot === undefined ? undefined : referenceDirectoryGuard(referenceRoot, canonical);
+      exact === undefined ? undefined : referenceDirectoryGuard(exact.root, canonical);
     const stats = statSync(canonical, { bigint: true });
     // statSync FOLLOWS a symlink, so a `.yaml` symlinked to a directory, FIFO, or character device (e.g.
     // /dev/zero) resolves here — and readFileSync on a FIFO/char-device BLOCKS INDEFINITELY (a local DoS via a
     // crafted symlink in the catalog dir). Reject anything that is not a regular file BEFORE reading; the size
     // check cannot guard it (a device reports stat.size 0, which passes).
-    if (!stats.isFile() || (referenceRoot !== undefined && stats.nlink !== 1n)) {
+    if (!stats.isFile() || (exact !== undefined && stats.nlink !== 1n)) {
       return refused(path, rel, 'not a regular file');
     }
     // The parser's authoritative cap is a CHARACTER count; `stat.size` is BYTES. UTF-8 encodes at most 4
@@ -472,14 +886,12 @@ function readCatalogText(
       stats,
       budget,
       verifyDirectories,
-      referenceRoot !== undefined,
+      exact !== undefined,
     );
     if ('reason' in read) return refused(path, rel, read.reason);
-    if (
-      referenceRoot !== undefined &&
-      !referenceIdentityMatches(path, canonical, stats, verifyDirectories)
-    )
+    if (exact !== undefined && !referenceIdentityMatches(path, canonical, stats, verifyDirectories))
       return refused(path, rel, 'file identity changed');
+    budget.checks?.push(() => referenceIdentityMatches(path, canonical, stats, verifyDirectories));
     return { ok: true, yaml: read.yaml, rel, canonical, identity: `${stats.dev}:${stats.ino}` };
   } catch (err) {
     // Generic, path-free reason — never echo a raw fs `err.message` (it carries the absolute path) into the
@@ -819,7 +1231,10 @@ function resolveExternalAgent(
     refuseReference(`${field} is outside the admitted agent paths.`);
   const canonical = canonicalReferencePath(path);
   if (seenFiles.has(canonical)) refuseReference(`${field} names an agent already referenced.`);
-  const text = readCatalogText(path, root.path, root.path, budget, homeDir, root);
+  const text = readCatalogText(path, root.path, root.path, budget, homeDir, {
+    kind: 'agent',
+    root,
+  });
   if (!text.ok)
     refuseReference(`${field} could not be admitted within the project and reference budgets.`);
   if (seenFiles.has(text.canonical)) refuseReference(`${field} names an agent already referenced.`);

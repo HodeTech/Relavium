@@ -661,7 +661,7 @@ describe.skipIf(process.platform === 'win32')(
         }
       });
 
-      it('refuses, publishing nothing, when it is retargeted after the directories were created', async () => {
+      it('reports a partial effect when the link changes after directory creation', async () => {
         await mkdir(join(root, '.github'));
         await mkdir(join(root, 'other', 'workflows'), { recursive: true });
         await symlink(join(root, '.github'), join(root, 'notes'), 'dir');
@@ -672,7 +672,12 @@ describe.skipIf(process.platform === 'win32')(
           const prepared = await host().prepareWrite!(request('notes/workflows/release.yml'));
           try {
             arm();
-            await expect(prepared.execute()).rejects.toMatchObject({ reason: 'stale_file' });
+            await expect(prepared.execute()).rejects.toMatchObject({
+              runErrorCode: 'effect_needs_attention',
+              retryable: false,
+            });
+            expect(await readdir(join(root, '.github'))).toEqual(['workflows']);
+            expect(await readdir(join(root, '.github', 'workflows'))).toEqual([]);
             expect(swapped, 'the retarget window was really driven').toBe(true);
             expect(
               await readdir(join(root, 'other', 'workflows')),

@@ -49,7 +49,7 @@ describe.each([true, false])('an empty reply on the grid (colour %s)', (color) =
     expect(lines.slice(0, 3)).toEqual([
       'yourTurn|do the thing',
       '-|',
-      `agent|${formatTurnSummary(summary)}`,
+      `agent|${formatTurnSummary(summary, !color)}`,
     ]);
     expect(lines.at(-2)).toBe('-|');
     expect(lines.at(-1)).toBe('yourTurn|again');
@@ -70,7 +70,11 @@ describe.each([true, false])('an empty reply on the grid (colour %s)', (color) =
       GRID,
       color,
     );
-    expect(view(rows)).toEqual(['yourTurn|one', '-|', `agent|${formatTurnSummary(ABORTED)}`]);
+    expect(view(rows)).toEqual([
+      'yourTurn|one',
+      '-|',
+      `agent|${formatTurnSummary(ABORTED, !color)}`,
+    ]);
   });
 
   it('the documents keep the empty reply’s line', () => {
@@ -112,8 +116,8 @@ describe('the inline renderer prints no lone `agent` and no double blank row', (
     expect(rows).not.toContain('agent');
     expect(rows.some((row, index) => row === '' && rows[index - 1] === '')).toBe(false);
     expect(rows.filter((row) => row.startsWith('agent '))).toEqual([
-      `agent ${formatTurnSummary(ABORTED)}`,
-      `agent ${formatTurnSummary(FAILED)}`,
+      `agent ${formatTurnSummary(ABORTED, !color)}`,
+      `agent ${formatTurnSummary(FAILED, !color)}`,
     ]);
   });
 });
@@ -165,7 +169,7 @@ describe.each([true, false])(
             color,
           ),
         ),
-      ).toEqual(['yourTurn|hi', '-|', `agent|${formatTurnSummary(ABORTED)}`]);
+      ).toEqual(['yourTurn|hi', '-|', `agent|${formatTurnSummary(ABORTED, !color)}`]);
     });
 
     it('a row-less entry between two turns still leaves one separator, the second turn’s', () => {

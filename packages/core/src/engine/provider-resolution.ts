@@ -73,7 +73,7 @@ export function resolveSingleModel(
 
 type ResolvedPlan =
   | { ok: true; entries: [FallbackPlanEntry, ...FallbackPlanEntry[]] }
-  | { ok: false; code: ErrorCode; message: string };
+  | { ok: false; code: ErrorCode; message: string; deploymentIndex?: number };
 
 /** Both session and workflow hosts see the same post-override order and attempt budgets. */
 export function resolveModelPlan(
@@ -102,6 +102,7 @@ export function resolveModelPlan(
       : {
           ok: false,
           code: 'validation',
+          deploymentIndex: entry.index,
           message: `Review the saved deployment for ${entry.index === 0 ? 'the primary model' : 'fallback ' + entry.index} before continuing.`,
         };
   const primary = resolve(entries[0]);

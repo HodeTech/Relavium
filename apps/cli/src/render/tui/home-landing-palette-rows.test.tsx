@@ -143,7 +143,7 @@ describe.each(SIZES)('at %i×%i in the alternate screen', (cols, rows) => {
       page.filter((row) => /^\s+(> )?\/[a-z]+ |^\s+v \d+ more$/u.test(row)).length;
     expect(listLines(shown), 'the palette’s list, entries and marker').toBe(listLines(bare));
     const noticeRowsOf = (page: readonly string[]): number =>
-      page.filter((row) => /^\s+(notice line \d+|Notice \d+–\d+ of 40.*)$/u.test(row)).length;
+      page.filter((row) => /^\s+(notice line \d+|Notice \d+-\d+ of 40.*)$/u.test(row)).length;
     expect(noticeRowsOf(shown)).toBeGreaterThan(0);
     expect(noticeRowsOf(shown)).toBeLessThan(noticeRowsOf(pageOf(size, { notice })));
   });
@@ -160,8 +160,8 @@ describe.each(SIZES)('at %i×%i beside a hosted run’s row', (cols, rows) => {
     expect(shown.slice(0, at)).toEqual(rest.slice(0, at));
     expect(shown).toHaveLength(rows - 1);
     expect(shown[shown.length - 1]?.trim()).toMatch(/Esc close$/u);
-    expect(rest.some((row) => /run-live\s+·\s+running/u.test(row))).toBe(true);
-    expect(shown.some((row) => /run-live\s+·\s+running/u.test(row))).toBe(false);
+    expect(rest.some((row) => /run-live\s+\|\s+running/u.test(row))).toBe(true);
+    expect(shown.some((row) => /run-live\s+\|\s+running/u.test(row))).toBe(false);
   });
 });
 

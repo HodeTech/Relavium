@@ -1,7 +1,7 @@
 /**
  * The native prompt channel's lock (`NativePromptUi.lock`; the maintainer's ruling of 2026-11-26 on ADR-0145 §3, MVP-11 step 6 round 1, O4): a
- * chord card's `Ctrl+Y` and a guarded option's `Enter` are drawn dim with `(wait)` while their guard's 2 s lockout holds them, from the moment
- * the prompt appears, and plain again at the unlock instant, by ONE timer; a refused early press moves that timer and the part stays dim;
+ * chord card's `Ctrl+Y` and a guarded option's `Enter` are drawn with `(wait)` while their guard's 2 s lockout holds them, from the moment
+ * the prompt appears, and plain again at the unlock instant, by ONE timer; a refused early press moves that timer and the warning stays;
  * resolution, `flow.end` and `dispose` clear it; a prompt that holds nothing runs none. The lock is a display value, never a snapshot field: the
  * unlock publishes no frame, so a key at that instant is judged exactly as it would be with no lock at all. The legend parts read it for the
  * popup frame and the card alike, and the popup's row at 80 columns keeps the waiting part before every other key but the ways out.
@@ -28,7 +28,7 @@ import {
   type NativePopupDescriptor,
   type NativePromptSnapshot,
 } from './native-prompt-channel.js';
-import { chordRowText, promptLegend } from './native-prompt-view.js';
+import { chordRow, promptLegend } from './native-prompt-view.js';
 import {
   PRICING_CLEAR_ALLOW_LABEL,
   PRICING_DENY_LABEL,
@@ -499,12 +499,12 @@ describe('the popup legend of every chord step in use, at 80 columns (inner widt
     },
   );
 
-  it('the waiting part is drawn dim as a whole: its key too', () => {
+  it('the waiting key warns and its verb remains legible', () => {
     const parts = nativePopupLegend(framedChord(INIT_ALLOW_LABEL, INIT_DENY_LABEL), false, true);
     const kept = fittedLegendItems(parts, FLOOR_WIDTH);
     const spans = legendSpans(kept, parts.exit);
-    expect(spans[0]).toEqual({ from: 0, to: 8, role: 'dim' });
-    expect(spans[1]?.role).toBe('dim');
+    expect(spans[0]).toEqual({ from: 0, to: 8, role: 'warn' });
+    expect(spans[1]?.role).toBe('body');
     // Unlocked, the affirmative's key is drawn in its role again.
     const plain = nativePopupLegend(framedChord(INIT_ALLOW_LABEL, INIT_DENY_LABEL), false, false);
     expect(legendSpans(fittedLegendItems(plain, FLOOR_WIDTH), plain.exit)[0]?.role).toBe('ok');
@@ -562,21 +562,18 @@ describe('the popup legend of every chord step in use, at 80 columns (inner widt
 });
 
 describe('the card form of the same prompts', () => {
-  it('a chord card’s `[Ctrl+Y]` row says `(wait)` and is dim while locked; its refusal row never waits', () => {
-    expect(chordRowText({ value: 'allow', label: 'Create them' }, true)).toEqual({
-      text: '[Ctrl+Y] Create them (wait)',
-      dim: true,
+  it('a chord card waits only on its affirmative, with the key span independent of the label', () => {
+    const allow = { value: 'allow', label: 'Create them' };
+    const deny = { value: 'deny', label: 'Create nothing' };
+    expect(chordRow(allow, true).text).toBe('[Ctrl+Y] Create them (wait)');
+    expect(chordRow(allow, false).text).toBe('[Ctrl+Y] Create them');
+    expect(chordRow(deny, true).text).toBe('[Ctrl+N] Create nothing');
+    expect(chordRow(deny, true).spans[0]).toEqual({ from: 0, to: 8, role: 'danger' });
+    expect(chordRow({ value: 'allow', label: 'Allow (wait)' }, false).spans[0]).toEqual({
+      from: 0,
+      to: 8,
+      role: 'ok',
     });
-    expect(chordRowText({ value: 'allow', label: 'Create them' }, false)).toEqual({
-      text: '[Ctrl+Y] Create them',
-      dim: false,
-    });
-    expect(chordRowText({ value: 'deny', label: 'Create nothing' }, true)).toEqual({
-      text: '[Ctrl+N] Create nothing',
-      dim: false,
-    });
-    // A label that says `(wait)` on an open card is not dim: the state is the lock's.
-    expect(chordRowText({ value: 'allow', label: 'Allow (wait)' }, false).dim).toBe(false);
   });
 
   it('a chord card’s own legend is the way back alone, locked or not (its `[Ctrl+Y]` is on its answer row)', () => {

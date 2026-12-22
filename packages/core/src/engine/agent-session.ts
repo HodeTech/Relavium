@@ -23,32 +23,34 @@
  * `session:turn_completed` carrying `error.code: 'turn_limit'` — never a silent stop.
  */
 
-import type {
-  Agent,
-  Memory,
-  AbortSignalLike,
-  AgentApprovalRequestedEvent,
-  ContentPart,
-  ErrorCode,
-  ReasoningEffort,
-  OptionalTurnLimitKey,
-  SessionContext,
-  SessionInterruption,
-  SessionEvent,
-  SessionStopReason,
-  SessionToolHistoryEntry,
-  SessionCompactionReason,
-  ToolPolicy,
-  EffectCorrelation,
-  EffectDispatchPort,
-} from '@relavium/shared';
+import type { TurnFailureObserver } from './turn-failure.js';
+import { HostWorkRegistry } from './host-work-registry.js';
+import { LedgerDurabilityError } from './money-durability.js';
 import {
-  canUseExplicitPromptCache,
-  estimateRequestTokens,
-  estimateTextTokens,
-  supportsRequest,
-} from '@relavium/llm';
-import {
+  CHAT_TITLE_BYTES,
+  CHAT_TITLE_OUTPUT_TOKENS,
+  combineTitleExcerpts,
+  modelChatName,
+  type ChatTitlePurpose,
+  type Agent,
+  type Memory,
+  type AbortSignalLike,
+  type AgentApprovalRequestedEvent,
+  type ContentPart,
+  type ErrorCode,
+  type ReasoningEffort,
+  type OptionalTurnLimitKey,
+  type SessionContext,
+  type SessionEvidenceInput,
+  type SessionInterruption,
+  type SessionEvent,
+  type SessionStopReason,
+  type SessionToolHistoryEntry,
+  type SessionTurnCompletedEvent,
+  type SessionCompactionReason,
+  type ToolPolicy,
+  type EffectCorrelation,
+  type EffectDispatchPort,
   CHAT_LIMITS,
   DEFAULT_PRIMARY_MAX_ATTEMPTS,
   DEFAULT_COMPACT_THRESHOLD,
@@ -58,6 +60,14 @@ import {
   tighterTurnLimit,
   unwiredEffectJournal,
 } from '@relavium/shared';
+
+import {
+  canUseExplicitPromptCache,
+  estimateRequestTokens,
+  estimateTextTokens,
+  supportsRequest,
+  chatTitleOutputLimit,
+} from '@relavium/llm';
 
 import { WorkflowGraphError, type GraphIssue } from '../errors.js';
 import { collectAgentCeilingIssues, collectTurnLimitIssues } from '../limits.js';
@@ -70,6 +80,13 @@ import {
   type ModelPlanResolver,
   resolveSingleModel,
 } from './provider-resolution.js';
+import {
+  EvidenceProjection,
+  SessionEvidenceArchive,
+  structuralHistory,
+  type LiveEvidence,
+} from './session-evidence.js';
+import { serialisedByteLength } from './size-bounds.js';
 import { buildTurnMessages, type RequestMessageDecoration } from './turn-messages.js';
 import {
   noRequestContext,
@@ -98,6 +115,7 @@ import {
 
 import {
   ToolCancelledError,
+  ToolCommandStoppedError,
   ToolDeniedByUserError,
   ToolDispatchError,
   ToolPolicyError,
@@ -111,6 +129,7 @@ import type {
   ToolId,
   ToolRegistry,
 } from '../tools/types.js';
+import { workflowVariant } from '../tools/adaptive-workflow.js';
 import { modelVisibleDescription } from '../tools/types.js';
 import { newAskUserTurnState, type AskUserDelegate } from '../tools/ask-user.js';
 import type { NotesSessionPort } from '../notes/tools.js';
@@ -136,6 +155,7 @@ import {
   type CatalogDraftFailureReason,
   type ChainCapabilities,
   type PreEgressHook,
+  describeOfferedCommand,
 } from './agent-turn.js';
 import { BudgetPauseError } from './budget-governor.js';
 import {
@@ -227,6 +247,24 @@ export type AuxiliaryRequestInput = {
   /** The caller's cancellation signal, including any host-enforced timeout. */
   readonly signal: AbortSignalLike;
 } & (
+  | {
+      readonly prompt: 'chat-title';
+      readonly catalogDraft?: never;
+      readonly title: {
+        readonly attemptId: string;
+        readonly purpose: ChatTitlePurpose;
+        readonly money: Required<
+          Pick<
+            NonNullable<SessionDeps['money']>,
+            'record' | 'join' | 'beginUsageInvocation' | 'claimUsage' | 'usageDisposition'
+          >
+        > &
+          NonNullable<SessionDeps['money']>;
+        /** Host rechecks the monotonic deadline and the reviewed connection. */
+        readonly current: () => boolean;
+        readonly project: (text: string) => string;
+      };
+    }
   | {
       readonly prompt: 'authoring';
       /** The host's synchronous recheck of the exact selected catalog deployment. */
@@ -404,6 +442,10 @@ export interface SessionTurnPolicy {
  * hook (no-op default; 1.AC supplies the estimator for both entry points through the same seam).
  */
 export interface SessionDeps {
+  /** Optional closed incident facts (ADR-0234). No effect on turn settlement. */
+  readonly onTurnFailure?: TurnFailureObserver;
+  /** Live parent binding shared with private persistence and delegated tools (ADR-0245). */
+  readonly liveEvidence?: LiveEvidence;
   readonly money?: import('./money-durability.js').TurnMoneyPort;
   readonly retainWork?: import('@relavium/llm').FallbackChainOptions['retainWork'];
   /** Resolve an authored provider id to its concrete adapter instance; `undefined` ⇒ a host-wiring gap. */
@@ -492,6 +534,9 @@ export interface SessionDeps {
   };
   /** Capture host-managed tool visibility before constructing a provider request. */
   readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
+  readonly describeCommand?: (offered: readonly string[]) => string;
+  /** Only actual sends contribute, never an estimate or a settings preview. */
+  readonly onToolsOffered?: (offered: readonly string[]) => void;
   readonly refreshToolAdvertisement?: (signal: AbortSignalLike) => Promise<void>;
   /**
    * The host's question card for `ask_user` ([ADR-0132](../../../../docs/decisions/0132-the-model-can-ask-the-user-a-structured-question.md)).
@@ -507,13 +552,17 @@ export interface SessionDeps {
    * session is built without these delegates, so depth is capped by construction.
    */
   readonly invokeAgent?: ToolDispatchContext['invokeAgent'];
+  readonly listWorkflows?: ToolDispatchContext['listWorkflows'];
   readonly listAgents?: ToolDispatchContext['listAgents'];
   readonly delegateTask?: ToolDispatchContext['delegateTask'];
+  readonly checkToolBatch?: ToolDispatchContext['checkToolBatch'];
+  readonly delegationLookup?: ToolDispatchContext['delegationLookup'];
   readonly delegationStatus?: ToolDispatchContext['delegationStatus'];
   readonly delegationControl?: ToolDispatchContext['delegationControl'];
   readonly saveAgent?: ToolDispatchContext['saveAgent'];
   /** Model-facing workflow authoring/run requests (2.6.O safe precursor); absent ⇒ neither tool is offered. */
   readonly authorWorkflow?: ToolDispatchContext['authorWorkflow'];
+  readonly adaptiveWorkflow?: () => ToolDispatchContext['adaptive'];
   readonly runWorkflow?: ToolDispatchContext['runWorkflow'];
   readonly notes?: NotesSessionPort;
   readonly skills?: SkillSessionPort;
@@ -703,8 +752,20 @@ function validateCompletedTurnSpans(state: SessionResumeState): CompletedTurnSpa
 }
 
 type PlanResult =
-  | { readonly ok: true; readonly entries: readonly FallbackPlanEntry[] }
+  | { readonly ok: true; readonly entries: readonly [FallbackPlanEntry, ...FallbackPlanEntry[]] }
   | { readonly ok: false; readonly code: ErrorCode; readonly message: string };
+
+// Keep only comparison functions and the opaque lifetime. A report may
+// outlive its session, including the history, tools and dispatch plan.
+function recipientCheck(checks: readonly LlmProvider['recipientCurrent'][], lifetime: object) {
+  return () => {
+    try {
+      return checks.every((check) => check?.(lifetime) !== false);
+    } catch {
+      return false;
+    }
+  };
+}
 
 /**
  * The classified result of a `!`-shell {@link AgentSession.runUserCommand} (ADR-0061). A discriminated union so
@@ -725,9 +786,22 @@ export type UserCommandOutcome =
       readonly stdout: string;
       readonly stderr: string;
     }
-  | { readonly kind: 'denied'; readonly allowlist: boolean; readonly message: string }
-  | { readonly kind: 'failed'; readonly message: string }
-  | { readonly kind: 'cancelled' };
+  | {
+      readonly kind: 'denied';
+      readonly allowlist: boolean;
+      readonly isolationBlocked?: true;
+      readonly message: string;
+    }
+  | {
+      readonly kind: 'failed';
+      readonly message: string;
+      readonly privateInstallFailed?: true;
+      readonly attention?: ToolCancelledError['managedCommandAttention'];
+    }
+  | {
+      readonly kind: 'cancelled';
+      readonly attention?: ToolCancelledError['managedCommandAttention'];
+    };
 
 /** Structural guard for the `run_command` dispatch result (a {@link ProcessResult}) — validates the FULL shape at
  *  the boundary via `in`-narrowing (no cast), so a future tool-shape drift is caught, not silently mis-read. */
@@ -766,6 +840,9 @@ export class AgentSession {
   readonly #maxTurns: number | undefined;
   readonly #limits: AgentTurnLimits;
 
+  readonly #evidence?: SessionEvidenceArchive;
+  #source: SessionEvidenceInput | undefined;
+  #foreground: EvidenceProjection | undefined;
   /** The in-memory conversation (in-flight `ContentPart` form); the turn core copies it, never mutates it. */
   #messages: LlmMessage[] = [];
   #completedTurnSpans: CompletedTurnSpan[] = [];
@@ -791,6 +868,8 @@ export class AgentSession {
    * turn so a later failure can never inherit an earlier turn's numbers.
    */
   #lastEngagedUsage: { input: number; output: number } | undefined;
+  /** Available only while an otherwise successful turn awaits its final acknowledgements. */
+  #completedWrite = false;
   /** Failed turn accounting is independent of raw/pause/money exception identity. */
   #failedTurnAccounting:
     | {
@@ -805,6 +884,7 @@ export class AgentSession {
          * turn is not retained: the next request would otherwise say no call was recorded for a turn in which one ran.
          */
         readonly toolHistoryUncertain?: boolean;
+        readonly toolStop?: SessionTurnCompletedEvent['toolStop'];
         /**
          * `true` once the provider returned any non-error chunk: it ACCEPTED the request. A turn that ended before that —
          * a refusal under any error code (overflow, a content filter, a validation error, a token-per-minute 429), a
@@ -841,10 +921,13 @@ export class AgentSession {
    * `session:turn_completed{stopReason:'aborted'}` and keep the session alive (→ `idle`). Cleared each turn.
    */
   #abortingTurn = false;
-  /** An auxiliary request of this session is in flight: another never starts beside it (ADR-0158 section 10). */
+  /** Foreground auxiliary calls serialize with each other (ADR-0158 section 10). */
   #auxiliaryInFlight = false;
   /** The foreground catalog draft belongs to this session's lifetime as well as to its caller. */
   #catalogDraftAbort: AbortControllerLike | undefined;
+  #titleAbort: AbortControllerLike | undefined;
+  // The durable claim also covers a copied or reconstructed input.
+  readonly #consumedTitles = new WeakSet<object>();
   /** Monotonic counter for the synthetic `run_command` tool-call id of a `!`-shell dispatch ({@link runUserCommand}). */
   #userCommandSeq = 0;
   readonly #maxTokensEstimate: number | undefined;
@@ -868,6 +951,17 @@ export class AgentSession {
       return false;
     }
   }
+
+  /** Capture after dispatch. A retained report cannot establish a first
+   * recipient or authorize a new request with this comparison alone. */
+  captureRecipientCheck(): () => boolean {
+    const plan = this.#plan;
+    if (!plan?.ok) return () => false;
+    return recipientCheck(
+      plan.entries.map(({ provider }) => provider.recipientCurrent),
+      this.#credentialLifetime,
+    );
+  }
   /**
    * The compaction summary (ADR-0062, **placed** per [ADR-0081](../../../../docs/decisions/0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md))
    * — the folded-away earlier conversation. Set by {@link compact}, restored on {@link resume}, untouched by
@@ -880,12 +974,6 @@ export class AgentSession {
    * {@link buildTurnMessages}, which puts it in a user-role content part.
    */
   #compactionSummary: Untrusted<string> | undefined;
-  /**
-   * Set only on a CLEAN turn success so `sendMessage` can measure the next construction in its
-   * after-turn auto-compaction check (ADR-0062) AFTER the turn fully settles (status back to idle). Cleared
-   * once consumed. Never set on an error/abort/cancel/cap path — those never auto-compact.
-   */
-  #autoCompactPending = false;
 
   constructor(params: AgentSessionParams, opts?: { readonly admit?: boolean }) {
     // **The session's half of ADR-0086 §6, and it is a CONSTRUCTOR check on purpose.** `relavium agent run`
@@ -928,6 +1016,8 @@ export class AgentSession {
       (this.#memory === undefined && params.deps.autoCompact !== false);
     this.#context = context;
     this.#deps = params.deps;
+    if (params.deps.liveEvidence)
+      this.#evidence = new SessionEvidenceArchive(params.deps.liveEvidence);
     this.#maxTokensEstimate = params.deps.maxTokensEstimate;
     // The host-supplied turn limits are ADMITTED, never clamped (ADR-0136 §1): outside its published bound a value is a
     // rejection naming the field. A resume re-reads the same host configuration, not a frozen agent file, so it admits
@@ -1000,6 +1090,45 @@ export class AgentSession {
   /** Frozen at construction/resume; callers cannot alter the author's memory contract mid-session. */
   get memoryPolicy(): Readonly<Memory> | undefined {
     return this.#memory;
+  }
+
+  /** Host-only retention evidence. Do not expose message or summary bodies.
+   * The omission slots are small. Charge their separate protected values too. */
+  get retainedConversation() {
+    const evidence = this.#evidence;
+    const summary = this.#compactionSummary;
+    const bytes = serialisedByteLength([
+      this.#messages,
+      this.#completedTurnSpans,
+      summary,
+      summary && evidence?.summaries.get(summary),
+      evidence && this.#messages.map((message) => evidence.messages.get(message)),
+      this.#requestContext,
+      this.#requestSuffix,
+      this.#lastRequestComposition,
+      this.#nextInvocationData,
+      this.#invocationData,
+    ]);
+    return { bytes, ...this.conversationVisibility };
+  }
+
+  /** The inspector and context list need no byte accounting or message traversal. */
+  get conversationVisibility() {
+    const memory = this.#memory;
+    const n = this.#completedTurnSpans.length;
+    const resolveVisible = () => {
+      if (memory?.type === 'none') return 0;
+      if (memory?.type === 'window') return Math.min(memory.window_size, n);
+      return n;
+    };
+    const visible = resolveVisible();
+    const summarized =
+      !!this.#compactionSummary && memory?.type !== 'none' && memory?.type !== 'window';
+    return {
+      visible,
+      summarized,
+      complete: this.#turnCount > 0 && visible === this.#turnCount && !summarized,
+    };
   }
 
   /** Index of the next decision within this session, including decisions from a user command. */
@@ -1109,6 +1238,7 @@ export class AgentSession {
   /** A host controller factory cannot leave an operation running when initialization fails. */
   #armTurnController(): AbortControllerLike {
     this.#status = 'running';
+    this.#titleAbort?.abort();
     try {
       const abort = this.#deps.newAbortController();
       this.#abort = abort;
@@ -1166,8 +1296,21 @@ export class AgentSession {
    * turn failure still **completes** — with `stopReason: 'error'` and the mapped error code. Resolves
    * when the turn settles; a cancel mid-turn resolves quietly (the terminal is `session:cancelled`).
    */
-  async sendMessage(text: string, perspectives?: TextPerspectiveTurnOptions): Promise<void> {
+  async sendMessage(
+    text: string,
+    perspectives?: TextPerspectiveTurnOptions,
+    source?: SessionEvidenceInput,
+  ): Promise<void> {
     this.#assertSendable();
+    // The initial wire frame may contain ephemeral routing data. Capture its
+    // inert counterpart before any observer or asynchronous host callback.
+    const input = source === undefined ? undefined : this.#evidence?.capture(source);
+    if (source !== undefined && !input)
+      throw new AgentTurnError(
+        'validation',
+        'This session cannot retain delegated evidence.',
+        false,
+      );
     const invocationData = this.#nextInvocationData;
     this.#nextInvocationData = undefined;
 
@@ -1200,13 +1343,16 @@ export class AgentSession {
     // blocked turn completes loudly with turn_limit and never calls a provider.
     if (this.#completeIfTurnCapReached()) return;
 
+    this.#source = input;
     this.#invocationData = invocationData;
     this.#pendingUser = { role: 'user', content: [{ type: 'text', text }] };
     this.#messages.push(this.#pendingUser);
     // Snapshot the reseat-less mode policy for the whole turn (ADR-0057): a mid-turn setTurnPolicy applies
     // only on the NEXT turn, so the advertise-filter + approval regime stay consistent within this turn.
     const turnPolicy = this.#turnPolicy;
-    this.#textPerspectiveTurn = this.#prepareTextPerspectiveTurn(text, perspectives, turnPolicy);
+    this.#textPerspectiveTurn = input
+      ? undefined
+      : this.#prepareTextPerspectiveTurn(text, perspectives, turnPolicy);
     this.#failedTurnAccounting = undefined;
     this.#lastEngagedUsage = undefined;
     let lifecycleObserverFailure: { readonly error: unknown } | undefined;
@@ -1270,9 +1416,20 @@ export class AgentSession {
         this.#rollbackPendingUser();
         return;
       }
-      if (result.text.length > 0) {
-        this.#messages.push({ role: 'assistant', content: [{ type: 'text', text: result.text }] });
-      }
+      const appendAssistant = () => {
+        const scope = this.#foreground?.settle();
+        const toolHistory = scope ? structuralHistory(result.toolHistory) : result.toolHistory;
+        if (result.text.length > 0) {
+          this.#messages.push(
+            scope && this.#evidence
+              ? this.#evidence.answer(result.text, scope)
+              : { role: 'assistant', content: [{ type: 'text', text: result.text }] },
+          );
+        }
+
+        return toolHistory;
+      };
+      const toolHistory = appendAssistant();
       try {
         this.#emitTurnCompleted(
           result.stopReason,
@@ -1282,74 +1439,49 @@ export class AgentSession {
             model: result.model,
           },
           undefined,
-          { toolHistory: result.toolHistory },
+          { toolHistory },
         );
       } catch (error) {
         lifecycleObserverFailure = { error };
         throw error;
       }
-      const completedStart =
-        this.#pendingUser === undefined ? -1 : this.#messages.indexOf(this.#pendingUser);
-      if (completedStart >= 0) {
-        // ADR-0128: the typed `toolHistory` (structure only, plus an `ask_user` call's question record, ADR-0133) becomes this turn's receipts, and the same retention
-        // rule a restart applies evicts the oldest block if the payload would now exceed its cap. The span is
-        // pushed only AFTER the completion sink accepted the turn, so a rejected turn leaves no receipts.
-        this.#completedTurnSpans.push({
-          start: completedStart,
-          end: this.#messages.length,
-          receipts: receiptsFromToolHistory(result.toolHistory),
-        });
-        this.#completedTurnSpans = retainTurnReceipts(this.#completedTurnSpans);
-      }
-      // ADR-0062: arm the after-turn auto-compaction check for AFTER this turn fully settles (status back to
-      // idle in the `finally`). Set ONLY on this clean-success path — never on an error/abort/cancel/cap exit
-      // (those return before here or from the catch, so a failed turn never triggers compaction).
-      this.#autoCompactPending = true;
+      this.#recordCompletedTurn(toolHistory);
       completedRequestContext = this.#requestContext;
     } catch (err) {
-      // The turn did not complete. Unless it is RETAINED as an interrupted turn (ADR-0119, below), the user message
-      // is rolled back so the transcript holds only COMPLETED exchanges on every such exit, including a
-      // cancel-during-turn or a throwing completion sink after the assistant append: the entire attempted exchange
-      // goes. That also keeps a non-AgentTurnError from orphaning it — a pre-egress `BudgetPauseError` is settled loudly as
-      // `budget_exceeded` by `#settleTurnError` below (a session has no pause/resume gate machinery), and an
-      // unclassified throw is settled and re-raised.
-      //
-      // ADR-0119 narrows "roll back" to the turns that never reached the provider's answer or ended in a way the engine
-      // cannot vouch for: a turn the session accepted, that the provider ACCEPTED (it returned content), and that ended by
-      // the turn-level abort or a classified error is RETAINED instead — its user message stays, with the content-free
-      // structure of the tools it dispatched, and the terminal event carries the `interruption` the persister writes.
-      // Every other exit — including an Esc or a refusal before the first chunk — still rolls back exactly as before,
-      // so the decision to retain lives in `#mayRetain` and the two branches that call it, and nowhere else.
-      if (this.#statusIs('cancelled')) {
-        // cancel-during-turn: session:cancelled is the terminal, and a session-ending cancel keeps today's rollback.
-        this.#rollbackPendingUser();
-        return;
-      }
-      if (this.#abortingTurn) {
-        // EA7 mid-turn abort: the turn core threw on the aborted signal (an AgentTurnError 'cancelled').
-        // Settle as ONE `session:turn_completed{stopReason:'aborted'}` — NO error (user-initiated, not a
-        // failure) — and keep the session alive; the `finally` returns #status to idle. Count the turn
-        // against the hard cap only when a provider engaged + report its real EA2 usage (consistent with
-        // #settleTurnError). It is NOT `cancel()`/`session:cancelled` (which is terminal).
-        const failedAccounting = this.#readFailedTurnAccounting();
-        if (failedAccounting?.engaged === true) this.#turnCount += 1;
-        const abortUsage = failedAccounting?.usage ??
-          this.#lastEngagedUsage ?? { input: 0, output: 0 };
-        // Only a classified turn error is retained as an abort. A raw throw that raced the Esc cannot vouch for its
-        // tool list (ADR-0119 §1), exactly like an unclassified throw outside an abort.
-        if (this.#mayRetain() && isClassifiedTurnError(err)) {
-          this.#completeInterruptedTurn('aborted', abortUsage, undefined, { reason: 'aborted' });
-        } else {
+      const finishFailedTurn = () => {
+        // The turn did not complete. Unless it is RETAINED as an interrupted turn (ADR-0119, below), the user message
+        // is rolled back so the transcript holds only COMPLETED exchanges on every such exit, including a
+        // cancel-during-turn or a throwing completion sink after the assistant append: the entire attempted exchange
+        // goes. That also keeps a non-AgentTurnError from orphaning it — a pre-egress `BudgetPauseError` is settled loudly as
+        // `budget_exceeded` by `#settleTurnError` below (a session has no pause/resume gate machinery), and an
+        // unclassified throw is settled and re-raised.
+        //
+        // ADR-0119 narrows "roll back" to the turns that never reached the provider's answer or ended in a way the engine
+        // cannot vouch for: a turn the session accepted, that the provider ACCEPTED (it returned content), and that ended by
+        // the turn-level abort or a classified error is RETAINED instead — its user message stays, with the content-free
+        // structure of the tools it dispatched, and the terminal event carries the `interruption` the persister writes.
+        // Every other exit — including an Esc or a refusal before the first chunk — still rolls back exactly as before,
+        // so the decision to retain lives in `#mayRetain` and the two branches that call it, and nowhere else.
+        if (this.#statusIs('cancelled')) {
+          // cancel-during-turn: session:cancelled is the terminal, and a session-ending cancel keeps today's rollback.
           this.#rollbackPendingUser();
-          this.#emitTurnCompleted('aborted', abortUsage);
+          return;
         }
-        return;
-      }
-      this.#settleTurnError(err, lifecycleObserverFailure);
+        if (this.#abortingTurn) {
+          this.#finishAbortedTurn(err);
+          return;
+        }
+        this.#settleTurnError(err, lifecycleObserverFailure);
+      };
+      finishFailedTurn();
+      return;
     } finally {
       this.#deps.networkTools?.end();
       this.#failedTurnAccounting = undefined;
+      this.#completedWrite = false;
       this.#pendingUser = undefined;
+      this.#source = undefined;
+      this.#foreground = undefined;
       this.#textPerspectiveTurn = undefined;
       this.#invocationData = undefined;
       this.#requestContext = undefined;
@@ -1360,15 +1492,47 @@ export class AgentSession {
       this.#abort = undefined;
       this.#abortingTurn = false; // clear the per-turn EA7 marker (no stale abort leaks into the next turn)
       if (this.#statusIs('running')) this.#status = 'idle';
+      this.#evidence?.host.select(undefined);
     }
-    // ADR-0062: run the after-turn auto-compaction check AFTER the turn has fully settled (status is now idle).
-    // Only the clean-success path armed `#autoCompactPending`; every non-completing exit returned earlier, so
-    // this line is unreachable on an error/abort/cancel/cap turn. Runs within `sendMessage`, so the host's
-    // "turn running" indicator naturally covers the summarisation moment and the caller awaits it.
-    const pending = this.#autoCompactPending;
-    this.#autoCompactPending = false;
-    if (!pending) return;
+    // ADR-0062. Only a successful turn reaches this point. The session
+    // is idle again, and the caller still waits for compaction to finish.
     await this.#maybeAutoCompact(completedRequestContext);
+  }
+
+  #recordCompletedTurn(toolHistory: readonly SessionToolHistoryEntry[]) {
+    const completedStart =
+      this.#pendingUser === undefined ? -1 : this.#messages.indexOf(this.#pendingUser);
+    if (completedStart >= 0) {
+      // ADR-0128: the typed `toolHistory` (structure only, plus an `ask_user` call's question record, ADR-0133) becomes this turn's receipts, and the same retention
+      // rule a restart applies evicts the oldest block if the payload would now exceed its cap. The span is
+      // pushed only AFTER the completion sink accepted the turn, so a rejected turn leaves no receipts.
+      if (this.#source && this.#evidence)
+        this.#messages[completedStart] = this.#evidence.retain(this.#source);
+      this.#completedTurnSpans.push({
+        start: completedStart,
+        end: this.#messages.length,
+        receipts: receiptsFromToolHistory(toolHistory),
+      });
+      this.#completedTurnSpans = retainTurnReceipts(this.#completedTurnSpans);
+    }
+  }
+  #finishAbortedTurn(err: unknown) {
+    // EA7 mid-turn abort: the turn core threw on the aborted signal (an AgentTurnError 'cancelled').
+    // Settle as ONE `session:turn_completed{stopReason:'aborted'}` — NO error (user-initiated, not a
+    // failure) — and keep the session alive; the `finally` returns #status to idle. Count the turn
+    // against the hard cap only when a provider engaged + report its real EA2 usage (consistent with
+    // #settleTurnError). It is NOT `cancel()`/`session:cancelled` (which is terminal).
+    const failedAccounting = this.#readFailedTurnAccounting();
+    if (failedAccounting?.engaged === true) this.#turnCount += 1;
+    const abortUsage = failedAccounting?.usage ?? this.#lastEngagedUsage ?? { input: 0, output: 0 };
+    // Only a classified turn error is retained as an abort. A raw throw that raced the Esc cannot vouch for its
+    // tool list (ADR-0119 §1), exactly like an unclassified throw outside an abort.
+    if (this.#mayRetain() && isClassifiedTurnError(err)) {
+      this.#completeInterruptedTurn('aborted', abortUsage, undefined, { reason: 'aborted' });
+    } else {
+      this.#rollbackPendingUser();
+      this.#emitTurnCompleted('aborted', abortUsage);
+    }
   }
 
   /**
@@ -1536,7 +1700,7 @@ export class AgentSession {
   ): void {
     const start = this.#pendingUser === undefined ? -1 : this.#messages.indexOf(this.#pendingUser);
     // Callers retain only when the history can vouch for itself, so a missing list means none dispatched.
-    const toolHistory = this.#failedTurnAccounting?.toolHistory ?? [];
+    let toolHistory = this.#failedTurnAccounting?.toolHistory ?? [];
     // The closed vocabulary is enforced here too, not only by the types: a code that is not an `ErrorCode`, or a value a
     // sink later mutates, must never reach the request text. The span keeps its own frozen copy of the parsed value.
     const parsed = SessionInterruptionSchema.safeParse(interruption);
@@ -1547,6 +1711,7 @@ export class AgentSession {
     }
     const kept: SessionInterruption = Object.freeze({ ...parsed.data });
     try {
+      if (this.#foreground?.settle()) toolHistory = structuralHistory(toolHistory);
       this.#emitTurnCompleted(stopReason, tokensUsed, error, {
         toolHistory,
         interruption: { ...kept },
@@ -1555,6 +1720,7 @@ export class AgentSession {
       this.#rollbackPendingUser();
       throw sinkFailure;
     }
+    if (this.#source && this.#evidence) this.#messages[start] = this.#evidence.retain(this.#source);
     this.#completedTurnSpans.push({
       start,
       end: start + 1,
@@ -1586,6 +1752,7 @@ export class AgentSession {
     this.#abort?.abort();
     this.#abort = undefined;
     this.#catalogDraftAbort?.abort();
+    this.#titleAbort?.abort();
     this.#deps.emit({ type: 'session:cancelled' });
   }
 
@@ -1619,8 +1786,11 @@ export class AgentSession {
   #buildDispatchContext(
     grantedToolIds: ReadonlySet<ToolId>,
     turnPolicy: SessionTurnPolicy | undefined,
+    purpose: 'turn' | 'auxiliary' = 'turn',
   ): Omit<ToolDispatchContext, 'signal'> {
+    const adaptive = purpose === 'turn' ? this.#deps.adaptiveWorkflow?.() : undefined;
     return {
+      ...(adaptive ? { adaptive } : {}),
       ...(this.#memory?.type === 'none' ? {} : this.#deps.notes?.beginTurn()),
       ...(this.#memory?.type === 'none' ? {} : this.#deps.skills?.beginTurn()),
       // A monotonic host-issued key, independent of the reconstructed max_turns counter.
@@ -1656,8 +1826,15 @@ export class AgentSession {
       // stop or save work. A child session is built without any of them, so the engine enforces depth 1
       // even if a host forgets its own filter.
       ...(this.#deps.invokeAgent === undefined ? {} : { invokeAgent: this.#deps.invokeAgent }),
+      ...(this.#deps.listWorkflows === undefined
+        ? {}
+        : { listWorkflows: this.#deps.listWorkflows }),
       ...(this.#deps.listAgents === undefined ? {} : { listAgents: this.#deps.listAgents }),
       ...(this.#deps.delegateTask === undefined ? {} : { delegateTask: this.#deps.delegateTask }),
+      ...(this.#deps.checkToolBatch ? { checkToolBatch: this.#deps.checkToolBatch } : {}),
+      ...(this.#deps.delegationLookup === undefined
+        ? {}
+        : { delegationLookup: this.#deps.delegationLookup }),
       ...(this.#deps.delegationStatus === undefined
         ? {}
         : { delegationStatus: this.#deps.delegationStatus }),
@@ -1781,28 +1958,58 @@ export class AgentSession {
         stderr: result.stderr,
       };
     } catch (err) {
-      if (err instanceof AgentTurnError) return { kind: 'failed', message: err.message };
-      if (err instanceof ToolCancelledError) return { kind: 'cancelled' };
-      // An allowlist MISS with no approval regime is a policy denial with `command_not_allowed` — the host shows its fixed
-      // "not allowed here" line (under a regime the miss is a request to the hook instead); any other `tool_denied` (an approval reject / protected path) is a plain
-      // decline. Both messages are secret-free (the error classes never echo the resolved command value).
-      if (err instanceof ToolPolicyError) {
-        return {
-          kind: 'denied',
-          allowlist: err.reason === 'command_not_allowed',
-          message: err.message,
-        };
-      }
-      if (err instanceof ToolDeniedByUserError) {
-        return { kind: 'denied', allowlist: false, message: err.message };
-      }
-      if (err instanceof ToolDispatchError) return { kind: 'failed', message: err.message };
-      throw err; // an unexpected non-tool error (a wiring bug) — surface loudly, never swallow
+      return this.#commandFailure(err);
     } finally {
       this.#abort = undefined;
       this.#abortingTurn = false; // an Esc-abort during the command set this marker — clear it (mirrors sendMessage)
       if (this.#status === 'running') this.#status = 'idle'; // a cancel() may have set 'cancelled' — don't revert it
     }
+  }
+
+  #commandFailure(err: unknown): UserCommandOutcome {
+    if (err instanceof AgentTurnError) return { kind: 'failed', message: err.message };
+    if (err instanceof ToolCancelledError)
+      return {
+        kind: 'cancelled',
+        ...(err.managedCommandAttention ? { attention: err.managedCommandAttention } : {}),
+      };
+    if (err instanceof ToolCommandStoppedError && err.needsManagedAttention)
+      return {
+        kind: 'failed',
+        message: err.message,
+        attention: {
+          ...(err.offline ? { offline: err.offline } : {}),
+          ...(err.managedProgress ? { progress: err.managedProgress } : {}),
+        },
+      };
+    return this.#dispatchFailure(err);
+  }
+  #dispatchFailure(err: unknown): UserCommandOutcome {
+    // An allowlist MISS with no approval regime is a policy denial with `command_not_allowed` — the host shows its fixed
+    // "not allowed here" line (under a regime the miss is a request to the hook instead); any other `tool_denied` (an approval reject / protected path) is a plain
+    // decline. Both messages are secret-free (the error classes never echo the resolved command value).
+    if (err instanceof ToolPolicyError) {
+      return {
+        kind: 'denied',
+        allowlist: err.reason === 'command_not_allowed',
+        message: err.message,
+      };
+    }
+    if (err instanceof ToolDeniedByUserError) {
+      return {
+        kind: 'denied',
+        allowlist: false,
+        ...(err.isolationBlocked ? { isolationBlocked: true } : {}),
+        message: err.message,
+      };
+    }
+    if (err instanceof ToolDispatchError)
+      return {
+        kind: 'failed',
+        message: err.message,
+        ...(err.privateInstallFailed ? { privateInstallFailed: true } : {}),
+      };
+    throw err; // an unexpected non-tool error (a wiring bug) — surface loudly, never swallow
   }
 
   /**
@@ -1918,25 +2125,41 @@ export class AgentSession {
     return prepareAgentTurnRequest({
       ...params,
       ...(tools === undefined ? {} : { tools }),
-      messages: this.#turnMessages(),
+      messages: this.#turnMessages({ evidence: this.#foreground }),
     });
   }
 
   /** One projection for egress, compaction estimates, and the irreducible context floor. */
   #turnMessages({
+    evidence,
     summary = this.#compactionSummary,
     messages = this.#messages,
     spans = this.#completedTurnSpans,
     context = this.#requestContext,
     decorate,
   }: {
+    readonly evidence?: EvidenceProjection | undefined;
     readonly summary?: Untrusted<string>;
     readonly messages?: readonly LlmMessage[];
     readonly spans?: readonly CompletedTurnSpan[];
     readonly context?: RequestContextCapture | undefined;
     readonly decorate?: ((messages: readonly LlmMessage[]) => RequestMessageDecoration) | undefined;
   } = {}): LlmMessage[] {
+    const plan = this.#plan;
+    const projection =
+      evidence ??
+      (this.#evidence && plan?.ok
+        ? new EvidenceProjection(this.#evidence, plan.entries[0], 'turn', this.#source)
+        : undefined);
+    // Keep the inventory token local to this synchronous selection.
+    // Activation and every admission recheck take fresh snapshots.
+    const historyRead = {};
+    if (projection && summary && this.#memory?.type !== 'none' && this.#memory?.type !== 'window')
+      summary = projection.summary(summary, historyRead);
     return buildTurnMessages(summary, messages, {
+      ...(projection
+        ? { project: (message: LlmMessage) => projection.message(message, historyRead) }
+        : {}),
       ...(this.#memory === undefined ? {} : { memory: this.#memory }),
       completedTurnSpans: spans,
       ...(this.#pendingUser === undefined ? {} : { pendingUser: this.#pendingUser }),
@@ -2021,7 +2244,8 @@ export class AgentSession {
    * Make one isolated auxiliary request for the reviewer or authoring ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
    * section 10). The reviewer may call while a tool dispatch awaits its hook. Catalog drafting requires an idle
    * session and follows both caller cancellation and session closure. Auxiliary requests never arm the turn
-   * controller or start beside another auxiliary request of this session.
+   * controller. An optional title request is preemptible. Other auxiliary
+   * requests share one slot and cancel any title without waiting for its settlement.
    *
    * It is not a copy of `compact`'s plan: it builds its OWN single entry, one attempt, no fallback chain, no authentication-error callback and no
    * per-attempt timeout of the chain, so the person's words never go to another provider or model and a failed call is not retried. It is admitted by
@@ -2031,6 +2255,8 @@ export class AgentSession {
    * a ledger durability failure is NOT a reviewer failure and propagates (ADR-0074).
    */
   async runAuxiliaryRequest(input: AuxiliaryRequestInput): Promise<AuxiliaryRequestResult> {
+    if (input.prompt === 'chat-title') return this.#runChatTitle(input);
+    this.#titleAbort?.abort();
     const admission = this.#admitAuxiliaryRequest(input);
     if (admission.kind !== 'admitted') return admission;
     const catalogDraft = input.prompt === 'authoring' && input.catalogDraft !== undefined;
@@ -2079,6 +2305,156 @@ export class AgentSession {
       this.#auxiliaryInFlight = false;
       this.#catalogDraftAbort = undefined;
       if (onAbort !== undefined) input.signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  /** ADR-0244. A title has its own slot and receipt owner. A reviewer never waits
+   * for it. Only the title owner publishes acknowledged session costs. */
+  async #runChatTitle(
+    input: Extract<AuxiliaryRequestInput, { prompt: 'chat-title' }>,
+  ): Promise<AuxiliaryRequestResult> {
+    const captured = { ...input };
+    const { title, signal, user, model } = captured;
+    const { attemptId, purpose, money, current, project } = title;
+    const root = this.#deps.scopedRootChatDeployment;
+    const refused = { kind: 'failed', message: 'Chat title unavailable.' } as const;
+    const blocked = (): AuxiliaryRequestResult | undefined => {
+      if (this.#consumedTitles.has(title)) return refused;
+      if (signal.aborted || this.#statusIs('cancelled')) return { kind: 'cancelled' };
+      if (!this.#statusIs('idle') || this.#titleAbort || this.#auxiliaryInFlight)
+        return { kind: 'busy' };
+      return undefined;
+    };
+    const checkEligibility = () => {
+      const initial = blocked();
+      if (initial) return initial;
+      if (!current.call(title)) return { kind: 'cancelled' as const };
+      const afterEligibility = blocked();
+      if (afterEligibility) return afterEligibility;
+
+      return undefined;
+    };
+    const unavailable = checkEligibility();
+    if (unavailable) return unavailable;
+    const invalidGeneration = () =>
+      captured.reasoningEffort !== undefined ||
+      captured.temperature !== 0 ||
+      !Number.isSafeInteger(captured.maxOutputTokens) ||
+      captured.maxOutputTokens < 1 ||
+      captured.maxOutputTokens > CHAT_TITLE_OUTPUT_TOKENS;
+    if (
+      !root ||
+      this.#deps.scopedParentSessionId !== undefined ||
+      root.provider !== this.#agent.provider ||
+      root.model !== model ||
+      model !== this.#agent.model ||
+      !attemptId ||
+      invalidGeneration() ||
+      user.length > CHAT_TITLE_BYTES ||
+      combineTitleExcerpts(user.split('\n'), (text) => text) !== user
+    )
+      return refused;
+    const admission = this.#admitAuxiliaryRequest(captured);
+    if (admission.kind !== 'admitted') return refused;
+    const outputLimit = chatTitleOutputLimit(admission.provider, model);
+    if (!outputLimit) return refused;
+    const controller = this.#deps.newAbortController();
+    const abort = () => controller.abort();
+    // Eligibility, provider resolution and controller construction can all
+    // synchronously call back into this session. Claim only an available slot.
+    const beforeClaim = blocked();
+    if (beforeClaim) return beforeClaim;
+    this.#consumedTitles.add(title);
+    this.#titleAbort = controller;
+    try {
+      signal.addEventListener('abort', abort);
+      const active = () =>
+        !signal.aborted &&
+        !controller.signal.aborted &&
+        this.#statusIs('idle') &&
+        current.call(title) &&
+        !signal.aborted &&
+        !controller.signal.aborted &&
+        this.#statusIs('idle');
+      if (!active()) return { kind: 'cancelled' };
+      const params = this.#auxiliaryParams(
+        {
+          ...captured,
+          maxOutputTokens: Math.min(
+            captured.maxOutputTokens,
+            outputLimit,
+            this.#agent.max_tokens ?? CHAT_TITLE_OUTPUT_TOKENS,
+          ),
+        },
+        admission.provider,
+        controller.signal,
+      );
+      const pending = new HostWorkRegistry(this.sessionId);
+      const retain = params.retainWork;
+      // Cancellation ends display eligibility immediately. The registered
+      // provider can still refine a provisional receipt. Keep its owner
+      // alive through settlement, independent of process shutdown limits.
+      const drain = () => pending.join();
+      // The turn drains its money owner even on cancellation. A failed join
+      // reports only once, so retain the failure across that drain.
+      let failed: LedgerDurabilityError | undefined;
+      let verified = false;
+      const observe = async <T>(run: () => Promise<T>) => {
+        try {
+          return await run();
+        } catch (error) {
+          failed ??= new LedgerDurabilityError(error);
+          throw failed;
+        }
+      };
+      const outcome = await captureAgentTurnOutcome({
+        ...params,
+        retainWork: <T>(factory: () => Promise<T>) =>
+          pending.invoke(() => (retain ? retain(factory) : factory())),
+        chainCapabilities: { ...params.chainCapabilities, keyFor: () => '' },
+        scopedSpendOwner: {
+          ...this.#scopedSpendOwner(),
+          rootChatDeployment: root,
+          chatTitle: { attemptId, purpose },
+          requiresVerifiedPricing: true,
+        },
+        money: {
+          beginUsageInvocation: (draft) => observe(() => money.beginUsageInvocation(draft)),
+          claimUsage: money.claimUsage.bind(money),
+          usageDisposition: money.usageDisposition.bind(money),
+          record(draft) {
+            money.record(draft);
+            verified = !!draft.invocation && draft.priced && draft.costMicrocents === 0;
+          },
+          accountingFailure(error) {
+            failed ??= new LedgerDurabilityError(error);
+            money.accountingFailure?.(error);
+          },
+          join: () => observe(() => money.join()),
+        },
+        emit: () => {},
+      }).finally(drain);
+      await observe(() => money.join());
+      if (failed) throw failed;
+      if (outcome.kind !== 'succeeded' && outcome.failureOrigin === 'observer') throw outcome.error;
+      if (!active()) return { kind: 'cancelled' };
+      if (outcome.kind !== 'succeeded' || !verified) return refused;
+      const { result } = outcome;
+      const [part] = result.content;
+      if (result.stopReason !== 'stop' || result.content.length !== 1 || part?.type !== 'text')
+        return refused;
+      const checked = modelChatName(part.text, user, project.bind(title));
+      if (!checked) return refused;
+      return {
+        kind: 'completed',
+        stopReason: 'stop',
+        text: checked.value,
+        content: [{ type: 'text', text: checked.value }],
+        usage: result.usage,
+      };
+    } finally {
+      if (this.#titleAbort === controller) this.#titleAbort = undefined;
+      signal.removeEventListener('abort', abort);
     }
   }
 
@@ -2169,6 +2545,9 @@ export class AgentSession {
     };
     return {
       system: authoredSystemPrompt({ kind: 'engine', prompt: input.prompt }),
+      ...(input.prompt === 'chat-title' || deps.onTurnFailure === undefined
+        ? {}
+        : { onTurnFailure: deps.onTurnFailure }),
       messages: [{ role: 'user', content: [{ type: 'text', text: input.user }] }],
       planEntries: [{ provider, model: input.model, maxAttempts: 1 }],
       chainCapabilities: capabilities,
@@ -2197,7 +2576,7 @@ export class AgentSession {
       ...(this.#deps.whenReady === undefined ? {} : { whenReady: this.#deps.whenReady }),
       signal,
       registry: this.#deps.registry,
-      dispatchContext: this.#buildDispatchContext(new Set(), undefined),
+      dispatchContext: this.#buildDispatchContext(new Set(), undefined, 'auxiliary'),
       // One request, never a loop: the request declares no tools, so a tool call in the reply is not a call to run and not an error to correct. Zero
       // rounds stop the turn at the first one, whatever the session's own limits are (ADR-0158 sections 6 and 10).
       limits: { maxToolTurns: 0, maxToolCorrections: 0 },
@@ -2285,7 +2664,16 @@ export class AgentSession {
       if (signal.aborted || this.#statusIs('cancelled'))
         throw new AgentTurnError('cancelled', 'compaction cancelled', false);
     };
+    const previous = this.#evidence?.host.current();
+    const evidence = this.#evidence
+      ? new EvidenceProjection(this.#evidence, plan.entries[0], 'summary')
+      : undefined;
+    const summaryEffort = this.#evidence?.host.summaryEffort?.();
     const params: AgentTurnParams = {
+      ...(this.#deps.onTurnFailure === undefined
+        ? {}
+        : { onTurnFailure: this.#deps.onTurnFailure }),
+      ...(summaryEffort !== undefined ? { reasoningEffort: summaryEffort } : {}),
       system: authoredSystemPrompt({ kind: 'engine', prompt: 'compaction' }),
       messages: [],
       planEntries: plan.entries,
@@ -2301,7 +2689,7 @@ export class AgentSession {
       ...(this.#deps.whenReady === undefined ? {} : { whenReady: this.#deps.whenReady }),
       signal,
       registry: this.#deps.registry,
-      dispatchContext: this.#buildDispatchContext(new Set(), undefined),
+      dispatchContext: this.#buildDispatchContext(new Set(), undefined, 'auxiliary'),
       // Compaction offers no tools, so it never asks a person anything: it keeps the bounds but not the checkpoint hook.
       limits: withoutCheckpoint(this.#limits),
       ...(this.#maxTokensEstimate === undefined
@@ -2311,8 +2699,24 @@ export class AgentSession {
     };
     try {
       checkCancelled();
-      const prepare = (message: LlmMessage): PreparedAgentTurnRequest =>
-        prepareAgentTurnRequest({ ...params, messages: [message] });
+      const historyRead = {};
+      const foldable = evidence
+        ? split.foldable.map((message) => evidence.message(message, historyRead))
+        : split.foldable;
+      let running = this.#compactionSummary;
+      if (evidence && running) running = evidence.summary(running, historyRead);
+      if (evidence?.missing) return { kind: 'nothing_to_compact' };
+      evidence?.activate();
+      const operation = {
+        ...params,
+        ...(evidence ? { evidence } : {}),
+        ...(evidence?.primaryOnly ? { planEntries: [plan.entries[0]] } : {}),
+      };
+      const prepare = (message: LlmMessage): PreparedAgentTurnRequest => {
+        evidence?.check();
+        checkCancelled();
+        return prepareAgentTurnRequest({ ...operation, messages: [message] });
+      };
       const windows = compactionWindows(prepare(renderConversationToSummarise(undefined, [])));
       checkCancelled();
       if (reason !== 'manual' && windows.unknown) return { kind: 'nothing_to_compact' };
@@ -2322,13 +2726,12 @@ export class AgentSession {
       checkCancelled();
       // ADR-0128: the same bounded receipts a request carries, aligned with the foldable messages.
       const foldableEvidence = this.#foldableEvidence(split.foldable.length);
-      let running = this.#compactionSummary,
-        offset = 0;
+      let offset = 0;
       const usage = { input: 0, output: 0 };
       const summaryUsageCoverage = { unverified: false, pendingInvocations: 0, unknownCalls: 0 };
       for (let pass = 0; pass < COMPACTION_MAX_PASSES && offset < split.foldable.length; pass++) {
         const chunk = prepareCompactionChunk(
-          split.foldable,
+          foldable,
           offset,
           running,
           prepare,
@@ -2337,7 +2740,7 @@ export class AgentSession {
         );
         checkCancelled();
         const outcome = await captureAgentTurnOutcome({
-          ...params,
+          ...operation,
           preparedRequest: chunk.prepared.request,
           preEgress: async (info) => {
             const admission = await this.#deps.preEgress?.(info);
@@ -2395,7 +2798,9 @@ export class AgentSession {
             'the summarisation produced no summary text',
             false,
           );
-        running = markUntrusted(summary);
+        running = markUntrusted(
+          evidence?.protected && this.#evidence ? this.#evidence.host.inert(summary) : summary,
+        );
         offset = chunk.end;
       }
       if (offset < split.foldable.length || running === undefined)
@@ -2404,7 +2809,13 @@ export class AgentSession {
           'the conversation requires more than four summarisation passes',
           false,
         );
+      const scope = evidence?.settle();
+      if (scope && this.#evidence)
+        running = this.#evidence.summary(unwrapUntrusted(running), scope);
+      // The archived slot contains only the omission in the protected
+      // case. The public event and compact() result must use that slot.
       const summary = unwrapUntrusted(running);
+      const retained = this.#evidence?.summaries.get(running);
       const tokensAfter = this.#estimateTokens(
         this.#systemPrompt(),
         this.#turnMessages({
@@ -2421,21 +2832,26 @@ export class AgentSession {
       this.#replaceHistory(split.kept);
       try {
         await observe(() => {
-          this.#emitProjectionEvent({
-            type: 'session:compacted',
-            reason,
-            summary,
-            keptMessageCount: split.kept.length,
-            // Legacy retained exchange slots belong in the durable boundary; a pending user never does.
-            keptTurnCount: split.kept.filter(
-              (message) => message.role === 'user' && message !== this.#pendingUser,
-            ).length,
-            tokensBefore,
-            tokensAfter,
-            tokensUsed: usage,
-            summaryUsageCoverage,
-          });
-          closed = true;
+          if (retained) this.#evidence?.host.select(scope, retained);
+          try {
+            this.#emitProjectionEvent({
+              type: 'session:compacted',
+              reason,
+              summary,
+              keptMessageCount: split.kept.length,
+              // Legacy retained exchange slots belong in the durable boundary; a pending user never does.
+              keptTurnCount: split.kept.filter(
+                (message) => message.role === 'user' && message !== this.#pendingUser,
+              ).length,
+              tokensBefore,
+              tokensAfter,
+              tokensUsed: usage,
+              summaryUsageCoverage,
+            });
+            closed = true;
+          } finally {
+            if (retained) this.#evidence?.host.select(scope);
+          }
         });
       } catch (error) {
         // The synchronous sink must accept the boundary before the replacement is committed.
@@ -2527,6 +2943,8 @@ export class AgentSession {
       if (classified instanceof AgentTurnError)
         return { kind: 'failed', message: failure.message, error: failure };
       throw error;
+    } finally {
+      this.#evidence?.host.select(previous);
     }
   }
 
@@ -2570,6 +2988,10 @@ export class AgentSession {
         notifyEffort: false,
         context,
       });
+      // A completed project owns only its final reply slot. Leave compaction
+      // to ordinary preflight on the next send instead of failing a synthetic
+      // extra request and falling back to a destructive history trim.
+      if (params.dispatchContext.adaptive?.started) return;
       const prepared = prepareAgentTurnRequest(params);
       trigger = this.#compactionDecision(prepared, params, context) === 'compact';
     } catch {
@@ -2658,6 +3080,9 @@ export class AgentSession {
     const plan = this.#resolvePlan();
     if (!plan.ok) return 0;
     try {
+      // The before/after display includes a pending turn that the summariser
+      // did not receive. Keep its approximate count inside the engine.
+      if (this.#evidence) return estimateRequestTokens({ system, messages });
       // Call inline (not via an extracted method reference) so `estimateTokens` stays bound to its provider.
       const estimate = plan.entries[0]?.provider.estimateTokens?.({ system, messages });
       return estimate !== undefined && Number.isSafeInteger(estimate) && estimate >= 0
@@ -2699,6 +3124,8 @@ export class AgentSession {
         ? advertise
         : (id) => hostAdvertise(id) && (advertise?.(id) ?? true),
     );
+    if (this.#deps.describeCommand)
+      llmTools = describeOfferedCommand(llmTools, this.#deps.describeCommand);
     // ADR-0066/0071: resolve the effective reasoning-effort tier (session override → agent's authored tier) and
     // gate it on WHICH TIERS the bound model accepts. Read at turn start so a mid-session setReasoningEffort
     // applies to the NEXT turn — the no-reseat per-turn semantics (§5).
@@ -2726,14 +3153,19 @@ export class AgentSession {
     // requested tier for an eligible fallback on this same turn.
     const reasoningEffort = plan.entries.length > 1 ? this.reasoningEffort : primaryEffort;
     let cacheEnabled = false;
+    const evidence = this.#evidence
+      ? new EvidenceProjection(this.#evidence, plan.entries[0], 'turn', this.#source)
+      : undefined;
+    const entries = () => (evidence?.primaryOnly ? [plan.entries[0]] : plan.entries);
     const messages = this.#turnMessages({
+      evidence,
       context,
       decorate: capture
         ? (selected) => {
             if (this.#memory?.type !== 'none' && this.#deps.requestContext !== noRequestContext) {
               // Everything that follows selection adds text or cache marks. Neither changes
               // capability admission. The owned request still independently guards dispatch.
-              const first = plan.entries.find(
+              const first = entries().find(
                 ({ model, provider }) =>
                   provider.supports.streaming &&
                   supportsRequest(
@@ -2766,15 +3198,42 @@ export class AgentSession {
                 ({ name }) => name !== USE_SKILL && name !== READ_SKILL_FILE,
               );
             }
-            cacheEnabled = this.#proposeCacheMarks(plan.entries);
+            cacheEnabled = this.#proposeCacheMarks(entries());
             return this.#decorateMessages(this.#requestContext);
           }
         : undefined,
     });
+    if (capture && evidence) {
+      this.#foreground = evidence;
+      evidence.activate();
+    }
+    const adaptiveMode = () => {
+      if (dispatchContext.adaptive?.previewOnly) return 'preview' as const;
+      return dispatchContext.adaptive?.linked ? ('linked' as const) : ('review' as const);
+    };
+    const systemPromptForDispatch = () => {
+      if (dispatchContext.adaptive && llmTools.some((tool) => tool.name === 'run_workflow'))
+        return authoredSystemPrompt({
+          kind: 'project',
+          base: this.#systemPrompt(),
+          mode: adaptiveMode(),
+          discovery: llmTools.some((tool) => tool.name === 'delegation_status'),
+          reads: {
+            file: grantedToolIds.has('read_file'),
+            list: grantedToolIds.has('list_directory'),
+            find: grantedToolIds.has('find_files'),
+            search: grantedToolIds.has('search_files'),
+          },
+          finalRole: dispatchContext.adaptive.finalRole ?? 'optional',
+        });
+      return this.#systemPrompt();
+    };
     return {
-      system: this.#systemPrompt(),
+      ...(evidence ? { evidence } : {}),
+      system: systemPromptForDispatch(),
       messages,
       ...(llmTools.length > 0 ? { tools: llmTools } : {}),
+      ...(this.#deps.describeCommand ? { describeCommand: this.#deps.describeCommand } : {}),
       ...(this.#deps.networkTools === undefined
         ? {}
         : {
@@ -2794,7 +3253,7 @@ export class AgentSession {
       ...(this.#deps.refreshToolAdvertisement === undefined
         ? {}
         : { refreshToolAdvertisement: this.#deps.refreshToolAdvertisement }),
-      planEntries: plan.entries,
+      planEntries: entries(),
       chainCapabilities: this.#chainCapabilities(),
       scopedSpendOwner: {
         ...this.#scopedSpendOwner(),
@@ -2854,13 +3313,17 @@ export class AgentSession {
     const memoryNone = this.#memory?.type === 'none';
     const params: AgentTurnParams = {
       ...initial,
+      ...(this.#deps.onTurnFailure === undefined
+        ? {}
+        : { onTurnFailure: this.#deps.onTurnFailure }),
       ...(tools === undefined ? {} : { tools }),
       ...(this.#requestContext?.privateContext === true || this.#invocationData !== undefined
         ? { privateContext: true }
         : {}),
-      onRequestInvoked: ({ totalTokens, cacheEnabled }) => {
+      onRequestInvoked: ({ totalTokens, cacheEnabled, offered }) => {
         // An adapter may settle after the turn ends. Its receipt belongs to its originating turn.
         if (this.#abort?.signal !== signal) return;
+        this.#deps.onToolsOffered?.(offered);
         this.#lastRequestComposition = Object.freeze({
           totalTokens,
           regionTokens,
@@ -2883,7 +3346,10 @@ export class AgentSession {
       const compacted = await this.#compactInner('pre-send', signal, true);
       handleCompaction(compacted);
       if (compacted.kind === 'compacted')
-        prepared = prepareAgentTurnRequest({ ...params, messages: this.#turnMessages() });
+        prepared = prepareAgentTurnRequest({
+          ...params,
+          messages: this.#turnMessages({ evidence: this.#foreground }),
+        });
       else suppressRecovery = true;
     }
     const capture = (current: PreparedAgentTurnRequest) => {
@@ -2910,13 +3376,17 @@ export class AgentSession {
       return captureAgentTurnOutcome({ ...params, planEntries, preparedRequest: current.request });
     };
     const outcome = await capture(prepared);
-    if (outcome.kind === 'succeeded') return outcome.result;
+    if (outcome.kind === 'succeeded') {
+      this.#completedWrite = outcome.written === true;
+      return outcome.result;
+    }
     this.#failedTurnAccounting = {
       engaged: outcome.engaged,
       ...(outcome.deliveryUncertain === true ? { deliveryUncertain: true } : {}),
       usage: outcome.usage,
       // ADR-0119: a failure before the first tool round never created a history, which means "none dispatched".
       toolHistory: outcome.toolHistory ?? [],
+      toolStop: outcome.toolStop,
       ...(outcome.toolHistoryUncertain === true ? { toolHistoryUncertain: true } : {}),
       ...(outcome.contentReceived === true ? { contentReceived: true } : {}),
       ...(outcome.failureOrigin === 'observer'
@@ -2936,7 +3406,10 @@ export class AgentSession {
       const compacted = await this.#compactInner('overflow-recovery', signal, true);
       handleCompaction(compacted);
       if (compacted.kind === 'compacted') {
-        prepared = prepareAgentTurnRequest({ ...params, messages: this.#turnMessages() });
+        prepared = prepareAgentTurnRequest({
+          ...params,
+          messages: this.#turnMessages({ evidence: this.#foreground }),
+        });
         const retry = await capture(prepared);
         const usage = {
           input:
@@ -2956,6 +3429,7 @@ export class AgentSession {
             // retry restarts the engine's tool ordinals, so the two lists could not be merged by id if that ever
             // changed: should the first attempt ever have dispatched a call, the turn cannot vouch for its list.
             toolHistory: retry.toolHistory ?? [],
+            toolStop: retry.toolStop,
             // Overflow recovery only runs when the first attempt returned no content, so the retry decides it.
             ...(outcome.contentReceived === true || retry.contentReceived === true
               ? { contentReceived: true }
@@ -2973,6 +3447,7 @@ export class AgentSession {
         }
         // Success owns both main attempts; a later durability/notification fault cannot count the first twice.
         this.#failedTurnAccounting = undefined;
+        this.#completedWrite = retry.written === true;
         return { ...retry.result, usage };
       }
     }
@@ -2997,6 +3472,19 @@ export class AgentSession {
       this.#deps.emit({ ...event, cumulativeCostMicrocents: this.#cumulativeCostMicrocents });
       return;
     }
+    // A tool can echo the model's arguments or be the first protected
+    // source itself. Preserve the structural event, never the quotation.
+    if (
+      (event.type === 'agent:tool_call' || event.type === 'agent:tool_result') &&
+      (this.#foreground?.protected || this.#evidence?.host.current())
+    ) {
+      this.#deps.emit(
+        event.type === 'agent:tool_call'
+          ? { ...event, toolInput: {} }
+          : { ...event, outputSummary: 'Tool output withheld.' },
+      );
+      return;
+    }
     this.#deps.emit(event);
   }
 
@@ -3019,6 +3507,16 @@ export class AgentSession {
     },
   ): void {
     const toolHistory = retained?.toolHistory;
+    const facts: SessionTurnCompletedEvent['toolStop'] =
+      this.#failedTurnAccounting?.toolStop ??
+      (this.#completedWrite && (error || stopReason === 'aborted') ? { written: true } : undefined);
+    // A composer abort can beat a limit. Keep the operation facts in either case.
+    const toolStop = facts && {
+      ...(facts.written ? { written: true as const } : {}),
+      ...(facts.uncertain ? { uncertain: true as const } : {}),
+      ...(facts.refusal ? { refusal: facts.refusal } : {}),
+      ...(facts.limit && error?.code === 'tool_failed' ? { limit: facts.limit } : {}),
+    };
     this.#deps.emit({
       type: 'session:turn_completed',
       stopReason,
@@ -3026,6 +3524,7 @@ export class AgentSession {
         ? { deliveryUncertain: true }
         : {}),
       tokensUsed,
+      ...(toolStop && Object.keys(toolStop).length > 0 ? { toolStop } : {}),
       ...(toolHistory === undefined ? {} : { toolHistory: [...toolHistory] }),
       ...(retained?.interruption === undefined ? {} : { interruption: retained.interruption }),
       ...(error === undefined ? {} : { error }),
@@ -3164,7 +3663,8 @@ function buildLlmTools(
   advertise?: (toolId: string) => boolean,
 ): LlmToolDef[] {
   const out: LlmToolDef[] = [];
-  for (const def of defs) {
+  for (const original of defs) {
+    const def = workflowVariant(original, delegates.adaptive);
     if (!granted.has(def.id)) continue;
     // A tool whose dispatch DELEGATE is absent cannot succeed, so it is never offered (`CR-73`). Before the
     // mode filter: this one is not best-effort and not mode-dependent — the delegate is either there or the

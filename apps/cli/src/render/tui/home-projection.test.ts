@@ -32,8 +32,18 @@ describe('homeFitsTerminal / tooSmallMessage', () => {
     expect(homeFitsTerminal(HOME_MIN_COLS, HOME_MIN_ROWS - 1)).toBe(false);
   });
 
-  it('names both the actual size and the required minimum', () => {
-    expect(tooSmallMessage(40, 10)).toBe('Terminal too small (40×10) — resize to at least 80×24.');
+  it('fits the ASCII resize instruction before offering shell help', () => {
+    for (const columns of [0, NaN, Infinity, 16, 22, 27, 28, 33]) {
+      expect(homeFitsTerminal(columns, 24)).toBe(false);
+      expect(tooSmallMessage(columns, 24)).toBe('Enlarge to 80x24');
+    }
+    for (const rows of [0, -1, NaN, Infinity, 1]) {
+      expect(homeFitsTerminal(80, rows)).toBe(false);
+      expect(tooSmallMessage(80, rows)).toBe('Enlarge to 80x24');
+    }
+    expect(tooSmallMessage(80, 20, true)).toBe('Enlarge to 80x24 | relavium --help | 80x20');
+    expect(tooSmallMessage(30, 20, true)).toBe('Enlarge to 80x24 | 30x20');
+    expect(tooSmallMessage(40, 10)).toBe('Enlarge to 80x24 | relavium --help');
   });
 });
 
@@ -99,13 +109,30 @@ describe('row labels', () => {
     ...over,
   });
 
-  it('sessionLabel: title · agent · when · cost; falls back to the agent slug when untitled', () => {
+  it('sessionLabel: title · agent · when · cost; distinguishes an untitled chat by id', () => {
     // MVP-11 unit 7: the work page's rows are joined by the legend's own ` · ` (the maintainer's simplified rows).
-    expect(sessionLabel(sessionRow(), NOW)).toBe('Plan the launch · planner · 5m ago · $1.2000');
-    // Untitled ⇒ the agent slug is the label, shown ONCE (not doubled as title-fallback + trailing field).
-    expect(sessionLabel(sessionRow({ title: undefined }), NOW)).toBe('planner · 5m ago · $1.2000');
+    expect(sessionLabel(sessionRow(), NOW)).toBe(
+      'Plan the launch · planner · 5m ago · Est. $1.2000',
+    );
+    expect(sessionLabel(sessionRow({ title: undefined }), NOW)).toMatch(
+      /^Untitled #[a-f0-9]{12} · planner · 5m ago · Est\. \$1\.2000$/u,
+    );
   });
 
+  it('keeps literal dots, compatibility spelling, double spaces and a contextual emoji intact', () => {
+    const title = 'Ａ  Ödeme… 👩‍💻';
+    expect(sessionLabel(sessionRow({ title }), NOW)).toContain(title + ' · planner');
+    expect(sessionLabel(sessionRow({ title, titleClipped: true }), NOW)).toContain(
+      title + '… #5acf0241d02c · planner',
+    );
+  });
+  it('distinguishes missing names by a stable reference without the raw id', () => {
+    const row = sessionRow({ title: undefined, sessionId: 'SECRET-ID' });
+    const label = sessionLabel(row, NOW, 66);
+    expect(label).toMatch(/^Untitled #[a-f0-9]{12} · planner · 5m ago/u);
+    expect(label).not.toContain('SECRET-ID');
+    expect(sessionLabel({ ...row, sessionId: 'SECRET-ID-2' }, NOW, 66)).not.toBe(label);
+  });
   it.each([0, 120_000_000])('qualifies both Home monetary leaves at %i microcents', (amount) => {
     const cases = [
       {
@@ -136,7 +163,8 @@ describe('row labels', () => {
         unpricedCalls: entry.unpriced,
       };
       for (const label of [runLabel(runRow(tuple), NOW), sessionLabel(sessionRow(tuple), NOW)]) {
-        expect(label).toContain(amount === 0 ? '$0.0000' : '$1.2000');
+        if (amount === 0) expect(label).not.toContain('$');
+        else expect(label).toContain('Est. $1.2000 recorded');
         expect(label).toContain(entry.suffix);
         expect(label).not.toContain('free');
       }
@@ -151,35 +179,35 @@ describe('row labels', () => {
       sessionLabel(sessionRow(verified), NOW),
     ]) {
       // a field of its own (a run row ends with its short id since MVP-11 unit 7, so the cost is no longer last)
-      expect(label.split(' · ')).toContain(amount === 0 ? 'free' : '$1.2000');
+      expect(label.split(' · ')).toContain(amount === 0 ? 'Est. $0.0000' : 'Est. $1.2000');
     }
   });
 
-  it('sessionLabel sanitizes a title — strips a control seq AND collapses a newline/tab (no forged rows)', () => {
-    expect(sessionLabel(sessionRow({ title: 'hi\x1b[31mthere' }), NOW)).toContain('hithere');
+  it('sessionLabel hides a title with a control sequence or multiple lines (no forged rows)', () => {
+    expect(sessionLabel(sessionRow({ title: 'hi\x1b[31mthere' }), NOW)).toContain('Untitled #');
     const multi = sessionLabel(sessionRow({ title: 'Plan\nthe\tlaunch' }), NOW);
     expect(multi).not.toMatch(/[\n\t]/); // one physical line — a newline/tab cannot spoof an extra strip row
     expect(multi).not.toContain('\x1b');
-    expect(multi).toContain('Plan the launch');
+    expect(multi).toContain('Untitled #');
   });
 
   it('runLabel: completed anchors on completedAt; falls back to a short id with no slug', () => {
     // MVP-11 unit 7: every run row ends with its short id, so a run with no slug is named by that id alone (not twice).
-    expect(runLabel(runRow(), NOW)).toBe('deploy · completed · 1h ago · free · aabbccdd');
+    expect(runLabel(runRow(), NOW)).toBe('deploy · completed · 1h ago · Est. $0.0000 · aabbccdd');
     expect(runLabel(runRow({ workflowSlug: undefined }), NOW)).toBe(
-      `completed · 1h ago · free · ${shortId(runRow().runId)}`,
+      `completed · 1h ago · Est. $0.0000 · ${shortId(runRow().runId)}`,
     );
   });
 
   it('runLabel: a paused run anchors on startedAt and carries no project marker (every run the Home lists is this directory’s)', () => {
     const paused = runRow({ status: 'paused', startedAt: ago(1 * HR), completedAt: undefined });
-    expect(runLabel(paused, NOW)).toBe('deploy · paused · 1h ago · free · aabbccdd');
+    expect(runLabel(paused, NOW)).toBe('deploy · paused · 1h ago · Est. $0.0000 · aabbccdd');
     expect(runLabel(paused, NOW)).not.toContain('other project');
   });
 
   it('runLabel: a RUNNING run anchors on startedAt (not completedAt/createdAt)', () => {
     const run = runRow({ status: 'running', startedAt: ago(10 * MIN), completedAt: undefined });
-    expect(runLabel(run, NOW)).toBe('deploy · running · 10m ago · free · aabbccdd');
+    expect(runLabel(run, NOW)).toBe('deploy · running · 10m ago · Est. $0.0000 · aabbccdd');
   });
 
   it('runLabel: a queued run (no started/completed) falls back to createdAt', () => {
@@ -189,7 +217,7 @@ describe('row labels', () => {
       startedAt: undefined,
       completedAt: undefined,
     });
-    expect(runLabel(run, NOW)).toBe('deploy · pending · 3m ago · free · aabbccdd');
+    expect(runLabel(run, NOW)).toBe('deploy · pending · 3m ago · Est. $0.0000 · aabbccdd');
   });
 
   it('agentLabel: slug · last used', () => {

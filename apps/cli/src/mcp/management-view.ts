@@ -18,7 +18,8 @@ import {
   prepareNetworkAttachmentTarget,
   prepareMcpAttachmentTarget,
 } from './attachment-target.js';
-import { readMcpDiscoverySummaries } from './discovery-cache.js';
+import type { DisplayEntry } from './discovery-display.js';
+import { readMcpDiscoverySummaries, readMcpToolDisplay } from './discovery-cache.js';
 import { inspectMcpToolRetirements } from './tool-retirement.js';
 import { readMcpNetworkManagement } from './network-custody.js';
 import { reviewableMcpBearerEndpoint } from './endpoint.js';
@@ -37,6 +38,10 @@ export const MCP_MANAGEMENT_PAGE_SIZE = 512;
 
 export interface McpManagementPageRequest {
   readonly offset?: number;
+  readonly query?: string;
+  readonly browser?: true;
+  readonly temporary?: DisplayEntry;
+  readonly inspectRetired?: true;
   readonly selection?: McpRegistrationSelection;
 }
 
@@ -113,6 +118,32 @@ function autoView(
   }
 }
 
+// Only the selected browser reads chat facts. General MCP and guided Search
+// are different grants even when a tool has the same namespaced ID.
+function browserChat(access: NetworkReviewAccess, ids: readonly string[]) {
+  try {
+    if (access.keyedOnly || !ids.length) return undefined;
+    const read = access.chatSnapshot ? access.chatSnapshot() : access.chat;
+    if (!read) return undefined;
+    return ids.map((id) => {
+      const facts = read(id);
+      return {
+        id,
+        mode: facts.mode,
+        toolModel: facts.toolModel,
+        autoAccepted: facts.autoAccepted,
+        inRegistry:
+          facts.inRegistry &&
+          (!access.networkTool || access.networkTool(id)) &&
+          access.guidedVersion?.(id) === undefined,
+      };
+    });
+  } catch {
+    // An unavailable chat cannot invalidate a separately verified saved choice.
+    return undefined;
+  }
+}
+
 /** Safe local projection. No process spawn, connection or keychain read occurs here. */
 export async function readMcpManagementView(
   context: McpRegistrationContext,
@@ -121,18 +152,35 @@ export async function readMcpManagementView(
 ) {
   const home = resolveHomeDir(context);
   const { entries: all, conflicted } = readMcpRegistrationInventory(context);
+  const query = request.query?.trim().toLowerCase();
+  const matches = !query
+    ? all
+    : all.filter((row) => {
+        const safe = projectMcpRegistration(row);
+        const transportLabel = () => {
+          if (safe.transport === 'http') return 'https';
+          if (safe.transport === 'stdio') return 'local program';
+          return '';
+        };
+        return [safe.serverId, safe.source, safe.transport, transportLabel()].some((field) =>
+          field.toLowerCase().includes(query),
+        );
+      });
   const selected = request.selection;
   const index =
     selected === undefined
       ? -1
-      : all.findIndex(
+      : matches.findIndex(
           ({ source, namespace }) => source === selected.source && namespace === selected.namespace,
         );
   const pageSize = MCP_MANAGEMENT_PAGE_SIZE;
-  const lastOffset = Math.floor(Math.max(0, all.length - 1) / pageSize) * pageSize;
+  const lastOffset = Math.floor(Math.max(0, matches.length - 1) / pageSize) * pageSize;
   const requested = index >= 0 ? index : (request.offset ?? 0);
   const offset = Math.min(Math.floor(Math.max(0, requested) / pageSize) * pageSize, lastOffset);
-  const rows = all.slice(offset, offset + pageSize);
+  const rows =
+    request.browser && index >= 0
+      ? matches.slice(index, index + 1)
+      : matches.slice(offset, offset + pageSize);
   const lastComplete = conflicted ? undefined : readMcpDiscoverySummaries(home);
   const credentials = conflicted ? undefined : readMcpNetworkManagement(context, rows);
   const retirements = new Map<string, readonly string[]>();
@@ -181,6 +229,14 @@ export async function readMcpManagementView(
         !needsCredentialRepair && hasUnsafeMcpRegistrationFields(row.registration);
       const state = credentials?.get(row);
       const check = await lastComplete?.(context, row);
+      const display =
+        request.browser &&
+        selected?.source === row.source &&
+        selected.namespace === row.namespace &&
+        check?.status === 'complete' &&
+        !repairOnly
+          ? await readMcpToolDisplay(context, row, request.temporary)
+          : undefined;
       const attachments = await Promise.all(
         (['operator', 'project'] as const).map(async (scope) => {
           if (scope === 'operator' && row.source !== 'operator') return undefined;
@@ -212,12 +268,12 @@ export async function readMcpManagementView(
             // An unprovable attachment still has a saved decision the operator can withdraw.
           }
           const activeToolIds =
-            purpose && matchesProof && retired && !repairOnly
+            (purpose || request.browser) && matchesProof && retired && !repairOnly
               ? decision.payload.tools
                   .map((tool) => tool.id)
                   .filter(
                     (id) =>
-                      compatibleNetworkId(id) &&
+                      (!purpose || compatibleNetworkId(id)) &&
                       !retired.includes(id) &&
                       !containsCredentialText(id),
                   )
@@ -236,7 +292,8 @@ export async function readMcpManagementView(
           return {
             scope,
             revision: decision.token,
-            ...(purpose ? { networkPurpose: purpose, activeToolIds } : {}),
+            ...(purpose ? { networkPurpose: purpose } : {}),
+            ...(purpose || request.browser ? { activeToolIds } : {}),
             ...(auto ? { auto } : {}),
             tools: decision.payload.tools.length,
             toolIds: repairOnly
@@ -257,12 +314,41 @@ export async function readMcpManagementView(
         }),
       );
       const attached = attachments.filter((item) => item !== undefined);
+      const old = attached.flatMap((a) => a.retiredToolIds);
+      const recent =
+        request.inspectRetired && old.length && check?.status === 'complete' && !repairOnly
+          ? await readMcpToolDisplay(context, row)
+          : undefined;
+      const missing =
+        recent && recent.checkedAt === check?.checkedAt && recent.rows.every((tool) => 'id' in tool)
+          ? old.filter((id) => !recent.rows.some((tool) => 'id' in tool && tool.id === id))
+          : [];
       const scoped = decisions?.get(row.registration.name);
       const effectiveScope: 'project' | 'operator' =
         scoped?.project !== undefined ? 'project' : 'operator';
       const effective = attached.find(({ scope }) => scope === effectiveScope);
+      const validDisplay =
+        display && display.checkedAt === check?.checkedAt && display.rows.length === check.tools
+          ? display
+          : undefined;
+      const chat =
+        validDisplay &&
+        access &&
+        safe.state !== 'disabled' &&
+        effective?.networkPurpose === 'tools' &&
+        effective.activeToolIds?.length
+          ? browserChat(
+              access,
+              validDisplay.rows.flatMap((tool) =>
+                'id' in tool && effective.activeToolIds?.includes(tool.id) ? [tool.id] : [],
+              ),
+            )
+          : undefined;
       return {
         ...safe,
+        ...(missing.length ? { missing } : {}),
+        ...(validDisplay ? { display: validDisplay } : {}),
+        ...(chat ? { chat } : {}),
         namespace: row.namespace,
         ...(effective ? { attachmentScope: effectiveScope } : {}),
         // The row summary follows project precedence. A saved decision in
@@ -321,9 +407,9 @@ export async function readMcpManagementView(
   return {
     registrations,
     offset,
-    total: all.length,
+    total: matches.length,
     ...(conflicted ? { conflicted: true as const } : {}),
     ...(offset === 0 ? {} : { previousOffset: offset - pageSize }),
-    ...(offset + rows.length === all.length ? {} : { nextOffset: offset + pageSize }),
+    ...(offset + rows.length === matches.length ? {} : { nextOffset: offset + pageSize }),
   };
 }

@@ -19,7 +19,7 @@ export function permitsMcpNetworkBearer(
   url: string | undefined,
   local: boolean | undefined,
 ): boolean {
-  if ((transport !== 'http' && transport !== 'sse') || url === undefined || local !== undefined)
+  if ((transport !== 'http' && transport !== 'sse') || url === undefined || local === true)
     return false;
   const authority = extractEgressAuthority(url);
   return (

@@ -8,6 +8,7 @@ import {
   readFile,
   readdir,
   realpath,
+  rename,
   rm,
   writeFile,
 } from 'node:fs/promises';
@@ -69,6 +70,51 @@ afterEach(async () => {
 });
 
 describe('checked structural file tools', () => {
+  it.each(['next', 'last'] as const)(
+    'never adopts a concurrent replacement for the %s reviewed directory',
+    async (race) => {
+      const { undo, workspace, prepareWrite } = await fixture();
+      const begin = undo.begin.bind(undo);
+      const path = race === 'next' ? 'base/new/report.md' : 'base/report.md';
+      const original = vi.spyOn(undo, 'begin').mockImplementation(async (...args) => {
+        const capture = await begin(...args);
+        if ('state' in capture) return capture;
+        return {
+          ...capture,
+          createdDirectory: async (dir) => {
+            await capture.createdDirectory(dir);
+            if (race === 'next') await mkdir(join(dir.path, 'new'));
+            else {
+              await rename(dir.path, dir.path + '-old');
+              await mkdir(dir.path);
+            }
+          },
+        };
+      });
+      try {
+        const prepared = await prepareWrite({
+          kind: 'write',
+          path,
+          content: 'hello',
+          createDirs: true,
+        });
+        try {
+          expect(prepared.foldersToCreate).toBe(race === 'next' ? 2 : 1);
+          await expect(prepared.execute()).rejects.toMatchObject({
+            runErrorCode: 'effect_needs_attention',
+          });
+          expect(existsSync(join(workspace, path))).toBe(false);
+          expect(undo.readOnlyIndex.entries.get(1)?.settled).toBeUndefined();
+        } finally {
+          await prepared.release();
+        }
+      } finally {
+        original.mockRestore();
+        await undo.close();
+      }
+    },
+  );
+
   it('retires a proved native mkdir refusal without claiming that an effect needs inspection', async () => {
     const { undo, workspace, prepare } = await fixture();
     const native = await nativeMetadata.loadNativeMetadataWriteAdapter();
@@ -106,7 +152,7 @@ describe('checked structural file tools', () => {
   });
 
   it('treats a directory created with an unverified native result as an uncertain write', async () => {
-    const { undo, workspace, prepare } = await fixture();
+    const { undo, workspace, prepare, prepareWrite } = await fixture();
     const native = await nativeMetadata.loadNativeMetadataWriteAdapter();
     if (!nativeMetadata.supportsStructuralChanges(native))
       throw new Error('The fixture needs a structural native adapter.');
@@ -124,6 +170,23 @@ describe('checked structural file tools', () => {
       .mockResolvedValue(unverified);
     const mutated = vi.fn<() => void>();
     try {
+      const file = await prepareWrite({
+        kind: 'write',
+        path: 'new/report.md',
+        content: 'ok',
+        createDirs: true,
+      });
+      try {
+        await expect(file.execute()).rejects.toMatchObject({
+          runErrorCode: 'effect_needs_attention',
+        });
+        expect(existsSync(join(workspace, 'new'))).toBe(true);
+        expect(existsSync(join(workspace, 'new/report.md'))).toBe(false);
+        expect(undo.readOnlyIndex.entries.get(1)).toBeDefined();
+        expect(undo.readOnlyIndex.entries.get(1)?.settled).toBeUndefined();
+      } finally {
+        await file.release();
+      }
       const requested = await prepare({ kind: 'mkdir', path: 'exists-without-witness' });
       try {
         await expect(
@@ -135,7 +198,8 @@ describe('checked structural file tools', () => {
           'the host is told once that the project may have changed',
         ).toHaveBeenCalledOnce();
         expect(requested.didMutate?.()).toBe(true);
-        expect(undo.readOnlyIndex.entries.get(1)?.settled).toBeUndefined();
+        expect(undo.readOnlyIndex.entries.get(2)).toBeDefined();
+        expect(undo.readOnlyIndex.entries.get(2)?.settled).toBeUndefined();
       } finally {
         await requested.release();
       }

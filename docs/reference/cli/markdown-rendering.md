@@ -46,12 +46,12 @@ never expanded attachments.
 
 | Source | Display with color enabled |
 |---|---|
-| ATX heading, one to six `#` followed by space | Heading text, bold; omit the opening marker and optional space-separated closing markers |
+| ATX heading, one to six `#` followed by space | Bold text. Levels one and two omit the opening marker. Levels three to six keep their depth in visible hashes. Omit optional space-separated closing markers. After level one, leave a row before following content if there is no blank line already |
 | Backtick or tilde fence of at least three characters | Code text verbatim with a dim `│ ` gutter; nonempty info string shown as a dim label; a block whose info string names a [supported language](#syntax-highlighting) is coloured by token class |
 | `-`, `+`, `*` followed by space | Bullet `• `, with a hanging continuation indent |
 | Decimal digits followed by `.` or `)` and space | Preserve the written ordinal with a hanging continuation indent |
 | Nested list indentation | Preserve relative indentation, up to the nesting limit |
-| `>` followed by optional space | Dim quote bar `│ `; nested bars up to the nesting limit |
+| `>` followed by optional space | A dim `│ ` bar per level up to the nesting limit. Quoted text keeps its normal foreground |
 | Thematic break, at least three matching `-`, `*` or `_`, with optional spaces | A dim rule fitting the available columns |
 | Paragraph | Inline text; a soft source newline becomes a display space within the paragraph |
 | GFM pipe table | Bordered grid when the complete table fits; otherwise a grid with each cell wrapped inside its column; labelled records only when even the column floors do not fit (see below) |
@@ -247,8 +247,10 @@ no terminal sink.
 The language is named by the **first word** of the info string, matched case-insensitively. A leading `{`, `.` or
 blanks and a leading `language-` are skipped, and the word ends at the first character that is not a letter, a digit,
 `_`, `+`, `#` or `-`, so `ts title="a.ts"`, `{.ts}`, `typescript{1,3}`, `language-ts` and `ts:src/a.ts` all name
-TypeScript. There is no sniffing of the content. A block with no info string, or with one that is not listed, is not
-highlighted and keeps the single code colour (cyan) it has always had.
+TypeScript. There is no sniffing of the content. A block without a recognized language uses the normal foreground throughout.
+Short inline code keeps an accent. Only a recognized language selects a scanner.
+See [ADR-0220](../../decisions/0220-use-shared-terminal-roles-and-a-readable-content-grid.md)
+and the [fenced code decision](../../decisions/0144-fenced-code-is-highlighted-by-an-in-house-lexical-scanner.md).
 
 | Family | Info strings | What it reads |
 |---|---|---|
@@ -355,15 +357,15 @@ width is the CLI's `displayWidth` (`render/tui/viewport.ts`): it equals Ink's `s
 counts, where it is larger and is **never less than Ink's count**; the screen filter runs on the text before it is laid out, so what is measured is what is drawn. Selection and clipboard
 partition the same displayed text by the existing column primitive.
 
-Both renderers draw the same word-wrapped rows, with semantic spans as nested
-Ink text. **A row's width is the content column, not the terminal's**: the chat lays a
-reply out at the width of [the transcript grid](chat-session.md#the-margin-and-the-content-column)
-(68 columns at 80, 84 at 100, 96 from 112), the live tail and the finished reply alike, and
-the margin to its left is the host's, so a row of the reply never reaches it. A continuation
-row of prose starts at its text and never begins with the space the line broke at; the rows of a
-code block keep theirs. They share parsed constructs, literal fallbacks and tab geometry. Borders, gutters and prefixes
-count toward the live row budget. Spinner, elision line, prompt and abort hint
-remain visible at 80×24. For a positive row width smaller than one wide grapheme,
+Both renderers lay out the live tail and completed answer at the same width.
+Use the smaller of 84 cells and the width of the
+[content column](chat-session.md#the-margin-and-the-content-column).
+At 80 columns the answer has 68 cells. At 100 and 112 columns it has 84.
+The host owns the margin. A continuation row of prose starts with the first
+word after the break. A code block retains its indentation. They share parsed constructs, literal fallbacks and tab geometry. Borders, gutters and prefixes
+count toward the live row budget. The progress indicator, prompt and stop
+action remain visible at 80×24. Full screen advertises paging while inline
+discloses a clipped preview. For a positive row width smaller than one wide grapheme,
 the geometry layer draws `?` for that cluster as a terminating display fallback;
 source hatches retain the original cluster. At zero/invalid width, suspend
 transcript painting until resize while keeping cancellation available. Do not
@@ -396,6 +398,21 @@ blocks across resize; invalidate layout by width and color policy. Bound live
 layout caches and keep immutable entry caches scoped to entries still retained.
 Reset stream state on turn, tool-round and host changes according to existing
 assistant-text ownership; do not leak a previous fence into the next answer.
+
+Full-screen [paging](chat-session.md) shares the conversation viewport with
+the answer in progress. The host retains the published source boundary on
+each flush. A deliberate reading gesture can lay out the retained segment
+through that boundary. Subsequent tokens do not move the parked window.
+A selection uses the same screened rows as the visible answer, including
+an unfinished table. When the table closes or the terminal width changes,
+restore the logical row and clear obsolete highlights. Provisional rows
+cannot acknowledge delivery of a tool result.
+
+On a tall screen a preview can show the end of a long answer with room
+to spare. If its beginning is missing, the gap carries an earlier-text
+notice. Page Up or Ctrl+Home can reach that text even when the full
+answer fits on one page. A paragraph shown in full has no such notice.
+Ctrl+End returns to automatic following.
 
 ## Acceptance evidence
 

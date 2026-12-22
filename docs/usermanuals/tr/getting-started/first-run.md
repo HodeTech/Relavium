@@ -1,10 +1,16 @@
 # İlk iş akışınız
 
-Tek çalıştırmada komut satırı arayüzünü, motoru ve geçmiş veritabanını kontrol edin. Örnekte hesaplama yerel olarak yapılır. Model, API anahtarı veya MCP sunucusu gerekmez.
+Model, API anahtarı veya MCP sunucusu olmadan bu cihazda bir hesaplama deneyin. Girdileri değiştirebilir, ardından geçmişi sınamak için başka bir iş akışı kaydedebilirsiniz.
 
 ## Home’da YAML yazmadan başlayın
 
-1. [Deneme klasöründe](installation.md) `relavium` yazın. Sağlayıcı kurulumu açılırsa Esc ile geçin. Home’da `/create` yazıp yön tuşları ve Enter ile **First workflow** seçin.
+1. [Deneme klasöründe](installation.md) `relavium` yazın. Kurulumda **Try a sample workflow** seçin. Etkin bağlantı yoksa bu seçeneğe `/providers` üzerinden de ulaşabilirsiniz. `/workflows` içinde geçerli bir iş akışı yoksa orada `s` tuşuna basın.
+2. `who` ve `times` alanlarını kontrol edin. Ada ve 3 için onay kilidi kalkınca Ctrl+Y tuşlarına basın. Sonuçta `Hello, Ada!` ve 6 değerini arayın. **Change inputs** ile sayıyı 5 yapın. Sonuç 10 olmalı.
+3. Home’a dönün. Örneğin inceleme ekranında Esc veya Ctrl+N ile vazgeçebilirsiniz. Örnek ağ kullanmaz, proje dosyası, sohbet ya da çalıştırma kaydı oluşturmaz. Kurulum tercihleri değişmez.
+
+## Geçmişi sınamak için iş akışı kaydedin
+
+1. Home’da `/create` yazın. Yön tuşları ve Enter ile **First workflow** seçin.
 2. **Inspect YAML** ile tanımı açın. **Next page** ile ilerleyin. Üç adım `text` girdisini bir `message` alanına aktarır. **Back to review** ile geri dönün.
 3. **Save to project** seçin. `.relavium/workflows/first-workflow.relavium.yaml` yolunu kontrol edin. Onay satırında bekleme uyarısı kalkınca Ctrl+Y ile kaydedin. Eksik proje dizinleri oluşturulur.
 4. Kayıt ekranında **Run workflow** seçin. Pencereyi kapattıysanız Home’da `/run` ile **First workflow** seçin. `text` alanına `Merhaba` yazıp Enter’a basın. Özeti okuyup Ctrl+Y ile başlatın.
@@ -20,14 +26,14 @@ workflow:
   id: hello-pipeline
   name: Hello pipeline
   inputs:
-    - { name: who, type: string }
-    - { name: times, type: number }
+    - { name: who, type: string, required: true }
+    - { name: times, type: number, required: true, validation: { min: -999999, max: 999999 } }
   nodes:
     - { id: start, type: input }
     - {
         id: greet,
         type: transform,
-        transform: "({ greeting: 'Hello, ' + inputs.who + '!', count: inputs.times * 2 })",
+        transform: "({ greeting: 'Hello, ' + (inputs.who.trim() || 'world') + '!', count: inputs.times * 2 })",
       }
     - { id: out, type: output }
   edges:
@@ -50,6 +56,8 @@ Geçmişte `hello-pipeline` çalıştırmasını ve ardından `out` düğümün�
 ## Kabuk komutlarıyla
 
 Dosyayı içe aktarmadan da çalıştırabilirsiniz. `run:completed` satırında `outputs.out` değerine bakın. `RUN_ID` yerine aynı satırdaki tam `runId` değerini yazın.
+
+Her iki girdiyi de belirtin. `times` için -999999 ile 999999 arasında bir sayı girin. Komut satırında boş bir ad (`who=`) için `Hello, world!` yazılır. `times=0` geçerlidir ve sonuç `0` olur.
 
 ```bash
 relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json

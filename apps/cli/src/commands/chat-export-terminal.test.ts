@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
 import type { GlobalOptions } from '../process/options.js';
 import { captureIo } from '../test-support.js';
-import { chatCommand, driveJson, drivePlain } from './chat.js';
+import { chatResumeCommand, chatCommand, driveJson, drivePlain } from './chat.js';
 
 /**
  * A REPL command's output on the plain and `--json` drivers goes straight to the terminal's stderr, so it gets the
@@ -50,6 +50,43 @@ describe('/export output on the plain and --json drivers', () => {
     rmSync(home, { recursive: true, force: true });
   });
 
+  it.each([true, false])(
+    'refuses a local rename without echo or a user turn, and keeps print literal (json=%s)',
+    async (json) => {
+      const store = createSessionStore(client.db);
+      let t = Date.parse('2026-11-05T00:00:00.000Z');
+      let id = 0;
+      const { io, out, err } = captureIo();
+      const raw = '/rename PRIVATE_DRAFT  @literal';
+      const deps = {
+        io: { ...io, stdin: Readable.from([raw + '\n/exit\n']) },
+        global: globalOptions(cwd, json),
+        providers: scriptedResolver([]),
+        openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
+        drive: json ? driveJson : drivePlain,
+        now: () => t++,
+        uuid: () => `test-${id++}`,
+      };
+      await chatCommand({ agent: undefined }, deps);
+      expect(err() + out()).not.toContain('PRIVATE_DRAFT');
+      expect(err() + out()).toContain('interactive terminal');
+      const saved = store.listSessions()[0];
+      if (!saved) throw new Error('Missing saved conversation');
+      expect(saved.title).toBeUndefined();
+      expect(store.loadFull(saved.id)?.messages).toHaveLength(0);
+      const print = captureIo();
+      await chatCommand(
+        { agent: undefined, print: raw, noInstructions: true },
+        { ...deps, io: print.io, providers: scriptedResolver([textTurn('printed')]) },
+      );
+      const literal = store.listSessions().find((row) => row.id !== saved.id);
+      if (!literal) throw new Error('Missing printed conversation');
+      expect(store.loadFull(literal.id)?.messages[0]?.content[0]).toEqual({
+        type: 'text',
+        text: raw,
+      });
+    },
+  );
   it.each([
     { mode: 'plain', json: false },
     { mode: 'json', json: true },
@@ -87,6 +124,39 @@ describe('/export output on the plain and --json drivers', () => {
         .find((line) => line.startsWith('export failed:'));
       expect(refusal).toContain('unknown key(s)');
       expect(err().replaceAll('\n', '')).not.toMatch(/\p{Cc}/u);
+    },
+  );
+
+  it.each([false, true])(
+    'refuses the unverified legacy seed on a resumed /export without a path or event (json=%s)',
+    async (json) => {
+      const store = createSessionStore(client.db);
+      const { io, err, out } = captureIo();
+      let tick = Date.parse('2026-11-05T00:00:00.000Z');
+      let next = 0;
+      const deps = {
+        io: { ...io, stdin: Readable.from(['/exit\n']) },
+        global: globalOptions(cwd, json),
+        providers: scriptedResolver([]),
+        openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
+        drive: json ? driveJson : drivePlain,
+        now: () => tick++,
+        uuid: () => `id-${next++}`,
+      };
+      await chatCommand({ agent: undefined }, deps);
+      const saved = store.listSessions()[0];
+      if (!saved) throw new Error('Missing session');
+      // Represent an older clipped label without putting its content in any turn.
+      client.sqlite.exec(
+        "UPDATE agent_sessions SET title='Clipped Fixture Marker';UPDATE session_names SET seed='legacy'",
+      );
+      await chatResumeCommand(
+        { sessionId: saved.id },
+        { ...deps, io: { ...io, stdin: Readable.from(['/export\n/exit\n']) } },
+      );
+      expect(err()).toContain('unverified export name');
+      expect(err() + out()).not.toMatch(/clipped|fixture.marker|session:exported/i);
+      expect(existsSync(join(cwd, '.relavium', 'workflows'))).toBe(false);
     },
   );
 });

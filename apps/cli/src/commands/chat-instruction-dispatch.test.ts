@@ -16,6 +16,7 @@ import {
   scriptedResolver,
   textTurn,
 } from '../chat/test-support.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { resolveWorkRoot } from '../config/work-root.js';
 import { discoverInstructions } from '../instructions/discover.js';
 import { InstructionLedger } from '../instructions/ledger.js';
@@ -48,6 +49,54 @@ function region(request: LlmRequest | undefined): string | undefined {
     .join('\n')
     .match(section)?.[0];
 }
+
+recordingCase(
+  'reports lost instruction approvals at startup without sending a model request',
+  async () => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'instruction-notice-')));
+    const home = join(root, 'home');
+    const cwd = join(root, 'work');
+    mkdirSync(cwd);
+    mkdirSync(join(home, '.relavium'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(cwd, 'AGENTS.md'), HELD);
+    writeFileSync(join(home, '.relavium', 'instruction-consent.ndjson'), '{PRIVATE_INCOMPLETE', {
+      mode: 0o600,
+    });
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    const client = createClient(':memory:');
+    try {
+      runMigrations(client.db);
+      const store = createSessionStore(client.db);
+      const { io, err } = captureIo();
+      await verifyRecording(['instruction_approvals_unreadable'], async () => {
+        const code = await chatCommand(
+          { agent: undefined },
+          {
+            global: {
+              cwd,
+              json: false,
+              color: false,
+              noAltScreen: false,
+              configPath: undefined,
+              verbosity: 'normal',
+            },
+            io: { ...io, stdin: Readable.from(['/exit\n']) },
+            providers: scriptedResolver([]),
+            openSessionStore: () => ({ db: client.db, store, close: () => undefined }),
+            drive: selectChatDriver,
+          },
+        );
+        expect(code).toBe(EXIT_CODES.chatEnded);
+        expect(err()).toContain('Saved approvals could not be read');
+      });
+    } finally {
+      client.sqlite.close();
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 it('loads the pending Notes count after the first paint with --no-instructions', async () => {
   const temporary = realpathSync.native(mkdtempSync(join(tmpdir(), 'relavium-notes-start-')));

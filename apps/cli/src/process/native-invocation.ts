@@ -66,8 +66,10 @@ export function installNativeInvocation(
   let exited = false;
   let disposed = false;
   let diagnosticStarted = false;
+  let ordinaryRestored = false;
+  let lateReport: Promise<void> | undefined;
   let stderrUsable = canWrite(ports.stderr);
-  let stdoutUsable = canWrite(ports.stdout);
+  const stdoutUsable = canWrite(ports.stdout);
   let disarm: (() => void) | undefined;
   let scheduledDeadline: number | undefined;
   let finish: (code: number) => void = () => undefined;
@@ -123,16 +125,8 @@ export function installNativeInvocation(
     if (hasExited() || disposed) return;
     void registry.terminate({ kind: 'infrastructure', code });
   };
-  const finalize = async (): Promise<void> => {
-    const termination = registry.termination;
-    if (termination === undefined || hasExited() || disposed) return;
-    const result = await termination;
-    if (hasExited() || disposed) return;
-    registry.sampleWorkflowHealth();
-    if (result.kind === 'deadline' || registry.budget.remainingMs() === 0) {
-      exitNow();
-      return;
-    }
+  const reportFailure = async (): Promise<void> => {
+    if (hasExited() || disposed || registry.budget.remainingMs() === 0) return;
     if (registry.observations.hasInfrastructureFailure() && stderrUsable && !diagnosticStarted) {
       diagnosticStarted = true;
       const code = registry.observations.infrastructureCode() ?? 'cli_internal';
@@ -143,6 +137,32 @@ export function installNativeInvocation(
         fail('output_unavailable');
       }
     }
+  };
+  const finalize = async (): Promise<void> => {
+    const termination = registry.termination;
+    if (termination === undefined || hasExited() || disposed) return;
+    // Report after terminal restoration. A best-effort writer may still
+    // be draining or waiting for native exit under the same deadline.
+    const closed = await Promise.race([registry.beforeDiagnosticDrain(), termination]);
+    if (hasExited() || disposed) return;
+    if (closed?.kind === 'deadline' || registry.budget.remainingMs() === 0) {
+      exitNow();
+      return;
+    }
+    registry.sampleWorkflowHealth();
+    ordinaryRestored = true;
+    await reportFailure();
+    const result = await termination;
+    await lateReport;
+    if (hasExited() || disposed) return;
+    registry.sampleWorkflowHealth();
+    if (result.kind === 'deadline' || registry.budget.remainingMs() === 0) {
+      exitNow();
+      return;
+    }
+    await reportFailure();
+    // A competing fault may have acquired the write during the preceding await.
+    if (lateReport) await lateReport;
     if (hasExited() || disposed) return;
     registry.sampleWorkflowHealth();
     if (
@@ -163,6 +183,14 @@ export function installNativeInvocation(
     if (hasExited() || disposed) return;
     if (finalizationPending) {
       changedWhilePending = true;
+      // A fatal may arrive during an otherwise normal writer drain.
+      // Start stderr now and keep its ACK under the original backstop.
+      if (
+        ordinaryRestored &&
+        !diagnosticStarted &&
+        registry.observations.hasInfrastructureFailure()
+      )
+        lateReport = reportFailure().catch(() => fail('cli_internal'));
       return;
     }
     finalizationPending = true;
@@ -193,7 +221,6 @@ export function installNativeInvocation(
       ? registry.observeTermination(changed)
       : sharedExit.handoff(registry, changed);
   const stdoutFailed = (): void => {
-    stdoutUsable = false;
     fail('output_unavailable');
   };
   const stderrFailed = (): void => {
@@ -215,8 +242,14 @@ export function installNativeInvocation(
     },
     outputFailed: stderrFailed,
   });
-  const removeFatal = ports.onFatal(() => fail('cli_internal'));
-  const removeBackground = ports.onBackground(background.observe);
+  const removeFatal = ports.onFatal(() => {
+    registry.incident('process_fatal');
+    fail('cli_internal');
+  });
+  const removeBackground = ports.onBackground((reason) => {
+    registry.incident('background_failed');
+    background.observe(reason);
+  });
   if (!stdoutUsable) stdoutFailed();
   if (!stderrUsable) stderrFailed();
   return Object.freeze({

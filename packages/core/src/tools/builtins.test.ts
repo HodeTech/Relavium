@@ -136,9 +136,9 @@ describe('built-in catalog', () => {
     expect(compiled.schema.safeParse(valid).success).toBe(true);
     expect(compiled.schema.safeParse(empty).success).toBe(false);
   });
-  it('registers 33 unique built-ins, all sourced "builtin"', () => {
-    expect(BUILTIN_TOOLS).toHaveLength(33);
-    expect(new Set(BUILTIN_TOOL_IDS).size).toBe(33);
+  it('registers 34 unique built-ins, all sourced "builtin"', () => {
+    expect(BUILTIN_TOOLS).toHaveLength(34);
+    expect(new Set(BUILTIN_TOOL_IDS).size).toBe(34);
     expect(BUILTIN_TOOLS.every((candidate) => candidate.source === 'builtin')).toBe(true);
   });
 
@@ -153,6 +153,41 @@ describe('built-in catalog', () => {
 });
 
 describe('built-in dispatch', () => {
+  it('binds folder creation to the prepared host plan and append to the parsed write', async () => {
+    const target = tool('write_file');
+    const fs = fullHost().fs;
+    if (fs === undefined) throw new Error('missing fixture');
+    for (const foldersToCreate of [0, 2]) {
+      const args = target.parseArgs({
+        path: 'a/b/c',
+        content: 'text',
+        append: true,
+        createDirs: true,
+      });
+      const prepared = await target.prepare?.(
+        args,
+        {
+          fs: {
+            ...fs,
+            prepareWrite: (request) =>
+              Promise.resolve({
+                path: request.path,
+                foldersToCreate,
+                before: null,
+                after: 'text',
+                execute: () => fs.writeFile(request.path, 'text', {}),
+                release: () => undefined,
+              }),
+          },
+        },
+        ctx,
+      );
+      expect(prepared?.preview.append).toBe(true);
+      expect(prepared?.preview.foldersToCreate).toBe(foldersToCreate === 0 ? undefined : 2);
+      await prepared?.release();
+    }
+  });
+
   it.each(CASES)('$id dispatches through the host capability', async ({ id, args }) => {
     const target = tool(id);
     const host = fullHost();
@@ -219,6 +254,44 @@ describe('built-in dispatch', () => {
     expect(out).toEqual({ ranNode: 'n2' });
     const err = await rejection(() => target.dispatch(target.parseArgs({ nodeId: 'n2' }), {}, ctx));
     expect(err).toBeInstanceOf(ToolUnavailableError);
+  });
+
+  it('pages only selected workflow names and distinguishes an empty page from an unavailable source', async () => {
+    const target = tool('list_workflows');
+    const read = (listWorkflows: NonNullable<typeof ctx.listWorkflows>, page?: number) =>
+      target.dispatch(
+        target.parseArgs(page === undefined ? {} : { page }),
+        {},
+        { ...ctx, listWorkflows },
+      );
+    const names = Array.from({ length: 9 }, (_, i) => 'name-' + String(i));
+    expect(await read(() => Promise.resolve([...names].reverse()))).toEqual({
+      status: 'ok',
+      names: names.slice(0, 8),
+      nextPage: 2,
+    });
+    expect(await read(() => Promise.resolve(names), 2)).toEqual({
+      status: 'ok',
+      names: names.slice(8),
+    });
+    expect(await read(() => Promise.resolve([]))).toEqual({ status: 'ok', names: [] });
+    expect(await read(() => Promise.resolve(undefined))).toEqual({ status: 'unavailable' });
+    expect(await read(() => Promise.reject(new Error('private path')))).toEqual({
+      status: 'unavailable',
+    });
+    expect(await read(() => Promise.resolve(['a/private.yaml']))).toEqual({
+      status: 'unavailable',
+    });
+    expect(
+      await read(() => Promise.resolve(Array.from({ length: 33 }, (_, i) => String(i)))),
+    ).toEqual({
+      status: 'unavailable',
+    });
+    for (const bad of [{ page: 0 }, { page: 5 }, { page: 1.5 }, { slug: 'guess' }])
+      expect(() => target.parseArgs(bad)).toThrow();
+    expect(await rejection(() => target.dispatch(target.parseArgs({}), {}, ctx))).toBeInstanceOf(
+      ToolUnavailableError,
+    );
   });
 
   it('list_agents delegates to ctx.listAgents and fails typed without it', async () => {

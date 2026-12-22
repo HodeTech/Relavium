@@ -1,9 +1,7 @@
 /**
- * Every surface of the interactive CLI, in one hand-kept table: the completeness test fails when a row is neither mounted by the matrix nor
- * listed with its reason in {@link NOT_COVERED_YET}, when a mounted surface is not a row, and when a row is both. A new surface is
- * added here in the commit that adds it, so the matrix is never silently behind the product.
- *
- * Scope: the Ink screens of the interactive product, in the three hosts the matrix mounts: the Home (`home.*`), the chat the Home hosts
+ * Keep an independent inventory of the Ink states. The completeness test
+ * joins it to the mount fixtures and checks every command placement.
+ * Scope: the Ink screens of the interactive product, in the three interactive hosts and the standalone run projection: the Home (`home.*`), the chat the Home hosts
  * (`chat.*`) and the stand-alone chat, `relavium chat` (`standalone-chat.*`). The plain, `--json` and one-shot drivers draw no screen
  * and the `clack` prompts of the authoring commands are not Ink; neither is a surface of this table.
  */
@@ -17,6 +15,17 @@ const row = (id: string, title: string): ProductSurface => ({ id, title });
 
 /** The surfaces a chat has, once for each of its two hosts: the same `ChatView`, cards and sheets under two input owners. */
 const CHAT_ROWS: readonly (readonly [string, string])[] = [
+  ['skills', 'the skills picker when the folder is unavailable'],
+  ['undo', 'the undo review when disabled for this chat'],
+  ['create', 'the initial create chooser'],
+  ['author', 'the initial authoring chooser'],
+  ['library', 'the library source chooser'],
+  ['mcp', 'the local MCP browser'],
+  ['notes', 'the notes inbox and project and global tabs'],
+  ['queue', 'a message waiting behind an active turn'],
+  ['attachment', 'the draft with a file picked through @'],
+  ['dock', 'the work dock with an active saved workflow'],
+  ['activity', 'the /activity sheet with a saved workflow'],
   ['idle', 'the idle chat prompt'],
   ['running-turn', 'a running turn: the streamed answer and the live line'],
   ['palette', 'the / palette, laid out upwards from the prompt'],
@@ -33,12 +42,15 @@ const CHAT_ROWS: readonly (readonly [string, string])[] = [
     'the /mode popup’s `[s]` over the chat: the confirmation of the startup default, the Ctrl+Y chord step',
   ],
   ['mode-done', 'the /mode popup’s `[s]` over the chat: its Done step (the startup default saved)'],
-  ['mode-prompt', 'the /mode flow’s native card (the startup default)'],
+  ['rename', 'The chat name editor before review'],
   ['approval-file-edit', 'the approval card of a file edit'],
+  ['web-review', 'review of a Web request at use'],
   ['approval-command', 'the approval card of a command'],
   ['question-card', 'the agent’s question card (ask_user)'],
   ['continue-checkpoint', 'the continue checkpoint card'],
   ['instruction-consent', 'repository instruction consent'],
+  ['model-review', 'model selection and permission review'],
+  ['project-review', 'project workflow plan review'],
   ['report-context', 'the /context report with a loaded instruction'],
   ['full-view', 'the approval card’s full view'],
   ['details-list', 'the /details list of tool calls'],
@@ -83,7 +95,7 @@ const CHAT_ROWS: readonly (readonly [string, string])[] = [
   ],
   [
     'settings-mode-use',
-    'the /mode popup: another mode highlighted, its effect stated before Enter, `Enter use in this chat` and `[s]`',
+    'the /mode popup: another mode highlighted, its effect stated before Enter, `Enter use in chat` and `[s]`',
   ],
 ];
 
@@ -219,6 +231,13 @@ export const PRODUCT_SURFACES: readonly ProductSurface[] = [
     'the /run popup started from /workflows: its confirmation, saying where it came from',
   ),
   row('home.run-launch-secret', 'the /run popup: a masked input after a resize cleared it'),
+  row('home.create', 'the workflow and agent chooser'),
+  row('home.library', 'the library source chooser'),
+  row('home.author', 'the Home starts a chat with an authoring chooser'),
+  row('home.skills', 'the skills and rules inventory'),
+  row('home.notes', 'the Home notes browser'),
+  row('home.mcp', 'the local MCP browser'),
+  row('chat.resume', 'the conversation picker from a live chat'),
   row('home.first-run-setup', 'the first-run setup that opens itself'),
   // The popup (ADR-0148): the frame every user-started report, setting and flow will wear, opened by the test layer until a command is one.
   row(
@@ -258,13 +277,65 @@ export const PRODUCT_SURFACES: readonly ProductSurface[] = [
   row('run-app.live', 'the run renderer of `relavium run`'),
 ];
 
-/**
- * The rows the matrix cannot mount yet, each with the seam that is missing. The list only shrinks: a row that is mounted is removed from
- * it in the same commit (the completeness test fails otherwise), and a later step that adds a seam deletes its entry.
- */
-export const NOT_COVERED_YET: Readonly<Record<string, string>> = {
-  'home.first-run-setup':
-    'the setup that opens itself is driven by driveHome from the renderer-ready callback and the keyless read; its cards are covered through the provider setup rows, the self-opening path needs driveHome',
-  'run-app.live':
-    'the `relavium run` renderer (`RunApp` over a `RunStore`) is a fourth host the harness does not mount; its frame is the Home run view’s body, which is covered',
+// A popup placement is an entry point. A mounted state under it is a witness,
+// not a claim that the matrix exercises the whole flow or its dispatcher.
+export const homeEntry = {
+  create: 'create',
+  author: 'author',
+  library: 'library',
+  skills: 'skills',
+  mcp: 'mcp',
+  notes: 'notes',
+  resume: 'resume-picker',
+  run: 'run-launch',
+  workflows: 'workflows-list',
+  agents: 'agents-list',
+  providers: 'native-provider-list',
+  models: 'settings-models',
+  mode: 'mode-flow',
+  permissions: 'permissions-popup',
+  pricing: 'pricing-card',
+  settings: 'settings-operator',
+  init: 'init-card',
+  import: 'import-card',
+  doctor: 'doctor-checks',
+  help: 'help',
 };
+export const chatEntry = {
+  mcp: 'mcp',
+  notes: 'notes',
+  rename: 'rename',
+  models: 'settings-models',
+  mode: 'settings-mode',
+  effort: 'settings-effort',
+  permissions: 'permissions-list',
+  settings: 'settings-operator',
+  context: 'report-context',
+  activity: 'activity',
+  skills: 'skills',
+  undo: 'undo',
+  create: 'create',
+  author: 'author',
+  library: 'library',
+  cost: 'report-cost',
+  details: 'details-list',
+  agent: 'report-agent',
+  workflows: 'report-workflows',
+  doctor: 'doctor-checks',
+  help: 'report-help',
+  export: 'export-confirm',
+};
+
+/** These entry points need real startup, project or session ports. */
+export const DRIVER_ENTRIES = [
+  { id: 'home.first-run-setup', landmark: 'Try a sample workflow' },
+  { id: 'home.create', landmark: 'Choose an authoring action' },
+  { id: 'home.author', landmark: 'Choose an authoring action' },
+  { id: 'home.library', landmark: 'Choose a library source' },
+  { id: 'home.skills', landmark: 'No skills found' },
+  { id: 'chat.resume', landmark: 'Resume a session' },
+  ...['home', 'chat', 'standalone-chat'].flatMap((host) => [
+    { id: host + '.notes', landmark: 'Notes are kept on this computer' },
+    { id: host + '.mcp', landmark: 'No MCP servers registered' },
+  ]),
+];

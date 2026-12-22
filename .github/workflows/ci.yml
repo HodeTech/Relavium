@@ -76,10 +76,10 @@ jobs:
     needs: native-fs-assets
     name: workspace checks (lint · typecheck · test · build · smokes)
     runs-on: ubuntu-latest
-    # Run 47054043234 spent nearly 42 minutes on lint, typecheck and serialized tests.
-    # The 45-minute job deadline expired during the final offline budget replay.
-    # Allow for runner variance across the full job. The replay workers each have a 45s bound.
-    timeout-minutes: 55
+    # Run 50549800498 reached formatting at 54m35s after all workspace tests passed.
+    # Allow for runner variance and the remaining checks through offline budget replay.
+    # Only this job's deadline changes. Test and worker timeouts stay unchanged.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -148,7 +148,8 @@ jobs:
           NODE
           echo "RELAVIUM_DB_NATIVE_DIAGNOSTICS=$RELAVIUM_DB_NATIVE_DIAGNOSTICS" >> "$GITHUB_ENV"
 
-      # Match local CI: finish lint/typecheck before one workspace test task at a time.
+      # Keep the two large CLI heaps apart. Each static check gets its own 4 GiB limit.
+      # Finish both before starting one workspace test task at a time.
       # Every file/case and all native races inside each test retain their original bounds.
       - name: Lint, typecheck, test
         run: pnpm ci:workspaces
@@ -734,7 +735,13 @@ jobs:
         run: pnpm --filter @relavium/db test
       - name: Provider custody and MCP authority on Windows
         if: ${{ !cancelled() && steps.windows-build.outcome == 'success' }}
-        run: pnpm --filter relavium exec vitest run --no-file-parallelism --maxWorkers=1 src/providers/provider-platform.test.ts src/mcp/consent-prompt.test.ts src/popups/mcp-registration-editor.test.ts
+        run: pnpm --filter relavium exec vitest run --no-file-parallelism --maxWorkers=1 src/providers/provider-platform.test.ts src/mcp/consent-prompt.test.ts src/popups/mcp-registration-editor.test.ts src/chat/rename.test.ts
+      - name: Compiled title guard and unsupported diagnostic recording on Windows
+        if: ${{ !cancelled() && steps.windows-build.outcome == 'success' }}
+        run: >-
+          node --input-type=module -e "import { verifyDiagnostics } from './tools/cli-bootstrap/diagnostics.mjs';
+          import { resolve } from 'node:path';
+          await verifyDiagnostics(resolve('apps/cli/dist/index.js'));"
       # Portable policy, SDK and response checks run separately from the
       # POSIX operator-store cases. The DB step covers SQLite query bounds.
       - name: Shared chat HTTP policy on Windows
@@ -838,6 +845,9 @@ jobs:
           pnpm --filter relavium exec vitest run
           src/engine/tool-host/fs-macos-metadata.test.ts
           src/config/recovery-macos.test.ts
+      - name: Compiled private recording and title bootstrap
+        if: ${{ !cancelled() && steps.macos-build.outcome == 'success' }}
+        run: pnpm smoke:cli-bootstrap
 
   # Required exact-artifact controls are independent of the cached workspace build above.
   pack-cli:

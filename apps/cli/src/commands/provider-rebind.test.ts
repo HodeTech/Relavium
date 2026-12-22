@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { readFileSync } from 'node:fs';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -204,6 +205,25 @@ describe.skipIf(process.platform === 'win32')('provider rebind', () => {
     );
   });
 
+  recordingCase(
+    'records returned registry failures without copying an identity or policy',
+    async () => {
+      await run('provider.import', 'provider.toml');
+      const file = join(home, 'binding.toml');
+      savePolicy(file, policy('local'));
+      const database = join(home, '.relavium', 'history.db');
+      chmodSync(database, 0o644);
+      try {
+        await verifyRecording(['storage_failed'], async () => {
+          expect(
+            await run('provider.rebind', 'example-ai', { route: 'local', bindingPolicy: file }),
+          ).toMatchObject({ code: 1, result: { reason: 'registry_unavailable' } });
+        });
+      } finally {
+        chmodSync(database, 0o600);
+      }
+    },
+  );
   it('refuses authority writes when restored registry permissions expose history', async () => {
     await run('provider.import', 'provider.toml');
     const file = join(home, 'binding.toml');

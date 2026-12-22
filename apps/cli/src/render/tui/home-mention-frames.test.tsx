@@ -18,8 +18,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { HomeSnapshot } from '../../home/home-store.js';
 import type { EditorState } from './chat-input.js';
 import { HomeView } from './home-view.js';
-import { MENTION_HINT } from './home-pages.js';
 import type { MentionCandidate, MentionState } from './mention.js';
+
+const PLAIN_HINT = 'Up/Down select | Enter choose | Esc close';
+const COLOUR_HINT = '↑/↓ select · Enter choose · Esc close';
 
 afterEach(cleanup);
 
@@ -138,7 +140,7 @@ describe.each(SIZES)('the landing at %i×%i', (cols, rows) => {
       expect(shown[at + 1]?.trim(), 'the rule').toMatch(/^[-─]{10,}…?$/u);
       expect(shown[at + 2]?.trim(), 'the header').toBe('@ ./');
       expect(shown.length).toBeLessThanOrEqual(rows - 1);
-      expect(shown[shown.length - 1]?.trim()).toBe(MENTION_HINT);
+      expect(shown[shown.length - 1]?.trim()).toBe(color ? COLOUR_HINT : PLAIN_HINT);
       if (alternateScreen) expect(shown).toHaveLength(rows - 1);
       // a window of eight rows, its markers counting what it does not show
       const listed = shown.filter((row) => /^\s+(?:\S )?file-\d\d\.md$/u.test(row)).length;
@@ -181,7 +183,7 @@ describe.each(SIZES)('the landing at %i×%i with a long draft', (cols, rows) => 
       expect(at).toBe(promptRowOf(rest));
       expect(shown.slice(0, at)).toEqual(rest.slice(0, at));
       expect(shown.length).toBeLessThanOrEqual(rows - 1);
-      expect(shown[shown.length - 1]?.trim()).toBe(MENTION_HINT);
+      expect(shown[shown.length - 1]?.trim()).toBe(PLAIN_HINT);
       expect(shown.some((row) => row.trim() === '@ ./')).toBe(true);
       expect(
         shown.some((row) => /file-\d\d\.md$/u.test(row)),
@@ -208,7 +210,7 @@ describe.each(SIZES)('the work page at %i×%i', (cols, rows) => {
       expect(at).toBeGreaterThan(0);
       expect(shown.length).toBeLessThanOrEqual(rows - 1);
       expect(shown[at + 1]?.trim(), 'the rule under the docked prompt').toMatch(/^[-─]{10,}…?$/u);
-      expect(shown[at + 2]?.trim()).toBe(MENTION_HINT);
+      expect(shown[at + 2]?.trim()).toBe(color ? COLOUR_HINT : PLAIN_HINT);
       const header = shown.findIndex((row) => row.trim() === '@ ./');
       expect(header, 'the header is above the prompt').toBeGreaterThan(0);
       expect(header).toBeLessThan(at);

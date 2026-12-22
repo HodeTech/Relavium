@@ -27,6 +27,14 @@
  * so it shares this window).
  */
 
+import {
+  type TurnFailureObserver,
+  observeDispatchResult,
+  observeLateReceipt,
+  observeDispatchError,
+  providerFailures,
+} from './turn-failure.js';
+import { activeWorkflowTools } from '../tools/adaptive-workflow.js';
 import { isNotesTool } from '../notes/tools.js';
 import { isPrivateContextTool } from '../skills/tools.js';
 
@@ -41,7 +49,9 @@ import type {
   StopReason,
   SessionAskRecord,
   SessionToolHistoryEntry,
+  SessionTurnCompletedEvent,
   UsageDisposition,
+  WorkflowAttemptEvidence,
 } from '@relavium/shared';
 import {
   CostTracker,
@@ -67,6 +77,7 @@ import {
   type LlmMessage,
   type LlmProvider,
   type LlmRequest,
+  type LlmRequestEvidence,
   type LlmRequestConstruction,
   type MediaUnitsEstimate,
   type PricingOverlay,
@@ -85,7 +96,10 @@ import {
   CHAT_LIMITS,
   looksLikeContextOverflow,
   RelaviumError,
+  STOP_REASONS,
   SCOPED_REFUSAL_NOTICE,
+  NO_CHARGE_REFUSAL_NOTICE,
+  NO_CHARGE_UNCONFIRMED,
   PROVIDER_KEY_REJECTED,
   providerRequestNotice,
   responseProtocolNotice,
@@ -100,10 +114,12 @@ import {
   ToolArgsInvalidError,
   ToolCancelledError,
   ToolCommandStoppedError,
+  ToolChoicePausedError,
   ToolDeniedByUserError,
   ToolDispatchError,
   ToolPolicyError,
 } from '../tools/errors.js';
+import { observeRepeatedWriteDenial, takeWriteOutcome } from '../tools/registry.js';
 import type {
   ToolCallPart,
   ToolDispatchContext,
@@ -122,9 +138,11 @@ import { LedgerDurabilityError, type TurnMoneyPort } from './money-durability.js
 import type { AuthoredSystemPrompt } from './authored-system-prompt.js';
 import type { NodeStreamEvent } from './node-executor.js';
 import {
+  boundedExplanation,
   denialResultText,
   REPEATED_DENIAL_TEXT,
   SEARCH_LIMIT_TEXT,
+  SEARCH_STOPPED_TEXT,
   PAGE_LIMIT_TEXT,
 } from './denial-text.js';
 import { sessionJsonBytes } from './session-json-bytes.js';
@@ -283,6 +301,16 @@ export type ChainCapabilities = Pick<
 
 /** Everything one agent turn needs, with optional ownership for durable route spending. */
 export interface AgentTurnParams {
+  /** Optional closed incident facts (ADR-0234). No effect on turn settlement. */
+  readonly onTurnFailure?: TurnFailureObserver;
+  readonly adaptiveAttempt?: import('../tools/adaptive-workflow.js').AdaptiveAttemptGuard;
+  /** Session-only recipient gate. The binding can tighten after a tool call. */
+  readonly evidence?: {
+    readonly protected: boolean;
+    verifySources?(signal: AbortSignalLike): Promise<boolean> | undefined;
+    check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>): boolean;
+    invoked?(effort: LlmRequest['reasoningEffort'], model: string, provider: string): void;
+  };
   readonly scopedSpendOwner?: NonNullable<FallbackChainOptions['scopedSpendOwner']>;
   /**
    * Authored system text ONLY — and since [ADR-0081](../../../../docs/decisions/0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md)
@@ -297,6 +325,8 @@ export interface AgentTurnParams {
   readonly messages: readonly LlmMessage[];
   /** LLM-visible tool defs for the request (already normalized + narrowed to the node's grant). */
   readonly tools?: readonly LlmToolDef[];
+  /** Re-project the command description from the effective list before measuring each round. */
+  readonly describeCommand?: (offered: readonly string[]) => string;
   /** Recheck host-owned visibility for provider requests made after the first tool round. */
   readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
   /** Required before handing off a Web call or its result, including rejected calls. */
@@ -333,6 +363,7 @@ export interface AgentTurnParams {
   readonly cache?: { readonly enabled: true };
   /** Content-free observation of the actual, selected provider request. */
   readonly onRequestInvoked?: (info: {
+    readonly offered: readonly string[];
     readonly totalTokens: number;
     readonly cacheEnabled: boolean;
   }) => undefined;
@@ -383,6 +414,8 @@ export interface AgentTurnParams {
    * trace (ADR-0140 §4). Optional; a hook that throws is ignored — it is observation, and never fails a dispatch.
    */
   readonly onToolStart?: (toolId: string) => void;
+  /** Only the workflow runner has a durable per-node tool trace. */
+  readonly workflowTrace?: true;
   /** Cooperative cancellation — threaded into every seam call (via the request) and tool dispatch. */
   readonly signal: AbortSignalLike;
   /** The shared tool registry (1.T) and the dispatch context for this node (the core adds `signal`). */
@@ -547,6 +580,7 @@ function isRecoverableToolError(err: ToolDispatchError, limits: AgentTurnLimits)
  * one host line that names the limit and why a command that never exits cannot run here.
  */
 function commandStoppedText(err: ToolCommandStoppedError): string {
+  if (err.offline) return '[host: ' + err.message + ']';
   const note =
     err.code === 'timed_out'
       ? `[host: the command did not finish within ${String(err.limitSeconds ?? 0)} s and was stopped. A command that never exits (a server, a watch mode) cannot run here.]`
@@ -556,9 +590,30 @@ function commandStoppedText(err: ToolCommandStoppedError): string {
   return err.output === '' ? note : `${err.output}\n${note}`;
 }
 
+/** Shared with the session projection. Never forward a host or provider
+ * exception's own text when authorization fails during an attempt. */
+export const EVIDENCE_UNAVAILABLE =
+  'Evidence unavailable for this recipient. Review the selected model and permissions.';
+const WORKFLOW_UNAVAILABLE = 'Workflow permissions or attempt limits changed. Review Activity.';
+
+/** Only a host veto before dispatch can take this path. A mode denial from
+ * the registry must still pass every network review check. */
+class BatchRefusal extends ToolDeniedByUserError {
+  constructor(tool: string, guidance: string) {
+    super(tool, 'user_rejected', 'Tool batch refused before dispatch.', {
+      denialClass: 'mode',
+      explanation: guidance,
+    });
+  }
+}
+
 /** The fixed model-facing text for a refusal that returns to the model (ADR-0117 §2–§3). */
 function deniedResultText(err: ToolDeniedByUserError): string {
   if (err.repeated) return REPEATED_DENIAL_TEXT;
+  if (err.isolationBlocked === 'inspection')
+    return 'Command did not start. The program or working directory could not be verified. Check the installation and directory before trying again.';
+  if (err.isolationBlocked)
+    return 'Command isolation prevented this launch. Do not retry or change approval modes. Continue without the command or let the user review /settings safeguards.';
   return denialResultText(err.denialClass, err.explanation, err.steer, err.unattendedStop);
 }
 
@@ -863,12 +918,36 @@ async function streamOneTurn(
   return { content: chain.orderedAssistantParts(accumulatorToContent(acc)), stopReason };
 }
 
+/** Only an observed terminal owns a stop reason and effective controls. Never infer
+ * either from the planned request, an earlier tool round or a provider diagnostic. */
+function observeTerminal(
+  usage: TurnUsageAccumulator,
+  terminal: {
+    readonly stopReason: StopReason;
+    readonly requestEvidence?: LlmRequestEvidence | undefined;
+  },
+): void {
+  usage.response = {
+    stage: 'generation',
+    send: 'received',
+    ...(STOP_REASONS.includes(terminal.stopReason)
+      ? { stopReason: terminal.stopReason }
+      : { delivery: 'malformed' }),
+    ...(terminal.requestEvidence === undefined
+      ? {}
+      : { requestEvidence: terminal.requestEvidence }),
+  };
+}
+
 function observeStreamChunk(chunk: StreamChunk, usage: TurnUsageAccumulator): void {
   // An error alone may be a local pre-egress refusal. Every other actual provider chunk proves
   // engagement before a host readiness/sink fault can prevent the chain's AttemptRecord.
   if (chunk.type !== 'error') {
     usage.engaged = true;
     usage.contentReceived = true;
+    if (chunk.type === 'stop') observeTerminal(usage, chunk);
+    else if (usage.response.send !== 'received')
+      usage.response = { stage: 'generation', send: 'received' };
   }
   if (
     chunk.type === 'stop' &&
@@ -914,7 +993,7 @@ export class CatalogDraftError extends AgentTurnError {
 function catalogDraftRouteError(error: LlmError): CatalogDraftError {
   const code = codeForLlmError(error);
   const uncertainty = scopedChargeUncertainty(error);
-  const chargeUnconfirmed = uncertainty !== undefined;
+  const chargeUnconfirmed = uncertainty !== undefined && !uncertainty.noCharge;
   const status = uncertainty?.refusalStatus ?? error.status;
   if (error.code === CATALOG_DRAFT_CHANGED_CODE)
     return new CatalogDraftError(code, CATALOG_DRAFT_CHANGED, 'connection_changed');
@@ -1025,6 +1104,7 @@ async function generateOneTurn(
 ): Promise<{ content: ContentPart[]; stopReason: StopReason }> {
   try {
     const result = await chain.generate(request);
+    observeTerminal(usage, result);
     return { content: result.content, stopReason: result.stopReason };
   } catch (err) {
     // A successful provider call can be followed by a host/money observer throwing this same class.
@@ -1042,6 +1122,37 @@ async function generateOneTurn(
   }
 }
 
+// Display-only facts. Neither provider text nor a matching error code can
+// establish that the local quote or reservation refused this chat turn.
+const ROUTE_STOPS = new Map([
+  ['route_credit_cap', 'The native credit limit blocked this model route.'],
+  ['route_session_usd_cap', 'The chat USD limit blocked this model route.'],
+  ['route_price_changed', 'The model route price changed.'],
+  ['route_admission_limit', 'The model route could not admit this request.'],
+  ['route_request_limit', 'The request exceeds the approved route limit.'],
+]);
+const CHARGE_HELD = 'The model route charge remains unconfirmed.';
+const RESERVED_NOTICES = new Set([
+  ...ROUTE_STOPS.values(),
+  CHARGE_HELD,
+  NO_CHARGE_UNCONFIRMED,
+  ...Object.values(NO_CHARGE_REFUSAL_NOTICE),
+  ...Object.values(SCOPED_REFUSAL_NOTICE),
+]);
+
+function rootRouteNotice(params: AgentTurnParams, error: LlmError): string | undefined {
+  const owner = params.scopedSpendOwner;
+  // A multi-provider plan can omit chatTurn. It governs privileges, never diagnosis.
+  if (owner?.kind !== 'session' || owner.inlineSessionId !== undefined || !params.sessionToolCallId)
+    return undefined;
+  if (scopedChargeUncertainty(error)) return CHARGE_HELD;
+  if (error.cause === owner && error.code !== undefined) {
+    const notice = ROUTE_STOPS.get(error.code);
+    if (notice !== undefined) return notice;
+  }
+  return undefined;
+}
+
 /** Map a chain failure — a streamed `error` chunk or a thrown `generate()` error — into the turn taxonomy. */
 function throwMappedChainError(
   error: LlmError,
@@ -1051,6 +1162,13 @@ function throwMappedChainError(
   model: string,
   request: LlmRequest,
 ): never {
+  // Credential admission and the dispatch hold deliberately erase thrown
+  // diagnostics. Only a local, unsent attempt can restore a fixed refusal.
+  // A failed refresh must not replace a provider's actual 401.
+  if (usage.localRefusal && !usage.modelRequestInvoked && error.kind !== 'cancelled') {
+    throwIfAborted(params.signal);
+    throw usage.localRefusal;
+  }
   // Preserve host/money identities without letting hostile prototype or diagnostic access replace them.
   // Shared commitment/realised barriers retain the failing writer's node, rather than this observer's node.
   const cause = error.cause;
@@ -1128,8 +1246,19 @@ function throwMappedChainError(
     if (error.kind !== 'cancelled') throw withheld;
   }
   const code = codeForLlmError(error);
+  if (error.kind === 'timeout') usage.response.cause = 'deadline';
+  else if (
+    error.code === 'route_admission_limit' ||
+    error.code === 'route_request_limit' ||
+    error.code === 'route_usage_limit'
+  )
+    usage.response.cause = error.code;
+  if (code === 'content_filter') usage.response.delivery = 'refused';
+  if (error.kind === 'protocol' || error.code === 'protocol_invalid')
+    usage.response.delivery = 'malformed';
   const privateRequest =
     params.privateContext === true ||
+    params.evidence?.protected === true ||
     request.messages.some(({ content }) =>
       content.some(
         (part) =>
@@ -1139,9 +1268,19 @@ function throwMappedChainError(
       ),
     );
   let message = error.message;
-  const declined = scopedChargeUncertainty(error)?.refusalStatus;
-  if (declined !== undefined) {
+  const uncertainty = scopedChargeUncertainty(error);
+  const declined = uncertainty?.refusalStatus;
+  const routeNotice = code === 'validation' ? rootRouteNotice(params, error) : undefined;
+  if (uncertainty?.noCharge) {
+    message = declined === undefined ? NO_CHARGE_UNCONFIRMED : NO_CHARGE_REFUSAL_NOTICE[declined];
+  } else if (declined !== undefined) {
     message = SCOPED_REFUSAL_NOTICE[declined];
+  } else if (routeNotice !== undefined) {
+    message = routeNotice;
+  } else if (RESERVED_NOTICES.has(message)) {
+    // A provider message cannot establish local pricing or admission, even
+    // when its error class would normally allow the text through.
+    message = 'The model provider could not complete this request.';
   } else if (code === 'provider_rate_limit') {
     if (error.code === 'outcome_unknown')
       message =
@@ -1486,7 +1625,10 @@ function sessionToolHistoryEntry(
   outcome: SessionToolHistoryEntry['result']['outcome'] = result.isError === true ? 'error' : 'ok',
   ask?: SessionAskRecord,
 ): SessionToolHistoryEntry {
-  const privatePayload = isPrivateContextTool(resolvedName) || isChatWebTool(params, resolvedName);
+  const privatePayload =
+    (resolvedName === 'run_workflow' && !!params.dispatchContext.adaptive) ||
+    isPrivateContextTool(resolvedName) ||
+    isChatWebTool(params, resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
     call: {
       type: 'tool_call',
@@ -1517,9 +1659,9 @@ function sessionToolHistoryEntry(
   return parsed.data;
 }
 
-/** ADR-0225: only the host's explicit local counter can return this fixed result.
+/** ADR-0225/0260: only an explicit local stop before review returns fixed feedback.
  * No argument, target state or host-supplied explanation enters the feedback. */
-function webLimitFeedback(
+function webStopFeedback(
   err: ToolDeniedByUserError,
   toolId: string,
   params: AgentTurnParams,
@@ -1532,13 +1674,13 @@ function webLimitFeedback(
     return undefined;
   if (err.networkStop === 'page_limit' && toolId === 'http_request') return PAGE_LIMIT_TEXT;
   if (
-    err.networkStop === 'search_limit' &&
+    (err.networkStop === 'search_limit' || err.networkStop === 'search_stopped') &&
     (toolId === 'web_search' ||
       (toolId !== 'http_request' &&
         params.networkTool?.(toolId) &&
         params.isGuidedSearch?.(toolId)))
   )
-    return SEARCH_LIMIT_TEXT;
+    return err.networkStop === 'search_stopped' ? SEARCH_STOPPED_TEXT : SEARCH_LIMIT_TEXT;
   return undefined;
 }
 
@@ -1590,7 +1732,7 @@ function toolFailureMessage(
   attemptNumber: number,
   /** The measured span of a dispatch that RAN and threw; `undefined` for a refusal or when nothing was measured. */
   durationMs: number | undefined,
-): { message: LlmMessage; withholdArguments: boolean } {
+): { message: LlmMessage; withholdArguments: boolean; outcome: 'denied' | 'error' } {
   // No registry outcome ⇒ no sanitized payload (resolve / grant / policy / args rejected before dispatch).
   // Announce the attempted call with a REDACTED (empty) input — never the raw model args — then classify.
   // `toolId` is the id the failure is attributed to: a registered tool's, or the fixed `unknown_tool` — never the
@@ -1605,7 +1747,10 @@ function toolFailureMessage(
   });
   const managedCommandAttention =
     err instanceof ToolCommandStoppedError && err.needsManagedAttention
-      ? { ...(err.managedProgress === undefined ? {} : { progress: err.managedProgress }) }
+      ? {
+          ...(err.offline ? { offline: err.offline } : {}),
+          ...(err.managedProgress === undefined ? {} : { progress: err.managedProgress }),
+        }
       : err instanceof ToolCancelledError
         ? err.managedCommandAttention
         : undefined;
@@ -1625,7 +1770,7 @@ function toolFailureMessage(
     // free-form error message; every other recoverable failure keeps its own reason-only message.
     const feedback =
       err instanceof ToolDeniedByUserError && toolId === call.name
-        ? webLimitFeedback(err, toolId, params)
+        ? webStopFeedback(err, toolId, params)
         : err instanceof ToolArgsInvalidError &&
             params.networkRecipientsCurrent &&
             toolId === 'web_search' &&
@@ -1634,14 +1779,16 @@ function toolFailureMessage(
             err.fields[0] === 'maxResults'
           ? 'Invalid result count. No search was sent. Omit maxResults.'
           : undefined;
+    const paused = err instanceof ToolChoicePausedError || err instanceof BatchRefusal;
     if (feedback && !currentRecipients(params)) {
       throwIfAborted(params.signal);
       throw handoffError(completedNetworkRequest);
     }
     // A malformed Web call may have failed before disclosure. Only a reviewed
-    // user refusal may continue with the original arguments. A local limit
+    // user refusal may continue with the original arguments. A local stop
     // returns a fixed result paired with an empty argument object.
     if (
+      !paused &&
       feedback === undefined &&
       ((err instanceof ToolDeniedByUserError && err.networkStop !== undefined) ||
         (params.networkRecipientsCurrent &&
@@ -1658,6 +1805,7 @@ function toolFailureMessage(
         false,
       );
     const text =
+      (err instanceof BatchRefusal ? boundedExplanation(err.explanation) : undefined) ??
       feedback ??
       (isPrivateContextTool(toolId)
         ? isNotesTool(toolId)
@@ -1683,7 +1831,10 @@ function toolFailureMessage(
         role: 'tool',
         content: [{ type: 'tool_result', toolCallId: call.id, result: text, isError: true }],
       },
-      withholdArguments: feedback !== undefined,
+      withholdArguments: paused || feedback !== undefined,
+      // Only a local Web stop or a rejected result count can supply this feedback.
+      // An error receipt could also mean a server responded and restricts a resumed chat.
+      outcome: err.code === 'tool_denied' || feedback !== undefined ? 'denied' : 'error',
     };
   }
   const { code, retryable } =
@@ -1713,9 +1864,13 @@ function toolFailureMessage(
  * same excess arrives as a `ZodError` on `MEDIA_MESSAGE_CAPS` — the seam's message, about the seam's limit,
  * after the work is done.
  */
-function assertAttachmentBudget(pending: readonly PendingAttachment[]): void {
+function assertAttachmentBudget(
+  pending: readonly PendingAttachment[],
+  usage: ToolObservations,
+): void {
   const count = pending.reduce((n, e) => n + unwrapUntrusted(e.media).length, 0);
   if (count > ADMISSION_CEILINGS.mediaAttachmentsPerResponse) {
+    usage.response.cause = 'tool_limit';
     throw new AgentTurnError(
       'turn_limit',
       `the response's tool calls produced ${count} media attachments, over the limit of ${ADMISSION_CEILINGS.mediaAttachmentsPerResponse}`,
@@ -1860,10 +2015,11 @@ async function dispatchToolCalls(
   slotBase: number,
   history: SessionToolHistoryEntry[],
   /** Invocations the user already declined this turn (ADR-0117 §3) — a repeat is refused without prompting. */
-  denied: Set<string>,
+  denied: Map<string, boolean>,
   previouslyStopped: number,
-  usage: Pick<TurnUsageAccumulator, 'completedNetworkRequest'>,
+  usage: ToolObservations,
 ): Promise<{
+  refusal: ToolStop['refusal'];
   messages: LlmMessage[];
   withheld: ReadonlySet<ToolCallPart>;
   correctable: boolean;
@@ -1882,6 +2038,7 @@ async function dispatchToolCalls(
   // Not a concurrency limit, despite an earlier draft of the ADR calling it one — the loop below is strictly
   // sequential, one `await` per call, because each takes the next effect-journal slot.
   if (toolCalls.length > ADMISSION_CEILINGS.toolCallsPerResponse) {
+    usage.response.cause = 'response_call_limit';
     throw new AgentTurnError(
       'turn_limit',
       `the model requested ${toolCalls.length} tool calls in one response, its limit of ${ADMISSION_CEILINGS.toolCallsPerResponse}`,
@@ -1906,7 +2063,18 @@ async function dispatchToolCalls(
   // INDEXED, and the index is the effect slot (ADR-0080). One model response can contain several tool calls,
   // so the correlation alone cannot tell two effects of one turn apart — the second legitimate effect would
   // collide with the first on the journal's UNIQUE identity. The provider's return order is the ordinal.
+  let refusal: ToolStop['refusal'];
+  let batchRefusal: string | undefined;
+  let batchCheckFailed = false;
+  try {
+    batchRefusal = params.dispatchContext.checkToolBatch?.(toolCalls);
+  } catch {
+    // No host diagnostic or partial batch may escape a failed preflight.
+    batchCheckFailed = true;
+    batchRefusal = 'Tool access could not be verified. Continue without these tools.';
+  }
   for (const [slot, call] of toolCalls.entries()) {
+    refusal = undefined;
     throwIfAborted(params.signal);
     const id = params.sessionToolCallId?.(slotBase + slot);
     let outcome: ToolDispatchOutcome;
@@ -1915,8 +2083,25 @@ async function dispatchToolCalls(
     // is cut is on the node's trace; the events below come later (and a fatal failure emits no result at all).
     announceToolStart(params, call);
     try {
+      if (batchRefusal !== undefined) {
+        if (
+          !batchCheckFailed &&
+          (call.name === 'write_file' ||
+            call.name === 'edit_file' ||
+            call.name === 'author_workflow') &&
+          params.dispatchContext.grantedToolIds.has(call.name) &&
+          params.registry.has(call.name) &&
+          !call.providerExecuted
+        )
+          refusal = 'mode';
+        throw new BatchRefusal(call.name, batchRefusal);
+      }
       const repeatKey = invocationKey(call);
       if (repeatKey !== undefined && denied.has(repeatKey)) {
+        if (denied.get(repeatKey)) {
+          refusal = 'declined';
+          if (id !== undefined) observeRepeatedWriteDenial(params.dispatchContext, id, call.name);
+        }
         throw new ToolDeniedByUserError(
           call.name,
           'user_rejected',
@@ -1927,23 +2112,35 @@ async function dispatchToolCalls(
       // The span the node's `toolActivity` records for this call: the registry's whole dispatch. Both events below
       // are emitted AFTER it returns, so no clock read at emit time could see it.
       dispatchStartedAtMs = readElapsedMs(params);
-      outcome = await params.registry.dispatch(call, {
-        ...params.dispatchContext,
-        ...(params.networkRecipientsCurrent
-          ? { networkRecipientsCurrent: () => currentRecipients(params) }
-          : {}),
-        // Prepared/standalone context data cannot grant execution-local lifetime authority.
-        hostCallOptions:
-          params.retainWork === undefined
-            ? undefined
-            : { retainWork: retainToolHostWork(params.retainWork) },
-        effectSlot: slotBase + slot,
-        ...(id === undefined
-          ? {}
-          : { effectAttempt: { providerAttempt: attemptNumber, toolCallId: id } }),
-        signal: params.signal,
-      });
+      const effectAttempt =
+        id === undefined ? undefined : { providerAttempt: attemptNumber, toolCallId: id };
+      try {
+        outcome = await params.registry.dispatch(call, {
+          ...params.dispatchContext,
+          ...(params.networkRecipientsCurrent
+            ? { networkRecipientsCurrent: () => currentRecipients(params) }
+            : {}),
+          // Prepared/standalone context data cannot grant execution-local lifetime authority.
+          hostCallOptions:
+            params.retainWork === undefined
+              ? undefined
+              : { retainWork: retainToolHostWork(params.retainWork) },
+          effectSlot: slotBase + slot,
+          ...(effectAttempt === undefined ? {} : { effectAttempt }),
+          signal: params.signal,
+        });
+      } finally {
+        // Observe the exact dispatch before history, host callbacks or cancellation can fail.
+        if (effectAttempt) {
+          const fact = takeWriteOutcome(effectAttempt);
+          if (fact === 'written' || fact === 'uncertain') {
+            usage.toolStop ??= {};
+            usage.toolStop[fact] = true;
+          } else refusal = fact;
+        }
+      }
     } catch (err) {
+      if (params.onTurnFailure) observeDispatchError(params.onTurnFailure, err);
       const hostFailure = toolHostEntryFailure(err);
       if (hostFailure !== undefined) throw hostFailure.error;
       // A dispatch that ran and threw is measured on the same clock as a successful one, read FIRST so the span does not
@@ -1959,13 +2156,13 @@ async function dispatchToolCalls(
         !err.repeated
       ) {
         const refusedKey = invocationKey(call);
-        if (refusedKey !== undefined) denied.add(refusedKey);
+        if (refusedKey !== undefined) denied.set(refusedKey, refusal === 'declined');
       }
       const name = attributedToolId(err, call, params.registry);
       // Either a model-correctable result to feed back, or a classified throw — see `toolFailureMessage`.
-      let failure: LlmMessage;
+      let failure: ReturnType<typeof toolFailureMessage>;
       try {
-        const refusal = toolFailureMessage(
+        failure = toolFailureMessage(
           usage.completedNetworkRequest === true,
           err,
           call,
@@ -1975,9 +2172,12 @@ async function dispatchToolCalls(
           attemptNumber,
           failedDurationMs,
         );
-        failure = refusal.message;
-        if (refusal.withholdArguments) withheld.add(call);
+        if (failure.withholdArguments) withheld.add(call);
       } catch (fatal) {
+        if (refusal !== undefined) {
+          usage.toolStop ??= {};
+          usage.toolStop.refusal = refusal;
+        }
         // ADR-0119: a fatal tool failure ends the turn, but the call DID dispatch. Record it before the throw so a
         // retained interrupted turn lists it — `cancelled` ("execution state unknown") for a call in flight when the
         // turn was aborted, `denied` for a fatal refusal, `error` otherwise. Calls the model asked for that never
@@ -2005,41 +2205,39 @@ async function dispatchToolCalls(
         }
         throw fatal;
       }
-      const part = failure.content.find((entry) => entry.type === 'tool_result');
+      const part = failure.message.content.find((entry) => entry.type === 'tool_result');
       if (id !== undefined && part?.type === 'tool_result') {
         const recordedPart = part;
         recordDispatchedCallOrThrow(history, () =>
-          sessionToolHistoryEntry(
-            params,
-            id,
-            name,
-            call,
-            recordedPart,
-            [],
-            err instanceof ToolDispatchError && err.code === 'tool_denied' ? 'denied' : 'error',
-          ),
+          sessionToolHistoryEntry(params, id, name, call, recordedPart, [], failure.outcome),
         );
       }
-      results.push(failure);
+      results.push(failure.message);
       correctable = true;
       if (err instanceof ToolCommandStoppedError) {
         stopped += 1;
-        if (previouslyStopped + stopped > STOPPED_CALLS_PER_TURN)
+        if (previouslyStopped + stopped > STOPPED_CALLS_PER_TURN) {
+          usage.response.cause = 'tool_limit';
+          usage.toolStop ??= {};
+          usage.toolStop.limit = 'stopped_commands';
           throw new AgentTurnError(
             'tool_failed',
             `agent had more than ${STOPPED_CALLS_PER_TURN} commands stopped in one turn`,
             false,
           );
+        }
       } else otherFailures += 1;
       continue;
     }
     succeeded += 1;
-    if (
+    const completedNetwork = Boolean(
       !outcome.replayed &&
       params.networkRecipientsCurrent &&
-      isChatWebTool(params, outcome.events.call.toolId)
-    )
-      usage.completedNetworkRequest = true;
+      isChatWebTool(params, outcome.events.call.toolId),
+    );
+    if (completedNetwork) usage.completedNetworkRequest = true;
+    if (params.onTurnFailure)
+      observeDispatchResult(params.onTurnFailure, outcome, completedNetwork);
     const durationMs = measuredDurationMs(dispatchStartedAtMs, readElapsedMs(params));
     // ADR-0119: the call has run, so it is recorded BEFORE any event is emitted. A sink that throws on the events
     // below must not leave an executed call out of a retained turn's history, which would tell the next request that
@@ -2087,18 +2285,23 @@ async function dispatchToolCalls(
       toolId: outcome.events.result.toolId,
       success: outcome.events.result.success,
       outputSummary: outcome.events.result.outputSummary,
+      ...(params.workflowTrace &&
+      outcome.events.result.offlineExit !== undefined &&
+      !outcome.replayed
+        ? { offlineExit: outcome.events.result.offlineExit }
+        : {}),
       ...(durationMs === undefined ? {} : { durationMs }),
       attemptNumber,
     });
   }
   // ONE synthesized message for the whole response, after every tool result — never interleaved between
   // them. A turn that threw above never reaches here, so a failed dispatch delivers no media either.
-  assertAttachmentBudget(pending);
+  assertAttachmentBudget(pending, usage);
   const attachment = synthesizedMediaMessage(pending);
   if (attachment !== undefined) {
     results.push(attachment);
   }
-  return { messages: results, withheld, correctable, succeeded, otherFailures, stopped };
+  return { refusal, messages: results, withheld, correctable, succeeded, otherFailures, stopped };
 }
 
 /**
@@ -2148,7 +2351,10 @@ function unfinishedToolHistoryEntry(
   call: ToolCallPart,
   outcome: SessionToolHistoryEntry['result']['outcome'],
 ): SessionToolHistoryEntry {
-  const privatePayload = isPrivateContextTool(resolvedName) || isChatWebTool(params, resolvedName);
+  const privatePayload =
+    (resolvedName === 'run_workflow' && !!params.dispatchContext.adaptive) ||
+    isPrivateContextTool(resolvedName) ||
+    isChatWebTool(params, resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
     call: {
       type: 'tool_call',
@@ -2234,6 +2440,7 @@ async function resolveRoundLimit(
   rounds: number,
   hardLimit: number | undefined,
   interval: number | undefined,
+  response: WorkflowAttemptEvidence,
 ): Promise<number> {
   const hook = params.limits.onToolRoundLimit;
   if (
@@ -2242,6 +2449,7 @@ async function resolveRoundLimit(
     interval < 1 ||
     (hardLimit !== undefined && rounds >= hardLimit)
   ) {
+    response.cause = 'round_limit';
     throw new AgentTurnError(
       'turn_limit',
       `agent exceeded the ${String(rounds)}-round tool-call limit`,
@@ -2252,6 +2460,7 @@ async function resolveRoundLimit(
   const grant = hardLimit === undefined ? interval : Math.min(interval, hardLimit - rounds);
   const decision = await askToContinue(hook, { rounds, interval: grant }, params.signal);
   if (decision !== 'continue') {
+    response.cause = 'round_limit';
     throw new AgentTurnError(
       'turn_limit',
       `the turn was stopped at a checkpoint after ${String(rounds)} tool rounds`,
@@ -2312,11 +2521,12 @@ async function dispatchToolUseTurn(
    */
   slotBase: number,
   history: SessionToolHistoryEntry[],
-  denied: Set<string>,
-  usage: Pick<TurnUsageAccumulator, 'completedNetworkRequest'>,
+  denied: Map<string, boolean>,
+  usage: ToolObservations,
 ): Promise<{ budget: CorrectionBudget; slotBase: number }> {
   const toolCalls = turnContent.filter((p): p is ToolCallPart => p.type === 'tool_call');
   if (toolCalls.length === 0) {
+    usage.response.delivery = 'malformed';
     // A `tool_use` stop with no tool-call parts is a provider protocol anomaly — re-looping would burn up
     // to `maxToolTurns` paid egress calls with no progress, so fail loudly instead.
     throw new AgentTurnError(
@@ -2363,9 +2573,27 @@ async function dispatchToolUseTurn(
     // are free, the third counts (ADR-0174 §3.6). They do not reset the count either, since nothing ran to a result.
     const stopOnly = dispatched.otherFailures === 0;
     if (!stopOnly || stoppedRounds > STOPPED_ROUNDS_EXEMPT) next += 1;
-    if (next > params.limits.maxToolCorrections) throw exhausted();
+    if (next > params.limits.maxToolCorrections) {
+      const failCorrection = (): never => {
+        usage.response.stage = 'correction';
+        usage.response.cause = 'correction_limit';
+        usage.toolStop = {
+          ...usage.toolStop,
+          limit:
+            params.limits.maxToolCorrections === 0 ? 'corrections_disabled' : 'correction_limit',
+          ...(dispatched.refusal === undefined ? {} : { refusal: dispatched.refusal }),
+        };
+        throw exhausted();
+      };
+      failCorrection();
+    }
   }
-  if (stoppedRounds > STOPPED_ROUNDS_EXEMPT + params.limits.maxToolCorrections) throw exhausted();
+  if (stoppedRounds > STOPPED_ROUNDS_EXEMPT + params.limits.maxToolCorrections) {
+    usage.response.cause = 'tool_limit';
+    usage.toolStop ??= {};
+    usage.toolStop.limit = 'stopped_commands';
+    throw exhausted();
+  }
   // Pair by part identity, never by a provider ID that another round can reuse.
   // Preserve reasoning, order and per-call continuation tokens (ADR-0039/0090).
   const content =
@@ -2384,11 +2612,17 @@ async function dispatchToolUseTurn(
 
 /** Internal outcome carrier; the public turn API still rethrows the exact original failure. */
 export type CapturedAgentTurnOutcome =
-  | { readonly kind: 'succeeded'; readonly result: AgentTurnResult }
+  | {
+      readonly kind: 'succeeded';
+      readonly result: AgentTurnResult;
+      readonly written?: true;
+      readonly evidence: WorkflowAttemptEvidence;
+    }
   | {
       readonly kind: 'failed';
       readonly error: unknown;
       readonly failureOrigin: 'observer' | 'turn';
+      readonly evidence: WorkflowAttemptEvidence;
       readonly deliveryUncertain?: true;
       readonly overflowEntry?: FallbackPlanEntry;
       readonly engaged: boolean;
@@ -2400,6 +2634,7 @@ export type CapturedAgentTurnOutcome =
        * (ADR-0119). The session does not retain such a turn.
        */
       readonly toolHistoryUncertain?: true;
+      readonly toolStop?: ToolStop;
       /** `true` when the provider returned at least one non-error chunk: it accepted the request (ADR-0119). */
       readonly contentReceived?: true;
     };
@@ -2470,7 +2705,12 @@ export async function captureAgentTurnOutcome(
   params: AgentTurnParams,
 ): Promise<CapturedAgentTurnOutcome> {
   const readScope = Object.freeze({});
-  const acc: TurnUsageAccumulator = { input: 0, output: 0, engaged: false };
+  const acc: TurnUsageAccumulator = {
+    input: 0,
+    output: 0,
+    engaged: false,
+    response: { stage: 'admission', send: 'not-invoked' },
+  };
   const supplied = Object.freeze({ ...params });
   const suppliedCapabilities = Object.freeze({ ...supplied.chainCapabilities });
   const suppliedClock = suppliedCapabilities.now;
@@ -2574,7 +2814,12 @@ export async function captureAgentTurnOutcome(
     coverageAttached = attached === capabilities.length;
     const result = await driveAgentTurn(params, acc, yieldToHost);
     if (coverageAttached) await params.money?.join();
-    return { kind: 'succeeded', result };
+    return {
+      kind: 'succeeded',
+      result,
+      evidence: { ...acc.response, usageCoverage: result.usageCoverage },
+      ...(acc.toolStop?.written ? { written: true as const } : {}),
+    };
   } catch (error) {
     const settledError: unknown = error;
     if (coverageAttached) {
@@ -2599,6 +2844,14 @@ export async function captureAgentTurnOutcome(
     return {
       kind: 'failed',
       error: settledError,
+      evidence: {
+        ...acc.response,
+        usageCoverage: {
+          unverified: acc.observerFailure !== undefined || acc.attemptFailure !== undefined,
+          pendingInvocations: 0,
+          unknownCalls: acc.unknownCalls ?? 0,
+        },
+      },
       ...(overflowEntry === undefined ? {} : { overflowEntry }),
       failureOrigin:
         acc.observerFailure !== undefined && Object.is(acc.observerFailure.error, settledError)
@@ -2607,6 +2860,7 @@ export async function captureAgentTurnOutcome(
       engaged: acc.engaged,
       ...(acc.deliveryUncertain === true ? { deliveryUncertain: true } : {}),
       usage: knownUsage,
+      ...(acc.toolStop === undefined ? {} : { toolStop: acc.toolStop }),
       ...(acc.toolHistory === undefined ? {} : { toolHistory: [...acc.toolHistory] }),
       ...(acc.toolHistory !== undefined && uncertainHistories.has(acc.toolHistory)
         ? { toolHistoryUncertain: true as const }
@@ -2667,8 +2921,16 @@ function attachPublicTurnAccounting(
   }
 }
 
+type ToolStop = NonNullable<SessionTurnCompletedEvent['toolStop']>;
+type ToolObservations = Pick<
+  TurnUsageAccumulator,
+  'completedNetworkRequest' | 'toolStop' | 'response'
+>;
+
 /** The one canonical per-turn accounting accumulator, independent of failure classification. */
 interface TurnUsageAccumulator {
+  response: WorkflowAttemptEvidence;
+  toolStop?: ToolStop;
   deliveryUncertain?: true;
   unknownCalls?: number;
   input: number;
@@ -2690,6 +2952,7 @@ interface TurnUsageAccumulator {
   /** Turn-local display fact. Contains no call IDs or network content. */
   completedNetworkRequest?: true;
   withheldNetwork?: AgentTurnError;
+  localRefusal?: AgentTurnError;
   modelRequestInvoked?: boolean;
   /** Exact failed official provider attempt, independent of earlier engagement in this turn. */
   overflowAttempt?: {
@@ -2828,14 +3091,22 @@ async function driveAgentTurn(
     }
   };
 
+  const observeAttempt = params.onTurnFailure && providerFailures(params.onTurnFailure);
   const onAttempt = (record: AttemptRecord): void => {
     // A SKIPPED entry (cooldown / capability) was not invoked — it must not become `activeModel`, or
     // the next entry's streamed tokens would be mis-attributed to a provider that never ran.
     if (record.outcome === 'skipped') return;
     const lateReceipt = record.receiptFinal === true;
+    // A late money receipt belongs to a prior request. It cannot decide the
+    // disposition of the model call currently producing the node outcome.
+    if (!lateReceipt && usage.response.send !== 'received') {
+      if (record.contentReceived) usage.response = { stage: 'generation', send: 'received' };
+      else if (record.providerInvoked) usage.response = { stage: 'generation', send: 'invoked' };
+      else if (record.deliveryUncertain) usage.response = { stage: 'generation', send: 'unknown' };
+    }
     // A native adapter may decline a binding after request admission.
     // Only this attempt's dispatch evidence can establish possible delivery.
-    if (!lateReceipt && params.networkRecipientsCurrent)
+    if (!lateReceipt)
       usage.modelRequestInvoked =
         record.providerInvoked === true || record.deliveryUncertain === true;
     if (!lateReceipt && record.deliveryUncertain === true) usage.deliveryUncertain = true;
@@ -2871,21 +3142,19 @@ async function driveAgentTurn(
         (record.preAttemptInfo?.scopedSpend?.providerManaged === true &&
           status === 402 &&
           record.error?.code === 'quota_exhausted'));
-    const disposition: UsageDisposition | undefined = !record.providerInvoked
-      ? {
-          kind: 'not_invoked',
-          reason:
-            record.error?.kind === 'cancelled'
-              ? 'cancelled'
-              : usage.withheldNetwork !== undefined
-                ? 'admission_refused'
-                : 'credentials',
-        }
-      : officialRefusal
-        ? { kind: 'official_refusal', reason: 'pre_content_refusal' }
-        : evidence.kind !== 'complete'
-          ? { kind: 'incomplete', evidence }
-          : undefined;
+    if (!usage.localRefusal || record.providerInvoked || record.deliveryUncertain)
+      observeAttempt?.(coverageRound, record, officialRefusal);
+    const resolveDisposition = (): UsageDisposition | undefined => {
+      if (!record.providerInvoked) {
+        if (record.error?.kind === 'cancelled') return { kind: 'not_invoked', reason: 'cancelled' };
+        const refused = usage.withheldNetwork !== undefined || usage.localRefusal !== undefined;
+        return { kind: 'not_invoked', reason: refused ? 'admission_refused' : 'credentials' };
+      }
+      if (officialRefusal) return { kind: 'official_refusal', reason: 'pre_content_refusal' };
+      if (evidence.kind !== 'complete') return { kind: 'incomplete', evidence };
+      return undefined;
+    };
+    const disposition: UsageDisposition | undefined = resolveDisposition();
     // Physical invocation and canonical quantities are observations, not money authority.
     // Keep them and the exact live receipt before a post-provider host callback can throw.
     if (record.providerInvoked) usage.engaged = true;
@@ -2951,6 +3220,8 @@ async function driveAgentTurn(
     if (lateReceipt && record.preAttemptInfo !== undefined)
       pendingReceipts.delete(record.preAttemptInfo);
     if (lateReceipt && record.providerInvoked && evidence.kind !== 'complete') return;
+    if (lateReceipt && record.providerInvoked && receipt !== undefined && params.onTurnFailure)
+      observeLateReceipt(params.onTurnFailure);
 
     if (!lateReceipt) delete usage.overflowAttempt;
     if (
@@ -3114,11 +3385,53 @@ async function driveAgentTurn(
 
   const catalogDraft = params.singleResponse === true ? undefined : params.singleResponse;
   const interaction = new ModelInteraction();
-  const chain = new FallbackChain([...params.planEntries], {
+  let entries = params.planEntries;
+  const refuseAdmission = (message: string): never => {
+    throwIfAborted(params.signal);
+    usage.localRefusal = new AgentTurnError('validation', message, false);
+    throw usage.localRefusal;
+  };
+  const checkRecipient = (request?: LlmRequest, nextRound?: LlmRequest) => {
+    let restricted: boolean;
+    try {
+      restricted = params.evidence?.check(request) === true;
+    } catch (error) {
+      if (error instanceof AgentTurnError && error.code === 'validation') {
+        const withheld =
+          usage.withheldNetwork ?? networkHandoffFailure(params, nextRound ?? round.request, usage);
+        refuseAdmission(withheld?.message ?? EVIDENCE_UNAVAILABLE);
+      }
+      throw error;
+    }
+    throwIfAborted(params.signal);
+    if (restricted && !nextRound && entries.length !== 1)
+      refuseAdmission('Evidence requires its original recipient.');
+    return restricted;
+  };
+  const verifySources = async (verification: Promise<boolean>) => {
+    const fresh = await verification;
+    throwIfAborted(params.signal);
+    if (!fresh) refuseAdmission('Project inputs changed. Review the report again in Activity.');
+    checkRecipient();
+  };
+  const attemptGuard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
+  const recheckHeldDispatch = async () => {
+    throwIfAborted(params.signal);
+    await attemptGuard?.ready?.();
+    throwIfAborted(params.signal);
+    const verification = params.evidence?.verifySources?.(params.signal);
+    if (verification) await verifySources(verification);
+  };
+  const chainOptions: FallbackChainOptions = {
     interaction,
     ...(params.withholdPrimaryEffort === true ? { withholdPrimaryEffort: true } : {}),
     ...params.chainCapabilities,
-    ...(params.networkRecipientsCurrent === undefined
+    ...(attemptGuard?.needsRecheck && attemptGuard.ready
+      ? {
+          dispatchHold: () => (attemptGuard.needsRecheck?.() ? recheckHeldDispatch() : undefined),
+        }
+      : {}),
+    ...(params.networkRecipientsCurrent === undefined && !params.evidence
       ? {}
       : {
           // Each retry and fallback resolves credentials again after the
@@ -3131,15 +3444,21 @@ async function driveAgentTurn(
               usage.withheldNetwork ?? networkHandoffFailure(params, round.request, usage);
             if (withheld !== undefined && !usage.modelRequestInvoked)
               usage.withheldNetwork = withheld;
+            if (params.evidence) checkRecipient();
             return withheld === undefined;
           },
         }),
     ...(catalogDraft === undefined &&
+    !params.adaptiveAttempt &&
+    !params.dispatchContext.adaptive &&
     params.captureToolAdvertisement === undefined &&
-    params.networkRecipientsCurrent === undefined
+    params.networkRecipientsCurrent === undefined &&
+    !params.evidence
       ? {}
       : {
           admitRequest: (request: LlmRequest) => {
+            const guard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
+            if (guard && !guard.current()) refuseAdmission(WORKFLOW_UNAVAILABLE);
             if (catalogDraft !== undefined) {
               try {
                 catalogDraft.assertCurrent();
@@ -3170,15 +3489,22 @@ async function driveAgentTurn(
               const advertise = params.captureToolAdvertisement?.();
               if (advertise && !request.tools.every(({ name }) => advertise(name))) return false;
             }
+            if (params.evidence) checkRecipient(request);
             return true;
           },
         }),
     ...(params.scopedSpendOwner === undefined ? {} : { scopedSpendOwner: params.scopedSpendOwner }),
-    ...(params.onRequestInvoked === undefined
+    ...(params.onRequestInvoked === undefined &&
+    !params.evidence?.invoked &&
+    !params.adaptiveAttempt?.invoked &&
+    !params.dispatchContext.adaptive?.attempts.invoked
       ? {}
       : {
           onProviderInvoked: (info: PreAttemptInfo, request: LlmRequest) => {
+            (params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts)?.invoked?.();
+            params.evidence?.invoked?.(request.reasoningEffort, request.model, info.provider);
             params.onRequestInvoked?.({
+              offered: request.tools?.map(({ name }) => name) ?? [],
               totalTokens:
                 request.system === round.request.system &&
                 request.messages === round.request.messages &&
@@ -3229,11 +3555,16 @@ async function driveAgentTurn(
     // was — is one of the three barrier holes ADR-0077 §5 names: `#makePreEgressHook()` returns `undefined`
     // without a governor, and `budgetApproved` drops it even WITH one, so an unbudgeted run (or an approved
     // re-dispatch) would have got no B1 at all while still spending real money.
-    ...(preEgress === undefined && params.money === undefined
+    ...(preEgress === undefined &&
+    params.money === undefined &&
+    !params.evidence &&
+    !params.adaptiveAttempt &&
+    !params.dispatchContext.adaptive
       ? {}
       : {
           preAttempt: async (info: PreAttemptInfo, selected: LlmRequest) => {
             delete usage.preAttemptFailure;
+            delete usage.localRefusal;
             const currentRound = round;
             const slot: AdmissionSlot = {
               acquiring: true,
@@ -3255,10 +3586,28 @@ async function driveAgentTurn(
               // agent-turn-money-admission.test.ts, including turns with no budget hook.
               await params.money?.join();
               settleUnreportedAttemptAdmission();
+              const guard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
+              if (guard?.ready) await guard.ready();
+              const reserveAttempt = () => {
+                if (
+                  guard &&
+                  !guard.reserve(
+                    currentRound,
+                    info.provider,
+                    selected.model,
+                    selected.reasoningEffort,
+                  )
+                )
+                  refuseAdmission(WORKFLOW_UNAVAILABLE);
+              };
+              reserveAttempt();
+              if (params.evidence) checkRecipient();
               // The money join can suspend a budgetless turn too. Observe cancellation before returning from
               // that branch, so an aborted wait reaches neither credential resolution nor provider egress.
               throwIfAborted(params.signal);
               if (preEgress === undefined) {
+                const verification = params.evidence?.verifySources?.(params.signal);
+                if (verification) await verifySources(verification);
                 slot.acquiring = false;
                 outstandingAdmissions.delete(slot);
                 return;
@@ -3272,46 +3621,61 @@ async function driveAgentTurn(
                 selected.messages === request.messages
                   ? currentRound.inputTokensEstimate
                   : estimateOwnedInput(selected);
-              const nextAdmission = await preEgress({
-                ...info,
-                route: 'text',
-                maxTokensEstimate: params.maxTokensEstimate,
-                inputTokensEstimate,
-                allowanceQuoteContext: {
+              const admitRequest = () =>
+                preEgress({
+                  ...info,
                   route: 'text',
-                  entries: params.planEntries,
-                  ...(params.scopedSpendOwner === undefined
-                    ? {}
-                    : { scopedSpendOwner: params.scopedSpendOwner }),
-                  request,
-                  inputTokensEstimate,
                   maxTokensEstimate: params.maxTokensEstimate,
-                  maxToolTurns: params.limits.maxToolTurns,
+                  inputTokensEstimate,
+                  allowanceQuoteContext: {
+                    route: 'text',
+                    entries,
+                    ...(params.scopedSpendOwner === undefined
+                      ? {}
+                      : { scopedSpendOwner: params.scopedSpendOwner }),
+                    request,
+                    inputTokensEstimate,
+                    maxTokensEstimate: params.maxTokensEstimate,
+                    maxToolTurns: params.limits.maxToolTurns,
+                    ...(params.mediaUnitsEstimate === undefined
+                      ? {}
+                      : { mediaUnitsEstimate: params.mediaUnitsEstimate }),
+                  },
+                  ...(request.outputModalities === undefined
+                    ? {}
+                    : { outputModalities: request.outputModalities }),
                   ...(params.mediaUnitsEstimate === undefined
                     ? {}
                     : { mediaUnitsEstimate: params.mediaUnitsEstimate }),
-                },
-                ...(request.outputModalities === undefined
-                  ? {}
-                  : { outputModalities: request.outputModalities }),
-                ...(params.mediaUnitsEstimate === undefined
-                  ? {}
-                  : { mediaUnitsEstimate: params.mediaUnitsEstimate }),
-              });
-              if (params.signal.aborted) {
-                nextAdmission?.release();
+                });
+              const nextAdmission = await admitRequest();
+              try {
                 throwIfAborted(params.signal);
+                // The governor may wait for commitment durability. Recheck
+                // live packets too, without reserving a second attempt.
+                if (guard?.ready) {
+                  await guard.ready();
+                  throwIfAborted(params.signal);
+                }
+                const verification = params.evidence?.verifySources?.(params.signal);
+                if (verification) await verifySources(verification);
+              } catch (error) {
+                nextAdmission?.release();
+                throw error;
               }
-              slot.acquiring = false;
-              if (nextAdmission !== undefined) slot.admission = nextAdmission;
-              if (slot.settle !== undefined) {
-                const settle = slot.settle;
-                delete slot.settle;
-                settle(slot.admission);
-                slot.settle = settle;
-                delete slot.admission;
-                outstandingAdmissions.delete(slot);
-              } else if (nextAdmission === undefined) outstandingAdmissions.delete(slot);
+              const commitAdmission = () => {
+                slot.acquiring = false;
+                if (nextAdmission !== undefined) slot.admission = nextAdmission;
+                if (slot.settle !== undefined) {
+                  const settle = slot.settle;
+                  delete slot.settle;
+                  settle(slot.admission);
+                  slot.settle = settle;
+                  delete slot.admission;
+                  outstandingAdmissions.delete(slot);
+                } else if (nextAdmission === undefined) outstandingAdmissions.delete(slot);
+              };
+              commitAdmission();
             } catch (error) {
               slot.acquiring = false;
               if (slot.admission === undefined) outstandingAdmissions.delete(slot);
@@ -3320,7 +3684,8 @@ async function driveAgentTurn(
             }
           },
         }),
-  });
+  };
+  let chain = new FallbackChain([...entries], chainOptions);
 
   const messages: LlmMessage[] = firstRequest.messages.map((m) => ({
     role: m.role,
@@ -3352,6 +3717,10 @@ async function driveAgentTurn(
             () => activeModel,
           )
         : streamCatalogDraft(chain, round.request, params, usage, () => activeModel));
+      observeAttempt?.complete(
+        coverageRound,
+        turn.stopReason === 'tool_use' ? 'error' : turn.stopReason,
+      );
       throwIfAborted(params.signal); // cancel-wins independent of adapter cooperation (mirrors the stream path)
       if (turn.stopReason === 'tool_use') {
         // A media-output turn is single-shot/terminal (ADR-0046): generate() is one round-trip with no tool
@@ -3387,7 +3756,8 @@ async function driveAgentTurn(
     const toolHistory: SessionToolHistoryEntry[] = [];
     usage.toolHistory = toolHistory; // a failed outcome reads the settled history from here (ADR-0119)
     /** Invocations the user declined this turn — an identical repeat is refused without prompting (ADR-0117 §3). */
-    const deniedInvocations = new Set<string>();
+    // The value records whether this invocation was a declined file publication.
+    const deniedInvocations = new Map<string, boolean>();
 
     // The tool rounds this turn may DISPATCH before the next one needs an answer (ADR-0136 §2). `toolTurn` below is the
     // number of rounds already dispatched; the check sits where the model asks for another, BEFORE it runs, so a limit
@@ -3400,6 +3770,10 @@ async function driveAgentTurn(
     let allowedRounds = tighterTurnLimit(hardLimit, interval);
 
     for (let toolTurn = 0; ; toolTurn += 1) {
+      // A fresh request cannot inherit the last round's terminal or its controls.
+      // Earlier tools already ran, so a subsequent local refusal cannot certify
+      // that the node as a whole never reached a provider.
+      if (toolTurn > 0) usage.response = { stage: 'admission', send: 'unknown' };
       coverageRound = toolTurn;
       coverageAttempt = 0;
       throwIfAborted(params.signal);
@@ -3412,6 +3786,23 @@ async function driveAgentTurn(
       if (toolTurn > 0) {
         if (params.refreshToolAdvertisement !== undefined && params.signal !== undefined)
           await params.refreshToolAdvertisement(params.signal);
+        const guard = params.dispatchContext.adaptive?.attempts;
+        if (!params.adaptiveAttempt && guard?.resetPlanner && (await guard.resetPlanner())) {
+          // A tool result can become stale together with subsequent model
+          // decisions. Keep the real tool history for accounting, but send
+          // neither stale data nor any derivative messages. The fixed notice
+          // carries no user or host input and confers no new authority.
+          messages.length = 0;
+          messages.push(...firstRequest.messages);
+          const last = messages.at(-1);
+          const notice = {
+            type: 'text' as const,
+            text: 'Project evidence changed. The workflow is still open. Recover its live state with run_workflow lookup page 1, then observe from sequence 0. Review only stale tasks for repair. Do not start a second run.',
+          };
+          if (last?.role === 'user')
+            messages[messages.length - 1] = { ...last, content: [...last.content, notice] };
+          else messages.push({ role: 'user', content: [notice] });
+        }
         // Only real tool results create a new round. The static fields and earlier messages
         // belong to the first owned construction, never to mutable caller containers.
         const nextRequest = { ...firstRequest, messages };
@@ -3422,7 +3813,20 @@ async function driveAgentTurn(
           if (tools.length === 0) delete nextRequest.tools;
           else nextRequest.tools = tools;
         }
-        round = ownRoundRequest(nextRequest, params.planEntries);
+        const project = params.dispatchContext.adaptive;
+        if (nextRequest.tools && project?.started && !project.linked && !project.previewOnly)
+          nextRequest.tools = activeWorkflowTools(nextRequest.tools);
+        if (nextRequest.tools && params.describeCommand)
+          nextRequest.tools = describeOfferedCommand(nextRequest.tools, params.describeCommand);
+        // A tool may be the first source of restricted evidence. Narrow
+        // before measurement and scoped-spend quoting, preserving the same
+        // interaction, cost ledger and cancellation signal across rounds.
+        if (params.evidence && checkRecipient(undefined, nextRequest) && entries.length > 1) {
+          entries = [primary];
+          chain = new FallbackChain([...entries], chainOptions);
+        }
+        throwIfAborted(params.signal);
+        round = ownRoundRequest(nextRequest, entries);
       }
       // The FallbackChain hook is the sole true provider-attempt gate (including each failover). It performs its
       // own post-await cancellation re-check before credential resolution, so there is no speculative loop-top
@@ -3453,6 +3857,7 @@ async function driveAgentTurn(
         throwIfAborted(params.signal);
         throw withheld;
       }
+      if (params.evidence) checkRecipient();
       const turn = await (toolTurn === 0
         ? streamOneTurn(chain, request, params, () => activeModel, usage)
         : streamOneTurn(chain, request, params, () => activeModel, usage, turnCommitted).catch(
@@ -3488,11 +3893,24 @@ async function driveAgentTurn(
               throw error;
             },
           ));
+      observeAttempt?.complete(coverageRound, turn.stopReason);
       // Cancel-wins independent of adapter cooperation: if the signal fired mid-stream but a
       // non-signal-honoring adapter still settled cleanly, fail `cancelled` rather than return a
       // stray completed result (mirrors the registry's post-await re-check).
       throwIfAborted(params.signal);
 
+      const confirmed = params.dispatchContext.adaptive?.attempts.confirmed;
+      if (
+        !params.adaptiveAttempt &&
+        confirmed &&
+        (turn.stopReason === 'stop' || turn.stopReason === 'tool_use')
+      ) {
+        confirmed(
+          request.messages.flatMap((message) =>
+            message.content.flatMap((part) => (part.type === 'tool_result' ? [part.result] : [])),
+          ),
+        );
+      }
       if (turn.stopReason !== 'tool_use') {
         return {
           content: turn.content,
@@ -3509,6 +3927,8 @@ async function driveAgentTurn(
         };
       }
 
+      usage.response.stage = 'tools';
+      usage.response.delivery = 'tool-calls';
       // The model asked for another round of tools and `toolTurn` rounds have been dispatched. At the limit the round is
       // HELD, not run: with nobody to ask the turn ends here, and with a person the answer decides (ADR-0136 §2–§3).
       // The resolved gate is a number or absent. Let ordinary dispatch reject malformed tool responses.
@@ -3517,7 +3937,13 @@ async function driveAgentTurn(
         toolTurn >= allowedRounds &&
         isDispatchableRound(turn.content)
       ) {
-        allowedRounds = await resolveRoundLimit(params, toolTurn, hardLimit, interval);
+        allowedRounds = await resolveRoundLimit(
+          params,
+          toolTurn,
+          hardLimit,
+          interval,
+          usage.response,
+        );
       }
 
       // A tool-use turn: append the assistant turn + dispatch its calls (extracted to keep this loop within
@@ -3545,4 +3971,17 @@ async function driveAgentTurn(
     interaction.close();
     settleUnreportedAttemptAdmission(primaryFailure);
   }
+}
+
+/** A host may supply fixed product copy for this one tool. Tool identity,
+ * schema, ordering, grants and server provenance are never host projections. */
+export function describeOfferedCommand(
+  tools: readonly LlmToolDef[],
+  describe: (offered: readonly string[]) => string,
+): LlmToolDef[] {
+  return tools.map((tool) =>
+    tool.name === 'run_command'
+      ? { ...tool, description: describe(tools.map(({ name }) => name)) }
+      : tool,
+  );
 }

@@ -1,6 +1,6 @@
 import type { Db } from '@relavium/db';
 import type { DelegationResult, DelegationSnapshot } from '@relavium/shared';
-import type { RunHost, RunHostSnapshot } from './run-host.js';
+import type { HostedDecision, RunHost, RunHostSnapshot } from './run-host.js';
 import type { NativePromptFlow, NativeChordPort } from '../render/tui/native-prompt-channel.js';
 import { flowText } from '../render/tui/flow-text.js';
 import { waitAndShowHostedResult } from '../authoring/standalone-launch.js';
@@ -8,12 +8,14 @@ import { framedFlow } from './framed-flow.js';
 import type { InlineWorkflowActivityView } from '../chat/inline-activity.js';
 
 export interface HostedActivitySelection {
+  readonly generation?: number;
   readonly runId: string;
   readonly leg: NonNullable<RunHostSnapshot['active']>['leg'];
 }
 
 /** The delegated-worker half of `/activity` (Phase 2.6.N); read-only listing plus a bounded result and stop. */
 export interface HostedActivityDelegations {
+  readonly operator?: import('../delegation/worker-activity.js').WorkerActivity;
   readonly list: () => readonly DelegationSnapshot[];
   readonly result: (id: string) => DelegationResult;
   /** The worker's bounded, operator-only chat flow. Absent ⇒ the popup says it is unavailable. */
@@ -24,7 +26,12 @@ export interface HostedActivityDelegations {
 }
 
 /** Ids that came from the durable journal, not this process; their detail is read-only. */
-export interface HostedActivityHistory {
+export interface HostedActivityHistory extends Pick<
+  import('../chat/session-activity.js').RestoredSessionActivity,
+  'note' | 'workerEvidence'
+> {
+  /** Journal rows only. Avoid reading a second live page while rendering the operator projection. */
+  readonly earlier?: readonly DelegationSnapshot[];
   readonly workers: ReadonlySet<string>;
   readonly inline: ReadonlySet<string>;
 }
@@ -36,7 +43,14 @@ export interface HostedActivityHistory {
  * the chat does not have.
  */
 export interface HostedActivityPort {
+  readonly offline?:
+    | import('../engine/tool-host/confinement/offline-profile.js').OfflineProfile['activity']
+    | undefined;
+  /** Render-safe. Reading the dock must never touch the database. */
   readonly snapshot: () => RunHostSnapshot;
+  readonly activitySnapshot?: () => RunHostSnapshot;
+  readonly subscribe?: (listener: () => void) => () => void;
+  readonly decision?: () => HostedDecision;
   readonly watch: (selection: HostedActivitySelection) => Promise<void>;
   readonly stop: (selection: HostedActivitySelection) => Promise<void>;
   readonly delegations?: HostedActivityDelegations;
@@ -48,30 +62,35 @@ export interface HostedActivityPort {
 
 /** The `/activity` port of a chat with no hosted run: delegated workers and inline runs, and no saved-run action. */
 export function createDelegationsActivityPort(
-  delegations: HostedActivityDelegations,
+  delegations: HostedActivityDelegations | undefined,
   inline?: InlineWorkflowActivityView,
   history?: HostedActivityHistory,
+  offline?: HostedActivityPort['offline'],
 ): HostedActivityPort {
   return {
+    offline,
     snapshot: () => ({ launching: false, active: undefined, last: undefined }),
     watch: () => Promise.resolve(),
     stop: () => Promise.resolve(),
-    delegations,
+    ...(delegations ? { delegations } : {}),
     ...(inline === undefined ? {} : { inline }),
     ...(history === undefined ? {} : { history }),
   };
 }
 
-function sameLeg(
-  actual: Pick<NonNullable<RunHostSnapshot['active']>, 'runId' | 'leg'> | undefined,
-  selection: HostedActivitySelection,
-): boolean {
-  return actual?.runId === selection.runId && actual.leg === selection.leg;
+function sameLeg(state: RunHostSnapshot, selection: HostedActivitySelection): boolean {
+  const actual = state.active ?? (state.launching ? undefined : state.last);
+  return (
+    state.generation === selection.generation &&
+    actual?.runId === selection.runId &&
+    actual.leg === selection.leg
+  );
 }
 
 /** Operator-only view of the existing Home-owned run. Neither function can start a run. */
 export function createHostedActivityPort(input: {
-  readonly host: Pick<RunHost, 'snapshot' | 'cancel' | 'notices'>;
+  readonly host: Pick<RunHost, 'snapshot' | 'cancel' | 'notices'> &
+    Partial<Pick<RunHost, 'subscribe' | 'decision' | 'activitySnapshot'>>;
   readonly db: Db;
   readonly flow: NativePromptFlow & NativeChordPort;
   readonly assertAdmitting: () => void;
@@ -80,17 +99,23 @@ export function createHostedActivityPort(input: {
   readonly delegations?: HostedActivityDelegations;
   readonly inline?: InlineWorkflowActivityView;
   readonly history?: HostedActivityHistory;
+  readonly offline?: HostedActivityPort['offline'];
 }): HostedActivityPort {
   const { host, db, flow, assertAdmitting, notice, delegations, inline, history } = input;
+  const snapshot = () => host.activitySnapshot?.() ?? host.snapshot();
   return {
     snapshot: () => host.snapshot(),
+    activitySnapshot: snapshot,
+    offline: input.offline,
+    ...(host.subscribe ? { subscribe: host.subscribe.bind(host) } : {}),
+    ...(host.decision ? { decision: host.decision.bind(host) } : {}),
     ...(delegations === undefined ? {} : { delegations }),
     ...(inline === undefined ? {} : { inline }),
     ...(history === undefined ? {} : { history }),
     watch: async (selection) => {
       assertAdmitting();
-      const state = host.snapshot();
-      if (!sameLeg(state.active ?? (state.launching ? undefined : state.last), selection)) {
+      const state = snapshot();
+      if (!sameLeg(state, selection)) {
         notice('The selected workflow is no longer available. Reopen /activity.');
         return;
       }
@@ -108,8 +133,8 @@ export function createHostedActivityPort(input: {
       });
       const signal = confirmation.begin();
       try {
-        const active = host.snapshot().active;
-        if (!sameLeg(active, selection) || active?.cancelling === true) {
+        const active = host.snapshot();
+        if (!sameLeg(active, selection) || active.active?.cancelling !== false) {
           notice('The selected workflow is no longer running. Reopen /activity.');
           return;
         }
@@ -122,8 +147,8 @@ export function createHostedActivityPort(input: {
         if (answer !== 'allow' || signal.aborted) return;
         assertAdmitting();
         // An old confirmation must not cancel a different active leg.
-        const current = host.snapshot().active;
-        if (!sameLeg(current, selection) || current?.cancelling === true) {
+        const current = host.snapshot();
+        if (!sameLeg(current, selection) || current.active?.cancelling !== false) {
           notice('The selected workflow is no longer running. Nothing was stopped.');
           return;
         }

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { cleanup } from 'ink-testing-library';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildChatSession } from '../../chat/session-host.js';
 import { scriptedResolver } from '../../chat/test-support.js';
@@ -93,15 +93,15 @@ describe.each(HOSTS)('a notification raised while a turn runs, in the %s host', 
       const m = await mountIn(host, renderer);
       try {
         m.store.apply(turnStarted);
-        await m.until(() => hintRow(m).startsWith('Enter queues the draft'));
+        await m.until(() => hintRow(m).startsWith('Enter queue'));
         expect(hintRow(m), 'the running hint is the hint row before the notification').toMatch(
-          /^Enter queues the draft · Esc stops the turn$/u,
+          /^Enter queue \| \[Ctrl\+C\] stop & arm exit \| Esc stops the turn$/u,
         );
         expect(lastRow(m), 'the hint row starts at the content column').toMatch(/^ {8}Enter/u);
         m.notifications.notify(MODE_CHANGE_RUNNING_NOTICE, undefined, 'mode');
         const shown = await m.until(() => hintRow(m).includes('Mode changes apply between turns'));
         expect(shown, m.text()).toBe(true);
-        expect(hintRow(m)).toBe(MODE_CHANGE_RUNNING_NOTICE);
+        expect(hintRow(m)).toContain('[Ctrl+C] stop & arm | Esc stop');
         expect(
           m.notifications.getSnapshot().held,
           'the channel is not held by a turn that is running',
@@ -111,6 +111,52 @@ describe.each(HOSTS)('a notification raised while a turn runs, in the %s host', 
       }
     },
   );
+
+  it('keeps the queue review action in the inline hint while paused', async () => {
+    const m = await mountIn(host, 'inline');
+    try {
+      m.store.updateQueue((queue) => ({
+        ...queue,
+        paused: true,
+        items: [{ text: 'next', attachments: [], noteEligible: true, bytes: 4 }],
+      }));
+      m.notifications.notify('Waiting for input');
+      expect(
+        await m.until(() => hintRow(m).includes('Waiting for input | [Ctrl+C] review queue')),
+        m.text(),
+      ).toBe(true);
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it('keeps inline feedback through silence, then advances once per paste or fresh key', async () => {
+    const m = await mountIn(host, 'inline');
+    try {
+      // An inline notice must never schedule a timeout, even when queued.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        m.notifications.notify('Previous action saved');
+        m.notifications.notify('Check this choice');
+        await vi.advanceTimersByTimeAsync(3200);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(await m.until(() => hintRow(m).includes('Previous action saved'))).toBe(true);
+      expect(hintRow(m)).toContain(
+        'Previous action saved | [Ctrl+C] ' +
+          (host === 'chat' ? 'back to Home (twice)' : 'end (twice)'),
+      );
+      m.key('\u001b[200~hello\u001b[201~');
+      expect(await m.until(() => hintRow(m).includes('Check this choice'))).toBe(true);
+      expect(hintRow(m)).toContain('Check this choice | [Ctrl+C] review draft');
+      m.key('x');
+      expect(await m.until(() => m.notifications.getSnapshot().current === undefined)).toBe(true);
+      expect(m.text()).toContain('hellox');
+    } finally {
+      m.unmount();
+    }
+  }, 10000);
 
   it('still holds the channel where the hint row is not drawn: while the history search owns the bottom of the view', async () => {
     const m = await mountIn(host, 'alt');
@@ -205,7 +251,9 @@ describe.each(HOSTS)(
           m.store.apply(turnStarted);
           await m.until(() => hintRow(m).startsWith('[Ctrl+C]'));
           m.key(SHIFT_TAB);
-          const shown = await m.until(() => hintRow(m) === MODE_CHANGE_RUNNING_NOTICE);
+          const shown = await m.until(() =>
+            hintRow(m).includes('Mode changes apply between turns'),
+          );
           expect(shown, m.text()).toBe(true);
           expect(m.store.getSnapshot().mode, 'record-first: the mode did not change').toBe('ask');
           m.store.apply(turnCompleted);
@@ -224,11 +272,11 @@ describe.each(HOSTS)(
         const m = await mountWithControl(renderer);
         try {
           expect(hintRow(m), 'the idle hint lists the key it is about to be pressed for').toContain(
-            ' · Shift+Tab mode · ',
+            ' | Shift+Tab mode | ',
           );
-          expect(m.text()).toContain(' · ask mode · ');
+          expect(m.text()).toContain(' | ask mode | ');
           m.key(SHIFT_TAB);
-          const changed = await m.until(() => m.text().includes(' · plan mode · '));
+          const changed = await m.until(() => m.text().includes(' | plan mode | '));
           expect(changed, m.text()).toBe(true);
           expect(m.store.getSnapshot().mode).toBe('plan');
         } finally {

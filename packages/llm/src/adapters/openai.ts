@@ -1,3 +1,4 @@
+import { requestEvidenceFields } from './request-evidence.js';
 import { discoveryFetch } from './inventory-page.js';
 import {
   openAiUsage,
@@ -959,6 +960,19 @@ type OpenAiCompatibleBody = Omit<OpenAI.ChatCompletionCreateParamsNonStreaming, 
   thinking?: { readonly type: 'disabled' };
 };
 
+function chatRequestEvidence(req: LlmRequest, body: OpenAiCompatibleBody) {
+  const legacy = Object.hasOwn(body, 'max_tokens') ? body.max_tokens : undefined;
+  const current = Object.hasOwn(body, 'max_completion_tokens')
+    ? body.max_completion_tokens
+    : undefined;
+  if (legacy !== undefined && current !== undefined) return {};
+  return requestEvidenceFields(
+    req,
+    legacy === undefined ? current : legacy,
+    Object.hasOwn(body, 'reasoning_effort') || Object.hasOwn(body, 'thinking'),
+  );
+}
+
 /** The shared request body (everything except the `stream` discriminant each method sets). */
 function buildCommonBody(
   req: LlmRequest,
@@ -1367,6 +1381,7 @@ async function* streamChunks(
   };
   let usage: UsageEvidence = missingUsage();
   let authoritativeUsage = false;
+  let evidence: ReturnType<typeof requestEvidenceFields> = {};
   let applicable = usageApplicability(req);
   let sdkStream: AsyncIterable<OpenAI.ChatCompletionChunk>;
   try {
@@ -1380,6 +1395,7 @@ async function* streamChunks(
             stream: true as const,
             stream_options: { include_usage: true },
           };
+          evidence = chatRequestEvidence(req, body);
           applicable = billingApplicability(req, body);
           const requestOptions = buildRequestOptions(working);
           captureTuning(body);
@@ -1463,6 +1479,7 @@ async function* streamChunks(
   }
   yield {
     type: 'stop',
+    ...evidence,
     stopReason: state.stopReason,
     usage: interruptedUsage(usage, authoritativeUsage),
   };
@@ -1658,6 +1675,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
       const work =
         options === undefined ? undefined : new ProviderInvocationWork(options, req.signal);
       let usage: UsageEvidence | undefined;
+      let evidence: ReturnType<typeof requestEvidenceFields> = {};
       let applicable = usageApplicability(req);
       const rejectionScope: RejectionScope = { endpoint, learned: new Set() };
       let audioMime = 'audio/wav';
@@ -1675,6 +1693,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
             ...buildCommonBody(working, providerId, owned.plan, rejectionScope, work !== undefined),
             stream: false as const,
           };
+          evidence = chatRequestEvidence(req, body);
           applicable = billingApplicability(req, body);
           audioMime = outputAudioMime({ ...req, providerOptions: { audio: body.audio } });
           const requestOptions = buildRequestOptions(working);
@@ -1683,9 +1702,11 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
           options?.nativeInvocationStarted?.();
           return client.chat.completions.create(body, requestOptions);
         };
+        // The SDK's APIPromise parses through its own then(). The lifetime owner observes
+        // native promises, so adopt that result here just as the async retry path does.
         const invoke = () =>
           req.exactOneShot === true
-            ? create()
+            ? Promise.resolve(create())
             : createWithParamFallback(
                 create,
                 providerId,
@@ -1724,6 +1745,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
         result = {
           // An empty `choices` array is a complete-but-empty 200 — a clean empty stop, not an error.
           content: choice === undefined ? [] : mapContent(choice.message, providerId, audioMime),
+          ...evidence,
           stopReason: refused
             ? 'content_filter'
             : unexpectedEnd

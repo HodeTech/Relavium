@@ -1,3 +1,4 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import { Text } from './text.js';
 import type { ComponentProps, ReactElement } from 'react';
 
@@ -13,9 +14,9 @@ function semanticProps(span: MarkdownSpan, color: boolean): Partial<ComponentPro
     ...(span.strong || span.heading !== undefined ? { bold: true } : {}),
     ...(span.emphasis ? { italic: true } : {}),
     ...(span.strike ? { strikethrough: true } : {}),
-    ...(span.dim || span.quote ? { dimColor: true } : {}),
-    // A highlighted code block draws its classes (ADR-0144); other code, inline or fenced, keeps the one code colour.
-    ...(span.code && span.token === undefined ? { color: 'cyan' } : {}),
+    ...(span.dim ? { dimColor: true } : {}),
+    // A highlighted code block draws its classes (ADR-0144); only inline code uses the accent.
+    ...(span.code && span.token === undefined ? { color: ROLE_COLOUR.accent } : {}),
     ...(span.token === undefined ? {} : syntaxStyle(span.token)),
     ...(span.linkURL !== undefined ? { underline: true } : {}),
   };

@@ -1,3 +1,4 @@
+import { withoutStyles } from './harness-util.js';
 import { cleanup, render } from 'ink-testing-library';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -24,11 +25,13 @@ afterEach(cleanup);
 
 /** The keys a legend row lists: the first word of each ` · ` item, as written (brackets and all). */
 const listedKeys = (row: string): string[] =>
-  row.split(' · ').map((item) => item.split(' ')[0] ?? '');
+  row.split(/ [·|] /u).map((item) => item.split(' ')[0] ?? '');
 
 /** The last non-empty row of a frame: where each of these views draws its legend, or the one above it. */
 const rowsOf = (frame: string | undefined): string[] =>
-  (frame ?? '').split('\n').map((line) => line.trimEnd());
+  withoutStyles(frame ?? '')
+    .split('\n')
+    .map((line) => line.trimEnd());
 
 describe('the palette legend', () => {
   const entries = buildPaletteEntries('home', { hasKey: true });
@@ -49,11 +52,11 @@ describe('the palette legend', () => {
       const legend =
         layout === 'down'
           ? (rowsOf(view.lastFrame()).find((row) => row.includes('Enter run')) ?? '')
-          : paletteLegend(listOf(layout));
+          : paletteLegend(listOf(layout), 0, true);
       if (layout === 'up')
         expect(rowsOf(view.lastFrame()).some((row) => row.includes('Enter run'))).toBe(false);
-      expect(legend).toBe('↑/↓ select · Enter run · Esc close');
-      expect(listedKeys(legend)).toEqual(['↑/↓', 'Enter', 'Esc']);
+      expect(legend).toBe('Up/Down select | Enter run | Esc close');
+      expect(listedKeys(legend)).toEqual(['Up/Down', 'Enter', 'Esc']);
       expect(reducePaletteKey('', { upArrow: true }, layout).kind).toBe('move');
       expect(reducePaletteKey('', { downArrow: true }, layout).kind).toBe('move');
       expect(reducePaletteKey('', { return: true }, layout)).toEqual({ kind: 'select' });
@@ -69,7 +72,7 @@ describe('the reverse-search legend', () => {
     const state = reverseSearchExtendQuery(entries, INITIAL_REVERSE_SEARCH, 'npm');
     const view = render(<ReverseSearchView state={state} entries={entries} color={false} />);
     const legend = rowsOf(view.lastFrame()).find((row) => row.includes('older')) ?? '';
-    expect(legend).toBe('[Ctrl+R] older · Enter accept · Esc close');
+    expect(legend).toBe('[Ctrl+R] older | Enter accept | Esc close');
     expect(listedKeys(legend)).toEqual(['[Ctrl+R]', 'Enter', 'Esc']);
     // Ctrl+R steps to the next older match, Enter accepts the match it shows, Esc closes and keeps the draft as it was.
     const older = foldReverseSearchKey('r', { ctrl: true }, state, entries);
@@ -98,8 +101,8 @@ describe('the @ completion legend', () => {
   it('lists ↑/↓, Enter and Esc, and the fold answers each (Enter opens a directory and inserts a file)', () => {
     const view = render(<MentionView state={state} color={false} />);
     const legend = rowsOf(view.lastFrame()).find((row) => row.includes('open/insert')) ?? '';
-    expect(legend).toBe('↑/↓ select · Enter open/insert · Esc close');
-    expect(listedKeys(legend)).toEqual(['↑/↓', 'Enter', 'Esc']);
+    expect(legend).toBe('Up/Down select | Enter open/insert | Esc close');
+    expect(listedKeys(legend)).toEqual(['Up/Down', 'Enter', 'Esc']);
     expect(foldMentionKey('', { downArrow: true }, state)).toEqual({
       kind: 'state',
       state: { ...state, selected: 1 },
@@ -134,9 +137,9 @@ describe('the attachment bar legend', () => {
         ]}
       />,
     );
-    const bar = rowsOf(view.lastFrame()).find((row) => row.includes('📎')) ?? '';
-    expect(bar).toBe('📎 @src/a.ts \u00b7 !npm test (exit 0) \u00b7 Esc clears them');
-    expect(listedKeys(bar.slice(bar.lastIndexOf(' \u00b7 ') + 3))).toEqual(['Esc']);
+    const bar = rowsOf(view.lastFrame()).find((row) => row.includes('Attached: ')) ?? '';
+    expect(bar).toBe('Attached: @src/a.ts | !npm test (exit 0) | Esc review draft');
+    expect(listedKeys(bar.slice(bar.lastIndexOf(' | ') + 3))).toEqual(['Esc']);
     // The key is answered where the bar is drawn: `Esc` at an idle prompt (home-controller.test.ts presses it: both attachments go, a note is made).
   });
 });

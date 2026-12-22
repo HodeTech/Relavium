@@ -228,7 +228,9 @@ describe('Shift+Tab in the chat the Home hosts (ADR-0148 §6)', () => {
       f.command('first message');
       await f.ready();
       expect(f.mode()).toBe('ask');
-      expect(f.notified.filter((text) => text.startsWith('Tip: /export'))).toHaveLength(1);
+      expect(
+        f.notified.filter((text) => text.startsWith('Save a workflow scaffold with /export')),
+      ).toHaveLength(1);
       const priorNotices = f.notified.length;
       expect(f.modeRecords()).toEqual([]); // the chat's start is not a change
       for (const expected of ['plan', 'accept-edits', 'auto'] as const) {

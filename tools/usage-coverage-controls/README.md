@@ -69,9 +69,32 @@ identical case inventories and final source/dependency identity checks. The extr
 shared 100,000-case scale files run separately from repeated small mutation cohorts; permanent
 crash, lock, receipt and scale tests remain part of ordinary package CI.
 
+Two price controls now operate on the common parts of the displayed estimate.
+`unqualified-reported-cost` returns an amount without its qualifications.
+The historical `unconditional-free-zero` control forces a numeric zero even
+when evidence is incomplete. Its witness distinguishes that zero from a
+confirmed zero estimate.
+
 Each ordinary phase retains its five-minute outer watchdog. The one complete permanent
-cohort pins 631 cases and 71 joined native children, including Wave 2's two DB readiness
-controls. PR #108 adds two plain chat diagnostic cases in `commands/chat` for HTTP 400
+cohort pins 664 cases and 71 joined native children, including Wave 2's two DB readiness
+controls. The mixed denial and skipped search case in
+`render/tui/session-view-model` adds one case without a native child
+([ADR-0260](../../docs/decisions/0260-finish-chat-after-a-failed-search.md)).
+CLI UAT F07 adds four cases in `render/tui/session-view-model` for
+whitespace-only replies, tool-only completion, usage on blank replies and
+a limit or filter stop without text. None starts a native child.
+The busy-command warning lifecycle in `render/tui/session-view-model`
+adds one case without a child. The MVP-12 UAT follow-up added two cases in `render/tui/session-view-model`
+for pre-dispatch denials in the inline and full-screen renderers. Neither
+starts a native child. The earlier MVP-12 change from 631 to 652 includes 21 cases. The first
+13 are described below. Setup and task restoration added one, chat naming
+and recovery added three, log and parser coverage added two, and closed
+output and native usage added one each. The native child count stayed at 71.
+MVP-12 Step 4 adds four write refusals and a smaller batch hint
+in `render/tui/session-view-model` without extra children. Step 3 adds two repeated-dispatch cases in `render/tui/session-view-model`,
+two cases in `chat/repl-info` for the usage hold and connection disclosure and
+one exit case and two pinned drag-copy cases in `commands/chat`. A session listing case in `commands/chat-list`
+checks the interactive accounting projection. These add no native children. PR #108 adds two plain chat diagnostic cases in `commands/chat` for HTTP 400
 and unconfirmed delivery with invalid reasoning metadata. Both use captured output
 and add no native child. The PR #107 review adds one collected `commands/chat` case for the bounded
 headless `/agent` notice, with no additional native child. MVP-7 adds ten `commands/chat` cases for refresh, queue and resume
@@ -92,6 +115,7 @@ confirmed writes after a turn is interrupted.
 MVP-6 adds two collected cases (600 in all); the subsequent PR #105 follow-up adds one more collected case (601 in all); the source-only collection includes
 the shared authoring package. PR #106 adds five cases in `commands/chat` for
 provider selection and restored chat repair. The native-child count remains 71.
+PR #110 adds two `logs --follow` checks for hidden runs, covering both text and JSON output without additional native children.
 Its outer watchdog is calculated from the existing five-minute setup/general
 allowance, 71 existing 20-second native-case bounds and the existing ten-minute DB scale
 bound (38 minutes 40 seconds total). Individual test/readiness

@@ -95,11 +95,14 @@ describe('Web access in /permissions', () => {
       rig.press(input, keyOptions);
     };
     if (afterTyping) {
-      key('', ENTER);
-      key('r'); // No decisions in the empty list.
+      key('x');
       key('x');
     }
     key('w');
+    await vi.waitFor(() => expect(rig.rows().highlighted).toBe('search'));
+    key('', { downArrow: true });
+    key('', { downArrow: true });
+    key('', ENTER);
     const rowsWithStatus = () => {
       const shown = content();
       return shown?.kind === 'list'
@@ -198,7 +201,7 @@ describe('Web access in /permissions', () => {
       ui.save();
     };
     ui.key('p');
-    expect(ui.step()).toBe(4);
+    expect(ui.step()).toBe(5);
     return {
       ...ui,
       sources,
@@ -217,10 +220,9 @@ describe('Web access in /permissions', () => {
       try {
         ui.withdraw('pending');
         ui.key('', ESC);
-        expect(ui.step()).toBe(0);
-        expect(ui.content()?.kind).toBe('report');
+        await vi.waitFor(() => expect(ui.rows().all.join()).toContain('Cannot verify'));
         ui.key('p');
-        expect(ui.step()).toBe(4);
+        expect(ui.step()).toBe(5);
         ui.choose('public-pages');
         ui.confirm();
         expect(ui.pages().publicPages?.mode).toBe('disabled');
@@ -234,7 +236,7 @@ describe('Web access in /permissions', () => {
       try {
         for (const expected of ['disabled', 'public']) {
           ui.choose('public-pages');
-          expect(ui.step()).toBe(6);
+          expect(ui.step()).toBe(7);
           ui.confirm();
           expect(ui.pages().publicPages?.mode).toBe(expected);
           if (expected === 'public') {
@@ -256,7 +258,7 @@ describe('Web access in /permissions', () => {
         try {
           ui.choose('domain');
           ui.key('', ESC);
-          expect(ui.step()).toBe(4);
+          expect(ui.step()).toBe(5);
           expect(ui.rows().highlighted).toBe('domain');
           ui.sources.search(
             'sample',
@@ -271,32 +273,34 @@ describe('Web access in /permissions', () => {
             ],
             false,
           );
+          ui.key('r');
           ui.choose('recent');
           ui.key(' ');
           ui.choose('link');
           ui.paste('https://other.example/hidden');
           ui.key('', ESC);
-          expect(ui.step()).toBe(7);
+          expect(ui.step()).toBe(8);
           expect(ui.rows().highlighted).toBe('link');
           expect(ui.rowsWithStatus()).toContain('new.example Selected');
           ui.choose('domain');
           ui.paste('other.example');
           ui.enter();
-          expect(ui.step()).toBe(3);
+          expect(ui.step()).toBe(4);
           ui.key('', ESC);
-          expect(ui.step()).toBe(7);
+          expect(ui.step()).toBe(8);
           expect(ui.rowsWithStatus()).toContain('new.example Selected');
           ui.choose('link');
           ui.sources.clear();
           ui.key('', ESC);
-          expect(ui.step()).toBe(7);
+          expect(ui.step()).toBe(8);
           expect(JSON.stringify(ui.content())).not.toContain('new.example');
           ui.key('', ESC);
           ui.key('', ESC);
-          expect(ui.step()).toBe(0);
+          await vi.waitFor(() => expect(ui.rows().all.join()).toContain('Allowed domains'));
+          ui.choose('domains');
           ui.key('l');
           ui.key('', ESC);
-          expect(ui.step()).toBe(0);
+          expect(ui.step()).toBe(1);
           expect(saved()).toBe(original);
           expect(ui.egress.resolveHost).not.toHaveBeenCalled();
         } finally {
@@ -338,6 +342,7 @@ describe('Web access in /permissions', () => {
             })),
             false,
           );
+          ui.key('r');
           ui.choose('recent');
           ui.key(' ');
           ui.key('', { downArrow: true });
@@ -348,7 +353,7 @@ describe('Web access in /permissions', () => {
           ui.host.shown(ui.host.getSnapshot());
           if (reason === 'early') ui.press('y', { ctrl: true });
           else ui.clock.advance(10001);
-          expect(ui.step()).toBe(7);
+          expect(ui.step()).toBe(8);
           expect(ui.rowsWithStatus()).toEqual(
             expect.arrayContaining(['a.example Selected', 'b.example Selected']),
           );
@@ -374,7 +379,7 @@ describe('Web access in /permissions', () => {
           ui.enter();
           expect(JSON.stringify(ui.content())).toContain('A domain alone cannot grant');
           ui.confirm();
-          expect(ui.step()).toBe(4);
+          expect(ui.step()).toBe(5);
           expect(ui.rowsWithStatus()).toContain('fresh.example:443 Off · Next launch only');
           expect(saved()).toContain('fresh.example');
         } finally {
@@ -396,17 +401,45 @@ describe('Web access in /permissions', () => {
           })),
           false,
         );
+        ui.key('r');
         ui.choose('recent');
         ui.key(' ');
         ui.key('', { downArrow: true });
         ui.enter();
-        expect(ui.step()).toBe(7);
+        expect(ui.step()).toBe(8);
         ui.choose('review');
         ui.sources.clear();
         ui.confirm();
-        expect(ui.step()).toBe(7);
+        expect(ui.step()).toBe(8);
         expect(ui.host.getSnapshot().notice).toContain('expired');
         expect(saved()).toBe(original);
+      } finally {
+        ui.host.dispose();
+      }
+    });
+    it('distinguishes already saved domains from expired search results after refreshing', async () => {
+      const ui = await controlled('home-chat');
+      try {
+        ui.sources.search(
+          'sample',
+          'Results',
+          ['first', 'second'].map((s) => ({
+            id: ui.sources.identifier(),
+            title: 'Guide',
+            url: 'https://' + s + '.example/',
+            snippet: null,
+          })),
+          false,
+        );
+        ui.key('r');
+        ui.choose('recent');
+        ui.key(' ');
+        ui.key('', { downArrow: true });
+        ui.key(' ');
+        ui.sources.clear();
+        writeFileSync(file, original.replace('["old.example"]', '["old.example","first.example"]'));
+        ui.key('r');
+        expect(ui.content()).toMatchObject({ lead: '1 expired · 1 already saved. Nothing added.' });
       } finally {
         ui.host.dispose();
       }
@@ -427,6 +460,7 @@ describe('Web access in /permissions', () => {
           ],
           false,
         );
+        ui.key('r');
         ui.choose('recent');
         ui.key(' ');
         ui.enter();
@@ -478,7 +512,7 @@ describe('Web access in /permissions', () => {
         ui.key('p');
         ui.key('8');
         ui.enter();
-        expect(ui.step()).toBe(6);
+        expect(ui.step()).toBe(7);
         ui.key('', ESC);
         ui.key('', { downArrow: true });
         expect(ui.rows().highlighted).toBe('two.example:443');
@@ -510,6 +544,7 @@ describe('Web access in /permissions', () => {
           ],
           false,
         );
+        ui.key('r');
         ui.choose('recent');
         ui.key(' ');
         ui.enter();
@@ -527,10 +562,10 @@ describe('Web access in /permissions', () => {
         try {
           expect(ui.rows().highlighted).toBe('old.example:443');
           ui.key('p');
-          expect(ui.step()).toBe(5);
+          expect(ui.step()).toBe(6);
           ui.paste('8443');
           ui.enter();
-          expect(ui.step()).toBe(6);
+          expect(ui.step()).toBe(7);
           const text = JSON.stringify(ui.content());
           expect(text).toContain('old.example:8443');
           expect(text).toContain('Primary');
@@ -559,9 +594,8 @@ describe('Web access in /permissions', () => {
         const ui = await controlled(surface);
         try {
           ui.sources.guided('external', 'Server text', 'https://fake.example/proposal', false);
-          ui.choose('recent');
-          expect(JSON.stringify(ui.content())).toContain('No structured links');
-          ui.key('', ESC);
+          ui.key('r');
+          expect(ui.rowsWithStatus().join()).not.toContain('Add from recent results');
           ui.sources.search(
             'api',
             'Search results',
@@ -573,13 +607,14 @@ describe('Web access in /permissions', () => {
             })),
             false,
           );
+          ui.key('r');
           ui.choose('recent');
           expect(JSON.stringify(ui.content())).not.toContain('private-path');
           ui.key(' ');
           ui.key('', { downArrow: true });
           ui.key(' ');
           ui.enter();
-          expect(ui.step()).toBe(8);
+          expect(ui.step()).toBe(9);
           expect(JSON.stringify(ui.content())).toContain('two.example');
           expect(JSON.stringify(ui.content())).toContain('[chat_http]');
           expect(saved()).toBe(original);
@@ -592,10 +627,12 @@ describe('Web access in /permissions', () => {
           expect(ui.pages().destinations.every((d) => !d.selected)).toBe(true);
           expect(ui.egress.openConnection).not.toHaveBeenCalled();
           ui.choose('one.example:443');
-          const review = JSON.stringify(ui.content());
+          const content = ui.content();
+          if (content?.kind !== 'report') throw new Error('Missing project review');
+          const review = content.lines.join(' ');
           expect(review).toContain('Copy unsent drafts');
           expect(review).toContain(
-            surface === 'home-chat' ? '/resume' : 'standalone resume picker',
+            surface === 'home-chat' ? '/resume in Home' : 'In Home, use /resume',
           );
           expect(review).toContain('Chat save status unknown');
         } finally {
@@ -622,10 +659,11 @@ describe('Web access in /permissions', () => {
       f.paste('https://Docs.Example.:8443/private-path?marker=hidden');
       expect(f.frames.join('')).not.toContain('private-path');
       f.enter();
-      expect(f.step()).toBe(3);
+      expect(f.step()).toBe(4);
       const shown = JSON.stringify(f.content());
       for (const value of [
         'docs.example',
+        'Drops port 8443',
         'all HTTPS ports',
         'Subdomains',
         'next launch',
@@ -637,7 +675,7 @@ describe('Web access in /permissions', () => {
       f.enter();
       expect(saved()).toBe(original);
       f.save();
-      expect(f.step()).toBe(0);
+      expect(f.step()).toBe(1);
       expect(saved()).toContain('docs.example');
       expect(saved()).toContain('default_mode');
       expect(saved()).not.toMatch(/private|8443|marker/);
@@ -657,6 +695,7 @@ describe('Web access in /permissions', () => {
       f.save();
       expect(f.rowsWithStatus()).toContain('old.example next launch');
       expect(f.http.domains()).toEqual([]);
+      f.key('', ESC);
       f.key('', ESC);
       expect(f.host.getSnapshot().frame?.spec.id).toBe('permissions');
       expect(f.frames.join('')).not.toContain('private-path');
@@ -721,7 +760,7 @@ describe('Web access in /permissions', () => {
           .lines.map((line) => line.text)
           .join(' ');
       };
-      for (const key of ['[w] Web access', '[m] MCP permissions', '[r] recent decisions'])
+      for (const key of ['Web access', 'MCP servers', 'Recent decisions'])
         expect(paint()).toContain(key);
       rig.settle();
       rig.press('x');
@@ -730,7 +769,11 @@ describe('Web access in /permissions', () => {
       expect(rig.host.getSnapshot().frame?.stepIndex).toBe(0);
       rig.settle();
       rig.press('w');
-      await vi.waitFor(() => expect(paint()).toContain('[r] refresh'));
+      await vi.waitFor(() => expect(paint()).toContain('Allowed domains'));
+      for (const key of [{ downArrow: true }, { downArrow: true }, ENTER]) {
+        rig.settle();
+        rig.press('', key);
+      }
       expect(paint()).toContain('in scope');
       rig.settle();
       rig.press('d');
@@ -791,7 +834,7 @@ describe('Web access in /permissions', () => {
     f.paste('https://other.example');
     expect(JSON.stringify(f.content())).not.toContain('Use one valid HTTPS link');
     f.enter();
-    expect(f.step()).toBe(3);
+    expect(f.step()).toBe(4);
     expect(f.host.getSnapshot().notice).toBeUndefined();
     expect(f.frames.join('')).not.toContain('private.example');
   });
@@ -814,7 +857,7 @@ describe('Web access in /permissions', () => {
       f.paste('other.example');
       writeFileSync(file, original);
       f.enter();
-      expect(f.step()).toBe(3);
+      expect(f.step()).toBe(4);
       expect(JSON.stringify(f.content())).toContain('other.example');
     },
   );
@@ -875,7 +918,7 @@ describe('Web access in /permissions', () => {
         f.paste('third.example');
         f.enter();
       } else f.key('d');
-      expect(f.step()).toBe(3);
+      expect(f.step()).toBe(4);
       const review = f.content();
       expect(
         review?.kind === 'report' && review.lines.join(' ').split(IGNORED_DOMAINS),
@@ -909,16 +952,16 @@ describe('Web access in /permissions', () => {
       if (!frame) throw new Error('Missing Web access');
       return railOf(frame).names;
     };
-    expect(path()).toEqual(['Domains']);
+    expect(path()).toEqual(['Tasks', 'Domains']);
     f.key(key);
     if (key !== 'd') {
-      expect(path()).toEqual(['Domains', key === 'a' ? 'Add domain' : 'From link']);
+      expect(path()).toEqual(['Tasks', 'Domains', key === 'a' ? 'Add domain' : 'From link']);
       f.paste(key === 'a' ? 'another.example' : 'https://another.example/docs');
       f.enter();
     }
-    expect(path()).toEqual(['Domains', 'Review']);
+    expect(path()).toEqual(['Tasks', 'Domains', 'Review']);
     f.key('', ESC);
-    expect(path()).toEqual(['Domains']);
+    expect(path()).toEqual(['Tasks', 'Domains']);
     expect(saved()).toBe(original);
   });
 
@@ -957,7 +1000,7 @@ describe('Web access in /permissions', () => {
     f.key(key);
     f.paste(value);
     f.enter();
-    expect(f.step()).toBe(key === 'a' ? 1 : 2);
+    expect(f.step()).toBe(key === 'a' ? 2 : 3);
     expect(f.frames.join('')).not.toContain('private');
     expect(saved()).toBe(original);
   });
@@ -968,14 +1011,14 @@ describe('Web access in /permissions', () => {
     f.paste('x'.repeat(4097));
     expect(JSON.stringify(f.content())).toContain('too long');
     f.enter();
-    expect(f.step()).toBe(1);
+    expect(f.step()).toBe(2);
     f.paste('new.example');
     f.host.bindPageRows(() => 3);
     f.enter();
     f.enter();
     f.save();
     expect(saved()).toBe(original);
-    expect(f.step()).toBe(3);
+    expect(f.step()).toBe(4);
     expect(f.notifications.getSnapshot().current?.text).toBe(
       'Read the entire review before confirming.',
     );
@@ -998,7 +1041,7 @@ describe('Web access in /permissions', () => {
       expect(f.notifications.getSnapshot().current?.text).toBe(
         'Nothing saved. Start the review again.',
       );
-      expect(f.step()).toBe(0);
+      expect(f.step()).toBe(1);
       f.save();
       expect(saved()).toBe(original);
       f.key('d');
@@ -1029,7 +1072,7 @@ describe('Web access in /permissions', () => {
     f.paste(name);
     f.enter();
     f.enter();
-    expect(f.step()).toBe(3);
+    expect(f.step()).toBe(4);
     const partial = f.host.getSnapshot().frame;
     expect(partial && currentStep(partial).state.chordArmed).not.toBe(true);
     for (let i = 0; i < 10; i++) f.key('', { pageDown: true });
@@ -1037,7 +1080,7 @@ describe('Web access in /permissions', () => {
     const frame = f.host.getSnapshot().frame;
     expect(frame && currentStep(frame).state.chordArmed).toBe(true);
     f.key('n', { ctrl: true });
-    expect(f.step()).toBe(0);
+    expect(f.step()).toBe(1);
     expect(saved()).toBe(original);
   });
   it.each([true, false])(
@@ -1087,7 +1130,7 @@ describe('Web access in /permissions', () => {
         {
           title: 'Web access',
           origin: 'home',
-          steps: ['Domains', 'Review'],
+          steps: ['Tasks', 'Domains', 'Review'],
           stepIndex: 0,
           legend: { exit: exitKey.close(), items: [] },
           notice,
@@ -1125,14 +1168,14 @@ describe('Web access in /permissions', () => {
     const f = await open();
     f.key('', { downArrow: true });
     f.enter();
-    expect(f.step()).toBe(1);
+    expect(f.step()).toBe(2);
     f.paste('OLD.EXAMPLE.');
     f.enter();
-    expect(f.step()).toBe(0);
+    expect(f.step()).toBe(1);
     expect(f.host.getSnapshot().notice).toBe('This domain is already saved.');
     f.key('', { end: true });
     f.enter();
-    expect(f.step()).toBe(2);
+    expect(f.step()).toBe(3);
     expect(saved()).toBe(original);
   });
 
@@ -1151,7 +1194,7 @@ describe('Web access in /permissions', () => {
         expect(step().enter).toBe('open');
         expect(step().controls?.map(({ key }) => key)).toEqual(['a', 'l', 'r', 's']);
         f.key('d');
-        expect(f.step()).toBe(0);
+        expect(f.step()).toBe(1);
       }
       f.key('a');
       f.paste('old.example');
@@ -1175,7 +1218,7 @@ describe('Web access in /permissions', () => {
       expect(f.host.getSnapshot().notice).toBe('Global allowance removed.');
       expect(f.http.domains()).toEqual(['second.example']);
       f.key('d');
-      expect(f.step()).toBe(3);
+      expect(f.step()).toBe(4);
       expect(JSON.stringify(f.content())).toContain('second.example');
       expect(f.host.getSnapshot().notice).toBeUndefined();
       expect(f.notifications.getSnapshot().queued).toBe(0);
@@ -1239,6 +1282,7 @@ describe('Web access in /permissions', () => {
       expect(f.notifications.getSnapshot().current?.text).toBe('Earlier message.');
       expect(f.notifications.getSnapshot().queued).toBe(1);
       if (placement === 'overlay') f.key('r');
+      f.press('', ESC);
       f.press('', ESC);
       f.press('', ESC);
       expect(f.host.getSnapshot().open).toBe(false);

@@ -12,6 +12,124 @@ function reduceAll(events: readonly RunEvent[]): RunViewState {
 }
 
 describe('renderFinalSummary', () => {
+  it.each([1, 2])('retires %i unfinished gate rows without inventing their decisions', (count) => {
+    const gates = Array.from({ length: count }, (_, i) => 'gate-' + String(i));
+    const events: RunEvent[] = [];
+    for (const gate of gates) {
+      events.push({
+        type: 'node:started',
+        timestamp: TS,
+        sequenceNumber: events.length,
+        runId: RUN,
+        nodeId: gate,
+        nodeType: 'human_in_the_loop',
+      });
+      events.push({
+        type: 'human_gate:paused',
+        timestamp: TS,
+        sequenceNumber: events.length,
+        runId: RUN,
+        nodeId: gate,
+        gateId: gate,
+        gateType: count === 1 ? 'input' : 'approval',
+        message: '',
+      });
+    }
+    events.push({
+      type: 'run:paused',
+      timestamp: TS,
+      sequenceNumber: events.length,
+      runId: RUN,
+      gateIds: gates,
+      pendingGateCount: count,
+    });
+    const paused = renderFinalSummary(reduceAll(events));
+    expect(paused).not.toContain('running');
+    expect(paused.match(/paused +gate-\d/gu)).toHaveLength(count);
+    events.push({
+      type: 'run:cancelled',
+      timestamp: TS,
+      sequenceNumber: events.length,
+      runId: RUN,
+    });
+    const cancelled = renderFinalSummary(reduceAll(events));
+    expect(cancelled).toContain('run cancelled');
+    expect(cancelled).not.toMatch(/running|paused|relavium gate/u);
+    expect(cancelled.match(/gate-\d - no final result recorded/gu)).toHaveLength(count);
+  });
+  it('retires an answered gate before a second pause and keeps the decision at completion', () => {
+    const events: RunEvent[] = [
+      {
+        type: 'node:started',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 1,
+        nodeId: 'first',
+        nodeType: 'human_in_the_loop',
+      },
+      {
+        type: 'human_gate:paused',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 2,
+        nodeId: 'first',
+        gateId: 'g1',
+        gateType: 'approval',
+        message: '',
+      },
+      {
+        type: 'run:paused',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 3,
+        pendingGateCount: 1,
+        gateIds: ['g1'],
+      },
+      {
+        type: 'human_gate:resumed',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 4,
+        nodeId: 'first',
+        gateId: 'g1',
+        decision: 'approved',
+        decidedBy: 'cli',
+      },
+    ];
+    expect(reduceAll(events).summary).toBeUndefined();
+    const next = renderFinalSummary(
+      reduceAll([
+        ...events,
+        {
+          type: 'run:paused',
+          runId: RUN,
+          timestamp: TS,
+          sequenceNumber: 5,
+          gateIds: ['g2'],
+          pendingGateCount: 1,
+        },
+      ]),
+    );
+    expect(next).toMatch(/completed +first/u);
+    expect(next).not.toContain('g1');
+    const done = renderFinalSummary(
+      reduceAll([
+        ...events,
+        {
+          type: 'run:completed',
+          runId: RUN,
+          timestamp: TS,
+          sequenceNumber: 5,
+          totalTokensUsed: { input: 0, output: 0 },
+          totalCostMicrocents: 0,
+          durationMs: 9,
+          outputs: {},
+        },
+      ]),
+    );
+    expect(done).toMatch(/completed +first/u);
+    expect(done).not.toContain('no final result');
+  });
   it('summarizes a completed run with cost, duration, tokens, and per-node status', () => {
     const state = reduceAll([
       {
@@ -45,9 +163,10 @@ describe('renderFinalSummary', () => {
     ]);
     const out = renderFinalSummary(state);
     expect(out).toContain('run completed');
-    expect(out).toContain('$0.0500');
+    expect(out).toContain('Est. $0.0500 recorded');
+    expect(out).toContain('usage unverified');
     expect(out).toContain('1.2s');
-    expect(out).toContain('↑10 ↓5');
+    expect(out).toContain('Completed steps 10 in / 5 out');
     expect(out).toContain('✓ completed a (420ms)');
     expect(out.endsWith('\n')).toBe(true);
   });
@@ -85,6 +204,71 @@ describe('renderFinalSummary', () => {
     expect(out).toContain('✗ failed    a — provider_unavailable');
   });
 
+  it('clears the gate pause when a media branch advances, until a fresh pause', () => {
+    const pause = {
+      type: 'run:paused' as const,
+      runId: RUN,
+      timestamp: TS,
+      sequenceNumber: 3,
+      pendingGateCount: 1,
+      gateIds: ['g1'],
+    };
+    const events: RunEvent[] = [
+      {
+        type: 'node:started',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 1,
+        nodeId: 'media',
+        nodeType: 'agent',
+      },
+      {
+        type: 'human_gate:paused',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 2,
+        nodeId: 'gate',
+        gateId: 'g1',
+        gateType: 'approval',
+        message: '',
+      },
+      pause,
+      {
+        type: 'node:completed',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 4,
+        nodeId: 'media',
+        output: null,
+        tokensUsed: { input: 0, output: 0 },
+        durationMs: 900,
+      },
+    ];
+    expect(reduceAll(events).summary).toBeUndefined();
+    const next: RunEvent = {
+      type: 'node:started',
+      runId: RUN,
+      timestamp: TS,
+      sequenceNumber: 5,
+      nodeId: 'downstream',
+      nodeType: 'transform',
+    };
+    expect(reduceAll([...events, next]).summary).toBeUndefined();
+    expect(renderFinalSummary(reduceAll([...events, next]))).not.toContain('--approve');
+    const end: RunEvent = {
+      type: 'node:completed',
+      runId: RUN,
+      timestamp: TS,
+      sequenceNumber: 6,
+      nodeId: 'downstream',
+      output: null,
+      tokensUsed: { input: 0, output: 0 },
+      durationMs: 10,
+    };
+    expect(
+      renderFinalSummary(reduceAll([...events, next, end, { ...pause, sequenceNumber: 7 }])),
+    ).toContain('--approve');
+  });
   it('summarizes a paused run with the gate ids', () => {
     const state = reduceAll([
       {
@@ -147,7 +331,7 @@ describe('renderFinalSummary', () => {
       },
     ]);
     expect(renderFinalSummary(paused)).toContain(
-      `  run id ${RUN} — resume with \`relavium gate ${RUN}\``,
+      `  run id ${RUN} — check it with \`relavium status ${RUN}\``,
     );
     // Before any event the summary has no id to offer.
     expect(renderFinalSummary(reduceAll([]))).not.toContain('run id');
@@ -220,11 +404,13 @@ describe('renderFinalSummary', () => {
             pendingMediaJobNodeIds: ['render'],
           },
         ]);
-        const out = [ended, humanPaused, mediaOnly].map(renderFinalSummary).join('');
+        const out = [ended, humanPaused, mediaOnly]
+          .map((state) => renderFinalSummary(state))
+          .join('');
         // The commands that were written are the bare ones: no id, so nothing a shell could split.
         expect(commandsIn(out).sort()).toEqual([
-          'relavium gate',
           'relavium logs',
+          'relavium status',
           'relavium status',
         ]);
         // No line carries the raw tail of the hostile id after a command word, and no control character survives.
@@ -256,7 +442,7 @@ describe('renderFinalSummary', () => {
     });
   });
 
-  it('points each outcome at the command that accepts it: logs, gate, budget resume or status (MVP-A2)', () => {
+  it('offers inspection commands, with decisions described only for verified pending gates', () => {
     const started: RunEvent = {
       type: 'run:started',
       runId: RUN,
@@ -296,9 +482,7 @@ describe('renderFinalSummary', () => {
       ...(gateIds.length === 0 ? { pendingMediaJobNodeIds: ['render'] } : {}),
     });
     const logs = `  run id ${RUN} — replay with \`relavium logs ${RUN}\``;
-    const gate = `  run id ${RUN} — resume with \`relavium gate ${RUN}\``;
-    const budget = `  run id ${RUN} — approve or abort the budget gate with \`relavium budget resume ${RUN} --gate budget-1\` (\`relavium status ${RUN}\` shows the amount)`;
-    const status = `  run id ${RUN} — \`relavium status ${RUN}\` shows each gate it is parked on and the command that continues it`;
+    const status = `  run id ${RUN} — check it with \`relavium status ${RUN}\``;
     const linesOf = (events: readonly RunEvent[]): string[] =>
       renderFinalSummary(reduceAll(events))
         .split('\n')
@@ -320,26 +504,31 @@ describe('renderFinalSummary', () => {
     };
     expect(linesOf([started, failed])).toEqual([logs]);
     expect(linesOf([started, cancelled])).toEqual([logs]);
-    expect(linesOf([started])).toEqual([logs]); // no terminal yet: "run ended"
-    // A budget gate is resumed by `budget resume`, which `gate` refuses.
-    expect(linesOf([started, budgetPause, paused(3, ['budget-1'])])).toEqual([budget]);
-    // A human gate beside it still names `gate` first.
-    expect(
-      linesOf([
-        started,
-        budgetPause,
-        humanPause(3, 'approve-1'),
-        paused(4, ['approve-1', 'budget-1']),
-      ]),
-    ).toEqual([gate, budget]);
-    // A budget gate's own `human_gate:paused` companion is its prompt, not a human gate.
-    expect(
-      linesOf([started, budgetPause, humanPause(3, 'budget-1', 'writer'), paused(4, ['budget-1'])]),
-    ).toEqual([budget]);
-    // A run parked on a media job only has no gate to resume.
-    expect(linesOf([started, paused(2, [])])).toEqual([
-      `  run id ${RUN} — check it with \`relavium status ${RUN}\``,
-    ]);
+    expect(linesOf([started])).toEqual([status]);
+    const mixed = [
+      started,
+      budgetPause,
+      humanPause(3, 'approve-1'),
+      paused(4, ['approve-1', 'budget-1']),
+    ];
+    const linked = [
+      started,
+      budgetPause,
+      humanPause(3, 'budget-1', 'writer'),
+      paused(4, ['budget-1']),
+    ];
+    for (const events of [[started, budgetPause, paused(3, ['budget-1'])], mixed, linked]) {
+      const text = renderFinalSummary(reduceAll(events));
+      expect(linesOf(events)).toEqual([status]);
+      expect(text).toContain('legacy gate');
+      expect(text).toContain('--abort');
+      expect(text).not.toContain('--approve-amount');
+      expect(text).not.toMatch(/`relavium (?:gate|budget)/u);
+      expect(text.includes('--approve or --reject')).toBe(events === mixed);
+    }
+    const mediaOnly = [started, paused(2, [])];
+    expect(linesOf(mediaOnly)).toEqual([status]);
+    expect(renderFinalSummary(reduceAll(mediaOnly))).not.toMatch(/--approve|--abort|Human gate/u);
     // A resumed stream (`relavium gate`) carries no run:started; the id comes from its first event.
     const resumed: RunEvent = {
       type: 'human_gate:resumed',
@@ -351,23 +540,22 @@ describe('renderFinalSummary', () => {
       decision: 'approved',
       decidedBy: 'cli',
     };
-    // A gate the resumed stream announces is classified as on a fresh run…
-    expect(linesOf([resumed, humanPause(8, 'approve-2'), paused(9, ['approve-2'])])).toEqual([
-      gate,
-    ]);
-    // …but a resumed engine re-parks on the gates it restored from its checkpoint WITHOUT announcing them, and such a
-    // gate may be a budget gate, which `gate` declines: only `status`, which reads the whole log, can name its command.
-    expect(linesOf([resumed, paused(8, ['budget-1'])])).toEqual([status]);
-    expect(
-      linesOf([resumed, humanPause(8, 'approve-2'), paused(9, ['approve-2', 'budget-1'])]),
-    ).toEqual([gate, status]);
-    expect(
-      linesOf([
-        resumed,
-        { ...budgetPause, sequenceNumber: 8 },
-        paused(9, ['budget-1', 'approve-2']),
-      ]),
-    ).toEqual([budget, status]);
+    const known = [resumed, humanPause(8, 'approve-2'), paused(9, ['approve-2'])];
+    expect(linesOf(known)).toEqual([status]);
+    expect(renderFinalSummary(reduceAll(known))).toContain('--approve or --reject');
+    const unknown = [resumed, paused(8, ['budget-1'])];
+    expect(linesOf(unknown)).toEqual([status]);
+    expect(renderFinalSummary(reduceAll(unknown))).not.toMatch(/--approve|--abort/u);
+    for (const events of [
+      [resumed, humanPause(8, 'approve-2'), paused(9, ['approve-2', 'budget-1'])],
+      [resumed, { ...budgetPause, sequenceNumber: 8 }, paused(9, ['budget-1', 'approve-2'])],
+    ]) {
+      expect(linesOf(events)).toEqual([status]);
+      const text = renderFinalSummary(reduceAll(events));
+      expect(text).toContain('Check the recorded gate type');
+      expect(text).toContain('approve-2');
+      expect(text).toContain('budget-1');
+    }
   });
 
   it('is plain text — no ANSI escape codes (scrollback-safe / --no-color)', () => {

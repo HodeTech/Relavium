@@ -1,7 +1,7 @@
 /**
  * The Home's notifications are about the Home (MVP-11 unit 7, round 1: CO76): what it said on its own channel (`Enter` on an empty prompt's
- * `Type a message to chat · [/] commands`, the default `/models` saved for new chats, what a provider run did not say itself) is withdrawn when a
- * chat comes in front, or the chat's hint row reads the Home's words for about three seconds in place of its own (`[/] commands · [Ctrl+C] back
+ * `Type a message to chat | [/] commands`, the default `/models` saved for new chats, what a provider run did not say itself) is withdrawn when a
+ * chat comes in front, or the chat's hint row reads the Home's words for about three seconds in place of its own (`[/] commands | [Ctrl+C] back
  * to Home (twice)`), the way back included. `driveHome` itself is run, because the wiring is its own: the Home's announcements carry the Home
  * as their source on the channel, and the controller withdraws that source as the chat starts. The run is scripted and waits for the controller's actual state.
  */
@@ -18,9 +18,9 @@ import type { OpenedSessionStore } from '../history/session-open.js';
 import type { CliIo } from '../process/io.js';
 import type { JobControlLifecycle } from '../render/suspend.js';
 import type { RootAppProps } from '../render/tui/home-app.js';
-import { EMPTY_PROMPT_ENTER_NOTICE } from '../render/tui/home-controller.js';
 import { driveHome, type HomeDeps } from './drive-home.js';
 
+const EMPTY_PROMPT_ENTER_NOTICE = 'Type a message to chat | [/] commands';
 const CTRL_C = { ctrl: true } as const;
 const ENTER = { return: true } as const;
 const TAB = { tab: true } as const;
@@ -82,7 +82,7 @@ async function mountHome() {
       json: false,
       color: false,
       cwd: root,
-      configPath: join(tmpdir(), 'no-such-relavium-config.toml'),
+      configPath: join(operatorHome, 'config.toml'),
       verbosity: 'normal',
     },
     providers: scriptedResolver([textTurn('hello')]),

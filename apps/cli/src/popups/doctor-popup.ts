@@ -212,9 +212,9 @@ export function providersRemedy(surface: DoctorSurface, offered: boolean): strin
         ? `Press ${keyToken('Enter')} to open /providers and connect a key or review its source.`
         : 'Open /providers to connect a key or review its source.';
     case 'home-chat':
-      return `Go back to the Home (${keyToken('Ctrl+C')} twice) and use /providers to connect a key or review its source.`;
+      return '/exit to Home, then /providers. Return to a saved chat with /resume.';
     case 'standalone-chat':
-      return 'Go back to the Home (start Relavium without arguments) and use /providers to connect a key or review its source.';
+      return 'End with /exit. Start Relavium without arguments, open /providers, then /resume for a saved chat.';
   }
 }
 
@@ -238,9 +238,9 @@ export function failedProviderRemedy(
         ? `${lead} press ${keyToken('Enter')} to open /providers and review it.`
         : `${lead} review it with /providers.`;
     case 'home-chat':
-      return `${lead} go back to the Home (${keyToken('Ctrl+C')} twice) and review it with /providers.`;
+      return `${lead} use /exit to Home, then /providers. Use /resume for a saved chat.`;
     case 'standalone-chat':
-      return `${lead} go back to the Home (start Relavium without arguments) and review it with /providers.`;
+      return `${lead} end with /exit. Start Relavium without arguments, open /providers, then /resume for a saved chat.`;
   }
 }
 
@@ -267,6 +267,10 @@ const PROVIDER_KEYS_ID = 'provider-keys';
 export function providerKeysCheck(
   present: ReadonlyMap<ProviderId, boolean>,
   unchecked: readonly ProviderId[],
+  states?: ReadonlyMap<
+    ProviderId,
+    import('../engine/providers.js').ProviderKeyAvailability['status']
+  >,
 ): DoctorCheck {
   const total = KNOWN_PROVIDER_IDS.length;
   const usable = [...present.values()].filter(Boolean).length;
@@ -274,6 +278,31 @@ export function providerKeysCheck(
     unchecked.length === 0
       ? ''
       : `; ${String(unchecked.length)} could not be checked (${unchecked.map(providerDisplayName).join(', ')})`;
+  const keyIssues = () => {
+    const issues: string[] = [];
+    for (const [id, status] of states ?? []) {
+      const name = providerDisplayName(id);
+      if (status === 'unavailable') issues.push(name + ' · OS keychain unavailable');
+      if (status === 'present-standard-not-allowed')
+        issues.push(name + ' · Key found · Review source');
+      if (status === 'repair-required') issues.push(name + ' · Interrupted key change');
+      if (status === 'ineligible-custom-endpoint')
+        issues.push(name + ' · Key ineligible for custom address');
+    }
+    return issues;
+  };
+  const issues = keyIssues();
+  if (issues.length || (unchecked.length && !usable))
+    return {
+      id: PROVIDER_KEYS_ID,
+      label: 'provider keys',
+      status: 'warn',
+      detail: [
+        ...(unchecked.length ? ['Connection status unavailable' + late] : []),
+        ...issues,
+        ...(usable ? [String(usable) + ' usable'] : []),
+      ].join('. '),
+    };
   if (usable === 0)
     return {
       id: PROVIDER_KEYS_ID,
@@ -314,6 +343,10 @@ function whatToDo(
             'Keys stored in the OS keychain cannot be read until it can be reached. This is a problem of the operating system: unlock the keychain or start its service.',
             again,
           ];
+    case 'renderer':
+      return [
+        'Screen reader · restart with --no-alt-screen for native scrollback and still progress.',
+      ];
     case 'config':
       return check.status === 'ok'
         ? ['Every configuration file loads and is valid.']

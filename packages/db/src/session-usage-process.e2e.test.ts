@@ -319,7 +319,8 @@ describe('native session usage transaction crash and contention', () => {
           expect(createSessionStore(reopened.db).loadMessages('s1')).toHaveLength(
             committed ? 1 : 0,
           );
-          expect(row?.title).toBe(committed ? 'new-writer' : null);
+          expect(row?.status).toBe(committed ? 'ended' : 'active');
+          expect(row?.title).toBeNull();
         } finally {
           reopened.sqlite.close();
         }
@@ -362,7 +363,7 @@ describe('native session usage transaction crash and contention', () => {
                 throw error;
               }
             });
-            store.updateSession({ ...session, title: 'new-writer' });
+            store.updateSession({ ...session, title: 'new-writer', status: 'ended' });
             expect(transaction.mock.calls.length).toBeGreaterThan(1);
             expect(transaction.mock.calls.length).toBeLessThanOrEqual(5);
             const result = await run.closed;
@@ -375,7 +376,9 @@ describe('native session usage transaction crash and contention', () => {
             expect(row?.usageUnverified).toBe(true);
             expect(row?.usageMutationRevision).toBe(3);
             expect(row?.usageAckRevision).toBe(3);
-            expect(row?.title).toBe('new-writer');
+            expect(row?.status).toBe('ended');
+            // A replayed flush cannot rewrite the export seed, even after retry.
+            expect(row?.title).toBe('old-lock-writer');
           } else {
             expect(() => store.updateSession({ ...session, title: 'must not land' })).toThrow();
             expect(transaction).toHaveBeenCalledTimes(5);

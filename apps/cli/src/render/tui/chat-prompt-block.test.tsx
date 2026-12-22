@@ -95,11 +95,11 @@ describe.each(HOSTS)('the prompt block, in the %s host', (host) => {
         expect(rows[at], shown).toBe(indent(cols, '-'.repeat(chatGrid(cols).content)));
         expect(rows[at - 2]?.trim(), `${shown}\n(the blank row above the prompt)`).toBe('');
         expect(rows[at - 1], shown).toBe(indent(cols, '> reply to continue'));
-        expect(rows[at + 1], shown).toContain(' · ask mode · ');
+        expect(rows[at + 1], shown).toContain(' | ask mode | ');
         expect(rows[at + 1]?.startsWith(indent(cols, 'anthropic')), shown).toBe(true);
         expect(rows[at + 2], shown).toMatch(
           new RegExp(
-            `^ {${chatGrid(cols).margin}}\\[/\\] commands · Shift\\+Tab mode · \\[Ctrl\\+C\\] `,
+            `^ {${chatGrid(cols).margin}}\\[/\\] commands \\| Shift\\+Tab mode \\| \\[Ctrl\\+C\\] `,
             'u',
           ),
         );
@@ -144,16 +144,20 @@ describe.each(HOSTS)('the prompt block, in the %s host', (host) => {
         const shown = rows.join('\n');
         const at = ruleAt(rows);
         const status = rows[at + 1] ?? '';
-        expect(status.startsWith(indent(cols, 'anthropic · ')), shown).toBe(true);
-        expect(status, shown).toContain(' · ask mode · effort high');
-        expect(status, `the cost is never dropped: ${shown}`).toMatch(/\$[\d,.]+ known/u);
+        expect(
+          status.startsWith(indent(cols, cols === 80 ? 'anthr... | ' : 'anthropic | ')),
+          shown,
+        ).toBe(true);
+        expect(status, shown).toContain(' | ask mode | effort high');
+        expect(status, shown).toContain('Usage unavailable');
+        expect(status).not.toContain('$');
         // The line is fitted to what the terminal leaves right of the margin (the Home's budget).
         expect(displayWidth(status), shown).toBeLessThanOrEqual(cols);
         // One row: the next row is the hint, and the whole block is still five rows tall.
         expect(rows[at + 2]?.startsWith(indent(cols, '[/] commands')), shown).toBe(true);
         expect(rows.length - (at - 2), 'the prompt block at rest').toBe(5);
         expect(
-          rows.filter((row) => row.includes(' · ask mode · ')),
+          rows.filter((row) => row.includes(' | ask mode | ')),
           shown,
         ).toHaveLength(1);
       } finally {
@@ -167,7 +171,7 @@ describe.each(HOSTS)('the prompt block, in the %s host', (host) => {
     try {
       const hint = m.frame().at(-1);
       expect(hint).toBe(
-        indent(80, `[/] commands · Shift+Tab mode · [Ctrl+C] ${LEAVES[host].twice}`),
+        indent(80, `[/] commands | Shift+Tab mode | [Ctrl+C] ${LEAVES[host].twice}`),
       );
       if (host === 'chat') expect(m.text()).not.toContain('end (twice)');
       else expect(m.text()).not.toContain('Home (twice)');
@@ -193,7 +197,7 @@ describe.each(HOSTS)('the prompt block, in the %s host', (host) => {
       m.key('draft');
       await m.until(() => m.frame().at(-1)?.trimStart().startsWith('Enter send') === true);
       expect(m.frame().at(-1)).toBe(
-        indent(80, 'Enter send · [Ctrl+J] newline · [Ctrl+C] clear the draft'),
+        indent(80, 'Enter send | [Ctrl+J] newline | [Ctrl+C] review draft'),
       );
     } finally {
       m.unmount();
@@ -210,8 +214,10 @@ describe.each(HOSTS)('the prompt block, in the %s host', (host) => {
       const at = ruleAt(rows);
       expect(rows[at - 2], shown).toContain('Working');
       expect(rows[at - 1], shown).toContain('reply to continue');
-      expect(rows[at + 1], shown).toContain(' · ask mode · ');
-      expect(rows[at + 2], shown).toBe(indent(80, 'Enter queues the draft · Esc stops the turn'));
+      expect(rows[at + 1], shown).toContain(' | ask mode | ');
+      expect(rows[at + 2], shown).toBe(
+        indent(80, 'Enter queue | [Ctrl+C] stop & arm exit | Esc stops the turn'),
+      );
       expect(rows.length, 'the frame keeps its height').toBe(23);
     } finally {
       m.unmount();
@@ -225,7 +231,7 @@ describe.each(HOSTS)('the prompt block, in the %s host', (host) => {
       await m.until(() => m.text().includes('Working'));
       m.key(CTRL_C);
       await m.until(() => m.text().includes('Interrupting'));
-      expect(m.text()).toContain(`Interrupting · [Ctrl+C] ${LEAVES[host].again}`);
+      expect(m.text()).toContain(`Interrupting | [Ctrl+C] ${LEAVES[host].again}`);
       expect(m.frame().at(-1)).toBe(indent(80, `[Ctrl+C] ${LEAVES[host].again}`));
     } finally {
       m.unmount();
@@ -285,7 +291,7 @@ describe.each(HOSTS)('the prompt block, in the %s host', (host) => {
       m.key('\u0012'); // Ctrl+R
       await m.until(() => m.text().includes('search'));
       const text = m.text();
-      expect(text).toContain(' · ask mode · ');
+      expect(text).toContain(' | ask mode | ');
       expect(text, 'a hint naming keys the search does not take').not.toContain('[/] commands');
       expect(text).not.toContain('reply to continue');
     } finally {
@@ -307,13 +313,15 @@ describe('the hint of a state, as the builders write it', () => {
     expect(idleHint(true, false, 'standalone-chat')).toBe('[Ctrl+C] end the session (again)');
     for (const host of ['home-chat', 'standalone-chat'] as const)
       expect(idleHint(false, false, host)).toBe(
-        'Enter send · [Ctrl+J] newline · [Ctrl+C] clear the draft',
+        'Enter send · [Ctrl+J] newline · [Ctrl+C] review draft',
       );
   });
 
   it('shows the running queue and stop actions until a second interrupt is armed', () => {
-    expect(runningHint(false)).toBe('Enter queues the draft · Esc stops the turn');
-    expect(runningHint(false, 'home-chat')).toBe('Enter queues the draft · Esc stops the turn');
+    expect(runningHint(false)).toBe('Enter queue · [Ctrl+C] stop & arm exit · Esc stops the turn');
+    expect(runningHint(false, 'home-chat')).toBe(
+      'Enter queue · [Ctrl+C] stop & arm exit · Esc stops the turn',
+    );
     expect(runningHint(true, 'home-chat')).toBe('[Ctrl+C] back to Home (again)');
     expect(runningHint(true, 'standalone-chat')).toBe('[Ctrl+C] end the session (again)');
     expect(runningHint(false, 'standalone-chat')).not.toContain('commands');
@@ -324,10 +332,10 @@ describe('the copy confirmation takes the leading row of the block', () => {
   it('is drawn above the prompt in place of the blank row, and the block stays five rows', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const state = store.getSnapshot().state;
-    const frameOf = (copied: boolean): string[] => {
+    const frameOf = (copied: boolean, warnings: readonly string[] = []): string[] => {
       const view = render(
         <ChatView
-          state={state}
+          state={{ ...state, warnings }}
           columns={80}
           color={false}
           tick={0}
@@ -346,7 +354,8 @@ describe('the copy confirmation takes the leading row of the block', () => {
     const resting = frameOf(false);
     const copied = frameOf(true);
     expect(resting[0]?.trim(), 'the leading row at rest is blank').toBe('');
-    expect(copied[0]).toBe(indent(80, '[Sent to terminal clipboard]'));
+    expect(copied[0]).toBe(indent(80, '[Sent to terminal · paste to check]'));
+    expect(frameOf(true, ['Approval pending'])[0]).toContain('Approval pending');
     expect(copied.length).toBe(resting.length);
     expect(copied.slice(1)).toEqual(resting.slice(1));
   });

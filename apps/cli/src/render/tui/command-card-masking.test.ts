@@ -108,7 +108,7 @@ function openStore() {
   const copied: string[] = [];
   store.bindReviewClipboard((text) => {
     copied.push(text);
-    return Promise.resolve(true);
+    return { kind: 'written', characters: text.length };
   });
   let shown: ToolReviewState | undefined;
   store.bindReviewVisibility(() => shown !== undefined && store.getSnapshot().review === shown);

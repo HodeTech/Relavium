@@ -23,7 +23,7 @@ const HOME = { hasSession: false, hasKey: true, hasSavedSessions: true, turnRunn
 const CHAT = { hasSession: true, hasKey: true, turnRunning: false };
 
 describe('buildPaletteEntries: the registry’s order, with what each row can do now', () => {
-  it('lists 22, 32 and 33 entries in the surfaces’ order, with a group start where a group begins', () => {
+  it('lists 22, 33 and 34 entries in the surfaces’ order, with a group start where a group begins', () => {
     const home = buildPaletteEntries('home', HOME);
     expect(names(home)).toEqual([
       'resume', 'run', 'workflows', 'create', 'author', 'library', 'agents', 'skills', 'notes',
@@ -39,7 +39,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     ]);
 
     const chat = buildPaletteEntries('standalone-chat', CHAT);
-    expect(chat).toHaveLength(32);
+    expect(chat).toHaveLength(33);
     expect(groupStarts(chat), 'Model, Context, Inspect, Take away, End').toEqual([
       'models',
       'context',
@@ -49,7 +49,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     ]);
 
     const homeChat = buildPaletteEntries('home-chat', CHAT);
-    expect(homeChat).toHaveLength(33);
+    expect(homeChat).toHaveLength(34);
     expect(groupStarts(homeChat)).toEqual(['models', 'context', 'cost', 'copy', 'resume']);
   });
 
@@ -57,7 +57,9 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     const byName = (surface: PaletteSurface, name: string): PaletteEntry | undefined =>
       buildPaletteEntries(surface, HOME).find((entry) => entry.command.name === name);
     expect(byName('home', 'exit')?.description).toBe('Leave Relavium.');
-    expect(byName('standalone-chat', 'exit')?.description).toBe('End the chat session.');
+    expect(byName('standalone-chat', 'exit')?.description).toBe(
+      'End this chat and return to the shell.',
+    );
     expect(byName('home-chat', 'exit')?.description).toBe(
       'Leave this chat and go back to the Home.',
     );
@@ -82,13 +84,12 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     }
   });
 
-  it('marks /resume dim when there is nothing to resume, and reads an unknown fact as enabled', () => {
+  it('keeps all-folder discovery available even with no recent chats', () => {
     const resume = (hasSavedSessions: boolean | undefined) =>
       buildPaletteEntries('home', { ...HOME, hasSavedSessions }).find(
         (entry) => entry.command.name === 'resume',
       );
-    expect(resume(false)?.enabled).toBe(false);
-    expect(resume(false)?.reason).toBe('nothing to resume');
+    expect(resume(false)?.enabled).toBe(true);
     expect(resume(true)?.enabled).toBe(true);
     expect(resume(undefined)?.enabled, 'the snapshot has not said').toBe(true);
     // The chat the Home hosts does not know the saved sessions (its snapshot may predate this Home's chats): unknown ⇒ enabled.
@@ -120,7 +121,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
 
   it('ignores a surface inside the context: the surface is the argument', () => {
     const entries = buildPaletteEntries('standalone-chat', { ...CHAT, surface: 'home' });
-    expect(entries).toHaveLength(32);
+    expect(entries).toHaveLength(33);
   });
 });
 
@@ -163,7 +164,7 @@ describe('the row `/` then `Enter` lands on is never destructive and never ends 
 
   it('finds the first and the last row that can act, and 0 when none can', () => {
     const entries = buildPaletteEntries('home', { ...HOME, hasSavedSessions: false });
-    expect(firstEnabledIndex(entries)).toBe(1);
+    expect(firstEnabledIndex(entries)).toBe(0);
     expect(lastEnabledIndex(entries), '/clear is dim, /exit is last').toBe(entries.length - 1);
     expect(firstEnabledIndex([])).toBe(0);
     expect(lastEnabledIndex([])).toBe(0);
@@ -190,13 +191,8 @@ describe('filterPaletteEntries ranks a typed query (ADR-0145 §7.6)', () => {
       'library',
       'init',
     ]);
-    // In a chat `agent` is a name, and `/workflows`, `/activity` and `/create` match by description.
-    expect(names(filterPaletteEntries(chat, 'agent'))).toEqual([
-      'agent',
-      'workflows',
-      'activity',
-      'create',
-    ]);
+    // In a chat `agent` is a name, and `/workflows` and `/create` match by description.
+    expect(names(filterPaletteEntries(chat, 'agent'))).toEqual(['agent', 'workflows', 'create']);
     expect(names(filterPaletteEntries(chat, 'copy'))[0]).toBe('copy');
     expect(names(filterPaletteEntries(chat, 'MODE'))[0], 'case-insensitive').toBe('mode');
     expect(names(filterPaletteEntries(chat, '  mode '))[0], 'whitespace around it is ignored').toBe(

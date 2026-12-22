@@ -307,7 +307,7 @@ describe('the documents are byte-stable (plan §4, invariant 4)', () => {
         'there',
         '› a reply',
         ' error: provider_auth · ↑1 ↓2',
-        ' → Provider authentication failed — check the API key, or unlock the OS keychain if it locked mid-session. The session is still active; fix the key from the Home (/providers) and resend.',
+        ' → Provider authentication failed. Check the key or unlock the OS keychain, then choose the connection again. Review Providers on the Home (/providers). The session is still active.',
         '▸ t0 ✓ completed · ▸ t1 ✓ completed · ▸ t2 ✓ completed · ▸ t3 ✓ completed',
         '▸ t4 ✓ completed · 2 omitted calls',
         '› Asked: H — Q',
@@ -322,7 +322,9 @@ describe('the documents are byte-stable (plan §4, invariant 4)', () => {
       },
       { style: 'notice', text: '-> t4 ok completed · 2 omitted calls' },
     ]);
-    expect(formatToolCall({ id: 'c', toolId: 'read_file', resolved: false })).toBe('▸ read_file …');
+    expect(formatToolCall({ id: 'c', toolId: 'read_file', resolved: false })).toBe(
+      '▸ read_file … running',
+    );
   });
 });
 
@@ -348,12 +350,14 @@ describe('the live answer wraps as the finished reply will (plan §4, invariant 
         stream.append(source);
         const finished = transcriptRows([{ role: 'assistant', text: source }], grid, true);
         expect(
-          stream.tail(grid.content, 10_000).map((row) => screenStreamRow(row).text),
+          stream.tail(Math.min(grid.content, 84), 10_000).map((row) => screenStreamRow(row).text),
           `${columns} ${JSON.stringify(source.slice(0, 30))}`,
         ).toEqual(finished.map((row) => row.text));
         const plain = transcriptRows([{ role: 'assistant', text: source }], grid, false);
         expect(
-          stream.plainTail(grid.content, 10_000).map((row) => screenStreamRow(row).text),
+          stream
+            .plainTail(Math.min(grid.content, 84), 10_000)
+            .map((row) => screenStreamRow(row).text),
         ).toEqual(plain.map((row) => row.text));
       }
     },

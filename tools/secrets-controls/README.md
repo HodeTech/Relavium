@@ -8,6 +8,12 @@ declares **141 independent controls and 556 required named assertion witnesses**
 These counts describe the workload; a declaration is not evidence that its removal
 passed. Actual fixed/removal/restored results belong to the coordinator's summary.
 
+The two live export controls each collect all 231 cases in
+[chat.test.ts](../../apps/cli/src/commands/chat.test.ts). A restored
+phase hit the 90-second process bound during concurrent local checks.
+The [phase limit](../causal-controls/README.md) allows 150 seconds for this
+suite. Every case, hook and assertion witness keeps its own limits.
+
 The two ADR-0237 URL controls separately remove nested-scheme detection
 and refusal of an ambiguous effect identity. Each executes the complete
 45-case URL suite. The run-service control forces eager construction
@@ -25,8 +31,8 @@ discard success; the real final-gate fixture observes preparation and discard.
 
 Two further MVP-3 controls remove the owned reader from live export/workflow
 discovery and from the shared doctor configuration probe. The complete standalone
-file contains 23 cases. Doctor also keeps all 14 Home cases, for
-37 combined cases. Eight named removal witnesses require narrower and invalid
+file contains 28 cases. Doctor also keeps all 14 Home cases, for
+42 combined cases. Eight named removal witnesses require narrower and invalid
 observations to revoke retained configured-auto authority across these routes,
 including both actual Home doctor cases. Unchanged auto reads and explicit
 current-mode choices remain positive controls. Model fallback uses provenance
@@ -109,8 +115,8 @@ The eleven Step 4 controls remove separate production mechanisms:
 
 The Step 4 declarations require 52 additional named assertion witnesses. Every
 selected workload remains a complete test file: 33 input cases, 14 action-forwarding
-cases, 32 dispatch cases, 85 run-command cases, three run-consent cases, 76 gate cases,
-34 top-level parser cases, or 131 native integration cases, as declared per control.
+cases, 32 dispatch cases, 87 run-command cases, three run-consent cases, 79 gate cases,
+48 top-level parser cases, or 131 native integration cases, as declared per control.
 The coordinator independently enforces exact case counts, unique complete case
 identities and identical fixed/removal/restored inventories. It accepts only a
 completed `AssertionError` carrying the expected marker in each selected target;
@@ -147,14 +153,14 @@ parse/export mechanisms: direct unsupported `secrets.*` context refusal, title N
 normalization, session-identity fallback for an unusable title, and bounded legal
 encoding for an odd external session id. The context removal must fail an unread
 direct-reference parser case; the complete analysis file has 22 cases. Each export-ID
-removal must fail its own serializer assertion in the complete 28-case file. Separate
+removal must fail its own serializer assertion in the complete 52-case file. Separate
 positive tests retain legitimate secret-input context propagation, faithful metadata,
 and deterministic parse/serialize behavior. These controls do not certify universal
 transliteration or uniqueness of generated IDs.
 
 Two independent CLI notice controls remove the successful standalone command and
 live `/export` notice sites. Each requires named human and JSON witnesses in
-the complete 20-case command-export or 225-case chat file. The live control also
+the complete 20-case command-export or 231-case chat file. The live control also
 requires its actual interactive transcript/Ink-frame witness. A third control
 restores raw stderr delivery only for the live notice: human/JSON positive cases
 still pass, while the interactive witness must fail with its named assertion marker.
@@ -166,7 +172,7 @@ permanent negative cases; no notice is produced before a successful export.
 
 Four snapshot controls remove the finite scrubber detection site and the actual
 `create`, `import`, and `run` warning calls. Each has a named value-free assertion in
-its complete 11-case detector, 11-case create, 11-case import or 85-case run file.
+its complete 11-case detector, 13-case create, 13-case import or 87-case run file.
 The adjacent tests check preserved authored files and admitted run snapshots, JSON
 stdout, and scan-budget/incomplete notices. These controls certify warning delivery
 for the planted supported shapes at these entry points, not universal secret
@@ -216,7 +222,7 @@ check, split scheme labels, split API-header labels and raw `?`/`#` password rec
 independently. Four LLM controls remove the before-masking LF/TAB probe, its original
 left-boundary check, split API-header recognition and raw-password recognition.
 Every core projection phase executes the complete 234-case bounding file (the journal-identity
-control's phases the complete 153-case registry file); every new LLM phase executes the complete 224-case scrubber file. Independent ordinary tooling tests pin
+control's phases the complete 161-case registry file); every new LLM phase executes the complete 224-case scrubber file. Independent ordinary tooling tests pin
 these inventories, the 278-case overlap cohort, 180-case CLI diagnostic cohort and
 18-case command-export cohort. Actual collection still has to match in every phase.
 

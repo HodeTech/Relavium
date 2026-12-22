@@ -42,6 +42,7 @@ import {
   CONFIG_REWRITTEN_LINE,
   keyCheckText,
   keySavingText,
+  SETUP_INLINE_HINT,
   SETUP_NEXT_STEP,
   STARTER_SAVING_TEXT,
 } from '../onboarding/setup-notes.js';
@@ -356,7 +357,11 @@ describe('CO-1: the Done step keeps one line when a write rewrote a config that 
     await r.choose('anthropic');
     await r.submitKey();
     await r.until((s) => s.final === 'ok');
-    expect(r.snapshot().details).toEqual([CONFIG_REWRITTEN_LINE, SETUP_NEXT_STEP]);
+    expect(r.snapshot().details).toEqual([
+      SETUP_INLINE_HINT,
+      CONFIG_REWRITTEN_LINE,
+      SETUP_NEXT_STEP,
+    ]);
     expect(readFileSync(r.path, 'utf8')).not.toContain('# hand-made');
     await r.finish();
     r.close();

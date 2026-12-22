@@ -1,6 +1,6 @@
 # Desktop Tauri v2 Plugins
 
-> Last updated: 2026-06-03
+> Last updated: 2026-12-20
 
 - **Status**: Reference
 - **Surface**: Desktop (Tauri v2)
@@ -30,7 +30,7 @@ flowchart LR
 |--------|---------|---------|
 | `tauri-plugin-fs` | Scoped filesystem read/write. Path access is validated against a configured scope before any syscall. | Loading/saving `.relavium.yaml` & `.agent.yaml`; the `read_file` / `write_file` / `list_directory` built-in tools |
 | `tauri-plugin-shell` | Spawning OS child processes from an explicit allowlist. | The `run_command` / `git_status` / `git_commit` built-in tools; stdio MCP server processes |
-| `tauri-plugin-sql` | SQLite access, with the **SQLCipher** feature for encryption at rest. | The desktop `history.db` (SQLCipher-encrypted at rest); the per-project `runs.db` is intentionally **unencrypted** (git-committed metadata) — see [database-schema.md](../shared-core/database-schema.md) |
+| `tauri-plugin-sql` | SQLite access, with the **SQLCipher** feature for encryption at rest. | The planned desktop client encrypts the operator’s [history database](../shared-core/database-schema.md) at rest. |
 | `tauri-plugin-keychain` | OS-native secret storage (macOS Keychain / Windows Credential Manager / Linux libsecret). | API-key and DB-passphrase storage — see [keychain-and-secrets.md](keychain-and-secrets.md) |
 | `tauri-plugin-tray` | System tray icon, menu, and badge. | Active-run monitor, awaiting-gate badge, "New Run" quick menu |
 | `tauri-plugin-global-shortcut` | OS-level global hotkeys. | Command-palette hotkey (`Cmd/Ctrl+Shift+A`) and "run on selection" (`Cmd/Ctrl+Shift+R`) |
@@ -73,4 +73,4 @@ The VS Code extension does not use Tauri IPC; in hybrid mode it connects over a 
 
 ## Phase 2 note
 
-> The cloud surfaces (`apps/api`, `apps/portal`) are **not** Tauri apps and use none of these plugins — they run on Node/Bun with PostgreSQL, Redis, and BullMQ. See [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md).
+> The planned cloud services and web portal use none of these desktop plugins. The [Phase 6 ownership review](../../roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review) covers the proposed service boundary. See [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md).

@@ -57,7 +57,7 @@ it('releases inline scrollback when chat returns to the same Home root', async (
     expect(m.raw()).toContain('KEPTSCROLLBACK');
     ended = true;
     await m.typeLine('/exit');
-    expect(await m.until(() => m.text().includes('Start as an agent'))).toBe(true);
+    expect(await m.until(() => m.text().includes('R  E  L  A  V  I  U  M'))).toBe(true);
     expect(m.root() === root).toBe(true);
     expect(root.staticNode === undefined).toBe(true);
     expect(m.raw().match(/KEPTSCROLLBACK/gu)).toHaveLength(1);

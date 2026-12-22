@@ -134,6 +134,35 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
     };
   }
 
+  it('conditions authoring advice on the current offer across Plan and Ask in one session', async () => {
+    writeGlobal('plan');
+    const calls: LlmRequest[] = [];
+    const run = deps(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      await ctx.processLine('Describe a workflow.');
+      await ctx.processLine('/mode ask');
+      await ctx.processLine('Prepare that workflow.');
+      return { kind: 'exit' };
+    });
+    await chatCommand(
+      { agent: undefined },
+      {
+        ...run,
+        providers: scriptedResolver([textTurn('Plan.'), textTurn('Ask.')], 'anthropic', (request) =>
+          calls.push(request),
+        ),
+      },
+    );
+    expect(
+      calls.map((request) => request.tools?.some((tool) => tool.name === 'author_workflow')),
+    ).toEqual([false, true]);
+    for (const request of calls) {
+      expect(request.system).toContain('Only if author_workflow appears in the current tool list');
+      expect(request.tools?.some((tool) => tool.name === 'save_agent')).toBe(false);
+    }
+  });
+
   it('keeps direct Notes tool payloads and manual note text out of the persisted chat', async () => {
     const body = 'Use the field-notebook recognition sentence for this fixture.';
     const privateQuery = 'field-notebook recognition';
@@ -196,6 +225,50 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
     expect(savedText).toContain('Recorded for review.');
     expect(savedText).toContain(quote);
   });
+
+  it.each(['/skills release', '/release'])(
+    'returns a held %s submission to the host without sending the skill',
+    async (command) => {
+      const folder = join(cwd, '.agents', 'skills', 'release');
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(
+        join(folder, 'SKILL.md'),
+        '---\nname: release\ndescription: Review before release.\n---\nReview the release notes.\n',
+      );
+      writeGlobal('ask');
+      const paused = vi.fn();
+      const run = deps(
+        async (ctx) => {
+          ctx.startSession();
+          await ctx.onActivated?.(() => !ctx.shouldStop());
+          await ctx.processLine('first');
+          writeFileSync(
+            join(home, '.relavium', 'config.toml'),
+            '[preferences]\nchat_max_total_tokens = 15\n',
+          );
+          await ctx.processLine(
+            command + '  Review staging.',
+            undefined,
+            undefined,
+            undefined,
+            paused,
+          );
+          return { kind: 'exit' };
+        },
+        true,
+        1,
+      );
+      await chatCommand({ agent: undefined, trustInstructions: true }, run);
+      expect(paused).toHaveBeenCalledTimes(1);
+      expect(paused).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'reached', used: 15, cap: 15 }),
+      );
+      expect(store.loadMessages('mode-record-0').map(({ role }) => role)).toEqual([
+        'user',
+        'assistant',
+      ]);
+    },
+  );
 
   it('sends explicit skill arguments with a private context frame and commits only its version', async () => {
     const folder = join(cwd, '.agents', 'skills', 'release');
@@ -463,7 +536,9 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
       expect(result.err).toContain(RELEASE_FAILED);
       expect(result.err).not.toContain(READ_FAILED);
       expect(result.err).not.toContain('/Users/someone');
-      expect(result.err, 'no panel follows a failed release').not.toContain('Session cost:');
+      expect(result.err, 'no panel follows a failed release').not.toContain(
+        'Check your provider for remaining usage and billing.',
+      );
       expect(result.held).toBe(640);
     });
 
@@ -498,7 +573,8 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
 
     it('a release that succeeds still prints the panel after it', async () => {
       const result = await plainCost('/cost --release', () => undefined);
-      expect(result.err).toContain('Session cost:');
+      expect(result.err).toContain('Check your provider for remaining usage and billing.');
+      expect(result.err).toContain('Released ~$0.0000064');
       expect(result.err).not.toContain('could not');
       expect(result.held).toBe(0);
     });

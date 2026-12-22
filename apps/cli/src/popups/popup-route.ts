@@ -12,11 +12,7 @@
  */
 
 import { parseDoctorLine } from './doctor-port.js';
-import {
-  homeOnlySettingsSection,
-  SETTINGS_SECTIONS,
-  type SettingsSection,
-} from '../config/operator-settings.js';
+import { settingsSectionsFor, type SettingsSection } from '../config/operator-settings.js';
 import { looksLikeProviderKey } from '../render/provider-key-shape.js';
 import { skillInvocationFromLine } from './skills-port.js';
 import {
@@ -66,6 +62,7 @@ function reportRoute(line: string, reports: ReportsPort | undefined): PopupRoute
   )
     return { kind: 'report', line: { kind: 'skills', skill } };
   const report = parseReportLine(line);
+  if (report?.kind === 'edit' && !report.localOnly && reports.edit?.external) return undefined;
   return report !== undefined && reportAvailable(reports, report.kind)
     ? { kind: 'report', line: report }
     : undefined;
@@ -77,8 +74,8 @@ function settingsRoute(line: string, settings: SettingsPort | undefined): PopupR
   const [name, argument, ...rest] = line.trim().split(/\s+/u);
   if (name === '/settings' && settings.operator !== undefined && rest.length === 0) {
     if (argument === undefined) return { kind: 'operator-settings' };
-    const section = SETTINGS_SECTIONS.find(
-      ({ id }) => id === argument && (settings.surface === 'home' || !homeOnlySettingsSection(id)),
+    const section = settingsSectionsFor(settings.surface === 'home').find(
+      ({ id }) => id === argument,
     );
     return section === undefined ? undefined : { kind: 'operator-settings', section: section.id };
   }

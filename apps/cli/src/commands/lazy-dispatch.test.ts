@@ -367,3 +367,49 @@ describe('the permissions routes (ADR-0118 §2)', () => {
     },
   );
 });
+
+describe('screen admission before loading the chat runtime', () => {
+  it.each(['chat', 'chat-resume'])('pins the terminal before preparing %s', async (id) => {
+    const { executeLazyCommand } = await import('./lazy-dispatch.js');
+    const env = { TERM: 'xterm-direct', LC_ALL: 'C' };
+    const ctx = context(() => Promise.resolve());
+    const prepareRenderer = vi.fn(() => {
+      env.TERM = 'dumb';
+      return Promise.resolve();
+    });
+    const io = { ...ctx.io, env, stdoutIsTty: true, stdinIsTty: true, prepareRenderer };
+    expect(await executeLazyCommand(id, INPUT, { ...ctx, io })).toBe(0);
+    expect(prepareRenderer).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls[0]?.[2].global.terminal).toEqual({
+      cursor: true,
+      unicode: false,
+      trueColor: true,
+    });
+  });
+
+  it.each(['print', 'stdin', 'stdout', 'CI', 'json'])(
+    'leaves %s on the scripted driver without an advisory',
+    async (mode) => {
+      const { executeLazyCommand } = await import('./lazy-dispatch.js');
+      const ctx = context(() => Promise.resolve());
+      const io = {
+        ...ctx.io,
+        env: { TERM: 'dumb', CI: mode === 'CI' ? 'true' : '' },
+        stdoutIsTty: mode !== 'stdout',
+        stdinIsTty: mode !== 'stdin',
+        prepareRenderer: vi.fn(() => Promise.resolve()),
+        writeErr: vi.fn(),
+        writeOut: vi.fn(),
+      };
+      const global = { ...ctx.global, json: mode === 'json', color: true };
+      const options = mode === 'print' ? { print: 'hello' } : {};
+      expect(
+        await executeLazyCommand('chat', { positionals: [], options }, { ...ctx, io, global }),
+      ).toBe(0);
+      expect(execute.mock.calls[0]?.[2].global).toBe(global);
+      expect(io.writeOut).not.toHaveBeenCalled();
+      expect(io.writeErr).not.toHaveBeenCalled();
+      expect(io.prepareRenderer).not.toHaveBeenCalled();
+    },
+  );
+});

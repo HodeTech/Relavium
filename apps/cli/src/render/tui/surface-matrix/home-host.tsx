@@ -23,11 +23,7 @@ import {
 } from '../../../popups/settings-port.js';
 import { openDoctor, type DoctorPort } from '../../../popups/doctor-port.js';
 import type { SettingsSection } from '../../../popups/operator-settings-port.js';
-import {
-  openReport,
-  type ParsedReportLine,
-  type ReportsPort,
-} from '../../../popups/report-port.js';
+import { openReport, type ReportsPort } from '../../../popups/report-port.js';
 import { createPopupHost, type PopupHost } from '../../../popups/popup-host.js';
 import {
   openHomePopup,
@@ -195,7 +191,7 @@ export function mountHome(
   const chordHistory = createChordHistory();
   const channel =
     setup.nativePrompt === true ? createNativePromptChannel({ history: chordHistory }) : undefined;
-  const notifications = createNotificationChannel();
+  const notifications = createNotificationChannel({ inline: variant.renderer === 'inline' });
   // The popup host's clock is real time plus what a surface skipped: a dwell or a settle can pass at once, and nothing else moves.
   let skipped = 0;
   const popupNow = (): number => performance.now() + skipped;
@@ -261,12 +257,16 @@ export function mountHome(
             line,
             chat,
             turnInFlight,
-          }: {
-            readonly line: ParsedReportLine;
-            readonly chat: ReportsPort;
-            readonly turnInFlight: () => boolean;
-          }) => {
-            void openReport({ host: popups, port: chat, line, origin: 'chat', turnInFlight });
+            submitApprovedSkill,
+          }: Parameters<NonNullable<HomeControllerDeps['openReport']>>[0]) => {
+            void openReport({
+              host: popups,
+              port: chat,
+              line,
+              origin: 'chat',
+              turnInFlight,
+              ...(submitApprovedSkill === undefined ? {} : { submitApprovedSkill }),
+            });
           },
         }),
     // Always, as `driveHome` wires it: a chat's settings open over it with the chat's port (when the surface gave one), and the bare Home's

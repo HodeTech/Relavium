@@ -19,7 +19,6 @@ import { CliError } from '../process/cli-error.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import type { CliIo } from '../process/io.js';
 import type { RootAppProps } from '../render/tui/home-app.js';
-import { KEY_SHAPED_DRAFT_NOTICE } from '../render/tui/home-controller.js';
 import {
   CONFIG_REWRITTEN_LINE,
   SETUP_SKIP_NOT_SAVED,
@@ -28,7 +27,7 @@ import {
 import { keychainAccount } from '../secrets/keychain.js';
 import { OwnedTtyInput, OwnedTtyOutput } from '../test-support.js';
 import { driveHome, type HomeDeps } from './drive-home.js';
-import { FIRST_RUN_POPUP_TITLE } from './provider-setup.js';
+
 import {
   acknowledgePopupFrames,
   choose as choosePopup,
@@ -36,6 +35,7 @@ import {
   closeDone,
   pasteKey,
   POPUP_ANSWER_WAIT_MS,
+  GUARDED_ANSWER_WAIT_MS,
   sleep,
 } from './provider-popup.test-support.js';
 import { SessionHomeLifetime } from './session-home-lifetime.js';
@@ -113,7 +113,7 @@ const key = {
   capsLock: false,
   numLock: false,
 };
-const SKIP_NOTE = 'Setup skipped · /providers connects a provider anytime';
+const SKIP_NOTE = 'Setup skipped · reopen in /providers';
 const SYNTHETIC_KEY = 'synthetic-journey-credential-5521';
 /** A draft shaped like a key of each of the four providers (each long enough to be one). */
 const KEY_SHAPED_DRAFTS = [
@@ -179,6 +179,7 @@ function journey(
   });
   const stored = new Map<string, string>();
   const frames: string[] = [];
+  const reads = vi.fn((account: string) => stored.get(account) ?? null);
   /** Every notification the Home's channel showed, in order (the mock mounts no root, so nothing holds the channel). */
   const notified: string[] = [];
   let size = startSize;
@@ -194,7 +195,7 @@ function journey(
     global: { cwd, configPath: path, json: false, color: false, verbosity: 'normal' },
     keychain: {
       claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
-      get: (account) => stored.get(account) ?? null,
+      get: reads,
       set: (account, value) => void stored.set(account, value),
       delete: (account) => stored.delete(account),
     },
@@ -254,6 +255,7 @@ function journey(
     },
     built,
     frames,
+    reads,
     outputs,
     stored,
     /** The Home's props once it is mounted, before its renderer has reported ready (no first-run offer was made yet). */
@@ -275,6 +277,10 @@ function journey(
         ui(p).input('c', { ...key, ctrl: true });
         await settled(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false));
       }
+      // The scenario may intentionally leave an unsent draft on Home.
+      for (let n = p.controller.getSnapshot().input.text.length; n > 0; n--)
+        p.controller.handleKey('', { backspace: true });
+      expect(p.controller.getSnapshot().input.text).toBe('');
       p.controller.handleKey('c', { ctrl: true });
       p.controller.handleKey('c', { ctrl: true }); // two presses leave: the first arms (ADR-0115 §1)
       await running;
@@ -298,17 +304,18 @@ async function choose(p: RootAppProps, value: string): Promise<void> {
   await chooseCatalogProvider(terminal, value);
 }
 /**
- * The first-run popup is on screen: titled `Connect a provider` (O7), its top edge saying `first run` (OB-5a), on its first step, `Which
- * provider?`; that step is opened to step back, so its `Esc` is the skip and `Ctrl+C` closes.
+ * The sample and provider choices share the initial surface. Esc skips setup, Ctrl+C closes.
  */
 async function untilFirstRun(p: RootAppProps): Promise<void> {
-  await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+  await settled(() =>
+    expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+  );
   expect(ui(p).getSnapshot().popup).toMatchObject({
-    title: FIRST_RUN_POPUP_TITLE,
+    title: 'Get started',
     origin: 'first-run',
     stepIndex: 0,
-    stepCount: 3,
-    stepNames: ['Provider', 'Key', 'Done'],
+    stepCount: 1,
+    stepNames: ['Setup'],
     exitLabel: 'close',
   });
   expect(ui(p).getSnapshot().escape).toBe('back');
@@ -472,15 +479,17 @@ it.skipIf(process.platform === 'win32').each([
       if (frame === undefined) throw new Error('Missing model list');
       const rows = visibleRows(currentStep(frame).state);
       for (const model of definition.models ?? [])
-        expect(rows.some((row) => row.label === model.id)).toBe(true);
+        expect(
+          rows.some((row) => row.label === model.id && row.exactMatch === 'evren/' + model.id),
+        ).toBe(true);
       expect(rows.some((row) => row.reason?.includes('credit tariff'))).toBe(false);
       const publishedRows = rows.filter((row) =>
-        definition.models?.some(({ id }) => id === row.label),
+        definition.models?.some(({ id }) => row.label === id && row.exactMatch === 'evren/' + id),
       );
       expect(publishedRows.some((row) => row.reason === undefined)).toBe(modelLess !== true);
-      expect(rows.some((row) => /gpt-|claude-|gemini-|^auto$|^dots-ocr$/u.test(row.label))).toBe(
-        false,
-      );
+      expect(
+        rows.some((row) => /gpt-|claude-|gemini-|(?:^|\/ )(?:auto|dots-ocr)$/u.test(row.label)),
+      ).toBe(false);
       popups.input('', { escape: true });
       expect(p.controller.getSnapshot().input.text).toBe('keep this draft');
       expect(j.built).toEqual([]);
@@ -532,7 +541,7 @@ describe('the keyless journey', () => {
       await j.end(p);
     }
   });
-  it('skip, type, Enter, close, store a key, Enter: the draft survives every step and is sent only by the last Enter', async () => {
+  it('skip, type, Enter, close, store a key, Enter: the draft survives setup and the last Enter attempts the build', async () => {
     generate.mockClear();
     const j = journey();
     const p = await j.ready();
@@ -549,7 +558,9 @@ describe('the keyless journey', () => {
       // 2. Type a message and press Enter: the explicit setup opens, the draft is still in the prompt, and nothing is started.
       type(p, 'hello');
       p.controller.handleKey('', { return: true });
-      await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+      await settled(() =>
+        expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+      );
       expect(ui(p).getSnapshot().popup?.exitLabel, 'an explicit /providers closes').toBe('close');
       expect(p.controller.getSnapshot().nativeActionBusy).toBe(true);
       expect(p.controller.getSnapshot().input.text).toBe('hello');
@@ -561,6 +572,7 @@ describe('the keyless journey', () => {
           .getSnapshot()
           .options.map((option) => option.hint),
       ).toEqual([
+        'No account or key needed',
         'Connect a hosted provider',
         'Find a server on this device',
         'Review recent model checks',
@@ -577,16 +589,22 @@ describe('the keyless journey', () => {
       expect(p.controller.getSnapshot().keyless).toBe(true);
       expect(j.built).toEqual([]);
 
-      // 4. Enter again; this time store a key (no generation). The key step says what happens to the key before it is
+      // 4. A fresh press reopens setup. This time store a key (no generation). The key step says what happens to the key before it is
       // pasted, `Esc` there is a step back, and the Done step names the provider and the model and the next step, closed by `Enter`.
-      p.controller.handleKey('', { return: true });
-      await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+      p.controller.handleKey('', { return: true, eventType: 'press' });
+      await settled(() =>
+        expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+      );
       await choose(p, 'anthropic');
       await settled(() => expect(ui(p).getSnapshot().kind).toBe('password'));
       expect(ui(p).getSnapshot().note).toBe(
         `Stored in your OS keychain, never on disk. Save for https://api.anthropic.com. No test request or charge. Set ${KNOWN_PROVIDERS.anthropic.starterModel} as the starter.`,
       );
-      expect(ui(p).getSnapshot().popup).toMatchObject({ stepIndex: 1, exitLabel: 'close' });
+      expect(ui(p).getSnapshot().popup).toMatchObject({
+        stepIndex: 0,
+        stepNames: ['Setup'],
+        exitLabel: 'close',
+      });
       expect(ui(p).getSnapshot().escape, 'Esc steps back from the key').toBe('back');
       await pasteKey(ui(p), SYNTHETIC_KEY);
       await settled(() => expect(ui(p).getSnapshot().final).toBe('ok'));
@@ -596,10 +614,11 @@ describe('the keyless journey', () => {
       // The starter default rewrote the journey's hand-made global config: the Done step keeps that fact, once, before the next step (CO-1).
       expect(ui(p).getSnapshot().details).toEqual([
         'Access unchecked · no test request sent.',
+        'For native scrollback and screen readers, use --no-alt-screen.',
         CONFIG_REWRITTEN_LINE,
         'Type a message to start, or /init to set up this folder',
       ]);
-      expect(ui(p).getSnapshot().popup?.stepIndex, 'the Done step is the rail’s last').toBe(2);
+      expect(ui(p).getSnapshot().popup?.stepIndex, 'setup does not invent a numbered step').toBe(0);
       await closeDone(ui(p), 'enter');
       await settled(() => expect(p.controller.getSnapshot().keyless).toBe(false));
       await settled(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false));
@@ -614,8 +633,15 @@ describe('the keyless journey', () => {
       expect(j.built, 'a key is not a send').toEqual([]);
       expect(generate).not.toHaveBeenCalled();
 
-      // 6. The last Enter starts the chat with that message (the fake build refuses, so the failure shows whole and the message is back).
+      // A repeat from Done must not start a chat with the newly connected provider.
+      p.controller.handleKey('', { return: true, eventType: 'repeat' });
       p.controller.handleKey('', { return: true });
+      expect(p.controller.getSnapshot().mode).toBe('home');
+      expect(p.controller.getSnapshot().input.text).toBe('hello');
+      expect(j.built).toEqual([]);
+
+      // 6. A fresh Enter starts the chat (the fake build refuses and the message comes back).
+      p.controller.handleKey('', { return: true, eventType: 'press' });
       await settled(() => expect(j.built).toHaveLength(1));
       expect(j.built[0]?.model).toBe(KNOWN_PROVIDERS.anthropic.starterModel);
       expect(j.built[0]?.provider).toBe('anthropic');
@@ -625,9 +651,10 @@ describe('the keyless journey', () => {
         p.controller.getSnapshot().input.text,
         'the message is back after a failed build',
       ).toBe('hello');
-      expect(p.controller.getSnapshot().historyEntries, 'recorded when it was sent').toEqual([
-        'hello',
-      ]);
+      expect(
+        p.controller.getSnapshot().historyEntries,
+        'a refused build never sent the draft',
+      ).toEqual([]);
 
       // The key is nowhere: not in a frame of the card, not in an output line, not in the controller's state, not in a notification.
       expect(
@@ -649,17 +676,25 @@ describe('the keyless journey', () => {
         await settled(() => expect(ui(p).getSnapshot().active).toBe(true));
         await skipFirstRun(p, j.notified);
 
+        // This harness mounts no RootApp. Mirror its acknowledgement of
+        // the skip message on the first deliberate paste.
+        const visible = p.notifications?.getSnapshot().current;
         p.controller.handlePaste(keyShaped);
+        p.notifications?.advance(visible);
         expect(p.controller.getSnapshot().input.text).toBe(keyShaped);
         p.controller.handleKey('', { return: true });
-        await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+        await settled(() =>
+          expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+        );
         const state = p.controller.getSnapshot();
         expect(state.input.text, 'cleared in the same change that opened the setup').toBe('');
         expect(state.historyEntries).toEqual([]);
         // One notification says why; nothing of it, or of the draft, is a Home notice or carried into the popup (MVP-11 unit 6).
         expect(state.notice).toBeUndefined();
         expect(ui(p).getSnapshot().note).not.toContain('API key');
-        await settled(() => expect(j.notified).toContain(KEY_SHAPED_DRAFT_NOTICE));
+        await settled(() =>
+          expect(j.notified).toContain('That looked like an API key | it was not kept'),
+        );
         expect(j.built).toEqual([]);
 
         // Close it: nothing of the key is left to recall.
@@ -698,10 +733,14 @@ describe('the keyless journey', () => {
       expect(ui(p).getSnapshot().active).toBe(false);
       // Room: the offer opens, once, and the wait is over.
       j.resize({ cols: 80, rows: 24 });
-      await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+      await settled(() =>
+        expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+      );
       expect(j.resizeListeners.size, 'the wait ended with the offer').toBe(0);
       j.resize({ cols: 100, rows: 30 });
-      expect(ui(p).getSnapshot().message, 'not opened a second time').toBe('Which provider?');
+      expect(ui(p).getSnapshot().message, 'not opened a second time').toBe(
+        'Try a workflow or connect a provider',
+      );
     } finally {
       ui(p).input('', { ...key, escape: true });
       await j.end(p);
@@ -721,7 +760,9 @@ describe('the keyless journey', () => {
         expect(j.resizeListeners.size, 'the offer is unspent: it still waits').toBeGreaterThan(0);
         for (let i = 0; i < 5; i += 1) p.controller.handleKey('', { backspace: true });
         j.resize({ cols: 81, rows: 24 });
-        await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+        await settled(() =>
+          expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+        );
         expect(j.resizeListeners.size, 'spent now').toBe(0);
       } finally {
         ui(p).input('', { ...key, escape: true });
@@ -742,7 +783,9 @@ describe('the keyless journey', () => {
         p.controller.handleKey('', { escape: true });
         expect(p.controller.getSnapshot().palette).toBeUndefined();
         j.resize({ cols: 81, rows: 24 });
-        await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+        await settled(() =>
+          expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+        );
       } finally {
         ui(p).input('', { ...key, escape: true });
         await j.end(p);
@@ -776,7 +819,10 @@ describe('the keyless journey', () => {
       );
       const p = await j.ready();
       try {
-        // The first-run popup is the consent (it names the variable, the provider, the model and where it is saved); its highlighted row is
+        await untilFirstRun(p);
+        expect(ui(p).getSnapshot().options[0]?.value).toBe(':sample');
+        await choose(p, 'anthropic');
+        // Review source names the variable, provider, model and where it is saved. Its highlighted row is
         // `Not now`, and `Use it` is the guarded first row.
         await settled(() =>
           expect(ui(p).getSnapshot().message).toBe(
@@ -796,10 +842,13 @@ describe('the keyless journey', () => {
         await settled(() => expect(ui(p).getSnapshot().active).toBe(false));
         expect(readFileSync(j.path, 'utf8'), 'nothing was written').toBe(baseline);
 
+        expect(j.notified).toContain('Key not enabled · review in /providers');
         // A message and Enter opens the explicit list with Anthropic highlighted for consent.
         type(p, 'hello');
         p.controller.handleKey('', { return: true }); // Enter 2
-        await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+        await settled(() =>
+          expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+        );
         const list = ui(p).getSnapshot();
         expect(list.options[list.selected]?.value).toBe('anthropic');
         await sleep(POPUP_ANSWER_WAIT_MS);
@@ -813,8 +862,11 @@ describe('the keyless journey', () => {
         expect(p.controller.getSnapshot().keyless, 'no key became usable').toBe(true);
         expect(again.escape, 'reached from the list, Esc steps back to it').toBe('back');
         ui(p).input('', { ...key, escape: true });
-        await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
-        ui(p).input('', { ...key, escape: true });
+        await settled(() =>
+          expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+        );
+        // The first Esc returned from the key field. Skip with a separate press.
+        ui(p).input('', { ...key, escape: true, eventType: 'press' });
         await settled(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false));
         expect(readFileSync(j.path, 'utf8')).toBe(baseline);
         expect(j.built, 'the draft was never sent').toEqual([]);
@@ -840,7 +892,9 @@ describe('the keyless journey', () => {
       await j.ready(); // the renderer reports ready a second time (a remount): the offer is already waiting
       expect(j.resizeListeners.size, 'still the one wait').toBe(1);
       j.resize({ cols: 80, rows: 24 });
-      await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+      await settled(() =>
+        expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+      );
       expect(j.resizeListeners.size, 'the wait ended with the offer').toBe(0);
     } finally {
       ui(p).input('', { ...key, escape: true });
@@ -869,7 +923,9 @@ describe('the offer that waited for room is spent by what happened meanwhile (ro
       p.controller.handleKey('/', {});
       type(p, 'providers');
       p.controller.handleKey('', { return: true });
-      await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+      await settled(() =>
+        expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+      );
       ui(p).input('', { ...key, escape: true });
       await settled(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false));
       expect(p.controller.getSnapshot().notice).toBeUndefined();
@@ -898,7 +954,9 @@ describe('the offer that waited for room is spent by what happened meanwhile (ro
     try {
       await settled(() => expect(j.resizeListeners.size).toBeGreaterThan(0));
       p.controller.handleKey('', { return: true }); // keyless: the empty Enter opens the explicit setup
-      await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+      await settled(() =>
+        expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+      );
       ui(p).input('', { ...key, escape: true });
       await settled(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false));
       j.resize({ cols: 80, rows: 24 });
@@ -1013,7 +1071,9 @@ describe('the first-run skip is remembered beyond the process (ADR-0146 §6, rul
       expect(ui(q).getSnapshot().active, 'the remembered skip holds the offer back').toBe(false);
       // `Enter` on the empty prompt still opens it: the skip holds back only the offer that opens by itself.
       q.controller.handleKey('', { return: true });
-      await settled(() => expect(ui(q).getSnapshot().message).toBe('Which provider?'));
+      await settled(() =>
+        expect(ui(q).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+      );
       ui(q).input('', { ...key, escape: true });
       await settled(() => expect(q.controller.getSnapshot().nativeActionBusy).toBe(false));
     } finally {
@@ -1027,9 +1087,7 @@ describe('the first-run skip is remembered beyond the process (ADR-0146 §6, rul
     try {
       await untilFirstRun(p);
       ui(p).input('', { ...key, escape: true });
-      await settled(() =>
-        expect(first.notified).toEqual(['Setup skipped · not saved, it opens again next launch']),
-      );
+      await settled(() => expect(first.notified).toEqual(['Skipped this time · setup may reopen']));
       expect(
         readFileSync(join(first.cwd, 'real.toml'), 'utf8'),
         'the link’s target is untouched',
@@ -1055,7 +1113,9 @@ describe('the first-run skip is remembered beyond the process (ADR-0146 §6, rul
       await sleep(POPUP_ANSWER_WAIT_MS);
       expect(ui(p).getSnapshot().active, 'nothing opened by itself').toBe(false);
       p.controller.handleKey('', { return: true });
-      await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+      await settled(() =>
+        expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+      );
       ui(p).input('', { ...key, escape: true });
       await settled(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false));
     } finally {
@@ -1095,7 +1155,9 @@ describe('the first-run skip is remembered beyond the process (ADR-0146 §6, rul
       await settled(() => expect(ui(p).getSnapshot().kind).toBe('password'));
       ui(p).paste('synthetic-held-secret-8841');
       ui(p).input('', { ...key, escape: true }); // a step back: the key is cleared, the list is asked again
-      await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+      await settled(() =>
+        expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+      );
       expect(ui(p).getSnapshot().popup?.stepIndex, 'the rail rewound to Provider').toBe(0);
       expect(ui(p).getSnapshot().note).toContain('First-run setup');
       await choose(p, 'openai');
@@ -1169,7 +1231,9 @@ describe('the doctor’s remedy hands off to /providers (maintainer, 2026-11-25;
       popups.input('', { return: true });
       // The doctor is closed, and the setup is open on the Home through its own gate: the explicit `/providers`.
       await settled(() => expect(popups.getSnapshot().open).toBe(false));
-      await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
+      await settled(() =>
+        expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+      );
       expect(ui(p).getSnapshot().popup?.title).toBe('/providers');
       expect(ui(p).getSnapshot().popup?.exitLabel).toBe('close');
       expect(p.controller.getSnapshot().nativeActionBusy).toBe(true);
@@ -1184,4 +1248,92 @@ describe('the doctor’s remedy hands off to /providers (maintainer, 2026-11-25;
       await j.end(p);
     }
   }, 60_000);
+});
+
+describe('Local sample from Home', () => {
+  it('reports closing automatic setup after Connect returns from the sample', async () => {
+    const j = journey(undefined, {}, {}, 'none');
+    const p = await j.ready();
+    try {
+      await untilFirstRun(p);
+      const view = ui(p);
+      await choose(p, ':sample');
+      await settled(() => expect(view.getSnapshot().kind).toBe('chord'));
+      await sleep(GUARDED_ANSWER_WAIT_MS);
+      view.input('y', { ...key, ctrl: true });
+      await choosePopup(view, 'connect');
+      await untilFirstRun(p);
+      view.input('c', { ...key, ctrl: true });
+      await settled(() => expect(j.notified).toEqual([setupClosedNotice('home')]));
+      expect(existsSync(j.path)).toBe(false);
+    } finally {
+      await j.end(p);
+    }
+  });
+
+  it.each(['automatic', 'explicit'])(
+    'runs only on a fresh launch chord from %s and leaves the draft unsent',
+    async (mode) => {
+      generate.mockClear();
+      const j = journey(undefined, {}, {}, mode === 'automatic' ? 'none' : 'skipped');
+      writeFileSync(join(j.cwd, 'hello.relavium.yaml'), 'this file must not be used');
+      const p = await j.ready();
+      try {
+        if (mode === 'automatic') await untilFirstRun(p);
+        else {
+          type(p, 'keep my draft');
+          p.controller.handleKey('', { return: true });
+          await settled(() =>
+            expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
+          );
+        }
+        const view = ui(p);
+        const before = j.reads.mock.calls.length;
+        const snapshot = p.controller.getSnapshot().snapshot;
+        await choose(p, ':sample');
+        await settled(() => expect(view.getSnapshot().kind).toBe('chord'));
+        expect(view.getSnapshot().details.join(' ')).toContain('who (text) = Ada');
+        await sleep(GUARDED_ANSWER_WAIT_MS);
+        for (let i = 0; i < 5; i++) view.input('\r', { ...key, return: true });
+        view.input('', { ...key, pageDown: true });
+        await sleep(POPUP_ANSWER_WAIT_MS);
+        expect(view.getSnapshot().kind).toBe('chord');
+        await sleep(GUARDED_ANSWER_WAIT_MS);
+        view.input('y', { ...key, ctrl: true });
+        await settled(() =>
+          expect(view.getSnapshot().message).toBe('Local sample · no model used · not saved'),
+        );
+        expect(view.getSnapshot().details).toEqual([
+          'Hello, Ada!',
+          'Count = 6',
+          'Completed · start · greet · out',
+        ]);
+        view.input('', { ...key, escape: true });
+        await settled(() =>
+          expect(view.getSnapshot().message).toBe('Try a workflow or connect a provider'),
+        );
+        const list = view.getSnapshot();
+        expect(list.options[list.selected]?.value).toBe(':sample');
+        await choose(p, ':sample');
+        await settled(() => expect(view.getSnapshot().kind).toBe('chord'));
+        await sleep(GUARDED_ANSWER_WAIT_MS);
+        view.input('y', { ...key, ctrl: true });
+        await choosePopup(view, 'home');
+        await settled(() => expect(view.getSnapshot().active).toBe(false));
+        expect(j.reads).toHaveBeenCalledTimes(before);
+        expect(j.stored.size).toBe(0);
+        expect(j.built).toEqual([]);
+        expect(generate).not.toHaveBeenCalled();
+        expect(p.controller.getSnapshot().snapshot).toEqual(snapshot);
+        expect(p.controller.getSnapshot().input.text).toBe(
+          mode === 'automatic' ? '' : 'keep my draft',
+        );
+        expect(j.notified).toEqual([]);
+        if (mode === 'automatic') expect(existsSync(j.path)).toBe(false);
+      } finally {
+        await j.end(p);
+      }
+    },
+    60000,
+  );
 });

@@ -1,6 +1,6 @@
 # ADR-0243: Keep chat names separate from workflow identity
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-17
 - **Related**: [Local-first design](../standards/architectural-principles.md#3-local-first-by-default), [export](0026-session-export-to-workflow.md), [usage coverage](0104-unknown-provider-usage-is-durable-cost-uncertainty.md), [interruptions](0119-an-interrupted-turn-stays-as-a-content-free-marker.md), [display text](0123-restored-transcripts-use-host-recorded-display-text.md), [generated titles](0244-generate-chat-titles-on-the-selected-connection.md), [MVP-A43](../roadmap/phases/mvp-12/chat-titles.md)
 
@@ -93,3 +93,7 @@ on running older writers.
   stale cursors, maintenance, simultaneous writers and mixed versions.
 - An older reader may show the original label. Preserve newer metadata
   across downgrade and explain that renaming cannot erase stored content.
+
+> Accepted 2026-12-17 under delegated authority for MVP-12.
+> The [implementation review](../roadmap/phases/mvp-12/findings.md#implementation-decisions--2026-12-17)
+> records the owner and outstanding verification.

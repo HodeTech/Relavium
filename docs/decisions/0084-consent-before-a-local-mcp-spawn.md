@@ -572,3 +572,5 @@ future feature, deferral or claim of merge-commit execution.
 [ADR-0193](0193-mcp-registration-and-default-agent-authority-are-separate.md) adds a separate operator-local store for MCP attachments and a separate discovery cache. Neither changes this ADR’s local spawn consent. Connection and consent remain at the session or run startup boundary. Lazy connect remains deferred.
 
 > Amended 2026-12-14 by [ADR-0223](0223-separate-configuration-from-effective-access-in-the-cli.md). MVP-12 plans a device-level route for inspecting and withdrawing an exact local program approval. It uses the existing revocation record and preserves separate invocation authority. The baseline still lacks that production caller.
+
+> Amended 2026-12-22 by [ADR-0268](0268-scope-dependency-transfers-and-workflow-isolation-to-the-operation.md). Refuse unsupported local startup before the normal consent path when command isolation is required.

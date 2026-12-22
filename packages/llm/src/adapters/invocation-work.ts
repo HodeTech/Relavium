@@ -1,3 +1,4 @@
+import { waitForDispatch } from '../dispatch-hold.js';
 import type { AbortSignalLike } from '@relavium/shared';
 import type {
   LlmInvocationOptions,
@@ -12,6 +13,8 @@ const cancellations = new WeakSet<object>();
 const nativeInvocationReporters = new WeakSet<object>();
 const conservativeOutcomes = new WeakSet<object>();
 const chatDispatchObservers = new WeakMap<LlmInvocationOptions, () => void>();
+type DispatchHold = () => Promise<void> | undefined;
+const chatDispatchHolds = new WeakMap<LlmInvocationOptions, DispatchHold>();
 const chatDispatchGuards = new WeakMap<LlmInvocationOptions, () => void>();
 type ReceiptObserver = (receipt: UsageEvidence) => void;
 const chatReceipts = new WeakMap<LlmInvocationOptions, ReceiptObserver>();
@@ -85,7 +88,9 @@ export function withChatDispatchObserver(
   observer: (() => void) | undefined,
   guard?: () => void,
   receipt?: ReceiptObserver,
+  hold?: DispatchHold,
 ): LlmInvocationOptions {
+  if (hold !== undefined) chatDispatchHolds.set(options, hold);
   if (receipt !== undefined) chatReceipts.set(options, receipt);
   if (observer !== undefined) chatDispatchObservers.set(options, observer);
   if (guard !== undefined) chatDispatchGuards.set(options, guard);
@@ -98,6 +103,12 @@ export function chatReceiptObserver(
   options: LlmInvocationOptions | undefined,
 ): ReceiptObserver | undefined {
   return options === undefined ? undefined : chatReceipts.get(options);
+}
+
+export function chatDispatchHold(
+  options: LlmInvocationOptions | undefined,
+): DispatchHold | undefined {
+  return options === undefined ? undefined : chatDispatchHolds.get(options);
 }
 
 export function chatDispatchObserver(
@@ -134,7 +145,10 @@ export interface ProviderFetchWorkOptions extends LlmInvocationOptions {
   readonly signal: AbortSignal;
   readonly markChatDispatched?: () => void;
   readonly assertChatDispatch?: () => void;
+  readonly dispatchHold?: DispatchHold | undefined;
   readonly protectResponseCredential?: (value: string) => void;
+  /** Notify a keyless one-shot before the first eager body pull. */
+  readonly onReceiptHeaders?: () => void;
 }
 
 export type ProviderFetch = (
@@ -161,6 +175,7 @@ export function captureInvocationOptions(
     chatDispatchObserver(options),
     chatDispatchGuards.get(options),
     chatReceiptObserver(options),
+    chatDispatchHolds.get(options),
   );
 }
 
@@ -170,6 +185,7 @@ export class ProviderInvocationWork {
   readonly #controller = new AbortController();
   readonly #caller: AbortSignalLike | undefined;
   readonly #chatDispatched: (() => void) | undefined;
+  readonly dispatchHold: DispatchHold | undefined;
   readonly #guardChatDispatch: (() => void) | undefined;
   #acknowledge: () => void = () => {};
   #pending = 0;
@@ -180,6 +196,7 @@ export class ProviderInvocationWork {
   constructor(options: LlmInvocationOptions | undefined, caller: AbortSignalLike | undefined) {
     this.#caller = caller;
     this.#chatDispatched = chatDispatchObserver(options);
+    this.dispatchHold = options === undefined ? undefined : chatDispatchHolds.get(options);
     this.#guardChatDispatch = options === undefined ? undefined : chatDispatchGuards.get(options);
     this.#done = new Promise<void>((resolve) => {
       this.#acknowledge = resolve;
@@ -274,10 +291,21 @@ export class ProviderInvocationWork {
   ): ProviderFetch {
     return (input, init) => {
       this.assertActive();
-      return this.retainWork(() => {
+      const send = (): Promise<Response> => {
         if ((init?.signal ?? (input instanceof Request ? input.signal : undefined))?.aborted)
           throw new ProviderInvocationCancelledError();
         if (!deferDispatch) {
+          const hold = this.dispatchHold?.();
+          if (hold) {
+            const cancelled = () => new ProviderInvocationCancelledError();
+            const waiting = waitForDispatch(hold, this.signal, cancelled);
+            const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+            return (
+              signal && signal !== this.signal
+                ? waitForDispatch(waiting, signal, cancelled)
+                : waiting
+            ).then(send);
+          }
           this.assertChatDispatch();
           this.markChatDispatched();
         }
@@ -291,10 +319,12 @@ export class ProviderInvocationWork {
                 retainWork: this.retainWork,
                 markChatDispatched: this.markChatDispatched,
                 assertChatDispatch: this.assertChatDispatch,
+                dispatchHold: this.dispatchHold,
                 protectResponseCredential,
               },
         );
-      });
+      };
+      return this.retainWork(send);
     };
   }
 

@@ -5,6 +5,7 @@
  * frame has been flushed and has been on screen for the dwell, a typed letter answers nothing, the stop keys are answers and
  * never delayed, `Ctrl+C` also starts the interrupt window, and a terminal too small for the card draws the refusal instead.
  */
+import { withoutStyles } from './harness-util.js';
 import { render } from 'ink';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -64,7 +65,12 @@ function fixture(
   const errors: unknown[] = [];
   const submitted: string[] = [];
   const aborts = { count: 0 };
+  const mentionReader = {
+    list: () => Promise.resolve([{ type: 'file' as const, name: 'notes', path: 'notes' }]),
+    read: () => Promise.resolve({ content: 'x', sizeBytes: 1 }),
+  };
   const session = {
+    mentionReader,
     store,
     sessionId: 's',
     processLine: (line: string) => {
@@ -97,6 +103,7 @@ function fixture(
   const tree =
     host === 'chat'
       ? createElement(ChatApp, {
+          mentionReader,
           store,
           onSubmit: (message: string) => {
             submitted.push(message);
@@ -195,7 +202,7 @@ describe.each(['chat', 'home'] as const)('the docked checkpoint card %s (ADR-013
     const frame = f.lastFrameWith('Continue for 32 more?') ?? '';
     expect(frame).toContain('EARLIER-CONVERSATION-LINE');
     expect(frame).toContain('This turn has used 32 tool rounds in');
-    expect(frame).toContain('[Ctrl+Y] Continue · [Ctrl+N] Stop here');
+    expect(frame).toContain('[Ctrl+Y] Continue | [Ctrl+N] Stop here');
     expect(frame).toContain('Esc / [Ctrl+C] stops here');
     expect(frame).not.toMatch(/Approval needed|Question from the agent/u);
     f.store.sealToolPreviews();
@@ -223,9 +230,10 @@ describe.each(['chat', 'home'] as const)('the docked checkpoint card %s (ADR-013
     void answer.then((value) => {
       settled = value;
     });
+    const routed = vi.spyOn(f.store, 'handleReviewInput');
     f.input.push(CTRL_Y); // typed ahead: the card is not even on screen yet
     await vi.waitFor(() => expect(f.text()).toContain('Continue for 32 more?'));
-    await pause();
+    await vi.waitFor(() => expect(routed).toHaveBeenCalled());
     expect(
       settled,
       'the key arrived before the card had been on screen long enough',
@@ -246,15 +254,42 @@ describe.each(['chat', 'home'] as const)('the docked checkpoint card %s (ADR-013
     });
     await vi.waitFor(() => expect(f.text()).toContain('Continue for 32 more?'));
     await settle();
+    const routed = vi.spyOn(f.store, 'handleReviewInput');
     for (const key of ['y', 'n', 'c', 'a', '1', '2', 'continue please', '\r']) {
+      routed.mockClear();
       f.input.push(key);
-      await pause();
+      await vi.waitFor(() => expect(routed).toHaveBeenCalled());
     }
     expect(settled).toBeUndefined();
     expect(f.store.getSnapshot().checkpoint).toBeDefined();
     expect(f.submitted, 'nothing typed at the card reaches the composer').toEqual([]);
     f.input.push(CTRL_N);
     expect(await answer).toBe('stop');
+  });
+
+  it('keeps a held Enter on the checkpoint through a stop and returns the draft intact', async () => {
+    const f = fixture(host, true, false);
+    await f.ready();
+    f.store.apply(TURN_STARTED);
+    f.input.push('private');
+    await vi.waitFor(() => expect(f.text()).toContain('private'));
+    const answer = f.store.requestCheckpoint(INFO);
+    await vi.waitFor(() => expect(f.text()).toContain('Checkpoint'));
+    const routed = vi.spyOn(f.store, 'handleReviewInput');
+    f.input.push('\r');
+    await vi.waitFor(() => expect(routed).toHaveBeenCalled());
+    f.input.push('\x1b');
+    expect(await answer).toBe('stop');
+    f.store.apply(TURN_ENDED);
+    await pause();
+    f.input.push('\r');
+    await pause();
+    expect(f.submitted).toEqual([]);
+    f.input.push('!');
+    await vi.waitFor(() => expect(f.text()).toContain('private!'));
+    f.input.push('\r');
+    await vi.waitFor(() => expect(f.submitted).toEqual(['private!']));
+    expect(f.errors).toEqual([]);
   });
 
   it('Ctrl+N stops at once, before the card could be acknowledged', async () => {
@@ -283,6 +318,29 @@ describe.each(['chat', 'home'] as const)('the docked checkpoint card %s (ADR-013
     expect(f.submitted, 'Esc armed nothing, so this Ctrl+C ended nothing').toEqual([]);
   });
 
+  it.each([true, false])(
+    'keeps the armed loss warning with a file picker after the turn settles (alternate %s)',
+    async (alternate) => {
+      const f = fixture(host, alternate, false);
+      await f.ready();
+      f.store.apply(TURN_STARTED);
+      f.input.push('private ');
+      await pause();
+      f.input.push('@');
+      await vi.waitFor(() => expect(f.text()).toContain('notes'));
+      const answer = f.store.requestCheckpoint(INFO);
+      await vi.waitFor(() => expect(f.text()).toContain('Checkpoint'));
+      f.input.push(CTRL_C);
+      expect(await answer).toBe('stop');
+      f.output.frames.length = 0;
+      f.store.apply(TURN_ENDED);
+      await vi.waitFor(() => expect(f.lastFrameWith('notes')).toContain('Lose draft'));
+      expect(f.lastFrameWith('notes')).toContain(armedHint(host));
+      f.input.push(CTRL_C);
+      await vi.waitFor(() => expect(f.submitted).toContain('/cancel'));
+    },
+  );
+
   it('Ctrl+C stops the turn as an answer and starts the interrupt window; a second one inside it ends the session', async () => {
     const f = fixture(host, true, false);
     await f.ready();
@@ -294,7 +352,7 @@ describe.each(['chat', 'home'] as const)('the docked checkpoint card %s (ADR-013
     expect(f.aborts.count, 'nothing was aborted: the answer is what ends the turn').toBe(0);
     // The engine ends the turn itself on a "stop" (turn_limit); the idle prompt then shows the armed hint.
     f.store.apply(TURN_ENDED);
-    await vi.waitFor(() => expect(f.text()).toContain(armedHint(host)));
+    await vi.waitFor(() => expect(withoutStyles(f.text())).toContain(armedHint(host)));
     expect(f.submitted).toEqual([]);
     f.input.push(CTRL_C);
     await vi.waitFor(() => expect(f.submitted).toContain('/cancel'));
@@ -310,7 +368,7 @@ describe.each(['chat', 'home'] as const)('the docked checkpoint card %s (ADR-013
       settled = value;
     });
     // the one sentence every card says below its floor, naming the size it needs (never `Checkpoint: terminal too small — resize …`)
-    await vi.waitFor(() => expect(f.text()).toContain('Terminal too small: enlarge to 80×24'));
+    await vi.waitFor(() => expect(f.text()).toContain('Enlarge to 80x24'));
     expect(f.text()).toContain('stops here');
     await settle();
     f.input.push(CTRL_Y);

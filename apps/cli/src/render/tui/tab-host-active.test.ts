@@ -256,7 +256,7 @@ describe('every class of run is drawn with a glyph and a word', () => {
         expect(displayWidth(line), line).toBeLessThanOrEqual(usableColumns(geometry.columns));
     }
     const small = textOf(rig().state, { columns: 60, terminalRows: 20 });
-    expect(small[0]).toBe('Enlarge the terminal.');
+    expect(small[0]).toBe('Enlarge to 80x24');
     expect(small.join('\n')).not.toContain(IDS.hosted);
     expect(ROWS).toBe(TAB_HOST_ROWS);
   });

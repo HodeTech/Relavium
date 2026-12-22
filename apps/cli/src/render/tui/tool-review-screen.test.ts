@@ -6,6 +6,8 @@
  * its header, the one-line production mutation that must break it.
  */
 import type { ToolFileDiff, ToolPreview } from '@relavium/core';
+import { withGlyphForm } from './glyphs.js';
+import { rowSegments } from './legend-row.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { editedFilePreview } from './fixtures/edit-diff.js';
@@ -26,7 +28,6 @@ import {
   FULL_BODY_ROWS_CAP,
   FULL_PROTECTED_NOTE,
   FULL_SPARE_ROWS,
-  FULL_CONFIRM_ANY_ROW,
   FULL_CONFIRM_ENTER_ROW,
   fullAnswerRows,
   fullBodyRows,
@@ -1354,7 +1355,7 @@ describe('fullNavLegend — the card’s `[key] words` style, two groups, only t
 // rows on the wrong flag; return one row; reword the second row; give the locked row the card's wording.
 // ---------------------------------------------------------------------------------------------------------------------
 describe('fullAnswerRows — the card’s two rows, without the keys only the card has', () => {
-  const DENY_ROW = '[Ctrl+N] Deny · [b] back to the card · [Ctrl+C] stops the turn · Esc back';
+  const DENY_ROW = '[Ctrl+N] Deny · [b] back to card · [Ctrl+C] stops the turn · Esc back';
   const scopes = [
     'file writes',
     'file edits',
@@ -1364,7 +1365,7 @@ describe('fullAnswerRows — the card’s two rows, without the keys only the ca
   it('keeps the card’s grants row and replaces the second row with the refusals and the way back that exist here', () => {
     const input: CardKeyInput = { inspected: true, cacheable: true, scope: 'file edits' };
     expect(fullAnswerRows(input)).toEqual([
-      '[Ctrl+Y] Allow · [Ctrl+G] Allow all file edits this session',
+      '[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat',
       DENY_ROW,
     ]);
     expect(fullAnswerRows(input)[0]).toBe(cardKeyRows(input)[0]);
@@ -1372,7 +1373,7 @@ describe('fullAnswerRows — the card’s two rows, without the keys only the ca
 
   it('says only Allow when an "always" answer would not be remembered', () => {
     expect(fullAnswerRows({ inspected: true, cacheable: false, scope: 'x' })).toEqual([
-      '[Ctrl+Y] Allow',
+      '[Ctrl+Y] Allow once',
       DENY_ROW,
     ]);
   });
@@ -1404,7 +1405,7 @@ describe('fullAnswerRows — the card’s two rows, without the keys only the ca
     };
     // The question is the card's, word for word; only the second row differs: Esc steps back here and Ctrl+C stops (ADR-0137 §4).
     expect(fullAnswerRows(input)[0]).toBe(cardKeyRows(input)[0]);
-    expect(fullAnswerRows(input)[1]).toBe(FULL_CONFIRM_ANY_ROW);
+    expect(fullAnswerRows(input)[1]).toBe(FULL_CONFIRM_ENTER_ROW);
   });
 
   it('offers neither the denial reason nor the full diff: they are keys of the card, and this is the full view', () => {
@@ -1417,11 +1418,11 @@ describe('fullAnswerRows — the card’s two rows, without the keys only the ca
       }
   });
 
-  it('names `[b] back to the card` in the second row, whether or not Allow is offered: back is never locked', () => {
+  it('names `Esc back` in the second row, whether or not Allow is offered: back is never locked', () => {
     for (const inspected of [true, false])
       for (const cacheable of [true, false])
         expect(fullAnswerRows({ inspected, cacheable, scope: 'file writes' })[1]).toContain(
-          '[b] back to the card',
+          'Esc back',
         );
   });
 
@@ -1470,7 +1471,7 @@ describe('fullAnswerRows — the card’s two rows, without the keys only the ca
         }),
       ).toEqual([
         'Press Enter to allow all file writes this session',
-        'any other key cancels · [Ctrl+C] stops the turn · Esc back',
+        'Enter confirm · any other key cancels · [Ctrl+C] stops the turn · Esc back',
       ]);
     });
 
@@ -1509,7 +1510,7 @@ describe('fullAnswerRows — the card’s two rows, without the keys only the ca
       ).toBe(FULL_CONFIRM_ENTER_ROW);
       expect(
         fullAnswerRows({ inspected: true, cacheable: true, scope: 'x', confirmAlways: true })[1],
-      ).toBe(FULL_CONFIRM_ANY_ROW);
+      ).toBe(FULL_CONFIRM_ENTER_ROW);
     });
 
     it('fits each row in 78 columns for the longest scope phrase, so "any other key cancels" is never cut off', () => {
@@ -1743,9 +1744,7 @@ describe('fullChrome — the rows the screen spends outside the body, counted on
     expect(approval.note).toBe('Approval cannot override protected-path or permission denials.');
     expect(approval.note).toBe(FULL_PROTECTED_NOTE);
     expect(approval.answers).toHaveLength(2);
-    expect(approval.answers[1], 'the way back sits with the answers').toContain(
-      '[b] back to the card',
-    );
+    expect(approval.answers[1], 'the way back sits with the answers').toContain('Esc back');
     expect(approval.nav.join('\n'), 'and not in the legend').not.toContain('[b]');
 
     const details = fullChrome({ ...base, kind: 'details', title: 'Details', keys: undefined });
@@ -1764,7 +1763,7 @@ describe('fullChrome — the rows the screen spends outside the body, counted on
     });
     expect(waiting.answers).toEqual([
       'Press Enter to allow all file edits this session',
-      'any other key cancels · [Ctrl+C] stops the turn · Esc back',
+      'Enter confirm · any other key cancels · [Ctrl+C] stops the turn · Esc back',
     ]);
     expect(waiting.rows).toBe(fullChrome(base).rows);
   });
@@ -2836,7 +2835,7 @@ describe('callListView — the list of a conversation’s tool calls (ADR-0134 �
       expect(empty.empty).toBe('No tool calls yet. Earlier sessions keep no previews.');
       expect(displayWidth(empty.empty ?? '')).toBeLessThanOrEqual(usable(FLOOR));
       expect(empty.status).toBe('');
-      expect(empty.hint).toBe('Esc close');
+      expect(empty.hint.text).toBe('Esc close');
       expect(empty.height).toBe(3);
     });
     it('has no `empty` text once there is a call', () => {
@@ -3219,20 +3218,37 @@ describe('callListView — the list of a conversation’s tool calls (ADR-0134 �
         }
     });
 
+    it.each([false, true])(
+      'keeps the grouped tool controls in the legend painter, plain=%s',
+      (plain) => {
+        for (const expanded of [false, true]) {
+          const { hint } = withGlyphForm(plain, () =>
+            view([call(0, { group: { id: 'g', size: 2, expanded } })]),
+          );
+          const segments = rowSegments(hint);
+          const keys = segments.filter(({ role }) => role === 'strong').map(({ text }) => text);
+          expect(keys).toEqual([plain ? 'Up/Down' : '↑/↓', '[t]', 'Enter', 'Esc']);
+          expect(hint.text).toContain(expanded ? '[t] Collapse' : '[t] Expand');
+          expect(hint.text).toContain(plain ? ' | ' : ' · ');
+          expect(segments.map(({ text }) => text).join('')).toBe(hint.text);
+        }
+      },
+    );
+
     it('names its keys', () => {
       const list = view([call(0)]);
       expect(list.title).toBe('Tool calls');
-      expect(list.hint).toBe(
+      expect(list.hint.text).toBe(
         '↑/↓, PgUp/PgDn select · Enter open · Home/End oldest/newest · Esc close',
       );
     });
 
     it('names PgUp/PgDn, and is a single row that fits the 80-column floor', () => {
-      const { hint } = view([call(0)]);
+      const hint = view([call(0)]).hint.text;
       expect(hint).toContain('PgUp/PgDn');
       expect(hint).not.toContain('\n');
       expect(displayWidth(hint)).toBeLessThanOrEqual(usable(FLOOR));
-      expect(view([call(0)], 0, { columns: FLOOR }).hint).toBe(hint);
+      expect(view([call(0)], 0, { columns: FLOOR }).hint.text).toBe(hint);
     });
   });
 
@@ -3292,7 +3308,10 @@ describe('callListView — the list of a conversation’s tool calls (ADR-0134 �
           displayWidth(empty.empty ?? '') <= usable(columns),
           () => `@${columns}: ${empty.empty}`,
         );
-        check(displayWidth(empty.hint) <= usable(columns), () => `@${columns}: ${empty.hint}`);
+        check(
+          displayWidth(empty.hint.text) <= usable(columns),
+          () => `@${columns}: ${empty.hint.text}`,
+        );
       }
       none();
     });
@@ -3309,7 +3328,10 @@ describe('callListView — the list of a conversation’s tool calls (ADR-0134 �
               displayWidth(list.status) <= usable(columns),
               () => `@${columns}: ${list.status}`,
             );
-            check(displayWidth(list.hint) <= usable(columns), () => `@${columns}: ${list.hint}`);
+            check(
+              displayWidth(list.hint.text) <= usable(columns),
+              () => `@${columns}: ${list.hint.text}`,
+            );
           }
         none();
       },

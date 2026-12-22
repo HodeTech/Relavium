@@ -52,6 +52,9 @@ describe('findProjectConfigDir', () => {
     const nested = join(root, 'y');
     mkdirSync(nested);
     expect(findProjectConfigDir(nested)).toBeUndefined();
+    expect(() => findProjectConfigDir(nested, undefined, 4, 'verify-budget')).toThrow(
+      'Cannot verify the project configuration directory',
+    );
   });
 });
 

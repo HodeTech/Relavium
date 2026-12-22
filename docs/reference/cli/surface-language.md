@@ -1,6 +1,6 @@
 # The CLI surface language
 
-> Last updated: 2026-11-29
+> Last updated: 2026-12-20
 
 - **Status**: Reference — implemented through MVP-11 unit 10 and on `main` ([PR #103](https://github.com/HodeTech/Relavium/pull/103), merged 2026-11-28); the close-out evidence says what is met, partly met and owed.
 - **Surface**: the interactive CLI: the [Home](home.md) and [`relavium chat`](chat-session.md), in the full-screen and the inline renderer. The plain, `--json` and one-shot drivers draw none of it ([§7](#7-plain---json-and-one-shot-output)).
@@ -23,7 +23,9 @@ A **surface** is a place the CLI draws itself and takes the keyboard. **Who star
 | **Palette** | The user is choosing a command while typing | Part of the prompt: under it on the Home, above it in a chat | `Esc` | Derived from the registry |
 | **Instant** | The user asked, and the result is one line | None | Nothing to close | `Placement.surface: 'instant'` |
 
-A **notification** is the output channel of an instant command and of a closed popup, not a class: one line on the hint row (the last row of the prompt block) for `NOTIFICATION_MS` (3 s), never in the transcript ([`notifications.ts`](../../../apps/cli/src/popups/notifications.ts)).
+A **notification** appears on the hint row or in the popup legend beside the way back. Full screen normally shows it for three seconds. Inline waits for the next deliberate interaction. Repeating a key can leave the same message in place. A warning takes precedence over a clipboard acknowledgement. A decision keeps its keys. These messages stay out of the transcript ([notification channel](../../../apps/cli/src/popups/notifications.ts)).
+
+An inline sheet also writes a single short announcement to terminal history when the question first appears. Returning to an earlier question or resizing does not repeat that line. Home remembers up to 1,000 recent workflow decisions for the current session. A change to the question, available actions, deadline or amount prompts a fresh announcement. Reopening a card still requires a fresh review before answering. See [accessibility](accessibility.md#colour-shape-and-motion).
 
 ### 1.2 The rule that picks a class
 
@@ -38,22 +40,31 @@ A command declares a class on **every placement**: `SurfaceClass = 'popup' | 'sc
 
 ### 1.3 Where each command lives
 
-The [registry](../../../apps/cli/src/commands/repl-commands.ts) holds **39 definitions** and **87 placements**. A name offered on several surfaces is one definition with a **placement** each (`home`, `standalone-chat`, `home-chat`), and the words may differ (`/exit` leaves Relavium, ends a chat or goes back to the Home).
+The [registry](../../../apps/cli/src/commands/repl-commands.ts) holds **40 definitions** and **89 placements**. A name offered on several surfaces is one definition with a **placement** each (`home`, `standalone-chat`, `home-chat`), and the words may differ (`/exit` leaves Relavium, ends a chat or goes back to the Home).
 
 | Placement | Entries | Popup | Screen | Instant |
 | --- | --- | --- | --- | --- |
 | `home` (the bare Home) | 22 | 20 | 0 | 2 |
-| `standalone-chat` (`relavium chat`) | 32 | 21 | 0 | 11 |
-| `home-chat` (the chat the Home hosts) | 33 | 22 | 0 | 11 |
+| `standalone-chat` (`relavium chat`) | 33 | 22 | 0 | 11 |
+| `home-chat` (the chat the Home hosts) | 34 | 23 | 0 | 11 |
 
 | Class and where | Commands |
 | --- | --- |
 | Popup, on the Home and in both chats | `/help`, `/workflows`, `/doctor`, `/mode`, `/permissions`, `/models`, `/notes`, `/skills`, `/settings`, `/mcp`, `/create`, `/author`, `/library` |
 | Popup, on the Home only | `/providers`, `/init`, `/import`, `/pricing`, `/run`, `/agents` |
 | Popup, on the Home and in the Home-hosted chat | `/resume` |
-| Popup, in both chats only | `/export`, `/agent`, `/cost`, `/effort`, `/details`, `/context`, `/undo`, `/activity` |
+| Popup, in both chats only | `/rename`, `/export`, `/agent`, `/cost`, `/effort`, `/details`, `/context`, `/undo`, `/activity` |
 | Instant, on the Home and in both chats | `/exit`, `/clear` |
 | Instant, in both chats only | `/cancel`, `/thinking`, `/compact`, `/trim`, `/scrollback`, `/edit`, `/copy`, `/copy-last`, `/remember` |
+
+The `/edit` command uses the configured editor if available.
+Without a configured editor, or with `/edit --here`, it opens the
+[read-only transcript report](chat-session.md#selection-copy-and-the-documents).
+
+In an interactive chat the instant notice for `/clear` follows a
+[single departure review](../../decisions/0248-confirm-a-fresh-chat-once-at-the-point-of-departure.md).
+This review also covers any unsent work. On the bare Home the command
+is unavailable.
 
 The registry declares each command’s opener or chat handler.
 The [Home controller](../../../apps/cli/src/render/tui/home-controller.ts)
@@ -71,11 +82,11 @@ The order is **intent order, not alphabet** ([ADR-0145 §7](../../decisions/0145
 The exact order, command by command, is pinned by `HOME_ORDER`, `CHAT_ORDER` and `HOME_CHAT_ORDER` in [`repl-registry.test.ts`](../../../apps/cli/src/commands/repl-registry.test.ts) and is not copied here. The palette draws no group heading, only a blank row between groups where the rows allow; the Home's `/help` popup is the one place that writes the Home's four group names.
 
 - **The first row touches the prompt.** On the Home the list opens under the prompt and reads top to bottom; in a chat it opens above the prompt and reads bottom to top (`↑` is the next entry). `/exit`, last in every order, is the row **farthest** from the prompt. There is no wrap-around, and `Home`/`End` jump to the first and the last entry in list order.
-- **`/` then `Enter` never leaves.** The palette opens on the **first enabled row** (`openPalette`): `/resume` on a Home with a saved session, otherwise `/run`; `/providers` leads a Home with no usable connection; `/models` in a chat. `/exit` runs only when selected on purpose.
+- **The first selection is safe to open.** Home leads with `/providers` without a connection. Otherwise `/resume` leads when this folder has recent chats, then `/run` if no chat is listed or `/create` when the catalog is known to be empty too. An idle chat leads with `/models`. A reported Enter repeat or release never selects an action. After navigation the selected row must be visible before Enter can act. An early Enter that repeats while the view settles cannot confirm a selection. Typing a complete command still works.
 - **`/exit` is last**, and `/clear` (Home) or `/cancel` (chats) stands just above it.
-- **A command that cannot act is dim, with its reason, never hidden.** Today that is `/clear` on the bare Home (`no conversation to clear`) and `/resume` with nothing saved (`nothing to resume`). The arrow keys skip a dim row, and `Enter` on one says `/<name> is unavailable: <reason>.` and runs nothing. Availability reads cached state only, and an unknown fact reads as enabled.
-- **A typed query** ranks an exact name, a name prefix, a name containing it, then a description containing it, each tier in declared order. `/clear`, `/cancel`, `/compact` and `/exit` come last inside a tier; with `/trim` they are never highlighted unless the query begins their name.
-- **A command the surface does not offer** answers one line that names the surface that has it and opens nothing (`homeOnlyPointer`). A stand-alone chat says how to reach it (`/<name> is available from the Home: start Relavium without arguments.`); the Home-hosted chat only names it.
+- **An unavailable action stays visible with its reason.** Arrows skip it. For example, `/clear` needs a chat and `/run` needs a workflow. `/resume` can search other folders with Tab even when the current folder has no chats. A changed list requires a new choice before a different command can run.
+- **A typed query** ranks an exact name, a name prefix, a name containing it, then a description containing it, each tier in declared order. `/clear`, `/cancel`, `/compact` and `/exit` come last inside a tier. Along with `/trim` and `/undo`, they need a matching name prefix for automatic highlighting.
+- **A command offered elsewhere** explains where it works. The exact unclaimed spelling `/runs` points to `/workflows` on Home and the `[h]` Runs action. A skill named `runs` keeps its own invocation.
 - **One source for the words.** The palette, `/help` and the unknown-slash hint are derived from the same placements (`commandsOf`, `formatReplHelp`, `replCommandList`), so they cannot disagree.
 
 ## 2. The key-hint grammar
@@ -88,12 +99,14 @@ Every hint line is built by [`legend.ts`](../../../apps/cli/src/render/tui/legen
 | Several keys, one effect | Joined by ` / `, or by `, ` when a key already holds a slash | `↑/↓, PgUp/PgDn select` |
 | Verb | A lower-case imperative that states the effect; no full stop. A key of an approval's answer row keeps the capitalised word of its family ([ADR-0145 §4](../../decisions/0145-the-cli-has-one-surface-language.md#4-approval-words)) | `[Ctrl+Y] Allow once` |
 | Count | In parentheses after the verb | `[Ctrl+C] exit (twice)` |
-| Separator | One, ` · `, on every row | `Enter apply · Esc close` |
-| Text | A status, a reason, a position or live text between the keys is a `LegendText`, dim | `Notice 1–17 of 60 · PgUp/PgDn read` |
-| A locked key | The whole item is dim and its verb is followed by `(wait)` in the same text. Set by a surface from its guard only (`waitMark`); nothing reads it back from a label | `[Ctrl+Y] Create them (wait)` |
+| Separator | Use ` · ` in the standard form and ` \| ` in the plain form. | `Enter apply · Esc close` |
+| Text | A status, a reason, a position or live text between the keys is a `LegendText`, at full intensity on decision cards | `Notice 1–17 of 60 · PgUp/PgDn read` |
+| A locked key | The verb is followed by `(wait)` in the same text. Decision cards keep it readable. Set by a surface from its guard only (`waitMark`); nothing reads it back from a label | `[Ctrl+Y] Create them (wait)` |
 | The key that leaves | **Last**, with its effect written. `exit` is a required argument of `legend(items, exit)`, built by one of four constructors | below |
 
-Keys are drawn in a role: `strong` by default, `ok` for an answer that allows, `danger` for one that denies or destroys, `warn` for a stop. Verbs, texts and separators are dim.
+The plain form spells arrow pairs `Up/Down` and `Left/Right`. The [accessibility guide](accessibility.md) describes how to enable it.
+
+Keys are drawn in a role: `strong` by default, `ok` for an answer that allows, `danger` for one that denies or destroys, `warn` for a stop. The shared decision legend uses full foreground for verbs, text, separators and wait marks. Other surfaces may dim them.
 
 ### 2.1 The required exit label, four classes
 
@@ -116,12 +129,18 @@ The class belongs to the pair (surface, state), not to the surface. `Esc` and `C
 | `legendRows(items, exit, columns, width)` | For a refusal on a terminal too narrow for one row: cut **between** items, never inside one |
 | `inertLegendText(text)` | Untrusted text (a file name, a command) drawn inside a legend: a ` · ` becomes ` - ` and a bracketed key token becomes parenthesised, lookalikes included |
 
+### Editing a single value
+
+In a native text or password prompt, the inverse cell marks the insertion point even before the first character. Left and Right move by grapheme. Home and End move to the ends. Backspace removes the preceding grapheme and Delete removes the following one. A paste inserts one edit at the cursor. If the field refuses an edit, it preserves the value, names the remedy and blocks submission until correction or cancellation. A Meta shortcut leaves the field open.
+
+Long ordinary lines mark hidden ends and show the cursor position among insertion points. A password shows at most 32 markers with the caret relative to that window. A resize clears a password. Esc follows the displayed Back or Close action. Ctrl+C cancels the flow.
+
 ## 3. The glyph table
 
 [`glyphs.ts`](../../../apps/cli/src/render/tui/glyphs.ts) holds **30 roles**: 16 statuses and 14 shapes ([ADR-0145 §5](../../decisions/0145-the-cli-has-one-surface-language.md#5-the-visual-language)). Every status table, selection marker, scroll marker and tool marker reads it, and `glyph-table-only.test.ts` holds the rest of the non-test source to a reasoned allow-list of symbol characters.
 
 - **A status carries a word.** The glyph is never the only carrier of a state (`wordOf`); a shape carries none. A surface with a more exact word keeps it and takes only the glyph.
-- **Two forms.** The Unicode glyph is the default; the plain ASCII form is drawn exactly when **colour is off** (`NO_COLOR`, `--no-color`, `FORCE_COLOR=0`). Nothing reads a locale (Phase 2.6.L). A view picks the form with its `color` prop (`glyphOf(role, ascii)`), or runs a pure model inside `withGlyphForm(!color, …)` so the layout is measured on the form drawn. The mapping is by role, never by text.
+- **Two forms.** Controls use plain ASCII when colour is off or the first nonempty value among `LC_ALL`, `LC_CTYPE` and `LANG` identifies a non-UTF-8 locale. See [colour, shape and motion](accessibility.md#colour-shape-and-motion). Measure and draw each control in the same form. The mapping follows the role and leaves user text intact.
 - **Plain forms** are printable ASCII, at most three columns, distinct from each other except the declared sharing groups, and never a key label (the legend brackets keys). A status list gives its glyph one column, or two in the plain form (`statusCell`).
 
 ### 3.1 Statuses
@@ -166,7 +185,7 @@ The class belongs to the pair (surface, state), not to the surface. `Esc` and `C
 | `media` | `◆` | `&` | The lead of a produced media deliverable's line | author text |
 | `pencil` | `✎` | `e` | The question card's own-answer row, a proposed patch's line | author text |
 
-**Not in the table**: the Braille spinner and seven lead-in glyphs (`📎 ✨ ⟳ ✂ ✻ ✎ ⧗`, each beside its own sentence) are allow-listed with a reason and have no plain form until Phase 2.6.L. The pencil's plain form is in the table, but the surfaces that draw `✎` still write it themselves. Retired and still blanked: `⏸` (now `‖`), the Home's `▶` (now `◐`), the native prompt's `❯` (now `›`).
+**Progress and sentence leads.** The Braille spinner has a still alternative. Plain controls can use words such as `Attached:` and `Waiting:` or a shape such as `* Reasoning`. The pencil uses the table’s plain `e`. Stored text and some sentences can still include Unicode. Leave the retired shapes blank. The pause mark changed from `⏸` to `‖`, the Home mark from `▶` to `◐` and the native prompt from `❯` to `›`.
 
 ### 3.3 Host glyphs
 
@@ -176,7 +195,7 @@ A glyph the host draws as a status or a marker must not be reproducible by text 
 | --- | --- | --- |
 | `blankHostGlyphs` | The box-drawing block, the glyph of every role not marked `hostBlanked: false`, and the retired glyphs | Author text drawn inside a host card (a gate's message, an MCP consent's subject) |
 | `blankHostShapes`, `blankHostMarks` | The parentheses of the host's choice marks, `( )` and `(•)` (in the plain form `( )` and `(*)`), and in the plain form a leading `>` before a digit or a space. `blankHostMarks` runs `blankHostGlyphs` first | Model text beside the question card's marks |
-| `blankMarkerGlyphs` | Only `›`, `▸` and `⇄` (the roles marked `guarded`) | The chat's drawn rows of text that is not the host's. `/copy`, `/edit` and `/scrollback` keep every byte |
+| `blankMarkerGlyphs` | Only `›`, `▸` and `⇄` (the roles marked `guarded`) | The chat's drawn rows of text that is not the host's. `/copy`, the external editor and `/scrollback` keep the sanitized text. The [local reader](chat-session.md#selection-copy-and-the-documents) applies the popup’s additional text protections. |
 
 The three `hostBlanked: false` roles (`▲`, `▼`, `•`) are shapes that are also ordinary text, so an author's bullet list and a path holding a triangle are left alone.
 
@@ -204,7 +223,7 @@ A sheet opens with **one rule**, built by `sheetRule(label, clock, width)` in [`
 | Repaint | One `unref`'d one-second timer owned by the sheet's host, drawn only when the quantised text changed | None: nothing repaints on a timer |
 | Width | The rule reserves `WAIT_CLOCK_COLUMNS` (26) for the widest form, so a tick never changes the rule's geometry | The same |
 
-Where a lockout holds a key, the card's legend draws it dim with `(wait)` (§2). The guards, their constants and the answer chords are [chat-session.md](chat-session.md#the-sheet-frame-and-the-wait-clock-mvp-11-unit-8-2026-11-27)'s.
+Where a lockout holds a key, the card's legend draws it at normal intensity with `(wait)` (§2). The guards, their constants and the answer chords are [chat-session.md](chat-session.md#the-sheet-frame-and-the-wait-clock-mvp-11-unit-8-2026-11-27)'s.
 
 ### 4.2 The popup
 
@@ -232,7 +251,7 @@ The slot is the last child of a host's root and the **only absolutely positioned
 
 ### 4.3 The inspection popup
 
-The approval's full view (`[v]`) is a **large popup that belongs to the sheet**: `columns − 2` by `rows − 1` (78 × 23 at 80×24), drawn in the flow in the body's place. `Esc` and `[b]` step back and never reject; the approval stays pending underneath. Read-only `/details` and inspection from a transcript tool call instead use the shared centred overlay slot in the alternate screen, leaving the conversation visible behind them; inline they replace the live region. Their pages, keys, locks and geometry are [chat-session.md](chat-session.md#the-full-view-and-the-tool-details)'s and [ADR-0148 §7](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md#7-the-inspection-popup-the-full-view-and-details)'s.
+The approval's full view (`[v]`) is a **large popup that belongs to the sheet**: `min(columns − 2, 132)` by `rows − 1` (78 × 23 at 80×24), drawn in the flow in the body's place. `Esc` and `[b]` step back and never reject; the approval stays pending underneath. Read-only `/details` and inspection from a transcript tool call instead use the shared centred overlay slot in the alternate screen, leaving the conversation visible behind them; inline they replace the live region. Their pages, keys, locks and geometry are [chat-session.md](chat-session.md#the-full-view-and-the-tool-details)'s and [ADR-0148 §7](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md#7-the-inspection-popup-the-full-view-and-details)'s.
 
 ### 4.4 The Runs screen
 
@@ -240,7 +259,7 @@ The one screen the Home keeps for browsing runs: two tabs, **Active** and **Hist
 
 ## 5. The chat grid
 
-The interactive chat draws on the Home's grid: a **margin** on the left that belongs to the host, and a **content column** that holds every word a person or a model wrote. The margin is 6 columns from 80 to 99 and 8 from 100; the content column is `min(96, columns − 2 × margin)` wide, so 68 at 80 ([`chat-grid.ts`](../../../apps/cli/src/render/tui/chat-grid.ts)). A row's mark is data the host sets from a closed set (`MarginRole`: `yourTurn`, `toolCall`, `modelSwitch`, `agent`, `notice`), never a character of its text, so nothing a model or a person wrote can stand where the host's mark does. In the full-screen renderer the person's turn has `›` (`>` without colour) and a tool call has `▸` (`->`); the inline renderer writes the words `you`, `agent`, `tool` and `note` instead.
+Interactive chat uses the Home grid. The host owns a **margin** on the left. A separate **content column** holds every word a person or a model wrote. The margin is 6 columns from 80 to 99 and 8 from 100. The content width is `min(96, columns − 2 × margin)`, giving 68 columns at 80. Prose wraps at 84 columns even on a wider [grid](../../../apps/cli/src/render/tui/chat-grid.ts). The host chooses the mark from the closed `MarginRole` set of `yourTurn`, `toolCall`, `modelSwitch`, `agent` and `notice`. Text cannot supply a mark. Full-screen uses `›` for the person's turn and `▸` for a tool call, with `>` and `->` in plain form. An ordinary notice starts with `note` in both colour settings. Inline uses the [four role words](chat-session.md#the-inline-renderers-words), placing a word on its own line if the margin is too narrow.
 
 Because a terminal can draw a character wider than the layout counted, the text of a person and a model is changed on its way to the screen, before the layout, and a full-screen cell clips to one row; the three marker glyphs are blanked in those rows (§3.3). The widths, the wrapping, the blank rows, the screen's treatment of text and the copy documents are [chat-session.md, "The transcript grid"](chat-session.md#the-transcript-grid-mvp-11-unit-9-2026-11-27); the decision and its accepted limits are [ADR-0145 §6](../../decisions/0145-the-cli-has-one-surface-language.md#6-the-speaker-marker) and its note of 2026-11-27.
 
@@ -277,8 +296,8 @@ The human text that changed on scripted paths (glyph retirements, `$3 per M`, `B
 
 | You add | Edit | Tests that fail if you forget |
 | --- | --- | --- |
-| A command | A `CommandDefinition` in `COMMAND_TABLE` ([`repl-commands.ts`](../../../apps/cli/src/commands/repl-commands.ts)): a placement per surface with its group, a rank unique in the group, a one-line description and a class. A `run` over the session, or `opener: 'home'` and an entry in `homeWords` | [`repl-registry.test.ts`](../../../apps/cli/src/commands/repl-registry.test.ts): the fields, a total order, the surface's groups, the pinned order and counts, the pinned class table, the popup bookkeeping (a popup placement is in exactly one of `POPUP_NOT_BUILT_YET` and `POPUP_MODULES`, and its command is in `BUILT_BY`), `/exit` last. [`home-registry-dispatch.test.ts`](../../../apps/cli/src/render/tui/home-registry-dispatch.test.ts): every Home placement has an outcome, and a chat's word is not the Home's. [`palette-entries.test.ts`](../../../apps/cli/src/render/tui/palette-entries.test.ts): the rows. [`no-shell-remedy.test.ts`](../../../apps/cli/src/render/no-shell-remedy.test.ts): no string names a shell command or a `/command` the surface lacks |
-| A surface for it | A row in `PRODUCT_SURFACES` and a mounted entry in `surfaces-home.ts` or `surfaces-chat.ts` under [`surface-matrix/`](../../../apps/cli/src/render/tui/surface-matrix/) | [`surface-matrix-completeness.test.ts`](../../../apps/cli/src/render/tui/surface-matrix/surface-matrix-completeness.test.ts): a row that is neither mounted nor listed in `NOT_COVERED_YET` fails. The table is hand-kept and is **not derived from the registry**, so a new command does not fail it by itself |
+| A command | A `CommandDefinition` in `COMMAND_TABLE` ([`repl-commands.ts`](../../../apps/cli/src/commands/repl-commands.ts)): a placement per surface with its group, a rank unique in the group, a one-line description and a class. A `run` over the session, or `opener: 'home'` and an entry in `homeWords` | [`repl-registry.test.ts`](../../../apps/cli/src/commands/repl-registry.test.ts): the fields, a total order, the surface's groups, the pinned order and counts, the pinned class table, the exact popup placements in `POPUP_MODULES` and the existence of each owning module, `/exit` last. [`home-registry-dispatch.test.ts`](../../../apps/cli/src/render/tui/home-registry-dispatch.test.ts): every Home placement has an outcome, and a chat's word is not the Home's. [`palette-entries.test.ts`](../../../apps/cli/src/render/tui/palette-entries.test.ts): the rows. [`no-shell-remedy.test.ts`](../../../apps/cli/src/render/no-shell-remedy.test.ts): no string names a shell command or a `/command` the surface lacks |
+| A surface for it | A row in `PRODUCT_SURFACES` and a mounted entry in `surfaces-home.ts`, `surfaces-chat.ts` or the appropriate driver in `DRIVER_ENTRIES` under [`surface-matrix/`](../../../apps/cli/src/render/tui/surface-matrix/) | [`surface-matrix-completeness.test.ts`](../../../apps/cli/src/render/tui/surface-matrix/surface-matrix-completeness.test.ts): the inventory and mounted registrations must match. The test compares each surface with the command registry. Every popup placement needs a registered witness. Instant commands are checked separately. |
 | A glyph | An entry in `ENTRIES` ([`glyphs.ts`](../../../apps/cli/src/render/tui/glyphs.ts)): one column wide, a plain form of at most three columns, a word and a tone for a status; `hostBlanked: false` only for ordinary text, `guarded` only for a transcript marker | [`glyphs.test.ts`](../../../apps/cli/src/render/tui/glyphs.test.ts): the table is pinned cell by cell, plain forms and glyphs are distinct, widths. [`host-glyphs.test.ts`](../../../apps/cli/src/render/tui/host-glyphs.test.ts): the core's refusal against the CLI set. [`glyph-table-only.test.ts`](../../../apps/cli/src/render/tui/glyph-table-only.test.ts): a symbol character written anywhere else needs an allow-list entry with a reason. [`glyph-form-scope.test.ts`](../../../apps/cli/src/render/tui/glyph-form-scope.test.ts): a read of the form outside `withGlyphForm` |
 | A key hint | A call to `legend(items, exit)` with an `exitKey` class | [`legend.test.ts`](../../../apps/cli/src/render/tui/legend.test.ts) and its siblings (`legend-wait`, `legend-rows`, `legend-separator-lookalikes`). [`legend-golden/legend-completeness.test.ts`](../../../apps/cli/src/render/tui/legend-golden/legend-completeness.test.ts): a hint-shaped literal outside the builder fails; list the producer in `producers.ts`. [`legend-golden/legend-golden.test.ts`](../../../apps/cli/src/render/tui/legend-golden/legend-golden.test.ts): a wording change moves the golden, regenerated with `UPDATE_LEGEND_GOLDEN=1`. The key table's own test presses every key it lists |
 | A notation | A function in [`notation.ts`](../../../apps/cli/src/render/notation.ts) | [`notation.test.ts`](../../../apps/cli/src/render/notation.test.ts) and [`notation-surfaces.test.ts`](../../../apps/cli/src/render/notation-surfaces.test.ts) |
@@ -340,24 +359,22 @@ Two rows join the sheet-rule table of [§4.1](#41-the-sheet-frame); no other she
 - **The kind-grant confirmation is not a sheet.** `Ctrl+G` on a verify card is the existing two-step confirmation *inside* the approval card (its second step is a card of its own text, [command-permissions.md](command-permissions.md#the-verify-kind)).
 - **The escalation card is the command card**, with the ordinary C3 rows and the reason row; it is not a new kind. Both approval variants carry two rows the built cards do not: `Kind:` (a verify command only) and `Asked because: …`
   ([command-permissions.md](command-permissions.md#the-mode-label-and-the-reason-row)), above the key rows, inside the 12-row budget at 80×24 (the command's argument rows give way first).
-- **Sheet frame of the instruction consent** (drawing, not a screenshot; the frame and every string are [unit 3's](../../roadmap/phases/mvp-5/unit-3-instruction-files.md) §2.2, which [instruction-files.md](instruction-files.md) follows):
+- **Instruction consent** uses the [source and disclosure rules](instruction-files.md#the-consent-sheet). An example with two origins and no further required pages follows.
 
 ```text
 ━━ Instruction files ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ waiting 0:12 ━━
-Read 2 instruction files from this project?             ~1,280 tokens a turn
-  AGENTS.md              4.2 KB   ~1,050 tokens   new
-  src/api/AGENTS.md      0.9 KB     ~230 tokens   new
-  ~/.relavium/AGENTS.md  yours: loaded, never asked about
-The model reads them as advice from this repository, never as commands.
-They cannot grant access, change the mode or approve anything.
-Approving saves a fingerprint of each file here. A later change asks
-again only when it looks risky.
-[Ctrl+Y] Approve
-[Ctrl+N] Skip this session · [v] read the text · Esc skips this session
+Read these instructions?
+Files give advice to your model. They grant no permissions.
+Approving saves a fingerprint locally. Small edits may skip review.
+Withdraw later · /context then [t] · [r] revisits skipped files
+Project · AGENTS.md · 4.2 KB · ~1,050 tokens · new
+Nested · src/api/AGENTS.md · 0.9 KB · ~230 tokens · new
+[Ctrl+Y] Approve this text
+[Ctrl+N] Skip for now · [v] read the text · Esc skips for now
 ```
 
 The row's text is repository-origin, so it passes the consent-surface scrub (`<U+XXXX>` for every control and invisible character, key tokens made inert: `inertLegendText`'s rule), and `Esc` and `Ctrl+C` never approve. The exit class is
-`decide`: `Esc skips this session`, the consequence stated as a fact. The sheet has **two answers** and no third: `Ctrl+Y` approves, and `Ctrl+N`, `Esc` and `Ctrl+C` skip this session (remembered for the process, never written to the ledger).
+`decide`: `Esc skips for now`, the consequence stated as a fact. The sheet has **two answers** and no third: `Ctrl+Y` approves, and `Ctrl+N`, `Esc` and `Ctrl+C` skip that version until `/context` `[r]` or restart (remembered for the process, never written to the ledger).
 
 ### 3. Popups: what a user asks
 
@@ -365,60 +382,63 @@ The row's text is repository-origin, so it passes the consent-surface scrub (`<U
 
 | Popup | Class and placements | Steps | The legend of the first step, and who owns it |
 | --- | --- | --- | --- |
-| `/context` | popup; chats | a list of the region's sections and sources, and a detail step for one source (`Enter`) | `↑/↓ select · Enter details · [r] reload · [t] withdraw · [c] copy · Esc close`, and on an auto-accepted row `[a] approve` joins it ([instruction-files.md](instruction-files.md)). `[c] copy` puts the report on the clipboard as text (paths, statuses, counts and fingerprints), never a file's body. At the popup's 68 columns the optional items drop in this order: `↑/↓ select`, `[c] copy`, `[t] withdraw`, `[r] reload`; `Enter details` and `Esc close` never *(proposed — OD-SL1)* |
+| `/context` | popup; chats | a list of the region's sections and sources, and a detail step for a source or section (`Enter`) | `↑/↓ select · Enter details · [r] reload · [t] withdraw · [c] copy · Esc close`, and on an auto-accepted row `[a] approve` joins it ([instruction-files.md](instruction-files.md)). `[c] copy` puts the report on the clipboard as text (paths, statuses, counts and fingerprints), never a file's body. At the popup's 68 columns the optional items drop in this order: `↑/↓ select`, `[c] copy`, `[t] withdraw`, `[r] reload`; `Enter details` and `Esc close` never *(proposed — OD-SL1)* |
 | `/undo` | popup, a flow; chats | `Check · Confirm · Done` (the rail of §4.2) | the confirmation is answered by `Ctrl+Y` through the popup host's chord guard and by nothing else; `Esc` steps back and `Ctrl+C` closes; neither reverts anything; the Done step persists until closed and is the result: **no transcript line** ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §6). Its rows use the table's glyphs with their words: `✓ restored`, `✓ deleted`, `✓ moved back`, `⊘ kept`, `✗ failed` |
-| `/notes` | popup; Home and chats | Inbox, Project and Global lists; a detail; an edit step; a Done step after a write | [notes.md](notes.md); the detail of a note the model proposed shows `from your words: <quote>`; an edit is a native-prompt text step or the `$EDITOR` hatch, because that flow uses the native text editor. Keys: Inbox `[a]` accept (a global proposal behind an armed `Enter` line), `[n]` dismiss, `[e]` edit; Project and Global `[p]` pin or unpin, `[k]` keep, `[e]` edit, `[m]` move (an armed line), `[d]` or `Delete` delete (an armed `Enter` line, never a single key), `[x]` export this scope, the letter `/workflows` uses for export |
-| `/skills` | popup; Home and chats | two lists (Skills, Rules; `←/→`), a detail and an approval step | [skills.md](skills.md); `Enter` opens the detail and **never puts text in the prompt**, in a chat `[u]` uses a skill now, `[d]` deactivates an active one, `[a]` approves a project skill or rule that is not approved (a step answered by `Ctrl+Y` alone) and `[c]` copies; `[t]` does nothing there; a popup never sends; **on the Home it is read-only**: `[u]`, `[d]` and `[a]` are absent (all three are chat-only) |
+| `/notes` | popup; Home and chats | Inbox, Project and Global lists; a detail; an edit step; a Done step after a write | [notes.md](notes.md); the detail of a note the model proposed shows `From your words: <quote>`; an edit is a native-prompt text step or the `$EDITOR` hatch, because that flow uses the native text editor. Keys: Inbox `[a]` accept (a global proposal behind an armed `Enter` line), `[n]` dismiss, `[e]` edit; Project and Global `[p]` pin or unpin, `[k]` keep, `[e]` edit, `[m]` move (an armed line), `[d]` or `Delete` delete (an armed `Enter` line, never a single key), `[x]` export this scope, the letter `/workflows` uses for export |
+| `/skills` | popup; Home and chats | Skills, Rules, Built-in and optional Import tabs | [skills.md](skills.md) lists the controls. On Home, Enter opens details. In chat, Enter can use or review a skill. Open details with `v` in that case. Use `d` to stop active use and `t` to review withdrawal of a saved approval. |
 | `/init` | popup; Home | `Check · Confirm · AGENTS.md · Done` when the skeleton is offered, else unchanged | [commands.md](commands.md#init-and-doctor) |
 | `/permissions` | popup | its three added sections, in one list, and the line `Reviewer: off`, `Reviewer: shadow` or `Reviewer: on · <model>` with, when it is not `off`, two plain sentences of risk and how to turn it off (the words are [command-permissions.md](command-permissions.md)'s) | [command-permissions.md](command-permissions.md#permissions-kinds-tools-and-decisions) |
 | `/mode` `Risks` step *(MVP-5 unit 9, D103, proposed)* | a step of the `/mode` popup; Home and chats | `Mode · Risks` when `auto` is chosen before its risks are accepted; `Mode · Risks · Confirm · Done` to save `auto` as the startup default | a report read to its end before `Ctrl+Y` arms: `↑/↓ scroll · read to the end to accept · Esc keep <mode>`, then `[Ctrl+Y] accept and use auto · Esc keep <mode>`; the text and the routes are [command-permissions.md](command-permissions.md#the-acceptance)'s |
 
 `/doctor` and `/cost` gain **rows, not steps**: `/doctor` an `Instructions` section, a `confinement` row and the reviewer diagnostics ([commands.md](commands.md#init-and-doctor)); `/cost` a `Reviewer` line with the calls the reviewer made and their price ([chat-session.md](chat-session.md#9-the-reviewer-in-a-session)). Neither adds a surface.
 
+**Node for confined tests** is a child of the Confinement detail in
+`/doctor` or the Confinement list in `/settings safeguards`. Its path
+shows Choose, Review and Result, with a separate file entry on demand.
+The parent resumes with its row selected. Each guarded action requires
+a new full read and a separate confirmation. [Controls and scope](settings.md#node-for-confined-tests)
+
 Every popup keeps the rules of §4.2: opened only by the user's command, between turns, with no card or sheet open; written into neither the transcript nor the Home's notice (the residue rule, with the model-switch marker as its one exception; `/undo` adds none: [chat-session.md](chat-session.md#6-undo-in-a-session)); a sheet that arrives closes it unanswered; below 80×24 a note replaces it. A popup that shows repository or note text uses the
 consent-surface scrub, **not** the display sanitiser (S14).
 
 ### 4. The status line
 
-The chat's status line ([`status-line.ts`](../../../apps/cli/src/render/tui/status-line.ts)) has a 74-column budget at 80 columns and **it is full**: a typical line (`anthropic · claude-sonnet-4-6 · auto mode · 12 turns · $0.1234 · ctx 18% used`) is
-77 columns before anything is added, and the ladder already drops the turns for it. The Home's line is unchanged.
+The [chat grid](../../../apps/cli/src/render/tui/chat-grid.ts) gives the
+[status line](../../../apps/cli/src/render/tui/status-line.ts) the same width
+as the draft and rule. At 80 columns that leaves 68 cells. The host subtracts
+the margins once. The Home has its own layout.
 
-**Two segments are added to the chat line only**, after the existing ones. **No segment is added for OS confinement or for the reviewer**: each is a fact about commands, stated where commands are decided (the card, `/permissions`, `/mode`, `/doctor`) and never as a second source that could drift from the card.
+In order, the line can show the provider, model, mode, effort, turn count,
+[usage and qualified estimate](commands.md#qualified-usage-and-cost-totals),
+`Chat cap <n>` or `Chat cap unverified`, `Window used <p>%`, instruction
+status and the Notes inbox. The cap is the saved chat limit. The window
+percentage describes the most recent observed input against model capacity.
+Use `/cost` for the usage breakdown and `/context` for instruction details.
+Confinement and reviewer decisions appear where commands are reviewed.
 
-| Segment | Reads | Shown when | Wide form |
-| --- | --- | --- | --- |
-| `instr <n>` | the number of instruction sources loaded (`session:context_loaded.instructions.sources`) | at least one source was loaded or skipped (it is **absent** in a directory with no instruction file, and under `--no-instructions`) | `instr <n> · <tokens>`: the instruction tokens in [the compact notation](#5-the-compact-token-notation), as a segment of its own (`instr 3 · 7.4k`). *Wide* means the whole line fits with it; there is no column threshold |
-| `notes +<n>` | the inbox's pending count | `n > 0` | none |
+| Instruction or Notes segment | When it appears |
+| --- | --- |
+| `instr partial` | The last load skipped or shortened a source. This takes precedence over a pending decision. |
+| `instr pending` | An instruction decision is open. |
+| `instr 3` | Three sources loaded. When a warning is present, the optional count reads `3 sources` or `1 source`. A zero count is omitted. |
+| `7.4k` after a count | Instruction tokens in [compact notation](#5-the-compact-token-notation). |
+| `notes +2` | Two proposals await review. An empty inbox has no segment. |
 
-When a source was skipped, truncated or is pending, `instr` is followed by the `warning` role of the glyph table (`⚠`, plain `!`): `instr 2 ⚠`, `instr 2 !`. The glyph is a **shape marker**, never the only carrier: the same moment's notice line and
-`/context` carry the words ([chat-session.md](chat-session.md#3-notice-lines-a-closed-set)). §3 says a status carries its word; this marker is not a status cell, and whether the unit writes words instead (`instr 2 (1 skipped)`) when the width allows is open *(proposed — OD-SL2)*. **This page is the one home of the segment's strings and widths**: [instruction-files.md](instruction-files.md), [chat-session.md](chat-session.md) and the unit plans link here and do not restate them.
+Both glyph profiles keep the instruction warning in words at supported
+sizes. Counts may disappear independently. For a narrower line the model
+removes the instruction tokens, source count, Notes count, turn count and
+window percentage in that order. It then tries the shorter usage form,
+shortens the model and provider and may omit the cap. It can remove the
+provider, shorten or remove the model and substitute `unavailable` for
+a qualified amount. It never cuts a qualification off a figure. Below
+the supported floor only, the usage and then the warning can disappear
+to keep the mode and effort intact.
 
-**The line, in order:** `<provider> · <model> · <mode> mode[ · effort <e>] · <turns> · <cost>[ · ctx <p>% used][ · instr <n>[ · <tokens>]][ · notes +<n>]`.
-
-**What it gives up, first to last** (the new `StatusPart` names are `instrTokens`, `instr` and `notes`; the rest are the built ones). [Unit 3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md) fixes `instr` as the first whole segment to go and unit 4 puts `notes +<n>` right below it, so **neither displaces a signal the line already had**:
-
-| Step | Gives up | Why here |
-| --- | --- | --- |
-| 1 | `instrTokens` (`· 7.4k`) | the figure is in `/context`; the segment says the fact |
-| 2 | `instr` | a standing fact, also in the notice line, `/context` and `session:context_loaded`; **the first whole segment to go** |
-| 3 | `notes` | the inbox is also in the notice line (`note proposed · /notes to review`) and in `/notes`; a new segment gives way before `turns` and `ctx` |
-| 4 | `turns` | as built |
-| 5 | `context` (`ctx <p>% used`) | as built |
-| 6 to 10 | the cost's short form, the model cut in its middle, the provider cut, then the last resort | as built |
-
-**What it takes back** after the ladder, each while the line still fits and the cost is in a form its caller wrote: `context`, `turns`, `notes`, `instr`, `instrTokens` (the reverse of the loss order; `RESTORE_ORDER` grows from
-`['context', 'turns']`). The mode word and the effort are never cut or dropped, as built. **Computed from this model for ASCII values** (an illustration, not the shipped code's output; the unit's tests pin the real widths):
-
-| State | 80 columns (74) | 100 columns (92) | 120 columns (112) |
-| --- | --- | --- | --- |
-| 3 instruction files, 2 notes pending | `anthropic · claude-sonnet-4-6 · auto mode · $0.1234 · ctx 18% used` | `… · 12 turns · $0.1234 · ctx 18% used · notes +2` | `… · 12 turns · $0.1234 · ctx 18% used · instr 3 · 7.4k · notes +2` |
-| 3 instruction files, no notes pending | `anthropic · claude-sonnet-4-6 · auto mode · $0.1234 · ctx 18% used` | `… · 12 turns · $0.1234 · ctx 18% used · instr 3` | `… · 12 turns · $0.1234 · ctx 18% used · instr 3 · 7.4k` |
-
-So at 80 columns with a long model id **neither `instr <n>` nor `notes +<n>` is drawn**: the guaranteed channels for the facts are the notice line when something is notable, `/context`, `/notes` and the event. A short provider or model id, or a wider terminal, shows them.
-
-**Rules.** The line stays one pure model with no clock, disk or keychain read; the controller passes the three new facts in (proposed names `instructionSources`, `instructionTokens`, `instructionsPartial` and `notesPending`, fixed by
-the unit), refreshed at a session build or reload and when the inbox changes, never on a render path; no repaint source is added (none above 1 Hz). Every number is formatted by a notation function, never inline; a free string
-still goes through `flowLine`.
+When the original or short usage form still fits, the model tries to
+restore the cap, window percentage, turn count, Notes count, source count
+and instruction tokens in order. A token count always requires its source
+count. The controller provides cached facts. Rendering reads no disk,
+keychain or clock and adds no timer.
 
 ### 5. The compact token notation
 
@@ -467,8 +487,8 @@ clock's text is unchanged when it rings; and a surface that cannot ring (the inl
 | **`kept`** | an undo row that was not changed because the file changed since; never "skipped" or "failed" for that case |
 | **`· reviewed`**, **`Reviewer: …`** | the reviewer ([ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)): the tool-line suffix on a command it let run without a card ; the `/permissions` line (`off`, `shadow`, `on · <model>`); the card's reason `Asked because: the reviewer was not sure` (code `reviewer_abstained`). Words only, no glyph and no colour, and never a status segment |
 | **`Risk: …`** | a row under the highlighted `auto` option in `/mode`, one per applicable exposure, visible before selection. The `Risk:` prefix carries the warning in every renderer. [chat-session.md](chat-session.md#4-the-mode-text-when-os-confinement-is-active) owns the strings and their conditions |
-| **`from your words: <quote>`** | the label of the quote a model-proposed note carries, in the `/notes` detail; the quote is the person's own typed text, drawn through the popup scrub |
-| **`Approve`**, **`Skip this session`** | the two answers of the instruction consent sheet. `Approve` is the **gate-family** verb of [ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) §4 (the family is Approve, Reject); `Skip` is **not in ADR-0145** and is a **proposed addition to that vocabulary**, recorded by a dated note on the ADR when it is accepted (it is not a permission-family verb) |
+| **`From your words: <quote>`** | the label of the quote a model-proposed note carries, in the `/notes` detail; the quote is the person's own typed text, drawn through the popup scrub |
+| **`Approve this text`**, **`Skip for now`** | the two answers of the instruction consent sheet. `Approve` is the **gate-family** verb of [ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) §4 (the family is Approve, Reject); `Skip` is **not in ADR-0145** and is a **proposed addition to that vocabulary**, recorded by a dated note on the ADR when it is accepted (it is not a permission-family verb) |
 
 The copy rules of §2 apply unchanged: English, lower-case imperative verbs in a legend, ` · ` as the one separator, brackets for chords, and **no shell remedy inside the TUI** (`no-shell-remedy.test.ts` covers every new string).
 
@@ -485,7 +505,8 @@ The canonical queue key table also gives the `CHAT_KEYS` entries for `/help`. Th
 | Send the paused messages | Plain `Enter` | At an idle, unobstructed empty prompt it sends the waiting messages together and un-pauses after successful submit. With a draft it sends the draft and leaves the queue paused. |
 | Stop and continue (`stop`) | `Esc` | From the composer during a model turn, stop the answer and continue waiting messages after it settles. A shell or card stop pauses. Overlay navigation retains its own actions. |
 | Manage waiting messages (`queueManage`) | `Ctrl+X` then `q` | Open the first waiting message preview. `[d] Remove message` removes that message. `Esc` returns to the composer. |
-| Interrupt, clear a layer or exit (`interrupt`) | `Ctrl+C` | An armed second press inside two seconds ends the session. While a turn or shell command runs, the first press pauses, interrupts and arms. When unarmed and idle, one press clears the draft, or with an empty draft discards a paused queue. Each action leaves exit unarmed. A subsequent press with neither present arms exit. |
+| Interrupt, review unsent work or exit (`interrupt`) | `Ctrl+C` | While a turn runs, stop it, pause waiting messages and arm exit for two seconds. When idle and unarmed, review the draft and its attachments first. With no draft or attachments, review a paused waiting group. Only an empty prompt with nothing pending arms exit on the first idle press. |
+| Review a discard | `Ctrl+Y` after the review unlocks | Discard only the items named on the current screen. `Esc`, `Ctrl+N` and `Ctrl+C` keep the work. Enter and paste cannot discard it. Neither choice arms exit. |
 
 The busy legend offers `Enter queue`. When messages are waiting and the model runs, it also shows `Esc stop & continue` and `[Ctrl+C] pause` where they fit. The queue shortcut is shown beside the waiting previews when its controls fit. The idle legend offers `Enter send waiting` with an empty draft or `Enter send draft` while typing.
 The armed exit hint has priority and gives the pending count before the exit words.
@@ -498,12 +519,11 @@ A plain composer `Esc` advances waiting messages after the turn stops. An empty 
 
 1. The three orders, lengths and classes match the [registry tests](../../../apps/cli/src/commands/repl-registry.test.ts). `/context` has no alias. None of the five commands is dim.
 2. Every approval card's rule carries `· <mode> mode`; the widest label fits beside the clock at 80 columns; each reason row is at most 77 columns; with a card of ten rows no row is lost at 80×24.
-3. The instruction consent sheet: label, title, rows and the two legend lines byte-exact (`[Ctrl+Y] Approve`; `[Ctrl+N] Skip this session · [v] read the text · Esc skips this session`); a file that spells `[Ctrl+Y]` cannot forge a key (scrubbed); the exit class is `decide`.
-4. The status line: the ladder's new steps in order (`instrTokens`, `instr`, `notes`, then `turns` and `context` as built), the restore order, the states of the table above at 80, 100 and 120 columns (with the real widths), `instr` absent without a source and under `--no-instructions`,
-   the glyph present exactly when a source is skipped, truncated or pending, **no segment for confinement or the reviewer**, and **no new render-path read**.
+3. The instruction consent sheet: label, title, rows and the two legend lines byte-exact (`[Ctrl+Y] Approve this text`; `[Ctrl+N] Skip for now · [v] read the text · Esc skips for now`); a file that spells `[Ctrl+Y]` cannot forge a key (scrubbed); the exit class is `decide`.
+4. Check [the status line](#4-the-status-line) at the actual grid widths for 80, 100 and 120 columns. Verify removal and restoration order, partial and pending instructions in both glyph profiles, and the absence of source counts without instructions. Rendering must add no I/O or reviewer or confinement segment.
 5. `formatTokensCompact`: every row of the table, the boundaries (`999`/`1000`, `9999`/`10000`, `999999`/`1000000`), an integer-arithmetic mutation, and `unavailable` for every non-integer input.
 6. The mounted key tests match §8's state conditions and the real-terminal spike's chosen keys. Chords are bracketed, plain keys stay plain and help describes the hosted chat's return to Home.
-7. The popup keys: `/context` (`[r]`, `[a]`, `[t]`, `[c]`), `/skills` (`[u]`, `[d]`, `[a]`, `[c]`; `[t]` does nothing), `/notes` (`[a]`, `[n]`, `[e]`, `[p]`, `[k]`, `[m]`, `[d]` or `Delete`, `[x]`) are each pressed on a mounted popup in the state where they are live; one letter has one meaning on a surface; no key of `/notes` collides with `/workflows` `[x]`, and delete and move are never a single key; the applicable `Risk:` rows of the `/mode` `auto` view match the canonical strings and fit with the choice keys at the popup floor.
+7. The popup keys: `/context` (`[r]`, `[a]`, `[t]`, `[c]`), `/skills` (`[u]`, `[d]`, `[a]`, `[c]`, `[t]` on an eligible detail), `/notes` (`[a]`, `[n]`, `[e]`, `[p]`, `[k]`, `[m]`, `[d]` or `Delete`, `[x]`) are each pressed on a mounted popup in the state where they are live; one letter has one meaning on a surface; no key of `/notes` collides with `/workflows` `[x]`, and delete and move are never a single key; the applicable `Risk:` rows of the `/mode` `auto` view match the canonical strings and fit with the choice keys at the popup floor.
 8. `no-shell-remedy.test.ts` and the surface matrix (`PRODUCT_SURFACES` rows for each new popup and the instruction sheet, in the alternate and inline renderers, with and without colour, at 80×24 and 100×30) pass.
 
 ### Open decisions of this section
@@ -511,7 +531,7 @@ A plain composer `Esc` advances waiting messages after the turn stops. An empty 
 | Id | Question | Smallest choice made here |
 | --- | --- | --- |
 | `OD-SL1` | In what order do `/context`'s legend items drop at the popup's 68 columns? | `↑/↓ select`, `[c] copy`, `[t] withdraw`, `[r] reload`; `Enter details` and `Esc close` never |
-| `OD-SL2` | Does the `instr` segment carry words (`instr 2 (1 skipped)`) instead of the warning marker when the width allows? | No: the marker, with the words in the notice line and in `/context` |
+| `OD-SL2` | How does an incomplete instruction load stay visible? | Resolved by [MVP-12 unit 2](../../roadmap/phases/mvp-12/transcript.md). Keep the warning in words independently of the count. |
 | `OD-SL3` | Does a status segment drop the word `estimated` that the report shows? | Yes, for width |
 
 See [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md#10-keys-and-evidence) for the pending key evidence and [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) for `OD-U9-11`. The drafting-pass choices that need the maintainer are in [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#73-awaiting-the-maintainer).

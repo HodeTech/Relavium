@@ -40,6 +40,7 @@ import {
   prepareMcpStdioTestTarget,
 } from './attachment-target.js';
 import { prepareMcpConnectionReview } from './connection-review.js';
+import { mcpDiscoveryKey, readMcpToolDisplay, retainMcpDiscovery } from './discovery-cache.js';
 import { readMcpManagementView } from './management-view.js';
 import { readMcpRegistrations } from './registrations.js';
 
@@ -258,8 +259,10 @@ describe.skipIf(process.platform === 'win32')(
           if (entry === undefined) throw new Error('Missing registration.');
           const target = await prepareMcpAttachmentTarget(context, entry, 'operator');
           if (target === undefined) throw new Error('Missing stdio proof.');
+          const notify = vi.fn();
           const options: ConnectAgentMcpOptions = {
             cwd: home,
+            onCacheCleanupUnconfirmed: notify,
             consentGate: () => Promise.resolve(new Map([[target.id, target.spawn]])),
           };
           await expect(connectAttachedMcp(context, options)).resolves.toBeUndefined();
@@ -270,9 +273,24 @@ describe.skipIf(process.platform === 'win32')(
           });
           if (review === undefined) throw new Error('Missing discovery client.');
           let revision: string;
+          let cacheFile: string;
           try {
             const live = review.readDiscovery?.(target.id);
             if (live === undefined) throw new Error('Missing complete discovery.');
+            const key = await mcpDiscoveryKey(context, entry);
+            if (!key) throw new Error('Missing cache partition.');
+            cacheFile = join(realpathSync.native(home), '.relavium', 'mcp-cache', 'v1', key);
+            expect(
+              await retainMcpDiscovery(
+                context,
+                entry,
+                key,
+                live,
+                Date.now(),
+                () => undefined,
+                () => true,
+              ),
+            ).toBe(true);
             revision = approveMcpAttachment(
               target,
               live,
@@ -283,6 +301,20 @@ describe.skipIf(process.platform === 'win32')(
           } finally {
             await review.close();
           }
+          const onIsolationSkip = vi.fn();
+          const unexpectedStart = vi.fn(() => Promise.reject(new Error('must not start')));
+          await expect(
+            connectAttachedMcp(context, {
+              ...options,
+              requireIsolation: true,
+              onIsolationSkip,
+              startMcpClient: unexpectedStart,
+            }),
+          ).resolves.toBeUndefined();
+          expect(unexpectedStart).not.toHaveBeenCalled();
+          expect(onIsolationSkip).toHaveBeenCalledWith(
+            expect.stringContaining('Isolated mode skipped local MCP'),
+          );
           const attached = await connectAttachedMcp(context, options);
           if (attached === undefined) throw new Error('Missing approved discovery.');
           try {
@@ -308,8 +340,18 @@ describe.skipIf(process.platform === 'win32')(
               },
             }).publish();
             expect(currentMcpAttachmentTarget(target)).toBe(true);
-            writeFileSync(trigger, 'fixture');
-            await expect.poll(() => attached.availableToolIds()).toEqual(new Set());
+            expect(await readMcpToolDisplay(context, entry)).toBeDefined();
+            expect(notify).not.toHaveBeenCalled();
+            // Exercise an unwritable cache at the atomic replacement boundary.
+            if (schemaChange === 'changed') renameFault.target = cacheFile;
+            try {
+              writeFileSync(trigger, 'fixture');
+              await expect.poll(() => attached.availableToolIds()).toEqual(new Set());
+            } finally {
+              renameFault.target = '';
+            }
+            expect(notify).toHaveBeenCalledTimes(schemaChange === 'changed' ? 1 : 0);
+            expect(await readMcpToolDisplay(context, entry)).toBeUndefined();
             expect(attached.attachmentObservations()).toEqual([{ server: target.id }]);
             const program = await prepareMcpStdioTestTarget(context, entry);
             expect(program).toBeDefined();

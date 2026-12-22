@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { ToolCommandStoppedError } from '@relavium/core';
 import { forbiddenDeclaredEnvNames, forbiddenDeclaredEnvPrefixes } from '@relavium/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createNodeProcessCapability,
@@ -20,6 +20,70 @@ import { trustedExecutableRoute, windowsExecutablePath } from './executable-rout
  */
 
 const NODE = process.execPath;
+
+it.skipIf(process.platform === 'win32').each(['standard', 'protected', 'isolated'] as const)(
+  '%s inspects only the reviewed project runtime without PATH, never releasing it locally',
+  async (commandIsolation) => {
+    const state = {
+      kind: 'active',
+      mechanism: 'seatbelt',
+      version: 'test',
+      currentProject: true,
+      currentProjectNodeMajors: ['22'],
+    } as const;
+    const wrap = vi.fn(() => Promise.reject(new Error('fixture stop')));
+    const host = proc({
+      commandIsolation,
+      confinement: {
+        requiresCurrentProjectConfinement: () => true,
+        projectTestRuntime: (major) => (major === '22' ? NODE : undefined),
+        detect: () => Promise.resolve(state),
+        peek: () => state,
+        close: () => Promise.resolve(),
+        startFailed: () => {},
+        wrap,
+      },
+    });
+    vi.stubEnv('PATH', workspace);
+    try {
+      const test = await host.prepareCommand?.(
+        'node',
+        ['--test', '--experimental-test-isolation=none'],
+        {},
+        {},
+      );
+      expect(test?.facts).toMatchObject({ executableTrusted: true, isolation: { route: 'node' } });
+      await expect(test?.dispatch(undefined, { kind: 'release' })).rejects.toThrow();
+      expect(wrap).not.toHaveBeenCalled();
+      if (commandIsolation === 'standard') {
+        await writeFile(join(workspace, 'node'), '#!/bin/sh\necho local-node\n', { mode: 0o700 });
+        const local = await host.prepareCommand?.(
+          'node',
+          ['--test', '--experimental-test-isolation=none'],
+          {},
+          {},
+        );
+        expect(local?.facts.localCandidate).toBe(true);
+        await expect(local?.dispatch(undefined, { kind: 'release' })).resolves.toMatchObject({
+          stdout: 'local-node\n',
+        });
+        expect(wrap).not.toHaveBeenCalled();
+        await rm(join(workspace, 'node'));
+      }
+      await expect(test?.dispatch(undefined, { kind: 'require' })).rejects.toThrow();
+      expect(wrap).toHaveBeenCalledWith(
+        expect.objectContaining({ executable: NODE }),
+        expect.anything(),
+        expect.anything(),
+      );
+      expect(
+        (await host.prepareCommand?.('node', ['--version'], {}, {}))?.facts.executableTrusted,
+      ).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
 let workspace: string;
 
 beforeEach(async () => {
@@ -470,4 +534,32 @@ describe('createNodeProcessCapability — cwd + streams + signal exit', () => {
       await expect(access(marker)).rejects.toThrow(); // the grandchild was reaped — no marker
     },
   );
+});
+
+describe('command isolation at dispatch', () => {
+  it.each(['protected', 'isolated'] as const)(
+    'blocks direct and unreviewed %s dispatch',
+    async (commandIsolation) => {
+      const host = proc({ commandIsolation });
+      await expect(host.spawn(NODE, ['--version'], {}, {})).rejects.toThrow(ProcessDeniedError);
+      const command = await host.prepareCommand?.(NODE, ['--version'], {}, {});
+      expect(command).toBeDefined();
+      await expect(command?.dispatch(undefined, { kind: 'release' })).rejects.toThrow(
+        ProcessDeniedError,
+      );
+      expect(command?.execution).toBeUndefined();
+    },
+  );
+  it('uses only the reviewed local binding and reports the real exit', async () => {
+    const host = proc({ commandIsolation: 'protected' });
+    const command = await host.prepareCommand?.(NODE, ['-e', 'process.exitCode=7'], {}, {});
+    const binding = command?.facts.isolation?.binding;
+    if (!binding || !command) throw new Error('Expected local binding');
+    const other = await host.prepareCommand?.(NODE, ['--version'], {}, {});
+    await expect(
+      other?.dispatch(undefined, { kind: 'release', localReview: binding }),
+    ).rejects.toThrow(ProcessDeniedError);
+    await command.dispatch(undefined, { kind: 'release', localReview: binding });
+    expect(command.execution).toEqual({ route: 'local', exitCode: 7 });
+  });
 });

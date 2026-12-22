@@ -18,6 +18,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 
@@ -27,7 +28,14 @@ import {
   type RunDeparture,
   type RunHandle,
 } from '@relavium/core';
-import { createClient, loadRunSnapshot, runMigrations, type DbClient } from '@relavium/db';
+import {
+  createHistoryArchiveStore,
+  createWorkflowHistoryStore,
+  createClient,
+  loadRunSnapshot,
+  runMigrations,
+  type DbClient,
+} from '@relavium/db';
 import { startMcpClient as realStartMcpClient } from '@relavium/mcp';
 import type { RunDurability, RunEvent } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -47,6 +55,8 @@ import { createRunViewFeed } from '../render/tui/run-view-feed.js';
 import { createNativeConsentPrompter } from './consent-card.js';
 import type { InvocationOwner } from '../process/invocation-registry.js';
 import type { RunLifetime } from '../run-core/run-lifetime.js';
+import { hostedRunHeld } from '../history/session-writer.js';
+import { createHostedActivityPort } from './hosted-activity.js';
 import { RunResources } from '../run-core/run-resources.js';
 import type { CliIo } from '../process/io.js';
 import { captureIo } from '../test-support.js';
@@ -366,6 +376,75 @@ function scriptedRig(script: Script, over: Partial<RunHostOptions> = {}) {
 
 // ---------------------------------------------------------------------------------------------------
 
+it('keeps a terminal run visible through cleanup and refreshes Activity after peer removal', async () => {
+  client.sqlite.close();
+  const path = join(root, 'history.db');
+  client = createClient(path);
+  runMigrations(client.db);
+  const peer = createClient(path);
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let draining = false;
+  class PendingCleanup extends RunResources {
+    override async releaseMcp(): Promise<boolean> {
+      draining = true;
+      await gate;
+      return super.releaseMcp();
+    }
+  }
+  const r = rig({ createResources: (lifetime, io) => new PendingCleanup(lifetime, io) });
+  const channel = createNativePromptChannel();
+  try {
+    const launch = await r.host.start({
+      workflow: writeWorkflow('happy.relavium.yaml', HAPPY),
+      rawInputs: { n: '3' },
+    });
+    if (launch.kind !== 'started') throw new Error('Expected a run');
+    await vi.waitFor(() => expect(draining).toBe(true));
+    const history = createWorkflowHistoryStore(peer.db, realpathSync.native(root), {
+      now: Date.now,
+      uuid: randomUUID,
+      heldRuns: () => new Set(),
+      runHeld: (id) => hostedRunHeld(join(r.home, '.relavium'), id),
+    });
+    expect(history.list('move').rows[0]).toMatchObject({ id: launch.runId, blocked: 'inUse' });
+    await expect(history.prepare('move', 'all')).rejects.toThrow();
+    release();
+    expect((await launch.ended).retirement).toBe('retired');
+    const notice = vi.fn();
+    const port = createHostedActivityPort({
+      host: r.host,
+      db: client.db,
+      flow: channel.flow,
+      assertAdmitting: vi.fn(),
+      notice,
+    });
+    const checked = vi.spyOn(r.host, 'activitySnapshot');
+    const before = port.snapshot();
+    expect(before.last?.runId).toBe(launch.runId);
+    expect(port.snapshot()).toEqual(before);
+    expect(checked).not.toHaveBeenCalled();
+    expect((await history.prepare('move', 'all')).publish().count).toBe(1);
+    const changed = vi.fn();
+    const off = port.subscribe?.(changed);
+    expect(port.activitySnapshot?.().last).toBeUndefined();
+    expect(checked).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalledOnce();
+    off?.();
+    expect(port.snapshot().last).toBeUndefined();
+    if (before.generation === undefined) throw new Error('Missing hosted generation');
+    await port.watch({ leg: 'start', runId: launch.runId, generation: before.generation });
+    expect(notice).toHaveBeenCalledWith(expect.stringContaining('no longer available'));
+  } finally {
+    release();
+    await r.host.close();
+    channel.ui.dispose();
+    peer.sqlite.close();
+  }
+});
+
 describe('a double submit starts one run', () => {
   it('(a) two start() calls in one tick return one promise and build ONE engine', async () => {
     const r = rig();
@@ -419,6 +498,29 @@ describe('a double submit starts one run', () => {
 });
 
 describe('one executing leg at a time', () => {
+  it('publishes lifecycle changes only and isolates detached or failing readers', async () => {
+    const s = scriptedRig({ terminal: 'cancelled', holdUntilCancel: true });
+    const states: ReturnType<typeof s.host.snapshot>[] = [];
+    const observe = vi.fn(() => states.push(s.host.snapshot()));
+    const detach = s.host.subscribe(observe);
+    s.host.subscribe(() => {
+      throw new Error('display failed');
+    });
+    const launch = await s.host.start({ workflow: s.path, rawInputs: { n: '3' } });
+    if (launch.kind !== 'started') throw new Error('missing run');
+    s.host.cancel();
+    await launch.ended;
+    expect(states).toMatchObject([
+      { launching: true },
+      { launching: false, active: { runId: 'run-scripted', cancelling: false } },
+      { active: { cancelling: true } },
+      { active: undefined, last: { terminal: { disposition: 'cancelled' } } },
+    ]);
+    detach();
+    observe.mockClear();
+    await s.host.close();
+    expect(observe).not.toHaveBeenCalled();
+  });
   it('refuses, and never queues, a start or a resume while a leg executes, naming the hosted run', async () => {
     const s = scriptedRig({ terminal: 'cancelled', holdUntilCancel: true });
     const launch = await s.host.start({ workflow: s.path, rawInputs: { n: '3' } });
@@ -762,6 +864,51 @@ describe('the injected operator home', () => {
 });
 
 describe('a pause hands off', () => {
+  it.each(['archive', 'move'] as const)(
+    'drops stale Activity after another host finishes and Home applies %s',
+    async (action) => {
+      client.sqlite.close();
+      const path = join(root, 'history.db');
+      client = createClient(path);
+      runMigrations(client.db);
+      const first = rig();
+      const parked = await started(
+        first.host.start({
+          workflow: writeWorkflow('handoff.relavium.yaml', GATED),
+          rawInputs: { n: '3' },
+        }),
+      );
+      expect(parked.handedOff).toBe(true);
+      const other = createClient(path);
+      try {
+        const second = rig({ db: other.db, homeDir: first.home });
+        const done = await started(
+          second.host.resume({ runId: parked.runId, kind: 'human', decision: approvalDecision() }),
+        );
+        expect(done.terminal.disposition).toBe('completed');
+        await second.host.close();
+      } finally {
+        other.sqlite.close();
+      }
+      const deps = { now: Date.now, uuid: randomUUID, heldRuns: () => new Set<string>() };
+      const project = realpathSync(root);
+      const facts = first.host.exitFacts();
+      if (action === 'move') {
+        const review = await createWorkflowHistoryStore(client.db, project, deps).prepare(
+          'move',
+          'all',
+        );
+        expect(review.publish().count).toBe(1);
+      } else {
+        const review = await createHistoryArchiveStore(client.db, project, deps).prepare();
+        expect(review.publish().archive.runCount).toBe(1);
+      }
+      expect(first.host.snapshot().last?.handedOff).toBe(true);
+      first.host.forgetHistoryResult(parked.runId);
+      expect(first.host.snapshot().last).toBeUndefined();
+      expect(first.host.exitFacts()).toEqual(facts);
+    },
+  );
   it('ends the leg at the pause, records the handoff, and keeps the run answerable', async () => {
     const r = rig();
     const path = writeWorkflow('gated.relavium.yaml', GATED);
@@ -774,17 +921,21 @@ describe('a pause hands off', () => {
     });
     expect(end.terminal).toMatchObject({ disposition: 'paused', safety: undefined });
     expect(runStatus(end.runId)).toBe('paused');
+    expect(r.host.decision()).toBe('pending');
     expect(r.f.registry.activeOwners).toBe(0);
     expect(r.f.registry.observations.exitCode(), 'a pause is view state, not an exit').toBe(0);
     expect(r.sweepMedia, 'a pause keeps the run`s media').not.toHaveBeenCalled();
     expect(r.host.snapshot()).toMatchObject({ active: undefined, launching: false, last: end });
 
+    r.host.forgetHistoryResult(end.runId);
+    expect(r.host.snapshot().last).toEqual(end);
     // A rejection continues the run: the author routes on it, so this resumes too.
     const next = await started(
       r.host.resume({ runId: end.runId, kind: 'human', decision: rejectionDecision() }),
     );
     expect(next).toMatchObject({ leg: 'resume', handedOff: false });
     expect(next.terminal.disposition).toBe('completed');
+    expect(r.host.decision()).toBe('none');
     expect(r.sweepMedia, 'the terminal leg swept').toHaveBeenCalledTimes(1);
   });
 });
@@ -884,6 +1035,13 @@ describe('the disposition is read from the handle', () => {
     const s = scriptedRig({ terminal: 'paused', durability: 'uncertain' });
     const end = await started(s.host.start({ workflow: s.path, rawInputs: { n: '3' } }));
     expect(end.terminal).toMatchObject({ disposition: 'taken_over', safety: 6 });
+    const facts = s.host.exitFacts();
+    expect(facts).toHaveLength(1);
+    s.host.forgetHistoryResult('other');
+    expect(s.host.snapshot().last).toEqual(end);
+    s.host.forgetHistoryResult(end.runId);
+    expect(s.host.snapshot().last).toBeUndefined();
+    expect(s.host.exitFacts()).toEqual(facts);
     expect(end.handedOff, 'a fenced run was not handed off by this host').toBe(false);
     expect(
       s.f.registry.observations.exitCode(),
@@ -1461,6 +1619,8 @@ describe('the cleanup tail of a leg (P02a-2) and its departure (M-Ho1)', () => {
       last: end,
     });
     expect(end.retirement, 'a cleanup nobody acknowledged is not a retirement').toBe('retained');
+    s.host.forgetHistoryResult(end.runId);
+    expect(s.host.snapshot().last).toEqual(end);
     expect(s.f.registry.activeOwners, 'the owner stays registered').toBe(1);
     expect(
       s.f.registry.observations.hasInfrastructureFailure(),

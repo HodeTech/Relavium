@@ -124,6 +124,7 @@ interface ChatCase {
   readonly host?: ChatHost;
   /** A sheet is docked below the chat (ADR-0147 §1): it takes the prompt block's place, so the chat draws no hint of its own. */
   readonly cardDocked?: boolean;
+  readonly reports?: boolean;
   readonly queue?: QueueState;
   readonly queueControls?: QueueControls['kind'];
 }
@@ -133,6 +134,9 @@ if (typeof queued === 'string') throw new Error(queued);
 
 const CHAT_CASES: readonly ChatCase[] = [
   { state: 'idle, empty draft' },
+  { state: 'idle rename shortcut', queueControls: 'prefix' },
+  { state: 'idle rename or queue shortcut', queueControls: 'prefix', queue: queued },
+  { state: 'draft with selected report', reports: true, text: 'Compare' },
   { state: 'idle, a draft', text: 'hello' },
   { state: 'idle, armed', armed: true },
   { state: 'running, before the first token', running: true, patch: { turnStartedAtMs: 0 } },
@@ -232,7 +236,15 @@ function streamOf(characters: number): MarkdownStream {
 const chatView = (item: ChatCase, color: boolean) => {
   const head = item.queue?.items[0];
   const store =
-    head === undefined ? undefined : createChatStore(color, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+    head === undefined && item.queueControls === undefined
+      ? undefined
+      : createChatStore(color, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+  const queueControls = () => {
+    if (item.queueControls === 'prefix' && !item.running)
+      return { kind: 'prefix', head, rename: true } as const;
+    if (head === undefined || item.queueControls === undefined) return undefined;
+    return { kind: item.queueControls, head } as const;
+  };
   return (
     <ChatView
       state={{ ...base(), ...item.patch }}
@@ -244,12 +256,20 @@ const chatView = (item: ChatCase, color: boolean) => {
       }
       running={item.running === true}
       {...(item.queue === undefined ? {} : { queue: item.queue })}
-      queueStore={store}
-      queueControls={
-        head === undefined || item.queueControls === undefined
-          ? undefined
-          : { kind: item.queueControls, head }
+      resultChips={
+        item.reports
+          ? {
+              labels: ['Review'],
+              mode: 'ask',
+              phase: 'draft',
+              remove: () => undefined,
+              clear: () => undefined,
+              submit: () => Promise.resolve(),
+            }
+          : undefined
       }
+      queueStore={store}
+      queueControls={queueControls()}
       mode="ask"
       reasoningVisible={item.reasoningVisible === true}
       interruptArmed={item.armed === true}
@@ -259,6 +279,7 @@ const chatView = (item: ChatCase, color: boolean) => {
       {...(item.host === undefined ? {} : { surface: item.host })}
       cardDocked={item.cardDocked === true}
       columns={100}
+      terminalRows={30}
     />
   );
 };

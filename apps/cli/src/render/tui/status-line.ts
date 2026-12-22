@@ -6,9 +6,9 @@ import {
   PATH_ELLIPSIS,
 } from '../notation.js';
 import { flowLine } from './flow-text.js';
-import { glyph } from './glyphs.js';
+import { plainFormInForce } from './glyphs.js';
 import { homeMargin } from './home-layout.js';
-import { LEGEND_SEPARATOR } from './legend.js';
+import { legendSeparator } from './legend.js';
 import { displayWidth, fitColumns } from './viewport.js';
 
 /**
@@ -22,7 +22,7 @@ import { displayWidth, fitColumns } from './viewport.js';
  *   NEXT chat and says no more than a chat's own line does (the maintainer, 2026-11-26: the label `next chat:` was dropped, the line reads as the
  *   chat's will); the gap says the directory is not one of those defaults. With neither a provider nor a model the line says nothing about a
  *   model it does not have.
- * - **A chat:** `<provider> · <model> · <mode> mode[ · effort <e>] · <n> turn(s) · <cost>[ · ctx <p>% used]`.
+ * - **A chat:** `<provider> · <model> · <mode> mode[ · effort <e>] · <n> turn(s) · <cost>[ · Window used <p>%]`.
  * - **The budget** is `columns − homeMargin(columns)` (74 at 80 columns, the hint line's), or `columns − leftMargin` when the caller names the
  *   margin it draws at. **What goes first**, stopping as soon as the line
  *   fits. On the Home: the directory (its leading names become `…`, the last name stays whole, down to `…/<last>`), then the model id cut
@@ -30,7 +30,7 @@ import { displayWidth, fitColumns } from './viewport.js';
  *   only then, for a last name wider than everything else can spare, the directory by characters (gone altogether below
  *   {@link DIRECTORY_FRAGMENT_MIN} columns). In a chat: the turns, then the context, then the cost switches to its short form, then the
  *   model and the provider as above (the ADR's refinement of OD-9: cost is the signal a person watches against a budget, and
- *   `ctx 18% used` says which way it counts). **The mode word and the effort are NEVER cut or dropped**: they are words the host
+ *   `Window used 18%` says which way it counts). **The mode word and the effort are NEVER cut or dropped**: they are words the host
  *   enumerates, not free text, so a Home line is wider than its budget only when they alone, with the two floors and the
  *   separators, are (48 columns on the Home with an effort set: a terminal the Home does not draw, it needs 80).
  * - **A chat takes back what the ladder dropped while it fits** (OB7-L3): the ladder gives the turns and then the context up until the line fits and
@@ -81,7 +81,9 @@ export type StatusPart =
   | 'turns'
   | 'context'
   | 'cost'
+  | 'limit'
   | 'notes'
+  | 'instructionWarning'
   | 'instr'
   | 'instrTokens';
 
@@ -110,11 +112,13 @@ export interface ChatStatusInput {
   readonly effort?: string | undefined;
   readonly turns: number;
   readonly cost: StatusCost;
+  readonly limit?: string | undefined;
   /** 0 to 100; absent when the model's window is unknown or no turn has completed (the segment is then not drawn). */
   readonly contextPercent?: number | undefined;
   readonly notesInbox?: number | undefined;
   readonly instructionSources?: number | undefined;
   readonly instructionTokens?: number | undefined;
+  readonly instructionsPending?: boolean | undefined;
   readonly instructionsPartial?: boolean | undefined;
 }
 
@@ -145,7 +149,8 @@ function tailWithin(text: string, columns: number, whole: number = columns): str
 export function keepStart(text: string, width: number): string {
   if (displayWidth(text) <= width) return text;
   if (width < 1) return '';
-  return `${headWithin(text, width - 1, width)}${PATH_ELLIPSIS}`;
+  const mark = cutMark().slice(0, width);
+  return headWithin(text, width - mark.length, width) + mark;
 }
 
 /**
@@ -156,11 +161,12 @@ export function keepStart(text: string, width: number): string {
  */
 export function keepEnds(text: string, width: number): string {
   if (displayWidth(text) <= width) return text;
-  if (width < 3) return keepStart(text, width);
-  const kept = width - 1;
+  const mark = cutMark();
+  if (width < 2 + mark.length) return keepStart(text, width);
+  const kept = width - mark.length;
   const tailColumns = Math.max(1, Math.floor(kept / 4));
   // each end is a piece of the row: what is too wide to show at all is judged against the row, not the piece
-  return `${headWithin(text, kept - tailColumns, width)}${PATH_ELLIPSIS}${tailWithin(text, tailColumns, width)}`;
+  return `${headWithin(text, kept - tailColumns, width)}${mark}${tailWithin(text, tailColumns, width)}`;
 }
 
 /**
@@ -203,13 +209,26 @@ function clean(text: string): string {
   const bounded = headCodePoints(scrubbed, FREE_VALUE_BOUND);
   return bounded === scrubbed
     ? scrubbed
-    : `${headCodePoints(scrubbed, FREE_VALUE_BOUND - 1)}${PATH_ELLIPSIS}`;
+    : `${headCodePoints(scrubbed, FREE_VALUE_BOUND - cutMark().length)}${cutMark()}`;
 }
 
 /** A directory label cleaned, with the ellipsis the LABEL wrote at its front (`…/app`) kept: `clean` would fold it into three dots. */
 function cleanDirectory(label: string): string {
   if (!label.startsWith(PATH_ELLIPSIS)) return clean(label);
-  return `${PATH_ELLIPSIS}${clean(label.slice(PATH_ELLIPSIS.length))}`;
+  return `${cutMark()}${clean(label.slice(PATH_ELLIPSIS.length))}`;
+}
+
+export const cutMark = (): string => (plainFormInForce() ? '...' : PATH_ELLIPSIS);
+function cutDirectory(
+  label: string,
+  room: number,
+  cut: (value: string, width: number) => string,
+): string {
+  if (!plainFormInForce()) return cut(label, room);
+  if (displayWidth(label) <= room) return label;
+  if (room < 3) return '';
+  const shorter = cut(label, room - 2);
+  return shorter.startsWith(PATH_ELLIPSIS) ? cutMark() + shorter.slice(1) : shorter;
 }
 
 const isText = (text: string | undefined): text is string => text !== undefined && text !== '';
@@ -221,7 +240,7 @@ const effortWord = (effort: string | undefined): string | undefined =>
   isText(effort) ? `effort ${effort}` : undefined;
 
 const joinSegments = (segments: readonly (string | undefined)[]): string =>
-  segments.filter(isText).join(LEGEND_SEPARATOR);
+  segments.filter(isText).join(legendSeparator(plainFormInForce()));
 
 // ── the fit loop ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -309,7 +328,7 @@ function homeText(shape: HomeShape): string {
  * (with its gap) when fewer than {@link DIRECTORY_FRAGMENT_MIN} columns remain: a lone `…` or one letter after the gap says nothing.
  */
 function lastResortDirectory(directory: string, over: number): string {
-  const cutDown = cutPathLead(directory, displayWidth(directory) - over);
+  const cutDown = cutDirectory(directory, displayWidth(directory) - over, cutPathLead);
   return displayWidth(cutDown) < DIRECTORY_FRAGMENT_MIN ? '' : cutDown;
 }
 
@@ -318,7 +337,9 @@ const HOME_STEPS: readonly CutStep<HomeShape>[] = [
     part: 'directory',
     apply: (shape, over) => ({
       ...shape,
-      directory: narrowed(shape.directory, over, 1, cutPathNames),
+      directory: narrowed(shape.directory, over, 1, (label, room) =>
+        cutDirectory(label, room, cutPathNames),
+      ),
     }),
   },
   {
@@ -368,9 +389,11 @@ interface ChatShape {
   /** The cost as drawn now: the full form first, the short one after the step that switches; empty once the last resort has dropped it. */
   readonly cost: string;
   readonly shortCost: string;
+  readonly limit: string | undefined;
   /** Whether the cost is a qualified figure: the last resort then writes the fixed word instead of a figure it cannot fit. */
   readonly qualified: boolean;
   readonly context: string | undefined;
+  readonly instructionWarning: string | undefined;
   readonly instr: string | undefined;
   readonly notes: string | undefined;
   readonly instrTokens: string | undefined;
@@ -384,7 +407,9 @@ function chatText(shape: ChatShape): string {
     effortWord(shape.effort),
     shape.turns,
     shape.cost,
+    shape.limit,
     shape.context,
+    shape.instructionWarning,
     shape.instr,
     shape.instr === undefined ? undefined : shape.instrTokens,
     shape.notes,
@@ -419,6 +444,8 @@ const CHAT_STEPS: readonly CutStep<ChatShape>[] = [
           : narrowed(shape.provider, over, PROVIDER_FLOOR, keepStart),
     }),
   },
+  // The usage qualifier and a readable model take priority over a cap also available in /cost.
+  { part: 'limit', apply: (shape) => ({ ...shape, limit: undefined }) },
   // The last resort (SE7-2): below every floor above. Each step applies only if it makes the line narrower, so a chat with no provider, or a
   // cost already written as the fixed word, passes the step that has nothing to give.
   { part: 'provider', apply: (shape) => ({ ...shape, provider: undefined }) },
@@ -436,13 +463,16 @@ const CHAT_STEPS: readonly CutStep<ChatShape>[] = [
     apply: (shape) => (shape.qualified ? { ...shape, cost: AMOUNT_UNAVAILABLE } : shape),
   },
   { part: 'cost', apply: (shape) => ({ ...shape, cost: '' }) },
+  // Only below the supported floor, when even mode, effort and the
+  // warning alone no longer fit. Counts never displace this warning.
+  { part: 'instructionWarning', apply: (shape) => ({ ...shape, instructionWarning: undefined }) },
 ];
 
 /**
  * The parts a chat line takes back after the ladder, in the order it tries them (OB7-L3): the reverse of the loss order (the turns go first, then the
  * context), so when only one fits it is the context, which the ADR's order values over the turns. Changing the order is this one line.
  */
-const RESTORE_ORDER = ['context', 'turns', 'notes', 'instr', 'instrTokens'] as const;
+const RESTORE_ORDER = ['limit', 'context', 'turns', 'notes', 'instr', 'instrTokens'] as const;
 
 /**
  * The ladder gives up the turns and then the context until the line fits, and is not minimal: it may drop both for the few columns it needs and
@@ -497,13 +527,26 @@ const turnsWord = (turns: number): string => {
 /** The context figure as the line says it, clamped to 0 to 100; nothing for a figure that is not a number. */
 function contextWord(percent: number | undefined): string | undefined {
   if (percent === undefined || !Number.isFinite(percent)) return undefined;
-  return `ctx ${Math.min(100, Math.max(0, Math.round(percent)))}% used`;
+  return `Window used ${Math.min(100, Math.max(0, Math.round(percent)))}%`;
 }
 
 function chatStatus(input: ChatStatusInput, budget: number): StatusLine {
   const cost = costForms(input.cost);
   const sources = input.instructionSources ?? 0;
   const partial = input.instructionsPartial === true;
+  const instructionCount = () => {
+    if (sources > 0) {
+      if (partial || input.instructionsPending)
+        return String(sources) + (sources === 1 ? ' source' : ' sources');
+      return 'instr ' + String(sources);
+    }
+    return undefined;
+  };
+  const instructionWarning = () => {
+    if (partial) return 'instr partial';
+    if (input.instructionsPending) return 'instr pending';
+    return undefined;
+  };
   const start: ChatShape = {
     provider: isText(input.provider) ? clean(input.provider) : undefined,
     model: clean(input.model),
@@ -512,16 +555,15 @@ function chatStatus(input: ChatStatusInput, budget: number): StatusLine {
     turns: turnsWord(input.turns),
     cost: cost.full,
     shortCost: cost.short,
+    limit: input.limit === undefined ? undefined : clean(input.limit),
     qualified: input.cost.qualified,
     context: contextWord(input.contextPercent),
     notes:
       input.notesInbox !== undefined && input.notesInbox > 0
         ? `notes +${input.notesInbox}`
         : undefined,
-    instr:
-      sources > 0 || partial
-        ? `instr ${String(sources)}${partial ? ` ${glyph('warning')}` : ''}`
-        : undefined,
+    instructionWarning: instructionWarning(),
+    instr: instructionCount(),
     instrTokens:
       input.instructionTokens === undefined || sources === 0
         ? undefined
@@ -546,7 +588,21 @@ export function statusLine(
   input: StatusLineInput,
   columns: number,
   leftMargin?: number,
+  diagnostic?: string,
 ): StatusLine {
   const budget = budgetOf(columns, leftMargin);
-  return input.surface === 'home' ? homeStatus(input, budget) : chatStatus(input, budget);
+  const render = (space: number) =>
+    input.surface === 'home' ? homeStatus(input, space) : chatStatus(input, space);
+  if (input.surface === 'home' && diagnostic && budget >= 48) {
+    const badge = flowLine(diagnostic);
+    for (const label of [badge, badge.replace(/^Diagnostics /u, 'Diag ')]) {
+      const prefix = label + (plainFormInForce() ? ' | ' : ' · ');
+      const rest = budget - displayWidth(prefix);
+      if (rest >= 30) {
+        const fitted = render(rest);
+        if (displayWidth(fitted.text) <= rest) return { ...fitted, text: prefix + fitted.text };
+      }
+    }
+  }
+  return render(budget);
 }

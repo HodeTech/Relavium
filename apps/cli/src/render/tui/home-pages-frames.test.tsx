@@ -1,6 +1,6 @@
 /**
  * The Home's two pages as drawn (MVP-11 unit 7; the study's frames 01–21 at 80×24 and 100×30): page 1 is the calm landing whatever there is to
- * continue, with the indicator in its hint; page 2 is the work page, `↑ start page`, the strip's sections and the docked prompt block in its last
+ * continue, with the indicator in its hint; page 2 is the work page, `Up start page`, the strip's sections and the docked prompt block in its last
  * five rows; in the alternate screen the slide between them is a window onto the two pages stacked, never taller than `rows − 1`. Mounted, the
  * slide's frames come from the controller's scheduler and the keys typed during it wait for its arrival; the exit guard takes the place of the
  * docked block and its `Ctrl+Y` counts only for a measured frame of the work page.
@@ -15,6 +15,9 @@ vi.hoisted(() => {
 import { cleanup, render } from 'ink-testing-library';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { captureIo } from '../../test-support.js';
+import { createSurfaceDisplay } from '../surface-display.js';
+import { paintRoot } from './text.js';
 import type { HomeStatusFacts } from '../../home/home-status-facts.js';
 import type { HomeRunRow, HomeSessionRow, HomeSnapshot } from '../../home/home-store.js';
 import type { RunHostSnapshot } from '../../home/run-host.js';
@@ -90,8 +93,8 @@ const STATUS: HomeStatusFacts = {
  * `run` and its id) and counts the other one. At 80 columns the counts, then `need you`, give way and the name is cut; at 100 the name is whole.
  */
 const H3_HINT = {
-  80: '[/] commands · ↓ run run… needs approval · +1 more · [Ctrl+C] exit (twice)',
-  100: '[/] commands · ↓ run run-gate needs approval · +1 more needs you · [Ctrl+C] exit (twice)',
+  80: '[/] menu | Down run ru... needs approval | +1 more | [Ctrl+C] exit (twice)',
+  100: '[/] commands | Down run run-gate needs approval | +1 more needs you | [Ctrl+C] exit (twice)',
 } as const;
 const ESC = String.fromCharCode(0x1b);
 
@@ -148,14 +151,27 @@ describe.each([
 ] as const)('at %i×%i (margin %i)', (cols, rows, margin) => {
   const pad = ' '.repeat(margin);
 
+  it('does not suggest connecting or imply any last known rows on a failed first read', () => {
+    const frame = rowsOf({
+      cols,
+      rows,
+      snapshot: { ...EMPTY, unavailable: true },
+      parked: [],
+      keyless: true,
+    }).join('\n');
+    expect(frame).toContain('History unavailable');
+    expect(frame).toContain('Provider setup paused');
+    expect(frame).not.toMatch(/Last known|Enter connect|0 chats/u);
+  });
+
   it('page 1 is the calm landing whatever there is to continue: the empty Home’s rows, and the indicator in its hint', () => {
     const busy = rowsOf({ cols, rows });
     const empty = rowsOf({ cols, rows, snapshot: EMPTY, parked: [] });
     const hintAt = busy.findIndex((row) => row.includes('[Ctrl+C] exit (twice)'));
     expect(hintAt).toBeGreaterThan(0);
-    expect(busy.slice(0, hintAt), 'every row above the hint is the empty Home’s').toEqual(
-      empty.slice(0, hintAt),
-    );
+    expect(busy.some((line) => line.startsWith(pad + 'This folder'))).toBe(true);
+    expect(empty.some((line) => line.startsWith(pad + 'Other folders'))).toBe(true);
+    expect(busy.slice(hintAt - 5, hintAt)).toEqual(empty.slice(hintAt - 5, hintAt));
     expect(busy[hintAt]).toBe(`${pad}${H3_HINT[cols]}`);
     expect(busy.join('\n')).not.toContain('Attention required');
     expect(busy.length).toBeLessThanOrEqual(rows - 1);
@@ -164,20 +180,20 @@ describe.each([
   it('page 2 is the work page: the way back, a blank row when there are 26 rows or more (whitespace gives way first), the sections, and the docked prompt block in the last five rows', () => {
     const page = rowsOf({ cols, rows, page: 'work', focus: FIRST_ROW });
     expect(page, 'exactly rows − 1 rows').toHaveLength(rows - 1);
-    expect(page[0]).toBe(`${pad}↑ start page`);
+    expect(page[0]).toBe(`${pad}Up start page`);
     // 80×24: no blank row under the way back; 100×30: the blank row is there
     const heading = rows >= 26 ? 2 : 1;
     if (rows >= 26) expect(page[1]).toBe('');
     expect(page[heading]).toBe(`${pad}Attention required`);
     expect(page[heading + 1], 'the parked row: its kind and its id, no key at its end').toBe(
-      `${pad}  > || approval · run-gate`,
+      `${pad}  > || approval | run-gate`,
     );
     const block = page.slice(-5);
     expect(block[0], 'the blank lead row').toBe('');
     expect(block[1]).toBe(`${pad}> type a message, or / for commands`);
     expect(block[2]).toBe(`${pad}${'-'.repeat(cols - 2 * margin)}`);
-    expect(block[3]).toBe(`${pad}anthropic · claude-haiku-5-5 · ask mode   ~/acme-web`);
-    expect(block[4]).toBe(`${pad}↑/↓ select · Enter open · type to chat · Esc start page`);
+    expect(block[3]).toBe(`${pad}anthropic | claude-haiku-5-5 | ask mode   ~/acme-web`);
+    expect(block[4]).toBe(`${pad}Up/Down select | Enter open | type to chat | Esc start page`);
   });
 
   it('page 2 with the docked prompt focused: no row marked, the draft in the prompt and its own hint (frame 08)', () => {
@@ -190,8 +206,8 @@ describe.each([
     // at 100 columns there is room for `[Ctrl+J] newline` too, before the way back
     expect(page.at(-1)).toBe(
       cols === 80
-        ? `${pad}Enter start the chat · ↑ back to the list · Esc start page`
-        : `${pad}Enter start the chat · ↑ back to the list · [Ctrl+J] newline · Esc start page`,
+        ? `${pad}Enter start the chat | Up back to the list | Esc start page`
+        : `${pad}Enter start the chat | Up back to the list | [Ctrl+J] newline | Esc start page`,
     );
   });
 
@@ -244,15 +260,62 @@ describe.each([
   );
 });
 
+it.each([
+  ['C', '> || approval | run-gate', 'Up/Down select | Enter open | type to chat | Esc start page'],
+  ['C.UTF-8', '› ‖ approval · run-gate', '↑/↓ select · Enter open · type to chat · Esc start page'],
+] as const)(
+  'the same colour terminal uses the %s form for the entire focused work page',
+  (locale, row, hint) => {
+    const { io } = captureIo({ TERM: 'xterm', LC_ALL: locale });
+    const display = createSurfaceDisplay(io, { color: true });
+    display.start({ altScreen: true, mouse: false, copyOnSelect: false });
+    const draft = 'Résumé 文';
+    const view = render(
+      paintRoot(
+        <HomeView
+          snapshot={BUSY}
+          parkedRuns={PARKED}
+          editor={{ text: draft, cursor: draft.length }}
+          nowMs={Date.parse('2026-11-23T01:00:00.000Z')}
+          cols={80}
+          rows={24}
+          color
+          page="work"
+          stripFocus={FIRST_ROW}
+        />,
+        display,
+      ),
+    );
+    const frame = view.lastFrame() ?? '';
+    view.unmount();
+    const rows = plain(frame).map((line) => line.trim());
+    expect(rows).toContain(row);
+    expect(rows).toContain(hint);
+    expect(rows.join('\n')).toContain(draft);
+    expect(frame).toContain(`${ESC}[33m`);
+    expect(rows.length).toBeLessThanOrEqual(23);
+  },
+);
+
 describe('the indicator and its colour', () => {
-  it('draws the most urgent item and the words that stay with it in the warning colour and the rest of the hint dim; without colour the words are the same and no colour is drawn', () => {
+  it('keeps warning colour on the urgent item and count, and bold on the keys in both modes', () => {
     const coloured = frameOf({ color: true });
     const row = coloured.split('\n').find((line) => line.includes('needs approval')) ?? '';
-    expect(row).toContain(`${ESC}[33m↓ run run… needs approval · +1 more${ESC}[39m`);
-    expect(row).toContain(`${ESC}[2m[/] commands · `);
+    expect(plain(row)).toEqual([
+      '      [/] commands · ↓ run run… needs approval · +1 more · [Ctrl+C] exit (twice)',
+    ]);
+    expect(row).toContain(
+      `${ESC}[33m${ESC}[1m↓ run run… needs approval${ESC}[22m${ESC}[39m · ${ESC}[33m${ESC}[1m+1 more${ESC}[22m${ESC}[39m`,
+    );
+    expect(row).toContain(`${ESC}[1m[/]${ESC}[22m commands · `);
+    expect(row).toContain(` · ${ESC}[1m[Ctrl+C]${ESC}[22m exit (twice)`);
+    expect(row).not.toContain(`${ESC}[2m`);
     const bare = frameOf({ color: false });
     expect(bare).not.toMatch(new RegExp(`${ESC}\\[(?:3[0-7]|9[0-7])m`, 'u'));
     expect(plain(bare).some((line) => line.trim() === H3_HINT[80])).toBe(true);
+    expect(bare).toContain(
+      `${ESC}[1m[/]${ESC}[22m menu | ${ESC}[1mDown run ru... needs approval${ESC}[22m | ${ESC}[1m+1 more${ESC}[22m | ${ESC}[1m[Ctrl+C]${ESC}[22m exit (twice)`,
+    );
   });
 
   it('says the true count of Attention (the snapshot total): one item named, and `+N more` the others the store counted, loaded or not', () => {
@@ -264,17 +327,13 @@ describe('the indicator and its colour', () => {
       snapshot: { ...BUSY, totals: { ...BUSY.totals, attention: 5 } },
     });
     expect(
-      five.some((row) => row.includes('↓ wf-run-failed failed 1h ago · +4 more need you')),
+      five.some((row) => row.includes('Down wf-run-failed failed 1h ago | +4 more need you')),
     ).toBe(true);
-    const one = rowsOf({
-      parked: [],
-      cols: 100,
-      rows: 30,
-      snapshot: { ...BUSY, totals: { ...BUSY.totals, attention: 1 } },
-    });
-    expect(
-      one.some((row) => row.includes('↓ wf-run-failed failed 1h ago · 2 sessions · 2 runs')),
-    ).toBe(true);
+    const single = { ...BUSY, totals: { ...BUSY.totals, attention: 1 } };
+    const one = rowsOf({ parked: [], cols: 100, rows: 30, snapshot: single });
+    expect(one.at(-1)).toContain('Down wf-run-failed failed 1h ago | 2 sessions | [Ctrl+C] exit');
+    const wider = rowsOf({ parked: [], cols: 120, rows: 30, snapshot: single });
+    expect(wider.at(-1)).toContain('Down wf-run-failed failed 1h ago | 2 sessions | 2 runs');
     expect(one.join('\n')).not.toContain('more');
     const work = rowsOf({
       parked: [],
@@ -289,7 +348,7 @@ describe('the indicator and its colour', () => {
 
   it('is not drawn with nothing to continue: no `↓` at all (frame 05)', () => {
     const empty = rowsOf({ snapshot: EMPTY, parked: [] });
-    expect(empty.join('\n')).not.toContain('↓');
+    expect(empty.join('\n')).not.toMatch(/↓|Down/u);
   });
 });
 
@@ -318,7 +377,7 @@ describe('a notice on the work page', () => {
     // row and marker, "Continue", and a title, a row and a marker each for the sessions and the runs): 6 rows
     const noticeRows = page.filter((row) => /^ {6}line \d+$/u.test(row) || row.includes('PgUp/PgDn'));
     expect(noticeRows).toHaveLength(6);
-    expect(noticeRows.at(-1)).toContain('Notice 1–5 of 60');
+    expect(noticeRows.at(-1)).toContain('Notice 1-5 of 60');
     // and the sections it left room for are all there: no section with items is gone beside a notice
     const text = page.join('\n');
     expect(text).toContain('Attention required');
@@ -339,7 +398,7 @@ describe('the work page’s other bottom blocks', () => {
     expect(page).toHaveLength(23);
     expect(page.join('\n')).not.toContain('type a message, or / for commands');
     expect(page.at(-1)?.trim()).toBe(
-      '[Ctrl+Y] stop the run and leave · Esc / [Ctrl+C] / [Ctrl+N] stay',
+      '[Ctrl+Y] stop the run and leave | Esc / [Ctrl+C] / [Ctrl+N] stay',
     );
     expect(page.some((row) => row.includes('A workflow run is executing: run-0001.'))).toBe(true);
   });
@@ -356,19 +415,19 @@ describe('the work page’s other bottom blocks', () => {
     );
     const page = rowsOf({ page: 'work', palette });
     expect(page).toHaveLength(23);
-    expect(page.at(-1)?.trim()).toBe('↑/↓ select · Enter run · Esc close');
+    expect(page.at(-1)?.trim()).toBe('Up/Down select | Enter run | Esc close');
     expect(page.at(-2)?.trim()).toMatch(/^-+$/u);
     expect(page.at(-3)?.trim()).toBe('> /');
     expect(page.at(-4)?.trim().startsWith('> /resume'), 'the first entry, highlighted, beside the prompt').toBe(true);
-    expect(page[0]?.trim(), 'the way back stays').toBe('↑ start page');
+    expect(page[0]?.trim(), 'the way back stays').toBe('Up start page');
   }); // prettier-ignore
 
   it('with no key the status row is the call to connect, and it promises only the command word while a row has `Enter`', () => {
     expect(rowsOf({ page: 'work', keyless: true }).at(-2)?.trim()).toBe(
-      'No provider key yet · Enter connect · /providers',
+      'No provider connected | Enter connect',
     );
     expect(rowsOf({ page: 'work', keyless: true, focus: FIRST_ROW }).at(-2)?.trim()).toBe(
-      'No provider key yet · /providers connects one',
+      'No provider connected | /providers',
     );
   });
 });
@@ -451,7 +510,7 @@ describe('mounted in the alternate screen', () => {
       await settleFrames();
       const frame = trimmed(plain(m.harness.lastFrame() ?? ''));
       expect(frame.length).toBeLessThanOrEqual(23);
-      expect(frame.indexOf('      ↑ start page'), `offset ${String(offset)}`).toBe(23 - offset);
+      expect(frame.indexOf('      Up start page'), `offset ${String(offset)}`).toBe(23 - offset);
       if (m.pending() > 0) m.step();
     }
     expect(m.controller.getSnapshot().slide).toBeUndefined();
@@ -525,13 +584,13 @@ describe('mounted in the alternate screen', () => {
     await waitFor(() => m.controller.getSnapshot().exitGuard === 'confirm');
     await waitFor(() => (m.harness.lastFrame() ?? '').includes('[Ctrl+Y] stop the run and leave'));
     const frame = trimmed(plain(m.harness.lastFrame() ?? ''));
-    expect(frame[0]?.trim(), 'the work page is still in front').toBe('↑ start page');
+    expect(frame[0]?.trim(), 'the work page is still in front').toBe('Up start page');
     expect(frame.join('\n')).not.toContain('type a message, or / for commands');
     expect(frame.length).toBeLessThanOrEqual(23);
     await settleFrames(); // the card's exact frame is measured and flushed: only then does Ctrl+Y count
     m.pass(); // and read for the lockout that runs from its appearance (unit 8)
     m.harness.stdin.write('\u0019');
-    await waitFor(() => (m.harness.lastFrame() ?? '').includes('Stopping the run…'));
+    await waitFor(() => (m.harness.lastFrame() ?? '').includes('Stopping the run...'));
     expect(m.controller.getSnapshot().exitGuard).toBe('stopping');
   });
 });

@@ -15,6 +15,7 @@ import type {
   DurableMediaPart,
   EffectDispatchPort,
   EffectAttemptId,
+  SessionTurnCompletedEvent,
   EffectSlot,
   EffectTier,
   FsScopeTier,
@@ -26,6 +27,7 @@ import type {
   ApprovalDenialClass,
   DelegatedAgentSummary,
   DelegationControl,
+  ModelInquiry,
   DelegationLaunch,
   DelegationResult,
   DelegationSaveDestination,
@@ -122,6 +124,8 @@ export interface DirEntry {
   readonly lastModified: string;
 }
 export interface DirListing {
+  /** Fixed guidance for an empty result. Never contains the supplied pattern. */
+  readonly scopeHint?: string;
   readonly entries: readonly DirEntry[];
   readonly truncated?: boolean;
   /** Count only known omitted entries; incomplete traversal must not invent a total. */
@@ -159,8 +163,17 @@ export type FsScanLimit =
   | 'work';
 export interface FsScanStats {
   readonly entriesVisited: number;
+  /** Regular candidates before final open, skip and read checks. */
   readonly filesScanned: number;
+  /** Search source bytes read, including reads later skipped as binary. Excludes find probes. */
   readonly bytesScanned: number;
+  /** Find results returned in this call. */
+  readonly filesReturned?: number;
+  /** UTF-8 text candidates searched to completion. */
+  readonly textFilesSearched?: number;
+  /** Matching lines returned in this call and the distinct paths they represent. */
+  readonly matchingLines?: number;
+  readonly matchingFiles?: number;
   readonly skippedBinary: number;
   readonly skippedOversize: number;
   /**
@@ -208,6 +221,8 @@ export interface FsFoundFile {
   readonly lastModified: string;
 }
 export interface FsFindResult {
+  /** Fixed guidance for an empty result. Never contains the supplied pattern. */
+  readonly scopeHint?: string;
   readonly files: readonly FsFoundFile[];
   readonly stats: FsScanStats;
 }
@@ -218,6 +233,8 @@ export interface FsSearchMatch {
   readonly omittedBytes: number;
 }
 export interface FsSearchResult {
+  /** Fixed guidance for an empty result. Never contains the supplied pattern. */
+  readonly scopeHint?: string;
   readonly matches: readonly FsSearchMatch[];
   readonly stats: FsScanStats;
 }
@@ -280,6 +297,9 @@ export interface ToolPreview {
   readonly target?: string;
   readonly fields: readonly { readonly name: string; readonly value: string }[];
   readonly diff?: ToolFileDiff;
+  /** Local, prepared operation only. Never infer append from a diff. */
+  readonly append?: true;
+  readonly foldersToCreate?: number;
 }
 export type FsPrepareWriteRequest =
   | {
@@ -299,6 +319,8 @@ export type FsPrepareWriteRequest =
     };
 /** Native authority remains private in the returned closures, never a public token. */
 export interface FsPreparedWrite {
+  /** Number of absent directories on the admitted path when known. */
+  readonly foldersToCreate?: number;
   readonly path: string;
   readonly before: string | null;
   readonly after: string;
@@ -356,6 +378,11 @@ export interface ToolApprovalLiveContext {
   readonly callId: string;
   readonly preview: ToolPreview;
 }
+export type FileWriteOutcome =
+  | NonNullable<NonNullable<SessionTurnCompletedEvent['toolStop']>['refusal']>
+  | 'written'
+  | 'uncertain';
+
 export type ToolLiveEvent =
   | { readonly phase: 'started'; readonly callId: string; readonly toolId: string }
   | {
@@ -369,12 +396,23 @@ export type ToolLiveEvent =
       readonly callId: string;
       readonly toolId: string;
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
+      readonly commandExecution?:
+        | PreparedCommand['execution']
+        | {
+            readonly route: 'blocked';
+            readonly inspection?: true;
+            readonly privateInstallFailed?: true;
+          };
+      readonly writeOutcome?: FileWriteOutcome;
       /** The host workflow result's status. A queued launch still awaits confirmation. */
       readonly workflowStatus?: RunWorkflowResult['status'];
+      readonly workflowCause?: import('@relavium/shared').WorkflowAttemptEvidence['cause'];
       /** The registry or host confirmed that this reviewed request was not sent. */
       readonly networkNotSent?: true;
       /** Display only. Local exhaustion stopped the request before review. */
       readonly networkLimit?: 'search' | 'page';
+      /** A prior definitive search failure closed this route before review. */
+      readonly searchSkipped?: true;
       readonly summary?: string;
       readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'];
     };
@@ -397,6 +435,7 @@ export interface FsCapability {
   findFiles?(path: string, opts: FsFindOpts, signal?: AbortSignalLike): Promise<FsFindResult>;
   searchFiles?(path: string, opts: FsSearchOpts, signal?: AbortSignalLike): Promise<FsSearchResult>;
   /** Only an untruncated model-facing result can acknowledge its host-owned source read. */
+  acknowledgeInspection?(scope: ToolReadScope, result: unknown): void;
   acknowledgeReadResult?(scope: ToolReadScope, result: unknown): void;
   /** Promote prior-batch reads only after the next model response proves the result was sent. */
   promoteReadScope?(scope: ToolReadScope): void;
@@ -418,6 +457,15 @@ export interface FsListOpts {
 
 /** Host-owned input to command classification. It is process-local. */
 export interface PreparedCommandFacts {
+  /** A fresh Standard command can run directly after a human decision. */
+  readonly localCandidate?: true;
+  /** Host-required access for this invocation. Binding is session-local and opaque. */
+  readonly isolation?: {
+    readonly route: 'blocked' | 'node' | 'offline' | 'local';
+    readonly inspection?: true;
+    readonly offlineIssue?: 'withdrawn' | 'uncertain' | 'unavailable' | 'scope';
+    readonly binding?: string;
+  };
   readonly cwd: string;
   readonly executableTrusted: boolean;
   readonly operands: 'admitted' | 'unknown' | 'protected';
@@ -425,7 +473,11 @@ export interface PreparedCommandFacts {
 
 /** A host approval for the current prepared invocation. Never serialized or supplied by a tool argument. */
 export type CommandDisposition =
-  | { readonly kind: 'release'; readonly enterRelease?: <T>(enter: () => T) => T }
+  | {
+      readonly kind: 'release';
+      readonly localReview?: string;
+      readonly enterRelease?: <T>(enter: () => T) => T;
+    }
   | {
       readonly kind: 'require';
       readonly onConfined?: () => void;
@@ -442,12 +494,28 @@ export type CommandDisposition =
     };
 
 export interface PreparedCommand {
+  /** A positive live observation, never part of the model or journal result. */
+  readonly execution?:
+    | {
+        readonly route: 'local' | 'isolated';
+        readonly exitCode: number;
+        readonly offline?: {
+          readonly review: number;
+          readonly omitted: boolean;
+          readonly setupMs: number;
+          readonly workMs: number;
+          readonly cleanupMs: number;
+        };
+      }
+    | undefined;
   readonly facts: PreparedCommandFacts;
   /** Execute the same command and resolved executable that were inspected. */
   dispatch(signal?: AbortSignalLike, disposition?: CommandDisposition): Promise<ProcessResult>;
 }
 
 export interface ProcessCapability {
+  /** Explicit capability for workflow commands requiring isolation. Never substitute local spawn. */
+  readonly spawnIsolated?: ProcessCapability['spawn'];
   /** Prepare a command without spawning it. This port supplies no approval. */
   prepareCommand?(
     command: string,
@@ -474,6 +542,8 @@ export interface ProcessCapability {
   ): Promise<ProcessResult>;
 }
 export interface SpawnOpts {
+  /** Host-only. Report a confirmed private command exit after removal. Never derived from command output. */
+  readonly onOfflineExit?: (exit: number) => void;
   readonly cwd?: string | undefined;
   readonly timeoutMs?: number | undefined;
 }
@@ -727,6 +797,7 @@ export type ToolApprovalDecision =
        * `unavailable` — no person can answer (headless). Each class has ONE fixed model-facing text, so the
        * result never depends on the target's state.
        */
+      readonly isolationBlocked?: true | 'inspection';
       readonly denialClass?: ToolDenialClass;
       readonly steer?: 'file_ops_use_typed_tools';
       /**
@@ -801,10 +872,10 @@ export type RunWorkflowRequest =
   | { readonly workflow: string };
 
 /** One node's terminal state in an inline run, in run order. */
-export interface InlineWorkflowNodeStatus {
-  readonly nodeId: string;
-  readonly status: 'completed' | 'failed' | 'skipped';
-}
+export type InlineWorkflowNodeStatus = import('@relavium/shared').InlineWorkflowNodeReceipt;
+
+/** Host-classified workflow stops. A local failure never acquires global scope from its prose. */
+type WorkflowFailureClass = 'budget' | 'accounting' | 'policy' | 'cancelled' | 'local';
 
 export type RunWorkflowResult =
   | {
@@ -824,6 +895,7 @@ export type RunWorkflowResult =
   | {
       readonly status: 'failed';
       readonly reason: string;
+      readonly failureClass?: WorkflowFailureClass;
       /** The turn's own abort or a cooperative cancellation, not a schema, execution or accounting failure. */
       readonly cancelled?: true;
       readonly partialOutputs?: Readonly<Record<string, unknown>>;
@@ -837,7 +909,11 @@ export type RunWorkflowResult =
       readonly costMicrocents?: number;
     }
   | { readonly status: 'queued'; readonly workflow: string; readonly note: string }
-  | { readonly status: 'refused'; readonly reason: string };
+  | {
+      readonly status: 'refused';
+      readonly reason: string;
+      readonly failureClass?: WorkflowFailureClass;
+    };
 
 export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   readonly onToolLiveEvent?: ToolLiveObserver;
@@ -873,11 +949,21 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   readonly secretArgKeys?: ReadonlySet<string>;
   /** Engine delegate for `invoke_agent` — pure orchestration, not a ToolHost I/O capability. */
   readonly invokeAgent?: (nodeId: string, input: unknown) => Promise<unknown>;
+  /** Selected, available project names for this interactive root. Undefined means unavailable. */
+  readonly listWorkflows?: (signal?: AbortSignalLike) => Promise<readonly string[] | undefined>;
+
   /** Engine delegate for `list_agents` — the catalog the main model may address. */
   readonly listAgents?: () => Promise<readonly DelegatedAgentSummary[]>;
   /** Engine delegate for `delegate_task` — start one ephemeral, clamped specialist. */
   readonly delegateTask?: (spec: EphemeralAgentSpec) => Promise<DelegationLaunch>;
   /** Engine delegate for `delegation_status` — inspect, and optionally wait for, delegated work. */
+  /** Host admission over an entire proposed response, before its first effect. */
+  readonly checkToolBatch?: (calls: readonly ToolCallPart[]) => string | undefined;
+  readonly delegationLookup?: (
+    view: 'contexts' | 'models',
+    page: number,
+    inquiry?: ModelInquiry,
+  ) => Promise<unknown>;
   readonly delegationStatus?: (
     ids: readonly string[] | undefined,
     waitMs: number | undefined,
@@ -890,11 +976,22 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
     destination: DelegationSaveDestination,
   ) => Promise<DelegationSaveResult>;
   /** Engine delegate for `author_workflow` — validate YAML as a generated workflow and publish it once. */
-  readonly authorWorkflow?: (
-    request: AuthorWorkflowRequest,
-    signal?: AbortSignalLike,
-  ) => Promise<AuthorWorkflowResult>;
+  readonly authorWorkflow?: {
+    (request: AuthorWorkflowRequest, signal?: AbortSignalLike): Promise<AuthorWorkflowResult>;
+    /** Interactive writes require this side-effect-free preparation. Only publish can write. */
+    readonly prepare?: (request: AuthorWorkflowRequest) =>
+      | Extract<AuthorWorkflowResult, { status: 'refused' }>
+      | {
+          readonly status: 'ready';
+          readonly review: ToolPreview;
+          readonly publish: (
+            signal?: AbortSignalLike,
+            current?: () => boolean,
+          ) => Promise<AuthorWorkflowResult>;
+        };
+  };
   /** Engine delegate for `run_workflow` — run generated YAML inline, or queue a saved workflow's launch. */
+  readonly adaptive?: import('./adaptive-workflow.js').AdaptiveWorkflowHost;
   readonly runWorkflow?: (
     request: RunWorkflowRequest,
     signal?: AbortSignalLike,
@@ -991,6 +1088,7 @@ export function modelVisibleDescription(def: {
 export type ToolDelegateName =
   | 'invokeAgent'
   | 'listAgents'
+  | 'listWorkflows'
   | 'delegateTask'
   | 'delegationStatus'
   | 'delegationControl'
@@ -1165,6 +1263,7 @@ export interface ToolCallEventData {
   readonly toolInput: Readonly<Record<string, unknown>>;
 }
 export interface ToolResultEventData {
+  readonly offlineExit?: number;
   readonly toolId: ToolId;
   readonly success: boolean;
   /** A truncated, display-only summary string (distinct from the model-facing bounded result). */
@@ -1207,6 +1306,7 @@ export interface ToolDispatchOutcome {
   /** The question record of an `ask_user` call that showed a card (ADR-0133); absent for every other call. */
   readonly ask?: SessionAskRecord;
   readonly workflowStatus?: RunWorkflowResult['status'];
+  readonly workflowCause?: import('@relavium/shared').WorkflowAttemptEvidence['cause'];
   /** Sanitized payloads the bus envelopes into `agent:tool_call` / `agent:tool_result`. */
   readonly events: { readonly call: ToolCallEventData; readonly result: ToolResultEventData };
 }

@@ -24,8 +24,15 @@ import {
 } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
-import { ToolCancelledError, ToolExecutionError, ToolPolicyError } from '../tools/errors.js';
-import type { ToolRegistry, ToolResultPart } from '../tools/types.js';
+import { BUILTIN_TOOLS } from '../tools/builtins.js';
+import { createToolRegistry } from '../tools/registry.js';
+import {
+  ToolPreparationError,
+  ToolCancelledError,
+  ToolExecutionError,
+  ToolPolicyError,
+} from '../tools/errors.js';
+import type { ToolLiveEvent, ToolRegistry, ToolResultPart } from '../tools/types.js';
 import { markUntrusted } from '../tools/untrusted.js';
 import { DEFAULT_AGENT_TURN_LIMITS, type AgentTurnLimits } from './agent-turn.js';
 import {
@@ -35,7 +42,7 @@ import {
   type SessionStreamEvent,
 } from './agent-session.js';
 import { BudgetPauseError } from './budget-governor.js';
-import { createAbortController } from './execution-host.js';
+import { createInMemoryEffectJournal, createAbortController } from './execution-host.js';
 import { reconstructSessionState } from './session-resume.js';
 import {
   RECEIPT_NOTICE_INCOMPLETE,
@@ -1634,5 +1641,155 @@ describe('resume admission of an interrupted span (ADR-0119 §3)', () => {
       expect(refusal).toBeInstanceOf(SessionStateError);
       expect(refusal instanceof SessionStateError && refusal.code).toBe('invalid_resume_state');
     }
+  });
+});
+
+describe('file publication and the tool stop are independent (ADR-0222)', () => {
+  function call(path: string): StreamChunk[] {
+    return [
+      { type: 'tool_call_start', id: 'reused', name: 'write_file' },
+      {
+        type: 'tool_call_delta',
+        id: 'reused',
+        argsJsonDelta: JSON.stringify({ path, content: 'private report' }),
+      },
+      { type: 'tool_call_end', id: 'reused' },
+      { type: 'stop', stopReason: 'tool_use', usage },
+    ];
+  }
+  function setup(
+    scripts: Script[],
+    corrections = 0,
+    decision: 'user' | 'mode' | 'approve' = 'approve',
+    deps: Partial<SessionDeps> = {},
+  ) {
+    const calls: string[] = [];
+    const writes: string[] = [];
+    const live: ToolLiveEvent[] = [];
+    const registry = createToolRegistry({
+      tools: BUILTIN_TOOLS,
+      host: {
+        fs: {
+          readFile: () => Promise.reject(new Error('unexpected read')),
+          writeFile: () => Promise.reject(new Error('unexpected blind write')),
+          listDirectory: () => Promise.reject(new Error('unexpected list')),
+          prepareWrite: async ({ path }) => {
+            await Promise.resolve();
+            if (path === 'missing') throw new ToolPreparationError('missing_parent');
+            return {
+              path,
+              before: null,
+              after: 'private report',
+              execute: async () => {
+                await Promise.resolve();
+                writes.push(path);
+                if (path === 'late') throw new ToolPreparationError('missing_parent');
+                if (path === 'aborted') session.abort();
+                return { path, bytesWritten: 14 };
+              },
+              release: () => undefined,
+            };
+          },
+        },
+      },
+    });
+    const { session, events, requests } = rig(scripts, {
+      deps: { registry, effects: createInMemoryEffectJournal, ...deps },
+      limits: { maxToolCorrections: corrections },
+    });
+    session.start();
+    session.setTurnPolicy({
+      onToolLiveEvent: (event) => live.push(event),
+      confirm: () => {
+        calls.push('asked');
+        return decision === 'approve'
+          ? Promise.resolve({ outcome: 'approve' })
+          : Promise.resolve({
+              outcome: 'reject',
+              denialClass: decision,
+              reason: 'private decision',
+            });
+      },
+    });
+    return { session, events, requests, calls, writes, live };
+  }
+  it.each([0, 1])(
+    'keeps the final missing folder separate from earlier work at budget %i',
+    async (count) => {
+      const missing = call('missing');
+      const { session, events, writes, requests, live } = setup(
+        [call('first'), missing, missing],
+        count,
+      );
+      await session.sendMessage('report');
+      const all = terminals(events);
+      expect(all).toHaveLength(1);
+      expect(all[0]?.error?.code).toBe('tool_failed');
+      expect(all[0]?.toolStop).toEqual({
+        limit: count === 0 ? 'corrections_disabled' : 'correction_limit',
+        written: true,
+        refusal: 'missing_parent',
+      });
+      expect(requests).toHaveLength(count + 2);
+      expect(writes).toEqual(['first']);
+      expect(live.flatMap((row) => (row.phase === 'completed' ? [row.writeOutcome] : []))).toEqual([
+        'written',
+        ...Array<string>(count + 1).fill('missing_parent'),
+      ]);
+      expect(JSON.stringify(all[0]?.toolHistory)).not.toMatch(/missing_parent|private report/u);
+    },
+  );
+  it.each(['user', 'mode'] as const)(
+    'distinguishes %s without repeating a declined approval',
+    async (decision) => {
+      const { session, events, calls, writes, live } = setup([call('a'), call('a')], 1, decision);
+      await session.sendMessage('report');
+      expect(terminals(events)[0]?.toolStop).toEqual({
+        limit: 'correction_limit',
+        refusal: decision === 'user' ? 'declined' : 'mode',
+      });
+      expect(calls).toHaveLength(decision === 'user' ? 1 : 2);
+      expect(live.flatMap((row) => (row.phase === 'completed' ? [row.writeOutcome] : []))).toEqual(
+        decision === 'user' ? ['declined', 'declined'] : ['mode', 'mode'],
+      );
+      expect(writes).toEqual([]);
+    },
+  );
+  it('keeps a confirmed write when final acknowledgement fails without claiming retention', async () => {
+    const failure = new Error('failed acknowledgement');
+    const { session, events, writes } = setup([call('a'), textTurn('done')], 1, 'approve', {
+      flushBudgetCommitments: () => Promise.reject(failure),
+    });
+    await expect(session.sendMessage('report')).rejects.toBe(failure);
+    expect(writes).toEqual(['a']);
+    expect(terminals(events)).toHaveLength(1);
+    expect(terminals(events)[0]?.toolStop).toEqual({ written: true });
+    expect(terminals(events)[0]?.interruption).toBeUndefined();
+  });
+  it.each(['aborted', 'late'])(
+    'does not certify non-execution after dispatch (%s)',
+    async (path) => {
+      const { session, events, writes, requests } = setup([call(path)], 3);
+      await session.sendMessage('report');
+      expect(terminals(events)).toHaveLength(1);
+      expect(terminals(events)[0]).toMatchObject({
+        stopReason: path === 'aborted' ? 'aborted' : 'error',
+        toolStop: { uncertain: true },
+      });
+      expect(terminals(events)[0]?.toolStop).toEqual({ uncertain: true });
+      expect(requests).toHaveLength(1);
+      expect(writes).toEqual([path]);
+    },
+  );
+  it('leaves an earlier correction behind when a later provider fails and clears observations on a fresh message', async () => {
+    const { session, events, writes } = setup(
+      [call('missing'), call('fixed'), failure, failure],
+      1,
+    );
+    await session.sendMessage('report');
+    expect(terminals(events)[0]?.toolStop).toEqual({ written: true });
+    expect(writes).toEqual(['fixed']);
+    await session.sendMessage('next');
+    expect(terminals(events)[1]?.toolStop).toBeUndefined();
   });
 });

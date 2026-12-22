@@ -516,7 +516,7 @@ describe('the sitting’s exact reproductions (review round 4, R4-S-1)', () => {
       const frame = mount.frame();
       // drawn (not vacuous): above a sheet the call is one row, cut by the layout's measure where the path no longer fits (the sitting saw it wrap)
       const row = frame.find((line) => line.includes('write_file'));
-      expect(row, frame.join('\n')).toMatch(/→ क.*…$/u);
+      expect(row, frame.join('\n')).toMatch(color ? /→ क.*…$/u : /-> क.*\.\.\.$/u);
       expectNoTerminalWrap(frame, 80);
     },
   );
@@ -743,7 +743,7 @@ describe('the run screen and the Runs screen draw a model’s words through the 
       mounts.push(mount);
       await mount.settle();
       const frame = mount.frame();
-      expect(frame.some((row) => row.includes('writer · '))).toBe(true);
+      expect(frame.some((row) => row.includes(color ? 'writer · ' : 'writer | '))).toBe(true);
       expect(frame.join('\n')).not.toContain(String.fromCodePoint(0x115f));
       for (const row of frame) expect(terminalColumns(row), row).toBeLessThanOrEqual(80);
       expect(physicalRows(frame, 80)).toHaveLength(frame.length);

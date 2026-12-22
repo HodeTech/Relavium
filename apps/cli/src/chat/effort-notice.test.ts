@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { describe, expect, it } from 'vitest';
 
 import type { EffortGateResult } from '@relavium/core';
@@ -10,6 +11,7 @@ import {
   effortUnavailableNote,
   effortWithheldNote,
   onceEffortNotice,
+  reasoningFacts,
   reasoningWithheldByCapFor,
   unpricedModelNote,
 } from './effort-notice.js';
@@ -146,6 +148,18 @@ describe('reasoningWithheldByCapFor — the CLI cap-check the hosts inject (revi
 });
 
 describe('onceEffortNotice — a standing condition is not an event', () => {
+  recordingCase(
+    'observes a withheld effort warning only when issued, without its text',
+    async () => {
+      const shown: string[] = [];
+      const sink = onceEffortNotice((note) => shown.push(note));
+      await verifyRecording(['effort_withheld'], () => {
+        sink('PRIVATE_NOTICE');
+        sink('PRIVATE_NOTICE');
+      });
+      expect(shown).toEqual(['PRIVATE_NOTICE']);
+    },
+  );
   it('says it ONCE, however many turns consult the gate', () => {
     // The gate runs on every turn and every agent-node execution. A stale `off` bound on `gemini-2.5-pro` (which
     // cannot disable thinking at all) is withheld on turn one and on turn fifty — without this the transcript grows
@@ -237,5 +251,17 @@ describe('capUsd + unpricedModelNote — the cost-cap notice (ADR-0071 §K7)', (
     expect(note).not.toContain(''); // no raw ESC
     expect(note).not.toContain(''); // no BEL
     expect(note).not.toContain('\n'); // collapsed to one line
+  });
+});
+
+it('does not transfer a native minimum to a custom endpoint or infer mandatory thinking from missing tiers', () => {
+  expect(reasoningFacts('gemini-2.5-pro', 'gemini', { nativeEndpoint: 'custom' })).toEqual({
+    reasoning: 'unknown',
+  });
+  expect(reasoningFacts('gemini-2.5-pro', 'my-route', { effortTiers: ['high'] })).toEqual({
+    reasoning: 'unknown',
+  });
+  expect(reasoningFacts('gemini-2.5-pro', 'my-route', { effortTiers: ['off', 'high'] })).toEqual({
+    reasoning: 'optional',
   });
 });

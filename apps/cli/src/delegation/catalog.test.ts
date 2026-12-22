@@ -56,6 +56,26 @@ function writeCatalogAgent(agent: AgentDefinition): void {
 const opts = () => ({ cwd: root, projectConfigDir: join(root, '.relavium'), homeDir: home });
 
 describe('the project catalog as a delegation source', () => {
+  it('rejects an ambiguous in-file id regardless of discovery order', () => {
+    writeFileSync(
+      join(root, '.relavium', 'agents', 'alpha.agent.yaml'),
+      serializeAgent(CATALOG_AGENT),
+    );
+    writeFileSync(
+      join(root, '.relavium', 'agents', 'reviewer.agent.yaml'),
+      serializeAgent({ ...CATALOG_AGENT, id: 'bravo' }),
+    );
+    // A valid entry uses the authored id. A filename does not grant another alias.
+    expect(resolveCatalogAgent('reviewer', opts())?.id).toBe('reviewer');
+    expect(resolveCatalogAgent('alpha', opts())).toBeUndefined();
+    writeFileSync(
+      join(root, '.relavium', 'agents', 'duplicate.agent.yaml'),
+      serializeAgent(CATALOG_AGENT),
+    );
+    expect(() => resolveCatalogAgent('reviewer', opts())).toThrow(/ambiguous/i);
+    expect(listDelegableAgents(opts()).map((item) => item.id)).toEqual(['bravo']);
+    expect(resolveCatalogAgent('bravo', opts())?.id).toBe('bravo');
+  });
   it('lists valid agents, resolves by id and clamps a grant to the read-only floor', () => {
     writeCatalogAgent(CATALOG_AGENT);
     expect(listDelegableAgents(opts())).toEqual([
@@ -72,6 +92,18 @@ describe('the project catalog as a delegation source', () => {
     const clamped = clampCatalogAgent(CATALOG_AGENT, ['read_file', 'git_inspect']);
     expect(clamped.agent.tools).toEqual(['read_file']);
     expect(clamped.omittedTools).toEqual(['write_file', 'run_command']);
+  });
+
+  it('never infers read or delegation access from an omitted authored grant', () => {
+    const agent = { ...CATALOG_AGENT };
+    delete agent.tools;
+    writeCatalogAgent(agent);
+    const parsed = resolveCatalogAgent(agent.id, opts());
+    if (!parsed) throw new Error('Missing authored agent');
+    const parent = ['read_file', 'delegate_task', 'ask_user'];
+    for (const definition of [parsed, { ...parsed, tools: [] }]) {
+      expect(clampCatalogAgent(definition, parent, parent).agent.tools).toEqual([]);
+    }
   });
 
   it('lists nothing without a project and ignores an invalid file', () => {

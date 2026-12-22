@@ -90,7 +90,7 @@ describe.each(['start', 'work'] as const)('the %s page', (page) => {
       expect(rows).toContain('notice line number 0');
       expect(rows).toContain('notice line number 10');
       expect(rows).not.toContain('notice line number 11');
-      expect(rows).toContain('Notice 1–11 of 60 · PgUp/PgDn read');
+      expect(rows).toContain('Notice 1-11 of 60 | PgUp/PgDn read');
     }
   });
 
@@ -99,7 +99,7 @@ describe.each(['start', 'work'] as const)('the %s page', (page) => {
     expect(rows).not.toContain('notice line number 10');
     expect(rows).toContain('notice line number 11');
     expect(rows).toContain('notice line number 21');
-    expect(rows).toContain('Notice 12–22 of 60 · PgUp/PgDn read');
+    expect(rows).toContain('Notice 12-22 of 60 | PgUp/PgDn read');
   });
 });
 
@@ -134,7 +134,7 @@ describe('what the landing leaves a notice', () => {
     );
     const frame = (view.lastFrame() ?? '').replace(SGR, '').split('\n');
     view.unmount();
-    const footer = frame.map((row) => /Notice 1–(\d+) of 60/u.exec(row)?.[1]).find(Boolean);
+    const footer = frame.map((row) => /Notice 1-(\d+) of 60/u.exec(row)?.[1]).find(Boolean);
     return Number(footer) + 1;
   }
 

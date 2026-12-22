@@ -2,8 +2,10 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import { RUN_EVENT_TYPES, SESSION_EVENT_TYPES } from './constants.js';
 import {
+  AgentToolResultEventSchema,
   CostUpdatedEventSchema,
   CostUsageDispositionEventSchema,
+  CostUsagePendingEventSchema,
   RunOrSessionEventSchema,
   MaskedSecretSchema,
   parseStoredRunEvent,
@@ -843,6 +845,28 @@ describe('RunEvent union — every variant', () => {
 });
 
 describe('cost:updated and sequenceNumber invariants', () => {
+  it('requires a non-delegated session invocation for each title receipt', () => {
+    const invocation = { producerId: 'p', ordinal: 1, dispatchId: 'd', round: 0, chainAttempt: 1 };
+    for (const type of ['cost:usage_pending', 'cost:usage_disposition', 'cost:updated'] as const) {
+      const standalone = {
+        'cost:usage_pending': CostUsagePendingEventSchema,
+        'cost:usage_disposition': CostUsageDispositionEventSchema,
+        'cost:updated': CostUpdatedEventSchema,
+      }[type];
+      for (const schema of [RunEventSchema, standalone]) {
+        const entry = { ...valid[type], invocation, titlePurpose: 'automatic' };
+        expect(schema.safeParse(entry).success).toBe(false);
+        const current = { ...entry, sessionId: 'chat', runId: undefined };
+        expect(schema.safeParse(current).success).toBe(true);
+        expect(schema.safeParse({ ...current, invocation: undefined }).success).toBe(false);
+        if (type === 'cost:updated')
+          expect(schema.safeParse({ ...current, delegated: true }).success).toBe(false);
+        if (type === 'cost:usage_pending')
+          expect(schema.safeParse({ ...current, mediaSubmission: true }).success).toBe(false);
+        expect(schema.safeParse({ ...current, runId: 'other' }).success).toBe(false);
+      }
+    }
+  });
   it('enforces pending-receipt authority through direct and combined event boundaries', () => {
     const body = { ...valid['cost:usage_disposition'] };
     delete body['runId'];
@@ -1145,6 +1169,66 @@ describe('cost:updated and sequenceNumber invariants', () => {
       const parsed = RunEventSchema.parse({ ...valid['node:retrying'], toolActivity: activity });
       expect('toolActivity' in parsed).toBe(false);
     });
+  });
+
+  it('accepts only a confirmed workflow command result for an offline exit', () => {
+    const event = {
+      ...valid['agent:tool_result'],
+      toolId: 'run_command',
+      success: true,
+      offlineExit: 7,
+    };
+    expect(AgentToolResultEventSchema.parse(event)).toMatchObject({ offlineExit: 7 });
+    expect(RunEventSchema.parse(event)).toMatchObject({ offlineExit: 7 });
+    for (const invalid of [
+      { toolId: 'echo' },
+      { offlineExit: 256 },
+      { success: false },
+      { offlineExit: '7' },
+      { managedCommandAttention: {} },
+      { sessionId: 's', runId: undefined },
+      { sessionId: 's' },
+    ]) {
+      expect(AgentToolResultEventSchema.safeParse({ ...event, ...invalid }).success).toBe(false);
+      expect(RunEventSchema.safeParse({ ...event, ...invalid }).success).toBe(false);
+    }
+    const entry = { toolId: 'run_command', resultRecorded: true, ok: true, offlineExit: 0 };
+    const base = valid['node:completed'];
+    expect(RunEventSchema.parse({ ...base, toolActivity: [entry] })).toMatchObject({
+      toolActivity: [entry],
+    });
+    for (const invalid of [
+      { resultRecorded: false },
+      { offlineExit: -1 },
+      { offlineExit: 1.5 },
+      { toolId: 'read_file' },
+      { ok: false },
+    ])
+      expect(
+        RunEventSchema.safeParse({ ...base, toolActivity: [{ ...entry, ...invalid }] }).success,
+      ).toBe(false);
+  });
+  it('preserves closed offline cleanup evidence through parsing', () => {
+    const base = { ...valid['agent:tool_result'], success: false };
+    const progress = {
+      exitCode: 7,
+      confirmedWrites: 0,
+      pendingWrite: false,
+      publication: 'complete',
+      cleanup: 'unconfirmed',
+    };
+    for (const offline of ['unconfirmed', 'not-sent', 'retired', 'install-failed']) {
+      const managedCommandAttention = {
+        offline,
+        ...(offline === 'unconfirmed' ? { progress } : {}),
+      };
+      expect(RunEventSchema.parse({ ...base, managedCommandAttention })).toMatchObject({
+        managedCommandAttention,
+      });
+    }
+    expect(
+      RunEventSchema.safeParse({ ...base, managedCommandAttention: { offline: 'done' } }).success,
+    ).toBe(false);
   });
 
   it('accepts an optional non-negative integer durationMs on agent:tool_result, and omitting it stays valid', () => {
@@ -1931,4 +2015,35 @@ it('keeps optional cache counters on the exact settled attempt, including known 
   const cached = { ...settled, cacheReadTokens: 12, cacheWriteTokens: 0 };
   expect(RunEventSchema.parse(cached)).toEqual(cached);
   expect(RunEventSchema.safeParse({ ...cached, cacheReadTokens: -1 }).success).toBe(false);
+});
+
+describe('workflow attempt evidence', () => {
+  it.each(['node:completed', 'node:failed', 'node:retrying'])(
+    'round-trips a bounded receipt on %s without weakening old readers',
+    (type) => {
+      const event = valid[type];
+      const evidence = {
+        stage: 'generation',
+        send: 'received',
+        delivery: 'reasoning-only',
+        stopReason: 'length',
+        requestEvidence: { effort: 'high', outputTokens: 4096 },
+        usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+      };
+      expect(RunEventSchema.parse(event)).not.toHaveProperty('evidence');
+      expect(RunEventSchema.parse({ ...event, evidence })).toMatchObject({ evidence });
+      for (const invalid of [
+        { detail: 'untrusted' },
+        { delivery: 'arbitrary text' },
+        { send: 'probably' },
+        { cause: 'opaque' },
+        { requestEvidence: { effort: 'high', outputTokens: -1 } },
+        { requestEvidence: { ...evidence.requestEvidence, prompt: 'private' } },
+      ]) {
+        expect(
+          RunEventSchema.safeParse({ ...event, evidence: { ...evidence, ...invalid } }).success,
+        ).toBe(false);
+      }
+    },
+  );
 });

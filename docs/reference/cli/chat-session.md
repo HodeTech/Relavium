@@ -1,6 +1,6 @@
 # `relavium chat` — Agent Session REPL
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-22
 
 - **Status**: Reference — the whole chat family is live: the interactive REPL + `--agent`, `/exit`/`/cancel`, exit code 4, durable persistence (**2.M**); `chat-resume` (**2.N**); `chat-list` (**2.O**); `chat-export` + the in-REPL `/export` (**2.P**); `chat --json` + `agent run` (+ `--fixture`) (**2.Q**); the chat modes + fail-closed per-tool approval (**2.5.E**); and the mid-chat **`/models` reseat** + per-message `modelId` attribution + the `/effort` control (**2.5.G**) — this page is the reseat's behaviour home
 - **Surface**: CLI (`relavium chat`)
@@ -10,10 +10,10 @@
 `relavium chat` is the CLI's **agent-first entry point** — a multi-turn conversational REPL with a single agent, sitting beside `relavium run` on the **same** engine. Both are entry points into `@relavium/core`: `run` drives a workflow DAG, `chat` drives an [agent session](../contracts/agent-session-spec.md), and they reuse the same `ToolRegistry`, the `@relavium/llm` seam, and the event bus (see [ADR-0024](../../decisions/0024-agent-first-entry-point-agentsession.md) and [../../architecture/shared-core-engine.md](../../architecture/shared-core-engine.md)). This document is the command-surface reference for the chat REPL; it **cites** the session contract rather than restating it.
 
 Interactive assistant answers use the [Markdown display pipeline](markdown-rendering.md)
-in both renderers. The person's own turn (bold, with no markdown), notices, reasoning
+in both renderers. Your message (bold on the first visual row only), notices, reasoning
 and tool rows stay plain and sanitized. Color-disabled output retains Markdown source
 markers. Tabs expand to eight-cell stops and prose wraps at word boundaries with
-whole-grapheme fallback. A tool row shows `…` while the call is pending, then `✓ completed`,
+whole-grapheme fallback. A tool row shows `… running` while the call is pending, then `✓ completed`,
 `✗ failed`, `⊘ denied` or `? outcome unknown`. Every row of the transcript stands on
 [the transcript grid](#the-transcript-grid-mvp-11-unit-9-2026-11-27): a margin that
 holds the speaker marker and a content column that holds the words.
@@ -29,7 +29,7 @@ relavium chat --agent ./agents/coder.agent.yaml
 relavium chat --agent code-reviewer            # resolved inside .relavium/
 ```
 
-`relavium chat` opens an `ink`-rendered interactive REPL when a TTY is attached. The session is **auto-persisted and resumable** from the moment it starts — there is no separate save step (see [agent-session-spec.md](../contracts/agent-session-spec.md#validation-and-persistence)). Resume a prior conversation with `relavium chat-resume <sessionId>` and list past sessions with `relavium chat-list` (see [commands.md](commands.md)).
+`relavium chat` opens an `ink`-rendered interactive REPL when a TTY is attached. The session is **auto-persisted and resumable** from the moment it starts — there is no separate save step (see [agent-session-spec.md](../contracts/agent-session-spec.md#validation-and-persistence)). Resume a prior conversation with `relavium chat resume <sessionId>` and list past sessions with `relavium chat list` (see [commands.md](commands.md)).
 
 Preliminary credential setup uses the same [native provider setup](home.md#first-run-onboarding-wizard-25g-s8)
 as Home, including the actual adapter's safe destination origin before asking for
@@ -43,7 +43,34 @@ the target before sending the message again. TTY/Home notices appear in the acti
 use stderr. A failed disclosure preserves the audit evidence for a later resume. The exact retention and
 privacy guarantees live in [effect-journal.md §8–§11](../shared-core/effect-journal.md#8-needs_attention).
 
-Since Step 4b-3 the REPL **defaults on a TTY to the full-screen alternate-screen** mode, with **inline** as the opt-out — **`--no-alt-screen`** (one invocation) or **`[preferences].alt_screen = false`** (durable) ([ADR-0068](../../decisions/0068-full-screen-tui-renderer-ink7-harness.md) §e; the resolution is shared verbatim with the [Home](home.md)). A non-TTY / `--json` path is always inline (byte-identical). The alt screen renders the transcript through a resize-tracked **viewport** with **scroll-back + auto-follow** — **PgUp/PgDn** page, **Ctrl+Home/Ctrl+End** jump to top/tail, an upward scroll pauses the tail-follow and reaching the bottom resumes it (gated behind any keyboard-owning overlay); a `/clear` or `/models` swap holds the alt buffer across sessions, so it no longer flickers (Step 4b-3). Mouse reporting captures click-drag, so the alt screen runs **its own selection** (ADR-0068 §e, Step 6): drag to select, release to copy over **OSC 52**; the highlight shows exactly what is copied, and that is the content a person sees (the margin's mark and the text form's `> ` are not part of it: [the grid](#selection-copy-and-the-documents)), a brief **`Sent to terminal clipboard` toast** above the footer confirms the copy was emitted (OSC 52 has no acknowledgement — see [accessibility.md](accessibility.md)), holding the mouse at the viewport's top or bottom row continuously auto-scrolls and accelerates to extend a long selection; the wheel can extend a held selection without moving the pointer, a plain click clears it, `Esc` dismisses it while idle, and `[preferences].copy_on_select = false` keeps the highlight without touching the clipboard. Because the alt buffer also has no scrollback, three **copy-and-search hatches** (Step 5d, Step 6e) give the transcript back to the tools you already have: **`/scrollback`** dumps it into the terminal's native scrollback (scroll, search, select, copy — then press Enter to return), **`/edit`** opens it read-only in `$EDITOR` (edits are never read back), and **`/copy`** sends the whole unwrapped transcript to the system clipboard; all three carry the transcript's text form, not the screen's rows ([the documents](#selection-copy-and-the-documents)). The first two suspend the renderer and restore every terminal mode on exit; `/copy` suspends nothing. **`/copy-last`** sends only the latest nonempty assistant message (no speaker marker, tools, summaries or notices); both copy commands use the same terminal clipboard port and do not invoke a model. None is available before the first turn. The full-screen mode is inherently inaccessible to screen readers; [accessibility.md](accessibility.md) documents the trade-off + the inline-renderer escape hatch.
+On an interactive terminal with cursor positioning, chat defaults to full screen.
+Use `--no-alt-screen` once or set `[preferences].alt_screen = false` to keep the
+terminal's own scrollback and screen-reader support. See [accessibility](accessibility.md)
+for terminal requirements, colour and motion settings. Plain and `--json` output have no interactive grid.
+
+In full screen, **PgUp/PgDn** page through the conversation. **Ctrl+Home/Ctrl+End**
+jump to the beginning or end. These keys and the mouse wheel also work while
+the agent is writing. The answer starts below the last message. Scrolling up
+holds your place, even as the agent adds text. Scroll down to the bottom or
+press **Ctrl+End** to resume following. Dragging can select the partial answer.
+A tool call replaces the preceding live segment. Only completed messages
+enter the transcript document. A model switch or `/clear` keeps the alternate
+buffer open.
+
+With mouse reporting enabled, drag to select and release to request a copy. Hold the
+pointer at the top or bottom edge to scroll faster or use the wheel while dragging.
+Click to clear the highlight or press `Esc` while idle. Set `[preferences].copy_on_select = false`
+to keep the highlight without sending a copy request. See [selection and copy](#selection-copy-and-the-documents)
+for the keyboard commands and what they include.
+
+In full screen, Page Up and Page Down read earlier messages behind a docked
+tool approval, question or checkpoint. A wheel over the transcript also scrolls it.
+The decision stays open. End returns to the latest messages outside a text field.
+Inside a text field, use Page Down to reach the latest messages. New arrivals
+are marked while you read earlier messages. Returning from full inspection
+restores your reading position. Paging the transcript cannot satisfy an
+inspection requirement or confirm a session grant.
+The full inspection view keeps its own paging controls. Inline uses terminal scrollback.
 
 A chat also starts from the bare-invocation **Home** (2.5.B): typing a message at a bare `relavium` on a TTY graduates the Home into a chat in the **same** process — bound to the built-in default chat agent (the zero-config first run) — and returns to a freshly-read Home when the chat ends (the chat's exit code `4` is consumed by the Home loop, never leaked). The in-Home chat is the same REPL described here; see [home.md](home.md) for the Home shell, its TTY gate, and the signal/exit-code lifecycle.
 
@@ -181,9 +208,12 @@ activation and cleanup ordering before retiring any captured effect evidence.
 ### Finding a saved session
 
 In Home (landing or idle chat), `/resume` opens the native searchable picker.
-It initially lists the current canonical directory; Tab toggles all directories,
-typing filters titles as a literal substring, PgUp/PgDn change bounded pages,
-and arrows/Enter select. All-directory rows show a separate directory hint.
+It starts in the current folder. Tab switches between this folder and all folders,
+typing filters titles as a literal substring and PgUp/PgDn change bounded pages.
+Arrows move between results and across page boundaries. Enter opens the selected
+session. A short identifier helps distinguish similar results. All-folder rows
+also identify the directory. Even with no recent chats here, open `/resume`
+and press Tab to search other folders.
 Esc/Ctrl+C returns without starting a session. Empty results retain the filter
 and return affordance; a read error offers retry/return without exposing its cause.
 Late or cancelled reads remain owned until settlement and cannot replace a newer
@@ -193,10 +223,13 @@ query. The picker reads six rows per page through the
 `relavium chat resume <sessionId>` is the canonical shell spelling; the existing
 `chat-resume` alias uses the same executor. Omitting the ID opens the same picker
 on an interactive terminal and refuses with exit 2 before history/key work
-otherwise. Cancelling an omitted-ID picker exits 0. Explicit resume and the shell
-picker restore the saved original workspace; Home keeps its original workspace
-and refuses another directory with a fixed remedy. Discovery columns never grant
-workspace authority. Selecting the already-open conversation is a no-op notice.
+otherwise. Cancelling an omitted-ID picker exits 0. An explicit session ID restores the saved original workspace.
+Both the shell picker and the picker in Home can list other folders for
+inspection. Neither switches the current folder. Open the matching folder
+to select that chat. Discovery columns never grant workspace authority.
+When the list changes under a selection, check the new row before trying
+again. On a terminal without key event types, a repeated Enter can extend
+the wait. An intentional move or edit releases the hold. Selecting the already-open conversation is a no-op notice.
 
 `relavium chat --continue` selects only the most recently updated session in the
 canonical launch directory (stable ID tie-break), using a SQL limit of one.
@@ -211,9 +244,90 @@ fresh replacement has no completed turn. Untrusted IDs that are not safe shell
 arguments use the picker remedy. Plain/JSON and empty fresh conversations emit
 no extra line.
 
+### Chat names
+
+After a greeting, **Untitled** stays in the header until the first usable
+task. Relavium chooses a short subject locally, using up to 40 graphemes.
+It can drop a request preamble, stop after a meaningful first clause or
+pair a short launch instruction with its subject. Only an undecided
+export seed can take that initial label. Existing seeds stay fixed. An
+ellipsis added for a shortened label is separate from the name. The label
+is provisional until the turn is saved. It excludes expanded files, skill
+instructions, tool output and messages from other agents. A name you
+choose takes precedence. [ADR-0243](../../decisions/0243-keep-chat-names-separate-from-workflow-identity.md)
+
+- In an idle chat, use `/rename` or `/rename Review launch checklist`.
+  To keep an existing draft in place press `Ctrl+X` then `r`. `Ctrl+X`
+  then `q` still manages the visible waiting message.
+- In [Resume](#finding-a-saved-session), including `relavium chat resume`,
+  select the saved chat in its own folder. Use `Ctrl+R` or `Ctrl+X`
+  → **Rename**. This works offline without opening the conversation.
+  Elsewhere in the composer `Ctrl+R` still searches input history.
+- Edit one line of 1–80 graphemes. The limits are 512 UTF-8 bytes and
+  256 UTF-16 units, including a 256-unit limit on the search spelling.
+  Internal spaces and punctuation count. Avoid terminal controls, menu
+  separators such as ` · `, key hints and text that resembles a credential.
+  Relavium hides rejected names in the editor. Enter alone writes nothing.
+  Press `Tab`, check the entire proposed name, then press a fresh `Enter`
+  on **Save name**. **Keep this name** makes an unchanged automatic label
+  yours. `Esc` cancels. If another writer changed the name, reload and
+  compare your draft before saving again. If the database is busy,
+  the draft stays available for another review.
+- Paste the name into the filter to find it again. Search treats `%`,
+  `_` and backslash literally. When a row leaves the results the filter
+  stays. Use the arrows to select again.
+
+With [automatic chat titles](settings.md#automatic-chat-titles) enabled
+when you start a new chat, the CLI can send up to 2 KiB of the first
+eligible saved task and a fixed naming instruction to the reviewed local
+model. It skips greetings, interruptions and attachment-only input. It
+tries once on an idle host. A draft, an attachment or a pending file
+read blocks the attempt even when a queued message just finished.
+Typing, switching chats or opening the name editor cancels that
+opportunity. You keep the local name if it fails.
+
+In live `/rename`, Ctrl+G opens **Suggest from recent messages** even
+with automatic naming off. Review the exact text and destination.
+If the full review cannot fit at 80×24, the editor keeps your draft
+and explains how to name the chat locally. No excerpt is sent.
+A fresh Ctrl+Y authorizes one request using up to three eligible messages
+from the current live connection, 2 KiB in total. **Use suggestion** puts
+the result into the field. Save separately to make it yours. Esc keeps
+your draft. Resizing during the request review returns to editing.
+A request stopped at a limit has no title charge. A sent request can
+count even when the response was unusable. The saved-chat picker always
+edits locally.
+
+`/cost` includes both purposes in total usage.
+The title check adds settled title input and output to saved chat tokens,
+including discarded suggestions. At or above a chat token limit the CLI
+skips further title requests. A request can cross the limit. This extra
+check leaves the ordinary turn's token check unchanged.
+
+Older labels may have been cut before masking. When their origin cannot
+be verified they stay hidden, even in search. You can still give the chat
+a fresh name. This does not erase earlier plaintext, files or exports.
+
+**Review export** in Actions shows the destination and whether the file
+already exists. Review the sensitive transcript and scaffold warning
+before agreeing. Renaming keeps the [workflow identity](../contracts/agent-session-spec.md#export-to-workflow)
+unchanged. If the old filename could expose unverified text, or the
+project has conflicting exports, Relavium refuses a project write.
+The catalog must have room for the workflow and its ownership marker
+must remain readable on the next export. An incomplete catalog scan or
+an oversized scaffold stops the project write. Review existing files
+privately. An explicit [shell export](commands.md#relavium-chat-export)
+to a safe, separate destination still requires the same care with its contents.
+
+`/rename` in a plain or JSON conversation reports that an interactive
+terminal is needed. A prompt passed explicitly with `-p` or `--print` is
+literal model input. Use `/skills rename` to select a skill of that name.
+
 ## Filesystem authority and resume
 
 A fresh session persists its canonical absolute working directory. Invocation grants and its immutable host-owned filesystem policy are process-local and never persisted. `/clear` and model reseat reuse that same policy only within the same process and canonical workspace; alias retargeting or root identity changes revoke access rather than silently authorizing replacement directories. Approval caches still reset as described below.
+
+A live chat keeps the directory spelling used to find the project's preferences across a model switch, a tool refresh, recovery and `/clear`. It verifies the original filesystem binding before using that path. A separate resume binds the saved workspace when the chat opens. Home and standalone chat verify that directory again before reading the budget or publishing a Settings change. With no chat open, Home checks its own launch directory for both edits and restores. If a different directory takes its place, the next message pauses and a pending change cannot be saved. Chat setup refuses unresolved project configuration links so a worker cannot start with a missing budget. Repair the link and try again.
 
 Chat admission refuses a workspace whose lexical or canonical policy view is a credential/secret-store directory before creating a session. This prevents canonical persistence from erasing a known workspace-floor denial. Ordinary benign workspace aliases remain supported. Lexical grant/selector provenance belongs to the current invocation; historical alias spellings are not stored or reconstructed, and this check does not repair an already-canonical legacy row's lost provenance.
 
@@ -261,7 +375,11 @@ offered, affect future chats.
 A reseat is a **host-side** move — the engine is unchanged. It reconstructs the conversation and resumes a **new `AgentSession`** instance on the chosen model; the **session id and its `history.db` row continue unbroken** ([ADR-0059](../../decisions/0059-cli-mid-session-model-reseat.md)). Two different things are called "the transcript", and a reseat treats them differently:
 
 - the **model-facing** transcript is reconstructed from surviving persisted conversation text **plus bounded, content-free receipts** of earlier completed turns' recorded tool calls — a built-in tool's name (every other name is the fixed label `other_tool`) and its recorded outcome, rebuilt from the content-free structure already persisted — **and, for the question tool alone, what the person was asked and how they answered** ([ADR-0133](../../decisions/0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md): a bounded, quoted note under that call's receipt, so a resumed or reseated session grounds on it like a live one) ([ADR-0128](../../decisions/0128-content-free-tool-receipts-ground-later-chat-turns.md); the [session contract](../contracts/agent-session-spec.md#content-free-action-receipts--adr-0128) owns the grammar and bounds). Prior model-issued tool **arguments and results**, including file contents returned only through those tools, are excluded. User-injected `@` file content and `!` shell text remain user text, subject to the existing history boundaries and authored memory projection. A one-line notice discloses exactly this on every switch: arguments and results are not carried, content-free records of tool names and outcomes are (and, for the question tool, what you were asked and how you answered — the new model, possibly another provider, receives it), and text you sent is. Carrying tool history *content* into context remains deferred under [ADR-0095 §2](../../decisions/0095-what-an-agent-session-remembers-across-turns.md) and [CR-70](../../roadmap/phases/phase-2.6.5-core-reliability-remediation.md), rather than waiting for a new persister/schema.
-- the **rendered (on-screen)** transcript **carries too** (2.6.C). The reseated view opens with the conversation you were having, and the switch **notice** — `model changed <old> → <new> …`, with the host's `⇄` in the margin (`<->` without colour; the inline renderer's word `note`, [the grid](#the-transcript-grid-mvp-11-unit-9-2026-11-27)) — lands *beneath* it, so the switch reads as an interruption of a conversation you can still see. This matters most on the **full-screen alt screen**, the TTY default ([ADR-0068](../../decisions/0068-full-screen-tui-renderer-ink7-harness.md) §e), where the viewport windows the store's in-memory transcript and the alt buffer has **no native scrollback** to fall back on: before 2.6.C the reseated view opened empty and the whole chat vanished from the screen. The **inline** renderer deliberately carries nothing — its lines were already printed by ink's `<Static>` and survive the swap in the terminal's own scrollback; re-seeding them would print the conversation **twice**. (`/clear` carries nothing on either renderer — a fresh start is its entire contract.)
+- The **on-screen transcript** stays in the full-screen view. Inline leaves earlier rows in the terminal's scrollback and starts a new [view for copy and search](#selection-copy-and-the-documents). `/clear` starts a new conversation in either renderer.
+
+The switch notice identifies the old and new models or says `Model connection updated for <model>`
+when you reconnect. It reports the effective mode, effort and cleared session approvals.
+Check these settings before sending the next message.
 
 The **cumulative cost** carries forward from the session row. The **turn count** is *re-derived* from the surviving reconstructed transcript, so a reseat after a `/compact` or `/trim` — or after an errored turn the engine did not retain (a retained interrupted turn is persisted and counted, ADR-0119) — resumes at a **lower** count than the pre-switch session. The hard turn cap is measured against the reconstruction, not the session's lifetime total.
 
@@ -289,6 +407,12 @@ A missing rate or missing final usage can leave the actual charge
 unknown. See [usage and account outcomes](../shared-core/provider-and-model-resolution.md#usage-and-account-outcomes)
 for the distinction between reported spend and provider charges.
 
+A local spending check can stop a chat at its USD budget or at a
+connection's native credit limit. Check the limit named in the message.
+For price changes and request limits, review the selected connection in
+`/models`. If a charge remains unconfirmed, compare `/cost` with the
+provider account before sending again. Check any earlier tool effects too.
+
 ## The multi-turn loop
 
 Between turns both chat hosts offer [`/settings`](settings.md) for operator preferences and effective limits.
@@ -312,14 +436,15 @@ A small, **alias-free**, curated set of slash commands drives the REPL itself (n
 
 | Command | Effect |
 | --- | --- |
-| `/help` | List the available slash commands (**2.5.C**). On an interactive chat it opens a scrollable **report popup** (`↑/↓ scroll · [c] copy · Esc close`; [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §10); a plain or `--json` chat prints the list as a notice. Typing `/` at an idle prompt instead opens the interactive, filterable **`/` palette** over these commands (in both the chat and the bare Home). |
-| `/exit` | End the session cleanly and quit the REPL (**exit code 4**, below). |
-| `/cancel` | End the session **terminally** (aborting any in-flight turn). **Ctrl+C** reaches it only as the *second* press inside the arming window ([the interrupt keymap](#the-interrupt-keymap--mvp-4-adr-0115) below), so one stray press never ends a session. The session is **persisted and resumable** via `relavium chat-resume <sessionId>` (2.N). Exits with code 4. For a mid-turn abort that KEEPS the session alive, press **Esc** (2.5.E, below) or the first **Ctrl+C** — that is distinct from `/cancel`. |
-| `/export` | Export the session-so-far to a `.relavium.yaml` scaffold (same ADR-0026 contract as `relavium chat-export`). Writes the file where workflows live — `<project>/.relavium/workflows/<id>.relavium.yaml`, where `<project>/.relavium/` is the nearest actual project directory found walking up from the working directory (global `~/.relavium/` and its aliases are excluded by the [project-location contract](commands.md#relavium-init)), or `<cwd>/.relavium/workflows/` when there is no project — with the session title's slug as the id (written into the file as `workflow.id`) (MVP-A3). **On the interactive chat and the Home's chat it opens a confirmation popup first** ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §3, §6, §10; MVP-11 unit 6): the question `Write this chat to a workflow file in the project?`, the file (project-relative), whether it is a new file or this session's own earlier export rewritten in place, and the review notice's sentence; **only `Ctrl+Y` writes** (through the popup host's chord guard), while `[Ctrl+N] Write nothing` and `Esc` write nothing; a persistent Done step then names the file written, or says that nothing was and why (`Enter` or `Esc` closes it). A turn in flight when `Ctrl+Y` arrives, or a target that moved since the popup drew it, writes nothing and says so. **Nothing goes into the transcript or a notice.** On the plain driver it writes at once and prints the path and the command that runs it (``run it with `relavium run <id>` ``) on stderr. Under `--json` no path line or run hint is printed: the path is the `session:exported` event's `workflowPath`. A refusal (`export failed: …`) on the plain and `--json` drivers goes to stderr. It never overwrites another workflow: the id is the first of `<slug>`, `<slug>-2`, … that no catalog file or `workflow.id` already holds. The one file it rewrites is the session's own earlier export, recognized from the file itself — a regular file, never a link, at one of those names whose `metadata.relaviumExport` names this session — so a later `/export` of the same session updates it in place, atomically, across a `/models` reseat, a `chat-resume` or a Home reopen, while a workflow put where an old export used to be is left alone. The rewrite re-checks the file just before it replaces it, comparing both stat and bytes. A changed target requires a fresh interactive preview. Only the plain path can try another candidate automatically. New files are staged, flushed and published exclusively by hard link. Both paths recheck placement. A swap between the last check and replacement remains possible. Under `--json` it emits a `session:exported` event on the stream. It does **not** mark the session row `exported` (a later turn's persist would clobber that) — use `relavium chat-export` for the durable provenance mark. **Live (2.P / 2.Q).** |
-| `/permissions` | Open [permissions](command-permissions.md) without arguments in an interactive chat. Select a session approval and press `d` then `Enter` to withdraw it. Press `r` for recent decisions when available, `w` for Web access or `m` for MCP permissions. Close with `Esc` or `Ctrl+C`. The [bare Home](home.md#permissions-on-the-bare-home-mvp-4-step-7-2026-11-21-a-popup-since-mvp-11-unit-8-2026-11-27) shows the repository allowlist in place of session controls. |
+| `/help` | Browse commands, examples and keyboard actions for this surface. An interactive chat opens a report with scrolling and copy. Plain and JSON drivers emit a notice. Use `/` at an idle prompt to find a command and see whether it can act here. |
+| `/exit` | End the chat. A Home chat returns to Home. A stand-alone chat returns to the shell with exit code 4. Review unsent work before leaving. |
+| `/cancel` | End the session **terminally** (aborting any in-flight turn). **Ctrl+C** reaches it only as the *second* press inside the arming window ([the interrupt keymap](#the-interrupt-keymap--mvp-4-adr-0115) below), so one stray press never ends a session. The session is **persisted and resumable** via `relavium chat resume <sessionId>` (2.N). Exits with code 4. For a mid-turn abort that KEEPS the session alive, press **Esc** (2.5.E, below) or the first **Ctrl+C** — that is distinct from `/cancel`. |
+| `/export` | Export the session-so-far to a `.relavium.yaml` scaffold (same ADR-0026 contract as `relavium chat export`). Writes the file where workflows live — `<project>/.relavium/workflows/<id>.relavium.yaml`, where `<project>/.relavium/` is the nearest actual project directory found walking up from the working directory (global `~/.relavium/` and its aliases are excluded by the [project-location contract](commands.md#relavium-init)), or `<cwd>/.relavium/workflows/` when there is no project — with a slug from the [stable export seed](../contracts/agent-session-spec.md#export-to-workflow) as the id (written into the file as `workflow.id`) (MVP-A3). **On the interactive chat and the Home's chat it opens a confirmation popup first** ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §3, §6, §10; MVP-11 unit 6): the question `Write this chat to a workflow file in the project?`, the file (project-relative), whether it is a new file or this session's own earlier export rewritten in place, and the review notice's sentence; **only `Ctrl+Y` writes** (through the popup host's chord guard), while `[Ctrl+N] Write nothing` and `Esc` write nothing; a persistent Done step then names the file written, or says that nothing was and why (`Enter` or `Esc` closes it). A turn in flight when `Ctrl+Y` arrives, or a target that moved since the popup drew it, writes nothing and says so. **Nothing goes into the transcript or a notice.** On the plain driver it writes at once and prints the path and the command that runs it (``run it with `relavium run <id>` ``) on stderr. Under `--json` no path line or run hint is printed: the path is the `session:exported` event's `workflowPath`. A refusal (`export failed: …`) on the plain and `--json` drivers goes to stderr. It never overwrites another workflow: the id is the first of `<slug>`, `<slug>-2`, … that no catalog file or `workflow.id` already holds. The one file it rewrites is the session's own earlier export, recognized from the file itself — a regular file, never a link, at one of those names whose `metadata.relaviumExport` names this session — so a later `/export` of the same session updates it in place, atomically, across a `/models` reseat, a `chat-resume` or a Home reopen, while a workflow put where an old export used to be is left alone. The rewrite re-checks the file just before it replaces it, comparing both stat and bytes. A changed target requires a fresh interactive preview. Only the plain path can try another candidate automatically. New files are staged, flushed and published exclusively by hard link. Both paths recheck placement. A swap between the last check and replacement remains possible. Under `--json` it emits a `session:exported` event on the stream. It does **not** mark the session row `exported` (a later turn's persist would clobber that) — use `relavium chat export` for the durable provenance mark. **Live (2.P / 2.Q).** |
+| `/permissions` | Open the [access overview](command-permissions.md). In a chat select Commands and tools to inspect or withdraw session approvals. Recent decisions shows history. The project controls include Web access and MCP. Home has no live session grants. |
 | `/agent` | Show the **agent this chat is bound to**, read-only ([ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §3): its id and name (and that it is the built-in chat agent, when it is), the **provider and model the session runs on now** (a `/models` reseat builds a new session, so it shows the new pair), the temperature, the **session's current reasoning effort** (the tier the footer shows, which `/effort` and the `/models` effort step change on the session and never in the definition; where the definition declares another the row adds `(declared: …)`, as in `high (declared: medium)`, and `not set` means no tier), the tool grant as the definition declares it and the first 240 characters of the system prompt (scrubbed whole before the cut, as the `/agents` page does). **Two facts come from the host, not from the definition.** A declared tool this chat's host does not wire (the model is never offered it: a question tool where no one can answer a card, a delegate wired nowhere) is **marked `(not available in this chat)` after its name**, and the list then leads with how many are offered (`7 of 9 offered: read_file, …`); a grant the host wires whole shows no mark and no count, and the grant itself is never changed, only marked. In the popup the list wraps between names and nothing is left out; the plain chat's notice, which must fit its lines, cuts *offered* names (one `…` for each run) before it leaves out a mark, and never splits a name from its mark over two lines. The marks combine current host wiring with the ordinary turn filter for this mode. For example, Plan hides authored search and HTTP, writes and commands. Auto hides authored HTTP. Runtime Web tools appear separately. The Exa label points to `/permissions` for route management. A tool listed here still needs live authorization when called. A **`File` row** (after the name) gives the label of the file the agent was read from, **relative to the working directory and never absolute**, cut from the front when it is long so the file's name stays; it is shown for a chat started with `relavium chat --agent <ref>` or from the Home's `c` on an agent's page, and not for the built-in agent, a resumed session, or a chat after `/clear` or a `/models` reseat, which hold the definition and not the file. Nothing else of the definition is shown: no absolute path, no full prompt, no key. An interactive chat (standalone or in the Home) opens it as a **report popup** ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §1, §10; MVP-11 unit 4, which replaced the docked sheet; unit 8 removed the sheet's slot): one scrollable page with one field to a row, nothing cut (a long tool list or prompt head wraps where the sheet cut with `…`), `[c]` copies the page, `Esc` or `Ctrl+C` closes it, and every other key and a paste are dropped; below 80×24 a note replaces it. The view is made afresh each time the popup opens. A plain, `--json` or one-shot chat has no popup and prints the same fields as a notice on stderr, never on the `--json` stream. It takes no argument and reads and writes nothing. |
 | `/workflows` | List the project's discovered workflows + agents (the disk catalog) (**2.5.C S4**): on an interactive chat as a scrollable **report popup** (an invalid entry is flagged and never dropped; `[c]` copies, `Esc` closes; [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §10), on a plain, `--json` or one-shot chat as a **notice**. A project-less cwd is reported, not an error. This is the chat's own command: the bare Home's `/workflows` is the [catalogue popup](home.md#workflows-the-workflows-popup-mvp-11-unit-8-2026-11-27) with a detail step. |
-| `/cost` | Show the session's spend as a **report popup** on an interactive chat (a **notice** on a plain, `--json` or one-shot chat) — the total, then a **per-model breakdown** (**2.5.C S4**; the breakdown is **2.6.C**, [ADR-0070](../../decisions/0070-durable-per-model-session-cost-attribution.md)). Read from `history.db`, not from memory, so a **resumed** session shows the whole session's models and not just this process's. A `$0` row with real tokens is flagged *price unknown* — an unpriced model is not a free one. A model carrying a **conservative budget commitment** ([ADR-0074](../../decisions/0074-durable-conservative-budget-commitments.md) §1/§4 — money a provider may already have billed for an attempt that returned no trustworthy usage) shows it as *estimated, possibly billed*, **never added into the spend figure or the share**; a commitment made before any completed call on that model reads `(no completed call)` rather than claiming `0 calls`. That is what explains a `$0.0000` session whose next turn the cap refuses. In the popup `[r]` is offered only while a releasable estimate is held and goes to a confirmation line answered by `Ctrl+Y` (a typed `/cost --release` opens on that line); a persistent step then names what was released. Chat-only. |
+| `/context` | Review [workspace sources](instruction-files.md#12-context-the-status-segment-the-doctor-init) and local Undo history. Select a row and press Enter for details. Press `r` to reload guidance or `t` to withdraw an approval where available. |
+| `/cost` | Show the session's spend as a **report popup** on an interactive chat (a **notice** on a plain, `--json` or one-shot chat) — the total, then a **per-model breakdown** (**2.5.C S4**; the breakdown is **2.6.C**, [ADR-0070](../../decisions/0070-durable-per-model-session-cost-attribution.md)). Read from `history.db`, not from memory, so a **resumed** session shows the whole session's models and not just this process's. A `$0` row with real tokens is flagged *price unknown* — an unpriced model is not a free one. A model carrying a **conservative budget commitment** ([ADR-0074](../../decisions/0074-durable-conservative-budget-commitments.md) §1/§4 — money a provider may already have billed for an attempt that returned no trustworthy usage) shows it as *estimated, possibly billed*, **excluded from recorded spend**; a commitment made before any completed call on that model reads `(no completed call)` rather than claiming `0 calls`. That is what explains a `$0.0000` session whose next turn the cap refuses. The interactive report groups the total, input and output, cache use, models, context and budgets. Chat and worker limits share a single line when all four are off and strict pricing is disabled. Press `c` to copy the report. In the popup `[r]` is offered only while a releasable estimate is held and goes to a confirmation line answered by `Ctrl+Y` (a typed `/cost --release` opens on that line); a persistent step then names what was released. Chat-only. |
 | `/cost --receipts` | Review the conversation's open USD receipts, also available with `[v]` in the cost popup. Compare the UTC time, provider, route, model and amount with the original account's billing history. Each local reference identifies a record in this conversation. A pending dispatch or unknown outcome shows the reserved estimate. A measured receipt awaiting session accounting shows the charge. Contact the provider when the records disagree. This report is read-only and sends no request. `/cost --release` cannot remove these holds or authorize a retry. See [ADR-0104](../../decisions/0104-unknown-provider-usage-is-durable-cost-uncertainty.md). |
 | `/mode [name]` | Switch the chat **mode** — `ask` / `plan` / `accept-edits` / `auto` (**2.5.E**, below); bare interactive `/mode` opens the [mode popup](#the-mode-popup-mvp-11-unit-8-2026-11-27): one list, where `Enter` uses a mode in this chat and `[s]` saves it as the startup default. In idle Home it configures startup only ([home.md](home.md#mode-on-the-bare-home-mvp-11-unit-8-2026-11-27)). `Shift+Tab` cycles current modes without saving. |
 | `/thinking` | Show / hide the collapsible **reasoning ("thinking") panel** (**2.5.H**; also `Ctrl+T`). A pure UI-view toggle (no session/engine effect); the panel is only rendered while the model is actually streaming reasoning. Default collapsed. Chat-only. |
@@ -329,12 +454,14 @@ A small, **alias-free**, curated set of slash commands drives the REPL itself (n
 | `/models` | Open the interactive [model picker](provider-and-model-management.md#model-picker-and-preferences). Apply a [model switch](#model-reseat-models) to this chat or choose the available scope for future chats. |
 | `/mcp` | View local MCP servers and discovery status. |
 | `/effort [tier]` | Set the **reasoning-effort** tier — `off` / `low` / `medium` / `high` / `max` ([ADR-0066](../../decisions/0066-normalized-reasoning-effort-control.md)); bare `/effort` shows the current tier + the options. A **per-turn session override** on the live session — **no reseat** (unlike `/models`), and it does **not** survive one. Always available in a chat: on a model with no controllable reasoning tier the command says so and the tier is stored but **inert** (gated off at send) — it is the picker's effort sub-step and the footer indicator that are capability-gated, not this command. Chat-only. |
-| `/details` | **MVP-3 Step 2 accepted on development:** inspect bounded live tool-call details using the [shared interaction contract](#proposed-mvp-3-interaction-contract). Interactive chat-only; a plain/JSON session prints a fixed remedy. It executes no tool, sends no model message and reconstructs no historical preview. |
-| `/scrollback` | Dump the transcript, in its text form ([the documents](#selection-copy-and-the-documents)), into the terminal's **native scrollback** (to scroll, search, select, copy — Enter returns). One of the three copy-and-search **hatches** described under § [Entry](#entry) — the alt screen has no scrollback of its own. Not available before the first turn. Chat-only. |
-| `/edit` | Open the transcript **read-only** in `$EDITOR` (to search or copy), in its text form ([the documents](#selection-copy-and-the-documents)). See the hatches under § [Entry](#entry). Not available before the first turn. Chat-only. |
-| `/copy` | Copy the **whole unwrapped transcript** to the system clipboard over **OSC 52**, in its text form: the person's turn starts with `> `, and there is no margin and no blank row between turns ([the documents](#selection-copy-and-the-documents)); a mouse selection copies the content a person sees instead. See the hatches under § [Entry](#entry). Not available before the first turn. Chat-only. |
-| `/copy-last` | Copy the latest nonempty assistant message in its original unwrapped text, including Markdown and line breaks, without tool calls, user messages, notices or turn statistics. If a tool-only turn has no final text, the most recent available assistant text (including a preceding commentary segment) is copied. If no assistant text is present in the live view, report that fact without changing the clipboard. Chat-only. |
-| `/clear` | Start a **fresh conversation** — end the current session (**persisted + resumable** via `relavium chat-resume <sessionId>`) and swap in a new one under a new `sessionId` ([ADR-0062](../../decisions/0062-context-compaction-and-cli-history-commands.md) §7, **2.5.F**). Effect `destructive`; the fresh session resolves the configured starting mode, preserves its bound agent grant and resets budget/turn/cost totals to zero (the old totals stay on the resumable row). Its notice names the prior session + the exact resume command. **Interactive-only** — rejected under `--json` / plain non-TTY, where one machine stream is one session lifecycle ([ADR-0049](../../decisions/0049-cli-machine-output-contract.md)). Works in `relavium chat`, `chat-resume`, and the in-Home chat (swap in place, staying in chat); in the **bare** Home (no live session) it is an honest "nothing to clear" notice. |
+| `/details` | Inspect [tool calls](#selection-copy-and-the-documents) in interactive chat. Press `t` on a group to expand or collapse it. `Enter` opens an available preview. Inspection never runs a tool or requests a model answer. Plain and JSON chat show a hint. |
+| `/scrollback` | Print [the current view](#selection-copy-and-the-documents) in the primary terminal buffer for search, selection and copy. Press Enter to return. |
+| `/edit` | Read the current view in your configured editor. With no editor set, open the [searchable transcript](#selection-copy-and-the-documents) in chat. |
+| `/edit --here` | Search the current view inside chat even when you have configured an editor. |
+| `/copy` | Send the current view's unwrapped text to the terminal using OSC 52. Paste to check the result. |
+| `/copy-last` | Send the latest nonempty assistant text in this view, including Markdown and line breaks. A tool-only turn can leave earlier commentary as the latest text. With no answer, the command reports `No assistant answer in this view.` and leaves the clipboard alone. |
+| `/rename [name]` | [Review a local name](#chat-names) for this idle conversation. The text after the command prefills the editor. |
+| `/clear` | Start a fresh chat after one [departure review](../../decisions/0248-confirm-a-fresh-chat-once-at-the-point-of-departure.md). Keep the bound agent grant, resolve the configured starting mode and start new turn, usage and cost totals. Saved messages and totals remain with the previous chat in history. Use `/resume` on Home to find it. Unavailable on the bare Home and in plain and JSON streams. |
 
 An unrecognized `/…` command — or an **undeclared argument** on a known one (`/exit now`) — prints a one-line, secret-free notice and the prompt returns. A command may accept flags (`/doctor --deep`) or a single positional value (`/mode plan`); the `/` palette runs the bare form, so a flag/value is opt-in by typing it. The idle footer surfaces `/ for commands` at an empty prompt (2.5.C S6). In a TTY, **Ctrl+C** is the interrupt keymap's, not `/cancel`'s: the `ink` REPL runs in raw mode, so the kernel does not raise SIGINT and the REPL handles the key itself — the first press interrupts, clears or arms, and only a second press inside the arming window ends the session ([the interrupt keymap](#the-interrupt-keymap--mvp-4-adr-0115)).
 
@@ -342,53 +469,71 @@ An unrecognized `/…` command — or an **undeclared argument** on a known one 
 
 ([ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md#6-the-speaker-marker) §6, [ADR-0146](../../decisions/0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md) §4; the plan is [MVP-11 §4.8](../../roadmap/phases/mvp-11.md#48-the-chat).) The interactive chat, the stand-alone one and the one the Home hosts, draws on **the grid the Home's landing uses**: a **margin** on the left that belongs to the host, and a **content column** that holds every word a person or a model wrote ([glossary](../../glossary.md#core-concepts): *Margin*, *Content column*, *Speaker marker*, *Grid*). Both renderers use it. The plain (non-TTY) driver and `--json` have no grid.
 
+When a routine live reply has no recorded tool calls, its on-screen
+summary starts with **0 tools**. The transcript document keeps **No tool calls**.
+Use `/details` to inspect observed calls and
+`/activity` for delegated results. A model's description alone cannot
+confirm a file change or a worker launch. A restored reply without live
+turn evidence carries no such indicator. If the terminal record contains
+denials missing from the live list, the summary shows the total number of
+denied calls for that turn. This count comes from tool results.
+
+When the local route rejects an oversized request before dispatch, the
+chat explains how to shorten it or review the limits. This applies to
+the last attempt. Earlier attempts may have reached a provider and tools
+may already have run. A new write still follows the current
+approval mode.
+
 ### The margin and the content column
 
-| Terminal columns | Margin | Content column | Text (`columns − margin`) |
+| Terminal columns | Margin | Content column | Message and reply width |
 | --- | --- | --- | --- |
-| 80 | 6 | 68 | 74 |
-| 99 | 6 | 87 | 93 |
-| 100 | 8 | 84 | 92 |
-| 112 | 8 | 96 | 104 |
-| 200 | 8 | 96 | 192 |
+| 80 | 6 | 68 | 68 |
+| 99 | 6 | 87 | 84 |
+| 100 | 8 | 84 | 84 |
+| 112 | 8 | 96 | 84 |
+| 200 | 8 | 96 | 84 |
 
-The margin is the Home's: 6 columns from 80 to 99 columns and 8 from 100. The content column starts where the Home's wordmark starts and is as wide as the Home's rail, `min(96, columns − 2 × margin)`; it is left-hung, so a wider terminal leaves its room on the right. **The row budgets do not move** (16 transcript rows at rest at 80×24, nine beside a sheet): the grid changes the width of the text, not the number of rows.
+The content column starts under the Home wordmark. Its width is `min(96, columns − 2 × margin)`.
+Your sent messages and the agent's replies wrap at **84 cells** or the available width,
+whichever is smaller. On a wide terminal, the prompt, tool rows and notices can use the
+full content column. See [ADR-0220](../../decisions/0220-use-shared-terminal-roles-and-a-readable-content-grid.md).
 
-A terminal too narrow for a margin and sixteen columns of text gives the margin up first: it is `floor((columns − 16) / 2)` below 28 columns (5 at 26 and 27, 4 at 24 and 25, 3 at 22 and 23, 2 at 20 and 21, 1 at 18 and 19, none at 17 and below). A mark or a word is drawn only where the margin has room for it (`›` and `>` from 22 columns, the longest inline word from 28); otherwise the margin is blank. A width that is not a usable number (a suspended terminal reports 0) has no grid: the transcript draws no rows until the terminal reports a width, and the chrome keeps an 80-column grid meanwhile.
+Below 28 columns the grid first narrows the margin to keep sixteen columns available for text. Each margin takes `floor((columns − 16) / 2)` columns, with a minimum of zero. A full-screen mark needs room in the margin. The `›` and `>` marks fit from 22 columns and `note` fits from 26. Inline places the word above the text when the margin cannot fit the word and a space. Below five columns new inline entries wait for enough width to show the longest role. While a suspended terminal reports zero or an invalid width, the transcript waits and the controls keep an 80-column grid.
 
 ### The speaker marker
 
 Who spoke is told in the margin, and **a row's mark is data the host sets, never a character of the row's text**: each row carries a role from a closed set (your turn, a tool call, a model switch, a reply, a notice), the host sets it from what the entry is, and the margin cell is drawn from the role alone. No string a model or a person wrote can stand where a mark does; a reply row that begins with `›` is text in the content column.
 
-- **The person's turn** has `›` in the margin on its first row only, bold and in the accent colour (a bold `>` without colour); its words are bold on every row of the turn (bold is not colour). The mark ends three columns before the text: the glyph, two blank columns, then the text (the fourth column at 80 columns, the sixth from 100).
+- **Your message** starts with a bold `›` in the full-screen margin (`>` without colour), followed by two spaces. Only the first visual row is bold. Continuation rows use normal weight.
 - **A reply** is plain and unmarked: its margin is blank (the inline renderer's word is below).
-- **A tool call** is one row per call. The `▸` (`->` without colour) is in the margin, dim, and the words are in the content column: `<tool id> ✓ completed`, `✗ failed`, `⊘ denied`, `? outcome unknown` or `…` while it is pending, then ` → <target>` and ` · +N -M` where the call has them. A call longer than the column wraps and hangs. A tail `N omitted calls` is a dim row of its own with no mark. The live region draws a running call's row the same way, in amber.
-- **A notice** is dim and has no mark. Two notices the host builds have one, named by the host when it builds them and never read from the text: the question record's `›` (dim, not bold) and the model switch's `⇄` (`<->` without colour), each on the first row of every line of the notice that starts with it.
+- **Tool calls** use `▸` (`->` without colour) in the margin. The text gives the tool name, outcome and any available target or change count. An arrow introduces a visible target. With colour enabled, routine tool names and targets use the palette's secondary grey at normal intensity. The outcome keeps its own colour and word. During a paid search and after a successful response, the search details and `May use credits` use the same grey. This includes `No matches`. Warnings such as a search limit, denied calls, failures and uncertain outcomes keep full contrast. Long rows wrap under the first line. Omitted calls have their own count. See [tool groups](#selection-copy-and-the-documents).
+- **Notices** start with `note` in the margin. With colour enabled, [informational notes](#selection-copy-and-the-documents) use the palette's secondary grey with faint intensity for both the margin and the one-line text. Other notices keep a dim margin and normal foreground text. The host gives the question record its own `›` and the model switch its own `⇄` (`<->` in plain form) on the first row of each line that carries that lead.
 
 ### Wrapping and blank rows
 
-- Every entry is laid out at the content column's width, markdown included. The finished reply, the streamed answer and a reply without colour wrap alike, so a reply does not reflow when its turn completes.
+- Live and finished replies use the same width. With colour off, Markdown source markers remain visible and can change line breaks.
 - A wrapped row **hangs**: it starts at the text, with a blank margin, and never begins with the space the line broke at. A line after a newline keeps its own leading spaces, and so do the rows of a code block.
 - One blank row stands before each turn of the person and each reply, except the first entry. A tool entry and a notice hug the entry above, and an entry that draws no row (a reply with neither words nor a summary) draws no separator. A reply with no words of its own (a turn that stopped before its first token) has no body row: its summary is its first row.
-- A reply's summary line and its recovery hint are drawn at the content column, without the leading space the documents keep.
-- A reply's summary line reads `<stop reason or error> · ↑<in> ↓<out> · <time>`, and `↑` is the **net** input of the turn (the provider's cache reads and writes are not in it). When any call of the turn recorded a cache token, a `cache <N>%` segment follows the tokens: the share of the turn's recorded input (`net + read + written`) that was read from the cache, by the rule `/cost` applies to a session (`<1` for a share under one percent; a turn that only wrote the cache reads `cache 0%`). It is live-view only: a resumed transcript carries no cache fields and shows none, and the plain and `--json` surfaces are unchanged.
+- The reply summary and recovery hint start at the content column. The transcript document keeps their leading space. A routine summary such as `0 tools · ↑371 ↓714 · cache 97% · 11.5s` uses the same subdued colour as a note. The terminal controls the font size. With colour disabled, the shorter label still applies. Errors, interruptions, denials, incomplete usage and model changes retain full contrast. A summary with no visible reply also retains full contrast.
+- A typical summary shows the outcome, net input `↑`, output `↓` and duration. Net input excludes cache reads and writes. When a call records cache tokens, the `cache` percentage follows the token counts. It measures the share of total input (`net + read + written`) read from the cache, using the same rule as `/cost`. A positive share under one percent reads `cache <1%`. A turn that only wrote the cache reads `cache 0%`. A resumed transcript has no cache fields. The plain and `--json` surfaces are unchanged.
 
 ### The chrome on the grid
 
 The rest of the frame stands on the same grid in both hosts:
 
 - **The header**: the wordmark at the content column and the session title ending at the content column's last column. Inline, the header is written once, before the chat mounts, at the margin; so is the intro of a resume, a `/clear` or a model switch, wrapped at the content column.
-- **The prompt**: the editor is a box exactly the content column wide, so its own wrap and Ink's are one wrap; its `›` is the prompt's own, in the content column's first column, not the speaker marker. The thin rule is the content column wide, and the attachment bar is fitted to it.
-- **The status line, the hint, the leading row (the copy confirmation and the warnings) and the notification** are at `columns − margin`, the Home's budget: the status line is fitted to what the terminal leaves right of the margin, because the narrower content column would make it drop more of its fields.
-- **The `/` palette**: its list, its query line and its rule are in the content column; its legend row is at `columns − margin`.
-- **The live region**: a running call's row has its `▸` in the margin; the streamed answer, the reasoning panel, the busy line and the interrupt note are the content column's, with a blank margin. The history search and the `@` completion list below the prompt are in the content column too.
+- **The prompt** has its own `›` or `>` at the start of the content column. The draft uses the normal foreground, including pasted and wrapped text. The cursor cell uses inverse video.
+- **The status, hints, warnings and notifications** use the same width as the prompt rule, 68 cells at 80 columns. A warning takes priority over the brief copy message.
+- **The `/` palette** fits its list, query, rule and key hints to the content column.
+- **The live reply** shares the full-screen transcript viewport. The progress row shows `PgUp to read` while following and `[Ctrl+End] to follow` when paused. The draft and controls stay visible. A count and `/details` point to tool calls when they exceed the available space. Inline keeps a bounded live preview and marks a shortened answer with `earlier text omitted`.
 - **The turn above a docked sheet** stands the same way, its rows cut at the content column, and its row budget does not move.
 
 A sheet's rule and key rows and a popup keep their own geometry ([ADR-0147](../../decisions/0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md), [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)); in the full-screen renderer a standard popup is as wide as the content column up to 76 columns, so at 80×24 its box stands exactly over the content column.
 
 ### The inline renderer's words
 
-The inline renderer, the accessible mode, draws the same rows with the margin in its **word** form: `you` on the first row of the person's turn (and of the question record), `agent` on the first row of a reply, `tool` on each call's row and `note` on the model-switch notice; an ordinary notice has none. The words are a closed set of plain ASCII, so they read the same in every terminal and locale (nothing in the CLI detects the locale); they stand at the margin's first column with at least one blank column before the content, and `you` is bold in the accent as the glyph is. A wrapped row hangs under the text.
+The inline renderer, the accessible mode, draws the same rows with the margin in its **word** form. It shows `you` on the first row of the person's turn (and of the question record), `agent` on the first row of a reply, `tool` on each call's row and `note` on ordinary notices and model switches. The words are a closed set of plain ASCII, so they read the same in every terminal and locale. They stand at the margin's first column with at least one blank column before the content or on their own line. The person's `you` is bold in the accent. A wrapped row hangs under the text.
 
 ```text
 you   Add the VAT to total() and keep the rounding as it is
@@ -398,7 +543,7 @@ agent total() now multiplies the net amount by the rate and adds the
       result to the amount, rounded as before.
 ```
 
-**A row that begins with a role word gets its entry's word.** A screen reader does not announce indentation, so a wrapped row of a reply that begins `you …` would be heard as the person's turn. A row of a reply, a tool call or a notice whose text begins with one of the four words (any case, a whole word, after white space, zero-width or format characters, combining marks or box-drawing gutters) carries its own entry's word instead: `agent` for a reply or a tool row, `note` for a notice, so the row reads `agent you should rerun …`. The person's own turn is excluded: its words are theirs. In the full-screen renderer these two roles have no glyph, so the margin of such a row is blank. [accessibility.md](accessibility.md#the-escape-hatch--the-inline-renderer) says what this reads like.
+**A row that begins with a role word gets its entry's word.** Indentation alone can be inaudible to a screen reader. For example, if an answer wraps before `you should rerun …`, inline displays `agent you should rerun …`. The check looks for a whole role word regardless of case, skipping leading whitespace, zero-width and format characters, combining marks and box-drawing gutters. It adds `agent` for a reply or a tool row and `note` for a notice. It leaves the person's own words alone. Full-screen keeps `note` on such a notice row and leaves the margin blank for a reply. See the [inline accessibility guide](accessibility.md#the-escape-hatch--the-inline-renderer).
 
 ### What the screen does with the words of a person and a model
 
@@ -413,9 +558,30 @@ The margin guarantee is exact in the layout, but a terminal can draw a character
 
 ### Selection, copy and the documents
 
+Use `/edit --here` to browse a read-only snapshot of the current view.
+Entries appear newest first. Type to filter, move with the arrow keys and
+press Enter to read. Press `c` in the detail view to copy that entry.
+Esc returns to the list, clears a filter or closes the reader.
+This view uses the popup's text protections before searching and copying.
+It sends no message and opens no file. The reader indexes up to 500 whole
+entries, 8,192 lines and 262,144 UTF-16 code units. When an earlier entry
+falls outside these limits, use `/scrollback` to read the current view.
+
+The short command `/edit` uses `$VISUAL` first and then `$EDITOR`.
+With neither set, it opens the same reader. A configured editor receives a
+temporary copy. Changes to it have no effect on the conversation.
+Relavium waits for direct VS Code launches. For other graphical editors,
+configure a launcher that waits for the document to close. The temporary
+file is removed when the launcher exits. See [ADR-0262](../../decisions/0262-browse-the-current-chat-without-an-external-editor.md).
+
 - **A drag selection** (full-screen) copies **the content a person sees**: no margin mark and no `> `, because the rows' text is content only. The highlight covers the text and never the margin; a press in the margin starts at the first column of the text. A separator row copies as an empty line.
-- **Tool-call disclosure** (full-screen only): consecutive completed tool calls are grouped into one collapsed heading such as `25 tool calls · click to expand · /details`. Errors, denials, unresolved and omitted calls are counted separately. Click the heading to expand or collapse it; click a retained call to open its existing masked details view. Drag still selects text, and `/details` is the keyboard-only route to inspect retained calls. Running tools, notices and approvals stay visible. Grouping changes only the view, not saved history or the text-form documents. The inline renderer keeps its existing static rows.
-- **The documents** (`/copy`, `/edit`, `/scrollback`) are the transcript's **text form**: the person's turn starts with `> `, a reply is its words and then its summary line with its leading space, tool calls come up to four to a row joined by ` · `, and there is no margin, no blank row between turns and no wrap. None of these changes touches them, so the words of a person and a model keep every byte (a tool id or target that holds a marker glyph is blanked where the call's words are built, in the documents too). A model line that starts with `> ` looks like the person's turn there; it is the accepted residual of flat text ([ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md#6-the-speaker-marker) §6). **Caveat (found by the PR #103 review, 2026-11-28; not fixed):** "whole transcript" is the whole of what the live view holds: on the inline renderer, after a `/models` reseat (which does not reprint earlier static entries), the three documents start at the reseat; the earlier turns stay in the terminal's scrollback and in the saved session (`relavium chat-export`).
+- **Tool groups** collect two or more consecutive routine successes in one turn. Full screen shows a heading such as `4 tool calls · collapsed · /details`. Keep exceptions visible. Consecutive workflow receipts in a turn have a separate [summary](../../decisions/0255-keep-compact-chat-views-separate-from-execution.md). It counts accepted requests separately from completed runs, failures, refusals, denials and unknown outcomes. A pending confirmation, omission, reviewed action, uncovered write or actionable failure stays separate. Inline prints individual calls in order.
+- **Informational notes** use one row in full-screen chat. This includes reasoning panel and effort updates, mode information, the startup notice for an available reviewer, first workspace context receipt, automatic compaction and restored summaries. The CLI measures the full text against the available content width. A note that fits appears in full, without a control. Longer notes start closed with a short heading. Resizing the terminal rechecks the fit. Approval requests, reviewer decisions, failures and warnings stay visible. Restored summaries keep omission counts and advice to check effects. Restrictions on retained context appear separately when the history note is closed.
+- **Reading a longer note** works without colour. Click the heading to expand it and click again to collapse it. While following new replies, the view stays at the bottom if the expanded note fits. If the heading would scroll away, the view pauses while you read. Closing the note at the bottom resumes following unless you scrolled away. For keyboard access, open `/details` when idle, select the note with Up or Down and press `t`. When the expanded preview exceeds the list, the last row points back to the complete note in chat. This works even outside the chat viewport. Press Esc to return. With mouse reporting disabled and less than 80 columns or 24 rows, the complete text stays visible because Details needs a larger terminal. Inline output and the transcript document keep the original notice.
+- **Keyboard inspection** works in both renderers. Open `/details`, select a group with Up or Down and press `t` to expand it. Press `t` on a member to collapse the group. The full-screen transcript follows that choice. `Enter` on a collapsed group opens the first available preview. Expand first to choose a particular call. `Details expired` means the preview is unavailable. `Esc` from a preview opened in the list returns to the list. With mouse reporting, you can also click the heading or a retained call in an expanded group.
+- **Text commands** use the sanitized transcript held by the current view. `/copy`, `/edit` and `/scrollback` omit the screen margin, extra gaps and visual wrapping. Your message begins with `> `. A model line beginning with `> ` can look the same in flat text. The local reader also identifies the speaker separately. A reply can include its summary and recovery hint. Up to four structural tool summaries share a line. Folding a group changes neither this text nor saved history. `/copy-last` excludes tool rows, notices and statistics.
+- **Inline history** starts a new view after a model switch, tool refresh or session recovery. A notice names the boundary when you use any of the four commands. Earlier messages may still be in terminal scrollback. The commands never fetch additional saved messages. Use `relavium chat export` for the saved session.
+- **Clipboard requests** use OSC 52. `Sent to terminal · paste to check` confirms the local write. If the request fails, exceeds the size limit or never reaches the clipboard, use `/scrollback` or `/edit`. See [terminal clipboard support](accessibility.md#the-trade-off).
 
 <a id="proposed-mvp-3-interaction-contract"></a>
 
@@ -461,14 +627,14 @@ legend); the full view (`[v]`) and the call list (`/details`) are the **inspecti
 owns ([below](#the-full-view-and-the-tool-details)). The card takes at most three fifths of the rows (twelve at 80×24) and never
 leaves fewer than eight for the transcript (nine at 80×24, the busy row having gone). It shows, in order: the heavy rule `━━ Approval needed ━━━ waiting 0:41 ━━`
 ([the frame](#the-sheet-frame-and-the-wait-clock-mvp-11-unit-8-2026-11-27)); the **title line**, the effect and
-target (`Create merhaba.md`, `Edit src/app.ts`, `Overwrite notes.txt`) and, when the row has room, the counts `+3 -1 · 214 bytes` flush right; the **diff body**
+target (`Create file merhaba.md`, `Edit src/app.ts`, `Replace file notes.txt`, `Append log.txt`, `Delete file old.txt`) and, when the row has room, the counts `+3 -1 · 214 bytes` flush right; the **diff body**
 (`+n` additions, `-n` removals, context dimmed, coloured when colour is on) sized to the
 height; one summary row — the tool's id, the counts when the title line had no room for them, and, when the body is
-cut, `… N more lines (M bytes hidden)`; **only the warnings that apply** (a shortened target, masked
+cut, `… N more lines (M bytes hidden)`; **only the warnings that apply** (the number of folders to create, a shortened target, masked
 values that require inspection, a non-LF or changed line-ending convention or a final newline added or removed, a lock with no
 other stated cause), each wrapped to the card's width; and two key rows —
-`[Ctrl+Y] Allow · [Ctrl+G] Allow all <file writes|file edits|<tool> calls> this session` and
-`[Ctrl+N] Deny · [Ctrl+R] Deny + reason · [v] full diff · Esc stops the turn`. While Allow is locked behind an
+`[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat` and
+`[Ctrl+N] Deny · [Ctrl+R] Deny + why · [v] diff · [Ctrl+C] / Esc stops the turn`. While Allow is locked behind an
 inspection the first key row says so (`(Allow is locked until you inspect the change)`) and the second still offers `[Ctrl+N] Deny`. The card's body opens on the first changed line with up to three lines of unchanged context above it, not on the top of the file;
 if any changed line is not drawn it adds `⚠ N changed lines not shown — press [v] for the full diff.` and withholds `[Ctrl+G]`. A session-wide
 grant is never offered on a partial view, on the card or in the full view: `[Ctrl+G]` appears only while the page drawn shows every changed line, and a call
@@ -476,8 +642,7 @@ without a diff whose content is clipped shows `⚠ N lines of this call are not 
 (`[Ctrl+Y]` and `[Ctrl+N]` stay). **Every answer key is a Ctrl chord, never a bare letter** — a letter typed while a turn runs is typing, and "yes do it" would otherwise approve a write with its first character; the question card's `Ctrl+S` skip follows the same rule ([ADR-0132](../../decisions/0132-the-model-can-ask-the-user-a-structured-question.md)), and `Ctrl+A` is deliberately not an answer (the line-start key of every readline habit and the prefix of GNU screen). A bare `y`, `a`, `n` or `c` answers nothing and counts as typed text. An affirmative chord (`Ctrl+Y`, or the first `Ctrl+G`) counts only when it is a deliberate answer: the card has been on screen for at least 400 ms,
 the previous key of any kind is at least 300 ms old, no key that is not a card action (text typed into the composer while the turn ran, a key the card
 ignores, text typed into a search, a reason box or a question card's own answer) arrived in the previous 1.5 s, and no card was resolved by a key in the previous 2 s (a held
-key keeps extending that window). The session-wide `[Ctrl+G]` takes two steps: the first `Ctrl+G` shows
-`Press Enter to allow all … this session · any other key cancels` and Enter 0.8–5 s later with no other key between grants; a second `Ctrl+G`, typed text or a held key never does. On eligible commands `[Ctrl+G]` asks `Press Enter to allow this exact command for this session`. A refused chord is ignored
+key keeps extending that window). Where offered, `Ctrl+G` opens **Review access for this chat**. Read the proposed grant above `Enter confirm · any other key cancels`. Wait until the scope has been visible for at least 0.8 seconds. Press Enter within five seconds of Ctrl+G, with no intervening key, to grant access. An early or late Enter grants nothing and the card asks you to start again with Ctrl+G. A second `Ctrl+G`, typing or a held key cannot confirm. The question names the scope of the grant, including the distinction between an exact command and the verify kind. In full view, `Esc` or `b` returns to the card. The first Escape in search closes just the search. A refused chord is ignored
 without effect and the card says why, once. `[Ctrl+N]`, `[Ctrl+R]`, `[v]`, `Esc` and Ctrl+C are never delayed (`Ctrl+N` needs no visible frame, so a card that cannot be read can still be refused); all timing uses a monotonic clock. Typed text can never resolve a card; the one stray source left is a held chord, whose repeats the 2 s lockout refuses. A chord is not an answer inside the reason box, the full view's search box or the call list. The card opens with the amber heavy rule labelled `Approval needed`, which carries the wait clock,
 its answer keys are coloured, and the busy line `Waiting for your answer …` is gone (the rule says how long, the key row what `Esc` does);
 the wait is excluded from the turn's elapsed time and from the footer's duration, which shows `<active> · <wait> waiting for you`. `[Ctrl+N]` and `[Ctrl+R]` deny and
@@ -492,20 +657,22 @@ masks, exact-frame acknowledgement and resource limits applies to the card and t
 
 - **The rule** is a heavy `━━ <label> ━━━━ waiting 0:41 ━━`, yellow for a decision and cyan for the agent's question. Its sides are open (a tray, not a box). Without colour the heavy glyph is `=` and the thin rule `-`, so a sheet's rule and a thin rule stay apart. The labels are fixed host text: `Approval needed`, `Question from the agent · not an approval` (with the `│ ` gutter on every row of model-written text, unchanged), `Checkpoint`, and on the Home `Waiting for you` and `Leaving the Home`. Under the rule come the title line (what it is on the left, the numbers on the right), the body and two key lines whose `Esc` effect is always written.
 - **The wait clock** is how long the sheet has waited for the person, and it is **display state that nothing reads**: it is in no snapshot, so the measured-frame acknowledgement and its dwell are untouched by a tick, and no guard counts from it (every guard keeps its own origin: a gate parked an hour ago shows `waiting 1h 07m` and still waits out its dwell). In the alternate screen it shows seconds for the first minute (`waiting 0:41`), then minutes (`waiting 2m`), then `1h 07m`, `1d 03h` and `99d+`. The store's tick is gated, so a pending sheet repaints nothing by itself (apart from a `Ctrl+G` confirmation on screen, which lapses after five seconds), and one `unref`'d timer owned by the sheet's host repaints the rule when the text changes (once a second, then once a minute). **Inline** the rule carries a static `waiting since 14:05` (with the day, `Nov 25 14:05`, when the wait began on an earlier day, and the year when it is not this one) and **nothing repaints on a timer**. The turn's time still excludes the wait.
-- **`(wait)`** marks the keys that are locked. While the answer lockout holds (2 s after the last key that answered a card, so a card that opens right after another one waits it out) the approval's and the command card's `Ctrl+Y` and `Ctrl+G`, and the checkpoint's `Ctrl+Y`, read dim with `(wait)`, and the row is whole again when it opens; when the marks make the row too wide, the wider grants are dropped from its end, never `Allow`. The question card has none: it has a 250 ms settle and no lockout.
+- **`(wait)`** marks the keys that are locked. While the answer lockout holds (2 s after the last key that answered a card, so a card that opens right after another one waits it out) the approval's and the command card's `Ctrl+Y` and `Ctrl+G`, and the checkpoint's `Ctrl+Y`, show `(wait)` at normal intensity. The whole row returns when it opens. When the marks make the row too wide, the wider grants are dropped from its end, never `Allow`. The question card has none: it has a 250 ms settle and no lockout.
 - **Unchanged:** every approval answer is a Ctrl chord (the agent's question is answered with `Enter` on a row or in its own-answer field, and `Ctrl+S` skips it: it grants nothing); `Esc` and `Ctrl+C` never approve; the guards and their constants; the measured-frame acknowledgement, now over the new frame; the locks (a partial view earns no session-wide grant); the question's label and gutter.
 
 ### The mode popup (MVP-11 unit 8, 2026-11-27)
 
-([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §3 and its 2026-11-27 notes, the maintainer's ruling OD-25.) The principle is that **a popup never asks for a decision that changes nothing**, and that friction is proportional to risk: this chat's mode takes one key, the persistent startup default one confirmation. Bare `/mode` opens **one list and no step rail**. Each row is a mode with its effect in a few words and, at the row's end and never cut, the state words `this chat` (the mode in force) and `startup` (the saved startup default), both on one row when both are true. The list opens on the mode in force, and the highlighted mode's whole effect is stated under it **before** any key is pressed (amber for `accept-edits` and `auto`, which approve without a card, and led by `! ` where colour is off). The keys follow the row:
+([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §3 and its 2026-11-27 notes, the maintainer's ruling OD-25.) The principle is that **a popup never asks for a decision that changes nothing**, and that friction is proportional to risk: changing this chat's mode takes one key when no risk review is due. Saving a startup default requires a separate confirmation. Bare `/mode` opens **one list and no step rail**. Each row is a mode with its effect in a few words and, at the row's end and never cut, the state words `this chat` (the mode in force) and `startup` (the saved startup default), both on one row when both are true. The list opens on the mode in force, and the highlighted mode's whole effect is stated under it **before** any key is pressed (amber for `accept-edits` and `auto`, which approve without a card, and led by `! ` where colour is off). The table assumes a current Auto risk acceptance.
 
 | Highlighted | `Enter` | `[s]` | Legend |
 | --- | --- | --- | --- |
-| a mode other than this chat's | uses it in this chat now: the popup closes and one notification states the mode and, for `accept-edits` and `auto`, its one-line effect (a widening leaves its content-free session note and is refused when that note cannot be written; `auto` applies in this one key, which is why its effect is read first) | saves it as the startup default | `↑/↓ select · Enter use in this chat · [s] startup · Esc close` |
-| this chat's mode | `keep`: the popup closes, nothing changes and the one-line mode notification is said | saves it as the startup default | `↑/↓ select · Enter keep · [s] startup default · Esc close` |
-| the startup default | as above | absent | `↑/↓ select · Enter use in this chat · Esc close` (or `Enter keep`) |
+| a different mode | applies it to this chat, closes the popup and reports the effect. Widening requires a successful content-free session note. | saves it as the startup default | `↑/↓ select · Enter use in chat · [s] save startup · Esc close` |
+| this chat's mode | closes with a notification and keeps the mode | saves it as the startup default | `↑/↓ select · Enter keep · [s] save startup · Esc close` |
+| the startup default | as above | absent | `↑/↓ select · Enter use in chat · Esc close` (or `Enter keep`) |
 
-`[s]` is written `[s] startup default` where the whole legend fits and `[s] startup` where it does not; the `Enter` verb and `Esc close` never drop, and `↑/↓ select` goes first when the row is short. `[s]` opens the **only second screen**: the confirmation of the persistent write, the startup-default writer's own flow framed as `Mode · Confirm · Done` (the writer, its disclosure, `auto`'s extra admission and the `startup-writer-*` controls are unchanged). It states what is written (`Writes default_mode = <mode> for new chats.`), the file, whether saving rewrites it (`Saving rewrites the file: its comments and ordering are not kept.`) or creates it, for `auto` the risk sentence before the question and `New chats in a terminal then start in auto mode.` (unless a project or workspace setting overrides it, which the card then names), and `This chat stays in <mode> mode.` It is answered by `Ctrl+Y` (`Save it`) and by nothing else: `Ctrl+N`, `Ctrl+C` and every other key save nothing, the lockout runs from the card's appearance so a held key never confirms, and `Esc` steps back to the list on the mode **in force** (never on the mode that was being saved). A write ends in a persistent *Done* step that names the file and closes with `Enter` or `Esc`; a declined or refused save is one notification. The *Apply to* screen and its "New chats" choice are gone: "startup default" is the one word. A typed argument (`/mode plan`) applies directly, as before. The same rule closes a step in which nothing changed: `/models` with `Already on <model>.` (or, for the default of new chats, `Already the default: <model>`), and `/effort` on the tier in force with `Already at reasoning effort <tier>.` The Home's variant of the list is [home.md](home.md#mode-on-the-bare-home-mvp-11-unit-8-2026-11-27)'s.
+Before the required Auto acceptance, `Enter review risks` opens the risk review. If saving Auto is available, its legend reads `[s] review startup risks` or `[s] startup risks`.
+
+`[s]` is written `[s] save startup` where the whole legend fits and `[s] startup` where it does not; the `Enter` verb and `Esc close` never drop, and `↑/↓ select` goes first when the row is short. `[s]` leads to confirmation of the persistent write through the startup-default writer's own flow framed as `Mode · Confirm · Done` (the writer, its disclosure, `auto`'s extra admission and the `startup-writer-*` controls are unchanged). It states what is written (`Writes default_mode = <mode> for new chats.`), the file, whether saving rewrites it (`Saving rewrites the file: its comments and ordering are not kept.`) or creates it, for `auto` the risk sentence before the question and `New chats in a terminal then start in auto mode.` (unless a project or workspace setting overrides it, which the card then names), and `This chat stays in <mode> mode.` It is answered by `Ctrl+Y` (`Save it`) and by nothing else: `Ctrl+N`, `Ctrl+C` and every other key save nothing, the lockout runs from the card's appearance so a held key never confirms, and `Esc` steps back to the list on the mode **in force** (never on the mode that was being saved). A write ends in a persistent *Done* step that names the file and closes with `Enter` or `Esc`; a declined or refused save is one notification. The *Apply to* screen and its "New chats" choice are gone: "startup default" is the one word. A typed argument (`/mode plan`) applies directly, as before. The same rule closes a step in which nothing changed: `/models` with `Already on <model>.` (or, for the default of new chats, `Already the default: <model>`), and `/effort` on the tier in force with `Already at reasoning effort <tier>.` The Home's variant of the list is [home.md](home.md#mode-on-the-bare-home-mvp-11-unit-8-2026-11-27)'s.
 
 **The Auto `Risks` step.** Selecting `auto` in `/mode`, or typing `/mode auto`,
 opens the disclosure when the current version needs acceptance. Read through
@@ -520,9 +687,9 @@ skips Auto until the current acceptance is on record. [Acceptance flow](command-
 ([ADR-0134](../../decisions/0134-the-full-view-and-the-tool-details-are-one-readable-inspection-screen.md), drawn as the **inspection popup** by [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §7, MVP-11 unit 8.)
 `[v]` on the card and Enter on a `/details` call open **one** page, in **one popup that belongs to the sheet**. The card, its answer keys and its guard are unchanged.
 
-- **The approval popup.** A large box, `columns − 2` wide and `rows − 1` tall (78 × 23 at 80×24), whose top edge names the page on the left (`Full diff` or `Full view`) and where it came from on the right (`from the approval`), and whose bottom edge closes it; the page is drawn across its whole width and has **12 body rows at 80×24** (the target row and the message row of ADR-0134 stay, so the 14 the ADR hoped for are out of reach). It is drawn **in the flow, in the body's place** (the chat is hidden while it is open), in the alternate screen and inline alike, so nothing can be drawn over it. The approval is **not suspended**: it stays pending underneath with its guards running from their existing origins, its answer keys are inactive while the popup holds the keyboard, and an answer can only be given from the popup's own answer rows, on the popup's own acknowledged frame. One geometry function feeds the frame, the page, the required target, the identity and the copy, and the measured-frame acknowledgement measures the popup's **content**: one wrapped row can use the spare row and is drawn whole; any overflow beyond the measured frame is refused, and Allow stays locked.
+- **The approval popup.** A large box, `min(columns − 2, 132)` wide and `rows − 1` tall (78 × 23 at 80×24), whose top edge names the page on the left (`Full diff` or `Full view`) and where it came from on the right (`from the approval`), and whose bottom edge closes it; the page is drawn across its whole width and has **12 body rows at 80×24** (the target row and the message row of ADR-0134 stay, so the 14 the ADR hoped for are out of reach). It is drawn **in the flow, in the body's place** (the chat is hidden while it is open), in the alternate screen and inline alike, so nothing can be drawn over it. The approval is **not suspended**: it stays pending underneath with its guards running from their existing origins, its answer keys are inactive while the popup holds the keyboard, and an answer can only be given from the popup's own answer rows, on the popup's own acknowledged frame. One geometry function feeds the frame, the page, the required target, the identity and the copy, and the measured-frame acknowledgement measures the popup's **content**: one wrapped row can use the spare row and is drawn whole; any overflow beyond the measured frame is refused, and Allow stays locked.
 
-- **Read-only tool details.** In the alternate screen, the call list and its detail pages open as an opaque, centred popup over the conversation. The background is dimmed with colour on; the chat retains its scroll position and cannot receive input while the popup is open. In the inline renderer, inspection replaces the live region because terminal scrollback cannot be overlaid. A newly arrived decision card takes precedence over inspection. Clicking a retained call in an expanded transcript group opens that call directly. The retained result summary is shown before preview fields when it fits the same inspection limits; missing or evicted previews stay unavailable and are never reconstructed. The call list and detail pages prefer at most 110 columns (details grow within the terminal when a complete tool identity needs more room) and keep the original page budget at 80×24, leaving up to six rows of the live screen outside the maximum-height frame on larger terminals; a short complete detail page fits its content and is centred in the alternate screen instead of padding an almost empty terminal. Long details keep the paged inspection surface, including wheel and keyboard scroll, search, masking and masked page copy. `Esc` returns from a directly opened call to the same chat (from its search field it first closes search); `b` opens the full call list. A call selected through `/details` still returns to that list. Approval pages and their acknowledgement are unchanged.
+- **Read-only tool details.** The box normally uses up to 110 columns and can grow to 132 to show an identifier. At 80×24 it uses 78×23. In the alternate screen, the call list and its detail pages open as an opaque, centred popup over the conversation. The background is dimmed with colour on; the chat retains its scroll position and cannot receive input while the popup is open. In the inline renderer, inspection replaces the live region because terminal scrollback cannot be overlaid. A newly arrived decision card takes precedence over inspection. Clicking a retained call in an expanded transcript group opens that call directly. The retained result summary is shown before preview fields when it fits the same inspection limits; missing or evicted previews stay unavailable and are never reconstructed. The call list and detail pages prefer at most 110 columns (details grow within the terminal when a complete tool identity needs more room) and keep the original page budget at 80×24, leaving up to six rows of the live screen outside the maximum-height frame on larger terminals; a short complete detail page fits its content and is centred in the alternate screen instead of padding an almost empty terminal. Long details keep the paged inspection surface, including wheel and keyboard scroll, search, masking and masked page copy. `Esc` returns from a directly opened call to the same chat (from its search field it first closes search); `b` opens the full call list. A call selected through `/details` still returns to that list. Approval pages and their acknowledgement are unchanged.
 
 - **Listing.** One row per unchanged line, in the card's format (a gutter number, `+`/`-`, dim context, colour where on); a call's
   fields read as a name with its value indented below. The second copy of an unchanged line (`=before N`) is listed only when a
@@ -534,7 +701,7 @@ skips Auto until the current acceptance is on record. [Acceptance flow](command-
   change of convention), the body, a status rule (`64% · changed lines off this page: 2 above, 4 below`, plus `masked values
   revealed (view only)` and `Unicode code points` while on), a message row (always one row, blank when empty) and a search row while the search box is open, the navigation legend
   (`[key] words`, keys coloured; only keys that do something; movement and inspection on their own rows), the answer rows (the card's
-  grants row, and a second row with `[Ctrl+N] Deny · [b] back to the card · [Ctrl+C] stops the turn · Esc back`) and one closing note: the protected-path sentence on an approval,
+  grants row, and a second row with `[Ctrl+N] Deny · [Ctrl+C] stops the turn · Esc back`) and one closing note: the protected-path sentence on an approval,
   `[b] back to the list · viewing never executes a tool · Esc back` on details. One row stays empty.
 - **Keys** (none answers anything; one that acts is not typing evidence): `↑`/`↓` or `k`/`j` one listed line · `PgUp`/`PgDn` or
   `Space` a page (a page cut inside a long line continues there) · `Home`/`End` · `Tab`/`Shift+Tab` the next/previous change (a
@@ -651,8 +818,8 @@ Join within the same turn by engine call id, never name or adjacency. Do not
 restore tool-call preambles, arguments, targets, diffs, result bodies or reasoning.
 Live diff statistics are also absent after restore; only the retained safe
 structural facts supply the group, with missing outcomes shown as unknown.
-Retain at most 16 structural call summaries per turn, displayed as a collapsed
-group of at most four logical rows with explicit omitted-call counts. Treat
+Retain at most 16 structural call summaries per turn, with explicit omitted-call
+counts. The [tool grouping rules](#selection-copy-and-the-documents) apply to retained outcomes. Treat
 that bounded group and its user/final assistant as one restore unit; reserve
 its rows inside the existing 500/full-screen or 200/inline logical-entry budget
 before admitting an older unit. A tool-heavy latest completed turn must still
@@ -703,7 +870,30 @@ a separate unattended decision. One-shot exclusions continue to apply.
 permits only [host-owned interactive Web research](#interactive-web-access)
 in Plan. Registered tools retain their independent controls.
 
-**Governed classes** (what the floor gates): a write (`fsWrite`), any egress (`http_request` / `web_search` / `mcp_call` / a discovered MCP tool), an `os` action (`read_clipboard` — an un-jailed read of ambient, secret-bearing OS state — and `notify`), and a `run_command` with a model-chosen command. File reads and the typed `git_inspect` and legacy `git_status` require no approval. **Protected paths** (`.git/`, `.relavium/`, `.ssh/`, shell-startup files) are refused in **every** mode including `auto`; only the ancestor `.relavium` component of an exact [host-issued scratch descriptor](../shared-core/built-in-tools.md#host-issued-scratch) has a contextual exemption, with nested floors retained. No mode escapes the `fs` jail / scope tier. An **`Esc`** mid-turn aborts the in-flight turn but **keeps the session alive** (distinct from `/cancel`): it settles one `session:turn_completed` (an `aborted` stop-reason), and returns to idle; a turn the provider had already accepted (returned content) is kept as an interrupted turn ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) and an Esc before the provider returned anything rolls back the pending message (the full list of rolled-back turns is in the session spec). The once/always memory is **in-memory** and per-session — a `chat-resume` re-prompts. The one-shot `relavium agent run` (non-interactive) runs `ask` (governed actions denied — no approver). On the interactive surface a host tool EXECUTION failure to an **idempotent read** (e.g. a file-not-found `read_file` — the #1 cause is launching `chat` from a directory that does not contain the path) is **fed back to the model** so it can adapt / explain rather than ending the turn (`recoverToolFailures`, scoped via `ToolExecutionError.recoverable`); a **governed / side-effecting** failure stays fail-fast. A command timeout, a failed command start and a write refused from the path text as a credential file return to the model in every mode. [Tool failure behavior](command-permissions.md#what-no-longer-ends-a-turn). When a turn does die on `tool_failed`, its one-line summary shows a **static, secret-free hint** ("a path may be outside this session's workspace, or the target was unavailable") — never the raw error message (which may carry model / MCP context).
+**Governed classes** (what the floor gates): a write (`fsWrite`), any egress (`http_request` / `web_search` / `mcp_call` / a discovered MCP tool), an `os` action (`read_clipboard` — an un-jailed read of ambient, secret-bearing OS state — and `notify`), and a `run_command` with a model-chosen command. File reads and the typed `git_inspect` and legacy `git_status` require no approval. **Protected paths** (`.git/`, `.relavium/`, `.ssh/`, shell-startup files) are refused in **every** mode including `auto`; only the ancestor `.relavium` component of an exact [host-issued scratch descriptor](../shared-core/built-in-tools.md#host-issued-scratch) has a contextual exemption, with nested floors retained. No mode escapes the `fs` jail / scope tier. An **`Esc`** mid-turn aborts the in-flight turn but **keeps the session alive** (distinct from `/cancel`): it settles one `session:turn_completed` (an `aborted` stop-reason), and returns to idle; a turn the provider had already accepted (returned content) is kept as an interrupted turn ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) and an Esc before the provider returned anything rolls back the pending message (the full list of rolled-back turns is in the session spec). The once/always memory is **in-memory** and per-session — a `chat-resume` re-prompts. The one-shot `relavium agent run` (non-interactive) runs `ask` (governed actions denied — no approver). On the interactive surface a host tool EXECUTION failure to an **idempotent read** (e.g. a file-not-found `read_file` — the #1 cause is launching `chat` from a directory that does not contain the path) is **fed back to the model** so it can adapt / explain rather than ending the turn (`recoverToolFailures`, scoped via `ToolExecutionError.recoverable`); a **governed / side-effecting** failure stays fail-fast. A command timeout, a failed command start and a write refused from the path text as a credential file return to the model in every mode. [Tool failure behavior](command-permissions.md#what-no-longer-ends-a-turn). On a stop, the live summary uses [engine observations](../contracts/sse-event-schema.md#session-event-namespace) to distinguish a correction limit, a refused write, a completed write and an uncertain outcome. Check affected files before continuing. Older records may lack these observations. The CLI never guesses a workspace problem or echoes the raw `tool_failed` message.
+
+### Inspect a stopped turn
+
+In either interactive chat, open `/details`, select **Stopped turn** and press
+Enter. Esc returns to the same entry. The first lines explain any known
+file outcome and what to check before continuing. Below them, the chat
+lists the previous save state, the interrupted request, its tool records
+and the memory policy at the stop. Check individual worker deliveries in
+`/activity`.
+
+**Saved through the stop** requires both an interruption marker and a
+matching acknowledgement from the conversation writer. A visible reply,
+a worker record or a token count cannot supply that acknowledgement.
+The unfinished answer stays out of saved history. **Save unconfirmed**
+means the writer could not confirm this exchange. **History unavailable**
+means the view lacks the writer's history state.
+
+The call counts use the terminal records when present. Otherwise only the
+recent live calls are available. The details show the mode at the start of
+the turn, recorded time and usage when available. They describe what may
+qualify for a later message. Memory selection, trimming and summaries can
+change what reaches a model. Resuming a saved chat restores the interruption
+marker without recovering live previews or a fresh file observation.
 
 ## Context compaction (2.5.F, [ADR-0062](../../decisions/0062-context-compaction-and-cli-history-commands.md) · [ADR-0081](../../decisions/0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md))
 
@@ -728,7 +918,7 @@ model reseat. A policy refusal is shown before any progress indicator or `/trim`
   never trims. Ordinary after-turn summarization failure may use the configured
   deterministic fallback. The [engine contract](../contracts/agent-session-spec.md#measured-compaction-and-one-shot-recovery)
   owns threshold measurement, bounded passes, accounting and failure outcomes.
-  Last-turn input usage on the status line (`ctx 18% used`) is observability, not this trigger.
+  Last-turn input usage on the status line (`Window used 18%`) is observability, not this trigger.
 
 ### Where the summary goes, and why it is not an instruction
 
@@ -797,7 +987,7 @@ never use a guessed window. The [engine contract](../contracts/agent-session-spe
 owns measurement, four-pass atomic installation, one-shot recovery and idle/active budget outcomes.
 A budget refusal preserves history and recommends no automatic trim.
 
-The status line's fullness indicator (`ctx <p>% used`) remains last-turn input usage divided by the bound provider's
+The status line's fullness indicator (`Window used <p>%`) remains last-turn input usage divided by the bound provider's
 authoritative window. It is observability, not the automatic trigger. The host clears its denominator
 for unknown/custom endpoints even when a model id matches the catalog, including resume and model
 reseat. No soft input bound is displayed as model capacity, and no fullness appears before a turn.
@@ -809,19 +999,22 @@ The TTY prompt is a first-class line editor. All of these are **interactive-only
 | Key | Effect |
 |-----|--------|
 | `Shift+Enter` / `Ctrl+J` | Insert a newline (the latter works on legacy terminals); `Enter` sends. |
-| `↑` / `↓` | Recall the previous / next submitted line (at the top/bottom edge of a multi-line buffer); mid-buffer they move the cursor by line. History is per-session (not persisted; a `chat-resume` starts fresh). |
-| `Ctrl+R` | Reverse-incremental search of the session history — type to match, `Ctrl+R` steps older, `Enter` accepts, `Esc` cancels. |
+| `↑` / `↓` | Recall the previous or next submission at the top or bottom of the editor. Inside a multi-line draft, move by line. Recall stays in memory. Home can recall submissions from earlier chats in this process. Resuming a saved chat starts with empty recall. |
+| `Ctrl+R` | Search earlier submissions. Type to match and press `Ctrl+R` for an older match. `Enter` puts the match in the editor or returns to the draft if nothing matched. `Esc` cancels. Release Enter before sending. |
 | `Ctrl+T` | Toggle the collapsible **reasoning ("thinking") panel** (**2.5.H**; same as `/thinking`) — works mid-turn, so you can expand the model's thinking while it streams. |
 | `Ctrl+A`/`Ctrl+E`, `Ctrl+←`/`Ctrl+→`, `Ctrl+W`, `Ctrl+U`/`Ctrl+K` | readline cursor / word / line motions + kills (word-back, to-line-start, to-line-end). |
 | `Backspace` / `Delete` | erase the char **before** the cursor. (ink 7 reports the physical Backspace as `key.backspace` and the forward-Delete key as `key.delete`; both fold to a backward delete.) |
 
+**When recall starts.** If you stop the first Home message while the opening notice or skill list is loading, the draft stays out of recall. Once Home hands the line to chat, you can recall it even if you stop before the model request starts. A line in recall does not prove it reached the provider.
+
 **Modern composer input.** Enter sends; **Shift+Enter** inserts a newline when the terminal reports the modifier. Both interactive Ink hosts request the optional enhanced keyboard mode and restore it on teardown or suspension. **Ctrl+J** remains a universal newline fallback. A legacy terminal that sends the same carriage-return byte for both keys cannot distinguish them; see [terminal keyboard compatibility](accessibility.md#terminal-keyboard-compatibility). Two quick, separately typed spaces (within 500 ms) at the end of an ordinary prose line become a period followed by a space. Recognized path and filename forms, explicit slash/shell commands, common technical leads (including SQL keywords in uppercase or lowercase, and `make`), indented or fenced code, punctuation endings, mid-draft edits and bracketed pastes are left literal. The technical-lead and filename heuristics are not exhaustive. When exact double spaces are wanted (including Markdown trailing spaces), pause before the second space or paste them.
 
-**Bracketed paste.** A multi-line paste is received on **ink 7's native `usePaste` channel** (2.6.F, [ADR-0068](../../decisions/0068-full-screen-tui-renderer-ink7-harness.md)) and appended to the compose buffer as **one block** (embedded newlines kept, CRLF/CR → LF), so it never submits early. A paste is **dropped** while a turn / `!`-shell / submit is in flight or any keyboard-owning overlay/submode is open, and — the fail-closed floor ([ADR-0057](../../decisions/0057-cli-chat-modes-and-per-tool-approval.md)) — while a **per-tool approval is pending**, so a pasted approval token can never answer it (paste never reaches the approval key reducer). The gate is the shared `pasteIsEditable` predicate the [Home](home.md) also uses, so the two surfaces can never diverge.
+**Bracketed paste.** The composer inserts a paste as one block at the cursor and
+normalizes line endings. It accepts [type-ahead](#7-type-ahead-queue-messages-while-a-turn-runs)
+during work when it owns the keyboard. A popup or question can take paste in its own
+text field. Pasting never submits a message or grants an approval.
 
-Unit 7's accepted design lets the composer take a paste during work when it owns the keyboard and records every paste before routing in both chat hosts. [Type-ahead](#7-type-ahead-queue-messages-while-a-turn-runs)
-
-Both data-moving affordances use a **pending-attachment (chip) model** (ADR-0061, refined in PR #64): instead of splicing framed bytes into the editor, `@`/`!` content is queued as a compact **chip** shown in a bar above the prompt, and expanded into the shared **UNTRUSTED, nonce-fenced** frame **only at submit** — so the model receives byte-identical framed context while your prompt stays clean. **`Esc` at an idle prompt discards all pending chips.**
+Both data-moving affordances use a **pending-attachment (chip) model** (ADR-0061, refined in PR #64): instead of splicing framed bytes into the editor, `@`/`!` content is queued as a compact **chip** shown in a bar above the prompt, and expanded into the shared **UNTRUSTED, nonce-fenced** frame **only at submit** — so the model receives byte-identical framed context while your prompt stays clean. **`Esc` at an idle prompt with chips opens a [review of the draft and its attachments](#the-interrupt-keymap--mvp-4-adr-0115).**
 
 **`@`-mention (file-context).** Typing `@` at a word boundary opens a **dir-navigable completion** overlay — arrow/type to filter, `Enter`/`Tab` to descend a directory or accept a file, `..` (or backspace past the filter) to ascend, `Esc` to cancel (restoring the literal keystrokes). Accepting a file inserts a compact **`@path` marker** at the cursor and queues the file as a chip; at submit the file expands into **UNTRUSTED, user-position context** (nonce-fenced `<file>` framing, byte+line bounded so a large file can't freeze the editor) **only if its `@path` marker is still present** — deleting the marker drops the file. That is one rule, applied after every edit of the draft on both surfaces (the Home's prompts, which draw no chip bar, and the chat): a file stays only while its `@path` marker is a whitespace-bounded token of the draft, so an attachment whose marker was deleted, cleared or replaced is gone for good and a marker typed later is plain text. A held `Enter` that chose a file never sends the message: an `Enter` that would send within 2 s of a pick is ignored and restarts that window, unless another key or a paste came first. The read goes through the **same** `FsCapability` the session's tools use — the workspace **jail**, the sensitive-read **confidentiality floor** (`.ssh` / `.env` / `.aws` / … are never listed nor read), the binary fail-close, and the size cap all apply; a user typing `@path` replaces the `confirmAction` prompt (a stronger consent signal), **never** the floor.
 
@@ -831,9 +1024,31 @@ Both data-moving affordances use a **pending-attachment (chip) model** (ADR-0061
 
 In interactive mode the REPL renders the assistant turn live: streaming token output, tool-call/tool-result lines, and a per-turn cost/duration summary — the same `agent:token` / `agent:reasoning` / `agent:tool_call` / `agent:tool_result` / `cost:updated` event shapes a workflow run renders, carried on the session envelope (see [sse-event-schema.md](../contracts/sse-event-schema.md#session-event-namespace)).
 
+The completed reply and its live `/copy` text show `token usage unconfirmed`
+when the provider omits usage. For an incomplete turn they distinguish
+partial counts from completed calls. A confirmed zero still displays as zero.
+Worker calls and later receipts affect the session totals in `/cost` without
+rewriting a completed reply.
+
+If the model finishes without text or tool activity, Home and standalone
+chat show a notice with the turn summary. The notice identifies an output
+limit or content filter when the provider reports one. Whitespace alone
+counts as empty. The notice stays in the live view and its `/copy` text.
+It creates no saved assistant message and triggers no retry. A tool-only
+turn keeps its tool rows.
+
 ### Reasoning & live-turn feedback (2.5.H)
 
-A reasoning model streams its "thinking" over the `agent:reasoning` event (EA6, host-emit — the `@relavium/llm` seam already carries the reasoning chunks). The REPL renders it as a **collapsible "thinking" panel** (default **collapsed** — a dim `✻ Reasoning · Ctrl+T show` header; **`/thinking`** or **`Ctrl+T`** expands it, works mid-turn). While a turn is in flight the busy line shows **live-turn feedback** — `Thinking… {elapsed}s · Esc to stop` (or `Working…` when there is no reasoning, or while a tool call is still executing) — a whole-second timer + the abort affordance, so a running turn never reads as a frozen spinner. When the bounded live buffer's head scrolls out (the answer or the reasoning) a leading **`…` elision marker** makes the drop **visible**, not silent (the durable session record via the persister keeps the full text — only the live terminal echo is bounded). The completed-turn summary attributes the tokens to the **producing model** (`via {model}`) when a within-turn failover committed a different model than the bound one. The redacted-reasoning case (a provider-withheld block) streams no `agent:reasoning` and shows no panel content (there is nothing to render).
+The reasoning panel starts collapsed. Press **Ctrl+T** during a turn or use
+`/thinking` to toggle it. Expanded reasoning uses the normal foreground. If a provider
+withholds reasoning, the panel has no content to show.
+
+Before the first answer text, the busy line shows `Thinking…` when reasoning is
+available and no tool is executing, or `Working…` otherwise. Inline and
+[reduced motion](accessibility.md#colour-shape-and-motion) keep the progress marker
+still. The stop key remains available during the turn. A shortened inline answer
+or reasoning panel marks omitted text. After a model failover the turn summary identifies
+the producing model with `via {model}`.
 
 ### Actionable error recovery (2.5.H)
 
@@ -844,6 +1059,7 @@ A classified **failed** turn is not a session terminal, so the REPL remains live
 - `provider_auth` — check the key or **unlock the OS keychain** if it locked mid-session, then resend.
 - **context overflow** — a classified `context_overflow` displays the fixed engine facts (attempted model/window and whether tools ran) with one policy-aware remedy in its summary, without a second static hint. The same remedy serves the legacy keyword heuristic on an unclassified/custom-endpoint `validation` message. Under [`memory`](../contracts/agent-yaml-spec.md#conversational-memory) `none`, it suggests a shorter message or larger model, never `/compact` or `/trim`; `window` permits `/trim` and a smaller `window_size` for a **new** session, never `/compact`; `summary` or omitted memory permits both history commands. If tools ran, it tells the user to check their effects before continuing because resending can repeat them.
 - **OpenAI tools and reasoning** — chat points to `/models` if the connection rejects the combination or the model requires another API for tools. Effort stays unchanged. See the [native API and catalog route](provider-and-model-management.md#model-picker-and-preferences).
+- After a tool has run, a generic `validation` stop suggests checking input limits and tool support in `/models`. Check earlier effects before repeating work. This hint does not establish which check failed.
 - `tool_failed` can indicate an unavailable path or MCP server, or exhausted tool corrections. If the last call was skipped at a [Web limit](#interactive-web-access), inspect completed calls in `/details`. Check for previous effects before repeating any action.
 - `tool_denied` — read the reported reason, check the session's permissions or safety requirements and consult the [denial guidance](#denial-guidance-design--adr-0127); `tool_unavailable` — a host/config gap (the capability arm isn't wired for the session): rephrase to avoid the tool, or wire it and start a fresh session.
 - `budget_exceeded` / `turn_limit` / `content_filter` / `internal` — each renders its own actionable one-liner. (`cancelled` settles as `aborted` with no error, and `sandbox_error` / `run_timeout` are WorkflowEngine-only, so none is chat-reachable and none carries a hint.)
@@ -968,7 +1184,7 @@ key table, results) is canonical in [built-in-tools.md](../shared-core/built-in-
   person's time, not the turn's: the clock in the rule says how long, and the turn's active time
   excludes the wait ([ADR-0129](../../decisions/0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md) §6).
 - **It opens in every mode**, `auto` and `plan` included; no mode answers a question, and there is **no timeout**.
-- **`Ctrl+C` at the card stops the turn** (and arms the interrupt keymap), as at an approval card; **`Esc` steps back one level**: with the own-answer field open it closes the field, the typed text discarded and the call still pending, and with no field open it stops the turn. `Ctrl+S` skips the call (no bare letter is a command — typing starts your own answer). A session-ending cancel (`/cancel`,
+- **`Ctrl+C` at the card stops the turn** (and arms the interrupt keymap), as at an approval card; **`Esc` steps back one level**: with the own-answer field open it closes the field, the typed text discarded and the call still pending, and on the Skip control it returns to the question. Elsewhere it stops the turn. `Ctrl+S` skips the call (no bare letter is a command — typing starts your own answer). A session-ending cancel (`/cancel`,
   a second `Ctrl+C` inside the window) ends the session as everywhere else.
 - **It appears only on a surface with a person at it**: the standalone chat and the Home wire the delegate; a plain, `--json` or
   one-shot surface wires none, and the model is then never offered the tool.
@@ -982,12 +1198,11 @@ key table, results) is canonical in [built-in-tools.md](../shared-core/built-in-
   later turn — live or after a resume — sees the question and the answer under the `ask_user` receipt
   ([built-in-tools.md](../shared-core/built-in-tools.md#ask-the-user--mvp-3d) owns the record, the session spec owns the request text). A
   resumed turn shows at most 16 such entries and counts the rest; each counts toward the restore budget.
-- **Several questions are tabs** (`←`/`→`, Tab / Shift+Tab) ending in a **Review** tab that lists every answer and sends them; one question has
-  neither. **Typing anywhere starts your own answer**; in a multi-select question `Enter` in the field *saves* the text and the question stays open
-  until the next `Enter` confirms it. The key table is in the [contract](../shared-core/built-in-tools.md#ask-the-user--mvp-3d).
-- **A paste goes into the own-answer field** — opening it if the list is showing (one line, cut nowhere: a paste that would pass 500 characters is
-  refused whole) — and is ignored on the Review tab; it never reaches the composer.
-  Unit 7 requires the own-answer field to be explicitly opened before pasting, and gates paste and answer keys by recent input and the question's acknowledged frame. [Type-ahead](#7-type-ahead-queue-messages-while-a-turn-runs)
+- **One question.** Enter or a valid digit sends a single choice immediately. With multiple selections, Space toggles the highlighted choice and Enter sends the group. Pick at least one choice or add text.
+- **Your own answer.** Type on the list or press Enter on the empty own-answer row. In a multi-select editor, Enter saves extra text and returns to the list. Once the text is saved, Enter on that row confirms the group. Press Backspace there to edit the text again. Clearing the field and pressing Enter removes the extra text. Esc cancels the edit. If a single character is too wide for the field, the card displays Unicode code points and keeps your original text.
+- **Several questions.** Confirming an answer continues to the next question. Use the arrows or Tab and Shift+Tab between questions. In Review, Enter goes to the first missing answer or sends the complete set. A digit returns to its question. Option numbers distinguish choices when a label could look like several choices or a typed answer. When the overview cannot show all the text, use Up and Down to read the full answers. These keys leave your answers unchanged.
+- **Skip without Ctrl+S.** Some terminals intercept that shortcut for flow control. On a single question or on Review, Tab focuses Skip. Read the new hint and press Enter to skip the whole set. Tab or Esc returns without skipping.
+- **Paste** inserts text into an explicitly opened field. The 500-character limit applies to the complete edit. Paste never submits, chooses a row or reaches the composer. [Input timing and ownership](#7-type-ahead-queue-messages-while-a-turn-runs)
 
 ## The interrupt keymap — MVP-4 ([ADR-0115](../../decisions/0115-one-interrupt-keymap-for-the-interactive-cli.md))
 
@@ -998,23 +1213,30 @@ One keymap applies to every raw-mode interactive surface: the standalone chat, t
 | An **approval review** is open, on any screen (card, full view, call list) or with its reason or search box open | **Reject the call**, *then* interrupt the turn, then arm | End the session |
 | An **`ask_user` question** card is open (own-answer field included) | Stop the turn (the call is recorded cancelled, [ADR-0132](../../decisions/0132-the-model-can-ask-the-user-a-structured-question.md) §5), then arm | End the session |
 | A **continue checkpoint** is open ([below](#the-continue-checkpoint--mvp-4-adr-0136)) | Answer "stop" (the engine ends the turn itself), then arm | End the session |
-| A turn is running, or a `!` command | Interrupt it — the same abort `Esc` performs — then arm; a running turn also shows `Interrupting · press Ctrl+C again to end the session`, so a turn that is slow to stop acknowledges the press | End the session |
-| Idle, **text in the prompt** | Clear the text (pending `@` and `!` chips stay; `Esc` at an idle prompt is what discards them); **nothing is armed**, so one stray press cannot discard a draft *and* arm an exit. A pending `@` mention read is dropped with the text | — |
-| Idle, empty prompt | Arm, and the hint line reads `Press Ctrl+C again to end the session` | End the session |
+| A turn is running, or a `!` command | Stop, pause waiting messages, keep the draft and arm exit. In the active turn composer, `Esc` instead lets eligible waiting messages continue after settlement. | End the session and lose unsent work |
+| Idle with a draft or attachments, including Home | Review the draft and its attachments. Waiting messages stay paused. | Keep the draft and close the review |
+| Idle with an empty prompt and paused messages | Review the whole waiting group. Use `Ctrl+X` then `q` to manage individual messages. | Keep the group and close the review |
+| Idle chat with nothing pending | Arm exit | End the session. A hosted chat returns to Home. |
 | A details view (`/details`, no approval pending) or any overlay (palette, picker, `@` mention, reverse search, confirmation) | Close it, as it always did; nothing is armed. A confirmation card treats `Ctrl+C` as cancel, never as confirm | — |
-| The chat has not finished activating (the standalone chat, before its first frame is acknowledged) | End the session at once: nothing is on screen yet that could be lost | — |
+| Standalone chat starting with no waiting messages | End the session at once | — |
+| Standalone chat returning from a model change with paused messages | Keep the group through startup. Once the chat is ready, press Ctrl+C to review it. | Repeated interrupts during startup keep the group. |
 | A model switch in Home after the picker closes | Editing and queue controls pause during the switch. Press `Esc` or `Ctrl+C` to cancel. During cleanup the hint shows **Cancelling** unless a second `Ctrl+C` can end the session. In that case it warns about returning to Home and counts any queued messages that would be lost. While the old chat is live, keep it and arm. If its writer is already closing, return to Home without arming. Resume the conversation there on its previous model with queued messages paused. | End the live session. A closing writer receives no further commands. |
-| The Home, loaded (a draft stays where it is while armed) | Arm; the hint reads `Press Ctrl+C again to exit` | Exit the Home (code 0); **a draft in the Home prompt is lost with the process** |
-| The Home, still loading | Exit at once: nothing is loaded and nothing can be lost | — |
+| Home with nothing pending | Arm exit | Exit with code 0, subject to the running workflow exit guard |
+| Home starting a chat | Leave immediately unless a hosted workflow still needs an exit decision. An unsent first message can be lost. | — |
 
 - **Arming expires.** Two seconds on a monotonic clock, and any other key — one a card swallows included — ends it earlier. `Ctrl+C`, a key, `Ctrl+C` is two first presses.
 
-Unit 7 adds the unarmed queue discard step and annotates the interrupt hint with the loss count. An armed second press retains priority. [Queue key table](surface-language.md#8-glyphs-and-keys)
-- **Leaving a chat from a draft takes three presses**, by design: the first clears the draft and arms nothing, the second (now an empty prompt) arms, the third inside the window ends the session, so one stray press can never discard a draft *and* arm an exit.
+**Discard review.** [ADR-0221](../../decisions/0221-protect-unsent-work-and-keep-decisions-in-context.md) refines the idle rows above. Read the destination and item counts. Use a fresh `Ctrl+Y` once the screen is visible and unlocked to discard that work. `Ctrl+N`, `Esc` and `Ctrl+C` keep it. Resizing or changing the work invalidates the choice. Interactive `/clear` always asks once, including when the prompt is empty. The same review covers any unsent work. `Enter` leaves the question open without choosing either action. With work at stake `/exit`, `/cancel` and switching to another chat can also open the review. The command itself does not count as a draft. A separate workflow exit decision can still be required.
+
+The chat accepts type-ahead during ordinary turns. Once a command begins closing or replacing a chat, the old composer stops accepting new edits, queued messages and paste. A model switch waits for an idle, empty prompt, including any pending command output. Send that work or review its discard first. A failed switch can leave [work held for recovery on Home](home.md).
+
+Release Enter before sending work retained by a search, command, picker, question or session change. Sending a separate message leaves a paused group waiting. To release it, press Enter again on an empty prompt. Reported key repeats never send or enqueue a prompt. Terminals that cannot distinguish repeats use a short quiet interval when work returns. This includes a selected file still being read when the popup closes. Typing a new character or pasting into the draft ends that interval. Erasing the last character retires any unfinished file selection for that draft. Partial edits and a turn stop keep it with the same draft. If another selected file arrives during a queued file check, review the updated draft and send again. A draft that Up temporarily put aside for Down belongs only to the current chat.
+
+The draft and waiting messages live in memory. An armed second interrupt and abrupt process termination can still lose them. See the [queue keys](surface-language.md#8-glyphs-and-keys).
 - **Ending a session works as `/cancel` does**: the in-flight work is aborted, the session is persisted and resumable, and the exit code is 4. In the Home, the chat returns to a freshly read Home.
 - **Reject first at an approval.** The pending call is settled as a **user rejection** synchronously, *before* the abort is signalled, so no abort, re-render or race can leave the decision open for another key to answer. The tool never runs and the call is recorded **rejected by the user** — never "cancelled, state unknown". `Esc` and `Ctrl+C` are matched before every answer chord and never approve: at the card they reject (the full view's `Esc` steps back instead, below); a bare letter answers nothing; the input guards gate affirmative answers only, so a rejection is never delayed.
 - **`Esc` steps back.** In the reason box and the full view's search box it closes the box (the typed text discarded, the call still pending); in the question card's own-answer field it closes the field; on an approval's full view it returns to the card (the call still pending, nothing answered, no visible frame needed; [ADR-0137](../../decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md) §4); with nothing left to close it stops the turn (an approval is rejected first). On `/details` it steps back from a call to the list and closes the list; a popup or other overlay closes at its first step. `Ctrl+C` inside a box is not "step back": it stops, as everywhere.
-- **`Ctrl+D`** on an empty prompt exits the Home at once, except while a hosted workflow run executes (or is cancelling): then it opens the exit guard instead, as the second `Ctrl+C` on the landing does ([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) §3, [home.md](home.md)).
+- **`Ctrl+D`** on the empty Home prompt requests exit. Home first asks about any work held for recovery. A hosted workflow that is preparing, executing or cancelling requires a separate exit decision ([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) §3, [home.md](home.md)).
 
 **Signals are not keystrokes.** A SIGINT from outside the process (`kill -INT`, or a terminal's `Ctrl-C` while raw mode is off) keeps its process-control meaning: the first one ends a chat session cooperatively (abort, persist, exit 4) and a second force-exits. That includes the plain and `--json` drivers, where the first SIGINT **reaches the turn in flight** — pinned by a test in `commands/chat.test.ts` — and not only the reader. A SIGINT during a `/scrollback` or `/edit` hatch is still dropped (raw mode is off there, so a keyboard `Ctrl-C` is a real SIGINT). The exit `4` is a standalone chat's (and the plain and `--json` drivers'); the **Home** (the invocation-backed host that owns the terminal and hosts the in-Home chat) takes an external SIGINT through its own signal lifecycle and ends with `130`, the chat's `4` being consumed by the Home's mode loop ([home.md](home.md#signal-lifecycle--exit-codes), [commands.md](commands.md#exit-codes)). On a Windows console raw mode may deliver `Ctrl-C` as a signal instead of a key; the manual recipe is [windows-interrupt-evidence.md](../../runbooks/windows-interrupt-evidence.md).
 
@@ -1116,9 +1338,36 @@ Send another message only if you need more research. Changing
 permissions or switching to Auto does not increase these
 [allowances](command-permissions.md#interactive-network-actions).
 
+**Permission store changed** means the previous local permissions
+cannot be verified against this file. No search has been sent.
+Open `/settings web` and press `s`. Choose **Without an account**,
+**With my search key** or **Turn off search**. Read the review, press
+Enter and confirm with Ctrl+Y. For paid search, **Save key** creates a
+[separate account](provider-and-model-management.md#search-accounts).
+Choose **Use in this project** and confirm separately before using it.
+
+The [recovery journal](../shared-core/database-schema.md#mcp-authority-store--mvp-9)
+leaves the earlier file and keys intact. Previous accounts, page reads
+and attached MCP tools remain unavailable during the mismatch. If a chat
+needs a refresh, use **Refresh tools** or open a new built-in chat and
+ask again. The CLI never replays the previous message.
+
+When Search returns an error, the model can still answer from earlier
+results and state any gaps. A later call marked **skipped** was never
+sent. Search stays closed for this turn. Commands and attached tools
+may pause to prevent switching routes. Use `/details` to check the
+failed request. A service error alone does not establish a rate limit.
+
 If a configured tool cannot send, check your connection and
 `/permissions`. The chat stays open. Review any uncertain outcome
 before repeating the request.
+
+A row such as `web_search ✓ completed` means
+the search service returned readable text. The host cannot infer a
+result count from that text. The search itself opened no pages.
+A separate page read can follow. A personal-key search distinguishes
+results from an empty list and an unreadable response. Its row retains
+the send status and any warning about possible credits.
 
 Open `/details` on a completed call. **Sources for this turn** distinguishes
 a hit or server excerpt, an attempted page, a read and a truncated
@@ -1217,7 +1466,32 @@ A completed write can persist even when the model could not answer.
 
 ## Tool availability
 
-A chat session uses the **same** built-in `ToolRegistry` as a workflow agent ([built-in-tools.md](../shared-core/built-in-tools.md)): the same tools, the same filesystem **scope tiers**, and the same mandatory guardrails (`run_command` runs only a command the `allowedCommands` allowlist admits where no one can answer — empty/absent ⇒ disabled there — and in an interactive chat a command outside it is a card the person answers (or, in `plan`, a refusal), [ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md); `git_commit` behind approval). Under [ADR-0029](../../decisions/0029-tool-policy-hardening.md), session policy can only narrow the runtime grants. A `secret`-typed value never enters a prompt or tool text. The same SSRF policy applies to `http_request` and MCP in chat and workflows.
+A chat uses the [built-in registry](../shared-core/built-in-tools.md) with the
+agent's grants, filesystem scope and [mode rules](command-permissions.md).
+Plan omits commands. Ask can request a decision. Accept Edits and Auto have
+their own limits. A scripted command needs an applicable allowlist entry.
+The session policy can narrow a grant. The host still applies its network and
+credential restrictions.
+
+### Choosing between a command and a server
+
+In an interactive built-in chat the model sees the direct-command preference
+when it can use both `run_command` and an attached MCP tool. It applies to
+equivalent work unless you chose a route. Dedicated file, Git, workflow and Web
+tools retain their scope. A command contacting a service sends data outside
+your machine. Check the account, destination and arguments. A program on the
+path does not establish access.
+
+Under [ADR-0247](../../decisions/0247-keep-refused-or-uncertain-actions-from-switching-tools.md),
+a refusal or an uncertain outcome can pause commands and attached tools
+together, including later calls in the same reply. A nonzero exit can trigger
+this pause even for an unrelated follow-up. A refused Web request also
+prevents switching to either route. Check what happened before giving a
+new instruction. A deliberate send of a waiting instruction counts. Automatic
+delivery, a file alone and a change of model leave the pause in place.
+The next instruction still goes through ordinary review. When you attach a
+worker report, add a new instruction. The report and other attachments
+cannot stand in for your own words.
 
 The `[chat]` block of [config-spec.md](../contracts/config-spec.md)
 sets the base tool surface, filesystem tier and command allowlist.
@@ -1384,14 +1658,38 @@ The first successful new-chat exchange can offer a transient `/export` tip
 only when the queue is empty. Turn it off in `/settings terminal` (Workflow
 export hint). It is a notification, not a transcript message.
 
+## Review and use a worker result
+
+Open `/activity` and choose **Agents**. Inspect a worker to see its
+assignment, parent, progress and result. The operator can follow a
+branch, fold or expand it and move between pages. Inspect a stop
+request before confirming. The review names the revision and how
+many active descendants would also stop. A changed branch requires
+another review.
+
+For a completed direct worker, choose **Use result in next message**
+when available. Review the exact excerpt, clipping, destination and
+delivery status. Read through the last page and confirm the attachment.
+Your draft stays in the composer. Press Ctrl+O to remove the last
+report. Type your own instruction and send when ready. Attaching a
+report starts no work. The message uses Plan if you are in Plan and
+at most Ask otherwise. Changes to the recipient, worker revision or
+session can make an attachment unavailable.
+
+**Earlier in this session** can offer **Read recorded result** or a
+summary. The journal cannot attach a report or restart its worker.
+See [how delivery works](../contracts/delegation-io.md#delivery-to-the-parent).
+
 ## Hosted workflow activity in chat
 
-The Home-hosted chat's `/activity` popup is the chat's **work sheet**: two tabs,
+The Home-hosted chat's `/activity` popup shows work on two main tabs,
 **Agents** for the delegated workers this chat started and **Workflows** for its
 inline runs and the workflow already owned by the Home
 ([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)).
-Open it by typing the word, using the palette's Inspect group, or pressing
-`Down` on an empty composer when this chat has work. It also opens **while a
+Both Home and standalone chat add an [Offline tab](offline-tools.md#review-and-recovery)
+for this chat host's recent private jobs, package transfers and file reviews.
+Type `/activity` or use the palette's Inspect group. With a live worker or
+workflow in the dock you can also press `Down` on an empty composer. It also opens **while a
 turn runs** as an inspection; only the saved-workflow watch/stop action waits
 for the turn to end. Worker and inline stop requests are operator actions and
 remain available. Every other refusal — a card, a sheet, an armed step, another
@@ -1399,12 +1697,14 @@ popup — still applies. In the alternate screen it is a **bottom
 sheet**: the same frame, its standard sheet width, anchored one row above the
 Home's status row, so the conversation stays visible above it; the inline
 renderer keeps its replacing block. `←/→` switch tabs, `↑/↓` select, `Enter`
-opens the selected item, `[r]` refreshes the live lists and `[s]` stops a live
-worker, inline run or hosted leg. Its saved-workflow watch/stop actions keep
-the turn-in-flight check, so a saved stop or watch is not started from a view
-opened during a running turn; worker and inline stop requests remain available. The Workflows tab names the current run or the last settled leg; it is
-not the full history browser. A launch still uses the normal reviewed
-definition, inputs and separate run confirmation.
+opens the selected item and `[r]` refreshes the live lists. Press `[s]` to
+review stopping a live worker or a saved run, or to stop an inline run.
+On any tab, press Up on the first selectable row to return to chat
+once you reach the first page. The Workflows tab names the current run
+or the last settled leg. Find older saved runs in Home. A launch still
+uses the normal reviewed definition, inputs and separate run confirmation.
+An inline run opens its generated definition, node status and bounded
+output. Check recorded spend after the run settles.
 
 - **Watch workflow** opens the existing durable progress view. Escape closes
   the view without stopping the run; the chat can continue. Progress uses
@@ -1423,14 +1723,25 @@ standalone chat has no independent Home run owner.
 
 ## Model-authored workflows in chat
 
+When a workflow asks for an unsupported effort, the model review marks
+that choice unavailable. An empty result with an effort filter suggests
+searching the visible choices again without the filter if effort is
+optional. Searching does not grant permission to send work.
+
 [ADR-0204](../../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md)
-adds two tools to an interactive chat that already wired delegation. They are
+governs authoring and execution in an interactive chat with delegation. These tools are
 absent on a delegated worker, a headless run and a workflow node. The tool
 descriptions point the model at the built-in `workflow-authoring` skill
 ([ADR-0205](../../decisions/0205-relavium-ships-a-product-owned-built-in-skill-library.md)),
 which carries the generated subset, a valid document and the common rejection
 causes before it writes.
 
+- In the chat's `/workflows`, choose **Share workflow names with this chat**.
+  The default selection is empty. Check the destination and the exact names.
+  Select up to 32 names, read the full selection and confirm. Withdraw all
+  names here even if the catalog cannot be read. New files stay unselected.
+  A new session, project or recipient requires a fresh selection. The Home
+  catalog remains an operator view. See [the read tool](../shared-core/built-in-tools.md#workflow-name-sharing).
 - `author_workflow { slug, yaml }` is a **reviewed write**. The model supplies
   strict YAML; the host parses it with the authoring parser, validates it as a
   generated workflow (read-only project tools only, no secrets, no MCP servers,
@@ -1440,6 +1751,14 @@ causes before it writes.
   is shown in every acting mode, including `auto`, and the publication declares
   the tier-3 native-write effect. A parse or policy refusal returns to the model
   and writes nothing. Plan mode hides and refuses the tool.
+  Review the steps, input names and types, requested tools, models and
+  assumptions. The card names the destination and any folders to create.
+  Press `v` for the full view, then use Page Down to read the numbered YAML.
+  The view shows the normalized file that would be written, including escaped
+  control characters. The original comments and formatting may change.
+  **Allow once** becomes available after all pages have appeared. Escape in
+  the full view returns to the card. If the destination changes, review a new
+  request. A save starts nothing. Open `/workflows` to inspect the saved file.
 - `run_workflow { yaml, inputs? }` validates the YAML as a generated workflow and
   **runs it inside the turn** on a `chat-read-only` host (fs read/list only; no
   write, command, egress or MCP). It returns the output nodes, a node summary,
@@ -1462,11 +1781,22 @@ causes before it writes.
   whether a cap exists, so the cap (when set) and a resume both see it. The
   person can stop the parent turn to cancel it.
 - `run_workflow { workflow }` instead takes a **catalog slug**, never a path. It
-  queues the request; after the turn the host opens the ordinary launch view,
+  accepts a name you supplied, a workflow just saved in this chat, or an
+  explicitly shared name. Unknown and unavailable requests get the same
+  refusal. The host checks the source and referenced definitions again
+  before launch. Review changes in `/workflows`. After a successful turn
+  the host opens the ordinary launch view for a queued request,
   which shows the saved workflow, asks for declared inputs and secret slots,
   and takes the normal confirmation. A chat without a launch view refuses the
   request. The tool result says the run is queued; the assistant must not say
   that saved workflow ran until the launch view has confirmed it.
+
+An inline failure can leave usable work. Open **Workflows** in `/activity`.
+Check the initiating task, its attempt and any known stop or delivery
+facts. A cancelled sibling can appear before the failed task settles.
+A skipped node received a graph decision. A node that never started can
+instead be waiting on a dependency when the run stops. Known charges
+and token counts remain visible even when the answer is empty.
 
 The confirmation rule is per form. The saved-slug form keeps the operator's
 launch confirmation; the inline form needs none because it writes nothing,
@@ -1480,6 +1810,104 @@ project file, no catalog entry and no durable run record beyond the parent
 session's ledger; its node summary and bounded output are inspectable in
 `/activity` while the chat lives.
 
+## Adaptive project reviews
+
+The [adaptive workflow](../shared-core/built-in-tools.md#adaptive-project-workflow)
+runs in the Home chat and standalone interactive chat. For example, ask “Run an adaptive project
+review. Inspect the repository, split the reviews by topic and combine
+the findings.” Ask for a preview to inspect a proposal without starting
+tasks. Planning itself can use the model and incur charges. Check which
+models receive the brief, project reads and other reviewers' evidence.
+
+Give a model and its role together, for example “Use Savant for reviews.”
+Write a team size separately. Check the proposed assignments before you
+accept. A requested head count guides the planner. It does not set a
+hard spending limit. Say “No synthesis” to exclude a separate final
+model call. Planning and review calls can still incur charges. If the
+proposal misses a constraint, decline it and restate the request.
+
+Compare candidate models without assigning work to all of them.
+A **Comparison only** entry contributes model facts. It receives no
+assignment in that role. Check the recipients separately. Withdrawing
+a contributing permission can also stop the review.
+A plan can ask you to confirm its read scope before discovery. Check
+the effort, the account for each role and the difference between a fresh
+assignment and one that carries prior instructions and answers. An
+approved final model receives all usable reviews, including optional ones.
+The workflow checks verified prices against its parent budget, including
+a positive chat warning threshold. A separate specialist limit does not
+apply to a workflow role. A request can return multiple reports while
+the review runs.
+
+Open `/activity` to inspect the live project. Pause new tasks to let
+in-flight requests finish. Only the operator can release this pause.
+Resume when ready, stop a branch or stop the whole review. A pause
+keeps the original deadline. If the final request finishes during
+the pause, resuming checks the inputs again before publishing the
+outcome. Stopping the initial scout, the sole follow-up or the final
+synthesis stops the whole review. Sent calls can still incur charges.
+Use **Guide** on a task to request a
+checkpoint or send direction. Read the destination and message before
+confirming. The planner receives the text at the next update. The named
+task can receive it on a future attempt. Sent requests stay unchanged. Review a proposed
+repair or named omissions before agreeing. Check the final coverage
+and unknown charges even if some branches succeeded. Check each attempt
+in Activity. A successful repair can follow a charged failure. Compare
+the cited values yourself when reports disagree. A model may overlook
+a conflict or describe work before the review has finished. Check the
+workflow status and confirm any saved file separately.
+
+If an input changes, the planner discards the affected evidence and
+refreshes the task list. Independent reviewers can finish. Check the
+changed task before approving a repair. Once the final model has
+its source list, a change to those inputs requires a new review.
+The earlier answer to a
+question about the changed file does not carry over. A new effort
+limit for the workflow or the final model can also halt further calls
+for that role.
+
+To discuss a completed report in the same chat, choose **Use result
+in next message** on the workflow. Check the excerpt, recording notice
+and destination before attaching. Add instructions in the composer and
+send them yourself. The attachment gives no permission to run anything.
+A changed read, expired permission or restored history can make a
+report unavailable. A completed branch can remain available after
+another branch failed. Only a confirmed parent request makes a delivered
+report eligible. Sending the same report twice requires separate reviews.
+Earlier restricted answers stay withheld. Expired reviewers and changed
+input files, including files read before a question, require fresh work.
+
+In the same open chat, select an eligible reviewer in Activity and send
+`Follow up: ` with the next instruction. Use `New reviewer: ` after
+selecting that option for a fresh assessment without earlier answers.
+Review who will receive the assignment. If you skip a question from
+that single reviewer, the follow-up ends without a report. The original
+context remains eligible under its existing limits.
+A changed project or connection
+can make continuation unavailable. A long conversation can leave a
+usable report without enough retained history to continue the exchange.
+Skip an unavailable question or stop and start fresh.
+**Run from the brief again** shows
+the earlier brief. Copy it into the composer and edit it before sending
+a fresh request. If **Save a fixed workflow** is available,
+select it and type `Save fixed workflow` to inspect the destination and
+exact file. A fixed run uses the reviewed tasks without discovering a
+new team. Saving does not start a run. Open `/run` in the Home to
+choose the saved file, enter a fresh goal and one instruction for
+each assignment, then confirm the run. Each task supplies a text
+`report` to its successors. The run checks the current connection.
+
+Use **Release context** to forget the selected idle reviewer’s
+conversation. Check the run, reviewer and recipient. **Cancel** keeps
+the conversation. Confirming prevents future continuation. Chat
+history and charges remain, and reports follow their retention limits.
+
+A successful follow-up retires the previous conversation. If the
+combined assignment and reply history exceeds 64 KiB, Activity says
+that the conversation is too long to continue. Start fresh or review
+an available report. A refused follow-up leaves the earlier context
+eligible while its inputs and permissions remain current.
+
 ## Delegated work in chat
 
 [ADR-0200](../../decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md),
@@ -1492,50 +1920,64 @@ The full task/result contract, the read-only floor, the limits and the security 
 [delegation I/O reference](../contracts/delegation-io.md); this section owns the chat behavior.
 
 [ADR-0240](../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md)
-supersedes ADR-0201 for the [planned MVP-12 selection work](../../roadmap/phases/mvp-12/worker-choice.md).
-The current one-off path still inherits the verified parent selection.
+supersedes ADR-0201 for [live model selection](../../roadmap/phases/mvp-12/worker-choice.md).
+One-off workers inherit the verified parent selection by default.
+An eligible reviewed choice can specify a different recipient and effort.
+Check the actual assignment and usage in Activity.
 
 - A launch returns a receipt immediately. `list_agents` discovers the catalog; `invoke_agent` resolves a
   catalog id (never a path); `delegate_task` takes a bounded structured spec. A refused launch is a normal
   result the model can read.
+- The interactive transcript groups accepted direct launches by parent turn. A start records
+  acceptance before the child session finishes loading. `/details` retains individual calls
+  for the usual preview lifetime. Refusals, errors and stops stay visible. Full-screen chat
+  updates the first launch line in place. Inline chat prints the final count once when the
+  turn ends or stops. Restored **Delegation calls** report dispatches with unknown acceptance.
 - `delegation_status` inspects workers and can wait up to 30 s for one or several; `delegation_control`
   queues a labelled follow-up, answers a worker's pending question, or stops a worker. A follow-up and an
   answer are data, never approval.
 - A settled result is delivered to the **parent model** at the next safe boundary as framed data, without
-  the person typing. The transcript shows a `Worker result: …` notice; the model must not present it as
-  the user’s own words. A result already read through `delegation_status` is not delivered twice. The
+  the person typing. One notice names the result and question counts sent together.
+  The model must not present the batch as
+  the user’s own words. A complete model tool read consumes a queued result.
+  A read during or after delivery keeps both receipts. Closing the parent
+  drops any queued result. An in-flight result without acknowledgement
+  stays uncertain. A nested parent uses a temporary frame. Output limits
+  and provider filtering leave an incomplete report in Activity, ineligible
+  for attachment. The
   delivery turn is decided as `ask` in `auto`/`accept-edits` even though the footer does not change.
 - Workers are **read-only at the base**. They may read, list, search, find and inspect Git; they cannot
   write, run, egress, use MCP or approve an action. A worker may ask a question when the host wired the
-  relay: the parent model asks the person with its own `ask_user`, then answers with
+  relay through every level. Each parent needs both tools. It asks the person with its own `ask_user`, then answers with
   `delegation_control {action:'answer'}`. A worker below the depth ceiling may also start its own workers;
   the root result waits for that subtree and the live-worker ceiling is shared across it.
 - The default is **20 live workers** and **depth 3**, both operator-editable in
   [`/settings` → Agents & budgets](settings.md#agents--budgets). Cost and token budgets are optional and off
   by default; see [config precedence](../contracts/config-spec.md#delegation-and-budgets--phase-26n).
-- The interactive chat draws a **work dock** whenever there is work: one line at rest
-  (`Agents · … · N workflows · ↓ open`). `Down` on an empty composer opens the **work sheet**; it does not
-  expand a second in-place list. The sheet's **Agents** tab lists the workers, and `Enter` opens a worker's
-  **chat flow** (assistant text, tool calls and results, relayed questions and answers, host notices) before
-  its result. The flow gives each entry its own block: assistant prose, a call's arguments as labelled rows
-  rather than raw JSON and a result's content as readable text, with a blank row between entries. The result
-  step repeats the worker's identity and state, then gives Task, Question, Error and Result their own sections.
-  When the alternate screen captures the mouse, the wheel scrolls any report page (the worker flow, its result
-  and the inline detail) by the transcript's three-line notch; it never moves a list highlight or a form choice.
-  `[s]` stops a live worker and `[r]` refreshes. The **Workflows** tab lists the inline runs that
-  ran inside this chat and the Home's current/last saved run. An inline row opens its generated definition
-  (agents, models, grants, nodes and edges), its node status, bounded output and spend; its spend appears when
-  the run settles, because the final cost is known only after its egresses do. The sheet never says
-  `No background work in this chat` when a tab has rows; each empty tab names how to create its kind of work.
-  The dock and sheet work in the Home chat and a stand-alone `relavium chat`, and the sheet is available while
-  a turn runs. Its stop/watch actions keep the turn gate; `Esc` closes the sheet (during a turn it closes the
-  sheet, not the turn).
+- Both chat hosts show **Activity** while a worker is live, while an alert
+  is unresolved and through 60 seconds after the latest settlement. Counts
+  cover all current workers, including descendants and folded branches.
+  Waiting workers count separately from running workers. Earlier journal
+  entries stay separate. Workflows have their own indicator.
+- An alert can mean a reduced grant, a failed worker or a delivery warning.
+  The compact dock counts each worker that needs attention once, including
+  workers waiting for an answer. Open the worker and choose **Mark alert
+  seen** to acknowledge the current alert. This leaves the result, delivery
+  and any pending question unchanged.
+- Press `Down` on an empty composer to open [Activity](#hosted-workflow-activity-in-chat).
+  In **Agents**, press Space on a branch to fold or expand it. Press `Enter`
+  to inspect the selected worker. Choose **Assignment**, **Chat flow** or
+  **Result** to read the available details. **Children** opens the branch.
+  The chat flow includes messages, tool calls and results, relayed questions
+  and answers, and host notices. With mouse capture, the wheel scrolls a
+  report by three lines per notch and leaves list and form selections alone.
+  During a turn, `Esc` backs out of the inspector without stopping the turn.
 - A settled worker or inline run is kept in a bounded session journal (the newest 32 summaries, no child
   transcript and no tool arguments). After `chat resume`, its row appears under **Earlier in this session** and
   opens its recorded result or inline summary read-only; the live chat flow, node detail and stop action are not
   offered for work that belonged to the previous process.
-- `save_agent` is fail-closed in chat: the required separate definition gate is not available, so a model-driven
-  save returns `gate_required` in every mode. A persistent specialist comes from operator-owned authoring.
+- The built-in chat omits `save_agent`. A model-driven save that reaches the separate definition
+  gate without approval still receives `gate_required` in every mode. A persistent specialist comes from operator-owned authoring.
   `.relavium/agents/<id>.agent.yaml` for the project, or a tool-free personal-library copy.
 
 This increment still does not add child approvals, write/command/egress workers, a durable child
@@ -1627,7 +2069,13 @@ See the [custody contract](artifact-custody.md#template-library).
 
 ## Export to workflow
 
-`/export` (interactive) and `relavium chat-export <sessionId>` drive the **one** export contract: the session's assistant turns become a linear chain of `agent` nodes and the persisted text and content-free structural tool history are preserved as YAML metadata, for review before commit ([ADR-0026](../../decisions/0026-session-export-to-workflow.md)). The two differ in where they write — `/export` into the project's `workflows/` under the title slug (MVP-A3), `chat-export` into `<sessionId>.relavium.yaml` in cwd unless `--out` says otherwise — and in their provenance side-effect: `relavium chat-export` additionally marks the session row `status: exported` and records the written path (a durable provenance mark surfaced by `chat-list`); the in-REPL `/export` writes the scaffold but does **not** mark the row, since a later turn's persist would clobber the marker. The mapping is owned by [agent-session-spec.md](../contracts/agent-session-spec.md#export-to-workflow); it **produces** the format owned by [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md). Parallel / conditional / loop structure is not auto-inferred — the export is a **scaffold**.
+`/export` (interactive) and `relavium chat export <sessionId>` drive the **one** export contract: eligible completed turns become a linear chain of `agent` nodes and the persisted text and content-free structural tool history are preserved as YAML metadata, for review before commit ([ADR-0026](../../decisions/0026-session-export-to-workflow.md)). The two differ in where they write — `/export` into the project's `workflows/` using the [stable export seed](../contracts/agent-session-spec.md#export-to-workflow) (MVP-A3), `chat-export` into `<sessionId>.relavium.yaml` in cwd unless `--out` says otherwise — and in their provenance side-effect: `relavium chat export` additionally marks the session row `status: exported` and records the written path (a durable provenance mark surfaced by `chat-list`); the in-REPL `/export` writes the scaffold but does **not** mark the row, since a later turn's persist would clobber the marker. The mapping is owned by [agent-session-spec.md](../contracts/agent-session-spec.md#export-to-workflow); it **produces** the format owned by [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md). Parallel / conditional / loop structure is not auto-inferred — the export is a **scaffold**.
+
+Automatic worker deliveries create no workflow steps. If you attached a report,
+only your instruction becomes a prompt. The export omits the direct report and
+protected answers and summaries. Check other replies for quotations before
+sharing the file. An unclear origin or a restriction on export can prevent
+the export. See [message origin](../contracts/agent-session-spec.md#origin-of-delegated-messages).
 
 <a id="proposed-instruction-consent-notices-notes-undo-and-type-ahead--mvp-5"></a>
 
@@ -1680,13 +2128,13 @@ sheet opened is held and sent when it closes, and no key typed while it is open 
 
 | Key | Does |
 |-----|------|
-| `Ctrl+Y` | **Approve**: every listed source loads and one `approved` ledger entry (the content hash) and its baseline are written per source. It admits repository text into the model's context, so it clears the approval card's input guards against the sheet's own acknowledged frame (dwell, quiet gap, typeahead window, lockout), as the checkpoint's `Ctrl+Y` does |
-| `Ctrl+N`, `Esc` | **Skip this session**: none of the listed sources loads and nothing is written to the ledger. The skip is **remembered for this process**, so `/clear` and a `/models` reseat do not ask again; `/context` `[r]` or a new session asks again. Never delayed, valid on a sheet nobody has seen |
-| `Ctrl+C` | Skips this session, then arms the interrupt keymap; a second press inside the window ends the session *(proposed — OD-CS1: one new row for [the interrupt keymap](#the-interrupt-keymap--mvp-4-adr-0115), beside the checkpoint's)* |
+| `Ctrl+Y` | **Approve this text** loads the listed sources and records each approved hash and baseline. See [the consent sheet](instruction-files.md#the-consent-sheet) for the renewal, changed-text and hidden-character variants. It admits repository text into the model's context, so it clears the approval card's input guards against the sheet's own acknowledged frame (dwell, quiet gap, typeahead window, lockout), as the checkpoint's `Ctrl+Y` does |
+| `Ctrl+N`, `Esc` | **Skip for now** leaves the pending sources unloaded and the ledger unchanged. The skip applies to unchanged sources for the rest of this process, including another chat in Home. Use `/context` `[r]` or start a new process to review them again. Skipping is available before the first visible frame. |
+| `Ctrl+C` | Skips the pending sources and arms the interrupt keymap. A second press inside the window ends the session. |
 | `[v]` | Opens the inspection popup over the sheet with the full text and the diff since approval; `Esc` and `[b]` step back and never skip |
 | any other key | Consumed. Typed text can never approve |
 
-`Esc` and `Ctrl+C` never approve, and a refusal is never remembered across sessions ([ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md), OD-I1): the only way to load a source without a ledger entry is `--trust-instructions`. The sheet carries only host-authored text and file names that passed the consent-surface scrub (`<U+XXXX>` for every control and
+`Esc` and `Ctrl+C` never approve, and a skip is never remembered across processes ([ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md), OD-I1): the only way to load a source without a ledger entry is `--trust-instructions`. The sheet carries only host-authored text and file names that passed the consent-surface scrub (`<U+XXXX>` for every control and
 invisible character, key tokens made inert), so a file cannot forge `[Ctrl+Y]` on it. A terminal below 80×24 says so and grants nothing.
 
 ### 2. Without a person to ask
@@ -1727,7 +2175,7 @@ the display sanitiser (terminal controls and host glyphs made inert, cut at 120 
 | The person refuses a one-time retry outside confinement | `Kept confined: the command did not run again.` |
 | A configured `auto` start without the person's current acceptance | `Started in ask mode: accept auto's risks in /mode to use it.` (once, at the start) | [command-permissions.md](command-permissions.md#the-acceptance) |
 | A nested instruction source needs consent during an `auto` turn | `Not loaded: <path> needs your approval. It will be offered after this turn.` (the sheet opens after the turn) | [command-permissions.md](command-permissions.md#what-no-longer-ends-a-turn), which holds the string |
-| A session starts with an available reviewer | The disclosure names the extra request, the messages and command sent through the session provider and what the reviewer can approve. Shadow records a verdict only. | [Reviewer notices](../../../apps/cli/src/chat/reviewer-port.ts) |
+| A session starts with an available reviewer | The heading announces an extra call and warns about mistaken approvals. Shadow announces the extra call and makes no approvals. The expanded and inline text explains which messages and command go through the session provider and what the reviewer can approve. | [Reviewer notices](../../../apps/cli/src/chat/reviewer-port.ts) |
 | The reviewer first approves a command | `A command is running without asking because the reviewer approved it. The reviewer can be wrong · /permissions` | the same |
 | The first failure requiring a user decision | `The reviewer could not decide, so you were asked. Nothing was approved · /doctor` | the same |
 | Three consecutive failures | `The reviewer is paused for this chat after three failures in a row · /doctor` | the same |
@@ -1739,8 +2187,10 @@ A tool row whose write undo could not cover says so itself, each time ([ADR-0155
 
 The `Shift+Tab` skip of `auto` is a notification on the hint row (`auto needs your one-time acceptance first · /mode`), not a transcript line.
 
-A note waiting in the inbox is also the status segment `notes +N` ([surface-language.md](surface-language.md#proposed-surface-additions--mvp-5): the ladder gives up `instr` first, then `notes`). A normal build with nothing notable
-draws **no** notice line at all; the status segment `instr N` and `/context` are the always-available facts, and `session:context_loaded` is the machine one.
+The [status line](surface-language.md#4-the-status-line) keeps the instruction
+warning even when the source and Notes counts do not fit. Check `/context`
+for the source list and `/notes` for pending proposals. A normal build with
+nothing notable draws no notice. The machine event is `session:context_loaded`.
 
 ### 4. The mode text when OS confinement is active
 
@@ -1757,7 +2207,7 @@ describes how eligible verify commands run on a qualified profile.
 | Where | Text |
 |-------|------|
 | The effect under the list, the startup-default confirmation | `Edits, commands, routine Web and approved MCP run unasked. Authored HTTP is off. It asks only before admin rights, sensitive Web calls, secret or instruction files, publishing, force-pushes, changes outside the project or discarding uncommitted work.` |
-| The `auto` row of `/mode` before the acceptance | the verb reads `Enter review risks` (not `Enter use in this chat`); the four `Risk:` rows below show under the highlighted row |
+| The `auto` row of `/mode` before acceptance | `Enter review risks` opens the review. Four `Risk:` rows appear under the highlighted mode. After acceptance, `Enter use in chat` applies Auto when switching modes. |
 | The `auto` row of `/mode` after the acceptance | `Risks accepted · /settings` in place of the four `Risk:` rows |
 | The notification after a change into `auto` | `auto mode · acts on its own; asks only at hard stops` |
 | `Shift+Tab` skips `auto` (not accepted) | `auto needs your one-time acceptance first · /mode`, on every skip |
@@ -1786,7 +2236,7 @@ its mode, including Plan for built-in research.
 
 - **`/remember`** saves what the person typed, at once, to the project's Notes (`--global`: the operator's global Notes); its result is one **notification** (never a transcript line). Nothing is sent to the model by it.
 - **What the model writes.** A proposal is the model's own one-line **summary** (at most 120 characters), an optional short body and a **quote**: an exact stretch of the person's own typed words (or their own answer to an `ask_user`) from this session, which is the evidence.
-  The note keeps the quote, and `/notes` shows it as `from your words: <quote>`. The popups and commands are otherwise unchanged ([notes.md](notes.md)).
+  The note keeps the quote, and `/notes` shows it as `From your words: <quote>`. The popups and commands are otherwise unchanged ([notes.md](notes.md)).
 - **Capture** follows `[notes].capture` ([config-spec.md](../contracts/config-spec.md)): in `auto` a model proposal that passes the quote rule **and the auto-save content gate** (project scope; nothing the sanitiser flags, no link, code or secret-shaped text,
   no lead-in that talks to the agent, no duplicate, the rate limits, and no network, OS or MCP tool run in this chat) is **saved immediately, visibly and undoably** (the `saved note "<summary>" · /notes` line of [§3](#3-notice-lines-a-closed-set), and `d` or `Delete`
   in `/notes` removes it, as an armed `Enter` line and never a single key); anything else waits in the **inbox**, shown by `notes +N` and in `/notes`. A **global** proposal always waits there: only the person creates a global note directly (`/remember --global`, or by moving a note).
@@ -1831,7 +2281,7 @@ The queue accepts eight items, up to 64 KiB per item and 256 KiB in total, with 
 
 **Attachments.** A queued message carries the file handles the operator selected in the picker and the bounded results of previously run commands attached to the draft. A file selection lasts while its original marker remains in the draft. Typed, pasted or recalled markers stay plain text and cannot create a file selection. The picker keeps its held-`Enter` guard. On release the chat re-reads only the selected files through the existing read floor and checks that each canonical touch matches. It frames the fresh contents and any retained command output as untrusted, as on an ordinary submit. A command attachment never reruns a command. Each attachment belongs to the message where it was selected. If outbound preparation fails, all items stay queued and a notice tells the person how to retry or edit them. Taking an item back restores its draft and attachment selections under the same rules. [Input ergonomics](#input-ergonomics-25d-adr-0061)
 
-**When it sends.** The host claims all waiting messages at release and sends them together in one normal turn. The model and transcript preserve the arrival order within that turn. The unsent draft stays separate. The strip distinguishes messages preparing to send from new arrivals, which wait for the next eligible ending. The claimed group counts toward the limits until the host has evidence that the request reached the provider transport. If a local check declines the request or sending remains unconfirmed, the group stays paused for review. Queued items stay out of saved history, input recall, exports, events and `/copy` until dispatch is confirmed. A release uses the existing mode and tool policy. The strip discloses when `auto` can continue without asking.
+**When it sends.** The host claims all waiting messages at release and sends them together in one normal turn. The model and transcript preserve the arrival order within that turn. The unsent draft stays separate. The strip distinguishes messages preparing to send from new arrivals, which wait for the next eligible ending. The claimed group counts toward the limits until the host has evidence that the request reached the provider transport. If a local check declines the request or sending remains unconfirmed, the group stays paused for review. Queued items stay out of saved history, input recall, exports, events and `/copy` until dispatch is confirmed. This includes a message moved into the queue when a late budget check pauses it. Removing it leaves no new entry in Up or Ctrl+R. A paused skill invocation stays editable with its arguments outside recall. A release uses the existing mode and tool policy. The strip discloses when `auto` can continue without asking.
 
 | Situation | Release |
 | --- | --- |
@@ -1843,17 +2293,17 @@ The queue accepts eight items, up to 64 KiB per item and 256 KiB in total, with 
 | Work, attachment preparation or submit in progress, or a keyboard owner open | Wait. This covers docked approvals, questions, checkpoints, consent, popups, native prompts, the palette, search and the picker |
 | Queue paused | An idle, unobstructed `Enter` with an empty draft sends the waiting messages together and un-pauses on successful submit. A new draft sent while idle leaves the queue paused |
 
-**Stop and resume.** In the active composer `Esc stop & continue` ends the answer and advances waiting messages after settlement. While the group is preparing to send, `Esc pauses the queue` keeps it available for review. An unsent draft stays in the composer. `Ctrl+C` stops and pauses. A stop owned by a shell, approval, question or checkpoint also pauses. When a card stops work, the pause is set before settlement and the existing rejection ordering applies. A question's own-answer field close and full-view navigation still step back. A refusal that returns to the same model turn remains a card answer. The armed second `Ctrl+C` ends the session even if the first interrupt already settled. The [queue key table](surface-language.md#8-glyphs-and-keys) covers the unarmed idle ladder and the count in the exit hint.
+**Stop and resume.** In the active composer `Esc stop & continue` ends the answer and advances waiting messages after settlement. While the group is preparing to send, `Esc pauses the queue` keeps it available for review. An unsent draft stays in the composer. During work, `Ctrl+C` stops the turn, pauses the queue and arms exit for two seconds. Leaving in that window loses the draft, attachments and waiting messages. A forced exit also loses them. A stop owned by a shell, approval, question or checkpoint also pauses. When a card stops work, the pause is set before settlement and the existing rejection ordering applies. A question's own-answer field close and full-view navigation still step back. A refusal that returns to the same model turn remains a card answer. The armed second `Ctrl+C` ends the session even if the first interrupt already settled. The [queue key table](surface-language.md#8-glyphs-and-keys) covers the unarmed idle ladder and the count in the exit hint.
 
-**Manage waiting messages.** With a visible pending message, `Ctrl+X` shows `[q] Queue · Esc back`. Press `q` to see the first waiting message and `[d] Remove message · Esc back`. Use `d` once a readable preview is drawn to remove just that message and return to the composer. When a preview is unavailable, the view offers `Esc back`. The active answer and the remaining messages keep their ordinary schedule. An empty-draft `↑` takes back the most recent waiting message for editing. [Keys](surface-language.md#8-glyphs-and-keys)
+**Manage waiting messages.** With a visible pending message, `Ctrl+X` offers `q` for Queue. When idle it also offers `r` for Rename chat. Press `q` to see the first waiting message and `[d] Remove message · Esc back`. Use `d` once a readable preview is drawn to remove just that message and return to the composer. When a preview is unavailable, the view offers `Esc back`. The active answer and the remaining messages keep their ordinary schedule. An empty-draft `↑` takes back the most recent waiting message for editing. [Keys](surface-language.md#8-glyphs-and-keys)
 
 **Keyboard ownership.** A docked approval, question, checkpoint, consent or other keyboard owner hides the strip and receives input ahead of the composer. The draft and queue keep their contents. Input that the owner drops goes to neither. Queue keys do not answer cards or confirm a second step. Each key and paste reaches the chat's existing input-evidence path before routing, including while input is blocked, in both hosts. A release is a host action and cannot affect an input guard. If a terminal separately delivers `Esc` and `Enter` at a card, `Esc` performs the card's normal action and the next event follows the remaining owner and work state.
 
 **The question card.** It waits for 1.5 s of quiet after the last foreign input when it opens, and swallows keys and paste during that time with `Typed keys are ignored for a moment`. Each swallowed input restarts the wait. `Esc` and `Ctrl+C` bypass it. After the wait, the usual acknowledged-frame 250 ms settle still gates answer input. The card also disregards repeated Enter from queuing, manually releasing a queued draft or choosing a file in the picker. Paste can edit an explicitly opened own-answer field after these gates and a separate answer action is required. [The question card](#the-question-card--mvp-3d-adr-0132)
 
-**The strip.** It shows the waiting count and state, followed by up to three unnumbered previews in arrival order. During outbound preparation the previews stay visible and the hint offers Escape. With more than three messages it shows the first, `… <m> more` and the last. Short first lines are cut to width after the terminal and bidirectional scrub and explicit host-glyph blanking. A first line longer than 512 UTF-16 code units shows `Long first line · take back to edit`. The strip occupies up to four rows in both renderers and has no timer of its own. At 80×24 the prompt, status, hint and space for at least one transcript row still fit. The legend offers only the actions available in the current state. In `auto` the header explains when queued work can continue unasked, including when resuming a paused queue. [Queue copy and keys](surface-language.md#8-glyphs-and-keys)
+**The strip.** It shows the waiting count and state, followed by up to three unnumbered previews in arrival order. While the turn runs, the queue management keys appear alongside that count when the controls are available. The prompt keeps both ways to stop visible. During outbound preparation the previews stay visible and the hint offers Escape. With more than three messages it shows the first, `… <m> more` and the last. Short first lines are cut to width after the terminal and bidirectional scrub and explicit host-glyph blanking. A first line longer than 512 UTF-16 code units shows `Long first line · take back to edit`. The strip occupies up to four rows in both renderers and has no timer of its own. At 80×24 the prompt, status, hint and space for at least one transcript row still fit. The legend offers only the actions available in the current state. In `auto` the header explains when queued work can continue unasked, including when resuming a paused queue. [Queue copy and keys](surface-language.md#8-glyphs-and-keys)
 
-**Lifecycle.** `/clear`, `/resume` and a new session discard the queue. `/clear` says `Cleared · <n> queued messages discarded` and a successful `/resume` says `<n> queued messages discarded` when items were dropped. A `/models` reseat keeps the queue paused and says `<n> queued messages kept and paused · when sent: <provider> / <model>`. Ending the chat, a crash or a closed terminal clears in-memory items.
+**Lifecycle.** When replacing an open chat, `/clear` and `/resume` discard the reviewed queue on success. Cancelling the selection keeps the queue. If the old writer has already closed when a replacement fails, reopen the original session from the same Home to recover the paused work. If the first chat fails to start, the first message returns to the prompt and stays out of Up and Ctrl+R history until sent. `/clear` says `Cleared · <n> queued messages discarded` and a successful `/resume` says `<n> queued messages discarded` when items were dropped. A `/models` reseat keeps the queue paused and says `<n> queued messages kept and paused · when sent: <provider> / <model>`. Ending the chat, a crash or a closed terminal clears in-memory items.
 
 ### 8. What each boundary does
 
@@ -1910,7 +2360,7 @@ The queue decisions are recorded in [ADR-0157](../../decisions/0157-input-typed-
 
 1. A build with nothing that asks opens no sheet and draws no notice; a build with one asking source opens exactly one sheet and the first turn does not start until it closes.
 2. The consent sheet has exactly two answers: `Ctrl+N`, `Esc` and `Ctrl+C` load nothing and write no ledger line, and the skip is remembered for the process (`/clear` and a reseat do not ask again; `/context` `[r]` does); `Ctrl+Y` inside the guards writes one `approved` entry per source; a `Ctrl+Y` inside the dwell or lockout answers nothing; a `/models` reseat re-reads and re-asks nothing.
-3. A file whose text contains `[Ctrl+Y] Approve` or a key token cannot forge a key on the sheet or in `[v]` (scrubbed, S14).
+3. A file whose text contains `[Ctrl+Y] Approve this text` or a key token cannot forge a key on the sheet or in `[v]` (scrubbed, S14).
 4. A non-interactive driver never opens a sheet, loads only an exact approved hash, and writes its stderr lines, never stdout lines; `--json` stdout stays schema-valid.
 5. The notice table: each row appears once at its trigger (the first-change undo notice once per session; the Notes teaching notice once ever; the no-project notice once per build; the `Kept confined` notice once per refused offer; the four reviewer notices once per session or chat as their rows say), none appears on a quiet build, each interactive notice names a file only by the sanitised relative path, and `/undo`'s own result and `/remember`'s are no transcript line.
 6. Check the Auto effect, notification and risk rows against §4. OS confinement leaves the wording unchanged. Show the four general risks in order before acceptance and replace them with the settings reminder afterwards. Show the reviewer clause and warning only while the reviewer can act. Keep the short notification free of risk rows.
@@ -1920,4 +2370,4 @@ The queue decisions are recorded in [ADR-0157](../../decisions/0157-input-typed-
 10. The boundary table, cell by cell, for the approval cache, the active set, the undo index and the queue.
 11. `chat-keys.test.ts` presses the implemented queue keys on a mounted chat in their live states and checks the host return wording in the `interrupt` help. The implementation matches the [canonical queue key table](surface-language.md#8-glyphs-and-keys).
 12. The reviewer: the suffix `· reviewed` appears only on a reviewer pass; an abstention shows the normal card with `reviewer_abstained` and says nothing else; `off` and `shadow` change no card; no new command, flag or status segment exists for it; the session-start notice appears only with the reviewer `on` (with `They run unconfined here.` only where confinement is unavailable), the first-approval notice once per session, and each is a closed string; the `/mode` risk rows appear exactly as the table of §4 says and never carry a meaning in colour alone.
-13. A model-saved note shows its whole summary in the `saved note` line and its quote as `from your words:` in `/notes`; a global proposal reaches the inbox, never the store directly.
+13. A model-saved note shows its whole summary in the `saved note` line and its quote as `From your words:` in `/notes`; a global proposal reaches the inbox, never the store directly.

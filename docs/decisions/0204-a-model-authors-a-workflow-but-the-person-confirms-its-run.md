@@ -1,7 +1,7 @@
 # ADR-0204: A model-authored workflow runs inline read-only, or as a saved run the person confirms
 
-- **Status:** Accepted
-- **Date:** 2026-12-06
+- **Status**: Accepted
+- **Date**: 2026-12-06
 - **Deciders:** maintainer, implementation review
 - **Related:** [ADR-0058](0058-relavium-authoring-package-and-conversational-authoring.md), [ADR-0060](0060-session-ctx-prompt-interpolation.md), [ADR-0139](0139-a-workflow-run-is-hosted-inside-the-home.md), [ADR-0194](0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md), [ADR-0200](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md), [ADR-0203](0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md)
 
@@ -97,3 +97,5 @@ settled; this ADR fixes its current boundary, not a wider removal of confirmatio
 > `delegation_status`. Realized spend is recorded per egress in the parent session's durable ledger and folded into
 > the parent governor; a conservative commitment is written through the parent's own ADR-0074 writer. The next parent
 > egress and a resume both see them. The independent 2.6.O security sitting remains owed.
+
+> Amended 2026-12-20: aligned the status and date labels with the ADR template. The record date and decision are unchanged.

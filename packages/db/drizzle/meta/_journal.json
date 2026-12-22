@@ -435,6 +435,41 @@
       "when": 1797396307596,
       "tag": "0061_absent_model_restriction_guards",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1797589931273,
+      "tag": "0062_saved_chat_names_and_removals",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "6",
+      "when": 1797598078219,
+      "tag": "0063_chat_title_authority_and_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "6",
+      "when": 1797690872503,
+      "tag": "0064_recoverable_run_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1797715020836,
+      "tag": "0065_history_and_inline_grant_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "6",
+      "when": 1797930532545,
+      "tag": "0066_title_owner_and_receipt_guards",
+      "breakpoints": true
     }
   ]
 }

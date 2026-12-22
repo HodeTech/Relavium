@@ -4,8 +4,7 @@
  * MVP-11 §4.4, `popup-models-step1-80x24.png` and `popup-models-step2-80x24.png`): two steps, `Model` and `Effort & scope`.
  *
  * - **Model**: the merged catalog as a list, typed into to filter it, opened on the model in force so a bare `Enter` changes nothing. A row is
- *   the model's id, then the model in force marked `current`, its context window, its price per million tokens in and out (or that a cost cap
- *   will not apply), its provider and a deprecated flag. After the models it can use, one row refreshes the list. A model this person cannot
+ *   the model's id, provider and context window, with the active choice marked `current`. Review shows pricing. After the models it can use, one row refreshes the list. A model this person cannot
  *   use is drawn dim under its own heading with why (ADR-0064 §6: dimmed, never hidden), and cannot be chosen. A line above the rows says how
  *   many there are and how fresh the list is, or that it is being refreshed, or which provider could not be refreshed (the refresh never
  *   blocks: ADR-0064 §5c).
@@ -36,6 +35,7 @@ import type {
   PopupOrigin,
 } from './frame-model.js';
 import type { PopupFormValues, PopupSpec } from './popup-reducer.js';
+import { modelViewFeatures } from './model-view-filters.js';
 import { fitNotice, scrubPopupText } from './popup-text.js';
 import type { DefaultModelSaveResult, ModelChoice } from './settings-port.js';
 
@@ -64,17 +64,19 @@ export type ModelListView = (typeof MODEL_VIEWS)[number];
 /** The id of the heading row above the models this person cannot use (never an `Enter` answer: a heading is not `enabled`). */
 const UNAVAILABLE_SECTION_ID = 'unavailable-section';
 
+const CREDIT_UNVERIFIED = 'Credit billing unverified';
+
 // ── the formatters the picker had ───────────────────────────────────────────────────────────────────────────────────────────
 
 /**
  * A model's price: `$in / $out per M` (the one per-million notation of `render/notation.ts`, every digit the price has) from the effective
- * (user or catalog) pricing, or ADR-0064 §6's honest `no price — cost cap will not apply` when it is unknown: a session cap cannot bound it.
+ * (user or catalog) pricing. A missing rate leaves the token limit available. A binding policy still governs admission.
  */
 export function formatModelPrice(entry: ModelPickerEntry, scrub = scrubPopupText): string {
-  if (entry.creditVerificationRequired === true) return 'credit billing unverified';
+  if (entry.creditVerificationRequired === true) return CREDIT_UNVERIFIED;
   if (entry.effectiveRateLabel !== undefined) return scrub(entry.effectiveRateLabel);
-  if (entry.routeId !== undefined && !entry.priceKnown) return 'price unverified';
-  if (!entry.priceKnown || entry.pricing === undefined) return 'no price — cost cap will not apply';
+  if (!entry.priceKnown || entry.pricing === undefined)
+    return 'Price unknown · token limits available';
   const { inputPerMtokMicrocents, outputPerMtokMicrocents } = entry.pricing;
   return formatPricePair(inputPerMtokMicrocents, outputPerMtokMicrocents);
 }
@@ -165,9 +167,7 @@ export interface CatalogView {
 export function modelRowId(entry: ModelPickerEntry): string {
   // Publication describes a named deployment. Legacy native preferences and
   // actions still target the default route, even when catalog wording changes.
-  const route = entry.routeId ?? (entry.catalogRouteId === undefined ? undefined : 'default');
-  if (route === undefined) return entry.modelId;
-  return '\u0000' + JSON.stringify([entry.provider, route, entry.modelId]);
+  return '\u0000' + JSON.stringify([entry.provider, entry.routeId ?? 'default', entry.modelId]);
 }
 
 export function currentModelEntry(
@@ -218,26 +218,18 @@ export function currentProviderOf(
   return currentModelEntry(entries, current)?.provider;
 }
 
-/** The words of a row after its id: the model in force first (never cut), then its size, its price, its provider and a deprecated flag. */
-function rowFacts(
-  entry: ModelPickerEntry,
-  isCurrent: boolean,
-  providerName: (id: string) => string,
-  scrub: typeof scrubPopupText,
-): string[] {
-  const ctx = formatContextWindow(entry.contextWindowTokens);
+function rowFacts(entry: ModelPickerEntry, provider: string | undefined): string[] {
+  const ctx = formatContextWindow(entry.unverifiedWindow ? undefined : entry.contextWindowTokens);
+  const listed = formatContextWindow(
+    entry.unverifiedWindow ? undefined : entry.catalogContextReference,
+  );
   return [
-    ...(isCurrent ? ['current'] : []),
+    ...(provider ? [provider] : []),
+    ctx || (listed ? '(catalog) ' + listed : 'Context unknown'),
     ...(entry.favorite === true ? ['favorite'] : []),
     ...(entry.toolRestriction === undefined
       ? []
       : [entry.toolRestriction === MODEL_WITHOUT_TOOLS ? 'No tool calls' : 'Tools need Responses']),
-    ...(ctx.length > 0 ? [ctx] : []),
-    ...(entry.routeId === undefined
-      ? []
-      : [scrub(providerName(entry.provider)), scrub(entry.routeId)]),
-    formatModelPrice(entry, scrub),
-    ...(entry.routeId === undefined ? [scrub(providerName(entry.provider))] : []),
     ...(entry.deprecated ? ['deprecated'] : []),
   ];
 }
@@ -298,12 +290,88 @@ export function unavailableModelReason(
  * The rows of the catalog, in the catalog's own order (the models this person can use first, each group by name: ADR-0064 §6 and the 2.5.G
  * ruling): a model is its id (scrubbed) and its facts; then the row that refreshes the list ({@link MODELS_REFRESH_ROW}); the models that
  * cannot be used come after a heading that says how to get one, each dim with why. The model in force is marked `current` wherever it is. A
- * row's `id` is the model's own id, never drawn.
+ * row's internal identity includes provider and route even for a native default. Filtering never changes that identity.
  */
 const preparedRows = new WeakMap<
   ModelPickerEntry,
-  { name: string; current: boolean; inspection: boolean; row: PopupListRow }
+  { name: string; current: boolean; inspection: boolean; variant: string; row: PopupListRow }
 >();
+
+interface PickerStatus {
+  readonly scope: 'home' | 'chat';
+  readonly effort: ReasoningEffort | undefined;
+}
+
+// Keep these bounded to three rows even in the 66-column inline popup. The
+// form itself always retains its separate, recipient-specific warning.
+const SWITCH_EFFECT = [
+  'Switch uses startup mode (may be Auto). Queue stays paused.',
+  'Session approvals reset. Web, MCP and specialists are rechecked.',
+  'May share partial history, sent files and short tool receipts.',
+] as const;
+
+function effectiveEffort(entry: ModelPickerEntry, effort: ReasoningEffort | undefined): string {
+  return effort === undefined
+    ? 'Provider default'
+    : tierLabel(entry.modelId, effort, entry.effortTiers);
+}
+
+export function priceBasis(entry: ModelPickerEntry): string {
+  if (entry.creditVerificationRequired === true) return CREDIT_UNVERIFIED;
+  const source = entry.routePriceSource ?? entry.pricingSource;
+  if (source === 'user') return 'operator';
+  if (source === 'none') return 'unknown';
+  return source;
+}
+
+export function supportOf(entry: ModelPickerEntry): string {
+  const known = entry.connectionCapabilities;
+  const toolSupport = () => {
+    if (entry.toolRestriction !== undefined) return 'restricted';
+    if (entry.toolAttempt) return 'unconfirmed';
+    if (known?.tools === false) return 'unsupported';
+    if (entry.toolsQualified === true) return 'verified';
+    if (
+      known?.tools === true ||
+      (known === undefined && modelViewFeatures(entry).includes('tools'))
+    )
+      return 'declared';
+    return 'unverified';
+  };
+  const tool = toolSupport();
+  const streamSupport = () => {
+    if (entry.streamAttempt) return 'unconfirmed';
+    if (known?.streaming === true) return 'declared';
+    if (known?.streaming === false) return 'unsupported';
+    return 'unverified';
+  };
+  const stream = streamSupport();
+  return 'Tools ' + tool + ' · Streaming ' + stream;
+}
+
+function selectionEffect(
+  entry: ModelPickerEntry,
+  isCurrent: boolean,
+  status: PickerStatus | undefined,
+) {
+  if (!status || entry.hidden === true || !entry.available) return {};
+  const switching =
+    status.scope === 'chat' &&
+    (!isCurrent || entry.nativeApi !== undefined || entry.deployment !== undefined);
+  const scope = status.scope === 'chat' ? 'This chat' : 'New chats';
+  const scopeDetails = () => {
+    if (switching) return SWITCH_EFFECT;
+    if (isCurrent) return [scope + ' · Effort · ' + effectiveEffort(entry, status.effort)];
+    return [];
+  };
+  return {
+    effect:
+      supportOf(entry) +
+      ' · ' +
+      (entry.creditVerificationRequired ? CREDIT_UNVERIFIED : 'Price ' + priceBasis(entry)),
+    effectDetails: scopeDetails(),
+  };
+}
 
 export function modelRows(
   entries: readonly ModelPickerEntry[],
@@ -312,6 +380,7 @@ export function modelRows(
   currentProvider?: string,
   currentDeployment?: ModelChoice['deployment'],
   inspection = false,
+  status?: PickerStatus,
 ): PopupListRow[] {
   const marked = currentModelEntry(entries, current, currentProvider, currentDeployment);
   // Scrub each distinct input leaf once. Different providers often serve
@@ -334,33 +403,73 @@ export function modelRows(
     }
     return name;
   };
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const entry of entries) {
+    const model = scrub(entry.modelId);
+    const alias = entry.alias === undefined ? model : scrub(entry.alias);
+    for (const label of alias === model ? [model] : [model, alias]) {
+      if (seen.has(label)) repeated.add(label);
+      seen.add(label);
+    }
+  }
   const prepare = (entry: ModelPickerEntry): PopupListRow => {
     const name = nameOf(entry.provider);
     const isCurrent = entry === marked;
+    const label = scrub(entry.alias ?? entry.modelId);
+    const model = scrub(entry.modelId);
+    const qualify =
+      repeated.has(label) ||
+      repeated.has(model) ||
+      (entry.routeId !== undefined && entry.routeId !== 'default');
+    const variant =
+      String(qualify) +
+      '/' +
+      (status?.scope ?? '') +
+      '/' +
+      (isCurrent ? (status?.effort ?? '') : '');
     const cached = preparedRows.get(entry);
-    if (cached?.name === name && cached.current === isCurrent && cached.inspection === inspection)
+    if (
+      cached?.name === name &&
+      cached.current === isCurrent &&
+      cached.inspection === inspection &&
+      cached.variant === variant
+    )
       return cached.row;
     const reason = entry.available ? undefined : unavailableModelReason(entry, nameOf, scrub);
     const reference = scrub(entry.provider) + '/' + scrub(entry.modelId);
-    const row: PopupListRow = {
-      id: modelRowId(entry),
-      label: scrub(entry.alias ?? entry.modelId),
-      detail:
-        inspection && reason !== undefined
-          ? reason
-          : rowFacts(entry, isCurrent, nameOf, scrub).join(' · '),
-      match: [
+    const searchTerms = () =>
+      [
+        isCurrent ? 'current' : '',
         scrub(entry.displayName),
         reference,
         scrub(name),
         entry.routeId === undefined ? '' : scrub(entry.routeId),
-      ].join(' '),
+      ].join(' ');
+    const rowLabel = () => {
+      if (!qualify) return label;
+      return [
+        scrub(entry.provider),
+        ...(entry.routeId ? [scrub(entry.routeId)] : []),
+        label === model ? model : label + ' · ' + model,
+      ].join(' / ');
+    };
+    const row: PopupListRow = {
+      id: modelRowId(entry),
+      label: rowLabel(),
+      enterVerb: entry.available && entry.hidden !== true ? 'review' : 'details',
+      ...(isCurrent && (entry.available || inspection) ? { tag: 'current' } : {}),
+      ...(inspection && reason !== undefined
+        ? { effect: reason }
+        : selectionEffect(entry, isCurrent, status)),
+      detail: rowFacts(entry, qualify ? undefined : scrub(name)).join(' · '),
+      match: searchTerms(),
       exactMatch: reference,
       ...(reason === undefined
         ? {}
         : { enabled: inspection, reason: (isCurrent ? 'current · ' : '') + reason }),
     };
-    preparedRows.set(entry, { name, current: isCurrent, inspection, row });
+    preparedRows.set(entry, { name, current: isCurrent, inspection, variant, row });
     return row;
   };
   const rows: PopupListRow[] = [];
@@ -370,7 +479,8 @@ export function modelRows(
   rows.push({
     id: MODELS_REFRESH_ROW,
     label: 'Refresh the list',
-    detail: 'check connected accounts',
+    detail: 'list account models · no model test',
+    enterVerb: 'refresh',
     pinned: true,
   });
   if (unusable.length > 0)
@@ -458,6 +568,7 @@ export function modelsListContent(
   preferenceView?: ModelListView,
   filterCount = 0,
   standalone = false,
+  picker?: PickerStatus,
 ): PopupContent {
   const recovery = refreshRecoveryDetail(status, providerName);
   const accountHint =
@@ -477,13 +588,17 @@ export function modelsListContent(
   const lead = recovery ?? failures ?? skipped ?? accountHint;
   if (view.entries.length === 0 && preferenceView === undefined) {
     if (status.kind === 'refreshing') return MODELS_LOADING;
-    return recovery === undefined
-      ? modelsEmptyContent()
-      : {
-          kind: 'error',
-          what: 'Could not refresh the model list.',
-          next: recovery,
-        };
+    if (status.kind !== 'failed') return modelsEmptyContent();
+    const providers = status.providers.map((id) => scrubPopupText(providerName(id))).join(', ');
+    return {
+      kind: 'error',
+      what: 'Could not refresh the model list.',
+      next:
+        recovery ??
+        (providers
+          ? 'Check the connection and retry · ' + providers
+          : 'Check the connection and retry.'),
+    };
   }
   const rows = modelRows(
     view.entries,
@@ -492,6 +607,7 @@ export function modelsListContent(
     currentProvider,
     currentDeployment,
     preferenceView !== undefined,
+    picker,
   );
   if (preferenceView !== undefined) {
     const refresh = rows.findIndex(({ id }) => id === MODELS_REFRESH_ROW);
@@ -547,6 +663,7 @@ export interface ScopeFacts {
   readonly reapplyConnection?: boolean;
   readonly canReconnect?: boolean;
   readonly projectDefault?: ModelRecipient;
+  readonly projectInherits?: boolean;
   readonly nextDefault?: ModelRecipient;
   readonly defaultDeployment?: ModelChoice['deployment'];
   /**
@@ -580,7 +697,7 @@ const SCOPE_NEXT = 'once';
 
 /** One line that names the model chosen: its id, its size, its price and its provider. */
 function summaryOf(entry: ModelPickerEntry, providerName: (id: string) => string): string {
-  const ctx = formatContextWindow(entry.contextWindowTokens);
+  const ctx = formatContextWindow(entry.unverifiedWindow ? undefined : entry.contextWindowTokens);
   const facts = [
     ...(entry.streamAttempt || entry.toolAttempt
       ? [
@@ -596,10 +713,17 @@ function summaryOf(entry: ModelPickerEntry, providerName: (id: string) => string
       : [entry.toolRestriction === MODEL_WITHOUT_TOOLS ? 'No tool calls' : 'Tools need Responses']),
     ...(ctx.length > 0 ? [ctx] : []),
     formatModelPrice(entry),
-    scrubPopupText(providerName(entry.provider)),
-    ...(entry.routeId === undefined ? [] : [scrubPopupText(entry.routeId)]),
+    ...(entry.routeId === undefined ? [scrubPopupText(providerName(entry.provider))] : []),
   ];
-  return `${scrubPopupText(entry.modelId)}  ${facts.join(' · ')}`;
+  const identity =
+    entry.routeId === undefined
+      ? scrubPopupText(entry.modelId)
+      : [
+          scrubPopupText(entry.provider),
+          scrubPopupText(entry.routeId),
+          scrubPopupText(entry.modelId),
+        ].join(' / ');
+  return identity + '  ' + facts.join(' · ');
 }
 
 /**
@@ -612,20 +736,22 @@ function tiersField(facts: ScopeFacts): PopupForm['tabs'] {
   const tiers = facts.entry.effortTiers ?? effortTiersFor(model, facts.entry.provider);
   if (tiers.length === 0) return undefined;
   return {
-    label: 'Reasoning effort',
+    label: 'Reasoning effort · current · ' + (facts.currentEffort ?? 'Provider default'),
     verb: 'effort',
     options: tiers.map((tier) => ({
       id: tier,
       label: effortRowLabel(model, tier, tiers).label,
     })),
+    // A provider that cannot use the current tier must not silently turn
+    // reasoning off because `off` happens to be the first option.
     initial:
-      facts.entry.routeId === undefined
+      (facts.entry.routeId === undefined
         ? projectEffortToRow(model, tiers, facts.currentEffort ?? 'medium')
-        : (tiers.find((tier) => tier === facts.currentEffort) ??
-          tiers.find((tier) => tier === 'medium') ??
-          tiers.find((tier) => tier === 'high') ??
-          tiers.find((tier) => tier !== 'off') ??
-          'off'),
+        : tiers.find((tier) => tier === facts.currentEffort)) ??
+      tiers.find((tier) => tier === 'medium') ??
+      tiers.find((tier) => tier === 'high') ??
+      tiers.find((tier) => tier !== 'off') ??
+      'off',
   };
 }
 
@@ -665,9 +791,10 @@ export function dataLeavesWarning(
 function thisChatDetail(facts: ScopeFacts, hasTiers: boolean): string {
   if (facts.canReconnect)
     return hasTiers ? 'apply effort to this connection' : 'keep this connection';
-  if (!sameScopeModel(facts)) return 'switches the model now; the conversation stays';
-  if (facts.reapplyConnection === true)
-    return 'applies the connection update; keeps the conversation';
+  // A reseat resolves startup policy afresh (ADR-0059). Neither today's
+  // live mode nor a global preference alone predicts that decision.
+  if (!sameScopeModel(facts)) return 'startup mode may be Auto, approvals reset';
+  if (facts.reapplyConnection === true) return 'connection update, startup mode may be Auto';
   return hasTiers
     ? 'applies the effort now; the conversation stays'
     : 'keeps this model; nothing changes';
@@ -753,7 +880,9 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
           {
             id: SCOPE_PROJECT,
             label: 'This project',
-            detail: 'default for new chats in this project',
+            detail: facts.projectInherits
+              ? 'override the inherited project default'
+              : 'default for new chats in this project',
             warning: projectWarning,
           },
         ]
@@ -809,7 +938,7 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
     additional.push({
       id: SCOPE_RECONNECT,
       label: 'Reconnect this chat',
-      detail: 'use the current account for this model',
+      detail: 'may start in Auto, resets approvals',
       warning: reconnectWarning,
     });
   const thisChat: PopupFormOption = {
@@ -835,9 +964,17 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
     label: 'New chats',
     detail: facts.canReconnect
       ? 'save as the operator default'
-      : 'saves it as your default; this chat stays',
+      : 'operator default, this chat stays',
     // The chats to come start on the other provider: said as the Home says it (it is the scope a provider change opens on).
     warning: warnForFutureChats,
+  };
+  const startupWarning = () => {
+    if (facts.canSaveDefault) return undefined;
+    if (additional.length === 0 && (!sameScopeModel(facts) || facts.reapplyConnection))
+      return ['Startup mode may be Auto. Session approvals reset.', thisChat.warning]
+        .filter(Boolean)
+        .join(' ');
+    return thisChat.warning;
   };
   return {
     kind: 'form',
@@ -860,7 +997,7 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
           }
         : undefined,
     // A chat that cannot save a default has no radio: `Enter` applies to this chat, and the line about it is the form's own.
-    warning: facts.canSaveDefault ? undefined : thisChat.warning,
+    warning: startupWarning(),
     ...guarded,
   };
 }

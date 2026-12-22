@@ -382,6 +382,38 @@ describe('gateCommand', () => {
     },
   );
 
+  it('resumes with the configured inline display on a colour-capable ASCII terminal', async () => {
+    const { runId } = await setupPausedRun();
+    const { io } = captureIo({ TERM: 'xterm', LC_ALL: 'C', COLORTERM: 'truecolor' });
+    const configPath = join(home, 'explicit.toml');
+    writeFileSync(
+      configPath,
+      '[preferences]\nterminal_palette_v1 = "pastel-dark"\nreduce_motion = true\n',
+    );
+    const seen: GlobalOptions[] = [];
+    const code = await gateCommand(
+      { runId, approve: true },
+      {
+        ...deps({ ...io, stdoutIsTty: true, stdinIsTty: true }),
+        global: { ...globalOptions(), configPath, color: true },
+        selectRenderer: (_, global) => {
+          seen.push(global);
+          return { onEvent: () => {} };
+        },
+        selectGatePrompter: () => undefined,
+      },
+    );
+    expect(code).toBe(EXIT_CODES.success);
+    expect(seen[0]?.display?.snapshot()).toEqual({
+      mode: 'inline',
+      mouse: false,
+      copyOnSelect: false,
+      plainGlyphs: true,
+      palette: 'pastel-dark',
+      reduceMotion: true,
+    });
+  });
+
   it('forwards the resuming invocation before the actual engine build resolves', async () => {
     const { runId } = await setupPausedRun();
     const invocation = createCliInvocation();
@@ -940,7 +972,7 @@ describe('gateCommand', () => {
       it('refuses unapproved stdio after a real read despite stale TTY, without prompting or writing a grant', async () => {
         const { runId } = await setupPausedRun(mcpWorkflow(), { n: 7, api_key: opaque }, root);
         const captured = captureIo();
-        const io = { ...captured.io, stdinIsTty: true, stdoutIsTty: true, env: {} };
+        const io = { ...captured.io, stdinIsTty: true, stdoutIsTty: true, env: { TERM: 'xterm' } };
         const startMcpClient = vi.fn(() => realStartMcpClient([]));
         const before = reader().loadRunEvents(runId);
         const source = new Readable({ read() {} });
@@ -983,7 +1015,7 @@ describe('gateCommand', () => {
       it('accepts only the exact explicit digest without a prompt or approval append and completes real resume', async () => {
         const { runId } = await setupPausedRun(mcpWorkflow(), { n: 7, api_key: opaque }, root);
         const captured = captureIo();
-        const io = { ...captured.io, stdinIsTty: true, stdoutIsTty: true, env: {} };
+        const io = { ...captured.io, stdinIsTty: true, stdoutIsTty: true, env: { TERM: 'xterm' } };
         const startMcpClient = vi.fn(() => realStartMcpClient([]));
         const spawn = await resolveStdioSpawn(
           { serverId: 'local', command: process.execPath, provenance: { kind: 'inline' } },
@@ -1027,8 +1059,16 @@ describe('gateCommand', () => {
         // Same real connector/gate, but omit the optional secret slot at start and use no stdin flag.
         const { runId } = await setupPausedRun(mcpWorkflow(), { n: 7 }, root);
         const captured = captureIo();
-        const io = { ...captured.io, stdinIsTty: true, stdoutIsTty: true, env: {} };
+        const io = { ...captured.io, stdinIsTty: true, stdoutIsTty: true, env: { TERM: 'xterm' } };
         const startMcpClient = vi.fn(() => realStartMcpClient([]));
+        await expect(
+          gateCommand(
+            { runId, approve: true },
+            { ...deps({ ...io, env: { TERM: 'unknown' } }), startMcpClient },
+          ),
+        ).rejects.toMatchObject({ code: 'invalid_invocation' });
+        expect(consentPrompt).not.toHaveBeenCalled();
+        expect(captured.err()).toMatch(/v1:[a-f0-9]{64}/);
         await expect(
           gateCommand({ runId, approve: true }, { ...deps(io), startMcpClient }),
         ).rejects.toMatchObject({ code: 'invalid_invocation' });
@@ -1671,6 +1711,13 @@ describe('selectGate', () => {
   });
 
   it('excludes a budget gate — that is the `relavium budget resume` surface, not a human gate', () => {
+    expect(
+      selectGate(
+        checkpoint({ resolvedGateIds: ['b1'], resolvedBudgetGateIds: ['b1'] }),
+        'running',
+        'b1',
+      ).kind,
+    ).toBe('invalid');
     // A pending budget gate alone reads as "no human gate", not as something `relavium gate` resolves.
     expect(
       selectGate(checkpoint({ pendingGates: [gate('b1', true)] }), 'paused', undefined),

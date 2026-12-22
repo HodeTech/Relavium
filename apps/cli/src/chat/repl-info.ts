@@ -1,5 +1,7 @@
 import type { CompactionResult, RequestComposition, TrimResult } from '@relavium/core';
 
+import type { ChatStoreSnapshot } from '../render/tui/chat-store.js';
+import { effortRowLabel } from './effort-notice.js';
 import type { CatalogEntry } from '../workflows/catalog.js';
 import { sanitizeInline, stripTerminalControls } from '../render/sanitize.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
@@ -8,8 +10,14 @@ import { isUsageCoverageComplete, type UsageCoverage } from '@relavium/shared';
 
 import { formatNativeCreditSpending, formatUsdExact } from '../render/notation.js';
 import type { Surface } from '../render/surface.js';
-import { formatReportedCost } from '../render/tui/format.js';
-import { blankMarkerGlyphs, glyph } from '../render/tui/glyphs.js';
+import {
+  budgetStatusLine,
+  type readChatBudget,
+  observedUsage,
+  usageHeadline,
+  usageQualification,
+} from '../render/usage-summary.js';
+import { blankMarkerGlyphs, glyph, plainFormInForce } from '../render/tui/glyphs.js';
 
 export const SHORT_PROMPT_CACHE_LIFETIME_NOTICE =
   'Cache lifetime: 5m (the 1h setting is not priced yet)';
@@ -27,6 +35,9 @@ export const SHORT_PROMPT_CACHE_LIFETIME_NOTICE =
  * transcript, the `/cost` popup scrubs it with the full floor of a surface that has a chord step). A line with no model has none.
  */
 export interface CostLine {
+  /** Semantic groups for the popup. Plain output retains the full wording and order. */
+  readonly group?: 'limit' | 'policy' | 'settings' | 'warning' | 'billing' | 'rates' | 'model';
+  readonly tokenPairs?: readonly [string, string];
   readonly head: string;
   readonly model?: string;
   readonly tail: string;
@@ -34,7 +45,7 @@ export interface CostLine {
 
 /** The `/cost` report as structured lines: what {@link costNotice} joins into a notice and the popup draws as a report (one source of wording). */
 export interface CostParts {
-  /** `Session cost: ...`: the one total line. */
+  /** One headline for the durable usage and its pricing coverage. */
   readonly total: string;
   /** What qualifies the total: the release note, the durability warning, the models seen only by usage. */
   readonly notes: readonly CostLine[];
@@ -43,10 +54,26 @@ export interface CostParts {
   readonly context: readonly string[];
 }
 
+type TitleUsage = Pick<
+  ReturnType<import('@relavium/db').SessionStore['loadSessionCostBreakdown']>,
+  'titles' | 'saved'
+>;
 export interface CostPresentation {
+  readonly titleUsage?: TitleUsage;
+  readonly budget?: ReturnType<typeof readChatBudget>;
+  /** Driver policy at start or reseat. The next chat turn reads its token limit separately. */
+  readonly activeBudgets?: {
+    readonly chatCost: number | undefined;
+    readonly warnOnly: boolean;
+    readonly strict: boolean;
+    readonly worker?: { readonly tokens: number | undefined; readonly cost: number | undefined };
+  };
   readonly durabilityBroken?: boolean;
   readonly nativeCredits?: readonly NativeCreditSpending[];
   readonly routeHeldMicrocents?: number;
+  readonly noChargeAttempt?: ReturnType<
+    ReturnType<typeof createRouteSpendStore>['reviewSessionNoChargeAttempt']
+  >;
   readonly receipts?: ReturnType<
     ReturnType<typeof createRouteSpendStore>['reviewSessionUsdReceipts']
   >;
@@ -114,14 +141,14 @@ function costContextLines(rows: readonly SessionCostRow[], opts: CostPresentatio
   }
   if (observed) {
     const promptTokens = input + read + written;
-    if (read === 0 && written === 0) {
-      lines.push('Cache: no cache tokens recorded');
-    } else if (!Number.isSafeInteger(promptTokens)) {
+    if (![input, read, written, promptTokens].every((v) => Number.isSafeInteger(v) && v >= 0)) {
       lines.push('Cache: recorded token totals exceed the reporting range');
+    } else if (read === 0 && written === 0) {
+      lines.push('Cache: no cache tokens recorded');
     } else {
-      const writeClause = written > 0 ? `, ${written} written` : '';
+      const writeClause = written > 0 ? `, ${written.toLocaleString('en-US')} written` : '';
       lines.push(
-        `Cache: ${read} tok read${writeClause} · ${percentOf(read, promptTokens)}% of recorded input from cache`,
+        `Cache: ${read.toLocaleString('en-US')} tok read${writeClause} · ${percentOf(read, promptTokens)}% of recorded input from cache`,
       );
     }
   }
@@ -159,12 +186,15 @@ export function costParts(
   rows: readonly SessionCostRow[],
   opts: CostPresentation = {},
 ): CostParts {
-  const label = (opts.nativeCredits?.length ?? 0) === 0 ? 'Session cost' : 'Session USD cost';
-  const total = `${label}: ${formatReportedCost(
-    totalCostMicrocents,
-    opts.coverage,
-    rows.reduce((sum, row) => sum + row.unpricedCalls, 0),
-  )}`;
+  const headline = usageHeadline(rows, totalCostMicrocents, opts.coverage);
+  const externalEvidence =
+    (opts.routeHeldMicrocents ?? 0) > 0 ||
+    opts.noChargeAttempt !== undefined ||
+    (opts.receipts?.length ?? 0) > 0 ||
+    (opts.nativeCredits?.length ?? 0) > 0 ||
+    opts.durabilityBroken === true;
+  const total =
+    headline === 'No recorded usage' && externalEvidence ? 'Usage unavailable' : headline;
   const modelCoverage = new Map(opts.models?.map((entry) => [entry.model, entry.coverage]));
   // ADR-0074 §1 requires the surface that RENDERS the committed amount to also expose clearing it, and to say
   // when the record behind it is no longer durable (#W15-3). Both were reachable in code and invisible here.
@@ -172,43 +202,221 @@ export function costParts(
     head: formatNativeCreditSpending(row),
     tail: '',
   }));
-  const receiptTotal = opts.receipts?.reduce((sum, receipt) => sum + receipt.amount, 0) ?? 0;
-  const routeHeld = Math.max(receiptTotal, opts.routeHeldMicrocents ?? 0);
-  if (routeHeld > 0) {
+  const chargeNote = () => {
+    if (opts.noChargeAttempt !== undefined) {
+      notes.push({
+        head:
+          opts.noChargeAttempt === 'settled'
+            ? 'No-charge attempt on record · $0 reserved · settled at $0.'
+            : 'No-charge attempt on record · $0 reserved · outcome unconfirmed.',
+        tail: '',
+      });
+    }
+  };
+  chargeNote();
+  const usage = observedUsage(rows, opts.coverage);
+  const count = (n: number) => n.toLocaleString('en-US');
+  const usageNotes = () => {
+    if (!usage.overflow && usage.calls > 0) {
+      const tokenPairs: [string, string] = [
+        count(usage.input) + ' net input · ' + count(usage.output) + ' output',
+        count(usage.read) + ' cache read · ' + count(usage.written) + ' cache write',
+      ];
+      notes.push({ head: tokenPairs.join(' · '), tail: '', tokenPairs });
+    }
+    if (totalCostMicrocents > 0 || usage.calls > usage.unknown)
+      notes.push({ group: 'rates', head: 'Your provider may apply different rates.', tail: '' });
     notes.push({
-      head: `Provider receipts hold ${formatUsdExact(routeHeld)} of USD capacity. Review /cost --receipts against provider billing. /cost --release leaves these holds in place.`,
+      group: 'billing',
+      head: 'Check your provider for remaining usage and billing.',
       tail: '',
     });
-  }
-  if (opts.released !== undefined && opts.released > 0) {
-    notes.push({
-      head: `Released ~${formatUsdExact(opts.released)} of estimated-but-unconfirmed spend back to the cap.`,
-      tail: '',
-    });
-  }
-  if (opts.durabilityBroken === true) {
-    // Says only what is true: the cap IS still being enforced in this process; what is broken is the record's
-    // survival. A user who reads "the cap is off" would behave very differently from one who reads this.
-    notes.push({
-      head:
-        'warning: a conservative commitment could not be written durably — the cap still holds in this ' +
-        'session, but a resume would not see it. Use /cost --release to clear it deliberately.',
-      tail: '',
-    });
-  }
+    if (opts.budget) {
+      notes.push({ group: 'limit', head: budgetStatusLine(opts.budget), tail: '' });
+      if (opts.budget.kind !== 'off')
+        notes.push({
+          group: 'policy',
+          head: 'Before each new user turn, check saved input and output. The turn may exceed the limit. Cached units and worker calls do not count toward this limit.',
+          tail: '',
+        });
+    }
+  };
+  usageNotes();
+  const titleNotes = () => {
+    if (opts.titleUsage?.titles) {
+      const limited = opts.budget !== undefined && opts.budget.kind !== 'off';
+      const { titles, saved } = opts.titleUsage;
+      const { automatic, suggestion } = titles;
+      const hasUsage = (row: typeof automatic) => !!(row.calls || row.pending || row.unknown);
+      const includeTitle = (label: string, row: typeof automatic) => {
+        if (!hasUsage(row)) return;
+        const status = [
+          row.pending ? count(row.pending) + ' pending' : '',
+          row.unknown ? count(row.unknown) + ' incomplete' : '',
+        ].filter(Boolean);
+        notes.push({
+          head:
+            label +
+            ' · ' +
+            count(row.calls) +
+            ' settled · ' +
+            count(row.input) +
+            ' in · ' +
+            count(row.output) +
+            ' out · ' +
+            formatUsdExact(row.costMicrocents) +
+            ' included in total' +
+            (status.length ? ' · ' + status.join(' · ') : ''),
+          tail: '',
+        });
+      };
+
+      for (const [label, row] of [
+        ['Automatic titles', automatic],
+        ['Name suggestions', suggestion],
+      ] as const) {
+        includeTitle(label, row);
+      }
+      if (limited || hasUsage(automatic) || hasUsage(suggestion)) {
+        const titleCoverage = () => {
+          const first = saved ? saved.input + saved.output : undefined;
+          const all =
+            first === undefined
+              ? undefined
+              : first + automatic.input + automatic.output + suggestion.input + suggestion.output;
+          const proven =
+            titles.fromCreation &&
+            usage.complete &&
+            !automatic.pending &&
+            !suggestion.pending &&
+            !automatic.unknown &&
+            !suggestion.unknown &&
+            all !== undefined &&
+            Number.isSafeInteger(all) &&
+            saved !== undefined &&
+            Number.isSafeInteger(saved.input) &&
+            saved.input >= 0 &&
+            Number.isSafeInteger(saved.output) &&
+            saved.output >= 0 &&
+            automatic.calls + suggestion.calls <= usage.calls &&
+            saved.input + automatic.input + suggestion.input <= usage.input &&
+            saved.output + automatic.output + suggestion.output <= usage.output;
+          const qualifier = usage.complete ? ' tokens' : ' recorded tokens · coverage incomplete';
+          notes.push({
+            head:
+              'Saved chat · ' +
+              (first !== undefined && Number.isSafeInteger(first)
+                ? count(first) + qualifier
+                : 'unavailable') +
+              ' · Title check · ' +
+              (proven ? count(all) + ' tokens including names' : 'incomplete'),
+            tail: '',
+          });
+          if (limited)
+            notes.push({
+              group: 'policy',
+              head: !proven
+                ? 'Title requests paused until usage can be verified.'
+                : 'Before a title request, saved chat and title tokens must be below the chat limit. A request can exceed it.',
+              tail: '',
+            });
+        };
+        titleCoverage();
+      }
+    }
+  };
+  titleNotes();
+  const limitNotes = () => {
+    if (opts.budget || opts.activeBudgets) {
+      const budgets = opts.activeBudgets;
+      const includeLimits = () => {
+        if (budgets) {
+          const dollars = (limit: number | undefined) =>
+            limit === undefined || limit === 0 ? 'Off' : formatUsdExact(limit);
+          const { worker, chatCost, warnOnly, strict } = budgets;
+          if (worker) {
+            const tokens =
+              worker.tokens === undefined || worker.tokens === 0
+                ? 'Off'
+                : worker.tokens.toLocaleString('en-US') + ' per worker · before each follow-up';
+            notes.push({ group: 'limit', head: 'Worker token budget · ' + tokens, tail: '' });
+          }
+          notes.push({
+            group: 'limit',
+            head:
+              'Chat cost budget · ' +
+              dollars(chatCost) +
+              (warnOnly && (chatCost ?? 0) > 0 ? ' · warn only' : '') +
+              (strict ? ' · strict pricing' : ''),
+            tail: '',
+          });
+          if (worker)
+            notes.push({
+              group: 'limit',
+              head: 'Worker cost budget · ' + dollars(worker.cost),
+              tail: '',
+            });
+        }
+      };
+      includeLimits();
+      notes.push({
+        group: 'settings',
+        head: 'Review /settings delegation. Run /cost to check again without sending a message.',
+        tail: '',
+      });
+    }
+  };
+  limitNotes();
+  const receiptNotes = () => {
+    const receiptTotal = opts.receipts?.reduce((sum, receipt) => sum + receipt.amount, 0) ?? 0;
+    const routeHeld = Math.max(receiptTotal, opts.routeHeldMicrocents ?? 0);
+    if (routeHeld > 0) {
+      notes.push({
+        head: `Provider receipts hold ${formatUsdExact(routeHeld)} of USD capacity. Review /cost --receipts against provider billing. /cost --release leaves these holds in place.`,
+        tail: '',
+      });
+    }
+    if (
+      routeHeld === 0 &&
+      opts.receipts?.length === 0 &&
+      !opts.durabilityBroken &&
+      (usage.unknown > 0 || opts.coverage?.unverified || (opts.coverage?.unknownCalls ?? 0) > 0)
+    ) {
+      for (const head of receiptReviewLines(opts)) notes.push({ head, tail: '' });
+    }
+    if (opts.released !== undefined && opts.released > 0) {
+      notes.push({
+        head: `Released ~${formatUsdExact(opts.released)} of estimated-but-unconfirmed spend back to the cap.`,
+        tail: '',
+      });
+    }
+    if (opts.durabilityBroken === true) {
+      // Says only what is true: the cap IS still being enforced in this process; what is broken is the record's
+      // survival. A user who reads "the cap is off" would behave very differently from one who reads this.
+      notes.push({
+        group: 'warning',
+        head:
+          'warning: a conservative commitment could not be written durably — the cap still holds in this ' +
+          'session, but a resume would not see it. Use /cost --release to clear it deliberately.',
+        tail: '',
+      });
+    }
+  };
+  receiptNotes();
   // A usage-only model has no realized-money row. Keep it visible without inventing a completed call.
   for (const entry of opts.models ?? []) {
     if (!rows.some((row) => !row.isLegacy && row.model === entry.model))
       notes.push({
+        group: 'model',
         head: '  ',
         model: entry.model,
-        tail: ` — ${formatReportedCost(0, entry.coverage)}`,
+        tail: ` — ${usageHeadline([], 0, entry.coverage)}`,
       });
   }
   const lines = rows.map((r): CostLine => {
-    const share =
-      totalCostMicrocents > 0 ? Math.round((r.costMicrocents / totalCostMicrocents) * 100) : 0;
-    const money = `  ${formatReportedCost(r.costMicrocents, modelCoverage.get(r.model) ?? opts.coverage, r.unpricedCalls)}  ${String(share).padStart(3)}%`;
+    const coverage = modelCoverage.get(r.model) ?? opts.coverage;
+    const details = observedUsage([r], coverage);
+    const money = details.price === undefined ? '' : '  ' + details.price;
 
     // The legacy row is handled PER ROW, not per panel. A resumed pre-2.6.C session that spends AGAIN carries BOTH the
     // legacy aggregate and real model rows — the likeliest way a user meets this table — and rendering the aggregate
@@ -220,7 +428,7 @@ export function costParts(
     // custom model that happens to be named LEGACY_COST_SENTINEL as "breakdown unavailable" and hide its real spend.
     if (r.isLegacy) {
       return {
-        head: `${money}  before per-model attribution — breakdown unavailable (this spend predates it)`,
+        head: `  Est. ${formatUsdExact(r.costMicrocents)}  before per-model attribution — breakdown unavailable (this spend predates it)`,
         tail: '',
       };
     }
@@ -238,17 +446,12 @@ export function costParts(
     if (r.callCount === 0 && r.conservativeMicrocents > 0) {
       return { head: `${money}  `, model: r.model, tail: `  (no completed call)${held}` };
     }
-    const calls = `${r.callCount} ${r.callCount === 1 ? 'call' : 'calls'}`;
-    const tokenTotal = r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens;
-    const tokens = Number.isSafeInteger(tokenTotal)
-      ? `${tokenTotal} tok`
-      : 'token total out of range';
-    const unpriced =
-      r.unpricedCalls > 0 ? `  — price unknown for ${r.unpricedCalls} of ${calls}` : '';
+    const calls = `${r.callCount.toLocaleString('en-US')} ${r.callCount === 1 ? 'call' : 'calls'}`;
+    const qualifiers = usageQualification(coverage);
     return {
-      head: `${money}  `,
+      head: '  ',
       model: r.model,
-      tail: `  (${calls}, ${tokens})${unpriced}${held}`,
+      tail: `  (${calls}, ${[details.tokens, ...qualifiers].join(' · ')})${money}${held}`,
     };
   });
   return { total, notes, rows: lines, context: costContextLines(rows, opts) };
@@ -395,6 +598,19 @@ function groupInt(n: number): string {
  *  (the FULL summary is preserved in the durable transcript + `chat-export`; ADR-0062 §7). */
 const SUMMARY_PREVIEW_CHARS = 800;
 
+function incompleteSummary(coverage: UsageCoverage | undefined) {
+  return coverage === undefined || !isUsageCoverageComplete(coverage);
+}
+
+/** Keep the coverage qualification in the heading even when the preview is closed. */
+export function manualCompactionHeading(result: CompactionResult) {
+  if (result.kind === 'nothing_to_compact') return { informational: true } as const;
+  if (result.kind !== 'compacted') return undefined;
+  return incompleteSummary(result.summaryUsageCoverage)
+    ? 'Context compacted · Usage incomplete'
+    : 'Context compacted · ~' + groupInt(result.tokensAfter) + ' tokens';
+}
+
 /**
  * The `/compact` (and auto-compaction) result notice (ADR-0062) — the token deltas + the summariser spend, plus
  * a preview of the summary (the lossy, paid operation is inspectable, §7). The summary is model output, so it is
@@ -411,7 +627,7 @@ export function compactionNotice(result: CompactionResult): string {
           : summary;
       return (
         `⟳ Compacted the conversation — ~${groupInt(result.tokensBefore)} → ~${groupInt(result.tokensAfter)} ` +
-        `context tokens (summary usage: ${groupInt(result.summaryTokens.input)} in / ${groupInt(result.summaryTokens.output)} out${result.summaryUsageCoverage === undefined || !isUsageCoverageComplete(result.summaryUsageCoverage) ? '; known observations, usage incomplete' : ''}).\n` +
+        `context tokens (summary usage: ${groupInt(result.summaryTokens.input)} in / ${groupInt(result.summaryTokens.output)} out${incompleteSummary(result.summaryUsageCoverage) ? '; known observations, usage incomplete' : ''}).\n` +
         `Summary:\n${preview}`
       );
     }
@@ -444,7 +660,7 @@ export function trimNotice(result: TrimResult): string {
 export type ClearedNoticeSurface = Extract<Surface, 'home' | 'standalone-chat'>;
 
 /**
- * The `/clear` notice (ADR-0062 §7) — the current conversation has been ended (still persisted + resumable) and a
+ * The `/clear` notice (ADR-0062 §7) — the current conversation has been ended and a
  * fresh session started.
  *
  * The notice names no shell command and no session id (MVP-11 OD-20, ADR-0145 §7.4): it is shown inside the TUI, and a command
@@ -457,8 +673,8 @@ export type ClearedNoticeSurface = Extract<Surface, 'home' | 'standalone-chat'>;
  */
 export function clearedNotice(surface: ClearedNoticeSurface = 'home'): string {
   return surface === 'home'
-    ? '✨ Started a fresh conversation. The previous one is saved; /resume continues it.'
-    : '✨ Started a fresh conversation. The previous one is saved; to continue it, start Relavium without arguments and use /resume on the Home.';
+    ? '✨ Started a fresh conversation. Use /resume to find saved conversations.'
+    : '✨ Started a fresh conversation. To find saved conversations, start Relavium without arguments and use /resume on the Home.';
 }
 
 /**
@@ -501,13 +717,43 @@ export function modelSwitchNotice(
   oldModel: string,
   newModel: string,
   reapplyConnection = false,
+  effective?: Pick<ChatStoreSnapshot, 'mode' | 'reasoningEffort' | 'effortTiers'>,
+  connections?: {
+    readonly from: { readonly provider: string | undefined; readonly route: string | undefined };
+    readonly to: { readonly provider: string | undefined; readonly route: string | undefined };
+  },
 ): string {
-  if (reapplyConnection) return 'Model connection updated. Your conversation is still here.';
+  // Two routes can serve the same upstream model. Only the public display
+  // names belong in the transcript, never binding keys or endpoint details.
+  const label = (model: string, side: 'from' | 'to') => {
+    const connection = connections?.[side];
+    const identity =
+      oldModel === newModel && connection?.provider
+        ? [connection.provider, connection.route ?? 'default', model]
+        : [model];
+    return identity.map((part) => blankMarkerGlyphs(sanitizeUntrustedInline(part))).join(' / ');
+  };
+  const from = label(oldModel, 'from');
+  const to = label(newModel, 'to');
+  const plain = plainFormInForce();
+  const separator = plain ? ' | ' : ' · ';
+  const arrow = plain ? '->' : '→';
+  const change = reapplyConnection
+    ? `Model connection updated for ${to}`
+    : `model changed ${from} ${arrow} ${to}`;
+  const unavailable =
+    effective?.effortTiers?.length === 0 ? 'effort unavailable' : 'no explicit effort';
+  const effort =
+    effective?.reasoningEffort === undefined
+      ? unavailable
+      : `${effortRowLabel(newModel, effective.reasoningEffort, effective.effortTiers).label} effort`;
+  const settings =
+    effective === undefined ? '' : `${separator}${effective.mode} mode${separator}${effort}`;
   return (
-    `${glyph('modelSwitch')} model changed ${blankMarkerGlyphs(sanitizeInline(oldModel))} → ${blankMarkerGlyphs(sanitizeInline(newModel))} — the new model sees the text ` +
-    `transcript plus content-free records of earlier tool calls (tool name and outcome), and for the question tool ` +
-    `what you were asked and how you answered. Prior tool arguments and results (including files a tool read) are ` +
-    `not carried; text you sent — @-attached file contents included — is.`
+    `${glyph('modelSwitch')} ${change}${settings}. Session approvals cleared. ` +
+    `The model can receive the retained transcript, including text you sent ${plain ? '-' : '—'} @-attached file contents included. ` +
+    `It can also receive bounded content-free records of earlier tool calls (tool name and outcome), and for the question tool what you were asked and how you answered. ` +
+    `Prior tool arguments and results (including files a tool read) are not carried.`
   );
 }
 

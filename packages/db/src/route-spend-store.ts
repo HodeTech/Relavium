@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import {
   canonicalJson,
   ownUsageEvidence,
+  UsageEvidenceSchema,
   type UsageEvidence,
   type UsageInvocation,
 } from '@relavium/shared';
@@ -95,7 +96,7 @@ export class RouteSpendStateError extends RelaviumError {
   }
 }
 
-interface ReserveInput {
+export interface ReserveInput {
   readonly invocationId: string;
   readonly ownerScopeSha256: string;
   readonly usageSha256?: string;
@@ -116,7 +117,7 @@ interface ReserveInput {
   readonly now: number;
 }
 
-type RouteSpendOutcome =
+export type RouteSpendOutcome =
   | { readonly kind: 'unsent' }
   | { readonly kind: 'uncertain' }
   | {
@@ -250,10 +251,143 @@ function checkClock(now: number, from: number, to?: number): void {
     throw new RouteSpendStateError('clock_changed');
 }
 
-function closeOutcome(row: RouteSpendAttempt, outcome: RouteSpendOutcome, now: number) {
+export function nonMeteredTitleBasis(basis: RouteSpendBasis) {
+  return (
+    basis.authority.kind === 'operator' &&
+    basis.price.unit === 'USD' &&
+    basis.price.scale === 8 &&
+    basis.price.evidenceRef === NON_METERED_ROUTE_EVIDENCE &&
+    !basis.price.contextTiers.length &&
+    basis.price.rates.every(({ amount }) => amount === '0')
+  );
+}
+
+/** Only a new, zero-price reservation. Do not queue behind another writer. */
+export function reserveTitleSpend(db: Db, input: ReserveInput) {
+  if (
+    db.$client.inTransaction ||
+    db.$client.pragma('busy_timeout', { simple: true }) !== 0 ||
+    !input.usageSha256 ||
+    !input.dispatchIntent ||
+    !nonMeteredTitleBasis(input.basis)
+  )
+    throw new RouteSpendStateError('invalid_basis');
+  return withOwnedSqlite(() =>
+    db.transaction(
+      (tx) => {
+        const result = spendWrites((work) => work(tx), false).reserve(input);
+        if (result.kind !== 'reserved' || result.attempt.reserved !== 0)
+          throw new RouteSpendStateError('conflicting_receipt');
+        return result.attempt;
+      },
+      { behavior: 'immediate' },
+    ),
+  );
+}
+
+/** Called in the dispatch transaction, and again after both ledger writes. */
+export function checkTitleSpend(
+  tx: TxDb,
+  id: string,
+  identity: { sessionId: string; model: string; invocation: UsageInvocation },
+  stage: 'handoff' | 'publication',
+  usd: number,
+) {
+  const row = lookup(tx, id);
+  const owner = spendOwnerSha256({ kind: 'session', id: identity.sessionId });
+  if (
+    row?.ownerScopeSha256 !== owner ||
+    row.usageSha256 !== spendUsageSha256(identity.invocation) ||
+    row.model !== identity.model ||
+    !nonMeteredTitleBasis(basisOf(row)) ||
+    row.reserved !== 0 ||
+    (stage === 'handoff'
+      ? row.status !== 'pending_dispatch' || row.finishedAt !== null
+      : row.status !== 'settled' || row.realized !== 0 || row.sessionCostAcknowledgedAt === null)
+  )
+    throw new RouteSpendStateError('conflicting_receipt');
+  // Require positive headroom even on a free route. This attempt contributes exactly zero.
+  if (stage === 'handoff' && usd)
+    assertSessionCapacity(tx, owner, { id: identity.sessionId, maximum: usd }, 1);
+  return row;
+}
+
+/** Synchronous forecast only. The child must independently settle the original row. */
+export function previewTitleSpend(row: RouteSpendAttempt, outcome: RouteSpendOutcome, now: number) {
+  if (
+    row.status !== 'pending_dispatch' ||
+    row.reserved !== 0 ||
+    !nonMeteredTitleBasis(basisOf(row))
+  )
+    throw new RouteSpendStateError('invalid_basis');
+  return closeOutcome(row, outcome, now);
+}
+
+/** A reviewed free route settles independently of the token ledger. Recheck
+ * the original evidence for maintenance without acknowledging a cost, changing
+ * usage coverage, or treating an arbitrary zero as a free receipt. */
+export function verifiedFreeIncompleteSpend(row: RouteSpendAttempt): boolean {
+  if (
+    row.status !== 'settled' ||
+    row.unit !== 'USD' ||
+    row.reserved !== 0 ||
+    row.realized !== 0 ||
+    row.billingScopeSha256 !== row.ownerScopeSha256 ||
+    !invocationId.test(row.invocationId) ||
+    !ProviderDigestSchema.safeParse(row.usageSha256).success ||
+    row.dispatchAt === null ||
+    row.finishedAt === null ||
+    row.outcomeJson === null
+  )
+    return false;
+  try {
+    const basis = basisOf(row);
+    if (
+      !nonMeteredTitleBasis(basis) ||
+      canonicalJson(basis) !== row.basisJson ||
+      basis.provider !== row.provider ||
+      basis.route !== row.route ||
+      basis.model !== row.model ||
+      reserveRouteSpend(basis.price, basis.metering, basis.limits, basis.window) !== 0
+    )
+      return false;
+    checkClock(row.createdAt, basis.window.from, basis.window.to);
+    checkClock(row.dispatchAt, row.createdAt);
+    checkClock(row.finishedAt, row.dispatchAt);
+    const raw: unknown = JSON.parse(row.outcomeJson);
+    if (
+      !raw ||
+      typeof raw !== 'object' ||
+      !('usage' in raw) ||
+      !('from' in raw) ||
+      typeof raw.from !== 'number' ||
+      !isCount(raw.from) ||
+      !('to' in raw) ||
+      typeof raw.to !== 'number' ||
+      !isCount(raw.to)
+    )
+      return false;
+    const usage = UsageEvidenceSchema.parse(raw.usage);
+    if (usage.kind === 'complete') return false;
+    const outcome = { kind: 'measured', from: raw.from, to: raw.to, usage } as const;
+    return (
+      canonicalJson(outcome) === row.outcomeJson &&
+      closeOutcome(row, outcome, row.finishedAt, basis).status === 'settled'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function closeOutcome(
+  row: RouteSpendAttempt,
+  outcome: RouteSpendOutcome,
+  now: number,
+  verifiedBasis?: RouteSpendBasis,
+) {
   if (outcome.kind === 'unsent') return { status: 'released' as const, realized: null };
   if (outcome.kind === 'uncertain') return { status: 'uncertain' as const, realized: null };
-  const basis = basisOf(row);
+  const basis = verifiedBasis ?? basisOf(row);
   const inWindow =
     row.dispatchAt !== null &&
     outcome.from >= row.dispatchAt &&
@@ -604,6 +738,33 @@ export function createRouteSpendStore(db: Db) {
             throw new RouteSpendStateError('invalid_basis');
           return amount === 0 ? [] : [{ ...row, status, amount }];
         });
+      });
+    },
+
+    /** One session-scoped fact, never a total or an inference from missing receipts.
+     * Check at most one saved price basis, including after the spend was acknowledged.
+     * No request fields or billing identifiers cross the operator display boundary. */
+    reviewSessionNoChargeAttempt(sessionId: string): 'settled' | 'unconfirmed' | undefined {
+      const owner = spendOwnerSha256({ kind: 'session', id: sessionId });
+      return withOwnedSqlite(() => {
+        const row = db
+          .select()
+          .from(routeSpendAttempts)
+          .where(
+            and(
+              eq(routeSpendAttempts.ownerScopeSha256, owner),
+              eq(routeSpendAttempts.unit, 'USD'),
+              eq(routeSpendAttempts.scale, 8),
+              eq(routeSpendAttempts.reserved, 0),
+              inArray(routeSpendAttempts.status, ['pending_dispatch', 'uncertain', 'settled']),
+            ),
+          )
+          .orderBy(desc(routeSpendAttempts.createdAt), desc(routeSpendAttempts.invocationId))
+          .limit(1)
+          .get();
+        if (!row || !nonMeteredTitleBasis(basisOf(row))) return undefined;
+        if (row.status === 'settled') return row.realized === 0 ? 'settled' : undefined;
+        return row.realized === null ? 'unconfirmed' : undefined;
       });
     },
 

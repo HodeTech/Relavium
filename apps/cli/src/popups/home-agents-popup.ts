@@ -42,7 +42,7 @@ export const AGENTS_LOADING_CONTENT: PopupContent = { kind: 'loading', what: 'Re
 export const AGENTS_EMPTY_CONTENT: PopupContent = {
   kind: 'empty',
   what: 'No agents in this project.',
-  next: 'Add one under .relavium/agents (see /init).',
+  next: 'Use /create to make an agent.',
 };
 
 /** What the list says when the catalog could not be read at all (the next action is inside the TUI). */

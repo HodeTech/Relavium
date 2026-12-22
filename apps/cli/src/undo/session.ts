@@ -1,3 +1,4 @@
+import { propagateFailure } from '../diagnostics/source.js';
 import { isAbsolute, relative, sep } from 'node:path';
 
 import type { HostNotice } from '@relavium/core';
@@ -126,9 +127,14 @@ export class ChatUndo {
   }
 
   async list(): Promise<readonly UndoTurn[]> {
+    const unavailable = this.journal.unavailable;
     await this.journal.openExisting();
-    if (this.journal.unavailable)
-      throw new Error('The undo record for this session cannot be read.');
+    if (this.journal.unavailable) {
+      const error = new Error('The undo record for this session cannot be read.');
+      // The journal already observed a fresh failed open. A later explicit
+      // request against a known unavailable journal is a separate failure.
+      throw unavailable ? error : propagateFailure(error);
+    }
     const ledger = this.journal.readOnlyIndex;
     const turns = new Map<number, UndoTurn>();
     for (const { intent, settled } of ledger.entries.values()) {

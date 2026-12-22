@@ -67,7 +67,7 @@ export const causalWitnesses = {
   },
   'unconditional-free-zero': {
     file: 'apps/cli/src/render/tui/format.test.ts',
-    id: 'formatCostShort — coverage-qualified Home amounts calls only a verified fully priced zero free, preserving the canonical conversion',
+    id: 'formatCostShort — coverage-qualified Home amounts shows a numeric zero only with complete evidence',
     marker: 'USAGE_CAUSAL_VERIFIED_FREE',
   },
   'retain-completed-identity': {

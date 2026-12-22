@@ -148,6 +148,24 @@ describe('operator workflow activity controls', () => {
     }
   });
 
+  it('rejects a confirmation when another resume replaced the same run and leg kind', async () => {
+    const f = fixture();
+    try {
+      const leg = { runId: 'same', leg: 'resume' as const };
+      const state = { launching: false, active: { ...leg, cancelling: false }, last: undefined };
+      f.setState({ ...state, generation: 2 });
+      const pending = f.port.stop({ ...leg, generation: 2 });
+      f.shown();
+      f.setState({ ...state, generation: 3 });
+      f.channel.ui.input('y', { ...key, ctrl: true });
+      await pending;
+      expect(f.cancel).not.toHaveBeenCalled();
+      expect(f.notice).toHaveBeenCalledWith(expect.stringContaining('Nothing was stopped'));
+    } finally {
+      f.close();
+    }
+  });
+
   it('closes an ordinary completed run confirmation without stopping anything', async () => {
     const f = fixture();
     try {

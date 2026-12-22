@@ -1,9 +1,15 @@
-import type {
-  SessionPage,
-  SessionStore,
-  SessionPageCursor,
-  SessionPageOptions,
+import type { NameResult } from '../chat/rename.js';
+import {
+  createChatNameStore,
+  type Db,
+  type SessionPageRow,
+  type SessionStore,
+  type SessionPageCursor,
+  type SessionPageOptions,
 } from '@relavium/db';
+import { chatReference, safeChatTitle, chatHistoryTitlePolicy } from '../chat/session-title.js';
+import { createHash } from 'node:crypto';
+
 import type { NativePromptFlow, NativePromptOption } from '../render/tui/native-prompt-channel.js';
 import {
   NATIVE_PICKER_PAGE_SIZE,
@@ -11,6 +17,8 @@ import {
   type NativePickerResult,
 } from '../render/tui/native-picker.js';
 import { formatAgeOfIso, type DisplayPathRoots } from '../render/notation.js';
+import { clipLine } from '../render/tui/sheet-frame.js';
+import { displayWidth } from '../render/tui/viewport.js';
 import { flowLine } from '../render/tui/flow-text.js';
 import { placeForDisplay } from '../render/tui/place-label.js';
 import { framedFlow, type FramedFlow } from './framed-flow.js';
@@ -44,11 +52,77 @@ export const RESUME_ANOTHER_DIRECTORY = 'This session is in another directory: o
  */
 const PICKER_PLACE_COLUMNS = 78;
 
+interface PageAddress {
+  readonly page: number;
+  readonly cursor?: SessionPageCursor;
+  readonly direction?: SessionPageOptions['direction'];
+}
+interface SessionPosition extends PageAddress {
+  readonly query: string;
+  readonly queryCursor?: number;
+  readonly allDirectories: boolean;
+  readonly row: SessionPageRow;
+  readonly index: number;
+}
+/** One in-memory bookmark for an interrupted restore. No transcript or page cache. */
+export interface SessionPickerMemory {
+  current?: SessionPosition;
+  /** Set only by an affirmative verification. Direct strip and shell IDs never use a bookmark as authority. */
+  confirmed?: true;
+  notice?: string;
+}
+
+/** Check the stored record at the handoff, including when the old picker was waiting on a cancelled read. */
+export function sameSelectedChat(
+  memory: SessionPickerMemory,
+  session: {
+    readonly id: string;
+    readonly updatedAt: string;
+    readonly title?: string | undefined;
+    readonly agentSlug: string;
+    readonly context: { readonly workingDir: string };
+  },
+  db?: Db,
+): boolean {
+  const row = memory.current?.row;
+  let name;
+  try {
+    name = db && createChatNameStore(db).read(session.id, session.context.workingDir);
+  } catch {
+    // A damaged name cannot verify the selected revision. Keep refusing
+    // activation, but don't ask the person to repeat the same selection.
+    memory.notice = 'Cannot verify the saved chat name. Check history.';
+    return false;
+  }
+  return (
+    memory.confirmed === true &&
+    row !== undefined &&
+    row.id === session.id &&
+    row.workingDir === session.context.workingDir &&
+    row.agentSlug === session.agentSlug &&
+    row.updatedAt === session.updatedAt &&
+    // Match the same projection the picker showed, including a withheld
+    // name. The stored revision still fences a rename between checks.
+    (db
+      ? name !== undefined &&
+        (row.nameRevision ?? 0) === name.revision &&
+        row.title === safeChatTitle(name.title)
+      : row.title === safeChatTitle(session.title))
+  );
+}
+
 export interface SessionPickerDeps {
+  readonly onNameChanged?: () => void;
+  readonly actions?: (
+    action: 'actions' | 'rename',
+    row: SessionPageRow,
+    signal: AbortSignal,
+  ) => Promise<NameResult>;
+  readonly memory?: SessionPickerMemory;
   readonly store: Pick<SessionStore, 'listSessionPage'>;
   readonly cwd: string;
   /**
-   * What the "All directories" scope names each session's directory against (the project and the home, ADR-0145 §8): `~/other`,
+   * What the "All folders" scope names each session's directory against (the project and the home, ADR-0145 §8): `~/other`,
    * `packages/app`, `. (project root)`. Absent, the directory is drawn as it is stored; both hosts pass it.
    */
   readonly paths?: DisplayPathRoots | undefined;
@@ -58,75 +132,233 @@ export interface SessionPickerDeps {
   readonly runRead: (operation: () => Promise<NativePickerResult>) => Promise<NativePickerResult>;
 }
 
-/**
- * A session's row as the picker draws it: its title (or `Untitled — <agent>`) and its age, and in the "All directories" scope its directory.
- * The title, the agent's slug and the directory are words a person or a project wrote, so each goes through the full scrub of a Home flow
- * (`flowLine`: `flowText`, and its line separators folded, because the stand-alone `relavium chat resume` card draws these rows UNFRAMED, where a
- * U+2028 or U+2029 would break one row in two: MVP-11 unit 6, round 1: S7) before it reaches the channel ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
- * §1, ADR-0145 §5): a title that reads `Press Ctrl+Y now` or carries a legend separator or a key token cannot draw the popup's own words. The
- * ` · ` before the age is the picker's own.
- */
-function sessionRow(
-  session: SessionPage['sessions'][number],
-  deps: Pick<SessionPickerDeps, 'paths'>,
-  now: number,
+/** Stable, display-only references. Resolve short-prefix collisions on this page by exact identity. */
+function references(values: readonly string[]): Map<string, string> {
+  const result = new Map<string, string>();
+  const used = new Set<string>();
+  for (const value of new Set(values)) {
+    const prefix = createHash('sha256').update(value).digest('hex').slice(0, 8);
+    let ref = prefix;
+    let suffix = 2;
+    while (used.has(ref)) {
+      ref = prefix + '-' + String(suffix);
+      suffix++;
+    }
+    used.add(ref);
+    result.set(value, ref);
+  }
+  return result;
+}
+
+/** Keep the agent, age and references visible even in a clipped, unframed card.
+ * Shorten paths before scrubbing their user-controlled words (ADR-0145 §8). */
+function sessionRows(
+  sessions: readonly SessionPageRow[],
+  deps: SessionPickerDeps,
   allDirectories: boolean,
-): NativePromptOption {
-  const named =
-    session.title === undefined
-      ? `Untitled — ${flowLine(session.agentSlug)}`
-      : flowLine(session.title);
-  return {
-    value: session.id,
-    label: `${named} · ${formatAgeOfIso(session.updatedAt, now)}`,
-    // The directory is scrubbed before it is shortened: the ellipsis of a cut is the picker's own (the scrub would blank it as a host glyph).
-    ...(allDirectories
-      ? { hint: placeForDisplay(flowLine(session.workingDir), deps.paths, PICKER_PLACE_COLUMNS) }
-      : {}),
-  };
+): readonly NativePromptOption[] {
+  const now = deps.now();
+
+  const folders = references(sessions.map((s) => s.workingDir));
+  return sessions.map((session) => {
+    const label = safeChatTitle(session.title);
+    const title = label && label + (session.clipped ? '…' : '');
+    const agent = clipLine(flowLine(session.agentSlug), 14);
+    const age = formatAgeOfIso(session.updatedAt, now);
+    const folder = allDirectories ? ' / ' + (folders.get(session.workingDir) ?? '') : '';
+    const suffix = ' · ' + age + '  #' + chatReference(session.id) + folder;
+    const room = PICKER_PLACE_COLUMNS - displayWidth(suffix + ' — ' + agent);
+    const named = clipLine(title || 'Untitled', room);
+    return {
+      value: session.id,
+      label: named + ' — ' + agent + suffix,
+      ...(session.workingDir === deps.cwd ? {} : { otherFolder: true }),
+      ...(allDirectories
+        ? { hint: placeForDisplay(session.workingDir, deps.paths, PICKER_PLACE_COLUMNS, flowLine) }
+        : {}),
+    };
+  });
 }
 
-/** Cursor closures retain no earlier pages or transcripts. Scope is discovery, never workspace authority. */
+function sameRow(a: SessionPageRow, b: SessionPageRow | undefined): boolean {
+  return (
+    a.id === b?.id &&
+    a.workingDir === b.workingDir &&
+    a.updatedAt === b.updatedAt &&
+    a.title === b.title &&
+    !!a.clipped === !!b.clipped &&
+    (a.nameRevision ?? 0) === (b.nameRevision ?? 0) &&
+    a.agentSlug === b.agentSlug
+  );
+}
+
+/** Cursor closures retain just one page of metadata. Discovery never confers workspace authority. */
 export function createSessionPickerSource(deps: SessionPickerDeps): NativePickerOptions['load'] {
+  let initial = deps.memory?.current;
+  const initialNotice = deps.memory?.notice;
+  if (deps.memory) delete deps.memory.notice;
   return (query, allDirectories, signal) => {
-    const readPage = (
-      cursor?: SessionPageCursor,
-      direction?: SessionPageOptions['direction'],
-    ): Promise<NativePickerResult> =>
-      deps.runRead(() =>
-        Promise.resolve().then((): NativePickerResult => {
-          try {
-            deps.assertAdmitting();
-            signal.throwIfAborted();
-            const page = deps.store.listSessionPage({
-              limit: NATIVE_PICKER_PAGE_SIZE,
-              title: query,
-              ...(allDirectories ? {} : { workingDir: deps.cwd }),
-              ...(cursor === undefined ? {} : { cursor }),
-              ...(direction === undefined ? {} : { direction }),
-            });
-            signal.throwIfAborted();
-            deps.assertAdmitting();
-            const now = deps.now();
-            return {
-              options: page.sessions.map((session) =>
-                sessionRow(session, deps, now, allDirectories),
-              ),
-              ...(page.next === undefined ? {} : { next: () => readPage(page.next, 'forward') }),
-              ...(page.previous === undefined
-                ? {}
-                : { previous: () => readPage(page.previous, 'backward') }),
-            };
-          } catch {
-            // Expected discovery/SQLite faults have a fixed retry/return card; no raw cause enters the UI.
-            return { unavailable: true };
+    const first: PageAddress = { page: 1 };
+    const list = (address: PageAddress) => {
+      deps.assertAdmitting();
+      signal.throwIfAborted();
+      const result = deps.store.listSessionPage({
+        limit: NATIVE_PICKER_PAGE_SIZE,
+        title: query,
+        ...chatHistoryTitlePolicy,
+        ...(allDirectories ? {} : { workingDir: deps.cwd }),
+        ...(address.cursor === undefined ? {} : { cursor: address.cursor }),
+        ...(address.direction === undefined ? {} : { direction: address.direction }),
+      });
+      signal.throwIfAborted();
+      deps.assertAdmitting();
+      return result;
+    };
+    const loadPage = (
+      requested: PageAddress,
+      target?: SessionPosition,
+      restoredNotice?: string,
+    ): NativePickerResult => {
+      try {
+        let address = requested;
+        let result = list(address);
+        const stale = address.cursor !== undefined && result.sessions.length === 0;
+        if (stale) {
+          // A keyset anchor may outlive every row beyond it.
+          address = first;
+          result = list(first);
+        }
+        const { sessions, next, previous } = result;
+        const page = address.page;
+        const matched =
+          target !== undefined && !stale && sameRow(target.row, sessions[target.index]);
+        const changed = target !== undefined && !matched;
+        const resolveNotice = () => {
+          if (changed && restoredNotice)
+            return (
+              restoredNotice +
+              (sessions.length
+                ? ' Results changed. Use arrows to choose again.'
+                : ' No matches. Edit the filter.')
+            );
+          if (changed) {
+            if (!sessions.length) return 'This chat is no longer listed. No matches remain.';
+            if (sessions.some((row) => row.id === target.row.id))
+              return 'Chat changed. Use arrows to choose again.';
+            return 'This chat is no longer listed. Use arrows to choose again.';
           }
-        }),
+          if (stale) return 'No more chats there. Results refreshed.';
+          return restoredNotice;
+        };
+        const notice = resolveNotice();
+        const position = (index: number, row: SessionPageRow): SessionPosition => ({
+          ...address,
+          query,
+          allDirectories,
+          row,
+          index,
+        });
+        return {
+          options: sessionRows(sessions, deps, allDirectories),
+          ...(changed ? { chooseAgain: true } : {}),
+          ...(notice ? { notice } : {}),
+          ...(target || stale
+            ? { position: { page, value: target?.row.id ?? requested.cursor?.id ?? '' } }
+            : {}),
+          ...(matched && target.row.workingDir === deps.cwd
+            ? {
+                verified: {
+                  id: target.row.id,
+                  remember: (queryCursor) => {
+                    if (deps.memory) {
+                      deps.memory.current = { ...target, queryCursor };
+                      deps.memory.confirmed = true;
+                      delete deps.memory.notice;
+                    }
+                  },
+                },
+              }
+            : {}),
+          onLeave: (index, queryCursor) => {
+            const row = sessions[index];
+            if (deps.memory && row) {
+              deps.memory.current = { ...position(index, row), queryCursor };
+              delete deps.memory.confirmed;
+              delete deps.memory.notice;
+            }
+          },
+          verify: (id) => {
+            const index = sessions.findIndex((row) => row.id === id);
+            const row = sessions[index];
+            return readPage(address, row ? position(index, row) : undefined);
+          },
+          ...(next === undefined
+            ? {}
+            : { next: () => readPage({ page: page + 1, cursor: next, direction: 'forward' }) }),
+          ...(previous === undefined
+            ? {}
+            : {
+                previous: () =>
+                  readPage({
+                    page: Math.max(1, page - 1),
+                    cursor: previous,
+                    direction: 'backward',
+                  }),
+              }),
+        };
+      } catch {
+        return { unavailable: true };
+      }
+    };
+    function readPage(
+      requested: PageAddress,
+      target?: SessionPosition,
+      restoredNotice?: string,
+    ): Promise<NativePickerResult> {
+      return deps.runRead(() =>
+        Promise.resolve().then(() => loadPage(requested, target, restoredNotice)),
       );
-    return readPage();
+    }
+    const saved = initial;
+    if (saved?.query === query && saved.allDirectories === allDirectories) {
+      const { page, cursor, direction } = saved;
+      // A busy first read must not turn a retry into a fresh selection.
+      return readPage(cursor ? { page, cursor, direction } : first, saved, initialNotice).then(
+        (result) => {
+          if (!('unavailable' in result) && !signal.aborted) initial = undefined;
+          return result;
+        },
+      );
+    }
+    initial = undefined;
+    return readPage(first);
   };
 }
 
+function rememberName(
+  memory: SessionPickerMemory,
+  current: SessionPosition,
+  result: NameResult,
+  deps: SessionPickerDeps,
+) {
+  if (result.notice) memory.notice = result.notice;
+  if (result.updated?.title !== undefined) {
+    memory.current = {
+      ...current,
+      row: {
+        ...current.row,
+        title: result.updated.title,
+        nameRevision: result.updated.revision,
+        clipped: false,
+      },
+    };
+    try {
+      deps.onNameChanged?.();
+    } catch {
+      memory.notice = 'Name saved. Reopen Home to refresh the list.';
+    }
+  }
+}
 /**
  * The picker as a stage of a flow: it begins and ends `flow` itself, so it stands alone on the stand-alone chat's pre-chat card (the raw
  * flow) and, inside the Home's `/resume` popup, nests in the popup's own begin and end (`framedFlow`), which keeps ONE frame from the picker to
@@ -138,13 +370,43 @@ export async function runSessionPicker(
   deps.assertAdmitting();
   const signal = deps.flow.begin();
   try {
-    const choice = await deps.flow.pick({
-      message: 'Resume a session',
-      load: createSessionPickerSource(deps),
-    });
-    if (typeof choice !== 'string' || signal.aborted) return undefined;
-    deps.assertAdmitting();
-    return choice;
+    const memory = deps.memory ?? {};
+    const resumePosition = () => {
+      if (!memory.current) return {};
+      return {
+        initialQuery: memory.current.query,
+        ...(memory.current.queryCursor === undefined
+          ? {}
+          : { initialQueryCursor: memory.current.queryCursor }),
+        initialAllDirectories: memory.current.allDirectories,
+      };
+    };
+    for (;;) {
+      let action: 'rename' | 'actions' | undefined;
+      const choice = await deps.flow.pick({
+        message: 'Resume a session',
+        ...(deps.actions
+          ? {
+              onAction: (value) => {
+                action = value;
+              },
+            }
+          : {}),
+        ...resumePosition(),
+        load: createSessionPickerSource({ ...deps, memory }),
+      });
+      if (typeof choice !== 'string' || signal.aborted) return undefined;
+      deps.assertAdmitting();
+      if (!action) return choice;
+      const current = memory.current;
+      if (!current || !memory.confirmed || current.row.id !== choice || !deps.actions)
+        return undefined;
+      delete memory.confirmed;
+      const result = await deps.actions(action, current.row, signal);
+      if (signal.aborted) return undefined;
+      deps.assertAdmitting();
+      rememberName(memory, current, result, deps);
+    }
   } finally {
     await deps.flow.end();
   }

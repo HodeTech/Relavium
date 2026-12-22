@@ -1,5 +1,6 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import { Box } from 'ink';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import type { ReactElement } from 'react';
 
 import type { EditorState } from './chat-input.js';
@@ -108,8 +109,12 @@ export function PromptEditor(
         // sanitizeInline may blank a control char under the cursor → fall back to a space so the block stays visible.
         const cursorCell = row.at === undefined ? '' : sanitizeInline(row.at) || ' ';
         return (
-          <Text key={rowOffset} {...colorProps(color, 'cyan')}>
-            {rowOffset === 0 ? lead : hang}
+          <Text key={rowOffset}>
+            {rowOffset === 0 ? (
+              <Text {...colorProps(color, ROLE_COLOUR.accent)}>{lead}</Text>
+            ) : (
+              hang
+            )}
             {/* ink wraps a draft only where it counts it as a terminal draws it: every host passes a window, and a draft that holds a
                 cluster ink would count narrower is drawn as the window's own rows (`promptWindow`, review round 5) */}
             {sanitizeInline(row.before)}
@@ -138,19 +143,24 @@ function WindowedRows(
   }>,
 ): ReactElement {
   const { color } = props;
+  const plain = usePlainGlyphs(color);
   return (
     <Box flexDirection="column">
       {props.lines.map((line, position) =>
         line.kind === 'more' ? (
           <Text key={`more-${String(position)}`} {...dimProps(color)} wrap="truncate-end">
             {props.hang}
-            {withGlyphForm(!color, () =>
+            {withGlyphForm(plain, () =>
               line.side === 'above' ? moreAboveText(line.count) : moreBelowText(line.count),
             )}
           </Text>
         ) : (
-          <Text key={`row-${String(position)}`} {...colorProps(color, 'cyan')} wrap="truncate-end">
-            {line.row.first ? props.lead : props.hang}
+          <Text key={`row-${String(position)}`} wrap="truncate-end">
+            {line.row.first ? (
+              <Text {...colorProps(color, ROLE_COLOUR.accent)}>{props.lead}</Text>
+            ) : (
+              props.hang
+            )}
             {line.row.before}
             {line.row.at !== undefined && emphasize(line.row.at, 'inverse')}
             {line.row.after}
@@ -174,7 +184,7 @@ function PlaceholderRow(
   const rest = text.slice(first.length);
   return (
     <Text>
-      <Text {...colorProps(props.color, 'cyan')}>{props.lead}</Text>
+      <Text {...colorProps(props.color, ROLE_COLOUR.accent)}>{props.lead}</Text>
       {props.cursor ? (
         <>
           {emphasize(first, 'inverse')}

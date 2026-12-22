@@ -1,6 +1,6 @@
 # Database Schema (Local SQLite)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-20
 
 - **Status**: Reference
 - **Surface**: Shared — Desktop (Tauri v2, `tauri-plugin-sql`/SQLCipher), CLI (`better-sqlite3`, [ADR-0021](../../decisions/0021-node-sqlite-driver-better-sqlite3.md)/[ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md)), and VS Code (a wasm SQLite build). One schema, three drivers — see [Concurrency & transaction behavior](#concurrency--transaction-behavior) and [Encryption at rest](#encryption-at-rest) for the per-surface divergences.
@@ -17,28 +17,26 @@ flowchart TB
     H["history.db<br/>(desktop: SQLCipher · CLI: 0600/0700 OS perms)<br/>full run + event + cost history"]
   end
   subgraph Project["{projectRoot}/.relavium/ (per-project, git-committed)"]
-    R["runs.db<br/>(run metadata only,<br/>no event payloads)"]
-    WF[".relavium/*.relavium.yaml<br/>workflows (source of truth)"]
+    WF[".relavium/workflows/*.relavium.yaml<br/>workflows (source of truth)"]
     AG[".relavium/agents/*.agent.yaml<br/>agents (source of truth)"]
   end
   WF -. parsed at run time .-> H
   AG -. parsed at run time .-> H
-  H -. metadata mirror .-> R
 ```
 
-Two SQLite databases exist:
+The CLI stores run and chat history in the operator database. The project
+contains authored definitions. The CLI creates no project history mirror.
 
 | Database | Path | Encryption | Contents | Git |
 |----------|------|-----------|----------|-----|
 | Global history | `~/.relavium/history.db` | Desktop: SQLCipher (key from OS keychain) · CLI: none — `0600`/`0700` OS perms ([ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md)) | Full runs, every event, every cost row, the catalog tables | Never committed |
-| Project history | `{projectRoot}/.relavium/runs.db` | None | Run **metadata only** (no event payloads) so teammates see historical run summaries after a `git pull` | Committed |
 
 Private authoring definitions and personal library templates are separate
 non-database operator state, not run history or project catalog aliases.
 The checked storage layout, ownership and recovery contracts are in
 [artifact custody](../cli/artifact-custody.md).
 
-The database is opened with `PRAGMA journal_mode = WAL` (readers never block the writer and vice-versa — but SQLite still allows **only one writer at a time**, so engine authors must funnel `run_events` and other hot-path writes through a single serialized writer, never concurrent writers) and `PRAGMA foreign_keys = ON` per connection (SQLite does **not** enforce foreign keys by default). Run events in `history.db` are pruned after 90 days by a background job that runs on app launch.
+The database is opened with `PRAGMA journal_mode = WAL` (readers never block the writer and vice-versa — but SQLite still allows **only one writer at a time**, so engine authors must funnel `run_events` and other hot-path writes through a single serialized writer, never concurrent writers) and `PRAGMA foreign_keys = ON` per connection (SQLite does **not** enforce foreign keys by default). The CLI has no automatic 90-day expiry for run events. Archiving history changes visibility and keeps the records available for restoration.
 
 The Node client also uses `secure_delete = ON`. After migration and session-effect high-water initialization,
 it clears all legacy session effect results in an owned transaction, then checkpoints WAL with `TRUNCATE`;
@@ -99,7 +97,7 @@ Because this schema is adapted from a Postgres-first design (see [../../analysis
 | Enum | `CREATE TYPE ... AS ENUM` | `TEXT` with a `CHECK` constraint |
 | Soft delete | `deleted_at TIMESTAMPTZ` partial index | `deleted_at INTEGER NULL`; partial indexes supported since SQLite 3.8.9 |
 
-A full 14-item porting table lives in [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md).
+See the [PostgreSQL divergences](#phase-2-postgresql-divergences) for cloud execution.
 
 ## Tables
 
@@ -107,7 +105,12 @@ The local schema is the Postgres 13-table design reduced to what a single-user, 
 
 ### Entity relationships
 
-The 21 tables below, trimmed to the columns that define structure (full column lists follow per table). Every edge is a real foreign key in `schema.ts`; two are deliberately absent — see the note beneath the diagram. `model_metadata` and `catalog_meta` ([ADR-0072](../../decisions/0072-model-metadata-in-the-db-behind-a-generated-offline-floor.md)) are **FK-less leaves** (no edges): `model_metadata` is keyed by `model_id`, not the `model_catalog` UUID, on purpose. `run_effects` ([ADR-0080](../../decisions/0080-durable-effect-journal-and-the-tiered-effect-contract.md)) is a third, for a different reason: an unresolved effect row is exactly the record an operator needs **after** the run is purged, so a cascade would delete it at the worst moment. `run_pins` ([ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §5) is a fourth: a workflow pin names a catalog slug that lives on disk, and a run pin must outlive its run's purge to be shown as gone.
+This diagram focuses on execution, session and history records. It shows
+structural columns. See the [provider, catalog and spend inventory](#mvp-9-provider-catalog-and-spend-persistence)
+for the other tables and the [Drizzle schema](../../../packages/db/src/schema.ts)
+for the complete column definitions.
+
+Every edge is a real foreign key in `schema.ts`; two are deliberately absent — see the note beneath the diagram. `model_metadata` and `catalog_meta` ([ADR-0072](../../decisions/0072-model-metadata-in-the-db-behind-a-generated-offline-floor.md)) are **FK-less leaves** (no edges): `model_metadata` is keyed by `model_id`, not the `model_catalog` UUID, on purpose. `run_effects` ([ADR-0080](../../decisions/0080-durable-effect-journal-and-the-tiered-effect-contract.md)) is a third, for a different reason: an unresolved effect row is exactly the record an operator needs **after** the run is purged, so a cascade would delete it at the worst moment. `run_pins` ([ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §5) is a fourth: a workflow pin names a catalog slug that lives on disk, and a run pin must outlive its run's purge to be shown as gone.
 
 ```mermaid
 erDiagram
@@ -137,6 +140,7 @@ erDiagram
     }
     runs {
         uuid id PK
+        uuid history_archive_id FK
         uuid workflow_id FK
         text status
         text execution_mode
@@ -169,8 +173,11 @@ erDiagram
         uuid model_id FK
         text node_id
     }
-    run_leases {
+    run_admission_writes {
         uuid run_id PK
+    }
+    run_leases {
+        uuid run_id PK, FK
         text owner_id
         integer generation
         integer expires_at
@@ -184,12 +191,49 @@ erDiagram
     }
     agent_sessions {
         uuid id PK
+        uuid history_archive_id FK
         int effect_turn_high_water
         int usage_invocation_high_water
         uuid agent_id FK
         uuid model_id FK
         text status
         text title
+    }
+    history_archives {
+        uuid id PK
+        text project_root
+        integer archived_at
+        integer restored_at
+    }
+    session_names {
+        uuid session_id PK, FK
+        text seed
+        text source
+    }
+    title_activations {
+        text operator PK
+        text activation
+    }
+    session_title_usage {
+        uuid session_id PK, FK
+        text purpose PK
+    }
+    chat_removals {
+        uuid session_id PK, FK
+        text operation_id
+    }
+    session_model_attempts {
+        uuid session_id PK, FK
+        integer ordinal PK
+    }
+    approval_decisions {
+        integer id PK
+        uuid session_id FK
+    }
+    session_active_context {
+        uuid session_id PK, FK
+        text kind PK
+        text rel_path PK
     }
     session_messages {
         uuid id PK
@@ -204,6 +248,19 @@ erDiagram
         text kind
         text ref_id
         text status
+    }
+    removed_session_activity {
+        uuid id PK
+        uuid session_id FK
+        text working_dir
+        text operation_id
+        integer removed_at
+    }
+    run_removals {
+        uuid run_id PK, FK
+        text operation_id
+        text project_root
+        integer removed_at
     }
     session_usage_coverage {
         text session_id FK
@@ -258,6 +315,14 @@ erDiagram
         int catalog_checked_at
     }
 
+    history_archives |o--o{ runs : history_archive_id
+    history_archives |o--o{ agent_sessions : history_archive_id
+    agent_sessions ||--o| session_names : "session_id CASCADE"
+    agent_sessions ||--o| chat_removals : "session_id CASCADE"
+    agent_sessions ||--o{ session_title_usage : "session_id CASCADE"
+    agent_sessions ||--o{ session_model_attempts : "session_id CASCADE"
+    agent_sessions ||--o{ approval_decisions : "session_id CASCADE"
+    agent_sessions ||--o{ session_active_context : "session_id CASCADE"
     llm_providers ||--o{ model_catalog : provider_id
     model_catalog ||--o{ agents : model_id
     model_catalog |o--o{ step_executions : "model_id (nullable)"
@@ -269,11 +334,13 @@ erDiagram
     runs ||--o{ step_executions : "run_id CASCADE"
     runs ||--o{ run_events : "run_id CASCADE"
     runs ||--o{ run_costs : "run_id CASCADE"
+    runs ||--o| run_removals : "run_id CASCADE"
     runs ||--o| run_leases : "run_id CASCADE"
     step_executions ||--o{ messages : "step_execution_id CASCADE"
     agents |o--o{ step_executions : "agent_id (nullable)"
     agents |o--o{ agent_sessions : "agent_id (nullable)"
     agent_sessions ||--o{ session_messages : "session_id CASCADE"
+    agent_sessions ||--o{ removed_session_activity : "session_id CASCADE"
     agent_sessions ||--o{ session_activity : "session_id CASCADE"
     agent_sessions ||--o{ session_costs : "session_id CASCADE"
     agent_sessions ||--o{ session_usage_coverage : "session_id CASCADE"
@@ -624,9 +691,79 @@ Restoration clears the matching tombstones and marks that archive restored in on
 The archive changes visibility and keeps the original owners and their dependent rows.
 The CLI validates run events in cancellable pages during preview. At publication, it verifies
 the original database file's identity and the preview's database revision under exclusive WAL
-access before writing the tombstones. Migration `0027` includes `history_archive_id` in the
+access before writing the tombstones. Check the Home and external session
+writer claims at preview and again under the lock. Reject changes to held
+membership in either direction. Restore only when the archive members
+are free of active claims. Preview, publication and restore also check each
+run holder independently of the current or last run shown in Home.
+Restore checks groups of up to 200 owners in the same transaction.
+Selective removal reserves each run through commit or rollback. If a lock
+release cannot be confirmed, the receipt distinguishes a committed change
+from a rollback. Restart Relavium before making another selection.
+Migration `0027` includes `history_archive_id` in the
 session usage revision trigger's business column inventory.
 See [ADR-0173](../../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md).
+
+#### Run and activity removals
+
+[Migration 0064](../../../packages/db/drizzle/0064_recoverable_run_history.sql)
+implements [ADR-0256](../../decisions/0256-recover-individual-workflow-and-agent-history-items.md).
+[Settings](../cli/settings.md#runs-and-activity) uses the chat review
+and publication protocol for two independent sets of members.
+
+The CLI holds a shared SQLite read on a private, content-free file in
+`run-holders/` named by the run ID digest. A hosted start takes it before
+persisting the first event. Resume takes it before engine commitment.
+The claim survives engine lease release until the host acknowledges
+retirement. A retained owner keeps the claim until process exit.
+Probe existing files for sole access during eligibility checks. A held
+or unverifiable file keeps that run visible. The claim allows overlapping
+hosts during handoff and grants no execution authority. Other live lease,
+outbox, terminal and accounting checks continue to apply. Refresh a retired
+result's visibility on Activity open and before inspection.
+
+- `run_removals` stores a primary `run_id` referencing `runs(id)` with
+  cascade, `project_root`, `operation_id` and positive `removed_at`.
+  Index by project, newest removal first, then descending run ID.
+  Require the matching `deleted_at`, project and operation and a null
+  `history_archive_id`. Publish the removal and visibility change
+  together. Preserve run owners, pins and all receipts. Exclude removed
+  runs before paging pins. New archives and individual moves require a
+  settled terminal run. Check pending grants, charges and effects.
+  Match every settled USD receipt to a priced ledger event for the same
+  invocation and realized amount in microcents, even at zero. Resolve
+  effect ranges and charge owners in groups of up to 200. Read up to
+  200 charges or 64 events at a time, seeking by owner and usage digest
+  or by run and sequence number. Keep the ledger and coverage fold
+  separate for every run.
+- `removed_session_activity` preserves the [activity row](#session_activity),
+  including its ID, parent foreign key, timestamps and payload. Require
+  `working_dir`, `operation_id` and positive `removed_at`. Use the same
+  project index order with the summary ID as the tie breaker. The parent
+  chat must be visible and settled in the same canonical folder. Page
+  through eight members per review batch plus one bounded lookahead.
+  Check retained worker lineage across both lists in windows of eight.
+  Probe a parent chat's writer once per list read, review or publication.
+  Start publication with new probes under the lock.
+  A missing parent worker is allowed. A contradictory retained link keeps
+  that chat's worker summaries in place. Move only checked
+  summaries in one transaction. The two tables share the ID and
+  `(session_id, kind, ref_id)` uniqueness rules through insert and update
+  guards. Inserting new activity retains the newest 32 across both by
+  descending creation time and ID. A removed summary may expire.
+
+[Migration 0065](../../../packages/db/drizzle/0065_history_and_inline_grant_guards.sql)
+requires positive safe integer removal times, integer Activity timestamps
+and bounded JSON for moved summaries. It also links new unpriced inline
+claims to the parent session so they block archival, chat removal and
+Activity changes even without a summary. Check retained inline run IDs
+on both sides of the recovery list for outstanding effects and older
+grants. These references can only exclude a chat from a change. They
+cannot establish ownership. The CLI now uses the engine run ID as the
+inline Activity reference. Earlier CLI versions generated independent
+Activity IDs. Even a surviving summary from those versions cannot link a
+claim to its parent unless another record provides the actual engine ID
+or a parent digest. Do not infer that link from timestamps or names.
 
 #### `step_executions`
 
@@ -721,7 +858,7 @@ CREATE INDEX idx_run_events_step        ON run_events (step_execution_id, ts ASC
 CREATE INDEX idx_run_events_run_type    ON run_events (run_id, event_type, ts ASC);
 ```
 
-> `token`-level events are high volume. They are stored to support full replay but are the primary target of the 90-day pruning job; `runs`/`step_executions` metadata is retained longer.
+> `token`-level events are high volume. The CLI retains them for replay with the rest of the recorded events.
 
 > **Timestamp unit at the persistence boundary.** The wire `RunEvent.timestamp` is an **ISO-8601 string** ([sse-event-schema.md](../contracts/sse-event-schema.md) envelope), but it is persisted here as `run_events.ts` = **epoch-milliseconds `INTEGER`** (the table convention, for reliable ordering). The conversion ISO ↔ epoch-ms happens at the `@relavium/db` write/read boundary; the logical `RunSchema` timestamps (`createdAt`/`startedAt`/…) are already epoch-ms and pass through unchanged.
 
@@ -871,6 +1008,135 @@ These columns exist in the DDL and **nothing writes them**; a row always holds t
 
 The fold that writes the derived `runs` / `step_executions` / `run_costs` rows (`applyDerived`) is **exhaustive over `RunEvent`**: every event type is an explicit case, the ones that write nothing say why, and the switch ends in `assertNever`, so a new durable event type cannot be dropped silently ([ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §4).
 
+### Saved names and deleted chats
+
+Migration [0062](../../../packages/db/drizzle/0062_saved_chat_names_and_removals.sql)
+adds two independent records for each kind of change. Their foreign keys
+refer to `agent_sessions.id`. No transcript read is needed for the upgrade.
+
+- `session_names` is keyed by `session_id`. The display `source` begins
+  at `none` with null `value` and `comparison` and revision zero. A
+  validated `local` or `user` name has a positive `revision`, NFC `value`
+  and its NFKC `comparison`. The same holds for a validated `model` name. Only a
+  local name may carry the `clipped` bit. A user save compares the
+  revision inside the session writer claim, checks the stored project,
+  visibility and database identity, and updates the metadata alone.
+  Keeping a local spelling changes its ownership. Saving an unchanged
+  user name changes nothing. Ordinary session writes preserve both names.
+- `seed` tells the [workflow exporter](../contracts/agent-session-spec.md#export-to-workflow)
+  how to interpret `agent_sessions.title`. Upgrade marks existing rows
+  `legacy` and leaves their display name absent. A new undecided record
+  starts `pending`. The first retained user turn or earlier authorized
+  export changes that to `fixed`. A fixed null means the ID fallback.
+  `session_seed_fixed` rejects a change to a legacy or fixed seed.
+  [Migration 0065](../../../packages/db/drizzle/0065_history_and_inline_grant_guards.sql)
+  fills missing metadata for predecessor inserts since 0062. A later
+  predecessor insert reads as an unnamed legacy owner until an edit,
+  eligible local name or approved export materializes the same choice.
+  A new authored turn can supply a local label when the legacy title
+  is null. Its export still uses the original ID fallback. Existing
+  legacy text stays hidden. Neither a discovery read nor a name change
+  acknowledges an older writer's accounting revision.
+  [Migration 0066](../../../packages/db/drizzle/0066_title_owner_and_receipt_guards.sql)
+  protects an existing title left on a pending seed by a predecessor.
+  It is a hidden legacy export identity. An existing user label stays
+  visible. The next eligible turn, rename or export materializes this
+  ownership atomically without changing its accounting generation.
+  The owner cannot be removed while the chat exists or rebound through
+  replacement. New title receipts allow up to 4,096 bytes of invocation
+  JSON and 64 bytes per nonempty attempt or timestamp field, with no NUL.
+  The migration does not rewrite prior rows.
+- `chat_removals` is keyed by `session_id`. Each member records the
+  operation ID, canonical working directory and removal time. Publication
+  sets `deleted_at` to that time and requires a null `history_archive_id`.
+  The project index orders deleted rows by descending removal time and
+  session ID. Restore verifies the current operation and clears only
+  its reviewed rows and tombstones. Other members retain their identities.
+  A later move creates a new operation. An archive restore refuses
+  mixed provenance.
+- A hidden owner refuses session updates, transcript appends, activity
+  edits, active context changes and model selection changes. These checks
+  run inside the write transaction. Settlement and reviewed restoration
+  keep their own admission rules. A hidden owner also refuses new
+  conservative commitments and releases, including a zero release.
+  A manual name change tries to acquire
+  the writer once and restores the connection timeout before reading the
+  owner. If another writer holds the database the editor can offer retry.
+
+[Chat history](../cli/settings.md#chat-history) reviews a bounded explicit
+selection by ID or scans a project in groups of 100. A cancelled, stale or
+partial scan cannot authorize publication. Under [ADR-0258](../../decisions/0258-allow-readers-during-selective-history-changes.md),
+selective moves and restores of chats, runs and Activity accept concurrent
+WAL readers. Take the outer `BEGIN IMMEDIATE` once with zero busy timeout.
+Before any model or usage guard writes, compare the admitted file,
+connection-local change count, schema version and external data version
+with the reviewed snapshot. Recheck membership, retained work, writer
+claims and accounting eligibility in the same transaction. A reviewed
+selection cannot be replayed. Restore the original busy timeout on exit. The original
+costs, receipts and dependent content remain associated with the same
+owner. A maintenance write conveys no authority to dispatch work.
+An unfiltered review can identify a structurally valid but withheld
+name by reference. For a filter, use the same
+[visible matches](#bounded-session-discovery) as Resume.
+Damaged metadata prevents review in both cases.
+
+For chat maintenance, check unacknowledged settled USD attempts in pages
+of 64. A measured missing or partial usage record can still prove zero
+charge under the [reviewed non-metered basis](provider-and-model-resolution.md#budget-and-billing-admission).
+Recheck the basis digest, deployment, reservation, observed interval,
+reported quantities and outcome. Require a usage identity and enough
+incomplete calls in both the session total and the matching model's coverage,
+with no pending work. After receipt retirement these counters establish
+aggregate coverage only. They cannot reconstruct individual receipt pairs.
+Keep the original coverage and accounting records unchanged. This also
+applies to existing chats and their Activity summaries. Complete usage
+still requires actual-cost acknowledgement. Uncertain charges, unresolved
+effects and the separate workflow ledger checks still block maintenance.
+
+#### Title requests
+
+[Migration 0063](../../../packages/db/drizzle/0063_chat_title_authority_and_usage.sql)
+adds three pieces of state for [ADR-0244](../../decisions/0244-generate-chat-titles-on-the-selected-connection.md).
+
+- `title_activations` keeps the [versioned permission](../contracts/config-spec.md#chat-title-authority)
+  under the operator identity. Replacement compares the generation inside
+  an immediate transaction. Withdrawal installs a new generation without
+  a grant. Neither an old preference file nor a restart activates a grant.
+- `session_names.title_generation` is immutable. A null marks an older
+  chat without coverage from creation, an empty string marks a new chat
+  without automatic permission and a UUID binds the original grant.
+  Only `createFreshSession` can establish coverage from creation.
+  Generic `createSession` imports keep unverified accounting and treat
+  supplied titles as legacy export inputs. Automatic publication compares
+  the revision, grant, attempt and owner and changes only the display
+  fields. User ownership takes precedence.
+- `session_title_usage` holds at most two rows per session, one per
+  purpose. It links the current attempt to its root usage invocation and
+  keeps cumulative calls, input, output, cost and unresolved counts.
+  Preparation records the association and the pending receipt together.
+  Settlement or retirement updates the matching row and root coverage
+  together. These are subsets of the session totals. Updates preserve
+  activity order. The [CLI accounting owner](../../decisions/0249-use-one-cli-child-per-title-attempt-for-accounting.md)
+  retains the original receipt until settlement. A pending or uncertain
+  result cannot publish a name. For titles, `settled` requires a priced
+  zero-cost receipt from this attempt. A charge outside that contract
+  still updates the totals and closes the attempt without publication.
+  An earlier unresolved charge still blocks a binding limit. It does
+  not invalidate a later, fully verified suggestion in an uncapped chat.
+
+Migration 0065 checks new names and title records on insert and update.
+It enforces integer counters, allowed seed and source combinations,
+bounded text, generation format and JSON object shape. The store checks
+the complete value and the current authorization. Activation changes
+and claim writes must each affect one row. Malformed activation JSON
+gives a content-free `receipt_invalid` refusal.
+
+For a downgrade, first retire the grant on the newer CLI, confirm the
+withdrawal, stop all writers and reconcile outstanding usage. Keep the
+newer recovery path available if any of those steps fail. Older readers
+have no authority to change these records. Reopening a chat after upgrade
+does not repeat an automatic attempt.
+
 ### Agent-session tables
 
 These tables persist **agent sessions** (the agent-first chat entry point —
@@ -899,7 +1165,7 @@ preserve their ordered fallback entries and attempt budgets without deduplicatio
 | `agent_id` | TEXT | NULL REFERENCES `agents(id)` |
 | `agent_slug` | TEXT | NOT NULL — the authored `agent_ref` the session is bound to |
 | `agent_snapshot` | TEXT (JSON) | NULL — frozen agent config for reproducibility |
-| `title` | TEXT | NULL — display title (derived from the first message or user-set) |
+| `title` | TEXT | Nullable workflow export seed. See [Saved names and deleted chats](#saved-names-and-deleted-chats). |
 | `model_id` | TEXT | NULL REFERENCES `model_catalog(id)` — the session's **configured primary** model (resolved at start); the actual per-turn model, which may differ under fallback, is `session_messages.model_id` |
 | `working_dir` | TEXT | NULL — session-context workspace root |
 | `git_ref` | TEXT | NULL — branch/commit at session start, for provenance |
@@ -1028,7 +1294,15 @@ updates. Canonical reads never inspect the display column.
 `SessionStore.listSessionPage` selects only ID, title, agent slug, update time and
 working directory. It never loads transcript, context, snapshot or usage rows.
 Optional `workingDir` scopes exactly; omission lists all directories. `title` is
-a literal substring (up to 256 characters), with SQL LIKE metacharacters escaped.
+a literal substring of the effective display label. Normalize both operands to
+NFKC, bound both original and comparison query to 256 UTF-16 units and
+escape LIKE metacharacters. Keep SQLite's existing case behavior. Validate
+the bounded page and lookahead before returning a filtered result.
+In Resume and Chat history, skip valid names withheld by current
+display policy. Count visible matches only, including the lookahead.
+If a literal match is withheld, continue from the last candidate
+inside the same read snapshot, in batches of at most 101. External
+cursors identify visible rows only. Reject damaged matching metadata.
 Limit defaults to 20 and is bounded to 1–100; the picker requests six.
 Ordering is `(updated_at DESC, id DESC)`, using bounded forward/backward keyset
 cursors and one lookahead row. Invalid options refuse with a fixed discovery
@@ -1048,6 +1322,27 @@ enters a model request. The CLI upserts one row per `(session, kind, ref_id)`, k
 session, and skips a row whose stored JSON no longer validates. A resumed `/activity` reads it under **Earlier in
 this session** as a read-only summary.
 
+Migration 0064 fills a missing project paging key from the parent chat
+only where `session_activity.working_dir IS NULL`. Every existing summary
+starts with a null key when the column is added, including summaries of
+hidden parents. A populated key is left untouched. Deleting a parent
+physically also removes its Activity rows. The Activity writer acquires
+the immediate transaction before checking visibility and retries the
+whole operation on lock contention. An ignored upsert fails before pruning.
+
+The [journal reader and writer](../../../apps/cli/src/chat/session-activity.ts)
+accept earlier worker summaries and version 2. The latter can link a
+descendant to its parent and record depth, revision, delivery and
+bounded model and effort facts. The optional `delivery.toolRead` flag
+records a complete return by a status or control call independently of
+the automatic frame, including a dropped or uncertain delivery.
+A pruned parent is unavailable.
+Validate identity, kind and settled status against the envelope.
+Report limited or damaged history without dropping the other valid rows.
+Inline receipts can include [attempt evidence](../contracts/sse-event-schema.md#workflow-attempt-evidence).
+The inline payload limit is 64,000 characters. The display marks lost
+detail. This JSON change does not require a migration.
+
 | Column | Type | Constraints |
 |--------|------|-------------|
 | `id` | TEXT | PRIMARY KEY (UUID) |
@@ -1058,10 +1353,12 @@ this session** as a read-only summary.
 | `payload_json` | TEXT (JSON) | NOT NULL — the bounded snapshot the CLI validates (worker/result or inline run) |
 | `created_at` | INTEGER | NOT NULL — the run's start time, preserved across an update |
 | `updated_at` | INTEGER | NOT NULL — the last settle write |
+| `working_dir` | TEXT | Nullable for older clients. Migration 0064 backfills from the parent chat and a trigger fills it after insert. |
 
 ```sql
 CREATE UNIQUE INDEX idx_session_activity_ref ON session_activity (session_id, kind, ref_id);
 CREATE INDEX idx_session_activity_session ON session_activity (session_id, created_at DESC);
+CREATE INDEX idx_session_activity_scope ON session_activity (working_dir, updated_at DESC, id DESC);
 ```
 
 #### `session_costs`
@@ -1458,6 +1755,26 @@ and replaces raw tool values with the following structural parts:
 | `tool_call` (assistant row) | `type`, `id`, `name`, `argsBytes` | Registry-resolved tool id, or fixed `unknown_tool`; UTF-8 bytes of the JSON arguments issued by the model. No arguments, signatures, provider ids or digests |
 | `tool_result` (tool row) | `type`, `toolCallId`, `resultBytes`, `outcome` | Matching engine id; UTF-8 bytes of the bounded model-facing JSON result (0 when the result is absent), rather than the full host result or event summary; `ok` / `error` / `denied` / `cancelled` |
 | `tool_result` optional `ask` | `status`, `items[]` (`header`; `question` on an answered item only; `selected?`, `other?`) | **The one tool whose result row keeps content** ([ADR-0133](../../decisions/0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md)): an `ask_user` call that showed a card with outcome `ok` keeps what the person was asked and answered — one-line strings, 1–4 items, the person's own text masked and at most 500 code points. Its fields and bounds are in [built-in-tools.md](built-in-tools.md#ask-the-user--mvp-3d). `content_parts` is a JSON column, so this needs no migration |
+| `session_instruction` | `version`, `instruction` | An instruction with positive personal origin, even when its text resembles an old worker delivery |
+| `session_evidence` | `version`, `purpose`, `frames`, and `instruction` for an attachment | An automatic delivery or one instruction with selected reports |
+| `session_derivative` | `version`, `purpose`, `scope`, `body` | An answer or summary that inherits restrictions |
+
+These [version 1 parts](../../../packages/shared/src/session-origin.ts) are closed.
+Each of one to eight frames binds a source, unique assignment, positive revision,
+excerpt, clipping flag and scope. The scope uses an inert audience, live parent
+reuse, local retention and an export rule. Assignment and audience use 32 lower
+case hexadecimal digits each. Each excerpt and the combined attachment are
+limited to 24,000 UTF-16 code units. All frames have the same audience.
+A worker question cannot be an attachment. On a protected turn the
+[session writer](../../../apps/cli/src/chat/persisted-origin.ts) omits the
+entire `ask` record, including the answer, even after interruption. Either
+half can quote protected material. The structural receipt survives.
+The ordinary question and answer retention rule applies outside that scope.
+
+An older reader rejects the new parts. Do not write with both versions at once.
+Adoption compares the complete history inside the writer transaction.
+[Session origin](../contracts/agent-session-spec.md#origin-of-delegated-messages)
+defines what a later request, summary or export may use.
 
 An optional result `media` array contains strict handle-only media metadata (`type`, `mimeType`,
 `source`, optional `byteLength` / `durationMs`). It has no filename or transcript field. Sizes are
@@ -1609,7 +1926,7 @@ Byte/format verification and exact host shapes live in the
 
 > **Refcount ↔ authz keying — one junction, two roles ([ADR-0042](../../decisions/0042-engine-media-storage-substrate-mediastore-deinline-retention.md) §3 / [ADR-0044](../../decisions/0044-media-access-governance-read-media-save-to-cost.md)).** A handle's refcount is its **row count** here. `scope_kind` is a deliberate **superset**: `run` / `node` references are lifetime/refcount entries ONLY (the terminal-state sweep reclaims a run's `run` rows when it reaches `run:completed|failed|cancelled`), while `session` / (reserved) `workspace` are ALSO the `read_media` authz `Scope` kinds — `read_media` authz consults **only** the `session`/`workspace` rows, so a `run`/`node` reference **never grants read**. A handle may carry both a `run` reference (lifetime) and a `session` reference (authz); the terminal sweep removing the run row leaves the handle alive while a session row remains.
 
-> **Retention / GC ([ADR-0042](../../decisions/0042-engine-media-storage-substrate-mediastore-deinline-retention.md) §4).** A handle whose reference count reaches zero enters a **grace window** (default **7 days**, measured from `last_referenced_at`); refcount-GC reclaims the bytes and sets `deleted_at` only after it elapses — distinct from the 90-day `run_events` prune. GC ownership is the host's (Rust on desktop / filesystem on CLI/VS Code).
+> **Retention / GC ([ADR-0042](../../decisions/0042-engine-media-storage-substrate-mediastore-deinline-retention.md) §4).** A handle whose reference count reaches zero enters a **grace window** (default **7 days**, measured from `last_referenced_at`); refcount-GC reclaims the bytes and sets `deleted_at` only after it elapses. GC ownership is the host's (Rust on desktop / filesystem on CLI/VS Code).
 
 ## Proposed approval-decision and active-context tables — MVP-5
 
@@ -1820,6 +2137,10 @@ operational SQLite provenance, even if the native error is storage-shaped.
 
 `history.db` is a **single shared file** two concurrent `relavium` processes may write at once — e.g. a `run` persisting events while a `chat` refreshes the live model catalog ([ADR-0064](../../decisions/0064-live-model-catalog.md) §5). The Node/CLI path (`better-sqlite3`, [ADR-0021](../../decisions/0021-node-sqlite-driver-better-sqlite3.md), re-affirmed by [ADR-0067](../../decisions/0067-node-supported-floor-22-reaffirm-better-sqlite3.md)) hardens this at the connection and the transaction level; this is the one canonical home for the policy that `packages/db/src/retry.ts` and the store doc-comments cite.
 
+- **Existing registry and title writers** use `secure_delete = ON`
+  like the ordinary client. They retain the zero lock wait and
+  `synchronous = FULL` policy. Deleted cells can remain in WAL frames
+  until checkpointing. History removal itself preserves the records.
 - **Connection PRAGMAs** ([`client.ts`](../../../packages/db/src/client.ts)): `journal_mode = WAL` (readers never block the single writer, and vice-versa), `busy_timeout = 5000` (SQLite's built-in busy handler waits up to 5 s for a contended lock before returning `SQLITE_BUSY`), `synchronous = NORMAL` (the recommended durability/throughput trade-off under WAL), and `foreign_keys = ON`.
 - **Write transactions use `BEGIN IMMEDIATE`**, never drizzle's `DEFERRED` default. A DEFERRED transaction that reads before it writes takes a read lock first and must *upgrade* to a write lock on the first write — if another connection committed in between, that upgrade fails immediately with `SQLITE_BUSY` (`SQLITE_BUSY_SNAPSHOT`), which `busy_timeout` does **not** cover. `BEGIN IMMEDIATE` takes the write lock up front, so the upgrade race cannot occur. Applied to every multi-statement writer: `persistEvent` (run history), the model-catalog `replaceProviderModels` (bulk live-upsert) and `upsert` (per-model pricing), the provider `upsert` read-then-write, the pin store's `pinItem` (the 50-row cap is checked inside it), and the media-reference GC writes (`addReference`, `removeRunReferences`, `reclaimExpired`). It applies only to the OUTERMOST `BEGIN` — a store method called inside another transaction is demoted to a `SAVEPOINT` and the IMMEDIATE behavior is ignored, so a future batch-in-one-transaction caller must itself open `BEGIN IMMEDIATE`.
 - **The bounded retry** (`packages/db/src/retry.ts`, `withBusyRetry` / `withBusyRetryAsync`) wraps those write transactions and retries only `SQLITE_BUSY` / `SQLITE_LOCKED` / `SQLITE_BUSY_SNAPSHOT` / `SQLITE_BUSY_RECOVERY` up to a bounded attempt budget (default 5) with a **deterministic** linear backoff — **no jitter**, never `Math.random`, per the no-jitter/deterministic-replay convention of [ADR-0040](../../decisions/0040-node-retry-budget-above-the-chain.md). `better-sqlite3` reports the **extended** result code, so the stale-DEFERRED upgrade failure arrives as the distinct string `SQLITE_BUSY_SNAPSHOT`, not as a `SQLITE_BUSY` prefix — matched exactly, so an unrelated future `SQLITE_BUSY_*` code is not swept into the set. It is **fail-loud**: on an exhausted budget (or any non-lock fault) it rethrows the original error and never silently drops a write, preserving [ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md)'s durability-first `persistEvent` posture. A retried transaction rolls back with no partial write and re-runs the whole (idempotent) body. Because each attempt's `BEGIN IMMEDIATE` can itself wait up to `busy_timeout` (5 s) for the lock, the compounded worst case under sustained contention is ~25 s (5 attempts × 5 s + the sub-300 ms backoffs) of blocking before the fail-loud rethrow — a deliberate durability-over-latency trade on a path that only stalls under pathological multi-writer contention.
@@ -1840,7 +2161,6 @@ At-rest encryption of `history.db` is **per-surface**:
 - **Desktop:** opened with SQLCipher. The passphrase is derived from a stable machine secret (combined with the OS keychain entry) so the database opens on restart without prompting the user; see [keychain-and-secrets.md](../desktop/keychain-and-secrets.md).
 - **CLI (Phase 2):** opened with `better-sqlite3` **unencrypted**, guarded by owner-only OS file permissions — `~/.relavium/` at `0700` and `history.db` (with its `-wal`/`-shm` sidecars) at `0600`, set with an explicit `chmod` (umask-independent, applied even to a pre-existing directory). On Windows, POSIX mode bits do not apply (`chmod` is a no-op); protection falls to the per-user `%USERPROFILE%` NTFS ACL. Relavium-managed provider keys stay in the OS keychain ([ADR-0006](../../decisions/0006-os-keychain-for-api-keys.md)) and a `secret`-typed input persists only as its `{ secret: true, ref }` placeholder ([ADR-0036](../../decisions/0036-run-loop-substrate-event-bus-and-execution-host.md)). This custody guarantee does not imply that the file contains no credentials or sensitive content. The retained-content limits follow [ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md)'s note of 2026-09-14: tool-I/O redaction is shape-based and applied upstream to event copies, not by the bus; and user-injected content plus a committed tier-3 effect's bounded result are genuinely at rest (a run's until that run's terminal sweep). W7 Step 4, merged to `main` in PR #90 on 2026-10-10, implements [ADR-0098](../../decisions/0098-a-session-effect-row-holds-no-result-and-never-replays.md): session effect results are SQL NULL, legacy result values are cleared, and sessions never replay them. Rationale and the cross-surface Phase-3 follow-on: [ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md).
 
-The per-project `runs.db` is **not** encrypted on any surface because it is intentionally git-committed and contains only non-sensitive run metadata (no prompts, completions, or tokens).
 
 ### Secrets at the write boundary
 
@@ -1878,13 +2198,13 @@ record or sanitize replayed content. Existing effect/money recovery requirements
 
 ## Phase 2 (PostgreSQL) divergences
 
-> The following applies only to **Phase 2 cloud execution**. None of it ships in Phase 1. See [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md) for the full design and the complete 14-item SQLite-vs-Postgres porting table.
+> The following applies only to **Phase 2 cloud execution**. None of it ships in Phase 1. See [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md) for the cloud design.
 
 Drizzle ORM is used for both engines, so table and column names are identical and only the driver changes. The notable divergences:
 
 - **Types restored to native Postgres**: `TEXT` UUIDs → `UUID DEFAULT gen_random_uuid()`; JSON `TEXT` → `JSONB` (with GIN indexes on `tags`, `definition`); epoch `INTEGER` → `TIMESTAMPTZ`; micro-cent `INTEGER` → `NUMERIC(14,8)`; `CHECK`-string statuses → native enums.
 - **Multi-tenancy**: an `org_id` column is added to every table with Postgres row-level security and team-level sharing permissions.
-- **`run_events` partitioning**: the unbounded event log uses Postgres declarative `RANGE`-by-month partitioning (or a TimescaleDB hypertable) with `pg_cron` retention `DROP TABLE`. SQLite has no partitioning, hence the local 90-day archive/prune job.
+- **`run_events` partitioning**: the unbounded event log uses Postgres declarative `RANGE`-by-month partitioning (or a TimescaleDB hypertable) with `pg_cron` retention `DROP TABLE`. Local SQLite uses a single table without a scheduled expiry.
 - **Concurrency**: Postgres MVCC supports many concurrent writers; SQLite's single-writer WAL lock is adequate locally but would bottleneck cloud-scale parallel runs.
 - **Session usage revision protection (ADR-0104)**: PostgreSQL must implement the same entry-mismatch/sticky-taint/final-acknowledgement transition table with dialect-specific triggers and locking/migration tests before that persistence target is enabled. SQLite's migration-owned trigger DDL is not portable by driver substitution. This local W8 foundation implements/tests SQLite only; it claims no PostgreSQL implementation or tested parity.
 - **Reintroduced tables**: `workflow_schedules` (cron/interval triggers) becomes functional in Phase 2; `*_versions` tables may return if portal-managed (non-git) versioning is needed.
@@ -2054,7 +2374,7 @@ For aliases, favorites, visibility, project defaults and removal state see
 | `catalog_price_history` | Migration 0040. `(channel, deployment, route_key, price_sha256)` retains the effective rate vectors for the [rolling 30-day comparison](signed-model-catalog.md#effective-price-admission). Each vector records the last millisecond it applied. Separate meter or tier transitions can produce several vectors in one period. |
 | `route_price_overrides` | Migration 0038. `(provider_uuid, route_id, model, revision)` identifies immutable operator price intent. Match the exact route key, approval revision and credential-binding revision before applying a price. A clear appends a revision without rate data. |
 | `route_spend_attempts` | Migrations 0038, 0039 and 0042–0044. An invocation ID identifies an immutable price basis, billing unit and scale, exact scopes, reservation, dispatch intent and terminal receipt. A unique owner and usage digest correlates the attempt with the run or session accounting receipt. A session cost transaction acknowledges the matching realized route amount. A run node identifier prevents redispatch when the checkpoint cannot establish completion. Inline workflow USD receipts use the session money scope. Native receipts keep their account and child workflow caps plus a parent reporting link. The execution view uses a separate owner, route, model and optional session turn, so an approved price stays traceable across calls. Repeating the same terminal receipt is idempotent. |
-| `route_unpriced_grants` | Migrations 0041 and 0042. One-use claims are keyed by grant digest and record the exact provider, route, model, request limits, expiry, disposition and matching run owner and node when present. A proven unsent attempt can release its claim. A dispatched or interrupted claim preserves uncertainty and prevents reuse. |
+| `route_unpriced_grants` | Migrations 0041, 0042 and [0065](#run-and-activity-removals). The nullable `parent_session_scope_sha256` column and `idx_route_unpriced_parent` index identify the parent session of an inline run. A new claim replaces or clears that link. One-use claims are keyed by grant digest and record the exact provider, route, model, request limits, expiry, disposition and matching run owner and node when present. A proven unsent attempt can release its claim. A dispatched or interrupted claim preserves uncertainty and prevents reuse. |
 
 A complete refresh atomically moves restrictions for missing models out of
 `provider_model_observations` and restores them when the same ID returns on
@@ -2081,15 +2401,37 @@ replacing the existing session guards. Legacy `provider_scope_recorded`
 and `catalog_managed` flags are validated on read.
 
 The CLI holds a native SQLite writer claim for each open persisted conversation.
-The operator's private `session-writers/` directory contains one content-free
-lock file named by the session ID digest. A second host cannot begin a turn in
+The operator's private `session-writers/` directory contains content-free
+session and title lock files named by the session ID digest. A second host cannot begin a turn in
 that conversation while the owning host can still send or record provider
 work. Resume checks the stored agent, deployment bindings, money and transcript
 sequence again under the claim. Session contexts store reviewed fallback route
 identities and destination digests for reconfigurable built-in fallbacks. A
-resumed chat requires a matching destination before using those fallbacks. A Home model switch retains the same claim through the handoff. The old
-writer drains before the replacement verifies and adopts the saved snapshot.
-The OS releases the claim when the owner closes or exits.
+resumed chat requires a matching destination before using those fallbacks.
+Home and standalone chat retain the same claim across a model switch,
+tool refresh and any recovery attempt. The old writer drains before the
+replacement verifies and adopts the saved snapshot. A standalone
+`/clear` starts a different chat. Recheck the previous chat's visibility
+before suggesting it as a resume target.
+
+History claims open an existing private file in WAL mode. Listing and
+review allow a 2 ms busy timeout per claim file so simultaneous previews
+are less likely to mistake each other's brief probes for live work.
+Owner acquisition, publication and final checks keep zero timeout.
+These claims need no application schema or migration. A large selection
+may exceed the host's open file limit even when it fits the review.
+Keep the operation atomic and offer smaller selections.
+
+Selective publication reserves the title slot and then the primary slot
+for each distinct chat owner. Keep both until commit or rollback, even
+when an earlier client can attempt adoption. A missing claim file may
+be created at confirmation. Never allocate it during listing or review.
+A claim failure rolls back the whole selection. An uncertain release
+after commit qualifies the receipt. Load saved Activity after acquisition
+so a concurrent move cannot seed a new view from an earlier snapshot.
+Home retains its claim while retiring
+a chat or holding unsent work from a failed handoff. Only that Home can
+adopt the retained work. The OS releases the claim on close or exit.
 
 Amounts use checked integers in the units described by the model contract.
 Keep stored uint/safe-int bounds and non-negative count checks. Query hot
@@ -2156,6 +2498,23 @@ recipient binding, the search account generation, per-host generations
 and project origins under distinct subjects. Bind unattended network
 tools to the approved attachment and current model recipients. A missing
 marker or a stale version cannot authorize a send.
+
+[ADR-0259](../../decisions/0259-review-account-free-search-after-a-store-identity-change.md)
+covers a changed physical store identity. The original store stays closed.
+Fresh account-free, personal-key and Off decisions use a separate private
+`mcp-search-<scope>.db` journal. The scope binds the verified current
+store identity and the recorded identity. The journal has its own file
+identity and the same custody and revision checks. Both journals use the
+same independent project Search marker. A missing or mismatched recovery
+decision requires review. No account, attachment or page permission
+transfers. A different store or project invalidates that choice.
+
+[ADR-0261](../../decisions/0261-review-a-new-search-account-after-a-store-change.md)
+uses separate account and account-test markers for this scope. The
+keychain service uses the recovery journal's physical identity. Count
+affected selections within that journal. Require the same scope at
+save, project review, test and dispatch. A second identity mismatch
+cannot create another fallback. Keep the previous journal closed.
 
 A confirmed account test receives its own attempt identity. Prepare
 before admission, settle only that attempt and retain unresolved work

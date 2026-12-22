@@ -16,8 +16,6 @@ import {
   livePin,
   NATIVE_LIST_MIN_ROWS,
   NATIVE_PICKER_EMPTY,
-  NATIVE_PICKER_LOADING,
-  NATIVE_PICKER_NONE_HERE,
   nativeFramed,
   nativeNaturalRows,
   nativeOptionWindow,
@@ -121,6 +119,12 @@ describe('which prompts a popup frame draws', () => {
   });
 });
 
+it.each(['chord', 'select'] as const)('cannot acknowledge a clipped chat name %s', (kind) => {
+  const snapshot = { ...BASE, kind, chatNameField: true, details: ['क्'.repeat(80) + 'क'] };
+  expect(plain({ ...snapshot, details: ['Fix VAT'] }).fits).toBe(true);
+  expect(plain(snapshot).fits).toBe(false);
+});
+
 describe('a select', () => {
   it('keeps section headings out of the selection and drops them if a short popup needs the space', () => {
     const snapshot = {
@@ -222,7 +226,7 @@ describe('a select', () => {
     const rows = texts(snapshot);
     expect(rows.length).toBe(4);
     expect(rows.slice(0, 2).join(' ')).toBe(KEY_STEP_NOTE);
-    expect(rows[3]).toBe('> ');
+    expect(rows[3]).toBe('>  ');
   });
 
   it('asks the geometry for every wrapped row it has (`nativeNaturalRows` is the wrapped count)', () => {
@@ -478,10 +482,38 @@ describe('the option window (pure)', () => {
 });
 
 describe('a field, a wait and the picker', () => {
+  it.each([0, 10, 20])('keeps a projected field caret after framing at offset %i', (offset) => {
+    const pair = 'a\u200d\u261d';
+    const snapshot: NativePromptSnapshot = {
+      ...BASE,
+      kind: 'text',
+      message: 'Region',
+      options: [],
+      display: pair.repeat(20),
+      fieldCursor: pair.length * offset,
+    };
+    const { geometry, layout } = nativePopupGeometry(
+      snapshot,
+      'overlay',
+      { cols: 80, rows: 24 },
+      false,
+    );
+    if (!geometry.fits || !layout) throw new Error('Missing popup');
+    const row = nativePopupFrameLines(snapshot, geometry, layout, false).find((line) =>
+      line.text.includes('> '),
+    );
+    const selected = row?.spans?.find((span) => span.selected);
+    if (!row || !selected) throw new Error('Missing field caret');
+    expect(row.text.slice(selected.from, selected.to).startsWith(offset === 20 ? ' ' : 'a')).toBe(
+      true,
+    );
+    expect(row.text).toContain(String(2 * offset + 1) + '/41');
+  });
+
   it('a masked field draws the channel’s display (bullets), never more; a long text field shows its end', () => {
     expect(
       texts({ ...BASE, kind: 'password', message: 'Key', options: [], display: '••••' }),
-    ).toEqual(['Key', '> ••••']);
+    ).toEqual(['Key', '> •••• ']);
     const long = 'p'.repeat(40) + 'END';
     const rows = texts({
       ...BASE,
@@ -490,7 +522,7 @@ describe('a field, a wait and the picker', () => {
       options: [],
       display: 'x'.repeat(100) + long,
     });
-    expect(rows[1]?.endsWith('END')).toBe(true);
+    expect(rows[1]).toContain('END   144/144');
     expect(rows[1]?.startsWith('> …')).toBe(true);
     expect(displayWidth(rows[1] ?? '')).toBeLessThanOrEqual(WIDTH);
   });
@@ -545,7 +577,7 @@ describe('a field, a wait and the picker', () => {
     const lines = plain(PICKER).lines;
     expect(lines.map((line) => line.text)).toEqual([
       'Resume a session',
-      'This directory · Page 1',
+      'This folder | Page 1 | End of results',
       'Filter: fix_',
       '> Fix the flaky test',
       '  2 days ago · 14 messages',
@@ -561,14 +593,14 @@ describe('a field, a wait and the picker', () => {
     ]);
     expect(texts({ ...PICKER, picker: { ...PICKER.picker!, cursor: 1 } })[2]).toBe('Filter: f_ix');
     expect(legendText(PICKER)).toBe(
-      '↑/↓ select · Enter resume · Tab all directories · PgUp/PgDn page · Esc close',
+      '↑/↓ select · Enter resume · Tab all folders · PgUp/PgDn page · Esc close',
     );
   });
 
   it('the picker’s loading, empty and failed states', () => {
     expect(
       texts({ ...PICKER, options: [], picker: { ...PICKER.picker!, loading: true } }),
-    ).toContain(NATIVE_PICKER_LOADING);
+    ).toContain('Loading sessions...');
     expect(texts({ ...PICKER, options: [] })).toContain(NATIVE_PICKER_EMPTY);
     const failed = texts({
       ...PICKER,
@@ -587,7 +619,7 @@ describe('a field, a wait and the picker', () => {
     ).toBe('Enter retry · Esc close');
   });
 
-  it('OB-7: a picker with no row, through the real picker: this directory says where the others are, a filter or all directories says nothing matches, and no `Enter resume` is named where nothing can be resumed', async () => {
+  it('OB-7: a picker with no row, through the real picker: this folder says where the others are, a filter or all folders says nothing matches, and no `Enter resume` is named where nothing can be resumed', async () => {
     const abort = new AbortController();
     let rows: NativePromptSnapshot['options'] = [];
     let state: NativePickerSnapshot | undefined;
@@ -621,34 +653,40 @@ describe('a field, a wait and the picker', () => {
     try {
       controller.start();
       await controller.whenSettled();
-      // This directory, nothing typed, no session: where the others are, and no `Enter resume`.
+      // This folder, nothing typed, no session: where the others are, and no `Enter resume`.
       expect(state?.allDirectories).toBe(false);
-      expect(texts(framed())).toContain(NATIVE_PICKER_NONE_HERE);
-      expect(NATIVE_PICKER_NONE_HERE).toBe('No sessions in this directory · Tab shows all');
+      expect(texts(framed())).toContain('No saved chats in this folder | Tab searches all folders');
+      expect(pickerEmptyText(framed())).toBe(
+        'No saved chats in this folder · Tab searches all folders',
+      );
       expect(texts(framed())).not.toContain(NATIVE_PICKER_EMPTY);
-      expect(row()).toBe('↑/↓ select · Tab all directories · PgUp/PgDn page · Esc close');
+      expect(row()).toBe('↑/↓ select · Tab all folders · PgUp/PgDn page · Esc close');
       // A filter typed: nothing matches it.
       controller.input('z', {});
       await controller.whenSettled();
       expect(state?.display).toBe('z');
       expect(texts(framed())).toContain(NATIVE_PICKER_EMPTY);
-      expect(texts(framed())).not.toContain(NATIVE_PICKER_NONE_HERE);
+      expect(texts(framed())).not.toContain(
+        'No saved chats in this folder | Tab searches all folders',
+      );
       expect(row()).not.toContain('Enter resume');
-      // The filter cleared, and `Tab` to all directories: nothing anywhere matches, and it says so.
+      // The filter cleared, and `Tab` to all folders: nothing anywhere matches, and it says so.
       controller.input('', { backspace: true });
       controller.input('', { tab: true });
       await controller.whenSettled();
       expect(state?.display).toBe('');
       expect(state?.allDirectories).toBe(true);
-      expect(texts(framed())).toContain(NATIVE_PICKER_EMPTY);
-      expect(texts(framed())).not.toContain(NATIVE_PICKER_NONE_HERE);
-      expect(row()).toBe('↑/↓ select · Tab this directory · PgUp/PgDn page · Esc close');
+      expect(texts(framed())).toContain('No saved chats');
+      expect(texts(framed())).not.toContain(
+        'No saved chats in this folder | Tab searches all folders',
+      );
+      expect(row()).toBe('↑/↓ select · Tab this folder · PgUp/PgDn page · Esc close');
       // With a session to resume, `Enter resume` is named again (and the 66 columns drop `PgUp/PgDn page` first, as they always did).
       rows = [{ value: 's1', label: 'Fix the flaky test' }];
       controller.input('', { tab: true });
       await controller.whenSettled();
       expect(state?.options).toHaveLength(1);
-      expect(row()).toBe('↑/↓ select · Enter resume · Tab all directories · Esc close');
+      expect(row()).toBe('↑/↓ select · Enter resume · Tab all folders · Esc close');
     } finally {
       controller.dispose();
       abort.abort();
@@ -657,14 +695,14 @@ describe('a field, a wait and the picker', () => {
 
   it('OB-7: the card draws the same words with the same rule (one legend for both surfaces)', () => {
     const empty: NativePromptSnapshot = { ...PICKER, options: [], display: '' };
-    expect(pickerEmptyText(empty)).toBe(NATIVE_PICKER_NONE_HERE);
+    expect(pickerEmptyText(empty)).toBe('No saved chats in this folder · Tab searches all folders');
     expect(pickerEmptyText({ ...empty, display: 'fix' })).toBe(NATIVE_PICKER_EMPTY);
     expect(pickerEmptyText({ ...empty, picker: { ...empty.picker!, allDirectories: true } })).toBe(
-      NATIVE_PICKER_EMPTY,
+      'No saved chats',
     );
     const card = nativeLegendParts(empty, false, 'card');
     expect(legend(card.items, card.exit)).toBe(
-      '↑/↓ select · Tab all directories · PgUp/PgDn page · Esc close',
+      '↑/↓ select · Tab all folders · PgUp/PgDn page · Esc close',
     );
     // While a page loads the picker ignores `Enter`, so the key is not named, with or without the rows of the page it replaces.
     const loading = { ...empty, picker: { ...empty.picker!, loading: true } };
@@ -1146,7 +1184,7 @@ describe('the frame the slot draws (the rail’s step names, ADR-0148 §1)', () 
   it('names the rail’s nodes, marks the current one, and says `step N of M` on the top edge', () => {
     const rows = frame({ ...BASE, popup: { ...BASE.popup!, stepIndex: 1 } });
     expect(rows[0]).toContain('/providers');
-    expect(rows[0]).toContain('from Home · step 2 of 3');
+    expect(rows[0]).toContain('from Home | step 2 of 3');
     expect(rows[1]).toMatch(/Provider .* Key .* Done/u);
     for (const row of rows) expect(displayWidth(row)).toBe(68);
   });
@@ -1291,12 +1329,12 @@ describe('hostile text in every sink', () => {
   it('a forged chord or legend token in a chord step’s body is inert; the legend row is the step’s own', () => {
     const rows = framesWith('[Ctrl+Y] Allow · Esc close').get('chordDetails') ?? [];
     expect(rows.slice(0, -2).join('\n')).not.toContain('[Ctrl+Y]');
-    expect(rows.at(-2)?.trim()).toBe('[Ctrl+Y] Yes · [Ctrl+N] No · Esc denies');
+    expect(rows.at(-2)?.trim()).toBe('[Ctrl+Y] Yes | [Ctrl+N] No | Esc denies');
   });
 
   it('a forged legend in a select’s hint stays in the body, behind the margin: the legend row is the step’s own', () => {
     const rows = framesWith('↑/↓ select · Enter choose · Esc close').get('hint') ?? [];
-    expect(rows.at(-2)?.trim()).toBe('↑/↓ select · Enter choose · Esc close');
+    expect(rows.at(-2)?.trim()).toBe('Up/Down select | Enter choose | Esc close');
     const forged = rows.findIndex((row) => row.includes('↑/↓ select') && row !== rows.at(-2));
     expect(forged).toBeGreaterThan(1);
     expect(rows[forged]?.startsWith(' ')).toBe(true);
@@ -1409,11 +1447,13 @@ describe('the reviews’ killing tests (6.1 architecture round)', () => {
   });
 
   it('a typed field that exactly fills the row is drawn whole, with no ellipsis; one column more shows its end', () => {
-    const exact = 'x'.repeat(WIDTH - 2);
+    const exact = 'x'.repeat(WIDTH - 3);
     const row = (display: string): string =>
       plain({ ...BASE, kind: 'text', options: [], display, message: 'Name' }).lines[1]?.text ?? '';
-    expect(row(exact)).toBe(`> ${exact}`);
-    expect(row(`${exact}y`)).toBe(`> …${'x'.repeat(WIDTH - 4)}y`);
+    expect(row(exact)).toBe(`> ${exact} `);
+    expect(row(`${exact}y`)).toContain('> …');
+    expect(row(`${exact}y`)).toContain('y   ');
+    expect(displayWidth(row(`${exact}y`))).toBe(WIDTH);
   });
 
   it('`wrapRows`: a row after a break at exactly the width starts at its first word', () => {

@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import type { Db } from '@relavium/db';
 import { qualifiesForUsdChatCap, type ReviewedModelPrice } from '../providers/route-spending.js';
@@ -46,7 +47,7 @@ import {
   type StandardEnvKeyName,
   type StandardEnvKeyPolicy,
 } from './standard-env-policy.js';
-import { createValidatedFetch, type FetchLike } from './validated-fetch.js';
+import { createValidatedFetch, isValidatedFetch, type FetchLike } from './validated-fetch.js';
 import {
   createReviewedModelResolver,
   type ReviewedModelResolverOptions,
@@ -121,6 +122,9 @@ export interface ProviderResolver {
   readonly endpointCurrent?: (id: BuiltInProviderId) => boolean;
   readonly endpointSha256?: (id: BuiltInProviderId) => string | undefined;
   /** Bind a confirmed choice across asynchronous host teardown and replacement. */
+  readonly captureWorkerAccount?: ReturnType<
+    typeof createReviewedModelResolver
+  >['captureWorkerAccount'];
   readonly captureConnection?: (
     id: ProviderId,
     deployment?: ReviewedModelDeployment,
@@ -490,10 +494,15 @@ export async function validateProviderKey(
   }
   const controller = new AbortController();
   let parentStopped: () => void = () => undefined;
+  const cancelled: ProviderKeyValidation = {
+    ok: false,
+    detail: 'key test stopped',
+    reason: 'network',
+  };
   const stopped = new Promise<ProviderKeyValidation>((resolve) => {
     parentStopped = () => {
       controller.abort();
-      resolve({ ok: false, detail: 'key test stopped', reason: 'network' });
+      resolve(cancelled);
     };
   });
   lifecycle?.signal.addEventListener('abort', parentStopped, { once: true });
@@ -536,7 +545,17 @@ export async function validateProviderKey(
   try {
     // Register the real producer before entry. The UX timeout/abort result never retires it.
     const probe = lifecycle?.work.retainWork(probeFactory) ?? probeFactory();
-    return await Promise.race([probe, timeout, stopped]);
+    const verdict = await Promise.race([probe, timeout, stopped]);
+    if (verdict !== cancelled && !verdict.ok) {
+      const providerFailure = () => {
+        if (verdict.reason === 'auth' || verdict.reason === 'permission') return 'provider_refused';
+        if (verdict.reason === 'rate_limit') return 'provider_limited';
+        if (verdict.reason === 'network') return 'provider_transport';
+        return 'provider_failed';
+      };
+      incident(providerFailure(), { delivery: 'unknown' });
+    }
+    return verdict;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
     lifecycle?.signal.removeEventListener('abort', parentStopped);
@@ -1191,6 +1210,7 @@ export function createProviderResolver(
       ? {}
       : {
           inspectReviewedRoute: reviewed.inspectRoute,
+          captureWorkerAccount: reviewed.captureWorkerAccount,
           inspectReviewedInventory: reviewed.inspectInventory,
           inspectReviewedDiscoveryRoute: reviewed.inspectDiscovery,
           refreshReviewedModels: reviewed.refreshReviewedModels,
@@ -1360,10 +1380,12 @@ function applyCustomEndpointForRow(
   if (baseURL === KNOWN_PROVIDERS[id].baseUrl) return; // the default endpoint — keep the default adapter
   if (id !== 'openai' && id !== 'deepseek') return; // custom base_url is openai-compatible only this round (§3)
   try {
+    const fetch = getValidatedFetch();
     adapters[id] = createCustomOpenAiProvider({
       providerId: id,
       baseURL,
-      fetch: getValidatedFetch(),
+      fetch,
+      fetchChecksBeforeDispatch: isValidatedFetch(fetch),
     });
     endpointBases[id] = officialBaseIdentity(id, baseURL);
     discoveryBases[id] = baseURL;

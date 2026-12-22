@@ -37,9 +37,10 @@ import {
 import { buildRunDetailModel, type NodeRow } from '../../history/run-detail-model.js';
 import { createRunDetailLoader } from '../../history/run-detail-source.js';
 import { createPinPort } from '../../home/pin-port.js';
-import { readAbsenceReference } from '../../test-support.js';
+import { readAbsenceReference, seedSnapshotRun } from '../../test-support.js';
 import { ABSENCE_SENTENCES } from '../absence.js';
 import type { ChatKey } from './chat-input.js';
+import { withGlyphForm } from './glyphs.js';
 import { usableColumns } from './sheet-frame.js';
 import {
   TAB_HOST_ROWS,
@@ -390,7 +391,7 @@ describe('below the 80×24 floor the legend names the level `Esc` steps back to'
   const SMALL = { columns: 79, terminalRows: 24 };
   const smallLines = (state: TabHostState): string[] =>
     tabHostLines(state, SMALL).map((line) => line.text);
-  const HINT = 'Enlarge the terminal.';
+  const HINT = 'Enlarge to 80x24';
 
   it('says `back to the run` on a node page, `back to the list` on a run’s detail, and `back to Home` only at the list', async () => {
     const r = rig();
@@ -484,10 +485,377 @@ describe('the node order follows the frozen snapshot', () => {
     }
     // The cost of `build` is a long sentence; at 80 columns it does not fit beside the label, and the node page has it whole.
     await r.openNode(FIXTURE_RUN_IDS.failed, 'build');
-    expect(r.page().some((line) => line.includes('cost $0.0000 known; usage unverified'))).toBe(
-      true,
-    );
+    expect(
+      r.page().some((line) => line.includes('cost Est. $0.00001 recorded · usage unverified')),
+      r.page().join('\n'),
+    ).toBe(true);
   });
+
+  it.each(['priced', 'unknown', 'mixed', 'unverified'] as const)(
+    'fits complete usage facts in the History list and details (%s)',
+    async (pricing) => {
+      const priced = pricing !== 'unknown';
+      const amount = priced ? 12_500_000 : 0;
+      const tokensUsed = pricing === 'mixed' ? { input: 161, output: 4 } : { input: 3, output: 2 };
+      const tokens = tokensUsed.input + tokensUsed.output;
+      const call = {
+        type: 'cost:attempt_settled',
+        nodeId: 'build',
+        model: 'builder',
+        attemptNumber: 1,
+        inputTokens: 3,
+        outputTokens: 2,
+        priced,
+        costMicrocents: amount,
+        cumulativeCostMicrocents: amount,
+      } as const;
+      const runId = await seedSnapshotRun(client.db, {
+        slug: 'ship-it',
+        runId: '11111111-0000-4000-8000-000000000006',
+        definitionJson: FIXTURE_SNAPSHOT,
+        events: [
+          ...(pricing === 'unverified'
+            ? []
+            : [{ type: 'cost:coverage_started', basis: 'complete' } as const]),
+          { type: 'node:started', nodeId: 'build', nodeType: 'agent' },
+          call,
+          ...(pricing === 'mixed'
+            ? [{ ...call, inputTokens: 158, priced: false, costMicrocents: 0 }]
+            : []),
+          {
+            type: 'node:completed',
+            nodeId: 'build',
+            tokensUsed,
+            output: 'ok',
+            durationMs: 3,
+          },
+          {
+            type: 'run:completed',
+            outputs: {},
+            totalTokensUsed: tokensUsed,
+            totalCostMicrocents: amount,
+            durationMs: 3,
+          },
+        ],
+      });
+      client.sqlite.prepare('UPDATE runs SET project_root = ? WHERE id = ?').run(ROOT, runId);
+      const r = rig();
+      const label =
+        pricing === 'priced'
+          ? '5 tokens'
+          : pricing === 'unverified'
+            ? 'usage unverified'
+            : 'price unknown';
+      for (const plain of [true, false]) {
+        const list = withGlyphForm(plain, r.lines);
+        const selected = list.find((line) => line.kind === 'selected')?.text;
+        expect(selected, list.map((line) => line.text).join('\n')).toContain(label);
+        expect(selected).not.toContain('$');
+        const summary = list.find(
+          (line) =>
+            line.text.includes(pricing === 'unverified' ? '5 known tokens' : tokens + ' tokens') &&
+            line.kind !== 'selected',
+        )?.text;
+        expect(summary).toBeDefined();
+        if (pricing === 'unverified') expect(summary).toContain('usage unverified');
+        if (pricing === 'mixed' || pricing === 'unknown') {
+          expect(summary).toContain('price unknown');
+          expect(summary).not.toContain('$');
+        }
+        if (pricing === 'priced') expect(summary).toContain('Est. $0.1250');
+        if (plain) expect(summary ?? '').not.toContain('·');
+      }
+      const history = r.context().history;
+      if (!history) throw new Error('missing history');
+      const step = r.press('', ENTER);
+      if (step.kind !== 'open-detail') throw new Error('expected run detail');
+      r.state = withHistoryLoad(step.state, runId, await history.loadDetail(runId));
+      const detail = withGlyphForm(true, r.text);
+      if (pricing === 'mixed' || pricing === 'unknown')
+        expect(detail).toContain('price unknown for 1 call');
+      if (priced) expect(detail).toContain('Est. $0.1250');
+      if (pricing === 'unverified') expect(detail).toContain('usage unverified');
+      expect(detail).not.toMatch(/[↑↓·]/u);
+    },
+  );
+
+  it.each([0, 7])(
+    'reads the recorded private exit %i from SQLite on the node page',
+    async (offlineExit) => {
+      const tokensUsed = { input: 1, output: 1 };
+      const runId = await seedSnapshotRun(client.db, {
+        slug: 'ship-it',
+        runId: '11111111-0000-4000-8000-000000000006',
+        definitionJson: FIXTURE_SNAPSHOT,
+        events: [
+          { type: 'node:started', nodeId: 'build', nodeType: 'agent' },
+          {
+            type: 'node:completed',
+            nodeId: 'build',
+            tokensUsed,
+            output: 'ok',
+            durationMs: 10,
+            toolActivity: [
+              { toolId: 'run_command', ok: true, resultRecorded: true, offlineExit, durationMs: 7 },
+            ],
+          },
+          {
+            type: 'run:completed',
+            outputs: {},
+            totalTokensUsed: tokensUsed,
+            totalCostMicrocents: 0,
+            durationMs: 10,
+          },
+        ],
+      });
+      client.sqlite.prepare('UPDATE runs SET project_root = ? WHERE id = ?').run(ROOT, runId);
+      const r = rig();
+      const history = r.context().history;
+      const step = r.press('', ENTER);
+      if (!history || step.kind !== 'open-detail') throw new Error('expected run detail');
+      r.state = withHistoryLoad(step.state, runId, await history.loadDetail(runId));
+      r.moveTo('build');
+      r.press('', ENTER);
+      const node = r.node();
+      if (!node) throw new Error('expected node details');
+      for (const plain of [true, false]) {
+        const lines = withGlyphForm(plain, () => nodeBody(node, usableColumns(80), 100));
+        const row = lines.find((line) => line.text.includes('run_command'))?.text;
+        expect(row).toContain(offlineExit ? 'failed (exit 7)' : 'completed (exit 0)');
+        expect(row).toContain('7ms - offline, loopback only, removed');
+        expect(row).not.toMatch(/…|\.\.\./u);
+        if (plain) expect(row).not.toContain('·');
+      }
+    },
+  );
+
+  it.each([
+    { kind: 'missing', count: 'Usage unavailable', settled: false, late: false },
+    { kind: 'missing-open', count: 'Usage unavailable', settled: false, late: false },
+    { kind: 'zero', count: '0 known tokens', settled: false, late: false },
+    { kind: 'missing-mixed', count: '165 known tokens', settled: true, late: false },
+    { kind: 'missing-late', count: '330 tokens', settled: true, late: true },
+    { kind: 'partial', count: '115 known tokens', settled: false, late: false },
+    { kind: 'mixed', count: '280 known tokens', settled: true, late: false },
+    { kind: 'late', count: '330 tokens', settled: true, late: true },
+  ])('keeps $kind usage consistent from Runs to the node', async (sample) => {
+    const { kind, count, settled, late } = sample;
+    const first = {
+      nodeId: 'build',
+      model: 'builder',
+      invocation: {
+        producerId: 'owner',
+        ordinal: 1,
+        dispatchId: 'dispatch',
+        round: 0,
+        chainAttempt: 1,
+      },
+    };
+    const second = { ...first, invocation: { ...first.invocation, ordinal: 2, chainAttempt: 2 } };
+    const call = {
+      type: 'cost:attempt_settled',
+      ...first,
+      attemptNumber: 1,
+      inputTokens: 100,
+      outputTokens: 40,
+      cacheReadTokens: 20,
+      cacheWriteTokens: 5,
+      priced: true,
+      costMicrocents: 1,
+      cumulativeCostMicrocents: 1,
+    } as const;
+    const tokensUsed = settled ? { input: 100, output: 40 } : { input: 0, output: 0 };
+    const runId = await seedSnapshotRun(client.db, {
+      slug: 'ship-it',
+      runId: '11111111-0000-4000-8000-000000000006',
+      definitionJson: FIXTURE_SNAPSHOT,
+      events: [
+        { type: 'cost:coverage_started', basis: 'complete' },
+        { type: 'node:started', nodeId: 'build', nodeType: 'agent' },
+        { type: 'cost:usage_pending', ...first },
+        {
+          type: 'cost:usage_disposition',
+          ...first,
+          ...(late || kind === 'missing-open' ? { receiptPending: true as const } : {}),
+          disposition: {
+            kind: 'incomplete',
+            evidence: kind.startsWith('missing')
+              ? { kind: 'missing', reason: 'not_reported' }
+              : {
+                  kind: 'partial',
+                  known:
+                    kind === 'zero' ? { inputTokens: 0 } : { inputTokens: 95, cacheReadTokens: 20 },
+                  reason: 'interrupted',
+                },
+          },
+        },
+        ...(settled
+          ? [
+              { type: 'cost:usage_pending' as const, ...second },
+              { ...call, ...second, attemptNumber: 2 },
+            ]
+          : []),
+        ...(late ? [{ ...call, cumulativeCostMicrocents: 2 }] : []),
+        { type: 'node:completed', nodeId: 'build', tokensUsed, output: 'ok', durationMs: 3 },
+        {
+          type: 'run:completed',
+          outputs: {},
+          totalTokensUsed: tokensUsed,
+          totalCostMicrocents: late ? 2 : settled ? 1 : 0,
+          durationMs: 3,
+        },
+      ],
+    });
+    client.sqlite.prepare('UPDATE runs SET project_root = ? WHERE id = ?').run(ROOT, runId);
+    const r = rig();
+    for (const plain of [true, false]) expect(withGlyphForm(plain, r.text)).toContain(count);
+    const history = r.context().history;
+    const step = r.press('', ENTER);
+    if (!history || step.kind !== 'open-detail') throw new Error('expected run detail');
+    r.state = withHistoryLoad(step.state, runId, await history.loadDetail(runId));
+    for (const plain of [true, false]) {
+      const text = withGlyphForm(plain, r.text);
+      expect(text).toContain(count);
+      if (count === 'Usage unavailable') expect(text).not.toMatch(/↑0 ↓0|in 0 out 0/u);
+      else if (!late) expect(text).toContain('incomplete');
+      if (plain) expect(text).not.toMatch(/[↑↓·]/u);
+    }
+    r.moveTo('build');
+    r.press('', ENTER);
+    const node = r.node();
+    if (!node) throw new Error('expected node details');
+    for (const plain of [true, false]) {
+      const lines = withGlyphForm(plain, () => nodeBody(node, usableColumns(80), 100));
+      expect(lines.filter((line) => line.text.includes(count))).toHaveLength(2);
+      if (count === 'Usage unavailable') {
+        expect(lines.map((line) => line.text).join('\n')).not.toMatch(/↑0 ↓0|in 0 out 0/u);
+      }
+      for (const line of lines)
+        expect(displayWidth(line.text)).toBeLessThanOrEqual(usableColumns(80));
+    }
+  });
+
+  it.each([
+    { name: 'Q16', scale: 1 },
+    { name: 'large counts', scale: 10_000_000_000_000 },
+  ])(
+    'keeps $name and every price qualification on the 80-column run, node and attempt pages',
+    async ({ scale }) => {
+      const input = 100 * scale;
+      const output = 40 * scale;
+      const runId = await seedSnapshotRun(client.db, {
+        slug: 'ship-it',
+        runId: '11111111-0000-4000-8000-000000000006',
+        definitionJson: FIXTURE_SNAPSHOT,
+        events: [
+          { type: 'node:started', nodeId: 'build', nodeType: 'agent' },
+          {
+            type: 'cost:attempt_settled',
+            nodeId: 'build',
+            model: 'anthropic/claude-3-5-sonnet-20241022',
+            attemptNumber: 1,
+            inputTokens: input,
+            outputTokens: output,
+            cacheReadTokens: 20 * scale,
+            cacheWriteTokens: 5 * scale,
+            priced: false,
+            costMicrocents: 1,
+            cumulativeCostMicrocents: 1,
+          },
+          {
+            type: 'node:completed',
+            nodeId: 'build',
+            tokensUsed: { input, output },
+            output: 'built',
+            durationMs: 1500,
+          },
+          {
+            type: 'run:completed',
+            outputs: {},
+            totalTokensUsed: { input, output },
+            // A legacy residual has no node detail of its own.
+            totalCostMicrocents: 2,
+            durationMs: 1500,
+          },
+        ],
+      });
+      const r = rig();
+      await r.openRun(runId);
+      const count = (n: number) => (n * scale).toLocaleString('en-US');
+      const check = (
+        lines: readonly string[],
+        copies: number,
+        amount = 'Est. $0.00000001 recorded',
+        ascii = false,
+      ) => {
+        for (const fact of [
+          `${count(165)} tokens`,
+          ascii ? `in ${count(100)} out ${count(40)}` : `↑${count(100)} ↓${count(40)}`,
+          `${count(20)} cache read`,
+          `${count(5)} cache write`,
+          amount,
+          'usage unverified',
+          'price unknown for 1 call',
+        ]) {
+          expect(
+            lines.filter((line) => line.includes(fact)),
+            lines.join('\n'),
+          ).toHaveLength(copies);
+        }
+        for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(usableColumns(80));
+      };
+      const run = r.lines().map((line) => line.text);
+      const nodes = run.findIndex((line) => line.includes('Nodes ('));
+      expect(nodes).toBeGreaterThan(0);
+      check(run.slice(0, nodes), 1, 'Est. $0.00000002 recorded');
+      const residual = run.slice(nodes).join('\n');
+      expect(residual).toContain('unattributed');
+      expect(residual).toContain('Est. $0.00000001 recorded');
+      expect(residual).toContain('usage unverified');
+      expect(residual).toContain('price unknown for 1 call');
+      r.moveTo('build');
+      for (const ascii of [false, true]) {
+        const selected = withGlyphForm(ascii, () =>
+          tabHostLines(r.state, { columns: 160, terminalRows: 24 }).find(
+            (line) => line.kind === 'selected',
+          ),
+        );
+        expect(selected?.text).toContain('build');
+      }
+      r.press('', ENTER);
+      const node = r.node();
+      if (node === undefined) throw new Error('the node page is not open');
+      const drawn = (state: NodeTabState) =>
+        nodeBody(state, usableColumns(80), 100).map((line) => line.text);
+      for (const ascii of [false, true]) {
+        const lines = withGlyphForm(ascii, () => drawn(node));
+        expect(lines).toHaveLength(node.lines.length + 1);
+        const end = lines.findIndex((line) => line.includes('Tool activity'));
+        expect(end).toBeGreaterThan(0);
+        check(lines.slice(0, end), 2, undefined, ascii);
+        const settlement = lines.findIndex((line) => line.includes('Model call settled'));
+        expect(settlement).toBeGreaterThan(end);
+        const receipt = lines.slice(settlement, settlement + 3);
+        expect(receipt.join(' ')).toContain('anthropic/claude-3-5-sonnet-20241022');
+        expect(
+          receipt.some(
+            (line) => line.includes('Est. $0.00000001 recorded') && line.includes('price unknown'),
+          ),
+        ).toBe(true);
+        expect(receipt.at(-1)).toContain(
+          ascii ? 'recorded | price unknown' : 'recorded · price unknown',
+        );
+        for (const line of receipt)
+          expect(displayWidth(line)).toBeLessThanOrEqual(usableColumns(80));
+        expect(
+          lines.some((line) => line.includes('attempt 1') && line.includes('shown below')),
+        ).toBe(true);
+      }
+      check(drawn(openNodeTab(runId, node.row, { kind: 'no-attempts' })), 1);
+      r.press('', ESC);
+      expect(r.selected()).toContain('build');
+    },
+  );
 
   it('never draws an amount of an unverified run without saying so: the header and a node row, at 80 columns and wider', async () => {
     // The fixture log has no `cost:coverage_started`, so its usage is unverified (RUNDETAIL-1): a figure is drawn whole with its

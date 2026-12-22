@@ -6,6 +6,8 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { chatGrid } from './chat-grid.js';
+import { withGlyphForm } from './glyphs.js';
 import { chatCostForms, contextFullnessPercent } from './chat-projection.js';
 import { chatStatusLine } from './chat-status.js';
 import {
@@ -27,49 +29,73 @@ const fresh = (over: Partial<SessionViewState> = {}): SessionViewState => ({
 
 const VERIFIED = { unverified: false, pendingInvocations: 0, unknownCalls: 0 };
 
-describe('the chat’s cost in the two forms the status line takes', () => {
-  it('is the amount alone in both forms when the accounting is complete', () => {
-    expect(
-      chatCostForms(fresh({ cumulativeCostMicrocents: usd(0.1235), usageCoverage: VERIFIED })),
-    ).toEqual({ full: '$0.1235', short: '$0.1235', qualified: false });
+const meter = { tokens: 12345, calls: 5, incomplete: false };
+describe('the chat meter', () => {
+  it('keeps the saved chat cap distinct from observed usage and window fullness', () => {
+    const state = fresh({
+      meter,
+      chatTokenCap: 20000,
+      usageCoverage: VERIFIED,
+      unpricedCalls: 5,
+      lastInputTokens: 50,
+      contextWindowTokens: 100,
+    });
+    const facts = { mode: 'ask', provider: 'anthropic' } as const;
+    const line = chatStatusLine(state, facts, 80).text;
+    expect(line).toContain('12,345 tokens');
+    expect(line).toContain('price unknown');
+    expect(line).toContain('Chat cap 20,000');
+    expect(line).not.toContain('Window used');
+    expect(line).not.toContain('12,345 /');
+    expect(displayWidth(line)).toBeLessThanOrEqual(80);
+    expect(chatStatusLine({ ...state, chatTokenCap: 'unverified' }, facts, 160).text).toContain(
+      'Chat cap unverified',
+    );
+    expect(chatStatusLine({ ...state, chatTokenCap: 0 }, facts, 160).text).not.toContain(
+      'Chat cap',
+    );
   });
 
-  it('keeps the qualifier of an unverified figure in the full form and the word `known` in the short one', () => {
-    // No coverage yet is "usage unverified": the state a chat is in until its first usage arrives (it used to wrap the old footer to two rows).
-    expect(chatCostForms(fresh({ cumulativeCostMicrocents: usd(0.1235) }))).toEqual({
-      full: '$0.1235 known; usage unverified',
-      short: '$0.1235 known',
-      qualified: true,
+  it('drops the optional price as a whole before cutting the meter', () => {
+    expect(
+      chatCostForms(
+        fresh({ meter, cumulativeCostMicrocents: usd(0.1235), usageCoverage: VERIFIED }),
+      ),
+    ).toEqual({
+      full: '12,345 tokens · Est. $0.1235',
+      short: '12,345 tokens',
+      qualified: false,
     });
   });
-
   it.each([
-    [
-      'usage pending',
-      { usageCoverage: { ...VERIFIED, pendingInvocations: 2 } },
-      '$0.0500 known; 2 usage pending',
-    ],
-    [
-      'usage unknown for a call',
-      { usageCoverage: { ...VERIFIED, unknownCalls: 1 } },
-      '$0.0500 known; usage unknown for 1 call',
-    ],
-    [
-      'an unpriced call',
-      { usageCoverage: VERIFIED, unpricedCalls: 3 },
-      '$0.0500 known; price unknown for 3 calls',
-    ],
-  ])('is qualified by %s, and the short form is never a bare amount', (_name, over, full) => {
-    const forms = chatCostForms(fresh({ cumulativeCostMicrocents: usd(0.05), ...over }));
-    expect(forms.full).toBe(full);
+    ['2 usage pending', { usageCoverage: { ...VERIFIED, pendingInvocations: 2 } }],
+    ['usage unknown for 1 call', { usageCoverage: { ...VERIFIED, unknownCalls: 1 } }],
+    ['usage unverified', {}],
+  ] as const)('qualifies known tokens when %s', (qualification, over) => {
+    const forms = chatCostForms(fresh({ meter, cumulativeCostMicrocents: usd(0.05), ...over }));
+    expect(forms.short).toBe('12,345 known tokens · incomplete');
+    expect(forms.full).toBe(forms.short + ' · ' + qualification + ' · Est. $0.0500 recorded');
     expect(forms.qualified).toBe(true);
-    expect(forms.short).toBe('$0.0500 known');
-    expect(forms.short, 'a bare amount would read as a verified one').not.toBe('$0.0500');
   });
-
-  it('writes its short form from the first words of its full form: no notation of its own', () => {
-    const forms = chatCostForms(fresh({ cumulativeCostMicrocents: usd(12.5) }));
-    expect(forms.full.startsWith(forms.short)).toBe(true);
+  it('keeps unpriced calls visible even at the floor', () => {
+    const forms = chatCostForms(
+      fresh({
+        meter,
+        usageCoverage: VERIFIED,
+        unpricedCalls: 3,
+        cumulativeCostMicrocents: usd(0.05),
+      }),
+    );
+    expect(forms.short).toBe('12,345 tokens · price unknown');
+    expect(forms.full).toBe(forms.short + ' for 3 calls · Est. $0.0500 recorded');
+    expect(forms.qualified).toBe(true);
+  });
+  it('shows a measured zero separately from no calls and missing usage', () => {
+    expect(chatCostForms(fresh()).short).toBe('Usage unavailable');
+    expect(chatCostForms(fresh({ usageCoverage: VERIFIED })).short).toBe('No recorded usage');
+    expect(
+      chatCostForms(fresh({ meter: { ...meter, tokens: 0 }, usageCoverage: VERIFIED })).short,
+    ).toBe('0 tokens');
   });
 });
 
@@ -94,23 +120,56 @@ describe('the context figure', () => {
 describe('the chat’s status line from the state', () => {
   const FACTS = { mode: 'ask', provider: 'anthropic' } as const;
 
+  it.each([false, true])(
+    'preserves the instruction warning when counts are optional (plain %s)',
+    (plain) => {
+      const state = fresh({
+        turnCount: 1,
+        meter: { tokens: 1900, calls: 1, incomplete: false },
+        cumulativeCostMicrocents: usd(0.01),
+        usageCoverage: VERIFIED,
+        lastInputTokens: 1000,
+        contextWindowTokens: 100000,
+        instructionUsage: { sources: 2, tokens: 500, partial: true },
+      });
+      for (const columns of [80, 81, 87, 100, 120, 160]) {
+        const width = chatGrid(columns).content;
+        const render = (snapshot: SessionViewState) =>
+          withGlyphForm(plain, () => chatStatusLine(snapshot, FACTS, width).text);
+        const line = render(state);
+        expect(line).toContain('instr partial');
+        expect(line).toContain('ask mode');
+        expect(line).toContain('1,900 tokens');
+        expect(displayWidth(line)).toBeLessThanOrEqual(width);
+        const complete = {
+          ...state,
+          instructionUsage: { sources: 2, tokens: 500, partial: false },
+        };
+        expect(render(complete)).not.toMatch(/instr (partial|pending)/u);
+        expect(render({ ...complete, instructionsPending: true })).toContain('instr pending');
+        expect(render({ ...state, instructionsPending: true })).toContain('instr partial');
+      }
+    },
+  );
+
   it('reads provider, model, mode, turns, cost and context, in that order', () => {
     const state = fresh({
       turnCount: 42,
+      meter,
       cumulativeCostMicrocents: usd(0.1235),
       usageCoverage: VERIFIED,
       lastInputTokens: 180_000,
       contextWindowTokens: 1_000_000,
     });
     expect(chatStatusLine(state, FACTS, 120).text).toBe(
-      'anthropic · claude-sonnet-4-6 · ask mode · 42 turns · $0.1235 · ctx 18% used',
+      'anthropic · claude-sonnet-4-6 · ask mode · 42 turns · 12,345 tokens - Est. $0.1235 · Window used 18%',
     );
   });
 
   it('puts the effort after the mode, reading as the picker reads the tier', () => {
     const state = fresh({ turnCount: 1, usageCoverage: VERIFIED });
     expect(chatStatusLine(state, { ...FACTS, reasoningEffort: 'high' }, 120).text).toBe(
-      'anthropic · claude-sonnet-4-6 · ask mode · effort high · 1 turn · $0.0000',
+      'anthropic · claude-sonnet-4-6 · ask mode · effort high · 1 turn · No recorded usage',
     );
   });
 
@@ -141,6 +200,7 @@ describe('the chat’s status line from the state', () => {
       const state = fresh({
         model: 'claude-sonnet-4-6-20251101-extended',
         turnCount: 1234,
+        meter,
         cumulativeCostMicrocents: usd(1234.5678),
         lastInputTokens: 900_000,
         contextWindowTokens: 1_000_000,
@@ -150,15 +210,15 @@ describe('the chat’s status line from the state', () => {
       expect(displayWidth(text)).toBeLessThanOrEqual(columns);
       expect(text).toContain('ask mode');
       expect(text).toContain('effort high');
-      expect(text, 'the cost is never dropped, and never a bare amount').toMatch(
-        /\$1,?234\.5678 known/u,
-      );
+      expect(text).toContain('12,345 known tokens - incomplete');
+      expect(text).not.toMatch(/\$[0-9,.]+(?![0-9,.]| recorded)/u);
     },
   );
 
   it('uses the whole width: the chat draws at column 0, so its budget is the columns and not the Home’s 74 of 80', () => {
     const state = fresh({
       turnCount: 42,
+      meter,
       cumulativeCostMicrocents: usd(0.1235),
       usageCoverage: VERIFIED,
     });

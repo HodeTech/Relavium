@@ -2,7 +2,7 @@ import type { ReasoningEffort } from '@relavium/shared';
 
 import { MODE_LABEL, type ChatMode } from '../../chat/chat-mode.js';
 import { effortRowLabel } from '../../chat/effort-notice.js';
-import { chatCostForms, contextFullnessPercent } from './chat-projection.js';
+import { chatCostForms, chatLimitLabel, contextFullnessPercent } from './chat-projection.js';
 import type { SessionViewState } from './session-view-model.js';
 import { statusLine, type StatusLine } from './status-line.js';
 
@@ -40,12 +40,13 @@ export function chatStatusLine(
           : effortRowLabel(model, facts.reasoningEffort, facts.effortTiers).label,
       turns: state.turnCount,
       cost: chatCostForms(state),
+      limit: chatLimitLabel(state),
       contextPercent: context,
       notesInbox: state.notesInbox,
       instructionSources: state.instructionUsage?.sources,
       instructionTokens: state.instructionUsage?.tokens,
-      instructionsPartial:
-        state.instructionsPending === true || state.instructionUsage?.partial === true,
+      instructionsPartial: state.instructionUsage?.partial,
+      instructionsPending: state.instructionsPending,
     },
     columns,
     leftMargin,

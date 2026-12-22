@@ -1,3 +1,4 @@
+import { ignoredFieldChord } from './native-prompt-guards.js';
 import { useApp, useInput, usePaste, useStdout } from 'ink';
 import type { SuspendPort } from '../suspend.js';
 import { useEffect, useState, useSyncExternalStore, type ReactElement } from 'react';
@@ -95,6 +96,10 @@ export function NativePromptHost({
       }
       if (consumeHeldInput?.(input, key) === true) return;
       if (!acknowledgement.inputVisible(input, key)) {
+        if (ignoredFieldChord(ui.getSnapshot(), input, key)) {
+          ui.unseenInput(input, key);
+          return;
+        }
         if (
           key.escape ||
           key.meta ||

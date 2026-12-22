@@ -154,12 +154,6 @@ export function keyedSession(
       const turn = network.webTurn();
       const captured = current();
       if (!turn || !captured || !network.owns(approval)) return refuse();
-      if (network.searchStopped())
-        throw new ToolDeniedByUserError(id, 'user_rejected', 'Search stopped for this turn.', {
-          denialClass: 'mode',
-          fatal: true,
-          networkStop: 'search_stopped',
-        });
       const { binding } = captured;
       const anonymous = binding.route === 'exa-public';
       const endpoint = anonymous ? GUIDED_SEARCH_ENDPOINT : EXA_SEARCH_ENDPOINT;
@@ -200,6 +194,17 @@ export function keyedSession(
           ...('maxResults' in args ? { maxResults: args.maxResults } : {}),
         });
         if (!query || (anonymous && query.numResults !== 5)) return refuse();
+        const stopped = network.searchStopped();
+        if (stopped) {
+          summary = stopped.confirmed
+            ? 'Previous search failed. Search not sent.'
+            : 'Previous search outcome unknown. This search was not sent. Check credits before retrying.';
+          throw new ToolDeniedByUserError(id, 'user_rejected', summary, {
+            denialClass: 'mode',
+            fatal: !stopped.confirmed,
+            networkStop: 'search_stopped',
+          });
+        }
         reservation = turn.reserve('search');
         if (!reservation) {
           if (turn.status('search') !== 'limit') return refuse();
@@ -268,32 +273,48 @@ export function keyedSession(
           );
           if (notSent) sent = false;
           failed = !sent || !evidence || evidence.kind === 'No usable response';
-          summary = failed
-            ? (failure ?? 'No usable response') +
-              (sent ? '. Search sent. Check before trying again.' : '. Search not sent.')
-            : 'Exa MCP · Unverified server text' +
+          const limited = sent && failure === 'Rate limited';
+          const responseSummary = () => {
+            if (failed) {
+              if (limited) return 'Exa MCP rate limited. No other search service contacted.';
+              if (!sent) return (failure ?? 'No usable response') + '. Search not sent.';
+              if (evidence?.kind === 'No usable response')
+                return 'Search sent. ' + evidence.reason + '. Search paused for this turn.';
+              return 'Could not confirm a response. Your query may have been sent to Exa MCP.';
+            }
+            return (
+              'Exa MCP · Unverified server text' +
               (evidence && 'truncated' in evidence && evidence.truncated ? ' · shortened' : '') +
-              (reservation?.exhausted() ? ' · Search limit reached' : '');
-          if (failed) network.stopSearch(turn);
+              (reservation?.exhausted() ? ' · Search limit reached' : '')
+            );
+          };
+          summary = responseSummary();
+          if (failed)
+            network.stopSearch(turn, sent && (limited || evidence?.kind === 'No usable response'));
           if (!sent) throw new ToolUnavailableError(id, 'search');
+          const searchEvidence = () => {
+            if (evidence) {
+              if (evidence.kind === 'No usable response') return evidence.reason;
+              return 'Server text';
+            }
+            if (limited) return 'Rate limited';
+            return 'Query may have been sent';
+          };
           network.sources.guided(
             ctx.effectAttempt?.toolCallId,
             summary,
             evidence && 'text' in evidence ? evidence.text : '',
             !!evidence && 'truncated' in evidence && evidence.truncated,
             !failed && reservation?.exhausted(),
-            evidence
-              ? evidence.kind === 'No usable response'
-                ? 'No usable response'
-                : 'Server text'
-              : undefined,
+            searchEvidence(),
           );
           if (!evidence && failure !== 'Rate limited') throw new Error('Search outcome unknown.');
           return (
             evidence ?? {
               source: 'Exa MCP · web_search_exa',
               kind: failure,
-              notice: 'Stop searching. Do not retry or use another service.',
+              notice:
+                'Answer with available evidence and state gaps. Do not retry or use another service.',
             }
           );
         }
@@ -321,14 +342,15 @@ export function keyedSession(
         );
         if (!reply.sent) throw new ToolUnavailableError(id, 'search');
         if (!reply.evidence) {
-          network.stopSearch(turn);
+          const uncertain = ['timeout', 'cancelled', 'unavailable'].includes(reply.state);
+          network.stopSearch(turn, !uncertain && reply.state !== 'changed');
           failed = true;
-          if (['timeout', 'cancelled', 'unavailable'].includes(reply.state))
-            throw new Error('Search outcome unknown.');
+          if (uncertain) throw new Error('Search outcome unknown.');
           return {
             source: 'Exa API',
             kind: summary,
-            notice: 'Stop searching. Do not retry or use another service.',
+            notice:
+              'Answer with available evidence and state gaps. Do not retry or use another service.',
           };
         }
         return reply.evidence;

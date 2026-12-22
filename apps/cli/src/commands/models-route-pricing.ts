@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { join, resolve } from 'node:path';
 
 import {
@@ -44,6 +45,10 @@ function describeRates(price: RoutePriceRecord | null): string {
 
 function refuse(ctx: DispatchContext, reason: string, message: string): ExitCode {
   const failed = reason === 'storage_unavailable';
+  if (failed || reason === 'registry_unavailable') incident('storage_failed');
+  if (reason === 'invalid_price') incident('validation_failed');
+  if (reason === 'invalid_route_pricing' || reason === 'invalid_revision')
+    incident('invocation_refused');
   if (ctx.global.json)
     writeRecordLines(ctx.io, [
       { schemaVersion: 1, action: 'models pricing', status: failed ? 'failed' : 'refused', reason },
@@ -108,6 +113,7 @@ export function modelsRoutePricingCommand(
           throw new CatalogWireError('Invalid price file.');
         proposed = parsed.data;
       } catch {
+        if (!signal.aborted) incident('validation_failed');
         return refuse(
           owned,
           'invalid_rate_file',

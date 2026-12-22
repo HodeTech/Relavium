@@ -1,6 +1,6 @@
 # MVP-12 unit 6 — Read the evidence and answer safely
 
-> Planned for [MVP-12](../mvp-12.md). Drawing examples show intended behaviour. Apply full D64 review and a separate security sitting to each change in input handling, confirmation or disclosure.
+> [Development results](results.md#entry-decisions-and-shell) · Plan for [MVP-12](../mvp-12.md). Drawing examples show intended behaviour. Apply full D64 review and a separate security sitting to each change in input handling, confirmation or disclosure.
 
 A person waiting at a [gate](../../../glossary.md) must be able to identify what happens next, inspect the evidence and leave without making an unintended decision. Keep the existing [sheet](../../../decisions/0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md), [popup](../../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) and [approval](../../../reference/cli/command-permissions.md) owners. Unit 1 supplies measured geometry, editable native fields and the common legend painter. Unit 2 supplies the transcript and interrupts. All code paths below are relative to `apps/cli/src`.
 

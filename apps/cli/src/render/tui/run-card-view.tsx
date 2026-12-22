@@ -1,12 +1,17 @@
+import { withRowKeys } from './row-keys.js';
+import { ROLE_COLOUR } from './display-colours.js';
+import { PromptEditor } from './prompt-view.js';
+import { DecisionLegend } from './decision-legend.js';
 import { Box, type DOMElement } from 'ink';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import { useLayoutEffect, useRef, type ReactElement } from 'react';
 
 import { EmphText } from './emphasis-view.js';
+import { fieldEditorView } from './field-line.js';
 import { SELECTED_ROW, type EmphasisSet } from './emphasis.js';
 import { withGlyphForm } from './glyphs.js';
 import { layoutColumns } from './layout-columns.js';
-import { colorProps, dimProps } from './projection.js';
+import { colorProps } from './projection.js';
 import {
   projectRunCard,
   type RunCardProjection,
@@ -50,18 +55,19 @@ function rowProps(
   const role: RunCardRole = row.role;
   switch (role) {
     case 'rule':
-      return colorProps(color, 'yellow');
+      return colorProps(color, ROLE_COLOUR.attention);
     case 'title':
       return color ? { color: projection.tone } : {};
     case 'warn':
-      return colorProps(color, 'yellow');
+      return colorProps(color, ROLE_COLOUR.attention);
     case 'cursor':
-      return colorProps(color, 'cyan');
+      return colorProps(color, ROLE_COLOUR.accent);
     case 'note':
-      return projection.state === 'not-answered' ? colorProps(color, 'red') : {};
+      return projection.state === 'not-answered' ? colorProps(color, ROLE_COLOUR.failure) : {};
+    case 'field':
     case 'fact':
     case 'keys':
-      return dimProps(color);
+      return {};
     case 'amount':
     case 'author':
     case 'list':
@@ -87,7 +93,7 @@ export function RunCardView(props: Readonly<RunCardViewProps>): ReactElement {
   useLayoutEffect(() => {
     props.onFrame?.(frame.current);
   });
-  const projection = withGlyphForm(!props.color, () =>
+  const projection = withGlyphForm(usePlainGlyphs(props.color), () =>
     projectRunCard(props.snapshot, {
       columns: props.columns,
       rows: props.rows,
@@ -100,20 +106,33 @@ export function RunCardView(props: Readonly<RunCardViewProps>): ReactElement {
   return (
     <Box ref={frame} flexDirection="column" width={layoutColumns(props.columns)}>
       {projection.tooSmall !== undefined && (
-        <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
+        <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
           {projection.tooSmall}
         </Text>
       )}
-      {projection.rows.map((row, index) => (
-        <EmphText
-          key={`${String(index)}:${row.role}:${row.text}`}
-          {...rowProps(color, row, projection)}
-          emphasis={rowEmphasis(row)}
-          wrap="truncate-end"
-        >
-          {row.text}
-        </EmphText>
-      ))}
+      {withRowKeys(projection.rows, (row) => row.role + ':' + row.text).map(({ row, key }) => {
+        if (row.role === 'field' && props.snapshot.field)
+          return (
+            <PromptEditor
+              key="value"
+              editor={fieldEditorView(props.snapshot.field.editor)}
+              color={color}
+              maxRows={3}
+              columns={props.columns - 2}
+            />
+          );
+        if (row.legend) return <DecisionLegend key={key} row={row.legend} color={color} />;
+        return (
+          <EmphText
+            key={key}
+            {...rowProps(color, row, projection)}
+            emphasis={rowEmphasis(row)}
+            wrap="truncate-end"
+          >
+            {row.text}
+          </EmphText>
+        );
+      })}
     </Box>
   );
 }

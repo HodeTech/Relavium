@@ -132,7 +132,7 @@ describe.each(CELLS)('the detail at $name', ({ variant }) => {
     ).toEqual([]);
     // `↑/↓ select` names the key that lands on the first run; it is the only key that goes when the row is short, and `[Ctrl+C] close` goes before it.
     expect(legend).toMatch(
-      /^↑\/↓ select · \[r\] run · \[x\] export · \[p\] pin( · \[Ctrl\+C\] close)? · Esc back$/u,
+      /^Up\/Down select \| \[r\] run \| \[x\] export \| \[p\] pin( \| \[Ctrl\+C\] close)? \| Esc back$/u,
     );
     expect(rows.length).toBeLessThanOrEqual(variant.size.rows - 1);
   });
@@ -161,10 +161,10 @@ describe.each(CELLS)('the detail at $name', ({ variant }) => {
       caretRows(first.text),
       'the highlight is on the title: the page is walked line by line',
     ).toEqual([expect.stringContaining('release-notes · Release notes')]);
-    expect(first.legend).toContain('↑/↓ scroll');
+    expect(first.legend).toContain('Up/Down scroll');
     expect(first.legend).toContain('Esc back');
     expect(first.legend, 'the letters that act are named').toMatch(
-      /\[r\] run · \[x\] export · \[p\] pin/u,
+      /\[r\] run \| \[x\] export \| \[p\] pin/u,
     );
     const end = drawn(after(frame, variant, ['end']), variant);
     for (const id of ['41ae651d', '092e6161', 'fa7f8a61']) expect(end.text).toContain(id);
@@ -249,7 +249,7 @@ describe.each(CELLS)('the detail’s keys at $name (review round 2, P2-1)', ({ v
 
   it('a page that fits, ONE run: `↓` lands on it too, and the legend names `↑/↓ select` (the opening state has nothing highlighted)', () => {
     const open = PAGES.fits(THREE_RUNS.slice(0, 1));
-    expect(drawn(open, variant).legend).toContain('↑/↓ select');
+    expect(drawn(open, variant).legend).toContain('Up/Down select');
     expect(highlightedRow(after(open, variant, ['down']))?.id).toBe('run:0');
   });
 
@@ -259,7 +259,7 @@ describe.each(CELLS)('the detail’s keys at $name (review round 2, P2-1)', ({ v
     for (const keys of [['down'], ['up'], ['pageDown'], ['end'], ['home']])
       expect(onScreen(after(open, variant, keys)), keys.join(',')).toBe(before);
     const { legend } = drawn(open, variant);
-    expect(legend).not.toContain('↑/↓');
+    expect(legend).not.toContain('Up/Down');
     expect(legend).not.toContain('Enter');
     expect(legend).not.toContain('PgUp');
   });
@@ -318,8 +318,8 @@ describe.each(CELLS)('the detail’s keys at $name (review round 2, P2-1)', ({ v
           // Where a run is highlighted its own `Enter open run` is kept before `↑/↓ scroll`, which the arrows do without being told.
           const onRun = highlightedRow(after(open, variant, keys))?.id?.startsWith('run:') === true;
           if (onRun) expect(legend, keys.join(',')).toContain('Enter open run');
-          else expect(legend, keys.join(',')).toContain('↑/↓ scroll');
-          expect(legend).toMatch(/\[r\] run · \[x\] export · \[p\] (un)?pin/u);
+          else expect(legend, keys.join(',')).toContain('Up/Down scroll');
+          expect(legend).toMatch(/\[r\] run \| \[x\] export \| \[p\] (un)?pin/u);
           expect(legend).toMatch(/Esc back$/u);
         }
       }
@@ -346,12 +346,12 @@ describe.each(CELLS)('the detail’s keys at $name (review round 2, P2-1)', ({ v
         for (const keys of [[], ['down'], ['end'], ['pageDown']]) {
           const { legend } = drawn(after(open, variant, keys), variant);
           expect(legend, `${keys.join(',')} ${legend}`).toMatch(
-            /\[r\] run · \[x\] export · \[p\] (un)?pin/u,
+            /\[r\] run \| \[x\] export \| \[p\] (un)?pin/u,
           );
           // `[Ctrl+C] close` is the first key to go: it is missing only where adding it would not fit the legend row (review round 3, M3-9).
           if (!legend.includes('[Ctrl+C]'))
             expect(
-              displayWidth(legend) + displayWidth(' · [Ctrl+C] close'),
+              displayWidth(legend) + displayWidth(' | [Ctrl+C] close'),
               `${keys.join(',')} ${legend}`,
             ).toBeGreaterThan(popupInnerWidth(variant.size.cols, 'standard'));
         }
@@ -444,9 +444,9 @@ describe('what the page flag of a detail and of an agent’s report decides, pin
   const WIDE: Variant = { renderer: 'alt', color: false, size: { cols: 100, rows: 30 } };
 
   it('a page that fits names `↑/↓ select` while it has a run to select, ONE as well as two (`↓` lands on it: nothing is highlighted when it opens), where the width holds it; none, none (review round 2: this was `names no select with ONE run`)', () => {
-    expect(drawn(detailFrame(detailOf(), ONE_RUN), WIDE).legend).toContain('↑/↓ select');
-    expect(drawn(detailFrame(detailOf(), TWO_RUNS), WIDE).legend).toContain('↑/↓ select');
-    expect(drawn(detailFrame(detailOf(), []), WIDE).legend).not.toContain('↑/↓');
+    expect(drawn(detailFrame(detailOf(), ONE_RUN), WIDE).legend).toContain('Up/Down select');
+    expect(drawn(detailFrame(detailOf(), TWO_RUNS), WIDE).legend).toContain('Up/Down select');
+    expect(drawn(detailFrame(detailOf(), []), WIDE).legend).not.toContain('Up/Down');
   });
 
   it('a report that is a page (an agent’s detail) uses the body’s whole height in the flow, where a plain report is windowed to the list bound', () => {

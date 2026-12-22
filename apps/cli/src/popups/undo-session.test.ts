@@ -4,6 +4,8 @@
  * clock to its confirmation line and answered with `Ctrl+Y`; the undo session is the real class with its reads and its revert faked, so the
  * test sees what the popup HANDS the session, and nothing reaches a disk.
  */
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { UndoApplyRefusal } from '../undo/plan.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { UndoPlan } from '../undo/plan.js';
@@ -48,10 +50,12 @@ function undoRig() {
     sessionId: 'fixture',
     config: { enabled: true, retentionDays: 14, maxSessionMb: 256, maxStoreMb: 1024 },
   });
-  vi.spyOn(session, 'list').mockResolvedValue([
-    { turn: 1, at: 0, count: 1, released: false, operations: new Map([['write', 1]]) },
-  ]);
-  vi.spyOn(session, 'preview').mockResolvedValue(PLAN);
+  const list = vi
+    .spyOn(session, 'list')
+    .mockResolvedValue([
+      { turn: 1, at: 0, count: 1, released: false, operations: new Map([['write', 1]]) },
+    ]);
+  const preview = vi.spyOn(session, 'preview').mockResolvedValue(PLAN);
   // The revert reports its first change to the project the way the real one does: through the callback it is handed.
   const revert = vi.spyOn(session, 'revert').mockImplementation((_plan, onMutation) => {
     onMutation?.();
@@ -64,7 +68,7 @@ function undoRig() {
     { kind: 'undo' },
   );
   expect(opened.opened).toBe(true);
-  return { r, revert, markMutation };
+  return { r, revert, markMutation, list, preview };
 }
 
 describe('the undo popup’s confirmed revert', () => {
@@ -96,3 +100,44 @@ describe('the undo popup’s confirmed revert', () => {
     expect(r.words(), 'the result is on screen').toContain('1 restored');
   });
 });
+
+recordingCase(
+  'records failed journal and inspection operations without logging a stale turn',
+  async () => {
+    await verifyRecording(
+      ['storage_failed', 'access_failed', 'persistence_failed', 'persistence_failed'],
+      async () => {
+        for (const mode of ['list', 'preview', 'reserve', 'commit', 'gone'] as const) {
+          const { r, list, preview, revert } = undoRig();
+          if (mode === 'list') list.mockRejectedValueOnce(new Error('PRIVATE_LIST'));
+          if (mode === 'preview') preview.mockRejectedValueOnce(new Error('PRIVATE_PREVIEW'));
+          revert.mockRejectedValueOnce(
+            mode === 'gone'
+              ? new UndoApplyRefusal('gone now')
+              : mode === 'reserve'
+                ? new UndoApplyRefusal('needs inspection')
+                : new Error('PRIVATE_WRITE'),
+          );
+          r.show();
+          await settleWork();
+          r.show();
+          r.clock.advance(PAST_THE_DWELL_MS);
+          if (mode !== 'list') {
+            r.press('', ENTER);
+            await settleWork();
+            r.show();
+            if (mode !== 'preview') {
+              r.press('', ENTER);
+              r.show();
+              r.clock.advance(PAST_THE_LOCKOUT_MS);
+              r.press('y', CTRL);
+              await settleWork();
+              expect(revert).toHaveBeenCalledOnce();
+            }
+          }
+          expect(r.content().kind).toBe('error');
+        }
+      },
+    );
+  },
+);

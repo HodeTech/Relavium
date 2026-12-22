@@ -10,7 +10,7 @@ import {
   stringifyJsonLine,
   stripTerminalControls,
 } from '../render/sanitize.js';
-import { formatReportedCost } from '../render/tui/format.js';
+import { addReceipt, meterForms, type Meter } from '../render/usage-summary.js';
 import { keyToken } from '../render/tui/legend.js';
 import { ownSessionOutput, ownSessionSubscriber } from '../chat/session-presentation.js';
 import type { SessionWorkOwner } from '../chat/session-work-owner.js';
@@ -55,15 +55,36 @@ function failureCode(event: Completed): string | undefined {
   return undefined;
 }
 
-function footer(event: Completed, model: string | undefined): string {
-  const cost = formatReportedCost(
-    event.cumulativeCostMicrocents ?? 0,
-    event.usageCoverage,
-    event.cumulativeUnpricedCalls,
+// Only a fixed host diagnostic can add advice. Provider text stays out of stderr.
+export function printFailure(
+  code: string,
+  message: string | undefined,
+  verbosity: GlobalOptions['verbosity'],
+  toolsRan = false,
+): string {
+  const summary = 'turn failed: ' + code + '\n';
+  if (
+    verbosity === 'quiet' ||
+    code !== 'validation' ||
+    message !== 'The request exceeds the approved route limit.'
+  )
+    return summary;
+  return (
+    summary +
+    'The request exceeds the approved route limit. Shorten the input or review /models in interactive chat.\n' +
+    (toolsRan ? 'Check earlier tool effects before repeating this turn.\n' : '')
   );
-  const count = (tokens: number): string => tokens.toLocaleString('en-US');
+}
+
+function footer(event: Completed, model: string | undefined, meter: Meter): string {
+  const usage = meterForms(
+    meter,
+    event.usageCoverage,
+    event.cumulativeCostMicrocents ?? Number.NaN,
+    event.cumulativeUnpricedCalls ?? 0,
+  );
   const prefix = model === undefined ? '' : `${sanitizeUntrustedInline(model).slice(0, 120)} · `;
-  return `${prefix}cost ${cost} · ${count(event.tokensUsed.input)} in / ${count(event.tokensUsed.output)} out · session ${sanitizeUntrustedInline(event.sessionId)}\n`;
+  return `${prefix}${usage.full} · session ${sanitizeUntrustedInline(event.sessionId)}\n`;
 }
 
 export async function drivePrint(args: {
@@ -78,7 +99,9 @@ export async function drivePrint(args: {
   readonly subscribeInterrupt?: (listener: () => void) => () => void;
 }): Promise<ExitCode> {
   const io = ownSessionOutput(args.io, args.owner);
+  let meter: Meter = { tokens: 0, calls: 0, incomplete: false };
   let completed: Completed | undefined;
+  let toolsRan = false;
   let model: string | undefined;
   let text = '';
   const unsubscribe = args.handle.subscribe(
@@ -88,9 +111,11 @@ export async function drivePrint(args: {
         io.writeOut(`${stringifyJsonLine(event)}\n`);
         return;
       }
+      if (event.type === 'cost:updated') meter = addReceipt(meter, event);
       if (event.type === 'session:started') model = event.model;
       if (event.type === 'agent:token') text += event.token;
       if (event.type === 'agent:tool_call') {
+        toolsRan = true;
         text = '';
         if (args.global.verbosity === 'verbose')
           io.writeErr(`tool: ${sanitizeUntrustedInline(event.toolId).slice(0, 120)}\n`);
@@ -116,7 +141,14 @@ export async function drivePrint(args: {
     const failure = failureCode(completed);
     if (!args.global.json) {
       if (failure !== undefined) {
-        await io.writeErrAcknowledged(`turn failed: ${failure}\n`);
+        await io.writeErrAcknowledged(
+          printFailure(
+            failure,
+            completed.error?.message,
+            args.global.verbosity,
+            toolsRan || Boolean(completed.toolHistory?.length || completed.toolStop),
+          ),
+        );
       } else {
         const reply = stripTerminalControls(text).replace(/\n+$/u, '');
         if (reply.length > 0) await io.writeOutAcknowledged(`${reply}\n`);
@@ -124,7 +156,7 @@ export async function drivePrint(args: {
       }
       if (args.global.verbosity !== 'quiet')
         await io.writeErrAcknowledged(
-          footer(completed, args.global.verbosity === 'verbose' ? model : undefined),
+          footer(completed, args.global.verbosity === 'verbose' ? model : undefined, meter),
         );
     }
     return failure === undefined ? EXIT_CODES.success : EXIT_CODES.workflowFailed;

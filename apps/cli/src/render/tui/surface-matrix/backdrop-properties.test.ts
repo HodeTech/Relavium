@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ALL_SURFACES } from './all-surfaces.js';
 import { runCell } from './cells.js';
-import { checkBackdropDim, type PopupBox } from './properties.js';
+import { checkBackdropDim, stylesBefore, type PopupBox } from './properties.js';
 import { problemsOf } from './run-cell.js';
 import { HOME_SURFACES } from './surfaces-home.js';
 import { PLAIN_CELL_STYLE, type CellStyle, type ScreenCell } from './terminal.js';
@@ -379,3 +379,11 @@ describe('a body that has no inverse cell by design (backdropHasNoInverse)', () 
     });
   });
 });
+
+it.each(['38;2;1;2;7', '48;5;7', '38:2::1:2:7', '58;2;22;0;27'])(
+  'keeps %s colour components out of emphasis',
+  (colour) => {
+    const raw = '\x1b[4;' + colour + ';1mtext';
+    expect(stylesBefore(raw, raw.indexOf('text'))).toEqual(new Set(['underline', 'bold']));
+  },
+);

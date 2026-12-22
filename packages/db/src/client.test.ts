@@ -9,6 +9,7 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
+  acquireHistoryClaim,
   createClient,
   DbOpenError,
   openExistingRegistryWriter,
@@ -26,6 +27,46 @@ import {
   stepExecutions,
   workflows,
 } from './schema.js';
+
+it('requires an existing claim file and shares WAL admission with legacy clients', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'history-claim-'));
+  try {
+    const path = join(directory, 'holder.db');
+    expect(() => acquireHistoryClaim(path, 'writer')).toThrow();
+    const legacy = createClient(path);
+    try {
+      legacy.sqlite.pragma('busy_timeout = 0');
+      legacy.sqlite.exec('BEGIN IMMEDIATE');
+      expect(() => acquireHistoryClaim(path, 'writer', 'preview')).toThrow();
+      expect(() => acquireHistoryClaim(path, 'writer')).toThrow();
+      legacy.sqlite.exec('ROLLBACK');
+      const release = acquireHistoryClaim(path, 'writer');
+      try {
+        expect(() => legacy.sqlite.exec('BEGIN IMMEDIATE')).toThrow();
+      } finally {
+        release();
+        release();
+      }
+      legacy.sqlite.exec('BEGIN IMMEDIATE');
+      legacy.sqlite.exec('ROLLBACK');
+    } finally {
+      legacy.sqlite.close();
+    }
+    const first = acquireHistoryClaim(path, 'reader');
+    const second = acquireHistoryClaim(path, 'reader');
+    try {
+      expect(() => acquireHistoryClaim(path, 'exclusive')).toThrow();
+      first();
+      expect(() => acquireHistoryClaim(path, 'exclusive')).toThrow();
+    } finally {
+      first();
+      second();
+    }
+    acquireHistoryClaim(path, 'exclusive')();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 /**
  * 0.I smoke test: apply every migration to a fresh on-disk SQLite database via the

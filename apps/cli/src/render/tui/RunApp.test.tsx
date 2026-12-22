@@ -2,6 +2,10 @@ import { cleanup, render } from 'ink-testing-library';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { waitFor } from './harness-util.js';
+import { captureIo } from '../../test-support.js';
+import { createSurfaceDisplay } from '../surface-display.js';
+import { paintRoot } from './text.js';
+import { displayWidth } from './viewport.js';
 import { RunApp } from './RunApp.js';
 import type { RunStore, RunStoreSnapshot } from './run-store.js';
 import {
@@ -20,8 +24,8 @@ afterEach(cleanup);
  */
 const ATTACK = '\x1b[2J\x1b]52;c;Zm9v\x07\x1bPtmux;\x1b\\\x9b2J\r\b\u202E';
 
-function staticStore(state: RunViewState): RunStore {
-  const snapshot: RunStoreSnapshot = { state, tick: 0, color: false };
+function staticStore(state: RunViewState, color = false): RunStore {
+  const snapshot: RunStoreSnapshot = { state, tick: 0, color };
   return {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
@@ -43,7 +47,7 @@ describe('RunApp terminal projection', () => {
     const { lastFrame } = render(<RunApp store={staticStore(state)} />);
     await waitFor(() => (lastFrame() ?? '').includes('reasoning row 11'));
     const frame = lastFrame() ?? '';
-    expect(frame).toContain('thinking · thinker');
+    expect(frame).toContain('thinking | thinker');
     expect(frame).not.toContain('reasoning row 0');
     expect(frame.match(/reasoning row/g)).toHaveLength(MAX_ACTIVE_TOKEN_LINES);
     expect(frame).not.toContain('\x1b');
@@ -100,7 +104,7 @@ describe('RunApp terminal projection', () => {
     });
     const { lastFrame } = render(<RunApp store={staticStore(state)} />);
     await waitFor(() => (lastFrame() ?? '').includes('run run-visible-1'));
-    expect(lastFrame() ?? '').toContain('run run-visible-1  ·  cost');
+    expect(lastFrame() ?? '').toContain('run run-visible-1 | Usage unavailable | usage unverified');
   });
 
   it('removes terminal and bidi controls from every untrusted display field in a real Ink frame (#56)', async () => {
@@ -153,4 +157,79 @@ describe('RunApp terminal projection', () => {
     expect(frame).toContain('image/png visible');
     expect(frame).toContain('media://visible');
   });
+});
+
+describe.each([false, true])('live workflow usage at 80×24 (colour %s)', (color) => {
+  it('fits exact receipts ahead of an untrusted id without losing a coverage warning', () => {
+    const state: RunViewState = {
+      ...initialRunViewState(),
+      runId: ATTACK + 'İ界'.repeat(256) + ' $0.0000',
+      cumulativeCostMicrocents: 1,
+      receipts: {
+        hasBasis: true,
+        media: false,
+        unpriced: 1,
+        refused: false,
+        settled: { tokens: 165, calls: 2, incomplete: false },
+        partial: { tokens: 0, calls: 0, incomplete: false },
+      },
+      usageCoverage: { unverified: false, pendingInvocations: 1, unknownCalls: 2 },
+    };
+    const frame =
+      render(<RunApp store={staticStore(state, color)} columns={80} />)
+        .lastFrame()
+        ?.trim() ?? '';
+    expect(frame).toContain('165 known tokens');
+    expect(frame).toContain('incomplete');
+    expect(frame).toContain('pending');
+    expect(frame).toContain('unknown');
+    expect(frame).toContain('price unknown');
+    expect(frame).not.toMatch(/[\n$界…]/u);
+    expect(frame).not.toContain('Est.');
+    expect(displayWidth(frame)).toBeLessThanOrEqual(68);
+  });
+  it('shows an exact estimate and drops the run id before clipping its digits', () => {
+    const state: RunViewState = {
+      ...initialRunViewState(),
+      runId: 'x'.repeat(256),
+      cumulativeCostMicrocents: Number.MAX_SAFE_INTEGER,
+      receipts: {
+        hasBasis: true,
+        media: false,
+        unpriced: 0,
+        refused: false,
+        settled: { tokens: 165, calls: 1, incomplete: false },
+        partial: { tokens: 0, calls: 0, incomplete: false },
+      },
+      usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+    };
+    const frame =
+      render(<RunApp store={staticStore(state, color)} columns={80} />)
+        .lastFrame()
+        ?.trim() ?? '';
+    expect(frame).toContain('165 tokens' + (color ? ' · ' : ' | ') + 'Est. $90071992.54740991');
+    expect(displayWidth(frame)).toBeLessThanOrEqual(68);
+    expect(frame).not.toContain('…');
+  });
+});
+
+it('uses the host plain form on a colour-capable terminal without Unicode', () => {
+  const display = createSurfaceDisplay(captureIo({ TERM: 'xterm', LC_ALL: 'C' }).io, {
+    color: true,
+  });
+  display.start({ altScreen: true, mouse: false, copyOnSelect: false });
+  const state: RunViewState = {
+    ...initialRunViewState(),
+    runId: 'id',
+    nodes: { a: { nodeId: 'a', status: 'running' } },
+    nodeOrder: ['a'],
+    summary: { outcome: 'completed', totalCostMicrocents: 1 },
+  };
+  const frame =
+    render(
+      paintRoot(<RunApp store={staticStore(state, true)} columns={80} />, display),
+    ).lastFrame() ?? '';
+  expect(frame).toContain('~  running');
+  expect(frame).toContain('Est. $0.00000001 recorded | usage unverified');
+  expect(frame).not.toMatch(/[·⠋]/u);
 });

@@ -1,4 +1,7 @@
 import type { Key } from 'ink';
+import { isBareEnter } from './chat-input.js';
+import { fieldFits, fieldRefuses } from './field-line.js';
+import { alignField, fieldEdit, insertField, maskedField } from './single-line-editor.js';
 import type { PopupOrigin } from '../../popups/frame-model.js';
 import type { Schedule } from '../../popups/notifications.js';
 import { sanitizeInline } from '../sanitize.js';
@@ -13,10 +16,12 @@ import {
   type ChordStamp,
 } from './chord-guard.js';
 import { createHeldOpener, type HeldOpener } from './held-opener.js';
-import { exitKey, legend, type LegendExit, type LegendItem } from './legend.js';
+import { exitKey, keyLabel, legend, type LegendExit, type LegendItem } from './legend.js';
 import {
   cancelsPrompt,
+  ignoredFieldChord,
   createChordCardGuard,
+  createFieldCancel,
   createGuardedSelect,
   createOpeningAdmission,
   firstBoundary,
@@ -37,12 +42,25 @@ export const NATIVE_PROMPT_CANCEL = Symbol('native prompt cancelled');
  * ([ADR-0139](../../../../../docs/decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) §5). It is not an answer: the caller
  * goes to the previous step (or leaves, when there is none), and any secret typed so far has already been cleared.
  */
+export const NATIVE_TITLE_SUGGEST = Symbol('review a suggested name');
 export const NATIVE_PROMPT_BACK = Symbol('native prompt stepped back');
 /**
  * What `Esc` does at a prompt. `cancel` (the default, and what every existing caller gets) ends the whole flow. `back` settles
  * the prompt with {@link NATIVE_PROMPT_BACK} and leaves the flow open; `Ctrl+C` still leaves the flow entirely in both modes.
  */
 export type NativePromptEscape = 'cancel' | 'back';
+
+/** In-memory draft passed to the owner of an ordinary field on a deliberate
+ * step back. A refused paste stays refused until the person edits again. */
+export interface OrdinaryDraft {
+  readonly cursor?: number;
+  readonly value: string;
+  readonly needsEdit: boolean;
+}
+
+// A retained prefix may begin or end at the caret. Name both remedies
+// without signalling cursor position or password length.
+const correctionKeys = ['Backspace', 'Delete'] as const;
 
 /**
  * What the keys that leave a native card say they do ([ADR-0145](../../../../../docs/decisions/0145-the-cli-has-one-surface-language.md) §2),
@@ -63,56 +81,7 @@ export function nativeLeave(
 }
 
 export const NATIVE_PROMPT_INPUT_LIMIT = 4096;
-/**
- * The characters a native text or masked field refuses besides the controls the display floor strips (`sanitizeInline`): the ones the `/run`
- * confirmation (`flowLine`) removes or folds when it shows a value, so the question would show another string than the one started (round 2
- * sittings #2 and #3: `a<ch>b` was started while `ab` was asked about). A CLOSED table of named, inclusive code-point ranges, never a Unicode
- * property, so what a field takes cannot change with the runtime's Unicode tables; `native-prompt-field-characters.test.ts` presses every code
- * point of every range. Two groups:
- *
- * - **Invisible and format characters**, which the confirmation removes: the soft hyphen, the combining grapheme joiner, the Hangul fillers,
- *   the Mongolian vowel separator, the zero-width space, the line and paragraph separators (folded to a space), the word joiner, the invisible
- *   operators, the byte-order mark, the interlinear annotation characters, the musical format characters and the tag characters.
- * - **Spaces the confirmation folds to an ordinary space** (its compatibility fold): the no-break space, the typographic spaces from the en
- *   quad to the hair space, the narrow no-break space, the medium mathematical space and the ideographic space. A value shown with another
- *   space than the one started is the same class. No field needs one: the pricing id and rates are a model id and numbers, a provider key
- *   and a gate's secret hold none, a `/run` input is typed with the ordinary space, and the import path's review step shows the path through
- *   the same fold (a file whose name holds one is renamed first).
- *
- * NOT here, on purpose: the zero-width non-joiner U+200C and joiner U+200D and the emoji presentation selector U+FE0F. Text really uses them
- * (an emoji sequence, scripts such as Persian and the Indic ones), so they are typed as they are; the confirmation drops them (an emoji
- * sequence may draw as its parts there), an invisible difference that does not change the words the person reads.
- */
-const FIELD_REFUSED_RANGES: readonly (readonly [name: string, first: number, last: number])[] = [
-  ['soft hyphen', 0xad, 0xad],
-  ['combining grapheme joiner', 0x34f, 0x34f],
-  ['Hangul choseong and jungseong fillers', 0x115f, 0x1160],
-  ['Mongolian vowel separator', 0x180e, 0x180e],
-  ['zero-width space', 0x200b, 0x200b],
-  ['line and paragraph separators', 0x2028, 0x2029],
-  ['word joiner', 0x2060, 0x2060],
-  ['invisible function application, times, separator and plus', 0x2061, 0x2064],
-  ['Hangul filler', 0x3164, 0x3164],
-  ['byte-order mark', 0xfeff, 0xfeff],
-  ['halfwidth Hangul filler', 0xffa0, 0xffa0],
-  ['interlinear annotation anchor, separator and terminator', 0xfff9, 0xfffb],
-  ['musical symbol format characters', 0x1d173, 0x1d17a],
-  ['tag characters', 0xe0000, 0xe007f],
-  ['no-break space', 0xa0, 0xa0],
-  ['en quad to hair space', 0x2000, 0x200a],
-  ['narrow no-break space', 0x202f, 0x202f],
-  ['medium mathematical space', 0x205f, 0x205f],
-  ['ideographic space', 0x3000, 0x3000],
-];
-/** Whether a field could not show `text` as it is: a control the display floor strips or folds, or a character of {@link FIELD_REFUSED_RANGES}. */
-function fieldRefuses(text: string): boolean {
-  if (sanitizeInline(text) !== text) return true;
-  for (const char of text) {
-    const code = char.codePointAt(0) ?? 0;
-    if (FIELD_REFUSED_RANGES.some(([, first, last]) => code >= first && code <= last)) return true;
-  }
-  return false;
-}
+
 /**
  * What a masked field says after a terminal resize cleared what was typed into it ([ADR-0148](../../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
  * §4): a fixed product text in the prompt's error row, so the person pastes again. Nothing of the old buffer survives the resize.
@@ -129,6 +98,8 @@ export class NativePromptVisibilityRefusedError extends Error {
   }
 }
 export interface NativePromptOption {
+  /** A discoverable saved chat outside this host's workspace. Never a resume target. */
+  readonly otherFolder?: true;
   readonly value: string;
   readonly label: string;
   readonly hint?: string;
@@ -212,14 +183,25 @@ export interface NativePromptSnapshot {
   readonly kind: 'idle' | 'select' | 'text' | 'password' | 'busy' | 'picker' | 'chord';
   readonly picker?: Pick<
     NativePickerSnapshot,
-    'allDirectories' | 'page' | 'cursor' | 'loading' | 'hasNext' | 'hasPrevious' | 'retryable'
+    | 'allDirectories'
+    | 'page'
+    | 'cursor'
+    | 'loading'
+    | 'hasNext'
+    | 'hasPrevious'
+    | 'retryable'
+    | 'showActions'
   > &
-    Pick<NativePickerOptions, 'purpose'>;
+    Pick<NativePickerOptions, 'purpose'> & { readonly editorId?: symbol };
   readonly message: string;
   readonly note: string;
   readonly options: readonly NativePromptOption[];
   readonly selected: number;
   readonly display: string;
+  /** Index in display only, relative to the mask when private. */
+  readonly fieldCursor?: number | undefined;
+  readonly chatNameField?: boolean;
+  readonly titleSuggestion?: boolean;
   readonly error: string;
   /** What `Esc` does at the open prompt; `cancel` whenever none is open. */
   readonly escape: NativePromptEscape;
@@ -280,7 +262,7 @@ export interface NativePromptUi {
    */
   readonly resized: () => void;
   /**
-   * Whether the open prompt's affirmative is LOCKED by its guard's 2 s lockout now: a chord card's `Ctrl+Y`, a guarded option's `Enter`
+   * Whether the open prompt's affirmative is LOCKED by its guard's 2 s lockout now: a chord card's `Ctrl+Y`, a guarded option's `Enter`, a legacy Resume `Enter` or a setup skip
    * (the maintainer's ruling of 2026-11-26 on ADR-0145 §3: its legend part is drawn dim with `(wait)`). Asked of the guard that decides
    * (`lockedUntil`), on its clock, never a second copy of the rule. A DISPLAY value read by the views, not a snapshot field: as the popup host's
    * loading clock (ADR-0147 §2), a change to it is no new frame, so it restarts no dwell, no opening settle and no acknowledgement, and an
@@ -314,7 +296,12 @@ export interface NativePromptFlow {
     message: string;
     options: readonly NativePromptOption[];
     initialValue?: string;
+    /** Guard a full literal name review. Any attempted edit returns to the field. */
+    chatNameReview?: boolean;
+    onBack?: (draft: OrdinaryDraft) => void;
     escape?: NativePromptEscape;
+    /** Use this heading unless a fresh result is waiting to be shown on the next prompt. */
+    fallbackNote?: string;
     /** Rows of body above the options (a Done step's lines); each sanitized. Absent ⇒ none. */
     details?: readonly string[];
     /** The select is a flow's persistent last step ({@link NativePromptSnapshot.final}), in the tone of its result. */
@@ -327,6 +314,14 @@ export interface NativePromptFlow {
   ) => Promise<boolean | symbol>;
   readonly text: (options: {
     message: string;
+    /** This field hands a validated name to a separate guarded review on Tab. */
+    chatNameField?: boolean;
+    titleSuggestion?: boolean;
+    initialCursor?: number | undefined;
+    /** Ordinary form text only. A password always starts empty. */
+    initialValue?: string | undefined;
+    needsEdit?: boolean;
+    onBack?: (draft: OrdinaryDraft) => void;
     validate?: (value: string) => string | undefined;
     escape?: NativePromptEscape;
   }) => Promise<string | symbol>;
@@ -358,6 +353,7 @@ export interface NativeChordPort {
    */
   readonly chord: (options: {
     message: string;
+    chatNameReview?: boolean;
     /** The body, one row per entry. The caller bounds it; a card that does not fit the terminal is never answered. */
     details?: readonly string[];
     allow: string;
@@ -423,8 +419,10 @@ function withoutPopup(snapshot: NativePromptSnapshot): NativePromptSnapshot {
 
 /** The snapshot as the next prompt starts from it: every field but the last step's mark, which belongs to the select that set it. */
 function withoutFinal(snapshot: NativePromptSnapshot): NativePromptSnapshot {
-  const { final, ...rest } = snapshot;
-  void final;
+  const rest = { ...snapshot };
+  delete rest.final;
+  delete rest.chatNameField;
+  delete rest.titleSuggestion;
   return rest;
 }
 
@@ -507,8 +505,26 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
    */
   let heldOpener: HeldOpener = createHeldOpener(undefined);
   let snapshot = initial;
+  // The first-run step whose Esc has a named side effect can save a
+  // preference. Unlike a wait's step back, an Esc chain can start on
+  // ANY child, including the unframed sample, and cross finish().
+  let escapeUntil = Number.NEGATIVE_INFINITY;
+  let skipShownAt = Number.POSITIVE_INFINITY;
+  const canSkipSetup = () =>
+    snapshot.popup?.origin === 'first-run' &&
+    snapshot.popup.escapeVerb !== undefined &&
+    snapshot.escape === 'back';
+  const fieldCancel = createFieldCancel();
+  const coalescedCancel = (input?: string, key?: Key): boolean => {
+    const field = snapshot.kind === 'text' || snapshot.kind === 'password' ? snapshot : undefined;
+    if (!fieldCancel(field, input, key)) return false;
+    cancel();
+    return true;
+  };
   let secret = '';
+  let cursor = 0;
   let invalid = false;
+  let saveDraft: ((draft: OrdinaryDraft) => void) | undefined;
   let abort: AbortController | undefined;
   let settle: ((answer: string | symbol) => void) | undefined;
   let validate: ((value: string) => string | undefined) | undefined;
@@ -522,18 +538,39 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
    * shows on the frame that follows it (a later prompt keeps it; a later chord card clears it, as it clears any note).
    */
   let heldNote: string | undefined;
+  // A result posted between prompts or behind a chord card has not had
+  // a prompt of its own yet. A previous key field's instructions have.
+  let pendingNote = false;
   /** The step back of the open wait ({@link NativeBusyOptions.onBack}) until it is taken or the wait goes. */
   let busyBack: (() => void) | undefined;
   /** Until when a lone `Esc` that would step back is refused: the hold that a step back out of a wait starts ({@link STEP_BACK_HOLD_MS}). */
   let backHeldUntil = Number.NEGATIVE_INFINITY;
   let picker: NativePickerController | undefined;
+  // The Enter that opened Resume or checked a row still belongs to that
+  // action if the list changes under it. A legacy terminal sends a fresh
+  // CR on each repeat, even while loading or waiting for a frame. Restart
+  // the interval on every such key. A reported press or an intervening
+  // edit/navigation is independent. Catalog pickers have no such hold.
+  let resumeEnterUntil = Number.NEGATIVE_INFINITY;
+  const resuming = () => snapshot.kind === 'picker' && snapshot.picker?.purpose !== 'choose';
+  const holdResumeEnter = (input: string, key: Key, at: number): boolean => {
+    if (!resuming()) return false;
+    if (key.eventType === 'release') {
+      if (key.return) resumeEnterUntil = Number.NEGATIVE_INFINITY;
+      return true;
+    }
+    if (!key.return && !input.includes('\r') && !input.includes('\n')) return false;
+    const held = key.eventType !== 'press' && at < resumeEnterUntil;
+    resumeEnterUntil = at + APPROVAL_LOCKOUT_MS;
+    return held;
+  };
   const pickerDrains = new Set<Promise<void>>();
   let visibility: ((snapshot: NativePromptSnapshot) => boolean) | undefined;
   let pageRows: (() => number | undefined) | undefined;
   const listeners = new Set<() => void>();
   /**
    * The lock of the open prompt's affirmative ({@link NativePromptUi.lock}): asked of the guard that decides it (a chord card's `Ctrl+Y`, a
-   * guarded select's `Enter`), `-Infinity` for any other prompt. Read again on every publication (a prompt opened, settled or went) and after
+   * guarded select's `Enter`, a legacy Resume `Enter` or a setup skip), `-Infinity` for any other prompt. Read again on every publication (a prompt opened, settled or went) and after
    * every key (a refused press inside the lockout moved its end).
    */
   const lock = createLockDisplay({
@@ -542,11 +579,14 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     until: () => {
       if (!snapshot.active) return Number.NEGATIVE_INFINITY;
       if (snapshot.kind === 'chord') return chordCard.lockedUntil();
-      return guardedSelect(snapshot) ? guarded.lockedUntil() : Number.NEGATIVE_INFINITY;
+      if (resuming()) return resumeEnterUntil;
+      if (guardedSelect(snapshot)) return guarded.lockedUntil();
+      return canSkipSetup() ? escapeUntil : Number.NEGATIVE_INFINITY;
     },
   });
   const publish = (next: NativePromptSnapshot): void => {
     snapshot = next;
+    skipShownAt = Number.POSITIVE_INFINITY;
     // The lock first, so a view that renders on this publication reads the lock of the prompt it draws.
     lock.sync();
     for (const listener of listeners) listener();
@@ -563,8 +603,10 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       picker = undefined;
     }
     secret = '';
+    cursor = 0;
     fieldLimit = NATIVE_PROMPT_INPUT_LIMIT;
     validate = undefined;
+    saveDraft = undefined;
     invalid = false;
   };
   const finish = (answer: string | symbol): void => {
@@ -579,6 +621,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       ...withoutFinal(snapshot),
       ...(held === undefined ? {} : { note: held }),
       kind: 'busy',
+      fieldCursor: undefined,
       message: '',
       options: [],
       display: '',
@@ -619,13 +662,27 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       cancel();
       return;
     }
+    if (key.eventType === 'release') return;
+    // Skipping persists a preference. Even an explicitly reported press
+    // must respect the wait displayed on the newly returned setup list.
+    const held = key.eventType === 'repeat' || at < escapeUntil;
+    escapeUntil = at + STEP_BACK_HOLD_MS;
+    if (canSkipSetup() && (held || at <= skipShownAt || visibility?.(snapshot) === false)) return;
     if (at < backHeldUntil) {
       // The `Esc` that stepped back out of a wait, still held down: it steps back no further, and its repeat restarts the hold.
       backHeldUntil = at + STEP_BACK_HOLD_MS;
       return;
     }
-    if (settle !== undefined) finish(NATIVE_PROMPT_BACK);
-    else stepBackOutOfWait(at);
+    if (settle === undefined) {
+      stepBackOutOfWait(at);
+      return;
+    }
+    if (snapshot.kind === 'text') saveDraft?.({ value: secret, needsEdit: invalid });
+    if (snapshot.kind === 'select') {
+      const option = snapshot.options[snapshot.selected];
+      if (option) saveDraft?.({ value: option.value, needsEdit: false });
+    }
+    finish(NATIVE_PROMPT_BACK);
   };
   /** A lone `Esc` on a wait that steps back ({@link NativeBusyOptions}): its step back, once; a later one while it lasts is dropped. */
   const stepBackOutOfWait = (at: number): void => {
@@ -643,7 +700,13 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     check?: (value: string) => string | undefined,
     extras?: {
       readonly escape?: NativePromptEscape;
+      readonly onBack?: ((draft: OrdinaryDraft) => void) | undefined;
+      readonly needsEdit?: boolean | undefined;
+      readonly chatNameField?: boolean | undefined;
+      readonly titleSuggestion?: boolean | undefined;
+      readonly initialCursor?: number | undefined;
       readonly details?: readonly string[];
+      readonly fallbackNote?: string;
       readonly final?: NativeFinalTone;
     },
   ): Promise<string | symbol> => {
@@ -652,42 +715,83 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     if (settle) throw new Error('A native prompt is already active.');
     clear();
     heldNote = undefined;
+    const fallback = pendingNote && snapshot.note !== '' ? undefined : extras?.fallbackNote;
+    pendingNote = false;
     chord.begin();
     chordCard.open(kind === 'chord');
     guarded.open(kind === 'select' && options.some((option) => option.guarded === true));
     validate = check;
+    saveDraft = extras?.onBack;
+    invalid = kind === 'text' && extras?.needsEdit === true;
+    const restoreInitialValue = () => {
+      if (kind === 'text' && initialValue !== undefined) {
+        if (
+          initialValue.length > fieldLimit ||
+          fieldRefuses(initialValue) ||
+          !fieldFits(initialValue)
+        )
+          throw new Error('The previous field value cannot be restored.');
+        secret = initialValue;
+        const position = extras?.initialCursor;
+        cursor =
+          extras?.chatNameField &&
+          position !== undefined &&
+          Number.isSafeInteger(position) &&
+          position >= 0 &&
+          position <= secret.length
+            ? alignField({ text: secret, cursor: position }, 'right').cursor
+            : initialValue.length;
+      }
+    };
+    restoreInitialValue();
     const selected = Math.max(
       0,
       options.findIndex((option) => option.value === initialValue),
     );
-    publish({
-      ...withoutFinal(snapshot),
-      // A chord card is a decision about what the text on it says, and nothing the flow stored earlier may sit above it: a note (the
-      // skipped workflow files a launch lists, say) carries text the card's author did not write and the person cannot tell from the card.
-      ...(kind === 'chord' ? { note: '' } : {}),
-      kind,
-      message: sanitizeInline(message),
-      options: options.map((option) => ({
-        value: option.value,
-        label: sanitizeInline(option.label),
-        ...(option.hint === undefined ? {} : { hint: sanitizeInline(option.hint) }),
-        ...(option.section === undefined ? {} : { section: sanitizeInline(option.section) }),
-        ...(option.guarded === true ? { guarded: true as const } : {}),
-      })),
-      selected,
-      display: '',
-      error: '',
-      escape: extras?.escape ?? 'cancel',
-      details: extras?.details === undefined ? NO_DETAILS : extras.details.map(sanitizeInline),
-      ...(extras?.final === undefined ? {} : { final: extras.final }),
-    });
+    const publishPrompt = () => {
+      publish({
+        ...withoutFinal(snapshot),
+        // A chord card is a decision about what the text on it says, and nothing the flow stored earlier may sit above it: a note (the
+        // skipped workflow files a launch lists, say) carries text the card's author did not write and the person cannot tell from the card.
+        ...(fallback === undefined ? {} : { note: sanitizeInline(fallback) }),
+        ...(kind === 'chord' ? { note: '' } : {}),
+        kind,
+        message: sanitizeInline(message),
+        options: options.map((option) => ({
+          value: option.value,
+          label: sanitizeInline(option.label),
+          ...(option.hint === undefined ? {} : { hint: sanitizeInline(option.hint) }),
+          ...(option.section === undefined ? {} : { section: sanitizeInline(option.section) }),
+          ...(option.guarded === true ? { guarded: true as const } : {}),
+        })),
+        selected,
+        ...(extras?.chatNameField ? { chatNameField: true } : {}),
+        ...(kind === 'text' && extras?.chatNameField && extras.titleSuggestion
+          ? { titleSuggestion: true }
+          : {}),
+        ...(kind === 'text' && extras?.chatNameField && secret.trim() && check?.(secret)
+          ? { display: '[Name hidden]', fieldCursor: 0 }
+          : { display: kind === 'text' ? secret : '', fieldCursor: cursor }),
+        error: invalid
+          ? 'Previous edit refused. Press ' + keyLabel(correctionKeys) + ' to edit.'
+          : '',
+        escape: extras?.escape ?? 'cancel',
+        details: extras?.details === undefined ? NO_DETAILS : extras.details.map(sanitizeInline),
+        ...(extras?.final === undefined ? {} : { final: extras.final }),
+      });
+    };
+    publishPrompt();
     return new Promise((resolve) => {
       settle = resolve;
     });
   };
   /** What a text or password prompt shows of what is typed: bullets (at most 32) for a secret, the sanitized text otherwise. */
-  const shownText = (): string =>
-    snapshot.kind === 'password' ? '•'.repeat(Math.min(secret.length, 32)) : sanitizeInline(secret);
+  const shownField = () => {
+    if (snapshot.chatNameField && secret.trim() && validate?.(secret))
+      return { display: '[Name hidden]', fieldCursor: 0 };
+    if (snapshot.kind === 'password') return maskedField({ text: secret, cursor });
+    return { display: sanitizeInline(secret), fieldCursor: cursor };
+  };
   /**
    * The one character a held opener key typed before its second repeat showed it was held (`held-opener.ts`) taken back, when it is the whole of
    * an open text or masked field (a masked one then shows no bullet: its bullets are only what the person typed). A field with anything else in
@@ -698,7 +802,8 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     if (snapshot.kind !== 'text' && snapshot.kind !== 'password') return;
     if (invalid || secret !== character) return;
     secret = '';
-    publish({ ...snapshot, display: shownText(), error: '' });
+    cursor = 0;
+    publish({ ...snapshot, ...shownField(), error: '' });
   };
   /** The verdict of the held-opener rule on one key; `true` when the key is a repeat of the key that opened the flow and must type nothing. */
   const heldOpenerDrops = (input: string, key: Key | undefined, at: number): boolean => {
@@ -707,9 +812,26 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     if (verdict === 'retract') takeBackOpenerCharacter(character);
     return verdict !== 'type';
   };
-  const append = (text: string): void => {
+  const tooWide = (value: string): boolean => {
+    if (snapshot.kind !== 'text' || fieldFits(value)) return false;
+    invalid = true;
+    publish({
+      ...snapshot,
+      error: 'Character too wide. Press ' + keyLabel(correctionKeys) + ' to edit.',
+    });
+    return true;
+  };
+  const append = (input: string): void => {
+    // A copied title often includes its line ending. Remove only that terminator.
+    // This is still typing and a carried return cannot answer the field.
+    const text =
+      snapshot.chatNameField && snapshot.kind === 'text' ? input.replace(/\r?\n$/u, '') : input;
     if (snapshot.kind === 'picker') {
       picker?.paste(text);
+      return;
+    }
+    if (snapshot.chatNameField && snapshot.kind === 'select') {
+      finish('edit');
       return;
     }
     if (snapshot.kind !== 'text' && snapshot.kind !== 'password') return;
@@ -719,24 +841,41 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     // What `Esc` does here is what the person is told it does.
     const refused = (reason: string): string => {
       const { before, exit } = nativeLeave(snapshot.escape === 'back');
-      return legend([{ text: reason }, { keys: 'Backspace', verb: 'edit' }, ...before], exit);
+      return legend([{ text: reason }, { keys: correctionKeys, verb: 'edit' }, ...before], exit);
     };
-    if (secret.length + text.length > fieldLimit) {
+    if (secret.length + text.length > (snapshot.chatNameField ? 256 : fieldLimit)) {
       invalid = true;
       publish({ ...snapshot, error: refused('Input is too long') });
       return;
     }
     // A character the field could not show as it is is refused, and so is the whole text it came in: a C0 control, DEL, a C1 control or a
     // bidirectional control, exactly what the display floor (`sanitizeInline`) strips or folds, and the invisible characters and the spaces
-    // the confirmation removes or folds ({@link FIELD_REFUSED_RANGES}). A value is then shown, here and on the confirmation, as the very
+    // the confirmation removes or folds ({@link fieldRefuses}). A value is then shown, here and on the confirmation, as the very
     // string that is started (round 2 sitting #2, F6: `a<CSI>2Jb<NEL>c<RLO>d` was shown `a2Jbcd`).
     if (fieldRefuses(text)) {
-      invalid = true;
-      publish({ ...snapshot, error: refused('Input contains unsupported control characters') });
+      const rejectFieldCharacters = () => {
+        invalid = true;
+        // Never classify or echo a password character in a diagnostic.
+        let reason = 'Use one line without special spaces or controls.';
+        if (snapshot.kind === 'text') {
+          const space = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/u.exec(text)?.[0]?.codePointAt(0);
+          reason =
+            space === undefined
+              ? 'Input contains unsupported control characters'
+              : 'Unsupported space U+' +
+                space.toString(16).toUpperCase().padStart(4, '0') +
+                '. Use a regular space.';
+        }
+        publish({ ...snapshot, error: refused(reason) });
+      };
+      rejectFieldCharacters();
       return;
     }
-    secret += text;
-    publish({ ...snapshot, display: shownText(), error: '' });
+    const next = insertField({ text: secret, cursor }, text);
+    if (tooWide(next.text)) return;
+    secret = next.text;
+    cursor = next.cursor;
+    publish({ ...snapshot, ...shownField(), error: '' });
   };
   /**
    * The bytes before a boundary are an edit; an escape or an ETX AT the boundary leaves the prompt. `true` when it left, which is the
@@ -811,15 +950,6 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     snapshot.options[snapshot.selected]?.guarded === true;
   /** Whether a chord card is open: what a `Ctrl+Y` would try to answer. */
   const onChordCard = (): boolean => snapshot.kind === 'chord' && settle !== undefined;
-  /**
-   * Session pickers wrap in cards and stop at the ends of a popup page.
-   * Searchable option pickers own navigation across their page boundaries.
-   */
-  const pickerStops = (key: Key): boolean =>
-    snapshot.popup !== undefined &&
-    snapshot.picker?.purpose !== 'choose' &&
-    ((key.upArrow && snapshot.selected <= 0) ||
-      (key.downArrow && snapshot.selected >= snapshot.options.length - 1));
   /** A submit of a text or password prompt: the caller's validator decides, and a rejection stays visible until the person edits. */
   const submitEditor = (): void => {
     if (invalid) return;
@@ -841,13 +971,24 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       submitEditor();
       return;
     }
-    if (key.backspace || key.delete) {
-      secret = Array.from(secret).slice(0, -1).join('');
-      invalid = false;
-      publish({ ...snapshot, display: shownText(), error: '' });
+    const next = fieldEdit({ text: secret, cursor }, key);
+    if (next) {
+      const applyEdit = () => {
+        const correcting = key.backspace || key.delete;
+        // A boundary key is no correction to a retained prefix. An empty
+        // field still needs its explicit Backspace recovery after a refusal.
+        if (correcting && secret.length > 0 && next.text === secret) return;
+        if (correcting && tooWide(next.text)) return;
+        if (!correcting && next.cursor === cursor) return;
+        cursor = next.cursor;
+        secret = next.text;
+        if (correcting) invalid = false;
+        publish({ ...snapshot, ...shownField(), error: correcting ? '' : snapshot.error });
+      };
+      applyEdit();
       return;
     }
-    if (!key.ctrl && !key.meta) append(input);
+    if (input && !key.ctrl && !key.meta) append(input);
   };
   /** A key for the picker, a select, or a text or password editor: whichever prompt is open takes it. */
   const routeOpenPrompt = (
@@ -858,10 +999,71 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     stamp: ChordStamp,
   ): void => {
     if (snapshot.kind === 'picker') {
-      if (pickerStops(key)) return;
-      picker?.input(boundary >= 0 ? '' : input, submitted ? { ...key, return: true } : key);
-    } else if (snapshot.kind === 'select') routeSelect(key, submitted, stamp);
-    else routeEditor(input, key, submitted);
+      const routePicker = () => {
+        if (
+          snapshot.picker?.purpose !== 'choose' &&
+          (submitted || (key.ctrl && /^[xr]$/iu.test(input))) &&
+          ((boundary >= 0 && input !== '\r') || visibility?.(snapshot) !== true)
+        )
+          return;
+        const previous = snapshot;
+        picker?.input(boundary >= 0 ? '' : input, submitted ? { ...key, return: true } : key);
+        // Only an edit or navigation the picker acted on ends the hold.
+        if (!submitted && previous !== snapshot) resumeEnterUntil = Number.NEGATIVE_INFINITY;
+      };
+      routePicker();
+    } else if (snapshot.kind === 'select') {
+      const selectOption = () => {
+        if (snapshot.chatNameField) {
+          if (submitted && !isBareEnter(input, key)) {
+            guarded.refuse(stamp);
+            return;
+          }
+          if (!submitted && !navigates(key) && (input || key.tab || key.delete || key.backspace)) {
+            finish('edit');
+            return;
+          }
+        }
+        routeSelect(key, submitted, stamp);
+      };
+      selectOption();
+    } else if (snapshot.chatNameField) {
+      const editChatName = () => {
+        if (
+          snapshot.titleSuggestion &&
+          input === 'g' &&
+          key.ctrl &&
+          !key.shift &&
+          !key.meta &&
+          !key.super &&
+          !key.hyper &&
+          !submitted &&
+          key.eventType !== 'repeat' &&
+          key.eventType !== 'release' &&
+          visibility?.(snapshot) === true
+        ) {
+          saveDraft?.({ value: secret, needsEdit: invalid, cursor });
+          finish(NATIVE_TITLE_SUGGEST);
+          return;
+        }
+        if (
+          key.tab &&
+          !key.shift &&
+          !key.ctrl &&
+          !key.meta &&
+          !key.super &&
+          !key.hyper &&
+          !submitted &&
+          (!input || input === '\t') &&
+          key.eventType !== 'repeat' &&
+          key.eventType !== 'release' &&
+          visibility?.(snapshot) === true
+        )
+          submitEditor();
+        else if (!submitted && !key.tab) routeEditor(input, key, false);
+      };
+      editChatName();
+    } else routeEditor(input, key, submitted);
   };
   /**
    * Whether a key on the open prompt is typing as the guards count it. Every key is, as it always was, but on a select that carries a guarded
@@ -872,7 +1074,34 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     !(guardedSelect(snapshot) && (navigates(key) || submitted));
   /** Route one key the prompt's host delivered; `stamp` is the guard's evidence from just before it. */
   const route = (input: string, key: Key, stamp: ChordStamp): boolean => {
+    if (ignoredFieldChord(snapshot, input, key)) {
+      chord.foreign(stamp);
+      return true;
+    }
     const boundary = firstBoundary(input);
+    const appendBulk = () => {
+      if (
+        (snapshot.kind === 'text' || snapshot.kind === 'password') &&
+        settle &&
+        !key.escape &&
+        (input[boundary] === '\r' || input[boundary] === '\n') &&
+        input.length > 1 &&
+        !input.includes('\x03') &&
+        !input.includes('\x1b')
+      ) {
+        chord.foreign(stamp);
+        // A single trailing Enter is a transport boundary. Embedded returns
+        // remain invalid. Masked fields retain the full rejection rule.
+        append(
+          snapshot.kind === 'text' && !snapshot.chatNameField
+            ? input.replace(/(?:\r\n?|\n)$/u, '')
+            : input,
+        );
+        return true;
+      }
+      return false;
+    };
+    if (appendBulk()) return true;
     if (boundary >= 0 && takeBoundary(input, key, boundary, stamp.now)) return true;
     if (cancelsPrompt(input, key)) {
       dismiss(input, key, stamp.now);
@@ -884,6 +1113,14 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       return true;
     }
     const submitted = key.return || boundary >= 0;
+    if (
+      (snapshot.kind === 'password' || snapshot.kind === 'text') &&
+      submitted &&
+      (key.eventType === 'repeat' || key.eventType === 'release' || key.shift || key.ctrl)
+    ) {
+      chord.foreign(stamp);
+      return true;
+    }
     if (snapshot.kind === 'chord') {
       routeChord(input, key, stamp, boundary);
       return true;
@@ -934,6 +1171,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       if (frame !== snapshot || !snapshot.active) return;
       // The flow's first framed frame on screen: its opening guard starts here (only the first call counts).
       if (snapshot.popup !== undefined) opening.shown();
+      if (canSkipSetup() && !Number.isFinite(skipShownAt)) skipShownAt = now();
       if (settle === undefined) return;
       if (snapshot.kind === 'chord') chord.shown();
       // A guarded option's dwell counts from each NEW acknowledged frame of its select (a moved highlight is one).
@@ -941,13 +1179,14 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     },
     input: (input, key) => {
       if (!snapshot.active) return false;
+      if (coalescedCancel(input, key)) return true;
       // Every key is stamped, so the guard judges each one against what happened BEFORE it (the chat store's `lastKeyAt`). A
       // prompt this key settles starts the lockout that holds a repeating key off the card that follows it.
       const stamp = chord.stamp();
       const open = settle !== undefined;
       // A repeat of the key that opened the flow types nothing: it is a key held down through the opening. It is still typing as far as the
       // guards go, as every key the prompt has no use for is.
-      if (heldOpenerDrops(input, key, stamp.now)) {
+      if (holdResumeEnter(input, key, stamp.now) || heldOpenerDrops(input, key, stamp.now)) {
         chord.foreign(stamp);
         lock.sync();
         return true;
@@ -969,11 +1208,12 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       heldOpener.end(); // a paste is the person's own typing: the opener's repeats are over
       // A paste is typing: in a framed flow it waits, as a key does, for the flow's first frame to be on screen.
       if (snapshot.popup !== undefined && !opening.admits('type', stamp.now)) return true;
+      if (resuming()) resumeEnterUntil = Number.NEGATIVE_INFINITY;
       append(text);
       return true;
     },
     unseenInput: (input, key) => {
-      if (!snapshot.active) return;
+      if (!snapshot.active || coalescedCancel(input, key)) return;
       const stamp = chord.stamp();
       chord.foreign(stamp);
       // A key the host dropped (the card is not visible yet) is still a repeat of the opener's chain, or the end of it.
@@ -982,17 +1222,29 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       // A dropped key that may be an `Enter` on a guarded option, or a `Ctrl+Y` on a chord card, is a refused affirmative too: inside the
       // lockout it restarts it (see the port's comment).
       const mayAnswer = key === undefined || key.return || firstBoundary(input ?? '') >= 0;
+      if (key && loneEscape(input ?? '', key)) escapeUntil = stamp.now + STEP_BACK_HOLD_MS;
+      if (key && resuming() && mayAnswer) holdResumeEnter(input ?? '', key, stamp.now);
       if (onGuardedOption() && mayAnswer) guarded.refuse(stamp);
       if (onChordCard() && (key === undefined || chordOf(input ?? '', key) === 'allow'))
         chordCard.decide(stamp, 'allow', false);
       lock.sync();
     },
     resized: () => {
+      skipShownAt = Number.POSITIVE_INFINITY;
+      if (snapshot.chatNameField && snapshot.kind === 'chord' && settle) {
+        finish(NATIVE_PROMPT_BACK);
+        return;
+      }
+      if (snapshot.chatNameField && snapshot.kind === 'select' && settle) {
+        finish('edit');
+        return;
+      }
       if (snapshot.kind !== 'password' || settle === undefined) return;
       if (secret.length === 0 && !invalid) return;
       secret = '';
       invalid = false;
-      publish({ ...snapshot, display: '', error: NATIVE_PROMPT_RESIZED });
+      cursor = 0;
+      publish({ ...snapshot, display: '', fieldCursor: 0, error: NATIVE_PROMPT_RESIZED });
     },
     dispose: () => {
       if (disposed) return;
@@ -1012,6 +1264,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       if (disposed || snapshot.active) throw new Error('Native prompt is unavailable.');
       abort = new AbortController();
       // A new flow is a new popup: its opening guard starts again at its own first frame.
+      pendingNote = false;
       opening.begin();
       // ... and the key that opened it, if one did, is the one whose repeats its first field must not type (taken once: it belongs to this flow).
       heldOpener = createHeldOpener(history.openedBy);
@@ -1041,11 +1294,13 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     note: (message, title) => {
       if (!snapshot.active || abort?.signal.aborted) return;
       const text = sanitizeInline(title ? `${title}: ${message}` : message);
+      pendingNote = settle === undefined || snapshot.kind === 'chord';
       if (snapshot.kind === 'chord') heldNote = text;
       else publish({ ...snapshot, note: text });
     },
     committedNote: (message, title) => {
       if (!snapshot.active) return;
+      pendingNote = settle === undefined || snapshot.kind === 'chord';
       const text = sanitizeInline(title ? `${title}: ${message}` : message);
       if (snapshot.kind === 'chord') heldNote = text;
       else publish({ ...snapshot, note: text });
@@ -1072,6 +1327,8 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       const signal = abort.signal;
       return new Promise((resolve, reject) => {
         settle = resolve;
+        resumeEnterUntil = now() + APPROVAL_LOCKOUT_MS;
+        const editorId = Symbol('picker');
         picker = createNativePicker({
           ...options,
           signal,
@@ -1087,13 +1344,15 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
               ...withoutFinal(snapshot),
               kind: 'picker',
               message: sanitizeInline(options.message),
-              note: '',
+              note: state.notice ?? '',
               options: state.options,
               selected: state.selected,
               display: state.display,
               error: state.error,
               escape: options.escape ?? 'cancel',
               picker: {
+                editorId,
+                ...(state.showActions ? { showActions: true } : {}),
                 ...(options.purpose === undefined ? {} : { purpose: options.purpose }),
                 allDirectories: state.allDirectories,
                 page: state.page,
@@ -1111,8 +1370,11 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     },
     select: (options) =>
       prompt('select', options.message, options.options, options.initialValue, undefined, {
+        onBack: options.onBack,
+        chatNameField: options.chatNameReview,
         escape: options.escape ?? 'cancel',
         ...(options.details === undefined ? {} : { details: options.details }),
+        ...(options.fallbackNote === undefined ? {} : { fallbackNote: options.fallbackNote }),
         ...(options.final === undefined ? {} : { final: options.final }),
       }),
     confirm: async (message, initialValue = true, escape = 'cancel') => {
@@ -1130,7 +1392,12 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       return typeof value === 'symbol' ? value : value === 'yes';
     },
     text: (options) =>
-      prompt('text', options.message, [], undefined, options.validate, {
+      prompt('text', options.message, [], options.initialValue, options.validate, {
+        onBack: options.onBack,
+        chatNameField: options.chatNameField,
+        titleSuggestion: options.titleSuggestion,
+        initialCursor: options.initialCursor,
+        needsEdit: options.needsEdit,
         escape: options.escape ?? 'cancel',
       }),
     password: (options) => {
@@ -1156,7 +1423,11 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
         ],
         undefined,
         undefined,
-        { escape: options.escape ?? 'cancel', details: options.details ?? NO_DETAILS },
+        {
+          escape: options.escape ?? 'cancel',
+          details: options.details ?? NO_DETAILS,
+          chatNameField: options.chatNameReview,
+        },
       );
       // The card this call opened, if it opened one: an abort closes THAT card and no other that may have replaced it.
       const mine = settle !== before ? settle : undefined;

@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 /**
  * The in-chat `/export` popup on a manual clock (MVP-11 unit 6, 6.3; [ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
  * §3, §6, §10; OD-10): where the scaffold would go is worked out in the popup's own work and shown before anything is written, the write is a
@@ -7,6 +8,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
+import { SESSION_EXPORT_REVIEW_CARD } from '../chat/export.js';
 import { createChordGuard } from '../render/tui/chord-guard.js';
 import { CTRL, ENTER, ESC } from './doctor.test-support.js';
 import {
@@ -18,6 +20,7 @@ import { FLOW_CLOSE_LABEL } from '../render/tui/flow-text.js';
 import { glyph, withGlyphForm } from '../render/tui/glyphs.js';
 import { legend } from '../render/tui/legend.js';
 import {
+  exportReviewContent,
   EXPORT_DENIED,
   EXPORT_DONE,
   EXPORT_FAILED,
@@ -28,11 +31,25 @@ import {
   EXPORT_TARGET_CHANGED,
   EXPORT_TURN_IN_FLIGHT,
 } from './export-popup.js';
-import { fittedLegendItems, naturalBodyRows, popupBody } from './frame-model.js';
-import { POPUP_NOTICE_MAX_COLUMNS, popupInnerWidth } from './geometry.js';
+import { bodyPageRows, fittedLegendItems, naturalBodyRows, popupBody } from './frame-model.js';
+import { popupGeometry, POPUP_NOTICE_MAX_COLUMNS, popupInnerWidth } from './geometry.js';
 import { currentStep, popupLegend } from './popup-reducer.js';
 import type { SessionExportPort, SessionExportView } from './report-port.js';
 import { reportRig, settleWork, type ReportRig } from './report.test-support.js';
+
+it('keeps the complete real export review visible in both screen modes', () => {
+  const target = '.relavium/workflows/' + 'a'.repeat(128) + '.relavium.yaml';
+  for (const placement of ['overlay', 'replace'] as const) {
+    for (const overwrites of [false, true]) {
+      const content = exportReviewContent({ target, overwrites }, SESSION_EXPORT_REVIEW_CARD);
+      const box = popupGeometry({ columns: 80, rows: 24, kind: 'standard', placement, rail: true });
+      if (content.kind !== 'report' || !box.fits) throw new Error('Review unavailable');
+      expect(content.lines.join(' ')).toContain('Chat approvals do not transfer');
+      expect(content.lines.length).toBeLessThanOrEqual(10);
+      expect(content.lines.length).toBeLessThanOrEqual(bodyPageRows(content, false, box));
+    }
+  }
+});
 
 const TARGET = '.relavium/workflows/fix-the-test.relavium.yaml';
 const REVIEW = 'Exported workflow is a scaffold; review it before committing.';
@@ -165,7 +182,10 @@ describe('the confirmation says where the scaffold goes before anything is writt
 
   it('every untrusted fragment of the target and of a fault passes the full scrub (the fault of the look and of the write: MU-1 R2-27, R2-28)', async () => {
     const hostile = `.relavium/workflows/\u001b]52;c;cGF5bG9hZA==\u0007x\u202e[Ctrl+Y]\u200by${'z'.repeat(200)} · Esc close.relavium.yaml`;
-    const { r } = await opened(fakeExport({ target: hostile, overwrites: false }));
+    const { r, fake } = await opened(fakeExport({ target: hostile, overwrites: false }));
+    expect(r.content().kind).toBe('error');
+    ctrlY(r);
+    expect(fake.commit).not.toHaveBeenCalled();
     const words = r.words();
     for (const bad of ['\u001b', '\u0007', '\u202e', '\u200b', '[Ctrl+Y]', ' · Esc close'])
       expect(words, JSON.stringify(bad)).not.toContain(bad);
@@ -206,6 +226,27 @@ describe('the confirmation says where the scaffold goes before anything is writt
 });
 
 describe('only Ctrl+Y answers it, through the host’s chord guard', () => {
+  it('withdraws a previous refusal when reopening without dropping unrelated messages', async () => {
+    const { r, fake } = await opened();
+    r.press('n', CTRL);
+    expect(r.notifications.getSnapshot().current?.text).toBe(EXPORT_DENIED);
+    r.notifications.notify('Check earlier work');
+    r.open({ export: fake.port }, { kind: 'export' });
+    expect(r.notifications.getSnapshot().current?.text).toBe('Check earlier work');
+    r.show();
+    await settleWork();
+    r.show();
+    expect(r.notifications.getSnapshot().current).toBeUndefined();
+    expect(r.notifications.getSnapshot().queued).toBe(0);
+    r.clock.advance(PAST_THE_LOCKOUT_MS);
+    ctrlY(r);
+    expect(fake.commit).toHaveBeenCalledOnce();
+    expect(r.step()).toBe(EXPORT_STEP.done);
+    r.show();
+    expect(r.notifications.getSnapshot().current).toBeUndefined();
+    expect(r.notifications.getSnapshot().queued).toBe(0);
+  });
+
   it('Ctrl+Y after the guards writes once, and goes to the Done step that names the file; nothing is notified', async () => {
     const shown = { target: TARGET, overwrites: false };
     const { r, fake } = await opened(fakeExport(shown));
@@ -287,7 +328,7 @@ describe('the result says it in the Defined export’s words, with the file on a
 
   it('the file of a write that was made is its own row, through the full scrub (the Done step draws no hostile text)', async () => {
     const hostile = `.relavium/workflows/\u001b]52;c;cGF5bG9hZA==\u0007x\u202e[Ctrl+Y]\u200by ${'z'.repeat(150)}.relavium.yaml`;
-    const { r } = await opened(fakeExport({ target: hostile, overwrites: false }));
+    const { r } = await opened(fakeExport(undefined, { commit: () => ({ target: hostile }) }));
     ctrlY(r);
     expect(r.step()).toBe(EXPORT_STEP.done);
     const rows = r.words().split('\n');
@@ -582,3 +623,26 @@ describe('`Ctrl+N` is the line’s explicit No: named on its legend, it writes n
     expect(legendRow(r)).toBe('[Ctrl+Y] Write the file · [Ctrl+N] Write nothing · Esc denies');
   });
 });
+
+recordingCase(
+  'records a failed confirmed export once, leaving a changed review quiet',
+  async () => {
+    const { CliError } = await import('../process/errors.js');
+    await verifyRecording(['storage_failed'], async () => {
+      const cancel = await opened();
+      cancel.fake.move({ target: 'other.relavium.yaml', overwrites: false });
+      ctrlY(cancel.r);
+      expect(cancel.fake.commit).not.toHaveBeenCalled();
+      const { r, fake } = await opened(
+        fakeExport(undefined, {
+          commit: () => {
+            throw new CliError('storage_unavailable', 'PRIVATE_WRITE');
+          },
+        }),
+      );
+      ctrlY(r);
+      expect(fake.commit).toHaveBeenCalledOnce();
+      expect(r.words()).not.toContain('PRIVATE_WRITE');
+    });
+  },
+);

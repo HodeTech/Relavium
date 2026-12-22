@@ -25,6 +25,7 @@ import type { PopupPortBase } from './popup-work.js';
 
 /** What `/help` lists beside the commands: the Home's keys, as the controller's table gives them (`HOME_KEYS`). */
 export interface HomeHelpPort {
+  readonly availability?: import('../render/tui/palette-entries.js').PaletteContext;
   readonly keys: readonly { readonly keys: string; readonly verb: string }[];
 }
 
@@ -51,10 +52,11 @@ export interface HomeWorkflowRun {
 /** The step of the `/workflows` popup a key was pressed on: the catalogue's row, or the workflow's detail. */
 export type WorkflowsStep = 'list' | 'detail';
 
-/** Where `/workflows` is brought back to: the workflow (by slug) and the step its flow was started from. */
-export interface WorkflowsAt {
-  readonly slug: string;
-  readonly step: WorkflowsStep;
+/** Where `/workflows` reopens. A sample can also start on a pin with no catalogue entry. */
+export type WorkflowsAt = (
+  | { readonly step: WorkflowsStep; readonly slug: string; readonly path?: string }
+  | { readonly step: 'list'; readonly pinRowid: number }
+) & {
   /**
    * What the flow it came back from said (`Nothing was written.`, a refused `[r]`): the reopened popup says it as ITS OWN first word
    * (`PopupContext.notify`), so a later word of the popup (`Pinned x.`) replaces it at once instead of waiting three seconds behind it, and it
@@ -66,10 +68,12 @@ export interface WorkflowsAt {
    * at its top (review round 3, O3-4). Only for `step: 'detail'`; a line that is no longer there opens the detail at its top.
    */
   readonly row?: string | undefined;
-}
+};
 
 /** What `/workflows` reads and starts. */
 export interface HomeWorkflowsPort {
+  readonly sample?: (at?: WorkflowsAt) => void;
+  readonly onCatalogRead?: (empty: boolean | undefined) => void;
   /** The catalogue and its pins and last runs, read now (the `/workflows` popup's own read). May throw: the popup says so. */
   readonly read: DefinedPort['read'];
   /** The detail of the file at `path` (a catalog entry's own path). May throw a `CliError`. Absent ⇒ the detail says it cannot be read. */

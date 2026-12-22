@@ -279,7 +279,12 @@ function hintRowAt(workflow: string, cols: number, draft: string, color: boolean
   );
   const frame = view.lastFrame() ?? '';
   view.unmount();
-  return (frame.split('\n').find((row) => row.includes('[Ctrl+C] exit')) ?? '').replace(SGR, '');
+  return (
+    frame
+      .replace(SGR, '')
+      .split('\n')
+      .find((row) => row.includes('[Ctrl+C] exit') || row.includes('[Ctrl+C] review draft')) ?? ''
+  );
 }
 
 /** The hint row at 120 columns, drawn by the surface matrix's terminal emulator. */
@@ -307,7 +312,7 @@ async function hintRowAt120(workflow: string, draft: string, color: boolean): Pr
       home
         .text()
         .split('\n')
-        .find((row) => row.includes('[Ctrl+C] exit')) ?? ''
+        .find((row) => row.includes('[Ctrl+C] exit') || row.includes('[Ctrl+C] review draft')) ?? ''
     );
   } finally {
     home.unmount();
@@ -315,20 +320,29 @@ async function hintRowAt120(workflow: string, draft: string, color: boolean): Pr
 }
 
 /** The keys of the hint's own grammar: a bracketed one, or the plain ones the legend writes unbracketed, or an arrow, at the start of an item. */
-const KEY_ITEM = /^(?:\[[^\]]+\]|Enter\b|Esc\b|Tab\b|↑|↓|PgUp|PgDn)/u;
+const KEY_ITEM = /^(?:\[[^\]]+\]|Enter\b|Esc\b|Tab\b|Up\b|Down\b|↑|↓|PgUp|PgDn)/u;
 const OWN_BRACKETED = new Set(['[/]', '[Ctrl+C]', '[Ctrl+J]']);
 
 /** What a hint row must be, whatever a stored workflow name brought. */
-function expectOnlyTheHintsOwn(row: string, cols: number, draft: string, label: string): void {
+function expectOnlyTheHintsOwn(
+  row: string,
+  cols: number,
+  draft: string,
+  label: string,
+  color: boolean,
+): void {
   const text = row.trimEnd();
-  const first = draft === '' ? '[/] commands' : 'Enter start the chat';
+  const slash = !color && cols === 80 ? '[/] menu' : '[/] commands';
+  const first = draft === '' ? slash : 'Enter start the chat';
   expect(text, `${label}: one row`).not.toContain('\n');
   expect(displayWidth(text.trim()), label).toBeLessThanOrEqual(homeContentColumns(cols));
-  const items = text.trim().split(' · ');
+  const items = text.trim().split(color ? ' · ' : ' | ');
   expect(items[0], label).toBe(first);
-  expect(items.at(-1), label).toBe('[Ctrl+C] exit (twice)');
+  expect(items.at(-1), label).toBe(
+    draft === '' ? '[Ctrl+C] exit (twice)' : '[Ctrl+C] review draft',
+  );
   // the one arrow of the row is the head's `↓`: no other arrow, triangle or return key
-  expect(text.match(ARROW) ?? [], `${label}: arrows`).toEqual(['↓']);
+  expect(text.match(ARROW) ?? [], `${label}: arrows`).toEqual(color ? ['↓'] : []);
   // no bracket of another script, and no bracketed key but the hint's own
   expect(text, `${label}: brackets`).not.toMatch(NON_ASCII_BRACKET);
   const bracketed = (text.match(/\[[^\]]*\]/gu) ?? []).filter((key) => !OWN_BRACKETED.has(key));
@@ -336,7 +350,7 @@ function expectOnlyTheHintsOwn(row: string, cols: number, draft: string, label: 
   // the keys the row names are exactly the hint's own: its first item's, the one `↓` and the exit
   const keys = items.filter((item) => KEY_ITEM.test(item)).map((item) => item.split(' ')[0]);
   const own = keys.filter((key) => key !== '[Ctrl+J]');
-  expect(own, label).toEqual([first.split(' ')[0], '↓', '[Ctrl+C]']);
+  expect(own, label).toEqual([first.split(' ')[0], color ? '↓' : 'Down', '[Ctrl+C]']);
 }
 
 const WORDS = ['Enter', 'Esc', 'Ctrl+Y', 'Ctrl+N', 'Tab', '/'] as const;
@@ -374,7 +388,7 @@ describe.each([80, 100])('F4: page 1 at %i columns', (cols) => {
       'an arrow, an arrowhead, a triangle or a return key in the name, colour %s',
       (color) => {
         for (const name of ARROW_NAMES)
-          expectOnlyTheHintsOwn(hintRowAt(name, cols, draft, color), cols, draft, name);
+          expectOnlyTheHintsOwn(hintRowAt(name, cols, draft, color), cols, draft, name, color);
       },
       SLOW,
     );
@@ -383,7 +397,7 @@ describe.each([80, 100])('F4: page 1 at %i columns', (cols) => {
       'a key word in the brackets of every script, colour %s',
       (color) => {
         for (const name of BRACKET_NAMES)
-          expectOnlyTheHintsOwn(hintRowAt(name, cols, draft, color), cols, draft, name);
+          expectOnlyTheHintsOwn(hintRowAt(name, cols, draft, color), cols, draft, name, color);
       },
       SLOW,
     );
@@ -397,7 +411,7 @@ describe.each(SURFACES)(
       'an arrow, a triangle or a bracketed key word in the name, colour %s',
       async (color) => {
         for (const name of [...ARROW_NAMES, ...BRACKET_NAMES].filter((_, index) => index % 2 === 0))
-          expectOnlyTheHintsOwn(await hintRowAt120(name, draft, color), 120, draft, name);
+          expectOnlyTheHintsOwn(await hintRowAt120(name, draft, color), 120, draft, name, color);
       },
       SLOW,
     );

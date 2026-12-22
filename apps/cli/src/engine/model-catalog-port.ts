@@ -47,7 +47,9 @@ export interface ModelCatalogPort {
     signal: AbortSignal,
   ) => Promise<RefreshReport>;
   readonly inspectPrice?: ProviderResolver['inspectModelPrice'];
+  readonly endpointContext?: ProviderResolver['endpointContext'];
   readonly endpointKind?: ProviderResolver['endpointKind'];
+  readonly captureWorkerAccount?: ProviderResolver['captureWorkerAccount'];
   readonly captureConnection?: ProviderResolver['captureConnection'];
   readonly changePreference: (
     entry: ModelPickerEntry,
@@ -111,7 +113,9 @@ export function createModelCatalogPort(params: {
     );
   return {
     endpointKind: params.providers.endpointKind,
+    endpointContext: params.providers.endpointContext,
     captureConnection: params.providers.captureConnection,
+    captureWorkerAccount: params.providers.captureWorkerAccount,
     ...(params.providers.inspectModelPrice === undefined
       ? {}
       : { inspectPrice: params.providers.inspectModelPrice }),

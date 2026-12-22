@@ -1,3 +1,4 @@
+import { propagateFailure } from '../diagnostics/source.js';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, win32 } from 'node:path';
@@ -154,6 +155,9 @@ export function prepareNotesExport(
   };
 }
 
+/** A reviewed source changed before publication. Never display an arbitrary filesystem error. */
+export class NotesExportChanged extends Error {}
+
 export async function commitNotesExport(
   intent: NotesExport,
   readCurrent: () => NotesSnapshot,
@@ -164,10 +168,10 @@ export async function commitNotesExport(
     signal?.throwIfAborted();
     const current = readCurrent();
     if (intent.scope === 'project' && intent.projectKey !== current.projectKey)
-      throw new Error('The reviewed Notes export project changed.');
+      throw propagateFailure(new NotesExportChanged('The reviewed Notes export project changed.'));
     const { content } = exportContent(current, intent.scope);
     if (notesDigest(content) !== intent.digest)
-      throw new Error('Notes changed. Open the export again.');
+      throw propagateFailure(new NotesExportChanged('Notes changed. Open the export again.'));
     if (isProtectedPath(intent.target) || dirname(intent.target) === intent.target)
       throw new Error('The export destination is unavailable.');
     intent.verifyPolicy();
@@ -202,10 +206,11 @@ export async function commitNotesExport(
       home: intent.home,
       nonce: randomUUID().replaceAll('-', ''),
       stageMask,
-      creationMask: async () => {
-        const current = await captureMask();
+      creationMask: captureMask,
+      // A declined preflight retains its identity if stage cleanup succeeds.
+      beforePublish: () => {
         recheck();
-        return current;
+        return Promise.resolve();
       },
       ...(signal === undefined ? {} : { signal }),
     });

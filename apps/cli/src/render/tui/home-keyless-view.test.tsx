@@ -11,7 +11,7 @@ describe('keyless Home view', () => {
     (keyless) => {
       const sessions = Array.from({ length: 8 }, (_, n) => ({
         sessionId: `session-${n}`,
-        title: `Conversation ${n} ${'long title '.repeat(30)}`,
+        title: `Conversation ${n} ${'会話'.repeat(30)}`,
         workingDir: `/workspace/${'long directory/'.repeat(30)}`,
         agentSlug: 'chat',
         modelId: 'model',
@@ -47,7 +47,8 @@ describe('keyless Home view', () => {
       );
       const frame = view.lastFrame() ?? '';
       expect(frame).toContain('> Conversation 7');
-      expect(frame).toContain('Enter resume');
+      expect(withoutStyles(frame)).toContain('Enter resume');
+      expect(frame).toContain('\x1b[1mEnter\x1b[22m resume');
       // A session is one row (MVP-11 unit 7: every session the Home lists is this directory's): no directory line is drawn under it.
       expect(frame).not.toContain('long directory');
       expect(frame.split('\n').length).toBeLessThanOrEqual(24);
@@ -78,13 +79,13 @@ describe('keyless Home view', () => {
       />,
     );
     const frame = view.lastFrame() ?? '';
-    expect(frame).toContain('No provider key yet · Enter connect · /providers');
+    expect(frame).toContain('No provider connected | Enter connect');
     // At 80 columns the landing's hint keeps the indicator and gives up the call to connect, which the status row above it says (MVP-11
     // unit 7). The indicator names the most urgent item and counts the others TRULY, the store's total: forty-nine more, all of them loaded.
-    expect(frame).toContain(
-      '[/] commands · ↓ a run cannot be read · +49 more · [Ctrl+C] exit (twice)',
+    expect(withoutStyles(frame)).toContain(
+      '[/] menu | Down a run cannot be read | +49 more | [Ctrl+C] exit (twice)',
     );
-    expect(frame).not.toContain('↓ continue');
+    expect(withoutStyles(frame)).not.toContain('Down continue');
     expect(frame.split('\n').length).toBeLessThanOrEqual(24);
     view.unmount();
   });
@@ -133,7 +134,7 @@ describe('the Home hint bar', () => {
     );
     const frame = view.lastFrame() ?? '';
     view.unmount();
-    return frame;
+    return withoutStyles(frame);
   };
 
   it('asks for the second Ctrl+C while the first is armed', () => {
@@ -143,24 +144,22 @@ describe('the Home hint bar', () => {
   it('names the session picker keys while a session is being continued', () => {
     expect(
       frameOf({ sessions: [session], stripFocus: { kind: 'session', id: 'session-1' } }),
-    ).toContain('↑/↓ select session · Enter resume · type to chat · Esc start page');
+    ).toContain('Up/Down select session | Enter resume | type to chat | Esc start page');
   });
 
   it('says how to send once the person is composing', () => {
     expect(frameOf({ text: 'hello', sessions: [session] })).toContain(
-      'Enter start the chat · [Ctrl+J] newline · ↓ 1 session · [Ctrl+C] exit (twice)',
+      'Enter start the chat | [Ctrl+J] newline | Down 1 session | [Ctrl+C] review draft',
     );
   });
 
   it('offers Continue beside the palette at an empty prompt when there are sessions to continue, and does not when there are none', () => {
     // The landing's indicator (MVP-11 unit 7): the `↓` and what it goes down to, counted.
     expect(frameOf({ sessions: [session] })).toContain(
-      '[/] commands · ↓ 1 session · Tab fill the example · [Ctrl+C] exit (twice)',
+      '[/] commands | Down 1 session | Tab fill the example | [Ctrl+C] exit (twice)',
     );
     // The empty Home also names `Tab`, which fills the prompt's example in (ADR-0146 §1).
-    expect(frameOf({})).toContain(
-      '[/] commands · type a message to chat · Tab fill the example · [Ctrl+C] exit (twice)',
-    );
+    expect(frameOf({})).toContain('[/] commands | Tab fill the example | [Ctrl+D] exit');
   });
 });
 
@@ -176,9 +175,9 @@ describe('the keyless line and the other things Enter does first', () => {
   };
   const IDLE_HOST: RunHostSnapshot = { launching: false, active: undefined, last: undefined };
   const PARKED = [{ runId: 'run-0002', kind: 'approval' as const, gates: 1 }];
-  const LINE = 'No provider key yet · Enter connect · /providers';
+  const LINE = 'No provider connected | Enter connect';
   /** The line while something else owns `Enter`: it promises only the command word, because `Enter` does not connect there. */
-  const LINE_ENTER_TAKEN = 'No provider key yet · /providers connects one';
+  const LINE_ENTER_TAKEN = 'No provider connected | /providers';
   const frameOf = (over: {
     hostedRun?: RunHostSnapshot;
     parkedFocus?: string;
@@ -212,7 +211,7 @@ describe('the keyless line and the other things Enter does first', () => {
     );
     const frame = view.lastFrame() ?? '';
     view.unmount();
-    return frame;
+    return withoutStyles(frame);
   };
 
   it('is shown with nothing else on offer for Enter: the line says Enter connects, and the hint, which names the parked run, gives its own call to connect up first', () => {
@@ -220,13 +219,15 @@ describe('the keyless line and the other things Enter does first', () => {
     expect(frame).toContain(LINE);
     // the parked run is NAMED by the landing's indicator (MVP-11 unit 7); beside it the hint's call to connect gives way first, as it always
     // did beside the indicator: the keyless line above says it
-    expect(frame).toContain('[/] commands · ↓ run run-0002 needs approval · [Ctrl+C] exit (twice)');
+    expect(frame).toContain(
+      '[/] commands | Down run run-0002 needs approval | [Ctrl+C] exit (twice)',
+    );
   });
 
   it('is shown while a live run is in the view, where the hint bar says Enter shows the run first, and so does not promise that Enter connects', () => {
     const frame = frameOf({ hostedRun: RUNNING_HOST });
     expect(frame).toContain(LINE_ENTER_TAKEN);
-    expect(frame).not.toContain('Enter connect ·');
+    expect(frame).not.toContain('Enter connect |');
     expect(frame).toContain('Enter show it');
     expect(frame, 'the idle keyless hint does not claim Enter for the setup here').not.toContain(
       'Enter connect a provider',
@@ -236,20 +237,20 @@ describe('the keyless line and the other things Enter does first', () => {
   it('is shown while a parked run is focused, where the hint bar says Enter opens its gate first, and so does not promise that Enter connects', () => {
     const frame = frameOf({ parkedFocus: 'run-0002' });
     expect(frame).toContain(LINE_ENTER_TAKEN);
-    expect(frame).not.toContain('Enter connect ·');
-    expect(frame).toContain('↑/↓ select · Enter open · type to chat · Esc start page');
+    expect(frame).not.toContain('Enter connect |');
+    expect(frame).toContain('Up/Down select | Enter open | type to chat | Esc start page');
     expect(frame).not.toContain('Enter connect a provider');
   });
 
   it('is shown once the run has ended and the focus has left the row', () => {
     const frame = frameOf({ hostedRun: IDLE_HOST });
     expect(frame).toContain(LINE);
-    expect(frame).toContain('[/] commands · ↓ run run-0002 needs approval');
+    expect(frame).toContain('[/] commands | Down run run-0002 needs approval');
   });
 
   it('is absent with a key', () => {
     const frame = frameOf({ keyless: false });
-    expect(frame).not.toContain('No provider key yet');
+    expect(frame).not.toContain('No provider connected');
     expect(frame).not.toContain('Enter connect a provider');
   });
 });
@@ -280,19 +281,19 @@ describe('the hint bar on a focused parked row', () => {
     );
     const frame = view.lastFrame() ?? '';
     view.unmount();
-    return frame;
+    return withoutStyles(frame);
   };
 
   it('says the gate opens when the focused row has one', () => {
     const bar = frameFor('approval')
       .split('\n')
-      .find((line) => line.includes('↑/↓ select'));
-    expect(bar).toContain('↑/↓ select · Enter open · type to chat · Esc start page');
+      .find((line) => line.includes('Up/Down select'));
+    expect(bar).toContain('Up/Down select | Enter open | type to chat | Esc start page');
   });
 
   it('says what Enter does when the focused row has no gate to decide: it says why', () => {
     const frame = frameFor('none');
-    const bar = frame.split('\n').find((line) => line.includes('↑/↓ select'));
+    const bar = frame.split('\n').find((line) => line.includes('Up/Down select'));
     expect(bar).toContain('Enter say why');
     expect(bar).not.toContain('open the gate');
   });
@@ -332,13 +333,13 @@ describe('the focused parked row at 80 columns', () => {
 
   // MVP-11 unit 7: the row names its kind and the first eight characters of its id, and no key: the hint row names the focused row's `Enter`.
   it.each([
-    ['none', '> || parked, no gate · 0b8f3a52'],
-    ['approval', '> || approval · 0b8f3a52'],
-    ['several', '> || 3 open gates · 0b8f3a52'],
+    ['none', '> || parked, no gate | 0b8f3a52'],
+    ['approval', '> || approval | 0b8f3a52'],
+    ['several', '> || 3 open gates | 0b8f3a52'],
   ] as const)('a %s row with a 36-character id is its kind and its short id: %s', (kind, words) => {
     const line = rowLine(kind, 80);
     expect(line.trim()).toBe(words);
-    expect(line).not.toMatch(/Enter|↑\/↓/u);
+    expect(line).not.toMatch(/Enter|↑\/↓|Up\/Down/u);
     expect(line.length, 'inside the 80 columns').toBeLessThanOrEqual(80);
   });
 
@@ -346,7 +347,7 @@ describe('the focused parked row at 80 columns', () => {
     const line = rowLine('approval', 120);
     expect(line).toContain(UUID.slice(0, 8));
     expect(line).not.toContain(UUID);
-    expect(line).not.toContain('…');
+    expect(line).not.toMatch(/…|\.{3}/u);
   });
 });
 
@@ -374,11 +375,11 @@ describe('the keyless Home hint bar by what the draft is', () => {
     );
     const frame = view.lastFrame() ?? '';
     view.unmount();
-    return frame;
+    return withoutStyles(frame);
   };
 
   it('promises that a message is kept, because Enter opens the setup with it', () => {
-    expect(frameOf('hello')).toContain('Enter connect a provider · your message is kept');
+    expect(frameOf('hello')).toContain('your message is kept');
   });
 
   // `submit` trims the draft before it reads it, so a command line with blanks before its slash runs, and the hint must say so (round 2, U2).
@@ -387,10 +388,10 @@ describe('the keyless Home hint bar by what the draft is', () => {
     (text) => {
       const frame = frameOf(text);
       expect(frame).not.toContain('your message is kept');
-      expect(frame).not.toContain('Enter connect a provider ·');
-      expect(frame).not.toContain('Enter connect ·');
-      expect(frame).toContain('No provider key yet · /providers connects one');
-      expect(frame).toContain('Enter run · [Ctrl+J] newline · [Ctrl+C] exit (twice)');
+      expect(frame).not.toContain('Enter connect a provider |');
+      expect(frame).not.toContain('Enter connect |');
+      expect(frame).toContain('No provider connected | /providers');
+      expect(frame).toContain('Enter run | [Ctrl+J] newline | [Ctrl+C] review draft');
       expect(frame).not.toContain('Enter start the chat');
     },
   );

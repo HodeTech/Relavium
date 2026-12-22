@@ -1,5 +1,6 @@
-import { isUsageCoverageComplete, type UsageCoverage } from '@relavium/shared';
-import { formatUsd } from '../notation.js';
+import type { UsageCoverage } from '@relavium/shared';
+import { AMOUNT_UNAVAILABLE, formatUsdExact } from '../notation.js';
+import { usageQualification } from '../usage-summary.js';
 import { glyph, toneOf, type GlyphTone, type StatusGlyphRole } from './glyphs.js';
 import type { NodeStatus } from './run-view-model.js';
 
@@ -45,43 +46,40 @@ export function statusColor(status: NodeStatus): StatusColor {
 
 /**
  * A known sum qualified by accounting coverage; unknown usage is never a free call. The amount is the one USD notation of
- * [notation.ts](../notation.ts) (`$0.0500`: integer micro-cents, four fractional digits); an amount it cannot show is `unavailable`.
+ * [notation.ts](../notation.ts) (`$0.0500`: integer micro-cents, at least four fractional digits); an amount it cannot show is `unavailable`.
  */
 export function formatReportedCost(
   microcents: number,
   coverage: UsageCoverage | undefined,
   unpricedCalls = 0,
 ): string {
-  const amount = formatUsd(microcents);
-  const notes: string[] = [];
-  if (coverage === undefined || coverage.unverified) notes.push('usage unverified');
-  if (coverage !== undefined && coverage.pendingInvocations > 0)
-    notes.push(`${coverage.pendingInvocations} usage pending`);
-  if (coverage !== undefined && coverage.unknownCalls > 0)
-    notes.push(
-      `usage unknown for ${coverage.unknownCalls} ${coverage.unknownCalls === 1 ? 'call' : 'calls'}`,
-    );
-  if (unpricedCalls > 0)
-    notes.push(`price unknown for ${unpricedCalls} ${unpricedCalls === 1 ? 'call' : 'calls'}`);
-  return notes.length === 0 ? amount : `${amount} known; ${notes.join('; ')}`;
+  return reportedCostParts(microcents, coverage, unpricedCalls).join(' · ');
 }
 
-/** Compact Home cost. Only verified, fully priced zero is free. */
-export function formatCostShort(
+export function reportedCostParts(
   microcents: number,
   coverage: UsageCoverage | undefined,
-  unpricedCalls = 0,
-): string {
-  return microcents === 0 &&
-    coverage !== undefined &&
-    isUsageCoverageComplete(coverage) &&
-    unpricedCalls === 0
-    ? 'free'
-    : formatReportedCost(microcents, coverage, unpricedCalls);
+  unpricedCalls: number,
+): string[] {
+  const amount = formatUsdExact(microcents);
+  const notes = usageQualification(coverage);
+  if (unpricedCalls > 0)
+    notes.push(`price unknown for ${unpricedCalls} ${unpricedCalls === 1 ? 'call' : 'calls'}`);
+  if (amount === AMOUNT_UNAVAILABLE) notes.unshift('Cost unavailable');
+  else if (microcents > 0 || notes.length === 0)
+    notes.unshift('Est. ' + amount + (notes.length === 0 ? '' : ' recorded'));
+  return notes;
 }
 
-/** Format a token-usage pair as `↑in ↓out`. */
-export function formatTokens(tokens: { readonly input: number; readonly output: number }): string {
+/** A numeric estimate alone cannot establish that the account was free. */
+export const formatCostShort = formatReportedCost;
+
+/** Format a token-usage pair as `↑in ↓out` or with words on plain displays. */
+export function formatTokens(
+  tokens: { readonly input: number; readonly output: number },
+  plain = false,
+): string {
+  if (plain) return `${tokens.input} in ${tokens.output} out`;
   return `↑${tokens.input} ↓${tokens.output}`;
 }
 

@@ -1,4 +1,20 @@
--- Test-only reset for historical schema fixtures before replaying migrations 0052 through 0061.
+-- Test-only reset for historical schema fixtures before replaying migrations 0052 through 0064.
+-- Callers replaying 0065 must separately rewind its route_unpriced_grants
+-- column, index and shape triggers, or drop the table for an earlier replay.
+DROP TRIGGER IF EXISTS session_pending_title_fixed;
+DROP TRIGGER session_activity_shared_retention;
+DROP TRIGGER session_activity_paging_key;
+DROP TRIGGER session_activity_identity_guard;
+DROP TRIGGER session_activity_insert_guard;
+DROP INDEX idx_session_activity_scope;
+ALTER TABLE session_activity DROP COLUMN working_dir;
+DROP TABLE removed_session_activity;
+DROP TABLE run_removals;
+DROP TABLE IF EXISTS session_title_usage;
+DROP TABLE IF EXISTS title_activations;
+DROP TRIGGER IF EXISTS session_seed_fixed;
+DROP TABLE IF EXISTS session_names;
+DROP TABLE IF EXISTS chat_removals;
 DROP TABLE IF EXISTS provider_absent_model_restrictions;
 DROP TRIGGER IF EXISTS native_binding_integrity_insert;
 DROP TRIGGER IF EXISTS native_binding_integrity_update;

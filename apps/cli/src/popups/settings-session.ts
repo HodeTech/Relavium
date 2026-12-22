@@ -88,6 +88,7 @@ function modeFacts(
   permissions: SettingsPort['permissions'],
 ): ModeListFacts | undefined {
   const startup = member.startup();
+  // Home checks confinement after opening. A cached answer may predate a change to the startup preferences.
   if (member.scope === 'home')
     return startup === undefined
       ? undefined
@@ -96,10 +97,6 @@ function modeFacts(
           startup,
           autoAccepted: member.autoRisks.accepted(),
           reviewerOn: member.reviewerOn?.(),
-          confinement:
-            permissions?.confinement?.currentProject === undefined
-              ? undefined
-              : permissions.confinement.peek(),
         };
   return {
     surface: 'chat',
@@ -123,11 +120,18 @@ function useInThisChat(
   picked: ChatMode,
 ): boolean {
   if (member.current() === picked) {
-    port.announce(modeChangedNotice(picked), 'mode');
+    port.announce(
+      modeChangedNotice(picked, port.permissions?.confinement?.peek()?.commandIsolation),
+      'mode',
+    );
     return true;
   }
   const applied = member.apply(picked);
-  if (applied && !announcesEffect(picked)) port.announce(modeChangedNotice(picked), 'mode');
+  if (applied && !announcesEffect(picked))
+    port.announce(
+      modeChangedNotice(picked, port.permissions?.confinement?.peek()?.commandIsolation),
+      'mode',
+    );
   return applied;
 }
 
@@ -244,7 +248,11 @@ function openMode(request: SettingsOpenRequest): PopupOpenResult {
       },
     });
     const confinement = port.permissions?.confinement;
-    if (opened.opened && confinement !== undefined && confinement.peek() === undefined) {
+    if (
+      opened.opened &&
+      confinement !== undefined &&
+      (member.scope === 'home' || confinement.currentProject || confinement.peek() === undefined)
+    ) {
       const { context } = opened;
       startPopupWork(
         port.workOwner,

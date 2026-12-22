@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,8 +65,19 @@ describe('reviewed authoring drafts', () => {
   it('offers configured-model examples and recovers a name collision by renaming', () => {
     const configured = {
       ...options,
-      route: () => ({ provider: 'openai' as const, model: 'fixture-model' }),
+      route: () => {
+        const selected = {
+          provider: 'openai' as const,
+          model: 'fixture-model',
+          route: 'default',
+          routeKey: 'private-key',
+        };
+        return { ...selected, deployment: selected };
+      },
     };
+    for (const starter of [makeModelStarterDraft, makeAgentStarterDraft]) {
+      expect(starter(configured).content).not.toMatch(/deployment|routeKey|private-key/u);
+    }
     expect(makeModelStarterDraft(configured).routes).toEqual(['openai / fixture-model']);
     expect(makeAgentStarterDraft(configured)).toMatchObject({
       kind: 'agent',
@@ -120,6 +132,29 @@ describe('reviewed authoring drafts', () => {
     });
     expect(generate.mock.calls[1]?.[0].user).not.toContain('not a workflow');
     expect(existsSync(join(options.cwd, '.relavium'))).toBe(false);
+  });
+  recordingCase('records each rejected generated definition once across correction', async () => {
+    await verifyRecording(['validation_failed', 'validation_failed'], async () => {
+      await expect(
+        generateDraft(
+          'Summarize text',
+          {
+            ...options,
+            route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
+            providers: createProviderResolver({}),
+            generate: () =>
+              Promise.resolve({
+                kind: 'completed',
+                stopReason: 'stop',
+                text: 'PRIVATE_NOT_A_WORKFLOW',
+                content: [],
+                usage: { input: 1, output: 1 },
+              }),
+          },
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow('two attempts');
+    });
   });
   it('refuses a credential-shaped description before any provider call', async () => {
     const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>();

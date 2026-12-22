@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { McpAuthorityDatabaseError } from '@relavium/db';
 
 import { StdioResolutionError } from '../engine/mcp-consent.js';
@@ -43,6 +44,7 @@ export function prepareMcpReplacement(target: AttachmentTarget) {
     prior?.state === 'approved' && prior.payload.networkPurpose
       ? networkAutoPermission(context, name, scope)
       : undefined;
+  const previous = prior?.state === 'approved' ? prior.payload.tools : [];
   const lines = version
     ? [
         'Replace any previous selection in this scope.',
@@ -51,6 +53,7 @@ export function prepareMcpReplacement(target: AttachmentTarget) {
     : [];
   return {
     version,
+    previous,
     lines,
     assertCurrent() {
       if (auto && networkAutoPermission(context, name, scope).version !== auto.version)
@@ -80,7 +83,7 @@ export async function prepareMcpAttachmentReview(
       ? profiles && prepareNetworkAttachmentTarget(context, row, scope, profiles, purpose)
       : await prepareMcpAttachmentTarget(context, row, scope).catch((error: unknown) => {
           if (error instanceof StdioResolutionError)
-            throw new McpAuthorityDatabaseError('conflict');
+            throw classified('mcp_failed', new McpAuthorityDatabaseError('conflict'));
           throw error;
         });
   if (target === undefined) throw new McpAuthorityDatabaseError('conflict');
@@ -118,6 +121,31 @@ export async function prepareMcpAttachmentReview(
       ...replacement.lines,
     ],
     summary: (id: string) => summaries.get(id),
+    previousIds: replacement.previous.map((tool) => tool.id),
+    selectionLines(selected: readonly string[]) {
+      const chosen = new Set(selected);
+      const existing = new Map(replacement.previous.map((tool) => [tool.id, tool]));
+      const lines = discovered
+        .filter((tool) => chosen.has(tool.id))
+        .map((tool) => {
+          const old = existing.get(tool.id);
+          const resolveAction = () => {
+            if (!old) return 'Add';
+            if (old.name === tool.name && old.schema === tool.schema) return 'Keep';
+            return 'Replace changed tool';
+          };
+          const action = resolveAction();
+          return action + ' · ' + exactMcpReviewValue(tool.name) + ' · ' + tool.id;
+        });
+      return [
+        ...lines,
+        ...replacement.previous
+          .filter((tool) => !chosen.has(tool.id))
+          .map((tool) => 'Remove · ' + exactMcpReviewValue(tool.name) + ' · ' + tool.id),
+        ...(omitted ? ['Unavailable or outside scope · ' + omitted] : []),
+        'Saving does not expand a running chat. Refresh tools when idle.',
+      ];
+    },
     omitted: () => omitted,
     async discover(signal: AbortSignal): Promise<readonly string[]> {
       discovered = [];

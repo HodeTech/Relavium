@@ -212,22 +212,42 @@ describe('a select card with more options than the terminal holds (LAUNCH-4)', (
     }
   });
 
+  it('reserves both rows of a plain guarded legend and pages by the displayed window', async () => {
+    const options = workflows(60).map((option, index) =>
+      index === 0 ? { ...option, guarded: true as const } : option,
+    );
+    const o = await open(options, undefined, { escape: 'back' });
+    try {
+      expect(o.lines().length).toBeLessThanOrEqual(23);
+      expect(o.lines().at(-2)).toBe(
+        'Up/Down select | PgUp/PgDn page | Enter choose (wait) | Esc back |',
+      );
+      expect(o.lines().at(-1)).toBe('[Ctrl+C] close');
+      await o.press(PGDN, 18);
+      expect(cursorRows(o)[0]).toContain('wf-18');
+      await o.press(PGUP, 0);
+      expect(cursorRows(o)[0]).toContain('wf-00');
+    } finally {
+      await close(o);
+    }
+  });
+
   it('draws a 3-workflow list exactly as before: every row, no marker, no page key in the legend, and the page keys do nothing', async () => {
     const o = await open(workflows(3));
     try {
       expect(o.lines().map((line) => line.trimEnd())).toEqual([
         'Run which workflow?',
-        '> wf-00 — .relavium/workflows/wf-00.yaml',
-        '  wf-01 — .relavium/workflows/wf-01.yaml',
-        '  wf-02 — .relavium/workflows/wf-02.yaml',
-        '↑/↓ select · Enter choose · Esc close',
+        '> wf-00 - .relavium/workflows/wf-00.yaml',
+        '  wf-01 - .relavium/workflows/wf-01.yaml',
+        '  wf-02 - .relavium/workflows/wf-02.yaml',
+        'Up/Down select | Enter choose | Esc close',
       ]);
       o.h.stdin.write(PGDN);
       await settleFrames(8);
       expect(o.ui.getSnapshot().selected).toBe(0);
       await o.press(DOWN, 1);
       expect(o.lines().map((line) => line.trimEnd())).toContain(
-        '> wf-01 — .relavium/workflows/wf-01.yaml',
+        '> wf-01 - .relavium/workflows/wf-01.yaml',
       );
     } finally {
       await close(o);
@@ -239,7 +259,7 @@ describe('a select card with more options than the terminal holds (LAUNCH-4)', (
     try {
       expect(tall.frame()).not.toContain('more');
       expect(tall.frame()).toContain('wf-29');
-      expect(tall.frame()).toContain('↑/↓ select · Enter choose · Esc close');
+      expect(tall.frame()).toContain('Up/Down select | Enter choose | Esc close');
     } finally {
       await close(tall);
     }
@@ -288,7 +308,7 @@ describe('a select card with more options than the terminal holds (LAUNCH-4)', (
       expect(o.frame()).not.toContain('does not fit');
       expect(o.frame()).toContain('Not offered, the file is not valid');
       expect(o.frame()).toMatch(/^\s*v \d+ more$/mu);
-      expect(o.frame()).toContain('PgUp/PgDn page · Enter choose · Esc back · [Ctrl+C] close');
+      expect(o.frame()).toContain('PgUp/PgDn page | Enter choose | Esc back | [Ctrl+C] close');
       expect(o.visible()).toBe(true);
       await o.press(PGDN, 15);
       expect(cursorRows(o)).toHaveLength(1);
@@ -317,8 +337,8 @@ describe('a select card with more options than the terminal holds (LAUNCH-4)', (
   it('keeps the minimum terminal: below 80x24 the card is not drawn and no key reaches the list', async () => {
     const o = await open(workflows(60), { cols: 80, rows: 10 });
     try {
-      await waitFor(() => o.frame().includes('Terminal too small'));
-      expect(o.frame()).toContain('Terminal too small');
+      await waitFor(() => o.frame().includes('Enlarge to 80x24'));
+      expect(o.frame()).toContain('Enlarge to 80x24');
       expect(o.frame()).not.toContain('wf-00');
       o.h.stdin.write(DOWN);
       o.h.stdin.write(PGDN);

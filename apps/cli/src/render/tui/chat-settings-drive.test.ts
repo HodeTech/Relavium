@@ -28,6 +28,7 @@ describe('driveInk wires the settings popups and the announcer', () => {
     const output = new OwnedTtyOutput();
     const stderr = new OwnedTtyOutput();
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const popupClosed = vi.spyOn(store, 'noteQueueOverlayEscape');
     const bus = new RunEventBus({ now: () => new Date(0).toISOString() });
     const handle = createSessionHandle(
       bus,
@@ -139,6 +140,10 @@ describe('driveInk wires the settings popups and the announcer', () => {
       // What the session announces is drawn on the chat's own hint row (the chat's channel), not written into the transcript.
       bound.at(-1)?.('Reasoning effort: high · applies to the next message');
       input.push('\u001b'); // Esc closes the popup; the notification is on the hint row
+      // The announcement can paint under the popup while Ink is still
+      // deciding whether Esc is a standalone key or a Meta prefix. Wait
+      // for the actual close before feeding the first character of /exit.
+      await vi.waitFor(() => expect(popupClosed).toHaveBeenCalledOnce());
       await vi.waitFor(() =>
         expect(output.frames.join('')).toContain(
           'Reasoning effort: high · applies to the next message',

@@ -1,9 +1,15 @@
-import { Box } from 'ink';
-import { Text } from './text.js';
+import { ROLE_COLOUR } from './display-colours.js';
+import { Box, useApp, useStdout, type DOMElement } from 'ink';
+import { useRef, useLayoutEffect } from 'react';
+import { fitsTerminalBounds } from './measured-frame-acknowledgement.js';
+import { needsPaletteFrame, showPaletteRow } from './palette-frame.js';
+import { Text, usePlainGlyphs } from './text.js';
 import type { ReactElement } from 'react';
 
 import { sanitizeInline } from '../sanitize.js';
-import { exitKey, legend } from './legend.js';
+import { DecisionLegend } from './decision-legend.js';
+import { exitRow } from './legend-row.js';
+import { exitKey, type LegendRender } from './legend.js';
 import { paletteEntryName, type PaletteEntry } from './palette-entries.js';
 import type { PaletteList, PaletteState } from './palette-reducer.js';
 import { withGlyphForm } from './glyphs.js';
@@ -55,31 +61,24 @@ export interface PaletteViewProps {
 const UNAVAILABLE_PREFIX = 'unavailable · ';
 
 /** What the legend says (ADR-0145 §3): `Esc` closes the palette and nothing changes (the draft stays as it was). */
-const LEGEND = legend(
-  [
-    { keys: '↑/↓', verb: 'select' },
-    { keys: 'Enter', verb: 'run' },
-  ],
-  exitKey.close(),
-);
-
-/** What the legend says when nothing matches: there is no entry to select or run, so only the key that closes is named. */
-const NO_MATCH_LEGEND = legend([], exitKey.close());
-const SKILL_LEGEND = legend(
-  [
-    { keys: '↑/↓', verb: 'select' },
-    { keys: 'Enter', verb: 'insert' },
-  ],
-  exitKey.close(),
-);
-
-/**
- * The palette's legend: what a chat draws on its hint row while the palette is open (the Home's palette draws the same words on its own legend
- * line). One function, so the two layouts cannot say different things.
- */
-export function paletteLegend(list: Pick<PaletteList, 'rows'>, index = -1): string {
-  if (list.rows.length === 0) return NO_MATCH_LEGEND;
-  return list.rows[index]?.skill === undefined ? LEGEND : SKILL_LEGEND;
+export function paletteLegend(list: Pick<PaletteList, 'rows'>, index = -1, plain = false): string {
+  return paletteLegendRow(list, index, plain).text;
+}
+export function paletteLegendRow(
+  list: Pick<PaletteList, 'rows'>,
+  index: number,
+  plain: boolean,
+): LegendRender {
+  if (list.rows.length === 0) return exitRow([], exitKey.close(), plain);
+  const verb = list.rows[index]?.skill === undefined ? 'run' : 'insert';
+  return exitRow(
+    [
+      { keys: '↑/↓', verb: 'select' },
+      { keys: 'Enter', verb },
+    ],
+    exitKey.close(),
+    plain,
+  );
 }
 
 /**
@@ -117,22 +116,29 @@ function EntryRow(
   props: Readonly<{ entry: PaletteEntry; selected: boolean; color: boolean; nameColumn: number }>,
 ): ReactElement {
   const { entry, selected, color } = props;
-  const words = entry.enabled
-    ? sanitizeInline(entry.description)
-    : `${UNAVAILABLE_PREFIX}${sanitizeInline(entry.reason ?? '')}`;
+  const plain = usePlainGlyphs(color);
+  const entryDescription = () => {
+    if (entry.enabled) return sanitizeInline(entry.description);
+    return `${plain ? 'unavailable | ' : UNAVAILABLE_PREFIX}${sanitizeInline(entry.reason ?? '')}`;
+  };
+  const words = entryDescription();
   // the same cut as every other free text of the chat's chrome: the start kept, the host's one `…`, a wide character never split
   const fullName = nameLabel(entry);
   const expanded =
     selected && entry.skill !== undefined && displayWidth(fullName) > props.nameColumn;
-  const name = expanded ? fullName : keepStart(fullName, props.nameColumn);
+  const name = expanded
+    ? fullName
+    : withGlyphForm(plain, () => keepStart(fullName, props.nameColumn));
   const padding = ' '.repeat(Math.max(0, props.nameColumn - displayWidth(name)));
+  const entryStyle = () => {
+    if (selected) return colorProps(color, ROLE_COLOUR.accent);
+    if (entry.enabled) return {};
+    return dimProps(color);
+  };
   return (
-    <Text
-      {...(selected ? colorProps(color, 'cyan') : entry.enabled ? {} : dimProps(color))}
-      wrap="truncate-end"
-    >
+    <Text {...entryStyle()} wrap="truncate-end">
       <SelectableText selected={selected}>
-        {`${selectionMarker(selected, color)} ${name}${padding}  `}
+        {`${selectionMarker(selected, !plain)} ${name}${padding}  `}
       </SelectableText>
       <Text {...dimProps(color)}>
         {/* the dimmed words of the selected row are inverse with it but not bold: the two contradict, and both close with ESC[22m */}
@@ -144,6 +150,7 @@ function EntryRow(
 
 export function PaletteView(props: Readonly<PaletteViewProps>): ReactElement {
   const { list, state, color } = props;
+  const plain = usePlainGlyphs(color);
   const rows = list.rows;
   const query = (
     <Text key="query" {...dimProps(color)} wrap="truncate-end">
@@ -153,12 +160,10 @@ export function PaletteView(props: Readonly<PaletteViewProps>): ReactElement {
     </Text>
   );
   const legendLine = (
-    <Text key="legend" {...dimProps(color)} wrap="truncate-end">
-      {paletteLegend(list, state.index)}
-    </Text>
+    <DecisionLegend key="legend" color={color} row={paletteLegendRow(list, state.index, plain)} />
   );
   // The lines the window draws, once: the name column is the widest name among the entries IN it.
-  const lines = withGlyphForm(!color, () =>
+  const lines = withGlyphForm(plain, () =>
     paletteLines(
       rows.length,
       state.index,
@@ -167,6 +172,39 @@ export function PaletteView(props: Readonly<PaletteViewProps>): ReactElement {
       list.layout,
     ),
   );
+  const app = useApp();
+  const node = useRef<DOMElement>(null);
+  const { stdout } = useStdout();
+  const cols = stdout.columns;
+  const height = stdout.rows;
+  const selected =
+    needsPaletteFrame(state, list) &&
+    lines.some((line) => line.kind === 'entry' && line.index === state.index);
+  useLayoutEffect(() => {
+    if (!selected) return;
+    let current = true;
+    let release: (() => void) | undefined;
+    // Ignore a late flush after movement or unmount. A failed flush cannot
+    // establish visibility, so leave typed commands and Escape available.
+    void app.waitUntilRenderFlush().then(
+      () => {
+        if (!current) return;
+        const box = node.current;
+        const fits = () =>
+          box !== null &&
+          node.current === box &&
+          cols === stdout.columns &&
+          height === stdout.rows &&
+          fitsTerminalBounds(box, { cols: cols ?? 80, rows: height ?? 24 });
+        if (fits()) release = showPaletteRow(state, list, fits);
+      },
+      () => undefined,
+    );
+    return () => {
+      current = false;
+      release?.();
+    };
+  }, [app, list, state, selected, props.columns, props.maxRows, cols, height, stdout]);
   const nameColumn = nameColumnOf(
     lines.flatMap((line) => {
       const entry = line.kind === 'entry' ? rows[line.index] : undefined;
@@ -204,13 +242,13 @@ export function PaletteView(props: Readonly<PaletteViewProps>): ReactElement {
   // `bare` list is the same body, in the order of its layout, under its prompt.
   if (list.layout === 'up' || props.bare === true) {
     return (
-      <Box flexDirection="column" flexShrink={0}>
+      <Box ref={node} flexDirection="column" flexShrink={0}>
         {body}
       </Box>
     );
   }
   return (
-    <Box flexDirection="column" flexShrink={0} marginTop={1}>
+    <Box ref={node} flexDirection="column" flexShrink={0} marginTop={1}>
       {[query, body, legendLine]}
     </Box>
   );

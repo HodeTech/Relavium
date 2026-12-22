@@ -22,6 +22,7 @@
  */
 
 import type { Key } from 'ink';
+import type { ChatKey } from './chat-input.js';
 
 import {
   createOpeningGuard,
@@ -68,7 +69,58 @@ export function firstBoundary(input: string): number {
   return boundary;
 }
 
-/** `Esc`, any meta chord, or `Ctrl+C`: the keys that leave a prompt. */
+// Ordinary Meta shortcuts in a value field do not cancel the form.
+// Genuine Escape and raw cancellation bytes retain their existing priority.
+export function ignoredFieldChord(
+  snapshot: NativePromptSnapshot,
+  input: string,
+  key: Key,
+): boolean {
+  return (snapshot.kind === 'password' || snapshot.kind === 'text') && isFieldShortcut(input, key);
+}
+
+function isFieldShortcut(input: string, key: ChatKey): boolean {
+  return (
+    // Ink strips the first ESC of a coalesced cancel. A multi-character
+    // suffix is not an ordinary Meta shortcut and must still dismiss.
+    (key.meta === true || key.hyper === true || key.super === true) &&
+    (!key.meta ||
+      input.length === 0 ||
+      String.fromCodePoint(input.codePointAt(0) ?? 0) === input) &&
+    !key.escape &&
+    !input.includes('\x1b') &&
+    !input.includes('\x03')
+  );
+}
+
+/**
+ * Ink can split Escape followed by text into a Meta key and more text
+ * in the same dispatch. Keep only the current field identity until the
+ * microtask boundary. A bracketed paste takes its own path.
+ */
+export function createFieldCancel() {
+  let previous: object | undefined;
+  return (field: object | undefined, input?: string, key?: ChatKey): boolean => {
+    const preceding = previous;
+    previous = undefined;
+    if (!field || !input || !key || key.escape) return false;
+    if (key.meta && isFieldShortcut(input, key)) {
+      previous = field;
+      queueMicrotask(() => {
+        previous = undefined;
+      });
+      return false;
+    }
+    return (
+      key.meta === true ||
+      input.includes('\x1b') ||
+      input.includes('\x03') ||
+      (preceding === field && !key.ctrl && !key.return && !key.escape)
+    );
+  };
+}
+
+/** Escape, a meta chord outside an editor, or Ctrl+C. */
 export function cancelsPrompt(input: string, key: Key): boolean {
   return key.escape || key.meta || (key.ctrl && input.toLowerCase() === 'c');
 }
@@ -106,6 +158,7 @@ export function nativeOpeningKey(
   input: string,
   key: Key,
 ): OpeningKey {
+  if (ignoredFieldChord(snapshot, input, key)) return 'type';
   const boundary = firstBoundary(input);
   const marker = boundary >= 0 ? input[boundary] : undefined;
   if (marker === '\x1b' || marker === '\x03' || cancelsPrompt(input, key)) return 'leave';

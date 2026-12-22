@@ -10,6 +10,7 @@ import './force-color.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { nextMode } from '../../chat/chat-mode.js';
+import { operatorSettingsPortFor } from './surface-matrix/settings-fixture.js';
 import { CHAT_KEYS, type ChatKeyPress } from './chat-keys.js';
 import { CHAT_HEADER_ROWS } from './chat-layout.js';
 import { chatGrid } from './chat-grid.js';
@@ -119,6 +120,64 @@ describe.each(['home', 'standalone'] as const)('%s claimed Enter', (host) => {
       mounted.unmount();
     }
   });
+
+  it.each(['alt', 'inline'] as const)(
+    'fits a live answer above a variable file picker in %s',
+    async (renderer) => {
+      const variant = { renderer, color: false, size: { cols: 80, rows: 24 } } as const;
+      const reader = {
+        ...MENTION_READER,
+        list: () =>
+          Promise.resolve(
+            Array.from({ length: 8 }, (_, i) => ({
+              name: 'entry' + i + '.md',
+              path: 'entry' + i + '.md',
+              type: 'file' as const,
+            })),
+          ),
+      };
+      const m =
+        host === 'home'
+          ? await mountHostedChat(variant, { hosted: { session: { mentionReader: reader } } })
+          : mountStandaloneChat(variant, { standalone: { mentionReader: reader } });
+      try {
+        await m.settle();
+        const event = { sessionId: 'matrix-session', timestamp: '2026-11-24T00:00:00.000Z' };
+        m.store.apply({ ...event, type: 'session:turn_started', sequenceNumber: 1 });
+        m.store.apply({
+          ...event,
+          type: 'agent:token',
+          sequenceNumber: 2,
+          nodeId: 'relavium-chat',
+          model: 'fixture',
+          token: Array.from({ length: 20 }, (_, i) => 'stream row ' + i).join('\n'),
+        });
+        m.store.tick();
+        expect(await m.until(() => m.text().includes('stream row 19'))).toBe(true);
+        m.key('@');
+        expect(await m.until(() => m.text().includes('entry7.md'))).toBe(true);
+        for (const count of [8, 1]) {
+          if (count === 1) {
+            m.key('7');
+            expect(await m.until(() => !m.text().includes('entry0.md'))).toBe(true);
+          }
+          await m.settle();
+          const frame = m.frame().slice(m.staticRows());
+          expect(frame.length, frame.join('\n')).toBeLessThanOrEqual(23);
+          const text = frame.join('\n');
+          expect(text).toContain('stream row 19');
+          expect(text).toContain('entry7.md');
+          expect(text).toContain('Esc');
+        }
+        m.key('\r');
+        await m.settle();
+        expect(m.submitted).toEqual([]);
+        expect(m.text()).toContain('entry7.md');
+      } finally {
+        m.unmount();
+      }
+    },
+  );
 
   it.each(['release', 'picker'] as const)(
     'does not repeat from %s into a later question',
@@ -248,6 +307,286 @@ async function mount(
 
 const ALT: Variant = { renderer: 'alt', color: false, size: { cols: 100, rows: 30 } };
 
+it.each(['standalone-chat', 'chat'] as const)(
+  'pins a pending approval while paging in %s',
+  async (host) => {
+    const { m, onAbort } = await mount(host, ALT, LONG);
+    try {
+      expect(await m.until(() => m.text().includes('answer 39'))).toBe(true);
+      m.store.apply({
+        type: 'session:turn_started',
+        sessionId: 'matrix-session',
+        sequenceNumber: 1,
+        timestamp: '2026-12-17T00:00:00.000Z',
+      });
+      const decision = m.store.requestApproval(
+        {
+          toolId: 'write_file',
+          action: 'fs_write',
+          preview: { path: 'notes.md' },
+          unredactedPreview: { path: 'notes.md' },
+        },
+        false,
+      );
+      expect(await m.until(() => m.text().includes('Ctrl+Y'))).toBe(true);
+      const target = m.store.getSnapshot().approval;
+      expect(target).toBeDefined();
+      expect(m.text()).toContain('answer 39');
+      // Column three is inside the speaker margin, left of the text.
+      m.key('\u001b[<64;3;5M');
+      expect(await m.until(() => m.text().includes('Reading earlier messages'))).toBe(true);
+      expect(m.store.getSnapshot().approval).toBe(target);
+      pressAll(m, 'wheel', 1);
+      expect(await m.until(() => m.text().includes('answer 39'))).toBe(true);
+      for (let i = 0; i < 12; i++) {
+        pressAll(m, 'scroll', 0);
+        await m.settle();
+      }
+      expect(m.text()).toContain('question 0 ');
+      expect(m.text()).not.toContain('answer 39');
+      expect(m.text()).toContain('Reading earlier messages');
+      expect(m.text()).toContain('End to latest');
+      expect(m.text()).toContain('Ctrl+Y');
+      expect(m.store.getSnapshot().approval).toBe(target);
+      expect(m.submitted).toEqual([]);
+      expect(onAbort).not.toHaveBeenCalled();
+      m.key('\x03');
+      await expect(decision).resolves.toEqual({ outcome: 'reject' });
+      expect(await m.until(() => m.text().includes('answer 39'))).toBe(true);
+      expect(m.text()).toContain('answer 39');
+    } finally {
+      m.unmount();
+    }
+  },
+);
+
+describe.each(['standalone-chat', 'chat'] as const)('%s decision keyboard ownership', (host) => {
+  it.each(['prose', 'table', 'code', 'quote', 'literal'])(
+    'holds the same words in a long %s answer through consecutive reflows',
+    async (kind) => {
+      const table = kind === 'table';
+      const variant = { ...ALT, color: kind !== 'prose' };
+      const source = Array.from(
+        { length: 900 },
+        (_, i) => String(i).padStart(4, '0') + 'abcde' + 'x'.repeat(61),
+      );
+      const text =
+        kind === 'code'
+          ? ['~~~', ...source, '~~~'].join('\n')
+          : kind === 'quote'
+            ? '> ' + source.join(' ')
+            : kind === 'literal'
+              ? '|' +
+                ('ColumnName'.repeat(3) + '|').repeat(3) +
+                '\n|---|---|---|\n' +
+                Array.from(
+                  { length: 100 },
+                  (_, i) => '|' + String(i).padStart(3, '0') + '|a|b|',
+                ).join('\n')
+              : table
+                ? '| Index | First | Second | Third |\n|---|---|---|---|\n' +
+                  Array.from(
+                    { length: 100 },
+                    (_, i) =>
+                      '| ' +
+                      i +
+                      ' | ' +
+                      (String(i).padStart(3, '0') + 'x'.repeat(15) + ' | ').repeat(3),
+                  ).join('\n')
+                : Array.from(
+                    { length: 6040 },
+                    (_, i) => String(i).padStart(4, '0') + 'abcde'.repeat((i % 3) + 1),
+                  ).join(' ');
+      const seed: SessionViewSeed = { transcript: [{ role: 'assistant', text }] };
+      let size = ALT.size;
+      let resized = () => {};
+      const m =
+        host === 'chat'
+          ? await mountHostedChat(variant, {
+              seed,
+              hosted: {
+                home: {
+                  getSize: () => size,
+                  subscribeResize: (notify) => {
+                    resized = notify;
+                    return () => {
+                      resized = () => {};
+                    };
+                  },
+                },
+              },
+            })
+          : mountStandaloneChat(variant, { seed });
+      const stop = new AbortController();
+      const first = () =>
+        (table ? /\d{3}xxxxx/u : kind === 'literal' ? /\b0\d{2}\b/u : /\d{4}abcde/u).exec(
+          m.text(),
+        )?.[0];
+      try {
+        expect(
+          await m.until(() =>
+            m
+              .text()
+              .includes(
+                table
+                  ? '099xxxxx'
+                  : kind === 'literal'
+                    ? '099'
+                    : kind === 'prose'
+                      ? '6039abcde'
+                      : '0899abcde',
+              ),
+          ),
+        ).toBe(true);
+        void m.store
+          .requestApproval(
+            { toolId: 'write_file', action: 'fs_write', preview: { path: 'notes.md' } },
+            false,
+            stop.signal,
+          )
+          .catch(() => undefined);
+        expect(await m.until(() => m.text().includes('Ctrl+Y'))).toBe(true);
+        pressAll(m, 'scroll', 0);
+        await m.settle();
+        const word = first();
+        if (!word) throw new Error('expected a numbered word');
+        for (const cols of [86, 80, 91, 100]) {
+          size = { cols, rows: 30 };
+          m.resize(cols, size.rows);
+          resized();
+          await m.settle();
+          expect(m.text()).toContain(word);
+        }
+        expect(first()).toBe(word);
+      } finally {
+        stop.abort();
+        m.unmount();
+      }
+    },
+  );
+
+  it('preserves the top turn over reflow, inspection and new messages', async () => {
+    const seed: SessionViewSeed = {
+      transcript: Array.from({ length: 40 }, (_, turn) => [
+        { role: 'user' as const, text: `question ${turn} ` + 'x'.repeat(63) },
+        { role: 'assistant' as const, text: `answer ${turn}` },
+      ]).flat(),
+    };
+    let size = ALT.size;
+    let resized = () => {};
+    const m =
+      host === 'chat'
+        ? await mountHostedChat(ALT, {
+            seed,
+            hosted: {
+              home: {
+                getSize: () => size,
+                subscribeResize: (notify) => {
+                  resized = notify;
+                  return () => {
+                    resized = () => {};
+                  };
+                },
+              },
+            },
+          })
+        : mountStandaloneChat(ALT, { seed });
+    const first = () => /question (\d+) /u.exec(m.frame().slice(CHAT_HEADER_ROWS).join('\n'))?.[1];
+    const stop = new AbortController();
+    try {
+      expect(await m.until(() => m.text().includes('answer 39'))).toBe(true);
+      pressAll(m, 'scroll', 0);
+      await m.settle();
+      void m.store
+        .requestApproval(
+          { toolId: 'write_file', action: 'fs_write', preview: { path: 'notes.md' } },
+          false,
+          stop.signal,
+          {
+            callId: 'pinned-approval',
+            preview: { kind: 'operation', target: 'notes.md', fields: [] },
+          },
+        )
+        .catch(() => undefined);
+      expect(await m.until(() => m.text().includes('Ctrl+Y'))).toBe(true);
+      pressAll(m, 'scroll', 0);
+      await m.settle();
+      const turn = first();
+      expect(turn).toBeDefined();
+      expect(turn).not.toBe('0');
+      size = { cols: 80, rows: 30 };
+      m.resize(size.cols, size.rows);
+      resized();
+      await m.settle();
+      expect(first()).toBe(turn);
+      const active = m.store.getSnapshot().approval;
+      m.key('v');
+      expect(await m.until(() => m.store.getSnapshot().review?.screen === 'full')).toBe(true);
+      m.key('b');
+      expect(await m.until(() => m.store.getSnapshot().review?.screen === 'card')).toBe(true);
+      expect(await m.until(() => first() === turn)).toBe(true);
+      expect(m.store.getSnapshot().approval).toBe(active);
+      m.store.appendUser('late message');
+      expect(await m.until(() => m.text().includes('New messages below'))).toBe(true);
+      expect(first()).toBe(turn);
+      stop.abort();
+      await m.settle();
+      expect(first()).toBe(turn);
+      expect(m.text()).toContain('New messages below');
+    } finally {
+      stop.abort();
+      m.unmount();
+    }
+  });
+
+  it.each(['question', 'checkpoint'] as const)(
+    'pages behind a %s without answering',
+    async (kind) => {
+      const { m, onAbort } = await mount(host, ALT, LONG);
+      const stop = new AbortController();
+      try {
+        expect(await m.until(() => m.text().includes('answer 39'))).toBe(true);
+        const answer =
+          kind === 'checkpoint'
+            ? m.store.requestCheckpoint({ rounds: 8, interval: 8 }, stop.signal)
+            : m.store.requestQuestion(
+                {
+                  questions: [
+                    {
+                      header: 'Pick',
+                      question: 'Continue?',
+                      multiSelect: false,
+                      options: [
+                        { label: 'One', description: 'First' },
+                        { label: 'Two', description: 'Second' },
+                      ],
+                    },
+                  ],
+                },
+                stop.signal,
+              );
+        const settled = vi.fn();
+        void answer.then(settled, settled);
+        await m.settle();
+        const pending = m.store.getSnapshot()[kind];
+        expect(pending).toBeDefined();
+        pressAll(m, 'scroll', 0);
+        expect(await m.until(() => m.text().includes('Reading earlier messages'))).toBe(true);
+        expect(m.text()).not.toContain('answer 39');
+        expect(m.store.getSnapshot()[kind]).toBe(pending);
+        pressAll(m, 'scroll', 1);
+        expect(await m.until(() => m.text().includes('answer 39'))).toBe(true);
+        expect(settled).not.toHaveBeenCalled();
+        expect(onAbort).not.toHaveBeenCalled();
+        expect(m.submitted).toEqual([]);
+      } finally {
+        stop.abort();
+        m.unmount();
+      }
+    },
+  );
+});
+
 describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host) => {
   const event = { sessionId: 'matrix-session', timestamp: '2026-12-02T00:00:00.000Z' };
   const startTurn = (m: ChatMount, sequenceNumber: number) =>
@@ -286,7 +625,9 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
         queueDraft(m.store, 'added during preparation', [], true);
         await vi.waitFor(() => {
           const text = m.text();
-          expect(text).toContain('2 preparing to send · 1 waiting');
+          expect(text).toContain(
+            variant.color ? '2 preparing to send · 1 waiting' : '2 preparing to send | 1 waiting',
+          );
           expect(text).toContain('first pending');
           expect(text).toContain('added during preparation');
           expect(text).toContain('Esc pauses the queue');
@@ -335,7 +676,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
           const text = m.text();
           expect(text).toContain('Turn limit 50 reached');
           if (!proactive) expect(text).toContain('Session turn limit reached (limit 50)');
-          expect(text).toContain('↑ take back');
+          expect(text).toContain('Up take back');
           expect(text).not.toContain('Enter send waiting');
         });
         m.key('\r');
@@ -390,7 +731,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
           expect(m.text()).toContain('@README.md');
           expect(m.text()).toContain('2 messages waiting');
           expect(m.text()).toContain('Esc stop & continue');
-          expect(m.text()).toContain('[Ctrl+C] pause');
+          expect(m.text()).toContain('[Ctrl+C] stop, pause & arm');
           expect(m.text()).not.toMatch(/1\s+first follow-up/u);
         });
         m.key(stop);
@@ -441,6 +782,24 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
       }
     },
   );
+
+  it('withholds automatic naming while a draft remains across a queued turn', async () => {
+    const { m } = await mount(host, ALT);
+    try {
+      await vi.waitFor(() => expect(m.store.titleInputIdle?.()).toBe(true));
+      startTurn(m, 10);
+      await m.typeLine('Fix CI');
+      m.key('third unsent draft');
+      await vi.waitFor(() => expect(m.text()).toContain('third unsent draft'));
+      finishTurn(m, 11, 'stop');
+      await vi.waitFor(() => expect(m.submitted).toEqual(['Fix CI']));
+      expect(m.store.getSnapshot().queue.items).toHaveLength(0);
+      expect(m.store.titleInputIdle?.()).toBe(false);
+      expect(m.text()).toContain('third unsent draft');
+    } finally {
+      m.unmount();
+    }
+  });
 
   it.each(['normal completion', 'manual resume'] as const)(
     'sends one waiting turn on %s',
@@ -530,7 +889,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
         m.key(kind === 'prefix' ? '\x18' : '\x18q');
         await vi.waitFor(() =>
           expect(m.text()).toContain(
-            kind === 'prefix' ? '[q] Queue · Esc back' : '[d] Remove message',
+            kind === 'prefix' ? '[q] Queue | Esc back' : '[d] Remove message',
           ),
         );
         const head = m.store.getSnapshot().queue.items[0];
@@ -845,6 +1204,98 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       m.unmount();
     }
   },
+  preferences: async (host) => {
+    const operator = operatorSettingsPortFor();
+    const settings = { operator, announce: () => {} };
+    const m =
+      host === 'chat'
+        ? await mountHostedChat(ALT, { settings: { ...settings, surface: 'home-chat' } })
+        : mountStandaloneChat(ALT, { settings: { ...settings, surface: 'standalone-chat' } });
+    try {
+      await m.settle();
+      queueDraft(m.store, 'still waiting', [], true);
+      m.store.updateQueue(pauseQueue);
+      const previous = m.store.getSnapshot().queue;
+      m.key('draft');
+      await m.settle();
+      pressAll(m, 'preferences');
+      await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('operator-settings'));
+      m.key('\u001b');
+      await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBeUndefined());
+      await vi.waitFor(() => expect(m.text()).toContain('draft'));
+      expect(m.store.getSnapshot().queue).toBe(previous);
+      expect(m.submitted).toEqual([]);
+    } finally {
+      m.unmount();
+    }
+  },
+  rename: async (host) => {
+    for (const waiting of [true, false]) {
+      let size = { cols: 80, rows: 24 };
+      const variant = { ...ALT, size };
+      let resized = () => {};
+      const m =
+        host === 'chat'
+          ? await mountHostedChat(variant, {
+              hosted: {
+                home: {
+                  getSize: () => size,
+                  subscribeResize: (notify) => {
+                    resized = notify;
+                    return () => {
+                      resized = () => {};
+                    };
+                  },
+                },
+              },
+            })
+          : mountStandaloneChat(variant, {});
+      await m.settle();
+      const resize = (cols: number) => {
+        size = { cols, rows: 24 };
+        m.resize(cols, size.rows);
+        resized();
+      };
+      try {
+        const launch = vi.fn();
+        m.store.bindRenameChat(launch);
+        if (waiting) {
+          queueDraft(m.store, 'still waiting', [], true);
+          m.store.updateQueue(pauseQueue);
+        }
+        const previous = m.store.getSnapshot().queue;
+        m.key('review 仕様');
+        m.key('\x1b[D');
+        await m.settle();
+        pressAll(m, 'rename', 0);
+        await vi.waitFor(() => expect(m.text()).toContain('[r] Rename chat'));
+        resize(81);
+        await m.settle();
+        expect(m.store.getSnapshot().queueControls).toBeUndefined();
+        pressAll(m, 'rename', 1);
+        await m.settle();
+        expect(launch).not.toHaveBeenCalled();
+        expect(m.text()).toContain('review 仕様');
+        resize(80);
+        await m.settle();
+        pressAll(m, 'rename', 0);
+        await vi.waitFor(() => expect(m.text()).toContain('[r] Rename chat'));
+        pressAll(m, 'rename', 1);
+        await m.settle();
+        expect(launch).toHaveBeenCalledExactlyOnceWith('/rename');
+        await m.settle();
+        m.key('A');
+        await vi.waitFor(() => expect(m.text()).toContain('review 仕A様'));
+        m.key('\x18r');
+        await m.settle();
+        expect(launch).toHaveBeenCalledTimes(2);
+        expect(m.store.getSnapshot().queue).toBe(previous);
+        expect(m.submitted).toEqual([]);
+      } finally {
+        m.unmount();
+      }
+    }
+  },
   queueManage: async (host) => {
     const { m, onAbort } = await mount(host, { ...ALT, size: { cols: 80, rows: 24 } });
     try {
@@ -860,10 +1311,10 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       await m.settle();
       await vi.waitFor(() => expect(m.text()).toContain('[Ctrl+X] [q] Queue'));
       pressAll(m, 'queueManage', 0);
-      await vi.waitFor(() => expect(m.text()).toContain('[q] Queue · Esc back'));
+      await vi.waitFor(() => expect(m.text()).toContain('[q] Queue | Esc back'));
       pressAll(m, 'queueManage', 1);
       await vi.waitFor(() => {
-        expect(m.text()).toContain('[d] Remove message · Esc back');
+        expect(m.text()).toContain('[d] Remove message | Esc back');
         expect(m.text()).toContain('remove this');
         expect(m.text()).not.toContain('Esc stops the turn');
       });
@@ -871,7 +1322,9 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       m.key('d');
       await vi.waitFor(() => {
         expect(m.store.getSnapshot().queue.items.map((item) => item.text)).toEqual(['keep this']);
-        expect(m.text()).toContain('Removed the waiting message · Esc stop & continue');
+        expect(m.text()).toContain(
+          'Message removed | [Ctrl+C] stop, pause & arm | Esc stop & continue',
+        );
       });
       m.key('dd');
       await m.settle();
@@ -1209,17 +1662,11 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
     try {
       m.key('draft text');
       await m.until(() => m.text().includes('draft text'));
-      // With a draft the first press clears it and arms nothing: the next press is a first press again.
       pressAll(m, 'interrupt');
-      await m.until(() => !m.text().includes('draft text'));
-      expect(m.text()).not.toContain('draft text');
+      expect(await m.until(() => m.text().includes('Discard this draft?'))).toBe(true);
+      pressAll(m, 'interrupt');
+      expect(await m.until(() => m.text().includes('draft text'))).toBe(true);
       expect(m.submitted).toEqual([]);
-      // Empty, the first press arms and the second ends the chat.
-      pressAll(m, 'interrupt');
-      await m.settle();
-      expect(m.submitted).not.toContain('/cancel');
-      pressAll(m, 'interrupt');
-      await vi.waitFor(() => expect(m.submitted).toContain('/cancel'));
     } finally {
       m.unmount();
     }
@@ -1239,6 +1686,8 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
         'queue a plain draft during work. When idle, send the draft, run the command, or send waiting messages together from an empty prompt',
       ],
       ['queueRecall', '↑', 'from an empty draft, take the last queued message back to edit it'],
+      ['preferences', 'Ctrl+P', 'open Settings while idle and keep your draft'],
+      ['rename', 'Ctrl+X then r', 'rename this chat while idle and keep your draft'],
       [
         'queueManage',
         'Ctrl+X then q',
@@ -1274,7 +1723,7 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
       [
         'interrupt',
         'Ctrl+C',
-        'stop the turn and pause waiting messages. When idle, clear the draft, then a paused queue. Press twice when empty to leave',
+        'stop and pause waiting messages. Press again within two seconds to leave and lose unsent work. Forced exit also loses it. When idle, review the draft or queue, or press twice when empty to leave',
       ],
     ]);
   });

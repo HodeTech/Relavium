@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 
 import { AUTO_RISKS_VERSION } from '@relavium/shared';
 
+import { configurationFailure } from '../config/publication-observer.js';
 import { ConfigError } from '../config/errors.js';
 import {
   ConfigRevisionChangedError,
@@ -56,12 +57,14 @@ function publish(
   try {
     prepared = prepare();
   } catch (cause) {
+    configurationFailure(cause, 'prepare');
     return { kind: 'refused', reason: refusalOf(cause, true) };
   }
   let durability: 'confirmed' | 'unconfirmed';
   try {
     durability = prepared.publish().durability;
   } catch (cause) {
+    configurationFailure(cause, 'publish');
     return { kind: 'refused', reason: refusalOf(cause, false) };
   }
   // Published: the live record follows (a plain assignment), and a refusal can no longer be said.

@@ -6,7 +6,15 @@ import type { AgentSessionRecord, SessionMessage } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { globalConfigDir } from '../config/paths.js';
-import { openSessionStore } from './session-open.js';
+import { randomUUID } from 'node:crypto';
+import { createChatHistoryStore } from '@relavium/db';
+import {
+  claimSessionWriter,
+  claimTitleWriter,
+  reserveHistoryWriter,
+  sessionWriterHeld,
+} from './session-writer.js';
+import { openSessionStore, sessionWriterFor } from './session-open.js';
 
 /**
  * 2.M end-to-end: {@link openSessionStore} opens the durable session store over a real `history.db` under a
@@ -57,6 +65,45 @@ describe('openSessionStore (2.M)', () => {
     rmSync(home, { recursive: true, force: true });
   });
 
+  it('keeps even a legacy claimant out after final validation and releases claims on rollback', async () => {
+    const host = openSessionStore(home);
+    const peer = openSessionStore(home);
+    const root = globalConfigDir(home);
+    const ids = ['a', 'b'];
+    let refuse = true;
+    try {
+      for (const id of ids) host.store.createSession({ ...makeSession(id), status: 'ended' });
+      const history = createChatHistoryStore(host.db, '/workspace', {
+        now: Date.now,
+        uuid() {
+          for (const id of ids) {
+            expect(peer.store.loadSession(id)).toBeDefined();
+            expect(() => claimSessionWriter(root, id)).toThrow('another Relavium host');
+            expect(() => claimTitleWriter(root, id)).toThrow('another Relavium host');
+          }
+          if (refuse) throw new Error('rollback');
+          return randomUUID();
+        },
+        heldSessions: () => new Set(),
+        writerHeld: (id) => sessionWriterHeld(root, id),
+        reserveWriter: (id) => reserveHistoryWriter(root, id),
+      });
+      const first = await history.prepare('move', 'all');
+      expect(() => first.publish()).toThrow('rollback');
+      for (const id of ids) expect(sessionWriterHeld(root, id)).toBe(false);
+      refuse = false;
+      const next = await history.prepare('move', 'all');
+      expect(next.publish()).toEqual({ count: 2, connectionVerified: true });
+      for (const id of ids) {
+        expect(sessionWriterHeld(root, id)).toBe(false);
+        expect(peer.store.loadSession(id)).toBeUndefined();
+      }
+    } finally {
+      peer.close();
+      host.close();
+    }
+  });
+
   it('persists a session + transcript that a fresh connection reads back over the shared history.db', () => {
     const first = openSessionStore(home);
     try {
@@ -79,6 +126,101 @@ describe('openSessionStore (2.M)', () => {
       expect(full?.messages[1]?.content[0]).toEqual({ type: 'text', text: 'hi there' });
     } finally {
       second.close();
+    }
+  });
+
+  it.each([
+    [
+      'working directory',
+      "working_dir = '/elsewhere', context_json = json_set(context_json, '$.workingDir', '/elsewhere')",
+    ],
+    ['scope', "context_json = json_set(context_json, '$.fsScopeTier', 'sandboxed')"],
+    ['chat origin', "context_json = json_set(context_json, '$.builtInChat', json('true'))"],
+    ['agent', "agent_slug = 'other'"],
+    ['status', "status = 'ended'"],
+    ['update time', "updated_at = '2026-12-19T19:43:12.000Z'"],
+  ] as const)('rejects a changed %s on writer adoption', (_, assignment) => {
+    const opened = openSessionStore(home);
+    const id = 'sess-authority';
+    try {
+      opened.store.createSession({
+        ...makeSession(id),
+        context: { workingDir: '/workspace', fsScopeTier: 'project' },
+      });
+      const observed = opened.store.loadFull(id);
+      if (!observed) throw new Error('missing fixture');
+      const writer = sessionWriterFor(opened, id, {
+        spend: { cumulativeCostMicrocents: 0, conservativeCostMicrocents: 0 },
+        nextSequence: 0,
+        observed,
+      });
+      opened.db.$client
+        .prepare('UPDATE agent_sessions SET ' + assignment + ' WHERE id = ?')
+        .run(id);
+      const release = writer.claimSessionWriter?.();
+      try {
+        expect(() => writer.verifyAdoption?.()).toThrow(
+          'The conversation changed while it was opening',
+        );
+      } finally {
+        release?.();
+      }
+    } finally {
+      opened.close();
+    }
+  });
+
+  it('refuses changed evidence under the writer claim even when spend and sequence are unchanged', () => {
+    const opened = openSessionStore(home);
+    const id = 'sess-adoption';
+    try {
+      opened.store.createSession(makeSession(id));
+      opened.store.appendMessage(makeMessage(id, 0, 'user', 'hello'));
+      opened.store.appendMessage(makeMessage(id, 1, 'assistant', 'response'));
+      const loaded = opened.store.loadFull(id);
+      if (!loaded) throw new Error('missing fixture');
+      const writer = sessionWriterFor(opened, id, {
+        spend: { cumulativeCostMicrocents: 0, conservativeCostMicrocents: 0 },
+        nextSequence: 2,
+        observed: loaded,
+      });
+      const release = writer.claimSessionWriter?.();
+      try {
+        expect(writer.verifyAdoption).toBeDefined();
+        expect(() => writer.verifyAdoption?.()).not.toThrow();
+      } finally {
+        release?.();
+      }
+      const protectedReply: SessionMessage['content'] = [
+        {
+          type: 'session_derivative',
+          version: 1,
+          purpose: 'answer',
+          body: 'response',
+          scope: {
+            audience: 'a'.repeat(32),
+            export: 'refuse',
+            retention: 'local',
+            reuse: 'live-parent',
+          },
+        },
+      ];
+      opened.db.$client
+        .prepare(
+          'UPDATE session_messages SET content_parts = ? WHERE session_id = ? AND sequence_number = 1',
+        )
+        .run(JSON.stringify(protectedReply), id);
+      expect(opened.store.loadMessages(id)[1]?.content).toEqual(protectedReply);
+      const reclaim = writer.claimSessionWriter?.();
+      try {
+        expect(() => writer.verifyAdoption?.()).toThrow(
+          'The conversation changed while it was opening',
+        );
+      } finally {
+        reclaim?.();
+      }
+    } finally {
+      opened.close();
     }
   });
 

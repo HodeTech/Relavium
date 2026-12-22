@@ -6,8 +6,18 @@ import type { PageEvidence } from './page-evidence.js';
 
 export type KeyedSearchStatus = SearchOutcome | 'not-sent';
 
+export type GuidedSearchStatus =
+  | 'Server text'
+  | 'No usable response'
+  | 'Search service error'
+  | 'Empty response'
+  | 'Response could not be displayed safely'
+  | 'Unsupported response format'
+  | 'Rate limited'
+  | 'Query may have been sent';
+
 interface Observation {
-  readonly guidedSearch?: 'Server text' | 'No usable response';
+  readonly guidedSearch?: GuidedSearchStatus;
   readonly keyedSearch?: KeyedSearchStatus;
   readonly id: string;
   readonly kind: 'Search hit' | 'Server text' | 'Page read' | 'Page attempt' | 'Search attempt';
@@ -23,6 +33,20 @@ interface Entry extends Observation {
   readonly call: string;
   readonly turn: number;
   readonly outcome: string;
+}
+
+// Translate only the view. Keep recorded outcomes and the live source byte budget intact.
+function sourceLabel(item: Entry): string {
+  return item.kind === 'Server text' ? 'Search response' : item.kind;
+}
+
+function outcomeLabel(item: Entry): string {
+  if (item.guidedSearch !== 'Server text') return item.outcome;
+  return (
+    'Exa MCP returned text. This search did not open any pages.' +
+    (item.excerpt ? ' Response shortened.' : '') +
+    (item.webLimit === 'search' ? ' Search limit reached.' : '')
+  );
 }
 
 function destination(source: Observation) {
@@ -236,6 +260,7 @@ export function liveSources() {
           : '';
       return {
         hadSources: true as const,
+        ...(item.guidedSearch === 'Server text' ? { expiredSummary: outcomeLabel(item) } : {}),
         ...(item.webLimit ? { webLimit: item.webLimit } : {}),
         ...(item.kind === 'Page read' && item.excerpt ? { pageExcerpt: true as const } : {}),
         ...(item.guidedSearch ? { guidedSearch: item.guidedSearch } : {}),
@@ -251,18 +276,34 @@ export function liveSources() {
       const label = (item: Entry) =>
         item.id +
         ' · ' +
-        item.kind +
+        sourceLabel(item) +
         (item.excerpt ? ' · Excerpt' : '') +
         (item.title ? ' · ' + item.title : '');
       const fields = [
         {
           name: 'Sources for this turn',
           value: inTurn
-            .map((item) => item.id + ' · ' + item.kind + (item.excerpt ? ' · Excerpt' : ''))
+            .map((item) => item.id + ' · ' + sourceLabel(item) + (item.excerpt ? ' · Excerpt' : ''))
             .join('\n'),
         },
       ];
-      if (own[0]) fields.push({ name: 'Outcome', value: own[0].outcome });
+      const first = own[0];
+      if (first) {
+        fields.push({ name: 'Outcome', value: outcomeLabel(first) });
+        if (
+          (first.guidedSearch &&
+            first.guidedSearch !== 'Server text' &&
+            first.guidedSearch !== 'Query may have been sent') ||
+          first.keyedSearch === 'throttle' ||
+          first.webLimit === 'search'
+        ) {
+          fields.push({
+            name: 'Next steps',
+            value:
+              'Continue locally, ask to read a known URL if eligible, or change /settings web between turns. No search will repeat.',
+          });
+        }
+      }
       for (const item of own) {
         const matching = entries.filter(
           (other) =>
@@ -271,7 +312,7 @@ export function liveSources() {
             ((item.kind === 'Search hit' && other.kind === 'Page read') ||
               (item.kind === 'Page read' && other.kind === 'Search hit')),
         );
-        fields.push({ name: item.kind, value: label(item) });
+        fields.push({ name: sourceLabel(item), value: label(item) });
         if (item.url)
           fields.push({
             name: item.kind === 'Search hit' ? 'Suggested URL' : 'Requested URL',
@@ -292,7 +333,7 @@ export function liveSources() {
               item.kind === 'Page read'
                 ? 'Page text'
                 : item.kind === 'Server text'
-                  ? 'Unverified server text'
+                  ? 'Unverified search response'
                   : 'Search snippet',
             value: item.text,
           });

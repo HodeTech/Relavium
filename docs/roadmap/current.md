@@ -1,7 +1,7 @@
 # Current state
 
 > Status: Living
-> Last updated: 2026-12-17
+> Last updated: 2026-12-22
 
 - **Related**: [README.md](README.md), [phases/phase-2.6-conversational-authoring.md](phases/phase-2.6-conversational-authoring.md), [phases/mvp-11.md](phases/mvp-11.md), [phases/mvp-5.md](phases/mvp-5.md), [phases/phase-2.5.5-hardening-and-remediation.md](phases/phase-2.5.5-hardening-and-remediation.md), [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md), [deferred-tasks.md](deferred-tasks.md), [../project-structure.md](../project-structure.md), [../tech-stack.md](../tech-stack.md)
 
@@ -10,24 +10,47 @@
 > differences between the two are deliberate. `current.md` may override recommended ordering — it may **not**
 > redefine a security boundary, a scope line, or a milestone acceptance criterion.
 
+**Public repository · 2026-12-22.** The repository is public under its
+[existing license](../../LICENSE). The [open source review plan](phases/open-source-review.md)
+starts with the material already visible. D60 remains in effect pending
+a rights-holder decision. The review does not approve publication under D59.
+
+**Parallel planning and development · 2026-12-19.** [ADR-0252](../decisions/0252-allow-isolated-managed-development.md)
+permits [isolated Phase 5 client work](phases/phase-5-managed-inference.md#p00-08-isolated-development).
+The [real integration review](phases/phase-5-managed-inference.md#p00-07-real-integration)
+still gates staging and vendor test accounts. CLI MVP sequencing and acceptance remain unchanged.
+
 This page tracks what is active **right now** and the order of the next work. The full phase plan and the global
 milestone spine are in [README.md](README.md). Finished work keeps its record in the phase registers; this page
 links to those records instead of restating them ([History](#history)).
 
-**In review (2026-12-17).** [PR #109](https://github.com/HodeTech/Relavium/pull/109)
-covers the pre-MVP-12 corrections and the dynamic workflow plan.
-The [run at `2cd6d302b`](https://github.com/HodeTech/Relavium/actions/runs/50032742353)
-failed eight causal jobs and their aggregate check. The workspace job
-passed. [Local review evidence](deferred-tasks-history.md#pr-109-review)
-is separate from required CI on the submitted revision.
+**Command isolation (2026-12-22).** The [implementation record](phases/command-isolation.md)
+tracks the optional private Linux tooling pilot, command preferences,
+workflow requirements, reviews and platform limits on `development`.
+[Standard](../reference/cli/command-permissions.md#command-isolation) remains
+the default. Wider rollout still requires qualification.
 
-**Last merge (2026-12-16).** [PR #108](https://github.com/HodeTech/Relavium/pull/108)
-merged into `main` as `6d7f4c291`. **MVP-9 is complete for the packaged scope**
+**Last merge (2026-12-17).** [PR #109](https://github.com/HodeTech/Relavium/pull/109)
+merged into `main` as `24d861616`. All 16 pre-MVP-12 corrections and the
+workflow, MCP and credential review fixes are complete. The
+[merge checkpoint](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
+records what changed and which revision each check covered.
+[MVP-12](phases/mvp-12.md) is in qualification on `development`. The
+[implementation record](phases/mvp-12/implementation-log.md) covers the
+baseline, changes and review rounds. See the [integrated results](phases/mvp-12/results.md)
+for measured outcomes and remaining acceptance conditions. The
+[PR #110 correction record](phases/mvp-12/pr-110-corrections.md) tracks
+both review reports and the CI failures on `a367c3070`. The
+[22 December follow-up](phases/mvp-12/pr-110-review-2026-12-22.md)
+covers the reviews of `11bdf42d7`, the CI corrections and local checks.
+
+**MVP-9 is complete for the packaged scope** as of [PR #108](https://github.com/HodeTech/Relavium/pull/108)
 under [ADR-0227](../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).
 The [merge checkpoint](phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16)
 records the final revisions, reviews, CI, website and catalog checks.
 The [installer lifecycle finding](deferred-tasks.md#website-installer-lifecycle-scripts)
-remains open. The published CLI is still `0.1.1`.
+still fails the SonarCloud gate on `main` after PR #109. The published CLI
+is still `0.1.1`.
 
 [PR #106](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 delivered the provider, model and local MCP foundation.
@@ -44,9 +67,9 @@ missed retrieval targets in both languages. Repeat both routes and complete
 the [production checks](phases/mvp-7/results.md#what-remains-to-qualify)
 before approving a profile.
 
-**Next under D106 · [MVP-12](phases/mvp-12.md), followed by MVP-10.** Collect the
-[unit 0 baseline](phases/mvp-12/verification.md#unit-0--capture-before-changing-behaviour)
-on `development`. Compare the running build with the integrated PR #108 tree. The [December 16 review](phases/mvp-12.md#readiness-on-2026-12-16)
+**Current under D106 · [MVP-12](phases/mvp-12.md), followed by MVP-10.**
+The development baseline compared the running CLI to the PR #109 tree.
+The [December 16 review](phases/mvp-12.md#readiness-on-2026-12-16)
 recorded open worker, history, budget and diagnostic decisions.
 The maintainer added [Diagnose mode](phases/mvp-12/diagnose-mode.md) as MVP-A40.
 On 2026-12-17 the maintainer added **MVP-A41** covering [live model choice](phases/mvp-12/worker-choice.md)
@@ -55,12 +78,9 @@ settle that design. **MVP-A42** adds [agent continuity](phases/mvp-12/agent-cont
 under [ADR-0242](../decisions/0242-continue-eligible-agents-across-chat-turns.md)
 across later turns of the same chat. **MVP-A43** adds [editable chat names
 and optional model titles](phases/mvp-12/chat-titles.md) in 10.7a and 10.7b.
-Its [twelve review controls](phases/mvp-12/verification.md#title-review-controls)
-remain open for implementation and evidence.
-Include [Q20–Q33](phases/mvp-12/verification.md#repeatable-integration-journeys)
-in the baseline and final verification. Implementation remains open.
-[Update both manuals and website Docs](phases/mvp-12/manuals.md) after the feature
-and again across MVP-12 before handover. MVP-10 owns the v0.2.0 release.
+See the [title controls](phases/mvp-12/verification.md#title-review-controls),
+[Q01–Q33 results](phases/mvp-12/results.md) and
+[manual checks](phases/mvp-12/manuals.md). MVP-10 owns the v0.2.0 release.
 
 **Previous milestones.** MVP-5 merged in [PR #104](https://github.com/HodeTech/Relavium/pull/104)
 as `670c2386`. [MVP-6](phases/mvp-6.md) is complete and on `main` through
@@ -139,16 +159,18 @@ evidence summary, the recorded Wave 3 splits and the process amendments.
 | Phase 2.5 — CLI Consolidation | Complete (M2.5-4, PR #69, 2026-07-08) |
 | Phase 2.6.5 — Core reliability | Complete with approved deferrals, 49/51 (PR #92, 2026-10-11; [merge checkpoint](phases/phase-2.6.5-core-reliability-remediation.md#w8-merge-checkpoint--2026-10-11)). CR-70, CR-93 and CR-95's long half stay deferred in [deferred-tasks.md](deferred-tasks.md) |
 | Phase 2.5.5 — Hardening | Waves 0–2 merged (Wave 2: PR #94, 2026-10-15). Wave 3 Steps 1–8 merged (PR #95, 2026-10-18); PR95, 9a.1, 9a.2a, 9a.2b, NI, 9b.1 and 9b.2 accepted and merged to `main` with the D61 checkpoint (PR #96, 2026-11-04). **Steps 9c–19 paused** (25 of 32 increments). NI's Windows clause closed on 2026-10-26 |
-| Phase 2.6 — Conversational authoring | MVP-1 through MVP-9 and MVP-11 are on `main` through PR #108. See the [phase record](phases/phase-2.6-conversational-authoring.md). Web production qualification, MVP-12 and release remain open. |
-| Phases 3–7 | Not started — desktop, VS Code, then Product Phase 2 (managed inference, cloud) |
+| Phase 2.6 — Conversational authoring | MVP-1 through MVP-9 and MVP-11 are on `main`. See the [phase record](phases/phase-2.6-conversational-authoring.md). [MVP-12 qualification](phases/mvp-12/results.md), Web production checks and release remain open. |
+| Phases 3–4 | Not started — desktop and VS Code |
+| Phase 5 | [Isolated development permitted](../decisions/0252-allow-isolated-managed-development.md). Real integration and release require separate approvals. |
+| Phases 6–7 | Not started — cloud execution and the proposed Hub |
 | Publication | npm serves `0.1.1`. Nothing newer can be published yet: Step 9a.1's interim guard, on `main` since PR #96, refuses every artifact until D59's superseding release ADR is Accepted |
-| Branches | On 2026-12-16 [PR #108](phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16) merged `development` at `36b0f6182` into `main` as `6d7f4c291`. Both revisions have the same tree. |
-| Open CI observations | **PR #107 at `d5c841df6`** · The [provider label timeout](deferred-tasks.md#pr-107-provider-label-timeout) cleared on retry. See the [revision-specific checks](phases/mvp-7/results.md#pr-107-checks-at-d5c841df6). **2026-11-29, PR #103:** the runs on its last heads failed on test limits, in turn: `2d6f7a8e` (five tests on vitest's 5 s default and a 200 ms bound), `395b8815` (one test's own 5 s wait for the `/models` popup, whose cause was not found) and `b29a0adc` (three secrets shards: the causal controls fence every test of their files at 15 s, and a sweep of the limits had raised four); the maintainer's `66e362a7` put the four back and was merged, **its run (`46192569156`) and the merge commit's (`46192591449`) had not finished when this was written**. The rule since: a limit in a test is a ceiling on a hang, not a measure of speed (`vitest.config.ts`: 60 s a test and a hook), and a test in a file a causal control runs keeps at most 15 s ([PR #103 merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-103-merge-checkpoint-2026-11-28)). **2026-12-06:** [ADR-0206](../decisions/0206-node-22-compatibility-is-verified-in-two-tiers.md) moves the complete Node 22 suite off the per-commit path; `floor-check` now runs typecheck, a targeted runtime-sensitive slice and build, while `node-floor-full` runs the complete sharded suite nightly and on demand. The 55-minute timeout observation is closed by that change, not by raising the limit. `node-floor-full.yml` is on `main` since the PR #105 merge (`ee5514136`), so the nightly and on-demand full-suite checks are active; the per-commit targeted `floor-check` is active on `development`. Dispatch the full suite against a development head with `gh workflow run node-floor-full.yml --ref development`. Earlier observations follow. PR #101's final-head run `44941661476` (`9e77ff04`) passed all 29 jobs before the merge, and SonarCloud's gate on the pull request went from red (`new_reliability_rating` C, one S7727 bug on `60b65954`) to OK on `9e77ff04`; the merge commit's own `push` run (`44945900314`) and Sonar's analysis of `main` had not finished when this was written, and a Sonar status is per branch. PR #100's final-head run `44402914088` (`2ce6a252`) passed all 29 jobs, and the narrowed `coverage` job took 10–12 minutes (it took 26–45+ before), so PR #99's limit observation is closed (the `coverage` job had stopped at the 45-minute limit on PR #99's final head in both runs; the merge commit's identical tree passed it in 41 min 10 s). The completed runs that were missing exist and passed: `44424575691` on `639134b2` (the docs-only final head of PR #100, `push`, success), `44424607930` on the merge commit `1e71f652` (`push`, success) and `44895457644` on `9c5985ac` (the head of PR #101 when it was opened, `push`, success). Open: one acceptance-tool test timed out once in a secrets-control shard on `main`'s PR #99 merge run (its case bound is 30 s now, the cause is not measured); a scheduled `model-catalog` live effort test hit its five-second default on 2026-11-18. See [deferred-tasks.md](deferred-tasks.md#pr-99-merge-ci-observations-2026-11-18); none is classified as flaky without a measured rate |
+| Branches | On 2026-12-17 [PR #109](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17) merged `development` at `bebf3729c` into `main` as `24d861616`. Both revisions have the same tree. |
+| Open CI observations | [PR #109](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17) · ARM64 runner capacity affected the final head. The [installer finding](deferred-tasks.md#website-installer-lifecycle-scripts) affects the merge. **PR #107 at `d5c841df6`** · The [provider label timeout](deferred-tasks.md#pr-107-provider-label-timeout) cleared on retry. See the [revision-specific checks](phases/mvp-7/results.md#pr-107-checks-at-d5c841df6). **2026-11-29, PR #103:** the runs on its last heads failed on test limits, in turn: `2d6f7a8e` (five tests on vitest's 5 s default and a 200 ms bound), `395b8815` (one test's own 5 s wait for the `/models` popup, whose cause was not found) and `b29a0adc` (three secrets shards: the causal controls fence every test of their files at 15 s, and a sweep of the limits had raised four); the maintainer's `66e362a7` put the four back and was merged, **its run (`46192569156`) and the merge commit's (`46192591449`) had not finished when this was written**. The rule since: a limit in a test is a ceiling on a hang, not a measure of speed (`vitest.config.ts`: 60 s a test and a hook), and a test in a file a causal control runs keeps at most 15 s ([PR #103 merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-103-merge-checkpoint-2026-11-28)). **2026-12-06:** [ADR-0206](../decisions/0206-node-22-compatibility-is-verified-in-two-tiers.md) moves the complete Node 22 suite off the per-commit path; `floor-check` now runs typecheck, a targeted runtime-sensitive slice and build, while `node-floor-full` runs the complete sharded suite nightly and on demand. The 55-minute timeout observation is closed by that change, not by raising the limit. `node-floor-full.yml` is on `main` since the PR #105 merge (`ee5514136`), so the nightly and on-demand full-suite checks are active; the per-commit targeted `floor-check` is active on `development`. Dispatch the full suite against a development head with `gh workflow run node-floor-full.yml --ref development`. Earlier observations follow. PR #101's final-head run `44941661476` (`9e77ff04`) passed all 29 jobs before the merge, and SonarCloud's gate on the pull request went from red (`new_reliability_rating` C, one S7727 bug on `60b65954`) to OK on `9e77ff04`; the merge commit's own `push` run (`44945900314`) and Sonar's analysis of `main` had not finished when this was written, and a Sonar status is per branch. PR #100's final-head run `44402914088` (`2ce6a252`) passed all 29 jobs, and the narrowed `coverage` job took 10–12 minutes (it took 26–45+ before), so PR #99's limit observation is closed (the `coverage` job had stopped at the 45-minute limit on PR #99's final head in both runs; the merge commit's identical tree passed it in 41 min 10 s). The completed runs that were missing exist and passed: `44424575691` on `639134b2` (the docs-only final head of PR #100, `push`, success), `44424607930` on the merge commit `1e71f652` (`push`, success) and `44895457644` on `9c5985ac` (the head of PR #101 when it was opened, `push`, success). Open: one acceptance-tool test timed out once in a secrets-control shard on `main`'s PR #99 merge run (its case bound is 30 s now, the cause is not measured); a scheduled `model-catalog` live effort test hit its five-second default on 2026-11-18. See [deferred-tasks.md](deferred-tasks.md#pr-99-merge-ci-observations-2026-11-18); none is classified as flaky without a measured rate |
 
 ### What a CLI user meets today
 
 The published npm package remains `0.1.1`. The following describes the
-`main` checkout after PR #108. MVP-1 supplies visible run outputs, run ids, liveness
+`main` checkout after PR #109. MVP-1 supplies visible run outputs, run ids, liveness
 and useful missing-key handling. MVP-2 adds readable Markdown and wrapping, native
 provider setup and key management, safe project initialization, and searchable
 session discovery/resume with visible history. MVP-3 makes the chat agent able to edit. Several `relavium` processes on one operator home can now write at the same time: each
@@ -184,7 +206,18 @@ owns delivered scope and acceptance evidence; the
 [MVP-2 merge checkpoint](phases/phase-2.6-conversational-authoring.md#mvp-2-merge-checkpoint-2026-11-11)
 owns MVP-2's.
 
+Workflow agents can use [approved catalog text routes](../decisions/0239-allow-bounded-catalog-attempts-in-workflows.md)
+even when the provider omits an output maximum. See the
+[unreleased changes](../../apps/cli/CHANGELOG.md#unreleased) for workflow
+inputs, MCP startup, export and recovery behaviour.
+
 ## Next work — the CLI MVP
+
+Check the [MVP-12 qualification record](phases/mvp-12/results.md)
+against the [PR #109 baseline](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17).
+Keep participant, platform and package work open. Continue
+[Web qualification](phases/mvp-7/results.md#what-remains-to-qualify) in parallel.
+MVP-10 owns publication of v0.2.0.
 
 **MVP-5 pre-implementation review (2026-11-30).** The [review and acceptance notes](phases/mvp-5.md#74-pre-implementation-review-2026-11-30) record the cache prerequisite order, the Notes and containment checks, and the decisions that depend on evidence. The [maintainer decision table](phases/mvp-5.md#73-awaiting-the-maintainer) includes the open privacy and headless choices. ADR-0149 and ADR-0150 are Accepted and U1 passed local acceptance. The three supplied U2 design reviews are resolved and ADR-0154 is Accepted. U2 passed local acceptance at `5fc843e3`; the [implementation log](phases/mvp-5/implementation-log.md#u2-local-acceptance) owns the gate and terminal evidence. The maintainer accepted ADR-0151 and approved the Unit 3 instruction-file design.
 
@@ -760,7 +793,7 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
 
    **Live progress (2026-11-28, merged as PR #103):** units 1 to 10 were built on `development` (unit 10 is the close-out: the evidence record, the surface-language reference page, the owed ADR notes, the CHANGELOG entry and the pull request; unit 9, the chat's transcript grid, after six review rounds and security sittings: its last wave was verified by a differential against tmux and not by a seventh sitting, by the maintainer's ruling of 2026-11-28; its decisions, accepted limits and the autowrap-off question are in the log's "Unit 9" section; unit 8 — sheets with the wait clock (ADR-0147), the sheet-owned inspection popup, the Home's `/workflows`, `/agents`, `/permissions` and `/help` as popups with the run browser narrowed to a Runs screen (D83), and the one-list `/mode` (D84) — as one increment, after three review rounds (ten reviewers in rounds 1 and 2, three in the focused round 3) and a separate security sitting in each; the log is [phases/mvp-11/implementation-log.md](phases/mvp-11/implementation-log.md), its "Unit 8" section holds the decisions the maintainer is asked to confirm: the 12-row inspection body, the one-key widening in `/mode`, the missing blank row before popup legends); **unit 10 (close-out and the pull request) is built: [PR #103](https://github.com/HodeTech/Relavium/pull/103) (`development`→`main`) was opened on 2026-11-28 and was **merged the same day as `79479a62`**.** Its records are the [close-out evidence](phases/mvp-11/closeout-evidence.md) (the 17 acceptance criteria and the repository measures) and the new reference page [surface-language.md](../reference/cli/surface-language.md); the Windows runbook rows, the usability protocol and the maintainer decisions the log lists stay owed.
 
-12. **[MVP-12 — A readable CLI that keeps work in view](phases/mvp-12.md).** Planned 2026-12-14 under D106. Protect drafts and pending decisions, make a real local sample available, inspect worker assignments and results, resume safely after a tool failure, and separate Web and MCP setup from effective permissions. Include terminal colour and accessibility, truthful human output and [integrated usability checks](phases/mvp-12/verification.md). Include [MVP-A41](phases/mvp-12/dynamic-workflows.md) for adaptive teams and live model selection and [MVP-A42](phases/mvp-12/agent-continuity.md) for continuing with the same agent or starting fresh. [MVP-A43](phases/mvp-12/chat-titles.md) adds local naming, editing from chat and Resume, and optional generation on the selected connection. The [reviewed work](phases/mvp-12/findings.md#readiness-review--2026-12-16) covers command preference, Activity counts and navigation, worker choice, chat history and token budgets. [Unit 10.6](phases/mvp-12/diagnose-mode.md) adds local Diagnose mode under Settings with configurable storage, a write interval and private support reports. [Two documentation checkpoints](phases/mvp-12/manuals.md) cover the feature and the final integrated CLI. No service activation follows from this plan.
+12. **[MVP-12 — A readable CLI that keeps work in view](phases/mvp-12.md).** In qualification on `development` under D106. Protect drafts and pending decisions, make a real local sample available, inspect worker assignments and results, resume safely after a tool failure, and separate Web and MCP setup from effective permissions. Include terminal colour and accessibility, truthful human output and [integrated usability checks](phases/mvp-12/verification.md). Include [MVP-A41](phases/mvp-12/dynamic-workflows.md) for adaptive teams and live model selection and [MVP-A42](phases/mvp-12/agent-continuity.md) for continuing with the same agent or starting fresh. [MVP-A43](phases/mvp-12/chat-titles.md) adds local naming, editing from chat and Resume, and optional generation on the selected connection. The [reviewed work](phases/mvp-12/findings.md#readiness-review--2026-12-16) covers command preference, Activity counts and navigation, worker choice, chat history and token budgets. [Unit 10.6](phases/mvp-12/diagnose-mode.md) adds local Diagnose mode under Settings with configurable storage, a write interval and private support reports. [Two documentation checkpoints](phases/mvp-12/manuals.md) cover the feature and the final integrated CLI. No service activation follows from this plan.
 
 **Earlier execution order (D75 and D79, 2026-11-24)** ran from MVP-1 through MVP-10 in this sequence. MVP-1, MVP-2, MVP-3, MVP-4, **MVP-8**, **MVP-11**, MVP-5, MVP-6, MVP-7, MVP-9,
 MVP-10. The milestones keep their numbers, which are cited across the documents.
@@ -781,9 +814,9 @@ settles the MVP-7 policy. [ADR-0224](../decisions/0224-review-built-in-web-reque
 [ADR-0193](../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)
 permits independent local management and controlled qualification.
 
-**Before MVP-12 (2026-12-16).** [B and C](deferred-tasks-history.md#before-mvp-12--b-and-c)
-closed on `development`, including the URL password case (A4), workflow defaults (M8)
-and the separate PR #100 review.
+**Before MVP-12 (complete on 2026-12-17).** [B and C](deferred-tasks-history.md#before-mvp-12--b-and-c)
+landed on `main` in PR #109, including the URL password case (A4), workflow
+defaults (M8) and the separate PR #100 review.
 
 **Owed before v0.2.0 (recorded rulings).** The [upgrade note](deferred-tasks.md#release-notes)
 covers the risk of a newer reconcile settling an active 0.1.x run (MVP-1 1b, liveness-1).
@@ -1013,7 +1046,7 @@ unanswered**; the remainder sit inline in their own phase-file bullet.
 | D28/D29 | 4a | Flip ADR-0058 and ADR-0060 to Accepted | Accepted 2026-12-05 after design review; ADR-0060’s provenance boundary is a precedent for Wave 7 |
 | D31 | 4a | Strike 2.6.H's chat-persister atomicity sub-part as a duplicate? | Yes — owned by Wave 1; record the closure |
 | D33 | 4b | Retention policy (the phase's largest single item) | Default bound 50 + `--limit`/`--tail`; ship `chat delete` writing the dead `deleted_at` columns; never auto-hard-delete |
-| D34 | 4b | Logging standard: build the injected-logger seam, or amend the standard? | **Amend** — building it adds a port to `packages/core`, needs its own ADR, breaks 2.5.5 exit criterion 8, and collides with 2.6.N's artifact-store port |
+| D34 | 4b | Logging standard: build the injected-logger seam, or amend the standard? | **Amend** · [ADR-0234](../decisions/0234-record-classified-cli-failures-without-user-content.md) accepted 2026-12-17. [CLI observation standard](../standards/logging-and-observability.md#cli-failure-observations) reconciled. No general logger port. Keep #266, #267 and #270 separate. |
 | D37 | 4b | Provision CI provider keys for the live-nightly lane? | Yes, nightly-only, wired **before** the parity sweep |
 | D50 | 6 | ADR row 11: adopt `ink-syntax-highlight`, or build in-house? | **Decline the dependency** per CLAUDE.md rule 2 — the markdown renderer is already in-house and untrimmed `highlight.js` is the phase's own named bundle risk · **Corrected 2026-11-04:** no markdown renderer exists yet; MVP-2 builds a minimal in-house one (ADR row 11, part 1) |
 | D52 | 6 | Draft ADR row 12 in Wave 6, not Wave 7 | Yes — settle the lineage event shape once, covering both 2.6.N and 2.6.P |
@@ -1066,7 +1099,7 @@ unanswered**; the remainder sit inline in their own phase-file bullet.
 | D103 | MVP-5 | What `auto` is | ✅ **Direction given 2026-12-03 (maintainer, after the unit 9 plan review):** `auto` must work like its name: given a task, it decides for itself, uses the tools it needs and finishes, without asking the person much; the product must not be security-obsessed against the mode's purpose; the risks are shown when the person chooses the mode and the acceptance is recorded; and every action needed for that belongs to unit 9, not only the reviewer. The drafting pass's reading is [ADR-0174](../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (Accepted): a short list of hard stops in place of cards, a one-time versioned acceptance, the turn-enders that now return to the model, one-shot `auto` and the model's `auto` paragraph; [ADR-0158](../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) (Accepted 2026-12-03) is rewritten in place so the reviewer answers only the reviewable hard stops. Supersedes D101's C2 domain and the pending GR-11 and GR-12 rulings. **Ruled 2026-12-03 (maintainer), OD-U9-30 to OD-U9-39 in [unit 9](phases/mvp-5/unit-9-reviewer.md#9-risks-and-open-decisions):** Remember retires in every mode (reverses part of D78); a plain `git push` runs; the command time limit is 120 s within 10 to 600; one global acceptance; the reviewer stays in this unit; the cloud CLIs stop only on a write verb; `git branch -D` is not a stop; a one-shot run may accept per run with `--accept-auto-risks <version>`; a command that ran without a card keeps the ordinary row; in `auto` only verify commands run confined, where a profile is active (the escalation, toolchain and reactive offers and their codes go). ADR-0174 and ADR-0158 are accepted on 2026-12-03 conditional on the independent design review of unit 9's step 0. |
 | D104 | MVP-9 | End-to-end provider and model management | **Direction given 2026-12-04 (maintainer):** handle the full provider and model management lifecycle within MVP-9. Prioritize ease of use, terminal UI and UX, optimization and performance. [MVP-9 plan](phases/mvp-9.md) owns the scope, sequencing and acceptance, including the original MCP work. The proposed technical decisions have their own gates. |
 | D105 | MVP-7 | Web and MCP in Auto | **Direction given 2026-12-13 (maintainer)** · Run enabled searches, page reads and MCP tools without approval cards in Auto. Keep setup and withdrawal separate. [ADR-0216](../decisions/0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md) records the interaction. D90 and ADR-0217 govern profile activation. [ADR-0224](../decisions/0224-review-built-in-web-requests-at-use.md) adds review for riskier research. ADR-0226 requires Auto version 6. |
-| D106 | MVP-12 | CLI experience and recovery before release | **Planned 2026-12-14 under delegated authority.** Add [MVP-12](phases/mvp-12.md) to M3.5 after the Web and management handover. ADR-0220 through ADR-0223 define the initial scope. The [2026-12-16 review](phases/mvp-12.md#readiness-on-2026-12-16) records the proposed technical decisions. **Scope addition 2026-12-16.** The maintainer included [MVP-A40](phases/mvp-12/diagnose-mode.md) and [manual and website updates](phases/mvp-12/manuals.md) at feature and phase close. D64, D90, D105 and the [single search route](../decisions/0215-offer-account-free-search-through-one-selected-route.md) remain in force. **Scope addition 2026-12-17.** The maintainer included [MVP-A41](phases/mvp-12/dynamic-workflows.md) under [ADR-0240](../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md) and [ADR-0241](../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md). [MVP-A42](phases/mvp-12/agent-continuity.md) adds same-agent follow-ups and independent checks under ADR-0242. The maintainer also included both stages of [MVP-A43](phases/mvp-12/chat-titles.md). Users can rename a chat offline and opt into automatic titles. [ADR-0243](../decisions/0243-keep-chat-names-separate-from-workflow-identity.md) and [ADR-0244](../decisions/0244-generate-chat-titles-on-the-selected-connection.md) propose the storage and request designs. |
+| D106 | MVP-12 | CLI experience and recovery before release | **Planned 2026-12-14 under delegated authority.** Add [MVP-12](phases/mvp-12.md) to M3.5 after the Web and management handover. ADR-0220 through ADR-0223 define the initial scope. The [2026-12-16 review](phases/mvp-12.md#readiness-on-2026-12-16) records the proposed technical decisions. **Scope addition 2026-12-16.** The maintainer included [MVP-A40](phases/mvp-12/diagnose-mode.md) and [manual and website updates](phases/mvp-12/manuals.md) at feature and phase close. D64, D90, D105 and the [single search route](../decisions/0215-offer-account-free-search-through-one-selected-route.md) remain in force. **Scope addition 2026-12-17.** The maintainer included [MVP-A41](phases/mvp-12/dynamic-workflows.md) under [ADR-0240](../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md) and [ADR-0241](../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md). [MVP-A42](phases/mvp-12/agent-continuity.md) adds same-agent follow-ups and independent checks under ADR-0242. The maintainer also included both stages of [MVP-A43](phases/mvp-12/chat-titles.md). Users can rename a chat offline and opt into automatic titles. [ADR-0243](../decisions/0243-keep-chat-names-separate-from-workflow-identity.md) and [ADR-0244](../decisions/0244-generate-chat-titles-on-the-selected-connection.md) define the storage and request designs. [Six implementation decisions](phases/mvp-12/findings.md#implementation-decisions--2026-12-17) were accepted on December 17. |
 
 ### Departures from the phase files' own sequencing
 

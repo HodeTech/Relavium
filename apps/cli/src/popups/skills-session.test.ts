@@ -22,14 +22,17 @@ import {
   openPalette,
   refreshPaletteEntries,
 } from '../render/tui/palette-reducer.js';
+import { mountHostedChat, mountStandaloneChat } from '../render/tui/surface-matrix/chat-host.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import { createHomeController } from '../render/tui/home-controller.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { settleSkillsScan } from '../skills/inventory.js';
 import { scanSkills } from '../skills/scan.js';
-import { popupBody } from './frame-model.js';
-import { POPUP_FLOOR, popupInnerWidth } from './geometry.js';
-import { reportRig, settleWork } from './report.test-support.js';
+import { popupLegend } from './popup-reducer.js';
+import { popupBody, popupFrameLines } from './frame-model.js';
+import { POPUP_FLOOR, popupInnerWidth, popupGeometry } from './geometry.js';
+import type { HomeChatSession } from '../render/tui/home-controller.js';
+import { fakeCost, reportRig, settleWork } from './report.test-support.js';
 import { openReportPopup } from './report-session.js';
 import { openSkillsPopup } from './skills-session.js';
 import {
@@ -537,6 +540,12 @@ describe('Skills popup on the real host', () => {
 
   it('inserts effective skill names and reserves built-ins across interactive surfaces', () => {
     manifest('Review the prepared checklist.');
+    const colliding = join(cwd, '.agents', 'skills', 'rename');
+    mkdirSync(colliding);
+    writeFileSync(
+      join(colliding, 'SKILL.md'),
+      '---\nname: rename\ndescription: Rename a project file.\n---\n',
+    );
     const reserved = join(cwd, '.agents', 'skills', 'settings');
     mkdirSync(reserved);
     writeFileSync(
@@ -548,6 +557,7 @@ describe('Skills popup on the real host', () => {
       const entries = buildPaletteEntries(surface, {}, current);
       expect(entries.filter(({ skill }) => skill !== undefined).map(paletteEntryName)).toEqual([
         'release',
+        'skills rename',
         'skills settings',
       ]);
       const opened = openPalette(entries, 'up');
@@ -563,13 +573,138 @@ describe('Skills popup on the real host', () => {
       input: 'release staging',
       display: '/release staging',
     });
+    expect(skillInvocationFromLine('/rename local title', current)).toBeUndefined();
+    expect(skillInvocationFromLine('/skills rename target', current)?.name).toBe('rename');
     expect(skillInvocationFromLine('/settings context', current)).toBeUndefined();
     expect(skillInvocationFromLine('/skills settings check deployment', current)?.name).toBe(
       'settings',
     );
   });
 
-  it('waits for a new Home chat catalog before dispatching a skill typed with a request', async () => {
+  it.each(['home-chat', 'standalone-chat'] as const)(
+    'keeps a skill draft on held Enter in %s',
+    async (surface) => {
+      manifest('Review the prepared checklist.');
+      const current = inventory();
+      const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
+      const setup = { reports: { surface, skills: { peek: () => current, read: () => current } } };
+      const m =
+        surface === 'home-chat'
+          ? await mountHostedChat(variant, setup)
+          : mountStandaloneChat(variant, setup);
+      try {
+        await m.settle();
+        for (const char of '/release') {
+          m.key(char);
+          await m.settle();
+        }
+        m.key('\r');
+        await m.settle();
+        m.key('\r');
+        await m.settle();
+        expect(m.text()).toContain('/release');
+        expect(m.submitted).toEqual([]);
+        expect(m.popupFrame()).toBeUndefined();
+        m.key('staging');
+        await m.settle();
+        expect(m.text()).toContain('/release staging');
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+
+  it.each(
+    (['home-chat', 'standalone-chat'] as const).flatMap((surface) =>
+      (['explicit', 'palette', 'approved palette'] as const).map((route) => ({ surface, route })),
+    ),
+  )(
+    'restores the invocation when a skill hits the token budget in $surface via $route',
+    async ({ surface, route }) => {
+      manifest('Review the prepared checklist.');
+      const pending = settleSkillsScan(scanSkills(resolveWorkRoot(cwd, home), home), new Set());
+      let approved = route === 'approved palette';
+      const approve = vi.fn(() => {
+        approved = true;
+        return Promise.resolve({ saved: true, text: 'Saved' });
+      });
+      const reports = {
+        surface,
+        skills: {
+          peek: () => pending,
+          read: () => pending,
+          needsApproval: () => !approved,
+          approve,
+        },
+        cost: { ...fakeCost().port, checkBudget: () => ({ kind: 'off' as const }) },
+      };
+      const line =
+        route === 'explicit' ? '/skills release review staging' : '/release review staging';
+      const attempted: string[] = [];
+      const sent: string[] = [];
+      const submit: HomeChatSession['processLine'] = (text, _display, _source, _queue, pause) => {
+        if (text === line) {
+          attempted.push(text);
+          pause?.({ kind: 'reached', used: 17, cap: 17, message: '17 of 17 tokens used' });
+        } else if (text !== 'h') sent.push(text);
+        return Promise.resolve();
+      };
+      const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
+      const m =
+        surface === 'home-chat'
+          ? await mountHostedChat(variant, {
+              reports,
+              hosted: { session: { processLine: submit } },
+            })
+          : mountStandaloneChat(variant, { reports, standalone: { onSubmit: submit } });
+      try {
+        if (route === 'explicit') await m.typeLine(line);
+        else {
+          await m.settle();
+          m.key('/');
+          await m.settle();
+          m.key(line.slice(1));
+          await m.settle();
+          m.key('\r');
+        }
+        await m.until(() => attempted.length > 0, 5000);
+        expect(approve).toHaveBeenCalledTimes(route === 'approved palette' ? 0 : 1);
+        await m.until(() => m.text().includes('17 of 17 tokens used'), 5000);
+        expect(m.text()).toContain('17 of 17 tokens used');
+        m.key('\x1b');
+        expect(
+          await m.until(() => !m.popups.getSnapshot().open && m.text().includes(line), 5000),
+          m.text(),
+        ).toBe(true);
+        expect(attempted).toEqual([line]);
+        expect(sent).toEqual([]);
+        m.key('\u0012');
+        expect(await m.until(() => m.text().includes('reverse-i-search'), 5000)).toBe(true);
+        for (const c of 'stag') {
+          m.key(c);
+          await m.settle();
+        }
+        expect(m.text()).toContain('failed reverse-i-search');
+        m.key('\x1b');
+        expect(
+          await m.until(
+            () => !m.text().includes('reverse-i-search') && m.text().includes(line),
+            5000,
+          ),
+        ).toBe(true);
+        m.key('!');
+        await m.settle();
+        m.key('\r');
+        await m.until(() => sent.length > 0, 5000);
+        expect(sent).toEqual([line + '!']);
+        expect(approve).toHaveBeenCalledTimes(route === 'approved palette' ? 0 : 1);
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+
+  async function checkFirstSkill(stop: boolean) {
     manifest('Review the prepared checklist.');
     const loaded = inventory();
     const config = resolveConfig({});
@@ -647,14 +782,30 @@ describe('Skills popup on the real host', () => {
         throw error;
       },
     });
-    for (const char of '/release review staging') controller.handleKey(char, {});
+    for (const char of '/release') controller.handleKey(char, {});
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    controller.handleKey('', { return: true });
+    controller.handleKey('', { return: true });
+    expect(controller.getSnapshot().input.text).toBe('/release ');
+    expect(controller.getSnapshot().mode).toBe('home');
+    for (const char of 'review staging') controller.handleKey(char, {});
     controller.handleKey('', { return: true });
     await vi.waitFor(() =>
       expect(controller.getSnapshot().session?.sessionId).toBe('skills-from-home'),
     );
     await vi.waitFor(() => expect(read).toHaveBeenCalled());
     expect(processLine).not.toHaveBeenCalled();
+    if (stop) controller.handleKey('c', { ctrl: true });
     ready();
+    if (stop) {
+      await vi.waitFor(() => expect(controller.getSnapshot().submitBusy).toBe(false));
+      expect(processLine).not.toHaveBeenCalled();
+      expect(controller.getSnapshot().input.text).toBe('/release review staging');
+      expect(controller.getSnapshot().historyEntries).not.toContain('/release review staging');
+      expect(rig.host.getSnapshot().depth).toBe(0);
+      await controller.teardownActive();
+      return;
+    }
     await vi.waitFor(() => expect(rig.host.getSnapshot().depth).toBe(2));
     const pages = rig.host.getSnapshot().frame?.spec.steps.length ?? 0;
     for (let page = 0; page < pages - 1; page++) {
@@ -669,7 +820,12 @@ describe('Skills popup on the real host', () => {
     await vi.waitFor(() => expect(processLine).toHaveBeenCalledOnce());
     expect(processLine.mock.calls[0]?.[0]).toBe('/release review staging');
     await controller.teardownActive();
-  });
+  }
+
+  it('waits for a new Home chat catalog before dispatching a skill typed with a request', () =>
+    checkFirstSkill(false));
+  it('stops the first message during catalog lookup without opening approval', () =>
+    checkFirstSkill(true));
 
   it('raises a newly loaded exact skill match above a fuzzy command match', () => {
     const operator = join(cwd, '.agents', 'skills', 'operator');
@@ -693,6 +849,144 @@ describe('Skills popup on the real host', () => {
     const retained = refreshPaletteEntries(chosen.palette, entries);
     expect(retained.list.rows[retained.state.index]?.command.name).toBe('settings');
     expect(retained.list.rows[retained.state.index]?.skill).toBeUndefined();
+  });
+
+  it.each([0, 24])(
+    'offers Stop and Withdraw together at 80×24 with %i companion files',
+    async (files) => {
+      manifest('Review the prepared checklist.');
+      for (let i = 0; i < files; i++)
+        writeFileSync(join(skill, 'extra-' + String(i) + '.md'), 'Notes.\n');
+      const rig = reportRig();
+      openSkillsPopup({
+        host: rig.host,
+        origin: 'chat',
+        turnInFlight: () => false,
+        skills: {
+          read: inventory,
+          isActive: () => true,
+          use: () => ({ used: true, text: 'Active.' }),
+          stop: () => 'Stopped.',
+          withdrawalFor: (entry) => ({
+            source: {
+              path: entry.path,
+              layer: 'skill',
+              rootKey: 'a'.repeat(64),
+              ledgerPath: entry.path,
+            },
+            withdraw: () => true,
+          }),
+        },
+      });
+      await vi.waitFor(() => expect(rig.words()).toContain('Review releases.'));
+      rig.show();
+      rig.clock.advance(2100);
+      rig.press('', { return: true });
+      await vi.waitFor(() => expect(rig.controls()).toContain('t'));
+      const frame = rig.host.getSnapshot().frame;
+      const geometry = popupGeometry({
+        columns: 80,
+        rows: 24,
+        kind: 'standard',
+        placement: 'overlay',
+        rail: true,
+        bodyRows: 24,
+      });
+      if (!frame || !geometry.fits) throw new Error('Missing skill frame');
+      const body = popupBody(rig.content(), { offset: 0, selected: 0 }, geometry);
+      const painted = popupFrameLines(
+        {
+          title: 'Skills',
+          origin: 'chat',
+          steps: frame.spec.steps.map((step) => step.name),
+          stepIndex: frame.stepIndex,
+          legend: popupLegend(frame, geometry.bodyRows, geometry.innerWidth),
+        },
+        body,
+        geometry,
+      );
+      const keys = painted.at(-2)?.text ?? '';
+      expect(keys).toContain('[d] stop');
+      expect(keys).toContain('[t] withdraw');
+      expect(keys.trimEnd()).toContain('Esc back');
+      if (files > 0) expect(keys).toContain('scroll');
+    },
+  );
+
+  it('withdraws only the selected approval on a measured Enter and leaves Stop using separate', async () => {
+    manifest('Review the prepared checklist.');
+    const rig = reportRig();
+    const withdraw = vi.fn(() => true);
+    const turnInFlight = vi.fn(() => false);
+    const stop = vi.fn(() => 'Stopped.');
+    const use = vi.fn(() => ({ used: true, text: 'Active.' }));
+    const read = vi.fn(inventory);
+    openSkillsPopup({
+      host: rig.host,
+      origin: 'chat',
+      turnInFlight,
+      skills: {
+        read,
+        use,
+        stop,
+        isActive: () => true,
+        withdrawalFor: (entry) => ({
+          source: {
+            path: entry.path,
+            layer: 'skill',
+            rootKey: 'a'.repeat(64),
+            ledgerPath: entry.path,
+          },
+          withdraw,
+        }),
+      },
+    });
+    await vi.waitFor(() => expect(rig.words()).toContain('Review releases.'));
+    rig.show();
+    rig.clock.advance(2100);
+    rig.press('', { return: true });
+    await vi.waitFor(() => expect(rig.controls()).toContain('t'));
+    expect(rig.controls()).toContain('d');
+    for (const action of ['escape', 'typed', 'expired', 'early', 'busy', 'confirm']) {
+      rig.show();
+      rig.clock.advance(2100);
+      rig.press('t');
+      expect(rig.words()).toContain('SKILL.md');
+      expect(rig.words()).toContain('next turn');
+      if (action === 'confirm' || action === 'busy') {
+        rig.show();
+        rig.clock.advance(2100);
+      }
+      if (action === 'busy') {
+        turnInFlight.mockReturnValue(true);
+        rig.press('', { return: true });
+        expect(rig.host.getSnapshot().notice).toContain('Nothing withdrawn');
+        turnInFlight.mockReturnValue(false);
+        rig.show();
+        rig.clock.advance(2100);
+        rig.press('', { return: true });
+        await vi.waitFor(() => expect(rig.controls()).toContain('t'));
+      } else if (action === 'typed') {
+        rig.press('x');
+        rig.show();
+        rig.clock.advance(2100);
+        rig.press('t');
+        expect(rig.host.getSnapshot().notice).toContain('arrow');
+        rig.press('', { downArrow: true });
+      } else if (action === 'expired') {
+        rig.show();
+        rig.clock.advance(10001);
+        expect(rig.host.getSnapshot().notice).toContain('wait');
+      } else {
+        rig.press('', action === 'escape' ? { escape: true } : { return: true });
+        if (action === 'early') expect(rig.host.getSnapshot().notice).toContain('wait');
+      }
+      if (action !== 'confirm') expect(withdraw).not.toHaveBeenCalled();
+    }
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(withdraw).toHaveBeenCalledOnce();
+    expect(stop).not.toHaveBeenCalled();
+    expect(use).not.toHaveBeenCalled();
   });
 
   it('lets Home inspect without mutation and closes a chat popup after a successful use', async () => {

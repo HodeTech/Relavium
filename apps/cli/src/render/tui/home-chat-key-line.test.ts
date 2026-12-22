@@ -37,9 +37,13 @@ const type = (c: HomeController, text: string): void => {
   for (const ch of text) c.handleKey(ch, {});
 };
 
-function chatSession(lines: string[]): HomeChatSession {
+function chatSession(lines: string[], edits: string[]): HomeChatSession {
+  const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+  store.bindRenameChat((raw) => {
+    edits.push(raw);
+  });
   return {
-    store: createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND),
+    store,
     sessionId: 'sess-key-line',
     processLine: (line) => {
       lines.push(line);
@@ -51,11 +55,46 @@ function chatSession(lines: string[]): HomeChatSession {
   };
 }
 
-async function homeChat(): Promise<{ c: HomeController; lines: string[] }> {
-  const lines: string[] = [];
+it('keeps the rename shortcut closed while Home is awaiting a submitted line', async () => {
+  const edits: string[] = [];
+  const active = chatSession([], edits);
+  let finish = () => {};
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
   const c = createHomeController({
     homeStore: { read: () => SNAPSHOT },
-    startChat: () => Promise.resolve(chatSession(lines)),
+    startChat: () =>
+      Promise.resolve({
+        ...active,
+        processLine: (line: string) => (line === 'second' ? pending : Promise.resolve()),
+      }),
+    onExit: () => {},
+    onError: () => {},
+  });
+  try {
+    for (const line of ['first', 'second']) {
+      type(c, line);
+      c.handleKey('', ENTER);
+      await flush();
+      await flush();
+    }
+    expect(c.getSnapshot().submitBusy).toBe(true);
+    c.handleKey('x', { ctrl: true });
+    expect(active.store.getSnapshot().queueControls).toBeUndefined();
+    c.handleKey('\x18r', {});
+    expect(edits).toEqual([]);
+  } finally {
+    finish();
+    await flush();
+  }
+});
+async function homeChat(): Promise<{ c: HomeController; lines: string[]; edits: string[] }> {
+  const lines: string[] = [];
+  const edits: string[] = [];
+  const c = createHomeController({
+    homeStore: { read: () => SNAPSHOT },
+    startChat: () => Promise.resolve(chatSession(lines, edits)),
     onExit: () => {},
     onError: () => {},
   });
@@ -64,7 +103,7 @@ async function homeChat(): Promise<{ c: HomeController; lines: string[] }> {
   await flush();
   expect(c.getSnapshot().mode).toBe('chat');
   await flush();
-  return { c, lines };
+  return { c, lines, edits };
 }
 
 describe('the Home-hosted chat', () => {
@@ -90,6 +129,64 @@ describe('the Home-hosted chat', () => {
     c.handleKey('', ENTER);
     await flush();
     expect(c.getSnapshot().historyEntries).toEqual(['hello']);
+  });
+
+  it.each(['typed', 'pasted', 'split', 'suffix', 'bulk', 'bare', 'newline'] as const)(
+    'routes a %s rename only to the local command, with no history or auto submission',
+    async (mode) => {
+      const { c, lines, edits } = await homeChat();
+      const line =
+        mode === 'bare'
+          ? '/rename'
+          : mode === 'newline'
+            ? '/rename\n'
+            : '/rename Ödeme   plan @literal /help';
+      if (mode === 'typed' || mode === 'bare') type(c, line);
+      else if (mode === 'bulk') c.handleKey(line, {});
+      else if (mode === 'split' || mode === 'suffix') {
+        const split = mode === 'split' ? 4 : 7;
+        type(c, line.slice(0, split));
+        c.handlePaste(line.slice(split));
+      } else c.handlePaste(line);
+      expect(lines).toEqual(['hello']);
+      expect(edits).toEqual([]);
+      c.handleKey('', ENTER);
+      await flush();
+      expect(lines).toEqual(['hello']);
+      expect(edits).toEqual([line]);
+      expect(c.getSnapshot().historyEntries).toEqual(['hello']);
+      expect(c.getSnapshot().input.text).toBe('');
+      c.handleKey('', { upArrow: true });
+      expect(c.getSnapshot().input.text).toBe('hello');
+    },
+  );
+
+  it('never records a local name, including through the common recall boundary', () => {
+    const before = recordHistory(EMPTY_HISTORY, 'original');
+    expect(recordHistory(before, '  /rename private')).toEqual(before);
+    expect(recordHistory(before, '/rename')).toEqual(before);
+    expect(historyPrev(before, '/rename unfinished')).toBeNull();
+    expect(recordHistory(before, '/rename/path').entries).toEqual(['original', '/rename/path']);
+  });
+
+  it('resists held Enter, hides control-loss on paste and never reverse-searches a local name', async () => {
+    const { c, lines, edits } = await homeChat();
+    c.handlePaste('/rename secret\x00text');
+    c.handleKey('', ENTER);
+    await flush();
+    expect(lines).toEqual(['hello']);
+    expect(edits).toEqual([]);
+    expect(c.getSnapshot().input.text).toBe('');
+    c.handlePaste('/rename private');
+    c.handleKey('', { return: true, eventType: 'repeat' });
+    expect(edits).toEqual([]);
+    c.handleKey('', ENTER);
+    await flush();
+    expect(edits).toEqual(['/rename private']);
+    c.handleKey('r', { ctrl: true });
+    type(c, 'private');
+    expect(c.getSnapshot().search).toEqual({ query: 'private', matchIndex: null });
+    expect(lines).toEqual(['hello']);
   });
 
   it('still records an ordinary line, so Up recalls it', async () => {

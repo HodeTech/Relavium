@@ -1,12 +1,12 @@
 ---
 name: commit-and-pr
 description: >
-  Format Conventional Commits with a per-package scope, reference the ADR/task in the body, end with the Co-Authored-By trailer, and write a PR description with a conformance checklist. USE FOR: committing finished work and opening a PR. DO NOT USE FOR: authoring a decision (use ../write-adr/SKILL.md), scoping work (use ../start-task/SKILL.md), or the pre-commit conformance screen (use ../standards-check/SKILL.md first).
+  Format Conventional Commits with one documented scope, reference the ADR/task in the body, end with the Co-Authored-By trailer, and write a PR description with a conformance checklist. USE FOR: committing finished work and opening a PR. DO NOT USE FOR: authoring a decision (use ../write-adr/SKILL.md), scoping work (use ../start-task/SKILL.md), or the pre-commit conformance screen (use ../standards-check/SKILL.md first).
 ---
 # Commit and PR
 
 ## Purpose
-Turn finished work into a clean, auditable commit history and a reviewable PR. Relavium treats commits as part of the durable record (the same value placed on git-native workflow YAML), so each commit explains *what changed and why*, scoped to the one package it touched, and links back to the ADR/workstream it implements. This skill mirrors `commit-style.md`; it does not restate the full spec.
+Turn finished work into a clean, auditable commit history and a reviewable PR. Relavium treats commits as part of the durable record (the same value placed on git-native workflow YAML), so each commit explains *what changed and why*, scoped to the area that owns the change, and links back to the ADR/workstream it implements. This skill mirrors `commit-style.md`; it does not restate the full spec.
 
 ## When to use
 - Work is finished and ../standards-check/SKILL.md passes.
@@ -19,8 +19,8 @@ Turn finished work into a clean, auditable commit history and a reviewable PR. R
 ## Inputs
 | Input | Description |
 |-------|-------------|
-| Change set | The staged diff, ideally one package's worth. |
-| Scope | Short workspace name: `llm`, `core`, `shared`, `db`, `ui`, `cli`, `desktop`, `vscode`, `api`, `portal`, `docs`, `repo`. |
+| Change set | The staged diff for one coherent change. |
+| Scope | Use the [canonical scope table](../../../docs/standards/commit-style.md#scope). |
 | ADR / workstream | The ADR (`Refs: ADR-NNNN`) and/or phase workstream the change implements. |
 
 ## Workflow
@@ -30,8 +30,8 @@ Turn finished work into a clean, auditable commit history and a reviewable PR. R
    git rev-parse --abbrev-ref HEAD
    # if main: git switch development
    ```
-3. **One scope per commit.** Stage only one package's changes. A change spanning packages is usually two commits; if genuinely atomic, pick the primary scope and name the rest in the body. Do not bundle generated/formatting churn with logic.
-4. **Write the message** in Conventional Commits form. Summary is imperative, lower-case, no trailing period, ≤ ~72 chars. Body (expected for anything non-obvious) explains the *why*, not a restatement of the diff. Reference the ADR in a trailer; end with the required co-author trailer.
+3. **One scope per commit.** Stage only changes within the selected scope. A change spanning packages is usually two commits; if genuinely atomic, pick the primary scope and name the rest in the body. Do not bundle generated/formatting churn with logic.
+4. **Write the message** in Conventional Commits form. Summary is imperative, lower-case, no trailing period, ≤ ~72 chars. Body (expected for anything non-obvious) explains the *why*, not a restatement of the diff. Reference the ADR for a decision or the task for other work, following [commit style](../../../docs/standards/commit-style.md#reference-adrs). End with the required co-author trailer.
    ```
    feat(llm): add anthropic streaming adapter behind the seam
 
@@ -60,7 +60,7 @@ Turn finished work into a clean, auditable commit history and a reviewable PR. R
    Package(s): @relavium/llm. Phase/workstream: Phase 1 · 1.C.
 
    ## Checklist
-   - [ ] Conventional Commits, one scope per commit, Refs: ADR-NNNN
+   - [ ] Conventional Commits, one scope per commit, ADR or task reference
    - [ ] standards-check passes (no-any, seam, engine zero-platform-imports)
    - [ ] pnpm turbo run lint typecheck test green
    - [ ] No vendor SDK type crosses the @relavium/llm seam
@@ -77,7 +77,7 @@ Turn finished work into a clean, auditable commit history and a reviewable PR. R
 7. **Request review** from the relavium-reviewer agent / a maintainer. Only commit or push when the user has asked for it.
 
 ## Outputs
-- One or more Conventional Commits (per-package scope, ADR trailer, Co-Authored-By).
+- One or more Conventional Commits (documented scope, ADR or task reference, Co-Authored-By).
 - A PR with a what/why summary, scope, and a conformance checklist.
 
 ## Done criteria

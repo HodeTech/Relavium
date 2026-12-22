@@ -34,6 +34,8 @@ export type ReportSurface = Extract<Surface, 'home-chat' | 'standalone-chat'>;
 export interface CostReading {
   readonly presentation?: Pick<
     CostPresentation,
+    | 'budget'
+    | 'activeBudgets'
     | 'composition'
     | 'memoryNone'
     | 'longCacheTtlRequested'
@@ -72,7 +74,16 @@ export interface CostRelease {
  * What the `/cost` popup reads and does. **Both are called only in work the popup starts or at a confirmed answer**, never while the popup is
  * drawn: a read is a synchronous query of the database.
  */
+export type ChatBudget = NonNullable<CostPresentation['budget']>;
+export type BudgetPause = Extract<ChatBudget, { kind: 'hold' | 'reached' }>;
+export type OnBudgetPause = ((reason: BudgetPause) => void) & {
+  /** The live check passed. Stop reserving capacity for an unsent draft. */
+  readonly admitted?: () => void;
+};
 export interface CostPort {
+  /** Native draft preparation and review have their own accounting owners. */
+  readonly authoringRequest?: (text: string) => boolean;
+  readonly checkBudget?: (intent?: 'submit') => ChatBudget;
   /** Read the session's cost now. May throw (its code is what the popup says, never its message). */
   readonly read: () => CostReading | Promise<CostReading>;
   /**
@@ -93,8 +104,36 @@ export type WorkflowsReading =
   /** The fault's own words (a catalog cap, a code), already as a transcript may carry them: never an absolute path. The popup scrubs it again. */
   | { readonly kind: 'fault'; readonly reason: string };
 
+/** Bounds for one chat-local workflow name review (ADR-0222). */
+export const WORKFLOW_NAME_LIMITS = {
+  names: 256,
+  selected: 32,
+  slug: 63,
+  destination: 512,
+} as const;
+
+/** Only host-eligible project slugs, independent of the catalog report. */
+export interface WorkflowNamesReview {
+  readonly destination: string;
+  readonly names: readonly string[];
+  readonly selected: readonly string[];
+  /** If discovery failed, only previous choices remain, for withdrawal. */
+  readonly unavailable?: true;
+}
+
+export interface WorkflowNamesPort {
+  readonly review: () => WorkflowNamesReview | undefined | Promise<WorkflowNamesReview | undefined>;
+  /** Revalidate the exact review and route before replacing this chat's selection. */
+  readonly apply: (
+    review: WorkflowNamesReview,
+    selected: readonly string[],
+    signal: AbortSignal,
+  ) => boolean | Promise<boolean>;
+}
+
 /** What the `/workflows` popup reads: the project's catalog, a synchronous disk scan done in the popup's own work. */
 export interface WorkflowsPort {
+  readonly sharing?: WorkflowNamesPort | undefined;
   readonly read: () => WorkflowsReading | Promise<WorkflowsReading>;
 }
 
@@ -103,6 +142,7 @@ export interface WorkflowsPort {
  * (`commandsOf`), never from a copy. The port only says which keys the host's chat has, so a host that has fewer (a test) lists fewer.
  */
 export interface HelpPort {
+  readonly hasPermissions?: boolean | undefined;
   readonly keys: readonly { readonly keys: string; readonly verb: string }[];
 }
 
@@ -127,7 +167,7 @@ export interface SessionExportPort {
   readonly commit: (shown: SessionExportView) => { readonly target: string };
   /** What a fault of either says, in the product's words (never the fault's own message). */
   readonly failure: (cause: unknown) => string;
-  /** The review notice's sentence (`SESSION_EXPORT_REVIEW_NOTICE`'s): what the scaffold is, and what to review before committing it. */
+  /** Compact confirmation text that leaves room for the destination and access notice. */
   readonly review: string;
 }
 
@@ -137,6 +177,13 @@ export interface ReportsPort extends PopupPortBase {
   /** The agent this chat is bound to, made afresh on every call (the tier the session uses now). Absent ⇒ `/agent` is not a popup here. */
   readonly agent?: (() => BoundAgentView) | undefined;
   readonly cost?: CostPort | undefined;
+  readonly edit?: {
+    readonly external: boolean;
+    readonly read: () => Pick<
+      import('../render/tui/session-view-model.js').SessionViewState,
+      'transcript' | 'viewBoundary'
+    >;
+  };
   readonly workflows?: WorkflowsPort | undefined;
   readonly help?: HelpPort | undefined;
   readonly notes?: import('./notes-port.js').NotesPort | undefined;
@@ -170,6 +217,7 @@ export const REPORTS = [
   { kind: 'workflows', command: '/workflows', takesRelease: false },
   { kind: 'help', command: '/help', takesRelease: false },
   { kind: 'context', command: '/context', takesRelease: false },
+  { kind: 'edit', command: '/edit', takesRelease: false },
   { kind: 'notes', command: '/notes', takesRelease: false },
   { kind: 'skills', command: '/skills', takesRelease: false },
   { kind: 'undo', command: '/undo', takesRelease: false },
@@ -190,9 +238,15 @@ export type ReportMembers = Pick<ReportsPort, ReportKind>;
 
 export interface ParsedReportLine {
   readonly kind: ReportKind;
+  readonly localOnly?: true;
   /** `/cost --release`: the popup opens ON its confirmation step (ADR-0148 §6) and still needs the chord. Only a `/cost` line has it. */
   readonly release?: boolean;
   readonly receipts?: true;
+  /** Only an interactive pause supplies this action. It never carries a draft. */
+  readonly budgetPause?: {
+    readonly current: ChatBudget;
+    readonly review?: (() => void) | undefined;
+  };
   readonly skill?: SkillInvocation;
 }
 
@@ -205,6 +259,8 @@ export function parseReportLine(line: string): ParsedReportLine | undefined {
   const [name, ...tokens] = line.trim().split(/\s+/u);
   const report = REPORTS.find((candidate) => candidate.command === name);
   if (report === undefined) return undefined;
+  if (report.kind === 'edit' && tokens.length === 1 && tokens[0] === '--here')
+    return { kind: 'edit', localOnly: true };
   if (!report.takesRelease) return tokens.length === 0 ? { kind: report.kind } : undefined;
   if (tokens.length === 1 && tokens[0] === '--receipts') return { kind: 'cost', receipts: true };
   return tokens.every((token) => token === '--release')
@@ -242,4 +298,9 @@ export interface ReportOpenRequest {
 export async function openReport(request: ReportOpenRequest): Promise<void> {
   const { openReportPopup } = await import('./report-session.js');
   openReportPopup(request);
+}
+
+/** Use the same permission availability in chat Help as in the live palette. */
+export function chatHelpPort(port: ReportsPort, hasPermissions: boolean): ReportsPort {
+  return port.help ? { ...port, help: { ...port.help, hasPermissions } } : port;
 }

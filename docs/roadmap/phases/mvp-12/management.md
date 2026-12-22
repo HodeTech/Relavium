@@ -1,6 +1,6 @@
 # MVP-12 unit 10 — Model choice, settings and product language
 
-> Planned · [Phase](../mvp-12.md) · [Settings navigation](access.md) · [First use](entry-and-discovery.md)
+> [Development results](results.md#integrated-chat-and-history) · Plan · [Phase](../mvp-12.md) · [Settings navigation](access.md) · [First use](entry-and-discovery.md)
 
 S06–09, U02 IA-08, U05 T-01–30, U09 J-02/03/08/11/12. Agree on the vocabulary and section inventory before migrating settings surfaces. Close the unit by following the same person through setup, a model change, a failed request and recovery. Read [PR #106 corrections](../mvp-9/pr-106-corrections.md) and [the merge checkpoint](../mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13) first.
 

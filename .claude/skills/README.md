@@ -8,6 +8,30 @@ before finishing. Skills cite the [standards](../../docs/standards/) and
 
 See [CLAUDE.md](../../CLAUDE.md) for the non-negotiable rules every skill assumes.
 
+## Sync the compatibility copies
+
+Edit shared procedures and helper files in [.agents/skills/](../../.agents/skills/).
+Copy each changed file to the same relative path under `.claude/skills/`.
+Mirror additions, renames and deletions, including nested helpers. Keep this
+index here and update its links when the skill list changes.
+
+For an edit to `implement-task`, run these commands from the repository root.
+
+```bash
+cp .agents/skills/implement-task/SKILL.md .claude/skills/implement-task/SKILL.md
+git add -- .agents/skills/implement-task/SKILL.md .claude/skills/implement-task/SKILL.md
+node --test tools/ci/skill-parity.test.mjs
+```
+
+The shared [reviewer](../../.agents/agents/relavium-reviewer.md) has its
+compatibility copy at [the Claude agent path](../agents/relavium-reviewer.md).
+Keep both staged together. The check compares paths, contents and executable bits in the Git index.
+It also rejects unstaged edits and untracked files in either tree.
+Stage both sides before checking. Only `.claude/skills/README.md` is exempt.
+Use regular files throughout. The same check runs in `pnpm test:acceptance-tools`.
+The [CLI skills reference](../../docs/reference/cli/skills.md) covers discovery,
+consent and precedence for project, global and built-in skills.
+
 ## Process & governance
 
 | Skill | Use it to |
@@ -16,7 +40,7 @@ See [CLAUDE.md](../../CLAUDE.md) for the non-negotiable rules every skill assume
 | [supersede-adr](supersede-adr/SKILL.md) | Reverse a decision: write a new ADR and mark the old one `Superseded` (never rewrite it). |
 | [start-task](start-task/SKILL.md) | Scope a roadmap workstream into in/out scope, affected packages, deps, and acceptance criteria — then stop at the plan. |
 | [standards-check](standards-check/SKILL.md) | Fast grep-based conformance gate against the non-negotiables before deeper review. |
-| [commit-and-pr](commit-and-pr/SKILL.md) | Format Conventional Commits (per-package scope, ADR/task ref, `Co-Authored-By`) and PR descriptions. |
+| [commit-and-pr](commit-and-pr/SKILL.md) | Format Conventional Commits (one documented scope, ADR/task ref, `Co-Authored-By`) and PR descriptions. |
 | [write-architecture-doc](write-architecture-doc/SKILL.md) | Add/update a Mermaid-first `docs/architecture/` doc that cites the reference specs. |
 
 ## Implementation & review

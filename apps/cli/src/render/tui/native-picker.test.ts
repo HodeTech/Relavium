@@ -48,6 +48,37 @@ function fixture(
 }
 
 describe('owned searchable session picker', () => {
+  it.each([{ upArrow: true }, { downArrow: true }])(
+    'restores action hints at an edge when %j dismisses a rename receipt',
+    async (key) => {
+      const onChoose = vi.fn();
+      const states: NativePickerSnapshot[] = [];
+      const onAction = vi.fn();
+      const picker = createNativePicker({
+        signal: new AbortController().signal,
+        message: 'Resume a session',
+        load: () => Promise.resolve({ ...page('only'), notice: 'Chat renamed.' }),
+        onChange: (state) => states.push(state),
+        onAction,
+        onFailure: vi.fn(),
+        onChoose,
+      });
+      picker.start();
+      await picker.whenSettled();
+      expect(states.at(-1)?.notice).toBe('Chat renamed.');
+      picker.input('', key);
+      expect(states.at(-1)?.showActions).toBe(true);
+      expect(states.at(-1)?.selected).toBe(0);
+      expect(onChoose).not.toHaveBeenCalled();
+      const published = states.length;
+      picker.input('', key);
+      expect(states).toHaveLength(published);
+      picker.input('r', { ctrl: true });
+      expect(onAction).toHaveBeenCalledWith('rename');
+      expect(onChoose).toHaveBeenCalledWith('only');
+    },
+  );
+
   it('restores a catalog query, page and stable selection without choosing automatically', async () => {
     const h = fixture(
       (query) => {
@@ -249,6 +280,35 @@ describe('owned searchable session picker', () => {
     h.controller.dispose();
   });
 
+  it('aborts a pending verification on scope change but owns it to completion', async () => {
+    const pending = deferred<NativePickerResult>();
+    const remember = vi.fn();
+    const signals: AbortSignal[] = [];
+    const h = fixture((_query, wide, signal) => {
+      signals.push(signal);
+      return Promise.resolve({ ...page(wide ? 'fresh' : 'stale'), verify: () => pending.promise });
+    });
+    h.controller.start();
+    await h.controller.whenSettled();
+    h.controller.input('', { return: true });
+    await Promise.resolve();
+    h.controller.input('', { tab: true });
+    await vi.waitFor(() => expect(h.snapshot().options[0]?.value).toBe('fresh'));
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+    const done = vi.fn();
+    const drain = h.controller.whenSettled().then(done);
+    await Promise.resolve();
+    expect(done).not.toHaveBeenCalled();
+    pending.resolve({ ...page('stale'), verified: { id: 'stale', remember } });
+    await drain;
+    expect(remember).not.toHaveBeenCalled();
+    expect(h.onChoose).not.toHaveBeenCalled();
+    expect(h.snapshot().options[0]?.value).toBe('fresh');
+    h.controller.dispose();
+    expect(signals[1]?.aborted).toBe(true);
+  });
+
   it('holds flow completion and native custody until a cancelled actual read settles', async () => {
     const read = deferred<NativePickerResult>(),
       load = vi.fn(() => read.promise);
@@ -292,6 +352,29 @@ describe('owned searchable session picker', () => {
       h.controller.dispose();
     },
   );
+
+  it('retries a failed filter edit after renaming a row out of view without selecting a survivor', async () => {
+    let calls = 0;
+    const h = fixture(() =>
+      ++calls === 2
+        ? Promise.reject(new Error('read failed'))
+        : Promise.resolve({ ...page('survivor'), chooseAgain: true }),
+    );
+    h.controller.start();
+    await h.controller.whenSettled();
+    h.controller.input('a', {});
+    await h.controller.whenSettled();
+    expect(h.snapshot()).toMatchObject({ retryable: true, selected: -1 });
+    h.controller.input('', { return: true });
+    await h.controller.whenSettled();
+    expect(calls).toBe(3);
+    expect(h.snapshot()).toMatchObject({ retryable: false, selected: -1 });
+    h.controller.input('', { return: true });
+    expect(h.onChoose).not.toHaveBeenCalled();
+    h.controller.input('', { downArrow: true });
+    h.controller.input('', { return: true });
+    expect(h.onChoose).toHaveBeenCalledWith('survivor');
+  });
 
   it('shows fixed read failure and retries without reflecting its private cause', async () => {
     let calls = 0;

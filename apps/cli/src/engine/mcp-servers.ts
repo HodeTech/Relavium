@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import type { WorkflowDefinition, ToolHostCallOptions } from '@relavium/core';
 import {
   MCP_DEADLINES,
@@ -87,6 +88,9 @@ import {
 
 /** Options for {@link connectAgentMcp} — the spawn working dir + an injectable client starter (tests). */
 export interface ConnectAgentMcpOptions {
+  readonly requireIsolation?: boolean;
+  /** Advisory only. A stale display must never report a live connection fault. */
+  readonly onCacheCleanupUnconfirmed?: ((message: string) => void) | undefined;
   /** The session/run working directory — the spawned server's `cwd` (relative server paths resolve here). */
   readonly cwd: string;
   /** The preparation owner is rechecked after consent and before secrets, native entry or publication. */
@@ -737,6 +741,14 @@ async function registeredNetworkAuthorization(
   );
 }
 
+function checkLocalService(required: boolean, ref: ResolvedServerRef) {
+  if (required && ref.transport === 'stdio')
+    throw new CliError(
+      'invalid_invocation',
+      'A local MCP server cannot start under Isolated. Remove the local service from this agent or use an independently approved remote service.',
+    );
+}
+
 export async function connectAgentMcp(
   mcpServers: readonly McpServerRef[] | undefined,
   opts: ConnectAgentMcpOptions,
@@ -747,6 +759,7 @@ export async function connectAgentMcp(
   const inline = (mcpServers ?? []).map((entry) =>
     resolveMcpServerRef(entry, opts.registrations ?? []),
   );
+  for (const ref of inline) checkLocalService(opts.requireIsolation === true, ref);
   // **The gate, before anything is built** (ADR-0084 §1). On the resolved INLINE refs, because an agent may
   // declare a server with no `[[mcp_servers]]` registration at all — the imported-artifact case.
   const checks =
@@ -884,29 +897,42 @@ async function startMcpClientFailLoud(
   const start = custom ?? defaultStartMcpClient;
   const owned = work === undefined ? new EgressWorkScope() : undefined;
   try {
-    return await (lifecycle === undefined
+    const client = await (lifecycle === undefined
       ? start(configs, connectSignal, work ?? owned)
       : start(configs, connectSignal, work ?? owned, lifecycle));
+    if (client.partialDiscovery) incident('mcp_partial', { stage: 'admission' });
+    return client;
   } catch (err) {
     // Typed MCP refusals retain their existing public classifier below. An opaque failure must
     // reach its owner before a self-cleanup lifetime can hold this rejection indefinitely.
-    if (!(err instanceof McpError) && !windowsTeardownRefusal(err)) onFailure?.(err);
+    if (!(err instanceof McpError) && !windowsTeardownRefusal(err)) {
+      classified('mcp_failed', err);
+      onFailure?.(err);
+    }
     // A session builder without an external pre-handle owner must self-clean before propagating.
     owned?.seal();
     await owned?.done;
     // Only the MCP boundary's typed cancellation can recover the command's owned stop identity.
     // A generic failure racing an aborted signal retains its independent classification.
-    if (err instanceof McpAbortedError && connectSignal?.aborted) onOwnedCancellation?.();
-    if (windowsTeardownRefusal(err)) {
-      throw new CliError('internal', WINDOWS_TEARDOWN_UNAVAILABLE_MESSAGE);
-    }
-    if (err instanceof McpError) {
-      throw new McpConnectionFailedError(
-        err instanceof McpDeadlineError,
-        `MCP server connection failed: ${err.message}${deadlineHint(err)}`,
-      );
-    }
-    throw err;
+    const reportFailure = (): never => {
+      if (err instanceof McpAbortedError && connectSignal?.aborted) onOwnedCancellation?.();
+      if (windowsTeardownRefusal(err)) {
+        throw classified(
+          'mcp_failed',
+          new CliError('internal', WINDOWS_TEARDOWN_UNAVAILABLE_MESSAGE),
+        );
+      }
+      if (err instanceof McpError) {
+        const failure = new McpConnectionFailedError(
+          err instanceof McpDeadlineError,
+          `MCP server connection failed: ${err.message}${deadlineHint(err)}`,
+        );
+        if (err instanceof McpAbortedError && connectSignal?.aborted) throw failure;
+        throw classified('mcp_failed', failure);
+      }
+      throw err;
+    };
+    return reportFailure();
   } finally {
     owned?.seal();
   }
@@ -997,6 +1023,7 @@ export interface WorkflowMcpRuntime {
 
 /** Options for {@link connectWorkflowMcp} — the run cwd + an injectable client starter (tests). */
 export interface ConnectWorkflowMcpOptions {
+  readonly requireIsolation?: boolean;
   /** Resume compares the current discovered set with the frozen grant, without widening or reordering it. */
   readonly preserveFrozenGrants?: boolean;
   readonly frozenNetworkBindings?: ReadonlyMap<string, string>;
@@ -1079,10 +1106,22 @@ export async function connectWorkflowMcp(
   // spec ⇒ one shared connection; same id with a conflicting spec ⇒ fail loud (the namespaced tool ids would
   // otherwise collide across two different servers). The resolved id (a registration name for a `ref`) is also
   // the per-agent grant key below.
+  const isolatedSteps = new Set(def.workflow.tools?.isolatedSteps);
+  const isolatedAgents = new Set(
+    def.workflow.nodes.flatMap((node) =>
+      node.type === 'agent' && isolatedSteps.has(node.id) ? [node.agent_ref] : [],
+    ),
+  );
   const byId = new Map<string, ResolvedServerRef>();
   for (const agent of inlineAgents) {
     for (const entry of agent.mcp_servers ?? []) {
       const ref = resolveMcpServerRef(entry, registrations);
+      checkLocalService(
+        opts.requireIsolation === true ||
+          def.workflow.tools?.requireIsolation === true ||
+          isolatedAgents.has(agent.id),
+        ref,
+      );
       if (ref.id === undefined) continue; // unreachable (resolved refs carry an id); narrows for the Map key
       const existing = byId.get(ref.id);
       if (existing === undefined) {

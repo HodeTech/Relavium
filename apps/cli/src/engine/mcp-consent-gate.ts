@@ -1,3 +1,4 @@
+import { classified, incident, propagateFailure } from '../diagnostics/source.js';
 import { join, relative, sep } from 'node:path';
 
 import { CliError } from '../process/errors.js';
@@ -162,6 +163,7 @@ export async function assertStdioConsent(
   const path = mcpConsentPath(deps.homeDir);
   const grants = readGrants(path);
   if (grants === undefined) {
+    incident('mcp_consent_unreadable');
     // §5: an unparseable line folds the WHOLE store closed, because a truncated one may be a tombstone — and so does a store that is a
     // link, not a regular file, or over the size bound. Reported here rather than swallowed — the user's own grants have just become
     // invisible, and silence would leave them re-approving everything with no idea why. The file is named from `~`, not by its
@@ -217,9 +219,12 @@ function refuseWithDigests(pending: readonly Subject[], deps: ConsentGateDeps): 
   for (const { spawn, digest } of pending) {
     deps.io.writeErr(listedProgram(spawn.serverId, spawn.resolvedCommand, digest));
   }
-  throw new CliError(
-    'invalid_invocation',
-    `this run would start ${String(pending.length)} local program(s) not approved on this machine (listed above). Approve them interactively, or pass --allow-mcp-stdio <digest> for each — the digest is a hash of the declaration, not a secret.`,
+  // Waiting for approval is a decision, even on a surface that exits 2.
+  throw propagateFailure(
+    new CliError(
+      'invalid_invocation',
+      `this run would start ${String(pending.length)} local program(s) not approved on this machine (listed above). Approve them interactively, or pass --allow-mcp-stdio <digest> for each — the digest is a hash of the declaration, not a secret.`,
+    ),
   );
 }
 
@@ -254,9 +259,11 @@ async function askAndRecord(
           );
     deps.signal?.throwIfAborted();
     if (!approved) {
-      throw new CliError(
-        'invalid_invocation',
-        `MCP server '${safe(spawn.serverId)}' was not approved, so the run did not start.`,
+      throw propagateFailure(
+        new CliError(
+          'invalid_invocation',
+          `MCP server '${safe(spawn.serverId)}' was not approved, so the run did not start.`,
+        ),
       );
     }
     const grantedAt = now();
@@ -313,10 +320,13 @@ function recordGrant(
       grantedAt,
     });
   } catch (error) {
-    throw new CliError(
-      'invalid_invocation',
-      `your consent could not be recorded in ${consentStoreLabel(homeDir, path)}: ${recordFailureReason(error)}`,
-      { cause: error },
+    throw classified(
+      'mcp_consent_unconfirmed',
+      new CliError(
+        'invalid_invocation',
+        `your consent could not be recorded in ${consentStoreLabel(homeDir, path)}: ${recordFailureReason(error)}`,
+        { cause: error },
+      ),
     );
   }
 }
@@ -334,11 +344,14 @@ function digestOrRefuse(spawn: ResolvedStdioSpawn): string {
   try {
     return fingerprint(spawn);
   } catch (error) {
-    throw new CliError(
-      'invalid_invocation',
-      `MCP server '${safe(spawn.serverId)}' cannot be fingerprinted, so it cannot be approved: ${
-        error instanceof Error ? safe(error.message) : 'the declaration has no canonical form'
-      }.`,
+    throw classified(
+      'validation_failed',
+      new CliError(
+        'invalid_invocation',
+        `MCP server '${safe(spawn.serverId)}' cannot be fingerprinted, so it cannot be approved: ${
+          error instanceof Error ? safe(error.message) : 'the declaration has no canonical form'
+        }.`,
+      ),
     );
   }
 }
@@ -375,7 +388,7 @@ async function resolveOrRefuse(
     );
   } catch (error) {
     if (error instanceof StdioResolutionError) {
-      throw new CliError('invalid_invocation', `${error.message}.`);
+      throw classified('mcp_failed', new CliError('invalid_invocation', `${error.message}.`));
     }
     throw error;
   }

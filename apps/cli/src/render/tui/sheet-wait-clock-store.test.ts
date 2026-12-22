@@ -166,7 +166,7 @@ describe('the store’s tick is gated while a sheet waits for the person (ADR-01
     expect(flushes()).toBe(before + 1);
   });
 
-  it('the confirmation of a wider grant lapses with time, so the tick redraws it until the frame no longer asks', () => {
+  it('the confirmation of a wider grant lapses with time, so the tick redraws only when it expires', () => {
     const { store, flushes } = runningStore({
       settleMs: 0,
       quietMs: 0,
@@ -183,13 +183,14 @@ describe('the store’s tick is gated while a sheet waits for the person (ADR-01
     expect(store.getSnapshot().alwaysConfirm, 'the card asks the confirmation').toBe(true);
     const asked = flushes();
     ticks(store, 10, 80);
-    expect(flushes(), 'the tick keeps the lapsing question current').toBe(asked + 10);
+    expect(flushes(), 'the question has not changed yet').toBe(asked);
     vi.advanceTimersByTime(5_000); // the question's window has passed
     store.tick();
     expect(store.getSnapshot().alwaysConfirm, 'the lapsed question is gone from the frame').toBe(
       false,
     );
     const lapsed = flushes();
+    expect(lapsed).toBe(asked + 1);
     ticks(store, 100, 80);
     expect(flushes(), 'and the card waits quietly again').toBe(lapsed);
   });

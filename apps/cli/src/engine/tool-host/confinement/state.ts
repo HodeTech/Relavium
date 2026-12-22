@@ -61,6 +61,34 @@ const UNAVAILABLE = {
   'workspace-extra-roots': 'extra filesystem roots are unavailable inside confinement',
 } as const;
 
+/** Local diagnostic evidence only. Dispatch verifies its own runtime and project grant. */
+export type NodeCheck =
+  | { readonly kind: 'verified'; readonly version: string }
+  | {
+      readonly kind:
+        | 'signature'
+        | 'architecture'
+        | 'version'
+        | 'file'
+        | 'unknown'
+        | 'selection'
+        | 'withdrawn';
+      readonly version?: string;
+    };
+
+export interface NodeRuntimeProbe {
+  /** Only for a proposed download. Recheck the returned guard through publication. */
+  readonly prepareDownload?: (
+    signal: AbortSignal,
+  ) => Promise<
+    (() => boolean) | 'git-missing' | 'git-unsupported' | 'git-stopped' | 'git-nested' | undefined
+  >;
+  readonly profile: () =>
+    | { readonly versions: readonly string[]; readonly home: string }
+    | undefined;
+  readonly check: (path: string, signal: AbortSignal) => Promise<NodeCheck>;
+}
+
 export type ConfinementState = (
   | {
       readonly kind: 'active';
@@ -75,16 +103,28 @@ export type ConfinementState = (
   | {
       readonly kind: 'unavailable';
       readonly reason: keyof typeof UNAVAILABLE;
+      readonly nodeIssue?: Exclude<NodeCheck, { kind: 'verified' }>;
       readonly nodeTestMajor?: '22' | '24' | undefined;
     }
   | { readonly kind: 'off' }
-) & { readonly currentProjectRequired?: true };
+) & {
+  readonly commandIsolation?: import('./isolation.js').CommandIsolation | undefined;
+  readonly nodeRequested?: boolean;
+  readonly offlineTools?: import('./offline-profile.js').OfflineState;
+  readonly currentProjectRequired?: true;
+  readonly homeAccessWithdrawn?: true;
+};
+
+export const HOME_ACCESS_WITHDRAWN =
+  'New chats may run Auto commands without isolation in Standard. Protected and Isolated still require isolation for direct tests. Chats that saw the grant still stop eligible commands.';
 
 export interface ConfinementAvailability {
+  readonly offline?: import('./offline-profile.js').OfflineProfile | undefined;
   readonly detect: (signal?: AbortSignalLike) => Promise<ConfinementState>;
   readonly peek: () => ConfinementState | undefined;
   readonly commandAvailable?: (executable: string, cwd: string) => Promise<boolean>;
   readonly currentProject?: CurrentProjectConfinement;
+  readonly nodeSetup?: NodeRuntimeProbe;
   readonly requiresCurrentProjectConfinement?: () => boolean | Promise<boolean>;
   readonly refresh?: () => Promise<ConfinementState>;
 }
@@ -117,12 +157,34 @@ export function unavailableDetail(
   return UNAVAILABLE[state.reason];
 }
 
+/** Doctor can explain recovery. The mode chooser embeds the short state in its own sentence. */
+export function confinementDoctorDetail(state: ConfinementState): string {
+  if (state.kind !== 'unavailable' || state.reason !== 'current-project-grant-required')
+    return confinementDetail(state);
+  const command = qualifiedNodeTestCommand(state);
+  const projectRestriction = () => {
+    if (state.homeAccessWithdrawn) return ' ' + HOME_ACCESS_WITHDRAWN;
+    if (state.currentProjectRequired)
+      return ' Eligible Auto commands stop until confinement is available.';
+    return '';
+  };
+  return (
+    'Project access is off. Auto needs permission to run eligible Node tests on a private copy of this project.' +
+    projectRestriction() +
+    ' Open /settings safeguards and choose Confinement. Review Current project confinement. If you enable Confinement for Node tests, start a new chat.' +
+    (command ? ' Supported command ' + command + '. Tests share one process.' : '')
+  );
+}
+
 export function confinementDetail(state: ConfinementState): string {
   const command = qualifiedNodeTestCommand(state);
-  const restriction =
-    state.currentProjectRequired === true
-      ? '. Eligible Auto commands stop until confinement is available'
-      : '';
+  const resolveRestriction = () => {
+    if (state.homeAccessWithdrawn) return '. ' + HOME_ACCESS_WITHDRAWN;
+    if (state.currentProjectRequired === true)
+      return '. Eligible Auto commands stop until confinement is available';
+    return '';
+  };
+  const restriction = resolveRestriction();
   switch (state.kind) {
     case 'off':
       return `off, turned off in your settings${restriction}`;

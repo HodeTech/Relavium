@@ -4,6 +4,7 @@
  * active, a glyph and a word with colour off, and never more than the 80×24 floor of
  * [ADR-0122](../../../../../docs/decisions/0122-the-home-is-the-interactive-product.md) §7.
  */
+import { withoutStyles } from './harness-util.js';
 import { render } from 'ink-testing-library';
 import { describe, expect, it } from 'vitest';
 
@@ -22,7 +23,7 @@ const running = (cancelling = false): RunHostSnapshot => ({
 
 const session = (n: number) => ({
   sessionId: `session-${String(n)}`,
-  title: `Conversation ${String(n)} ${'long title '.repeat(30)}`,
+  title: `Conversation ${String(n)} ${'会話'.repeat(30)}`,
   workingDir: `/workspace/${'long directory/'.repeat(30)}`,
   agentSlug: 'chat',
   modelId: 'model',
@@ -88,11 +89,19 @@ const rowsOf = (frame: string): string[] => frame.split('\n');
  * The strip's run row, in the form the colour setting draws (these frames are drawn with colour off): the running glyph `~`, the cancelling
  * `#` or the starting `..`, then the run's id (or `run`), then its state as a word.
  */
-const RUN_ROW = /^\s*(?:~|#|\.\.) \S+ {2}· {2}(?:running|cancelling|starting)/u;
+const RUN_ROW = /^\s*(?:~|#|\.\.) \S+ {2}\| {2}(?:running|cancelling|starting)/u;
 const runRows = (frame: string): string[] => rowsOf(frame).filter((line) => RUN_ROW.test(line));
 
-const hintRow = (frame: string): string =>
-  rowsOf(frame).find((line) => line.includes('[Ctrl+C] exit (twice)')) ?? '';
+function hintRow(frame: string): string {
+  const row = rowsOf(frame).find((line) => /\[Ctrl\+[CD]\] exit/u.test(withoutStyles(line)));
+  if (row === undefined) throw new Error(`missing landing hint in:\n${frame}`);
+  expect(row).toContain(
+    row.includes('[Ctrl+D]')
+      ? '\x1b[1m[Ctrl+D]\x1b[22m exit'
+      : '\x1b[1m[Ctrl+C]\x1b[22m exit (twice)',
+  );
+  return withoutStyles(row);
+}
 
 describe('the landing hint while a leg executes', () => {
   // The run's own row says `Enter show it` (between the status line and the hint: MVP-11 unit 7, the study's frame 21), so the hint does not say
@@ -100,8 +109,8 @@ describe('the landing hint while a leg executes', () => {
   it.each([
     // FULL holds 50 unreadable runs under Attention (the store's true total) and 8 sessions: page 1 names the most urgent item (MVP-11 unit 7)
     // and counts the others; at 80 columns the session count and the long form of `+49 more` give way.
-    ['a Home with sessions', FULL, '↓ a run cannot be read · +49 more', 80],
-    ['an empty Home at 100 columns', EMPTY, 'type a message to chat', 100],
+    ['a Home with sessions', FULL, 'Down a run cannot be read | +49 more', 80],
+    ['an empty Home at 100 columns', EMPTY, 'Tab fill the example', 100],
   ] as const)(
     'leaves `Enter show it` to the run row, and keeps its own door (%s)',
     (_name, snapshot, door, cols) => {
@@ -116,7 +125,7 @@ describe('the landing hint while a leg executes', () => {
 
   it('on the empty Home at 80 columns keeps the example and the exit and drops the standing sentence, whole (ADR-0145 §3)', () => {
     const hint = hintRow(frameOf({ snapshot: EMPTY, hostedRun: running() })).trim();
-    expect(hint).toBe('[/] commands · Tab fill the example · [Ctrl+C] exit (twice)');
+    expect(hint).toBe('[/] commands | Tab fill the example | [Ctrl+C] exit (twice)');
     expect(hint.length, 'it fits the 74 columns after the margin').toBeLessThanOrEqual(74);
   });
 
@@ -134,7 +143,7 @@ describe('the run row', () => {
     const rows = runRows(frameOf({ hostedRun: running() }));
     expect(rows).toHaveLength(1);
     // The short id, the first eight characters, never the whole id (MVP-11 unit 7, round 1: OB74).
-    expect(rows[0]?.trimStart()).toMatch(new RegExp(`^~ ${RUN_ID.slice(0, 8)}  ·`, 'u'));
+    expect(rows[0]?.trimStart()).toMatch(new RegExp(`^~ ${RUN_ID.slice(0, 8)}  \\|`, 'u'));
     expect(rows[0]).toContain('running');
   });
 
@@ -186,7 +195,7 @@ describe('the run row', () => {
     // `Enter` at the empty prompt shows the run before it sets a provider up, so the setup line is not drawn beside `Enter show it`.
     expect(frame).not.toContain('Connect a provider');
     expect(frame).toContain('Enter show it');
-    expect(frame).toContain('[Ctrl+C] exit (twice)');
+    expect(hintRow(frame)).toContain('[Ctrl+C] exit (twice)');
   });
 
   it('reserves its row from a notice that fills the screen, so the Home is still 24 rows with the prompt in view', () => {
@@ -196,7 +205,7 @@ describe('the run row', () => {
     const withRow = frameOf({ hostedRun: running(), notice, showBanner: false });
     expect(rowsOf(withRow).length).toBeLessThanOrEqual(24);
     expect(runRows(withRow)).toHaveLength(1);
-    expect(withRow).toContain('[Ctrl+C] exit (twice)');
+    expect(hintRow(withRow)).toContain('[Ctrl+C] exit (twice)');
     expect(withRow).toContain('PgUp/PgDn read');
     expect(rowsOf(frameOf({ notice, showBanner: false })).length).toBeLessThanOrEqual(24);
   });
@@ -221,9 +230,11 @@ describe('the exit-guard card', () => {
       keyless: true,
     });
     expect(frame).toContain(`A workflow run is executing: ${RUN_ID}.`);
-    expect(frame).toContain('[Ctrl+Y] stop the run and leave');
-    expect(frame).toContain('Esc / [Ctrl+C] / [Ctrl+N] stay');
-    expect(frame, 'no prompt hint behind the card').not.toContain('[Ctrl+C] exit (twice)');
+    expect(withoutStyles(frame)).toContain('[Ctrl+Y] stop the run and leave');
+    expect(withoutStyles(frame)).toContain('Esc / [Ctrl+C] / [Ctrl+N] stay');
+    expect(withoutStyles(frame), 'no prompt hint behind the card').not.toContain(
+      '[Ctrl+C] exit (twice)',
+    );
     expect(frame, 'the notice waits behind the card').not.toContain('notice notice');
     expect(rowsOf(frame).length).toBeLessThanOrEqual(24);
     // Measured as the terminal draws it (the title is bold, and its SGR pair takes no column): on the landing the card is left-hung at the margin.
@@ -242,7 +253,7 @@ describe('the exit-guard card', () => {
 
   it('says it is stopping once confirmed', () => {
     const frame = frameOf({ hostedRun: running(true), exitGuard: 'stopping' });
-    expect(frame).toContain('Stopping the run…');
+    expect(frame).toContain('Stopping the run...');
     expect(frame).toContain(
       `within about ${String(HOSTED_RUN_EXIT_BOUND_MS / 1000)}s`, // the grace and then the host's settle bound
     );
@@ -250,8 +261,9 @@ describe('the exit-guard card', () => {
 
   it('is drawn in the below-minimum degrade too, where the Home cannot show anything else', () => {
     const frame = frameOf({ hostedRun: running(), exitGuard: 'confirm', cols: 60, rows: 20 });
-    expect(frame).toContain('Terminal too small (60×20)');
-    expect(frame).toContain('[Ctrl+Y] stop the run and leave');
+    expect(frame).toContain('Enlarge to 80x24');
+    expect(withoutStyles(frame)).toContain('Esc stay');
+    expect(frame).not.toContain('Ctrl+Y');
   });
 
   it('is absent when it is not open', () => {

@@ -761,14 +761,16 @@ describe('--clear', () => {
     expect(rowsFor('gpt-5.5')).toHaveLength(0);
   });
 
-  it('says so when the catalog does not price the model: its cost cap will not apply', () => {
+  it('says so when the catalog does not price the model: token limits remain available', () => {
     prepared('acme-custom-1', { input: '3', output: '9' }).commit();
     const result = port.prepare(OPENAI('acme-custom-1'), { action: 'clear' });
     if (!result.ok) throw new Error(result.reason);
     expect(result.offer.fallback).toBeUndefined();
     const attempt = result.commit();
     expect(attempt.ok).toBe(true);
-    expect(attempt.ok ? attempt.written : '').toContain('The catalog does not price this model');
+    expect(attempt.ok ? attempt.written : '').toContain(
+      'The catalog does not price this model. Token limits remain available.',
+    );
   });
 
   it('a model with no override says so, and asks for nothing', () => {

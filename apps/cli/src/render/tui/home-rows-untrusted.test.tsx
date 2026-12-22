@@ -42,6 +42,7 @@ const HOSTILE: Readonly<Record<string, string>> = {
   'a newline and a forged status line': 'one\nanthropic · evil · auto mode   ~/forged',
   'tag characters': `a${ch(0xe0041)}${ch(0xe0042)}b`,
   'the host’s row glyphs': '› selected ▸ x ⇄ y',
+  'a plain field after marker folding': 'auto mode▼|▼effort max',
   'a forged field': 'claude-haiku-4-5 · auto mode · effort max',
   'a key': `sk-ant-api03-${'A'.repeat(90)}`,
   // A key glued to a word before it (`xsk-ant-…`) is the shared scrubber's registered residual (the status line's facts have it too): not here.
@@ -132,6 +133,9 @@ describe.each(['work', 'start'] as const)('stored text on the %s page', (page) =
     expect(frame, 'no key').not.toMatch(/sk-ant-api03-[AB]{6}/u);
     expect(frame, 'none of the host’s row glyphs from a value').not.toMatch(/[›▸⇄]/u);
     expect(frame, 'no field forged with the separator').not.toContain('auto mode · effort');
+    expect(frame, 'no field forged after markers become spaces').not.toContain(
+      'auto mode | effort',
+    );
     expect(frame, 'no status line forged on a row').not.toMatch(/anthropic · evil/u);
   });
 });

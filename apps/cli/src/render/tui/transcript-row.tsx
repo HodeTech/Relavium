@@ -1,3 +1,4 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import type { ReactElement } from 'react';
 
 import type { ChatGrid, MarginForm } from './chat-grid.js';
@@ -5,7 +6,12 @@ import { Emph } from './emphasis-view.js';
 import { SELECTED_ROW } from './emphasis.js';
 import { MarginRow } from './margin-row.js';
 import { MarkdownText } from './markdown-text.js';
-import { colorProps, transcriptStyleProps } from './projection.js';
+import {
+  colorProps,
+  dimProps,
+  transcriptContentProps,
+  transcriptStyleProps,
+} from './projection.js';
 import type { RowSegments } from './selection.js';
 import { Text } from './text.js';
 import type { DisplayLine } from './viewport.js';
@@ -20,7 +26,7 @@ import type { DisplayLine } from './viewport.js';
  * a model wrote. So a reply row that begins with the host's glyph is drawn in the content column, where it is text, and cannot stand where the mark
  * does, whatever it says or however long it is (an over-wide content would wrap inside its own cell, never into the margin).
  *
- * **The person's turn** (OD-18): the host's mark in the accent (cyan, bold) on its first row, and the words in bold on every row of the turn; the
+ * **The person's turn** (OD-18): the host's mark in the accent (cyan, bold) on its first row, and the words in bold on its first row; the
  * reply is plain and its margin is blank (the inline renderer draws the word `agent`). Bold is not colour, so it is written with colour on and off
  * alike (`emphasis.ts`), and with colour off the mark is the ASCII `>` in bold.
  */
@@ -91,6 +97,28 @@ export function TranscriptRowBody(
     segments === undefined
       ? undefined
       : { start: segments.before.length, end: segments.before.length + segments.selected.length };
+  if (line.outcome !== undefined) {
+    const { start, end, role } = line.outcome;
+    const boundaries = [0, start, end, text.length];
+    return (
+      <>
+        {boundaries.slice(0, 3).flatMap((at, index) => {
+          const part = text.slice(at, boundaries[index + 1]);
+          return userRowPieces(
+            part,
+            selected && { start: selected.start - at, end: selected.end - at },
+          ).map((piece, pos) => (
+            <Text
+              key={String(index) + '-' + String(pos)}
+              {...(index === 1 ? colorProps(color, ROLE_COLOUR[role]) : {})}
+            >
+              {piece.selected ? <Emph kinds="inverse">{piece.text}</Emph> : piece.text}
+            </Text>
+          ));
+        })}
+      </>
+    );
+  }
   if (line.spans !== undefined)
     return (
       <MarkdownText
@@ -99,7 +127,8 @@ export function TranscriptRowBody(
         selected={selected}
       />
     );
-  if (line.style === 'user') return <UserRowText text={text} selected={selected} />;
+  if (line.style === 'user' && line.margin === 'yourTurn')
+    return <UserRowText text={text} selected={selected} />;
   if (segments === undefined) return <>{text}</>;
   return (
     <>
@@ -113,7 +142,7 @@ export function TranscriptRowBody(
 /**
  * One row of the transcript on the grid: a {@link MarginRow} (the margin cell, absent when the grid has no margin, and the content cell exactly the
  * content column wide). The person's own turn draws its mark in the accent and bold; every other mark takes the row's style (a tool call's `▸`
- * and a notice's lead are dim, as their rows are). `form` is the margin's form (`marginFormFor`): the glyph (or its ASCII form without
+ * and a notice's lead are dim). `form` is the margin's form (`marginFormFor`): the glyph (or its ASCII form without
  * colour) full-screen, the role word inline. `segments` is the row's text split by the mouse selection (the full-screen viewport's), so a
  * highlight covers the content and never the margin.
  *
@@ -134,19 +163,27 @@ export function TranscriptRow(
   const { line, grid, color } = props;
   const accent = line.margin === 'yourTurn' && line.style === 'user';
   const disclosure = line.action?.kind === 'tool-group';
+  // SGR faint alone can leave the default foreground unchanged. Use the
+  // palette's secondary ink for the entire row, including its margin.
+  const mutedStyle = line.muted
+    ? { ...colorProps(color, ROLE_COLOUR.secondary), ...dimProps(color) }
+    : undefined;
   return (
     <MarginRow
       role={line.margin}
       grid={grid}
       form={props.form}
-      mark={accent ? colorProps(color, 'cyan') : transcriptStyleProps(line.style, color)}
+      mark={
+        mutedStyle ??
+        (accent ? colorProps(color, ROLE_COLOUR.accent) : transcriptStyleProps(line.style, color))
+      }
       markEmphasis={accent ? 'bold' : undefined}
     >
       <Text
-        {...transcriptStyleProps(line.style, color)}
+        {...(mutedStyle ?? transcriptContentProps(line.style, color))}
         wrap={props.form === 'word' ? 'wrap' : 'truncate-end'}
       >
-        {disclosure ? (
+        {disclosure && !line.muted ? (
           <Emph kinds="bold">
             <TranscriptRowBody line={line} color={color} segments={props.segments} />
           </Emph>

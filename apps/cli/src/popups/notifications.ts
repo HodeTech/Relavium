@@ -3,7 +3,7 @@
  * §2 "Notifications" and §6; [ADR-0145](../../../../docs/decisions/0145-the-cli-has-one-surface-language.md) §1): how a closed popup, a refused
  * open and an instant command report, without leaving anything behind.
  *
- * - **Transient.** One notification is shown at a time, for {@link NOTIFICATION_MS}, on the HINT ROW (the last row of the prompt block), in
+ * - **One at a time.** Inline until deliberate input, otherwise for {@link NOTIFICATION_MS}, on the HINT ROW (the last row of the prompt block), in
  *   place of the hint, or, while a popup is open, in the popup's own legend row (the popup covers the hint row in the alternate screen and
  *   replaces it inline, so that is where it is read; `frame-model.ts` draws it beside the popup's way back, `<notice> · Esc close`, and every
  *   text a popup composes fits `POPUP_NOTICE_MAX_COLUMNS` of `geometry.ts`, the room beside that way back at the floor).
@@ -71,6 +71,8 @@ export interface Notification {
    * popup. The host's own words, even those with a source to be discarded by, never are.
    */
   readonly popup?: true | undefined;
+  /** A transient acknowledgement may yield to a warning. */
+  readonly success?: true;
 }
 
 export interface NotificationSnapshot {
@@ -100,7 +102,9 @@ export interface NotificationChannel {
    * behind another notification is shown before a newer word; and when a word of the same popup is still waiting the newer one waits behind it
    * (the order the person would have read them in is kept). Called only by the popup host, for `PopupContext.notify`.
    */
-  readonly notifyFromPopup: (text: string, from: NotificationSource) => void;
+  readonly notifyFromPopup: (text: string, from: NotificationSource, tone?: 'success') => void;
+  /** Acknowledge the specific notice visible before processing an inline key. */
+  readonly advance: (shown: Notification | undefined) => void;
   /**
    * The notification showing now, whose text is `text`, was drawn in a frame the host measured and flushed (the popup host tells it of a popup
    * frame it acknowledged): a hold that begins after this drops it instead of showing it again.
@@ -142,6 +146,7 @@ export function notificationText(text: string): string {
 
 export function createNotificationChannel(options?: {
   readonly schedule?: Schedule | undefined;
+  readonly inline?: boolean;
 }): NotificationChannel {
   const schedule = options?.schedule ?? unrefTimer;
   const listeners = new Set<() => void>();
@@ -174,6 +179,7 @@ export function createNotificationChannel(options?: {
     if (next === undefined) return;
     current = next;
     currentSeen = false;
+    if (options?.inline) return;
     const shown = next;
     cancelExpiry = schedule(() => {
       if (current !== shown) return;
@@ -220,6 +226,7 @@ export function createNotificationChannel(options?: {
     from: NotificationSource | undefined,
     topic: NotificationTopic | undefined,
     popup: boolean,
+    tone?: 'success',
   ): void => {
     if (disposed) return;
     const clean = notificationText(text);
@@ -232,8 +239,15 @@ export function createNotificationChannel(options?: {
       text: clean,
       ...(from === undefined ? {} : { from }),
       ...(topic === undefined ? {} : { topic }),
+      ...(tone === 'success' ? { success: true as const } : {}),
       ...(popup ? { popup: true as const } : {}),
     };
+    // A warning cannot be obscured by a clipboard success, even if the
+    // write finished late. Other waiting notices keep their order.
+    if (!next.success && current?.success) {
+      stopTimer();
+      current = undefined;
+    }
     if (topic !== undefined) {
       for (let index = queue.length - 1; index >= 0; index -= 1)
         if (queue[index]?.topic === topic) queue.splice(index, 1);
@@ -249,6 +263,7 @@ export function createNotificationChannel(options?: {
       current?.popup === true &&
       current.from === from &&
       currentSeen &&
+      !(next.success && !current.success) &&
       !queue.some((waiting) => waiting.popup === true && waiting.from === from)
     ) {
       // The popup's newer word on itself, and the older one was read: it takes the older one's place at once. A word that was not drawn yet is
@@ -265,8 +280,14 @@ export function createNotificationChannel(options?: {
     notify: (text, from, topic) => {
       raise(text, from, topic, false);
     },
-    notifyFromPopup: (text, from) => {
-      raise(text, from, undefined, true);
+    advance: (shown) => {
+      if (!options?.inline || !shown || current !== shown || (shown.popup && !currentSeen)) return;
+      current = undefined;
+      pump();
+      publish();
+    },
+    notifyFromPopup: (text, from, tone) => {
+      raise(text, from, undefined, true, tone);
     },
     seen: (text) => {
       if (current !== undefined && current.text === text) currentSeen = true;

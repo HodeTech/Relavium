@@ -1,4 +1,5 @@
-import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -22,7 +23,7 @@ afterEach(() => {
   for (const root of folders.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function setup() {
+function setup(initial?: 'unavailable' | 'recovering' | 'ready') {
   const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'relavium-notes-popup-'));
   folders.push(root);
   const cwd = join(root, 'project');
@@ -31,6 +32,7 @@ function setup() {
   mkdirSync(home, { mode: 0o700 });
   let now = Date.now();
   const notes = new ChatNotes(home, cwd, NOTE_DEFAULTS, false, false, () => now);
+  if (initial) vi.spyOn(notes.store, 'read').mockReturnValueOnce({ kind: initial });
   notes.ready();
   const ui = reportRig({ settleMs: 0 });
   const quote = 'Please show project decisions using short examples.';
@@ -38,6 +40,7 @@ function setup() {
   return {
     notes,
     ui,
+    cwd,
     quote,
     at: (time: number) => {
       now = time;
@@ -258,6 +261,31 @@ it('shows the Notes disclosure before managing either scope and arms the move to
   expect(r.ui.words()).toContain('Move this note to Project?');
   expect(r.notes.store.read().project?.notes).toHaveLength(0);
   expect(r.notes.store.read().global?.notes).toHaveLength(1);
+  r.ui.show();
+  r.ui.clock.advance(APPROVAL_LOCKOUT_MS + 1);
+  r.ui.press('', { return: true });
+  await pause();
+  expect(r.ui.words()).toContain('Moved to Project. Removed from Global.');
+  expect(r.notes.store.read().global?.notes).toHaveLength(0);
+  expect(r.notes.store.read().project?.notes).toHaveLength(1);
+});
+
+it('explains a dismissal without offering to delete a saved note', async () => {
+  const r = setup();
+  r.pending('project');
+  r.open();
+  await pause();
+  r.ui.show();
+  r.ui.clock.advance(1);
+  r.ui.press('', { return: true });
+  r.ui.show();
+  r.ui.clock.advance(1);
+  r.ui.press('n');
+  await pause();
+  expect(r.ui.words()).toContain(
+    'Proposal dismissed. Its fingerprint is saved to prevent repeats.',
+  );
+  expect(r.notes.store.read().project?.notes).toHaveLength(0);
 });
 
 it('opens pending Notes first, merges inbox ages, and restores each tab selection', async () => {
@@ -358,4 +386,117 @@ it('lets the operator delete an edited Global proposal without activating it', a
   await pause();
   expect(r.ui.step()).toBe(3);
   expect(r.notes.store.read().global?.notes).toEqual([]);
+  expect(r.ui.words()).toContain('Entry deleted.');
+});
+
+recordingCase(
+  'records one failed Notes read and one unavailable manual save across repaints',
+  async () => {
+    const { notes, ui, open } = setup();
+    await verifyRecording(['storage_failed', 'persistence_failed'], async () => {
+      vi.spyOn(notes.store, 'read').mockReturnValueOnce({ kind: 'unavailable' });
+      open();
+      await pause();
+      ui.show();
+      ui.show();
+      vi.spyOn(notes.store, 'save').mockReturnValueOnce({ kind: 'unavailable' });
+      expect(notes.remember('global', 'PRIVATE_NOTE')).toContain('Not saved');
+    });
+  },
+);
+
+recordingCase(
+  'distinguishes a failed initial manual save and a missing scope from empty Notes',
+  async () => {
+    await verifyRecording(
+      ['persistence_failed', 'write_uncertain', 'history_partial', 'history_partial'],
+      async () => {
+        for (const kind of ['unavailable', 'recovering'] as const) {
+          const { notes } = setup(kind);
+          expect(notes.remember('project', 'PRIVATE_NOTE')).toContain('Not saved');
+        }
+        expect(setup('ready').notes.remember('project', 'PRIVATE_NOTE')).toContain('no project');
+        for (const scope of ['global', 'project', undefined] as const) {
+          const { notes, open, ui } = setup();
+          const snapshot = notes.store.read();
+          expect(snapshot.projectKey).toBeDefined();
+          if (scope)
+            vi.spyOn(notes.store, 'read').mockReturnValueOnce({ ...snapshot, [scope]: undefined });
+          open();
+          await pause();
+          ui.show();
+          ui.show();
+        }
+      },
+    );
+  },
+);
+
+recordingCase('separates failed export reads from a stale review or decline', async () => {
+  for (const mode of [
+    'prepare',
+    'confirm',
+    'stale',
+    'decline',
+    'late-read',
+    'late-change',
+  ] as const) {
+    const { notes, open, ui, cwd } = setup();
+    const native = createNativePromptChannel();
+    const read = vi.spyOn(notes.store, 'read');
+    const select = vi.fn(() => Promise.resolve('close'));
+    const chord = vi.fn(() => {
+      if (mode === 'late-read' || mode === 'late-change') {
+        // The first three rechecks pass. Change only the last one,
+        // after staging, immediately before native publication.
+        const view = notes.store.read(false);
+        if (!view.project) throw new Error('Expected project Notes.');
+        for (let i = 0; i < 3; i++) read.mockReturnValueOnce(view);
+        read.mockReturnValueOnce(
+          mode === 'late-read'
+            ? { kind: 'unavailable' }
+            : { ...view, project: { ...view.project, notes: [] } },
+        );
+      }
+      if (mode === 'confirm') read.mockReturnValueOnce({ kind: 'unavailable' });
+      if (mode === 'stale')
+        expect(notes.remember('project', 'PRIVATE_CHANGED')).toContain('Note saved');
+      return Promise.resolve<'deny' | 'allow'>(mode === 'decline' ? 'deny' : 'allow');
+    });
+    try {
+      await verifyRecording(
+        mode === 'prepare' || mode === 'confirm' || mode === 'late-read' ? ['storage_failed'] : [],
+        async () => {
+          expect(notes.remember('project', 'PRIVATE_NOTE')).toContain('Note saved');
+          open({
+            flow: {
+              ...native.flow,
+              text: () => {
+                if (mode === 'prepare') read.mockReturnValueOnce({ kind: 'unavailable' });
+                return Promise.resolve('PRIVATE_export.md');
+              },
+              chord,
+              select,
+            },
+          });
+          await pause();
+          ui.show();
+          ui.clock.advance(1);
+          ui.press('x');
+          await vi.waitFor(() => expect(mode === 'decline' ? chord : select).toHaveBeenCalled(), {
+            timeout: 5000,
+          });
+          await pause();
+          expect(chord).toHaveBeenCalledTimes(mode === 'prepare' ? 0 : 1);
+          if (mode === 'stale' || mode === 'late-change')
+            expect(select).toHaveBeenCalledWith(
+              expect.objectContaining({ message: 'Notes changed. Nothing exported.' }),
+            );
+          expect(existsSync(join(cwd, 'PRIVATE_export.md'))).toBe(false);
+        },
+      );
+    } finally {
+      native.ui.dispose();
+    }
+  }
 });

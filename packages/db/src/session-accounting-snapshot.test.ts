@@ -27,7 +27,8 @@ describe('accounting snapshots independently of session discovery', () => {
           createdAt: '2026-10-11T00:00:00.000Z',
         });
       }
-      expect(costs.loadSessionCostBreakdown('s')).toEqual({
+      expect(costs.loadSessionCostBreakdown('s', { includeSaved: true })).toEqual({
+        ...(kind !== 'one-shot' ? { saved: { input: 0, output: 0 } } : {}),
         totalCostMicrocents: 0,
         rows: [],
         coverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
@@ -74,12 +75,25 @@ describe('accounting snapshots independently of session discovery', () => {
       ).toBe(true);
       usage.retire(unknown);
       begin('pending');
+      if (kind === 'visible') {
+        const saved = costs.loadSession('s');
+        if (!saved) throw new Error('expected a live chat');
+        costs.updateSession({ ...saved, totalInputTokens: 1, totalOutputTokens: 2 });
+      }
       if (kind === 'deleted') {
         const record = costs.loadSession('s');
         if (record === undefined) throw new Error('missing visible control owner');
         costs.updateSession({ ...record, deletedAt: '2026-10-11T00:01:00.000Z' });
       }
-      const snapshot = costs.loadSessionCostBreakdown('s');
+      const snapshot = costs.loadSessionCostBreakdown('s', { includeSaved: true });
+      expect(snapshot.saved).toEqual(kind === 'visible' ? { input: 1, output: 2 } : undefined);
+      expect(snapshot.rows.reduce((sum, row) => sum + row.inputTokens + row.outputTokens, 0)).toBe(
+        9,
+      );
+      expect(
+        costs.loadSessionCostBreakdown('missing', { includeSaved: true }).saved,
+      ).toBeUndefined();
+      expect(costs.loadSessionCostBreakdown('s')).not.toHaveProperty('saved');
       expect(snapshot.totalCostMicrocents).toBe(123);
       expect(snapshot.rows.reduce((sum, row) => sum + row.costMicrocents, 0)).toBe(123);
       expect(snapshot.rows.reduce((sum, row) => sum + row.callCount, 0)).toBe(3);

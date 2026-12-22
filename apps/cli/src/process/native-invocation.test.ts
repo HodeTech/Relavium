@@ -1,3 +1,5 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { incident } from '../diagnostics/source.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OwnedTtyOutput } from '../test-support.js';
 import {
@@ -66,9 +68,13 @@ afterEach(() => {
   for (const dispose of cleanup.splice(0)) dispose();
 });
 
-function fixture(stderr: OwnedTtyOutput = new OwnedTtyOutput(), stdout = new OwnedTtyOutput()) {
+function fixture(
+  stderr: OwnedTtyOutput = new OwnedTtyOutput(),
+  stdout = new OwnedTtyOutput(),
+  record = false,
+) {
   const clock = new Clock();
-  const registry = new InvocationRegistry(clock);
+  const registry = new InvocationRegistry(clock, undefined, record ? incident : undefined);
   let fatal: () => void = () => undefined;
   let background: (reason: unknown) => void = () => undefined;
   let exitCode: string | number | undefined;
@@ -259,6 +265,49 @@ describe('inert native invocation foundation', () => {
     expect(f.stdout.frames).toEqual([]);
   });
 
+  it.each([false, true])(
+    'reports after restoration with a held writer, late fatal %s',
+    async (late) => {
+      const f = fixture();
+      const terminal = deferred<OwnerRetirement>();
+      const child = deferred<OwnerRetirement>();
+      const trace: string[] = [];
+      f.stderr.onFrame = () => trace.push('diagnostic');
+      f.registry.register({
+        ...owner(terminal.promise),
+        kind: 'terminal',
+        restore: () => {
+          trace.push('restore');
+          terminal.resolve({ kind: 'settled' });
+        },
+      });
+      f.registry.register({
+        kind: 'native-pid',
+        diagnosticWriter: true,
+        retired: child.promise,
+        classifyFailure: () => 'cli_internal',
+        stop: () => undefined,
+        join: async () => {
+          await child.promise;
+        },
+        mayReap: () => true,
+        reap: () => undefined,
+      });
+      if (late) {
+        void f.native.complete();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(trace).toEqual(['restore']);
+      }
+      f.fatal();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(trace).toEqual(['restore', 'diagnostic']);
+      expect(f.exit).not.toHaveBeenCalled();
+      f.clock.advance(3000);
+      expect(await f.native.finished).toBe(9);
+      child.resolve({ kind: 'settled' });
+      expect(f.stderr.frames).toHaveLength(1);
+    },
+  );
   it('restores terminal custody before the single final diagnosis and ignores opaque fatal reasons', async () => {
     const f = fixture();
     const terminal = deferred<OwnerRetirement>();
@@ -284,6 +333,36 @@ describe('inert native invocation foundation', () => {
     expect(f.exit).toHaveBeenCalledOnce();
   });
 
+  recordingCase(
+    'observes the first output failure even when shutdown precedes stream notification',
+    async () => {
+      await verifyRecording(['output_failed'], async () => {
+        const f = fixture(undefined, undefined, true);
+        f.native.fail('output_unavailable');
+        f.stdout.emit('close');
+        expect(await f.native.finished).toBe(9);
+        expect(f.stderr.frames.join('')).toContain('output_unavailable');
+      });
+    },
+  );
+
+  recordingCase(
+    'observes background, broken output and fatal paths without changing exit or repeating a sink failure',
+    async () => {
+      await verifyRecording(['background_failed', 'output_failed', 'process_fatal'], async () => {
+        const f = fixture(undefined, undefined, true);
+        f.background(new Error('PRIVATE_NOTICE'));
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        f.registry.assertAdmitting();
+        f.stdout.emit('error', Object.assign(new Error('PRIVATE_STDOUT'), { code: 'EPIPE' }));
+        f.stdout.emit('close');
+        expect(await f.native.finished).toBe(9);
+        const g = fixture(undefined, undefined, true);
+        g.fatal();
+        expect(await g.native.finished).toBe(9);
+      });
+    },
+  );
   it('preserves background keepalive without sealing admission or forcing exit', async () => {
     const f = fixture();
     const touched = vi.fn(() => {

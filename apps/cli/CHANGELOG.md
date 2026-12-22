@@ -17,6 +17,42 @@ D59 still blocks publication.
 
 ### Added
 
+- In full-screen chat, read earlier messages behind a pending approval,
+  question or checkpoint. Decision keys and their actions remain readable
+  while locked. A write with a missing folder can be corrected by a new
+  request to create it. Review shows how many folders would be created.
+- Try a sample in Home before configuring a provider. Edit a draft,
+  interrupt a turn and inspect grouped tools and past messages. Find the
+  active keys in the prompt and review terminal appearance in Settings.
+- Follow worker assignments in Activity. Inspect the selected model,
+  evidence and delivery, ask an eligible worker a follow-up question or
+  request independent review. Interactive project reviews can choose
+  branches after discovery and repair one part before synthesis.
+- Review Web permissions and stored MCP tools, distinguish a saved
+  inventory from a live test and withdraw access. The built-in agent
+  can prefer an eligible local command for a supported operation.
+- Compare model, provider and context window in `/models`. Select a row
+  for price status. A `(catalog)` value is a reference when the
+  connection's own limit is unknown.
+- In full-screen chat, click a collapsed note or group of workflow
+  requests to read it. Use `/details` and `t` from the keyboard.
+  The summary distinguishes accepted, denied and uncertain requests.
+- New chats get a short local name from the first task. Filter saved
+  chats and rename with `/rename`. Model-generated titles require
+  separate approval. Renaming preserves workflow export identity.
+- Open [Maintenance](../../docs/reference/cli/settings.md#runs-and-activity)
+  on Home to remove or restore chats, workflow runs and earlier agent
+  or inline workflow summaries, individually or in groups. Removal
+  keeps local data and charges. A chat retains its newest 32 summaries
+  across the visible and deleted lists.
+- Check known tokens, estimates and missing usage in `/cost`. Review
+  budget stops before continuing. Human shell output explains the
+  result and next action. Machine output retains its existing contracts.
+- On supported Apple silicon development builds use Settings to start
+  local incident recording for a limited time. Recording starts Off.
+  Review one incident before saving a support report. Nothing is
+  automatically sent. See the [guide](../../docs/usermanuals/en/reference/diagnose-mode.md).
+
 - [PR #108](https://github.com/HodeTech/Relavium/pull/108) adds
   [manual signed setup updates](../../docs/reference/shared-core/signed-model-catalog.md#current-stable-scope).
   Generation 1/4 covers 138 deployments. Use a current development build and
@@ -100,7 +136,8 @@ D59 still blocks publication.
 - An unsupported [MCP tool output schema](../../docs/reference/shared-core/mcp-integration.md#tool-discovery)
   can stop all servers in the same startup group, even if the tool is outside
   the allowlist. Remove the unsupported output constraint on the server or
-  disable the named server before retrying.
+  disable the named server before retrying. Duplicate tool names on one
+  server also stop discovery. Give each tool a unique name across all pages.
 - If a directory listing or glob read exhausts its matching budget, narrow
   the directory or pattern. A session output range that starts on a valid
   line and ends past the output now returns through the last line.
@@ -121,6 +158,13 @@ D59 still blocks publication.
   SubQ Savant 1.4 without a published output maximum or a paid tool test.
   Failed and refused inline runs now show as errors. Activity marks
   unverified costs, and the authoring guide lists the accepted input types.
+- Chat recognizes a separate request to run a new workflow even when a
+  reviewer’s name, such as “Will”, also appears in the request. A run instruction inside a quoted example
+  stays in the draft.
+- Inline workflows count media charges once and flag uncertain totals.
+  Budget approvals resume the node that requested the allowance.
+- MCP rejects calls until discovery succeeds. A late reply from an earlier
+  listing no longer invalidates a successful refresh.
 
 - Standalone chat keeps the selected project connection. Model changes
   preserve reviewer limits and clear the previous recipient's message window.

@@ -1,11 +1,20 @@
+import { TurnUsage } from './turn-usage.js';
+import { QUEUE_NOTICE } from './type-ahead-queue.js';
+import { groupToolCalls, NO_EXPANDED_GROUPS } from './tool-fold.js';
 import type { SessionStreamHandleEvent } from '@relavium/core';
 import { contextWindowForModel } from '@relavium/llm';
 import type { ErrorCode, SessionStopReason } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
-import { entryLines, toolCallText } from './chat-projection.js';
+import {
+  entryLines,
+  formatTurnSummary,
+  toolCallText,
+  transcriptDocument,
+} from './chat-projection.js';
 import {
   appendUserMessage,
+  appendWarning,
   approvalClosed,
   approvalOpened,
   initialSessionViewState,
@@ -35,6 +44,7 @@ function events() {
   const NODE = 'relavium-chat';
   const MODEL = 'claude-sonnet-4-6';
   return {
+    stamp,
     started: (): SessionStreamHandleEvent => ({
       type: 'session:started',
       ...stamp(),
@@ -93,10 +103,17 @@ function events() {
       cumulativeCostMicrocents: cumulative,
     }),
     turnCompleted: (
-      opts: { stopReason?: SessionStopReason; error?: { code: ErrorCode; message: string } } = {},
+      opts: {
+        toolHistory?: import('@relavium/shared').SessionTurnCompletedEvent['toolHistory'];
+        toolStop?: import('@relavium/shared').SessionTurnCompletedEvent['toolStop'];
+        stopReason?: SessionStopReason;
+        error?: { code: ErrorCode; message: string };
+      } = {},
     ): SessionStreamHandleEvent => ({
       type: 'session:turn_completed',
       ...stamp(),
+      ...(opts.toolHistory ? { toolHistory: opts.toolHistory } : {}),
+      ...(opts.toolStop ? { toolStop: opts.toolStop } : {}),
       stopReason: opts.error === undefined ? (opts.stopReason ?? 'stop') : 'error',
       tokensUsed: { input: 10, output: 5 },
       ...(opts.error === undefined
@@ -331,6 +348,118 @@ describe('session-view-model', () => {
     ]);
   });
 
+  it.each([true, false])(
+    'keeps individual outcomes across repeated calls (same dispatch id %s)',
+    (repeat) => {
+      const e = events();
+      let state = reduceAll([e.started(), e.turnStarted()]);
+      for (const [idx, outcome] of (
+        ['success', 'success', 'denied', 'failure', 'success', 'success'] as const
+      ).entries()) {
+        const call = { callId: repeat ? 'a' : String(idx), toolId: 'read_file' };
+        state = reduceToolLiveEvent(state, { ...call, phase: 'started' });
+        state = reduceToolLiveEvent(state, { ...call, phase: 'completed', outcome });
+      }
+      const groups = groupToolCalls(state.transcript, NO_EXPANDED_GROUPS);
+      const shown = groups.flatMap((entry) =>
+        entry.role === 'tools' ? [entry.group ? entry.calls.length : entry.calls[0]?.outcome] : [],
+      );
+      expect(shown).toEqual([2, 'denied', 'failure', 2]);
+    },
+  );
+  it.each([INLINE_TRANSCRIPT_BOUND, FULLSCREEN_TRANSCRIPT_BOUND] as const)(
+    'keeps calls denied before live dispatch in the turn summary (%s)',
+    (bound) => {
+      const e = events();
+      const call = { callId: 'a', toolId: 'read_file' };
+      const start = [e.started(), e.turnStarted()].reduce(
+        reduceSessionEvent,
+        initialSessionViewState(undefined, bound),
+      );
+      const live = reduceToolLiveEvent(start, { ...call, phase: 'started' });
+      const prior = reduceToolLiveEvent(live, { ...call, phase: 'completed', outcome: 'success' });
+      const state = [
+        e.turnCompleted(),
+        e.turnStarted(),
+        e.toolCall('delegation_control'),
+        e.toolResult('delegation_control', false),
+        e.token('I completed the request.'),
+        e.turnCompleted({
+          toolHistory: [
+            {
+              call: {
+                type: 'tool_call',
+                id: 'session-tool:2:0',
+                name: 'delegation_control',
+                argsBytes: 0,
+              },
+              result: {
+                type: 'tool_result',
+                toolCallId: 'session-tool:2:0',
+                resultBytes: 0,
+                outcome: 'denied',
+              },
+            },
+          ],
+        }),
+      ].reduce(reduceSessionEvent, prior);
+      const last = state.transcript.at(-1);
+      if (last?.role !== 'assistant' || !last.summary) throw new Error('Missing turn summary');
+      expect(last.summary.toolsRan).toBe(true);
+      expect(formatTurnSummary(last.summary)).toContain('1 tool call denied');
+    },
+  );
+  it('keeps a locally skipped search out of the count for a separate command denial', () => {
+    const e = events();
+    const call = { callId: 'session-tool:1:0', toolId: 'web_search' };
+    const started = reduceToolLiveEvent(reduceAll([e.started(), e.turnStarted()]), {
+      ...call,
+      phase: 'started',
+    });
+    const live = reduceToolLiveEvent(started, {
+      ...call,
+      phase: 'completed',
+      outcome: 'denied',
+      networkNotSent: true,
+      searchSkipped: true,
+    });
+    const state = reduceSessionEvent(
+      reduceSessionEvent(live, e.token('Partial answer.')),
+      e.turnCompleted({
+        toolHistory: ['web_search', 'run_command'].map((name, i) => ({
+          call: { type: 'tool_call', id: 'session-tool:1:' + String(i), name, argsBytes: 0 },
+          result: {
+            type: 'tool_result',
+            toolCallId: 'session-tool:1:' + String(i),
+            resultBytes: 0,
+            outcome: 'denied',
+          },
+        })),
+      }),
+    );
+    const last = state.transcript.at(-1);
+    if (last?.role !== 'assistant' || !last.summary) throw new Error('Missing turn summary');
+    expect(formatTurnSummary(last.summary)).toContain('1 tool call denied');
+  });
+  it('points to a smaller batch after an initiating workflow call limit', () => {
+    const e = events(),
+      call = { callId: 'run', toolId: 'run_workflow' };
+    const started = reduceToolLiveEvent(reduceAll([e.started(), e.turnStarted()]), {
+      ...call,
+      phase: 'started',
+    });
+    const row = reduceToolLiveEvent(started, {
+      ...call,
+      phase: 'completed',
+      outcome: 'failure',
+      workflowStatus: 'failed',
+      workflowCause: 'response_call_limit',
+    }).liveToolCalls[0];
+    if (!row) throw new Error('Missing call');
+    expect(toolCallText(row)).toContain('smaller batches');
+    expect(toolCallText(row)).toContain('/activity');
+  });
+
   it.each(['completed', 'queued', 'failed', 'refused'] as const)(
     'shows the live workflow status %s',
     (workflowStatus) => {
@@ -356,6 +485,46 @@ describe('session-view-model', () => {
     },
   );
 
+  it.each([
+    [
+      'declined',
+      'Write declined. New content, paths or folders follow the current mode’s permissions.',
+    ],
+    ['mode', 'The current mode does not allow this write.'],
+    ['protected', 'This path is protected.'],
+    ['missing_parent', 'File not written. The folder is missing.'],
+  ] as const)('uses the same %s evidence on the call and the turn', (refusal, expected) => {
+    const e = events();
+    const call = { callId: 'a', toolId: 'write_file' };
+    let state = reduceToolLiveEvent(reduceAll([e.started(), e.turnStarted()]), {
+      ...call,
+      phase: 'started',
+    });
+    state = reduceToolLiveEvent(state, {
+      ...call,
+      phase: 'completed',
+      outcome: 'failure',
+      writeOutcome: refusal,
+    });
+    const row = state.liveToolCalls[0];
+    if (!row) throw new Error('missing write row');
+    expect(toolCallText(row)).toContain(expected);
+    state = reduceSessionEvent(
+      state,
+      e.turnCompleted({
+        toolStop: { limit: 'corrections_disabled', refusal },
+        error: { code: 'tool_failed', message: 'private' },
+      }),
+    );
+    const entry = state.transcript.at(-1);
+    if (!entry) throw new Error('missing turn summary');
+    const rendered = entryLines(entry)
+      .map((r) => r.text)
+      .join(' ');
+    expect(rendered).toContain(expected);
+    expect(rendered).not.toMatch(/private|repeated|resend/u);
+  });
+
   it.each(['search', 'page'] as const)(
     'explains a spent correction budget after a skipped %s',
     (kind) => {
@@ -375,8 +544,9 @@ describe('session-view-model', () => {
         e.turnCompleted({
           error: {
             code: 'tool_failed',
-            message: 'agent exceeded the 0-round tool-correction budget',
+            message: 'the message format can change',
           },
+          toolStop: { limit: 'corrections_disabled' },
         }),
       );
       const entry = state.transcript.at(-1);
@@ -437,6 +607,22 @@ describe('session-view-model', () => {
     const entry = done.transcript.find((item) => item.role === 'assistant');
     expect(entry?.role).toBe('assistant');
     expect(entry?.role === 'assistant' ? entry.summary : undefined).not.toHaveProperty('waitedMs');
+  });
+
+  it('clears the one busy command hint on completion and cancellation without losing other warnings', () => {
+    for (const cancel of [false, true]) {
+      const e = events();
+      const state = reduceAll([e.started(), e.turnStarted()]);
+      const hint = QUEUE_NOTICE['not-plain'];
+      expect(hint).toContain('If Activity shows, empty input + Down');
+      const other = appendWarning(appendWarning(state, 'keep this', 'session'), 'another');
+      const busy = appendWarning(appendWarning(other, hint), hint);
+      expect(busy.warnings).toEqual(['keep this', 'another', hint]);
+      const refreshed = appendWarning(appendWarning(busy, 'later'), hint);
+      expect(refreshed.warnings).toEqual(['keep this', 'another', 'later', hint]);
+      const done = reduceSessionEvent(busy, cancel ? e.cancelled() : e.turnCompleted());
+      expect(done.warnings).toEqual(['keep this', 'another']);
+    }
   });
 
   it('ends the session on session:cancelled', () => {
@@ -528,10 +714,98 @@ describe('session-view-model', () => {
     expect(next.gapDetected).toBe(true); // OR-folded: a later clean event never reverts it
   });
 
-  it('does not append a transcript entry for an empty-text successful turn, but still counts it', () => {
+  it.each(['', '   \n'])(
+    'explains a successful blank reply %j without manufacturing an assistant message',
+    (reply) => {
+      const e = events();
+      const state = reduceAll([
+        e.started(),
+        e.turnStarted(),
+        ...(reply ? [e.token(reply)] : []),
+        e.turnCompleted(),
+      ]);
+      expect(state.transcript).toMatchObject([
+        { role: 'notice', text: 'The model finished without reply text.' },
+      ]);
+      expect(state.turnCount).toBe(1);
+      expect(state.status).toBe('idle');
+    },
+  );
+
+  it('preserves confirmed zero, incomplete usage and failover in the blank reply and its copy', () => {
+    const project = (kind: 'zero' | 'missing' | 'partial') => {
+      const e = events();
+      const usage = new TurnUsage();
+      const call = {
+        nodeId: 'relavium-chat',
+        model: 'backup',
+        invocation: {
+          producerId: 'owner',
+          ordinal: 1,
+          dispatchId: 'dispatch',
+          round: 0,
+          chainAttempt: 1,
+        },
+      };
+      let state = reduceAll([e.started(), e.turnStarted(), e.token('  ')]);
+      if (kind !== 'zero') {
+        usage.project({ type: 'cost:usage_pending', ...e.stamp(), ...call }, true);
+        usage.project(
+          {
+            type: 'cost:usage_disposition',
+            ...e.stamp(),
+            ...call,
+            disposition: {
+              kind: 'incomplete',
+              evidence:
+                kind === 'missing'
+                  ? { kind: 'missing', reason: 'not_reported' }
+                  : { kind: 'partial', known: { inputTokens: 3 }, reason: 'interrupted' },
+            },
+          },
+          true,
+        );
+      }
+      const event = e.turnCompleted();
+      if (event.type !== 'session:turn_completed') throw new Error('Expected a completed turn.');
+      state = reduceSessionEvent(
+        state,
+        usage.project({ ...event, tokensUsed: { input: 0, output: 0, model: 'backup' } }, true),
+      );
+      return transcriptDocument(state.transcript);
+    };
+    expect(project('zero')).toContain('↑0 ↓0');
+    expect(project('zero')).not.toContain('unconfirmed');
+    expect(project('missing')).toContain('token usage unconfirmed');
+    expect(project('missing')).toContain('via backup');
+    expect(project('partial')).toContain('via backup');
+    expect(project('partial')).toContain('partial 3');
+    expect(project('partial')).toContain('usage incomplete');
+  });
+
+  it('explains an empty length or content-filter stop without offering a retry', () => {
+    for (const [stopReason, cause] of [
+      ['length', 'limit'],
+      ['content_filter', 'filter'],
+    ] as const) {
+      const e = events();
+      const state = reduceAll([e.started(), e.turnStarted(), e.turnCompleted({ stopReason })]);
+      const text = transcriptDocument(state.transcript);
+      expect(text).toContain(cause);
+      expect(text).toContain('↑10 ↓5');
+      expect(state.turnCount).toBe(1);
+    }
+  });
+
+  it('keeps tool-only completion distinct from a blank text reply', () => {
     const e = events();
-    const state = reduceAll([e.started(), e.turnStarted(), e.turnCompleted()]);
-    expect(state.transcript).toHaveLength(0); // nothing streamed ⇒ no assistant entry (mirrors the engine)
+    const state = reduceAll([
+      e.started(),
+      e.turnStarted(),
+      e.toolCall('read_file'),
+      e.turnCompleted(),
+    ]);
+    expect(state.transcript).toHaveLength(0);
     expect(state.turnCount).toBe(1);
   });
 
@@ -788,7 +1062,7 @@ describe('session-view-model', () => {
     ({ coverage, incomplete }) => {
       const event = events().compacted('auto-threshold');
       const state = reduceSessionEvent(
-        initialSessionViewState(undefined, INLINE_TRANSCRIPT_BOUND),
+        initialSessionViewState(undefined, FULLSCREEN_TRANSCRIPT_BOUND),
         {
           ...event,
           ...(coverage === undefined ? {} : { summaryUsageCoverage: coverage }),
@@ -798,6 +1072,7 @@ describe('session-view-model', () => {
       if (notice?.role !== 'notice') throw new Error('automatic summary notice missing');
       expect(notice.text).toContain('auto-compacted');
       expect(notice.text.includes('known observations, usage incomplete')).toBe(incomplete);
+      expect(notice.disclosure?.summary.includes('Usage incomplete')).toBe(incomplete);
       expect(notice.text).not.toMatch(/\$|free/);
     },
   );

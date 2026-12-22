@@ -14,6 +14,7 @@ import type { AgentSessionRecord, RunStatus, UsageCoverage } from '@relavium/sha
 import { pendingParkDisplays } from '../gate/pending.js';
 import { readPerRunOrDegrade } from '../history/per-run-read.js';
 import { recordedProjectRoot } from '../history/project-root.js';
+import { usageHeadline } from '../render/usage-summary.js';
 import { readRunUsageCoverage, UNVERIFIED_USAGE } from '../history/usage-coverage.js';
 
 /**
@@ -70,6 +71,7 @@ export const ATTENTION_FAILED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export interface HomeSessionRow {
   readonly sessionId: string;
   readonly title: string | undefined;
+  readonly titleClipped?: true;
   readonly agentSlug: string;
   readonly modelId: string | undefined;
   readonly status: AgentSessionRecord['status'];
@@ -77,6 +79,7 @@ export interface HomeSessionRow {
   /** Cumulative session cost — the agent-first primary row glances with cost too (parity with `HomeRunRow`). */
   readonly totalCostMicrocents: number;
   readonly usageCoverage?: UsageCoverage;
+  readonly usage?: string;
   readonly unpricedCalls?: number;
 }
 
@@ -94,6 +97,7 @@ export interface HomeRunRow {
   readonly completedAt: string | undefined;
   readonly totalCostMicrocents: number;
   readonly usageCoverage?: UsageCoverage;
+  readonly usage?: string;
   readonly unpricedCalls?: number;
 }
 
@@ -149,6 +153,8 @@ export interface HomeTotals {
 }
 
 export interface HomeSnapshot {
+  /** A temporary lock stopped a complete read. Rows are the last known snapshot. */
+  readonly unavailable?: true;
   /** "Attention required": the failed runs of this directory created inside the window and readable, newest first. */
   readonly failedRuns: readonly HomeRunRow[];
   /** This directory's sessions, most recently updated first. */
@@ -273,7 +279,10 @@ interface FoundUnreadable {
   readonly reason: UnreadableRunReason;
 }
 
-type RunUsage = Pick<HomeRunRow, 'totalCostMicrocents' | 'usageCoverage' | 'unpricedCalls'>;
+type RunUsage = Pick<
+  HomeRunRow,
+  'totalCostMicrocents' | 'usageCoverage' | 'unpricedCalls' | 'usage'
+>;
 
 /** The runs of one list that a section shows, and the ones it found unreadable on the way. */
 interface ListRead {
@@ -310,6 +319,7 @@ function readRows(
           totalCostMicrocents: usage.totalCostMicrocents,
           usageCoverage: usage.usageCoverage,
           unpricedCalls: usage.unpricedCalls,
+          ...(usage.summary === undefined ? {} : { usage: usage.summary }),
         };
       },
     );
@@ -439,6 +449,7 @@ export function buildHomeSnapshot(deps: HomeStoreDeps): HomeSnapshot {
       ...toSessionRow(session),
       totalCostMicrocents: costs.totalCostMicrocents,
       usageCoverage: costs.coverage,
+      usage: usageHeadline(costs.rows, costs.totalCostMicrocents, costs.coverage),
       unpricedCalls: costs.rows.reduce((sum, row) => sum + row.unpricedCalls, 0),
     };
   });
@@ -506,10 +517,13 @@ function toRunRow(run: RunRecord, workflowSlug: string | undefined): HomeRunRow 
   };
 }
 
-function toSessionRow(session: AgentSessionRecord): HomeSessionRow {
+function toSessionRow(
+  session: AgentSessionRecord & { readonly titleClipped?: true },
+): HomeSessionRow {
   return {
     sessionId: session.id,
     title: session.title,
+    ...(session.titleClipped ? { titleClipped: true } : {}),
     agentSlug: session.agentSlug,
     modelId: session.modelId,
     status: session.status,

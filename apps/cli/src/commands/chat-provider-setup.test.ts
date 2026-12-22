@@ -21,6 +21,7 @@ import { CliError } from '../process/errors.js';
 import type { GlobalOptions } from '../process/options.js';
 import { captureIo } from '../test-support.js';
 import { chatCommand, chatResumeCommand, type ChatCommandDeps, type ChatDriver } from './chat.js';
+import type { PrepareStandaloneProviders } from './standalone-provider-setup.js';
 
 const INERT = {
   writeControl: () => undefined,
@@ -99,7 +100,9 @@ describe('standalone chat credential setup integration', () => {
     const close = vi.fn();
     const open = vi.fn(() => ({ store, db: client.db, close }));
     let providers: ProviderResolver | undefined;
-    const setup = vi.fn((_lifetime: unknown, liveDb: DbClient['db'] | undefined) => {
+    const setup = vi.fn<PrepareStandaloneProviders>((_lifetime, liveDb, _observer, active) => {
+      expect(active?.cwd).toBe(cwd);
+      expect(active?.display?.snapshot()).toMatchObject({ mode: 'inline', plainGlyphs: true });
       expect(liveDb).toBe(client.db);
       expect(open).toHaveBeenCalled();
       expect(providers).toBeDefined();

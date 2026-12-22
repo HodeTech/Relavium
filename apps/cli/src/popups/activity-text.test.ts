@@ -79,6 +79,31 @@ describe('activity text', () => {
     expect(lines.every((line) => line.length <= ACTIVITY_TEXT_WIDTH)).toBe(true);
   });
 
+  it('distinguishes launch grants from the narrower wiring and names the omitted tool', () => {
+    const lines = workerReportLines(
+      {
+        ...worker,
+        grant: {
+          selection: 'requested',
+          depth: 1,
+          remainingDepth: 2,
+          relay: false,
+          granted: ['read_file'],
+          omitted: [{ tool: 'write_file', reason: 'excluded' }],
+          unknown: 1,
+        },
+        wiredTools: [],
+      },
+      undefined,
+      'completed',
+    )
+      .join(' ')
+      .replace(/\s+/gu, ' ');
+    expect(lines).toContain('Granted read_file');
+    expect(lines).toContain('Wired none');
+    expect(lines).toContain('Omitted write_file · outside worker permissions');
+    expect(lines).toContain('Unknown 1 unrecognized tool');
+  });
   it('does not repeat a bare success or failure under the tool heading', () => {
     expect(
       workerChatLines([{ role: 'tool_result', toolId: 'read_file', ok: true, text: 'ok' }]),
@@ -90,11 +115,13 @@ describe('activity text', () => {
 
   it('distinguishes confirmed zero from missing prices, partial amounts and legacy snapshots', () => {
     const { costComplete, ...legacy } = worker;
-    expect(formatWorkerCost({ ...legacy, costMicrocents: 0, costComplete }).full).toBe('$0.0000');
+    expect(formatWorkerCost({ ...legacy, costMicrocents: 0, costComplete }).full).toBe(
+      'Est. $0.0000',
+    );
     expect(formatWorkerCost({ ...legacy, costMicrocents: 0 }).full).toBe('Cost unverified');
     expect(
       formatWorkerCost({ ...legacy, costMicrocents: 100_000_000, costComplete: false }).full,
-    ).toBe('$1.0000 known · total unverified');
+    ).toBe('Est. $1.0000 known · total unverified');
     const lines = workerReportLines(
       { ...worker, costMicrocents: 0, costComplete: false },
       'done',
@@ -102,13 +129,38 @@ describe('activity text', () => {
     );
     expect(lines.join(' ')).toContain('Cost unverified');
     expect(lines.join(' ')).not.toContain('$0.0000');
+    expect(lines.join(' ')).toContain('token totals unverified');
+    const unpriced = { ...worker, costComplete: false, usageComplete: true, costMicrocents: 0 };
+    const report = workerReportLines(unpriced, 'done', 'completed').join(' ');
+    expect(report).toContain('10 in / 4 out · Cost unverified');
+    expect(report).not.toContain('token totals unverified');
+    expect(
+      workerReportLines({ ...unpriced, status: 'running' }, '', 'running').join(' '),
+    ).toContain('Usage pending');
+  });
+
+  it('does not infer token coverage from a completed and fully priced old journal entry', () => {
+    const priced = { ...worker, tokens: { input: 30, output: 15 } };
+    expect(workerReportLines(priced, '', 'completed').join(' ')).toContain(
+      '30 in / 15 out known · token totals unverified',
+    );
+    const verified = { ...priced, usageComplete: true };
+    expect(workerReportLines(verified, '', 'completed').join(' ')).not.toContain(
+      'token totals unverified',
+    );
+  });
+
+  it('does not infer a stopped worker’s token coverage from a historical price', () => {
+    const stopped = { ...worker, status: 'stopped' as const, tokens: { input: 0, output: 0 } };
+    expect(workerReportLines(stopped, '', 'stopped').join(' ')).toContain('Token usage unverified');
   });
 
   it('separates the worker result into identity fields and full text sections', () => {
-    const lines = workerReportLines(worker, 'found three issues', 'completed');
+    const live = { ...worker, usageComplete: true };
+    const lines = workerReportLines(live, 'found three issues', 'completed');
 
     expect(lines[0]).toBe('PR reviewer');
-    expect(lines[1]).toBe('completed · 1s · $0.0000 · 10 in / 4 out');
+    expect(lines[1]).toBe('completed · 1s · 10 in / 4 out · Est. $0.00000012');
     expect(lines).toContain('Agent  reviewer (catalog)');
     expect(lines).toContain('Worker work-1');
     expect(lines).toContain('Task');
@@ -178,4 +230,187 @@ describe('activity text', () => {
     expect(lines.join(' ')).toContain('end');
     expect(lines.every((line) => line.length <= ACTIVITY_TEXT_WIDTH)).toBe(true);
   });
+});
+
+it('leads with the initiating task and distinguishes a stopped run from a dependency or a skip', () => {
+  const lines = inlineWorkflowReportLines(
+    {
+      id: 'r',
+      workflowId: 'review',
+      status: 'failed',
+      startedAt: 1,
+      elapsedMs: 10,
+      costMicrocents: 0,
+      tokens: { input: 0, output: 0 },
+      summary: [
+        { nodeId: 'done', status: 'completed' },
+        { nodeId: 'other', status: 'failed', failure: 'independent', code: 'tool_denied' },
+        {
+          nodeId: 'check',
+          status: 'failed',
+          failure: 'initiating',
+          attemptNumber: 2,
+          code: 'turn_limit',
+          retryable: false,
+          lastTool: 'read_file',
+          evidence: {
+            stage: 'tools',
+            send: 'received',
+            cause: 'tool_limit',
+            stopReason: 'tool_use',
+            delivery: 'tool-calls',
+            requestEvidence: { effort: 'high', outputTokens: 4096 },
+            usageCoverage: { unverified: false, pendingInvocations: 1, unknownCalls: 0 },
+          },
+        },
+        { nodeId: 'join', status: 'not-started', waitingFor: ['check'], moreDependencies: 2 },
+        { nodeId: 'later', status: 'not-started', stoppedBy: 'run-failure' },
+        { nodeId: 'optional', status: 'skipped' },
+      ],
+      outputs: { scout: 'report' },
+    },
+    32,
+  );
+  const text = lines.join(' ').replace(/\s+/gu, ' ');
+  expect(text).toContain('First failure');
+  expect(text.indexOf('check')).toBeLessThan(text.indexOf('other'));
+  for (const word of [
+    'attempt 2',
+    'tool limit',
+    'read_file',
+    'response received',
+    'tool use',
+    'effort high',
+    'output cap 4,096',
+    '1 pending',
+    'not retryable',
+    'Independent failure',
+    'Waiting for check',
+    '2 more',
+    'Run failed',
+    'skipped optional',
+    'scout: report',
+  ])
+    expect(text).toContain(word);
+  expect(lines.every((line) => line.length <= 32)).toBe(true);
+});
+
+it('warns about uncertain sends without inferring a retry or a provider setting', () => {
+  const key = 'sk-ant-api03-' + 'a'.repeat(40);
+  const lines = inlineWorkflowReportLines({
+    id: 'r',
+    workflowId: 'review',
+    status: 'failed',
+    startedAt: 1,
+    elapsedMs: 10,
+    costMicrocents: 0,
+    tokens: { input: 0, output: 0 },
+    summary: [
+      {
+        nodeId: 'research',
+        status: 'failed',
+        failure: 'initiating',
+        retryable: true,
+        evidence: {
+          stage: 'generation',
+          send: 'invoked',
+          requestEvidence: { effort: 'omitted', outputTokens: 'omitted' },
+        },
+      },
+      { nodeId: 'join', status: 'not-started', waitingFor: [key, 'a\u001b[2J\nCtrl+Y'] },
+    ],
+  });
+  const text = lines.join(' ').replace(/\s+/gu, ' ');
+  expect(text).toContain('delivery unconfirmed');
+  expect(text).toContain('Check provider usage');
+  expect(text).toContain('effort omitted');
+  expect(text).toContain('output cap omitted');
+  expect(text).not.toContain(key);
+  expect(text).not.toContain('Ctrl+Y');
+  expect(text).not.toContain('\u001b');
+});
+
+it('distinguishes cancellation, missing evidence and a known output limit without guessing at send or cost', () => {
+  const lines = inlineWorkflowReportLines({
+    id: 'r',
+    workflowId: 'review',
+    status: 'failed',
+    startedAt: 1,
+    elapsedMs: 10,
+    costMicrocents: 0,
+    tokens: { input: 0, output: 0 },
+    summary: [
+      {
+        nodeId: 'cut',
+        status: 'failed',
+        failure: 'initiating',
+        evidence: {
+          stage: 'validation',
+          send: 'received',
+          stopReason: 'length',
+          delivery: 'truncated',
+          usageCoverage: { unverified: false, unknownCalls: 0, pendingInvocations: 0 },
+        },
+      },
+      {
+        nodeId: 'pending',
+        status: 'unsettled',
+        stoppedBy: 'timeout',
+        evidence: {
+          stage: 'generation',
+          send: 'unknown',
+          usageCoverage: { unverified: false, unknownCalls: 2, pendingInvocations: 0 },
+        },
+      },
+      { nodeId: 'report', status: 'cancelled', stoppedBy: 'operator' },
+      {
+        nodeId: 'setup',
+        status: 'failed',
+        failure: 'unattributed',
+        evidence: { stage: 'admission', send: 'not-invoked' },
+      },
+    ],
+  });
+  const text = lines.join(' ').replace(/\s+/gu, ' ');
+  for (const phrase of [
+    'length limit',
+    'answer cut short',
+    'Usage complete',
+    'Review the output limit',
+    'unsettled pending',
+    'Time limit reached',
+    'send unknown',
+    'Usage unverified',
+    '2 unknown',
+    'cancelled report',
+    'Stopped by operator',
+    'Cause unknown',
+    'provider not called',
+  ])
+    expect(text).toContain(phrase);
+  expect(text).not.toContain('retryable');
+});
+
+it.each([
+  [0, 'primary model connection'],
+  [1, 'connection for fallback 1'],
+] as const)('identifies refused deployment %i', (deploymentIndex, target) => {
+  const lines = inlineWorkflowReportLines({
+    id: 'run',
+    workflowId: 'review',
+    status: 'failed',
+    startedAt: 1,
+    elapsedMs: 10,
+    costMicrocents: 0,
+    tokens: { input: 0, output: 0 },
+    summary: [
+      {
+        nodeId: 'a',
+        status: 'failed',
+        failure: 'initiating',
+        evidence: { stage: 'admission', send: 'not-invoked', deploymentIndex },
+      },
+    ],
+  });
+  expect(lines.join(' ').replace(/\s+/gu, ' ')).toContain(target);
 });

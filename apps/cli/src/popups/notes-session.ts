@@ -1,8 +1,10 @@
+import { observeNotesChange } from '../notes/port.js';
+import { classified, incident, propagateFailure } from '../diagnostics/source.js';
 import type { NoteScope } from '@relavium/shared';
 
 import { nativeWriteFailureFacts } from '../engine/tool-host/fs-native-write.js';
 import { framedFlow } from '../home/framed-flow.js';
-import { commitNotesExport, prepareNotesExport } from '../notes/export.js';
+import { commitNotesExport, NotesExportChanged, prepareNotesExport } from '../notes/export.js';
 import { isNoteStale, localNoteDay } from '../notes/format.js';
 import { manualNote } from '../notes/gate.js';
 import { NOTE_HOLD_TEXT, NOTES_EXPORT_ATTENTION, notesPrivacy } from '../notes/notices.js';
@@ -153,7 +155,10 @@ function doneText(result: NotesChange, action: Action): string {
   if (result.kind === 'saved') {
     if (action === 'accept') return 'Note accepted.';
     if (action === 'keep') return 'Note kept.';
-    if (action === 'move') return 'Note moved.';
+    if (action === 'move')
+      return result.note.record.scope === 'project'
+        ? 'Moved to Project. Removed from Global.'
+        : 'Moved to Global. Removed from Project.';
     if (action === 'pin')
       return result.note.record.status === 'pinned' ? 'Note pinned.' : 'Note unpinned.';
     return 'Note saved.';
@@ -162,8 +167,8 @@ function doneText(result: NotesChange, action: Action): string {
     return action === 'adopt'
       ? 'Notes adopted.'
       : action === 'dismiss'
-        ? 'Proposal dismissed.'
-        : 'Removed.';
+        ? 'Proposal dismissed. Its fingerprint is saved to prevent repeats.'
+        : 'Entry deleted.';
   if (result.kind === 'changed') return 'This entry changed since you opened it. Reopen Notes.';
   if (result.kind === 'duplicate') return 'A matching note already exists in that scope.';
   if (result.kind === 'limit') return 'This scope has reached its Notes limit.';
@@ -344,6 +349,16 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
         await macrotask();
         if (context.signal.aborted) return;
         snapshot = notes.store.read();
+        if (snapshot.kind === 'unavailable') incident('storage_failed');
+        else if (snapshot.kind === 'recovering') incident('write_uncertain');
+        else if (
+          snapshot.global === undefined ||
+          (snapshot.projectKey !== undefined && snapshot.project === undefined) ||
+          snapshot.indexFaults?.length ||
+          snapshot.project?.skipped.length ||
+          snapshot.global?.skipped.length
+        )
+          incident('history_partial');
         if (
           request.tab === undefined &&
           [snapshot.project, snapshot.global].some((source) =>
@@ -358,7 +373,8 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
         await macrotask();
         if (!context.signal.aborted) notes.store.maintainProject(projectKey);
       },
-      () => {
+      (cause) => {
+        if (!context.signal.aborted) classified('storage_failed', cause);
         context.setContent(STEP.list, {
           kind: 'error',
           what: 'Notes could not be loaded.',
@@ -373,6 +389,7 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
     notes.refreshAfterWrite();
     abandoned = notes.store.abandoned();
     port.changed?.();
+    observeNotesChange(result);
     const ok = result.kind === 'saved' || result.kind === 'removed';
     context.setContent(STEP.done, {
       kind: 'done',
@@ -454,6 +471,7 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
               summary: content.summary,
               ...(content.body === undefined ? {} : { body: content.body }),
             });
+            observeNotesChange(result);
             notes.refreshAfterWrite();
             port.changed?.();
             await flow.done({
@@ -468,9 +486,28 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
               .at(0)
               .text({ message: `Markdown path (empty uses ${suggest})` });
             if (typeof typed !== 'string' || signal.aborted || turnInFlight()) return;
+            const readForExport = () => {
+              let current: NotesSnapshot;
+              try {
+                current = notes.store.read(false);
+              } catch (cause) {
+                throw classified('storage_failed', cause);
+              }
+              if (current.kind !== 'ready')
+                throw classified(
+                  current.kind === 'recovering' ? 'write_uncertain' : 'storage_failed',
+                  new Error('Notes are unavailable.'),
+                );
+              if (
+                current[scope] === undefined &&
+                (scope === 'global' || current.projectKey !== undefined)
+              )
+                throw classified('history_partial', new Error('This scope is unavailable.'));
+              return current;
+            };
             let intent;
             try {
-              const current = notes.store.read(false);
+              const current = readForExport();
               if (scope === 'project' && current.projectKey !== projectKey)
                 throw new Error('The Notes export project changed.');
               intent = prepareNotesExport(
@@ -506,8 +543,9 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
               await commitNotesExport(
                 intent,
                 () => {
-                  if (turnInFlight()) throw new Error('A chat turn is in progress.');
-                  return notes.store.read(false);
+                  if (turnInFlight())
+                    throw propagateFailure(new Error('A chat turn is in progress.'));
+                  return readForExport();
                 },
                 signal,
                 port.nativeProcesses,
@@ -518,10 +556,23 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
               const facts = nativeWriteFailureFacts(error);
               if (facts?.primary === 'possibly_published' || facts?.cleanup === 'uncertain')
                 attention = 'uncertain';
+              if (attention === 'uncertain') classified('write_uncertain', error);
+              else if (
+                !signal.aborted &&
+                facts?.primary !== 'cancelled' &&
+                facts?.primary !== 'changed'
+              )
+                classified('access_failed', error);
               done = {
                 tone: 'failed',
-                message: 'Could not confirm the Notes export.',
-                lines: ['Check the destination and reopen the export before trying again.'],
+                message:
+                  error instanceof NotesExportChanged && attention !== 'uncertain'
+                    ? 'Notes changed. Nothing exported.'
+                    : 'Could not confirm the Notes export.',
+                lines:
+                  error instanceof NotesExportChanged && attention !== 'uncertain'
+                    ? ['Open the export again to review the current Notes.']
+                    : ['Check the destination and reopen the export before trying again.'],
               };
             }
             try {
@@ -602,16 +653,23 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
           (action === 'move' || (action === 'accept' && row.note.record.scope === 'global')))
       ) {
         pending = { row, action };
-        const text =
-          action === 'adopt'
-            ? 'Adopt these notes into this project?'
-            : action === 'delete'
-              ? 'Delete this entry?'
-              : action === 'accept'
-                ? 'Accept this global proposal?'
-                : row.kind === 'note' && row.note.record.scope === 'global'
-                  ? 'Move this note to Project?'
-                  : 'Move this note to Global?';
+        const reviewQuestion = () => {
+          if (action === 'adopt') return 'Adopt these notes into this project?';
+          if (action === 'delete') {
+            if (row.kind === 'note')
+              return (
+                'Delete this ' +
+                (row.note.record.scope === 'global' ? 'Global' : 'Project') +
+                ' note?'
+              );
+            return 'Delete this entry?';
+          }
+          if (action === 'accept') return 'Accept this global proposal?';
+          if (row.kind === 'note' && row.note.record.scope === 'global')
+            return 'Move this note to Project?';
+          return 'Move this note to Global?';
+        };
+        const text = reviewQuestion();
         context.setContent(STEP.confirm, {
           kind: 'report',
           lines: [

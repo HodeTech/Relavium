@@ -99,6 +99,7 @@ describe('isGovernedTool — mirrors the registry governedAction (advertise-filt
     for (const id of [
       'read_media',
       'list_agents',
+      'list_workflows',
       'invoke_agent',
       'delegate_task',
       'delegation_status',
@@ -161,6 +162,34 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
     decisionLog: undefined,
     ...over,
   });
+
+  it.each(['ask', 'auto', 'accept-edits', 'plan'] as const)(
+    '%s never grants a generated workflow from standing permissions',
+    async (mode) => {
+      const d = deps({ isProtectedTarget: () => false });
+      d.cache.rememberAlways('author_workflow');
+      const policy = buildTurnPolicy(mode, d);
+      const request = req({ toolId: 'author_workflow' });
+      expect((await policy.confirm!(request)).outcome).toBe('reject');
+      const preview = { kind: 'operation' as const, target: 'review', fields: [] };
+      const decision = await policy.confirm!(request, undefined, {
+        callId: 'save',
+        preview,
+        privateReview: preview,
+      });
+      expect(decision.outcome).toBe(mode === 'plan' ? 'reject' : 'approve');
+      expect(d.prompt).toHaveBeenCalledTimes(mode === 'plan' ? 0 : 1);
+      if (mode !== 'plan')
+        expect(d.prompt).toHaveBeenCalledWith(
+          request,
+          false,
+          undefined,
+          expect.any(Object),
+          undefined,
+          expect.objectContaining({ why: 'protected_path' }),
+        );
+    },
+  );
 
   it('ask: advertises every granted tool and PROMPTS for every governed class — nothing is auto-approved (ADR-0130)', async () => {
     const prompt = vi.fn<ApprovalPrompt>(() =>

@@ -146,12 +146,12 @@ describe('at 80×24', () => {
     await waitFor(() => (lastFrame() ?? '').includes('streamed line 3'));
     const frame = lastFrame() ?? '';
     const lines = linesOf(frame);
-    expect(lines[0]).toBe('~ running  ·  run run-0001');
+    expect(lines[0]).toBe('~ running  |  run run-0001');
     expect(frame).toContain('node-00');
     expect(frame).toContain('streamed line 3');
     expect(frame).toContain('note: a withheld-effort warning');
     expect(frame).toContain('note: an unpriced-model warning');
-    expect(lines.at(-1)).toBe('[Ctrl+C] cancel the run (twice) · Esc leaves it running');
+    expect(lines.at(-1)).toBe('[Ctrl+C] cancel the run (twice) | Esc leaves it running');
     expect(lines.length, 'never more than the terminal less one row').toBeLessThanOrEqual(23);
   });
 
@@ -164,12 +164,12 @@ describe('at 80×24', () => {
     const frame = lastFrame() ?? '';
     const lines = linesOf(frame);
     expect(lines.length).toBeLessThanOrEqual(23);
-    expect(lines[0]).toBe('~ running  ·  run run-0001');
-    expect(lines.at(-1)).toBe('[Ctrl+C] cancel the run (twice) · Esc leaves it running');
+    expect(lines[0]).toBe('~ running  |  run run-0001');
+    expect(lines.at(-1)).toBe('[Ctrl+C] cancel the run (twice) | Esc leaves it running');
     // The newest of the output and its cost footer stay; the oldest node rows are what scrolled off the top.
     expect(frame).toContain('node-39');
     expect(frame).toContain('streamed line 3');
-    expect(frame).toContain('run run-0001  ·  cost');
+    expect(frame).toContain('run run-0001 | Usage unavailable | usage unverified');
     expect(frame).not.toContain('node-00');
     // The notices are the newest three, with how many came before.
     expect(frame).toContain('note: notice 49');
@@ -182,7 +182,7 @@ describe('at 80×24', () => {
     const { lastFrame } = view({ store: storeWithNodes(2) });
     await waitFor(() => (lastFrame() ?? '').includes('streamed line 3'));
     const lines = linesOf(lastFrame());
-    expect(lines[0]).toBe('~ running  ·  run run-0001');
+    expect(lines[0]).toBe('~ running  |  run run-0001');
     expect(lines[1], 'the first node row, with no gap between').toContain('node-00');
   });
 
@@ -196,12 +196,12 @@ describe('at 80×24', () => {
 
   it('says that one more Ctrl+C cancels once the keymap is armed, and that the leg is stopping once it is cancelling', () => {
     expect(view({ armed: true }).lastFrame()).toContain(
-      '[Ctrl+C] cancel the run (again) · Esc leaves it running',
+      '[Ctrl+C] cancel the run (again) | Esc leaves it running',
     );
     const stopping = view({ hostedRun: running(true), armed: true }).lastFrame() ?? '';
-    expect(stopping).toContain('# cancelling  ·  run run-0001');
-    expect(stopping).toContain('Cancelling · the run stops at its next safe point (up to 10s)');
-    expect(stopping).toContain('Waiting for the run to stop · Esc leaves the view');
+    expect(stopping).toContain('# cancelling  |  run run-0001');
+    expect(stopping).toContain('Cancelling | the run stops at its next safe point (up to 10s)');
+    expect(stopping).toContain('Waiting for the run to stop | Esc leaves the view');
     expect(stopping).not.toContain('[Ctrl+C] cancel the run');
   });
 
@@ -223,7 +223,7 @@ describe('at 80×24', () => {
     });
     const frame = lastFrame() ?? '';
     const lines = linesOf(frame);
-    expect(lines[0]).toBe('x failed  ·  run run-0001');
+    expect(lines[0]).toBe('x failed  |  run run-0001');
     expect(frame).toContain('Run run-0001 failed.');
     expect(frame).toContain('Read `relavium logs run-0001`');
     expect(frame).toContain('Reason: the provider refused');
@@ -244,7 +244,7 @@ describe('the card is the end of a leg', () => {
         },
         store: storeWithNodes(2),
       }).lastFrame() ?? '';
-    expect(linesOf(frame)[0]).toBe('~ running  ·  run run-0001  ·  resumed');
+    expect(linesOf(frame)[0]).toBe('~ running  |  run run-0001  |  resumed');
     expect(frame).not.toContain('Open the run to continue it.');
     expect(frame).not.toContain('Esc / [Ctrl+C] close');
   });
@@ -286,7 +286,7 @@ describe('every state has a glyph and a word, with colour off', () => {
   it.each(STATES)('$name: "$title", bold, and not one colour sequence', ({ hostedRun, title }) => {
     const options = { hostedRun, store: storeWithNodes(2), notices: ['a notice'] };
     const frame = view(options).lastFrame() ?? '';
-    expect(linesOf(frame)[0]).toBe(`${title}  ·  run run-0001`);
+    expect(linesOf(frame)[0]).toBe(`${title}  |  run run-0001`);
     // "No colour" means colour only (ADR-0145 §5): the title keeps its weight, and no sequence of the frame is a colour.
     const raw = rawView(options).lastFrame() ?? '';
     expect(linesOf(raw)[0]).toContain('\x1b[1m');
@@ -322,12 +322,23 @@ describe('below 80×24', () => {
       });
       const lines = linesOf(lastFrame());
       expect(lines).toHaveLength(2);
-      expect(lines[0]).toBe(
-        `Terminal too small (${String(columns)}×${String(rows)}) — resize to at least 80×24.`,
-      );
-      expect(lines[1]).toBe('[Ctrl+C] cancel the run (twice) · Esc leaves it running');
+      expect(lines[0]).toBe(`Enlarge to 80x24 | relavium --help`);
+      expect(lines[1]).toBe('[Ctrl+C] cancel the run (twice) | Esc leaves it running');
       expect(lastFrame()).not.toContain('node-00');
       expect(lastFrame()).not.toContain('note:');
+    },
+  );
+
+  it.each([16, 22, 27, 28, 40])(
+    'keeps Esc and the cancellation warning at %i columns',
+    (columns) => {
+      const { lastFrame } = view({ columns, rows: 12, color: true });
+      const lines = linesOf(lastFrame());
+      const text = lines.join(' ').replace(/\s+/gu, ' ');
+      expect(text).toContain('Enlarge to 80x24');
+      expect(text).toContain('[Ctrl+C] cancel the run (twice)');
+      expect(text).toContain('Esc leaves it running');
+      for (const line of lines) expect(line.length).toBeLessThanOrEqual(columns);
     },
   );
 
@@ -374,7 +385,7 @@ describe('below 80×24', () => {
         hostedRun: settled(ended('paused', 'Open the run to continue it.')),
         openGate: true,
       }).lastFrame() ?? '';
-    expect(linesOf(at(80, 24)).at(-1)).toBe('Enter open the gate · Esc / [Ctrl+C] close');
+    expect(linesOf(at(80, 24)).at(-1)).toBe('Enter open the gate | Esc / [Ctrl+C] close');
     expect(linesOf(at(79, 24)).at(-1)).toBe('Esc / [Ctrl+C] close');
   });
 });
@@ -474,7 +485,7 @@ describe.each([
     const frame = harness.lastFrame() ?? '';
     expect(frame).toContain('note: a departure diagnostic');
     expect(frame).toContain('streamed line 3');
-    expect(frame).not.toContain('[Ctrl+C] exit (twice)');
+    expect(withoutStyles(frame)).not.toContain('[Ctrl+C] exit (twice)');
     expect(linesOf(frame).length).toBeLessThanOrEqual(23);
 
     harness.stdin.write(CTRL_C);
@@ -483,9 +494,9 @@ describe.each([
     expect(cancel, 'the first press only arms').not.toHaveBeenCalled();
 
     harness.stdin.write(CTRL_C);
-    await waitFor(() => (harness.lastFrame() ?? '').includes('■ cancelling'));
+    await waitFor(() => (harness.lastFrame() ?? '').includes('# cancelling'));
     expect(cancel).toHaveBeenCalledTimes(1);
-    expect(harness.lastFrame()).toContain('Cancelling · the run stops at its next safe point');
+    expect(harness.lastFrame()).toContain('Cancelling | the run stops at its next safe point');
   });
 
   it('Esc brings the Home back with the leg still running, and the strip row is the way back', async () => {
@@ -501,17 +512,17 @@ describe.each([
     await vi.waitFor(() => expect(harness.lastFrame()).toContain('~ run-0001'), {
       timeout: WAIT_MS,
     });
-    expect(harness.lastFrame()).toContain('[Ctrl+C] exit (twice)');
+    expect(withoutStyles(harness.lastFrame() ?? '')).toContain('[Ctrl+C] exit (twice)');
     expect(cancel).not.toHaveBeenCalled();
     harness.stdin.write('\r');
     await waitFor(() => controller.getSnapshot().screen !== undefined);
-    await waitFor(() => (harness.lastFrame() ?? '').includes('~ running  ·  run run-0001'));
+    await waitFor(() => (harness.lastFrame() ?? '').includes('~ running  |  run run-0001'));
     // `waitFor` only waits: what it waited for is asserted here, or the test would end on a stale frame.
     expect(controller.getSnapshot().screen, 'Enter brought the run view back').toMatchObject({
       kind: 'run-view',
       runId: 'run-0001',
     });
-    expect(harness.lastFrame()).toContain('~ running  ·  run run-0001');
+    expect(harness.lastFrame()).toContain('~ running  |  run run-0001');
     expect(cancel, 'coming back to the view cancels nothing').not.toHaveBeenCalled();
   });
 
@@ -520,7 +531,7 @@ describe.each([
       alternateScreen,
       size: { cols: 60, rows: 20 },
     });
-    await waitFor(() => (harness.lastFrame() ?? '').includes('Terminal too small (60×20)'));
+    await waitFor(() => (harness.lastFrame() ?? '').includes('Enlarge to 80x24'));
     expect(harness.lastFrame()).toContain('[Ctrl+C] cancel the run (twice)');
     harness.stdin.write('x');
     await settleFrames();
@@ -537,5 +548,161 @@ describe.each([
       timeout: WAIT_MS,
     });
     expect(cancel).not.toHaveBeenCalled();
+  });
+});
+
+describe('the failed step in the hosted run and the interactive scrollback summary', () => {
+  const error = { code: 'tool_failed', message: 'private diagnostic', retryable: false } as const;
+  const base = { runId: RUN, timestamp: TS };
+  it.each([false, true])(
+    'keeps the initiating attempt above usage at 80×24 (colour %s)',
+    (color) => {
+      const store = createRunStore(color);
+      for (let i = 1; i <= 40; i++)
+        store.apply({
+          ...base,
+          sequenceNumber: i,
+          type: 'node:started',
+          nodeId: 'step-' + String(i),
+          nodeType: 'agent',
+        });
+      store.apply({
+        ...base,
+        sequenceNumber: 41,
+        type: 'node:failed',
+        nodeId: 'step-1',
+        error,
+        attemptNumber: 2,
+        evidence: {
+          stage: 'correction',
+          send: 'received',
+          delivery: 'tool-calls',
+          stopReason: 'tool_use',
+          cause: 'correction_limit',
+          usageCoverage: { pendingInvocations: 0, unknownCalls: 1, unverified: false },
+        },
+        toolActivity: [{ toolId: 'read_file', ok: false, resultRecorded: true }],
+      });
+      store.apply({
+        ...base,
+        sequenceNumber: 42,
+        type: 'node:failed',
+        nodeId: 'step-2',
+        error: { ...error, code: 'cancelled' },
+        evidence: { stage: 'admission', send: 'not-invoked' },
+      });
+      store.apply({
+        ...base,
+        sequenceNumber: 43,
+        type: 'run:failed',
+        error: { ...error, nodeId: 'step-1' },
+        partialOutputs: { 'step-3': 'private answer' },
+        usageCoverage: { pendingInvocations: 1, unknownCalls: 2, unverified: false },
+      });
+      const frame =
+        view({
+          store,
+          color,
+          hostedRun: settled(ended('failed')),
+          notices: ['a', 'b', 'c', 'd'],
+        }).lastFrame() ?? '';
+      for (const text of [frame, store.summaryText()]) {
+        for (const fact of [
+          'Failed at step-1',
+          'tool_failed',
+          'Attempt 2',
+          'correction limit',
+          'Last tool read_file',
+          'response received',
+          'attempt usage incomplete',
+          'not retryable',
+          'Check the tool',
+          'pending',
+          'unknown',
+        ])
+          expect(text).toContain(fact);
+        expect(text).not.toMatch(/private|not invoked|Failed at step-2/u);
+        if (!color) expect(text).not.toContain(' · ');
+      }
+      expect(linesOf(frame).length).toBeLessThanOrEqual(23);
+      for (const line of linesOf(frame)) expect(displayWidth(line)).toBeLessThanOrEqual(80);
+    },
+  );
+
+  it('does not infer receipt, replay permission or the last tool from a partial trace', () => {
+    const store = createRunStore(false);
+    const failure = { ...error, code: 'provider_unavailable', retryable: true } as const;
+    store.apply({
+      ...base,
+      sequenceNumber: 1,
+      type: 'node:failed',
+      nodeId: 'review',
+      error: failure,
+      evidence: { stage: 'generation', send: 'invoked' },
+      toolActivity: [{ toolId: 'unrelated', ok: true, resultRecorded: true }],
+      toolActivityTruncated: 2,
+    });
+    store.apply({
+      ...base,
+      sequenceNumber: 2,
+      type: 'run:failed',
+      error: { ...failure, nodeId: 'review' },
+      partialOutputs: {},
+    });
+    const text = store.summaryText();
+    expect(text).toContain('Attempt 1');
+    expect(text).toContain('response unconfirmed');
+    expect(text).toContain('error marked retryable');
+    expect(text).toContain('Check provider activity');
+    expect(text).not.toMatch(/unrelated|private|response received/u);
+  });
+
+  it('bounds labels and keeps the effect warning ahead of other advice', () => {
+    const store = createRunStore(false);
+    const nodeId = 'review-' + 'x'.repeat(120);
+    const failure = { ...error, code: 'effect_needs_attention' } as const;
+    store.apply({
+      ...base,
+      sequenceNumber: 1,
+      type: 'node:failed',
+      nodeId,
+      error: failure,
+      evidence: { stage: 'tools', send: 'unknown' },
+      toolActivity: [{ toolId: 'sk-' + 'Qz7'.repeat(12), ok: false, resultRecorded: false }],
+    });
+    store.apply({
+      ...base,
+      sequenceNumber: 2,
+      type: 'run:failed',
+      error: { ...failure, nodeId },
+      partialOutputs: {},
+    });
+    const text = store.summaryText();
+    const footer = text.slice(text.indexOf('Failed at'));
+    expect(footer).toContain('... | effect_needs_attention');
+    expect(footer).toContain('Do not retry.');
+    expect(footer).not.toMatch(/Qz7|private|Check provider/u);
+    for (const line of linesOf(footer)) expect(displayWidth(line)).toBeLessThanOrEqual(68);
+  });
+
+  it('does not borrow evidence from another node or print a raw diagnostic for a named step', () => {
+    const store = createRunStore(false);
+    store.apply({
+      ...base,
+      sequenceNumber: 1,
+      type: 'node:failed',
+      nodeId: 'other',
+      error,
+      evidence: { stage: 'tools', send: 'received' },
+    });
+    store.apply({
+      ...base,
+      sequenceNumber: 2,
+      type: 'run:failed',
+      error: { ...error, nodeId: 'review' },
+      partialOutputs: {},
+    });
+    expect(store.summaryText()).toContain('Failed at review');
+    expect(store.summaryText()).not.toMatch(/Attempt|private|received/u);
   });
 });

@@ -1,3 +1,5 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { LlmProviderError, makeLlmError } from '@relavium/llm';
 import {
   createModelDiagnosticStore,
   createClient,
@@ -187,6 +189,26 @@ describe('relavium provider commands (2.C)', () => {
     expect(text).toContain('openai');
     expect(text).toContain('[no key]');
     expect(text).not.toContain(RAW_KEY);
+  });
+
+  it('keeps availability local on wide and narrow list terminals', async () => {
+    const d = deps({ keychain: memKeychain() });
+    await runProviderCommand({ action: 'set-key', name: 'anthropic' }, d);
+    await runProviderCommand({ action: 'add', name: 'openai' }, d);
+    for (const width of [80, 100]) {
+      const screen = captureIo({ TERM: 'xterm', NO_COLOR: '1', COLUMNS: String(width) });
+      await runProviderCommand(
+        { action: 'list' },
+        { ...d, io: { ...screen.io, stdinIsTty: true, stdoutIsTty: true } },
+      );
+      expect(screen.err()).toBe('');
+      expect(screen.out()).toContain('Provider');
+      expect(screen.out()).toContain('anthropic');
+      expect(screen.out()).toContain('openai');
+      expect(screen.out()).toMatch(/key set/iu);
+      expect(screen.out()).toMatch(/no key/iu);
+      expect(screen.out()).not.toContain(RAW_KEY);
+    }
   });
 
   it('withholds cross-process batches for an environment-only account', async () => {
@@ -519,6 +541,45 @@ describe('relavium provider commands (2.C)', () => {
     },
   );
 
+  recordingCase(
+    'classifies a refused check, filter and error stops and missing usage with one attempt each',
+    async () => {
+      const events = await verifyRecording(
+        ['provider_limited', 'provider_filter', 'usage_unknown', 'provider_failed'],
+        async () => {
+          let calls = 0;
+          const d = deps({
+            resolver: stubResolver(async () => {
+              await Promise.resolve();
+              calls++;
+              if (calls === 1)
+                throw new LlmProviderError(
+                  makeLlmError({
+                    provider: 'anthropic',
+                    kind: 'rate_limit',
+                    status: 429,
+                    message: 'PRIVATE_RATE',
+                  }),
+                );
+              if (calls === 2) return { ...pong, stopReason: 'content_filter' };
+              if (calls === 3)
+                return { ...pong, usage: { kind: 'missing', reason: 'not_reported' } };
+              if (calls === 4) return { ...pong, stopReason: 'error' };
+              return pong;
+            }),
+          });
+          const check = () => runProviderCommand({ action: 'test', name: 'anthropic' }, d);
+          await expect(check()).rejects.toThrow();
+          await expect(check()).rejects.toThrow();
+          await expect(check()).resolves.toBe(0);
+          await expect(check()).resolves.toBe(0);
+          await expect(check()).resolves.toBe(0);
+          expect(calls).toBe(5);
+        },
+      );
+      expect(events.map((e) => e.delivery)).toEqual(['refused', 'received', undefined, 'received']);
+    },
+  );
   it('test reports success when the provider generate resolves', async () => {
     const d = deps({
       resolver: stubResolver(() => Promise.resolve(pong)),
@@ -540,6 +601,31 @@ describe('relavium provider commands (2.C)', () => {
         RAW_KEY,
         expect.anything(),
       );
+    },
+  );
+
+  it.each(['quiet', 'normal'] as const)(
+    'keeps the paid check notice ahead of the one %s provider request',
+    async (verbosity) => {
+      const terminal = captureIo({ TERM: 'xterm' });
+      const generate = vi.fn(() => {
+        expect(terminal.err()).toContain('potentially paid');
+        expect(terminal.err().includes('Checking the selected provider')).toBe(
+          verbosity === 'normal',
+        );
+        return Promise.resolve(pong);
+      });
+      const base = deps({ resolver: stubResolver(generate) });
+      await runProviderCommand(
+        { action: 'test', name: 'anthropic' },
+        {
+          ...base,
+          global: { ...base.global, verbosity },
+          io: { ...terminal.io, stdinIsTty: true, stdoutIsTty: true },
+        },
+      );
+      expect(generate).toHaveBeenCalledOnce();
+      expect(terminal.out()).not.toContain('Checking the selected provider');
     },
   );
 

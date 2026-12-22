@@ -1,3 +1,4 @@
+import { propagateFailure } from '../diagnostics/source.js';
 import { EgressWorkScope } from '../engine/egress-work.js';
 import { toUserFacing } from './errors.js';
 import type { CliInvocation } from './invocation.js';
@@ -119,6 +120,9 @@ export class InvocationWorkOwner {
     const facing = toUserFacing(cause);
     if (facing.code !== 'cli_internal' && facing.code !== 'output_unavailable') return;
     this.#firstFailure ??= { cause };
+    // The registry owns this sink loss. The clipboard can see the same rejection.
+    if (facing.code === 'output_unavailable' && typeof cause === 'object' && cause !== null)
+      propagateFailure(cause);
     this.invocation.finiteExit.fail(facing.code);
   };
 

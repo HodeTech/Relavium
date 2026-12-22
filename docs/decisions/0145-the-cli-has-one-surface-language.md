@@ -162,3 +162,8 @@ The header's acceptance evidence says "the floor pins re-run and unchanged", and
 > **Amended 2026-11-30 by [ADR-0151](0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md).** The instruction consent sheet uses *Approve* and *Skip this session*. Its guarded inspection keeps the keyboard and wording conventions of the shared sheet.
 
 > Amended 2026-12-14 by [ADR-0220](0220-use-shared-terminal-roles-and-a-readable-content-grid.md). The planned CLI increment refines the weight of a user turn, the notice marker, outcome and legend emphasis, and the display of locked keys. The change is planned, pending implementation.
+
+> Amended 2026-12-18 by [ADR-0248](0248-confirm-a-fresh-chat-once-at-the-point-of-departure.md).
+> Keep the instant completion notice for `/clear`. In either interactive
+> chat the host checks departure before dispatch. This one decision
+> also covers any unsent work.

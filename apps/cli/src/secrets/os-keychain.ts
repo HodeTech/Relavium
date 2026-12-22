@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { userInfo } from 'node:os';
 import { Entry } from '@napi-rs/keyring';
 
@@ -60,27 +61,36 @@ export function createOsKeychainStore(service: string = SERVICE): KeychainStore 
         return entry(account).getPassword(); // `null` for an absent entry — not an error in @napi-rs/keyring
       } catch (err) {
         // Native failures can contain credentials or have hostile accessors. Keep them private.
-        throw new KeychainUnavailableError('OS keychain is unavailable.', {
-          cause: err,
-        });
+        throw classified(
+          'credential_failed',
+          new KeychainUnavailableError('OS keychain is unavailable.', {
+            cause: err,
+          }),
+        );
       }
     },
     set: (account, secret) => {
       try {
         entry(account).setPassword(secret);
       } catch (err) {
-        throw new KeychainUnavailableError('could not write to the OS keychain.', {
-          cause: err,
-        });
+        throw classified(
+          'credential_failed',
+          new KeychainUnavailableError('could not write to the OS keychain.', {
+            cause: err,
+          }),
+        );
       }
     },
     delete: (account) => {
       try {
         return entry(account).deletePassword();
       } catch (err) {
-        throw new KeychainUnavailableError('could not access the OS keychain.', {
-          cause: err,
-        });
+        throw classified(
+          'credential_failed',
+          new KeychainUnavailableError('could not access the OS keychain.', {
+            cause: err,
+          }),
+        );
       }
     },
   };

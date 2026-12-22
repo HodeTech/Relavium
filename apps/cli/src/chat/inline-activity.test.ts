@@ -27,7 +27,7 @@ describe('the inline workflow activity store', () => {
       outputs: { result: 'done' },
       summary: [
         { nodeId: 'start', status: 'completed' },
-        { nodeId: 'review', status: 'completed' },
+        { nodeId: 'review', status: 'completed', attemptNumber: 2 },
       ],
       costMicrocents: 42,
       tokens: { input: 10, output: 5 },
@@ -41,18 +41,50 @@ describe('the inline workflow activity store', () => {
       tokens: { input: 10, output: 5 },
       outputs: { result: 'done' },
     });
+    expect(detail?.summary.at(-1)?.attemptNumber).toBe(2);
     expect(store.stop('run-1')).toBe(false);
+  });
+
+  it('keeps display changes separate from one durable settlement and detaches both readers', () => {
+    const store = createInlineWorkflowActivity({ now: () => 2 });
+    const recorded = vi.fn();
+    const display = vi.fn();
+    const detach = store.observe(recorded);
+    const unsubscribe = store.subscribe?.(display);
+    store.subscribe?.(() => {
+      throw new Error('display stopped');
+    });
+    const start = { id: 'a', workflowId: 'w', startedAt: 1, stop: vi.fn() };
+    store.start(start);
+    store.node('a', 'one', 'completed');
+    store.node('a', 'one', 'completed');
+    expect(display).toHaveBeenCalledTimes(2);
+    expect(recorded).not.toHaveBeenCalled();
+    store.finish('a', { status: 'failed', reason: 'expected' });
+    store.finish('a', { status: 'failed', reason: 'stale' });
+    store.node('a', 'two', 'failed');
+    expect(display).toHaveBeenCalledTimes(3);
+    expect(recorded).toHaveBeenCalledOnce();
+    expect(store.detail('a')).toMatchObject({ reason: 'expected', summary: [{ nodeId: 'one' }] });
+    detach();
+    unsubscribe?.();
+    store.start({ ...start, id: 'b' });
+    store.finish('b', { status: 'failed', reason: 'second' });
+    expect(display).toHaveBeenCalledTimes(3);
+    expect(recorded).toHaveBeenCalledOnce();
   });
 
   it('marks a stopped or failed run and keeps only the newest eight', () => {
     const store = createInlineWorkflowActivity({ now: () => 1 });
-    for (let index = 0; index < 9; index += 1)
+    for (let index = 0; index < 9; index += 1) {
       store.start({
         id: `run-${String(index)}`,
         workflowId: 'w',
         startedAt: 1,
         stop: () => undefined,
       });
+      if (index === 0) store.finish('run-0', { status: 'failed', reason: 'Done' });
+    }
     expect(store.list()).toHaveLength(8);
     expect(store.list()[0]?.id).toBe('run-1');
     // The explicit marker is what makes a cancellation; a failure whose untrusted message merely contains a
@@ -67,4 +99,46 @@ describe('the inline workflow activity store', () => {
     });
     expect(store.detail('run-9')?.status).toBe('cancelled');
   });
+
+  it('keeps every active stop handle and trims excess records only on settlement', () => {
+    const store = createInlineWorkflowActivity({ now: () => 10 });
+    const observed = vi.fn();
+    store.observe(observed);
+    const stops = Array.from({ length: 10 }, () => vi.fn());
+    for (const [index, stop] of stops.entries())
+      store.start({ id: String(index), workflowId: 'w', startedAt: index, stop });
+    expect(store.list()).toHaveLength(10);
+    expect(store.omitted?.()).toBe(0);
+    for (const [index, stop] of stops.entries()) {
+      expect(store.stop(String(index))).toBe(true);
+      expect(stop).toHaveBeenCalledOnce();
+    }
+    for (const id of ['8', '5']) store.finish(id, { status: 'failed', reason: 'Closed' });
+    expect(store.list().map((run) => run.id)).toEqual(['0', '1', '2', '3', '4', '6', '7', '9']);
+    expect(store.omitted?.()).toBe(2);
+    expect(observed).toHaveBeenCalledTimes(2);
+    for (const run of store.list()) store.finish(run.id, { status: 'failed', reason: 'Closed' });
+    expect(store.list()).toHaveLength(8);
+    expect(observed).toHaveBeenCalledTimes(10);
+  });
+});
+
+it('replaces live progress with ordered attempt receipts on settlement', () => {
+  const store = createInlineWorkflowActivity({ now: () => 10 });
+  const recorded = vi.fn();
+  store.observe(recorded);
+  store.start({ id: 'r', workflowId: 'review', startedAt: 1, stop: vi.fn() });
+  store.node('r', 'join', 'skipped');
+  const summary = [
+    { nodeId: 'review', status: 'failed', failure: 'initiating', attemptNumber: 2 },
+    { nodeId: 'join', status: 'not-started', waitingFor: ['review'] },
+  ] as const;
+  store.finish('r', {
+    status: 'failed',
+    reason: 'Review failed.',
+    summary,
+    partialOutputs: { scout: 'done' },
+  });
+  expect(store.detail('r')).toMatchObject({ summary, outputs: { scout: 'done' } });
+  expect(recorded).toHaveBeenCalledWith(expect.objectContaining({ summary }));
 });

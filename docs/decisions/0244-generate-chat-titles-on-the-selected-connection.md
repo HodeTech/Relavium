@@ -1,6 +1,6 @@
 # ADR-0244: Generate chat titles on the selected connection
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-17
 - **Related**: [Product constraints](../product-constraints.md), [cost attribution](0070-durable-per-model-session-cost-attribution.md), [authored prompts](0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md), [billing](0208-provider-account-limits-govern-uncapped-byok.md), [deployment identity](0210-bind-each-plan-entry-to-its-selected-deployment.md), [interactive scope](0228-keep-interactive-model-support-on-the-chat-deployment.md), [chat names](0243-keep-chat-names-separate-from-workflow-identity.md), [MVP-A43](../roadmap/phases/mvp-12/chat-titles.md)
 
@@ -100,3 +100,7 @@ editing and disables model titles. Record the unsupported path openly.
 - A short model response may still cost money or contain unsafe text.
   Apply strict input and output checks, disclose the cost and preserve
   actual receipts on timeout, cancellation and rejected output.
+
+> Accepted 2026-12-17 under delegated authority for MVP-12.
+> The [implementation review](../roadmap/phases/mvp-12/findings.md#implementation-decisions--2026-12-17)
+> records the owner and outstanding verification.

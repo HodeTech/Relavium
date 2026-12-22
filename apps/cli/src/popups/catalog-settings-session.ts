@@ -1,3 +1,5 @@
+import { ProviderDigestSchema } from '@relavium/shared/provider-definition';
+import type { CatalogOperationOutcome } from '../commands/signed-catalog.js';
 import { CATALOG_PUBLIC_BASE } from '../engine/signed-catalog/catalog-profile.js';
 import type { CatalogOperation } from '../commands/descriptors.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
@@ -54,6 +56,44 @@ function report(message: string): PopupContent {
       .flatMap((line) => wrapRows(scrubPopupText(line), SETTINGS_REPORT_WIDTH)),
     page: true,
   };
+}
+
+// Generation in the command's report is the selected generation, which may be pinned.
+// Identify the active installation separately, including a partially installed first update.
+export function catalogSettingsSummary({
+  record,
+  message,
+}: Pick<CatalogOperationOutcome, 'record' | 'message'>) {
+  const digest = (field: string) => ProviderDigestSchema.safeParse(record[field]).data;
+  const active = digest('activeManifestSha256');
+  const pin = digest('pinnedManifestSha256');
+  const verificationNotes = () => {
+    if (record['reason'] === 'verification_failed') return ['Verification failed'];
+    if (record['verified'] === false) return ['Selection withdrawn'];
+    return [];
+  };
+  const holds = [
+    ...(record['clockRewound'] === true ? ['Check the system clock'] : []),
+    ...(record['downloadPending'] === true ? ['Installation pending'] : []),
+    ...verificationNotes(),
+  ];
+  const catalogStatus = () => {
+    if (active) return 'Active ' + active.slice(0, 12);
+    if (record['reason'] === 'empty') return 'Bundled models · manual signed updates';
+    if (record['reason'] === 'unconfigured')
+      return 'Shipped model list · signed updates unavailable';
+    if (pin) return 'No active generation';
+    return scrubPopupText(message.split('\n')[0] ?? 'Catalog');
+  };
+  const base = catalogStatus();
+  const lead = [base, ...(pin ? ['Pin ' + pin.slice(0, 12)] : []), ...holds].join(' · ');
+  const detail = [
+    ...(active ? ['Active generation ' + active] : []),
+    ...(pin ? ['Pinned selection ' + pin] : []),
+    ...holds,
+    message,
+  ].join('\n');
+  return { lead, detail };
 }
 
 export function openCatalogSettings(
@@ -114,7 +154,15 @@ export function openCatalogSettings(
             ? await run(action.id, value, signal)
             : await run(action.id, value, signal, reviewedBase);
         if (signal.aborted || active !== controller) return;
-        if (!initial) context.setContent(receipt, report(outcome.message), [], false);
+        if (!initial)
+          context.setContent(
+            receipt,
+            report(
+              action.id === 'status' ? catalogSettingsSummary(outcome).detail : outcome.message,
+            ),
+            [],
+            false,
+          );
         const changed =
           ['update', 'import', 'pin', 'unpin'].includes(action.id) && outcome.exit === 0;
         const current =
@@ -127,11 +175,7 @@ export function openCatalogSettings(
         if (current !== undefined) {
           unconfigured = current.record['reason'] === 'unconfigured';
           empty = current.record['reason'] === 'empty';
-          status = empty
-            ? 'Bundled models · manual signed updates'
-            : unconfigured
-              ? 'Shipped model list · signed updates unavailable'
-              : current.message.split('\n')[0];
+          status = catalogSettingsSummary(current).lead;
         }
         showMenu(context, action.id);
       },

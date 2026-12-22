@@ -2,12 +2,13 @@ import type { ToolPreview } from '@relavium/core';
 
 import type { CommandCardFacts } from '../../chat/command-facts.js';
 import type { DisplayPathRoots } from '../notation.js';
-import { glyph } from './glyphs.js';
+import { glyph, plainFormInForce } from './glyphs.js';
 import { frameRows } from './home-layout.js';
 import {
   exitKey,
   keyToken,
   legendItems,
+  legendSeparator,
   waitMark,
   type LegendItem,
   type LegendRender,
@@ -33,6 +34,8 @@ import { displayWidth, measuredClusters } from './viewport.js';
  * the safety machinery: what must be inspected, what disables an answer and what a frame must contain are still
  * decided by the review state machine and projection. This module only decides how the card SAYS it.
  */
+
+const separator = () => legendSeparator(plainFormInForce());
 
 /** The transcript rows that stay on screen above the card, whatever the terminal size. */
 export const CARD_MIN_TRANSCRIPT_ROWS = 8;
@@ -93,9 +96,11 @@ export function sheetTranscriptRows(terminalRows: number): number {
 
 /** Every word the card's title can open with, so the room it takes is derived from the words, not assumed. */
 export const CARD_VERBS = [
-  'Create',
+  'Create file',
   'Edit',
-  'Overwrite',
+  'Replace file',
+  'Delete file',
+  'Append',
   'Run',
   'Request',
   'Use',
@@ -109,16 +114,19 @@ export type CardVerb = (typeof CARD_VERBS)[number];
  */
 export const CARD_VERB_COLUMNS = Math.max(...CARD_VERBS.map((verb) => displayWidth(verb))) + 1;
 
-/** What the call does, in one word: the first thing the person needs to know. */
+/** What the call does, in the title: the first thing the person needs to know. */
 export function cardVerb(
   toolId: string,
   action: string,
   preview: ToolPreview | undefined,
 ): CardVerb {
+  if (toolId === 'author_workflow') return 'Create file';
+  if (toolId === 'delete_file') return 'Delete file';
   const diff = preview?.diff;
   if (diff !== undefined) {
-    if (diff.before === null) return 'Create';
-    return toolId === 'edit_file' ? 'Edit' : 'Overwrite';
+    if (diff.before === null) return 'Create file';
+    if (preview?.append === true) return 'Append';
+    return toolId === 'edit_file' ? 'Edit' : 'Replace file';
   }
   switch (action) {
     case 'process':
@@ -136,7 +144,7 @@ export function cardVerb(
 export function cardStats(document: ReviewDocument | undefined): string {
   const diff = document?.preview.diff;
   if (document === undefined || diff === undefined) return '';
-  return `+${diff.stats.addedLines} -${diff.stats.removedLines} · ${document.changedBytes} bytes`;
+  return `+${diff.stats.addedLines} -${diff.stats.removedLines}${separator()}${document.changedBytes} bytes`;
 }
 
 /** How a side's line-ending convention reads in a warning. */
@@ -239,36 +247,68 @@ export function commandFactRows(
   columns = 76,
   compact = false,
   paths: DisplayPathRoots | undefined = facts.paths,
+  dense = false,
 ): readonly string[] {
   const label = 'Runs in: ';
   const rows: string[] = [];
+  const combineAccess = dense && !compact && facts.access === 'local' && columns >= 70;
+  const appendAccess = () => {
+    if (facts.access === 'local' && !combineAccess)
+      rows.push('Local access · may change files and use your network.');
+    if (facts.access === 'offline')
+      rows.push('Linux · private copy and workers · loopback only · no automatic writes.');
+    if (facts.access === 'node')
+      rows.push('Private copy · network off · checked changes may reach the project.');
+  };
+  appendAccess();
   // While the reason box is open the card has no room to spare: the warnings stay, the plain rows go (the box is for typing).
-  if (!compact) {
-    const standing = commandStandingRow(facts);
-    // Shortened, made safe, guarded and bounded by the one helper (keeping the END of the path); an empty directory is the workspace. The
-    // project's own directory names its folder (`. (project root: app)`): a resumed chat's project is the session's directory, which is
-    // not always the one the person launched from, so "the project root" alone would not say where the command runs.
-    const inProjectRoot =
-      paths !== undefined && placeLabel(facts.cwd, paths) === PROJECT_ROOT_WORDS;
-    const directory = (bound: number): string =>
-      keepEnd(
-        (inProjectRoot
-          ? namedProjectRoot(paths, bound, cardPlace(bound))
-          : placeForDisplay(facts.cwd, paths, bound, cardPlace(bound))) || '(the workspace)',
-        bound,
-      );
-    // One row when the directory still has room to say where it is, else two: a row saved is a row of the command.
-    const separator = ' \u00b7 ';
-    const room = columns - displayWidth(standing) - separator.length - label.length;
-    if (room >= 24) rows.push(`${standing}${separator}${label}${directory(room)}`);
-    else rows.push(standing, `${label}${directory(Math.max(8, columns - label.length))}`);
-  }
+  const appendLocation = () => {
+    if (!compact) {
+      const standing = combineAccess
+        ? [
+            'Local files + network',
+            facts.standing === 'allowlisted' ? 'Project allowlist' : 'Not pre-approved',
+          ].join(separator())
+        : commandStandingRow(facts);
+      // Shortened, made safe, guarded and bounded by the one helper (keeping the END of the path); an empty directory is the workspace. The
+      // project's own directory names its folder (`. (project root: app)`): a resumed chat's project is the session's directory, which is
+      // not always the one the person launched from, so "the project root" alone would not say where the command runs.
+      const inProjectRoot =
+        paths !== undefined && placeLabel(facts.cwd, paths) === PROJECT_ROOT_WORDS;
+      const directory = (bound: number): string =>
+        keepEnd(
+          (inProjectRoot
+            ? namedProjectRoot(paths, bound, cardPlace(bound))
+            : placeForDisplay(facts.cwd, paths, bound, cardPlace(bound))) || '(the workspace)',
+          bound,
+        );
+      // One row when the directory still has room to say where it is, else two: a row saved is a row of the command.
+      const joiner = separator();
+      const room = columns - displayWidth(standing) - joiner.length - label.length;
+      if (room >= (combineAccess ? 12 : 24))
+        rows.push(`${standing}${joiner}${label}${directory(room)}`);
+      else rows.push(standing, `${label}${directory(Math.max(8, columns - label.length))}`);
+    }
+  };
+  appendLocation();
   // One row each: the key that is not offered is already missing from the legend, so these say why in few words.
   if (!compact && facts.commandClass === 'C1')
-    rows.push('Kind: verify · tests, lint, type checks, builds · runs project code');
-  // A hard stop's card says why in its `Asked because` row and shows its one answer in its keys: it adds no warning row (ADR-0174 §2).
-  if (facts.commandClass === 'C3' && facts.stop === undefined)
-    rows.push(`${glyph('warning')} Allow once only. This command always asks.`);
+    rows.push(
+      ['Kind: verify', 'tests, lint, type checks, builds', 'runs project code'].join(separator()),
+    );
+  // A protected command can need both warnings, plus the inspection
+  // instructions. Keep the two risks and say the grant limit once.
+  const alwaysAsks = facts.commandClass === 'C3' && facts.stop === undefined;
+  if (dense && facts.protectedPath && (alwaysAsks || facts.runsCode)) {
+    const risk = facts.runsCode ? 'Runs code' : 'Always asks';
+    rows.push(
+      `${glyph('warning')} ${risk}. Names a protected path. Model sees output. Allow once only.`,
+    );
+    return rows;
+  }
+  // A hard stop needs a one-time decision (ADR-0174). Its reason row
+  // explains the stop. Keep any independent protected-path warning.
+  if (alwaysAsks) rows.push(`${glyph('warning')} Allow once only. This command always asks.`);
   else if (facts.runsCode)
     rows.push(`${glyph('warning')} Runs code: a shell, an inline script or a wrapper.`);
   if (facts.protectedPath)
@@ -296,12 +336,22 @@ export function wrapWords(text: string, width: number): readonly string[] {
   return rows;
 }
 
+export function directoryFacts(document: ReviewDocument | undefined): readonly string[] {
+  const folders = document?.preview.foldersToCreate;
+  return folders !== undefined && Number.isSafeInteger(folders) && folders > 0
+    ? [`Creates ${String(folders)} folder${folders === 1 ? '' : 's'}.`]
+    : [];
+}
+
 /**
  * The warning rows, each warning only when it applies and already wrapped to the card's width. A clean change
  * carries none: a zero is not displayed as a fact, and the full view always lists the counts (ADR-0129 §3).
  */
 export function cardWarnings(input: CardWarningInput): readonly string[] {
   const { document } = input;
+  const denseCommand =
+    input.commandFacts !== undefined &&
+    (input.shortenedTarget || (document?.required.length ?? 0) > 0 || input.denialOpen === true);
   const warnings: string[] =
     input.commandFacts === undefined
       ? []
@@ -311,13 +361,41 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
             input.columns,
             input.denialOpen === true,
             input.paths,
+            denseCommand,
           ),
         ];
+  // While editing a reason the inspection keys type text. Keep the
+  // facts without advertising those keys or implying an available grant.
+  const folders = directoryFacts(document);
+  if (input.denialOpen) {
+    const facts = [...folders];
+    if (input.shortenedTarget)
+      facts.push(`Target shortened (${input.targetHiddenBytes} bytes omitted)`);
+    if (document?.masks.length) facts.push(`${document.masks.length} masked`);
+    if (input.changesNotShown > 0) facts.push(`${input.changesNotShown} changed lines not shown`);
+    const diff = document?.preview.diff;
+    const hidden = input.linesNotShown ?? 0;
+    if (!diff && hidden > 0) facts.push(`${hidden} row${hidden === 1 ? '' : 's'} not shown`);
+    const endings = diff && endingsWarning(diff);
+    if (endings) facts.push(endings);
+    if (facts.length)
+      warnings.push((input.commandFacts ? glyph('warning') + ' ' : '') + facts.join(separator()));
+    return warnings.flatMap((warning) => wrapWords(warning, input.columns));
+  }
+  warnings.push(...folders);
   const factRows = warnings.length;
   // The lock sentence is the instruction for getting Allow back, so it is only true until the person has
   // inspected: afterwards the key rows offer Allow, and a warning that still says "locked" would contradict them
   //. The fact itself stays — it is what the person was shown.
-  if (input.shortenedTarget) {
+  if (denseCommand && input.shortenedTarget && !input.inspected) {
+    warnings.push(
+      `${glyph('warning')} Target shortened (${input.targetHiddenBytes} bytes omitted). Allow locked. ${keyToken('v')} inspect.`,
+    );
+  } else if (input.shortenedTarget && folders.length && !input.inspected) {
+    warnings.push(
+      `${glyph('warning')} Target shortened${separator()}${input.targetHiddenBytes} bytes omitted. ${keyToken('v')} inspect before Allow.`,
+    );
+  } else if (input.shortenedTarget) {
     warnings.push(
       input.inspected
         ? `${glyph('warning')} Target shortened \u2014 ${input.targetHiddenBytes} bytes omitted.`
@@ -328,11 +406,15 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
     const count = document.masks.length;
     // A command's masked value can show up in two places (its quoted line and its own row), and it is not a "change".
     const values = `${count} masked value${count === 1 ? '' : 's'} in this ${input.commandFacts === undefined ? 'change' : 'command'}.`;
-    warnings.push(
-      input.inspected
-        ? `${glyph('warning')} ${values}`
-        : `${glyph('warning')} ${values} Press ${keyToken('v')}, then ${keyToken('r')} to inspect ${count === 1 ? 'it' : 'them'}; Allow stays locked until you do.`,
-    );
+    const maskedValuesWarning = () => {
+      if (denseCommand && !input.inspected)
+        return `${glyph('warning')} ${count} masked value${count === 1 ? '' : 's'}. Press ${keyToken('v')}, then ${keyToken('r')} to inspect ${count === 1 ? 'it' : 'them'}. Allow locked.`;
+      if (folders.length && !input.inspected)
+        return `${glyph('warning')} ${values} ${keyToken('v')} then ${keyToken('r')} inspect before Allow.`;
+      if (input.inspected) return `${glyph('warning')} ${values}`;
+      return `${glyph('warning')} ${values} Press ${keyToken('v')}, then ${keyToken('r')} to inspect ${count === 1 ? 'it' : 'them'}; Allow stays locked until you do.`;
+    };
+    warnings.push(maskedValuesWarning());
   }
   // A change the body cannot reach is the one thing the person must not approve unseen, so it is named — with the
   // way to read it — whenever it is true. (The card also offers no Allow-all then: `cardKeyRows`' caller.)
@@ -346,11 +428,29 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
     // The same slot, the same way out as the diff warning above: the full view lists the rest, and no Allow-all is offered.
     const plural = linesNotShown === 1 ? '' : 's';
     const verb = linesNotShown === 1 ? 'is' : 'are';
-    warnings.push(
-      input.commandFacts === undefined
-        ? `${glyph('warning')} ${linesNotShown} line${plural} of this call ${verb} not shown \u2014 press ${keyToken('v')} for the full view.`
-        : `${glyph('warning')} ${linesNotShown} row${plural} of this command ${verb} not shown \u2014 press ${keyToken('v')}${commandRowsOfferNote(input.commandFacts.offers)}`,
-    );
+    const offers = input.commandFacts?.offers;
+    if (
+      denseCommand &&
+      input.commandFacts?.access &&
+      !offers?.session &&
+      !offers?.kind &&
+      input.shortenedTarget &&
+      !input.inspected
+    ) {
+      const lock = document.required.length ? '' : ' Allow locked.';
+      warnings[factRows] =
+        `${glyph('warning')} Target shortened by ${input.targetHiddenBytes} bytes. ${linesNotShown} row${plural} not shown.${lock} ${keyToken('v')} inspect.`;
+    } else if (denseCommand && (offers?.session || offers?.kind)) {
+      const grant = offers.kind ? 'Kind' : 'Session';
+      warnings.push(
+        `${glyph('warning')} ${linesNotShown} row${plural} not shown. ${keyToken('v')} inspect. ${grant} requires all rows on screen.`,
+      );
+    } else
+      warnings.push(
+        input.commandFacts === undefined
+          ? `${glyph('warning')} ${linesNotShown} line${plural} of this call ${verb} not shown \u2014 press ${keyToken('v')} for the full view.`
+          : `${glyph('warning')} ${linesNotShown} row${plural} of this command ${verb} not shown \u2014 press ${keyToken('v')}${commandRowsOfferNote(input.commandFacts.offers)}`,
+      );
   }
   const diff = document?.preview.diff;
   if (diff !== undefined) {
@@ -374,21 +474,22 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
  */
 export const CARD_TYPEAHEAD_NOTE =
   'Keys were typed just before this answer — wait a moment, then press again.';
-export const CARD_LOCKOUT_NOTE =
-  'This card opened right after your last answer — wait, then press again.';
+export const CARD_LOCKOUT_NOTE = 'Wait for the keys to unlock, then press again.';
 /** An Enter that came before the question could be read, or after it had lapsed: the question is gone and nothing was granted. */
-export const CARD_ENTER_NOTE = `Too early or too late for ${keyToken('Enter')} — nothing was allowed. Press the key again.`;
+export const CARD_ENTER_NOTE = `Nothing allowed. Press ${keyToken('Ctrl+G')} again, then wait before ${keyToken('Enter')}.`;
 
 /** How a tool's `[Ctrl+G]` scope reads: what "always" would cover, in the person's words. */
 export function cardScopePhrase(toolId: string): string {
   if (toolId === 'write_file') return 'file writes';
   if (toolId === 'edit_file') return 'file edits';
-  const shown = [...toolId].length > 16 ? `${[...toolId].slice(0, 15).join('')}…` : toolId;
+  const cut = plainFormInForce() ? '...' : '…';
+  const shown =
+    [...toolId].length > 16 ? `${[...toolId].slice(0, 16 - cut.length).join('')}${cut}` : toolId;
   return `${shown} calls`;
 }
 
 export interface CardKeyInput {
-  readonly network?: boolean;
+  readonly wholeRequest?: boolean;
   /** `false` while Allow is locked behind an inspection. */
   readonly inspected: boolean;
   /** Whether an "always" answer would be remembered. */
@@ -420,31 +521,25 @@ function commandRowsOfferNote(offers: CommandCardFacts['offers']): string {
 /** What the key that stops a turn does, said the same on every card that has one. */
 const STOPS_THE_TURN = 'stops the turn';
 
-/** The question a command's wider grant asks, second row: what Enter does, what every other key does, and the stop key. */
-const COMMAND_CONFIRM_ITEMS: readonly LegendItem[] = [
+/** The question a wider grant asks, second row: what Enter does, what every other key does, and the stop key. */
+const CONFIRM_ITEMS: readonly LegendItem[] = [
   { keys: 'Enter', verb: 'confirm' },
-  { text: 'any other key cancels, allowing nothing' },
+  { text: 'any other key cancels' },
 ];
 
 /** The grants the card offers once the call has been inspected: Allow, and the grants beside it, each as the answer it is. */
 function allowItems(input: CardKeyInput): readonly LegendItem[] {
-  const command = input.command === true;
   const items: LegendItem[] = [
     {
       keys: 'Ctrl+Y',
-      verb: command || input.network === true ? 'Allow once' : 'Allow',
+      verb: 'Allow once',
       role: 'ok',
     },
   ];
   if (input.cacheable)
     items.push({
       keys: 'Ctrl+G',
-      verb:
-        input.kind === 'verify'
-          ? 'Allow this kind'
-          : command
-            ? 'Allow this session'
-            : `Allow all ${input.scope} this session`,
+      verb: 'Review access for this chat',
       role: 'ok',
     });
   return items;
@@ -460,13 +555,17 @@ function grantItems(input: CardKeyInput): readonly LegendItem[] {
   const items = allowItems(input).map((item) => ({ ...item, ...waitMark(locked) }));
   if (!locked || input.columns === undefined) return items;
   const kept = [...items];
-  while (kept.length > 1 && displayWidth(legendItems(kept).text) > input.columns) kept.pop();
+  while (
+    kept.length > 1 &&
+    displayWidth(legendItems(kept, plainFormInForce()).text) > input.columns
+  )
+    kept.pop();
   return kept;
 }
 
 /** The first key row while Allow is locked: what the person has to do first. */
-function lockedAllowRow(command: boolean, network: boolean): LegendRender {
-  if (network) return sentenceRow('(Read the whole request to unlock Allow once)');
+function lockedAllowRow(command: boolean, wholeRequest: boolean): LegendRender {
+  if (wholeRequest) return sentenceRow('(Read the whole request to unlock Allow once)');
   return sentenceRow(
     command
       ? '(Allow is locked until you read the whole command)'
@@ -483,12 +582,12 @@ function lockedAllowRow(command: boolean, network: boolean): LegendRender {
  * a row. The confirmation is ENTER, never a second `Ctrl+G`: the same key twice is what a held key produces.
  */
 export function cardKeyLegend(input: CardKeyInput): readonly [LegendRender, LegendRender] {
-  const stop = exitKey.decide(STOPS_THE_TURN);
+  const stop = exitKey.decide(STOPS_THE_TURN, ['Ctrl+C', 'Esc']);
   const enter = keyToken('Enter');
   if (input.confirmAlways === true && input.kind === 'verify')
     return [
       sentenceRow(`Press ${enter} to allow verify commands for this session`),
-      exitRow(COMMAND_CONFIRM_ITEMS, stop),
+      exitRow(CONFIRM_ITEMS, stop, plainFormInForce()),
     ];
   if (input.confirmAlways === true)
     return [
@@ -497,24 +596,22 @@ export function cardKeyLegend(input: CardKeyInput): readonly [LegendRender, Lege
           ? `Press ${enter} to allow this exact command for this session`
           : `Press ${enter} to allow all ${input.scope} this session`,
       ),
-      exitRow(
-        input.command === true ? COMMAND_CONFIRM_ITEMS : [{ text: 'any other key cancels' }],
-        stop,
-      ),
+      exitRow(CONFIRM_ITEMS, stop, plainFormInForce()),
     ];
   const command = input.command === true;
   const grants = input.inspected
-    ? legendItems(grantItems(input))
-    : lockedAllowRow(command, input.network === true);
+    ? legendItems(grantItems(input), plainFormInForce())
+    : lockedAllowRow(command, input.wholeRequest === true);
   return [
     grants,
     exitRow(
       [
         { keys: 'Ctrl+N', verb: 'Deny', role: 'danger' },
-        { keys: 'Ctrl+R', verb: 'Deny + reason' },
-        { keys: 'v', verb: command || input.network === true ? 'full view' : 'full diff' },
+        { keys: 'Ctrl+R', verb: 'Deny + why' },
+        { keys: 'v', verb: command || input.wholeRequest === true ? 'view' : 'diff' },
       ],
       stop,
+      plainFormInForce(),
     ),
   ];
 }

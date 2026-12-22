@@ -10,7 +10,7 @@ import { render } from 'ink';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OwnedTtyInput, OwnedTtyOutput } from '../../test-support.js';
-import { bracketed, flush, settleFrames } from './harness-util.js';
+import { bracketed, flush, settleFrames, withoutStyles } from './harness-util.js';
 import {
   createNativePromptChannel,
   NATIVE_PROMPT_BACK,
@@ -98,11 +98,11 @@ describe('the chord card in a terminal', () => {
   it('draws the question, the body behind the host gutter, both key rows and the Esc line', async () => {
     const f = mount(80, 24);
     await f.painted();
-    const text = f.text();
+    const text = withoutStyles(f.text());
     expect(text).toContain('Allow MCP server on this machine?');
-    expect(text).toContain('│ server     files (inline)');
+    expect(text).toContain('| server     files (inline)');
     // A body row that spells a key row stays behind the gutter: column 0 is the host's.
-    expect(text).toContain('│ argument   [Ctrl+Y] Allow');
+    expect(text).toContain('| argument   [Ctrl+Y] Allow');
     expect(text).toContain('[Ctrl+Y] Allow, and remember it on this machine');
     expect(text).toContain('[Ctrl+N] Refuse, and start nothing');
     expect(text).toContain('Esc denies');
@@ -144,7 +144,7 @@ describe('the chord card in a terminal', () => {
     const f = mount(80, 23);
     await flush();
     await flush();
-    expect(f.text()).toContain('Terminal too small');
+    expect(f.text()).toContain('Enlarge to 80x24');
     expect(f.shown).not.toHaveBeenCalled();
     f.at(60_000);
     f.input.push('\x19');
@@ -221,7 +221,7 @@ describe('the chord card in a terminal', () => {
   it('in back mode the line says so, Esc steps back and Ctrl+C denies and leaves', async () => {
     const stepped = mount(80, 24, 'back');
     await stepped.painted();
-    expect(stepped.text()).toContain('Esc back · [Ctrl+C] denies');
+    expect(withoutStyles(stepped.text())).toContain('Esc back | [Ctrl+C] denies');
     stepped.at(60_000);
     stepped.input.push('\x1b');
     await vi.waitFor(() => expect(stepped.result.done).toBe(true), { timeout: WAIT_MS });

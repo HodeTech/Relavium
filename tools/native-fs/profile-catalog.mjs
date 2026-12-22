@@ -15,6 +15,9 @@ export const NODE_LIFECYCLE_CASES = Object.freeze([
   'killed-node-producer-recovery',
 ]);
 const MACOS = [
+  'macos_managed_admission::node_setup_tests::diagnostic_is_async_and_rejects_expired_or_noncanonical_inputs',
+  'macos_managed_admission::node_setup_tests::installation_and_thin_mach_header_match_the_native_target',
+  'macos_managed_admission::node_setup_tests::private_copy_transition_requires_the_right_directory_and_direction',
   'macos_managed_admission::checkout_process::tests::descriptor_cwd_and_reaped_group_are_confirmed',
   ...[
     'file_suffixes_refuse_while_parent_values_remain_strict_evidence',
@@ -231,6 +234,7 @@ export function rustPopulation(platform) {
       ...(platform === 'win32'
         ? []
         : [
+            'diagnostic::tests::failed_stamp_releases_only_its_own_empty_entry',
             'stage_index::custody_tests::a_claim_error_that_is_not_contention_fails_at_once',
             'stage_index::custody_tests::a_claim_on_a_replaced_lock_file_is_refused',
             'stage_index::custody_tests::an_entry_unlinked_after_it_was_opened_still_counts_toward_the_bound',

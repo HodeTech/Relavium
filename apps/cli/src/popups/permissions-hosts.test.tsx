@@ -115,16 +115,20 @@ const residue = (m: ChatMount) => ({
 });
 
 /** `/permissions` typed, the popup drawn on its lists and its settle time passed. */
-async function openList(m: ChatMount): Promise<void> {
+async function openList(m: ChatMount, overview = false): Promise<void> {
   await m.typeLine('/permissions');
   await vi.waitFor(() => expect(m.popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
     timeout: WAIT_MS,
     interval: 15,
   });
-  await vi.waitFor(() => expect(m.text()).toContain('This session · approved (1)'), {
-    timeout: WAIT_MS,
-    interval: 15,
-  });
+  await vi.waitFor(
+    () =>
+      expect(m.text()).toContain(overview ? 'Commands and tools' : 'This session · approved (1)'),
+    {
+      timeout: WAIT_MS,
+      interval: 15,
+    },
+  );
   await m.settle();
   m.skip(600);
 }
@@ -185,8 +189,13 @@ describe.each(RENDERERS)('standalone tool refresh in %s', (renderer) => {
       });
       try {
         await m.settle();
-        await openList(m);
+        await openList(m, true);
         m.key('t');
+        await vi.waitFor(() => expect(m.text()).toContain('Session approvals can end'));
+        expect(onReseat).not.toHaveBeenCalled();
+        await m.settle();
+        m.skip(2100);
+        m.key(KEYS.enter);
         await vi.waitFor(() =>
           expect(onReseat).toHaveBeenCalledWith(expect.objectContaining({ refreshTools: 'ask' })),
         );

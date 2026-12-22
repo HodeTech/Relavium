@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import {
   assertAuthoredLaunchIdentity,
   observePathIdentity,
@@ -106,7 +107,10 @@ function parseOrRefuse(yaml: string, source: string): WorkflowDefinition {
     return parseWorkflow(yaml, { source });
   } catch (err) {
     if (err instanceof WorkflowParseError) {
-      throw new CliError('invalid_invocation', err.message, { cause: err });
+      throw classified(
+        'validation_failed',
+        new CliError('invalid_invocation', err.message, { cause: err }),
+      );
     }
     throw err;
   }
@@ -215,7 +219,7 @@ export interface PrepareRunDeps {
    * §6, MVP-11 OD-20). REQUIRED, so a host that forgets it fails the typecheck instead of printing a command that does not exist there.
    */
   readonly noticeSurface: NoticeSurface;
-  readonly global: Pick<GlobalOptions, 'cwd' | 'configPath'>;
+  readonly global: Pick<GlobalOptions, 'cwd' | 'configPath'> & Partial<Pick<GlobalOptions, 'json'>>;
   /**
    * The operator home the configuration is loaded from (`~/.relavium` lives under it). Absent, the OS home: that is what the shell uses.
    * A host that was handed one (the Home's tests) forwards it, so a start reads the same home a resume does and no test needs a module
@@ -274,6 +278,8 @@ export interface PreparedRun {
   /** The global content-addressed store root, present exactly when durable history is. */
   readonly mediaCasRoot: string | undefined;
   readonly mediaGcGraceMs: ResolvedConfig['mediaGcGraceMs'];
+  /** Only the operator's paint preferences cross into the shell renderer. */
+  readonly displayPreferences: Pick<ResolvedConfig, 'terminalPalette' | 'reduceMotion'>;
   /**
    * Start the prepared workflow on the prepared engine and adopt its handle: the one place the start options are written. A
    * preparation starts ONE run: a second call throws an `internal` error ({@link PREPARED_RUN_REUSED}) and starts nothing,
@@ -624,6 +630,7 @@ export async function prepareRun(
     deps.noticeSurface === 'tui' ? 'home' : 'shell',
   );
   const providers = retainUnavailableProviders(resolver, unavailable.values());
+  if (advisories.length) incident('authoring_advisory');
   for (const line of advisoryLines(advisories)) deps.io.writeErr(line);
   lifetime.checkpoint();
 
@@ -647,6 +654,7 @@ export async function prepareRun(
     privateSource === undefined && workflowDeclaresMcp(def, skipAgents)
       ? await resources.connectMcp(() =>
           connectWorkflowMcp(def, {
+            ...(config.chat.commandIsolation === 'isolated' ? { requireIsolation: true } : {}),
             skipAgents,
             ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
             cwd: deps.global.cwd,
@@ -719,6 +727,8 @@ export async function prepareRun(
     ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
     operatorHomeDir: homeDir,
     workspaceDir: deps.global.cwd,
+    commandIsolation: config.chat.commandIsolation,
+    extraInstructionPaths: config.instructions.extraFiles,
     fsScopeTier: config.fsScope ?? 'sandboxed',
   };
   // ADR-0071 §6: an authored `reasoning_effort` the bound model does not accept is WITHHELD — and reported. To
@@ -766,7 +776,9 @@ export async function prepareRun(
   const engineOptions = durable?.engineOptions ?? baseOptions;
   const mediaCasRoot = durable?.mediaCasRoot;
   lifetime.checkpoint();
-  const engine = await build(engineOptions);
+  const engine = await build(
+    deps.global.json ? { ...engineOptions, includeAttemptEvidence: false } : engineOptions,
+  );
   lifetime.adoptEngine(engine);
   lifetime.checkpoint();
   // **Reconcile before starting (ADR-0078 §4/§5, ADR-0079 §7; 2.6.G liveness).** This is "the next
@@ -784,6 +796,10 @@ export async function prepareRun(
     history: opened,
     mediaCasRoot,
     mediaGcGraceMs: config.mediaGcGraceMs,
+    displayPreferences: {
+      terminalPalette: config.terminalPalette,
+      reduceMotion: config.reduceMotion,
+    },
     start: () => {
       // One preparation, one run (the `RunResources` rule: a reuse is a host bug, named by fixed text). The flag is set before anything
       // else can throw, so a start that failed (a stop, a plan refusal) cannot be retried into a second leg off the same engine,

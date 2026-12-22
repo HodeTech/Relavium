@@ -53,7 +53,7 @@ describe('the rows of a select card that wrap hang under their label', () => {
       const legendAt = lines.findIndex((line) => line.includes('Enter choose'));
       expect(first, lines.join('\n')).toBeGreaterThan(0);
       const body = lines.slice(first, legendAt);
-      const starts = body.filter((line) => /^(> | {2})(ask|plan|accept-edits|auto) — /u.test(line));
+      const starts = body.filter((line) => /^(> | {2})(ask|plan|accept-edits|auto) - /u.test(line));
       const continuations = body.filter((line) => !starts.includes(line));
       for (const line of body) expect(line.length, line).toBeLessThanOrEqual(cols);
       expect(starts, body.join('\n')).toHaveLength(4);
@@ -115,7 +115,7 @@ describe('the rows of a select card that wrap hang under their label', () => {
   it('keeps the cursor row the first row of its option and the legend under the last', async () => {
     const card = await modeCard(80);
     const lines = card.lines();
-    expect(lines[1]).toMatch(/^> ask — /u);
+    expect(lines[1]).toMatch(/^> ask - /u);
     expect(lines.at(-1)).toContain('Esc close');
   });
 });

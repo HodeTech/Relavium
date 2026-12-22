@@ -5,6 +5,7 @@ import '../../../popups/settings-session.js';
 import type { ModelCatalogEntry, ProviderId } from '@relavium/llm';
 import type { ReasoningEffort } from '@relavium/shared';
 
+import { providerDisplayName } from '../../../engine/providers.js';
 import type { HomeModelsPort } from '../home-controller.js';
 import type { PopupFrame } from '../../../popups/popup-reducer.js';
 import type { ModelsSettingsPort, SettingsPort } from '../../../popups/settings-port.js';
@@ -77,7 +78,7 @@ export type ModelsState = keyof typeof MODELS_LANDMARKS;
  * The row the list opens highlighted on: the model in force, named with the start of its detail, since a chat's status line also names the
  * model in force and only the list's row has the two together.
  */
-export const MODELS_SELECTED_ROW = `${MODELS_CURRENT}  current`;
+export const MODELS_SELECTED_ROW = `${MODELS_CURRENT}  Anthropic`;
 
 /** The Home's catalog port over the catalog, its default the model in force and no tier, its write recorded nowhere. */
 export const homeModelsPort: HomeModelsPort = {
@@ -104,7 +105,7 @@ export function modelsSettingsPortFor(): SettingsPort {
     current: () => MODELS_CURRENT,
     currentProvider: () => 'anthropic',
     currentEffort: () => effort,
-    providerName: (id) => id,
+    providerName: providerDisplayName,
     setEffort: (tier) => {
       effort = tier;
     },

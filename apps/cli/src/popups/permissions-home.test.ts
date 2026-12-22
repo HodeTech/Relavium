@@ -20,7 +20,7 @@ import { legend } from '../render/tui/legend.js';
 import { PERMISSIONS_STEP, homePermissionsContent } from './permissions-popup.js';
 import { currentStep, popupLegend } from './popup-reducer.js';
 import { openSettingsPopup } from './settings-session.js';
-import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
+import { DOWN, ENTER, ESC, fakeModeMember, settingsRig } from './settings.test-support.js';
 
 const NOTE = 'Nothing is approved here. Commands are approved in a chat.';
 
@@ -81,6 +81,46 @@ function opened(port: PermissionsPort, closed?: () => void) {
 }
 
 describe('what the Home’s popup lists', () => {
+  it.each(['permissions', 'mode'] as const)(
+    'rechecks the next chat’s confinement preference before showing /%s status',
+    async (command) => {
+      const { port } = fakeProjectPort();
+      const r = settingsRig();
+      const mode = fakeModeMember({ scope: 'home', startup: 'ask' });
+      const active = {
+        kind: 'active',
+        currentProject: true,
+        mechanism: 'seatbelt',
+        version: 'fixture',
+      } as const;
+      const off = { kind: 'off' } as const;
+      let state: typeof active | typeof off = active;
+      const detect = vi.fn(async () => {
+        await Promise.resolve();
+        state = off;
+        return state;
+      });
+      const result = r.open(
+        {
+          mode: mode.member,
+          permissions: { port, confinement: { peek: () => state, detect } },
+        },
+        command,
+        'home',
+      );
+      expect(result.opened).toBe(true);
+      const content = () => JSON.stringify(r.host.getSnapshot().frame?.steps[0]?.content);
+      expect(content()).not.toContain('ready');
+      await vi.waitFor(() =>
+        expect(content()).toContain(
+          command === 'permissions' ? 'Confinement · off' : 'Confinement is off',
+        ),
+      );
+      expect(detect).toHaveBeenCalledOnce();
+      expect(mode.saved).toEqual([]);
+    },
+  );
+
   it('the note that commands are approved in a chat, then the repository’s allowlist, read-only: no session section, no mode, nothing remembered', () => {
     const { port } = fakeProjectPort();
     const p = opened(port);

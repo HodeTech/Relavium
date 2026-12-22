@@ -1,3 +1,6 @@
+import { confirmClear } from '../render/tui/confirm-clear.test-support.js';
+import * as operatorSettings from '../popups/operator-settings-port.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { createCliInvocation } from '../process/invocation.js';
 import { randomUUID } from 'node:crypto';
 import { invocationFixture } from '../process/invocation.test-support.js';
@@ -13,6 +16,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -96,6 +100,7 @@ import { NOTES_EXPORT_ATTENTION } from '../notes/notices.js';
 import { ChatNotes } from '../notes/port.js';
 import * as notesPort from '../popups/notes-port.js';
 import type { PopupHost } from '../popups/popup-host.js';
+import { currentStep, visibleRows } from '../popups/popup-reducer.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { PRICING_ACTION_SET, PRICING_NOT_RECORDED } from '../render/tui/pricing-card.js';
 import {
@@ -131,6 +136,50 @@ async function openedReport(props: RootAppProps, id: string): Promise<string> {
   });
   const content = popups.getSnapshot().frame?.steps[0]?.content;
   return content?.kind === 'report' ? content.lines.join('\n') : '';
+}
+
+// These injected renders do not mount the popup slot. Acknowledge the
+// actual frame, then navigate the same visible rows as the host.
+async function permissionReport(props: RootAppProps, category: 'commands' | 'repository') {
+  const host = props.popups;
+  if (!host) throw new Error('Missing popup host');
+  host.bindVisibility(() => true);
+  host.bindPageRows(() => 14);
+  host.bindInnerWidth(() => 66);
+  const step = () => {
+    const frame = host.getSnapshot().frame;
+    if (!frame) throw new Error('Missing Permissions');
+    return currentStep(frame);
+  };
+  const selected = () => {
+    const { state } = step();
+    return visibleRows(state)[state.selected]?.id;
+  };
+  const show = () => host.shown(host.getSnapshot());
+  show();
+  await new Promise<void>((resolve) => setTimeout(resolve, POPUP_SELECT_SETTLE_MS + 100));
+  const rows = visibleRows(step().state);
+  expect(rows.some((row) => row.id === 'commands')).toBe(category === 'commands');
+  expect(rows.some((row) => row.id === category)).toBe(true);
+  for (let left = rows.length; left > 0 && selected() !== category; left--) {
+    host.input('', { downArrow: true });
+    show();
+  }
+  expect(selected()).toBe(category);
+  host.input('', { return: true });
+  await vi.waitFor(() => expect(step().state.content.kind).toBe('report'));
+  show();
+  const content = step().state.content;
+  if (content.kind !== 'report') throw new Error('Expected the permissions report.');
+  const back = async () => {
+    host.input('', { escape: true });
+    await vi.waitFor(() => {
+      expect(step().state.content.kind).toBe('list');
+      expect(selected()).toBe(category);
+    });
+    show();
+  };
+  return { content, back };
 }
 
 /** `Esc` on the open popup: the render is injected in these tests, so nothing routes a key to the popup host but the test. */
@@ -248,7 +297,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     writeErr: () => undefined,
     writeOutAcknowledged: () => Promise.resolve(),
     writeErrAcknowledged: () => Promise.resolve(),
-    env: {},
+    env: { TERM: 'xterm-256color' },
     stdoutIsTty: true,
     stdinIsTty: true,
     stdin: Readable.from([]), // a real, already-ended stream (driveHome never reads it)
@@ -275,7 +324,10 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     get cwd() {
       return cwd;
     },
-    configPath: join(tmpdir(), 'no-such-relavium-config.toml'), // absent ⇒ defaults (loadConfigFile tolerates ENOENT)
+    // Starting chat can persist the mode hint. Each test must start with its own absent config.
+    get configPath() {
+      return join(testHomeDir, 'config.toml');
+    },
     verbosity: 'normal',
   };
 
@@ -404,6 +456,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
           previous = ui.controller.getSnapshot().session;
           ui.controller.handlePaste('/clear');
           ui.controller.handleKey('', ENTER);
+          confirmClear(ui.controller);
         }
         await vi.waitFor(() => expect(builds).toBe(cut === 'fresh' ? 1 : 2), { timeout: WAIT_MS });
         await flush();
@@ -424,6 +477,12 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
           await vi.waitFor(() => expect(ui.controller.getSnapshot().mode).toBe('home'), {
             timeout: WAIT_MS,
           });
+        }
+        // A failed first build restores the draft. Retire it before exercising empty Home exit.
+        if (cut === 'fresh') {
+          expect(ui.controller.getSnapshot().input.text).toBe('first');
+          for (let remaining = 'first'.length; remaining > 0; remaining--)
+            ui.controller.handleKey('', { backspace: true });
         }
         ui.controller.handleKey('c', CTRL_C);
         ui.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
@@ -634,6 +693,26 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
             JSON.stringify(message.content).includes('PRIVATE_CANONICAL'),
           ),
       ).toBe(true);
+      // Independent Continue owns a fresh pin for the saved workspace.
+      // An empty directory at the same path must not be read as no cap.
+      const moved = join(testHomeDir, 'original-workspace');
+      renameSync(cwd, moved);
+      try {
+        mkdirSync(cwd);
+        await resumed?.processLine('do not deliver after replacing the workspace');
+        expect(requests).toHaveLength(3);
+        expect(
+          resumed?.store
+            .getSnapshot()
+            .state.transcript.some(
+              (entry) =>
+                entry.role === 'notice' && entry.text.includes('Cannot verify the token budget'),
+            ),
+        ).toBe(true);
+      } finally {
+        rmdirSync(cwd);
+        renameSync(moved, cwd);
+      }
       // Return to Home and select a foreign context whose discovery column falsely claims the current cwd.
       type(home, '/cancel');
       home.controller.handleKey('', { return: true });
@@ -666,7 +745,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       const notify = vi.spyOn(channel, 'notify');
       const notified = (): string[] => notify.mock.calls.map((call) => call[0]);
       await new Promise((resolve) => setTimeout(resolve, POPUP_SELECT_SETTLE_MS + 50));
-      home.nativePrompt?.input('', NATIVE_RETURN);
+      home.nativePrompt?.input('', { ...NATIVE_RETURN, eventType: 'press' });
       await vi.waitFor(() => expect(home.controller.getSnapshot().nativeActionBusy).toBe(false), {
         timeout: WAIT_MS,
       });
@@ -1359,8 +1438,9 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
 
     props.controller.handleKey('/', {});
     type(props, 'clear');
-    // The filter also matches /cost's "clears held estimates" description, but the name that equals the query leads: Enter runs /clear.
+    // The exact name leads. Enter opens the departure review.
     props.controller.handleKey('', ENTER);
+    confirmClear(props.controller);
     await vi.waitFor(
       () => expect(invocation.registry.activeOwners, 'NATIVE_HOME_FRESH_FORWARDING').toBe(6),
       { timeout: WAIT_MS },
@@ -1379,6 +1459,138 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     expect(sessions.listSessions({ limit: 10 })[0]?.status).toBe('ended');
   });
 
+  it('restores the Home draft when the token limit falls after the editor check', async () => {
+    const configPath = join(testHomeDir, 'config.toml');
+    const { providers, requests } = capturingResolver([
+      textTurn('first answer'),
+      textTurn('second answer'),
+    ]);
+    let captured: RootAppProps | undefined;
+    const { deps } = makeDeps((props) => (captured = props), {
+      providers,
+      global: { ...global, configPath },
+    });
+    const running = driveHome(deps);
+    const props = captured;
+    if (!props) throw Error('Home did not mount.');
+    const snapshot = () => props.controller.getSnapshot();
+    type(props, 'first');
+    props.controller.handleKey('', ENTER);
+    await vi.waitFor(
+      () => expect(snapshot().session?.store.getSnapshot().state.turnCount).toBe(1),
+      { timeout: WAIT_MS },
+    );
+    await vi.waitFor(() => expect(snapshot().submitBusy).toBe(false), { timeout: WAIT_MS });
+    type(props, 'second draft');
+    const before = snapshot().input;
+    props.controller.handleKey('', ENTER);
+    // The controller already checked and handed off the draft. The serialized
+    // turn yields before its authoritative read, even when it is first in line.
+    expect(snapshot().input.text).toBe('');
+    writeFileSync(configPath, '[preferences]\nchat_max_total_tokens = 15\n');
+    await vi.waitFor(() => expect(snapshot().submitBusy).toBe(false), { timeout: WAIT_MS });
+    expect(requests).toHaveLength(1);
+    expect(snapshot().input).toEqual(before);
+    expect(await openedReport(props, 'cost')).toContain('15 of 15');
+    writeFileSync(configPath, '[preferences]\nchat_max_total_tokens = 30\n');
+    const popups = props.popups;
+    if (!popups) throw Error('Missing popup host');
+    popups.bindVisibility(() => true);
+    popups.shown(popups.getSnapshot());
+    await new Promise<void>((resolve) => setTimeout(resolve, POPUP_SELECT_SETTLE_MS + 100));
+    popups.input('c', {});
+    expect(await openedReport(props, 'cost')).toContain('Go back to your draft');
+    closeReport(props);
+    expect(snapshot().input).toEqual(before);
+    expect(requests).toHaveLength(1);
+    // The closing key cannot submit the draft. Only a fresh Enter may do that.
+    props.controller.handleKey('', { ...ENTER, eventType: 'press' });
+    await vi.waitFor(
+      () => expect(snapshot().session?.store.getSnapshot().state.turnCount).toBe(2),
+      { timeout: WAIT_MS },
+    );
+    expect(requests).toHaveLength(2);
+    await vi.waitFor(() => expect(snapshot().submitBusy).toBe(false), { timeout: WAIT_MS });
+    props.controller.handleKey('c', CTRL_C);
+    props.controller.handleKey('c', CTRL_C);
+    await vi.waitFor(() => expect(snapshot().mode).toBe('home'), { timeout: WAIT_MS });
+    props.controller.handleKey('c', CTRL_C);
+    props.controller.handleKey('c', CTRL_C);
+    expect(await running).toBe(EXIT_CODES.success);
+  });
+
+  it('counts an inline model request in the live Home meter and after reseating', async () => {
+    const yaml = JSON.stringify({
+      schema_version: '1.0',
+      workflow: {
+        id: 'review',
+        agents: [
+          {
+            id: 'reader',
+            provider: 'anthropic',
+            model: DEFAULT_CHAT_MODEL,
+            system_prompt: 'Summarize the input.',
+            tools: [],
+          },
+        ],
+        nodes: [
+          { id: 'start', type: 'input' },
+          { id: 'summary', type: 'agent', agent_ref: 'reader' },
+          { id: 'result', type: 'output' },
+        ],
+        edges: [
+          { from: 'start', to: 'summary' },
+          { from: 'summary', to: 'result' },
+        ],
+      },
+    });
+    const call = [
+      { type: 'tool_call_start', id: 'home-inline', name: 'run_workflow' },
+      { type: 'tool_call_delta', id: 'home-inline', argsJsonDelta: JSON.stringify({ yaml }) },
+      { type: 'tool_call_end', id: 'home-inline' },
+      stop('tool_use'),
+    ] satisfies StreamChunk[];
+    const { providers, requests } = capturingResolver([
+      call,
+      textTurn('inner reply'),
+      textTurn('combined response'),
+    ]);
+    let captured: RootAppProps | undefined;
+    const { deps } = makeDeps((props) => (captured = props), { providers });
+    const running = driveHome(deps);
+    const props = captured;
+    if (!props) throw Error('Home did not mount.');
+    type(props, 'Summarize these facts.');
+    props.controller.handleKey('', ENTER);
+    const snapshot = () => props.controller.getSnapshot();
+    await vi.waitFor(
+      () => expect(snapshot().session?.store.getSnapshot().state.turnCount).toBe(1),
+      { timeout: WAIT_MS },
+    );
+    await vi.waitFor(() => expect(snapshot().submitBusy).toBe(false), { timeout: WAIT_MS });
+    const first = snapshot().session;
+    if (!first) throw Error('Missing chat.');
+    expect(first.reports?.activity?.delegations?.operator?.choices?.inspect()).toEqual([]);
+    const result = [...first.store.getSnapshot().toolDisplays.values()];
+    expect(requests, result.map((d) => d.outcome).join(',')).toHaveLength(3);
+    expect(result[0]?.outcome).toBe('success');
+    const saved = createSessionStore(client.db).loadSessionCostBreakdown(first.sessionId);
+    expect(saved.rows.reduce((n, row) => n + row.callCount, 0)).toBe(3);
+    const meter = { tokens: 45, calls: 3, incomplete: false };
+    expect(first.store.getSnapshot().state.meter).toEqual(meter);
+    await answerModelsPopup(props, 'claude-opus-5-5', { waitMs: WAIT_MS });
+    await vi.waitFor(
+      () => expect(snapshot().session?.store.getSnapshot().state.model).toBe('claude-opus-5-5'),
+      { timeout: WAIT_MS },
+    );
+    expect(snapshot().session?.store.getSnapshot().state.meter).toEqual(meter);
+    props.controller.handleKey('c', CTRL_C);
+    props.controller.handleKey('c', CTRL_C);
+    await vi.waitFor(() => expect(snapshot().mode).toBe('home'), { timeout: WAIT_MS });
+    props.controller.handleKey('c', CTRL_C);
+    props.controller.handleKey('c', CTRL_C);
+    expect(await running).toBe(EXIT_CODES.success);
+  });
   it('keeps live tool details in the Home instance and clears them when returning Home', async () => {
     writeFileSync(join(cwd, 'notes.txt'), 'HOME_TOOL_DETAILS_READ_RESULT');
     let captured: RootAppProps | undefined;
@@ -1480,6 +1692,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       expect(original).toBeDefined();
       props.controller.handlePaste('/clear');
       props.controller.handleKey('', ENTER);
+      confirmClear(props.controller);
       await vi.waitFor(() => expect(permits, 'NATIVE_HOME_PENDING_FORWARDING').toHaveLength(1), {
         timeout: WAIT_MS,
       });
@@ -1741,18 +1954,20 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     const configFile = join(cwd, 'coupling-config.toml');
     writeFileSync(
       configFile,
-      '[preferences]\ndefault_model = "gpt-4o"\ndefault_provider = "openai"\nnode_test_confinement = false\n',
+      '[preferences]\ndefault_model = "gpt-4o"\ndefault_provider = "openai"\nconfinement = "off"\nnode_test_confinement = false\n',
     );
     let captured: RootAppProps | undefined;
     const builtModels: Array<string | undefined> = [];
     const builtProviders: Array<string | undefined> = [];
     const builtConfinement: Array<boolean | undefined> = [];
+    const builtIsolation: Array<string | undefined> = [];
     const { deps } = makeDeps((p) => (captured = p), {
       global: { ...global, configPath: configFile },
       buildSession: (args) => {
         builtModels.push(args.chat.defaultModel);
         builtProviders.push(args.chat.defaultProvider);
         builtConfinement.push(args.chat.nodeTestConfinement);
+        builtIsolation.push(args.chat.confinement);
         return buildChatSession(args);
       },
     });
@@ -1768,13 +1983,16 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
 
     type(props, 'hello');
     props.controller.handleKey('', ENTER); // submit ⇒ startChat ⇒ buildSession
-    await flush();
+    await vi.waitFor(() => expect(props.controller.getSnapshot().mode).toBe('chat'), {
+      timeout: WAIT_MS,
+    });
 
     expect(builtModels.at(-1)).toBe('claude-sonnet-4-6'); // the fresh model took effect
     // THE FIX: the provider is NOT the stale startup 'openai' — it is undefined (⇒ inferred to anthropic), coupled
     // to the same read that supplied the model. Before M5 this was 'openai' and the turn 404'd.
     expect(builtProviders.at(-1)).toBeUndefined();
     expect(builtConfinement.at(-1)).toBe(true);
+    expect(builtIsolation).toEqual([undefined]);
 
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
@@ -1810,6 +2028,8 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       'hello',
     );
 
+    for (let remaining = 'hello'.length; remaining > 0; remaining--)
+      props.controller.handleKey('', { backspace: true });
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
     expect(await drivePromise).toBe(EXIT_CODES.success);
@@ -1842,11 +2062,14 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       timeout: WAIT_MS,
     });
     // Nothing remembered and nothing approved: the popup says so, and writes nothing into the Home's notice or the transcript.
-    const permissionContent = props.popups?.getSnapshot().frame?.steps[0]?.content;
-    expect(permissionContent).toMatchObject({ kind: 'report' });
-    if (permissionContent?.kind !== 'report') throw new Error('Expected the permissions report.');
-    expect(permissionContent.lines).toContain('Confinement · unavailable');
+    const { content: permissionContent, back } = await permissionReport(props, 'commands');
+    // ADR-0266: a fresh session uses Standard. Whether a profile needs a warning depends on the host.
+    expect(permissionContent.lines).toContain('Command isolation');
+    const report = permissionContent.lines.join(' ');
+    expect(report).toContain('Standard ·');
+    expect(report).toContain('Local commands follow normal permissions.');
     expect(permissionContent.lines).toContain('Nothing is approved for this session.');
+    await back();
     expect(props.controller.getSnapshot().notice).toBeUndefined();
     closeReport(props);
 
@@ -2074,22 +2297,23 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
         'Project',
       ]);
       expect(requests).toHaveLength(0);
-      const enterHomeLibrary = async () => {
+      const clock = vi.spyOn(performance, 'now');
+      const enterHomeLibrary = () => {
         homeNative.shown(homeNative.getSnapshot());
-        await new Promise((resolve) => setTimeout(resolve, 800));
+        clock.mockReturnValue(performance.now() + 800);
         homeNative.input('', NATIVE_RETURN);
       };
-      await enterHomeLibrary();
+      enterHomeLibrary();
       await vi.waitFor(
         () => expect(homeNative.getSnapshot().message).toContain('Bundled library'),
         { timeout: WAIT_MS },
       );
-      await enterHomeLibrary();
+      enterHomeLibrary();
       await vi.waitFor(
         () => expect(homeNative.getSnapshot().message).toContain('PR description reviewer'),
         { timeout: WAIT_MS },
       );
-      await enterHomeLibrary();
+      enterHomeLibrary();
       await vi.waitFor(() => expect(homeNative.getSnapshot().message).toContain('validated YAML'), {
         timeout: WAIT_MS,
       });
@@ -2300,7 +2524,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
 
   it('ADR-0145 §7: the chat the Home hosts prints its own commands in /help and in the unknown-slash hint, the rows its palette shows', async () => {
     // Wired through the REAL `startChat`: the line handler is built with the `home-chat` surface only where the Home's chat is built, and a
-    // handler built with the default would print a stand-alone chat's list (`/exit` reading "End the chat session.", no `/resume`).
+    // handler built with the default would print a stand-alone chat's list (`/exit` reading "End this chat and return to the shell.", no `/resume`).
     let captured: RootAppProps | undefined;
     const { deps } = makeDeps((p) => (captured = p));
     const drivePromise = driveHome(deps);
@@ -2335,7 +2559,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     const help = await openedReport(props, 'help');
     const commandLines = help
       .split('\n')
-      .slice(1, help.split('\n').indexOf(''))
+      .slice(help.split('\n').indexOf('Commands') + 1, help.split('\n').indexOf('Elsewhere'))
       .filter((line) => line.startsWith('  /'));
     expect(
       commandLines.map((line) => line.trim().split(/\s+/u)[0]),
@@ -2343,7 +2567,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     ).toEqual((palette?.list.rows ?? []).map((row) => `/${row.command.name}`));
     expect(help).toMatch(/\/exit\s+Leave this chat and go back to the Home\./u);
     expect(help).toMatch(/\/resume\s/u);
-    expect(help).not.toContain('End the chat session.');
+    expect(help).not.toContain('End this chat and return to the shell.');
     expect(rows.length).toBe(commandLines.length);
     expect(notices().some((text) => text.startsWith('Commands:'))).toBe(false); // nothing in the transcript
     closeReport(props);
@@ -2352,15 +2576,12 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     props.controller.handlePaste('/nosuchword');
     props.controller.handleKey('', ENTER);
     await vi.waitFor(
-      () => expect(notices().some((text) => text.includes('Available:'))).toBe(true),
+      () => expect(notices().includes('Unknown command. Type / for commands.')).toBe(true),
       {
         timeout: WAIT_MS,
       },
     );
-    const hint = notices().find((text) => text.includes('Available:')) ?? '';
-    expect(hint).toBe(
-      `unknown command '/nosuchword'. Available: ${(palette?.list.rows ?? []).map((row) => `/${row.command.name}`).join(', ')}.`,
-    );
+    expect(notices().join(' ')).not.toContain('/nosuchword');
 
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
@@ -2370,7 +2591,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     expect(await drivePromise).toBe(EXIT_CODES.success);
   });
 
-  it('ADR-0137 §3 as a popup (MVP-11 unit 8): a bare `relavium permissions` opens the read-only permissions report with no chat behind it, and ends the run when it is closed', async () => {
+  it('ADR-0137 §3 as a popup (MVP-11 unit 8): a bare `relavium permissions` opens the overview and read-only repository report with no chat behind it, and ends the run when it is closed', async () => {
     // The wired-but-dead field again: a Home built without the port would answer "not available" and every controller test would
     // still pass. This drives the REAL `driveHome` with `openPermissions` and reads what it built.
     let captured: RootAppProps | undefined;
@@ -2388,12 +2609,12 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     expect(props.controller.getSnapshot().mode).toBe('home');
     expect(props.controller.getSnapshot().session, 'no chat behind it').toBeUndefined();
     expect(popups.getSnapshot().frame?.spec.origin).toBe('home');
-    const content = popups.getSnapshot().frame?.steps[0]?.content;
-    expect(content?.kind, 'a report, not a list of anything approved').toBe('report');
-    const text = content?.kind === 'report' ? content.lines.join('\n') : '';
+    const { content, back } = await permissionReport(props, 'repository');
+    const text = content.lines.join('\n');
     expect(text).toContain('Nothing is approved here. Commands are approved in a chat.');
     expect(text).not.toContain('This session');
-    // Esc closes it, and the run ends with it: the popup was the whole job.
+    await back();
+    // Closing the overview ends this invocation.
     popups.input('', { escape: true });
     expect(await drivePromise).toBe(EXIT_CODES.success);
   });
@@ -2815,6 +3036,58 @@ workflow:
       await leaveHome(props, drivePromise);
     });
 
+    it.each(['Esc', 'Ctrl+N', 'Ctrl+C'])(
+      '[s] from /workflows with invalid files follows the sample return contract for %s',
+      async (key) => {
+        const directory = join(cwd, '.relavium', 'workflows');
+        mkdirSync(directory, { recursive: true });
+        const invalid = (slug: string) =>
+          writeFileSync(join(directory, slug + '.relavium.yaml'), 'workflow: [');
+        invalid('alpha');
+        invalid('beta');
+        let captured: RootAppProps | undefined;
+        const { deps } = makeDeps((p) => (captured = p));
+        const drivePromise = driveHome(deps);
+        const props = captured;
+        if (!props?.nativePrompt) throw new Error('the Home has no native prompt channel');
+        const prompt = props.nativePrompt;
+        const popups = await openCatalogue(props);
+        const highlighted = () => {
+          const frame = popups.getSnapshot().frame;
+          if (!frame) return;
+          const { state } = currentStep(frame);
+          return visibleRows(state)[state.selected]?.label.trim();
+        };
+        popups.input('', { downArrow: true });
+        expect(highlighted()).toBe('beta');
+        popups.input('s', {});
+        await vi.waitFor(() => expect(prompt.getSnapshot().kind).toBe('chord'), {
+          timeout: WAIT_MS,
+        });
+        const card = prompt.getSnapshot();
+        prompt.shown(card);
+        // A fresh read must follow beta even if its catalogue index has changed.
+        invalid('aardvark');
+        await new Promise<void>((resolve) => setTimeout(resolve, POPUP_SELECT_SETTLE_MS + 100));
+        if (key === 'Esc') prompt.input('', channelKey({ escape: true }));
+        else prompt.input(key === 'Ctrl+C' ? 'c' : 'n', channelKey({ ctrl: true }));
+        await vi.waitFor(
+          () => expect(props.controller.getSnapshot().nativeActionBusy).toBe(false),
+          { timeout: WAIT_MS },
+        );
+        if (key === 'Ctrl+C') expect(popups.getSnapshot().open).toBe(false);
+        else {
+          await vi.waitFor(() => expect(catalogueRows(popups)).toHaveLength(3), {
+            timeout: WAIT_MS,
+          });
+          expect(highlighted()).toBe('beta');
+          popups.input('', { escape: true });
+        }
+        expect(card.popup?.origin).toBe('workflows');
+        await leaveHome(props, drivePromise);
+      },
+    );
+
     it('[r] on the catalogue opens the `/run` popup at that workflow, skipping the picker: its first card is the confirmation, and Ctrl+C leaves the whole stack with nothing started', async () => {
       project();
       let captured: RootAppProps | undefined;
@@ -3178,6 +3451,7 @@ workflow:
       // `/clear` carries the agent the session holds: the same grant, no reading of a file again.
       props.controller.handlePaste('/clear');
       props.controller.handleKey('', ENTER);
+      confirmClear(props.controller);
       await vi.waitFor(
         () => expect(props.controller.getSnapshot().session?.sessionId).not.toBe(first.sessionId),
         { timeout: WAIT_MS },
@@ -3225,6 +3499,7 @@ workflow:
       const first = props.controller.getSnapshot().session;
       props.controller.handlePaste('/clear');
       props.controller.handleKey('', ENTER);
+      confirmClear(props.controller);
       await vi.waitFor(
         () => expect(props.controller.getSnapshot().session?.sessionId).not.toBe(first?.sessionId),
         { timeout: WAIT_MS },
@@ -3654,13 +3929,13 @@ workflow:
     });
   });
 
-  describe('ADR-0137 §3 as a popup (MVP-11 unit 8): the bare Home’s `/permissions` is a read-only report', () => {
+  describe('ADR-0137 §3 as a popup (MVP-11 unit 8): the bare Home’s `/permissions` includes a read-only repository report', () => {
     const hostOf = (props: RootAppProps): PopupHost => {
       if (props.popups === undefined) throw new Error('the Home was rendered without a popup host');
       return props.popups;
     };
 
-    it('opens without any selectable row: nothing is approved outside a chat', async () => {
+    it('keeps repository entries read-only outside a chat', async () => {
       let captured: RootAppProps | undefined;
       const { deps } = makeDeps((p) => (captured = p));
       const drivePromise = driveHome({ ...deps, openPermissions: true });
@@ -3670,17 +3945,16 @@ workflow:
       await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
         timeout: WAIT_MS,
       });
-      const frame = popups.getSnapshot().frame;
-      const content = frame?.steps[frame.stepIndex]?.content;
-      expect(content?.kind).toBe('report');
-      expect(
-        content?.kind === 'report' ? content.lines.join('\n') : '',
-        'the note says where approvals live',
-      ).toContain('Nothing is approved here. Commands are approved in a chat.');
+      const { content, back } = await permissionReport(props, 'repository');
+      const reportIndex = popups.getSnapshot().frame?.stepIndex;
+      expect(content.lines.join('\n'), 'the note says where approvals live').toContain(
+        'Nothing is approved here. Commands are approved in a chat.',
+      );
       popups.input('d', {});
       expect(popups.getSnapshot().frame?.stepIndex, 'a read-only report arms no withdrawal').toBe(
-        0,
+        reportIndex,
       );
+      await back();
       popups.input('', { escape: true });
       expect(await drivePromise).toBe(EXIT_CODES.success);
     });
@@ -3710,9 +3984,11 @@ workflow:
       await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
         timeout: WAIT_MS,
       });
+      const first = await permissionReport(props, 'repository');
       expect(shown()).toContain('npm test');
       // The two lists are told apart by their counts (3 and 2 here, so a swap shows); the rows show the commands first.
       expect(shown()).toContain('(3 commands, 2 patterns)');
+      await first.back();
       popups.input('', { escape: true });
       expect(popups.getSnapshot().open).toBe(false);
 
@@ -3726,9 +4002,11 @@ workflow:
       await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
         timeout: WAIT_MS,
       });
+      const second = await permissionReport(props, 'repository');
       expect(shown()).toContain('cargo test');
       expect(shown()).toContain('(2 commands, 3 patterns)');
       expect(shown()).not.toContain('npm test');
+      await second.back();
       popups.input('', { escape: true });
       props.controller.handleKey('c', CTRL_C);
       props.controller.handleKey('c', CTRL_C);
@@ -3871,17 +4149,133 @@ workflow:
     expect(await drivePromise).toBe(EXIT_CODES.success);
   });
 
+  it.each(['edit', 'restore'] as const)(
+    'rejects a pending Home budget %s when the workspace is replaced',
+    async (action) => {
+      const workspace = join(cwd, 'workspace');
+      mkdirSync(workspace);
+      mkdirSync(join(cwd, '.relavium'));
+      writeFileSync(join(cwd, '.relavium', 'project.toml'), '[chat]\nmax_total_tokens = 15\n');
+      const configPath = join(testHomeDir, 'config.toml');
+      const original = '[preferences]\nchat_max_total_tokens = 15\n';
+      writeFileSync(configPath, original, { mode: 0o600 });
+      const factory = vi.spyOn(operatorSettings, 'createOperatorSettingsPort');
+      let props: RootAppProps | undefined;
+      const { deps } = makeDeps(
+        (p) => {
+          props = p;
+        },
+        { global: { ...global, configPath, cwd: workspace } },
+      );
+      const done = driveHome(deps);
+      try {
+        await vi.waitFor(() => expect(props).toBeDefined(), { timeout: WAIT_MS });
+        expect(props?.controller.getSnapshot().mode).toBe('home');
+        const result = factory.mock.results[0];
+        if (result?.type !== 'return') throw new Error('Missing Home settings.');
+        const operator = result.value;
+        expect(operator.load().config.chat.maxTotalTokens).toBe(15);
+        if (action === 'restore') await preparePermissionState();
+        const pending =
+          action === 'edit'
+            ? operator.prepare('preferences.chat_max_total_tokens', 30)
+            : operator.prepareRestore();
+        renameSync(workspace, join(cwd, 'previous'));
+        mkdirSync(workspace);
+        expect(() => pending.publish()).toThrow();
+        expect(readFileSync(configPath, 'utf8')).toBe(original);
+        expect(() => operator.load()).toThrow();
+      } finally {
+        props?.controller.handleKey('c', CTRL_C);
+        props?.controller.handleKey('c', CTRL_C);
+        if (props) expect(await done).toBe(EXIT_CODES.success);
+      }
+    },
+  );
+
+  it('keeps project limits through a Home model change and clear when the workspace is an alias', async () => {
+    const parent = join(cwd, 'policy');
+    const alias = join(parent, 'workspace');
+    mkdirSync(join(parent, '.relavium'), { recursive: true });
+    mkdirSync(join(cwd, 'real'));
+    symlinkSync(join(cwd, 'real'), alias, 'junction');
+    writeFileSync(
+      join(parent, '.relavium', 'project.toml'),
+      '[chat]\nmax_total_tokens = 15\ndelegation_child_max_total_tokens = 7\n',
+    );
+    let captured: RootAppProps | undefined;
+    const limits: (number | undefined)[] = [];
+    const { deps } = makeDeps(
+      (p) => {
+        captured = p;
+      },
+      {
+        global: { ...global, cwd: alias },
+        providers: scriptedResolver([textTurn('first reply')]),
+        buildSession: (opts) => {
+          limits.push(opts.chat.delegationChildMaxTotalTokens);
+          return buildChatSession(opts);
+        },
+        buildResumedSession: (opts) => {
+          limits.push(opts.chat.delegationChildMaxTotalTokens);
+          return buildResumedChatSession(opts);
+        },
+      },
+    );
+    const done = driveHome(deps);
+    await vi.waitFor(() => expect(captured).toBeDefined(), { timeout: WAIT_MS });
+    const props = captured;
+    if (!props) throw new Error('Home failed to render');
+    const session = () => props.controller.getSnapshot().session;
+    type(props, 'first');
+    props.controller.handleKey('', ENTER);
+    await vi.waitFor(() => expect(session()?.store.getSnapshot().state.turnCount).toBe(1), {
+      timeout: WAIT_MS,
+    });
+    await answerModelsPopup(props, 'claude-opus-5-5', { waitMs: WAIT_MS });
+    await vi.waitFor(
+      () => expect(session()?.store.getSnapshot().state.model).toBe('claude-opus-5-5'),
+      { timeout: WAIT_MS },
+    );
+    const budget = session()?.reports?.cost?.checkBudget?.();
+    const old = session()?.sessionId;
+    props.controller.handlePaste('/clear');
+    props.controller.handleKey('', ENTER);
+    confirmClear(props.controller);
+    await vi.waitFor(() => expect(limits).toHaveLength(3), { timeout: WAIT_MS });
+    await vi.waitFor(() => expect(session()?.sessionId).toBeTruthy(), { timeout: WAIT_MS });
+    await vi.waitFor(() => expect(session()?.sessionId).not.toBe(old), { timeout: WAIT_MS });
+    props.controller.handleKey('c', CTRL_C);
+    props.controller.handleKey('c', CTRL_C);
+    await vi.waitFor(() => expect(props.controller.getSnapshot().mode).toBe('home'), {
+      timeout: WAIT_MS,
+    });
+    props.controller.handleKey('c', CTRL_C);
+    props.controller.handleKey('c', CTRL_C);
+    expect(await done).toBe(EXIT_CODES.success);
+    expect(limits).toEqual([7, 7, 7]);
+    expect(budget).toMatchObject({ kind: 'reached', cap: 15 });
+  });
+
   it('in-Home /models reseat: the REAL reseatChat resumes the session under the switched model, carrying the transcript (ADR-0059)', async () => {
     const invocation = createCliInvocation({ exit: vi.fn(), setExitCode: vi.fn() });
+    // The transcript below belongs to a returning user. Do not rely on another chat consuming the first-run hints.
+    const configPath = join(testHomeDir, 'config.toml');
+    writeFileSync(configPath, '[preferences]\ndefault_mode_hint_shown = true\n');
     mkdirSync(join(cwd, '.relavium'), { recursive: true });
     writeFileSync(join(cwd, '.relavium', 'project.toml'), '[defaults]\nmax_tokens_estimate = 17\n');
     const freshEstimates: (number | undefined)[] = [];
     const resumedEstimates: (number | undefined)[] = [];
+    // The previous persister writes its terminal row after the model
+    // choice. A frozen clock would hide the change to updatedAt.
+    let at = 1_750_000_000_000;
     // Exercises the REAL drive-home reseatChat builder (loadFull → swapAgentModel → buildResumedChatSession → seeded
     // store) end-to-end — not the mocked controller-level test — pinning the build-first swap over the same sessionId.
     let captured: RootAppProps | undefined;
     const { deps } = makeDeps((p) => (captured = p), {
       invocation,
+      global: { ...global, configPath },
+      now: () => ++at,
       openSessionStore,
       providers: scriptedResolver([textTurn('sonnet reply'), textTurn('opus reply')]),
       buildSession: async (options) => {
@@ -3965,7 +4359,9 @@ workflow:
     // user reads the prior conversation with an inline "model changed" marker beneath it.
     const carried = reseated?.store.getSnapshot().state.transcript ?? [];
     const contextNotice = 'Workspace context sent · /cost';
-    expect(carried.filter((entry) => entry.text === contextNotice)).toHaveLength(1);
+    expect(carried.filter((entry) => entry.text === contextNotice)).toMatchObject([
+      { disclosure: { summary: 'Workspace context sent' } },
+    ]);
     expect(
       carried.filter((entry) => entry.text !== contextNotice).map((entry) => entry.role),
     ).toEqual(['user', 'assistant', 'notice']);
@@ -3974,7 +4370,7 @@ workflow:
     // The MARKER, through the real Home builder — the only place the Home's argument order is pinned. `toContain` on
     // the new model alone would pass a REVERSED marker just as happily.
     const marker = carried.at(-1)?.text ?? '';
-    expect(marker).toContain(`${DEFAULT_CHAT_MODEL} → claude-opus-5-5`);
+    expect(marker).toContain(`${DEFAULT_CHAT_MODEL} -> claude-opus-5-5`);
     expect(marker).toContain('@-attached file contents included'); // ADR-0059's bound disclosure clause
     // The effort sub-step's tier bound onto the reseated agent (ADR-0066) — surfaced in the footer via the store.
     expect(reseated?.store.getSnapshot().reasoningEffort).toBe('medium');
@@ -4061,8 +4457,12 @@ workflow:
       };
       const realInk = await vi.importActual<typeof import('ink')>('ink');
       inkRenderer.render.mockImplementation((node, options) => {
-        if (!isValidElement<RootAppProps>(node)) throw new Error('expected RootApp');
-        captured = node.props;
+        // Only the production mount wraps RootApp in the display provider.
+        const root =
+          defaultMount && isValidElement<{ children: unknown }>(node) ? node.props.children : node;
+        if (!isValidElement<RootAppProps>(root) || root.type !== RootApp)
+          throw new Error('expected RootApp');
+        captured = root.props;
         instance = realInk.render(node, { ...options, stdin: input, stdout, stderr, debug: false });
         return instance;
       });
@@ -4071,7 +4471,7 @@ workflow:
           captured = props;
         },
         {
-          io: { ...io, env },
+          io: { ...io, env: { ...io.env, ...env } },
           getSize: () => size,
           subscribeResize: (callback) => {
             fireResize = callback;
@@ -4580,15 +4980,23 @@ workflow:
     // OMIT the injected `providers` (rest-destructure) → the composition-root default path runs, which MUST pass the
     // OS keychain to the resolver (else a keychain-stored key is invisible and the first Home-chat turn fails
     // `provider_auth`).
-    const { deps: injected } = makeDeps(() => undefined, {
+    const { deps: injected, unmount } = makeDeps(() => undefined, {
       subscribeSignals: () => () => undefined,
       exit: () => undefined,
     });
     const deps: HomeDeps = { ...injected };
     delete (deps as { providers?: unknown }).providers; // exercise the default (keychain) resolver path
-    void driveHome(deps); // the provider wiring runs synchronously before the ink mount
-    await flush();
-    expect(resolverKeychainArg.value).toBe(keychainSentinel); // the resolver received the keychain, not env-only
+    const driving = driveHome(deps);
+    try {
+      await flush();
+      expect(resolverKeychainArg.value).toBe(keychainSentinel);
+    } finally {
+      // The simulated renderer stays mounted until explicitly released.
+      // Stop its history poll before afterEach closes the shared connection.
+      unmount();
+      await driving;
+    }
+    expect(closeSpy).toHaveBeenCalledOnce();
   });
 
   /**
@@ -5020,6 +5428,7 @@ workflow:
         } else if (surface === 'cleared') {
           type(props, '/clear');
           props.controller.handleKey('', ENTER);
+          confirmClear(props.controller);
           await vi.waitFor(
             () => {
               expect(props.controller.getSnapshot().session).not.toBe(first);

@@ -4,7 +4,7 @@
  * The confirmation carries a passage about what the run can do under its question. Both are bounded (280 and 200 characters), and this proves the
  * bound holds in the popup at the floor: the step is painted whole in the Home's popup frame and acknowledged as visible, it never degrades to the
  * popup's "does not fit" notice (a chord step that is not wholly on its page is never answered), its legend row names every answer
- * (`[Ctrl+Y] Start it · [Ctrl+N] Cancel · Esc back · [Ctrl+C] denies`), and the answer keys still reach it. The worst case is built from a real
+ * (`[Ctrl+Y] Start it | [Ctrl+N] Cancel | Esc back | [Ctrl+C] denies`), and the answer keys still reach it. The worst case is built from a real
  * workflow: the widest scope sentence, four long MCP server names and the most inputs that fill the question.
  */
 import { parseWorkflow } from '@relavium/core';
@@ -113,7 +113,9 @@ describe('the longest confirmation at 80x24, in the /run popup', () => {
         );
         // The first field is the popup's first frame: its `Enter` waits out the opening settle once (ADR-0148 §3), as a person's would.
         if (index === 1) await pause(PAST_THE_OPENING_MS);
-        m.key(`value-${String(index)}-padding-padding\r`);
+        m.key(`value-${String(index)}-padding-padding`);
+        await m.until(() => channel.ui.getSnapshot().display.endsWith('padding') && shownNow(m));
+        m.key('\r');
       }
       await m.until(() => channel.ui.getSnapshot().kind === 'chord' && shownNow(m));
       const card = channel.ui.getSnapshot();
@@ -135,7 +137,7 @@ describe('the longest confirmation at 80x24, in the /run popup', () => {
       expect(text).toContain('step 3 of 3');
       // Drawn while the lockout from the step's opening holds `Ctrl+Y` (`(wait)`): at 80 columns that longer part drops `[Ctrl+N]`; the
       // refusal is still named (`[Ctrl+C] denies`), and `Ctrl+N` is never delayed (below).
-      expect(text).toContain('[Ctrl+Y] Start it (wait) · Esc back · [Ctrl+C] denies');
+      expect(text).toContain('[Ctrl+Y] Start it (wait) | Esc back | [Ctrl+C] denies');
       expect(text).toContain('does not limit');
       expect(text).not.toMatch(/too long for a popup|too small for this popup/u);
 
@@ -196,7 +198,9 @@ describe('the longest confirmation at 80x24 with the longest `File:` row above i
               .message.includes(`Input ${String(index)} of ${String(INPUTS)}`) && shownNow(m),
         );
         if (index === 1) await pause(PAST_THE_OPENING_MS);
-        m.key(`value-${String(index)}-padding-padding\r`);
+        m.key(`value-${String(index)}-padding-padding`);
+        await m.until(() => channel.ui.getSnapshot().display.endsWith('padding') && shownNow(m));
+        m.key('\r');
       }
       await m.until(() => channel.ui.getSnapshot().kind === 'chord' && shownNow(m));
       const card = channel.ui.getSnapshot();
@@ -205,7 +209,7 @@ describe('the longest confirmation at 80x24 with the longest `File:` row above i
       expect(shownNow(m), 'the step was measured and flushed at 80x24').toBe(true);
       const text = m.text();
       expect(text).toContain('worst-case-confirmation-with-a-long-id.yaml');
-      expect(text).toContain('[Ctrl+Y] Start it (wait) · Esc back · [Ctrl+C] denies');
+      expect(text).toContain('[Ctrl+Y] Start it (wait) | Esc back | [Ctrl+C] denies');
       expect(text).toContain('does not limit');
       expect(text).not.toMatch(/too long for a popup|too small for this popup/u);
       m.key('\u000e');

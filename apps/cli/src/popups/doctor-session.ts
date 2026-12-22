@@ -52,6 +52,7 @@ import {
   KNOWN_PROVIDER_IDS,
   providerEndpointOrigin,
   type ProviderKeySource,
+  type ProviderKeyAvailability,
 } from '../engine/providers.js';
 import { tryCall } from '../process/attempt.js';
 import { keyToken } from '../render/tui/legend.js';
@@ -73,11 +74,13 @@ import {
   type DoctorTier,
   type DoctorView,
 } from './doctor-popup.js';
+import { readDoctorConfinement, type DoctorConfinement } from './doctor-confinement.js';
+import { openNodeSetup } from './node-setup-session.js';
 import type { DoctorOpenRequest } from './doctor-port.js';
 import type { PopupContent } from './frame-model.js';
 import { copyPopupText } from './popup-copy.js';
 import type { ChordRefusal, PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
-import { macrotask, startPopupWork } from './popup-work.js';
+import { macrotask, popupFailure, startPopupWork } from './popup-work.js';
 
 /** How long the presence reads of one check may take before the rest are not read (each read is synchronous: a keychain may prompt). */
 export const DOCTOR_PRESENCE_BOUND_MS = 2000;
@@ -144,6 +147,8 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
   const pause = request.yieldToLoop ?? macrotask;
   const scope = scopeOf(port.scope);
   const resolver = port.probes.providers;
+  const confinement = port.probes.interactiveConfinement;
+  let readiness: DoctorConfinement | undefined;
   const remedies = port.openRemedy !== undefined && port.surface === 'home';
 
   // What THIS popup holds; nothing of it outlives the popup but the scope's kept result.
@@ -151,6 +156,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
   let quick: readonly DoctorCheck[] | undefined;
   let quickProgress: string = DOCTOR_LOADING.quick;
   let quickGeneration = 0;
+  let retrying = false;
   let deepRunning = false;
   /** Whether the quick tier's last run failed: the checks step then says so (with `[r]`), whatever else lands, until a run is started again. */
   let quickFailed = false;
@@ -200,12 +206,16 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
     progress: (done: number) => void,
   ): Promise<
     | {
+        readonly observed: readonly import('../home/provider-setup-steps.js').Observation[];
+        readonly states: ReadonlyMap<ProviderId, ProviderKeyAvailability['status']>;
         readonly present: ReadonlyMap<ProviderId, boolean>;
         readonly sources: ReadonlyMap<ProviderId, ProviderKeySource['kind']>;
         readonly unchecked: readonly ProviderId[];
       }
     | undefined
   > => {
+    const observed: import('../home/provider-setup-steps.js').Observation[] = [];
+    const states = new Map<ProviderId, ProviderKeyAvailability['status']>();
     const present = new Map<ProviderId, boolean>();
     const sources = new Map<ProviderId, ProviderKeySource['kind']>();
     const unchecked: ProviderId[] = [];
@@ -221,20 +231,34 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
           const observation = resolver.availability?.(id);
           value =
             observation === undefined ? resolver.hasKey?.(id) : observation.status === 'usable';
+          if (observation !== undefined) {
+            states.set(id, observation.status);
+            observed.push({ id, availability: observation });
+          }
           if (observation?.status === 'usable') sources.set(id, observation.source.kind);
         } catch {
           value = undefined; // a read that failed is not a key
         }
       }
-      value ??= sample?.find((entry) => entry.id === id)?.usable;
+      const cached = sample?.find((entry) => entry.id === id);
+      // Only the quick display may reuse presence after a timeout. A live
+      // negative observation wins, and the sample never authorizes a call.
+      if (
+        value === undefined &&
+        cached?.usable &&
+        (cached.status === undefined || cached.status === 'usable')
+      )
+        value = true;
       if (value === undefined) unchecked.push(id);
       else present.set(id, value);
     }
-    return { present, unchecked, sources };
+    return { present, unchecked, sources, states, observed };
   };
 
   /** Run the quick tier again (it keeps the kept deep rows). */
-  const runQuick = (context: PopupContext): void => {
+  const runQuick = (context: PopupContext, retry = false): void => {
+    if (retrying) return;
+    retrying = retry;
     quickGeneration += 1;
     const generation = quickGeneration;
     const live = (): boolean => !context.signal.aborted && quickGeneration === generation;
@@ -242,6 +266,21 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
     quickFailed = false;
     quickProgress = DOCTOR_LOADING.quick;
     refresh(context);
+    const localChecks = (): DoctorCheck[] => {
+      const checks: DoctorCheck[] = [
+        checkConfig(port.probes.config),
+        checkTools(port.probes.toolHost),
+      ];
+      if (port.probes.renderer) checks.push(port.probes.renderer());
+      if (port.probes.modelConnection !== undefined) checks.push(...port.probes.modelConnection());
+      checks.push(...(port.probes.reviewer?.(false) ?? []));
+      return checks;
+    };
+    const publishKeys = (keys: NonNullable<Awaited<ReturnType<typeof readPresence>>>) => {
+      if (keys.observed.length === KNOWN_PROVIDER_IDS.length) port.checkedKeys?.(keys.observed);
+      else if (keys.unchecked.length && ![...keys.present.values()].some(Boolean))
+        port.checkedKeys?.(undefined);
+    };
     const operation = async (): Promise<void> => {
       const checks: DoctorCheck[] = [];
       await pause();
@@ -249,14 +288,23 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       checks.push(checkKeychain(port.probes.keychain));
       await pause();
       if (!live()) return;
-      checks.push(checkConfig(port.probes.config));
-      checks.push(checkTools(port.probes.toolHost));
-      if (port.probes.modelConnection !== undefined) checks.push(...port.probes.modelConnection());
-      checks.push(...(port.probes.reviewer?.(false) ?? []));
-      if (port.probes.confinement !== undefined) {
-        const confinement = await port.probes.confinement(false);
+      checks.push(...localChecks());
+      if (confinement !== undefined) {
+        quickProgress = 'Checking local confinement';
+        refresh(context);
+        const result = await readDoctorConfinement(
+          confinement,
+          port.surface,
+          retry,
+          context.signal,
+        );
         if (!live()) return;
-        checks.push(confinement);
+        readiness = result;
+        checks.push(result.check);
+      } else if (port.probes.confinement !== undefined) {
+        const result = await port.probes.confinement(false);
+        if (!live()) return;
+        checks.push(result);
       }
       const git = await checkGitRead(port.probes.toolHost, context.signal);
       if (!live()) return;
@@ -271,14 +319,18 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
         if (live()) refresh(context);
       });
       if (keys === undefined || !live()) return;
-      checks.push(providerKeysCheck(keys.present, keys.unchecked));
+      publishKeys(keys);
+      checks.push(providerKeysCheck(keys.present, keys.unchecked, keys.states));
       quick = checks;
+      retrying = false;
       refresh(context);
     };
-    startPopupWork(port.workOwner, operation, () => {
+    startPopupWork(port.workOwner, operation, (cause) => {
       if (!live()) return;
+      popupFailure(cause);
       quick = undefined;
       quickFailed = true;
+      retrying = false;
       refresh(context);
     });
   };
@@ -345,6 +397,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
         context.setContent(DOCTOR_STEP.line, content);
       })
       .catch((cause: unknown) => {
+        if (live()) popupFailure(cause);
         port.workOwner?.failure(cause);
         if (live())
           context.setContent(DOCTOR_STEP.line, {
@@ -439,6 +492,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
           finish();
           owner?.failure(cause);
           if (controller.signal.aborted) return;
+          popupFailure(cause);
           deepRunning = false;
           showChecks(context, {
             kind: 'error',
@@ -471,39 +525,92 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
     copyPopupText(context, port, 'Doctor', doctorCopyText(view(), port.plainGlyphs === true));
   };
 
+  const showDetail = (context: PopupContext, found: NonNullable<typeof detail>): void => {
+    detail = found;
+    const local = found.check === readiness?.check ? readiness : undefined;
+    const ageMs =
+      found.tier === 'deep' && scope.kept !== undefined ? now() - scope.kept.at : undefined;
+    const remedy = remedies ? remedyOf(found.tier, found.check, port.surface) : undefined;
+    context.setContent(
+      DOCTOR_STEP.detail,
+      local?.content ??
+        detailContent(found.tier, found.check, port.surface, {
+          deepAgeMs: ageMs,
+          offered: remedy !== undefined,
+        }),
+      [],
+      local?.find ? 'find Node' : detailEnter(remedy),
+    );
+  };
+
+  // Keep both steps and the selection. Only the local result changes on
+  // return from setup. Never rerun a provider check or publish to another row.
+  const afterSetup = (context: PopupContext): void => {
+    if (context.signal.aborted || context.stepIndex() !== DOCTOR_STEP.detail || !confinement)
+      return;
+    const generation = quickGeneration;
+    const replace = (result: DoctorConfinement): void => {
+      if (context.signal.aborted || generation !== quickGeneration || !readiness) return;
+      const previous = readiness.check;
+      readiness = result;
+      quick = quick?.map((check) => (check === previous ? result.check : check));
+      if (context.stepIndex() === DOCTOR_STEP.detail && detail?.check === previous)
+        showDetail(context, { tier: 'quick', check: result.check });
+      refresh(context);
+    };
+    const what = 'Checking local confinement';
+    replace({
+      check: warnCheck('confinement', 'Confinement', what),
+      content: { kind: 'loading', what },
+    });
+    startPopupWork(
+      port.workOwner,
+      async () =>
+        replace(await readDoctorConfinement(confinement, port.surface, true, context.signal)),
+      () =>
+        replace({
+          check: warnCheck(
+            'confinement',
+            'Confinement',
+            'Couldn’t check confinement. Return to Checks and press [r].',
+          ),
+        }),
+    );
+  };
+
   const handlers: PopupHandlers = {
     enter: (context, row) => {
       const step = context.stepIndex();
       if (step === DOCTOR_STEP.checks && row !== undefined) {
         const found = checkOf(row.id);
         if (found === undefined) return;
-        detail = found;
-        const ageMs =
-          found.tier === 'deep' && scope.kept !== undefined ? now() - scope.kept.at : undefined;
-        // ONE decision for the row shown: its words say `Press Enter …` and its legend names `Enter` only where a remedy opens from it, and
-        // a healthy row's `Enter` answers nothing (no letter either: `[r]` and `[c]` belong to the checks step).
-        const remedy = remedies ? remedyOf(found.tier, found.check, port.surface) : undefined;
-        context.setContent(
-          DOCTOR_STEP.detail,
-          detailContent(found.tier, found.check, port.surface, {
-            deepAgeMs: ageMs,
-            offered: remedy !== undefined,
-          }),
-          [],
-          detailEnter(remedy),
-        );
+        showDetail(context, found);
         context.goToStep(DOCTOR_STEP.detail);
         return;
       }
-      // The seam for the provider popup: a remedy that exists on this surface is handed to the host (the Home closes the doctor and opens `/providers`).
+      // Setup returns to the same Doctor detail. Providers keep their Home-only hand-off.
       if (step === DOCTOR_STEP.detail && detail !== undefined) {
+        if (confinement && readiness?.find && detail.check === readiness.check) {
+          if (!confinement.currentProject || !confinement.nodeSetup?.profile()) {
+            afterSetup(context);
+            return;
+          }
+          openNodeSetup({
+            parent: context,
+            origin: request.origin,
+            confinement,
+            owner: port.workOwner,
+            onReturn: () => afterSetup(context),
+          });
+          return;
+        }
         const remedy = remedyOf(detail.tier, detail.check, port.surface);
         if (remedy !== undefined) port.openRemedy?.(remedy, context);
       }
     },
     control: (context, key) => {
       if (context.stepIndex() !== DOCTOR_STEP.checks || deepRunning) return;
-      if (key === 'r') runQuick(context);
+      if (key === 'r') runQuick(context, true);
       else if (key === 'd') armLine(context);
       else if (key === 'c') copy(context);
     },

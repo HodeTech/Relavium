@@ -67,10 +67,14 @@ export function createNetworkSession(
   const guidance = webGuidance(limits);
   const sources = liveSources();
   let turn: CallState | undefined;
-  let stopSearch: CallState | undefined;
+  // Only a returned failure permits feedback for later, unsent calls.
+  let stopped: { active: CallState; confirmed: boolean } | undefined;
+  const stopSearch = (active: CallState | undefined, confirmed: boolean) => {
+    if (active && active === turn) stopped = { active, confirmed };
+  };
   let observer: import('../engine/mcp-fetch.js').GuidedReply | undefined;
   const searchAvailable = () =>
-    !turn || (stopSearch !== turn && turn.status('search') === 'available');
+    !turn || (stopped?.active !== turn && turn.status('search') === 'available');
   let selection: ChatModeSelection | undefined = initial;
   let policy: SessionTurnPolicy | undefined;
   const mode = (research = false): ChatMode | undefined => {
@@ -129,16 +133,14 @@ export function createNetworkSession(
     end() {
       turns.invalidate();
       turn = undefined;
-      stopSearch = undefined;
+      stopped = undefined;
     },
     searchAvailable,
-    searchStopped: () => !!turn && stopSearch === turn,
+    searchStopped: () => (turn && stopped?.active === turn ? stopped : undefined),
     webTurn: () => turn,
     owns: (approval: ToolApprovalContext | undefined) =>
       !!approval?.confirm && approval.confirm === policy?.confirm,
-    stopSearch: (active: CallState) => {
-      if (active === turn) stopSearch = active;
-    },
+    stopSearch,
     captureGuidedReply: () => observer,
     register(tool: NetworkTool): ToolDef {
       const { original, target } = tool;
@@ -242,14 +244,17 @@ export function createNetworkSession(
         current();
         if (serialized !== undefined) return refuse(id);
         if (guided) {
-          if (active && (active.status('search') === 'limit' || stopSearch === active)) {
-            const limit = stopSearch !== active;
-            summary = limit
-              ? 'Search limit reached for this turn. Search not sent.'
-              : 'Search stopped for this turn.';
+          if (active && (active.status('search') === 'limit' || stopped?.active === active)) {
+            const limit = stopped?.active !== active;
+            const searchSummary = () => {
+              if (limit) return 'Search limit reached for this turn. Search not sent.';
+              if (stopped?.confirmed) return 'Previous search failed. Search not sent.';
+              return 'Previous search outcome unknown. This search was not sent.';
+            };
+            summary = searchSummary();
             throw new ToolDeniedByUserError(id, 'user_rejected', summary, {
               denialClass: 'mode',
-              fatal: !limit,
+              fatal: !limit && !stopped?.confirmed,
               networkStop: limit ? 'search_limit' : 'search_stopped',
             });
           }
@@ -335,24 +340,38 @@ export function createNetworkSession(
           } catch (error) {
             if (mcpToolNotSent(error)) sent = false;
             if (sent && guided && status === 429 && !ctx.signal?.aborted) {
-              stopSearch = active;
+              stopSearch(active, true);
               failed = true;
-              summary = 'Search rate limited. Try again later.';
-              sources.guided(ctx.effectAttempt?.toolCallId, summary, '', false);
+              summary = 'Exa MCP rate limited. No other search service contacted.';
+              sources.guided(
+                ctx.effectAttempt?.toolCallId,
+                summary,
+                '',
+                false,
+                false,
+                'Rate limited',
+              );
               return {
                 source: 'Exa MCP · web_search_exa',
                 kind: 'Rate limited',
-                notice: 'Stop searching. Do not retry or use another service.',
+                notice:
+                  'Answer with available evidence and state gaps. Do not retry or use another service.',
               };
             }
             if (sent) {
-              if (guided)
+              if (guided) {
+                stopSearch(active, false);
+                summary ??=
+                  'Could not confirm a response. Your query may have been sent to Exa MCP.';
                 sources.guided(
                   ctx.effectAttempt?.toolCallId,
-                  summary ?? 'Sent · Outcome unknown. Check before trying again.',
+                  summary,
                   '',
                   false,
+                  false,
+                  'Query may have been sent',
                 );
+              }
               throw error;
             }
             // The POST was either refused before admission or its fresh
@@ -379,9 +398,9 @@ export function createNetworkSession(
           }
           const evidence = readGuidedReply(result, ctx.signal);
           if (evidence.kind === 'No usable response') {
-            stopSearch = active;
+            stopSearch(active, true);
             failed = true;
-            summary = 'Search sent. No usable response. Check the service before trying again.';
+            summary = 'Search sent. ' + evidence.reason + '. Search paused for this turn.';
           } else
             summary =
               'Exa MCP · Unverified server text' +
@@ -393,7 +412,7 @@ export function createNetworkSession(
             'text' in evidence ? evidence.text : '',
             'truncated' in evidence && evidence.truncated,
             !failed && reservation?.exhausted(),
-            evidence.kind === 'No usable response' ? 'No usable response' : 'Server text',
+            evidence.kind === 'No usable response' ? evidence.reason : 'Server text',
           );
           return evidence;
         },

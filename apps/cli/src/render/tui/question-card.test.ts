@@ -27,8 +27,8 @@ const COLUMNS = 80;
  * The card's title line at {@link COLUMNS} (ADR-0147 §1, unit 8): the header behind the gutter on the left and the question strip flush right
  * across the card's width (two columns less than the terminal).
  */
-const titleLine = (header: string, strip: string): string =>
-  `│ ${header}${' '.repeat(COLUMNS - 2 - displayWidth(`│ ${header}`) - displayWidth(strip))}${strip}`;
+const titleLine = (header: string, strip: string, gutter = '│'): string =>
+  `${gutter} ${header}${' '.repeat(COLUMNS - 2 - displayWidth(`${gutter} ${header}`) - displayWidth(strip))}${strip}`;
 const WIDTH = COLUMNS - 2;
 
 const clusterSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -381,7 +381,18 @@ describe('the worst admissible call fits the card at 80×24 (ADR-0132 §2, the c
 
 describe('a grapheme cluster at the wrap boundary stays whole in the card (ADR-0132 §2)', () => {
   // The question rows are 76 cells wide (80 columns, two of margin, two of gutter): these put a cluster across that edge.
-  const CLUSTERS = ['👍🏽', '🇯🇵', '1\uFE0F\u20E3', 'क्ष', 'q\u0307', 'x\u0323'];
+  const CLUSTERS = [
+    '👍🏽',
+    '🇯🇵',
+    '1\uFE0F\u20E3',
+    'क्ष',
+    'स्थ्य',
+    'ष्ट्री',
+    'ষ্ট্র',
+    'ស្ត្រី',
+    'q\u0307',
+    'x\u0323',
+  ];
   const ROW_CELLS = COLUMNS - 2 - 2;
 
   function questionRowsOf(text: string): string[] {
@@ -469,6 +480,27 @@ describe('what the card says', () => {
       },
     ],
   };
+
+  it('shows only the Skip action after saving an extra answer until Escape returns', () => {
+    let state = initialQuestionCard({ questions: request.questions.slice(1) });
+    const press = (input: string, key = {}) => {
+      const action = reduceQuestionKey(state, input, key, true);
+      if (action.kind === 'state') state = action.state;
+      return action.kind;
+    };
+    press('extra');
+    press('', { return: true });
+    press('', { tab: true });
+    const skip = projectQuestionCard(state, COLUMNS, { guideNote: true });
+    expect(skip.body.map((row) => row.text).join(' ')).not.toContain('to send');
+    expect(skip.keys[0]).toContain('Enter skip all questions');
+    expect(skip.keys[1]).toContain('not a veto');
+    expect(displayWidth(skip.keys[1])).toBeLessThanOrEqual(WIDTH);
+    expect(reduceQuestionKey(state, '', { return: true }, true).kind).toBe('skip');
+    press('', { escape: true });
+    expect(projectQuestionCard(state, COLUMNS).keys[0]).toContain('Enter send');
+    expect(press('', { return: true })).toBe('submit');
+  });
 
   it('opens with the fixed rule: a question from the agent, not an approval', () => {
     const view = projectQuestionCard(initialQuestionCard(request), COLUMNS);
@@ -559,28 +591,26 @@ describe('what the card says', () => {
   it('keeps the key rows to two: the answer keys, then the stop keys', () => {
     const state = initialQuestionCard(request);
     const first = projectQuestionCard(state, COLUMNS).keys;
-    expect(first[0]).toBe(
-      '↑/↓ move · Enter choose · type your own · ←/→ questions · [Ctrl+S] skip all',
-    );
+    expect(first[0]).toBe('↑/↓ move · Enter / [1–2] continue · ←/→ questions · [Ctrl+S] skip all');
     expect(first[0]).not.toMatch(/\bs skip/); // no bare letter is a command
     expect(first[1]).toBe('Esc / [Ctrl+C] stops the turn');
     const second = projectQuestionCard({ ...state, index: 1 }, COLUMNS).keys[0];
     expect(second).toBe(
-      '↑/↓ move · Space tick · Enter continue · ←/→ questions · [Ctrl+S] skip all',
+      '↑/↓ move · Space toggle · pick one or more · ←/→ questions · [Ctrl+S] skip all',
     );
     const fieldKeys = projectQuestionCard(
       { ...state, field: { text: '', cursor: 0 } },
       COLUMNS,
     ).keys;
-    expect(fieldKeys[0]).toBe('Enter save · ↑ back to the list · [Ctrl+S] skip all');
+    expect(fieldKeys[0]).toBe('Enter close empty field · ↑ back to the list · [Ctrl+S] skip all');
     // With the field open Esc closes it first (ADR-0115 §3), so the stop row stops promising that Esc stops the turn.
     expect(fieldKeys[1]).toBe('[Ctrl+C] stops the turn · Esc close');
     const review = projectQuestionCard({ ...state, index: 2 }, COLUMNS).keys[0];
-    expect(review).toBe('Enter send answers · ←/→ questions · [Ctrl+S] skip all');
+    expect(review).toBe('Enter fix question 1 · ← questions · Tab skip… · [Ctrl+S] skip all');
     // A one-question call has no tabs, so its legend does not mention them.
     const one = initialQuestionCard({ questions: [request.questions[0]!] });
     expect(projectQuestionCard(one, COLUMNS).keys[0]).toBe(
-      '↑/↓ move · Enter choose · type your own · [Ctrl+S] skip all',
+      '↑/↓ move · Enter / [1–2] send · Tab skip… · [Ctrl+S] skip all · type your own',
     );
   });
 
@@ -588,6 +618,22 @@ describe('what the card says', () => {
     const view = projectQuestionCard(initialQuestionCard(request), COLUMNS);
     const everything = [view.rule, ...view.body.map((row) => row.text), ...view.keys].join('\n');
     expect(everything).not.toMatch(/\[y\]|\[a\]|\[n\]|\[c\]|always|approve|deny/i);
+  });
+
+  it('offers Enter to submit a group only while it has an answer', () => {
+    let state = initialQuestionCard({ questions: request.questions.slice(1) });
+    const keys = () => projectQuestionCard(state, COLUMNS).keys[0];
+    const press = (input: string, key = {}) => {
+      const action = reduceQuestionKey(state, input, key, true);
+      if (action.kind === 'state') state = action.state;
+    };
+    expect(keys()).not.toContain('Enter');
+    press('', { return: true });
+    expect(state.hint).toContain('Pick at least one');
+    press(' ');
+    expect(keys()).toContain('Space toggle · Enter send');
+    press(' ');
+    expect(keys()).toContain('Space toggle · pick one or more');
   });
 
   it('round-trips with the reducer: a key that changes the highlight changes the projection', () => {
@@ -721,7 +767,44 @@ describe('the Review tab (ADR-0132 §3)', () => {
     // the keys are the key row's: a closing row that said them again in other words (`send them`, `[1-3] change one`) is not drawn
     expect(rows).toHaveLength(4);
     expect(rows.join('\n')).not.toMatch(/send them|change one|\[1-3\]/u);
-    expect(view.keys[0]).toBe('Enter send answers · ←/→ questions · [Ctrl+S] skip all');
+    expect(view.keys[0]).toBe('Enter send answers · ← questions · Tab skip… · [Ctrl+S] skip all');
+  });
+
+  it('explains a held Enter on Review without displacing an answer', () => {
+    const review = answered();
+    const view = projectQuestionCard({ ...review, heldChoice: true }, COLUMNS);
+    expect(view.body[0]?.text).toContain('Release the key. Wait 2 seconds, then press again.');
+    expect(view.body.slice(1)).toEqual(projectQuestionCard(review, COLUMNS).body.slice(1));
+  });
+
+  it('distinguishes labels from a list of choices or quoted own text', () => {
+    const state = answered();
+    const questions = request.questions.map((q) =>
+      q.multiSelect
+        ? {
+            ...q,
+            options: [
+              ...q.options,
+              { label: 'one, two', description: 'Both' },
+              { label: '“one”', description: 'Quoted' },
+            ],
+          }
+        : q,
+    );
+    const summary = (ticked: number[]) =>
+      projectQuestionCard(
+        {
+          ...state,
+          request: { questions },
+          entries: state.entries.map((entry, index) =>
+            index === 1 ? { ...entry, ticked } : entry,
+          ),
+        },
+        COLUMNS,
+      ).body[2]?.text;
+    expect(summary([0, 1])).toContain('1. one, 2. two');
+    expect(summary([2])).toContain('3. one, two');
+    expect(summary([3])).toContain('4. “one”');
   });
 
   it('marks an unanswered question and shows the note the reducer left', () => {
@@ -872,6 +955,70 @@ describe('the Review tab shows the whole answer, or says how much it hides (ADR-
     expect(rows.at(-1)).toBe(fullLine(2, 'ok'));
   });
 
+  it('pages every part of a long answer inside Review without changing the submission', () => {
+    const values = ['a'.repeat(499) + 'Z', 'b'.repeat(499) + 'Y', 'third'];
+    let state = reviewOf(values);
+    const overview = projectQuestionCard(state, COLUMNS);
+    const pages = overview.reviewPages ?? 0;
+    expect(overview.keys[0]).toContain('↑/↓ full text');
+    expect(pages).toBeGreaterThan(1);
+    const all: string[] = [];
+    for (let i = 1; i <= pages; i++) {
+      const next = reduceQuestionKey(state, '', { downArrow: true }, true, pages);
+      if (next.kind !== 'state') throw new Error('Expected a review page');
+      state = next.state;
+      const view = projectQuestionCard(state, COLUMNS);
+      expect(view.body[0]?.text).toContain('Full answers ' + String(i) + '/' + String(pages));
+      expect(view.body.length).toBeLessThanOrEqual(QUESTION_CARD_MAX_BODY_ROWS);
+      for (const row of view.body.slice(1)) {
+        expect(displayWidth(row.text)).toBeLessThanOrEqual(COLUMNS - 2);
+        all.push(row.text.slice(2));
+      }
+    }
+    for (const value of values) expect(all.join('')).toContain(value);
+    expect(reduceQuestionKey(state, '', { return: true }, true, pages)).toMatchObject({
+      kind: 'submit',
+      answer: { answers: values.map((other) => ({ selected: [], other })) },
+    });
+  });
+
+  it.each(['ᄀ'.repeat(100), 'क्'.repeat(100) + 'क'])(
+    'wraps the code points of a single oversized grapheme and sends the original',
+    (value) => {
+      const open = reduceQuestionKey(initialQuestionCard(requestOf(2)), value, {}, true);
+      if (open.kind !== 'state') throw new Error('Expected an own answer');
+      const field = projectQuestionCard(open.state, COLUMNS).body.find(
+        (row) => row.tone === 'field',
+      );
+      expect(field?.text).toContain('<U+');
+      expect(displayWidth(field?.text ?? '')).toBeLessThanOrEqual(WIDTH);
+      let state = open.state;
+      for (const [input, key] of [
+        ['', { return: true }],
+        ['ok', {}],
+        ['', { return: true }],
+      ] as const) {
+        const next = reduceQuestionKey(state, input, key, true);
+        if (next.kind !== 'state') throw new Error('Expected a question or review');
+        state = next.state;
+      }
+      const overview = projectQuestionCard(state, COLUMNS);
+      expect(overview.keys[0]).toContain('↑/↓ full text');
+      expect(overview.body[1]?.text).toContain('<U+');
+      const all: string[] = [];
+      for (let reviewPage = 0; reviewPage <= (overview.reviewPages ?? 0); reviewPage++) {
+        const view = projectQuestionCard({ ...state, reviewPage }, COLUMNS);
+        for (const row of view.body) expect(displayWidth(row.text)).toBeLessThanOrEqual(WIDTH);
+        if (reviewPage > 0) all.push(...view.body.slice(1).map((row) => row.text.slice(2)));
+      }
+      expect(decodeTokens(all.join(''))).toContain(value);
+      expect(reduceQuestionKey(state, '', { return: true }, true)).toMatchObject({
+        kind: 'submit',
+        answer: { answers: [{ other: value }, { other: 'ok' }] },
+      });
+    },
+  );
+
   it('a short answer keeps one row and the long one takes the rows it leaves', () => {
     const rows = projectQuestionCard(reviewOf(['ok', 'fine', 'x'.repeat(500)]), COLUMNS).body;
     expect(rows).toHaveLength(QUESTION_CARD_MAX_BODY_ROWS);
@@ -901,6 +1048,30 @@ describe('the Review tab shows the whole answer, or says how much it hides (ADR-
         `after ${String(before)}`,
       ).toHaveLength(2);
     }
+  });
+
+  it('distinguishes literal escape tokens from escaped answers through review and submission', () => {
+    const state = reviewOf(['\u261d', '<U+261D>']);
+    const overview = projectQuestionCard(state, COLUMNS);
+    expect(overview.keys[0]).toContain('↑/↓ full text');
+    for (const reviewPage of [0, 1]) {
+      const rows = projectQuestionCard({ ...state, reviewPage }, COLUMNS).body.map(
+        (row) => row.text,
+      );
+      expect(rows[1]).toContain('“<U+261D>”');
+      expect(rows[2]).toContain('“<U+003C>U+261D<U+003E>”');
+    }
+    expect(reduceQuestionKey(state, '', { return: true }, true)).toMatchObject({
+      kind: 'submit',
+      answer: { answers: [{ other: '\u261d' }, { other: '<U+261D>' }] },
+    });
+  });
+
+  it('shows the code points of an own answer with a terminal-width mismatch', () => {
+    const rows = answerRowsOf(reviewOf(['\u261d'.repeat(40), 'ok']));
+    expect(rows.join('')).toContain('<U+261D>');
+    expect(rows.join('')).not.toContain('\u261d');
+    for (const row of rows) expect(displayWidth(row)).toBeLessThanOrEqual(COLUMNS - 2);
   });
 
   it('for generated answers of every length and alphabet: within the bound and the width, whole or counted, no cut inside a cluster', () => {
@@ -1061,9 +1232,10 @@ describe('what a model wrote cannot draw the host’s own marks, and ordinary te
     });
     for (const plain of [true, false]) {
       const rows = rowsOf(state, plain);
-      expect(rows[0], `plain ${String(plain)}`).toBe('│ Pick f(x)');
+      const gutter = plain ? '|' : '│';
+      expect(rows[0], `plain ${String(plain)}`).toBe(`${gutter} Pick f(x)`);
       expect(rows[1], `plain ${String(plain)}`).toBe(
-        '│ What should f(x) return when (o) is empty?',
+        `${gutter} What should f(x) return when (o) is empty?`,
       );
     }
   });
@@ -1097,10 +1269,12 @@ describe('what a model wrote cannot draw the host’s own marks, and ordinary te
     for (const plain of [true, false])
       for (const header of headers) {
         const row = rowsOf(ask({ header }), plain)[0] ?? '';
-        expect(row.startsWith('│ '), `${header} (plain ${String(plain)})`).toBe(true);
+        expect(row.startsWith(plain ? '| ' : '│ '), `${header} (plain ${String(plain)})`).toBe(
+          true,
+        );
         expect(row, header).not.toMatch(/[❯●]/u);
       }
-    expect(rowsOf(ask({ header: '❯ 1 (●) Delete all' }), true)[0]).toBe('│   1     Delete all');
+    expect(rowsOf(ask({ header: '❯ 1 (●) Delete all' }), true)[0]).toBe('|   1     Delete all');
     expect(rowsOf(ask({ header: '❯ 1 (●) Delete all' }), false)[0]).toBe('│   1     Delete all');
   });
 
@@ -1113,8 +1287,8 @@ describe('what a model wrote cannot draw the host’s own marks, and ordinary te
     const plain = rowsOf(state, true);
     const unicode = rowsOf(state, false);
     // the question and the description (the highlighted option's) are behind the gutter, and say nothing the host says
-    expect(plain[1]?.trimEnd()).toBe('│ Pick  *  or');
-    expect(plain.at(-1)?.trimEnd()).toBe('│ Why  *');
+    expect(plain[1]?.trimEnd()).toBe('| Pick  *  or');
+    expect(plain.at(-1)?.trimEnd()).toBe('| Why  *');
     expect(unicode[1]?.trimEnd()).toBe('│ Pick (*) or');
     expect(unicode.at(-1)?.trimEnd()).toBe('│ Why (*)');
     // the label is the third row of the card (header, question, then the options)
@@ -1123,7 +1297,7 @@ describe('what a model wrote cannot draw the host’s own marks, and ordinary te
   });
 
   it('the host cursor `>` at the start of a header is blanked in the plain form only; a `>` elsewhere is text', () => {
-    expect(rowsOf(ask({ header: '>1 (*) Delete' }), true)[0]).toBe('│  1  *  Delete');
+    expect(rowsOf(ask({ header: '>1 (*) Delete' }), true)[0]).toBe('|  1  *  Delete');
     expect(rowsOf(ask({ header: '>1 (*) Delete' }), false)[0]).toBe('│ >1 (*) Delete');
     const state = ask({ header: 'a > b', labels: ['>x then', 'y'], description: 'x > 1' });
     const text = rowsOf(state, true).join('\n');
@@ -1161,8 +1335,8 @@ describe('what a model wrote cannot draw the host’s own marks, and ordinary te
       entries: two.entries.map((entry, index) => (index === 0 ? { ...entry, ticked: [0] } : entry)),
     };
     expect(rowsOf(answered, true).slice(1)).toEqual([
-      '+ 1 Head  *  → Keep (x)  *  it',
-      'o 2   Also → not answered yet',
+      '+ 1 Head  *  -> Keep (x)  *  it',
+      'o 2   Also -> not answered yet',
     ]);
     expect(rowsOf(answered, false).slice(1)).toEqual([
       '● 1 Head (*) → Keep (x) (*) it',
@@ -1199,7 +1373,7 @@ describe('the current dot of the tab strip is not a key token without colour (ro
 
   it('is `<o>` and `<+>` in the plain form and `[○]` and `[●]` with the Unicode form', () => {
     const state = initialQuestionCard(request);
-    expect(head(state, true)).toBe(titleLine('Pick', '<o> o · Review'));
+    expect(head(state, true)).toBe(titleLine('Pick', '<o> o | Review', '|'));
     expect(head(state, false)).toBe(titleLine('Pick', '[○] ○ · Review'));
     const answered: QuestionCardState = {
       ...state,
@@ -1207,9 +1381,9 @@ describe('the current dot of the tab strip is not a key token without colour (ro
         index === 0 ? { ...entry, ticked: [0] } : entry,
       ),
     };
-    expect(head(answered, true)).toBe(titleLine('Pick', '<+> o · Review'));
+    expect(head(answered, true)).toBe(titleLine('Pick', '<+> o | Review', '|'));
     expect(head(answered, false)).toBe(titleLine('Pick', '[●] ○ · Review'));
-    expect(head({ ...answered, index: 1 }, true)).toBe(titleLine('Also', '+ <o> · Review'));
+    expect(head({ ...answered, index: 1 }, true)).toBe(titleLine('Also', '+ <o> | Review', '|'));
   });
 
   it('the plain header holds no bracketed letter or sign that the legend would write as a key', () => {
@@ -1260,6 +1434,12 @@ describe('labels that would draw alike are written one-to-one (review round 4, R
     ['a triangle the host does not draw, not blanked', ['A▹B', 'A B'], ['A▹B', 'A B']],
   ] as const)('%s', (_name, labels, expected) => {
     expect(drawn(labels)).toEqual(expected);
+  });
+
+  it('fits the actual cut in both forms without changing dots or arrows in a label', () => {
+    const labels = ['A · … → B', 'x'.repeat(35)];
+    expect(drawn(labels, true, 40)).toEqual([labels[0], 'x'.repeat(27) + '...']);
+    expect(drawn(labels, false, 40)).toEqual([labels[0], 'x'.repeat(29) + '…']);
   });
 
   it('the plain form’s radio shape: `A(*)B` and `A * B`', () => {

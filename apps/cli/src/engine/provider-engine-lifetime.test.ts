@@ -87,6 +87,7 @@ for (const storage of ['reference', 'native'] as const)
       const provider = createCustomOpenAiProvider({
         providerId: 'openai',
         baseURL: 'https://fixture.example/v1',
+        fetchChecksBeforeDispatch: true,
         fetch: createValidatedFetch(deps),
       });
       const workflow = parseWorkflow(

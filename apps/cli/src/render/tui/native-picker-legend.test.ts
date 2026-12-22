@@ -16,7 +16,7 @@ afterEach(cleanup);
 
 /**
  * The legend under the resume picker ([ADR-0145](../../../../../docs/decisions/0145-the-cli-has-one-surface-language.md) §2 and §3): `Tab` says
- * what it does, by the state it is pressed in (it flips between this directory and all of them), and the keys that leave are the card's own
+ * what it does, by the state it is pressed in (it flips between this folder and all of them), and the keys that leave are the card's own
  * (`nativeLeave`), read from the same `escape` the channel reads, so a picker opened to step back says `Esc back` and names `Ctrl+C` as the key
  * that closes it.
  */
@@ -54,12 +54,12 @@ const promptOf = (
 });
 
 describe('the resume picker’s legend', () => {
-  it('says where Tab goes: all directories from this one, this directory from all of them', () => {
+  it('says where Tab goes: all folders from this one, this folder from all of them', () => {
     expect(pickerLegend(promptOf(picker()))).toBe(
-      '↑/↓ select · Enter resume · Tab all directories · PgUp/PgDn page · Esc close',
+      '↑/↓ select · Enter resume · Tab all folders · PgUp/PgDn page · Esc close',
     );
     expect(pickerLegend(promptOf(picker({ allDirectories: true })))).toBe(
-      '↑/↓ select · Enter resume · Tab this directory · PgUp/PgDn page · Esc close',
+      '↑/↓ select · Enter resume · Tab this folder · PgUp/PgDn page · Esc close',
     );
   });
 
@@ -80,11 +80,11 @@ describe('the resume picker’s legend', () => {
     await controller.whenSettled();
     const legendNow = (): string => (state === undefined ? '' : pickerLegend(promptOf(state)));
     expect(state?.allDirectories).toBe(false);
-    expect(legendNow()).toContain('Tab all directories');
+    expect(legendNow()).toContain('Tab all folders');
     controller.input('', { tab: true });
     await controller.whenSettled();
-    expect(state?.allDirectories, 'Tab went to all directories, as the legend said').toBe(true);
-    expect(legendNow()).toContain('Tab this directory');
+    expect(state?.allDirectories, 'Tab went to all folders, as the legend said').toBe(true);
+    expect(legendNow()).toContain('Tab this folder');
     controller.input('', { tab: true });
     await controller.whenSettled();
     expect(state?.allDirectories, 'and back to this one').toBe(false);
@@ -94,7 +94,7 @@ describe('the resume picker’s legend', () => {
 
   it('routes its leaving keys through the card’s own: Esc steps back and Ctrl+C closes when the picker was opened to step back', () => {
     expect(pickerLegend(promptOf(picker(), 'back'))).toBe(
-      '↑/↓ select · Enter resume · Tab all directories · PgUp/PgDn page · Esc back · [Ctrl+C] close',
+      '↑/↓ select · Enter resume · Tab all folders · PgUp/PgDn page · Esc back · [Ctrl+C] close',
     );
     // `cancel`: `Esc` is the key that ends the flow, and it is the only leaving key the legend names.
     expect(pickerLegend(promptOf(picker(), 'cancel'))).toMatch(/ · Esc close$/u);
@@ -113,7 +113,7 @@ describe('the resume picker’s legend', () => {
 
   it('OB-7: a page with no row, or one still loading, names no `Enter resume` (the picker ignores it then)', () => {
     expect(pickerLegend(promptOf(picker({ options: [] })))).toBe(
-      '↑/↓ select · Tab all directories · PgUp/PgDn page · Esc close',
+      '↑/↓ select · Tab all folders · PgUp/PgDn page · Esc close',
     );
     expect(pickerLegend(promptOf(picker({ options: [], loading: true })))).not.toContain(
       'Enter resume',
@@ -127,10 +127,10 @@ describe('the resume picker’s legend', () => {
     const h = render(createElement(NativePromptHost, { ui, color: false }));
     Object.defineProperty(h.stdout, 'rows', { value: 24 });
     h.stdout.emit('resize');
-    await waitFor(() => (h.lastFrame() ?? '').includes('No sessions in this directory'));
+    await waitFor(() => (h.lastFrame() ?? '').includes('No saved chats in this folder'));
     const frame = h.lastFrame() ?? '';
-    expect(frame).toContain('No sessions in this directory · Tab shows all');
-    expect(frame).not.toContain('No matching sessions');
+    expect(frame).toContain('No saved chats in this folder | Tab searches all folders');
+    expect(frame).not.toContain('No matching chats');
     expect(frame).not.toContain('Enter resume');
     flow.cancel();
     await answer;

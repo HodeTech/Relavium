@@ -8,6 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildChatSession, type DelegatedUsageWriter } from '../chat/session-host.js';
 import { scriptedProvider, scriptedResolver, textTurn } from '../chat/test-support.js';
 import { resolveConfig } from '../config/resolve.js';
+import { noInstructions } from '../instructions/options.js';
+import { ownSessionSubscriber } from '../chat/session-presentation.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { DelegationHost } from './host.js';
 import { createDelegationSessionFactory } from './session.js';
 
 let cwd: string;
@@ -48,6 +52,107 @@ const CHILD: AgentDefinition = {
   system_prompt: 'Review the supplied change and return evidence.',
   tools: ['read_file'],
 };
+
+recordingCase('records each forwarded incomplete receipt only on the root session', async () => {
+  const events = await verifyRecording(['usage_unknown', 'usage_unknown'], async () => {
+    let counter = 0;
+    const common = {
+      cwd,
+      homeDir: home,
+      projectConfigDir: undefined,
+      now: Date.now,
+      uuid: () => 'child-unknown-' + String(++counter),
+    };
+    const root = await buildChatSession({
+      ...common,
+      uuid: () => 'root',
+      requestContext: 'none',
+      instructions: noInstructions,
+      agentRef: undefined,
+      agent: CHILD,
+      providers: scriptedResolver([]),
+      chat: resolveConfig({}).chat,
+    });
+    if (!root.delegatedUsage) throw new Error('parent usage unavailable');
+    const disposition = vi.fn();
+    root.attachUsageWriter({
+      ...testLedger(),
+      readSnapshot: () => ({
+        cumulativeCostMicrocents: 0,
+        cumulativeUnpricedCalls: 0,
+        usageCoverage: {
+          unverified: false,
+          pendingInvocations: 0,
+          unknownCalls: disposition.mock.calls.length,
+        },
+      }),
+      begin: (draft) =>
+        Promise.resolve({
+          producerId: 'root',
+          dispatchId: draft.nodeId,
+          ordinal: ++counter,
+          round: draft.round,
+          chainAttempt: draft.chainAttempt,
+        }),
+      disposition,
+      initialCoverage: () => ({
+        coverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+        models: [],
+        started: true,
+        highWater: 0,
+      }),
+    });
+    const unsubscribe = root.handle.subscribe(ownSessionSubscriber(undefined, () => {}));
+    root.session.start();
+    const host = new DelegationHost({
+      ...common,
+      ownerSessionId: 'root',
+      parentAgent: CHILD,
+      parentTools: [],
+      parentMaxCostMicrocents: undefined,
+      parentCostMicrocents: () => 0,
+      mode: () => 'ask',
+      route: () => ({ provider: CHILD.provider, model: CHILD.model }),
+      assertAdmitting: () => undefined,
+      onProgress: vi.fn(),
+      onSettled: (result) => host.recordDelivery(result, { state: 'sent' }),
+      buildSession: createDelegationSessionFactory({
+        ...common,
+        parentUsage: root.delegatedUsage,
+        buildSession: buildChatSession,
+        chat: resolveConfig({}).chat,
+        providers: scriptedResolver(
+          Array.from({ length: 2 }, () => [
+            { type: 'text_delta', text: 'reply' },
+            {
+              type: 'stop',
+              stopReason: 'stop',
+              usage: { kind: 'missing', reason: 'not_reported' },
+            },
+          ]),
+        ),
+      }),
+    });
+    try {
+      for (const name of ['alpha', 'beta']) {
+        const launch = await host.delegateTask({ name, task: 'synthetic check' });
+        if (launch.status !== 'accepted') throw new Error(launch.reason);
+        await host.status([launch.worker.id], 3000);
+        expect(host.result(launch.worker.id)).toMatchObject({ result: 'reply' });
+      }
+      expect(disposition).toHaveBeenCalledTimes(2);
+    } finally {
+      await host.close();
+      unsubscribe();
+      root.session.cancel();
+      await root.whenHostSafeToClose();
+      await root.closeOutputStore?.();
+      await root.closeMcp?.();
+    }
+  });
+  expect(events[0]?.stream).toBe(events[1]?.stream);
+  expect(events[0]?.sequence).not.toBe(events[1]?.sequence);
+});
 
 describe('the delegated child-session factory', () => {
   it('builds a one-shot child with the host’s capabilities and no delegation of its own', async () => {
@@ -204,3 +309,85 @@ describe('the delegated child-session factory', () => {
     ).rejects.toThrow(/key/i);
   });
 });
+
+it.each(['', 'summary'])(
+  'charges a worker summary once, even if it fails before the successful foreground request (%j)',
+  async (summary) => {
+    const requests = vi.fn();
+    const provider = {
+      ...scriptedProvider(
+        [textTurn('word '.repeat(3500)), textTurn('second'), textTurn(summary), textTurn('third')],
+        CHILD.provider,
+        requests,
+      ),
+      contextLimit: () => 32768,
+    };
+    const common = {
+      cwd,
+      homeDir: home,
+      projectConfigDir: undefined,
+      now: Date.now,
+      uuid: () => 'child-budget',
+    };
+    const record = vi.fn<DelegatedUsageWriter['record']>();
+    const events: string[] = [];
+    let unsubscribe: (() => void) | undefined;
+    const host = new DelegationHost({
+      ...common,
+      ownerSessionId: 'root',
+      parentAgent: CHILD,
+      parentTools: [],
+      childMaxTotalTokens: 60,
+      parentMaxCostMicrocents: undefined,
+      parentCostMicrocents: () => 0,
+      mode: () => 'ask',
+      route: () => ({ provider: CHILD.provider, model: CHILD.model }),
+      assertAdmitting: () => undefined,
+      onProgress: vi.fn(),
+      onSettled: vi.fn(),
+      buildSession: createDelegationSessionFactory({
+        ...common,
+        parentUsage: { ...testLedger(), record },
+        buildSession: async (options) => {
+          const built = await buildChatSession(options);
+          unsubscribe = built.handle.subscribe((event) => events.push(event.type));
+          return built;
+        },
+        providers: { resolveProvider: () => provider, keyFor: () => 'offline' },
+        chat: { ...resolveConfig({}).chat, autoCompact: true, compactThreshold: 0.1 },
+      }),
+    });
+    try {
+      const launch = await host.delegateTask({ name: 'reader', task: 'first' });
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      const id = launch.worker.id;
+      const send = (message: string) => host.control({ action: 'send', id, message });
+      for (const text of ['second', 'third']) {
+        await host.status([id], 1000);
+        expect(await send(text)).toMatchObject({ status: 'ok' });
+      }
+      await host.status([id], 1000);
+      expect(events).toContain(summary ? 'session:compacted' : 'session:compaction_failed');
+      // The root ledger receives the same four disjoint attempts in both cases.
+      expect(record.mock.calls.map(([draft]) => [draft.inputTokens, draft.outputTokens])).toEqual([
+        [10, 5],
+        [10, 5],
+        [10, 5],
+        [10, 5],
+      ]);
+      const retry = await send('fourth');
+      if (retry.status !== 'refused') throw new Error('admitted past the cap');
+      expect(retry.reason).toContain('60 of 60');
+      expect(host.list()[0]).toMatchObject({
+        status: 'completed',
+        tokens: { input: 40, output: 20 },
+        usageComplete: true,
+      });
+      expect(host.result(id)).toMatchObject({ result: 'third' });
+      expect(requests).toHaveBeenCalledTimes(4);
+    } finally {
+      unsubscribe?.();
+      await host.close();
+    }
+  },
+);

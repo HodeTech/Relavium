@@ -1,6 +1,6 @@
 # MVP-12 unit 2 — Read a turn and keep unsent work
 
-> Planned on 2026-12-14 · [Phase](../mvp-12.md) · [Terminal rules](visual-system.md) · [Activity](delegation.md) · [Recovery](recovery.md)
+> [Development results](results.md#entry-decisions-and-shell) · Plan dated 2026-12-14 · [Phase](../mvp-12.md) · [Terminal rules](visual-system.md) · [Activity](delegation.md) · [Recovery](recovery.md)
 
 Start with the [chat](../../../reference/cli/chat-session.md) in both the
 Home and `relavium chat`. Apply the same rules to live, settled and resumed
@@ -37,7 +37,7 @@ before changing the current behaviour.
 
 | Keyboard owner and state | Result to implement | What the person sees |
 | --- | --- | --- |
-| Idle composer with text or attachments, including Home | First unarmed Ctrl+C or Escape on a bare Home landing with pending attachments opens a guarded discard decision for **this draft and its attachments**. Leave any waiting messages intact. No arming. | `Discard this draft and 2 attachments?` and, if applicable, `3 waiting messages will stay paused.` |
+| Idle composer with text or attachments, including Home | First unarmed Ctrl+C or Escape with pending attachments on the bare Home or idle chat composer opens a guarded discard decision for **this draft and its attachments**. Leave any waiting messages intact. No arming. | `Discard this draft and 2 attachments?` and, if applicable, `3 waiting messages will stay paused.` |
 | Empty idle composer with a paused queue | First unarmed Ctrl+C opens the discard decision for the waiting group. Keep the existing Up recall and Ctrl+X then q management route for individual messages. | `Discard 3 waiting messages and their attachments?` |
 | Discard decision | Keep is the default. Esc, Ctrl+C or Ctrl+N returns unchanged. Enter, pasted answers, held keys and a repeated interrupt never discard. Only a fresh, guarded Ctrl+Y commits to the visible scope. Stay in place and disarm after either outcome. | `[Ctrl+Y] Discard draft · [Ctrl+N] Keep · Esc keep` with a count or scope appropriate to the selected action |
 | Empty idle chat or loaded Home with nothing to discard | Retain the two-press exit window and disarm on other input or expiry. Name the actual destination. | `[Ctrl+C] again to return Home` in hosted chat, or `[Ctrl+C] again to exit` elsewhere |
@@ -179,7 +179,8 @@ S10 P1-4.
 
 - Partition by session, turn and contiguous **successful calls**, including
   mixed results in one entry. Fold at two. Use the same outcome precedence
-  as `toolCallText`. Preserve individual failures, denials, pending calls,
+  as `toolCallText`. Apply the [workflow exception](../../../decisions/0255-keep-compact-chat-views-separate-from-execution.md)
+  to contiguous workflow receipts only. Otherwise preserve individual failures, denials, pending calls,
   unknown outcomes, omissions, reviewer decisions and missing undo coverage.
   Keep a sanitized target when one exists. A missing display record must
   not be reconstructed from raw arguments. Unit 3 handles positively

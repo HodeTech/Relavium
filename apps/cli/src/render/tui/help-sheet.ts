@@ -59,6 +59,12 @@ export const HOME_KEYS = {
     short: 'add a line to what you are typing',
     presses: [{ input: 'j', key: { ctrl: true } }],
   },
+  preferences: {
+    keys: 'Ctrl+P',
+    verb: 'open Settings while idle and keep your draft',
+    short: 'open Settings and keep your draft',
+    presses: [{ input: 'p', key: { ctrl: true } }],
+  },
   commands: {
     keys: '/',
     verb: 'the commands, from an empty prompt',
@@ -79,14 +85,14 @@ export const HOME_KEYS = {
   },
   eof: {
     keys: 'Ctrl+D',
-    verb: 'exit from an empty prompt; asks first while a run executes',
-    short: 'exit from an empty prompt (asks while a run executes)',
+    verb: 'exit from an empty prompt after reviewing pending work and any active run',
+    short: 'exit if empty. Review pending work and any active run',
     presses: [{ input: 'd', key: { ctrl: true } }],
   },
   interrupt: {
     keys: 'Ctrl+C',
-    verb: 'press twice to exit; asks first while a run executes',
-    short: 'twice to exit (asks while a run executes)',
+    verb: 'review unsent work. Press twice when empty. Forced exit loses unsent work',
+    short: 'review work. Press twice to exit when empty',
     presses: [{ input: 'c', key: { ctrl: true } }],
   },
 } as const satisfies Readonly<Record<string, HelpKey>>;

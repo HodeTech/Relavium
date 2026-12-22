@@ -773,6 +773,41 @@ describe('invisible and look-alike characters are refused (ADR-0132 §2, securit
     ).toBeDefined();
   });
 
+  it('admits bounded conjuncts in each field within its original byte budget', () => {
+    for (const [word, headerFits] of [
+      ['स्वास्थ्य', false],
+      ['राष्ट्रीय', false],
+      ['রাষ্ট্র', true],
+      ['ស្ត្រី', true],
+    ] as const) {
+      expect(plainTextRefusal(word, 150)).toBeUndefined();
+      expect(
+        refused(
+          args(
+            question({ question: word, options: [{ label: word, description: word }, OPTIONS[1]] }),
+          ),
+        ),
+      ).toBe(false);
+      expect(refused(args(question({ header: word })))).toBe(!headerFits);
+    }
+  });
+  it('keeps the default bound, invisible-character rule and per-segment ceiling', () => {
+    for (const text of [
+      '\u1100'.repeat(5),
+      '\u1100'.repeat(6),
+      'क्ष्म\u034f',
+      'क्ष्म\u200d',
+      'क्ष्म\u0300\u0301\u0302\u0303',
+      'क्ष्म [Ctrl+Y]',
+    ]) {
+      expect(plainTextRefusal(text, 150)).toBeDefined();
+    }
+    const long = 'क्ष्म्क';
+    // Older ICU versions can see several independent segments here.
+    if ([...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(long)].length === 1)
+      expect(plainTextRefusal(long, 150)).toBeDefined();
+  });
+
   it('admits ordinary multi-code-point characters: a keycap, a flag, a letter with up to three marks', () => {
     expect(plainTextRefusal(`Press 1${cp(0xfe0f, 0x20e3)}`, 150)).toBeUndefined();
     expect(plainTextRefusal(`Türkiye ${cp(0x1f1f9, 0x1f1f7)}`, 150)).toBeUndefined();

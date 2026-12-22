@@ -1,0 +1,21 @@
+test-www.relavium.ai {
+	header {
+		X-Robots-Tag "noindex, nofollow, noarchive"
+		Cache-Control "private, no-store"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+	basic_auth bcrypt "Relavium Website Test" {
+		import /etc/caddy/private/www-test.users
+	}
+	root * /opt/relavium-previews/website/current
+	header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+	header X-Frame-Options DENY
+	header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+	header /install.sh Content-Type "text/plain; charset=utf-8"
+	rewrite /docs /docs/index.html
+	rewrite /docs/ /docs/index.html
+	file_server {
+		disable_canonical_uris
+	}
+}

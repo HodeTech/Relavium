@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import {
   assertAuthoredLaunchIdentity,
   type AuthoredLaunchIdentity,
@@ -30,6 +31,7 @@ import { keyToken } from '../render/tui/legend.js';
 import { placeForDisplay } from '../render/tui/place-label.js';
 import {
   NATIVE_PROMPT_BACK,
+  type OrdinaryDraft,
   type NativeChordPort,
   type NativePromptFlow,
 } from '../render/tui/native-prompt-channel.js';
@@ -210,7 +212,7 @@ export interface LaunchStep {
 
 export const LAUNCH_CANCELLED = 'Run cancelled.';
 export const LAUNCH_NO_WORKFLOWS =
-  'No workflows to run in this project. Add one under .relavium/workflows (see /init).';
+  'No workflows to run in this project. Use /create, /author or Try sample in /workflows.';
 
 /** What `open(slug)` says when no valid workflow of the project carries that slug: no flow is begun and nothing is read by it. */
 export function launchNotOffered(slug: string): string {
@@ -336,8 +338,8 @@ function reduceAnswer(
   // A masked value is not an event payload: the driver answers a masked field with `undefined` and keeps the value in the hold, so the
   // machine never sees one. An empty answer is "omitted" and records nothing.
   const values =
-    value === undefined || value === ''
-      ? state.form.values
+    field.secret || value === undefined || value === ''
+      ? withoutValue(state.form.values, field.name)
       : withValue(state.form.values, field.name, value);
   return toField(state, state.choices, { ...state.form, values }, state.index + 1, []);
 }
@@ -354,9 +356,15 @@ function reduceBack(
     if (options.toOpener === true) return closeWith(state, '');
     return toPicker(state, { kind: 'forget', names: 'all' });
   }
-  // The field being returned to is asked again from nothing: its earlier value (a masked one above all) is dropped.
-  const form = { ...state.form, values: withoutValue(state.form.values, previous.name) };
-  return toField(state, state.choices, form, index - 1, [previous.name]);
+  // Ordinary values survive only in this form. Masked entries are
+  // forgotten before the field is shown again.
+  return toField(
+    state,
+    state.choices,
+    state.form,
+    index - 1,
+    previous.secret ? [previous.name] : [],
+  );
 }
 
 /** What changes the machine's answer to an event beyond the state: the launch was started from another popup, which `Esc` goes back to. */
@@ -538,7 +546,11 @@ export function createProjectCatalog(options: {
         );
       } catch (cause) {
         if (cause instanceof WorkflowParseError)
-          throw new CliError('invalid_invocation', cause.message, { cause });
+          throw classified(
+            'validation_failed',
+            new CliError('invalid_invocation', cause.message, { cause }),
+            { stage: 'validation' },
+          );
         throw cause;
       }
     },
@@ -572,7 +584,11 @@ export function createProjectCatalog(options: {
         };
       } catch (cause) {
         if (cause instanceof WorkflowParseError)
-          throw new CliError('invalid_invocation', cause.message, { cause });
+          throw classified(
+            'validation_failed',
+            new CliError('invalid_invocation', cause.message, { cause }),
+            { stage: 'validation' },
+          );
         throw cause;
       }
     },
@@ -1057,6 +1073,7 @@ export interface LaunchOpener {
 
 /** What a caller may say about how a launch is opened. */
 export interface LaunchOptions {
+  readonly reviewedReferences?: string | null | undefined;
   readonly expectedSourceDigest?: string | undefined;
   readonly expectedArtifactIdentity?: AuthoredLaunchIdentity | undefined;
   readonly requireSandboxed?: boolean | undefined;
@@ -1259,6 +1276,7 @@ export function createRunLaunch(deps: RunLaunchDeps): RunLaunch {
       preselect: slug,
       skipped: pickerNote,
       leaveOnBack,
+      reviewedReferences: options.reviewedReferences,
       expectedSourceDigest: options.expectedSourceDigest,
       expectedArtifactIdentity: options.expectedArtifactIdentity,
       requireSandboxed: options.requireSandboxed,
@@ -1349,6 +1367,7 @@ interface SessionRun {
 
 /** The machine and the loop that runs its effects. */
 function runSession(options: {
+  readonly reviewedReferences?: string | null | undefined;
   readonly expectedSourceDigest?: string | undefined;
   readonly expectedArtifactIdentity?: AuthoredLaunchIdentity | undefined;
   readonly requireSandboxed?: boolean | undefined;
@@ -1375,6 +1394,9 @@ function runSession(options: {
   let chosenSlug: string | undefined;
   let state: LaunchState = { kind: 'idle', turn: 0 };
   let loaded: WorkflowDefinition | undefined;
+  let selected: LoadedWorkflow | undefined;
+  const visited = new Set<string>();
+  const drafts = new Map<string, OrdinaryDraft>();
   /** Where that same read found the file (`File: …`), for the confirmation's first row; none from a catalog that reports none. */
   let loadedPlace: string | undefined;
   let loadedAdvisory: string | undefined;
@@ -1445,6 +1467,14 @@ function runSession(options: {
   function execute(effect: LaunchEffect): void {
     switch (effect.kind) {
       case 'forget':
+        if (effect.names === 'all') {
+          visited.clear();
+          drafts.clear();
+          loaded = undefined;
+          selected = undefined;
+          loadedPlace = undefined;
+          loadedAdvisory = undefined;
+        }
         hold.forget(effect.names);
         return;
       case 'close':
@@ -1477,12 +1507,16 @@ function runSession(options: {
       );
     }
     if (
-      options.expectedSourceDigest !== undefined &&
-      fresh.sourceDigest !== options.expectedSourceDigest
+      (options.expectedSourceDigest !== undefined &&
+        fresh.sourceDigest !== options.expectedSourceDigest) ||
+      (options.reviewedReferences !== undefined &&
+        (fresh.referenceDigest ?? null) !== options.reviewedReferences)
     )
       throw new CliError(
         'invalid_invocation',
-        'The saved draft changed. Open /workflows to review it again.',
+        options.reviewedReferences === undefined
+          ? 'The saved draft changed. Open /workflows to review it again.'
+          : 'The selected workflow changed. Open /workflows to review it again.',
       );
     if (options.requireSandboxed === true && fresh.fsScope?.tier !== 'sandboxed')
       throw new CliError(
@@ -1529,6 +1563,7 @@ function runSession(options: {
     chosenSlug = choice.slug;
     const fresh = catalog.load(choice.path);
     assertPickedWorkflow(fresh, choice);
+    selected = fresh;
     loaded = fresh.definition;
     loadedPlace = fresh.place;
     loadedAdvisory = fresh.advisory;
@@ -1550,32 +1585,31 @@ function runSession(options: {
     });
   }
 
-  async function askField(effect: Extract<LaunchEffect, { kind: 'ask' }>): Promise<void> {
+  function recheckForm(form: LaunchForm): void {
+    const fresh = catalog.load(form.choice.path);
+    assertPickedWorkflow(fresh, form.choice);
+    if (
+      !selected ||
+      fresh.sourceDigest !== form.sourceDigest ||
+      fresh.referenceDigest !== form.referenceDigest ||
+      fresh.sourcePath !== selected.sourcePath ||
+      fresh.workspace !== selected.workspace ||
+      fresh.fsScope?.tier !== form.fsScope?.tier ||
+      fresh.fsScope?.fromRepository !== form.fsScope?.fromRepository
+    )
+      throw new CliError(
+        'invalid_invocation',
+        'The workflow or its file scope changed. Open it again to review its inputs.',
+      );
+    loadedPlace = fresh.place;
+    loadedAdvisory = fresh.advisory;
+  }
+
+  function recordField(
+    effect: Extract<LaunchEffect, { kind: 'ask' }>,
+    answer: string | symbol,
+  ): void {
     const { field, turn } = effect;
-    const def = loaded;
-    if (def === undefined) throw new CliError('cli_internal', 'launch form has no workflow');
-    const message = field.label;
-    const validate = (value: string): string | undefined => fieldIssue(def, field, value);
-    // Every input is asked on the popup's second step; a masked one keeps the channel's own field (its private editor, a resize that clears it).
-    // `Esc` on the FIRST field of a launch started from `/workflows` goes back to that popup (its frame's origin says so, and the legend's `Esc back`
-    // is the one every step has: a longer verb does not fit the confirmation's legend at the floor); a later field steps back to the one before.
-    const inputs = flow.at(STEP.inputs);
-    let answer: string | symbol;
-    if (field.type === 'boolean') {
-      answer = await inputs.select({
-        message,
-        options: [
-          { value: 'true', label: 'true' },
-          { value: 'false', label: 'false' },
-          ...(field.required ? [] : [{ value: '', label: '(use the default)' }]),
-        ],
-        escape: FIELD_PROMPT_ESCAPE,
-      });
-    } else if (field.secret) {
-      answer = await inputs.password({ message, validate, escape: FIELD_PROMPT_ESCAPE });
-    } else {
-      answer = await inputs.text({ message, validate, escape: FIELD_PROMPT_ESCAPE });
-    }
     if (answer === NATIVE_PROMPT_BACK) {
       dispatch({ kind: 'back', turn });
       return;
@@ -1590,12 +1624,60 @@ function runSession(options: {
       dispatch({ kind: 'answered', turn, value: undefined });
       return;
     }
+    drafts.delete(field.name);
     dispatch({ kind: 'answered', turn, value: answer });
+  }
+  async function askField(effect: Extract<LaunchEffect, { kind: 'ask' }>): Promise<void> {
+    const { field } = effect;
+    const def = loaded;
+    if (def === undefined) throw new CliError('cli_internal', 'launch form has no workflow');
+    const revisiting = visited.has(field.name);
+    if (revisiting) recheckForm(effect.form);
+    visited.add(field.name);
+    if (field.secret) hold.forget([field.name]);
+    const message = field.secret && revisiting ? 'Retype secret · ' + field.label : field.label;
+    const draft = drafts.get(field.name);
+    const initialValue = draft?.value ?? effect.form.values[field.name];
+    const onBack = (value: OrdinaryDraft): void => {
+      drafts.set(field.name, value);
+    };
+    const validate = (value: string): string | undefined => fieldIssue(def, field, value);
+    // Every input is asked on the popup's second step; a masked one keeps the channel's own field (its private editor, a resize that clears it).
+    // `Esc` on the FIRST field of a launch started from `/workflows` goes back to that popup (its frame's origin says so, and the legend's `Esc back`
+    // is the one every step has: a longer verb does not fit the confirmation's legend at the floor); a later field steps back to the one before.
+    const inputs = flow.at(STEP.inputs);
+    let answer: string | symbol;
+    if (field.type === 'boolean') {
+      answer = await inputs.select({
+        message,
+        onBack,
+        ...(revisiting ? { initialValue: initialValue ?? (field.required ? 'true' : '') } : {}),
+        options: [
+          { value: 'true', label: 'true' },
+          { value: 'false', label: 'false' },
+          ...(field.required ? [] : [{ value: '', label: '(use the default)' }]),
+        ],
+        escape: FIELD_PROMPT_ESCAPE,
+      });
+    } else if (field.secret) {
+      answer = await inputs.password({ message, validate, escape: FIELD_PROMPT_ESCAPE });
+    } else {
+      answer = await inputs.text({
+        message,
+        validate,
+        initialValue,
+        onBack,
+        needsEdit: draft?.needsEdit ?? false,
+        escape: FIELD_PROMPT_ESCAPE,
+      });
+    }
+    recordField(effect, answer);
   }
 
   async function confirm(effect: Extract<LaunchEffect, { kind: 'confirm' }>): Promise<void> {
     const def = loaded;
     if (def === undefined) throw new CliError('cli_internal', 'launch form has no workflow');
+    recheckForm(effect.form);
     const refusal = formIssue(def, effect.form.values, hold.copy());
     if (refusal !== undefined) {
       closeFailed(`Not started. ${refusal}`);

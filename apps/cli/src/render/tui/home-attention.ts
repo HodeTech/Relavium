@@ -35,7 +35,7 @@ import {
 } from '../../home/run-gates.js';
 import { formatAgeOfIso, shortId } from '../notation.js';
 import { flowLine } from './flow-text.js';
-import { glyph } from './glyphs.js';
+import { glyph, plainFormInForce } from './glyphs.js';
 import {
   attentionLead,
   classOfRanges,
@@ -43,6 +43,7 @@ import {
   deadlinePassed,
   expiryLabel,
   fitRow,
+  inertHomeField,
   MARKER_LOOKALIKE_RANGES,
   waitingLabel,
   workRowText,
@@ -284,7 +285,7 @@ function parkedKindWords(row: Pick<ParkedRunRow, 'kind' | 'gates'>): string {
     case 'several':
       return `${String(row.gates)} open gates`;
     case 'admission':
-      return 'model admission needs review';
+      return 'Model request paused';
     case 'media':
       return 'waiting for media';
     case 'media-unverified':
@@ -436,7 +437,7 @@ function parkedHeadWords(row: ParkedRunRow): string {
     case 'several':
       return `has ${String(row.gates)} open gates`;
     case 'admission':
-      return 'needs model admission review';
+      return 'model request paused';
     case 'media':
       return 'is waiting for media';
     case 'media-unverified':
@@ -455,11 +456,12 @@ function parkedHeadWords(row: ParkedRunRow): string {
  * a stored name beside real keys (the card of an unreadable run) folds it the same way.
  */
 export function foldKeyLookalikes(scrubbed: string): string {
-  return scrubbed
+  const folded = scrubbed
     .replace(BRACKETS, (bracket) => (OPENING_BRACKETS.has(bracket) ? '(' : ')'))
     .replace(ARROWS, ' ')
     .replace(/\s+/gu, ' ')
     .trim();
+  return inertHomeField(folded);
 }
 
 /**
@@ -467,7 +469,11 @@ export function foldKeyLookalikes(scrubbed: string): string {
  * {@link URGENT_NAME_COLUMNS} columns, by display width. The legend's separator a name brings is already inert (` - `).
  */
 export function urgentName(stored: string): string {
-  return clipLine(foldKeyLookalikes(flowLine(stored)), URGENT_NAME_COLUMNS);
+  return clipLine(
+    foldKeyLookalikes(flowLine(stored)),
+    URGENT_NAME_COLUMNS,
+    plainFormInForce() ? '...' : '…',
+  );
 }
 
 /** The name of a run on page 1: its workflow, else `run` and the first eight characters of its id; empty after the scrub counts as absent. */

@@ -103,7 +103,7 @@ describe('a stand-alone chat and the words only the Home has', () => {
 
   it('a word nothing has is still an unknown command, and the chat’s own words are untouched', async () => {
     const text = await standalone(['/bogus', '/exit']);
-    expect(text).toContain("unknown command '/bogus'");
+    expect(text).toContain('Unknown command.');
     expect(text).not.toContain('available from the Home');
   });
 });

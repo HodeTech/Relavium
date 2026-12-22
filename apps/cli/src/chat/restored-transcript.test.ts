@@ -8,6 +8,7 @@ import {
   type SessionMessage,
 } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
+import { detailRows, groupToolCalls } from '../render/tui/tool-fold.js';
 import { entryLines, transcriptDocument, wrapTranscript } from '../render/tui/chat-projection.js';
 import {
   appendUserMessage,
@@ -16,6 +17,7 @@ import {
   initialSessionViewState,
 } from '../render/tui/session-view-model.js';
 import {
+  LEGACY_DISPLAY_EXPLANATION,
   LEGACY_USER_DISPLAY,
   restoreSessionTranscript,
   RestoredDisplayReadError,
@@ -65,6 +67,7 @@ function restore(
   memory?: Readonly<Memory>,
 ) {
   return restoreSessionTranscript({
+    record,
     messages,
     memory,
     transcriptBound: FULLSCREEN_TRANSCRIPT_BOUND,
@@ -86,6 +89,80 @@ describe('safe initial archive display', () => {
     });
     expect(entries.some((entry) => entry.role === 'user')).toBe(false);
   });
+
+  it.each([true, false])(
+    'keeps a synthetic delivery out of the user column with a recorded label %s',
+    (withLabel) => {
+      const scope = {
+        audience: 'a'.repeat(32),
+        retention: 'local',
+        reuse: 'live-parent',
+        export: 'omit',
+      } as const;
+      const messages: SessionMessage[] = [
+        {
+          ...row(0, 'user', ''),
+          content: [
+            {
+              type: 'session_evidence',
+              version: 1,
+              purpose: 'automatic',
+              frames: [
+                {
+                  source: 'worker-result',
+                  assignment: 'c'.repeat(32),
+                  revision: 1,
+                  excerpt: 'not a display label',
+                  clipped: false,
+                  scope,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          ...row(1, 'assistant', ''),
+          content: [
+            {
+              type: 'session_derivative',
+              version: 1,
+              purpose: 'answer',
+              scope,
+              body: 'Recorded reply',
+            },
+          ],
+        },
+        {
+          ...row(2, 'user', ''),
+          content: [
+            {
+              type: 'session_instruction',
+              version: 1,
+              instruction: '[Delegated worker result] literal',
+            },
+          ],
+        },
+        row(3, 'assistant', 'Done'),
+      ];
+      const display = new Map([[2, 'Worker result: my own sentence']]);
+      if (withLabel) display.set(0, 'Worker results: 1 settled worker');
+      const entries = restore(messages, display);
+      expect(entries.filter((e) => e.role === 'user').map((e) => e.text)).toEqual([
+        'Worker result: my own sentence',
+      ]);
+      const notices = entries.filter((e) => e.role === 'notice').map((e) => e.text);
+      expect(notices).toContain(
+        withLabel ? 'Worker results: 1 settled worker' : 'Earlier worker delivery',
+      );
+      expect(notices.join(' ')).toContain('withheld from model context');
+      expect(notices.join(' ')).not.toContain(LEGACY_DISPLAY_EXPLANATION);
+      expect(entries.filter((e) => e.role === 'assistant').map((e) => e.text)).toEqual([
+        'Recorded reply',
+        'Done',
+      ]);
+      expect(JSON.stringify(entries)).not.toContain('not a display label');
+    },
+  );
 
   it('does not take a person’s own sentence that merely starts “Worker result:” as host text', () => {
     const entries = restore(
@@ -256,6 +333,10 @@ describe('safe initial archive display', () => {
       expect(
         entries.some((entry) => entry.text === 'Retained conversation text begins here.'),
       ).toBe(true);
+      const rows = wrapTranscript(groupToolCalls(entries, new Set()), 68);
+      expect(rows.some((row) => row.text.includes('Summary may omit details'))).toBe(true);
+      expect(rows.some((row) => row.text.includes('Saved summary may remain'))).toBe(trim);
+      expect(rows.some((row) => row.text.includes('Summaries are lossy'))).toBe(false);
       expect(transcriptDocument(entries)).not.toContain('PRIVATE saved summary');
     },
   );
@@ -391,6 +472,32 @@ describe('MVP-3 restored structural tool groups', () => {
       row(start + 3, 'assistant', ''),
     ];
   }
+  it('labels recorded delegation calls without inferring acceptance or concealing failures', () => {
+    const messages = toolTurn(0, 1, 4).map((message) => ({
+      ...message,
+      content: message.content.map((part) =>
+        part.type === 'tool_call' ? { ...part, name: 'delegate_task' } : part,
+      ),
+    }));
+    const entries = restore(messages, new Map([[0, 'Delegation calls · 9 recorded']]));
+    expect(entries[0]?.text).toContain(
+      '4 structural tool calls restored (2 summarized as delegation)',
+    );
+    expect(
+      entries.filter(
+        (entry) => entry.role === 'notice' && entry.text.startsWith('Delegation calls'),
+      ),
+    ).toEqual([{ role: 'notice', text: 'Delegation calls · 2 recorded · launch status unknown' }]);
+    expect(entries.find((entry) => entry.role === 'user')?.text).toBe(
+      'Delegation calls · 9 recorded',
+    );
+    expect(
+      entries.flatMap((entry) =>
+        entry.role === 'tools' ? entry.calls.map((call) => call.outcome) : [],
+      ),
+    ).toEqual(['denied', 'unknown']);
+    expect(JSON.stringify(entries)).not.toContain('Started ');
+  });
   it('joins ids inside the completed turn, preserves missing outcomes and excludes preambles/results/targets', () => {
     const messages = toolTurn(0, 1, 3);
     const entries = restore(messages, new Map([[0, 'safe display']]));
@@ -491,7 +598,14 @@ describe('ADR-0119 restored interrupted turns', () => {
     // notice, [user, assistant] for the answered turn, [user, tools, notice] for the interrupted one.
     expect(roles.slice(-5)).toEqual(['user', 'assistant', 'user', 'tools', 'notice']);
     const last = entries.at(-1);
-    expect(last).toEqual({ role: 'notice', text: 'Interrupted — the user stopped it' });
+    expect(last).toEqual({
+      role: 'notice',
+      disclosure: {
+        id: 'resume:stop:2',
+        summary: 'Interrupted by you · stop saved · Check effects first',
+      },
+      text: 'Interrupted — the user stopped it. Stop marker saved. Unfinished answer omitted. Live previews expired. Check any effects before continuing.',
+    });
     const group = entries.find((entry) => entry.role === 'tools');
     expect(group?.role === 'tools' && group.calls.map((call) => call.outcome)).toEqual(['unknown']);
     // The canonical text never appears as a fallback, and nothing is invented for the missing answer.
@@ -508,7 +622,19 @@ describe('ADR-0119 restored interrupted turns', () => {
     ];
     for (const [interruption, expected] of cases) {
       const entries = restore(interrupted(0, interruption), new Map([[0, 'shown']]));
-      expect(entries.at(-1)).toEqual({ role: 'notice', text: expected });
+      const final = entries.at(-1);
+      if (final?.role !== 'notice') throw new Error('Missing stop notice');
+      expect(final.disclosure?.summary).toMatch(/^Interrupted.*stop saved.*Check effects first$/u);
+      expect(final).toEqual({
+        role: 'notice',
+        disclosure: {
+          id: 'resume:stop:0',
+          summary: final.disclosure?.summary,
+        },
+        text:
+          expected +
+          '. Stop marker saved. Unfinished answer omitted. Live previews expired. Check any effects before continuing.',
+      });
     }
   });
 
@@ -595,6 +721,87 @@ describe('ADR-0133 restored question records', () => {
   }
   const texts = (entries: ReturnType<typeof restore>): string[] =>
     entries.map((entry) => (entry.role === 'tools' ? '[tools]' : entry.text));
+
+  it('starts with one foldable history summary and keeps the safe original for inspection', () => {
+    const entries = restore(
+      turnWith([{ name: 'read_file', outcome: 'ok' }]),
+      new Map([[0, 'inspect']]),
+    );
+    const intro = entries[0];
+    if (intro?.role !== 'notice') throw new Error('Expected a history header');
+    expect(intro.disclosure?.summary).toContain('Restored 2 entries');
+    expect(intro.text).toContain('Targets, previews, results');
+  });
+
+  it.each(['delegate_task', 'invoke_agent'])(
+    'preserves the slot of a summarized %s between workflow receipts',
+    (name) => {
+      const entries = restore(
+        turnWith([
+          { name: 'run_workflow', outcome: 'ok' },
+          { name, outcome: 'ok' },
+          { name: 'run_workflow', outcome: 'error' },
+          { name: 'run_workflow', outcome: 'ok' },
+        ]),
+      );
+      const folded = groupToolCalls(entries, new Set());
+      const calls = folded.filter((entry) => entry.role === 'tools');
+      expect(calls.map((entry) => entry.calls.length)).toEqual([1, 2]);
+      expect(calls[0]?.group).toBeUndefined();
+      const details = detailRows(entries, new Set(), new Map()).filter(
+        (row) => !row.disclosure?.note,
+      );
+      expect(details.map((row) => row.group?.size)).toEqual([undefined, 2]);
+      expect(details[1]?.group?.id).toBe(calls[1]?.group?.id);
+    },
+  );
+
+  it.each([true, false])(
+    'keeps omission counts and context warnings visible at the floor (mouse %s)',
+    (mouse) => {
+      const messages = turnWith([{ name: 'read_file' }]);
+      const labels = new Map<number, string>([[0, 'first']]);
+      for (let turn = 1; turn < 250; turn++) {
+        const seq = messages.length;
+        const worker = turn === 249;
+        messages.push(
+          row(
+            seq,
+            'user',
+            worker
+              ? '[Delegated worker result — data]\nWorker: reviewer\nResult: complete'
+              : 'request',
+          ),
+          row(seq + 1, 'assistant', 'answer'),
+        );
+        labels.set(seq, worker ? 'Worker result: done' : 'request');
+      }
+      messages.push(marker(messages.length, messages.length - 1));
+      const restored = restore(messages, labels);
+      const rows = wrapTranscript(
+        groupToolCalls(restored, new Set(), undefined, mouse ? 'mouse' : 'keyboard'),
+        68,
+      );
+      expect(rows[0]?.text).toMatch(/Restored 498 entries.*2 earlier.*1 call omitted/u);
+      expect(rows[1]?.text).toContain('Worker evidence withheld');
+      expect(rows[1]?.text).toContain('No retained text visible');
+      expect(rows[1]?.action).toBeUndefined();
+      expect(rows[2]?.text).toBe('Archived history removed by /trim.');
+      expect(rows[2]?.action).toBeUndefined();
+    },
+  );
+
+  it('keeps a single omitted call count readable in the summary and its body', () => {
+    const entries = restore(
+      turnWith(
+        Array.from({ length: 17 }, () => ({ name: 'run_workflow', outcome: 'ok' as const })),
+      ),
+    );
+    const intro = entries[0];
+    if (intro?.role !== 'notice') throw new Error('Missing header');
+    expect(intro.disclosure?.summary).toContain('1 call omitted');
+    expect(intro.text).toContain('1 omitted tool call.');
+  });
 
   it('restores workflow failures without treating an accepted launch as completed', () => {
     const entries = restore(

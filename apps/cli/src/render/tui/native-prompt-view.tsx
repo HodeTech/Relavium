@@ -1,5 +1,9 @@
+import { withRowKeys } from './row-keys.js';
+import { tooSmallMessage } from './home-floor.js';
+import { SheetLineText } from './sheet-lines-view.js';
+import { fieldLine } from './field-line.js';
 import { Box, Transform, useApp, useStdout, type DOMElement } from 'ink';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import {
   useEffect,
   useLayoutEffect,
@@ -9,25 +13,34 @@ import {
   type ReactElement,
 } from 'react';
 import { withGlyphForm } from './glyphs.js';
-import { keyHint, keyToken, legend, legendRows, waitMark } from './legend.js';
+import {
+  legend,
+  legendItems,
+  legendRows,
+  renderedLegendRows,
+  waitMark,
+  type LegendRender,
+} from './legend.js';
 import { nativeLeave, type NativePromptSnapshot } from './native-prompt-channel.js';
 import {
   nativePromptFits,
   type NativePromptAcknowledgement,
 } from './native-prompt-acknowledgement.js';
-import { TERMINAL_TOO_SMALL_TEXT } from './measured-frame-acknowledgement.js';
 import { dimProps } from './projection.js';
 import { displayWidth } from './viewport.js';
 import {
   nativeFramed,
+  nativePromptNote,
   nativeLegendParts,
   pickerEmptyText,
+  pickerLoadingText,
+  pickerPageText,
   pickerLegendParts,
   withLiveBullets,
 } from '../../popups/native-popup-body.js';
 import { PromptEditor } from './prompt-view.js';
 import { PROMPT_WINDOW_MIN_ROWS } from './prompt-window.js';
-import { inkRows } from './sheet-frame.js';
+import { clipLine, inkRows } from './sheet-frame.js';
 import { SelectableText, selectionMarker } from './selectable-text.js';
 import { hardWrap } from './question-card.js';
 import {
@@ -42,12 +55,7 @@ import {
  * (an MCP server's arguments, say) can neither begin at the start of a row nor, once wrapped, at any later row, and so cannot pass for
  * the card's own key rows (the same rule as the question card's gutter, ADR-0132).
  */
-const GUTTER = '│ ';
-const CHORD_KEYS: Readonly<Record<string, string>> = {
-  allow: `${keyToken('Ctrl+Y')} `,
-  deny: `${keyToken('Ctrl+N')} `,
-};
-
+const gutter = (plain: boolean): string => (plain ? '| ' : '│ ');
 /** What leaving a card does, where closing it is not the whole of it (ADR-0145 §2): a chord card refuses, and a busy card stops what it waits for. */
 function leaveEffect(snapshot: NativePromptSnapshot): string | undefined {
   if (snapshot.kind === 'chord') return 'denies';
@@ -65,12 +73,6 @@ export function pickerLegend(snapshot: NativePromptSnapshot): string {
   return legend(items, exit);
 }
 
-/** What a picker with no row says (the framed picker's words, `pickerEmptyText`), with the card's own leaving keys. */
-function pickerEmptyLegend(snapshot: NativePromptSnapshot): string {
-  const { before, exit } = nativeLeave(snapshot.escape === 'back');
-  return legend([{ text: pickerEmptyText(snapshot) }, ...before], exit);
-}
-
 /**
  * The one-line key legend under a prompt card: the channel's one legend (`nativeLegendParts`, shared with the popup frame), joined. `locked`
  * is the channel's lock (`NativePromptUi.lock`): a guarded option's `Enter` reads `Enter choose (wait)` while it holds.
@@ -85,20 +87,18 @@ export function promptLegend(
 }
 
 /**
- * A chord card's answer row as its text and whether it is drawn dim: `[Ctrl+Y] <allow>` and `[Ctrl+N] <deny>` (the row's key prefix), and,
- * while the channel's lock holds the affirmative, `[Ctrl+Y] <allow> (wait)` built by the legend builder and dim as a whole (ADR-0145 §3). The
- * label is the card's product constant (sanitised by the channel); nothing here reads a state from it.
+ * Card answers use the same keys and action roles as the framed prompt.
+ * Only the affirmative waits. A label containing a key never adds another span.
  */
-export function chordRowText(
+export function chordRow(
   option: { readonly value: string; readonly label: string },
   locked: boolean,
-): { readonly text: string; readonly dim: boolean } {
-  if (locked && option.value === 'allow')
-    return {
-      text: keyHint([{ keys: 'Ctrl+Y', verb: option.label, ...waitMark(locked) }]),
-      dim: true,
-    };
-  return { text: `${CHORD_KEYS[option.value] ?? ''}${option.label}`, dim: false };
+): LegendRender {
+  if (option.value === 'allow')
+    return legendItems([{ keys: 'Ctrl+Y', verb: option.label, role: 'ok', ...waitMark(locked) }]);
+  if (option.value === 'deny')
+    return legendItems([{ keys: 'Ctrl+N', verb: option.label, role: 'danger' }]);
+  return legendItems([{ text: option.label }]);
 }
 
 /**
@@ -108,13 +108,14 @@ export function chordRowText(
 function DetailRows({
   details,
   cols,
-}: Readonly<{ details: readonly string[]; cols: number }>): ReactElement {
+  plain,
+}: Readonly<{ details: readonly string[]; cols: number; plain: boolean }>): ReactElement {
   return (
     <>
       {details.flatMap((line, index) =>
-        hardWrap(line, Math.max(1, cols - GUTTER.length - 2)).map((row, part) => (
+        hardWrap(line, Math.max(1, cols - gutter(plain).length - 2)).map((row, part) => (
           <Text key={`${String(index)}:${String(part)}`} wrap="truncate-end">
-            {GUTTER}
+            {gutter(plain)}
             {row}
           </Text>
         )),
@@ -155,29 +156,26 @@ function FieldRow({
   /** The terminal's columns: a field ink would count narrower than a terminal draws it is wrapped to them first ({@link inkRows}). */
   cols: number;
 }>): ReactElement | null {
-  if (snapshot.kind === 'text')
-    return (
-      <>
-        {inkRows(`> ${snapshot.display}`, cols, 'wrap').map((row, at) => (
-          <Text key={at}>{row}</Text>
-        ))}
-      </>
-    );
-  if (snapshot.kind !== 'password') return null;
-  return (
+  if (snapshot.kind !== 'text' && snapshot.kind !== 'password') return null;
+  const editor = <SheetLineText line={fieldLine(snapshot, cols)} color={false} />;
+  return snapshot.kind === 'password' ? (
     <Transform transform={(row) => withLiveBullets(row, acknowledgement.current())}>
-      <Text>
-        {'> '}
-        {snapshot.display}
-      </Text>
+      {editor}
     </Transform>
+  ) : (
+    editor
   );
 }
 
 /** A sentence in place of a card the terminal cannot show: the reason, then what the keys that leave do (ADR-0145 §3). */
-function refusal(snapshot: NativePromptSnapshot, reason: string, columns: number): string {
+function refusal(
+  snapshot: NativePromptSnapshot,
+  reason: string,
+  columns: number,
+  plain: boolean,
+): string {
   const { before, exit } = nativeLeave(snapshot.escape === 'back', leaveEffect(snapshot));
-  return legendRows([{ text: reason }, ...before], exit, columns, displayWidth).join('\n');
+  return [reason, ...legendRows(before, exit, columns, displayWidth, plain)].join('\n');
 }
 
 export function NativePromptView({
@@ -193,6 +191,7 @@ export function NativePromptView({
 }>): ReactElement | null {
   const ref = useRef<DOMElement | null>(null);
   const app = useApp();
+  const plain = usePlainGlyphs(color);
   useResizeClearsFirst(acknowledgement);
   // The lock is a display value, not a field of the snapshot: its change re-renders this card and is no new frame (ADR-0147 §2).
   const locked = useSyncExternalStore(acknowledgement.lock.subscribe, acknowledgement.lock.read);
@@ -201,10 +200,22 @@ export function NativePromptView({
     cols: number;
     rows: number;
   }>();
+  // A chord can never be answered from a clipped choice, even after its wait clears.
   const blocked =
-    overflow?.snapshot === snapshot && overflow.cols === size.cols && overflow.rows === size.rows;
+    (snapshot.kind === 'chord' &&
+      snapshot.options.some((option) => displayWidth(chordRow(option, true).text) > size.cols)) ||
+    (overflow?.snapshot === snapshot && overflow.cols === size.cols && overflow.rows === size.rows);
   // A prompt a flow set as a popup is drawn in the popup frame by the host's overlay slot (ADR-0148 §2), which measures it there.
   const framed = nativeFramed(snapshot);
+  const note = nativePromptNote(snapshot, plain);
+  const selectWindow =
+    snapshot.active && !framed && snapshot.kind === 'select'
+      ? withGlyphForm(plain, () => selectLayout(snapshot, size))
+      : undefined;
+  useLayoutEffect(() => {
+    acknowledgement.bindCardPage(() => selectWindow?.page);
+    return () => acknowledgement.bindCardPage(undefined);
+  }, [acknowledgement, selectWindow]);
   useLayoutEffect(() => {
     if (!snapshot.active || framed || !nativePromptFits(size) || blocked) return;
     if (!acknowledgement.commit(snapshot, ref.current, () => app.waitUntilRenderFlush()))
@@ -213,27 +224,31 @@ export function NativePromptView({
   if (!snapshot.active || framed) return null;
   // `Esc` ends the flow unless the prompt was opened to step back; `Ctrl+C` always leaves it.
   if (!nativePromptFits(size))
-    return <Text>{refusal(snapshot, TERMINAL_TOO_SMALL_TEXT, size.cols)}</Text>;
+    return <Text>{refusal(snapshot, tooSmallMessage(size.cols, size.rows), size.cols, true)}</Text>;
   if (blocked)
     return (
-      <Text>{refusal(snapshot, 'Prompt does not fit — enlarge the terminal', size.cols)}</Text>
+      <Text>
+        {refusal(snapshot, 'Prompt does not fit - enlarge the terminal', size.cols, plain)}
+      </Text>
     );
-  // A select whose options do not all fit the terminal draws a window of them (LAUNCH-4); every other card, and a select that fits, is drawn whole.
-  const selectWindow =
-    snapshot.kind === 'select'
-      ? withGlyphForm(!color, () => selectLayout(snapshot, size))
-      : undefined;
+  const { items, exit } = nativeLegendParts(snapshot, selectWindow !== undefined, 'card', locked);
+  const hints = renderedLegendRows(items, exit, size.cols, displayWidth, plain);
   // A row's text is built in the glyph form the colour setting asks for (the cursor is the table's selection marker). The row under the
   // cursor is the selected row: bold and inverse, with colour on and off alike.
+  const cut = plain ? '...' : '…';
   const rowText = (index: number): ReactElement => (
     <SelectableText selected={index === snapshot.selected}>
-      {withGlyphForm(!color, () => selectRowText(snapshot, index))}
+      {clipLine(
+        withGlyphForm(plain, () => selectRowText(snapshot, index)),
+        size.cols,
+        cut,
+      )}
     </SelectableText>
   );
   // A card drawn whole gives each option the rows it needs: the rows of one that wraps hang under its label, and the selected option is
   // selected on every one of them.
   const rowLines = (index: number): ReactElement[] =>
-    withGlyphForm(!color, () => selectRowLines(snapshot, index, size.cols)).map((line, at) => (
+    withGlyphForm(plain, () => selectRowLines(snapshot, index, size.cols)).map((line, at) => (
       <Text key={at}>
         <SelectableText selected={index === snapshot.selected}>{line}</SelectableText>
       </Text>
@@ -241,8 +256,8 @@ export function NativePromptView({
   return (
     <Box ref={ref} flexDirection="column" flexShrink={0}>
       {/* ink wraps these itself only where it counts them as a terminal draws them; else they are the layout's own rows (review round 5) */}
-      {snapshot.note !== '' &&
-        inkRows(snapshot.note, size.cols, 'wrap').map((row, at) => (
+      {note !== '' &&
+        inkRows(note, size.cols, 'wrap').map((row, at) => (
           <Text key={`note-${String(at)}`} wrap="wrap">
             {row}
           </Text>
@@ -255,13 +270,7 @@ export function NativePromptView({
         ))}
       {snapshot.kind === 'picker' && (
         <>
-          <Text wrap="truncate-end">
-            {snapshot.picker?.purpose === 'choose'
-              ? ''
-              : (snapshot.picker?.allDirectories === true ? 'All directories' : 'This directory') +
-                ' · '}
-            Page {snapshot.picker?.page ?? 1}
-          </Text>
+          <Text wrap="truncate-end">{pickerPageText(snapshot, plain)}</Text>
           <PromptEditor
             editor={{
               text: snapshot.display,
@@ -272,46 +281,41 @@ export function NativePromptView({
             columns={size.cols}
           />
           {snapshot.picker?.loading === true ? (
-            <Text>
-              {snapshot.picker.purpose === 'choose' ? 'Loading options…' : 'Loading sessions…'}
-            </Text>
+            <Text>{pickerLoadingText(snapshot, plain)}</Text>
           ) : snapshot.options.length === 0 && snapshot.error === '' ? (
-            <Text>{pickerEmptyLegend(snapshot)}</Text>
+            <Text>{pickerEmptyText(snapshot, plain)}</Text>
           ) : null}
           {snapshot.options.map((option, index) => (
             <Box key={option.value} flexDirection="column">
               <Text wrap="truncate-end">
                 <SelectableText selected={index === snapshot.selected}>
-                  {
-                    inkRows(
-                      `${selectionMarker(index === snapshot.selected, color)} ${option.label}`,
-                      size.cols,
-                      'truncate',
-                    )[0]
-                  }
+                  {clipLine(
+                    `${selectionMarker(index === snapshot.selected, !plain)} ${option.label}`,
+                    size.cols,
+                    cut,
+                  )}
                 </SelectableText>
               </Text>
               {option.hint !== undefined && (
-                <Text {...dimProps(color)} wrap="truncate-end">
-                  {inkRows(`  ${option.hint}`, size.cols, 'truncate')[0]}
-                </Text>
+                <Text wrap="truncate-end">{clipLine(`  ${option.hint}`, size.cols, cut)}</Text>
               )}
             </Box>
           ))}
         </>
       )}
-      {snapshot.kind === 'select' && <DetailRows details={snapshot.details} cols={size.cols} />}
+      {snapshot.kind === 'select' && (
+        <DetailRows details={snapshot.details} cols={size.cols} plain={plain} />
+      )}
       {snapshot.kind === 'chord' && (
         <>
-          <DetailRows details={snapshot.details} cols={size.cols} />
-          {snapshot.options.map((option) => {
-            const row = chordRowText(option, locked);
-            return (
-              <Text key={option.value} wrap="truncate-end" {...dimProps(color && row.dim)}>
-                {row.text}
-              </Text>
-            );
-          })}
+          <DetailRows details={snapshot.details} cols={size.cols} plain={plain} />
+          {snapshot.options.map((option) => (
+            <SheetLineText
+              key={option.value}
+              line={{ kind: 'legend', ...chordRow(option, locked) }}
+              color={color}
+            />
+          ))}
         </>
       )}
       {snapshot.kind === 'select' &&
@@ -338,7 +342,9 @@ export function NativePromptView({
         inkRows(snapshot.error, size.cols, 'wrap').map((row, at) => (
           <Text key={`error-${String(at)}`}>{row}</Text>
         ))}
-      <Text {...dimProps(color)}>{promptLegend(snapshot, selectWindow !== undefined, locked)}</Text>
+      {withRowKeys(hints, (row) => row.text).map(({ row, key }) => (
+        <SheetLineText key={key} line={{ kind: 'legend', ...row }} color={color} />
+      ))}
     </Box>
   );
 }

@@ -20,6 +20,7 @@
 
 export * from './relavium-error.js';
 export * from './bytes.js';
+export * from './diagnostic-incident.js';
 export * from './canonical.js';
 export * from './auto-mode.js';
 export * from './reviewer.js';
@@ -55,6 +56,8 @@ export * from './workflow.js';
 export * from './run-event.js';
 export * from './session.js';
 export * from './session-content.js';
+export * from './ask-answer.js';
+export * from './session-origin.js';
 export * from './session-history.js';
 export * from './run.js';
 export * from './config.js';
@@ -67,6 +70,7 @@ export * from './usage-coverage.js';
 
 export * from './usage-coverage-fold.js';
 export * from './delegation.js';
+export * from './adaptive-workflow.js';
 
 export {
   MAX_MEDIA_OBJECT_BYTES,
@@ -99,3 +103,26 @@ export {
   type TextFinding,
   type TextFindingKind,
 } from './model-bound-text.js';
+
+export {
+  captureChatTitle,
+  chatName,
+  chatNameQuery,
+  type ChatName,
+  type ChatTitleSource,
+  type LocalChatName,
+} from './chat-name.js';
+export {
+  CHAT_TITLE_BYTES,
+  CHAT_TITLE_OUTPUT_TOKENS,
+  CHAT_TITLE_DEADLINE_MS,
+  ChatTitleActivationSchema,
+  ChatTitlePurposeSchema,
+  TitleClaimSchema,
+  type TitleClaim,
+  combineTitleExcerpts,
+  titleExcerpt,
+  modelChatName,
+  type ChatTitleActivation,
+  type ChatTitlePurpose,
+} from './chat-title.js';

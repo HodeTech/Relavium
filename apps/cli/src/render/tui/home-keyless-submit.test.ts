@@ -60,6 +60,7 @@ function session(lines: string[]): HomeChatSession {
 function fixture(
   options: {
     keyless?: boolean;
+    plainGlyphs?: boolean;
     startChat?: () => Promise<HomeChatSession>;
     /** The Home's real notification channel, under the one source the Home's own words have (`driveHome`'s `homeAnnouncements`). */
     channel?: ReturnType<typeof createNotificationChannel>;
@@ -79,6 +80,7 @@ function fixture(
   const source = {};
   const c = createHomeController({
     homeStore: { read: () => SNAPSHOT },
+    plainGlyphs: options.plainGlyphs ?? false,
     startChat,
     onExit: () => {},
     onError: () => {},
@@ -135,17 +137,17 @@ describe('Enter on a typed message while keyless', () => {
     const f = fixture();
     type(f.c, 'hello');
     f.c.handleKey('', ENTER);
-    await f.close(true, 'Setup skipped · /providers connects a provider anytime');
+    await f.close(true, 'Setup skipped · reopen in /providers');
     expect(f.c.getSnapshot().input.text).toBe('hello');
     // The skip is one notification, never the Home's notice (ADR-0148 §6, MVP-11 unit 6).
     expect(f.c.getSnapshot().notice).toBeUndefined();
-    expect(f.announced).toEqual(['Setup skipped · /providers connects a provider anytime']);
+    expect(f.announced).toEqual(['Setup skipped · reopen in /providers']);
     expect(f.c.getSnapshot().nativeActionBusy).toBe(false);
     expect(f.startChat).not.toHaveBeenCalled();
     expect(f.lines).toEqual([]);
   });
 
-  it('keeps the draft when a key WAS stored too (a message is not sent to a model nobody looked at), and the next Enter sends it', async () => {
+  it('keeps the draft when a key WAS stored too (a message is not sent to a model nobody looked at), and a fresh Enter sends it', async () => {
     const f = fixture();
     type(f.c, 'hello');
     f.c.handleKey('', ENTER);
@@ -154,6 +156,9 @@ describe('Enter on a typed message while keyless', () => {
     expect(f.c.getSnapshot().input.text, 'the draft is still there after the key').toBe('hello');
     expect(f.startChat, 'the key did not send it').not.toHaveBeenCalled();
     f.c.handleKey('', ENTER);
+    await flush();
+    expect(f.startChat, 'the held setup key must not send').not.toHaveBeenCalled();
+    f.c.handleKey('', { ...ENTER, eventType: 'press' });
     await flush();
     expect(f.startChat).toHaveBeenCalledTimes(1);
     expect(f.lines, 'the chat started with that message').toEqual(['hello']);
@@ -265,11 +270,11 @@ describe('a draft that looks like a provider key is never kept and never recorde
     const skipped = fixture();
     skipped.c.handlePaste(FAKE_KEY);
     skipped.c.handleKey('', ENTER);
-    await skipped.close(true, 'Setup skipped · /providers connects a provider anytime');
+    await skipped.close(true, 'Setup skipped · reopen in /providers');
     expect(skipped.c.getSnapshot().notice).toBeUndefined();
     expect(skipped.announced).toEqual([
       KEY_SHAPED_DRAFT_NOTICE,
-      'Setup skipped · /providers connects a provider anytime',
+      'Setup skipped · reopen in /providers',
     ]);
 
     // Any OTHER notice survives a close that has nothing to say, as it always did.
@@ -296,7 +301,7 @@ describe('a draft that looks like a provider key is never kept and never recorde
     expect(channel.getSnapshot().current?.text, 'shown again, whole, when the hold ends').toBe(
       KEY_SHAPED_DRAFT_NOTICE,
     );
-    await f.close(true, 'Setup skipped · /providers connects a provider anytime');
+    await f.close(true, 'Setup skipped · reopen in /providers');
     expect(channel.getSnapshot().current?.text, 'the setup’s word does not replace it').toBe(
       KEY_SHAPED_DRAFT_NOTICE,
     );
@@ -306,7 +311,7 @@ describe('a draft that looks like a provider key is never kept and never recorde
     );
     time.advance(1);
     expect(channel.getSnapshot().current?.text, 'and then the setup’s word has its own time').toBe(
-      'Setup skipped · /providers connects a provider anytime',
+      'Setup skipped · reopen in /providers',
     );
     time.advance(NOTIFICATION_MS);
     expect(channel.getSnapshot().current).toBeUndefined();
@@ -368,7 +373,7 @@ describe('a draft that looks like a provider key is never kept and never recorde
       const f = fixture();
       f.c.handlePaste('/Zzzz');
       f.c.handleKey('', ENTER);
-      expect(f.c.getSnapshot().notice).toBe('Unknown command: /Zzzz. /help lists the commands.');
+      expect(f.c.getSnapshot().notice).toBe('Unknown command. Type / for commands.');
     });
 
     it('says it without a promise about storage and without naming a setup that did not open', () => {
@@ -419,12 +424,43 @@ describe('a chat that fails to build for any other reason (G6)', () => {
     expect(f.c.getSnapshot().notice).toBe('Couldn’t start the chat: boom');
   });
 
-  it('records an ordinary message that failed to build, so Up still recalls it', async () => {
-    const f = fixture({ keyless: false, startChat: () => Promise.reject(new Error('refused')) });
-    type(f.c, 'hello');
-    f.c.handleKey('', ENTER);
+  it('keeps a failed first message out of later recall and search after discard', async () => {
+    let now = 0;
+    const lines: string[] = [];
+    const startChat = vi
+      .fn<() => Promise<HomeChatSession>>()
+      .mockRejectedValueOnce(new Error('refused'))
+      .mockResolvedValueOnce(session(lines));
+    const c = createHomeController({
+      homeStore: { read: () => SNAPSHOT },
+      startChat,
+      onExit: vi.fn(),
+      onError: vi.fn(),
+      now: () => now,
+    });
+    type(c, 'unsent-failed');
+    c.handleKey('', ENTER);
     await flush();
-    expect(f.c.getSnapshot().historyEntries).toEqual(['hello']);
+    expect(c.getSnapshot().input.text).toBe('unsent-failed');
+    c.handleKey('c', { ctrl: true });
+    const frame = c.discard.getSnapshot();
+    if (!frame) throw new Error('missing discard decision');
+    c.discard.shown(frame, () => true);
+    now += 3000;
+    c.handleKey('y', { ctrl: true });
+    expect(c.getSnapshot().input.text).toBe('');
+    type(c, 'other-chat');
+    c.handleKey('', ENTER);
+    await flush();
+    expect(lines).toEqual(['other-chat']);
+    c.handleKey('', { upArrow: true });
+    c.handleKey('', { upArrow: true });
+    expect(c.getSnapshot().input.text).toBe('other-chat');
+    expect(c.getSnapshot().historyEntries).toEqual(['other-chat']);
+    c.handleKey('r', { ctrl: true });
+    type(c, 'failed');
+    c.handleKey('', ENTER);
+    expect(c.getSnapshot().input.text).not.toBe('unsent-failed');
   });
 
   it('draws the failure as ONE bounded line with the host glyphs blanked, whatever the error carries', async () => {
@@ -440,6 +476,25 @@ describe('a chat that fails to build for any other reason (G6)', () => {
     expect(notice, 'a chord is made inert').not.toContain('[Ctrl+Y]');
     expect(notice, 'no more than the bound').toHaveLength('Couldn’t start the chat: '.length + 301);
     expect(notice.endsWith('…')).toBe(true);
+  });
+
+  it('uses plain controls and cuts while preserving a non-ASCII failure message', async () => {
+    const f = fixture({
+      plainGlyphs: true,
+      keyless: false,
+      startChat: () => Promise.reject(new Error('文'.repeat(301))),
+    });
+    f.c.handleKey('', ENTER);
+    expect(f.announced).toEqual(['Type a message to chat | [/] commands']);
+    type(f.c, 'hello');
+    f.c.handleKey('', ENTER);
+    await flush();
+    expect(f.c.getSnapshot().notice).toBe(`Couldn’t start the chat: ${'文'.repeat(300)}...`);
+    const keyless = fixture({ plainGlyphs: true });
+    keyless.c.handlePaste(FAKE_KEY);
+    keyless.c.handleKey('', ENTER);
+    expect(keyless.announced).toEqual(['That looked like an API key | it was not kept']);
+    expect(keyless.c.getSnapshot().input.text).toBe('');
   });
 
   it('keeps a failure under the bound whole', async () => {
@@ -522,3 +577,29 @@ describe('a draft that looks like a provider key on a keyed Home (round 2, A1)',
     expect(f.lines).toEqual(['sk-learn is a library']);
   });
 });
+
+it.each([true, false])('keeps ! commands local before the first chat (keyless=%s)', (keyless) => {
+  const f = fixture({ keyless });
+  type(f.c, '  !git status');
+  f.c.handleKey('', { return: true });
+  expect(f.c.getSnapshot().notice).toContain('! commands work inside a chat.');
+  expect(f.c.getSnapshot().input.text).toBe('  !git status');
+  expect(f.c.getSnapshot().historyEntries).toEqual([]);
+  expect(f.open).not.toHaveBeenCalled();
+  expect(f.startChat).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  'clears a key-shaped draft before handling an unchecked connection (keyless %s)',
+  (keyless) => {
+    const { c, open, startChat } = fixture({ keyless });
+    c.setProviderState(keyless, undefined, !keyless, 'unchecked');
+    c.handlePaste(FAKE_KEY);
+    c.handleKey('', ENTER);
+    expect(c.getSnapshot().input.text).toBe('');
+    expect(c.getSnapshot().notice).toBe(KEY_SHAPED_SEND_NOTICE);
+    expect(c.getSnapshot().historyEntries).toEqual([]);
+    expect(open).not.toHaveBeenCalled();
+    expect(startChat).not.toHaveBeenCalled();
+  },
+);

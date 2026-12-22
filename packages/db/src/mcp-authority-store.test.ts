@@ -37,6 +37,9 @@ function fixture() {
     ) {
       insert.run(kind, subject, revision, state, JSON.stringify(payload));
     },
+    setIdentity(value: string) {
+      sqlite.prepare('UPDATE mcp_identity SET identity = ?').run(value);
+    },
     batch: (write: () => void) => sqlite.transaction(write)(),
     read: <T>(operation: Parameters<typeof withMcpAuthorityDatabase<T>>[1]) =>
       withMcpAuthorityDatabase({ ...options, readonly: true, initialize: false }, operation),
@@ -46,6 +49,34 @@ function fixture() {
     },
   };
 }
+
+it('distinguishes a changed physical identity from an invalid journal without opening decisions', () => {
+  const db = fixture();
+  const operation = () => {
+    throw new Error('unexpected admission');
+  };
+  try {
+    const check = () => {
+      try {
+        db.read(operation);
+      } catch (err) {
+        if (err instanceof McpAuthorityDatabaseError) return err.changedStore;
+        throw err;
+      }
+      throw new Error('unexpected success');
+    };
+    db.setIdentity(id(1));
+    const first = check();
+    expect(first).toMatch(/^[a-f0-9]{64}$/u);
+    expect(check()).toBe(first);
+    db.setIdentity(id(2));
+    expect(check()).not.toBe(first);
+    db.setIdentity('x'.repeat(64));
+    expect(check()).toBeUndefined();
+  } finally {
+    db.close();
+  }
+});
 
 it('counts current keyed choices and binds proof to sorted subjects, revisions and decisions', () => {
   const db = fixture();

@@ -356,6 +356,27 @@ describe('InvocationRegistry ownership', () => {
     expect(registry.observations.exitCode()).toBe(9);
   });
 
+  it('counts one sticky health failure per workflow owner without skipping later samples', async () => {
+    const incident = vi.fn();
+    const registry = new InvocationRegistry(new ManualClock(), undefined, incident);
+    const life = deferred<OwnerRetirement>();
+    const health = vi.fn(() => {
+      throw new Error('PRIVATE_HEALTH');
+    });
+    for (let i = 0; i < 2; i++)
+      registry.register({
+        ...session(life.promise),
+        kind: 'workflow',
+        readSafetyExit: health,
+        classifyFailure: () => 'storage_unavailable',
+      });
+    registry.sampleWorkflowHealth();
+    registry.sampleWorkflowHealth();
+    await retire(life);
+    expect(health.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(incident.mock.calls).toEqual([['cleanup_failed'], ['cleanup_failed']]);
+  });
+
   it('shares exact cleanup identity across stop and health reentry', async () => {
     const registry = new InvocationRegistry(new ManualClock());
     const life = deferred<OwnerRetirement>();

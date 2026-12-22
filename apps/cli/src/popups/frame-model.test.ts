@@ -165,7 +165,7 @@ describe('the four parts, in order', () => {
       { ascii: true, parts: { steps: ['Workflow', 'Inputs', 'Confirm'], stepIndex: 1 } },
     );
     expect(text[1]?.trim()).toBe('ok Workflow .. @ Inputs .. o Confirm');
-    expect(text[0]).toMatch(/^ - \/doctor -+ from Home · step 2 of 3 - $/u);
+    expect(text[0]).toMatch(/^ - \/doctor -+ from Home \| step 2 of 3 - $/u);
   });
 
   it('a one-step popup has no rail', () => {
@@ -390,19 +390,30 @@ describe('the content states (ADR-0148 §5)', () => {
 });
 
 describe('the notice drawn in place of a popup the terminal cannot hold', () => {
+  it.each([16, 22, 27, 28, 40, 60])('at %i columns keeps both leaving keys legible', (columns) => {
+    const lines = withGlyphForm(true, () =>
+      popupNoticeLines(
+        'below-floor',
+        { items: [{ keys: 'Ctrl+C', verb: 'close' }], exit: exitKey.step() },
+        columns,
+      ),
+    );
+    expect(lines[0]?.text.trim()).toBe('Enlarge to 80x24');
+    expect(lines.at(-1)?.text.trimEnd()).toMatch(/Esc back$/u);
+    expect(lines.some((line) => line.text.includes('[Ctrl+C] close'))).toBe(true);
+    for (const line of lines) expect(displayWidth(line.text)).toBe(columns);
+  });
+
   it('says why and what the way back does, each row filled to one width', () => {
     const lines = withGlyphForm(false, () =>
       popupNoticeLines('below-floor', { items: [], exit: exitKey.close() }, 60),
     );
-    expect(lines.map((line) => line.text.trim())).toEqual([
-      'Terminal too small for this popup — enlarge it to 80×24',
-      'Esc close',
-    ]);
+    expect(lines.map((line) => line.text.trim())).toEqual(['Enlarge to 80x24', 'Esc close']);
     // a narrower terminal wraps the reason instead of losing its end
     const narrow = withGlyphForm(false, () =>
       popupNoticeLines('below-floor', { items: [], exit: exitKey.close() }, 30),
     );
-    expect(narrow.map((line) => line.text.trim()).join(' ')).toContain('enlarge it to 80×24');
+    expect(narrow.map((line) => line.text.trim()).join(' ')).toContain('Enlarge to 80x24');
     expect(new Set(lines.map((line) => displayWidth(line.text))).size).toBe(1);
   });
 });
@@ -495,14 +506,14 @@ describe('a live notification is drawn in the legend row while the popup is open
       expect(shown.lines.at(-2)?.kind).toBe('notice');
       expect(shown.text.at(-2)).not.toContain('[c] copy');
       expect(plain.text.at(-2)?.trim()).toBe('↑/↓ select · [c] copy · Esc close');
-      // The way back is drawn as a key, as in the legend: `Esc` strong, the separator and the verb dim.
+      // The way back is drawn as a key, as in the legend: `Esc` strong, the separator dim and the verb in normal text.
       const row = shown.lines.at(-2);
       const roleAt = (word: string): string | undefined => {
         const at = row?.text.lastIndexOf(word) ?? -1;
         return row?.spans?.find((span) => span.from <= at && at < span.to)?.role;
       };
       expect(roleAt('Esc')).toBe('strong');
-      expect(roleAt('close')).toBe('dim');
+      expect(roleAt('close')).toBe('body');
       expect(roleAt('·')).toBe('dim');
       expect(roleAt('Doctor')).toBeUndefined();
     }
@@ -676,7 +687,7 @@ describe('the notice in place of a popup covers its rows to the terminal’s edg
       popupNoticeLines('below-floor', { items: [], exit: exitKey.close() }, columns),
     );
     for (const line of lines) expect(displayWidth(line.text)).toBe(columns);
-    expect(lines[0]?.text.trim()).toBe('Terminal too small for this popup — enlarge it to 80×24');
+    expect(lines[0]?.text.trim()).toBe('Enlarge to 80x24');
   });
 });
 

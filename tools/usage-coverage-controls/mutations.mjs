@@ -46,7 +46,7 @@ export const mutations = [
     group: 2,
     path: 'packages/llm/src/stream-grammar.ts',
     files: [llm('usage-observation')],
-    before: `held =\n          chunk.type === 'stop'\n            ? Object.freeze({\n                type: 'stop',\n                stopReason: chunk.stopReason,\n                usage: ownUsageEvidence(chunk.usage),\n              })\n            : Object.freeze({ type: 'error', error: snapshotLlmError(chunk.error) });`,
+    before: `held =\n          chunk.type === 'stop'\n            ? Object.freeze({\n                type: 'stop',\n                stopReason: chunk.stopReason,\n                ...ownRequestEvidenceFields(chunk),\n                usage: ownUsageEvidence(chunk.usage),\n              })\n            : Object.freeze({ type: 'error', error: snapshotLlmError(chunk.error) });`,
     after: 'held = chunk;',
   },
   {
@@ -145,17 +145,16 @@ export const mutations = [
     group: 7,
     path: format,
     files: renders,
-    before: "return notes.length === 0 ? amount : `${amount} known; ${notes.join('; ')}`;",
-    after: 'return amount;',
+    before: 'return notes;',
+    after: 'return [amount];',
   },
   {
     id: 'unconditional-free-zero',
     group: 7,
     path: format,
     files: renders,
-    before:
-      'return microcents === 0 &&\n    coverage !== undefined &&\n    isUsageCoverageComplete(coverage) &&\n    unpricedCalls === 0',
-    after: 'return microcents === 0',
+    before: 'else if (microcents > 0 || notes.length === 0)',
+    after: 'else if (microcents >= 0)',
   },
   {
     id: 'retain-completed-identity',

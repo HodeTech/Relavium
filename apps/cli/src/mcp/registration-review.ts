@@ -1,5 +1,11 @@
+import { MCP_DEADLINES } from '@relavium/mcp';
+import { retireMcpDisplay } from './discovery-cache.js';
 import { soleMcpSecretName } from './secret-reference.js';
-import { McpServerRegistrationSchema, type McpServerRegistration } from '@relavium/shared';
+import {
+  McpServerRegistrationSchema,
+  mcpServerNamespace,
+  type McpServerRegistration,
+} from '@relavium/shared';
 
 import { loadRepositoryConfig, resolveHomeDir } from '../config/load.js';
 import {
@@ -24,11 +30,14 @@ import {
   readMcpRegistrations,
   stdioCredentialNames,
   type McpRegistrationContext,
+  type LocalMcpRegistration,
 } from './registrations.js';
 
 export interface McpRegistrationSelection {
   readonly namespace: string;
   readonly source: string;
+  /** Recheck the original Search handoff before focusing a management page. */
+  readonly isSearchCurrent?: () => boolean;
 }
 
 export type McpRegistrationDraftRequest =
@@ -108,7 +117,15 @@ export function describeMcpRegistrationImpact(
             : 'Other project';
     const impact =
       draft.withdrawsAuto && autoState && autoState !== 'off' ? ' · Auto will stop' : '';
-    return scope + ' attachment: ' + details + impact;
+    return (
+      scope +
+      ' attachment: ' +
+      details +
+      impact +
+      (payload.networkPurpose === 'guided-search'
+        ? ' · Review Search separately. No fallback.'
+        : '')
+    );
   });
   const custody =
     !draft.previous || row.auth === undefined
@@ -153,6 +170,19 @@ export function validMcpRegistrationName(name: string): boolean {
     !isMcpLegacySelection(name) &&
     !containsCredentialText(name)
   );
+}
+
+export function mcpNameIssue(context: McpRegistrationContext, name: string) {
+  try {
+    const namespace = mcpServerNamespace(name);
+    const { entries } = readMcpRegistrationInventory(context);
+    const duplicate = entries.find(
+      (row) => mcpServerNamespace(row.registration.name) === namespace,
+    );
+    return duplicate ? 'Name in use · ' + duplicate.source + '. Choose another name.' : undefined;
+  } catch {
+    return 'Cannot check names. Reload local records.';
+  }
 }
 
 const REVIEW_UNAVAILABLE =
@@ -204,7 +234,13 @@ export function exactMcpRegistrationReview(
     ...environment,
     ...(row.allow_local_endpoint === true ? ['Allow the reviewed local endpoint.'] : []),
     ...(row.connect_timeout_ms === undefined
-      ? []
+      ? [
+          'Default timeout · ' +
+            (row.transport === 'stdio'
+              ? MCP_DEADLINES.stdioConnectMs
+              : MCP_DEADLINES.networkConnectMs) +
+            ' ms',
+        ]
       : ['Connection deadline: ' + row.connect_timeout_ms + ' ms']),
     ...(row.auth !== undefined
       ? ['Authentication: Bearer', 'Secret reference: ' + exactMcpReviewValue(row.auth.secret)]
@@ -247,6 +283,7 @@ export function prepareMcpRegistrationReview(
       throw new ConfigWriteRefusedError();
     const fields = { ...previous.registration };
     delete fields.env;
+    delete fields.auth;
     change = { action: 'add', registration: { ...fields, name: request.name } };
   } else if (request.action === 'add' || request.action === 'edit') {
     const name = request.action === 'add' ? request.name : previous?.registration.name;
@@ -301,10 +338,30 @@ export function prepareMcpRegistrationReview(
   const row = prepared.candidate ?? prepared.previous;
   if (row === undefined) throw new ConfigWriteRefusedError();
   const safe = projectMcpRegistration({ source: 'operator', registration: row });
+  const changeNotes = () => {
+    if (change.action === 'remove')
+      return [
+        'Removes this operator registration. No undo. Running calls may finish. History, credentials and local program approvals remain. Withdraw shared keys separately before removal.',
+      ];
+    if (change.action === 'disable')
+      return [
+        'Disabled names stay reserved. Enabling later requires new access reviews. Running calls may finish.',
+      ];
+    if (change.action === 'add') return ['Save only. No connection or tools will run.'];
+    return [];
+  };
   return {
     namespace: safe.namespace,
     lines: [
       `${request.action} · ${safe.serverId} · operator · ${safe.transport}`,
+      ...(request.action === 'edit' &&
+      previous &&
+      describeMcpConnection(previous.registration) !== describeMcpConnection(row)
+        ? [
+            'Previous destination · ' + describeMcpConnection(previous.registration),
+            'New connection',
+          ]
+        : []),
       ...exactMcpRegistrationReview(row, change.action === 'disable' || change.action === 'remove'),
       ...(request.action === 'copy'
         ? [
@@ -317,7 +374,36 @@ export function prepareMcpRegistrationReview(
         ? ['Saving reserializes the operator TOML and removes its comments.']
         : []),
       ...describeMcpRegistrationImpact(context, prepared, change.action),
+      ...changeNotes(),
     ],
-    publish: (admit?: () => void) => prepared.publish(admit),
+    publish: (admit?: () => void) => publishMcpChange(home, previous, prepared, admit),
   };
+}
+
+/** Registration authority commits first. A display cleanup fault cannot roll it back. */
+export function publishMcpChange(
+  home: string,
+  previous: LocalMcpRegistration | undefined,
+  prepared: PreparedMcpRegistration,
+  admit?: () => void,
+) {
+  const result = prepared.publish(admit);
+  const changed = previous?.source === 'operator' && prepared.changed;
+  return { ...result, ...(changed ? { cleanupPending: !retireMcpDisplay(home, previous) } : {}) };
+}
+
+/** Display cleanup and durable publication are independent outcomes. */
+export function mcpRegistrationNotice(
+  action: McpRegistrationDraftRequest['action'],
+  result: ReturnType<typeof publishMcpChange>,
+) {
+  const removed = action === 'remove';
+  if (result.cleanupPending) {
+    const change = removed ? 'Removed.' : 'Saved.';
+    return result.durability === 'confirmed'
+      ? change + ' Local display cleanup unconfirmed.'
+      : change + ' Disk sync and display cleanup unconfirmed.';
+  }
+  const notice = removed ? 'MCP registration removed.' : 'MCP registration saved.';
+  return result.durability === 'confirmed' ? notice : notice + ' Disk sync unconfirmed.';
 }

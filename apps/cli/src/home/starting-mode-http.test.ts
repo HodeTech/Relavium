@@ -87,6 +87,7 @@ describe('Home HTTP authority across session changes', () => {
       expect(f.fresh[0]?.built.agent.tools ?? []).not.toContain('http_request');
       f.writeDomains('a.example', 'b.example');
       f.command('/clear');
+      await f.confirmDiscard();
       await f.ready(first);
       expect(f.freshOptions[1]?.startingMode?.http).toBe(access);
       expect(access?.domains()).toEqual(['a.example', 'b.example']);
@@ -126,6 +127,7 @@ describe('Home HTTP authority across session changes', () => {
         const restarts = trackRestarts(f.props);
         f.writeDomains('new.example');
         f.command('/clear');
+        await f.confirmDiscard();
         await vi.waitFor(() => expect(f.fresh).toHaveLength(2));
         const late = f.fresh[1]?.built;
         if (!late) throw new Error('missing held replacement');
@@ -139,12 +141,19 @@ describe('Home HTTP authority across session changes', () => {
         expect(f.freshOptions).toHaveLength(2);
         pending.release();
         await vi.waitFor(() => expect(cancel).toHaveBeenCalled());
-        await expectRestartFrame(f.stdout);
+        await expectRestartFrame(f);
         expect(restarts()).toBe(1);
         expect(start).not.toHaveBeenCalled();
         expect(f.publications).toHaveLength(1);
+        if (owned) {
+          f.command('new chat');
+          expect(controller.getSnapshot().input.text).toBe('new chat');
+          expect(controller.getSnapshot().notice).toContain('/doctor');
+          expect(f.freshOptions).toHaveLength(2);
+        }
         f.writeDomains('a.example');
-        f.command('new chat');
+        if (owned) controller.handleKey('', { return: true });
+        else f.command('new chat');
         await f.ready();
         expect(f.freshOptions).toHaveLength(3);
         expect(f.publications).toHaveLength(2);
@@ -171,6 +180,7 @@ describe('Home HTTP authority across session changes', () => {
         f.command('first');
         await f.ready();
         f.command('/clear');
+        await f.confirmDiscard();
         await vi.waitFor(() => expect(f.fresh).toHaveLength(2));
         const controller = f.props.controller;
         controller.handleKey('c', { ctrl: true });
@@ -228,8 +238,10 @@ describe('Home HTTP authority across session changes', () => {
           expect(queueDraft(original.store, 'Save this', [], true)).toBe(true);
           original.store.pauseQueueForStop();
         }
-        if (kind === 'clear') f.command('/clear');
-        else await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
+        if (kind === 'clear') {
+          f.command('/clear');
+          await f.confirmDiscard();
+        } else await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
         await waiting.promise;
         const controller = f.props.controller;
         await vi.waitFor(() => expect(controller.getSnapshot().nativeActionBusy).toBe(false));
@@ -251,7 +263,7 @@ describe('Home HTTP authority across session changes', () => {
         expect(restarts()).toBe(1);
         controller.handleKey('z', {});
         controller.handleKey('', { backspace: true });
-        await expectRestartFrame(f.stdout);
+        await expectRestartFrame(f);
         if (queued) {
           expect(restoreQueuedDraft(original.store)).toMatchObject({ text: 'Save this' });
           expect(original.store.getSnapshot().queue.items).toHaveLength(0);
@@ -346,7 +358,7 @@ describe('Home HTTP authority across session changes', () => {
         await settled.promise;
         await new Promise<void>((resolve) => setImmediate(resolve));
         expect(open).toHaveBeenCalledTimes(opened);
-        await expectRestartFrame(f.stdout);
+        await expectRestartFrame(f);
         expect(restarts()).toBe(1);
         expect(f.store.loadSession(first.sessionId)).toMatchObject({
           status: 'ended',
@@ -494,6 +506,7 @@ describe('Home HTTP authority across session changes', () => {
         const prior = await f.ready();
         const http = f.freshOptions[0]?.startingMode?.http;
         f.command('/clear');
+        await f.confirmDiscard();
         await vi.waitFor(() => expect(f.fresh).toHaveLength(2));
         const late = f.fresh[1]?.built;
         if (!late || !prior.clear) throw new Error('missing held replacement');
@@ -510,10 +523,12 @@ describe('Home HTTP authority across session changes', () => {
         expect(f.publications).toHaveLength(1);
         writeFileSync(f.configPath, 'bad private [');
         f.command('/clear');
+        await f.confirmDiscard();
         expect(await f.ready()).toBe(prior);
         expect(http?.suspended()).toBe(true);
         f.writeDomains('a.example', 'b.example');
         f.command('/clear');
+        await f.confirmDiscard();
         await f.ready(prior);
         expect(http?.suspended()).toBe(false);
         expect(http?.domains()).toEqual(['b.example']);
@@ -537,13 +552,15 @@ describe('Home HTTP authority across session changes', () => {
         if (!inline) notices.notify('Unrelated notice.');
         f.writeDomains('new.example');
         f.command('/clear');
+        await f.confirmDiscard();
         expect(await f.ready()).toBe(first);
         expect(restarts()).toBe(1);
-        if (inline) await expectRestartFrame(f.stdout);
+        if (inline) await expectRestartFrame(f);
         else expect(notices.getSnapshot().queued).toBeGreaterThan(0);
         const boundary = f.stdout.frames.length;
         f.writeDomains();
         f.command('/clear');
+        await f.confirmDiscard();
         await f.ready(first);
         expect(f.freshOptions.at(-1)?.startingMode?.ignoredAddition).toBe(false);
         expect(restarts()).toBe(1);
@@ -587,11 +604,14 @@ describe('Home HTTP authority across session changes', () => {
         }
         if (action === 'switch')
           await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
-        else f.command('/clear');
+        else {
+          f.command('/clear');
+          await f.confirmDiscard();
+        }
         expect(await f.ready()).toBe(prior);
         expect(f.freshOptions[0]?.startingMode?.http?.domains()).toEqual([]);
         expect(restarts()).toBe(1);
-        await expectRestartFrame(f.stdout);
+        await expectRestartFrame(f);
       } finally {
         await f.close();
       }

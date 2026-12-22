@@ -115,6 +115,30 @@ export type {
   MergeStrategy,
 } from './run-plan.js';
 
+export {
+  AdaptiveRun,
+  type AdaptiveAdmission,
+  type AdaptiveAssignment,
+  type AdaptiveAttempt,
+  type AdaptiveDecision,
+  type AdaptiveSettlement,
+} from './engine/adaptive-run.js';
+export type {
+  AdaptiveReply,
+  AdaptiveWorkflowHost,
+  AdaptiveAttemptGuard,
+} from './tools/adaptive-workflow.js';
+// ADR-0241 — opt-in assessment for an admitted job.
+export {
+  defineWorkflowDeliverable,
+  type ExpectedWorkflowDeliverable,
+  type WorkflowAssessment,
+  type WorkflowDeliverable,
+  type WorkflowDelivery,
+  type WorkflowInspection,
+  type WorkflowReviewReport,
+} from './engine/deliverable.js';
+
 // Expression sandbox (1.AB) — the deterministic, resource-capped QuickJS-wasm evaluator for the bare
 // JS condition / transform / merge_fn expressions (ADR-0027; expression-sandbox-spec.md). The 1.P node
 // handlers create one sandbox and call `evaluate`; failures surface as the typed `SandboxError` above.
@@ -263,6 +287,7 @@ export type { RunLoopInvariantCode } from './engine/invariant-error.js';
 // WorkflowEngineDeps.executor (ADR-0038). The correlation-agnostic turn core it wraps stays internal
 // to the package — AgentSession (1.V) imports it intra-package, not from this curated surface.
 export { createAgentNodeExecutor } from './engine/agent-runner.js';
+export type { TurnFailureObservation, TurnFailureObserver } from './engine/turn-failure.js';
 export type { AgentRunnerDeps } from './engine/agent-runner.js';
 // The per-model reasoning-effort gate (ADR-0071 §6). The engine decides WHETHER a tier is sent; the host injects
 // which tiers a model takes and receives the verdict when one is withheld, so it can say so in its own voice.
@@ -391,6 +416,7 @@ export type { SessionHandle, SessionStreamHandleEvent } from './engine/session-h
 // emits a WorkflowDefinition as deterministic, round-trippable YAML; `serializeAgent` is its `.agent.yaml`
 // counterpart (the CLI authoring 2.J `create`/`import`/`export` path); `sessionToWorkflow` maps a persisted
 // session + transcript into a linear-chain scaffold (ADR-0026; agent-session-spec.md §"Export to workflow").
+export { SessionExportOriginError } from './export/session-origin.js';
 export { serializeWorkflow, serializeAgent, sessionToWorkflow } from './export/serializer.js';
 export { readSessionExportMarker } from './export/session-marker.js';
 
@@ -455,6 +481,7 @@ export {
   ToolExecutionError,
   ToolCancelledError,
   ToolCommandStoppedError,
+  ToolChoicePausedError,
   ToolDeniedByUserError,
 } from './tools/errors.js';
 export type {

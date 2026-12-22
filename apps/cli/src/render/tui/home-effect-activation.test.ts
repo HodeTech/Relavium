@@ -151,6 +151,52 @@ describe('Home activation owns disclosure evidence (ADR-0098)', () => {
     },
   );
 
+  it.each(['Ctrl+C', 'Escape', 'type-ahead', 'waiting'])(
+    'stops the first message before disclosure settles (%s)',
+    async (route) => {
+      let acknowledge: () => void = () => undefined;
+      const flushed = new Promise<void>((resolve) => {
+        acknowledge = resolve;
+      });
+      const made = session(undefined, () => flushed);
+      let end = false;
+      const c = controller(() => Promise.resolve({ ...made.built, shouldStop: () => end }));
+      try {
+        submit(c);
+        await flush();
+        expect(c.getSnapshot().submitBusy).toBe(true);
+        if (route === 'type-ahead' || route === 'waiting') c.handlePaste('later');
+        if (route === 'waiting') c.handleKey('', { return: true });
+        if (route === 'Escape') c.handleKey('', { escape: true });
+        else c.handleKey('c', { ctrl: true });
+        acknowledge();
+        await flush();
+        expect(made.processLine).not.toHaveBeenCalled();
+        expect(c.getSnapshot().historyEntries).not.toContain('synthetic prompt');
+        expect(c.getSnapshot().submitBusy).toBe(false);
+        expect(c.getSnapshot().input.text).toBe(
+          route === 'type-ahead' ? 'later' : 'synthetic prompt',
+        );
+        if (route === 'waiting')
+          expect(made.store.getSnapshot().queue).toMatchObject({
+            paused: true,
+            items: [{ text: 'later' }],
+          });
+        expect(rows()).toHaveLength(0);
+        if (route === 'type-ahead') {
+          end = true;
+          c.handleKey('c', { ctrl: true });
+          await vi.waitFor(() => expect(c.getSnapshot().mode).toBe('home'));
+          expect(c.getSnapshot().input.text).toBe('synthetic prompt');
+          expect(c.getSnapshot().historyEntries).not.toContain('synthetic prompt');
+        }
+      } finally {
+        acknowledge();
+        await c.teardownActive();
+      }
+    },
+  );
+
   it.each([false, true])(
     'gates the first message until rendered disclosure settles (exit=%s)',
     async (exit) => {

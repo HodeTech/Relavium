@@ -31,7 +31,7 @@ import type { PopupFrame } from '../../../popups/popup-reducer.js';
 /** The states of the reports the matrix opens. */
 export const REPORT_LANDMARKS = {
   agent: 'Agent · relavium-chat',
-  cost: 'Session cost:',
+  cost: 'Check your provider',
   'cost-held': 'estimated, possibly billed',
   'cost-release': 'This lifts about',
   'cost-done': 'back to the cap.',
@@ -41,7 +41,7 @@ export const REPORT_LANDMARKS = {
   'workflows-empty': 'No workflows or agents found in this project.',
   'workflows-loading': 'Reading the project catalog',
   'workflows-error': 'Could not list the workflows',
-  help: 'Commands',
+  help: 'Keys',
 } as const;
 
 export type ReportState = keyof typeof REPORT_LANDMARKS;

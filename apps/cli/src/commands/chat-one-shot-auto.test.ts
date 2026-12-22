@@ -9,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -110,6 +111,33 @@ function toolResults(request: LlmRequest | undefined): string[] {
 }
 const toolNames = (request: LlmRequest | undefined): string[] =>
   request?.tools?.map((tool) => tool.name) ?? [];
+
+it.each([false, true])(
+  'reports a pre-send budget configuration refusal without suggesting paid work (print, JSON %s)',
+  async (json) => {
+    const child = join(cwd, 'child');
+    mkdirSync(child);
+    symlinkSync(join(cwd, 'unavailable'), join(cwd, '.relavium'), 'junction');
+    const { deps, out, err, requests } = rig([textTurn('not reached')]);
+    await expect(
+      run({}, { ...deps, global: { ...deps.global, cwd: child, json } }),
+    ).rejects.toMatchObject({
+      code: 'config_error',
+      exitCode: EXIT_CODES.invalidInvocation,
+      message:
+        'Cannot verify the token budget. Cannot verify the project configuration directory. No message was sent. Check the chat budget, configuration files and saved usage before retrying.',
+    });
+    expect(requests).toEqual([]);
+    expect(err()).not.toMatch(/settings delegation|check again with .cost|unexpected|charged/iu);
+    if (json) {
+      for (const row of out().trim().split('\n').filter(Boolean))
+        expect(() => {
+          JSON.parse(row);
+        }).not.toThrow();
+      expect(out()).not.toContain('session:turn_started');
+    } else expect(out()).toBe('');
+  },
+);
 
 describe('admission of a one-shot --mode auto run', () => {
   it('without the acceptance on record and without the flag: usage error, before any key, session or model request', async () => {

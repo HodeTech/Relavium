@@ -1,3 +1,4 @@
+import { assignmentSupport, assignmentWords } from './assignment-support.js';
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 import type { ManagerSkippedTool } from '@relavium/mcp';
 import { globalArtifactsNotice } from '../authoring/global-artifacts.js';
@@ -8,15 +9,12 @@ import { loadResolvedConfig } from '../config/load.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import { assembleToolEnv } from '../engine/tool-host/assemble.js';
-import {
-  confinementDetail,
-  type ConfinementAvailability,
-} from '../engine/tool-host/confinement/state.js';
+import type { ConfinementAvailability } from '../engine/tool-host/confinement/state.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import type { McpAttachmentObservation } from '../mcp/attached-client.js';
 import { buildProviderProbe, mcpSessionChecks } from './doctor-deep.js';
-import { okCheck, warnCheck, type DoctorProbes } from './doctor.js';
+import { confinementCheck, okCheck, warnCheck, type DoctorProbes } from './doctor.js';
 import { reviewerDoctorChecks, type ReviewerFacts } from './reviewer-surfaces.js';
 import type { ResolvedInstructionsConfig } from '../config/resolve.js';
 import type { InstructionSession } from './instruction-session.js';
@@ -44,6 +42,9 @@ export interface DoctorHostInputs {
   readonly operatorHomeDir?: string;
   readonly workOwner?: ProviderProbeDeps['workOwner'];
   readonly cwd: string;
+  readonly display?:
+    | Pick<import('../render/surface-display.js').SurfaceDisplay, 'snapshot'>
+    | undefined;
   readonly confinement?: ConfinementAvailability | undefined;
   readonly configPath?: string;
   /** A live chat supplies its pinned invocation reader so every observation can revoke startup auto. */
@@ -59,6 +60,7 @@ export interface DoctorHostInputs {
   readonly resolver: ProviderResolver;
   /** The bound agent's declared `mcp_servers` — the `--deep` MCP tier REPORTS these (all connected in a live
    *  session), never connects them. Empty (default) ⇒ "none configured". */
+  readonly wiredTools?: () => readonly string[];
   readonly agentMcpServers?: readonly McpServerRef[];
   /** The tools the MCP manager dropped at discovery (`built.mcpSkipped`) — surfaced as warnings. */
   readonly mcpSkipped?: readonly ManagerSkippedTool[];
@@ -78,7 +80,42 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
   const confinement = inputs.confinement;
   const reviewer = inputs.reviewer;
   const deployment = inputs.modelDeployment;
+  const display = inputs.display;
+  const wiredTools = inputs.wiredTools;
   return {
+    ...(wiredTools && inputs.noticeSurface === 'tui'
+      ? {
+          assignments: () =>
+            okCheck(
+              'assignments',
+              'assignment wiring',
+              assignmentWords(assignmentSupport(wiredTools())) +
+                ' Check /agent for the current mode.',
+            ),
+        }
+      : {}),
+    ...(display && inputs.noticeSurface === 'tui'
+      ? {
+          renderer: () => {
+            const current = display.snapshot();
+            const screen = current.mode === 'inline' ? 'Inline' : 'Full screen';
+            const motion =
+              current.mode === 'inline' || current.reduceMotion
+                ? 'still progress'
+                : 'animated progress';
+            return okCheck(
+              'renderer',
+              'terminal',
+              screen +
+                ', ' +
+                current.palette +
+                ', ' +
+                motion +
+                '. Use --no-alt-screen for native scrollback and screen readers.',
+            );
+          },
+        }
+      : {}),
     ...(deployment === undefined
       ? {}
       : {
@@ -124,23 +161,18 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
     ...(confinement === undefined
       ? {}
       : {
+          ...(inputs.noticeSurface === 'tui' ? { interactiveConfinement: confinement } : {}),
           confinement: async (deep: boolean) => {
             const started = performance.now();
             const state =
               deep && confinement.refresh !== undefined
                 ? await confinement.refresh()
                 : (confinement.peek() ?? (await confinement.detect()));
-            const check =
-              state.kind === 'unavailable' &&
-              state.reason !== 'windows-platform' &&
-              state.reason !== 'platform'
-                ? warnCheck
-                : okCheck;
             const elapsed =
               deep && confinement.refresh !== undefined && state.kind === 'active'
                 ? ` · probe ${Math.round(performance.now() - started)} ms`
                 : '';
-            return check('confinement', 'Confinement', confinementDetail(state) + elapsed);
+            return confinementCheck(state, elapsed);
           },
         }),
     // The invocation's own operator home when it was handed one (a test, an embedding), never `os.homedir()` behind its back.

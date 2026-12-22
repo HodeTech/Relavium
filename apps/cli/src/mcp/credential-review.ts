@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 import { ConfigWriteRefusedError } from '../config/write.js';
 import { KeychainUnavailableError } from '../secrets/keychain.js';
@@ -122,7 +123,10 @@ export function prepareMcpCredentialReview(
                   undefined,
                   continuationPath === undefined ? {} : { continuationPath },
                 );
-          if (result?.cleanupPending === true) return 'cleanup_pending';
+          if (result?.cleanupPending === true) {
+            incident('cleanup_pending');
+            return 'cleanup_pending';
+          }
         } else if (stdio !== undefined) {
           const current = findMcpSelection(context, selection);
           if (current === undefined || !stdioCredentialNames(current.registration).includes(name))

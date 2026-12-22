@@ -25,10 +25,13 @@
  *   full scrub), as the doctor does: this module cannot tell a product sentence from a name inside it.
  */
 
+import { hardWrap } from '../render/tui/question-card.js';
 import {
   exitKey,
   inertLegendText,
   keyHint,
+  legendSeparator,
+  legendItems,
   waitMark,
   type LegendExit,
   type LegendItem,
@@ -36,7 +39,8 @@ import {
 } from '../render/tui/legend.js';
 import { nativeLeave, type NativePromptSnapshot } from '../render/tui/native-prompt-channel.js';
 import { sanitizeInline } from '../render/sanitize.js';
-import { glyph } from '../render/tui/glyphs.js';
+import { fieldLine } from '../render/tui/field-line.js';
+import { glyph, plainFormInForce } from '../render/tui/glyphs.js';
 import { clipLine, titleRule, type SheetLine } from '../render/tui/sheet-frame.js';
 import { displayWidth, fitColumns } from '../render/tui/viewport.js';
 import { fittedLegendItems, popupNoticeLegend, popupText, wrapRows } from './frame-model.js';
@@ -87,28 +91,35 @@ export function withLiveBullets(row: string, live: NativePromptSnapshot): string
 const CHORD_ALLOW_KEY = 'Ctrl+Y';
 
 /** What the picker says while its page loads (static, as every popup's loading state). */
-export const NATIVE_PICKER_LOADING = 'Loading sessions…';
+export function pickerLoadingText(snapshot: NativePromptSnapshot, plain: boolean): string {
+  return (
+    (snapshot.picker?.purpose === 'choose' ? 'Loading options' : 'Loading sessions') +
+    (plain ? '...' : '…')
+  );
+}
 /** What the picker says when its page has no row for what is typed, or in any directory. */
-export const NATIVE_PICKER_EMPTY = 'No matching sessions';
-/**
- * What the picker says when THIS directory has no session and nothing is typed: there is nothing to match, so it says where the others are
- * (`Tab` flips to all directories; MVP-11 unit 6 round 2, OB-7: `No matching sessions` read as a filter that matched nothing).
- */
-export const NATIVE_PICKER_NONE_HERE = keyHint([
-  { text: 'No sessions in this directory' },
-  { keys: 'Tab', verb: 'shows all' },
-]);
+export const NATIVE_PICKER_EMPTY = 'No matching chats';
+/** Describe an empty scope and the search action without assuming there are chats elsewhere. */
+const NONE_HERE: readonly LegendItem[] = [
+  { text: 'No saved chats in this folder' },
+  { keys: 'Tab', verb: 'searches all folders' },
+];
 
-/** What the picker's page says when it has no row: {@link NATIVE_PICKER_NONE_HERE} in this directory with nothing typed, else {@link NATIVE_PICKER_EMPTY}. */
-export function pickerEmptyText(snapshot: NativePromptSnapshot): string {
+/** What the picker's page says when it has no row: {@link NONE_HERE} in this folder with nothing typed, else {@link NATIVE_PICKER_EMPTY}. */
+export function pickerEmptyText(snapshot: NativePromptSnapshot, plain = false): string {
   if (snapshot.picker?.purpose === 'choose') return 'No matches';
   const here = snapshot.picker?.allDirectories !== true && snapshot.display === '';
-  return here ? NATIVE_PICKER_NONE_HERE : NATIVE_PICKER_EMPTY;
+  if (here) return keyHint(NONE_HERE, plain);
+  return snapshot.display === '' ? 'No saved chats' : NATIVE_PICKER_EMPTY;
 }
 
 /** Whether `Enter` resumes a session now: there is a row, and the page is not being read (the picker ignores `Enter` while it loads). */
 function pickerCanResume(snapshot: NativePromptSnapshot): boolean {
-  return snapshot.options.length > 0 && snapshot.picker?.loading !== true;
+  return (
+    snapshot.options[snapshot.selected] !== undefined &&
+    snapshot.picker?.loading !== true &&
+    !snapshot.options[snapshot.selected]?.otherFolder
+  );
 }
 
 /** The page a framed prompt's body is drawn on: its rows, the rows a list may use of them (ten inline), and the columns of each row. */
@@ -164,10 +175,20 @@ function aboveRows(snapshot: NativePromptSnapshot, width: number): SheetLine[] {
     ...wrapped('text', scrub(snapshot.note), width),
     ...messageRows(snapshot, scrub(snapshot.message), width),
   ];
+  if (snapshot.kind === 'text' && snapshot.titleSuggestion)
+    rows.push(
+      ...wrapped(
+        'text',
+        keyHint([{ keys: 'Ctrl+G', verb: 'Suggest from recent messages' }], plainFormInForce()),
+        width,
+      ),
+    );
   if (snapshot.kind === 'chord' || snapshot.kind === 'select')
     for (const detail of snapshot.details)
       rows.push(
-        ...wrapRows(scrub(detail), width).map((text): SheetLine => ({ kind: 'row', text })),
+        ...(snapshot.chatNameField ? hardWrap : wrapRows)(scrub(detail), width).map(
+          (text): SheetLine => ({ kind: 'row', text }),
+        ),
       );
   return rows;
 }
@@ -337,6 +358,8 @@ function selectLayout(
 ): NativeBodyLayout {
   const width = geometry.innerWidth;
   const above = aboveRows(snapshot, width);
+  if (snapshot.chatNameField && above.some((line) => displayWidth(line.text) > width))
+    return OFF_PAGE;
   const below = errorRows(snapshot, width);
   const options = snapshot.options.map((_, index) => selectOptionRows(snapshot, index, width));
   const budget = Math.min(geometry.listRows, geometry.bodyRows - above.length - below.length);
@@ -371,8 +394,9 @@ function fieldRow(prefix: string, typed: string, width: number): string {
   const text = sanitizeInline(typed);
   const all = `${prefix}${text}`;
   if (displayWidth(all) <= width) return all;
-  const room = Math.max(0, width - displayWidth(prefix) - 1);
-  return clipLine(`${prefix}…${fitColumns(text, room, 'end')}`, width);
+  const cut = plainFormInForce() ? '...' : '…';
+  const room = Math.max(0, width - displayWidth(prefix) - cut.length);
+  return clipLine(`${prefix}${cut}${fitColumns(text, room, 'end')}`, width);
 }
 
 /** A text or a masked field: its rows above, the field (the channel's display: bullets for a secret, never the secret), its error. */
@@ -383,11 +407,7 @@ function fieldLayout(
   const width = geometry.innerWidth;
   const above = aboveRows(snapshot, width);
   const layout = whole(
-    [
-      ...above,
-      { kind: 'row', text: fieldRow('> ', snapshot.display, width) },
-      ...errorRows(snapshot, width),
-    ],
+    [...above, fieldLine(snapshot, width), ...errorRows(snapshot, width)],
     geometry,
   );
   return snapshot.kind === 'password' && layout.fits
@@ -409,7 +429,12 @@ function chordLayout(
   snapshot: NativePromptSnapshot,
   geometry: NativeBodyGeometry,
 ): NativeBodyLayout {
-  const layout = whole(aboveRows(snapshot, geometry.innerWidth), geometry);
+  const rows = aboveRows(snapshot, geometry.innerWidth);
+  // A single grapheme can be wider than the body. Hard wrapping preserves
+  // it intact, but the final frame would replace it with an ellipsis.
+  if (snapshot.chatNameField && rows.some((line) => displayWidth(line.text) > geometry.innerWidth))
+    return OFF_PAGE;
+  const layout = whole(rows, geometry);
   return layout.fits && chordAnswerNamed(snapshot, geometry.innerWidth) ? layout : OFF_PAGE;
 }
 
@@ -429,13 +454,40 @@ function pickerStateRows(snapshot: NativePromptSnapshot, width: number): SheetLi
     return [
       {
         kind: 'message',
-        text: snapshot.picker.purpose === 'choose' ? 'Loading options…' : NATIVE_PICKER_LOADING,
+        text: pickerLoadingText(snapshot, plainFormInForce()),
       },
     ];
   }
   if (snapshot.error !== '') return errorRows(snapshot, width);
-  if (snapshot.options.length === 0) return [{ kind: 'text', text: pickerEmptyText(snapshot) }];
+  if (snapshot.options.length === 0)
+    return [{ kind: 'text', text: pickerEmptyText(snapshot, plainFormInForce()) }];
   return [];
+}
+
+/** Page directions describe storage cursors. The list window has its own overflow markers. */
+export function pickerPageText(snapshot: NativePromptSnapshot, plain = false): string {
+  const state = snapshot.picker;
+  const page = 'Page ' + String(state?.page ?? 1);
+  if (state?.purpose === 'choose') return page;
+  const parts = [state?.allDirectories ? 'All folders' : 'This folder', page];
+  if (state && !state.loading && !snapshot.error && snapshot.options.length) {
+    if (state.hasPrevious) parts.push('Newer above');
+    parts.push(state.hasNext ? 'More below' : 'End of results');
+  }
+  return parts.join(legendSeparator(plain));
+}
+
+/** The host chooses the separator at draw time in both layouts. */
+export function nativePromptNote(snapshot: NativePromptSnapshot, plain: boolean): string {
+  return snapshot.kind === 'picker' && snapshot.picker?.showActions && !snapshot.note
+    ? legendItems(
+        [
+          { keys: 'Ctrl+X', verb: 'Actions' },
+          { keys: 'Ctrl+R', verb: 'Rename' },
+        ],
+        plain,
+      ).text
+    : snapshot.note;
 }
 
 /** The picker: its question, its scope and page, its filter line, its state, and its rows in a window. */
@@ -444,11 +496,10 @@ function pickerLayout(
   geometry: NativeBodyGeometry,
 ): NativeBodyLayout {
   const width = geometry.innerWidth;
-  const page = `Page ${String(snapshot.picker?.page ?? 1)}`;
-  const scope = snapshot.picker?.allDirectories === true ? 'All directories' : 'This directory';
   const head: SheetLine[] = [
+    ...wrapped('text', popupText(nativePromptNote(snapshot, plainFormInForce())), width),
     ...wrapped('message', popupText(snapshot.message), width),
-    { kind: 'text', text: snapshot.picker?.purpose === 'choose' ? page : `${scope} · ${page}` },
+    ...wrapped('text', pickerPageText(snapshot, plainFormInForce()), width),
     { kind: 'row', text: pickerFilterRow(snapshot, width) },
     ...pickerStateRows(snapshot, width),
   ];
@@ -586,11 +637,11 @@ export function nextPin(
   return { flow, cols: size.cols, rows: size.rows, bodyRows: box.bodyRows, top: box.top };
 }
 
-/** `Tab` flips the picker between this directory and all of them, and the legend says which one it goes to. */
+/** `Tab` flips the picker between this folder and all of them, and the legend says which one it goes to. */
 function scopeKey(snapshot: NativePromptSnapshot): LegendKey {
   return {
     keys: 'Tab',
-    verb: snapshot.picker?.allDirectories === true ? 'this directory' : 'all directories',
+    verb: snapshot.picker?.allDirectories === true ? 'this folder' : 'all folders',
   };
 }
 
@@ -599,14 +650,17 @@ function scopeKey(snapshot: NativePromptSnapshot): LegendKey {
  * prompt's own ({@link nativeLeave}). The card's one-line legend (`native-prompt-view.tsx` `pickerLegend`) is this, joined. A page with no
  * row (its rows known) names no `Enter resume`: nothing there can be resumed.
  */
-export function pickerLegendParts(snapshot: NativePromptSnapshot): {
+export function pickerLegendParts(
+  snapshot: NativePromptSnapshot,
+  locked = false,
+): {
   readonly items: readonly LegendItem[];
   readonly exit: LegendExit;
 } {
   const { before, exit } = nativeLeave(snapshot.escape === 'back');
   const choose = snapshot.picker?.purpose === 'choose';
   const resume: readonly LegendItem[] = pickerCanResume(snapshot)
-    ? [{ keys: 'Enter', verb: choose ? 'choose' : 'resume' }]
+    ? [{ keys: 'Enter', verb: choose ? 'choose' : 'resume', ...waitMark(locked && !choose) }]
     : [];
   if (snapshot.error === '')
     return {
@@ -620,7 +674,7 @@ export function pickerLegendParts(snapshot: NativePromptSnapshot): {
     };
   const next: LegendItem =
     snapshot.picker?.retryable === true
-      ? { keys: 'Enter', verb: 'retry' }
+      ? { keys: 'Enter', verb: 'retry', ...waitMark(locked && !choose) }
       : { text: 'Edit filter' };
   return { items: [next, ...before], exit };
 }
@@ -667,7 +721,14 @@ export function nativeLegendParts(
     case 'text':
     case 'password': {
       const { before, exit } = nativeLeave(back);
-      return { items: [{ keys: 'Enter', verb: enterVerbOf(snapshot) }, ...before], exit };
+      if (!snapshot.chatNameField)
+        return { items: [{ keys: 'Enter', verb: enterVerbOf(snapshot) }, ...before], exit };
+      const namingActions = (): LegendItem[] => [
+        { keys: 'Tab', verb: snapshot.titleSuggestion ? 'review' : 'select save action' },
+        ...(snapshot.titleSuggestion ? [{ keys: 'Ctrl+G', verb: 'suggest' }] : []),
+        ...before,
+      ];
+      return { items: namingActions(), exit };
     }
     case 'chord': {
       // The answers, named on the legend row: the affirmative first (it is kept longest), then the refusal, then the way back (which refuses).
@@ -685,7 +746,7 @@ export function nativeLegendParts(
       };
     }
     case 'picker':
-      return pickerLegendParts(snapshot);
+      return pickerLegendParts(snapshot, locked);
     case 'busy':
     case 'idle': {
       // A wait that steps back (the key check) leaves the flow on `Ctrl+C`, which closes it as on every other step: "cancels it" would name
@@ -718,10 +779,20 @@ function legendPriority(items: readonly LegendItem[]): readonly number[] | undef
 function withEscapeVerb(
   items: readonly LegendItem[],
   snapshot: NativePromptSnapshot,
+  locked: boolean,
 ): readonly LegendItem[] {
   const verb = snapshot.popup?.escapeVerb;
   if (verb === undefined || verb === '') return items;
-  return items.map((item) => ('keys' in item && item.keys === 'Esc' ? { ...item, verb } : item));
+  // A guarded option already uses the channel lock for its own Enter.
+  // On the provider list the lock belongs to a held Esc instead.
+  const waiting =
+    locked &&
+    snapshot.popup?.origin === 'first-run' &&
+    snapshot.kind !== 'chord' &&
+    !snapshot.options.some((option) => option.guarded);
+  return items.map((item) =>
+    'keys' in item && item.keys === 'Esc' ? { ...item, verb, ...waitMark(waiting) } : item,
+  );
 }
 
 /**
@@ -754,7 +825,7 @@ export function nativePopupLegend(
     return { items: [], exit: exitKey.close(['Enter', 'Esc'], 'close') };
   const parts = nativeLegendParts(snapshot, windowed, 'popup', locked);
   const { exit } = parts;
-  const items = withEscapeVerb(parts.items, snapshot);
+  const items = withEscapeVerb(parts.items, snapshot, locked);
   const label = snapshot.popup?.exitLabel ?? '';
   const named = exit.class === 'close' && label !== '' ? exitKey.close(exit.keys, label) : exit;
   const priority = legendPriority(items);

@@ -382,7 +382,7 @@ describe('an unconfirmed withdrawal through the real `/settings` list', () => {
     expect(displayWidth(said ?? '')).toBeLessThanOrEqual(POPUP_NOTICE_MAX_COLUMNS);
     // The popup closed over the list, which read its rows again: the row says what stands now.
     expect(depth(t)).toBe(1);
-    expect(t.rows().all).toContain('auto mode risks not accepted');
+    expect(t.rows().all).toContain('Auto mode risks not accepted');
     expect(t.afterWithdrawn).toHaveBeenCalledTimes(1);
   });
 

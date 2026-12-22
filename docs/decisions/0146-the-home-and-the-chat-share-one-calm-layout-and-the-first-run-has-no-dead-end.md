@@ -132,3 +132,11 @@ The header's "a popup over the Home that is in the first frame", the Decision's 
 > Amended 2026-11-29 (the mode copy review): the idle hint of §4 also lists the key that changes the chat mode, `Shift+Tab mode`, between the palette and the key that leaves (`[/] commands · Shift+Tab mode · [Ctrl+C] end (twice)`, or `… back to Home (twice)` in a chat the Home opened); with a draft or armed it is unchanged. The one-time first-chat hint is three lines (how Relavium asks and how a card is answered, how the mode changes, where the startup default is set) in place of its one sentence, as [chat-session.md](../reference/cli/chat-session.md#mvp-3-interaction-contract) and the glossary's *Chat mode* and *Approval card* say. Nothing else in §4 changes.
 
 > Amended 2026-12-14 by [ADR-0220](0220-use-shared-terminal-roles-and-a-readable-content-grid.md). Use the shared reading grid, first-line emphasis and the revised first-run layout in MVP-12. The change is planned, pending implementation.
+
+> Amended 2026-12-18 for the [ADR-0221](0221-protect-unsent-work-and-keep-decisions-in-context.md)
+> first-run flow. Section 6 keeps **Use it** first. The
+> [implemented consent](../../apps/cli/src/home/provider-setup-steps.ts)
+> places initial focus on **Not now**. Retain this default with the
+> existing quiet interval and input guard when offering the
+> [first-run choices](../roadmap/phases/mvp-12/entry-and-discovery.md#51-a-first-useful-minute).
+> Saving a provider choice requires moving to the affirmative row.

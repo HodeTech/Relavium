@@ -27,12 +27,8 @@ import {
   mountStandaloneChat,
   type ChatMount,
 } from '../render/tui/surface-matrix/chat-host.js';
-import {
-  KEYS,
-  mountHome,
-  type HomeMount,
-  type HomeSetup,
-} from '../render/tui/surface-matrix/home-host.js';
+import { KEYS, mountHome, type HomeMount } from '../render/tui/surface-matrix/home-host.js';
+import { liveTerminal } from '../render/tui/surface-matrix/live-terminal.js';
 import { testReportPopup } from '../render/tui/surface-matrix/popup-fixture.js';
 import type { Variant } from '../render/tui/surface-matrix/variants.js';
 import type { PopupSpec } from './popup-reducer.js';
@@ -68,27 +64,6 @@ function listAndLine(origin: 'home' | 'chat'): PopupSpec {
         chord: { verb: 'send' },
       },
     ],
-  };
-}
-
-/** A terminal whose size the Home reads and whose resize it hears, so a Home-mounted test really resizes (the matrix's own are inert). */
-function liveTerminal(cols: number, rows: number) {
-  let size = { cols, rows };
-  const listeners = new Set<() => void>();
-  const setup: Pick<HomeSetup, 'getSize' | 'subscribeResize'> = {
-    getSize: () => size,
-    subscribeResize: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  };
-  return {
-    setup,
-    resize: (m: Mount, next: { cols: number; rows: number }): void => {
-      size = next;
-      m.resize(next.cols, next.rows);
-      for (const listener of [...listeners]) listener();
-    },
   };
 }
 
@@ -269,7 +244,7 @@ describe('a Home that starts below the floor tells its popup host so on mount (s
       try {
         await m.settle();
         expect(m.popups.openForUser(testReportPopup('home')).opened).toBe(true);
-        await m.until(() => m.text().includes('Terminal too small for this popup'));
+        await m.until(() => m.text().includes('Enlarge to 80x24'));
         m.notifications.notify('QXF a notification');
         await m.settle();
         expect(m.notifications.getSnapshot().held).toBe(true);

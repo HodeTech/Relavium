@@ -46,6 +46,7 @@ import {
   type HistoryPort,
 } from './tab-host-history.js';
 import type { DefinedPort } from '../../history/defined-model.js';
+import { withGlyphForm } from './glyphs.js';
 import { displayWidth } from './viewport.js';
 
 const ENTER: ChatKey = { return: true };
@@ -483,6 +484,23 @@ describe('the legend keeps `Enter open` beside `[r] run again`, and gives up the
     }
   }
 
+  for (const one of cases) {
+    it(`${one.name} keeps the plain primary action and the final exit at every width`, () => {
+      const r = rig();
+      r.onDetail({ kind: 'ready', detail: one.detail() });
+      for (const columns of [80, 82, 87, 99, 100, 120, 200]) {
+        const text = withGlyphForm(
+          true,
+          () => tabHostLines(r.state, { columns, terminalRows: 24 }).at(-1)?.text ?? '',
+        );
+        expect(text).toMatch(/^Tab next \| .*Enter open .*\| Esc back$/u);
+        expect(text.includes('[r] run again')).toBe(one.legend.includes('[r] run again'));
+        expect(text).not.toMatch(/[↑↓←→·…]|\.\.\./u);
+        expect(displayWidth(text)).toBeLessThanOrEqual(usableColumns(columns));
+      }
+    });
+  }
+
   it('measures what the comment says: 89 columns with every item, 76 without the scroll, 70 without `[n]`, 73 where `r` is not offered', () => {
     expect(FLOOR).toBe(78);
     const widths = [FAILED_OFFERED, COMPLETED_OFFERED, WHOLE].map((text) => displayWidth(text));
@@ -519,7 +537,8 @@ describe('the legend keeps `Enter open` beside `[r] run again`, and gives up the
     const r = rig();
     r.onDetail();
     r.openNodePage();
-    expect(r.state.history?.detail?.node).toBeDefined();
+    expect(r.state.history?.detail?.node?.row.nodeId).toBe('build');
+    expect(r.text()).toContain('build');
   });
 
   it('the line under the legend is the hint where `r` is offered, and a message a key leaves takes its row only until the next key', () => {

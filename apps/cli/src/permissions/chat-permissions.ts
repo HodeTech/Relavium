@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import { scrubbedCommandDisplay } from '@relavium/core';
 import { scrubSecrets } from '@relavium/llm/scrub-secrets';
 import type { ApprovalDecisionRecord } from '@relavium/shared';
@@ -20,6 +21,7 @@ import { cardScopePhrase } from '../render/tui/tool-review-card.js';
 
 /** What the popup needs of the session's approvals: list them and take one back by its exact argv (the key the cache uses). */
 export interface SessionCommandApprovals {
+  readonly approvalStamp?: (key: string | readonly string[] | undefined) => object | undefined;
   readonly commandApprovals: () => readonly SessionCommandApproval[];
   readonly forgetCommandApproval: (argv: readonly string[]) => SessionCommandApproval | undefined;
   readonly verifyKind?: () => 'live' | 'paused' | 'none';
@@ -124,6 +126,7 @@ export interface PermissionsSnapshot {
   /** The reviewer's state, while it is `shadow` or `on`: absent while it is `off`, so the popup says nothing of it. */
   readonly reviewer?: ReviewerFacts;
   readonly decisions?: {
+    readonly unavailable?: true;
     readonly rows: readonly ApprovalDecisionRecord[];
     readonly total: number;
     readonly dropped: number;
@@ -170,6 +173,21 @@ export function readPermissions(deps: PermissionsDeps): PermissionsSnapshot {
   const verify = deps.session?.verifyKind?.();
   const tools = deps.session?.alwaysTools?.();
   const reviewer = deps.reviewer?.();
+  const decisions = (() => {
+    const unavailable = { unavailable: true as const, rows: [], total: 0, dropped: 0 };
+    try {
+      const recent = deps.decisions?.recent();
+      if (recent?.unavailable) {
+        incident('approvals_unreadable');
+        return unavailable;
+      }
+      return recent ? { ...recent, dropped: deps.decisions?.dropped ?? 0 } : undefined;
+    } catch (cause) {
+      classified('approvals_unreadable', cause);
+      // Decision history and in-memory authority have independent lifetimes.
+      return unavailable;
+    }
+  })();
   return {
     session,
     ...(reviewer === undefined ? {} : { reviewer }),
@@ -192,14 +210,7 @@ export function readPermissions(deps: PermissionsDeps): PermissionsSnapshot {
             text: `${toolId} · ${cardScopePhrase(toolId)}`,
           })),
         }),
-    ...(deps.decisions === undefined
-      ? {}
-      : {
-          decisions: {
-            ...deps.decisions.recent(),
-            dropped: deps.decisions.dropped,
-          },
-        }),
+    ...(decisions ? { decisions } : {}),
   };
 }
 
@@ -217,7 +228,8 @@ function readAllowlist(read: () => RepoAllowlistSource): RepoAllowlist {
         Math.max(0, commands.length - MAX_ALLOWLIST_ENTRIES) +
         Math.max(0, globs.length - MAX_ALLOWLIST_ENTRIES),
     };
-  } catch {
+  } catch (cause) {
+    classified('configuration_invalid', cause);
     return { ok: false, text: ALLOWLIST_UNREADABLE };
   }
 }
@@ -238,10 +250,18 @@ export function createPermissionsPort(
   surface: 'chat' | 'project',
 ): PermissionsPort {
   let dropNoticeShown = false;
+  const stamps = new WeakMap<object, object>();
+  const remember = (row: object, key?: string | readonly string[]) => {
+    const stamp = deps.session?.approvalStamp?.(key);
+    if (stamp) stamps.set(row, stamp);
+  };
   return {
     surface,
     load: () => {
       const snapshot = readPermissions(deps);
+      for (const row of snapshot.session ?? []) remember(row, row.argv);
+      if (snapshot.kindGrant) remember(snapshot.kindGrant);
+      for (const row of snapshot.toolGrants ?? []) remember(row, row.toolId);
       if (snapshot.decisions === undefined || snapshot.decisions.dropped === 0) return snapshot;
       if (!dropNoticeShown) {
         dropNoticeShown = true;
@@ -250,6 +270,14 @@ export function createPermissionsPort(
       return { ...snapshot, decisions: { ...snapshot.decisions, dropped: 0 } };
     },
     withdraw: (entry) => {
+      const approvedCommand = () => {
+        if (entry.kind === 'session') return entry.row.argv;
+        if (entry.kind === 'tool') return entry.row.toolId;
+        return undefined;
+      };
+      const current = deps.session?.approvalStamp?.(approvedCommand());
+      if (current && stamps.get(entry.row) !== current)
+        return { tone: 'failed', text: 'Approval changed. Review it again.' };
       switch (entry.kind) {
         case 'session':
           return withdrawSessionApproval(entry.row, deps);

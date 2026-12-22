@@ -2,15 +2,19 @@ import { isSlashCommandLine } from '../../commands/slash-line.js';
 import type { HomeSnapshot } from '../../home/home-store.js';
 import type { EditorState } from './chat-input.js';
 import type { ParkedRunKind } from './home-attention.js';
+import { plainFormInForce } from './glyphs.js';
 import { frameRows } from './home-layout.js';
 import { workListFloor } from './home-work-budget.js';
 import { PROMPT_WINDOW_MIN_ROWS } from './prompt-window.js';
+import { noticeWithExit } from './legend-row.js';
 import { clipLine } from './sheet-frame.js';
 import {
   exitKey,
   keyHint,
   legend,
-  LEGEND_SEPARATOR,
+  legendSeparator,
+  legendSpans,
+  type LegendRender,
   type LegendExit,
   type LegendItem,
   type LegendKey,
@@ -305,7 +309,7 @@ function fitInOrder(
     .filter((entry): entry is { index: number; priority: number } => entry.priority !== 'required')
     .sort((a, b) => a.priority - b.priority || b.index - a.index);
   for (const drop of order) {
-    if (width(legend(build(), exit)) <= columns) break;
+    if (width(legend(build(), exit, plainFormInForce())) <= columns) break;
     kept.delete(drop.index);
   }
   return build();
@@ -316,6 +320,7 @@ function fitInOrder(
  * stay with it), where that part is, and its tone: `danger` (red) for an item whose deadline has passed, else the warning colour.
  */
 export interface HintRow {
+  readonly spans?: LegendRender['spans'];
   readonly text: string;
   readonly warn?:
     | { readonly from: number; readonly to: number; readonly tone?: 'warn' | 'danger' | undefined }
@@ -332,22 +337,44 @@ function hintRow(
   warnItems: readonly LegendItem[],
   tone?: 'warn' | 'danger',
 ): HintRow {
-  const text = legend(items, exit);
+  const text = legend(items, exit, plainFormInForce());
+  const spans = legendSpans(items, exit, plainFormInForce());
   const at = items.findIndex((item) => warnItems.includes(item));
-  if (at < 0) return { text };
+  if (at < 0) return { text, spans };
   let last = at;
   const warned = (index: number): boolean => {
     const item = items[index];
     return item !== undefined && warnItems.includes(item);
   };
   while (warned(last + 1)) last += 1;
-  const from = at === 0 ? 0 : keyHint(items.slice(0, at)).length + LEGEND_SEPARATOR.length;
-  const to = from + keyHint(items.slice(at, last + 1)).length;
-  return { text, warn: tone === 'danger' ? { from, to, tone } : { from, to } };
+  const from =
+    at === 0
+      ? 0
+      : keyHint(items.slice(0, at), plainFormInForce()).length +
+        legendSeparator(plainFormInForce()).length;
+  const to = from + keyHint(items.slice(at, last + 1), plainFormInForce()).length;
+  return {
+    text,
+    spans: spans.map((span) =>
+      span.from >= from && span.to <= to && span.role !== 'dim'
+        ? { ...span, role: tone ?? 'warn' }
+        : span,
+    ),
+    warn: tone === 'danger' ? { from, to, tone } : { from, to },
+  };
 }
 
 /** `Ctrl+C` twice leaves the Home (ADR-0115): the key that leaves the landing, last in every state of its hint. */
 export const EXIT_TWICE = exitKey.leave('exit (twice)', 'Ctrl+C');
+const REVIEW_DRAFT = exitKey.close('Ctrl+C', 'review draft');
+const REVIEW_EXIT = exitKey.close('Ctrl+C', 'review exit');
+function landingInterrupt(state: LandingHintState) {
+  if (state.draft.text || state.hasAttachments) return REVIEW_DRAFT;
+  if (state.recovery) return REVIEW_EXIT;
+  if (state.runCanBeShown || state.counts.attention + state.counts.runs + state.counts.sessions > 0)
+    return EXIT_TWICE;
+  return exitKey.leave('exit', 'Ctrl+D');
+}
 /** The same key once it is armed: the second press leaves. */
 export const EXIT_AGAIN = exitKey.leave('exit (again)', 'Ctrl+C');
 /** `Esc` on the work page goes back up to the landing: one step back, nothing changes (the draft stays). */
@@ -358,13 +385,16 @@ const BACK_TO_START = exitKey.step('Esc', 'start page');
  * chooses (a directory opens, a file is added to the draft), `Esc` closes the picker and the `@` comes back into the draft. It takes the hint's
  * place for as long as the picker is open: no other key of the page answers then.
  */
-export const MENTION_HINT = legend(
-  [
-    { keys: '↑/↓', verb: 'select' },
-    { keys: 'Enter', verb: 'choose' },
-  ],
-  exitKey.close(),
-);
+export const mentionHint = (plain: boolean) =>
+  legend(
+    [
+      { keys: '↑/↓', verb: 'select' },
+      { keys: 'Enter', verb: 'choose' },
+    ],
+    exitKey.close(),
+    plain,
+  );
+export const MENTION_HINT = mentionHint(false);
 
 /** The fewest rows the picker's list keeps on either page: a marker, the highlighted row and the other marker. */
 export const MENTION_MIN_ROWS = 3;
@@ -383,17 +413,12 @@ export function mentionListRows(rows: number, windowRows: number): number {
 
 /** The palette's own key, written first wherever the prompt is empty. */
 const SLASH_COMMANDS: LegendKey = { keys: '/', verb: 'commands' };
-/** The way to start a chat that is always there on a landing with nothing to continue. */
-const TYPE_A_MESSAGE: LegendItem = { text: 'type a message to chat' };
 /** `Tab` fills the landing prompt's example in (ADR-0146 §1): named only where the example is on screen, an empty prompt on the landing. */
 const TAB_FILLS_EXAMPLE: LegendKey = { keys: 'Tab', verb: 'fill the example' };
-/** What `Enter` does with no key, the draft kept (ADR-0146 §5). */
-const REVIEW_MODELS: LegendKey = { keys: 'Enter', verb: 'review models' };
-const CONNECT_A_PROVIDER: LegendKey = { keys: 'Enter', verb: 'connect a provider' };
 /** `↑` from the docked prompt's first line goes back onto the list's last row. */
 const BACK_TO_LIST: LegendKey = { keys: '↑', verb: 'back to the list' };
 /** The work page's way back, as its first row draws it (dim). */
-export const WAY_BACK_LINE = keyHint([{ keys: '↑', verb: 'start page' }]);
+export const wayBackLine = (plain: boolean) => keyHint([{ keys: '↑', verb: 'start page' }], plain);
 /** What the docked prompt invites while it is empty: never part of the draft, never sent. */
 export const DOCKED_PLACEHOLDER = 'type a message, or / for commands';
 
@@ -417,16 +442,15 @@ function draftItems(
   newline: number | 'required',
   kept: number | 'required' = 'required',
 ): readonly HintPart[] {
+  if (state.draft.trimStart().startsWith('!'))
+    return [{ item: { text: '! commands work inside a chat' }, priority: 'required' }];
   if (isSlashCommandLine(state.draft))
     return [
       { item: { keys: 'Enter', verb: 'run' }, priority: 'required' },
       { item: NEWLINE, priority: newline },
     ];
   if (state.keyless || state.modelSetupRequired === true)
-    return [
-      { item: state.keyless ? CONNECT_A_PROVIDER : REVIEW_MODELS, priority: 'required' },
-      { item: { text: 'your message is kept' }, priority: kept },
-    ];
+    return [{ item: { text: 'your message is kept' }, priority: kept }];
   return [
     { item: { keys: 'Enter', verb: 'start the chat' }, priority: 'required' },
     { item: NEWLINE, priority: newline },
@@ -435,6 +459,10 @@ function draftItems(
 
 /** What the landing's hint row reads (page 1). */
 export interface LandingHintState {
+  readonly inlineNotice?: string | undefined;
+  readonly hasAttachments?: boolean | undefined;
+  readonly fileCount?: number | undefined;
+  readonly recovery?: boolean | undefined;
   readonly interruptArmed: boolean;
   readonly draft: EditorState;
   readonly keyless: boolean;
@@ -478,25 +506,19 @@ function emptyLandingParts(
   state: LandingHintState,
   indicator: IndicatorParts | undefined,
 ): readonly HintPart[] {
-  // No key and no run to show: `Enter` connects one. With an indicator beside it the call gives way before the counts do (the status line
-  // above says it too).
-  const action = state.runCanBeShown
-    ? undefined
-    : state.keyless
-      ? CONNECT_A_PROVIDER
-      : state.modelSetupRequired === true
-        ? REVIEW_MODELS
-        : undefined;
   const parts: HintPart[] = [];
-  if (action !== undefined)
-    parts.push({ item: action, priority: indicator === undefined ? 'required' : 1 });
-  parts.push({ item: SLASH_COMMANDS, priority: 'required' });
+  // Preserve a named urgent item beside the wider plain Down label.
+  const compact = plainFormInForce() && state.urgent !== undefined && state.columns < 80;
+  parts.push({
+    item: compact ? { keys: '/', verb: 'menu' } : SLASH_COMMANDS,
+    priority: 'required',
+  });
   if (indicator !== undefined) {
     parts.push({ item: indicator.head, priority: 'required' });
     for (const extra of indicator.extras) parts.push({ item: extra, priority: 'required' });
     if (indicator.sessions !== undefined) parts.push({ item: indicator.sessions, priority: 3 });
     if (indicator.runs !== undefined) parts.push({ item: indicator.runs, priority: 2 });
-  } else if (action === undefined) parts.push({ item: TYPE_A_MESSAGE, priority: 1 });
+  }
   // The example is on screen (and `Tab` fills it in) only behind a prompt with nothing in it at all, not behind a blank draft (CO77).
   if (state.draft.text.length === 0)
     parts.push({ item: TAB_FILLS_EXAMPLE, priority: indicator === undefined ? 2 : 0 });
@@ -608,7 +630,7 @@ function urgentIndicators(
   const name = urgent.name;
   if (name !== undefined)
     for (let columns = width(name) - 1; columns >= URGENT_NAME_FLOOR; columns -= 1)
-      all.push(partsOf(clipLine(name, columns), kept));
+      all.push(partsOf(clipLine(name, columns, plainFormInForce() ? '...' : '…'), kept));
   return all;
 }
 
@@ -630,9 +652,10 @@ function urgentHint(
           ...indicator.extras.map((item): HintPart => ({ item, priority: 'required' })),
         ]
       : emptyLandingParts(state, indicator);
-    const items = fitInOrder(parts, EXIT_TWICE, state.columns, width);
-    if (width(legend(items, EXIT_TWICE)) <= state.columns)
-      return hintRow(items, EXIT_TWICE, [indicator.head, ...indicator.extras], indicator.tone);
+    const exit = landingInterrupt(state);
+    const items = fitInOrder(parts, exit, state.columns, width);
+    if (width(legend(items, exit, plainFormInForce())) <= state.columns)
+      return hintRow(items, exit, [indicator.head, ...indicator.extras], indicator.tone);
   }
   return undefined;
 }
@@ -640,12 +663,8 @@ function urgentHint(
 /**
  * The landing's hint (page 1). Armed, only the second `Ctrl+C`. With a draft, the draft's own keys and then the indicator's head; what gives
  * way first is `[Ctrl+J] newline`, then the head (OB73: the `↓ N need you` cue is the landing's one sign of a gate that waits, and it stays at 80
- * columns while the person types). With an empty prompt (or one of spaces alone, which `Enter` treats as empty): (no key) `Enter connect a
- * provider`, `[/] commands`, then the INDICATOR when there is something to continue
- * (`↓ 1 needs you` in the warning role, then the session and run counts; with no attention row the `↓` stands on the first count), else `type a
- * message to chat`, then `Tab fill the example`; `[Ctrl+C] exit (twice)` last. What does not fit the row is dropped: the example first, then the
- * call to connect (the status line says it), then the runs, then the sessions; never `[/] commands`, never the `↓`, never the exit. With
- * nothing to continue it is the empty Home's hint as it was.
+ * columns while the person types). With an empty prompt, keep commands, the indicator when there is work to continue,
+ * and Tab only with an example. The status line owns the connection action. Ctrl+D applies only to an empty prompt.
  *
  * With an item under Attention (MVP-11 unit 7, the maintainer's ruling 5) the indicator's head NAMES the most urgent one instead of counting:
  * `↓ release-notes needs approval · expires in 5m · +2 more need you`, then the true session and run counts. At narrow widths it gives up, in
@@ -658,7 +677,19 @@ function urgentHint(
  * With a draft and no key `your message is kept` gives way before the `↓ N need you` cue does, as `[Ctrl+J] newline` does ({@link draftItems}).
  */
 export function landingHint(state: LandingHintState, width: (text: string) => number): HintRow {
-  if (state.interruptArmed) return { text: legend([], EXIT_AGAIN) };
+  if (state.interruptArmed) return hintRow([], EXIT_AGAIN, []);
+  if (state.inlineNotice !== undefined)
+    return noticeWithExit(
+      state.inlineNotice,
+      landingInterrupt(state),
+      state.columns,
+      plainFormInForce(),
+    );
+  if (state.fileCount) {
+    const count =
+      String(state.fileCount) + (state.fileCount === 1 ? ' file attached' : ' files attached');
+    return hintRow([{ text: count }], exitKey.step('Esc', 'review discard'), []);
+  }
   if (state.urgent !== undefined) {
     const named = urgentHint(state, state.urgent, width);
     if (named !== undefined) return named;
@@ -671,7 +702,8 @@ export function landingHint(state: LandingHintState, width: (text: string) => nu
         ...(indicator === undefined ? [] : [{ item: indicator.head, priority: 2 }]),
       ]
     : emptyLandingParts(state, indicator);
-  return hintRow(fitInOrder(parts, EXIT_TWICE, state.columns, width), EXIT_TWICE, warnHead);
+  const exit = landingInterrupt(state);
+  return hintRow(fitInOrder(parts, exit, state.columns, width), exit, warnHead);
 }
 
 /** What a focused row is, for what `Enter` says on it (`strip-focus.ts` roles; a parked row says what it waits on). */
@@ -683,20 +715,20 @@ export type WorkRowCue =
 /** What `Enter` does on a focused parked row, by what it waits on (a run whose kind is not read yet opens its card, as a gate's does). */
 const PARKED_ENTER_VERB: Readonly<Record<ParkedRunKind, string>> = {
   approval: 'open',
-  // The card of an input gate takes no typed value: it shows the shell command that does, and offers a rejection.
-  input: 'show how to answer',
+  // The row opens the card. A separate Enter there opens its editor.
+  input: 'open input gate',
   review: 'open',
   budget: 'open',
   several: 'open',
   media: 'ask to continue',
   'media-unverified': 'why',
-  admission: 'review closure',
+  admission: 'review permanent closure',
   none: 'say why',
 };
 
 /**
  * What `Enter` does on the focused row (MVP-11 unit 7: the rows carry no key any more; the hint row names the focused row's): a parked run
- * opens its gate or budget card (`open`), or, for an input gate whose card takes no typed value, shows how to answer it; a run parked on media
+ * opens its gate or budget card. An input gate names the card explicitly. A run parked on media
  * jobs asks to continue only after account verification. An unverified run explains why. A failed or recent run opens its details, a session is resumed, and a run whose
  * log cannot be read says why (a read-only card). The hint must not promise a gate where there is none.
  */
@@ -716,6 +748,7 @@ function rowEnterItem(cue: WorkRowCue): LegendKey {
 
 /** What the work page's hint row reads (page 2). */
 export interface WorkHintState {
+  readonly inlineNotice?: string | undefined;
   readonly interruptArmed: boolean;
   /** The focused row's cue, or `undefined` when the docked prompt has the focus. */
   readonly row: WorkRowCue | undefined;
@@ -731,8 +764,7 @@ export interface WorkHintState {
 /** `Enter` on the empty docked prompt: the run this Home hosts when it can be shown, else (no key) the provider setup, else the palette's key. */
 function emptyDockedItem(state: WorkHintState, runShowItem: LegendKey): LegendItem {
   if (state.runCanBeShown) return runShowItem;
-  if (state.modelSetupRequired === true) return REVIEW_MODELS;
-  return state.keyless ? CONNECT_A_PROVIDER : SLASH_COMMANDS;
+  return SLASH_COMMANDS;
 }
 
 /**
@@ -745,7 +777,9 @@ export function workHint(
   runShowItem: LegendKey,
   width: (text: string) => number,
 ): HintRow {
-  if (state.interruptArmed) return { text: legend([], EXIT_AGAIN) };
+  if (state.interruptArmed) return hintRow([], EXIT_AGAIN, []);
+  if (state.inlineNotice !== undefined)
+    return noticeWithExit(state.inlineNotice, BACK_TO_START, state.columns, plainFormInForce());
   const parts: HintPart[] = [];
   if (state.row !== undefined) {
     parts.push(
@@ -756,7 +790,7 @@ export function workHint(
       { item: rowEnterItem(state.row), priority: 'required' },
       { item: { text: 'type to chat' }, priority: 1 },
     );
-    return { text: legend(fitInOrder(parts, BACK_TO_START, state.columns, width), BACK_TO_START) };
+    return hintRow(fitInOrder(parts, BACK_TO_START, state.columns, width), BACK_TO_START, []);
   }
   if (hasDraft(state.draft)) {
     // The draft's own words first; `↑ back to the list` before `[Ctrl+J] newline`, which is the first to give way.
@@ -768,7 +802,7 @@ export function workHint(
     parts.push({ item: emptyDockedItem(state, runShowItem), priority: 'required' });
     if (state.hasRows) parts.push({ item: BACK_TO_LIST, priority: 2 });
   }
-  return { text: legend(fitInOrder(parts, BACK_TO_START, state.columns, width), BACK_TO_START) };
+  return hintRow(fitInOrder(parts, BACK_TO_START, state.columns, width), BACK_TO_START, []);
 }
 
 // ---- The work page's rows ------------------------------------------------------------------------------------------------------

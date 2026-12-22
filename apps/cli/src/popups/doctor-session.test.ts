@@ -153,6 +153,7 @@ describe('the quick tier (ADR-0148 §8)', () => {
   it('stops reading key presence at its bound and falls back on the host’s sample, saying what it could not check', async () => {
     const r = doctorRig();
     const seam = stubResolver({ keys: { anthropic: KEY, openai: OTHER_KEY }, providers: {} });
+    const checkedKeys = vi.fn();
     // The first read blocks past the bound (a keychain that asked for access): the rest are not read.
     seam.availability.mockImplementationOnce(() => {
       r.clock.advance(DOCTOR_PRESENCE_BOUND_MS + 1);
@@ -164,7 +165,8 @@ describe('the quick tier (ADR-0148 §8)', () => {
     });
     r.open({
       probes: stubProbes(seam.resolver),
-      cachedKeys: () => [{ id: 'gemini', usable: true }],
+      cachedKeys: () => [{ id: 'gemini', usable: true, status: 'usable' }],
+      checkedKeys,
     });
     r.show();
     await settleWork();
@@ -172,6 +174,31 @@ describe('the quick tier (ADR-0148 §8)', () => {
     expect(r.words()).toContain(
       '2 of 4 providers have a key; 2 could not be checked (OpenAI, DeepSeek)',
     );
+    expect(checkedKeys).not.toHaveBeenCalled();
+  });
+
+  it('does not let cached presence override a live missing key or an unusable sample', async () => {
+    const r = doctorRig();
+    const seam = stubResolver({ keys: {}, providers: {} });
+    seam.availability.mockImplementationOnce(() => {
+      r.clock.advance(DOCTOR_PRESENCE_BOUND_MS + 1);
+      return { status: 'missing', keychainHealth: 'available' };
+    });
+    const checkedKeys = vi.fn();
+    r.open({
+      probes: stubProbes(seam.resolver),
+      checkedKeys,
+      cachedKeys: () => [
+        { id: 'anthropic', usable: true, status: 'usable' },
+        { id: 'gemini', usable: false, status: 'missing' },
+        { id: 'openai', usable: false, status: 'missing' },
+        { id: 'deepseek', usable: false, status: 'missing' },
+      ],
+    });
+    r.show();
+    await settleWork();
+    expect(r.words()).toContain('Connection status unavailable');
+    expect(checkedKeys).toHaveBeenCalledExactlyOnceWith(undefined);
   });
 
   it('[r] runs the quick tier again', async () => {
@@ -1297,10 +1324,10 @@ describe('what the person is told is short enough for the popup and in these wor
   it('says what happened to the copy, in these words, and nothing when nothing was selected', () => {
     // The doctor's sentences are the family every popup's copy speaks (`popup-copy.ts`), under the doctor's name.
     expect(popupCopyNotice('Doctor', { kind: 'written', characters: 1234 })).toBe(
-      'Doctor: sent 1234 characters to the clipboard.',
+      'Doctor: Sent to terminal · paste to check',
     );
     expect(popupCopyNotice('Doctor', { kind: 'failed' })).toBe(
-      'Doctor: the clipboard request failed.',
+      'Doctor: clipboard request failed locally.',
     );
     expect(
       popupCopyNotice('Doctor', { kind: 'too-large', base64Length: 80_000, limit: 74_994 }),
@@ -1323,7 +1350,7 @@ describe('what the person is told is short enough for the popup and in these wor
     );
   });
 
-  it('[c] says how many characters went to the terminal clipboard', async () => {
+  it('[c] says the terminal request still needs a paste check', async () => {
     const r = doctorRig();
     const seam = stubResolver({ keys: {}, providers: {} });
     const copied: string[] = [];
@@ -1341,7 +1368,7 @@ describe('what the person is told is short enough for the popup and in these wor
     await settleWork();
     expect(copied).toHaveLength(1);
     expect(r.notifications.getSnapshot().current?.text).toBe(
-      `Doctor: sent ${String(copied[0]?.length)} characters to the clipboard.`,
+      `Doctor: Sent to terminal · paste to check`,
     );
   });
 
@@ -1790,7 +1817,8 @@ describe('the seams of the doctor, each pinned by the line of code that removes 
     r.open({ probes: stubProbes(seam.resolver) });
     r.show();
     await settleWork();
-    expect(r.words()).toContain('no provider has a key');
+    expect(r.words()).not.toContain('no provider has a key');
+    expect(r.words()).toContain('Connection status unavailable');
     expect(r.words()).toContain('could not be checked');
     expect(r.words()).not.toMatch(/providers have a key/u);
     r.clock.advance(600);

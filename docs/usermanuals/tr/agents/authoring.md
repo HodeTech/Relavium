@@ -11,6 +11,10 @@
 
 Taslak konuşma metnini ve araç geçmişine ilişkin yapısal bilgileri içerir. Paylaşmadan önce özel içeriği kaldırın, tek seferlik değerleri girdiye dönüştürün, ajan başvurularını ve her istemin tek başına anlaşılabildiğini kontrol edin. Konuşmada bulunan bazı bilgiler yeni çalıştırmada bulunmayabilir. Farklı bir örnekle deneyin.
 
+Sohbet onayları sohbette kalır. Dışa aktardığınız dosyayı çalıştırmadan önce YAML içinde her ajanın sağlayıcısını ve modelini kontrol edin. İçe aktardığınız bir sağlayıcıyı kontrol etmek için gerçek sağlayıcı kimliğiyle `relavium provider explain <provider>` komutunu çalıştırın. Bağlantı taslaksa veya etkin değilse iş akışları için onaylı ve etkin bir model seçin. Erişim izinlerini ayrıca inceleyin.
+
+İlk kayıtlı görev veya daha önce onayladığınız dışa aktarım iş akışının kimliğini belirler. Onaylanan yazma başarısız olsa da kimlik korunur. Sohbet adını değiştirmek dosyanın adını değiştirmez. İlk adı göstermek sakıncalıysa veya hedef çakışıyorsa aşağıdaki ayrı çıktı yoluyla özel bir kopyayı inceleyin.
+
 ## Açıklamadan taslak oluşturun
 
 Hazır örnek veya sihirbaz seçmek için `/create` açın. Yapılandırılmış modelle iş akışı tarif etmek için `/author` kullanın. Gereksinimlerin tamamını açıklamaya ekleyin. Özel taslak isteğine önceki sohbetiniz veya depo içeriği otomatik olarak eklenmez.
@@ -18,6 +22,12 @@ Hazır örnek veya sihirbaz seçmek için `/create` açın. Yapılandırılmış
 > Kısa bir değişiklik listesi alıp müşteriler için iki cümle üreten iş akışı oluştur. Yalnızca verilen metni kullan. Araç kullanma veya dosyaya yazma.
 
 Önerilen girdileri, modelleri, araçları, hedefleri ve çıktıları inceleyin. Örnekle test sunuluyorsa özel bilgi içermeyen metin kullanın. Proje tanımını hedefi doğruladıktan sonra kaydedin. Çalıştırmayı ayrıca onaylayın. Desteklenen salt okunur bir iş akışı sohbet turu içinde de çalışabilir ve sonuçları modele iletilebilir. `/activity` ile tur içinde çalışan işleri kayıtlı çalıştırmalardan ayırt edin.
+
+## Sohbette iş akışı adlarını paylaşın
+
+Sohbette `/workflows` açıp `s` tuşuna basın. Başlangıçta paylaşım listesi boştur. Enter ad seçer veya seçimi kaldırır (en fazla 32 ad), `x` listeyi temizler, `r` incelemeyi açar. Tüm sayfaları okuyun, ardından Enter ve Ctrl+Y ile onaylayın. Bir adı kaldırmak sonraki listeleri etkiler. Kayıtlı iş akışını başlatmak için ayrıca inceleme gerekir.
+
+Kaydetme önerisinde **Allow once** öncesinde `v` ile YAML’ı açıp tüm sayfaları okuyun. Auto’da bile mevcut dosyanın üzerine yazılamaz. Plan kaydetmeyi engeller. Sohbet içindeki salt okunur iş akışı ayrı bir başlatma kartı olmadan çalışabilir. Ücret doğurabilir ve proje dosyası ya da sürdürülebilir bir çalıştırma oluşturmaz. Kısmi sonuçları `/activity` içinde **Workflows** altında inceleyin.
 
 ## Şablon kullanın
 

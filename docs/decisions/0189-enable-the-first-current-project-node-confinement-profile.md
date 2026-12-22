@@ -5,6 +5,8 @@
 - **Amends**: [ADR-0185](0185-confine-eligible-commands-from-the-current-project.md) for the first current-project rollout
 - **Related**: [ADR-0175](0175-automatic-confinement-is-qualified-by-macos-profile.md), [ADR-0184](0184-enable-the-first-managed-node-confinement-profiles.md), [local evidence](../roadmap/phases/mvp-5/implementation-log.md#current-project-macos-confinement-candidate)
 
+> Amended 2026-12-21 by [ADR-0265](0265-check-node-setup-by-host-capability.md) for newer signed releases on compatible Macs.
+
 ## Context
 
 On the maintainer's Mac, the current-project route ran an in-process Node

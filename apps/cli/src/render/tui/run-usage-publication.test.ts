@@ -11,7 +11,7 @@ import { UsageCoverageFold, type RunEvent, type UsageEvidence } from '@relavium/
 import { describe, expect, it, vi } from 'vitest';
 
 import { createRunStore } from './run-store.js';
-import { formatReportedCost } from './format.js';
+import { runFooter } from './final-summary.js';
 import { createJsonRenderer } from '../renderer.js';
 import { captureIo, parseNdjson, CHAT_TEXT_CAPABILITY_FLAGS } from '../../test-support.js';
 
@@ -223,7 +223,18 @@ describe.each([false, true])(
             unpricedCalls: 0,
             usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls },
           });
-          if (unknownCalls > 0) expect(view.summaryText()).toContain('usage unknown for 3 calls');
+          const summary = view.summaryText();
+          if (unknownCalls > 0) {
+            expect(summary).toContain('usage unknown for 3 calls');
+            expect(summary).not.toContain('$');
+            expect(summary).toContain(
+              evidence.kind === 'partial' ? '6 known tokens | incomplete' : 'Usage unavailable',
+            );
+          } else {
+            expect(summary).toContain(
+              cost === 0 ? '0 tokens | Est. $0.0000' : '30 tokens | Est. $0.00003',
+            );
+          }
         } finally {
           releaseAck.resolve();
           allProvidersEntered.resolve();
@@ -368,16 +379,12 @@ describe.each([0, 10000])('real workflow lifecycle totals (known input=%i)', (kn
             unknownCalls: 0,
           });
           expect(view.summaryText()).toContain('run ended');
-          expect(view.summaryText()).toContain(
-            `${knownInput === 0 ? '$0.0000' : '$0.0100'} known; 1 usage pending`,
-          );
-          expect(
-            formatReportedCost(
-              state.cumulativeCostMicrocents,
-              state.usageCoverage,
-              state.unpricedCalls,
-            ),
-          ).toContain('1 usage pending');
+          const summary = view.summaryText();
+          expect(summary).toContain('1 usage pending');
+          expect(summary).toContain(knownInput === 0 ? '0 known tokens' : '10,000 known tokens');
+          if (knownInput === 0) expect(summary).not.toContain('$');
+          else expect(summary).toContain('Est. $0.0100 recorded');
+          expect(runFooter(state, 68, true)).toContain('pending');
           const prefix = parseNdjson<RunEvent>(io.out());
           expect(prefix.filter((event) => event.type === 'cost:usage_pending')).toHaveLength(2);
           expect(
@@ -415,14 +422,20 @@ describe.each([0, 10000])('real workflow lifecycle totals (known input=%i)', (kn
         expect(terminal?.cumulativeCostMicrocents).toBe(knownInput * 100);
         const state = view.getSnapshot().state;
         expect(state.cumulativeCostMicrocents).toBe(knownInput * 100);
-        expect(view.summaryText()).toContain('known; usage unknown for 1 call');
-        expect(
-          formatReportedCost(
-            state.cumulativeCostMicrocents,
-            state.usageCoverage,
-            state.unpricedCalls,
-          ),
-        ).toContain('known; usage unknown for 1 call');
+        const summary = view.summaryText();
+        if (outcome === 'failed') {
+          if (terminal?.type !== 'run:failed') throw new Error('Missing failure terminal');
+          expect(terminal.error.nodeId).toBe('uncertain');
+          expect(summary).toContain('Failed at uncertain | ' + terminal.error.code);
+          expect(summary).toContain('Attempt 1');
+          expect(summary).toContain('attempt usage incomplete');
+          expect(summary).not.toContain('offline refusal');
+        }
+        expect(summary).toContain('usage unknown for 1 call');
+        expect(summary).toContain(knownInput === 0 ? '0 known tokens' : '10,000 known tokens');
+        if (knownInput === 0) expect(summary).not.toContain('$');
+        else expect(summary).toContain('Est. $0.0100 recorded');
+        expect(runFooter(state, 68, true)).toContain('unknown');
         expect(view.summaryText()).not.toContain('free');
         expect(io.err()).toBe('');
       } finally {

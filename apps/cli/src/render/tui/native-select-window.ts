@@ -1,5 +1,5 @@
-import { glyph } from './glyphs.js';
-import { legend, type LegendItem } from './legend.js';
+import { glyph, plainFormInForce } from './glyphs.js';
+import { legend, waitMark, type LegendItem } from './legend.js';
 import { nativeLeave, type NativePromptSnapshot } from './native-prompt-channel.js';
 import { reviewTerminalFits, type TerminalFrameSize } from './measured-frame-acknowledgement.js';
 import { moreAboveText, moreBelowText, windowBody } from './sheet-frame.js';
@@ -29,12 +29,18 @@ const RESERVED_ROWS = 1;
 const MARKED_WINDOW = 3;
 
 /** The legend under a select card: what it says changes only by the `PgUp/PgDn` item a windowed list adds. */
-export function selectLegend(back: boolean, windowed: boolean): string {
+export function selectLegend(back: boolean, windowed: boolean, guarded = false): string {
   const { before, exit } = nativeLeave(back);
   const paging: readonly LegendItem[] = windowed ? [{ keys: 'PgUp/PgDn', verb: 'page' }] : [];
   return legend(
-    [{ keys: '↑/↓', verb: 'select' }, ...paging, { keys: 'Enter', verb: 'choose' }, ...before],
+    [
+      { keys: '↑/↓', verb: 'select' },
+      ...paging,
+      { keys: 'Enter', verb: 'choose', ...waitMark(guarded) },
+      ...before,
+    ],
     exit,
+    plainFormInForce(),
   );
 }
 
@@ -42,7 +48,11 @@ export function selectLegend(back: boolean, windowed: boolean): string {
 export function selectRowText(snapshot: NativePromptSnapshot, index: number): string {
   const option = snapshot.options[index];
   if (option === undefined) return '';
-  const hint = option.hint ? ` — ${option.hint}` : '';
+  const optionHint = () => {
+    if (option.hint) return ` ${plainFormInForce() ? '-' : '—'} ${option.hint}`;
+    return '';
+  };
+  const hint = optionHint();
   return `${index === snapshot.selected ? cursor() : GUTTER}${option.label}${hint}`;
 }
 
@@ -103,11 +113,14 @@ export function selectLayout(
     (snapshot.message === '' ? 0 : rowsOf(snapshot.message, columns)) +
     (snapshot.error === '' ? 0 : rowsOf(snapshot.error, columns));
   const back = snapshot.escape === 'back';
-  let whole = aboveRows + rowsOf(selectLegend(back, false), columns);
+  // Reserve the longer legend for every page of a guarded list. Unlocking or moving
+  // off the guarded row must not change the number of options a page key walks.
+  const guarded = snapshot.options.some((option) => option.guarded === true);
+  let whole = aboveRows + rowsOf(selectLegend(back, false, guarded), columns);
   for (let index = 0; index < total; index += 1)
     whole += selectRowLines(snapshot, index, columns).length;
   if (whole <= available) return undefined;
-  const room = available - aboveRows - rowsOf(selectLegend(back, true), columns);
+  const room = available - aboveRows - rowsOf(selectLegend(back, true, guarded), columns);
   if (room < 1) return undefined;
   const selected = Math.max(0, Math.min(snapshot.selected, total - 1));
   const { start, end } = windowBody(total, selected, room);

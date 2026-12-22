@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import { deploymentIndex } from '../engine/deployment-index.js';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -40,6 +41,7 @@ function refusedDefinition(
   action: 'provider validate' | 'provider import' | 'provider add' | 'models add',
   diagnostics: readonly ProviderDefinitionDiagnostic[],
 ): ExitCode {
+  incident('validation_failed');
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [
       {
@@ -125,6 +127,7 @@ function refusal(
   message: string,
   evidence?: DefinitionEvidence,
 ): ExitCode {
+  if (reason === 'invalid_definition') incident('validation_failed');
   if (ctx.global.json) {
     const validation = evidence === undefined ? {} : { valid: true, diagnostics: [], ...evidence };
     writeRecordLines(ctx.io, [
@@ -144,7 +147,9 @@ function registryFailure(
     | 'provider export',
   reason: 'commit_failed' | 'registry_unavailable' | 'invalid_saved_draft',
   evidence?: DefinitionEvidence,
+  cause?: unknown,
 ): ExitCode {
+  classified(reason === 'invalid_saved_draft' ? 'validation_failed' : 'storage_failed', cause);
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [
       {
@@ -263,7 +268,7 @@ export async function saveProviderProposal(
       if (work?.isStoppedFailure(cause) === true) throw cause;
       if (!isOwnedStorageFailure(cause) && projectCliError(cause)?.code !== 'storage_unavailable')
         throw cause;
-      return Promise.resolve(registryFailure(owned, action, 'commit_failed', evidence));
+      return registryFailure(owned, action, 'commit_failed', evidence, cause);
     }
     try {
       work?.assertAdmitting();
@@ -335,6 +340,7 @@ export async function saveProviderProposal(
             action,
             cause instanceof ProviderDraftStorageError ? 'invalid_saved_draft' : 'commit_failed',
             evidence,
+            cause,
           ),
         );
       }

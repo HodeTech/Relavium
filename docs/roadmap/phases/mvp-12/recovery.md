@@ -1,6 +1,6 @@
 # MVP-12 unit 4 — Finish a report after a tool failure
 
-> Planned on 2026-12-14 · [Phase plan](../mvp-12.md) · [Activity and worker assignments](delegation.md)
+> [Development results](results.md#entry-decisions-and-shell) · Plan dated 2026-12-14 · [Phase plan](../mvp-12.md) · [Activity and worker assignments](delegation.md)
 
 When an attempted write ends a long review, answer four questions in order. Did this file change? Which parts of the conversation survived? Which reports reached the main agent? What can I do next without repeating earlier actions?
 

@@ -1,4 +1,5 @@
 import '../render/tui/force-color.js';
+import { waitForAuthoringPrompt } from './prompt.test-support.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Key } from 'ink';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
@@ -326,14 +327,14 @@ it.each(['home-chat', 'standalone'] as const)(
       expect(m.text()).toContain('No agent/workflow run or save');
       expect(f.test).not.toHaveBeenCalled();
       // Wait for the native chord's real dwell guard.
-      await new Promise((resolve) => setTimeout(resolve, 2300));
+      await waitForAuthoringPrompt(m);
       m.key(KEYS.ctrlY);
       await vi.waitFor(() => expect(m.text()).toContain('First line'), { timeout: 5000 });
       expect(m.text()).toContain('Tokens: 12 in');
       expect(
         m.store.getSnapshot().state.transcript.every((row) => !row.text.includes('First line')),
       ).toBe(true);
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await waitForAuthoringPrompt(m, true);
       m.key(KEYS.escape);
       await vi.waitFor(() => expect(m.channel?.ui.getSnapshot().active).toBe(false));
       expect(port.current()).toBe(draft);

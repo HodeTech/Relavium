@@ -51,11 +51,15 @@ export function humanGateResumeHints(
   runId: string,
   gateId: string,
   gateType: PendingGate['gateType'],
+  style: 'describe' | 'commands' = 'commands',
 ): readonly string[] {
   const decisions = decisionsForGateType(gateType);
-  const command = resumeCommandBase('human', runId, gateId);
+
+  const command = style === 'describe' ? undefined : resumeCommandBase('human', runId, gateId);
   if (command === undefined) {
     const flags = decisions.map((decision) => FLAG_FOR_DECISION[decision]).join(' or ');
+    if (style === 'describe')
+      return ['Choose ' + flags + ' with the recorded run and gate IDs in relavium gate.'];
     return [`Use relavium gate with the recorded run and gate IDs and ${flags}.`];
   }
   return decisions.map(

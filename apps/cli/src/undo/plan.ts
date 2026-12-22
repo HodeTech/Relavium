@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import { dirname, join } from 'node:path';
 
 import type { AbortSignalLike } from '@relavium/shared';
@@ -45,6 +46,13 @@ export interface UndoWorkspace {
     image: Buffer | undefined,
     beforePublish: () => Promise<void>,
   ): Promise<UndoIdentity | undefined>;
+}
+
+// Observe fresh obstacles at the filesystem boundary. Repaint and
+// replay may present the same reason again without inspecting anything.
+export function observeUndoRefusal(reason: UndoKeptReason) {
+  if (reason === 'unreadable now' || reason === 'in use') incident('access_failed');
+  if (reason === 'copy damaged' || reason === 'copy missing') incident('storage_failed');
 }
 
 export class UndoApplyRefusal extends Error {
@@ -246,12 +254,19 @@ export async function planUndo(
       while (next < paths.length) {
         if (signal?.aborted === true) throw new Error('Undo check was cancelled.');
         const path = paths[next++];
-        if (path !== undefined) current.set(path, await workspace.observe(path, signal));
+        if (path !== undefined) {
+          const observed = await workspace.observe(path, signal);
+          if (!signal?.aborted && observed.kind === 'blocked') observeUndoRefusal(observed.why);
+          current.set(path, observed);
+        }
       }
     }),
   );
   const failure = loaded.find((result) => result.status === 'rejected');
-  if (failure?.status === 'rejected') throw new Error('Undo could not inspect current files.');
+  if (failure?.status === 'rejected') {
+    const error = new Error('Undo could not inspect current files.');
+    throw signal?.aborted ? error : classified('access_failed', error);
+  }
 
   function see(path: string): UndoObservation {
     const cached = observations.get(path);
@@ -309,6 +324,7 @@ export async function planUndo(
     }
     if (entry.op === 'write' || entry.op === 'delete') {
       if (entry.pre === undefined) {
+        observeUndoRefusal('copy missing');
         keep('copy missing');
         continue;
       }

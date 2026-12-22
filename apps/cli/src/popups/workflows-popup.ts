@@ -5,7 +5,7 @@
  * dropped; the no-project line; the fault's own words). On the Home `/workflows` stays the tab host's screen; this is a chat's.
  *
  * **Every slug is untrusted** (it is a file's name in a project) and passes the FULL scrub of the run cards ({@link scrubPopupText}); so does the
- * reason of a fault, which can carry a project file's text. Its one control is `[c] copy`, offered with the catalog; `Esc` closes it.
+ * reason of a fault, which can carry a project file's text. When wired, `[s]` opens a separate review of names the chat may learn (ADR-0222).
  */
 
 import {
@@ -35,7 +35,7 @@ export function workflowsContent(reading: WorkflowsReading): PopupContent {
       return {
         kind: 'empty',
         what: NO_PROJECT_NOTICE,
-        next: 'Open Relavium in a project folder, or use /init on the Home.',
+        next: 'Use /create or /author. Try sample in /workflows on Home.',
       };
     case 'fault':
       // The fault's own words are the second line, scrubbed: they are what a project or a catalog cap wrote and are as long as they are.
@@ -50,7 +50,7 @@ export function workflowsContent(reading: WorkflowsReading): PopupContent {
         return {
           kind: 'empty',
           what: CATALOG_EMPTY_NOTICE,
-          next: 'Add a workflow or an agent to the project.',
+          next: 'Use /create or /author. Try sample in /workflows on Home.',
         };
       return {
         kind: 'report',
@@ -91,6 +91,6 @@ export function workflowsSpec(origin: PopupOrigin): PopupSpec {
     origin,
     // A catalogue/detail browse surface: a bottom sheet keeps the Home visible above it.
     presentation: 'bottom',
-    steps: [{ name: 'Workflows', content: WORKFLOWS_LOADING_CONTENT, legendKeep: ['c'] }],
+    steps: [{ name: 'Workflows', content: WORKFLOWS_LOADING_CONTENT, legendKeep: ['s', 'c'] }],
   };
 }

@@ -1,9 +1,11 @@
+import { requestEvidenceFields } from './request-evidence.js';
 import { z } from 'zod';
 import { RESPONSE_PROTOCOL_NOTICES } from '@relavium/shared';
 import type { ContentPart, ReasoningEffort, StopReason } from '@relavium/shared';
 import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 
 import { assertStreamable, assertSupported, mediaSupportReason } from '../capabilities.js';
+import { LlmProviderError } from '../llm-error.js';
 import { prepareOwnedRequest } from '../output-cap.js';
 import { toWire } from '../tool-normalizer.js';
 import type { LlmProvider, LlmRequest, UsageEvidence } from '../types.js';
@@ -24,15 +26,18 @@ import {
   terminalUsageConflicts,
   usageApplicability,
 } from './native-usage.js';
+import { noteTitleTransport } from '../title-route.js';
 import { mapStopReason, profiledChatMessages } from './openai.js';
 import {
   assertReportedUsageLimits,
+  assertRetainedUsageLimits,
   decodeRouteJson,
   failedRouteCall,
   postProfiledRoute,
   ProviderOutputGuard,
   routeCallError,
   type ProfiledRouteBinding,
+  type ReportedUsageBounds,
 } from './profiled-route-call.js';
 import { providerServerEvents } from './provider-event-stream.js';
 import { assertStrictOpenAiSchema } from './profiled-openai-schema.js';
@@ -139,7 +144,7 @@ function reasoningSetting(
 function requestPayload(request: LlmRequest, binding: ProfiledRouteBinding, stream: boolean) {
   const { request: req, plan } = prepareOwnedRequest(request, binding.id, 'custom');
   const compat = binding.profile.compat;
-  const requestedCap = plan.mappedValue ?? binding.outputLimit ?? binding.defaultChatOutput;
+  const requestedCap = plan.mappedValue ?? binding.defaultChatOutput ?? binding.outputLimit;
   if (
     req.model !== binding.model ||
     requestedCap === undefined ||
@@ -332,7 +337,7 @@ class ChatFold {
       const args = call.function.arguments ?? undefined;
       if (current === undefined) {
         if (id === undefined || name === undefined || !this.#tools.has(name) || this.#ids.has(id))
-          this.#invalid('The provider returned an unknown or duplicate tool call.');
+          this.#invalid(RESPONSE_PROTOCOL_NOTICES.unknownTool);
         this.#ids.add(id);
         this.#calls.set(index, {
           id,
@@ -374,9 +379,9 @@ class ChatFold {
             (this.#binding.profile.compat.parallel_tools === 'boolean' &&
               !this.#binding.support.parallelToolCalls))))
     )
-      this.#invalid('The provider returned an unsupported tool result.');
+      this.#invalid(RESPONSE_PROTOCOL_NOTICES.toolResult);
     if (this.stop === 'stop' && this.#calls.size !== 0)
-      this.#invalid('The provider returned a tool call with a different finish reason.');
+      this.#invalid(RESPONSE_PROTOCOL_NOTICES.toolFinish);
     const choice = request.toolChoice;
     if (
       (this.stop === 'tool_use' &&
@@ -395,7 +400,7 @@ class ChatFold {
     for (const [, call] of [...this.#calls.entries()].sort(([a], [b]) => a - b)) {
       const args = decodeRouteJson(call.args.join(''), this.#binding.id);
       if (typeof args !== 'object' || args === null || Array.isArray(args))
-        this.#invalid('Tool arguments must be an object.');
+        this.#invalid(RESPONSE_PROTOCOL_NOTICES.toolShape);
       yield { type: 'tool_call', id: call.id, name: call.name, args };
     }
   }
@@ -414,9 +419,10 @@ function chatUsage(
   authoritative: boolean,
   guard: ProviderOutputGuard,
   outputLimit: number,
+  cumulative?: ReportedUsageBounds,
 ): UsageEvidence {
   guard.assertClean(raw);
-  assertReportedUsageLimits(binding, raw, 'chat', outputLimit);
+  assertReportedUsageLimits(binding, raw, 'chat', outputLimit, cumulative);
   // The request was already qualified. Off can have several wire spellings (e.g. no_think).
   const applicable = usageApplicability(
     req,
@@ -432,14 +438,95 @@ function chatUsage(
   return interruptedUsage(usage, authoritative);
 }
 
-export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmProvider {
+/** Keep admission and new work on the original cancellation signal. Only
+ * a keyless one-shot with headers in hand may finish reading one receipt.
+ * The caller's deadline still wins publication and the transport retains
+ * its own limits, including any shorter timeout. */
+async function keylessCompletion(
+  binding: ProfiledRouteBinding,
+  work: ProviderInvocationWork,
+  post: (route: ProfiledRouteBinding) => Promise<Response>,
+): Promise<unknown> {
+  const transport = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let expired = false;
+  let receiving = false;
+  const cancel = () => {
+    expired = true;
+    transport.abort();
+    // Request native cleanup without waiting for a foreign cancel hook.
+    // The validated transport retains its own socket and iterator work.
+    void reader?.cancel().catch(() => undefined);
+  };
+  const withdraw = () => {
+    // A socket can still be connecting after the dispatch marker.
+    if (receiving) timer = setTimeout(cancel, 50);
+    else transport.abort();
+  };
+  const onReceiptHeaders = () => {
+    if (receiving) return;
+    receiving = true;
+    // A transport can acknowledge its original request even after it was
+    // cancelled. Bound the read from the first moment a body is available.
+    if (work.signal.aborted) withdraw();
+  };
+  work.signal.addEventListener('abort', withdraw, { once: true });
+  try {
+    const response = await post({
+      ...binding,
+      fetch(input, init, scope) {
+        const signal = transport.signal;
+        return binding.fetch(
+          input,
+          { ...init, signal },
+          scope && { ...scope, signal, onReceiptHeaders },
+        );
+      },
+    });
+    onReceiptHeaders();
+    reader = response.body?.getReader();
+    if (!reader) throw new Error('missing response');
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    let text = '';
+    // The transport owns ordinary response limits. Only reads continuing
+    // after withdrawal spend the smaller late-receipt allowance.
+    let lateBytes = 0;
+    let lateReads = 0;
+    while (!expired && lateReads < 256) {
+      const chunk = await reader.read();
+      if (expired) break;
+      if (chunk.done) return JSON.parse(text + decoder.decode());
+      const value: unknown = chunk.value;
+      if (!(value instanceof Uint8Array)) break;
+      if (work.signal.aborted) {
+        lateReads++;
+        lateBytes += value.byteLength;
+        if (lateBytes > 65536) break;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    throw new Error('incomplete response');
+  } finally {
+    work.signal.removeEventListener('abort', withdraw);
+    clearTimeout(timer);
+    cancel();
+    reader?.releaseLock();
+  }
+}
+
+export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProvider {
+  const binding: ProfiledRouteBinding = Object.freeze({
+    ...source,
+    profile: { ...source.profile, compat: { ...source.profile.compat } },
+  });
   if (binding.profile.protocol !== 'openai-chat')
     throw routeCallError(
       binding.id,
       'bad_request',
       'Select a Chat Completions profile for this route.',
     );
-  return trackNativeInvocation(
+  const adapter = trackNativeInvocation(
     {
       id: binding.id,
       supports: binding.support,
@@ -456,18 +543,21 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
         const output = new ProviderOutputGuard(binding.id);
         let usage: UsageEvidence | undefined;
         try {
-          const response = await postProfiledRoute(
-            binding,
-            '/chat/completions',
-            body,
-            work,
-            output,
-            options,
-          );
-          const value: unknown = await work.retainWork(() => response.json());
+          const value: unknown = await work.retainWork(async () => {
+            const post = (route: ProfiledRouteBinding) =>
+              postProfiledRoute(route, '/chat/completions', body, work, output, options);
+            if (req.exactOneShot && binding.credentialMode === 'none')
+              return keylessCompletion(binding, work, post);
+            const response = await post(binding);
+            work.assertActive();
+            return response.json();
+          });
           const observed = usageFrame.safeParse(value);
           if (observed.success)
             usage = chatUsage(observed.data.usage, binding, req, false, output, cap);
+          // Keyless one-shot responses have no credential to echo. Reject
+          // all output if the transport attached one, preserving usage.
+          if (req.exactOneShot && binding.credentialMode === 'none') output.assertKeyless();
           const reply = completion(value, binding);
           const choice = reply.choices[0];
           if (
@@ -490,7 +580,13 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
           content.push(...fold.tools());
           output.assertClean(content);
           usage = chatUsage(reply.usage, binding, req, true, output, cap);
-          return { content, stopReason: fold.stop ?? 'error', usage, raw: undefined };
+          return {
+            content,
+            stopReason: fold.stop ?? 'error',
+            ...requestEvidenceFields(req, cap),
+            usage,
+            raw: undefined,
+          };
         } catch (error) {
           throw failedRouteCall(binding.id, error, work, usage);
         } finally {
@@ -512,8 +608,39 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
             work = active;
             setWork(active);
             const fold = new ChatFold(binding, req);
+            const cumulative =
+              binding.sharedContextLimit === undefined ? undefined : { input: 0, output: 0 };
+            const readUsage = (raw: unknown, authoritative: boolean) => {
+              try {
+                const candidate = chatUsage(
+                  raw,
+                  binding,
+                  req,
+                  authoritative,
+                  output,
+                  cap,
+                  cumulative,
+                );
+                const retained = retainUsageObservation(usage, candidate);
+                if (cumulative) assertRetainedUsageLimits(binding, cumulative, retained);
+                return { candidate, retained };
+              } catch (error) {
+                // A conflicting footer can arrive in the same read as a valid
+                // receipt. Withdraw its authority before exposing queued text.
+                if (
+                  cumulative &&
+                  error instanceof LlmProviderError &&
+                  error.llmError.code === 'route_usage_limit'
+                ) {
+                  usage = contradictoryTerminalUsage(usage);
+                  observeReceipt?.(usage);
+                  throw new LlmProviderError({ ...error.llmError, usage });
+                }
+                throw error;
+              }
+            };
             const recordTerminalUsage = (raw: unknown, mayConfirm = true) => {
-              const candidate = chatUsage(raw, binding, req, true, output, cap);
+              const { candidate, retained } = readUsage(raw, true);
               const report = terminalOpenAiUsage(candidate, raw, 'chat');
               if (finalUsage !== undefined && terminalUsageConflicts(finalReport, report)) {
                 usage = contradictoryTerminalUsage(finalUsage);
@@ -532,7 +659,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                 return;
               finalUsage = candidate;
               finalReport = report ?? finalReport;
-              usage = retainUsageObservation(usage, candidate);
+              usage = retained;
               observeReceipt?.(usage);
             };
             let sawDone = false;
@@ -566,10 +693,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                 const wire = decodeRouteJson(data, binding.id);
                 const observed = usageFrame.safeParse(wire);
                 if (finalUsage === undefined && observed.success && observed.data.usage != null)
-                  usage = retainUsageObservation(
-                    usage,
-                    chatUsage(observed.data.usage, binding, req, false, output, cap),
-                  );
+                  usage = readUsage(observed.data.usage, false).retained;
                 const reply = completion(wire, binding);
                 fold.expectResponse(reply.id);
                 const choice = reply.choices[0];
@@ -680,7 +804,12 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               };
               yield { type: 'tool_call_end', id: tool.id };
             }
-            yield { type: 'stop', stopReason: fold.stop, usage };
+            yield {
+              type: 'stop',
+              stopReason: fold.stop,
+              ...requestEvidenceFields(req, cap),
+              usage,
+            };
           } catch (error) {
             yield {
               type: 'error',
@@ -700,4 +829,6 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
     },
     true,
   );
+  noteTitleTransport(adapter, binding);
+  return adapter;
 }

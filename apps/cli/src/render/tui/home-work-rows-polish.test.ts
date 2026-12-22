@@ -1,8 +1,7 @@
 /**
  * The work page's rows, polished (MVP-11 unit 7, round 2: observation F10): the id of a row that cannot be read comes last like every other
  * row's; a session row does not repeat the built-in chat agent; the one qualifier every unverified run carries is shorter and keeps its
- * words; a cut is always the one ellipsis glyph and a stored `…` is always three dots, so the two are never mistaken for each other on one
- * screen; and without colour (where `||` is two columns and `x` and `!` are one) the names of the three Attention kinds start in one column.
+ * words. Editable chat names preserve their spelling, while other labels keep their compatibility fold. Without colour the names of the three Attention kinds start in one column.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -110,20 +109,20 @@ describe('an unreadable run’s row ends with its id, like every other row', () 
 describe('a session row does not repeat the built-in chat agent', () => {
   it('a titled session of the built-in agent is `title · age · cost`', () => {
     expect(sessionLabel(session({ agentSlug: DEFAULT_CHAT_AGENT_ID }), NOW, WIDE)).toBe(
-      'Refactor the billing module · 1h ago · $0.1200',
+      'Refactor the billing module · 1h ago · Est. $0.1200',
     );
   });
 
   it('a titled session of another agent still names it', () => {
-    expect(sessionLabel(session(), NOW, WIDE)).toBe('Refactor the billing module · coder · 1h ago · $0.1200');
+    expect(sessionLabel(session(), NOW, WIDE)).toBe('Refactor the billing module · coder · 1h ago · Est. $0.1200');
   }); // prettier-ignore
 
-  it('an UNTITLED session shows its agent once, as its name, built-in or not: it is all the row has to be known by', () => {
+  it('an untitled session shows a stable reference and its agent once', () => {
     expect(sessionLabel(session({ title: undefined, agentSlug: DEFAULT_CHAT_AGENT_ID }), NOW, WIDE)).toBe(
-      'relavium-chat · 1h ago · $0.1200',
+      'Untitled #5acf0241d02c · relavium-chat · 1h ago · Est. $0.1200',
     );
     expect(sessionLabel(session({ title: '   ', agentSlug: 'coder' }), NOW, WIDE)).toBe(
-      'coder · 1h ago · $0.1200',
+      'Untitled #5acf0241d02c · coder · 1h ago · Est. $0.1200',
     );
   }); // prettier-ignore
 
@@ -134,13 +133,32 @@ describe('a session row does not repeat the built-in chat agent', () => {
   });
 });
 
-describe('the qualifier an unverified run carries is shorter and keeps its words', () => {
+describe('the Home shows estimates with their coverage', () => {
   const cost = (over: Partial<HomeSessionRow>): string =>
     sessionLabel(session({ title: 'T', agentSlug: DEFAULT_CHAT_AGENT_ID, ...over }), NOW, WIDE);
 
-  it('`$0.0002 known; usage unverified` (31 columns) is `$0.0002 usage unverified` (24): never a bare amount, never `free`', () => {
+  it('fits the complete usage field in the active form and drops the estimate with its qualification', () => {
+    const row = session({
+      title: 'T',
+      agentSlug: DEFAULT_CHAT_AGENT_ID,
+      usage: '165 tokens · price unknown',
+    });
+    expect(sessionLabel(row, NOW)).toBe('T · 1h ago · 165 tokens · price unknown');
+    expect(withGlyphForm(true, () => sessionLabel(row, NOW))).toBe(
+      'T | 1h ago | 165 tokens | price unknown',
+    );
+    expect(
+      withGlyphForm(true, () => runLabel(run({ usage: '15 tokens · Est. $0.0007' }), NOW)),
+    ).toBe('release-notes | failed | 2h ago | 15 tokens | Est. $0.0007 | 3f9a1c2e');
+    expect(withGlyphForm(true, () => cost({ usageCoverage: UNVERIFIED }))).toBe(
+      'T | 1h ago | Est. $0.1200 recorded | usage unverified',
+    );
+    expect(sessionLabel({ ...row, usage: '15 tokens · Est. $0.0007' }, NOW, 34)).toBe('T · 1h ago');
+  });
+
+  it('keeps a recorded estimate distinct from a complete total', () => {
     const unverified = cost({ totalCostMicrocents: 20_000, usageCoverage: UNVERIFIED });
-    expect(unverified).toBe('T · 1h ago · $0.0002 usage unverified');
+    expect(unverified).toBe('T · 1h ago · Est. $0.0002 recorded · usage unverified');
     expect(unverified).not.toContain('known;');
     expect(unverified).not.toMatch(/\bfree\b/u);
     // a run whose usage was never recorded at all is the same: unverified
@@ -154,46 +172,46 @@ describe('the qualifier an unverified run carries is shorter and keeps its words
       totalCostMicrocents: 20_000,
     };
     expect(sessionLabel(never, NOW, WIDE)).toContain('usage unverified');
-    // a verified zero is the only `free`, and a verified sum is a bare amount
-    expect(cost({ totalCostMicrocents: 0, usageCoverage: VERIFIED })).toContain('free');
+    // even a fully covered zero is an estimate
+    expect(cost({ totalCostMicrocents: 0, usageCoverage: VERIFIED })).toContain('Est. $0.0000');
     expect(cost({ totalCostMicrocents: 20_000, usageCoverage: VERIFIED })).toBe(
-      'T · 1h ago · $0.0002',
+      'T · 1h ago · Est. $0.0002',
     );
   });
 
   it('every other qualified cost keeps its words, as the report writes them', () => {
     expect(cost({ totalCostMicrocents: 20_000, usageCoverage: { ...VERIFIED, pendingInvocations: 2 } })).toContain(
-      '$0.0002 known; 2 usage pending',
+      'Est. $0.0002 recorded · 2 usage pending',
     );
     expect(cost({ totalCostMicrocents: 20_000, usageCoverage: { ...VERIFIED, unknownCalls: 1 } })).toContain(
-      '$0.0002 known; usage unknown for 1 call',
+      'Est. $0.0002 recorded · usage unknown for 1 call',
     );
     expect(cost({ totalCostMicrocents: 20_000, usageCoverage: VERIFIED, unpricedCalls: 3 })).toContain(
-      '$0.0002 known; price unknown for 3 calls',
+      'Est. $0.0002 recorded · price unknown for 3 calls',
     );
     // unverified AND something else: the sentence is the report's, whole
     expect(
       cost({ totalCostMicrocents: 20_000, usageCoverage: { ...UNVERIFIED, pendingInvocations: 1 } }),
-    ).toContain('known; usage unverified; 1 usage pending');
+    ).toContain('recorded · usage unverified · 1 usage pending');
   }); // prettier-ignore
 
   it('a run row (the Runs section and the Attention rows) says it too, before its id', () => {
     const coverage = { usageCoverage: UNVERIFIED, totalCostMicrocents: 20_000 };
     expect(runLabel(run({ ...coverage, status: 'completed' }), NOW, WIDE)).toBe(
-      'release-notes · completed · 2h ago · $0.0002 usage unverified · 3f9a1c2e',
+      'release-notes · completed · 2h ago · Est. $0.0002 recorded · usage unverified · 3f9a1c2e',
     );
   });
 });
 
-describe('a cut is `…` and a stored `…` is `...`: the two are never the same text on one screen', () => {
-  it('a title that brought its own ellipsis is drawn with three dots (the scrub’s compatibility fold), whole', () => {
+describe('ADR-0243 preserves literal punctuation only in validated chat names', () => {
+  it('a title keeps its own ellipsis', () => {
     const label = sessionLabel(
       session({ title: 'rec…', agentSlug: DEFAULT_CHAT_AGENT_ID }),
       NOW,
       WIDE,
     );
-    expect(label.startsWith('rec... · ')).toBe(true);
-    expect(label).not.toContain('…');
+    expect(label.startsWith('rec… · ')).toBe(true);
+    expect(label).not.toContain('...');
   });
 
   it('a name the row cuts ends in the single glyph, and a stored one beside it still has three dots', () => {
@@ -205,10 +223,10 @@ describe('a cut is `…` and a stored `…` is `...`: the two are never the same
     expect(stored).not.toContain('…');
   }); // prettier-ignore
 
-  it('every stored field of every row is folded: no stored `…` reaches a row, whatever the row', () => {
+  it('stored agent names and workflow fields still fold ellipses', () => {
     const dots = 'a…b';
     const rows = [
-      sessionLabel(session({ title: dots, agentSlug: `x${dots}` }), NOW, WIDE),
+      sessionLabel(session({ title: 'T', agentSlug: `x${dots}` }), NOW, WIDE),
       runLabel(run({ workflowSlug: dots }), NOW, WIDE),
       failedRunLabel(run({ workflowSlug: dots }), NOW, WIDE),
       unreadableRunLabel({ ...broken, workflowSlug: dots }, WIDE),

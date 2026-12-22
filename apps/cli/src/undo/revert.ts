@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import { undoDigest } from './files.js';
 import type { UndoEntry, UndoIdentity, UndoKeptReason, UndoReverseOutcome } from './index-codec.js';
 import { UndoJournal, undoRevertAllowance } from './journal.js';
@@ -5,6 +6,7 @@ import {
   UndoApplyRefusal,
   identitiesMatch,
   knownUndoLineage,
+  observeUndoRefusal,
   planUndo,
   undoLineage,
   type UndoEffect,
@@ -166,12 +168,18 @@ export async function applyUndo(
     if (requested.kind === 'restore' || requested.kind === 'recreate') {
       try {
         image = await journal.readImage(entry);
-      } catch {
+      } catch (error) {
+        classified('storage_failed', error);
         return { result: 'kept', why: 'copy damaged' };
       }
-      if (image === undefined) return { result: 'kept', why: 'copy missing' };
-      if (image.length !== entry.pre?.bytes || undoDigest(image) !== entry.pre.sha256)
-        return { result: 'kept', why: 'copy damaged' };
+      if (
+        image === undefined ||
+        image.length !== entry.pre?.bytes ||
+        undoDigest(image) !== entry.pre.sha256
+      ) {
+        incident('storage_failed');
+        return { result: 'kept', why: image === undefined ? 'copy missing' : 'copy damaged' };
+      }
     }
     const effect = translate(requested, lineage);
     let applying = false;
@@ -201,8 +209,11 @@ export async function applyUndo(
       if (admissionFailed) throw error;
       if (!(error instanceof UndoApplyRefusal) || error.reason === 'needs inspection') {
         needsInspection = true;
-        if (applying) markMutation();
-      }
+        if (applying) {
+          classified('write_uncertain', error, { delivery: 'unknown' });
+          markMutation();
+        } else classified('access_failed', error);
+      } else observeUndoRefusal(error.reason);
       return {
         result: 'kept',
         why: error instanceof UndoApplyRefusal ? error.reason : 'needs inspection',
@@ -242,6 +253,7 @@ export async function applyUndo(
       }
     } else if (entry.op === 'write' && entry.pre !== undefined) {
       const already = await workspace.observe(entry.path);
+      if (already.kind === 'blocked') observeUndoRefusal(already.why);
       if (
         already.kind === 'file' &&
         already.sha256 === entry.pre.sha256 &&
@@ -284,7 +296,8 @@ export async function applyUndo(
       await journal.recordRevert({ t: 'retired', v: 1, id, n: entry.n });
       try {
         await journal.reclaim(entry);
-      } catch {
+      } catch (cause) {
+        classified('cleanup_failed', cause, { stage: 'cleanup' });
         // The result is already durable. The owned-session sweep may reclaim a retained image.
       }
     } else {

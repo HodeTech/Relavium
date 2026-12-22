@@ -16,7 +16,8 @@ import {
   type ConfinedTarget,
 } from '../authoring/authoring.js';
 import { advisoryLines, prepareAuthoredDocument } from '../authoring/preflight.js';
-import { warnSnapshotLiterals } from '../authoring/snapshot-notice.js';
+import { incident } from '../diagnostics/source.js';
+import { warnSnapshotLiterals, type SnapshotNotice } from '../authoring/snapshot-notice.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
@@ -71,6 +72,8 @@ export interface ImportPlan {
    * included), in the order it writes them. Collected here, written only after the file is: a refused import warns of nothing.
    */
   readonly warnings: readonly string[];
+  readonly snapshotNotices?: readonly SnapshotNotice[];
+  readonly hasAdvisories?: true;
 }
 
 /**
@@ -119,11 +122,16 @@ export function prepareImport(args: ImportCommandArgs, deps: ImportPrepareDeps):
   const warnings: string[] = [];
   if (prepared.embeddedReferences === true)
     warnings.push('Referenced agent definitions are embedded in this copy.\n');
-  warnSnapshotLiterals(parsed.definition, {
-    writeErr: (text) => {
-      warnings.push(text);
+  const notices: SnapshotNotice[] = [];
+  warnSnapshotLiterals(
+    parsed.definition,
+    {
+      writeErr: (text) => {
+        warnings.push(text);
+      },
     },
-  });
+    (site) => notices.push(site),
+  );
   warnings.push(...advisoryLines(prepared.advisories));
   return {
     kind: parsed.kind,
@@ -136,6 +144,8 @@ export function prepareImport(args: ImportCommandArgs, deps: ImportPrepareDeps):
     bytes: Buffer.byteLength(content, 'utf8'),
     force: args.force,
     warnings,
+    ...(notices.length ? { snapshotNotices: notices } : {}),
+    ...(prepared.advisories.length ? { hasAdvisories: true } : {}),
   };
 }
 
@@ -166,6 +176,10 @@ export function commitImport(plan: ImportPlan): void {
   writeAuthoredFile(writeTarget, plan.targetDisplay, plan.content, plan.force, {
     pinDirectory: true,
   });
+  // The Home preview can be abandoned or recomputed. Only the
+  // successful publication owns these warnings, including in JSON.
+  for (const site of plan.snapshotNotices ?? []) incident(site);
+  if (plan.hasAdvisories) incident('authoring_advisory');
 }
 
 /**

@@ -14,6 +14,11 @@ on:
       - 'tools/confinement-spike/macos-workspace.mjs'
       - 'tools/confinement-spike/workload-fixtures/**'
   workflow_dispatch:
+    inputs:
+      node-setup:
+        description: Verify private Node setup on both Mac architectures (downloads the pinned release from nodejs.org)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -76,6 +81,19 @@ jobs:
       - name: Build the CLI and its dependencies
         id: build-cli
         run: pnpm exec turbo run build --filter=relavium...
+      - name: Verify guided Node setup and isolated dispatch on macOS
+        if: ${{ runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.node-setup }}
+        timeout-minutes: 4
+        env:
+          RELAVIUM_NODE_DOWNLOAD_EVIDENCE: '1'
+          RELAVIUM_CURRENT_PROJECT_EVIDENCE: '1'
+          EXPECTED_NODE_ARCH: ${{ matrix.runner == 'macos-15-intel' && 'x64' || 'arm64' }}
+        run: |
+          test "$(node -p process.arch)" = "$EXPECTED_NODE_ARCH"
+          pnpm --filter relavium exec vitest run \
+            src/engine/tool-host/confinement/node-setup.evidence.test.ts \
+            src/engine/tool-host/confinement/provider-node-setup.test.ts \
+            --maxWorkers=1 --minWorkers=1
       - name: Verify managed checkout, Auto Node and teardown on macOS
         id: macos-managed-teardown
         if: ${{ !cancelled() && matrix.runner == 'macos-26' && steps.build-cli.outcome == 'success' }}
@@ -146,7 +164,9 @@ jobs:
       - name: Measure first macOS commands and detection in fresh processes
         id: macos-fresh
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.build-cli.outcome == 'success' }}
-        timeout-minutes: 5
+        # Intel can spend over 15 seconds per fresh Vitest process, including
+        # module collection outside the measured interval. Keep all 20 samples.
+        timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 8 || 5 }}
         env:
           RELAVIUM_CONFINEMENT_TIMING: fresh
         run: |

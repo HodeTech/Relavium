@@ -15,6 +15,7 @@
  * credential is threaded opaquely and never stored / logged / inspected by core.
  */
 
+import type { TurnFailureObserver } from './turn-failure.js';
 import {
   workflowPrimaryAttempts,
   MEDIA_BILLED_MODALITIES,
@@ -31,6 +32,7 @@ import {
   type ReasoningEffort,
   type UsageDisposition,
   type UsageInvocation,
+  type WorkflowAttemptEvidence,
   unwiredEffectJournal,
   openDeadline,
   type DeadlineScope,
@@ -146,6 +148,9 @@ export function takeMediaJobAdmission(job: MediaJobSubmission): BudgetAdmission 
  * `CostTracker` and `onAttempt`→event are the turn core's, never the host's (ADR-0038).
  */
 export interface AgentRunnerDeps {
+  /** Optional closed incident facts (ADR-0234). No effect on turn settlement. */
+  readonly onTurnFailure?: TurnFailureObserver;
+  readonly adaptiveAttempt?: import('../tools/adaptive-workflow.js').AdaptiveAttemptGuard;
   /** Resolve an authored provider id to its concrete adapter instance; `undefined` ⇒ a host-wiring gap. */
   readonly resolveProvider: (providerId: ProviderId, model?: string) => LlmProvider | undefined;
   readonly resolveModelEntry?: ModelPlanResolver;
@@ -509,6 +514,17 @@ async function prepareAgentDispatch(
   config: AgentPlanConfig,
   deps: AgentRunnerDeps,
 ): Promise<BudgetDispatchPreparationResult> {
+  const result = await prepareDispatch(ctx, config, deps);
+  return result.kind === 'failed'
+    ? { ...result, evidence: result.evidence ?? { stage: 'admission', send: 'not-invoked' } }
+    : result;
+}
+
+async function prepareDispatch(
+  ctx: NodePreparationContext,
+  config: AgentPlanConfig,
+  deps: AgentRunnerDeps,
+): Promise<BudgetDispatchPreparationResult> {
   const node = config.node;
   const agent = config.resolvedAgent;
   if (agent === undefined) {
@@ -522,7 +538,19 @@ async function prepareAgentDispatch(
   }
 
   const plan = buildPlanEntries(agent, node, deps);
-  if (!plan.ok) return failed(plan.code, plan.message, false);
+  if (!plan.ok)
+    return {
+      ...failed(plan.code, plan.message, false),
+      ...(plan.deploymentIndex !== undefined
+        ? {
+            evidence: {
+              stage: 'admission',
+              send: 'not-invoked',
+              deploymentIndex: plan.deploymentIndex,
+            },
+          }
+        : {}),
+    };
 
   const grant = resolveGrant(agent.tools, node.tools);
   if (!grant.ok) return failed('validation', grant.message, false);
@@ -544,84 +572,104 @@ async function prepareAgentDispatch(
   // surface the primary uses. The generative dispatch then consumes only `primary` (plan.entries[0]).
   const primary = plan.entries[0];
   if (deps.resolveMediaSurface?.(primary.model, primary.provider.id) === 'generative') {
-    if (grantedToolIds.size > 0)
-      return failed(
-        'validation',
-        `agent node '${node.id}': a generative primary cannot use tools or fall back to a chat model`,
-        false,
-      );
-    const modality = singleBilledModality(node.output_modalities, node.id);
-    if (!modality.ok) return failed('validation', modality.message, false);
-    if (prompt.text.length === 0)
-      return failed(
-        'validation',
-        `agent node '${node.id}': a media_surface 'generative' model requires a non-empty prompt`,
-        false,
-      );
-    if (primary.provider.generateMedia === undefined)
-      return failed(
-        'internal',
-        `agent node '${node.id}': model '${primary.model}' is media_surface 'generative' but provider '${primary.provider.id}' implements no generateMedia (host-wiring gap)`,
-        false,
-      );
-    // Resolve a known wire default once, before quoting. The request and any parked job retain that value.
-    const duration =
-      modality.modality === 'video'
-        ? (node.duration_seconds ?? primary.provider.defaultVideoDurationSeconds)
-        : node.duration_seconds;
-    if (duration !== undefined && (!Number.isFinite(duration) || duration <= 0))
-      return failed('validation', 'Media duration must be positive and finite.', false);
-    const frozenNode = {
-      ...node,
-      ...(duration === undefined ? {} : { duration_seconds: duration }),
+    const prepareMedia = (): BudgetDispatchPreparationResult => {
+      if (grantedToolIds.size > 0)
+        return failed(
+          'validation',
+          `agent node '${node.id}': a generative primary cannot use tools or fall back to a chat model`,
+          false,
+        );
+      const modality = singleBilledModality(node.output_modalities, node.id);
+      if (!modality.ok) return failed('validation', modality.message, false);
+      if (prompt.text.length === 0)
+        return failed(
+          'validation',
+          `agent node '${node.id}': a media_surface 'generative' model requires a non-empty prompt`,
+          false,
+        );
+      if (primary.provider.generateMedia === undefined)
+        return failed(
+          'internal',
+          `agent node '${node.id}': model '${primary.model}' is media_surface 'generative' but provider '${primary.provider.id}' implements no generateMedia (host-wiring gap)`,
+          false,
+        );
+      // Resolve a known wire default once, before quoting. The request and any parked job retain that value.
+      const duration =
+        modality.modality === 'video'
+          ? (node.duration_seconds ?? primary.provider.defaultVideoDurationSeconds)
+          : node.duration_seconds;
+      if (duration !== undefined && (!Number.isFinite(duration) || duration <= 0))
+        return failed('validation', 'Media duration must be positive and finite.', false);
+      const frozenNode = {
+        ...node,
+        ...(duration === undefined ? {} : { duration_seconds: duration }),
+      };
+      const units = generativeUnits(modality.modality, frozenNode);
+      return {
+        kind: 'prepared',
+        preparation: {
+          quote: (context) =>
+            quoteBudgetAllowance({
+              route: 'generative',
+              entries: [primary],
+              mediaUnitsEstimate: [{ modality: modality.modality, units }],
+              strictCostCap: context.strictCostCap,
+              ...(context.resolvePrice === undefined ? {} : { overlay: context.resolvePrice }),
+            }),
+          execute: (execution) =>
+            executeGenerativeMedia(execution, frozenNode, primary, prompt.text, deps),
+        },
+      };
     };
-    const units = generativeUnits(modality.modality, frozenNode);
-    return {
-      kind: 'prepared',
-      preparation: {
-        quote: (context) =>
-          quoteBudgetAllowance({
-            route: 'generative',
-            entries: [primary],
-            mediaUnitsEstimate: [{ modality: modality.modality, units }],
-            strictCostCap: context.strictCostCap,
-            ...(context.resolvePrice === undefined ? {} : { overlay: context.resolvePrice }),
-          }),
-        execute: (execution) =>
-          executeGenerativeMedia(execution, frozenNode, primary, prompt.text, deps),
-      },
-    };
+    return prepareMedia();
   }
 
-  const messages = assembleMessages(agent, node, prompt.text);
+  const assembleHistory = () => {
+    const messages = assembleMessages(agent, node, prompt.text);
+    for (const exchange of [...(deps.adaptiveAttempt?.history ?? [])].reverse()) {
+      messages.messages.unshift(
+        { role: 'user', content: [{ type: 'text', text: exchange.assignment }] },
+        { role: 'assistant', content: [{ type: 'text', text: exchange.response }] },
+      );
+    }
+
+    return messages;
+  };
+  const messages = assembleHistory();
   const outputSchema = node.output_schema ?? agent.output_schema;
-  const responseFormat = lowerOutputSchema(outputSchema);
+  // Adaptive jobs require local JSON validation even on adapters without a tool + schema mode.
+  const responseFormat = deps.adaptiveAttempt ? undefined : lowerOutputSchema(outputSchema);
 
   const previewDispatch = makeAgentDispatchContext(ctx, node.id, grantedToolIds, deps);
   const llmTools = buildLlmTools(deps.tools, grantedToolIds, previewDispatch);
   const generation = prepareGenKnobs(agent, node, primary, deps);
   const maxTokensEstimate = ctx.maxTokensEstimate ?? deps.maxTokensEstimate;
   const limits = withAgentTurnLimits(deps.limits ?? DEFAULT_AGENT_TURN_LIMITS, agent.limits);
-  const mediaUnitsEstimate =
-    node.output_modalities === undefined
-      ? undefined
-      : buildMediaUnitsEstimate(node.output_modalities, deps.mediaCostEstimate);
-  const fields = {
-    system: messages.system,
-    messages: messages.messages,
-    ...(llmTools.length === 0 ? {} : { tools: llmTools }),
-    planEntries: plan.entries,
-    ...(responseFormat === undefined ? {} : { responseFormat }),
-    ...generation.fields,
-    ...(plan.entries.length > 1 &&
-    generation.fields.reasoningEffort === undefined &&
-    agent.reasoning_effort !== undefined
-      ? { reasoningEffort: agent.reasoning_effort, withholdPrimaryEffort: true }
-      : {}),
-    ...(maxTokensEstimate === undefined ? {} : { maxTokensEstimate }),
-    ...(node.output_modalities === undefined ? {} : { outputModalities: node.output_modalities }),
-    ...(mediaUnitsEstimate === undefined ? {} : { mediaUnitsEstimate }),
+  const requestFields = () => {
+    const mediaUnitsEstimate =
+      node.output_modalities === undefined
+        ? undefined
+        : buildMediaUnitsEstimate(node.output_modalities, deps.mediaCostEstimate);
+    const fields = {
+      system: messages.system,
+      messages: messages.messages,
+      ...(llmTools.length === 0 ? {} : { tools: llmTools }),
+      planEntries: plan.entries,
+      ...(responseFormat === undefined ? {} : { responseFormat }),
+      ...generation.fields,
+      ...(plan.entries.length > 1 &&
+      generation.fields.reasoningEffort === undefined &&
+      agent.reasoning_effort !== undefined
+        ? { reasoningEffort: agent.reasoning_effort, withholdPrimaryEffort: true }
+        : {}),
+      ...(maxTokensEstimate === undefined ? {} : { maxTokensEstimate }),
+      ...(node.output_modalities === undefined ? {} : { outputModalities: node.output_modalities }),
+      ...(mediaUnitsEstimate === undefined ? {} : { mediaUnitsEstimate }),
+    };
+
+    return { fields, mediaUnitsEstimate };
   };
+  const { fields, mediaUnitsEstimate } = requestFields();
   let first: ReturnType<typeof prepareAgentTurnRequest>;
   try {
     first = prepareAgentTurnRequest({ ...fields, signal: ctx.signal });
@@ -653,6 +701,7 @@ async function prepareAgentDispatch(
         const outcome = await withAgentReceiptScope(execution, (money, retainWork) =>
           captureAgentTurnOutcome({
             ...fields,
+            ...(deps.onTurnFailure === undefined ? {} : { onTurnFailure: deps.onTurnFailure }),
             preparedRequest: first.request,
             chainCapabilities: chainCapabilities(deps),
             ...(execution.scopedSpendOwner === undefined
@@ -661,6 +710,7 @@ async function prepareAgentDispatch(
             ...(retainWork === undefined ? {} : { retainWork }),
             nodeId: node.id,
             emit: execution.emit,
+            workflowTrace: true,
             signal: execution.signal,
             registry: deps.registry,
             dispatchContext: makeAgentDispatchContext(execution, node.id, grantedToolIds, deps),
@@ -668,6 +718,7 @@ async function prepareAgentDispatch(
             ...(execution.whenReady === undefined ? {} : { whenReady: execution.whenReady }),
             ...(execution.elapsedMs === undefined ? {} : { elapsedMs: execution.elapsedMs }),
             ...(execution.onToolStart === undefined ? {} : { onToolStart: execution.onToolStart }),
+            ...(deps.adaptiveAttempt ? { adaptiveAttempt: deps.adaptiveAttempt } : {}),
             ...(preEgress === undefined ? {} : { preEgress }),
             ...(money === undefined ? {} : { money }),
             ...(deps.resolvePrice === undefined ? {} : { resolvePrice: deps.resolvePrice }),
@@ -677,15 +728,29 @@ async function prepareAgentDispatch(
           // A consumer may throw a genuine core error class after a paid attempt. Its origin,
           // rather than its prototype, keeps it outside retry and budget-gate authority.
           if (outcome.failureOrigin === 'observer') {
-            return failed(
-              'internal',
-              'the agent turn failed with an unexpected observer error',
-              false,
-            );
+            return {
+              ...failed(
+                'internal',
+                'the agent turn failed with an unexpected observer error',
+                false,
+              ),
+              evidence: { ...outcome.evidence, stage: 'settlement' },
+            };
           }
-          return turnOutcomeForError(outcome.error);
+          const failure = turnOutcomeForError(outcome.error);
+          return failure.kind === 'failed' ? { ...failure, evidence: outcome.evidence } : failure;
         }
-        return buildChatTurnOutcome(node, outcome.result, outputSchema);
+        const completed = buildChatTurnOutcome(node, outcome.result, outputSchema);
+        return {
+          ...completed,
+          evidence: {
+            ...outcome.evidence,
+            stage: completed.kind === 'failed' ? 'validation' : 'generation',
+            delivery:
+              outcome.evidence.delivery ??
+              deliveryOf(outcome.result, completed, outputSchema !== undefined),
+          },
+        };
       },
     },
   };
@@ -754,6 +819,41 @@ function makeAgentDispatchContext(
   };
 }
 
+type ChatOutcome = Extract<NodeOutcome, { kind: 'completed' | 'failed' }>;
+
+/** Describe what arrived without changing ordinary workflow validation or
+ * parsing plain text as JSON. A length stop can coexist with reasoning only. */
+function deliveryOf(
+  result: AgentTurnResult,
+  outcome: ChatOutcome,
+  structured: boolean,
+): NonNullable<WorkflowAttemptEvidence['delivery']> {
+  if (result.stopReason === 'content_filter') return 'refused';
+  if (result.stopReason === 'error') return 'malformed';
+  const media = result.content.some((part) => part.type === 'media');
+  if (
+    !media &&
+    result.text.length === 0 &&
+    result.content.some(
+      (part) =>
+        part.type === 'reasoning' &&
+        (part.text.length > 0 || part.redacted === true || part.signature !== undefined),
+    )
+  )
+    return 'reasoning-only';
+  if (result.stopReason === 'length') return 'truncated';
+  if (media) return 'visible';
+  if (result.text.length === 0) return 'missing';
+  if (result.text.trim().length === 0) return 'whitespace';
+  if (outcome.kind === 'failed') return 'malformed';
+  if (!structured) return 'visible';
+  const value = outcome.output;
+  if (Array.isArray(value)) return value.length === 0 ? 'empty-collection' : 'structured';
+  return value !== null && typeof value === 'object' && Object.keys(value).length === 0
+    ? 'empty-collection'
+    : 'structured';
+}
+
 /**
  * Build the node outcome from a completed chat turn (1.O / 1.AG Section B). Order: a turn that produced media
  * parts surfaces them as `{ text, media }` so the engine de-inlines the in-flight base64 to `media://` handles
@@ -770,7 +870,7 @@ function buildChatTurnOutcome(
   // The SCHEMA, not a `hasOutputSchema` boolean: the conformance check below needs the object, and a
   // boolean beside it would be a second truth about the same thing that could drift from the first.
   outputSchema: object | undefined,
-): NodeOutcome {
+): ChatOutcome {
   const tokensUsed = {
     input: result.usage.input,
     output: result.usage.output,
@@ -1340,7 +1440,7 @@ function buildPlanEntries(
   deps: AgentRunnerDeps,
 ):
   | { ok: true; entries: [FallbackPlanEntry, ...FallbackPlanEntry[]] }
-  | { ok: false; code: ErrorCode; message: string } {
+  | { ok: false; code: ErrorCode; message: string; deploymentIndex?: number } {
   const model = node.model ?? agent.model;
   // The primary entry does NOT consume `node.retry`: ADR-0040 (amending ADR-0038) makes `node.retry` the
   // engine's ABOVE-chain node-retry budget (applied around the whole chain), not the primary provider's

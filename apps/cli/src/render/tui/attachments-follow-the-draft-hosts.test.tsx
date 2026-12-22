@@ -6,7 +6,7 @@ import './force-color.js';
  * controller) and `relavium chat` (`ChatApp`), mounted on the real Ink renderer. One rule, `attachmentsOfDraft`, and one guard,
  * `PickEnterLock`, serve both owners, so each is pressed in each:
  *
- * - a file whose `@path` marker left the draft is dropped at that edit: its chip (`📎 @notes.md · Esc clears them`) goes from the screen, and
+ * - a file whose `@path` marker left the draft is dropped at that edit: its chip (`Attached: @notes.md · Esc review draft`) goes from the screen, and
  *   a marker pasted later sends plain text (the sitting's `atbschat`);
  * - a held `Enter` that chose the file in the picker sends nothing, over the terminal's held-key grid (the first repeat after 250 to 1800 ms,
  *   then every 30 or 100 ms: `atheldchat`), and a patient `Enter` after the key was let go for the whole window sends the message with it.
@@ -35,7 +35,7 @@ const VARIANT: Variant = { renderer: 'alt', color: false, size: { cols: 100, row
 const ESC = String.fromCharCode(0x1b);
 const BACKSPACE = String.fromCharCode(0x7f);
 const paste = (text: string): string => `${ESC}[200~${text}${ESC}[201~`;
-const CHIP = '📎 @notes.md';
+const CHIP = 'Attached: @notes.md';
 const WAIT = { timeout: 5000, interval: 5 } as const;
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -52,11 +52,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function mount(host: Host): Promise<ChatMount> {
+async function mount(host: Host, reader: MentionReader = READER): Promise<ChatMount> {
   const m =
     host === 'chat'
-      ? await mountHostedChat(VARIANT, { hosted: { session: { mentionReader: READER } } })
-      : mountStandaloneChat(VARIANT, { standalone: { mentionReader: READER } });
+      ? await mountHostedChat(VARIANT, { hosted: { session: { mentionReader: reader } } })
+      : mountStandaloneChat(VARIANT, { standalone: { mentionReader: reader } });
   await m.settle();
   return m;
 }
@@ -76,15 +76,41 @@ async function pickNotes(m: ChatMount): Promise<void> {
 }
 
 describe.each(HOSTS)('in the %s host', (host) => {
+  it('keeps a directory Enter with the picker when Esc restores the literal draft', async () => {
+    const m = await mount(host, {
+      ...READER,
+      list: (dir) =>
+        dir
+          ? READER.list(dir)
+          : Promise.resolve([{ name: 'folder', type: 'directory', path: 'folder' }]),
+    });
+    try {
+      await press(m, paste('private '));
+      await press(m, '@');
+      await vi.waitFor(() => expect(m.text()).toContain('folder'), WAIT);
+      await press(m, KEYS.enter);
+      await vi.waitFor(() => expect(m.text()).toContain('notes.md'), WAIT);
+      await press(m, ESC);
+      await vi.waitFor(() => expect(m.text()).toContain('private @'), WAIT);
+      await press(m, KEYS.enter);
+      expect(m.submitted).toEqual([]);
+      await press(m, 'x');
+      await press(m, KEYS.enter);
+      await vi.waitFor(() => expect(m.submitted).toEqual(['private @x']), WAIT);
+    } finally {
+      m.unmount();
+    }
+  });
+
   it('atbschat: deleting the marker takes the chip away, and a marker pasted later sends plain text', async () => {
     const m = await mount(host);
     try {
       await pickNotes(m);
       for (let i = 0; i < '@notes.md '.length; i += 1) await press(m, BACKSPACE);
-      await vi.waitFor(() => expect(m.text()).not.toContain('📎'), WAIT);
+      await vi.waitFor(() => expect(m.text()).not.toContain('Attached: '), WAIT);
       for (const char of 'hello') await press(m, char);
       await press(m, paste(' @notes.md please'));
-      expect(m.text(), 'a pasted marker brings no chip back').not.toContain('📎');
+      expect(m.text(), 'a pasted marker brings no chip back').not.toContain('Attached: ');
       await press(m, KEYS.enter);
       await vi.waitFor(() => expect(m.submitted).toEqual(['hello @notes.md please']), WAIT);
     } finally {

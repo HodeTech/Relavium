@@ -65,6 +65,20 @@ On Home add `./pricing.relavium.yaml` with `/import`. In `/run` select **Apply d
 
 If multiple agents replace the transforms, consider concurrent provider calls, cost limits and retry behavior. See [node types](../../../reference/shared-core/node-types.md) and [workflow syntax](../../../reference/contracts/workflow-yaml-spec.md).
 
+## Let discovery shape the team
+
+In chat try “Preview an adaptive project review.” Plan allows a preview. A direct request to run can start discovery immediately. To check the scope first, say “Run an adaptive workflow after I approve the scope.” Check the recipients, read scope and effort. Planning can cost money. The scout’s findings determine which jobs follow. The final model can receive every usable review, including optional ones.
+
+Check the status in Activity even if the reply says the model will check later. If the review was interrupted, no further checks are scheduled. Inspect the last attempt and `/cost` before starting another review. For missing evidence, narrow the assignment to a named path. Compare quotations, line numbers and boundary values against the actual files.
+
+Open `/activity` → **Workflows**, select a run and press Enter. Read the details. Press Esc once for the controls. **Pause new tasks** lets sent calls finish and the deadline keeps running. Use **Resume waiting tasks** to continue. **Guide** can request a checkpoint or send direction at the next update. Stopping the scout, sole follow-up or final synthesis stops the review. Inspect each attempt, disputed claims and missing reports. Check which task will repeat before approving a repair. Read the gaps before accepting partial coverage. A failed attempt may still cost money.
+
+In the same idle chat, choose **Continue with** on an eligible reviewer, then type `Follow up: Check the examples`. For a fresh opinion choose **New reviewer** and type `New reviewer: Check the examples`. Review who receives it. **Release context** or restarting ends live continuity. Earlier reports can remain in history.
+
+**Run from the brief again** opens a report. Read or copy the brief. Return to chat, edit the brief there and submit it as a new request.
+
+To save a fixed team, wait for the chat to be idle outside Plan mode. In Activity open the revision you want, press Esc once and choose **Save a fixed workflow** if available. Return to the same chat and type `Save fixed workflow` as the next message. Check the proposed file before approving it. From Home use `/run` with a fresh goal and task instructions. Confirm separately. The saved team is fixed and skips discovery.
+
 ## From the shell
 
 ```bash

@@ -19,7 +19,18 @@ export function homeFitsTerminal(cols: number, rows: number): boolean {
   );
 }
 
-/** The single-line degrade shown (and held until a resize) when the terminal is below the Home minimum. */
-export function tooSmallMessage(cols: number, rows: number): string {
-  return `Terminal too small (${cols}×${rows}) — resize to at least ${HOME_MIN_COLS}×${HOME_MIN_ROWS}.`;
+/** The common resize instruction is printable ASCII even on a colour terminal. */
+export const TERMINAL_TOO_SMALL_TEXT = `Enlarge to ${HOME_MIN_COLS}x${HOME_MIN_ROWS}`;
+
+/** Only add the shell command when it fits on the existing notice row and the exit still has its own row. */
+export function tooSmallMessage(cols: number, rows: number, includeSize = false): string {
+  if (!Number.isSafeInteger(cols) || !Number.isSafeInteger(rows) || rows <= 1)
+    return TERMINAL_TOO_SMALL_TEXT;
+  const help = `${TERMINAL_TOO_SMALL_TEXT} | relavium --help`;
+  const size = ' | ' + String(cols) + 'x' + String(rows);
+  if (includeSize && cols >= help.length + size.length) return help + size;
+  if (cols >= help.length) return help;
+  if (includeSize && cols >= TERMINAL_TOO_SMALL_TEXT.length + size.length)
+    return TERMINAL_TOO_SMALL_TEXT + size;
+  return TERMINAL_TOO_SMALL_TEXT;
 }

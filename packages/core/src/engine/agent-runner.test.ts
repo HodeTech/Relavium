@@ -21,7 +21,7 @@ import {
 import type { AgentPlanConfig, PlanVertex } from '../run-plan.js';
 import { BUILTIN_TOOLS } from '../tools/builtins.js';
 import { delegateAvailable } from '../tools/delegates.js';
-import { ToolPolicyError } from '../tools/errors.js';
+import { ToolArgsInvalidError, ToolPolicyError } from '../tools/errors.js';
 import { createToolRegistry } from '../tools/registry.js';
 import type {
   ToolCallPart,
@@ -43,7 +43,11 @@ import type { NodeExecContext, NodeStreamEvent, NodePreparationContext } from '.
 import { createDispatchingNodeExecutor } from './node-handlers/dispatcher.js';
 import type { PreEgressInfo } from './agent-turn.js';
 import { parseWorkflow } from '../parser.js';
-import { createInMemoryHost, createInMemoryEffectJournalStore } from './execution-host.js';
+import {
+  createInMemoryHost,
+  createInMemoryEffectJournalStore,
+  InMemoryRunStore,
+} from './execution-host.js';
 import { WorkflowEngine } from './engine.js';
 import type { RunEvent } from '@relavium/shared';
 
@@ -322,6 +326,317 @@ function capsWithOutput(combinations: readonly (readonly OutputModality[])[]): C
   };
 }
 
+describe('workflow response evidence (ADR-0241)', () => {
+  it.each([0, 2])(
+    'links the failure to the exact unsent deployment at index %i',
+    async (deploymentIndex) => {
+      const fallback_chain = ['secondary', 'last'].map((model) => ({
+        model,
+        provider: AGENT.provider,
+        max_attempts: 1,
+      }));
+      const workflow = parseWorkflow(
+        JSON.stringify({
+          schema_version: '1.0',
+          workflow: {
+            id: 'deployment-refusal',
+            agents: [{ ...AGENT, fallback_chain }],
+            nodes: [agentNode({ prompt_template: 'Check this.' })],
+            edges: [],
+          },
+        }),
+      );
+      const source = provider([STOP]);
+      const keyFor = vi.fn(() => 'fixture');
+      const store = new InMemoryRunStore();
+      const engine = new WorkflowEngine({
+        host: createInMemoryHost({ store }),
+        executor: createAgentNodeExecutor(
+          deps(source, {
+            resolveModelEntry: ({ entry }) =>
+              entry.index === deploymentIndex ? undefined : source,
+            keyFor,
+          }),
+        ),
+      });
+      const handle = engine.start({ workflow });
+      const events: RunEvent[] = [];
+      for await (const event of handle.events) events.push(event);
+      expect(keyFor).not.toHaveBeenCalled();
+      for (const rows of [events, store.eventsFor(handle.runId)]) {
+        // The run identifies its initiating node. That node owns the evidence.
+        expect(rows.at(-1)).toMatchObject({
+          type: 'run:failed',
+          error: { nodeId: 'n1', code: 'validation' },
+        });
+        expect(rows.find((event) => event.type === 'node:failed')).toMatchObject({
+          nodeId: 'n1',
+          evidence: { stage: 'admission', send: 'not-invoked', deploymentIndex },
+        });
+      }
+    },
+  );
+
+  const requestEvidence = { effort: 'high', outputTokens: 4096 } as const;
+  const terminal = { ...STOP, requestEvidence };
+  const reasoning: StreamChunk[] = [
+    { type: 'reasoning_start', id: 'r' },
+    { type: 'reasoning_delta', id: 'r', text: 'private marker' },
+    { type: 'reasoning_end', id: 'r', signature: 'private signature' },
+  ];
+
+  it.each([
+    ['', 'stop', 'missing'],
+    [' \n', 'stop', 'whitespace'],
+    ['**unchanged**', 'stop', 'visible'],
+    ['partial', 'length', 'truncated'],
+    ['', 'content_filter', 'refused'],
+    ['', 'error', 'malformed'],
+  ] as const)(
+    'preserves literal text %j on %s while reporting %s',
+    async (text, stopReason, delivery) => {
+      const { ctx } = ctxFor(agentVertex());
+      const exec = createAgentNodeExecutor(
+        deps(
+          provider([
+            { type: 'text_delta', text },
+            { ...terminal, stopReason },
+          ]),
+        ),
+      );
+      expect(await exec.execute(ctx)).toMatchObject({
+        kind: 'completed',
+        output: text,
+        tokensUsed: { input: 3, output: 2 },
+        evidence: { stage: 'generation', send: 'received', delivery, stopReason, requestEvidence },
+      });
+    },
+  );
+
+  it('retains both a length stop and reasoning-only shape without the reasoning or signature', async () => {
+    const { ctx } = ctxFor(agentVertex());
+    const exec = createAgentNodeExecutor(
+      deps(provider([...reasoning, { ...terminal, stopReason: 'length' }])),
+    );
+    const outcome = await exec.execute(ctx);
+    expect(outcome).toMatchObject({
+      kind: 'completed',
+      output: '',
+      evidence: {
+        stopReason: 'length',
+        delivery: 'reasoning-only',
+        requestEvidence,
+        usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+      },
+    });
+    expect(JSON.stringify(outcome)).not.toContain('private');
+  });
+
+  it.each([
+    ['[]', 'completed', 'empty-collection'],
+    ['[1]', 'completed', 'structured'],
+    ['{}', 'failed', 'malformed'],
+    ['bad', 'failed', 'malformed'],
+    ['  ', 'failed', 'whitespace'],
+  ] as const)(
+    'distinguishes validated collections from invalid output %j',
+    async (text, kind, delivery) => {
+      const { ctx } = ctxFor(
+        vertexFor({
+          kind: 'agent',
+          resolvedAgent: AGENT,
+          node: agentNode({ output_schema: { type: 'array', items: { type: 'number' } } }),
+        }),
+      );
+      const exec = createAgentNodeExecutor(
+        deps(provider([{ type: 'text_delta', text }, terminal])),
+      );
+      expect(await exec.execute(ctx)).toMatchObject({
+        kind,
+        evidence: {
+          stage: kind === 'completed' ? 'generation' : 'validation',
+          send: 'received',
+          stopReason: 'stop',
+          delivery,
+          requestEvidence,
+        },
+      });
+    },
+  );
+
+  it('separates a credential refusal, an unconfirmed invocation and a broken partial response', async () => {
+    const { ctx } = ctxFor(agentVertex());
+    const failure: StreamChunk = {
+      type: 'error',
+      error: makeLlmError({
+        kind: 'unknown',
+        provider: 'anthropic',
+        code: 'outcome_unknown',
+        message: 'private',
+      }),
+    };
+    const rejected = createAgentNodeExecutor(
+      deps(provider([terminal]), {
+        keyFor: () => {
+          throw new Error('private');
+        },
+      }),
+    );
+    expect(await rejected.execute(ctx)).toMatchObject({
+      kind: 'failed',
+      evidence: { stage: 'admission', send: 'not-invoked' },
+    });
+    for (const partial of [false, true]) {
+      const exec = createAgentNodeExecutor(
+        deps(provider(partial ? [{ type: 'text_delta', text: 'ignored' }, failure] : [failure])),
+      );
+      const outcome = await exec.execute(ctx);
+      expect(outcome).toMatchObject({
+        kind: 'failed',
+        error: { code: 'provider_unavailable' },
+        evidence: {
+          stage: 'generation',
+          send: partial ? 'received' : 'invoked',
+          usageCoverage: { unknownCalls: 1 },
+        },
+      });
+      if (outcome.kind === 'failed') {
+        expect(outcome.evidence).not.toHaveProperty('stopReason');
+        expect(outcome.evidence).not.toHaveProperty('requestEvidence');
+      }
+    }
+  });
+
+  it.each([
+    ['content_filter', 'refused', undefined],
+    ['protocol', 'malformed', undefined],
+    ['timeout', undefined, 'deadline'],
+  ] as const)(
+    'projects a typed %s error without inventing a stop',
+    async (kind, delivery, cause) => {
+      const { ctx } = ctxFor(agentVertex());
+      const exec = createAgentNodeExecutor(
+        deps(
+          provider([
+            {
+              type: 'error',
+              error: makeLlmError({ kind, provider: 'anthropic', message: 'private marker' }),
+            },
+          ]),
+        ),
+      );
+      const outcome = await exec.execute(ctx);
+      expect(outcome.kind).toBe('failed');
+      if (outcome.kind === 'failed') {
+        expect(outcome.evidence?.delivery).toBe(delivery);
+        expect(outcome.evidence?.cause).toBe(cause);
+        expect(outcome.evidence).not.toHaveProperty('stopReason');
+        expect(JSON.stringify(outcome.evidence)).not.toContain('private marker');
+      }
+    },
+  );
+
+  it('identifies correction exhaustion separately from batch and round limits', async () => {
+    const exec = createAgentNodeExecutor(
+      deps(
+        provider([
+          { type: 'tool_call_start', id: 't', name: 'read_file' },
+          { type: 'tool_call_delta', id: 't', argsJsonDelta: '{}' },
+          { type: 'tool_call_end', id: 't' },
+          { ...terminal, stopReason: 'tool_use' },
+        ]),
+        {
+          tools: BUILTIN_TOOLS,
+          limits: { maxToolCorrections: 0 },
+          registry: {
+            ...stubRegistry(),
+            dispatch: () =>
+              Promise.reject(new ToolArgsInvalidError('read_file', ['path'], 'invalid arguments')),
+          },
+        },
+      ),
+    );
+    const { ctx } = ctxFor(
+      vertexFor({
+        kind: 'agent',
+        resolvedAgent: { ...AGENT, tools: ['read_file'] },
+        node: agentNode(),
+      }),
+    );
+    expect(await exec.execute(ctx)).toMatchObject({
+      kind: 'failed',
+      error: { code: 'tool_failed' },
+      evidence: {
+        stage: 'correction',
+        cause: 'correction_limit',
+        send: 'received',
+        stopReason: 'tool_use',
+        requestEvidence,
+      },
+    });
+  });
+
+  it.each([16, 24])('attributes %i requested calls to their own response', async (count) => {
+    const batch: StreamChunk[] = [];
+    for (let i = 0; i < count; i++) {
+      const id = String(i);
+      batch.push(
+        { type: 'tool_call_start', id, name: 'read_file' },
+        { type: 'tool_call_delta', id, argsJsonDelta: '{}' },
+        { type: 'tool_call_end', id },
+      );
+    }
+    batch.push({ ...terminal, stopReason: 'tool_use' });
+    let first = true;
+    const scripted: LlmProvider = {
+      ...provider([]),
+      stream: () => {
+        const chunks = first ? batch : [];
+        first = false;
+        return streamOf(chunks);
+      },
+    };
+    const registry = stubRegistry();
+    const dispatch = vi.fn(registry.dispatch.bind(registry));
+    const exec = createAgentNodeExecutor(
+      deps(scripted, { registry: { ...registry, dispatch }, tools: BUILTIN_TOOLS }),
+    );
+    const { ctx } = ctxFor(
+      vertexFor({
+        kind: 'agent',
+        resolvedAgent: { ...AGENT, tools: ['read_file'] },
+        node: agentNode(),
+      }),
+    );
+    const outcome = await exec.execute(ctx);
+    expect(dispatch).toHaveBeenCalledTimes(count === 16 ? 16 : 0);
+    if (count === 24) {
+      expect(outcome).toMatchObject({
+        kind: 'failed',
+        error: { code: 'turn_limit', retryable: false },
+        evidence: {
+          stage: 'tools',
+          cause: 'response_call_limit',
+          send: 'received',
+          stopReason: 'tool_use',
+          delivery: 'tool-calls',
+          requestEvidence,
+        },
+      });
+    } else {
+      expect(outcome).toMatchObject({
+        kind: 'failed',
+        error: { code: 'provider_unavailable' },
+        evidence: { stage: 'generation', send: 'invoked' },
+      });
+      if (outcome.kind === 'failed') {
+        expect(outcome.evidence).not.toHaveProperty('stopReason');
+        expect(outcome.evidence).not.toHaveProperty('requestEvidence');
+      }
+    }
+  });
+});
+
 describe('createAgentNodeExecutor — dispatch', () => {
   it.each([undefined, 2])(
     'applies an authored round limit of %s in a workflow node',
@@ -367,7 +682,11 @@ describe('createAgentNodeExecutor — dispatch', () => {
       expect(outcome).toMatchObject(
         cap === undefined
           ? { kind: 'completed' }
-          : { kind: 'failed', error: { code: 'turn_limit' } },
+          : {
+              kind: 'failed',
+              error: { code: 'turn_limit' },
+              evidence: { stage: 'tools', cause: 'round_limit' },
+            },
       );
       expect(dispatch).toHaveBeenCalledTimes(cap ?? rounds);
       expect(calls).toBe((cap ?? rounds) + 1);
@@ -521,6 +840,7 @@ describe('createAgentNodeExecutor — dispatch', () => {
       generate: () =>
         Promise.resolve({
           content: [{ type: 'text', text: 'here' }, image],
+          requestEvidence: { effort: 'omitted', outputTokens: 16384 },
           stopReason: 'stop',
           usage: { kind: 'complete', usage: { inputTokens: 3, outputTokens: 2 } },
         }),
@@ -541,6 +861,11 @@ describe('createAgentNodeExecutor — dispatch', () => {
     if (outcome.kind === 'completed') {
       // The in-flight base64 media survives to the node output; the engine de-inlines it at #emitDurable.
       expect(outcome.output).toEqual({ text: 'here', media: [image] });
+      expect(outcome.evidence).toMatchObject({
+        send: 'received',
+        stopReason: 'stop',
+        requestEvidence: { effort: 'omitted', outputTokens: 16384 },
+      });
     }
   });
 

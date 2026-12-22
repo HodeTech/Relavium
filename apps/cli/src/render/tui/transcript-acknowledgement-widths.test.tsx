@@ -227,6 +227,8 @@ describe('the second layer: a full-screen live row the layout gave too much is c
     const markdown = {
       tail: () => wide,
       plainTail: () => wide,
+      viewportTail: () => wide,
+      viewportSourceClipped: false,
       sourceTail: () => 'w',
       elided: false,
     };

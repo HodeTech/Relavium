@@ -192,6 +192,14 @@ const withDeps = (deps: Partial<typeof SETUP_DEPS>): HomeSetup => ({
   deps: { ...SETUP_DEPS, ...deps },
 });
 
+// The 70-cell version with navigation fits once the terminal reaches 84 columns.
+const plainWorkflowList = (columns: number) => ({
+  legendRow:
+    columns < 84
+      ? 'Enter details | [r] run | [h] Runs | Esc back to Home'
+      : 'Up/Down select | Enter details | [r] run | [h] Runs | Esc back to Home',
+});
+
 /**
  * One popup surface: the command typed on the landing, the popup's own rows in its box. `steps` are the keys of the later steps (`Enter` to the
  * detail), pressed through the controller as a person would and settled one at a time.
@@ -202,6 +210,7 @@ function manageSurface(options: {
   readonly command: string;
   readonly landmark: string;
   readonly legendRow: string | readonly string[];
+  readonly plain?: HomeSurface['plain'];
   readonly selectedRow?: string | readonly string[];
   readonly setup?: HomeSetup;
   readonly notes?: string;
@@ -217,8 +226,9 @@ function manageSurface(options: {
     exitKey: 'Esc',
     landmark: options.landmark,
     legendRow: options.legendRow,
+    plain: options.plain,
     ...(options.selectedRow === undefined ? {} : { selectedRow: options.selectedRow }),
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: homeManageBox,
     setup: options.setup ?? SETUP,
     notes:
@@ -275,7 +285,7 @@ function workflowsDetailSurface(options: {
     landmark: options.landmark,
     legendRow: options.legendRow,
     ...(options.selectedRow === undefined ? {} : { selectedRow: options.selectedRow }),
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: homeManageBox,
     setup: options.setup ?? SETUP,
     notes: options.notes,
@@ -383,7 +393,7 @@ function agentsDetailSurface(): HomeSurface {
       '[c] chat · [Ctrl+C] close · Esc back',
       '↑/↓ scroll · [c] chat · [Ctrl+C] close · Esc back',
     ],
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: homeManageBox,
     setup: SETUP,
     notes:
@@ -422,7 +432,8 @@ export const HOME_MANAGE_SURFACES: readonly HomeSurface[] = [
     title: 'The /workflows popup: the catalogue',
     command: '/workflows',
     landmark: 'alpha',
-    legendRow: '↑/↓ select · Enter details · [r] run · [h] runs · Esc back to Home',
+    legendRow: '↑/↓ select · Enter details · [r] run · [h] Runs · Esc back to Home',
+    plain: plainWorkflowList,
     selectedRow: 'beta   1 node',
   }),
   ...WORKFLOWS_DETAIL_SURFACES,
@@ -432,7 +443,8 @@ export const HOME_MANAGE_SURFACES: readonly HomeSurface[] = [
     command: '/workflows',
     landmark: 'workflow-16',
     ready: 'workflow-01',
-    legendRow: '↑/↓ select · Enter details · [r] run · [h] runs · Esc back to Home',
+    legendRow: '↑/↓ select · Enter details · [r] run · [h] Runs · Esc back to Home',
+    plain: plainWorkflowList,
     selectedRow: 'workflow-16  2 nodes',
     setup: withDeps({ defined: definedOf(MANY_WORKFLOWS) }),
     walk: 15,
@@ -444,7 +456,7 @@ export const HOME_MANAGE_SURFACES: readonly HomeSurface[] = [
     title: 'The /workflows popup: a project with no workflow',
     command: '/workflows',
     landmark: 'No workflows in this project.',
-    legendRow: '[h] runs · Esc back to Home',
+    legendRow: '[h] Runs · Esc back to Home',
     setup: withDeps({ defined: definedOf([]) }),
   }),
   manageSurface({
@@ -452,8 +464,8 @@ export const HOME_MANAGE_SURFACES: readonly HomeSurface[] = [
     title: 'The /workflows popup: a catalogue that could not be listed',
     command: '/workflows',
     landmark: 'could not be listed',
-    // `[h] runs` does not need the catalogue, so it stays on a catalogue that could not be read.
-    legendRow: '[h] runs · Esc back to Home',
+    // `[h] Runs` does not need the catalogue, so it stays on a catalogue that could not be read.
+    legendRow: '[h] Runs · Esc back to Home',
     setup: withDeps({ defined: UNREADABLE_DEFINED }),
   }),
   manageSurface({

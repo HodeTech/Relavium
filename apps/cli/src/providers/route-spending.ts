@@ -1,4 +1,16 @@
-import { DEFAULT_OUTPUT_TOKENS_ESTIMATE } from '@relavium/llm';
+import {
+  hasRouteCapacity,
+  titleCapacity,
+  MAX_ROUTE_REQUEST_BYTES,
+  PROVIDER_ROUTE_DEADLINE_MS,
+} from './route-transport.js';
+import { titleSpendOwner } from '../chat/title-accounting.js';
+import { prepareProviderRouteReview } from './route-preview.js';
+import {
+  supportsChatTitle,
+  DEFAULT_OUTPUT_TOKENS_ESTIMATE,
+  estimateRequestTokens,
+} from '@relavium/llm';
 import type { RoutePriceRecord } from '@relavium/shared/route-price';
 import type { RoutePricingFacts } from './route-pricing.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -8,6 +20,7 @@ import {
   createModelDiagnosticStore,
   createRoutePriceOverrideStore,
   createRouteSpendStore,
+  nonMeteredTitleBasis,
   createRouteUnpricedStore,
   createSignedCatalogStore,
   openExistingRegistryWriter,
@@ -27,6 +40,7 @@ import {
   routePriceEconomicFacts,
 } from '@relavium/shared/route-price-admission';
 import { accountModelListing, resolveProviderProfile } from '@relavium/shared/provider-definition';
+import { nativeHttpDiagnosticsEnabled } from '../engine/native-http-diagnostics.js';
 import { deploymentIndex } from '../engine/deployment-index.js';
 import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 import {
@@ -68,6 +82,7 @@ import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './appro
 import type { CatalogFeatures } from '../engine/signed-catalog/setup-proposals.js';
 import { needsInteractiveJson } from './catalog-chat-controls.js';
 import { packagedChat, permitsCatalogDeployment } from './catalog-model-qualification.js';
+import { sharedOutputWindow } from './shared-output-window.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import {
   buildProviderRouteAdapter,
@@ -76,7 +91,6 @@ import {
   type ProbeSpendRefusal,
 } from './route-adapter.js';
 import { approvedPriceScope, routePriceScope, routeRateUnitMatches } from './route-pricing.js';
-import { MAX_ROUTE_REQUEST_BYTES, PROVIDER_ROUTE_DEADLINE_MS } from './route-transport.js';
 
 const PROBE_BILLING_WINDOW_MS = 30_000;
 const ROUTE_QUOTE_ADMISSION_WINDOW_MS = 30_000;
@@ -144,7 +158,38 @@ export function readRouteAccountLimits(
 // A new adapter can have identical registry revisions but a different
 // credential witness. Keep the live connection identity in this process.
 export type ChatConnectionCheck = () => boolean | 'pending';
-const chatConnections = new WeakMap<LlmProvider, { id: string; current: ChatConnectionCheck }>();
+export interface TitleRecipient {
+  readonly address: string;
+  readonly connection: string;
+  readonly deployment: { provider: string; model: string; route: string; routeKey: string };
+  readonly connectionId: string;
+}
+const titleRecipients = new WeakMap<LlmProvider, () => TitleRecipient | undefined>();
+export function chatTitleRecipient(provider: LlmProvider): TitleRecipient | undefined {
+  try {
+    return titleRecipients.get(provider)?.();
+  } catch {
+    return undefined;
+  }
+}
+
+const chatConnections = new WeakMap<
+  LlmProvider,
+  { id: string; current: ChatConnectionCheck; available: () => boolean }
+>();
+
+export type WorkerConnection = () => 'ready' | 'changed' | 'busy' | 'pending';
+
+/** A local snapshot of the pinned adapter, never a search by model name. */
+export function workerConnection(adapter: LlmProvider): WorkerConnection | undefined {
+  const check = chatConnections.get(adapter);
+  if (!check) return;
+  return () => {
+    const current = check.current();
+    if (current !== true) return current === 'pending' ? 'pending' : 'changed';
+    return check.available() ? 'ready' : 'busy';
+  };
+}
 
 export function chatConnectionCurrent(adapter: LlmProvider): ChatConnectionCheck | undefined {
   return chatConnections.get(adapter)?.current;
@@ -198,21 +243,17 @@ export function createGovernedRouteAdapter(
       ),
     );
   };
-  const unpriced =
-    (grant !== undefined || connection.credentialSource === 'none') &&
-    readPrice(clock()) === undefined;
+  const reviewedFreePrice = (price: EffectiveRoutePrice) =>
+    price.authority.kind === 'operator' &&
+    price.price.unit === 'USD' &&
+    price.price.scale === 8 &&
+    price.price.evidenceRef === NON_METERED_ROUTE_EVIDENCE &&
+    price.price.contextTiers.length === 0 &&
+    price.price.rates.every((item) => item.amount === '0');
+  const needsPrice = grant !== undefined || connection.credentialSource === 'none';
+  const initial = needsPrice ? readPrice(clock()) : undefined;
+  const unpriced = needsPrice && initial === undefined;
   if (unpriced && grant === undefined) return undefined;
-  const refuse = (
-    message = 'Review the price and token limits for this exact provider route.',
-  ): never => {
-    throw new LlmProviderError(
-      makeLlmError({
-        provider,
-        kind: 'bad_request',
-        message,
-      }),
-    );
-  };
   const declaredModel = connection.definition.models?.find(
     (entry) => entry.id === model && (entry.route ?? 'default') === route,
   );
@@ -232,27 +273,45 @@ export function createGovernedRouteAdapter(
   if (account.excluded) return undefined;
   const accountCurrent = (db: Db | TxDb) =>
     isDeepStrictEqual(readRouteAccountLimits(db, connection, model, catalogModel), account);
+  // This is a synchronous stack slot scoped to this exact adapter. The
+  // dispatch callback may use the original transaction only before start returns.
+  let dispatch: { tx: TxDb; writer: Db } | undefined;
   const guarded: AdmittedProviderRoute = {
     ...connection,
-    startConnection: (signal, start, assertDeployment) =>
-      connection.startConnection(signal, start, (tx) => {
-        if (
-          signedCatalogBlocksRoute(
-            connection,
-            model,
-            tx,
-            runtime.directory,
-            clock(),
-            true,
-            catalogProfile,
-            uptimeMs,
-            runtime.facts !== undefined,
+    startConnection: (signal, start, assertDeployment) => {
+      let frame: typeof dispatch;
+      return connection.startConnection(
+        signal,
+        () => {
+          const prior = dispatch;
+          try {
+            dispatch = frame;
+            return start();
+          } finally {
+            dispatch = prior;
+          }
+        },
+        (tx, writer) => {
+          if (
+            signedCatalogBlocksRoute(
+              connection,
+              model,
+              tx,
+              runtime.directory,
+              clock(),
+              true,
+              catalogProfile,
+              uptimeMs,
+              runtime.facts !== undefined,
+            )
           )
-        )
-          throw new ProviderRouteAdmissionError('route_withdrawn');
-        if (!accountCurrent(tx)) throw new ProviderRouteAdmissionError('route_changed');
-        assertDeployment?.(tx);
-      }),
+            throw new ProviderRouteAdmissionError('route_withdrawn');
+          if (!accountCurrent(tx)) throw new ProviderRouteAdmissionError('route_changed');
+          assertDeployment?.(tx, writer);
+          if (writer) frame = { tx, writer };
+        },
+      );
+    },
   };
   // Discovery can narrow only the context (e.g. EVREN). The wire bounds,
   // quote, reservation and settlement must all use that same account limit.
@@ -261,6 +320,38 @@ export function createGovernedRouteAdapter(
     account.context === undefined
       ? account.output
       : Math.min(account.output ?? account.context, account.context);
+  const sharedWindow = sharedOutputWindow(
+    connection,
+    model,
+    runtime.facts,
+    Math.min(contextLimit, account.context ?? contextLimit),
+    limits?.max_output_tokens,
+    clock,
+  );
+  // Local non-metered text has no charged byte budget. Use the same
+  // estimate as the engine, with a separate bounded UTF-8 wire ceiling.
+  // An adapter with this allowance must never accept a metered quote.
+  const localText =
+    connection.route.loopback &&
+    connection.route.authMode === 'none' &&
+    connection.credentialSource === 'none' &&
+    declaredModel.local_execution === true &&
+    profile.protocol === 'openai-chat' &&
+    grant === undefined &&
+    !catalogModel &&
+    runtime.facts === undefined &&
+    initial !== undefined &&
+    reviewedFreePrice(initial);
+  // The declared maximum can occupy the entire window. For omitted caps
+  // keep room for input and send exactly the allowance used by the quote.
+  const localDefault =
+    localText && limits?.max_output_tokens !== undefined
+      ? Math.min(
+          limits.max_output_tokens,
+          DEFAULT_OUTPUT_TOKENS_ESTIMATE,
+          Math.max(1, Math.floor(inputLimit / 2)),
+        )
+      : undefined;
   const raw = buildProviderRouteAdapter(
     guarded,
     model,
@@ -270,9 +361,13 @@ export function createGovernedRouteAdapter(
     account.context,
     account.capabilities,
     runtime.facts,
+    sharedWindow,
+    localText ? { defaultOutput: localDefault } : undefined,
   );
   if (raw === undefined) return undefined;
   const declaredOutputLimit =
+    localDefault ??
+    sharedWindow?.preferred ??
     limits?.max_output_tokens ??
     (runtime.facts
       ? Math.min(DEFAULT_OUTPUT_TOKENS_ESTIMATE, account.context ?? contextLimit, contextLimit)
@@ -282,6 +377,30 @@ export function createGovernedRouteAdapter(
     PROVIDER_ROUTE_DEADLINE_MS,
   );
   const prepare: Parameters<typeof protectScopedProvider>[1] = (request, plan, preparingOwner) => {
+    // Like a failed reservation, only a local quote can bind this refusal
+    // to the current root chat. A provider error code alone is insufficient.
+    const diagnostic =
+      preparingOwner?.kind === 'session' &&
+      !preparingOwner.reviewer &&
+      preparingOwner.inlineSessionId === undefined
+        ? { cause: preparingOwner }
+        : {};
+    const refuse = (message?: string, code?: 'route_request_limit'): never => {
+      const admissionCode = () => {
+        if (message === undefined) return { code: 'route_admission_limit' };
+        if (code) return { code };
+        return {};
+      };
+      throw new LlmProviderError(
+        makeLlmError({
+          provider,
+          kind: 'bad_request',
+          ...diagnostic,
+          ...admissionCode(),
+          message: message ?? 'Review the price and token limits for this exact provider route.',
+        }),
+      );
+    };
     if (!readRegistry(accountCurrent)) return refuse();
     const media = request.messages.some((message) =>
       message.content.some(
@@ -318,6 +437,26 @@ export function createGovernedRouteAdapter(
       if (workflowNode(owner)) return;
       if (runtime.workflowOnly && attemptRequired)
         refuse('This model needs an approved workflow agent node for this request.');
+      if (owner?.chatTitle) {
+        const root = owner.rootChatDeployment;
+        if (
+          owner.kind !== 'session' ||
+          owner.inlineSessionId !== undefined ||
+          owner.chatTurn ||
+          owner.reviewer ||
+          root?.provider !== provider ||
+          root.model !== model ||
+          root.route !== route ||
+          root.routeKey !== connection.routeKey ||
+          root.connectionId !== connectionId ||
+          grant !== undefined ||
+          !eligibleTitle() ||
+          media ||
+          !request.exactOneShot
+        )
+          return refuse();
+        return;
+      }
       if (owner?.reviewer === true) {
         const root = owner.rootChatDeployment;
         if (
@@ -364,7 +503,11 @@ export function createGovernedRouteAdapter(
           'Use the main chat’s selected model and connection for this worker, or choose a model qualified for independent use.',
         );
     };
-    if (preparingOwner?.reviewer === true || (media && preparingOwner?.kind === 'run'))
+    if (
+      preparingOwner?.chatTitle ||
+      preparingOwner?.reviewer === true ||
+      (media && preparingOwner?.kind === 'run')
+    )
       checkTurn(preparingOwner);
     const now = clock();
     const requestedOutput = plan.effectiveCap ?? declaredOutputLimit;
@@ -372,6 +515,20 @@ export function createGovernedRouteAdapter(
       requestedOutput === undefined
         ? undefined
         : Math.min(requestedOutput, accountOutputLimit ?? requestedOutput);
+    if (
+      sharedWindow &&
+      outputLimit !== undefined &&
+      ((limits?.max_output_tokens !== undefined &&
+        requestedOutput !== undefined &&
+        requestedOutput > limits.max_output_tokens) ||
+        outputLimit >= sharedWindow.context ||
+        estimateRequestTokens({ ...request, system: request.system ?? '' }) >
+          sharedWindow.context - outputLimit)
+    )
+      return refuse(
+        'The prompt and output allowance share one context window. Shorten the prompt or lower max_tokens.',
+        'route_request_limit',
+      );
     if (
       outputLimit === undefined ||
       (limits?.max_output_tokens === undefined &&
@@ -382,6 +539,15 @@ export function createGovernedRouteAdapter(
     )
       return refuse();
     const current = readPrice(now);
+    if ((localText || preparingOwner?.chatTitle) && (!current || !reviewedFreePrice(current)))
+      return refuse();
+    if (
+      localText &&
+      (outputLimit >= inputLimit ||
+        estimateRequestTokens({ ...request, system: request.system ?? '' }) >
+          inputLimit - outputLimit)
+    )
+      return refuse('Shorten the prompt or lower max_tokens.', 'route_request_limit');
     if (media && current !== undefined) return refuse();
     const blockedNow = (observed: number, preparedOnly: boolean) =>
       readRegistry((db) =>
@@ -513,6 +679,7 @@ export function createGovernedRouteAdapter(
           provider,
           kind: 'bad_request',
           code: 'route_price_changed',
+          ...diagnostic,
           message:
             preparingOwner?.kind === 'run'
               ? 'Provider pricing changed after this run began. Review the current rate and start a new run.'
@@ -548,6 +715,7 @@ export function createGovernedRouteAdapter(
       },
       window: { from: now, to: now + ROUTE_QUOTE_ADMISSION_WINDOW_MS + deadline },
     };
+    if ((localText || preparingOwner?.chatTitle) && !nonMeteredTitleBasis(basis)) return refuse();
     const reserved = reserveRouteSpend(basis.price, basis.metering, basis.limits, basis.window);
     if (reserved === undefined) return providerManagedQuote();
     return {
@@ -560,6 +728,7 @@ export function createGovernedRouteAdapter(
         unit: basis.price.unit,
         scale: basis.price.scale,
         reserved,
+        ...(reserved === 0 && nonMeteredTitleBasis(basis) ? { noCharge: true as const } : {}),
         routeKey: connection.routeKey,
         priceSha256: admittedPriceSha256,
         inputLimit,
@@ -593,53 +762,64 @@ export function createGovernedRouteAdapter(
           basis.price.unit === 'USD' && owner?.inlineSessionId !== undefined
             ? { kind: 'session' as const, id: owner.inlineSessionId }
             : owner;
-        const invocationId = randomUUID();
+        if (owner?.chatTitle?.attemptId !== preparingOwner?.chatTitle?.attemptId) return refuse();
+        const title = owner?.chatTitle
+          ? titleSpendOwner(
+              owner.chatTitle.attemptId,
+              owner.id,
+              owner.chatTitle.purpose,
+              titleConnection,
+            )
+          : undefined;
+        const invocationId = owner?.chatTitle?.attemptId ?? randomUUID();
         const startedAt = clock();
         try {
           registryWork(runtime.directory, (db) => {
-            const store = createRouteSpendStore(db);
-            store.reserve({
-              invocationId,
-              ownerScopeSha256:
-                receiptOwner === undefined
-                  ? runtime.ownerScopeSha256
-                  : spendOwnerSha256(receiptOwner),
-              ...(owner?.runNodeId === undefined ? {} : { runNodeId: owner.runNodeId }),
-              ...(owner?.inlineSessionId === undefined
-                ? {}
-                : {
-                    parentSessionScopeSha256: spendOwnerSha256({
-                      kind: 'session',
-                      id: owner.inlineSessionId,
+            const reservation: Parameters<ReturnType<typeof createRouteSpendStore>['reserve']>[0] =
+              {
+                invocationId,
+                ownerScopeSha256:
+                  receiptOwner === undefined
+                    ? runtime.ownerScopeSha256
+                    : spendOwnerSha256(receiptOwner),
+                ...(owner?.runNodeId === undefined ? {} : { runNodeId: owner.runNodeId }),
+                ...(owner?.inlineSessionId === undefined
+                  ? {}
+                  : {
+                      parentSessionScopeSha256: spendOwnerSha256({
+                        kind: 'session',
+                        id: owner.inlineSessionId,
+                      }),
                     }),
-                  }),
-              ...(invocation === undefined ? {} : { usageSha256: spendUsageSha256(invocation) }),
-              ...(accountLimit === undefined ? {} : { cap: accountLimit }),
-              ...(runLimit === undefined ? {} : { ownerCreditMaximum: runLimit.max_minor_units }),
-              basis,
-              now: startedAt,
-              dispatchIntent: true,
-              ...(basis.price.unit !== 'USD' ||
-              owner?.sessionUsdMaximum === undefined ||
-              receiptOwner?.kind !== 'session'
-                ? {}
-                : { sessionUsdCap: { id: receiptOwner.id, maximum: owner.sessionUsdMaximum } }),
-              ...(viewScope === undefined
-                ? {}
-                : {
-                    view: {
-                      scopeSha256: viewScope,
-                      routeKey: connection.routeKey,
-                      sha256: admittedPriceSha256,
-                      ...(previousView === undefined
-                        ? {}
-                        : { expectedSha256: previousView.sha256 }),
-                      ...(preparingOwner?.sessionTurn === undefined
-                        ? {}
-                        : { sessionTurn: preparingOwner.sessionTurn }),
-                    },
-                  }),
-            });
+                ...(invocation === undefined ? {} : { usageSha256: spendUsageSha256(invocation) }),
+                ...(accountLimit === undefined ? {} : { cap: accountLimit }),
+                ...(runLimit === undefined ? {} : { ownerCreditMaximum: runLimit.max_minor_units }),
+                basis,
+                now: startedAt,
+                dispatchIntent: true,
+                ...(basis.price.unit !== 'USD' ||
+                owner?.sessionUsdMaximum === undefined ||
+                receiptOwner?.kind !== 'session'
+                  ? {}
+                  : { sessionUsdCap: { id: receiptOwner.id, maximum: owner.sessionUsdMaximum } }),
+                ...(viewScope === undefined
+                  ? {}
+                  : {
+                      view: {
+                        scopeSha256: viewScope,
+                        routeKey: connection.routeKey,
+                        sha256: admittedPriceSha256,
+                        ...(previousView === undefined
+                          ? {}
+                          : { expectedSha256: previousView.sha256 }),
+                        ...(preparingOwner?.sessionTurn === undefined
+                          ? {}
+                          : { sessionTurn: preparingOwner.sessionTurn }),
+                      },
+                    }),
+              };
+            if (title) title.reserve(db, reservation, invocation);
+            else createRouteSpendStore(db).reserve(reservation);
           });
         } catch (error) {
           if (error instanceof RouteSpendStateError && error.reason === 'session_cap_exhausted')
@@ -677,9 +857,35 @@ export function createGovernedRouteAdapter(
                 ? undefined
                 : selectPriceView(connection, live, readView(), preparingOwner, dispatchAt);
             if (admitted === undefined || fingerprint(admitted) !== admittedPriceSha256) refuse();
+            if (title) {
+              if (
+                !dispatch ||
+                !admitted ||
+                !reviewedFreePrice(admitted) ||
+                isProviderModelRetired(declaredModel, clock())
+              )
+                return refuse();
+              if (
+                !eligibleTitle() ||
+                !titleCapacity(provider, route, connection.limits?.max_concurrency, true)
+              )
+                return refuse();
+              title.beforeDispatch(dispatch.tx, dispatch.writer);
+            }
           },
           finish: (outcome) => {
             const finishedAt = clock();
+            if (title) {
+              const final = title.finish(
+                outcome.kind === 'measured'
+                  ? { ...outcome, from: startedAt, to: finishedAt }
+                  : { kind: outcome.kind },
+                finishedAt,
+              );
+              return final.status === 'settled' && final.realized === 0
+                ? { kind: 'settled', amount: 0 }
+                : { kind: final.status === 'released' ? 'unsent' : 'uncertain' };
+            }
             const row = registryWork(runtime.directory, (db) =>
               createRouteSpendStore(db).settle(
                 invocationId,
@@ -728,6 +934,48 @@ export function createGovernedRouteAdapter(
     connection.keyBindingRevision,
     ...(connection.credentialSource === 'none' ? [] : [connectionId]),
   ]);
+  // Re-resolving a reviewed, keyless route can yield a new adapter in the same
+  // process. Bind the grant to its durable route identity and each send to its
+  // own live connectionId. The activation carries the process identity.
+  const titleConnection = fingerprint([attemptBinding, model]);
+  // Even a keyless request can expose private title bytes to native HTTP
+  // or stream diagnostics before response validation.
+  const eligibleTitle = () =>
+    !nativeHttpDiagnosticsEnabled() &&
+    connection.route.loopback &&
+    connection.route.authMode === 'none' &&
+    connection.credentialSource === 'none' &&
+    declaredModel.local_execution === true &&
+    profile.protocol === 'openai-chat' &&
+    grant === undefined;
+  const currentAccount: ChatConnectionCheck = () => {
+    try {
+      connection.assertCurrent(new AbortController().signal);
+      const now = clock();
+      if (
+        isProviderModelRetired(declaredModel, now) ||
+        !readRegistry(
+          (db) =>
+            accountCurrent(db) &&
+            !signedCatalogBlocksRoute(
+              connection,
+              model,
+              db,
+              runtime.directory,
+              now,
+              false,
+              catalogProfile,
+              uptimeMs,
+              runtime.facts !== undefined,
+            ),
+        )
+      )
+        return false;
+      return connection.assertAccountCurrent?.() === 'pending' ? 'pending' : true;
+    } catch {
+      return false;
+    }
+  };
   const adapter = protectScopedProvider(
     raw,
     prepare,
@@ -737,38 +985,33 @@ export function createGovernedRouteAdapter(
         throw new ProviderRouteAdmissionError('model_retired');
     },
     attemptBinding,
+    () => currentAccount() === true,
   );
   chatConnections.set(adapter, {
     id: connectionId,
-    current: () => {
-      try {
-        connection.assertCurrent(new AbortController().signal);
-        const now = clock();
-        if (
-          isProviderModelRetired(declaredModel, now) ||
-          !readRegistry(
-            (db) =>
-              accountCurrent(db) &&
-              !signedCatalogBlocksRoute(
-                connection,
-                model,
-                db,
-                runtime.directory,
-                now,
-                false,
-                catalogProfile,
-                uptimeMs,
-                runtime.facts !== undefined,
-              ),
-          )
-        )
-          return false;
-        return connection.assertAccountCurrent?.() === 'pending' ? 'pending' : true;
-      } catch {
-        return false;
-      }
-    },
+    available: () => hasRouteCapacity(provider, route, connection.limits?.max_concurrency),
+    current: currentAccount,
   });
+  if (eligibleTitle() && supportsChatTitle(adapter, model)) {
+    const review = prepareProviderRouteReview(connection.definition, route);
+    if (review?.routeKey === connection.routeKey)
+      titleRecipients.set(adapter, () => {
+        if (
+          !eligibleTitle() ||
+          !titleCapacity(provider, route, connection.limits?.max_concurrency) ||
+          chatConnectionCurrent(adapter)?.() !== true
+        )
+          return undefined;
+        const current = readPrice(clock(), true);
+        if (!current || !reviewedFreePrice(current)) return undefined;
+        return {
+          address: review.target,
+          connection: titleConnection,
+          connectionId,
+          deployment: { provider, model, route, routeKey: connection.routeKey },
+        };
+      });
+  }
   return adapter;
 }
 
@@ -1072,6 +1315,7 @@ export function previewRouteRates(
 }
 
 export interface ReviewedModelPrice {
+  readonly schedule?: Pick<RoutePriceRecord, 'unit' | 'rates' | 'contextTiers' | 'timeRules'>;
   /** Exclusive local cache boundary, even when the current answer is unpriced. */
   readonly recheckAt?: number;
   readonly rateRevision?: string;
@@ -1177,6 +1421,12 @@ export function reviewedModelRateReader(
         kind: 'metered',
         ...timing,
         rateRevision: fingerprint(price),
+        schedule: {
+          unit: price.unit,
+          rates: price.rates,
+          contextTiers: price.contextTiers,
+          ...(price.timeRules?.length ? { timeRules: price.timeRules } : {}),
+        },
         label,
         effectiveFrom: price.effectiveFrom,
         source,
@@ -1263,6 +1513,10 @@ function unpricedQuote(
           expiresAt,
           claimedAt,
           ownerScopeSha256: owner === undefined ? null : spendOwnerSha256(owner),
+          parentSessionScopeSha256:
+            owner?.inlineSessionId === undefined
+              ? null
+              : spendOwnerSha256({ kind: 'session', id: owner.inlineSessionId }),
           runNodeId: owner?.runNodeId ?? null,
           maxInputTokens: inputLimit,
           maxOutputTokens: outputLimit,

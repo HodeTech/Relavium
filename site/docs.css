@@ -250,8 +250,9 @@
 .snippet pre {
   margin: 0;
   white-space: pre-wrap;
-  max-height: 58vh;
-  outline-offset: -4px;
+  /* The page scrolls as a whole. Copy stays accessible without a second tab stop. */
+  max-height: none;
+  overflow: visible;
   font-size: 0.88rem;
 }
 .adjacent {

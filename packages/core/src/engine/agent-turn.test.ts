@@ -19,6 +19,7 @@ import { describe, expect, it } from 'vitest';
 import { ABSOLUTE_TOOL_ROUNDS, ADMISSION_CEILINGS } from '../limits.js';
 import type { CommitmentOrigin } from './budget-governor.js';
 import {
+  ToolArgsInvalidError,
   ToolCancelledError,
   ToolCommandStoppedError,
   ToolDeniedByUserError,
@@ -288,6 +289,112 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
     };
   }
 
+  it.each(['http_request', 'web_search', 'attached_tool', 'echo', 'throwing_host'])(
+    'returns local batch guidance for %s without dispatch or disclosure',
+    async (name) => {
+      const provider = recordingProvider('anthropic', [
+        [
+          { type: 'tool_call_start', id: 'a', name },
+          { type: 'tool_call_delta', id: 'a', argsJsonDelta: '{"query":"private"}' },
+          { type: 'tool_call_end', id: 'a' },
+          STOP('tool_use'),
+        ],
+        [STOP()],
+      ]);
+      const guidance = 'Use one local model inquiry for the active project.';
+      let dispatched = false;
+      const base = baseParams(provider);
+      await runAgentTurn({
+        ...base,
+        limits: { ...base.limits, recoverToolFailures: true },
+        networkRecipientsCurrent: () => true,
+        networkTool: (id) => id === 'attached_tool',
+        dispatchContext: {
+          ...base.dispatchContext,
+          checkToolBatch: () => {
+            if (name === 'throwing_host') throw new Error('private host details');
+            return guidance;
+          },
+        },
+        registry: stubRegistry(() => {
+          dispatched = true;
+          throw new Error('Unexpected dispatch');
+        }),
+      });
+      expect(dispatched).toBe(false);
+      const retry = JSON.stringify(provider.calls[1]?.messages);
+      expect(retry).toContain(
+        name === 'throwing_host' ? 'Tool access could not be verified.' : guidance,
+      );
+      expect(retry).not.toContain('private');
+    },
+  );
+
+  it('records only the local Web count correction as a content-free refusal', async () => {
+    const provider = recordingProvider('anthropic', [
+      [
+        { type: 'tool_call_start', id: 'a', name: 'web_search' },
+        { type: 'tool_call_delta', id: 'a', argsJsonDelta: '{"query":"private","maxResults":11}' },
+        { type: 'tool_call_end', id: 'a' },
+        STOP('tool_use'),
+      ],
+      [STOP()],
+    ]);
+    const result = await runAgentTurn(
+      baseParams(provider, {
+        networkRecipientsCurrent: () => true,
+        sessionToolCallId: () => 'session-tool:42:0',
+        registry: stubRegistry(() => {
+          throw new ToolArgsInvalidError('web_search', ['maxResults'], 'invalid count');
+        }),
+      }),
+    );
+    expect(result.toolHistory).toMatchObject([
+      { call: { name: 'web_search', argsBytes: 0 }, result: { outcome: 'denied', resultBytes: 0 } },
+    ]);
+    const retry = JSON.stringify(provider.calls[1]?.messages);
+    expect(retry).toContain('Omit maxResults');
+    expect(retry).not.toContain('private');
+  });
+
+  it.each([
+    ['write_file', false],
+    ['edit_file', false],
+    ['author_workflow', false],
+    ['author_workflow', true],
+  ] as const)(
+    'attributes write refusal to mode only after a successful batch check (%s, throws=%s)',
+    async (name, fails) => {
+      const provider = recordingProvider('anthropic', [
+        [
+          { type: 'tool_call_start', id: 'a', name },
+          { type: 'tool_call_end', id: 'a' },
+          STOP('tool_use'),
+        ],
+      ]);
+      const base = baseParams(provider);
+      const outcome = await captureAgentTurnOutcome({
+        ...base,
+        limits: { ...base.limits, recoverToolFailures: true, maxToolCorrections: 0 },
+        sessionToolCallId: () => 'session-tool:42:0',
+        dispatchContext: {
+          ...base.dispatchContext,
+          grantedToolIds: new Set([name]),
+          checkToolBatch: () => {
+            if (fails) throw new Error('private host details');
+            return 'Explain without using tools.';
+          },
+        },
+      });
+      expect(outcome).toMatchObject({
+        kind: 'failed',
+        toolStop: { limit: 'corrections_disabled' },
+      });
+      if (fails) expect(outcome).not.toHaveProperty('toolStop.refusal');
+      else expect(outcome).toHaveProperty('toolStop.refusal', 'mode');
+    },
+  );
+
   it.each([
     [new ToolCancelledError('web_search'), 'cancelled', 'Network request cancelled.'],
     [
@@ -357,45 +464,51 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
     expect(provider.calls).toHaveLength(1);
   });
 
-  it('redacts only the over-limit Web arguments while retaining the same-provider token and earlier reused ID', async () => {
-    const search = (query: string): StreamChunk[] => [
-      { type: 'tool_call_start', id: 'same', name: 'web_search' },
-      { type: 'tool_call_delta', id: 'same', argsJsonDelta: JSON.stringify({ query }) },
-      { type: 'tool_call_end', id: 'same', signature: 'search-sig' },
-      STOP('tool_use'),
-    ];
-    const provider = recordingProvider('gemini', [
-      search('reviewed'),
-      search('private excess'),
-      [{ type: 'text_delta', text: 'done' }, STOP()],
-    ]);
-    const original = stubRegistry();
-    let sent = false;
-    const params = baseParams(provider, {
-      limits: { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true },
-      networkRecipientsCurrent: () => true,
-      registry: {
-        ...original,
-        dispatch(call, ctx) {
-          if (sent)
-            throw new ToolDeniedByUserError(call.name, 'user_rejected', 'private reason', {
-              denialClass: 'mode',
-              networkStop: 'search_limit',
-              explanation: 'private explanation',
-            });
-          sent = true;
-          return original.dispatch(call, ctx);
+  it.each(['search_limit', 'search_stopped'] as const)(
+    'redacts only the skipped Web arguments for %s while retaining the same-provider token and earlier reused ID',
+    async (networkStop) => {
+      const search = (query: string): StreamChunk[] => [
+        { type: 'tool_call_start', id: 'same', name: 'web_search' },
+        { type: 'tool_call_delta', id: 'same', argsJsonDelta: JSON.stringify({ query }) },
+        { type: 'tool_call_end', id: 'same', signature: 'search-sig' },
+        STOP('tool_use'),
+      ];
+      const provider = recordingProvider('gemini', [
+        search('reviewed'),
+        search('private excess'),
+        [{ type: 'text_delta', text: 'done' }, STOP()],
+      ]);
+      const original = stubRegistry();
+      let sent = false;
+      const params = baseParams(provider, {
+        limits: { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true },
+        networkRecipientsCurrent: () => true,
+        registry: {
+          ...original,
+          dispatch(call, ctx) {
+            if (sent)
+              throw new ToolDeniedByUserError(call.name, 'user_rejected', 'private reason', {
+                denialClass: 'mode',
+                networkStop,
+                explanation: 'private explanation',
+              });
+            sent = true;
+            return original.dispatch(call, ctx);
+          },
         },
-      },
-    });
-    await expect(runAgentTurn(params)).resolves.toMatchObject({ text: 'done' });
-    const final = provider.calls[2]?.messages.flatMap((m) => m.content);
-    expect(final?.filter((part) => part.type === 'tool_call')).toMatchObject([
-      { id: 'same', signature: 'search-sig', args: { query: 'reviewed' } },
-      { id: 'same', signature: 'search-sig', args: {} },
-    ]);
-    expect(JSON.stringify([final, eventsOf(params)])).not.toContain('private');
-  });
+      });
+      await expect(runAgentTurn(params)).resolves.toMatchObject({ text: 'done' });
+      const final = provider.calls[2]?.messages.flatMap((m) => m.content);
+      expect(final?.filter((part) => part.type === 'tool_call')).toMatchObject([
+        { id: 'same', signature: 'search-sig', args: { query: 'reviewed' } },
+        { id: 'same', signature: 'search-sig', args: {} },
+      ]);
+      expect(JSON.stringify(final)).toContain(
+        networkStop === 'search_stopped' ? 'The previous search failed' : 'Search limit reached',
+      );
+      expect(JSON.stringify([final, eventsOf(params)])).not.toContain('private');
+    },
+  );
 
   it.each([
     'fatal',
@@ -1402,11 +1515,17 @@ describe('runAgentTurn — tool loop', () => {
       ],
       [{ type: 'text_delta', text: 'recovered' }, STOP()],
     ]);
+    const failures: import('./turn-failure.js').TurnFailureObservation[] = [];
     const params = baseParams(provider, {
       registry,
+      onTurnFailure: (fact) => {
+        failures.push(fact);
+        throw new Error('observer failed');
+      },
       limits: { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true },
     });
     const result = await runAgentTurn(params);
+    expect(failures).toEqual([{ kind: 'tool', reason: 'execution_failed', delivery: 'unknown' }]);
     expect(result.text).toBe('recovered'); // the turn continued past the host failure
     expect(
       eventsOf(params).find((e) => e.type === 'agent:tool_result' && !e.success),
@@ -1486,6 +1605,25 @@ describe('runAgentTurn — tool loop', () => {
       const [text] = failedSummaries(params);
       expect(text).toContain('not available in the current mode (plan mode is read-only)');
       expect(text).toContain('Nothing was run or changed');
+    });
+
+    it('explains isolation without asking for a different approval mode', async () => {
+      const registry = stubRegistry(() => {
+        throw new ToolDeniedByUserError('echo', 'user_rejected', 'untrusted', {
+          denialClass: 'mode',
+          isolationBlocked: true,
+        });
+      });
+      const provider = scriptedProvider('anthropic', [
+        toolUseTurn('c1'),
+        [{ type: 'text_delta', text: 'done' }, STOP()],
+      ]);
+      const params = baseParams(provider, { registry, limits: chatLimits });
+      await runAgentTurn(params);
+      const [text] = failedSummaries(params);
+      expect(text).toContain('Command isolation');
+      expect(text).toContain('/settings safeguards');
+      expect(text).not.toMatch(/switch modes|untrusted/u);
     });
 
     it('shows a headless refusal as the fixed unavailable text', async () => {
@@ -5325,3 +5463,96 @@ describe('runAgentTurn — a stopped command returns to the model (ADR-0174 §3.
     expect(toolResultTexts(requests[1])).toHaveLength(1);
   });
 });
+
+it('preserves local source refusal at the dispatch hold without exposing provider diagnostics', async () => {
+  const observed: string[] = [];
+  let checks = 0;
+  const params = baseParams(scriptedProvider('anthropic', []), {
+    adaptiveAttempt: {
+      ready: () => Promise.resolve(),
+      reserve: () => true,
+      current: () => true,
+      needsRecheck: () => checks === 1,
+    },
+    evidence: {
+      protected: true,
+      check: () => true,
+      verifySources: () => Promise.resolve(++checks === 1),
+      invoked: () => observed.push('sent'),
+    },
+    onTurnFailure: (fact) => {
+      observed.push(fact.kind);
+    },
+  });
+  await expect(runAgentTurn(params)).rejects.toMatchObject({
+    code: 'validation',
+    message: 'Project inputs changed. Review the report again in Activity.',
+  });
+  expect(checks).toBe(2);
+  expect(observed).toEqual([]);
+});
+
+it.each(['planner', 'reviewer', 'attachment'])(
+  'rechecks %s evidence after a budget wait and releases a refused admission once',
+  async (role) => {
+    const events: string[] = [];
+    let fresh = true;
+    const guard = {
+      ready: () => {
+        events.push('check');
+        return fresh ? Promise.resolve() : Promise.reject(new Error('Changed evidence'));
+      },
+      reserve: () => {
+        events.push('reserve');
+        return true;
+      },
+      current: () => true,
+      invoked: () => events.push('sent'),
+    };
+    const provider = scriptedProvider('anthropic', [[STOP()]]);
+    const base = baseParams(provider);
+    const params = baseParams(provider, {
+      ...(role === 'planner'
+        ? {
+            dispatchContext: {
+              ...base.dispatchContext,
+              adaptive: {
+                previewOnly: false,
+                run: () => Promise.reject(new Error('Unexpected workflow action')),
+                attempts: guard,
+              },
+            },
+          }
+        : role === 'reviewer'
+          ? { adaptiveAttempt: guard }
+          : {
+              evidence: {
+                protected: true,
+                check: () => true,
+                verifySources: () => {
+                  events.push('check');
+                  return Promise.resolve(fresh);
+                },
+                invoked: () => events.push('sent'),
+              },
+            }),
+      preEgress: async () => {
+        events.push('wait');
+        await Promise.resolve();
+        fresh = false;
+        return {
+          release: () => events.push('release'),
+          settle: () => events.push('settled'),
+          settleAtReservedEstimate: () => events.push('held'),
+        };
+      },
+    });
+    await expect(runAgentTurn(params)).rejects.toThrow();
+    expect(events).toEqual([
+      ...(role === 'attachment' ? [] : ['check', 'reserve']),
+      'wait',
+      'check',
+      'release',
+    ]);
+  },
+);

@@ -4,7 +4,7 @@ import {
   projectReviewPage,
   REVIEW_START,
 } from '../render/tui/tool-review-projection.js';
-import { createChatStore } from '../render/tui/chat-store.js';
+import { createChatStore, type ChatStoreSnapshot } from '../render/tui/chat-store.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { chatGrid } from '../render/tui/chat-grid.js';
 import { groupToolCalls, NO_EXPANDED_GROUPS } from '../render/tui/tool-groups.js';
@@ -38,9 +38,36 @@ function page(id: string, target = url, text = '30 seconds.'): PageEvidence {
     excerpt: true,
   };
 }
+
+function webRows({ state, toolDisplays }: ChatStoreSnapshot, ids: readonly string[]) {
+  const entries = groupToolCalls(state.transcript, NO_EXPANDED_GROUPS, toolDisplays).slice(
+    0,
+    ids.length,
+  );
+  const calls = entries.flatMap((entry) => {
+    if (entry.role !== 'tools' || entry.group) throw new Error('Expected individual Web evidence');
+    return entry.calls;
+  });
+  expect(calls.map((call) => call.id)).toEqual(ids);
+  const grid = chatGrid(140);
+  const rows = transcriptRows(entries, grid, false, toolDisplays).map((line) => line.text);
+  expect(rows).toHaveLength(ids.length);
+
+  // Exercise the aggregate labels separately. The live transcript keeps these calls visible.
+  const header = transcriptRows(
+    [{ role: 'tools', text: '', calls, group: { id: 'batch', expanded: false } }],
+    grid,
+    false,
+    toolDisplays,
+  )
+    .map((line) => line.text)
+    .join(' ');
+  return { rows, header, entries, calls };
+}
+
 describe('host observations', () => {
   it.each([1, 2])(
-    'keeps the unsent count visible beside a completed read in a collapsed group (count=%i)',
+    'keeps each unsent request visible beside a completed read (count=%i)',
     (unsent) => {
       const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
       const read = { callId: 'read', toolId: 'read_file' };
@@ -56,17 +83,19 @@ describe('host observations', () => {
           networkNotSent: true,
         });
       }
-      const { state, toolDisplays } = store.getSnapshot();
-      const group = groupToolCalls(state.transcript, NO_EXPANDED_GROUPS)[0];
-      if (group?.role !== 'tools' || !group.group) throw new Error('Missing mixed group');
-      const header = transcriptRows([group], chatGrid(140), false, toolDisplays)
-        .map((line) => line.text)
-        .join(' ');
+      const { rows, header } = webRows(store.getSnapshot(), [
+        'read',
+        ...Array.from({ length: unsent }, (_, i) => String(i)),
+      ]);
+      expect(rows[0]).toMatch(/read_file.*completed/u);
+      for (const row of rows.slice(1))
+        expect(row).toMatch(/http_request.*failed.*Request not sent/u);
+      expect(rows.join(' ')).not.toMatch(/search|credits|unresolved|outcome unknown/iu);
       expect(header).toContain(unsent === 1 ? 'Request not sent' : '2 requests not sent');
       expect(header).not.toMatch(/search|credits|unresolved/iu);
     },
   );
-  it('separates an unsent cancellation from a missing reply and a denied search in a group', () => {
+  it('separates an unsent cancellation from a missing reply and a denied search', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const book = liveSources();
     store.bindSources?.(book);
@@ -83,12 +112,15 @@ describe('host observations', () => {
         ...(outcome === 'unknown' ? {} : { networkNotSent: true as const }),
       });
     }
-    const { state, toolDisplays } = store.getSnapshot();
-    const group = groupToolCalls(state.transcript, NO_EXPANDED_GROUPS)[0];
-    if (group?.role !== 'tools' || !group.group) throw new Error('Missing search group');
-    const header = transcriptRows([group], chatGrid(140), false, toolDisplays)
-      .map((line) => line.text)
-      .join(' ');
+    const { rows, header } = webRows(store.getSnapshot(), ['failure', 'unknown', 'denied']);
+    expect(rows[0]).toMatch(/web_search.*failed.*Search not sent/u);
+    expect(rows[1]).toMatch(/web_search.*outcome unknown.*May use credits/u);
+    expect(rows[1]).not.toMatch(/Exa API|unknown.*unknown/iu);
+    expect(rows[1]).not.toMatch(/\bsent\b/iu);
+    expect(rows[2]).toMatch(/web_search.*denied.*Search not sent/u);
+    expect(rows.filter((row) => row.includes('Search not sent'))).toHaveLength(2);
+    expect(rows.filter((row) => row.includes('May use credits'))).toHaveLength(1);
+    expect(rows.join(' ')).not.toContain('Private');
     for (const label of [
       '2 searches not sent',
       '1 unresolved',
@@ -99,7 +131,7 @@ describe('host observations', () => {
       expect(header).toContain(label);
     expect(header).not.toContain('Private');
   });
-  it('retains only the charge and excerpt facts as a group loses its 64-call details', () => {
+  it('retains only charge and excerpt facts beyond the 64-call details list', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const book = liveSources();
     store.bindSources?.(book);
@@ -120,23 +152,28 @@ describe('host observations', () => {
     for (let i = 1; i <= 64; i++) {
       complete('later-' + String(i), 'read_file');
       if (i < 60) continue;
-      const { state, toolDisplays } = store.getSnapshot();
+      const snapshot = store.getSnapshot();
+      const { toolDisplays } = snapshot;
       expect(toolDisplays.size).toBe(64);
       expect(toolDisplays.has('one')).toBe(i === 60);
       expect(toolDisplays.has('read')).toBe(i < 64);
-      const group = groupToolCalls(state.transcript, NO_EXPANDED_GROUPS)[0];
-      if (group?.role !== 'tools' || !group.group) throw new Error('Missing original group');
-      expect(group.calls).toHaveLength(4);
-      const header = transcriptRows([group], chatGrid(140), false, toolDisplays)
-        .map((line) => line.text)
-        .join(' ');
+      const {
+        rows: visible,
+        header,
+        entries,
+        calls,
+      } = webRows(snapshot, ['one', 'two', 'three', 'read']);
+      for (const row of visible.slice(0, 3))
+        expect(row).toMatch(/web_search.*Sent.*No matches.*May use credits/u);
+      expect(visible[3]).toContain('Page excerpt');
+      expect(visible[3]).not.toContain('May use credits');
       expect(header).toContain('3 searches sent');
       expect(header).toContain('1 page excerpt');
       expect(header).toContain('May use credits');
-      const rows = group.calls.map((call) => toolCallText(call, toolDisplays.get(call.id)));
+      const rows = calls.map((call) => toolCallText(call, toolDisplays.get(call.id)));
       expect(rows.filter((row) => row.includes('May use credits'))).toHaveLength(3);
       expect(rows[3]).toContain('Page excerpt');
-      const stored = JSON.stringify(group);
+      const stored = JSON.stringify({ entries, rows, visible, header });
       for (const privateFact of [url, read.id, read.text, 'Private summary'])
         expect(stored).not.toContain(privateFact);
     }

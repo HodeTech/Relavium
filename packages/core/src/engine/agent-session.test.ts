@@ -24,7 +24,7 @@ import { authoredSystemPrompt } from './authored-system-prompt.js';
 import { WorkflowGraphError } from '../errors.js';
 import { ADMISSION_CEILINGS } from '../limits.js';
 import { BUILTIN_TOOLS } from '../tools/builtins.js';
-import { ToolExecutionError, ToolPolicyError } from '../tools/errors.js';
+import { ToolExecutionError, ToolPolicyError, ToolCommandStoppedError } from '../tools/errors.js';
 import { createToolRegistry } from '../tools/registry.js';
 import type {
   ProcessResult,
@@ -921,9 +921,17 @@ describe('AgentSession (1.V) — multi-turn entry point over the shared turn cor
         },
       ],
     ]);
-    const s = session(deps);
+    const observed: import('./turn-failure.js').TurnFailureObservation[] = [];
+    const s = session({
+      ...deps,
+      onTurnFailure: (fact) => {
+        observed.push(fact);
+        return Promise.reject(new Error('observer failed'));
+      },
+    });
     s.start();
     await s.sendMessage('go');
+    expect(observed.map((f) => f.reason)).toEqual(['rate_limit', 'recovered']);
 
     const completed = events.find((e) => e.type === 'session:turn_completed');
     // The turn SUCCEEDS: the retry landed. At maxAttempts 1 this is `stopReason: 'error'`.
@@ -931,6 +939,43 @@ describe('AgentSession (1.V) — multi-turn entry point over the shared turn cor
       'stop',
     );
   });
+
+  it.each(['content_filter', 'error'] as const)(
+    'never reports recovery for a normalized %s stop after a retry',
+    async (stopReason) => {
+      const { deps } = harness([
+        [
+          {
+            type: 'error',
+            error: { kind: 'rate_limit', retryable: true, provider: 'anthropic', message: 'rl' },
+          },
+        ],
+        [
+          {
+            type: 'stop',
+            stopReason,
+            usage: { kind: 'complete', usage: { inputTokens: 5, outputTokens: 3 } },
+          },
+        ],
+      ]);
+      const observed: import('./turn-failure.js').TurnFailureObservation[] = [];
+      const s = session({
+        ...deps,
+        onTurnFailure: (fact) => {
+          observed.push(fact);
+        },
+      });
+      s.start();
+      await s.sendMessage('go');
+      const attempts = observed.filter((f) => f.kind === 'provider');
+      expect(attempts.map((f) => f.reason)).toEqual([
+        'rate_limit',
+        stopReason === 'error' ? 'unknown' : 'content_filter',
+      ]);
+      expect(attempts[1]?.operation).toBe(attempts[0]?.operation);
+      expect(attempts[1]?.occurrence).toBe(2);
+    },
+  );
 
   it('completes a turn with an error (stopReason error) when the provider chain is exhausted', async () => {
     const { deps, events } = harness([
@@ -1938,6 +1983,38 @@ describe('AgentSession.runUserCommand — the `!`-shell escape (2.5.D, ADR-0061)
     expect(outcome.kind === 'failed' && outcome.message).not.toContain('secret-path'); // raw detail not echoed
   });
 
+  it.each([false, true])(
+    'keeps offline attention on typed commands with cancel %s',
+    async (cancel) => {
+      const ref: { s?: AgentSession } = {};
+      const { registry } = commandRegistry(() => {
+        if (cancel) ref.s?.cancel();
+        return Promise.reject(
+          new ToolCommandStoppedError(undefined, 'unverified', {
+            offline: 'unconfirmed',
+            managed: true,
+            output: 'private',
+            managedProgress: {
+              exitCode: 7,
+              confirmedWrites: 0,
+              pendingWrite: false,
+              cleanup: 'unconfirmed',
+              publication: 'complete',
+            },
+          }),
+        );
+      });
+      const { deps } = harness([], { toolPolicy: { allowedCommands: ['pnpm test'] } }, registry);
+      ref.s = startedSession(deps);
+      const outcome = await ref.s.runUserCommand('pnpm', ['test']);
+      expect(outcome).toMatchObject({
+        kind: cancel ? 'cancelled' : 'failed',
+        attention: { offline: 'unconfirmed', progress: { exitCode: 7 } },
+      });
+      expect(JSON.stringify(outcome)).not.toContain('private');
+    },
+  );
+
   it('classifies a mid-command cancel as `cancelled` (an aborted dispatch signal, not a failure)', async () => {
     // The spawn cancels the session mid-run — aborting the dispatch signal `runUserCommand` armed — then rejects.
     // The registry classifies an aborted dispatch as ToolCancelledError (cancel precedence), which runUserCommand
@@ -2271,9 +2348,17 @@ describe('AgentSession — authored memory request projection (ADR-0095)', () =>
     expect(Object.isFrozen(s.memoryPolicy)).toBe(true);
     expect(s.automaticCompactionAllowed).toBe(false);
     s.start();
+    const empty = s.retainedConversation;
+    expect(empty).toMatchObject({ visible: 0, complete: false, summarized: false });
     await s.sendMessage('q1');
+    expect(s.retainedConversation).toMatchObject({ visible: 1, complete: true, summarized: false });
     await s.sendMessage('q2');
     await s.sendMessage('q3');
+    const retained = s.retainedConversation;
+    expect(s.conversationVisibility).toEqual({ visible: 1, complete: false, summarized: false });
+    expect(retained).toMatchObject(s.conversationVisibility);
+    expect(retained.bytes).toBeGreaterThan(empty.bytes ?? 0);
+    expect(JSON.stringify(retained)).not.toContain('q3');
     expect(captured.requests[2]?.messages.map((message) => message.content)).toEqual([
       [{ type: 'text', text: 'q2' }],
       [{ type: 'text', text: 'a2' }],
@@ -2384,6 +2469,52 @@ describe('AgentSession — authored memory request projection (ADR-0095)', () =>
 });
 
 describe('AgentSession — context compaction + trim (ADR-0062)', () => {
+  it.each(['manual', 'auto-threshold', 'pre-send'] as const)(
+    'keeps %s summary requests outside the adaptive planner budget',
+    async (reason) => {
+      let reservations = 0;
+      let ready = 0;
+      let captured = 0;
+      const { session, events } = compactHarness(
+        [textTurn('a1'), textTurn('a2'), textTurn('summary'), textTurn('a3')],
+        { contextLimit: 10_000 },
+        {
+          afterTurnCompaction: reason === 'auto-threshold',
+          adaptiveWorkflow: () => {
+            captured++;
+            return {
+              previewOnly: false,
+              run: () => Promise.reject(new Error('Unexpected project operation')),
+              attempts: {
+                current: () => true,
+                ready: () => {
+                  ready++;
+                  return Promise.resolve();
+                },
+                reserve: () => {
+                  reservations++;
+                  return true;
+                },
+              },
+            };
+          },
+        },
+        AgentSchema.parse({ ...AGENT, max_tokens: 64 }),
+      );
+      session.start();
+      await session.sendMessage('q'.repeat(17_000));
+      await session.sendMessage('r'.repeat(17_000));
+      const before = captured;
+      if (reason === 'manual') {
+        await session.compact();
+        expect(captured).toBe(before);
+      } else if (reason === 'pre-send') await session.sendMessage('continue');
+      expect(events).toContainEqual(expect.objectContaining({ type: 'session:compacted', reason }));
+      expect(reservations).toBe(reason === 'pre-send' ? 3 : 2);
+      expect(ready).toBe(reservations);
+    },
+  );
+
   it('compact() folds earlier turns into a summary and keeps the last exchange', async () => {
     // Large window ⇒ auto-compaction never fires; we drive compact() manually. 3 turns then a summary.
     const {
@@ -2401,6 +2532,12 @@ describe('AgentSession — context compaction + trim (ADR-0062)', () => {
     expect(result.kind).toBe('compacted');
     if (result.kind === 'compacted') {
       expect(result.summary).toBe('SUMMARY-TEXT');
+      expect(s.retainedConversation).toMatchObject({
+        visible: 1,
+        summarized: true,
+        complete: false,
+      });
+      expect(JSON.stringify(s.retainedConversation)).not.toContain('SUMMARY-TEXT');
       expect(result.keptMessageCount).toBe(2); // the last user+assistant exchange stays verbatim
     }
     // The summariser call used the AUTHORED compaction system prompt, and the conversation to summarise rode
@@ -2488,6 +2625,85 @@ describe('AgentSession — context compaction + trim (ADR-0062)', () => {
     await s.sendMessage('r'.repeat(17_000));
     const compacted = events.find((e) => e.type === 'session:compacted');
     expect(compacted?.type === 'session:compacted' && compacted.reason).toBe('auto-threshold');
+  });
+
+  it('does not compact an aborted turn after a previous cleanup failed', async () => {
+    const stops: string[] = [];
+    let failCleanup = false;
+    const { session: s, captured } = compactHarness(
+      [textTurn('a1'), textTurn('a2'), textTurn('UNEXPECTED SUMMARY')],
+      { contextLimit: 10_000 },
+      {
+        emit(event) {
+          if (event.type !== 'session:turn_completed') return;
+          stops.push(event.stopReason);
+          // The second exchange crosses the threshold. Fail after completion
+          // but before its after-turn compaction check can run.
+          failCleanup = stops.length === 2;
+        },
+        liveEvidence: {
+          current: () => undefined,
+          inert: (text) => text,
+          allows: () => false,
+          withheld: () => undefined,
+          select() {
+            if (!failCleanup) return;
+            failCleanup = false;
+            throw new Error('Evidence cleanup failed');
+          },
+        },
+      },
+      AgentSchema.parse({ ...AGENT, max_tokens: 64 }),
+    );
+    s.start();
+    await s.sendMessage('q'.repeat(17_000));
+    await expect(s.sendMessage('r'.repeat(17_000))).rejects.toThrow('Evidence cleanup failed');
+    const turn = s.sendMessage('continue');
+    s.abort();
+    await turn;
+    expect(stops).toEqual(['stop', 'stop', 'aborted']);
+    expect(captured.requests).toHaveLength(2);
+  });
+
+  it('defers compaction after the last project reply without a fallback trim', async () => {
+    let project = false;
+    const {
+      session: s,
+      events,
+      captured,
+    } = compactHarness(
+      [
+        inputTurn('a1', 1),
+        inputTurn('r'.repeat(17_000), 1),
+        textTurn('AUTO-SUMMARY'),
+        textTurn('a3'),
+      ],
+      { contextLimit: 10_000 },
+      {
+        adaptiveWorkflow: () =>
+          project
+            ? {
+                started: true,
+                previewOnly: false,
+                run: () => Promise.reject(new Error('Unexpected project operation')),
+                attempts: { reserve: () => true, current: () => true },
+              }
+            : undefined,
+      },
+      AgentSchema.parse({ ...AGENT, max_tokens: 64 }),
+    );
+    s.start();
+    await s.sendMessage('q'.repeat(17_000));
+    project = true;
+    await s.sendMessage('Finish');
+    expect(captured.requests).toHaveLength(2);
+    expect(events.some((e) => e.type === 'session:trimmed' || e.type === 'session:compacted')).toBe(
+      false,
+    );
+    project = false;
+    await s.sendMessage('Continue');
+    expect(events.some((e) => e.type === 'session:compacted')).toBe(true);
+    expect(events.some((e) => e.type === 'session:trimmed')).toBe(false);
   });
 
   it('auto-compaction is skipped by config / provider / window guards', async () => {

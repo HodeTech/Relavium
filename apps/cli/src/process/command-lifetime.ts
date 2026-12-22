@@ -1,3 +1,4 @@
+import { relayClassification } from '../diagnostics/source.js';
 import type { DispatchContext } from '../commands/input.js';
 import { CliError, toUserFacing } from './errors.js';
 import { EXIT_CODES, type ExitCode } from './exit-codes.js';
@@ -119,10 +120,13 @@ export class CommandLifetime {
       await this.work.close();
     }
     if (this.invocation.registry.observations.hasInfrastructureFailure())
-      throw new CliError(
-        this.invocation.registry.observations.infrastructureCode() ?? 'cli_internal',
-        '',
-        failure === undefined ? undefined : { cause: failure.cause },
+      throw relayClassification(
+        failure?.cause,
+        new CliError(
+          this.invocation.registry.observations.infrastructureCode() ?? 'cli_internal',
+          '',
+          failure === undefined ? undefined : { cause: failure.cause },
+        ),
       );
     if (failure !== undefined) throw failure.cause;
     return result;

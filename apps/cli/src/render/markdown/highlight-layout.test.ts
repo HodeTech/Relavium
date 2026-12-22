@@ -43,8 +43,7 @@ describe('a fenced block with a known language is drawn as classed spans (ADR-01
       '```mermaid\nconst a = 1;\n```',
     ]) {
       const spans = codeSpans(layout(fence));
-      expect(spans).toEqual([{ text: 'const a = 1;', code: true }]);
-      expect(spans[0]).not.toHaveProperty('token');
+      expect(spans).toEqual([{ text: 'const a = 1;', code: true, token: 'text' }]);
     }
   });
 
@@ -90,12 +89,12 @@ describe('a fenced block with a known language is drawn as classed spans (ADR-01
 
   it('does not highlight a block over the size limit, or one with a very long line', () => {
     const huge = layout(`\`\`\`ts\n${'a '.repeat(MAX_HIGHLIGHT_CHARS / 2 + 1)}\n\`\`\``, 80);
-    expect(codeSpans(huge).every((span) => span.token === undefined)).toBe(true);
+    expect(codeSpans(huge).every((span) => span.token === 'text')).toBe(true);
     const long = layout(
       `\`\`\`ts\nconst x = 1;\n${'y'.repeat(MAX_HIGHLIGHT_LINE + 1)}\n\`\`\``,
       80,
     );
-    expect(codeSpans(long).every((span) => span.token === undefined)).toBe(true);
+    expect(codeSpans(long).every((span) => span.token === 'text')).toBe(true);
   });
 
   it('highlights an unfinished fence as it is, since an unfinished fence is code through the end of the turn', () => {

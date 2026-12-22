@@ -151,6 +151,7 @@ export function openExistingRegistryWriter(
       path,
     );
   }
+  const startingLocation = databaseLocation(path);
   const sqlite = openOwnedExistingSqlite(path, { timeout: 0 });
   const close = (): void => {
     if (sqlite.open) sqlite.close();
@@ -159,6 +160,7 @@ export function openExistingRegistryWriter(
     captureClose?.(close);
     withOwnedSqlite(() => {
       sqlite.pragma('foreign_keys = ON');
+      sqlite.pragma('secure_delete = ON');
       // The registry can authorize external keychain effects. Its intent and
       // publication records must survive a power loss ahead of those effects.
       sqlite.pragma('synchronous = FULL');
@@ -167,7 +169,43 @@ export function openExistingRegistryWriter(
     syncHistoryCheckpoints(sqlite, path);
     const db = drizzle(sqlite, { schema });
     rememberOwnedClient(db, sqlite);
+    rememberDatabaseLocation(db, startingLocation, databaseLocation(path));
     return { db, sqlite, path };
+  } catch (cause) {
+    close();
+    throw cause;
+  }
+}
+
+/**
+ * Lock an existing, host-validated, content-free history claim file. Keep
+ * the WAL protocol used by earlier hosts. No schema bindings or migrations
+ * are needed. Only a preview may let another terminal finish its probe of
+ * the same claim file. Writers and final checks always use zero timeout.
+ */
+export function acquireHistoryClaim(
+  path: string,
+  mode: 'writer' | 'reader' | 'exclusive',
+  phase?: 'preview',
+): () => void {
+  // Two previews can otherwise briefly classify each other's probe as a
+  // live chat. A real owner still excludes the item after this short wait.
+  const timeout = phase === 'preview' ? 2 : 0;
+  const sqlite = openOwnedExistingSqlite(path, { timeout });
+  const close = () => {
+    if (sqlite.open) sqlite.close();
+  };
+  try {
+    if (withOwnedSqlite(() => sqlite.pragma('journal_mode = WAL', { simple: true })) !== 'wal')
+      throw new DbOpenError('open_failed', 'History ownership could not be verified.', path);
+    if (mode === 'reader') {
+      withOwnedSqlite(() => sqlite.exec('BEGIN'));
+      withOwnedSqlite(() => sqlite.prepare('SELECT count(*) FROM sqlite_schema').get());
+    } else {
+      if (mode === 'exclusive') withOwnedSqlite(() => sqlite.pragma('locking_mode = EXCLUSIVE'));
+      withOwnedSqlite(() => sqlite.exec('BEGIN IMMEDIATE'));
+    }
+    return close;
   } catch (cause) {
     close();
     throw cause;

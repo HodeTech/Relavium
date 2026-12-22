@@ -28,7 +28,7 @@ export interface GateCardFrameOptions {
 
 export interface GateCardFrame {
   /** Whether this exact snapshot is on screen now (the card's `painted`). */
-  readonly visible: (snapshot: RunCardSnapshot) => boolean;
+  readonly visible: (snapshot: RunCardSnapshot, requireUnlocked?: boolean) => boolean;
   /** A resize, a suspension or anything else that voids what was measured. */
   readonly invalidate: () => void;
   /** The view committed `snapshot` into `node`: measure it, flush, and acknowledge it. Returns whether a measurement began. */
@@ -36,6 +36,7 @@ export interface GateCardFrame {
     snapshot: RunCardSnapshot,
     node: DOMElement | null,
     flush: () => Promise<void>,
+    locked?: boolean,
   ) => boolean;
   readonly dispose: () => void;
 }
@@ -47,21 +48,34 @@ export function createGateCardFrame(options: GateCardFrameOptions): GateCardFram
     hasCustody: options.hasCustody,
   });
   let acknowledgedNode: DOMElement | null = null;
+  // An unlock changes the legend without restarting the dwell. A flush
+  // for the previous legend cannot attest to a later unlocked action.
+  let unlocked: RunCardSnapshot | undefined;
+  let revision = 0;
   return {
-    visible: (snapshot) => frame.visible(snapshot),
+    visible: (snapshot, requireUnlocked) =>
+      frame.visible(snapshot) && (!requireUnlocked || unlocked === snapshot),
     invalidate: () => {
+      unlocked = undefined;
       acknowledgedNode = null;
       frame.invalidate();
     },
-    commit: (snapshot, node, flush) => {
+    commit: (snapshot, node, flush, locked = false) => {
+      if (locked) {
+        unlocked = undefined;
+        revision++;
+      }
+      const paintedRevision = revision;
       // Taken before the commit: was this very frame already acknowledged, and is it still exactly on screen?
       const fresh = !(frame.visible(snapshot) && acknowledgedNode === node);
       return frame.commit(snapshot, node, flush, () => {
+        if (!locked && paintedRevision === revision) unlocked = snapshot;
         acknowledgedNode = node;
         if (fresh) options.shown(snapshot);
       });
     },
     dispose: () => {
+      unlocked = undefined;
       acknowledgedNode = null;
       frame.dispose();
     },

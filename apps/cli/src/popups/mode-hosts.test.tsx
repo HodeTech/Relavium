@@ -134,7 +134,7 @@ describe.each(HOSTS)('/mode in the %s host', (host) => {
         m.skip(PATIENT_MS);
         m.key(KEYS.down); // ask → plan
         await m.settle();
-        await vi.waitFor(() => expect(m.text()).toContain('Enter use in this chat'));
+        await vi.waitFor(() => expect(m.text()).toContain('Enter use in chat'));
         await enterFrom(m, 'mode:0');
         expect(m.popups.getSnapshot().open).toBe(false);
         expect(settings.applied).toEqual(['plan']);
@@ -177,7 +177,7 @@ describe.each(HOSTS)('/mode in the %s host', (host) => {
         m.skip(PATIENT_MS);
         m.key(KEYS.down); // plan
         await m.settle();
-        await vi.waitFor(() => expect(m.text()).toContain('[s] startup'));
+        await vi.waitFor(() => expect(m.text()).toContain('[s] save startup'));
         await vi.waitFor(
           () => {
             if (popupStep(m) === 'mode:0') {

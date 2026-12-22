@@ -14,15 +14,18 @@ a desktop chat tab, a VS Code coding-assistant) — and graduate it into a multi
 multi-model **workflow** authored as git-committable YAML. Both entry points (`AgentSession`
 and `WorkflowEngine`) sit on one pure-TypeScript engine shared by a Tauri desktop app, a VS
 Code extension, and a CLI ([ADR-0024](docs/decisions/0024-agent-first-entry-point-agentsession.md),
-[ADR-0026](docs/decisions/0026-session-export-to-workflow.md)). It is a
-Turborepo + pnpm monorepo (`packages/shared`, `packages/llm`, `packages/core`, `packages/mcp`, `packages/authoring`,
-`packages/db`, `packages/ui`; `apps/desktop`, `apps/cli`, `apps/vscode-extension`;
-`apps/api` + the control-plane `apps/portal` are Phase 2). A run executes in one of three
+[ADR-0026](docs/decisions/0026-session-export-to-workflow.md)). The
+[project structure](docs/project-structure.md#packages) lists the six shared packages
+that `apps/cli` uses in this Turborepo and pnpm workspace. They include
+`packages/authoring` and `packages/mcp`. `packages/ui`, `apps/desktop` and
+`apps/vscode-extension` are placeholders without manifests. The
+[Phase 2 service ownership proposal](docs/roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review)
+is open. No API or Portal app is assigned to this workspace. A run executes in one of three
 **execution modes** behind the one `LLMProvider` seam — **local** (BYOK, Phase-1 default),
 **cloud** (BYOK-central, Phase 2), and **managed** (Relavium's own keys via a metered egress
 gateway; engine stays local, Phase 2) — split across build phase 5 (managed inference) and
 phase 6 (cloud execution + portal); the engine is identical across all three (ADR-0012..0015).
-**Status (2026-12-16): the CLI MVP comes first.** Phases 1, 2 and 2.5 are complete (`relavium@0.1.1` is
+**Status (2026-12-19): the CLI MVP comes first.** Phases 1, 2 and 2.5 are complete (`relavium@0.1.1` is
 published); Phase 2.6.5 is complete with approved deferrals (49/51, PR #92). Phase 2.5.5's Waves 0–2 and Wave 3
 Steps 1–8 are merged (PR #94, PR #95), and Steps 9a.1–9b.2 and NI are accepted and on `main` since the
 `development`→`main` checkpoint (PR #96, 2026-11-04). On 2026-10-26
@@ -72,8 +75,15 @@ for unattended research.
 (`6d7f4c291`). The [merge checkpoint](docs/roadmap/phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16)
 records the packaged catalog, signed setup, worker and Auto reviewer changes,
 the site deployment and the [open installer finding](docs/roadmap/deferred-tasks.md#website-installer-lifecycle-scripts).
-[MVP-12](docs/roadmap/phases/mvp-12.md) comes next under D106, with Web
-production checks in parallel and the MVP-10 release afterward.
+
+[PR #109](https://github.com/HodeTech/Relavium/pull/109) merged the pre-MVP-12
+fixes into `main` on 2026-12-17 (`24d861616`). Read the
+[merge checkpoint](docs/roadmap/deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
+before changing workflow execution, MCP discovery or URL masking.
+[MVP-12](docs/roadmap/phases/mvp-12.md) is in qualification on `development`
+under D106. Read the [implementation record](docs/roadmap/phases/mvp-12/implementation-log.md)
+and [integrated results](docs/roadmap/phases/mvp-12/results.md) before changing these paths.
+Web production checks continue in parallel. MVP-10 follows acceptance.
 
 The interim release guard blocks npm publication until the pre-1.0 release ADR (D59) is Accepted. The acceptance bar is tiered (D64), with security-touching increments keeping a full review round and
 a separate security sitting. CLAUDE.md carries the full summary.
@@ -110,8 +120,8 @@ See [docs/roadmap/current.md](docs/roadmap/current.md) for live status.
 2. Read [docs/glossary.md](docs/glossary.md) and [docs/roadmap/current.md](docs/roadmap/current.md).
 3. Read the ADRs in [docs/decisions/](docs/decisions/) in numerical order.
 4. Read the [docs/standards/](docs/standards/) relevant to your task.
-5. If the task matches a skill in [.claude/skills/](.claude/skills/), follow that
-   skill's procedure step by step.
+5. Follow the matching procedure in [.agents/skills/](.agents/skills/) step by step.
+   Edit shared skills there and [sync the compatibility copies](.claude/skills/README.md#sync-the-compatibility-copies).
 
 ## Build, test, lint
 
@@ -125,9 +135,10 @@ Never `npm` or `yarn`. `workspace:*` for inter-package deps; no circular deps.
 
 ## Git workflow
 
-- Work lands on the long-lived `development` branch and reaches the protected `main` (required CI
-  checks) through a PR from `development`. Do not create other branches unless the maintainer asks.
-- Conventional Commits with a per-package scope (`feat(core):`, `fix(llm):`,
+- Work lands on the long-lived `development` branch and reaches `main`
+  through a PR from `development`. Require passing CI before merge. Verify
+  [branch enforcement](docs/roadmap/deferred-tasks.md#watch-list) separately. Do not create other branches unless the maintainer asks.
+- Conventional Commits with one documented scope (`feat(core):`, `fix(llm):`,
   `docs(decisions):`). Reference the ADR or task the change advances. See
   [docs/standards/commit-style.md](docs/standards/commit-style.md).
 

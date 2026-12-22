@@ -1,6 +1,6 @@
 # MVP-12 unit 1 — Terminal layout, controls and accessibility
 
-> Planned on 2026-12-14. [Phase](../mvp-12.md) · [Pastel colours](palette.md) · [Reading the conversation](transcript.md) · [Glossary](../../../glossary.md)
+> [Development results](results.md#entry-decisions-and-shell) · Plan dated 2026-12-14. [Phase](../mvp-12.md) · [Pastel colours](palette.md) · [Reading the conversation](transcript.md) · [Glossary](../../../glossary.md)
 
 A person should be able to find the active input, identify a failure, read every
 choice and leave safely with a keyboard. The same tasks must work with colour
@@ -195,7 +195,9 @@ specific width finding and the stream budget.
   width at 132 including the frame. Preserve the read-only preference for a
   112-column input to geometry, expandable for complete tool identity up to
   the cap. Wrap or page remaining identity visibly. Keep the existing 78×23
-  frame and 12-row body at 80×24, with target and message rows. One geometry
+  frame and [twelve-row base](../../../decisions/0254-keep-twelve-inspection-rows-at-the-terminal-floor.md)
+  at 80×24, with target and message rows. Reasons, warnings and search
+  take rows from that body. One geometry
   feeds paging, target visibility, copy, hit testing and acknowledgement.
   Changing it invalidates the old proof. Test one extra row and one extra
   cell, including a resize between the last page and the decision.

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
+import { setImmediate as yieldImmediate } from 'node:timers/promises';
 
 import {
   EngineStateError,
@@ -21,6 +22,7 @@ import {
   loadRunSnapshot,
   type Db,
   type RunHistoryStore,
+  type RunLeaseSummary,
   type RunResumeSnapshot,
 } from '@relavium/db';
 import { prepareOutputCapPlan } from '@relavium/llm';
@@ -54,7 +56,7 @@ import {
   buildEngine as defaultBuildEngine,
   type BuildEngineOptions,
 } from '../engine/build-engine.js';
-import { createHistoryCheckpointer } from '../engine/checkpointer.js';
+import { readHistoryCheckpoint, type ReviewedGate } from '../engine/checkpointer.js';
 import { createCliHost } from '../engine/host.js';
 import {
   connectWorkflowMcp,
@@ -84,7 +86,7 @@ import {
 } from '../process/native-process-owner.js';
 import type { GlobalOptions } from '../process/options.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
-import { sanitizeInline } from '../render/sanitize.js';
+import { redactSourceExcerpt, sanitizeInline } from '../render/sanitize.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import type { RunLifetime } from './run-lifetime.js';
 import { canBindMediaJobs } from './media-status.js';
@@ -209,6 +211,7 @@ interface ResumeRunRequestBase {
 
 /** Answer a parked gate: the run, the gate it names, and the decision the host already holds. */
 export interface ResumeGateRunRequest extends ResumeRunRequestBase {
+  readonly reviewedGate?: ReviewedGate | undefined;
   /** Which pending gate to resolve (required only when more than one is pending). */
   readonly gate?: string | undefined;
   readonly kind: 'human' | 'budget';
@@ -241,7 +244,7 @@ export interface ResumeRunDeps {
   readonly io: CliIo;
   /** Where the warnings a leg writes to {@link io} are READ: the shell names shell commands, a hosted leg names the Home's actions. REQUIRED (see `PrepareRunDeps`). */
   readonly noticeSurface: NoticeSurface;
-  readonly global: Pick<GlobalOptions, 'cwd'> & Partial<Pick<GlobalOptions, 'configPath'>>;
+  readonly global: Pick<GlobalOptions, 'cwd'> & Partial<Pick<GlobalOptions, 'configPath' | 'json'>>;
   readonly buildEngine?: (options?: BuildEngineOptions) => Promise<WorkflowEngine>;
   readonly providers?: ProviderResolver;
   /** After selection/amount refusal, production reads providers from the command's existing db. */
@@ -325,6 +328,7 @@ interface ParkedRun {
   readonly store: RunHistoryStore;
   readonly checkpointer: Checkpointer;
   readonly checkpoint: CheckpointState;
+  readonly liveLease: RunLeaseSummary | undefined;
 }
 
 /** The one gate a request decides, with the request that carries its decision. A media continue decides none. */
@@ -372,7 +376,22 @@ export async function resumeRun(
     resources,
     nativeProcesses: nativeProcessesForInvocation(lifetime.invocation),
   };
-  const parked = await loadParkedRun(ctx);
+  const reviewed = request.kind === 'media' ? undefined : request.reviewedGate;
+  const checkReviewedGate = () => {
+    if (
+      reviewed &&
+      (request.kind !== 'human' ||
+        reviewed.runId !== request.runId ||
+        reviewed.gateId !== request.gate)
+    )
+      throw new CliError('invalid_invocation', 'The gate changed. Review it again.');
+  };
+  checkReviewedGate();
+  // A local producer publishes run:paused before finishing its lease release.
+  // Let that turn drain before taking the read snapshot. A different process
+  // that still owns the run must keep exclusive authority.
+  await yieldImmediate();
+  const parked = loadParkedRun(ctx, reviewed);
   const { db, workflow, snapshot } = parked;
   const disposition = decideResume(parked, request, ctx);
   if (disposition.kind === 'settled') return disposition;
@@ -502,7 +521,7 @@ export async function resumeRun(
  * Open the history database and rebuild the run from it: the frozen snapshot, the workflow it holds, and the checkpoint folded fresh from the
  * persisted event log. Every refusal here (no such run, no resumable state) leaves the run exactly as it was.
  */
-async function loadParkedRun(ctx: ResumeContext): Promise<ParkedRun> {
+function loadParkedRun(ctx: ResumeContext, reviewed?: ReviewedGate): ParkedRun {
   const { runId, ports, lifetime, resources } = ctx;
   lifetime.checkpoint();
   const opened = acquireNativeResource((captureClose) => ports.openDb(captureClose), {
@@ -534,56 +553,76 @@ async function loadParkedRun(ctx: ResumeContext): Promise<ParkedRun> {
       definitionJson: snapshot.workflowDefinitionSnapshot,
     },
   });
-  const rawCheckpointer = createHistoryCheckpointer(store);
   let admissionSequence: number | undefined;
+  const loadVerified = (id: string) => {
+    const current = readHistoryCheckpoint(store, id, reviewed);
+    if (current === undefined) return undefined;
+    const row = loadRunSnapshot(opened.db, id);
+    if (
+      row === undefined ||
+      row.workflowDefinitionSnapshot !== snapshot.workflowDefinitionSnapshot ||
+      row.inputJson !== snapshot.inputJson ||
+      row.projectRoot !== snapshot.projectRoot ||
+      row.catalogAdmissionVersion !== snapshot.catalogAdmissionVersion ||
+      row.privateAuthorityBindingJson !== snapshot.privateAuthorityBindingJson ||
+      row.triggerMetadata !== snapshot.triggerMetadata
+    )
+      throw new CliError(
+        'invalid_invocation',
+        'The frozen run record changed. Open the run again.',
+      );
+    // Even an unknown-version budget rejection must prove row/event agreement.
+    verifyResumeCatalogContract(row, current, true);
+    // The first read selects the leg; the engine subsequently loads under its
+    // lease. A changed checkpoint can change a budget rejection into ordinary
+    // continuation. A marked leg cannot switch to fresh dispatch.
+    if (row.catalogAdmissionVersion !== null) {
+      if (admissionSequence !== undefined && admissionSequence !== current.lastSequenceNumber)
+        throw new CliError('invalid_invocation', 'The run advanced. Open it again.');
+      admissionSequence = current.lastSequenceNumber;
+    }
+    const scopedExposure = restoreRunRouteExposure(opened.db, id, current.lastSequenceNumber);
+    return scopedExposure === 0
+      ? current
+      : {
+          ...current,
+          conservativeCostMicrocents: addRecoveredExposure(
+            current.conservativeCostMicrocents,
+            scopedExposure,
+          ),
+        };
+  };
+  // A second read under the engine lease is always for execution. It must
+  // independently refuse an uncertain send, whatever the earlier read saw.
   const checkpointer: Checkpointer = {
     load: async (id) => {
-      const current = await rawCheckpointer.load(id);
-      if (current === undefined) return undefined;
-      const row = loadRunSnapshot(opened.db, id);
-      if (
-        row === undefined ||
-        row.workflowDefinitionSnapshot !== snapshot.workflowDefinitionSnapshot ||
-        row.inputJson !== snapshot.inputJson ||
-        row.projectRoot !== snapshot.projectRoot ||
-        row.catalogAdmissionVersion !== snapshot.catalogAdmissionVersion ||
-        row.privateAuthorityBindingJson !== snapshot.privateAuthorityBindingJson ||
-        row.triggerMetadata !== snapshot.triggerMetadata
-      )
-        throw new CliError(
-          'invalid_invocation',
-          'The frozen run record changed. Open the run again.',
-        );
-      // Even an unknown-version budget rejection must prove row/event agreement.
-      verifyResumeCatalogContract(row, current, true);
-      // The first read selects the leg; the engine subsequently loads under its
-      // lease. A changed checkpoint can change a budget rejection into ordinary
-      // continuation. A marked leg cannot switch to fresh dispatch.
-      if (row.catalogAdmissionVersion !== null) {
-        if (admissionSequence !== undefined && admissionSequence !== current.lastSequenceNumber)
-          throw new CliError('invalid_invocation', 'The run advanced. Open it again.');
-        admissionSequence = current.lastSequenceNumber;
-      }
-      assertNoRunRouteRedispatch(opened.db, id, current);
-      const scopedExposure = restoreRunRouteExposure(opened.db, id, current.lastSequenceNumber);
-      return scopedExposure === 0
-        ? current
-        : {
-            ...current,
-            conservativeCostMicrocents: addRecoveredExposure(
-              current.conservativeCostMicrocents,
-              scopedExposure,
-            ),
-          };
+      const current = loadVerified(id);
+      if (current) assertNoRunRouteRedispatch(opened.db, id, current);
+      return await Promise.resolve(current);
     },
   };
-  const checkpoint = await checkpointer.load(runId);
+  // A completed owner can publish the terminal events and release its lease
+  // between two reads. Never pair an in-flight checkpoint with that later
+  // lease state. Keep this a synchronous read transaction, before any prompt.
+  const parked = opened.db.transaction(() => {
+    // Compare the lease at snapshot creation. A long fold cannot see renewals.
+    const liveLease = readLiveLease(opened.db, runId, Date.now());
+    const checkpoint = loadVerified(runId);
+    if (checkpoint === undefined)
+      throw new CliError('invalid_invocation', `run ${runId} has no resumable state`);
+    if (!liveLease) assertNoRunRouteRedispatch(opened.db, runId, checkpoint);
+    return {
+      db: opened.db,
+      snapshot,
+      workflow,
+      store,
+      checkpointer,
+      checkpoint,
+      liveLease,
+    };
+  });
   lifetime.checkpoint();
-  if (checkpoint === undefined) {
-    // A run row with a snapshot but no reconstructable checkpoint (no run:started in the log) — corrupt/partial.
-    throw new CliError('invalid_invocation', `run ${runId} has no resumable state`);
-  }
-  return { db: opened.db, snapshot, workflow, store, checkpointer, checkpoint };
+  return parked;
 }
 
 /** The selection a request makes over the checkpoint: the media park, the one budget gate, or the one human gate. */
@@ -627,11 +666,15 @@ function decideResume(
     return { kind: 'settled', message: selection.message };
   }
 
-  // A run another process is working NOW (its lease is live) is refused here, before a secret is asked for or a local server is started:
-  // `runs.status` stays `paused` while a media leg polls, so every other Home's strip and Active tab offer a continue for it, and only the
-  // engine's acquire (the authority, below) would refuse it, after the person typed the secrets and approved a server. An EXPIRED lease is
-  // not a refusal: the owner is gone, and the engine takes it over.
-  if (request.kind === 'media') assertNoLiveLease(parked.db, request.runId, Date.now());
+  // The live owner handles dispatch. A pending sibling must wait, including
+  // when runs.status still reads paused. Never take secrets or start a server.
+  if (parked.liveLease) {
+    const message =
+      request.kind === 'media'
+        ? MEDIA_RESUME_REFUSALS.liveLease
+        : gateOwnerNotice(parked.liveLease);
+    throw new CliError('run_owned_elsewhere', message);
+  }
 
   const answer = answerFor(request, selection);
   if (answer !== undefined) assertAnswerAdmissible(parked, answer, ctx);
@@ -755,6 +798,7 @@ async function connectResumeMcp(
     : host.config.mcpServers;
   const mcpRuntime = await resources.connectMcp(() =>
     connectWorkflowMcp(input.workflow, {
+      ...(host.config.chat.commandIsolation === 'isolated' ? { requireIsolation: true } : {}),
       ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
       cwd: input.saveToRoot,
       preserveFrozenGrants: true,
@@ -806,6 +850,7 @@ async function buildResumeEngine(
   const resolvePrice = readUserPricingOverlay(db);
   lifetime.checkpoint();
   return (deps.buildEngine ?? defaultBuildEngine)({
+    ...(deps.global.json ? { includeAttemptEvidence: false } : {}),
     ...(mcpRuntime === undefined
       ? {}
       : {
@@ -861,6 +906,8 @@ async function buildResumeEngine(
     toolEnv: {
       operatorHomeDir: host.homeDir,
       workspaceDir: saveToRoot,
+      commandIsolation: host.config.chat.commandIsolation,
+      extraInstructionPaths: host.config.instructions.extraFiles,
       fsScopeTier: host.config.fsScope ?? 'sandboxed',
       ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
     },
@@ -906,6 +953,7 @@ export function selectGate(
   }
   const pending = checkpoint.pendingGates.filter((gate) => !gate.isBudgetGate);
   const resolved = new Set(checkpoint.resolvedGateIds);
+  for (const budget of checkpoint.resolvedBudgetGateIds ?? []) resolved.delete(budget);
 
   if (requested !== undefined) {
     if (pending.some((gate) => gate.gateId === requested)) {
@@ -967,10 +1015,20 @@ export function selectMediaPark(checkpoint: CheckpointState): MediaSelection {
  * stalled runs (`loadRunLeases`) and writes nothing; it is an early, cheap refusal and not a guarantee, because the lease can be taken
  * between this read and the engine's acquire, which stays the authority and refuses the same way (`run_owned_elsewhere`).
  */
-function assertNoLiveLease(db: Db, runId: string, nowMs: number): void {
+function readLiveLease(db: Db, runId: string, nowMs: number): RunLeaseSummary | undefined {
   const lease = createRunHistoryReader(db).loadRunLeases([runId]).get(runId);
-  if (lease !== undefined && lease.expiresAt > nowMs)
-    throw new CliError('run_owned_elsewhere', MEDIA_RESUME_REFUSALS.liveLease);
+  return lease !== undefined && lease.expiresAt > nowMs ? lease : undefined;
+}
+
+// Keep the holder and retry guidance a gate answer gets on losing the
+// engine's acquire (ADR-0079). Use the same snapshot as the early refusal.
+// A lease can renew, so this is the time to check again, not a promise.
+function gateOwnerNotice(lease: RunLeaseSummary): string {
+  const owner = /^[a-zA-Z0-9_-]{1,64}$/u.test(lease.ownerId)
+    ? ` (held by ${redactSourceExcerpt(lease.ownerId)})`
+    : '';
+  const seconds = Math.max(0, Math.ceil((lease.expiresAt - Date.now()) / 1000));
+  return `another process owns this run${owner} — retry once it finishes or check again in ${String(seconds)}s.`;
 }
 
 function pendingList(pending: readonly { readonly gateId: string }[]): string {

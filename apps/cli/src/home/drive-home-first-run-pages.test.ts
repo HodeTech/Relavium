@@ -45,7 +45,11 @@ function home(slides: boolean) {
 
 describe('the first-run setup that opens by itself, and the pages', () => {
   it('may open over the landing with an empty composer and nothing open', () => {
-    expect(homeClearForFirstRun(home(false).getSnapshot(), false)).toBe(true);
+    const state = home(false).getSnapshot();
+    expect(homeClearForFirstRun(state, false)).toBe(true);
+    expect(
+      homeClearForFirstRun({ ...state, snapshot: { ...state.snapshot, unavailable: true } }, false),
+    ).toBe(false);
   });
 
   it('does not open over the work page, at its rows or at its docked prompt', () => {

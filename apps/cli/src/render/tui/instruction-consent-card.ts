@@ -1,3 +1,9 @@
+import {
+  initialModels,
+  modelReviewFrame,
+  modelReviewKey,
+  type ModelReviewState,
+} from './model-review-card.js';
 import { scrubSecrets } from '@relavium/llm';
 import { sanitizeModelBoundText } from '@relavium/shared';
 
@@ -9,7 +15,16 @@ import type { InstructionRiskReason } from '../../instructions/risk.js';
 import { formatLineChanges } from '../notation.js';
 import { redactSourceExcerpt } from '../sanitize.js';
 import type { ChatKey } from './chat-input.js';
-import { exitKey, legendRows, waitMark } from './legend.js';
+import { plainFormInForce } from './glyphs.js';
+import { clipLine } from './sheet-frame.js';
+import {
+  exitKey,
+  legendItems,
+  legendSeparator,
+  renderedLegendRows,
+  type LegendRender,
+  waitMark,
+} from './legend.js';
 import { scrubConsentText } from './run-card-model.js';
 import {
   initialToolReview,
@@ -25,6 +40,7 @@ import {
 import { displayWidth, fitColumns, wrapWords } from './viewport.js';
 
 export interface InstructionCardState {
+  readonly models?: ModelReviewState;
   readonly request: InstructionCardRequest;
   readonly screen: 'sheet' | 'disclosure' | 'text';
   readonly selected: number;
@@ -34,7 +50,18 @@ export interface InstructionCardState {
   readonly textKind?: 'full' | 'changes';
 }
 
+const LAYERS: Record<InstructionSource['layer'], string> = {
+  project: 'Project',
+  local: 'Local override',
+  extra: 'Explicit file',
+  rules: 'Project rules',
+  global: 'Global',
+  skill: 'Skill',
+  rule: 'Rule',
+  nested: 'Nested',
+};
 interface InstructionCardQuestion {
+  readonly origin: string;
   readonly name: string;
   readonly link: string | undefined;
   readonly size: number;
@@ -47,6 +74,7 @@ interface InstructionCardQuestion {
   readonly changes: string | undefined;
   readonly approvedAt: string | undefined;
   readonly previouslyApproved: boolean;
+  readonly renewal: boolean;
   readonly catalogGroup?: string;
   readonly detailLines?: readonly string[];
   readonly onDemand?: 'manual' | 'scoped';
@@ -56,6 +84,9 @@ interface InstructionCardQuestion {
 }
 
 export interface InstructionCardRequest {
+  readonly projectReview?: import('../../chat/adaptive-project.js').AdaptiveReview;
+  readonly modelReview?: import('../../delegation/worker-choices.js').ChoiceReview;
+  readonly available?: InstructionConsentRequest['available'];
   readonly questions: readonly InstructionCardQuestion[];
   readonly ledgerUnreadable: boolean;
 }
@@ -63,10 +94,16 @@ export interface InstructionCardRequest {
 export interface InstructionCardFrame {
   readonly rows: readonly string[];
   readonly keys: readonly string[];
+  readonly keyRows: readonly LegendRender[];
   readonly required: readonly string[];
   readonly disclosed: string | undefined;
   readonly lastPage: number;
   readonly review?: ReviewPage;
+}
+
+function instructionKeys(...args: Parameters<typeof renderedLegendRows>) {
+  const keyRows = renderedLegendRows(...args);
+  return { keyRows, keys: keyRows.map((row) => row.text) };
 }
 
 const COUNT = new Intl.NumberFormat('en-US');
@@ -155,7 +192,7 @@ export function instructionDiffRows(
 }
 
 function clip(text: string, width: number): string {
-  return displayWidth(text) <= width ? text : `${fitColumns(text, Math.max(0, width - 1))}…`;
+  return clipLine(text, width, plainFormInForce() ? '...' : '…');
 }
 
 function findings(source: InstructionSource): readonly string[] {
@@ -171,19 +208,26 @@ function findings(source: InstructionSource): readonly string[] {
 }
 
 function disclosures(question: InstructionCardQuestion, width: number): readonly string[] {
+  const separator = legendSeparator(plainFormInForce());
   const { tokens, tokensRead } = question;
-  const estimate = `${instructionSize(question.size)} · ${COUNT.format(tokens)} estimated tokens`;
+  const estimate = `${instructionSize(question.size)}${separator}${COUNT.format(tokens)} estimated tokens`;
   const read =
     tokensRead === undefined || tokensRead >= tokens
       ? ''
-      : ` · ${COUNT.format(tokensRead)} at current limit`;
-  const lines = [`File ${question.name}`, estimate + read];
+      : `${separator}${COUNT.format(tokensRead)} at current limit`;
+  const lines = [
+    `File ${question.name}`,
+    question.origin,
+    ...question.findings,
+    estimate + read,
+    `Approval log${separator}~/.relavium/instruction-consent.ndjson`,
+    'A risky change can require approval again. Withdraw in /context with [t].',
+  ];
   lines.push(...(question.detailLines ?? []));
   if (read !== '') lines.push('The model used for a request can change the estimate.');
   if (question.link !== undefined) lines.push(`Resolves to ${question.link}`);
   if (question.reasons.length > 0) lines.push(`Why it asks: ${question.reasons.join(', ')}`);
   for (const target of question.targets) lines.push(`New address: ${target}`);
-  lines.push(...question.findings);
   if (question.changes !== undefined) lines.push(`Since approval: ${question.changes}`);
   return lines.flatMap((line) => wrapWords(line, width));
 }
@@ -244,6 +288,7 @@ function pathFindings(source: InstructionSource): readonly string[] {
 /** Project the card's display fields and defer scrubbed review document creation until inspection. */
 export function prepareInstructionCard(request: InstructionConsentRequest): InstructionCardRequest {
   return {
+    available: request.available,
     ledgerUnreadable: request.ledgerUnreadable,
     questions: request.questions.map(
       ({ source, verdict, tokensRead, catalog, onDemand, files }) => {
@@ -274,6 +319,10 @@ export function prepareInstructionCard(request: InstructionConsentRequest): Inst
           ),
         ];
         return {
+          origin:
+            source.includedFrom === undefined
+              ? LAYERS[source.layer]
+              : 'Included text · ' + LAYERS[source.layer],
           name,
           link:
             source.linkTarget === undefined ? undefined : instructionDisplayPath(source.linkTarget),
@@ -306,6 +355,10 @@ export function prepareInstructionCard(request: InstructionConsentRequest): Inst
           changes: diff === undefined ? undefined : instructionDiffCount(diff),
           approvedAt: verdict.approvedAt,
           previouslyApproved: !verdict.reasons.includes('new'),
+          renewal:
+            verdict.reasons.includes('age') &&
+            verdict.diff === undefined &&
+            !verdict.reasons.includes('baseline_missing'),
           readText: prepareTextReview(name, () =>
             [...(decoded === undefined ? [] : [decoded.text]), instructionModelPreview(source)]
               .join('\n')
@@ -339,7 +392,14 @@ export function instructionApprovalDisclosure(
 }
 
 export function openInstructionCard(request: InstructionCardRequest): InstructionCardState {
-  return { request, screen: 'sheet', selected: 0, page: 0, inspected: new Set() };
+  return {
+    request,
+    ...(request.modelReview ? { models: initialModels() } : {}),
+    screen: 'sheet',
+    selected: 0,
+    page: 0,
+    inspected: new Set(),
+  };
 }
 
 function reviewRows(terminalRows: number): number {
@@ -361,21 +421,64 @@ export function projectInstructionCard(
 ): InstructionCardFrame {
   const width = Math.max(1, Math.min(96, size.cols - 2));
   const bodyRows = reviewRows(size.rows);
+  const plain = plainFormInForce();
+  const separator = legendSeparator(plain);
+  const project = card.request.projectReview;
+  if (project) {
+    const perPage = Math.max(1, bodyRows - 1);
+    const body = project.lines.flatMap((line) => wrapWords(instructionDisplayText(line), width));
+    const pages = Math.max(1, Math.ceil(body.length / perPage));
+    const page = Math.min(card.page, pages - 1);
+    const required = Array.from({ length: pages }, (_, index) =>
+      ['project', width, perPage, index].join('/'),
+    );
+    const ready = required.every((key) => card.inspected.has(key));
+    const keyRows = [
+      legendItems(
+        [
+          { keys: '←/→', verb: 'page' },
+          { keys: 'Esc', verb: 'cancel' },
+        ],
+        plain,
+      ),
+      legendItems(
+        ready
+          ? [{ keys: 'Ctrl+Y', role: 'ok', verb: project.action, ...waitMark(locked) }]
+          : [{ keys: '→', verb: 'review every page' }],
+        plain,
+      ),
+    ];
+    return {
+      rows: [
+        fitColumns(project.title + separator + String(page + 1) + ' / ' + String(pages), width),
+        ...body.slice(page * perPage, (page + 1) * perPage),
+      ],
+      required,
+      disclosed: required[page],
+      lastPage: pages - 1,
+      keyRows,
+      keys: keyRows.map((row) => row.text),
+    };
+  }
+  if (card.request.modelReview && card.models)
+    return modelReviewFrame(card.request.modelReview, card, card.models, width, bodyRows, locked);
   const questions = card.request.questions;
   const hasChanges = questions[card.selected]?.readChanges !== undefined;
   if (card.screen === 'text' && card.textReview !== undefined) {
     const page = toolReviewPage(card.textReview, width, bodyRows + 3, 3);
     const position = page?.position;
-    const shown =
-      position === undefined
-        ? ''
-        : ` · ${COUNT.format(position.above + 1)}–${COUNT.format(position.total - position.below)} of ${COUNT.format(position.total)}`;
+    const pagePosition = () => {
+      if (position === undefined) return '';
+      return `${separator}${COUNT.format(position.above + 1)}${plain ? '-' : '–'}${COUNT.format(position.total - position.below)} of ${COUNT.format(position.total)}`;
+    };
+    const shown = pagePosition();
     return {
       rows: [
-        `Instruction ${card.textKind === 'changes' ? 'changes' : 'text'} · ${COUNT.format(card.selected + 1)}/${COUNT.format(questions.length)}${shown}`,
+        `Instruction ${card.textKind === 'changes' ? 'changes' : 'text'}${separator}${COUNT.format(card.selected + 1)}/${COUNT.format(questions.length)}${shown}`,
         ...(page?.rows ?? []),
+        ...(card.textReview.message === '' ? [] : [card.textReview.message]),
       ],
-      keys: legendRows(
+      ...instructionKeys(
         [
           { keys: 'Tab', verb: 'next file' },
           { keys: ['↑/↓', 'PgUp/PgDn'], verb: 'scroll' },
@@ -388,6 +491,7 @@ export function projectInstructionCard(
         exitKey.step(['b', 'Esc']),
         width,
         displayWidth,
+        plain,
       ),
       required: [],
       disclosed: undefined,
@@ -401,7 +505,7 @@ export function projectInstructionCard(
     const lastPage = Math.max(0, Math.ceil(lines.length / bodyRows) - 1);
     const page = Math.min(lastPage, card.page);
     const rows = [
-      `Instruction details · ${COUNT.format(card.selected + 1)}/${COUNT.format(questions.length)} · page ${COUNT.format(page + 1)}/${COUNT.format(lastPage + 1)}`,
+      `Instruction details${separator}${COUNT.format(card.selected + 1)}/${COUNT.format(questions.length)}${separator}page ${COUNT.format(page + 1)}/${COUNT.format(lastPage + 1)}`,
       ...lines.slice(page * bodyRows, (page + 1) * bodyRows),
     ];
     return {
@@ -412,7 +516,7 @@ export function projectInstructionCard(
           ? `${String(card.selected)}/${String(page)}`
           : undefined,
       lastPage,
-      keys: legendRows(
+      ...instructionKeys(
         [
           { keys: 'Tab', verb: 'next file' },
           { keys: '↑/↓', verb: 'page' },
@@ -421,6 +525,7 @@ export function projectInstructionCard(
         exitKey.step(['b', 'Esc']),
         width,
         displayWidth,
+        plain,
       ),
     };
   }
@@ -428,27 +533,43 @@ export function projectInstructionCard(
   const required: string[] = [];
   const only = questions.length === 1 ? questions[0] : undefined;
   const previouslyApproved = only?.previouslyApproved === true;
-  const title =
-    only === undefined
-      ? `Read ${COUNT.format(questions.length)} instruction files from this project?`
-      : previouslyApproved
-        ? only.approvedAt === undefined
-          ? 'Read this instruction file again?'
-          : `${clip(only.name, Math.max(16, width - 16))} changed since you approved it on ${only.approvedAt.slice(0, 10)}. Read it again?`
-        : 'Read this instruction file from this project?';
+  const consentTitle = () => {
+    if (questions.some((question) => question.origin !== 'Project'))
+      return 'Read these instructions?';
+    if (only === undefined)
+      return `Read ${COUNT.format(questions.length)} instruction files from this project?`;
+    if (previouslyApproved) {
+      if (only.renewal) return 'Approval is due for renewal. Read this file again?';
+      if (only.approvedAt === undefined) return 'Read this instruction file again?';
+      return `File changed since approval on ${only.approvedAt.slice(0, 10)}. Read it again?`;
+    }
+    return 'Read this instruction file from this project?';
+  };
+  const title = consentTitle();
   const rows = [
     ...wrapWords(title, width),
-    'Files give advice to this chat. They grant no permissions.',
+    'Files give advice to your model. They grant no permissions.',
     ...(previouslyApproved
       ? ['Approving replaces the approved text and resets the change count.']
-      : [
-          'Approving saves a fingerprint of each file here.',
-          'A later change asks again only when it looks risky.',
-        ]),
+      : []),
+    card.request.ledgerUnreadable
+      ? 'Local approval history unavailable. You may be asked again.'
+      : 'Approving saves a fingerprint locally. Small edits may skip review.',
+    `Withdraw later${separator}/context then [t]${separator}[r] revisits skipped files`,
   ];
-  if (card.request.ledgerUnreadable) rows.push('Saved approvals could not be read.');
-  // Reserve two legend rows and one overflow row. Link targets of visible sources take their own row.
-  const summaryLimit = Math.min(rows.length + 4, Math.max(2, size.rows - 5));
+  const available = card.request.available;
+  if (available && available.owned + available.approved + available.autoAccepted > 0)
+    rows.push(
+      `${COUNT.format(questions.length)} pending${separator}${COUNT.format(available.approved)} approved${separator}${COUNT.format(available.autoAccepted)} auto-accepted${separator}${COUNT.format(available.owned)} global by ownership`,
+    );
+  // Reserve the legend, omitted count and mandatory review instruction even
+  // when every source needs disclosure. The detail pages preserve full names.
+  const hidden = questions.some((question) => question.hidden);
+  const summaryLimit = Math.min(
+    rows.length + 4,
+    MAX_SHEET_ROWS - 4 - Number(hidden),
+    size.rows - 5,
+  );
   let omitted = 0;
   const groups = new Map<string, number[]>();
   for (const [index, question] of questions.entries()) {
@@ -457,7 +578,7 @@ export function projectInstructionCard(
     group.push(index);
     groups.set(question.catalogGroup, group);
   }
-  const hidden = questions.some((question) => question.hidden);
+  let reasonLine: string | undefined;
   for (const [index, question] of questions.entries()) {
     const { name, size, tokens, tokensRead, changes, reasons } = question;
     const group =
@@ -469,7 +590,7 @@ export function projectInstructionCard(
         (total, member) => total + (questions[member]?.tokensRead ?? 0),
         0,
       );
-      const row = `${question.catalogGroup} · ${COUNT.format(group.length)} skills · ${instructionSize(bytes)} · ~${COUNT.format(estimated)} catalog tokens`;
+      const row = `${question.catalogGroup}${separator}${COUNT.format(group.length)} skills${separator}${instructionSize(bytes)}${separator}~${COUNT.format(estimated)} catalog tokens`;
       if (rows.length < summaryLimit) rows.push(clip(row, width));
       else omitted += group.length;
       for (const member of group) {
@@ -492,18 +613,30 @@ export function projectInstructionCard(
           : question.onDemand === 'scoped'
             ? 'on a match'
             : estimate + read;
-    const summary = `${name} · ${instructionSize(size)} · ${delivery}${question.shadowsGlobal === true ? ' · shadows yours' : ''}`;
+    const summary = `${question.origin}${separator}${name}${separator}${instructionSize(size)}${separator}${delivery}${question.shadowsGlobal === true ? separator + 'shadows yours' : ''}`;
     const link = question.link === undefined ? undefined : `  Resolves to ${question.link}`;
     const needsRows = link === undefined ? 1 : 2;
     const shown = rows.length + needsRows <= summaryLimit;
     const tag = changes === undefined ? reasons[0] : `changed ${changes}`;
-    const summaryLine = tag === undefined ? summary : `${summary} · ${tag}`;
+    const summaryLine = tag === undefined ? summary : `${summary}${separator}${tag}`;
     if (shown) {
       rows.push(clip(summaryLine, width));
       if (link !== undefined) rows.push(clip(link, width));
     } else omitted += 1;
+    // Changed counts and the first tag alone can hide why the host is asking.
+    // Show every reason here or require the page containing it and any destinations.
+    if (previouslyApproved && reasons.length > 0) {
+      const line = `It asks because: ${reasons.join(', ')}`;
+      if (
+        displayWidth(line) <= width &&
+        rows.length + Number(!shown) < MAX_SHEET_ROWS - 3 - Number(hidden)
+      )
+        reasonLine = line;
+    }
     if (
       !shown ||
+      question.targets.length > 0 ||
+      (reasonLine === undefined && reasons.length > (changes === undefined ? 1 : 0)) ||
       question.hidden ||
       displayWidth(summaryLine) > width ||
       (link !== undefined && displayWidth(link) > width)
@@ -512,38 +645,57 @@ export function projectInstructionCard(
     }
   }
   if (omitted !== 0) rows.push(`${COUNT.format(omitted)} more in the preview`);
-  if (previouslyApproved && only.reasons.length > 0 && rows.length < MAX_SHEET_ROWS - 3)
-    rows.push(clip(`It asks because: ${only.reasons.join(', ')}`, width));
+  if (reasonLine !== undefined) rows.push(reasonLine);
   if (hidden) rows.push('Hidden characters are listed in the preview.');
   const pending = required.some((item) => !card.inspected.has(item));
-  if (pending && rows.length < MAX_SHEET_ROWS - 3)
-    rows.push('Review the listed details before approving.');
-  const keys = legendRows(
-    [
-      ...(pending
-        ? []
-        : [
-            {
-              keys: 'Ctrl+Y',
-              verb: hidden
-                ? 'Approve anyway'
-                : previouslyApproved
-                  ? 'Approve the new text'
-                  : 'Approve',
-              ...waitMark(locked),
-            },
-          ]),
-      { keys: 'Ctrl+N', verb: 'Skip this session' },
-      {
-        keys: 'v',
-        verb: pending ? 'review details' : hasChanges ? 'read the changes' : 'read the text',
-      },
-    ],
-    exitKey.decide('skips this session'),
-    width,
-    displayWidth,
+  if (pending) rows.push('Review details before approving.');
+  // A stable negative row keeps Skip and the consequence of Escape together,
+  // regardless of the label or wait marker on the affirmative.
+  const keyRows: LegendRender[] = [];
+  if (!pending) {
+    const approvalVerb = () => {
+      if (hidden) return 'Approve anyway';
+      if (only?.renewal) return 'Renew approval';
+      if (previouslyApproved) return 'Approve changed text';
+      return 'Approve this text';
+    };
+    keyRows.push(
+      legendItems(
+        [
+          {
+            keys: 'Ctrl+Y',
+            role: 'ok',
+            verb: approvalVerb(),
+            ...waitMark(locked),
+          },
+        ],
+        plain,
+      ),
+    );
+  }
+  keyRows.push(
+    ...renderedLegendRows(
+      [
+        { keys: 'Ctrl+N', role: 'danger', verb: 'Skip for now' },
+        {
+          keys: 'v',
+          verb: pending ? 'review details' : hasChanges ? 'read the changes' : 'read the text',
+        },
+      ],
+      exitKey.decide('skips for now'),
+      width,
+      displayWidth,
+      plain,
+    ),
   );
-  return { rows, required, disclosed: undefined, lastPage: 0, keys };
+  return {
+    rows,
+    required,
+    disclosed: undefined,
+    lastPage: 0,
+    keyRows,
+    keys: keyRows.map((row) => row.text),
+  };
 }
 
 export type InstructionKeyResult =
@@ -556,6 +708,30 @@ export function reduceInstructionKey(
   input: string,
   key: ChatKey,
 ): InstructionKeyResult {
+  if (card.request.projectReview) {
+    if (key.eventType === 'release' || key.meta || key.hyper || key.super)
+      return { kind: 'foreign' };
+    if (key.ctrl && input === 'c') return { kind: 'interrupt' };
+    if (key.escape || (key.ctrl && input === 'n')) return { kind: 'skip' };
+    if (key.ctrl && input === 'y')
+      return key.eventType !== 'repeat' &&
+        !key.shift &&
+        frame?.required.length &&
+        frame.required.every((id) => card.inspected.has(id))
+        ? { kind: 'approve' }
+        : { kind: 'foreign' };
+    if (frame && (key.leftArrow || key.rightArrow))
+      return {
+        kind: 'navigate',
+        next: {
+          ...card,
+          page: Math.max(0, Math.min(frame.lastPage, card.page + (key.leftArrow ? -1 : 1))),
+        },
+      };
+    return { kind: 'foreign' };
+  }
+  if (card.request.modelReview && card.models)
+    return modelReviewKey(card.request.modelReview, card, card.models, frame, input, key);
   if (key.ctrl === true && key.meta !== true && input === 'c') return { kind: 'interrupt' };
   if (card.screen === 'sheet') {
     if (key.escape === true || (key.ctrl === true && key.meta !== true && input === 'n'))

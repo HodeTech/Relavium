@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { spawnJoined } from './process.mjs';
+import { phaseDeadlineMs, spawnJoined } from './process.mjs';
 import { ownedTools } from './provenance.mjs';
 import {
   verifyRetainedSourceManifests,
@@ -23,6 +23,21 @@ import {
 } from './retention.mjs';
 import { decodeRuntimeReceipt, runtimeReceiptIdentity } from './runtime-receipt.mjs';
 import { sourceState, digest } from '../usage-coverage-controls/source-graph.mjs';
+test('limits the longer phase deadline to the native temporary workers and full chat suite', () => {
+  const chat = 'apps/cli/src/commands/chat.test.ts';
+  assert.equal(phaseDeadlineMs({}), 90_000);
+  assert.equal(phaseDeadlineMs({ files: [chat] }), 150_000);
+  assert.equal(phaseDeadlineMs({ files: ['apps/cli/src/chat.test.ts'] }), 90_000);
+  assert.equal(phaseDeadlineMs({ files: [chat, 'other'] }), 90_000);
+  assert.equal(phaseDeadlineMs({ nativeChild: { program: 'other' } }), 90_000);
+  assert.equal(
+    phaseDeadlineMs({
+      nativeChild: { program: 'packages/db/src/fixtures/media-temporary-worker.ts' },
+    }),
+    150_000,
+  );
+});
+
 const repository = realpathSync(fileURLToPath(new URL('../../', import.meta.url)));
 const target = 'tools/causal-controls/fixture.mjs';
 const files = ['tools/causal-controls/fixture.cases.mjs'];

@@ -1,7 +1,7 @@
 # Glossary
 
 > Status: draft — to be expanded as reference specs are finalized.
-> Last updated: 2026-12-17
+> Last updated: 2026-12-22
 
 Domain terms used across the Relavium documentation. One canonical definition
 each; concrete specs live in their [reference/](reference/README.md) file, which
@@ -68,7 +68,8 @@ this glossary links to rather than duplicates.
 - **Command class** — the command classifier's result. **C0** is typed read-only inspection, **C1** is recognized verification, **F** is a filesystem action, **C3** is a recognized sensitive command, and **C2** is the remaining command class. Chat mode determines which actions need an approval. In Auto the hard-stop policy governs approval. See [command-permissions.md](reference/cli/command-permissions.md#auto-acts-on-its-own--mvp-5-unit-9).
 - **Kind grant** — a session approval for a recognized kind of verify command in Ask and Accept edits. `Ctrl+G` then `Enter` grants it when the card offers Session. A qualifying file write suspends it. See [command-permissions.md](reference/cli/command-permissions.md).
 - **Undo store** — pre-images of the files the agent's file tools changed, kept in `~/.relavium/undo-v1/` (never in the database) so `/undo` can put them back when the file is still as the agent left it. It does not cover files a command changed. See [ADR-0155](decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md).
-- **OS confinement** — operating-system limits on an eligible verify command in Auto. A qualified profile allows writes inside the workspace and approved scratch and blocks network access. `/doctor` and `/permissions` report availability. See [Confinement availability](reference/cli/command-permissions.md#confinement-availability).
+- **Command isolation** — the operator's choice of Standard, Protected or Isolated for commands. [Approval](reference/cli/command-permissions.md#command-isolation) determines whether the agent can proceed. Isolation limits where a permitted command can run. An isolated workflow step can narrow this choice further.
+- **OS confinement** — platform-enforced limits on the command and its effects. The [native Node profile](reference/cli/command-permissions.md#current-project-confinement) runs eligible tests in a private view without network access. Checked changes can reach the workspace. The [offline tools profile](reference/cli/offline-tools.md) runs selected commands and their workers in a temporary Linux copy with private loopback. Eligible files require separate approval before publication.
 - **Waiting messages** — messages and attachments queued during an interactive chat turn. An eligible normal completion or composer stop sends them together in a new turn. An empty composer accepts `↑` to take back the most recent message. See [Type-ahead](reference/cli/chat-session.md#7-type-ahead-queue-messages-while-a-turn-runs).
 - **Reviewer** — an optional second model call, off by default. In an interactive `auto` chat it can approve a single reviewable hard stop from the person’s typed request. Failures leave the card to the operator. [ADR-0158](decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
 - **Hard stop** — an action `auto` still asks about after the person has accepted its risks: administrator rights, a secret file, the agent's instruction files, publishing or rewriting remote history, a change outside the project, or throwing away uncommitted work. Answered by Allow once only; no grant covers it. In a one-shot `-p --mode auto` run it is refused. See [ADR-0174](decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) and [command-permissions.md](reference/cli/command-permissions.md#the-hard-stops).
@@ -285,7 +286,7 @@ settings and account observations retain their local authority. See the
   Canonical home: [decisions/0012-managed-inference-dual-mode.md](decisions/0012-managed-inference-dual-mode.md),
   [architecture/managed-inference.md](architecture/managed-inference.md).
 - **Inference gateway** *(Phase 2)* — the thin Relavium-hosted proxy
-  (`gateway.relavium.com`) that fronts managed inference: it injects Relavium's
+  for [Managed inference](roadmap/phases/phase-5-managed-inference.md#53-local-execution-through-the-gateway). It injects Relavium's
   keys, captures usage, enforces quota, and meters per request. It is *not* an
   execution plane. Spec: [architecture/managed-inference.md](architecture/managed-inference.md).
 - **Key pool** *(Phase 2)* — the set of multiple Relavium-held provider keys
@@ -308,6 +309,12 @@ settings and account observations retain their local authority. See the
   and the [compliance/](compliance/) area.
 
 ## Data, Files & Storage
+
+- **Diagnostic recording** — an optional local sequence of classified
+  failures and warnings from one participating CLI invocation. A
+  [support copy](reference/cli/diagnose-mode.md#support-copies) contains
+  only reviewed evidence from a selected recording. The operator
+  decides separately whether to share the file.
 
 - **`.relavium.yaml`** — a workflow definition file; git-committable, the unit
   shared between teammates.

@@ -134,6 +134,10 @@ const SHELL_ONLY_FILES: readonly ShellOnly[] = [
       'the one helper that names a run in a shell command line (see BUILDER_CALLS for who may call it)',
   },
   {
+    file: 'render/run-result.ts',
+    reason: 'Shared run ending and continuation after leaving the run view.',
+  },
+  {
     file: 'render/run-outputs.ts',
     reason: "the outputs block of the shell's renderer, `logs` and the final summary",
   },
@@ -382,6 +386,16 @@ const ALLOWANCES: readonly Allowance[] = [
       "the /export notice of a plain or `--json`-less piped chat: scripted output on stderr, where the shell command is the way to run the file; the interactive chat's notice (`interactive`) names none (OD-20)",
   },
   {
+    file: 'commands/repl-commands.ts',
+    includes: 'relavium permissions list',
+    reason: 'Plain help for inactive legacy records.',
+  },
+  {
+    file: 'commands/repl-commands.ts',
+    includes: 'relavium chat export <sessionId>',
+    reason: 'Plain help distinguishes saved chats from exporting this session.',
+  },
+  {
     file: 'commands/chat.ts',
     includes: 'relavium chat — type a message',
     reason: 'the intro line of the plain stdin driver, not a remedy',
@@ -413,6 +427,8 @@ const BUILDER_CALLS: Readonly<
     { file: 'home/drive-home.tsx', reason: 'the exit line printed after the Home has closed' },
   ],
   relaviumRunCommand: [
+    { file: 'commands/logs.ts', reason: 'Inspect a followed run in the shell.' },
+    { file: 'commands/status.ts', reason: 'Replay a settled run in the shell.' },
     {
       file: 'home/hosted-run-terminal.ts',
       reason:
@@ -420,20 +436,18 @@ const BUILDER_CALLS: Readonly<
     },
     { file: 'home/run-host.ts', reason: 'the exit facts printed after the Home has closed' },
     {
-      file: 'render/tui/final-summary.ts',
+      file: 'render/run-result.ts',
       reason: 'the summary printed by the shell after a run view has closed',
     },
     { file: 'run-core/finish-leg.ts', reason: "the shell's own leg epilogue" },
   ],
   humanGateResumeHints: [
+    { file: 'render/run-result.ts', reason: 'Describe decisions after leaving the run view.' },
     { file: 'commands/logs.ts', reason: "the shell's `logs`" },
     { file: 'commands/status.ts', reason: "the shell's `status`" },
-    {
-      file: 'render/tui/run-card-model.ts',
-      reason: "the input gate's card, which takes no typed value and says 'In a shell:'",
-    },
   ],
   budgetResumeHints: [
+    { file: 'render/run-result.ts', reason: 'Describe choices after leaving the run view.' },
     { file: 'commands/logs.ts', reason: "the shell's `logs`" },
     { file: 'commands/status.ts', reason: "the shell's `status`" },
     { file: 'render/renderer.ts', reason: "the shell's plain renderer" },
@@ -443,13 +457,8 @@ const BUILDER_CALLS: Readonly<
     { file: 'gate/pending.ts', reason: 'the human-gate hints' },
     { file: 'run-core/resume-run.ts', reason: "the shell's resume leg" },
     {
-      file: 'render/tui/final-summary.ts',
-      reason: 'the summary printed by the shell after a run view has closed',
-    },
-    {
       file: 'render/tui/run-card-model.ts',
-      reason:
-        "the shell-inert test for the card's `gate list` pointer and the input gate's command",
+      reason: "the shell-inert test for the card's `gate list` pointer",
     },
   ],
 };
@@ -502,7 +511,21 @@ const SURFACE_OVERRIDES: readonly {
   includes: string;
   surfaces: readonly PaletteSurface[];
 }[] = [
-  { file: 'chat/repl-info.ts', includes: '/resume continues it', surfaces: ['home-chat'] },
+  {
+    file: 'home/project-init.ts',
+    includes: 'In chat, withdraw in /context',
+    surfaces: ['home-chat', 'standalone-chat'],
+  },
+  {
+    file: 'home/project-init.ts',
+    includes: 'In chat, check /context.',
+    surfaces: ['home-chat', 'standalone-chat'],
+  },
+  {
+    file: 'chat/repl-info.ts',
+    includes: 'Use /resume to find saved conversations.',
+    surfaces: ['home-chat'],
+  },
   // The setup's own sentences for the Home. The stand-alone chat's sentence of each pair names no slash command (it says to restart the
   // chat), so a `/providers` written into THAT one is a failure here, not covered by these.
   {
@@ -512,7 +535,7 @@ const SURFACE_OVERRIDES: readonly {
   },
   {
     file: 'onboarding/setup-notes.ts',
-    includes: '/providers connects a provider anytime',
+    includes: 'Setup skipped · reopen in /providers',
     surfaces: ['home'],
   },
   { file: 'home/provider-setup.ts', includes: 'Open /providers to retry', surfaces: ['home'] },
@@ -521,6 +544,11 @@ const SURFACE_OVERRIDES: readonly {
   {
     file: 'onboarding/setup-notes.ts',
     includes: 'or /init to set up this folder',
+    surfaces: ['home'],
+  },
+  {
+    file: 'home/provider-setup-steps.ts',
+    includes: 'Key not enabled · review in /providers',
     surfaces: ['home'],
   },
   // The keychain step's Done line: a Done step is the popup's alone (a card keeps its notice, which names no command).
@@ -851,6 +879,7 @@ describe('no remedy inside the TUI names a shell command (ADR-0122 §6, ADR-0146
     files.delete('home/provider-setup-steps.ts');
     expect(staleSurfaceEntries(files)).toEqual([
       'FILE_SURFACES: home/provider-setup-steps.ts does not exist',
+      `SURFACE_OVERRIDES: home/provider-setup-steps.ts no longer contains ${JSON.stringify('Key not enabled · review in /providers')}`,
       `SURFACE_OVERRIDES: home/provider-setup-steps.ts no longer contains ${JSON.stringify('/providers retries the keychain any time.')}`,
     ]);
   });

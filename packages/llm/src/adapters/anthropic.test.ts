@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { withChatDispatchObserver } from './invocation-work.js';
 import { clearCatalogRefresh, installCatalogRefresh } from '../catalog/lookup.js';
 import { catalogModelFixture as catModel } from '../conformance/fixtures/catalog.js';
 import { UnsupportedCapabilityError } from '../errors.js';
@@ -311,7 +312,8 @@ describe('AnthropicAdapter', () => {
       messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }],
     };
 
-    await adapter.generate({ ...base, reasoningEffort: 'high' }, 'k');
+    const reply = await adapter.generate({ ...base, reasoningEffort: 'high' }, 'k');
+    expect(reply.requestEvidence).toEqual({ effort: 'high', outputTokens: 8192 });
     // The ceiling is 80% of the request's own cap — NOT the whole cap. Thinking that eats every token leaves no
     // ANSWER: `budget_tokens: max_tokens - 1` is accepted by Anthropic and returns one token of reply, which is
     // a turn the user pays for in full and gets nothing from. floor(8192 * 0.8) = 6553.
@@ -458,7 +460,8 @@ describe('AnthropicAdapter', () => {
       messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }],
     };
     // All five tiers, so a valid-but-wrong within-domain swap on any row is caught (medium is the picker default).
-    await adapter.generate({ ...base, reasoningEffort: 'low' }, 'k');
+    const reply = await adapter.generate({ ...base, reasoningEffort: 'low' }, 'k');
+    expect(reply.requestEvidence).toEqual({ effort: 'low', outputTokens: 1024 });
     expect(sent['thinking']).toEqual({ type: 'adaptive' });
     expect(sent['output_config']).toEqual({ effort: 'low' });
     await adapter.generate({ ...base, reasoningEffort: 'medium' }, 'k');
@@ -1622,5 +1625,42 @@ it.each([
     await expect(
       adapter.generate({ model: 'claude-sonnet-4-6', messages: [], exactOneShot: true }, 'fixture'),
     ).resolves.toMatchObject({ stopReason: expected });
+  },
+);
+
+it.each([
+  ['generate', true],
+  ['generate', false],
+  ['stream', true],
+  ['stream', false],
+] as const)(
+  'preserves the invocation hold through the Anthropic %s SDK transport (cancel %s)',
+  async (method, cancel) => {
+    const fetch = vi.fn(() => Promise.reject(new Error('fixture')));
+    const adapter = createAnthropicAdapter({ fetch });
+    const controller = new AbortController();
+    const request = { model: 'claude-sonnet-4-6', messages: [], signal: controller.signal };
+    const observed = vi.fn();
+    const hold = vi.fn<() => Promise<void> | undefined>().mockImplementationOnce(() => {
+      if (!cancel) return Promise.resolve();
+      controller.abort();
+      return new Promise<void>(() => {});
+    });
+    const options = withChatDispatchObserver(
+      { retainWork: (factory) => factory() },
+      observed,
+      undefined,
+      undefined,
+      hold,
+    );
+    if (method === 'generate')
+      await expect(adapter.generate(request, 'fixture', options)).rejects.toBeDefined();
+    else
+      expect(await collect(adapter.stream(request, 'fixture', options))).toMatchObject([
+        { type: 'error' },
+      ]);
+    expect(hold).toHaveBeenCalledTimes(cancel ? 1 : 2);
+    expect(observed).toHaveBeenCalledTimes(cancel ? 0 : 1);
+    expect(fetch).toHaveBeenCalledTimes(cancel ? 0 : 1);
   },
 );

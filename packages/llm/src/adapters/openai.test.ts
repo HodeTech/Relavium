@@ -92,6 +92,37 @@ const okResponse = (): Response =>
     headers: { 'content-type': 'application/json' },
   });
 
+it.each([200, 400])(
+  'joins an exact one-shot SDK request on HTTP %i before host teardown',
+  async (status) => {
+    const fetch = vi.fn(() =>
+      Promise.resolve(
+        status === 200
+          ? okResponse()
+          : Response.json({ error: { message: 'invalid' } }, { status }),
+      ),
+    );
+    const adapter = createOpenAiAdapter({ fetch });
+    const retained: Promise<unknown>[] = [];
+    const result = adapter.generate(
+      { model: 'gpt-5.5', messages: [], exactOneShot: true },
+      'fixture',
+      {
+        retainWork(factory) {
+          const work = factory();
+          retained.push(work);
+          return work;
+        },
+      },
+    );
+    if (status === 200) await expect(result).resolves.toMatchObject({ stopReason: 'stop' });
+    else await expect(result).rejects.toBeInstanceOf(LlmProviderError);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(retained).toHaveLength(1);
+    await Promise.all(retained);
+  },
+);
+
 describe('per-model request-capability gating (ADR-0071 amendment)', () => {
   afterEach(clearCatalogRefresh);
   const messages = [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }];
@@ -234,6 +265,7 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     });
     // Turn 1: sent with reasoning_effort → 400 → stripped retry → SUCCESS (no thrown validation error).
     const r1 = await oai.generate({ model: 'luna', messages, reasoningEffort: 'high' }, 'k');
+    expect(r1.requestEvidence).toEqual({ effort: 'omitted', outputTokens: 'omitted' });
     expect(r1.content).toEqual([{ type: 'text', text: 'ok' }]);
     expect(bodies).toHaveLength(2);
     expect(bodies[0]?.['reasoning_effort']).toBe('high'); // first attempt carried it
@@ -282,6 +314,10 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     const chunks = await collect(
       oai.stream({ model: 'luna-s', messages, reasoningEffort: 'high' }, 'k'),
     );
+    expect(chunks.at(-1)).toMatchObject({
+      type: 'stop',
+      requestEvidence: { effort: 'omitted', outputTokens: 'omitted' },
+    });
     // Self-healed: the create 400 was stripped-and-retried, so the stream yields content, NOT an error chunk.
     expect(chunks.some((c) => c.type === 'error')).toBe(false);
     expect(chunks.some((c) => c.type === 'stop')).toBe(true);

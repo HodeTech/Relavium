@@ -5,7 +5,8 @@ import type { RunHostSnapshot } from '../../../../home/run-host.js';
 import { NO_USABLE_KEY_NOTICE } from '../../../../home/drive-home.js';
 import { launchBusy } from '../../../../home/run-launch.js';
 import { RESUME_ANOTHER_DIRECTORY, RESUME_RESTORING } from '../../../../home/session-picker.js';
-import { STARTING_CHAT_LINE } from '../../home-app.js';
+import { discardKeys, KEEP_BELOW_FLOOR } from '../../discard-review-view.js';
+import { startingMessageLine, STARTING_CHAT_LINE } from '../../home-app.js';
 import {
   EMPTY_PROMPT_ENTER_NOTICE,
   PROVIDER_KEYS_AT_THE_HOME,
@@ -141,6 +142,9 @@ const homeControllerSentences: Recorder = () => ({
 /** The echo line of the Home while the first chat is built: inline in the Home's app (source literal). */
 const homeAppStartingChat: Recorder = () => ({
   'echo line (source literal)': STARTING_CHAT_LINE,
+  message: startingMessageLine(0),
+  file: startingMessageLine(1),
+  files: startingMessageLine(2),
 });
 
 /** What `relavium agent run` says on stderr before it reads a prompt from a terminal: the shell's own line, not a TUI string (source literal). */
@@ -174,6 +178,12 @@ export const HOME_HOST_PRODUCERS: readonly Producer[] = [
       'The provider-typo pointer in a hosted chat (the /models picker’s hints are retired with it).',
   },
   {
+    id: 'discard-review',
+    file: 'render/tui/discard-review-view.tsx',
+    describe:
+      'The guarded draft, waiting group and navigation answers, plus the safe exit below the minimum.',
+  },
+  {
     id: 'home-app-starting-chat',
     file: 'render/tui/home-app.tsx',
     describe:
@@ -192,6 +202,19 @@ export const HOME_HOST_RECORDERS = {
   'scrollback-dump-prompt': scrollbackDumpPrompt,
   'drive-home-sentences': driveHomeSentences,
   'home-controller-sentences': homeControllerSentences,
+  'discard-review': () => ({
+    small: KEEP_BELOW_FLOOR,
+    ...Object.fromEntries(
+      ['Discard draft', 'Discard waiting messages', 'Discard and continue'].flatMap((verb) =>
+        [true, false].map((locked) => [
+          verb + String(locked),
+          discardKeys(verb, locked, 78)
+            .map((row) => row.text)
+            .join('\n'),
+        ]),
+      ),
+    ),
+  }),
   'home-app-starting-chat': homeAppStartingChat,
   'agent-run-stdin-note': agentRunStdinNote,
 } as const satisfies Readonly<Record<string, Recorder>>;

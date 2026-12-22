@@ -238,7 +238,7 @@ describe('the block, the notice and the list on the drawn page', () => {
           setup.first === '' ? /^$/u : setup.first,
         );
         expect(page[top + 1]?.trim() ?? '', 'the second row of the block').toMatch(setup.second);
-        expect(page[0]?.trim(), 'the way back').toBe('↑ start page');
+        expect(page[0]?.trim(), 'the way back').toBe('Up start page');
       },
     );
 
@@ -266,7 +266,7 @@ describe('the block, the notice and the list on the drawn page', () => {
         notice,
       );
       const top = page.length - bottom.rows;
-      expect(page[top - 1]?.trim()).toMatch(/^Notice \d+–\d+ of 30/u);
+      expect(page[top - 1]?.trim()).toMatch(/^Notice \d+-\d+ of 30/u);
       expect(page[top - 2]?.trim()).toMatch(/^notice line \d+$/u);
       const first = page.findIndex((row) => row.trim() === 'notice line 0');
       expect(first, 'the notice starts under a blank row').toBeGreaterThan(0);

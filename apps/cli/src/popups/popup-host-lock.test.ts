@@ -1,6 +1,6 @@
 /**
  * The popup host's lock (`PopupHost.lock`; the maintainer's ruling of 2026-11-26 on ADR-0145 §3, MVP-11 step 6 round 1, O4): a guarded form's
- * `Enter` (`/mode` `auto`, `/models` to another provider) and a confirmation line's answer key read `(wait)`, dim, while the approval lockout
+ * `Enter` (`/mode` `auto`, `/models` to another provider) and a confirmation line's answer key read `(wait)`, while the approval lockout
  * holds them, and plain at the unlock instant by ONE timer on the host's `schedule`; the lock is asked of the guard that decides (the form's
  * lockout from the answer before it, a line's from the evidence it was armed against) and ends exactly where that guard starts to answer; a
  * refused `Enter` moves the timer; a line that is disarmed, a popup that closes and a disposed host clear it; a step that holds nothing runs
@@ -198,12 +198,12 @@ describe('a guarded form: `Enter apply (wait)` from the Enter that reached it, f
     expect(r.applied).toHaveBeenCalledOnce();
   });
 
-  it('the waiting part is dim, its key too', () => {
+  it('the waiting key signals attention', () => {
     const r = onTheForm();
     const frame = r.host.getSnapshot().frame;
     if (frame === undefined) throw new Error('no frame');
     const parts = popupLegend(frame, 17, 66, true);
-    expect(legendSpans(parts.items, parts.exit)[0]).toEqual({ from: 0, to: 5, role: 'dim' });
+    expect(legendSpans(parts.items, parts.exit)[0]).toEqual({ from: 0, to: 5, role: 'warn' });
   });
 
   it('going back (Esc) or closing clears it at once; a disposed host tells nobody again', () => {

@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 
 import { ModelInteraction, requestInteraction } from './interaction.js';
+import { withChatDispatchObserver } from './adapters/invocation-work.js';
 import { FallbackChain } from './fallback-chain.js';
 import { createResponsesPilot } from './adapters/openai-responses.js';
 import type { LlmRequest } from './types.js';
@@ -123,3 +124,59 @@ it('skips lookalike destinations and retires a pinned issuer when its binding ro
   expect(keyFor).not.toHaveBeenCalled();
   expect(exchange).toHaveBeenCalledTimes(1);
 });
+
+it.each(['resume', 'withdraw', 'cancel', 'cancel-on-release'])(
+  'checks the Responses pilot hold before consuming admission on %s',
+  async (action) => {
+    const signal = new AbortController();
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const exchange = vi.fn(() => Promise.resolve(Response.json(reply)));
+    const current = vi.fn(() => action !== 'withdraw');
+    const adapter = createResponsesPilot({
+      model,
+      toolAccess: 'authored',
+      routeKey: 'e'.repeat(64),
+      bindingRevision: 'd'.repeat(64),
+      current,
+      exchange,
+    });
+    if (!adapter) throw new Error('Expected fixture');
+    const req = { ...request, signal: signal.signal };
+    const interaction = new ModelInteraction();
+    interaction.enter(req, adapter);
+    const dispatched = vi.fn();
+    const hold = vi.fn<() => Promise<void> | undefined>().mockReturnValueOnce(gate);
+    const options = withChatDispatchObserver(
+      { retainWork: (factory) => factory() },
+      dispatched,
+      undefined,
+      undefined,
+      hold,
+    );
+    const call = adapter.generate(req, '', options);
+    const result = call.catch(() => undefined);
+    await Promise.resolve();
+    expect(current).not.toHaveBeenCalled();
+    expect(dispatched).not.toHaveBeenCalled();
+    expect(exchange).not.toHaveBeenCalled();
+    if (action === 'cancel') signal.abort();
+    else {
+      resume();
+      if (action === 'cancel-on-release') signal.abort();
+    }
+    const cancelled = action.startsWith('cancel');
+    if (cancelled) await expect(call).rejects.toMatchObject({ llmError: { kind: 'cancelled' } });
+    if (action === 'resume')
+      await expect(result).resolves.toMatchObject({ stopReason: 'tool_use' });
+    else await expect(result).resolves.toBeUndefined();
+    expect(hold).toHaveBeenCalledTimes(cancelled ? 1 : 2);
+    expect(current).toHaveBeenCalledTimes(cancelled ? 0 : 1);
+    expect(exchange).toHaveBeenCalledTimes(action === 'resume' ? 1 : 0);
+    expect(dispatched).toHaveBeenCalledTimes(action === 'resume' ? 1 : 0);
+    resume();
+    interaction.close();
+  },
+);

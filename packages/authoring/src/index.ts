@@ -1,4 +1,9 @@
 export {
+  adaptiveJobDocument,
+  fixedProjectWorkflow,
+  type AdaptiveOccurrence,
+} from './adaptive-workflow.js';
+export {
   AuthoringError,
   buildAuthored,
   detectAndParse,

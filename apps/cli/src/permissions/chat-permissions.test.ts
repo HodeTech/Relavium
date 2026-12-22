@@ -1,3 +1,5 @@
+import { batchApprovalDecisions } from '../chat/approval-decision-log.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApprovalCache } from '../chat/chat-mode.js';
@@ -307,3 +309,79 @@ describe('ApprovalCache.forgetCommandApproval', () => {
     expect(cache.forgetCommandApproval(['nope'])).toBeUndefined();
   });
 });
+
+it('never withdraws replacement approvals under stale rows or hides them on a history fault', () => {
+  const fixture = deps({ session: [['pnpm', 'test']] });
+  const { cache } = fixture;
+  cache.allowVerify(cache.writeEpoch);
+  cache.rememberAlways('edit_file');
+  const owner = createPermissionsPort(
+    {
+      ...fixture,
+      decisions: {
+        dropped: 0,
+        recent() {
+          throw new Error('unreadable');
+        },
+      },
+    },
+    'chat',
+  );
+  const first = owner.load();
+  expect(first.decisions?.unavailable).toBe(true);
+  const command = first.session?.[0],
+    kind = first.kindGrant,
+    tool = first.toolGrants?.[0];
+  if (!command || !kind || !tool) throw new Error('Missing approvals');
+  cache.forgetCommandApproval(command.argv);
+  cache.rememberAlwaysCommand(command.argv);
+  cache.noteWrite();
+  cache.forgetAlways(tool.toolId);
+  cache.rememberAlways(tool.toolId);
+  expect(owner.withdraw({ kind: 'session', row: command }).tone).toBe('failed');
+  expect(owner.withdraw({ kind: 'kind-grant', row: kind }).tone).toBe('failed');
+  expect(owner.withdraw({ kind: 'tool', row: tool }).tone).toBe('failed');
+  expect(cache.verifyKind()).toBe('paused');
+  expect(cache.isAlways(tool.toolId)).toBe(true);
+  expect(cache.isAlwaysCommand(command.argv)).toBe(true);
+});
+
+recordingCase(
+  'keeps decision history loss independent of authority and allowlist errors',
+  async () => {
+    const fail = () => {
+      throw Error('PRIVATE_DENIAL');
+    };
+    await verifyRecording(
+      ['approvals_unreadable', 'configuration_invalid', 'cleanup_failed', 'persistence_failed'],
+      () => {
+        const decisions = batchApprovalDecisions(
+          { prune: fail, append: fail, recent: fail },
+          'PRIVATE_SESSION',
+          () => 0,
+        );
+        try {
+          const result = readPermissions({ session: undefined, decisions, allowlist: fail });
+          expect(result.decisions?.unavailable).toBe(true);
+          expect(result.allowlist?.ok).toBe(false);
+          decisions.enqueue({
+            turnIndex: 0,
+            createdAt: 1,
+            actionClass: 'fs_write',
+            toolLabel: 'PRIVATE_NAME',
+            mode: 'ask',
+            commandClass: null,
+            scope: 'once',
+            answer: 'reject',
+            denialClass: 'user',
+            latencyMs: 10,
+          });
+        } finally {
+          decisions.close();
+        }
+        expect(decisions.dropped).toBe(1);
+        readPermissions({ session: undefined });
+      },
+    );
+  },
+);

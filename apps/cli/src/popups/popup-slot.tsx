@@ -33,7 +33,7 @@ import {
 import { withGlyphForm } from '../render/tui/glyphs.js';
 import type { NativePromptAcknowledgement } from '../render/tui/native-prompt-acknowledgement.js';
 import type { NativePromptSnapshot } from '../render/tui/native-prompt-channel.js';
-import { SheetLinesView } from '../render/tui/sheet-lines-view.js';
+import { SheetLinesView, SheetLineText } from '../render/tui/sheet-lines-view.js';
 import type { SheetLine } from '../render/tui/sheet-frame.js';
 import {
   bodyPageRows,
@@ -69,7 +69,7 @@ import {
   type NativeBodyLayout,
   type NativePopupPin,
 } from './native-popup-body.js';
-import { Text } from '../render/tui/text.js';
+import { Text, usePlainGlyphs } from '../render/tui/text.js';
 import {
   popupFrameMatches,
   type ExpectedPopupFrame,
@@ -160,7 +160,7 @@ function PopupNotice(
     legend: { readonly items: readonly LegendItem[]; readonly exit: LegendExit };
   }>,
 ): ReactElement {
-  const lines = withGlyphForm(!props.color, () =>
+  const lines = withGlyphForm(usePlainGlyphs(props.color), () =>
     popupNoticeLines(props.reason, popupNoticeLegend(props.legend), props.columns),
   );
   return (
@@ -238,6 +238,7 @@ function HostPopup(
   }>,
 ): ReactElement | null {
   const { host, acknowledgement, snapshot, size, color } = props;
+  const plain = usePlainGlyphs(color);
   // The loading clock is a display value, not a field of the snapshot: a tick re-renders this view and changes no identity (ADR-0147 §2).
   const elapsed = useSyncExternalStore(host.clock.subscribe, host.clock.read);
   // So is the lock of a guarded form's `Enter` or a line's answer (`(wait)` on its legend part): one re-render at the unlock instant.
@@ -262,7 +263,7 @@ function HostPopup(
             kind,
             placement,
             rail: railOf(frame).names.length > 1,
-            bodyRows: withGlyphForm(!color, () =>
+            bodyRows: withGlyphForm(plain, () =>
               naturalBodyRows(
                 state.content,
                 { ...state, filter },
@@ -276,7 +277,7 @@ function HostPopup(
   // it scrolls by) else a list's window, and the inner width its rows are cut to (no line of a confirmation line may be cut either). Read
   // through a ref, so the host always reads the frame that was drawn last.
   const pageRef = useRef<FramePage>({ rows: 1, innerWidth: 0 });
-  pageRef.current = framePage(frame, geometry, color);
+  pageRef.current = framePage(frame, geometry, !plain);
   useLayoutEffect(() => {
     host.bindPageRows(() => pageRef.current.rows);
     host.bindInnerWidth(() => pageRef.current.innerWidth);
@@ -301,7 +302,7 @@ function HostPopup(
         color={color}
         placement={placement}
         columns={size.cols}
-        legend={withGlyphForm(!color, () => popupLegend(frame))}
+        legend={withGlyphForm(plain, () => popupLegend(frame))}
       />
     );
   const rail = railOf(frame);
@@ -313,13 +314,13 @@ function HostPopup(
     done: rail.done,
     // The legend is judged on the page this frame draws (a report that fits names no scroll; a line cut short or with a row cut, and a form
     // that is not whole, name no answer).
-    legend: withGlyphForm(!color, () =>
+    legend: withGlyphForm(plain, () =>
       popupLegend(frame, pageRef.current.rows, geometry.innerWidth, locked),
     ),
     // The host's live notification, in the legend row while the popup covers the hint row.
     notice: snapshot.notice,
   };
-  const lines = withGlyphForm(!color, () =>
+  const lines = withGlyphForm(plain, () =>
     popupFrameLines(
       parts,
       popupBody(
@@ -473,7 +474,7 @@ function NativeFrameView(
       <Box ref={props.contentRef} flexDirection="column" flexShrink={0} alignSelf="flex-start">
         <SheetLinesView lines={props.lines.slice(0, secret.index)} color={props.color} />
         <Transform transform={(text) => withLiveBullets(text, secret.live())}>
-          <Text wrap="truncate-end">{row.text}</Text>
+          <SheetLineText line={row} color={props.color} />
         </Transform>
         <SheetLinesView lines={props.lines.slice(secret.index + 1)} color={props.color} />
       </Box>
@@ -511,6 +512,7 @@ function NativePopup(
   }>,
 ): ReactElement | null {
   const { snapshot, acknowledgement, size, color, placement } = props;
+  const plain = usePlainGlyphs(color);
   // The lock is a display value, not a field of the snapshot: its change re-renders this frame and is no new frame (ADR-0147 §2).
   const locked = useSyncExternalStore(acknowledgement.lock.subscribe, acknowledgement.lock.read);
   const node = useRef<DOMElement | null>(null);
@@ -520,7 +522,7 @@ function NativePopup(
   // itself.
   const pinRef = useRef<NativePopupPin | undefined>(undefined);
   const pin = livePin(pinRef.current, snapshot, placement, size);
-  const { geometry, layout } = nativePopupGeometry(snapshot, placement, size, color, pin);
+  const { geometry, layout } = nativePopupGeometry(snapshot, placement, size, !plain, pin);
   if (geometry.fits && layout?.fits === true)
     pinRef.current = nextPin(pin, snapshot, placement, size, geometry, layout.page !== undefined);
   // The page a windowed select's `PgUp`/`PgDn` move by is the window THIS frame draws: read through a ref, so the channel reads the last one.
@@ -549,14 +551,14 @@ function NativePopup(
   if (!geometry.fits || layout === undefined || !layout.fits)
     return (
       <PopupNotice
-        reason={nativeNoticeReason(snapshot, placement, geometry, color)}
+        reason={nativeNoticeReason(snapshot, placement, geometry, !plain)}
         color={color}
         placement={placement}
         columns={size.cols}
-        legend={withGlyphForm(!color, () => nativePopupNoticeKeys(snapshot))}
+        legend={withGlyphForm(plain, () => nativePopupNoticeKeys(snapshot))}
       />
     );
-  const lines = nativePopupFrameLines(snapshot, geometry, layout, color, locked);
+  const lines = nativePopupFrameLines(snapshot, geometry, layout, !plain, locked);
   return (
     <NativeFrameView
       lines={lines}

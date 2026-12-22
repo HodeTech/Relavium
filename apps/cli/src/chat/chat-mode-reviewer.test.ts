@@ -1,3 +1,4 @@
+import { LiveEvidence } from './live-evidence.js';
 import type { ToolApprovalRequest } from '@relavium/core';
 import type { ApprovalDecisionRecord, ChatMode } from '@relavium/shared';
 import { describe, expect, it, vi } from 'vitest';
@@ -49,6 +50,7 @@ function rig(
   reviewer: ReviewerPort | undefined,
   options: {
     readonly mode?: ChatMode;
+    readonly liveEvidence?: LiveEvidence;
     readonly answer?: Awaited<ReturnType<ApprovalPrompt>>;
     readonly canAsk?: boolean;
     readonly instructionFloor?: InstructionWriteFloor;
@@ -63,6 +65,7 @@ function rig(
   const onAutoLost = vi.fn();
   const policy = buildTurnPolicy(options.mode ?? 'auto', {
     governed: new Set(['run_command']),
+    liveEvidence: options.liveEvidence,
     prompt,
     cache: new ApprovalCache(),
     autoAccepted: options.autoAccepted ?? (() => true),
@@ -280,3 +283,24 @@ describe.skipIf(!posix)('a chat the reviewer is not asked in', () => {
     expect(prompt).toHaveBeenCalledOnce();
   });
 });
+
+it.skipIf(!posix).each(['on', 'shadow'] as const)(
+  'keeps a protected command out of the %s reviewer without changing the session mode',
+  async (mode) => {
+    const liveEvidence = new LiveEvidence(
+      { model: 'main', provider: 'test' },
+      () => true,
+      () => undefined,
+    );
+    const reviewer = port({ kind: 'approve' }, mode);
+    const { confirm, prompt } = rig(reviewer.port, { liveEvidence });
+    liveEvidence.protect();
+    await confirm(command(PUSH), undefined, LIVE);
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(reviewer.consult).not.toHaveBeenCalled();
+    expect(reviewer.shadow).not.toHaveBeenCalled();
+    liveEvidence.select(undefined);
+    await confirm(command(PUSH), undefined, LIVE);
+    expect(mode === 'on' ? reviewer.consult : reviewer.shadow).toHaveBeenCalledOnce();
+  },
+);

@@ -10,7 +10,7 @@ import { displayWidth } from '../render/tui/viewport.js';
 import { createSessionPickerSource } from './session-picker.js';
 
 /**
- * The resume picker's "All directories" scope names each session's directory as the rest of the CLI does ([ADR-0145](../../../../docs/decisions/0145-the-cli-has-one-surface-language.md)
+ * The resume picker's "All folders" scope names each session's directory as the rest of the CLI does ([ADR-0145](../../../../docs/decisions/0145-the-cli-has-one-surface-language.md)
  * §8): the project in words, a directory inside it from the project, one inside the home from `~`, and one outside both whole but cut at the FRONT
  * to the row, so the end that tells one directory from another stays. Observed before: four rows each ending in the same long absolute prefix, so the
  * scope could not tell its directories apart.
@@ -60,15 +60,15 @@ async function openAllDirectories(paths: typeof ROOTS | undefined): Promise<stri
   await vi.waitFor(
     async () => {
       await mount?.settle();
-      expect(shown('This directory')).toBe(true);
+      expect(shown('This folder')).toBe(true);
     },
     { timeout: 30_000, interval: 20 },
   );
-  mount.key('\t'); // This directory -> All directories
+  mount.key('\t'); // This folder -> All folders
   await vi.waitFor(
     async () => {
       await mount?.settle();
-      expect(shown('All directories'), mount?.frame().join('\n')).toBe(true);
+      expect(shown('All folders'), mount?.frame().join('\n')).toBe(true);
       expect(shown('outside-cmd'), mount?.frame().join('\n')).toBe(true);
     },
     { timeout: 30_000, interval: 20 },
@@ -79,11 +79,11 @@ async function openAllDirectories(paths: typeof ROOTS | undefined): Promise<stri
   return frame;
 }
 
-describe('the resume picker in All directories', () => {
+describe('the resume picker in All folders', () => {
   it('names each directory as a person does, in rows no wider than 80 columns, and tells four directories apart', async () => {
     const frame = await openAllDirectories(ROOTS);
     const text = frame.join('\n');
-    expect(text, text).toContain('All directories');
+    expect(text, text).toContain('All folders');
     const hints = frame.map((line) => line.trim()).filter((line) => !line.includes('Session'));
     for (const [name, , shown] of DIRECTORIES) {
       expect(

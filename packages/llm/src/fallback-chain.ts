@@ -25,8 +25,10 @@ import {
   type DeadlineScope,
   type SetDeadlineTimer,
 } from './attempt-deadline.js';
+import { waitForDispatch } from './dispatch-hold.js';
 import { isRetryable, LlmProviderError, makeLlmError, snapshotLlmError } from './llm-error.js';
 import { RESPONSES_TOOLS_REQUIRED } from './capabilities.js';
+import { ownRequestEvidenceFields } from './request-evidence.js';
 import { verifyStreamGrammar } from './stream-grammar.js';
 import { ProviderIdSchema } from './types.js';
 import type {
@@ -122,6 +124,7 @@ function captureGeneratedResult(
         content: ContentPartSchema.array().parse(result.content),
         stopReason: StopReasonSchema.parse(result.stopReason),
         usage,
+        ...ownRequestEvidenceFields(result),
         raw: result.raw,
       },
     };
@@ -284,6 +287,10 @@ export interface FallbackChainOptions {
   readonly preAttempt?: PreAttemptHook;
   /** Synchronous host observer of the selected chat request at provider dispatch. */
   readonly admitRequest?: (request: LlmRequest) => boolean;
+  /** Only while a previously admitted request is still unsent. A
+   * resumed hold revalidates the same attempt without a second charge.
+   * Return undefined synchronously when ready. Never reset deadlines. */
+  readonly dispatchHold?: () => Promise<void> | undefined;
   /** After asynchronous accounting gates, before each credential lookup or refresh.
    * A local refusal must never invoke credential refresh or fall back. */
   readonly admitCredentials?: (operation: 'lookup' | 'refresh') => boolean;
@@ -1049,6 +1056,15 @@ export class FallbackChain {
       const coverage = await this.#options.beginUsageInvocation?.(info);
       if (coverage !== undefined) record = { ...record, invocation: coverage };
       const key = await this.#resolveKey(entry.provider.id, entryReq);
+      // Lookup and the first usage reservation both allow the operator to pause.
+      for (
+        let wait = this.#dispatchHold(entry.provider.id, entryReq.signal);
+        wait;
+        wait = this.#dispatchHold(entry.provider.id, entryReq.signal)
+      ) {
+        await wait;
+        this.#throwIfAborted(entryReq, entry.provider.id);
+      }
       // **Re-check the caller AFTER credential resolution, BEFORE the seam call.** `#resolveKey` is I/O — a
       // keychain read, and in Phase 2 a network one — so a cancel landing inside it used to be invisible
       // here: the provider was invoked, the deadline opened afterwards latched an already-aborted caller,
@@ -1102,6 +1118,7 @@ export class FallbackChain {
               key,
               reportsNative ? observeInvocation : undefined,
               tracksDispatch,
+              deadline,
             ),
           ),
         );
@@ -1365,6 +1382,7 @@ export class FallbackChain {
         record.provider,
         scoped?.refusalStatus,
         diagnostic.usage,
+        info.scopedSpend,
       ).llmError;
     }
     let error =
@@ -1451,6 +1469,15 @@ export class FallbackChain {
       const coverage = await this.#options.beginUsageInvocation?.(info);
       if (coverage !== undefined) record = { ...record, invocation: coverage };
       const key = await this.#resolveKey(entry.provider.id, entryReq);
+      // Lookup and the first usage reservation both allow the operator to pause.
+      for (
+        let wait = this.#dispatchHold(entry.provider.id, entryReq.signal);
+        wait;
+        wait = this.#dispatchHold(entry.provider.id, entryReq.signal)
+      ) {
+        await wait;
+        this.#throwIfAborted(entryReq, entry.provider.id);
+      }
       // **Re-check the caller AFTER credential resolution, BEFORE the seam call.** `#resolveKey` is I/O — a
       // keychain read, and in Phase 2 a network one — so a cancel landing inside it used to be invisible
       // here: the provider was invoked, the deadline opened afterwards latched an already-aborted caller,
@@ -1511,6 +1538,7 @@ export class FallbackChain {
               key,
               reportsNative ? observeInvocation : undefined,
               tracksDispatch,
+              deadline,
               reportsNative
                 ? (receipt) => {
                     usage = ownUsageEvidence(receipt);
@@ -1552,6 +1580,11 @@ export class FallbackChain {
               },
         );
         if (step.kind === 'timeout') {
+          // Request teardown immediately, followed by the independently
+          // retained return in finally (ADR-0103). Only close an acquired
+          // iterator. Retrying construction after a throw can orphan the
+          // first invocation when a deadline wins the race.
+          this.#closeIterator(iterator);
           if (
             record.providerInvoked &&
             record.invocation !== undefined &&
@@ -1996,6 +2029,39 @@ export class FallbackChain {
     return undefined;
   }
 
+  #dispatchHold(
+    provider: ProviderId,
+    signal: AbortSignalLike | undefined,
+    onFailure?: (failure: NativeBoundaryFailure) => void,
+    deadline?: DeadlineScope,
+  ) {
+    const interrupted = () =>
+      deadline ? this.#classifyDeadline(deadline, provider) : this.#cancelledError(provider);
+    const refuse = (): never => {
+      const error = new LlmProviderError(
+        signal?.aborted
+          ? interrupted()
+          : makeLlmError({
+              provider,
+              kind: 'bad_request',
+              code: 'dispatch_admission_refused',
+              message: 'The request could not be authorized for dispatch.',
+            }),
+      );
+      onFailure?.({ kind: 'admission', error });
+      throw error;
+    };
+    try {
+      const pending = this.#options.dispatchHold?.();
+      if (!pending) return undefined;
+      return waitForDispatch(pending, signal, () => new LlmProviderError(interrupted())).catch(
+        refuse,
+      );
+    } catch {
+      return refuse();
+    }
+  }
+
   #throwIfAborted(req: OwnedLlmRequest | LlmRequest, provider: ProviderId): void {
     if (this.#aborted(req)) {
       throw new LlmProviderError(this.#cancelledError(provider));
@@ -2057,12 +2123,7 @@ export class FallbackChain {
       return plain.done === true ? { kind: 'done' } : { kind: 'chunk', chunk: plain.value };
     }
     const raced = await deadline.race(next);
-    if (raced.outcome === 'deadline') {
-      // Best-effort teardown, deliberately NOT awaited without bound: a hung iterator must not hang the
-      // cleanup too. The guarantee is caller liveness, not resource termination (ADR-0082 §5).
-      this.#closeIterator(openIterator());
-      return { kind: 'timeout' };
-    }
+    if (raced.outcome === 'deadline') return { kind: 'timeout' };
     return raced.value.done === true
       ? { kind: 'done' }
       : { kind: 'chunk', chunk: raced.value.value };
@@ -2512,6 +2573,7 @@ export class FallbackChain {
     key: string,
     observeInvocation: (() => void) | undefined,
     tracksDispatch: boolean,
+    deadline: DeadlineScope | undefined,
     observeReceipt?: (receipt: UsageEvidence) => void,
   ): LlmInvocationOptions {
     const assertCurrentRequest = () => {
@@ -2631,6 +2693,14 @@ export class FallbackChain {
           });
         }
         assertActive();
+        for (
+          let wait = this.#dispatchHold(provider.id, request.signal, boundaryFailure, deadline);
+          wait;
+          wait = this.#dispatchHold(provider.id, request.signal, boundaryFailure, deadline)
+        ) {
+          await wait;
+          assertActive();
+        }
       },
     };
     const effective =
@@ -2645,7 +2715,18 @@ export class FallbackChain {
     const owner = this.#options.scopedSpendOwner;
     const invocation = getRecord().invocation;
     return bindScopedSpend(
-      withChatDispatchObserver(effective, acknowledgeDispatch, assertActive, observeReceipt),
+      withChatDispatchObserver(
+        effective,
+        acknowledgeDispatch,
+        assertActive,
+        observeReceipt,
+        this.#options.dispatchHold === undefined
+          ? undefined
+          : () => {
+              assertActive();
+              return this.#dispatchHold(provider.id, request.signal, boundaryFailure, deadline);
+            },
+      ),
       this.#scopedSpending.get(info),
       {
         ...(owner === undefined ? {} : { owner }),

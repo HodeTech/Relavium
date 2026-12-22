@@ -1,3 +1,11 @@
+import { OfflineSetupError } from '../engine/tool-host/confinement/offline-profile.js';
+import { previewIsolation, isolationSummary } from '../engine/tool-host/confinement/isolation.js';
+import { nodePlatformLimit } from './node-platform.js';
+import { configurationFailure } from '../config/publication-observer.js';
+import { classified } from '../diagnostics/source.js';
+import { openDiagnostics } from './diagnostics-session.js';
+import { workerPermissions } from './worker-permissions.js';
+import { openAccess, type SettingsAnchor } from './access-navigation.js';
 import { basename, join } from 'node:path';
 
 import { REVIEWER_SESSION_MODEL, type GlobalConfig } from '@relavium/shared';
@@ -5,9 +13,9 @@ import { REVIEWER_SESSION_MODEL, type GlobalConfig } from '@relavium/shared';
 import type { LoadedConfig } from '../config/load.js';
 import {
   OPERATOR_SETTINGS,
-  SETTINGS_SECTIONS,
   configuredSetting,
   homeOnlySettingsSection,
+  settingsSectionsFor,
   settingEffect,
   settingId,
   settingValueFits,
@@ -15,7 +23,12 @@ import {
   type SettingValue,
 } from '../config/operator-settings.js';
 import { ConfigRecoveryError, RetainedConfigRecoveryError } from '../config/recovery.js';
-import { describeChatLimit, describeCompactionPreference } from '../config/resolve.js';
+import {
+  describeBudget,
+  describeChatLimit,
+  describeCompactionPreference,
+  isBudgetKey,
+} from '../config/resolve.js';
 import {
   ConfigRevisionChangedError,
   ConfigWriteRefusedError,
@@ -41,6 +54,8 @@ import { displayWidth } from '../render/tui/viewport.js';
 import { CLI_VERSION } from '../version.js';
 
 import type { CurrentProjectConfinementStatus } from '../engine/tool-host/confinement/macos-current-project.js';
+import { titleDestination } from '../chat/title-review.js';
+import type { TitleOperator } from '../chat/title-operator.js';
 import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
 import { INLINE_LIST_MAX_ROWS } from './geometry.js';
 import { currentProviderOf } from './models-popup.js';
@@ -58,12 +73,20 @@ import {
   openAutoRisksWithdrawal,
 } from './auto-risks-settings.js';
 import { openCatalogSettings } from './catalog-settings-session.js';
+import { openChatHistory } from './chat-history-session.js';
 import { openHistoryMaintenance } from './history-maintenance-session.js';
+import { openNodeSetup } from './node-setup-session.js';
 import type { OperatorSettingsPort, SettingsSection } from './operator-settings-port.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import type { PopupStep } from './popup-reducer.js';
 import { startPopupWork } from './popup-work.js';
-import { pathLines, reviewedPath, SETTINGS_REPORT_WIDTH } from './settings-path.js';
+import {
+  concisePath,
+  exactReviewPath,
+  pathLines,
+  reviewedPath,
+  SETTINGS_REPORT_WIDTH,
+} from './settings-path.js';
 import {
   openSettings,
   settingsAvailable,
@@ -84,14 +107,14 @@ const LOAD_ERROR: Extract<PopupContent, { kind: 'error' }> = {
   next: 'Correct the configuration and retry.',
 };
 const RESTORE = 'Restore editable preferences';
-const RESTORE_UNAVAILABLE = 'Private recovery publication is unavailable on this platform.';
+const RESTORE_UNAVAILABLE = 'Bulk reset is unavailable on Windows. Edit each setting here.';
 
 const LINKS = [
   {
     id: 'models',
     label: 'Models',
     detail: 'Open /models',
-    effect: 'Choose the model and provider used in this chat.',
+    effect: 'Choose the connection, model and reasoning effort for this chat.',
   },
   {
     id: 'mode',
@@ -107,12 +130,22 @@ const LINKS = [
   },
   {
     id: 'permissions',
-    label: 'Command permissions',
+    label: 'Permissions',
     detail: 'Open /permissions',
-    effect:
-      'See which commands can run, which ask for approval and whether confinement is available.',
+    effect: 'Review what is allowed, what needs approval and what you can withdraw.',
   },
-] as const satisfies readonly { id: SettingsKind; label: string; detail: string; effect: string }[];
+  {
+    id: 'mcp',
+    label: 'MCP servers',
+    detail: 'Open /mcp',
+    effect: 'Review server registrations, available tools and attachments.',
+  },
+] as const satisfies readonly {
+  id: SettingsKind;
+  label: string;
+  detail: string;
+  effect: string;
+}[];
 
 interface SectionSteps {
   readonly section: SettingsSection;
@@ -159,12 +192,18 @@ function valueLabel(row: OperatorSetting, value: SettingValue | undefined): stri
     return value < 0.01
       ? '<1%'
       : new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 2 }).format(value);
+  if (isBudgetKey(row.name) && typeof value === 'number') return value.toLocaleString('en-US');
   return String(value);
 }
 
 function timing(row: OperatorSetting): string {
+  if (row.name === 'command_isolation')
+    return 'Applies to new chats and the next workflow start or resume.';
+  if (row.timing === 'user-turn') return 'Before each user turn, including queued messages.';
+  if (isBudgetKey(row.name)) return 'On start, resume, model switch or Refresh tools.';
   if (row.kind === 'count' && row.webLimit)
     return 'Applies on chat start, resume, model switch or Refresh tools.';
+  if (row.timing === 'display') return 'Applies now and on restart.';
   if (row.timing === 'restart') return 'Applies the next time Relavium starts.';
   if (row.timing === 'model-list') return 'Applies the next time you list models from the shell.';
   return 'Applies to new or reopened chats.';
@@ -173,6 +212,28 @@ function timing(row: OperatorSetting): string {
 function report(lines: readonly string[]): Extract<PopupContent, { kind: 'report' }> {
   return { kind: 'report', lines: lines.flatMap((line) => wrapRows(line, SETTINGS_REPORT_WIDTH)) };
 }
+
+// Settings search is a literal substring match. Keep complete task phrases
+// for both the Home actions and the read-only instructions shown in chat.
+function historyAliases(...subjects: string[]) {
+  return subjects
+    .flatMap((subject) => [
+      subject,
+      subject + ' history',
+      ...['delete', 'remove', 'restore', 'recover', 'deleted'].map((verb) => verb + ' ' + subject),
+    ])
+    .join(' ');
+}
+const CHAT_HISTORY_ALIASES = historyAliases('chats', 'conversations', 'chat');
+const WORKFLOW_HISTORY_ALIASES = historyAliases('workflows', 'workflow runs', 'workflow');
+const ACTIVITY_HISTORY_ALIASES = historyAliases(
+  'agent runs',
+  'worker runs',
+  'activity',
+  'inline runs',
+  'agent',
+  'summaries',
+);
 
 const UNAVAILABLE_SETTING_PREFIX = 'unavailable:';
 
@@ -189,7 +250,9 @@ function explainUnavailableSetting(row: PopupListRow): PopupListRow {
   };
 }
 
-function saveError(cause: unknown): string {
+function saveError(cause: unknown, phase: 'prepare' | 'publish' = 'prepare'): string {
+  if (!(cause instanceof CliError && cause.code === 'invalid_invocation'))
+    configurationFailure(cause, phase);
   if (cause instanceof ConfigRecoveryError) return cause.message;
   if (cause instanceof ConfigRevisionChangedError)
     return 'File changed. Review the current value and retry.';
@@ -203,19 +266,46 @@ function saveError(cause: unknown): string {
   return 'Could not save. Check the selected config and try again.';
 }
 
-export function openOperatorSettings(
-  request: SettingsOpenRequest,
-  port: OperatorSettingsPort,
-): PopupOpenResult {
-  const { host, origin } = request;
-  const confinement = request.port.permissions?.confinement;
-  const projectConfinement = confinement?.currentProject;
-  const atHome = request.port.surface === 'home';
-  const sections = SETTINGS_SECTIONS.filter(({ id }) => atHome || !homeOnlySettingsSection(id));
+function settingsTarget(port: OperatorSettingsPort) {
   const target = reviewedPath(displayPath(port.target, displayRoots(undefined, port.home)));
   const fileLabel = reviewedPath(basename(port.target));
   const targetSummary = displayWidth(target) <= 42 ? target : clipLine(`…/${fileLabel}`, 42);
   const header = `Editing ${targetSummary}${port.explicit ? ' (--config)' : ''}`;
+  return { target, fileLabel, targetSummary, header };
+}
+function countInput(
+  row: Extract<OperatorSetting, { kind: 'count' }>,
+  value: SettingValue | undefined,
+) {
+  const initial = value ?? row.bounds.suggested ?? row.bounds.min;
+  return row.unit === 'percent' && typeof initial === 'number'
+    ? String(Math.max(1, Math.round(initial * 100)))
+    : String(initial);
+}
+function historyKind(id: string): 'chats' | 'workflows' | 'activity' {
+  if (id === 'workflow-history') return 'workflows';
+  if (id === 'activity-history') return 'activity';
+  return 'chats';
+}
+
+export function openOperatorSettings(
+  request: SettingsOpenRequest,
+  port: OperatorSettingsPort,
+  anchor?: SettingsAnchor,
+): PopupOpenResult {
+  if (request.section === 'diagnostics') return openDiagnostics(request, port);
+  if (request.section === 'web') return openAccess(request);
+  const { host, origin } = request;
+  const confinement = request.port.permissions?.confinement;
+  const projectConfinement = confinement?.currentProject;
+  const atHome = request.port.surface === 'home';
+  const available = settingsSectionsFor(atHome);
+  const sections = available.filter(
+    (section) => section.id !== 'web' && section.id !== 'diagnostics',
+  );
+  const diagnostics = available.find((section) => section.id === 'diagnostics');
+  const webSection = available.find((section) => section.id === 'web');
+  const { target, fileLabel, targetSummary, header } = settingsTarget(port);
   const pathStep: PopupContent = {
     kind: 'report',
     lines: ['Operator config', ...pathLines(port.target)],
@@ -235,7 +325,8 @@ export function openOperatorSettings(
     {
       name: 'Search',
       back: 0,
-      content: { kind: 'list', rows: [] },
+      ...(anchor ? { initialFilter: anchor.filter } : {}),
+      content: { kind: 'loading', what: 'Reading settings' },
       filter: true,
       legendKeep: ['Enter'],
       closeGivesWay: true,
@@ -256,7 +347,7 @@ export function openOperatorSettings(
     sectionSteps.set(section.id, steps);
     specs.push(
       {
-        name: section.label,
+        name: `${section.label} · ${section.id}`,
         back: 0,
         content: { kind: 'list', rows: [] },
         controls: [SEARCH, PATH],
@@ -311,37 +402,87 @@ export function openOperatorSettings(
       closeGivesWay: true,
     });
   }
-  const projectEntry = specs.length;
-  const projectConfirm = projectEntry + 1;
+  const projectConfirm = specs.length;
   const projectReturn = safeguardsList ?? 0;
+  specs.push({
+    name: 'Confirm project setting',
+    back: projectReturn,
+    content: report([]),
+    waitForResult: true,
+    holds: 'chord',
+    chordOnDemand: true,
+    deliberateEnter: true,
+    chord: { verb: 'confirm', disarmOnResize: true },
+  });
+  const checkCommand = specs.length;
   specs.push(
     {
-      name: 'Node executable',
+      name: 'Check a command',
       back: projectReturn,
       content: report([
-        'Choose the Node executable for this project’s confined tests.',
-        'Paste the absolute path to an official signed Node executable.',
+        'Preview file and network access without running anything.',
+        'Use a command such as pnpm test. Avoid secrets.',
       ]),
-      filter: true,
       textEntry: true,
+      filter: true,
       deliberateEnter: true,
-      enter: 'review',
+      exactPaste: true,
+      entryLabel: 'Command',
+      entryDisplay: scrubPopupText,
+      enter: 'preview',
     },
     {
-      name: 'Confirm project setting',
-      back: projectReturn,
+      name: 'Command access',
+      back: checkCommand,
       content: report([]),
-      holds: 'chord',
-      chordOnDemand: true,
-      chord: { verb: 'confirm' },
+      enter: 'edit',
     },
   );
+  const packageCommand = specs.length;
+  specs.push({
+    name: 'Prepare dependencies',
+    back: projectReturn,
+    content: report([
+      'Enter the exact offline command, for example pnpm test. Review packages before downloading. No command starts here.',
+    ]),
+    textEntry: true,
+    filter: true,
+    deliberateEnter: true,
+    exactPaste: true,
+    entryLabel: 'Command',
+    entryDisplay: scrubPopupText,
+    enter: 'review',
+  });
+  const transferStep = specs.length;
+  specs.push({ name: 'Package download', back: projectReturn, content: report([]) });
+  let transferCancel: AbortController | undefined;
+  const offlineLoading = specs.length;
+  specs.push({ name: 'Offline tools', back: projectReturn, content: report([]) });
+  let offlineCancel: AbortController | undefined;
+  const offlineStep = specs.length;
+  specs.push({
+    name: 'Offline tools',
+    back: projectReturn,
+    content: report([]),
+    waitForResult: true,
+    holds: 'chord',
+    chordOnDemand: true,
+    deliberateEnter: true,
+    chord: { verb: 'confirm', disarmOnResize: true },
+  });
+  let offlinePending:
+    | import('../engine/tool-host/confinement/offline-project.js').OfflineReview
+    | undefined;
+  let offlineArmed = false;
+  let offlineAttempt = 0;
   type ProjectSetting = {
     readonly seen: Exclude<CurrentProjectConfinementStatus, { kind: 'unavailable' }>;
     readonly granted: boolean;
     readonly runtime: string | undefined;
   };
   let pendingProject: ProjectSetting | undefined;
+  let projectArmed = false;
+  let refreshingSetup = false;
   let projectReview: readonly string[] = [];
   const maintenance = sectionSteps.get('maintenance')?.list;
   const restore = specs.length;
@@ -360,13 +501,166 @@ export function openOperatorSettings(
     );
   }
 
+  const titleStep = specs.length;
+  const titleList = sectionSteps.get('requests')?.list;
+  const titles = port.titles;
+  type TitleState = ReturnType<TitleOperator['read']>;
+  let titleSeen: TitleState | undefined;
+  let titleReadFailed = false;
+  let titleReview: TitleState | undefined;
+  let titleArmed = false;
+  if (titleList !== undefined && titles) {
+    specs.push({
+      name: 'Automatic chat titles',
+      back: titleList,
+      content: report([]),
+      holds: 'chord',
+      chordOnDemand: true,
+      chord: { verb: 'enable' },
+    });
+  }
+  function titleRows(): PopupListRow[] {
+    if (!titles) return [];
+    if (titles.unsupported)
+      return [
+        explainUnavailableSetting({
+          id: 'titles-host',
+          label: 'Automatic chat titles',
+          enabled: false,
+          reason: titles.unsupported,
+          effect:
+            'This CLI cannot change earlier permission. To withdraw it, use a supported CLI with the same operator file.',
+        }),
+      ];
+    try {
+      titleSeen = titles.read();
+      titleReadFailed = false;
+    } catch (cause) {
+      if (!titleReadFailed) classified('storage_failed', cause);
+      titleReadFailed = true;
+      titleSeen = undefined;
+    }
+    const seen = titleSeen;
+    if (!seen)
+      return [
+        {
+          id: 'titles-read',
+          label: 'Automatic chat titles',
+          detail: 'Unconfirmed',
+          deliberateEnter: true,
+          enterVerb: 'check again',
+          effect:
+            'Cannot read permission. Earlier access may still apply. Check again before changing it.',
+        },
+      ];
+    const exactTarget = exactReviewPath(port.target);
+    const canReview = exactTarget && seen.target && titleDestination(seen.target);
+    const effect =
+      'New chats on this connection across projects. One extra request uses part of your first task. Edit locally with /rename.';
+    const reset: PopupListRow = {
+      id: 'titles-reset',
+      label:
+        seen.active && !seen.enabled ? 'Stop earlier title permission' : 'Reset title permission',
+      detail: 'Keep saved names',
+      deliberateEnter: true,
+      enterVerb: 'stop',
+      effect:
+        'Stop across open CLIs using this operator file. Cancel pending title requests. A request already sent may still count.',
+    };
+    const titleStatus = () => {
+      if (seen.enabled) return 'On · this CLI';
+      if (seen.active) return 'Earlier permission';
+      return 'Off';
+    };
+    return [
+      {
+        id: 'titles-automatic',
+        label: 'Automatic chat titles',
+        detail: titleStatus(),
+        enterVerb: seen.enabled ? 'turn off' : 'review',
+        deliberateEnter: true,
+        enabled: !!canReview || seen.enabled,
+        ...(canReview
+          ? { effect }
+          : {
+              reason: !exactTarget
+                ? 'Cannot display the complete operator file. Choose another target.'
+                : 'Requires a reviewed keyless local chat model with a verified zero price and spare request capacity.',
+            }),
+      },
+      reset,
+    ];
+  }
+  function finishTitleSetting(
+    context: PopupContext,
+    enable: boolean,
+    before: TitleState | undefined,
+  ) {
+    if (!titles || titleList === undefined || !before) return;
+    titleReview = undefined;
+    titleArmed = false;
+    let message: string;
+    try {
+      assertAdmitting(context);
+      titles.change(before, enable);
+      message = enable
+        ? 'On for new chats in this CLI.'
+        : 'Off. Names kept. Sent requests may still count.';
+    } catch (cause) {
+      if (!context.signal.aborted) {
+        classified('persistence_failed', cause);
+        // Rebuilding the same setting must not repeat the failed change.
+        titleReadFailed = true;
+      }
+      message = enable
+        ? 'Change unconfirmed. Review permission again.'
+        : 'Stop unconfirmed. Close other CLIs and retry.';
+    }
+    paintSections(context);
+    context.setContent(titleList, sectionView('requests', 'titles-automatic'));
+    context.goToStep(titleList);
+    context.notify(message);
+  }
+  function openTitleReview(context: PopupContext) {
+    if (!titles || !titleSeen?.target) return;
+    const recipient = titleDestination(titleSeen.target);
+    const file = exactReviewPath(port.target);
+    if (!file || !recipient) {
+      context.notify('Cannot display the complete destination. Titles stay off.');
+      return;
+    }
+    titleReview = titleSeen;
+    titleArmed = false;
+    context.setContent(
+      titleStep,
+      {
+        ...report([
+          'Enable automatic chat titles?',
+          'For this operator file across all projects',
+          file,
+          'Only new chats in this CLI on this connection.',
+          ...recipient,
+          'Send up to 2 KiB of your first saved task with the title instruction. No attachments or replies.',
+          'Save the resulting name in local chat history.',
+          'Use /rename to edit. Stop here to keep future names local.',
+          ...(titleSeen.active ? ['Replaces the earlier title permission.'] : []),
+          'Review all rows before confirming.',
+        ]),
+        page: true,
+      },
+      [],
+      'review permission',
+    );
+    context.goToStep(titleStep);
+  }
+
   let loaded: LoadedConfig | undefined;
   let result: string | undefined;
   let draft: Draft | undefined;
   let pending: PendingSave | undefined;
   let pendingRestore: PreparedPreferenceRestore | undefined;
   let restorePreparation: symbol | undefined;
-  let searchedFrom = 0;
+  let searchedFrom = anchor?.from ?? 0;
   const config = (): GlobalConfig => loaded?.globalConfig ?? {};
 
   const activeLimit = (row: OperatorSetting): string | undefined => {
@@ -377,18 +671,96 @@ export function openOperatorSettings(
       return `Next chat: ${valueLabel(row, configuredSetting(config(), row))}`;
     }
     if (row.chatLimit === undefined) return;
-    if (!atHome && port.activeLimits !== undefined)
-      return `This chat: ${valueLabel(row, port.activeLimits()[row.chatLimit])}`;
     const { value, source } = describeChatLimit(
       row.chatLimit,
       loaded.projectConfig?.chat,
       loaded.workspaceConfig?.chat,
       loaded.globalConfig,
     );
-    return `Next chat: ${valueLabel(row, value ?? row.default)} (${source})`;
+    const next = `Next chat: ${valueLabel(row, value ?? row.default)} (${source})`;
+    if (atHome || !port.activeLimits) return next;
+    const active = port.activeLimits()[row.chatLimit];
+    const initial =
+      row.chatLimit === 'max_turns' || row.chatLimit === 'max_tool_turns'
+        ? port.activeSources?.[row.chatLimit]
+        : undefined;
+    const limitOwner = () => {
+      if (!initial) return '';
+      if (initial.value === active) return ' (' + initial.source + ')';
+      if (active !== undefined && (initial.value === undefined || active < initial.value))
+        return ' (lower agent limit)';
+      return ' (session)';
+    };
+    const owner = limitOwner();
+    return `This chat: ${valueLabel(row, active)}${owner} · ${next}`;
   };
 
+  const activeBudgetOwner = (
+    name: keyof NonNullable<OperatorSettingsPort['activeBudgets']>,
+    active: number | undefined,
+    workerMissing: boolean,
+  ) => {
+    const pin = port.activeSources?.[name];
+    return !workerMissing && pin && pin.value === active && active ? ' (' + pin.source + ')' : '';
+  };
+  const budgetDetails = (row: OperatorSetting, editing = false): string[] => {
+    if (loaded === undefined || !isBudgetKey(row.name)) return [];
+    const project = loaded.projectConfig?.chat;
+    const workspace = loaded.workspaceConfig?.chat;
+    const { value, source, warnOnly } = describeBudget(
+      row.name,
+      project,
+      workspace,
+      loaded.globalConfig,
+    );
+    const next = row.timing === 'user-turn' ? 'Next user turn' : 'On reload';
+    const money = row.name === 'chat_max_cost_microcents';
+    const warning = warnOnly ? ' · warn only' : '';
+    const lines = [`${next}: ${valueLabel(row, value)} (${source})${warning}`];
+    if (!atHome && row.name !== 'chat_max_total_tokens') {
+      const active = port.activeBudgets?.[row.name];
+      const warn = money && port.activeCostWarn && active ? ' · warn only' : '';
+      const workerMissing = !money && port.workerAvailable === false;
+      const activeBudget = () => {
+        if (workerMissing) return 'Workers unavailable';
+        if (port.activeBudgets) return valueLabel(row, active);
+        return 'Unavailable';
+      };
+      const shown = activeBudget();
+      const owner = activeBudgetOwner(row.name, active, workerMissing);
+      lines.unshift(`This chat: ${shown}${owner}${warn}`);
+    }
+    if (!editing && configuredSetting(config(), row) !== undefined) {
+      const reset = describeBudget(row.name, project, workspace, undefined);
+      lines.push(
+        `Reset: ${valueLabel(row, reset.value)} (${reset.source})${reset.warnOnly ? ' · warn only' : ''}`,
+      );
+    }
+    return lines;
+  };
+
+  const displayHint = (row: OperatorSetting): string | undefined => {
+    const prefs = config().preferences;
+    const current = port.display?.snapshot();
+    if (current && row.name === 'terminal_palette_v1') {
+      if (current.palette === 'off') return 'Colour is off here. Your saved choice is kept.';
+      if (
+        current.palette === 'terminal' &&
+        prefs?.terminal_palette_v1?.startsWith('pastel') &&
+        port.display?.preview(prefs.terminal_palette_v1) === 'terminal'
+      )
+        return 'Used now: Terminal. Pastels need truecolour.';
+      return 'Used now: ' + valueLabel(row, current.palette);
+    }
+    if (current && row.name === 'reduce_motion')
+      return current.mode === 'inline'
+        ? 'Used now: still. Inline does not use motion.'
+        : 'Used now: ' + valueLabel(row, current.reduceMotion);
+    return undefined;
+  };
   const terminalHint = (row: OperatorSetting): string | undefined => {
+    const immediate = displayHint(row);
+    if (immediate !== undefined) return immediate;
     const prefs = config().preferences;
     const mode = resolveRenderMode({
       outputMode: 'tui',
@@ -423,11 +795,55 @@ export function openOperatorSettings(
     return `Next chat: ${valueLabel(row, effective.value ?? row.default)} (${effective.source}).`;
   };
 
+  const resetHint = (row: OperatorSetting): string => {
+    const project = loaded?.projectConfig?.chat;
+    const workspace = loaded?.workspaceConfig?.chat;
+    const chatLimitKey = () => {
+      if (row.kind === 'count' && row.chatLimit !== undefined) return row.chatLimit;
+      if (row.name === 'auto_compact' || row.name === 'compact_threshold') return row.name;
+      return undefined;
+    };
+    const key = chatLimitKey();
+    if (key !== undefined) {
+      if (
+        row.kind === 'count' &&
+        row.chatLimit !== undefined &&
+        row.default !== undefined &&
+        ((project?.[row.chatLimit] ?? 0) > row.default ||
+          (workspace?.[row.chatLimit] ?? 0) > row.default)
+      )
+        return 'Reset conflicts with a repository limit.';
+      const layer = project?.[key] ?? workspace?.[key];
+      if (layer !== undefined)
+        return `Reset: ${valueLabel(row, layer)} (${project?.[key] !== undefined ? 'Project' : 'Workspace'})`;
+    }
+    return `Reset: ${valueLabel(row, row.default)} (Default)`;
+  };
+
   const nodeTestConfinementAvailable = () => canEnableNodeTestConfinement(confinement?.peek());
+  const canReviewProject = (
+    project: Exclude<CurrentProjectConfinementStatus, { kind: 'unavailable' }>,
+  ) => {
+    if (project.kind === 'granted' || nodeTestConfinementAvailable()) return true;
+    // A changed checkout has neither a grant nor a selected runtime. Setup
+    // cannot use the old record, so let the operator review this checkout first.
+    const state = confinement?.peek();
+    return (
+      project.replaced === true &&
+      state?.kind === 'unavailable' &&
+      (state.reason === 'current-project-runtime-required' ||
+        state.reason === 'node-launch-unverified')
+    );
+  };
   const nodeTestConfinementBlocker = (state: ConfinementState | undefined): string => {
     if (state?.kind === 'off')
-      return 'This session has confinement turned off. Check [preferences].confinement in the operator config.';
-    if (state?.kind === 'unavailable') return `${unavailableDetail(state)}. See /doctor.`;
+      return 'Confinement is off here. Check [preferences].confinement in the operator config.';
+    if (state?.kind === 'unavailable') {
+      const limit = nodePlatformLimit(state.reason);
+      return limit
+        ? limit + ' You can keep your current Node installation.'
+        : `${unavailableDetail(state)}. See /doctor.`;
+    }
     if (confinement !== undefined && state === undefined)
       return 'Checking this checkout for confinement.';
     return 'Requires a qualified macOS profile. See /doctor.';
@@ -442,6 +858,10 @@ export function openOperatorSettings(
     const on =
       row.kind === 'count' && row.default === undefined && configured !== undefined ? 'On · ' : '';
     const confinementState = row.name === 'node_test_confinement' ? confinement?.peek() : undefined;
+    const inactiveNodeSetting =
+      configured === true && confinementState?.kind === 'unavailable'
+        ? nodePlatformLimit(confinementState.reason)
+        : undefined;
     const awaitingNodeProfile =
       row.name === 'node_test_confinement' &&
       configured !== true &&
@@ -450,31 +870,47 @@ export function openOperatorSettings(
       row.table === 'skills' &&
       (configured ?? row.default) === true &&
       (loaded?.config.instructions.enabled ?? config().instructions?.enabled) === false;
+    const settingDetail = () => {
+      if (inactiveNodeSetting) return 'On · saved · unavailable here';
+      if (skillsPaused) return 'Paused · instructions off';
+      return `${on}${valueLabel(row, configured ?? row.default)}${tail}`;
+    };
     const common = {
       id: settingId(row),
-      detail: skillsPaused
-        ? 'Paused · instructions off'
-        : `${on}${valueLabel(row, configured ?? row.default)}${tail}`,
-      match: `${row.detail} ${row.name.replaceAll('_', ' ')}`,
+      detail: settingDetail(),
+      match: `${row.detail} ${row.name.replaceAll('_', ' ')} ${row.tasks ?? ''}`,
     };
     const resolved = activeLimit(row);
     const special = row.section === 'terminal' ? terminalHint(row) : undefined;
+    const display = row.section === 'terminal' ? port.display?.snapshot() : undefined;
+    const appliedDisplayValue = () => {
+      if (display === undefined) return undefined;
+      if (row.name === 'alt_screen') return display.mode === 'alt';
+      if (row.name === 'mouse') return display.mouse;
+      if (row.name === 'copy_on_select') return display.copyOnSelect;
+      return undefined;
+    };
+    const used = appliedDisplayValue();
     const extra = [
+      ...budgetDetails(row),
       resolved,
+      used === undefined ? undefined : 'Used now: ' + valueLabel(row, used),
       special,
       compactionHint(row),
+      configured !== undefined && row.section !== 'delegation' ? resetHint(row) : undefined,
       skillsPaused ? 'Skills is set to On. Turn on Instructions and rules to use it.' : undefined,
       row.name === 'auto_compact' ? 'An authored agent can set its own memory policy.' : undefined,
       row.table === 'reviewer' && row.name === 'mode'
         ? 'A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'
         : undefined,
       row.name === 'node_test_confinement' ? nodeTestConfinementHint() : undefined,
-      row.kind === 'count'
+      row.kind === 'count' && !isBudgetKey(row.name)
         ? `Range: ${String(row.bounds.min)}–${String(row.bounds.max)}${row.unit === 'percent' ? '%' : ''}`
         : undefined,
       row.section === 'limits' &&
       row.kind === 'count' &&
       row.chatLimit !== undefined &&
+      row.default === undefined &&
       (port.activeMode?.() ?? loaded?.config.chat.defaultMode) === 'auto'
         ? 'Off removes this operator limit. Approval and budget checks still apply.'
         : undefined,
@@ -491,7 +927,11 @@ export function openOperatorSettings(
             reason: nodeTestConfinementBlocker(confinementState),
           }
         : {}),
-      effect: `${row.detail} ${timing(row)}`,
+      effect:
+        inactiveNodeSetting ??
+        (isBudgetKey(row.name) && row.timing !== 'user-turn'
+          ? row.detail
+          : `${row.detail} ${timing(row)}`),
       effectDetails: extra,
       enterVerb: row.kind === 'toggle' ? 'toggle' : 'edit',
       ...(row.kind === 'toggle' ? { deliberateEnter: true } : {}),
@@ -512,7 +952,7 @@ export function openOperatorSettings(
   const modelRows = (): PopupListRow[] => {
     const state = confinement?.peek();
     const confinementStatus = state?.kind === 'active' ? 'ready' : state?.kind;
-    return LINKS.filter(({ id }) => settingsAvailable(request.port, id)).map(
+    return LINKS.filter(({ id }) => id !== 'mcp' && settingsAvailable(request.port, id)).map(
       ({ id, label, detail, effect }) => ({
         id: `link:${id}`,
         label,
@@ -540,13 +980,103 @@ export function openOperatorSettings(
     );
     if (tab === 3) return reviewer;
     const confinementState = confinement?.peek();
-    const rows = OPERATOR_SETTINGS.filter((row) => row.name === 'node_test_confinement').map(
-      (row) => rowView(row),
+    const rows = OPERATOR_SETTINGS.filter((row) => row.name === 'command_isolation').map((row) =>
+      rowView(row),
     );
+    rows.push(
+      {
+        id: 'check-command',
+        label: 'Check a command',
+        detail: 'Preview only',
+        enterVerb: 'preview',
+        effect: 'Check the saved preference without running a command or granting access.',
+        ...(confinementState
+          ? {
+              effectDetails: [
+                (atHome ? 'New chats · ' : 'This chat · ') + isolationSummary(confinementState),
+              ],
+            }
+          : {}),
+      },
+      ...OPERATOR_SETTINGS.filter((row) => row.name === 'node_test_confinement').map((row) =>
+        rowView(row),
+      ),
+    );
+    const offline = confinement?.offline;
+    if (offline) {
+      const status = offline.state();
+      const offlineStatus = () => {
+        if (status === 'selected') return 'Selected';
+        if (status === 'off') return 'Optional';
+        return status;
+      };
+      rows.push({
+        id: 'offline-setup',
+        label: status === 'uncertain' ? 'Inspect offline cleanup' : 'Offline tools',
+        detail: offlineStatus(),
+        enterVerb: 'review',
+        effect:
+          'Check local Docker and review project access for TypeScript, Vitest, pnpm and Turbo. No download or command.',
+      });
+      if (status === 'selected' || status === 'uncertain' || status === 'unavailable')
+        rows.push({
+          id: 'offline-withdraw',
+          label: 'Withdraw offline access',
+          enterVerb: 'review',
+          effect: 'Stop future jobs and pending file transfers for this folder.',
+        });
+      if (status === 'selected' && offline.packages) {
+        const prepared = offline.prepared();
+        rows.push(
+          prepared
+            ? {
+                id: 'offline-forget',
+                label: 'Discard prepared packages',
+                detail: prepared,
+                enterVerb: 'discard',
+                effect: 'Forget the private copy. Completed downloads cannot be undone.',
+              }
+            : {
+                id: 'offline-packages',
+                label: 'Prepare dependencies',
+                detail: 'For one command',
+                enterVerb: 'choose',
+                effect:
+                  'Review public packages from the project lockfile. The command stays offline.',
+              },
+        );
+      }
+      if (offline.pending().length)
+        rows.push({
+          id: 'offline-discard',
+          label: 'Discard pending files',
+          enterVerb: 'review',
+          effect: 'Drop pending proposals without changing the project.',
+        });
+      for (const item of offline.pending())
+        rows.push({
+          id: 'offline-file-' + item.key,
+          label: scrubPopupText(item.title),
+          enterVerb: 'review',
+          effect:
+            'Compare one proposed file before applying it. Closing the chat discards pending changes.',
+        });
+    }
     const project = projectConfinement?.status();
+    if (
+      project?.kind === 'unavailable' ||
+      (confinementState?.kind === 'unavailable' &&
+        confinementState.reason === 'current-project-unverified')
+    ) {
+      rows.push({
+        id: 'project-confinement-retry',
+        label: 'Check project access again',
+        effect: 'Relavium couldn’t verify this checkout or its settings. Retry the local check.',
+        enterVerb: 'check again',
+      });
+    }
     if (project !== undefined) {
-      const grantReady =
-        project.kind === 'granted' || canEnableNodeTestConfinement(confinementState);
+      const grantReady = project.kind !== 'unavailable' && canReviewProject(project);
       rows.push({
         id: 'project-confinement-grant',
         label: 'Current project confinement',
@@ -564,11 +1094,27 @@ export function openOperatorSettings(
             : {}),
         effect:
           project.kind === 'granted'
-            ? 'Review withdrawing access across chats. Eligible Auto tests will lose access to a private copy of this checkout.'
-            : 'Give eligible Auto tests access to a private copy of this checkout. The grant applies to this project across chats.',
+            ? 'Review withdrawing access across chats. Eligible Node tests will lose access to a private copy of this checkout.'
+            : 'The grant applies to this project across chats. Protected and Isolated include approved Node tests outside Auto.',
         enterVerb: project.kind === 'granted' ? 'review withdrawal' : 'review access',
       });
+      const profile = refreshingSetup ? undefined : confinement?.nodeSetup?.profile();
+      const platformLimit =
+        confinementState?.kind === 'unavailable'
+          ? nodePlatformLimit(confinementState.reason)
+          : undefined;
       if (project.kind !== 'unavailable') {
+        const setupBlocked = () => {
+          if (profile === undefined) {
+            if (refreshingSetup) return 'Checking this checkout for confinement.';
+            if (project.replaced === true)
+              return 'Review Current project confinement for this checkout first.';
+            return (
+              platformLimit ?? 'Node setup is unavailable for this Mac or checkout. See /doctor.'
+            );
+          }
+          return undefined;
+        };
         rows.push({
           id: 'project-confinement-node',
           label: 'Node for confined tests',
@@ -576,13 +1122,17 @@ export function openOperatorSettings(
             project.runtime === undefined
               ? 'Relavium’s Node'
               : flowLine(reviewedPath(project.runtime)),
+          enabled: profile !== undefined,
+          reason: setupBlocked(),
           effect:
-            'Choose the Node executable that runs confined tests in this project. Relavium checks its signature and version at launch.',
+            profile === undefined
+              ? undefined
+              : 'Check this Mac for a compatible copy. Nothing downloads or changes without review.',
           effectDetails:
             project.runtime === undefined
               ? ['Relavium’s Node is the executable that started this Relavium process.']
               : undefined,
-          enterVerb: 'choose executable',
+          enterVerb: 'find Node',
         });
         if (project.runtime !== undefined)
           rows.push({
@@ -653,7 +1203,7 @@ export function openOperatorSettings(
                   ? []
                   : pathLines(join(dir, 'workspace.toml'))),
               ]),
-        ...(request.openDoctor === undefined ? ['For diagnostics, open /doctor.'] : []),
+        ...(request.openDoctor === undefined ? ['For local checks, open /doctor.'] : []),
       ],
     };
   };
@@ -675,21 +1225,45 @@ export function openOperatorSettings(
         kind: 'list',
         initialRow,
         rows: [
-          {
-            id: 'restore',
-            label: RESTORE,
-            detail: process.platform === 'win32' ? 'Unavailable' : 'Review saved settings',
-            enabled: loaded !== undefined && process.platform !== 'win32',
-            reason:
-              process.platform === 'win32'
-                ? RESTORE_UNAVAILABLE
-                : loaded === undefined
-                  ? 'Repair the operator config first.'
-                  : undefined,
-            effect:
-              'Preview the defaults, then clear saved editable preferences. A private copy keeps the previous file available for recovery.',
-            enterVerb: 'review',
-          },
+          ...(port.history?.chats && port.history.chatsChanged
+            ? [
+                {
+                  id: 'chat-history',
+                  label: 'Chat history',
+                  match: CHAT_HISTORY_ALIASES,
+                  detail: 'This folder',
+                  effect:
+                    'Move selected chats to Deleted chats or restore them. Chats stay on disk. Runs stay where they are.',
+                  enterVerb: 'open',
+                },
+              ]
+            : []),
+          ...(port.history?.workflows
+            ? [
+                {
+                  id: 'workflow-history',
+                  label: 'Workflow runs',
+                  detail: 'This folder',
+                  match: WORKFLOW_HISTORY_ALIASES,
+                  effect:
+                    'Move or restore selected finished runs and their pins. Run data stays on disk.',
+                  enterVerb: 'open',
+                },
+              ]
+            : []),
+          ...(port.history?.activity
+            ? [
+                {
+                  id: 'activity-history',
+                  label: 'Agent & inline runs',
+                  detail: 'This folder',
+                  match: ACTIVITY_HISTORY_ALIASES,
+                  effect:
+                    'Move or restore Activity summaries for saved chats. Conversation text stays unchanged.',
+                  enterVerb: 'open',
+                },
+              ]
+            : []),
           ...(port.history === undefined
             ? []
             : [
@@ -710,6 +1284,22 @@ export function openOperatorSettings(
                   enterVerb: 'open',
                 },
               ]),
+          {
+            id: 'restore',
+            label: RESTORE,
+            match: 'reset settings restore defaults',
+            detail: process.platform === 'win32' ? 'Unavailable' : 'Review saved settings',
+            enabled: loaded !== undefined && process.platform !== 'win32',
+            reason:
+              process.platform === 'win32'
+                ? RESTORE_UNAVAILABLE
+                : loaded === undefined
+                  ? 'Repair the operator config first.'
+                  : undefined,
+            effect:
+              'Preview the defaults, then clear saved editable preferences. A private copy keeps the previous file available for recovery.',
+            enterVerb: 'review',
+          },
         ].map(explainUnavailableSetting),
       };
     return {
@@ -719,6 +1309,7 @@ export function openOperatorSettings(
         section === 'models'
           ? modelRows()
           : [
+              ...(section === 'requests' ? titleRows() : []),
               ...(section === 'catalog' && port.catalog !== undefined
                 ? [
                     {
@@ -726,6 +1317,15 @@ export function openOperatorSettings(
                       label: 'Signed catalog',
                       detail: 'Status, changes and updates',
                       enterVerb: 'open',
+                    },
+                  ]
+                : []),
+              ...(section === 'delegation' && request.port.workerChoices
+                ? [
+                    {
+                      id: 'worker-permissions',
+                      label: 'Model permissions',
+                      detail: 'Inspect, change or withdraw for this chat',
                     },
                   ]
                 : []),
@@ -737,11 +1337,90 @@ export function openOperatorSettings(
     };
   };
 
+  const shortcuts: PopupListRow[] = LINKS.filter(
+    ({ id }) => (id === 'permissions' || id === 'mcp') && settingsAvailable(request.port, id),
+  ).map(({ id, label, detail, effect }) => ({
+    id: 'link:' + id,
+    label,
+    detail,
+    effect,
+    match: effect + ' tools',
+    enterVerb: 'open',
+  }));
+  if (webSection && port.web)
+    shortcuts.unshift({
+      id: webSection.id,
+      label: webSection.label,
+      detail: 'Open /settings web',
+      effect: webSection.effect,
+      match: 'search page fetch domain internet web tools',
+      enterVerb: 'open',
+    });
+  if (diagnostics)
+    shortcuts.push({
+      id: diagnostics.id,
+      label: diagnostics.label,
+      effect: diagnostics.effect,
+
+      match: 'diagnose diagnostics logs support crash crashes warnings errors fatal',
+      enterVerb: 'open',
+    });
+  const historyHelp = explainUnavailableSetting({
+    id: 'chat-history-help',
+    label: 'Chat history',
+    match: [
+      'maintenance',
+      CHAT_HISTORY_ALIASES,
+      WORKFLOW_HISTORY_ALIASES,
+      ACTIVITY_HISTORY_ALIASES,
+    ].join(' '),
+    enabled: false,
+    reason:
+      'On Home open /settings maintenance and choose Chat history, Workflow runs or Agent & inline runs.',
+    effect:
+      request.port.surface === 'home-chat'
+        ? 'Use /exit to return to Home when ready. Use /resume in this folder to return to a saved chat.'
+        : 'Start Relavium without arguments in this folder. In Home, use /resume for saved chats.',
+  });
+  // Keep frequent tasks together and support tools last, including on a config error.
+  const rootRows = (failed: boolean): PopupListRow[] => {
+    const rows: PopupListRow[] = [
+      ...sections
+        .filter(({ id }) => !failed || homeOnlySettingsSection(id))
+        .map(({ id, label, effect }) => ({
+          id,
+          label,
+          effect,
+          ...(id === 'maintenance' ? { detail: 'Chats, workflow runs, agents & archives' } : {}),
+        })),
+      ...shortcuts,
+      ...(!atHome ? [historyHelp] : []),
+    ];
+    const order: string[] = [
+      'models',
+      'maintenance',
+      historyHelp.id,
+      'context',
+      'delegation',
+      'limits',
+      'requests',
+      'web',
+      'link:mcp',
+      'link:permissions',
+      'safeguards',
+      'catalog',
+      'terminal',
+      'diagnostics',
+      'install',
+    ];
+    return rows.sort((left, right) => order.indexOf(left.id) - order.indexOf(right.id));
+  };
   const searchSections = new Map<string, SettingsSection>();
 
   const paintSections = (context: PopupContext): void => {
     searchSections.clear();
-    const rows: PopupListRow[] = [];
+    const rows: PopupListRow[] = [...shortcuts];
+    let install: PopupListRow | undefined;
     for (const { id, label, effect } of sections) {
       const steps = sectionSteps.get(id);
       if (steps === undefined) continue;
@@ -750,16 +1429,16 @@ export function openOperatorSettings(
         steps.list,
         content,
         [SEARCH, PATH],
-        id === 'install' && request.openDoctor !== undefined ? 'open diagnostics' : undefined,
+        id === 'install' && request.openDoctor !== undefined ? 'run local checks' : undefined,
       );
       if (id === 'install') {
-        rows.push({
+        install = {
           id,
           label,
           effect,
-          match: 'about platform config path history database version diagnostics',
+          match: 'about platform config path history database version doctor local checks',
           enterVerb: 'go to setting',
-        });
+        };
         searchSections.set(id, id);
       }
       if (content.kind !== 'list') continue;
@@ -768,12 +1447,12 @@ export function openOperatorSettings(
           ? safeguardRows().map(explainUnavailableSetting)
           : content.rows;
       for (const row of searchable) {
-        if (row.section === true) continue;
+        if (row.section === true || shortcuts.some((action) => action.id === row.id)) continue;
         const unavailable = row.id.startsWith(UNAVAILABLE_SETTING_PREFIX);
         rows.push({
           ...row,
           label: `${label} / ${row.label}`,
-          match: [row.match, row.effect].filter((part) => part !== undefined).join(' '),
+          match: [id, row.match, row.effect].filter((part) => part !== undefined).join(' '),
           enterVerb: unavailable ? 'view reason' : 'go to setting',
           deliberateEnter: undefined,
           controls: [],
@@ -781,14 +1460,20 @@ export function openOperatorSettings(
         searchSections.set(row.id, id);
       }
     }
-    context.setContent(1, { kind: 'list', lead: header, rows });
+    if (!atHome) rows.push(historyHelp);
+    // Prefer actionable settings over matches in the install facts.
+    if (install) rows.push(install);
+    context.setContent(1, { kind: 'list', lead: header, rows, initialRow: anchor?.selection });
   };
 
   const read = (context: PopupContext, publishedResult?: string): boolean => {
     try {
       loaded = port.load();
-    } catch {
+      port.onChatTokenCap?.(loaded.config.chat.maxTotalTokens);
+    } catch (cause) {
+      classified('configuration_invalid', cause);
       loaded = undefined;
+      port.onChatTokenCap?.('unverified');
       const error =
         publishedResult === undefined
           ? LOAD_ERROR
@@ -797,20 +1482,19 @@ export function openOperatorSettings(
               what: publishedResult,
               next: 'The configuration could not be reloaded. Correct it and retry.',
             };
-      if (atHome) {
+      if (atHome || shortcuts.length) {
         context.setContent(
           0,
           {
             kind: 'list',
             lead: error.what,
-            rows: sections
-              .filter(({ id }) => homeOnlySettingsSection(id))
-              .map(({ id, label, effect }) => ({ id, label, effect })),
+            initialRow: anchor?.selection,
+            rows: rootRows(true),
           },
           [REFRESH, PATH],
           'open',
         );
-        context.setContent(1, { kind: 'list', rows: [] });
+        context.setContent(1, { kind: 'list', rows: shortcuts });
       } else context.setContent(0, error, [REFRESH, PATH], false);
       for (const steps of sectionSteps.values()) {
         const install = steps.section === 'install';
@@ -819,7 +1503,7 @@ export function openOperatorSettings(
           homeOnlySettingsSection(steps.section) ? sectionView(steps.section) : error,
           [REFRESH, PATH],
           install && request.openDoctor !== undefined
-            ? 'open diagnostics'
+            ? 'run local checks'
             : steps.section === 'maintenance' && port.history !== undefined
               ? 'open'
               : false,
@@ -832,7 +1516,8 @@ export function openOperatorSettings(
       {
         kind: 'list',
         lead: header,
-        rows: sections.map(({ id, label, effect }) => ({ id, label, effect })),
+        initialRow: anchor?.selection,
+        rows: rootRows(false),
       },
       [SEARCH, PATH],
       'open',
@@ -859,6 +1544,32 @@ export function openOperatorSettings(
     context.goToStep(steps.list);
   };
 
+  const checkConfinement = (
+    context: PopupContext,
+    action: 'detect' | 'refresh' | 'retry' = 'detect',
+  ): void => {
+    if (!confinement) return;
+    const fresh = action !== 'detect';
+    if (fresh) refreshingSetup = true;
+    const redraw = () => {
+      if (fresh) refreshingSetup = false;
+      if (context.signal.aborted || loaded === undefined) return;
+      // The operator may have repaired the file outside this popup. Read its
+      // current value together with the refreshed Home readiness.
+      if (action === 'retry' && atHome) read(context);
+      else paintSections(context);
+    };
+    startPopupWork(
+      request.port.workOwner,
+      async () => {
+        if (fresh && confinement.refresh) await confinement.refresh();
+        else await confinement.detect(context.signal);
+        redraw();
+      },
+      redraw,
+    );
+  };
+
   const showReceipt = (context: PopupContext, lines: readonly string[]): void => {
     context.setContent(receipt, { ...report(lines), page: true });
     context.goToStep(receipt);
@@ -876,36 +1587,46 @@ export function openOperatorSettings(
 
   const reviewProject = (context: PopupContext, setting: ProjectSetting): void => {
     if (projectConfinement === undefined) return;
-    pendingProject = setting;
+    projectArmed = false;
+    pendingProject = undefined;
     const grantChanged = (setting.seen.kind === 'granted') !== setting.granted;
+    if (grantChanged && setting.granted && !exactReviewPath(projectConfinement.root)) {
+      context.notify('Can’t show the exact project path. Access was not granted.');
+      return;
+    }
+    pendingProject = setting;
     const heading = grantChanged
       ? setting.granted
         ? 'Allow confined tests to read this project?'
         : 'Withdraw this project’s confinement grant?'
-      : 'Save the Node executable for confined tests?';
+      : 'Use Relavium’s Node for confined tests?';
     projectReview = [
       heading,
       ...pathLines(projectConfinement.root),
       ...(setting.seen.replaced === true
-        ? ['This checkout changed. Consent belongs to the directory shown here.']
+        ? [
+            'This checkout changed. Neither previous access nor the previous Node choice carries over.',
+            ...(!nodeTestConfinementAvailable()
+              ? ['Eligible Auto tests will stop until you finish Node for confined tests.']
+              : []),
+          ]
         : []),
       ...(grantChanged
         ? setting.granted
           ? [
-              'Eligible Auto tests read a private copy of tracked edits and nonignored files. Future edits are included.',
+              'Eligible tests in Auto read a private copy of tracked edits and nonignored files. Future edits are included.',
               'Preparing the private copy adds time before each test. The first command also prepares the private volume.',
               'Protected paths and known secret files are excluded. Captured test output can reach the model provider, including anything sensitive the test prints.',
-              'Eligible commands stop if confinement cannot start. Other commands follow the Auto permissions policy.',
+              'In Protected or Isolated, Ask and Accept edits also use this grant after your approval. Eligible commands stop if confinement cannot start.',
             ]
           : [
               'New launches and pending writes under this grant stop. A running confined test or an entered checked write can finish.',
+              'Chats that saw this grant still stop covered commands without confinement. A new chat without a grant in Standard may run commands without isolation. Protected and Isolated still stop covered tests.',
             ]
         : [
-            ...(setting.runtime === undefined
-              ? ['Use the Node executable that started Relavium.']
-              : pathLines(setting.runtime)),
-            'Relavium verifies the official signature and exact Node version at launch.',
-            'Node 22 uses --experimental-test-isolation=none. Node 24 uses --test-isolation=none. Both require node --test.',
+            'Clear this project’s choice across open and future chats. Each will follow the Node that started Relavium.',
+            'Project access and your shell stay unchanged. Pending tests or writes using the previous choice may stop.',
+            'If the default Node fails verification, chats that require confinement stop eligible Auto commands.',
           ]),
     ];
     context.setContent(
@@ -927,17 +1648,21 @@ export function openOperatorSettings(
         await projectConfinement.save(setting.seen, setting.granted, setting.runtime, () =>
           assertAdmitting(context),
         );
-        await confinement?.refresh?.();
+        let message = 'Project confinement settings saved.';
+        try {
+          await confinement?.refresh?.();
+        } catch {
+          message = 'Saved. Couldn’t verify readiness. Check /doctor.';
+        }
         if (context.signal.aborted) return;
-        read(context, 'Project confinement settings saved.');
+        result = message;
+        read(context, message);
         context.goToStep(projectReturn);
       },
       () => {
         if (context.signal.aborted) return;
-        read(
-          context,
-          'The change could not be confirmed. Review the project setting and try again.',
-        );
+        result = 'The change could not be confirmed. Review the project setting and try again.';
+        read(context, result);
         context.goToStep(projectReturn);
       },
     );
@@ -960,7 +1685,7 @@ export function openOperatorSettings(
         ({ row }) =>
           row.kind === 'count' && row.chatLimit !== undefined && row.default === undefined,
       );
-      const lines = prepared.removals.flatMap(({ row, previous, effective, source }) => {
+      const lines = prepared.removals.flatMap(({ row, previous, effective, source, warnOnly }) => {
         const after = source === 'Default' ? effective : row.default;
         const effect = settingEffect(settingId(row), previous, after);
         const lowersCap =
@@ -970,7 +1695,7 @@ export function openOperatorSettings(
           typeof previous === 'number' &&
           after < previous;
         return [
-          `${row.label}: ${valueLabel(row, previous)} → ${valueLabel(row, effective)} (${source})`,
+          `${row.label}: ${valueLabel(row, previous)} → ${valueLabel(row, effective)} (${source})${warnOnly ? ' · warn only' : ''}`,
           timing(row),
           ...(source === 'Default' ? [] : [`Operator fallback: ${valueLabel(row, row.default)}.`]),
           ...(effect === undefined ? [] : [effect]),
@@ -982,6 +1707,7 @@ export function openOperatorSettings(
         {
           ...report([
             'Restore saved values to their defaults?',
+            'Automatic chat titles stay unchanged. Use Requests & data to reset title permission.',
             'Operator config',
             ...pathLines(prepared.target ?? port.target),
             'The updated file is owner-only.',
@@ -1034,6 +1760,12 @@ export function openOperatorSettings(
     }
   };
 
+  const resetDisplay = (prepared: PreparedPreferenceRestore) => {
+    for (const { row } of prepared.removals) {
+      if (row.name === 'terminal_palette_v1') port.display?.update({ choice: 'terminal' });
+      if (row.name === 'reduce_motion') port.display?.update({ reduceMotion: false });
+    }
+  };
   const publishRestore = (context: PopupContext): void => {
     const prepared = pendingRestore;
     pendingRestore = undefined;
@@ -1042,8 +1774,17 @@ export function openOperatorSettings(
       const { durability, recoveryPath } = prepared.publish(() =>
         assertMaintenanceAdmitting(context),
       );
-      const label = `Restored ${String(prepared.removals.length)} editable preferences.`;
+      resetDisplay(prepared);
+      const count = prepared.removals.length;
+      const label = `Restored ${String(count)} editable ${count === 1 ? 'preference' : 'preferences'}.`;
       const reloaded = read(context, label);
+      if (
+        atHome &&
+        prepared.removals.some(
+          ({ row }) => row.name === 'command_isolation' || row.name === 'node_test_confinement',
+        )
+      )
+        checkConfinement(context, 'refresh');
       showReceipt(context, [
         label,
         `Applied ${new Date().toISOString()}`,
@@ -1060,11 +1801,11 @@ export function openOperatorSettings(
       const lines =
         cause instanceof RetainedConfigRecoveryError
           ? [
-              saveError(cause.failure),
+              saveError(cause.failure, 'publish'),
               'Original file · recovery copy',
               ...pathLines(cause.recoveryPath),
             ]
-          : [saveError(cause)];
+          : [saveError(cause, 'publish')];
       if (cause instanceof ConfigRecoveryError && cause.unconfirmedCopyPath !== undefined)
         lines.push(
           'An unconfirmed recovery file may remain at',
@@ -1081,7 +1822,9 @@ export function openOperatorSettings(
       row.unit === 'percent'
         ? `Enter a whole percentage from 1 to 100. ${timing(row)}`
         : `Whole number from ${String(row.bounds.min)} to ${String(row.bounds.max)}. ${timing(row)}`,
-      // Only the chat limits meet a repository's own value; the command time limit is the operator's alone.
+      ...(isBudgetKey(row.name)
+        ? ['0 = Off for the operator. Other limits still apply.', ...budgetDetails(row, true)]
+        : []),
       ...(row.section === 'limits' && row.chatLimit !== undefined ? [LOW_LIMIT] : []),
       ...(error === undefined ? [] : [error]),
     ]);
@@ -1090,7 +1833,9 @@ export function openOperatorSettings(
     report([
       row.label,
       row.detail,
-      `Enter a USD amount, such as 1.50. 0 turns the budget off.${row.section === 'delegation' ? ` ${LOW_LIMIT}` : ''}`,
+      `Maximum USD amount: ${usdDecimal(row.bounds.max)} with up to 8 decimal places.`,
+      '0 = Off for the operator. Other limits still apply.',
+      ...budgetDetails(row, true),
       ...(error === undefined ? [] : [error]),
     ]);
 
@@ -1127,16 +1872,28 @@ export function openOperatorSettings(
             'A verified macOS Node profile is required. See /doctor.',
           );
       });
+      if (
+        current.row.name === 'terminal_palette_v1' &&
+        (value === 'terminal' || value === 'pastel-light' || value === 'pastel-dark')
+      )
+        port.display?.update({ choice: value });
+      if (current.row.name === 'reduce_motion')
+        port.display?.update({ reduceMotion: value === true });
       result =
         durability === 'confirmed'
           ? `Saved ${current.row.label} to ${fileLabel}. ${timing(current.row)}`
           : `Saved ${current.row.label} to ${fileLabel}. Directory sync could not be confirmed.`;
     } catch (cause) {
-      fail(context, current, saveError(cause));
+      fail(context, current, saveError(cause, 'publish'));
       return;
     }
     read(context, result);
     context.goToStep(current.steps.list);
+    if (
+      atHome &&
+      (current.row.name === 'node_test_confinement' || current.row.name === 'command_isolation')
+    )
+      checkConfinement(context, 'refresh');
   };
 
   const commit = (context: PopupContext, current: Draft, value: SettingValue | null): void => {
@@ -1170,13 +1927,20 @@ export function openOperatorSettings(
 
     const next = value === null ? current.row.default : value;
     const effect = settingEffect(settingId(current.row), prepared.previous, next);
-    if (effect !== undefined || prepared.reformats === true) {
+    if (prepared.budget || effect !== undefined || prepared.reformats === true) {
       const nodeHint =
         current.row.name === 'node_test_confinement' && next === true
           ? nodeTestConfinementHint()
           : undefined;
       const disclosure = [
         `Save ${current.row.label} as ${valueLabel(current.row, next)}?`,
+        ...(prepared.budget
+          ? [
+              'Changes the operator setting across projects.',
+              timing(current.row),
+              `Effective here: ${valueLabel(current.row, prepared.budget.value)} (${prepared.budget.source})${prepared.budget.warnOnly ? ' · warn only' : ''}`,
+            ]
+          : []),
         ...(effect === undefined ? [] : [effect]),
         ...(nodeHint === undefined ? [] : [nodeHint]),
         ...(prepared.reformats === true
@@ -1230,26 +1994,73 @@ export function openOperatorSettings(
         scope: models.scope,
         providerName: models.providerName,
       });
-    } catch {
-      return undefined;
+    } catch (cause) {
+      classified('storage_failed', cause);
+      return 'unavailable' as const;
     }
   };
 
+  const chooseReviewer = (
+    context: PopupContext,
+    current: Draft,
+    row: Extract<OperatorSetting, { kind: 'model' }>,
+  ) => {
+    const picker = reviewerPicker(row);
+    if (picker === 'unavailable') {
+      context.notify('Model list unavailable. Check /models and try again.');
+      return;
+    }
+    if (picker === undefined || pickStep === undefined) {
+      context.notify('Choose this chat’s model first: /models.');
+      return;
+    }
+    draft = current;
+    context.setContent(pickStep, {
+      kind: 'list',
+      lead: picker.lead,
+      rows: picker.rows,
+      initialRow: picker.initialRow,
+    });
+    context.goToStep(pickStep);
+  };
   const openRow = (context: PopupContext, steps: SectionSteps, row: OperatorSetting): void => {
     const current: Draft = { row, steps };
     const value = configuredSetting(config(), row) ?? row.default;
     switch (row.kind) {
       case 'toggle':
+        if (row.name === 'reduce_motion') {
+          draft = current;
+          context.setContent(steps.choice, {
+            kind: 'form',
+            guarded: true,
+            summary: row.label,
+            radio: {
+              label: 'Preview',
+              verb: 'choose',
+              initial: value === true ? 'on' : 'off',
+              options: [
+                {
+                  id: 'off',
+                  label: 'Off',
+                  warning: 'Home slides and progress moves on a full screen. Inline stays still.',
+                },
+                {
+                  id: 'on',
+                  label: 'On',
+                  warning: 'Home opens directly. Progress stays still. Deadlines still apply.',
+                },
+              ],
+            },
+          });
+          context.goToStep(steps.choice);
+          break;
+        }
         commit(context, current, value !== true);
         break;
       case 'count': {
-        const initial = value ?? row.bounds.suggested ?? row.bounds.min;
         draft = current;
         context.setContent(steps.number, numberBody(row), [], 'save', {
-          value:
-            row.unit === 'percent' && typeof initial === 'number'
-              ? String(Math.max(1, Math.round(initial * 100)))
-              : String(initial),
+          value: countInput(row, value),
           min: row.bounds.min,
           max: row.bounds.max,
         });
@@ -1264,35 +2075,44 @@ export function openOperatorSettings(
         context.goToStep(steps.money);
         break;
       }
-      case 'model': {
-        const picker = reviewerPicker(row);
-        if (picker === undefined || pickStep === undefined) {
-          context.notify('Choose this chat’s model first: /models.');
-          break;
-        }
-        draft = current;
-        context.setContent(pickStep, {
-          kind: 'list',
-          lead: picker.lead,
-          rows: picker.rows,
-          initialRow: picker.initialRow,
-        });
-        context.goToStep(pickStep);
-        break;
-      }
+      case 'model':
+        return chooseReviewer(context, current, row);
       case 'choice':
         draft = current;
         context.setContent(steps.choice, {
           kind: 'form',
           guarded: true,
-          summary: row.label,
+          summary:
+            row.name === 'terminal_palette_v1'
+              ? 'Use Terminal colours if the background is unknown.'
+              : row.label,
           radio: {
-            label: 'Value',
+            label: row.name === 'terminal_palette_v1' ? 'Colours' : 'Value',
             verb: 'choose',
             initial: String(value),
-            options: row.options.map(({ value: id, label }) => ({ id, label })),
+            options: row.options.map(({ value: id, label }) => {
+              if (
+                row.name !== 'terminal_palette_v1' ||
+                (id !== 'terminal' && id !== 'pastel-dark' && id !== 'pastel-light')
+              )
+                return { id, label };
+              const preview = port.display?.preview(id) ?? 'terminal';
+              const paletteTarget = () => {
+                if (id === 'terminal') return 'Uses the terminal palette.';
+                if (id === 'pastel-dark') return 'For a dark background.';
+                return 'For a light background.';
+              };
+              const target = paletteTarget();
+              const paletteEffect = () => {
+                if (preview === 'off') return 'Colour is off here.';
+                if (preview !== id) return 'Needs truecolour. Using Terminal here.';
+                return 'Applies after saving.';
+              };
+              const effect = paletteEffect();
+              return { id, label, preview, warning: target + ' ' + effect };
+            }),
           },
-          warning: `${row.detail} ${timing(row)}`,
+          warning: row.name === 'terminal_palette_v1' ? undefined : `${row.detail} ${timing(row)}`,
         });
         context.goToStep(steps.choice);
         break;
@@ -1300,7 +2120,85 @@ export function openOperatorSettings(
   };
 
   const initial =
-    request.section === undefined ? 0 : (sectionSteps.get(request.section)?.list ?? 0);
+    anchor?.step ??
+    (request.section === undefined ? 0 : (sectionSteps.get(request.section)?.list ?? 0));
+  const applyOfflineReview = (context: PopupContext) => {
+    if (!offlineArmed || !offlinePending) return;
+    const pending = offlinePending;
+    offlineArmed = false;
+    offlinePending = undefined;
+    const ticket = offlineAttempt;
+    const applying = pending.transfer ? transferStep : offlineStep;
+    if (pending.transfer) {
+      transferCancel = new AbortController();
+      context.setContent(transferStep, {
+        kind: 'loading',
+        what: 'Fetching approved packages',
+      });
+      context.goToStep(transferStep);
+    }
+    const cancel = transferCancel
+      ? AbortSignal.any([context.signal, transferCancel.signal])
+      : context.signal;
+    const admit = () => {
+      assertAdmitting(context);
+      if (offlineAttempt !== ticket || context.stepIndex() !== applying)
+        throw new Error('Review closed.');
+    };
+    if (!pending.transfer)
+      context.setContent(offlineStep, { kind: 'loading', what: 'Checking reviewed access' });
+    const done = (message: string) => {
+      if (context.signal.aborted || offlineAttempt !== ticket) return;
+      transferCancel = undefined;
+      result = message;
+      read(context, message);
+      context.goToStep(projectReturn);
+    };
+    startPopupWork(
+      request.port.workOwner,
+      async () => {
+        admit();
+        done(await pending.confirm(cancel, admit));
+      },
+      () =>
+        done('Could not confirm the change. Check access and file conflicts before trying again.'),
+    );
+  };
+  const leaveOfflineStep = (context: PopupContext, from: number, to: number) => {
+    if (from === offlineLoading) {
+      offlineCancel?.abort();
+      offlineCancel = undefined;
+      if (to !== offlineStep) offlineAttempt++;
+    }
+    if (from === transferStep) {
+      if (transferCancel) {
+        transferCancel.abort();
+        context.notify(
+          'Download stopped. Earlier requests may have reached the registry. Check /activity.',
+        );
+      }
+      transferCancel = undefined;
+      offlineAttempt++;
+    }
+    if (from === offlineStep && to !== transferStep) {
+      offlineAttempt++;
+      offlinePending = undefined;
+      offlineArmed = false;
+    }
+  };
+  const initialize = (context: PopupContext) => {
+    const loadedNow = read(context);
+    if (loadedNow && anchor && anchor.step > 1) {
+      const current = [...sectionSteps.values()].find((steps) => steps.list === anchor.step);
+      if (current) openSection(context, current.section, anchor.selection);
+    }
+    if (
+      loadedNow &&
+      confinement &&
+      (confinement.peek() === undefined || atHome || confinement.currentProject)
+    )
+      checkConfinement(context);
+  };
   const opened = host.openForUser(
     {
       id: 'operator-settings',
@@ -1311,6 +2209,9 @@ export function openOperatorSettings(
       initialStep: initial,
     },
     {
+      closed: (reason) => {
+        if (reason === 'escape') request.returnToSettings?.();
+      },
       switchList: (context, direction, selected) => {
         const step = context.stepIndex();
         if (step === undefined || step !== safeguardsList) return;
@@ -1321,7 +2222,210 @@ export function openOperatorSettings(
         context.setContent(step, sectionView('safeguards'), [SEARCH, PATH]);
       },
       enter: (context, selected, entry) => {
+        const offlineAction =
+          context.stepIndex() === safeguardsList && selected?.id.startsWith('offline-');
+        if (offlineAction && selected?.id === 'offline-packages') {
+          context.goToStep(packageCommand);
+          return;
+        }
+        if (offlineAction && selected?.id === 'offline-forget') {
+          if (confinement?.offline?.prepared()) {
+            confinement.offline.dropPackages();
+            result = 'Prepared packages discarded.';
+          } else result = 'No batch remains. Prepare packages again if needed.';
+          read(context);
+          return;
+        }
+        if ((offlineAction || context.stepIndex() === packageCommand) && confinement?.offline) {
+          const service = confinement.offline;
+          const id =
+            context.stepIndex() === packageCommand ? 'offline-packages' : (selected?.id ?? '');
+          const owner = request.port.workOwner;
+          const ticket = ++offlineAttempt;
+          offlineArmed = false;
+          offlinePending = undefined;
+          offlineCancel = new AbortController();
+          const check = AbortSignal.any([
+            context.signal,
+            offlineCancel.signal,
+            AbortSignal.timeout(30000),
+          ]);
+          context.setContent(offlineLoading, { kind: 'loading', what: 'Checking offline access' });
+          context.goToStep(offlineLoading);
+          const relevant = () =>
+            !context.signal.aborted &&
+            ticket === offlineAttempt &&
+            context.stepIndex() === offlineLoading;
+          startPopupWork(
+            request.port.workOwner,
+            async () => {
+              let pending;
+              if (id === 'offline-packages' && service.packages)
+                pending = await service.packages(
+                  entry ?? '',
+                  check,
+                  owner ? { retainWork: (factory) => owner.enter(factory) } : undefined,
+                );
+              else if (id === 'offline-discard') pending = service.discard();
+              else if (id.startsWith('offline-file-'))
+                pending = service.change(id.slice('offline-file-'.length));
+              else pending = await service.review(id === 'offline-withdraw', check);
+              if (!relevant()) return;
+              if (pending.lines.some((line) => scrubPopupText(line) !== line))
+                throw new OfflineSetupError(
+                  'This review contains text that cannot be shown exactly. No changes made.',
+                );
+              offlinePending = pending;
+              context.goToStep(offlineStep);
+              context.setContent(
+                offlineStep,
+                { ...report(pending.lines.map((line) => scrubPopupText(line))), page: true },
+                [],
+                'confirm details',
+              );
+            },
+            (error) => {
+              if (relevant())
+                context.setContent(
+                  offlineLoading,
+                  report([
+                    'Offline tools unavailable.',
+                    error instanceof OfflineSetupError
+                      ? error.message
+                      : 'Check access to this project and review the current selection.',
+                    'No image downloaded or project files sent.',
+                  ]),
+                  [],
+                  false,
+                );
+            },
+          );
+          return;
+        }
+        if (context.stepIndex() === offlineStep) {
+          if (!offlinePending || offlineArmed) return;
+          if (!context.reportRead()) {
+            context.notify('Read the full scope before confirming.');
+            return;
+          }
+          context.setContent(
+            offlineStep,
+            report([
+              scrubPopupText(offlinePending.lines[0] ?? 'Confirm offline access.'),
+              'Confirm this review only.',
+            ]),
+            [],
+            false,
+          );
+          offlineArmed = context.armReviewedChord();
+          return;
+        }
+        if (selected?.id === 'check-command') {
+          context.goToStep(checkCommand);
+          return;
+        }
+        if (context.stepIndex() === checkCommand) {
+          const preferences = config().preferences;
+          const mode = preferences?.command_isolation ?? 'standard';
+          const observed = confinement?.peek();
+          const stale =
+            observed &&
+            ((observed.commandIsolation && observed.commandIsolation !== mode) ||
+              (observed.nodeRequested !== undefined &&
+                observed.nodeRequested !== (preferences?.node_test_confinement === true)));
+          context.setContent(
+            checkCommand + 1,
+            report(
+              stale && atHome
+                ? [
+                    'Command settings changed. Reopen Settings to check them again.',
+                    'No preview available. Nothing ran.',
+                  ]
+                : [
+                    'Saved settings · new sessions',
+                    ...previewIsolation(
+                      entry ?? '',
+                      mode,
+                      stale ? undefined : observed,
+                      confinement?.offline?.state(),
+                    ),
+                    ...(stale
+                      ? ['Settings changed. Readiness will be checked in a new chat.']
+                      : []),
+                  ],
+            ),
+          );
+          context.goToStep(checkCommand + 1);
+          return;
+        }
+        if (context.stepIndex() === checkCommand + 1) {
+          context.goToStep(checkCommand);
+          return;
+        }
+        const choices = request.port.workerChoices;
+        if (selected?.id === 'worker-permissions' && choices)
+          return workerPermissions(
+            { host, origin: request.origin, turnInFlight: () => false },
+            context,
+            choices,
+          );
         const step = context.stepIndex();
+        if (step !== undefined && selected && shortcuts.some((link) => link.id === selected.id)) {
+          const target = selected.id;
+          const frame = host.getSnapshot().frame;
+          const place: SettingsAnchor = {
+            step,
+            filter: frame?.steps[1]?.filter ?? '',
+            selection: target,
+            from: searchedFrom,
+          };
+          const returnToSettings = () => {
+            openOperatorSettings(request, port, place);
+          };
+          context.close();
+          if (target === 'diagnostics') openDiagnostics({ ...request, returnToSettings }, port);
+          else if (target === 'web') openAccess({ ...request, returnToSettings });
+          else
+            void openSettings({
+              ...request,
+              command: target === 'link:mcp' ? 'mcp' : 'permissions',
+              returnToSettings,
+            }).catch(() => request.port.announce('The selected popup could not open.'));
+          return;
+        }
+        if (step === titleStep && titleReview) {
+          if (!context.reportRead()) {
+            context.notify('Read the complete destination and cost first.');
+            return;
+          }
+          context.setContent(
+            titleStep,
+            report(['Enable for new chats in this CLI on the reviewed connection?']),
+            [],
+            false,
+          );
+          titleArmed = context.armReviewedChord();
+          return;
+        }
+        if (step === titleList && titles && selected?.id === 'titles-read') {
+          // A retry can only refresh the view. Never replay a failed change.
+          paintSections(context);
+          return;
+        }
+        if (step === titleList && titles && titleSeen) {
+          if (
+            selected?.id === 'titles-reset' ||
+            (selected?.id === 'titles-automatic' && titleSeen.enabled)
+          ) {
+            finishTitleSetting(context, false, titleSeen);
+            return;
+          }
+          if (selected?.id === 'titles-automatic') {
+            openTitleReview(context);
+            return;
+          }
+        }
+
         if (selected?.id.startsWith(UNAVAILABLE_SETTING_PREFIX) === true) {
           context.openChild({
             id: 'operator-setting-details',
@@ -1342,21 +2446,6 @@ export function openOperatorSettings(
               },
             ],
           });
-        } else if (step === projectEntry && entry !== undefined) {
-          const seen = projectConfinement?.status();
-          const runtime = entry.trim();
-          if (projectConfinement === undefined || seen === undefined || seen.kind === 'unavailable')
-            return;
-          try {
-            if (/[\p{Cc}]/u.test(runtime)) throw new Error('Invalid runtime path');
-            reviewProject(context, {
-              seen,
-              granted: seen.kind === 'granted',
-              runtime: projectConfinement.resolveRuntime(runtime),
-            });
-          } catch {
-            context.notify('Choose the absolute path to a Node executable outside this project.');
-          }
         } else if (step === projectConfirm && pendingProject !== undefined) {
           if (!context.reportRead()) {
             context.notify('Read the full project scope before confirming.');
@@ -1364,11 +2453,16 @@ export function openOperatorSettings(
           }
           context.setContent(
             projectConfirm,
-            report([projectReview[0] ?? 'Confirm project setting.']),
+            report([
+              projectReview[0] ?? 'Confirm project setting.',
+              ...(projectConfinement
+                ? [concisePath(projectConfinement.root, SETTINGS_REPORT_WIDTH)]
+                : []),
+            ]),
             [],
             false,
           );
-          context.armReviewedChord();
+          projectArmed = context.armReviewedChord();
         } else if (pendingRestore !== undefined && step === restore) {
           if (!context.reportRead()) {
             context.notify('Scroll through every change before confirming.');
@@ -1399,6 +2493,21 @@ export function openOperatorSettings(
           );
         else if (step === maintenance && selected?.id === 'restore') openRestore(context);
         else if (
+          atHome &&
+          step === maintenance &&
+          (selected?.id === 'chat-history' ||
+            selected?.id === 'workflow-history' ||
+            selected?.id === 'activity-history') &&
+          port.history
+        )
+          openChatHistory(
+            context,
+            port.history,
+            () => assertMaintenanceAdmitting(context),
+            request.port.workOwner,
+            historyKind(selected.id),
+          );
+        else if (
           step === maintenance &&
           port.history !== undefined &&
           (selected?.id === 'archive-history' || selected?.id === 'restore-history')
@@ -1420,6 +2529,23 @@ export function openOperatorSettings(
         } else if (step === pickStep && draft?.row.kind === 'model' && selected !== undefined) {
           if (selected.id === KEEP_REVIEWER_MODEL_ROW) context.goToStep(draft.steps.list);
           else commit(context, draft, reviewerModelOfRow(selected.id) ?? null);
+        } else if (
+          selected?.id.startsWith('link:') === true &&
+          (step !== 1 || shortcuts.some((action) => action.id === selected.id))
+        ) {
+          const link = LINKS.find(({ id }) => `link:${id}` === selected.id);
+          if (link !== undefined && settingsAvailable(request.port, link.id)) {
+            context.close();
+            void openSettings({
+              ...request,
+              host,
+              command: link.id,
+              port: request.port,
+              origin,
+            }).catch(() => {
+              request.port.announce('The selected popup could not open.');
+            });
+          }
         } else if (step === 0 && selected !== undefined) openSection(context, selected.id);
         else if (step === 1) {
           if (selected === undefined) return;
@@ -1454,7 +2580,8 @@ export function openOperatorSettings(
             return;
           }
           const text = entry.trim();
-          const number = /^[0-9]{1,10}$/u.test(text) ? Number(text) : Number.NaN;
+          const digits = isBudgetKey(draft.row.name) ? /^\d+$/u : /^\d{1,10}$/u;
+          const number = digits.test(text) ? Number(text) : Number.NaN;
           const value = draft.row.unit === 'percent' ? number / 100 : number;
           if (settingValueFits(draft.row, value)) commit(context, { ...draft, entry }, value);
           else
@@ -1473,17 +2600,38 @@ export function openOperatorSettings(
             return;
           }
           if (selected?.id.startsWith('project-confinement-') === true) {
+            if (selected.id === 'project-confinement-retry') {
+              checkConfinement(context, 'retry');
+              return;
+            }
+            if (selected.id === 'project-confinement-node' && confinement !== undefined) {
+              openNodeSetup({
+                parent: context,
+                origin,
+                confinement,
+                owner: request.port.workOwner,
+                assertAdmitting: port.assertAdmitting,
+                onReturn: () => {
+                  result = undefined;
+                  checkConfinement(context, 'refresh');
+                  read(context);
+                },
+              });
+              return;
+            }
             const seen = projectConfinement?.status();
             if (seen === undefined || seen.kind === 'unavailable') return;
-            if (selected.id === 'project-confinement-node') {
-              context.goToStep(projectEntry);
-            } else if (selected.id === 'project-confinement-node-default') {
+            if (selected.id === 'project-confinement-node-default') {
+              if (seen.runtime === undefined) {
+                read(context, 'Already using Relavium’s Node.');
+                return;
+              }
               reviewProject(context, {
                 seen,
                 granted: seen.kind === 'granted',
                 runtime: undefined,
               });
-            } else if (seen.kind === 'granted' || nodeTestConfinementAvailable()) {
+            } else if (selected.id === 'project-confinement-grant' && canReviewProject(seen)) {
               reviewProject(context, {
                 seen,
                 granted: seen.kind !== 'granted',
@@ -1496,16 +2644,13 @@ export function openOperatorSettings(
           if (row !== undefined) openRow(context, steps, row);
           if (selected?.id === AUTO_RISKS_ROW_ID && port.autoRisks !== undefined)
             openAutoRisksReader(context, origin, port.autoRisks);
-          const link = LINKS.find(({ id }) => `link:${id}` === selected?.id);
-          if (link !== undefined) {
-            context.close();
-            void openSettings({ host, command: link.id, port: request.port, origin }).catch(() => {
-              request.port.announce('The selected popup could not open.');
-            });
-          }
         }
       },
       apply: (context, { radio }) => {
+        if (draft?.row.name === 'reduce_motion' && (radio === 'on' || radio === 'off')) {
+          commit(context, draft, radio === 'on');
+          return;
+        }
         if (
           draft?.row.kind === 'choice' &&
           radio !== undefined &&
@@ -1557,9 +2702,15 @@ export function openOperatorSettings(
         }
       },
       chord: (context) => {
+        if (context.stepIndex() === titleStep) {
+          if (titleReview && titleArmed) finishTitleSetting(context, true, titleReview);
+          return;
+        }
+        if (context.stepIndex() === offlineStep) return applyOfflineReview(context);
         if (context.stepIndex() === projectConfirm) {
           const setting = pendingProject;
           pendingProject = undefined;
+          projectArmed = false;
           if (setting !== undefined) publishProject(context, setting);
           return;
         }
@@ -1572,8 +2723,24 @@ export function openOperatorSettings(
         if (save !== undefined && context.stepIndex() === save.draft.steps.confirm)
           publish(context, save.draft, save.prepared, save.value);
       },
-      stepChanged: (context, from) => {
-        if (from === projectConfirm) pendingProject = undefined;
+      stepChanged: (context, from, to) => {
+        if (from === titleStep && to !== titleStep) {
+          titleReview = undefined;
+          titleArmed = false;
+        }
+        if (to === 0 && from === initial && request.returnToSettings && request.section) {
+          context.close();
+          request.returnToSettings();
+          return;
+        }
+        leaveOfflineStep(context, from, to);
+        if (from === projectConfirm) {
+          if (projectArmed && pendingProject !== undefined) {
+            reviewProject(context, pendingProject);
+            return;
+          }
+          pendingProject = undefined;
+        }
         if (from === restore) {
           restorePreparation = undefined;
           pendingRestore = undefined;
@@ -1582,24 +2749,13 @@ export function openOperatorSettings(
         if (from === 1 && searchedFrom !== 0) context.goToStep(searchedFrom);
       },
       chordRefused: (context) =>
-        context.notify('Save was not confirmed. Choose the setting again to retry.'),
+        context.notify(
+          context.stepIndex() === projectConfirm
+            ? 'No confirmation. Review the project details again.'
+            : 'Save was not confirmed. Choose the setting again to retry.',
+        ),
     },
   );
-  if (opened.opened) {
-    const { context } = opened;
-    if (read(context) && confinement !== undefined && confinement.peek() === undefined) {
-      const redraw = () => {
-        if (!context.signal.aborted && loaded !== undefined) paintSections(context);
-      };
-      startPopupWork(
-        request.port.workOwner,
-        async () => {
-          await confinement.detect(context.signal);
-          redraw();
-        },
-        redraw,
-      );
-    }
-  }
+  if (opened.opened) initialize(opened.context);
   return opened;
 }

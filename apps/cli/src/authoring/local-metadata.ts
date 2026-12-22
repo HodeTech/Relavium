@@ -1,3 +1,4 @@
+import { classified, relayClassification } from '../diagnostics/source.js';
 import { getSystemErrorName } from 'node:util';
 
 import { DbOpenError, isOwnedStorageFailure } from '@relavium/db';
@@ -52,7 +53,11 @@ export function withReadableAuthoringMetadata<T>(read: () => T): T {
   try {
     return read();
   } catch (error) {
-    if (isLocalMetadataReadFailure(error)) throw new LocalAuthoringMetadataError(error);
+    if (isLocalMetadataReadFailure(error))
+      throw classified(
+        'storage_failed',
+        relayClassification(error, new LocalAuthoringMetadataError(error)),
+      );
     throw error;
   }
 }

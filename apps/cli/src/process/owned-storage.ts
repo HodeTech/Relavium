@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   accessSync,
@@ -32,7 +33,8 @@ import {
 
 /** Project an escaping open/maintenance failure without inventing storage provenance. */
 export function storageBoundaryError(value: unknown): CliError {
-  return toCliError(value);
+  const error = toCliError(value);
+  return error.code === 'storage_unavailable' ? classified('storage_failed', error) : error;
 }
 
 /** Directory creation owned by the CLI's storage/export boundary. */

@@ -8,6 +8,7 @@ import {
 } from './invocation-finite-exit.js';
 
 export interface CliInvocation {
+  readonly diagnostics?: import('../diagnostics/source.js').Slot;
   readonly registry: InvocationRegistry;
   readonly finiteExit: InvocationFiniteExit;
   readonly seedFileCatalogOnce: () => Promise<void>;
@@ -23,9 +24,13 @@ export function createCliInvocation(finitePorts?: FiniteExitPorts): CliInvocatio
       return () => clearTimeout(timer);
     },
   };
-  const registry = new InvocationRegistry(clock);
+  const diagnostics: import('../diagnostics/source.js').Slot = {};
+  const registry = new InvocationRegistry(clock, undefined, (site) =>
+    diagnostics.current?.observe({ site }),
+  );
   return Object.freeze({
     registry,
+    diagnostics,
     signalCustody: new SignalCustody(),
     finiteExit: createInvocationFiniteExit(
       registry,

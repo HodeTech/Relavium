@@ -32,6 +32,7 @@ import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
 import type { RunRenderer } from '../render/renderer.js';
+import { startDisplay } from '../render/surface-display.js';
 import { headlessRenderer } from '../render/headless.js';
 import { driveRun } from './drive.js';
 
@@ -147,9 +148,10 @@ async function resumeGateOwned(
   lifetime: WorkflowLifetime,
 ): Promise<ExitCode> {
   lifetime.checkpoint();
+  const headless = headlessRenderer(deps.io, deps.global);
   const selectRenderer =
     deps.selectRenderer ??
-    headlessRenderer(deps.io, deps.global) ??
+    headless ??
     (await import('../render/tui/interactive.js')).selectRenderer;
   if (lifetime.stopped) {
     deps.io.writeErr('resume interrupted before this command recorded a decision\n');
@@ -159,6 +161,16 @@ async function resumeGateOwned(
     cwd: deps.global.cwd,
     configPath: deps.global.configPath,
   });
+  // The standalone run always shares the shell's scrollback, including after a gate.
+  const global = headless
+    ? deps.global
+    : startDisplay(deps.io, deps.global, {
+        terminalPalette: config.terminalPalette,
+        reduceMotion: config.reduceMotion,
+        altScreen: false,
+        mouse: false,
+        copyOnSelect: false,
+      });
   const resources = new RunResources(lifetime, deps.io);
   const interruptedBeforeResume = (): ExitCode => {
     deps.io.writeErr(
@@ -198,12 +210,13 @@ async function resumeGateOwned(
             homeDir: consentHome,
             allowedDigests: args.allowMcpStdio ?? [],
             signal: lifetime.signal,
-            prompt: mayPrompt
-              ? (subject, options) => {
-                  const prompt = createBoundConsentPrompter(promptIo);
-                  return lifetime.terminal.runPrompt(() => prompt(subject, options));
-                }
-              : undefined,
+            prompt:
+              mayPrompt && headless === undefined
+                ? (subject, options) => {
+                    const prompt = createBoundConsentPrompter(promptIo);
+                    return lifetime.terminal.runPrompt(() => prompt(subject, options));
+                  }
+                : undefined,
           }),
       },
       lifetime,
@@ -221,12 +234,10 @@ async function resumeGateOwned(
       lifetime,
       engine,
       handle,
-      makeRenderer: (creation) => selectRenderer(deps.io, deps.global, creation),
+      makeRenderer: (creation) => selectRenderer(deps.io, global, creation),
       // A later gate cannot read the stdin stream already consumed for re-supplied secrets.
       makeGatePrompter: () =>
-        mayPrompt
-          ? (deps.selectGatePrompter ?? selectGatePrompter)(promptIo, deps.global)
-          : undefined,
+        mayPrompt ? (deps.selectGatePrompter ?? selectGatePrompter)(promptIo, global) : undefined,
       io: deps.io,
       json: deps.global.json,
     });

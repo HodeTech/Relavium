@@ -36,7 +36,7 @@ describe('the tool call line strips terminal controls from the id and from the t
       toolId: '\u001b[31mread\u001b]0;x\u0007\nfile',
       resolved: false,
     });
-    expect(line).toBe('▸ read file …');
+    expect(line).toBe('▸ read file … running');
   });
 
   it('leaves an ordinary target as it is, with the host’s arrow', () => {

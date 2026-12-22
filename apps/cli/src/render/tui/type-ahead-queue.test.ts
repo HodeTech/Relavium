@@ -6,9 +6,14 @@ import {
   restoreQueuedAttachments,
 } from './attachments.js';
 import { createChatStore } from './chat-store.js';
-import { releaseQueuedDrafts, type QueuedTurnAdmission } from './queue-host.js';
+import {
+  budgetRestorerFor,
+  queueDraft,
+  releaseQueuedDrafts,
+  type QueuedTurnAdmission,
+} from './queue-host.js';
 import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
-import { queueStripRows } from './queue-strip.js';
+import { queueStripRows as renderedQueue } from './queue-strip.js';
 import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
 import {
   beginQueuedTurn,
@@ -32,6 +37,99 @@ function add(state: QueueState, text: string): QueueState {
 }
 
 describe('type-ahead ownership', () => {
+  it.each([true, false])('restores one paused draft without later arrivals (busy %s)', (busy) => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const show = vi.fn();
+    const restore = budgetRestorerFor(store, {
+      text: 'held',
+      files: [],
+      noteEligible: true,
+      reviewerBulk: false,
+      busy: () => busy,
+      restore: show,
+      clearUnchanged: vi.fn(),
+    });
+    const finish = restore.reserve?.();
+    expect(store.getSnapshot().queue.items).toEqual([]);
+    finish?.(false);
+    restore();
+    expect(show).toHaveBeenCalledTimes(busy ? 0 : 1);
+    expect(store.getSnapshot().queue.items.map((item) => item.text)).toEqual(busy ? ['held'] : []);
+  });
+
+  it('reserves the earlier draft and its command attachment until the live budget decision', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const command = {
+      kind: 'command' as const,
+      cmd: { command: 'check', args: [] },
+      stdout: 'captured once',
+      stderr: '',
+      exitCode: 0,
+    };
+    expect(queueDraft(store, 'older', [], true)).toBe(true);
+    const restore = budgetRestorerFor(store, {
+      text: 'held',
+      files: [command],
+      noteEligible: false,
+      reviewerBulk: true,
+      busy: () => false,
+      restore: () => {
+        throw new Error('later arrivals require queue order');
+      },
+      clearUnchanged: vi.fn(),
+    });
+    const finish = restore.reserve?.();
+    const later = Array.from({ length: 6 }, (_, index) => 'later ' + String(index));
+    for (const text of later) expect(queueDraft(store, text, [], true)).toBe(true);
+    expect(queueDraft(store, 'newest', [], true)).toBe(false);
+    expect(store.getSnapshot().queue.items.map((item) => item.text)).toEqual(['older', ...later]);
+    finish?.(false);
+    restore();
+    const queue = store.getSnapshot().queue;
+    expect(queue.paused).toBe(true);
+    expect(queue.items.map((item) => item.text)).toEqual(['older', 'held', ...later]);
+    expect(queue.items[1]).toMatchObject({
+      attachments: [command],
+      noteEligible: false,
+      reviewerEligible: false,
+    });
+  });
+
+  it.each([true, false])(
+    'keeps an oversized draft in its editor through admission (%s)',
+    (admitted) => {
+      const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      const show = vi.fn();
+      const clear = vi.fn();
+      const restore = budgetRestorerFor(store, {
+        text: 'large',
+        files: [
+          {
+            kind: 'command',
+            cmd: { command: 'check', args: [] },
+            stdout: 'x'.repeat(65536),
+            stderr: '',
+            exitCode: 0,
+          },
+        ],
+        noteEligible: false,
+        reviewerBulk: false,
+        busy: () => false,
+        restore: show,
+        clearUnchanged: clear,
+      });
+      const finish = restore.reserve?.();
+      expect(show).toHaveBeenCalledTimes(1);
+      expect(queueDraft(store, 'newer', [], true)).toBe(false);
+      finish?.(admitted);
+      if (!admitted) restore();
+      expect(show).toHaveBeenCalledTimes(1);
+      expect(clear).toHaveBeenCalledTimes(admitted ? 1 : 0);
+      expect(queueDraft(store, 'newer', [], true)).toBe(true);
+      expect(store.getSnapshot().queue.items.map((item) => item.text)).toEqual(['newer']);
+    },
+  );
+
   it('holds the complete batch after an ambiguous dispatch, even after composer Esc', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const stamp = { sessionId: 'session', timestamp: '2026-12-12T00:00:00.000Z' };
@@ -404,6 +502,7 @@ describe('type-ahead ownership', () => {
         'Inspect @alpha\n\n@alpha is also an ordinary mention\n\nCompare @beta',
       );
       expect(display).not.toContain('check result');
+      expect(admit?.intentText).toBe('Inspect\n\n@alpha is also an ordinary mention\n\nCompare');
       expect(source?.fileTouches).toEqual(['/work/alpha', '/work/beta']);
       expect(admit?.noteSources).toEqual([
         { text: 'Inspect @alpha', fileMarkers: ['@alpha'] },
@@ -423,6 +522,11 @@ describe('type-ahead ownership', () => {
     expect(rows[1]).not.toContain('›');
     expect(rows[1]).not.toContain('[Ctrl+Y]');
     expect(rows.slice(2)).toEqual(['… 2 more', 'four']);
+    const actions = true;
+    expect(queueStripRows(state, 68, true, false, actions)[0]).toBe(
+      '4 waiting · auto unasked · [Ctrl+X] [q] Queue',
+    );
+    expect(queueStripRows(state, 28, true, false, actions)[0]).toBe('4 waiting · auto unasked');
     expect(queueStripRows(state, 28, true)[0]).toBe('4 waiting · auto unasked');
     expect(queueStripRows(stopAndContinueQueue(state), 30, true)[0]).toBe(
       '4 waiting · auto unasked',
@@ -444,3 +548,7 @@ describe('type-ahead ownership', () => {
       );
   });
 });
+
+function queueStripRows(...args: Parameters<typeof renderedQueue>) {
+  return renderedQueue(...args).map((row) => row.text);
+}

@@ -96,9 +96,11 @@ describe('the loading echo', () => {
       throw new Error('the Home gave the agents popup no agent to chat with');
     agents.chat({ path, listed });
     await waitFor(() => controller.getSnapshot().mode === 'loading');
-    await waitFor(() => (harness.lastFrame() ?? '').includes('Starting chat…'));
+    await waitFor(() => (harness.lastFrame() ?? '').includes('Starting chat...'));
     const lines = (harness.lastFrame() ?? '').split('\n').map((line) => line.trim());
-    expect(lines, 'the loading echo is on screen').toContain('Starting chat… · [Ctrl+C] exit');
+    expect(lines, 'the loading echo is on screen').toContain(
+      'Starting chat... | [Ctrl+C] exits Relavium',
+    );
     expect(lines, 'and nothing was typed, so nothing is echoed').not.toContain('>');
   });
 
@@ -108,7 +110,7 @@ describe('the loading echo', () => {
     for (const ch of 'hello') controller.handleKey(ch, {});
     controller.handleKey('', { return: true });
     await waitFor(() => controller.getSnapshot().mode === 'loading');
-    await waitFor(() => (harness.lastFrame() ?? '').includes('Starting chat…'));
+    await waitFor(() => (harness.lastFrame() ?? '').includes('Starting chat...'));
     expect((harness.lastFrame() ?? '').split('\n').map((line) => line.trim())).toContain('> hello');
   });
 });

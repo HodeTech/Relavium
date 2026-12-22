@@ -23,12 +23,9 @@ import { EgressWorkScope, egressWorkEntryFailure } from './egress-work.js';
  *
  * **Streaming-safe:** `connectValidated` returns a LIVE `AsyncIterable` body (it never buffers — `readBounded` is
  * a separate helper), which this wraps in a **backpressure-aware** `ReadableStream`, so an SSE completion streams
- * chunk-by-chunk. It deliberately does NOT wrap the call in `withEgressTimeout` — that would abort a long-lived
- * stream at a fixed working deadline; the caller's `AbortSignal` (the OpenAI SDK's own timeout, `boundedListModels`'s
- * 15s, `validateProviderKey`'s 10s) drives cancellation and tears the socket down on connect AND during streaming.
- * A caller signal is only composed (`AbortSignal.any`) with a very generous, no-op-in-practice ceiling
- * ({@link DEFAULT_EGRESS_CEILING_MS}) that backstops a signal-less / never-firing caller against an infinite hang —
- * it sits far above every real deadline, so it never clips normal streaming. Every escaping error is normalized to a reason-only `SafeEgressError` (never the url/IP/host/key) —
+ * chunk-by-chunk. Caller cancellation covers both connection and streaming. The route
+ * deadline, when configured, includes capacity waits, dispatch holds and the streamed body.
+ * All requests also have a 15-minute absolute ceiling. Every escaping error is normalized to a reason-only `SafeEgressError` (never the url/IP/host/key) —
  * `connectValidated`'s own throws already are, and a raw resolver/socket fault (a DNS error carries the non-secret
  * hostname) is re-wrapped here. The `Authorization` key rides the request headers to the endpoint (as the API
  * requires) but is never logged. The `EgressDeps` (DNS + connect) are injectable so the SSRF policy is
@@ -40,7 +37,10 @@ export interface FetchWorkOptions extends EgressWorkOptions {
   readonly signal?: AbortSignal;
   readonly markChatDispatched?: () => void;
   readonly assertChatDispatch?: () => void;
+  readonly dispatchHold?: (() => Promise<void> | undefined) | undefined;
   readonly protectResponseCredential?: (value: string) => void;
+  /** Notify a keyless one-shot before the first eager body pull. */
+  readonly onReceiptHeaders?: () => void;
 }
 
 export type FetchLike = (
@@ -62,7 +62,7 @@ export class ProviderRequestLimitError extends SafeEgressError {
 /** Additional authority supplied by a host after reviewing one provider route. */
 export interface ProviderFetchPolicy {
   readonly admitTarget: (url: string, method: EgressMethod) => void;
-  readonly acquire: () => () => void;
+  readonly acquire: (signal: AbortSignal) => (() => void) | Promise<() => void>;
   readonly beforeResolve: (signal: AbortSignal) => void | Promise<void>;
   readonly startConnection?: <T>(signal: AbortSignal, start: () => Promise<T>) => Promise<T>;
   readonly localEndpoint?: LocalEndpoint;
@@ -78,12 +78,19 @@ export interface ProviderFetchPolicy {
   ) => Promise<Readonly<Record<string, string>>>;
 }
 
+// Only the exact validated transport implements the third-argument
+// dispatch protocol. A replacement fetch may silently discard it.
+const validatedFetches = new WeakSet<FetchLike>();
+export function isValidatedFetch(fetch: FetchLike): boolean {
+  return validatedFetches.has(fetch);
+}
+
 /** Build the validated `fetch`. `deps` default to Node's real DNS + pinned-HTTPS connect. */
 export function createValidatedFetch(
   deps: EgressDeps = nodeEgressDeps,
   policy?: ProviderFetchPolicy,
 ): FetchLike {
-  return async (input, init, options) => {
+  const fetch: FetchLike = async (input, init, options) => {
     let work: EgressWorkScope | undefined;
     try {
       const signal = composeEgressSignal(
@@ -97,9 +104,10 @@ export function createValidatedFetch(
       const raw = admitted.retainWork(async () => {
         const req = await admitted.retainWork(() => normalizeRequest(input, init, signal, policy));
         if (policy !== undefined) {
-          const release = policy.acquire();
+          const release = await policy.acquire(signal);
           // The permit follows actual DNS, socket and response-reader work through disposal.
           void admitted.done.then(release);
+          assertNotCancelled(signal);
         }
         await policy?.beforeResolve(signal);
         assertNotCancelled(signal);
@@ -118,6 +126,17 @@ export function createValidatedFetch(
                           signal,
                           options?.protectResponseCredential,
                         );
+                  // DNS and credential preparation can outlive a pause.
+                  // Wait outside the short registry transaction. Keep the
+                  // same transport deadline and synchronous final checks.
+                  for (
+                    let hold = options?.dispatchHold?.();
+                    hold;
+                    hold = options?.dispatchHold?.()
+                  ) {
+                    await raceCancellation(hold, signal);
+                    assertNotCancelled(signal);
+                  }
                   const start = () => {
                     assertNotCancelled(signal);
                     options?.assertChatDispatch?.();
@@ -153,7 +172,7 @@ export function createValidatedFetch(
           hop.dispose();
           throw new SafeEgressError('insecure_url', 'the approved provider route may not redirect');
         }
-        return toResponse(hop, admitted, signal, policy);
+        return toResponse(hop, admitted, signal, policy, options?.onReceiptHeaders);
       });
       return await raceCancellation(raw, signal);
     } catch (err) {
@@ -169,6 +188,8 @@ export function createValidatedFetch(
       work?.seal();
     }
   };
+  validatedFetches.add(fetch);
+  return fetch;
 }
 
 interface NormalizedRequest {
@@ -223,11 +244,7 @@ async function normalizeRequest(
   return { url, method: rawMethod, headers, body, signal };
 }
 
-/** A very generous backstop deadline (NOT a working timeout). A signal-less — or a never-firing — caller would
- *  otherwise ride an unowned `AbortController` signal that never aborts, so the request could hang forever. This
- *  ceiling sits far ABOVE every real caller deadline (the OpenAI SDK's own request timeout, `boundedListModels`'s
- *  15s, `validateProviderKey`'s 10s) and above any normal streamed completion, so a real caller's (shorter) signal
- *  always wins in practice — it never clips normal long-lived streaming, it only backstops a pathological hang. */
+// A shorter route deadline remains binding for the entire request.
 const DEFAULT_EGRESS_CEILING_MS = 15 * 60_000; // 15 minutes — a backstop, not a working deadline
 
 /** Compose the caller's `AbortSignal` (if any) with the generous {@link DEFAULT_EGRESS_CEILING_MS} backstop.
@@ -287,6 +304,7 @@ function toResponse(
   work: EgressWorkScope,
   signal: AbortSignal,
   policy?: ProviderFetchPolicy,
+  onReceiptHeaders?: () => void,
 ): Response {
   // `new Response(..., { status })` throws a RangeError for a status outside [200, 599]. A hostile custom endpoint
   // can emit a `999` (or a malformed line ⇒ `statusCode ?? 0`), so guard it into the typed, reason-only failure —
@@ -312,6 +330,7 @@ function toResponse(
         : policy;
     if (bodyPolicy !== undefined && Number(headers.get('content-length')) > bodyPolicy.maxBytes)
       throw new SafeEgressError('too_large', 'the provider response exceeds the configured limit');
+    if (hop.status < 300) onReceiptHeaders?.();
     prepared = hopBodyToStream(hop, work, signal, bodyPolicy);
     return new Response(prepared.stream, { status: hop.status, headers });
   } catch (err) {

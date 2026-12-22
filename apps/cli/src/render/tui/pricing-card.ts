@@ -178,7 +178,7 @@ export function pricingCardText(offer: PricingOffer): PricingCardText {
       details: [
         `${label('model')}${target}`,
         offer.fallback === undefined
-          ? 'The catalog does not price this model, so its cost cap will not apply until you price it again.'
+          ? 'The catalog does not price this model. A USD limit can block requests.'
           : `Afterwards it falls back to the catalog: ${offer.fallback}.`,
         PRICING_CLEAR_OWNERSHIP,
       ].map((line) => clipLine(line, DETAIL_COLUMNS)),

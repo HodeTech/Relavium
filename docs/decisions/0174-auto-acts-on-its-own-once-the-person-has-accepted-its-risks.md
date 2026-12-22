@@ -382,3 +382,5 @@ exception and the reviewer's new domain.
 > narrows the planned [reuse of a live worker result](../roadmap/phases/mvp-12/recovery.md#4d--reuse-a-result-deliberately)
 > to at most Ask for the turn initiated by that message. Plan remains Plan.
 > Standing grants cannot replace the fresh decision. This does not change the current build.
+
+> Amended 2026-12-22 by [ADR-0266](0266-separate-command-isolation-from-approval.md) for operator-selected stricter command isolation.

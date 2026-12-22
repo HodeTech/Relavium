@@ -73,6 +73,10 @@ function rig() {
         timers.delete(id);
       };
     },
+    mentionReader: {
+      list: () => Promise.resolve([{ type: 'file', name: 'notes', path: 'notes' }]),
+      read: () => Promise.resolve({ content: 'x', sizeBytes: 1 }),
+    },
     slideTransitions: true,
     now: () => now,
     onExit: () => undefined,
@@ -109,8 +113,74 @@ function rig() {
   };
 }
 
+it.each(['left', 'paste', 'settling'])(
+  'keeps a dropped Enter after an earlier %s during the return to the prompt',
+  (before) => {
+    const r = rig();
+    r.press(DOWN);
+    r.advance(ONE_SLIDE_MS);
+    r.type('private');
+    r.press(ESC);
+    expect(r.state().slide).toBeDefined();
+    if (before === 'paste') r.controller.handlePaste(' note');
+    else r.press({ leftArrow: true });
+    if (before === 'settling') {
+      r.controller.bindHomeFrame(() => false);
+      r.advance(ONE_SLIDE_MS);
+    }
+    r.press({ return: true });
+    if (before === 'settling') r.shown();
+    else r.advance(ONE_SLIDE_MS);
+    r.press({ return: true });
+    expect(r.state().mode).toBe('home');
+    expect(r.state().input.text).toBe(before === 'paste' ? 'private note' : 'private');
+    r.press({ return: true, eventType: 'press' });
+    expect(r.state().mode).toBe('loading');
+  },
+);
+
+it('does not suppress a fresh edit and submit after a dropped Enter', () => {
+  const r = rig();
+  r.press(DOWN);
+  r.advance(ONE_SLIDE_MS);
+  r.type('a');
+  r.press(ESC);
+  r.type('b');
+  r.press({ return: true });
+  r.type('c');
+  r.advance(ONE_SLIDE_MS);
+  expect(r.state().input.text).toBe('abc');
+  r.press({ return: true });
+  expect(r.state().mode).toBe('loading');
+});
+
+it.each(['arrival', 'interrupt'])(
+  'rechecks the key owner as the slide drains on %s',
+  async (phase) => {
+    const r = rig();
+    r.press(DOWN);
+    r.advance(ONE_SLIDE_MS);
+    r.type('@');
+    await Promise.resolve();
+    r.press({ return: true });
+    await Promise.resolve();
+    expect(r.state().attachments).toHaveLength(1);
+    const draft = r.state().input;
+    r.press(ESC);
+    expect(r.state().slide).toBeDefined();
+    r.press(ESC);
+    r.controller.handleKey('u', { ctrl: true });
+    r.controller.handlePaste('late');
+    if (phase === 'interrupt') r.controller.handleKey('c', CTRL_C);
+    else r.advance(ONE_SLIDE_MS);
+    expect(r.controller.discard.getSnapshot() !== undefined).toBe(phase === 'arrival');
+    expect(r.state().input).toBe(draft);
+    expect(r.state().attachments).toHaveLength(1);
+  },
+);
+
 describe('`Ctrl+C` does not wait for a host whose arrival frame is not on screen', () => {
-  it('during the slide: it ends it, the keys before it are applied at once, and then it arms', () => {
+  it('during the slide: it ends it, the keys before it are applied at once, and then it reviews the draft', () => {
     const r = rig();
     r.controller.bindHomeFrame(() => false);
     r.press(DOWN);
@@ -119,7 +189,8 @@ describe('`Ctrl+C` does not wait for a host whose arrival frame is not on screen
     r.controller.handleKey('c', CTRL_C);
     expect(r.state().slide).toBeUndefined();
     expect(r.state().input.text, 'applied before the Ctrl+C, not after the bound').toBe('a');
-    expect(r.state().interruptArmed, 'the Ctrl+C itself was handled').toBe(true);
+    expect(r.controller.discard.getSnapshot()?.question).toBe('Discard this draft?');
+    expect(r.state().interruptArmed).toBe(false);
     r.advance(SLIDE_SETTLE_BOUND_MS * 2);
     expect(r.state().input.text, 'applied once').toBe('a');
   });
@@ -134,7 +205,8 @@ describe('`Ctrl+C` does not wait for a host whose arrival frame is not on screen
     expect(r.state().input.text, 'arrived, not shown: the key waits for it').toBe('');
     r.controller.handleKey('c', CTRL_C);
     expect(r.state().input.text, 'the wait was not served out').toBe('a');
-    expect(r.state().interruptArmed).toBe(true);
+    expect(r.controller.discard.getSnapshot()?.question).toBe('Discard this draft?');
+    expect(r.state().interruptArmed).toBe(false);
   });
 });
 

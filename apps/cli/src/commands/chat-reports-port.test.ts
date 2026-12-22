@@ -72,12 +72,14 @@ describe('the report port a chat driver is handed', () => {
     json: boolean,
     inspect: (seen: {
       readonly reports: ReportsPort | undefined;
+      readonly doctor: ChatDriveContext['doctor'];
       readonly sessionId: string;
       /** The driver's own `ctx.boundAgent`: the one view the port's `agent` member has to be. */
       readonly boundAgent: ChatDriveContext['boundAgent'];
     }) => void | Promise<void>,
+    locale?: string,
   ): Promise<void> {
-    const { io } = captureIo();
+    const { io } = captureIo({ TERM: 'xterm', LC_ALL: locale });
     let tick = Date.parse('2026-06-25T00:00:00.000Z');
     let id = 0;
     run += 1;
@@ -85,6 +87,7 @@ describe('the report port a chat driver is handed', () => {
       ctx.startSession();
       await inspect({
         reports: ctx.reports,
+        doctor: ctx.doctor,
         sessionId: ctx.handle.sessionId,
         boundAgent: ctx.boundAgent,
       });
@@ -92,7 +95,7 @@ describe('the report port a chat driver is handed', () => {
     };
     const global: GlobalOptions = {
       json,
-      color: false,
+      color: locale !== undefined,
       cwd,
       configPath: undefined,
       verbosity: 'normal',
@@ -121,10 +124,17 @@ describe('the report port a chat driver is handed', () => {
       // the cost port reads and releases, the catalog port reads (their behaviour is the tests below).
       expect(boundAgent).toBeDefined();
       expect(reports?.agent).toBe(boundAgent);
-      expect(Object.keys(reports?.cost ?? {}).sort()).toEqual(['read', 'release']);
+      expect(Object.keys(reports?.cost ?? {}).sort()).toEqual([
+        'authoringRequest',
+        'checkBudget',
+        'read',
+        'release',
+      ]);
       expect(typeof reports?.cost?.read).toBe('function');
       expect(typeof reports?.cost?.release).toBe('function');
-      expect(Object.keys(reports?.workflows ?? {})).toEqual(['read']);
+      expect(Object.keys(reports?.workflows ?? {}).sort()).toEqual(['read', 'sharing']);
+      expect(typeof reports?.workflows?.sharing?.review).toBe('function');
+      expect(typeof reports?.workflows?.sharing?.apply).toBe('function');
       expect(typeof reports?.workflows?.read).toBe('function');
       // `[c] copy` rides the driver's one clipboard closure (the same OSC 52 path as `/copy` and the doctor's `[c]`), and the plain glyph form follows colour.
       expect(reports?.plainGlyphs).toBe(true);
@@ -135,6 +145,8 @@ describe('the report port a chat driver is handed', () => {
       expect(reports?.help?.keys.map((key) => key.keys)).toEqual([
         'Enter',
         '↑',
+        'Ctrl+P',
+        'Ctrl+X then r',
         'Ctrl+X then q',
         'Shift+Enter / Ctrl+J',
         '↑/↓',
@@ -161,6 +173,24 @@ describe('the report port a chat driver is handed', () => {
       expect(reports?.agent?.().id).toBe('relavium-chat');
     });
   });
+
+  it.each([
+    ['C', true],
+    ['C.UTF-8', false],
+  ] as const)(
+    'copies reports and diagnostics using the display glyphs under %s with colour enabled',
+    async (locale, plain) => {
+      await drive(
+        true,
+        false,
+        ({ reports, doctor }) => {
+          expect(reports?.plainGlyphs).toBe(plain);
+          expect(doctor?.plainGlyphs).toBe(plain);
+        },
+        locale,
+      );
+    },
+  );
 
   it('a plain and a --json driver are handed none: each command prints its text there', async () => {
     await drive(false, false, ({ reports }) => {

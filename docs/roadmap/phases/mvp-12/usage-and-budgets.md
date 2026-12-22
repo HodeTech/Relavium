@@ -1,6 +1,6 @@
 # MVP-12 unit 10.4 — Show usage and set a budget without guessing a price
 
-> Planned · 2026-12-16 · [Settings](management.md) · [Chat](transcript.md#2c-fit-the-status-and-keep-the-answer-visible) · [Shell](scripting.md) · [Activity](delegation.md)
+> [Development results](results.md#integrated-chat-and-history) · Plan · 2026-12-16 · [Settings](management.md) · [Chat](transcript.md#2c-fit-the-status-and-keep-the-answer-visible) · [Shell](scripting.md) · [Activity](delegation.md)
 
 When the price is missing, answer “How much did this work use?” in tokens.
 For a remaining provider allowance direct the person to their provider.
@@ -73,7 +73,7 @@ it cannot fit. Never drop a coverage warning to make a number fit.
 |---|---|---|
 | Tokens complete, all prices unknown | **12,480 tokens · price unknown**. Offer token settings. | Dollar placeholder, percentage of cost, “Free”, forced price editor |
 | Complete applicable rates and usage | Tokens and **Est. $…**. Inspect the rate basis and tariff notice. Distinguish a confirmed zero rate from a small positive estimate below display precision. | Presenting the estimate as a final debit |
-| Some priced, some unknown | Total observed tokens with coverage. In detail show **Estimated $… for 3 of 5 calls**, plus two unpriced calls. Keep other currencies separate. | A blended total or cost shares over incomplete data |
+| Some priced, some unknown | Total observed tokens with coverage. For an aggregate that can include the token portion of a partly priced call, show **Est. $… recorded · 3 of 5 calls fully priced · price unknown for 2**. Attribute an amount to a subset only when the receipts separate it. See [ADR-0089](../../../decisions/0089-media-correctness-four-boundaries.md). Keep other currencies separate. | A blended total or cost shares over incomplete data |
 | Missing, partial or pending usage | **Usage pending**, **Known tokens · incomplete** or **Usage unavailable** as observed. Show known components, pending counts and receipt review. | Substituting zero, fabricating tokens or treating an amount held as a charge |
 | No request or confirmed zero | **No model calls** only with proof. Show an observed zero in its own unit. Identify a provider-reported charge separately even if the list price is missing. | Equating zero tokens, zero price and a free account |
 
@@ -113,9 +113,13 @@ cannot erase usage, clear a provider receipt or reset a limit.
   Never translate dollars into tokens, remove a limit on switch or replay
   a stopped request. Both limits can coexist. A changed setting only
   affects the boundaries the live configuration owner actually reloads.
-- **Requires [ADR-0233](../../../decisions/0233-check-token-budgets-against-recorded-usage.md) for changed admission.**
+- Test the [legacy financial policy](../../../reference/contracts/config-spec.md)
+  separately from reviewed deployments. Include a missing modality rate,
+  a zero USD cap, strict pricing and a non-strict warning. Token checks
+  cannot change the existing financial decision in either direction.
+- **Apply [ADR-0233](../../../decisions/0233-check-token-budgets-against-recorded-usage.md) for changed admission.**
   Exercise the branches that currently turn a failed policy read into an
-  absent cap or a missing session into zero usage. Under the proposal,
+  absent cap or a missing session into zero usage. Under the decision,
   unresolved policy or an unprovable counter under an explicit token cap
   holds the next governed turn. Distinguish unknown price from unavailable
   tokens. Preserve the draft, show **Cannot verify the token budget**,

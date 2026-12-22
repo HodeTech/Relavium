@@ -9,6 +9,17 @@ package; the LLM layer (`@relavium/llm`) and the engine (`packages/core`) are th
 highest-stakes consumers because a misclassified error there breaks the fallback chains
 and cost accounting that are product features.
 
+## Recording a CLI failure
+
+[ADR-0234](../decisions/0234-record-classified-cli-failures-without-user-content.md)
+restricts the separate, optional [diagnostic recording](../reference/cli/diagnose-mode.md).
+Classify at the existing owner. Keep original causes, typed error
+context, request data and delivery receipts there. Supply only a closed
+fact. Preserve the original failure, accounting, exit precedence and
+rendered result when observation fails. Do not count a rethrow, a
+redraw or a replay as a new attempt. A normal refusal or cancellation
+can still leave an independently uncertain effect. Preserve that fact.
+
 ## Typed errors, never strings
 
 Owned production error families inherit the minimal `RelaviumError` exported by
@@ -147,10 +158,10 @@ We distinguish the two and never leak one as the other:
   node `summarize`: missing `model`". They are phrased for the person, name the next step,
   and **never** contain secrets, raw provider payloads, stack traces, or internal file
   paths (see [security-review.md](security-review.md)).
-- **Internal** errors carry the full detail (stack, cause chain, provider `raw`) for
-  diagnosis and go to [structured logs](logging-and-observability.md), never to the
-  frontend verbatim. The mapping from internal → user-facing happens at the surface
-  boundary, once.
+- **Internal** errors can contain private stacks, causes and provider data.
+  Keep these inside the owning boundary. Map once to user-facing text at
+  the surface. [CLI failure observations](logging-and-observability.md#cli-failure-observations)
+  accept only independently constructed classified facts.
 - Errors surfaced through the run-event stream use the canonical `node:failed` and
   `run:failed` events (see the [SSE event schema](../reference/contracts/sse-event-schema.md));
   they carry a user-safe message plus an internal correlation id, not a raw exception.
@@ -197,9 +208,8 @@ We distinguish the two and never leak one as the other:
   more specific classification maps to `internal` with `retryable: false` (a tool throw is
   `tool_failed`, a sandbox throw is `sandbox_error` per its determinism split, above). The run loop
   ([ADR-0036](../decisions/0036-run-loop-substrate-event-bus-and-execution-host.md)) catches it, emits a
-  single `run:failed{internal}` rather than hanging, and stamps a secret-free `correlationId` joining
-  the user-safe message to the internal log — so an unexpected engine fault is always loud and
-  attributable, never a zombie run.
+  single `run:failed{internal}` rather than hanging, and stamps a secret-free `correlationId` for the run.
+  Report failure even when diagnosis is off. Keep that ID out of diagnostic recordings.
 
 ## Validation at boundaries
 

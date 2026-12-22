@@ -285,6 +285,7 @@ export async function waitAndShowHostedResult(
 export interface StandaloneWorkflowTarget {
   readonly slug: string;
   readonly display?: string;
+  readonly reviewedReferences?: string | null;
   readonly expectedSourceDigest?: string;
   readonly expectedArtifactIdentity?: import('../run-core/artifact-identity.js').AuthoredLaunchIdentity;
   readonly requireSandboxed?: boolean;
@@ -322,6 +323,7 @@ export async function launchStandaloneWorkflow(
   const run = async (): Promise<string> => {
     let runId: string | undefined;
     const message = await launch.open(target.slug, target.display, {
+      reviewedReferences: target.reviewedReferences,
       ...(target.expectedSourceDigest === undefined
         ? {}
         : { expectedSourceDigest: target.expectedSourceDigest }),

@@ -8,8 +8,9 @@
 > [ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md).
 
 [ADR-0240](../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md)
-supersedes ADR-0201 for the [planned MVP-12 selection work](../../roadmap/phases/mvp-12/worker-choice.md).
-The current one-off path still inherits the verified parent selection.
+supersedes ADR-0201 for [live worker selection](../../roadmap/phases/mvp-12/worker-choice.md).
+A one-off worker inherits the verified parent selection by default. An explicit
+choice binds the worker to the reviewed model and connection.
 
 ## What it is
 
@@ -50,6 +51,7 @@ not contain a `..` segment, and must not be an absolute path or a home alias.
     name: string;
     agentId: string;       // catalog id or ephemeral id
     source: 'catalog' | 'ephemeral';
+    grant?: DelegationGrant; // current host, absent on older receipts
     status: 'starting' | 'running';
     task: string;          // bounded display copy (280 chars)
     startedAt: number;     // wall-clock ms
@@ -58,9 +60,21 @@ not contain a `..` segment, and must not be an absolute path or a home alias.
 }
 ```
 
-A host refusal is a normal tool result, not a tool failure:
-`{ status: 'refused', reason: string }`. The model reads the reason and adapts; it is never invited to retry a
-call that cannot succeed.
+The [grant](../../../packages/shared/src/delegation.ts) identifies inherited,
+explicitly requested or catalog selection, current and remaining depth,
+the question relay, up to 16 granted tools and up to 64 omissions.
+Each recognized omission has one reason (`depth`, `no_relay`, `not_granted`,
+`excluded` or `not_requested`). Count unknown names without echoing them.
+The operator can compare this decision to the tools actually wired after
+startup. An accepted launch alone proves neither use nor completion.
+
+When the host refuses a chat launch or control action it returns
+`{ status: 'refused', reason: string }`. The registry marks the action
+unsuccessful (`isError: true` on the model result and `success: false`
+on the result event). The refusal does not throw or spend a tool
+correction. Use the reason to decide what to do next. A
+`delegation_status` lookup can succeed with individual refusals in
+its list.
 
 ## Status and control
 
@@ -71,16 +85,155 @@ call that cannot succeed.
 | { status: 'refused'; reason: string }
 ```
 
-`wait_ms` is bounded to 30,000 ms and the id list to `DELEGATION_STATUS_MAX_IDS`. A model read of a completed
-result marks it **consumed**: the host will not deliver the same result again as a new parent turn. An operator
+`wait_ms` is bounded to 30,000 ms and the id list to `DELEGATION_STATUS_MAX_IDS`. Cancelling
+the caller ends its wait without reading the result or stopping that worker.
+A model read of a completed result marks it **consumed**: the host will not deliver the same result again as a new parent turn. An operator
 reading it in `/activity` or the agents dock does not consume it. A live worker's snapshot carries a bounded
-`question` while it waits on an answer.
+`question` while it waits on an answer. A read of that text
+inherits the question revision as well as the assignment restriction.
+A stopped follow-up has no current model-readable answer. Its earlier
+report stays accessible by the original revision while eligible.
 
-`delegation_control({ action: 'send' | 'stop' | 'answer', id, message? })`:
+Two paged views are available in a live host without reading report text.
+Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
+
+- `view: 'contexts'` finds owned workers, their current assignment
+  revision, retention state and available report versions. The model
+  sees coarse role and topic hints from a fixed vocabulary. Activity
+  keeps the original labels and instructions. Match by identity and
+  revision. Ask for clarification when topics overlap. Finding a worker
+  does not reserve its context or consume its report.
+- `view: 'models'` with `inquiry` looks up connected models locally.
+  Specify `purpose` (worker, workflow, authoring or synthesis) and
+  `tools`. Optional filters include `inputTokens`, `effort` and `query`.
+  Set `review` to request a local operator decision. A discovery grant
+  shares model facts only. A returned opaque choice identifies one
+  reviewed connection. It cannot transfer permission across roles.
+  A change to favorites, selection time or refresh time alone leaves
+  the binding intact. Recheck connection, capability and price changes.
+  Keep the same filters when paging. If the approved set changes,
+  restart on the first page. The review can search by model or account
+  without disclosing local account names. Selecting a row for discovery
+  leaves any existing dispatch permission intact. The host can replace
+  discovery with a sending permission for the same verified facts.
+  Earlier handles remain unusable for dispatch. A mode change invalidates
+  those choices even if the original mode is later restored. Activity
+  marks them expired. If an inherited effort restriction expires,
+  review it again or explicitly withdraw it before new assignments.
+  Recheck a later restriction on queued and reviewed follow-ups.
+  Match the worker's exact provider, model and deployment. An effort
+  limit on an alternate connection applies when returning to its
+  worker, independently of any restriction on the root account.
+  A later matching restriction also applies to pre-send summaries.
+  Check the active tier again at dispatch, even for a worker that
+  inherited its connection before the restriction existed.
+
+  For each one-assignment permission, Activity identifies the worker
+  and revision, or says it is unclaimed. The local withdrawal review
+  includes other assignments relying on the same model facts. If that
+  set changes, inspect again. These identifications stay out of the
+  model-facing choices.
+
+  Nested workers see the contexts view. They cannot request a new
+  model. A nested one-off assignment inherits the immediate parent's
+  effort, including Off. An authored effort incompatible with an
+  inherited pin prevents launch. The live inspector distinguishes the
+  requested tier or its omission, the launch setting and its source,
+  and the observed tier on the latest 64 physical requests. The
+  inspector shows the count of earlier requests omitted from this
+  view. All attempts still count toward the ledger.
+
+  The model list reports distinct supported effort settings and known
+  adapter aliases. `reasoning` is `required`, `optional` or `unknown`.
+  Where a model requires a documented minimum reasoning budget, the
+  list includes `minimumReasoningTokens`. Neither an empty effort
+  list nor an omitted setting means thinking is off. Check the actual
+  endpoint, including implicit inheritance and catalog launches.
+  A custom endpoint does not inherit the official minimum by name.
+  The catalog and client settings do not verify what the provider
+  actually did. A binding or strict cost cap requires an applicable
+  verified rate. A custom native endpoint cannot
+  borrow a price from the official endpoint. Conditional schedules show
+  base rates with applicable conditions such as time multipliers. The
+  billing owner computes the charge for the actual request.
+
+  The local check for a reviewed sending account happens before the
+  permission pages and again at acceptance. Bind the receiving chat
+  account too, even for an idle review before its first model request.
+  Recheck both when sharing the list, sending and returning work.
+  The model receives neither
+  the account check nor the local account label.
+
+Sharing names and capabilities preserves an existing assignment
+permission and its effort limit. If a selected permission has expired,
+review or withdraw it in Activity before sharing the group.
+
+A task permission covers one accepted assignment per selected choice in
+the current user turn. From idle Settings the window ends after the
+next submitted user message, including a selection through Activity,
+a queued message or a file alone. A literal draft request, review or
+sample also ends the window without lending those permissions to the
+draft. The submission may itself be ineligible to launch a worker. Automatic worker delivery does not use the window. An unclaimed
+permission expires at that turn boundary.
+A one-assignment permission refuses additional work even while running.
+An answer can resolve the existing question. Only the automatic turn
+already handling that question can finish with its resolution.
+A grouped permission preserves the facts already admitted for each
+assignment even when a sibling choice is unused. A separate withdrawal
+still applies to these facts. A model-derived brief needs a worker
+permission on every contributing choice, including when it goes to the
+inherited connection. Discovery or a different purpose cannot authorize
+that transfer. Results and returned errors from a chat MCP server
+stay with the approved chat recipient, including when the server uses
+local stdio. A later range read from a session output reference and
+any further reference created for that range retain this restriction.
+A worker selection alone cannot convey that material.
+
+The grant reader rejects duplicate tool names, contradictory grants and
+a combined depth above the shared delegation limit.
+
+For a live Web or network MCP receipt the chat can continue through
+its reviewed fallback chain while the host rechecks recipient authority
+on every dispatch. Local stdio or restored receipts without those live
+proofs restrict the chat to its primary model. This never grants a worker
+or workflow access to the receipt.
+
+Web and MCP results restrict model-generated worker and workflow
+requests in the chat. On resume with conversation memory, the host
+reapplies this restriction from recorded tool calls paired with success
+or error receipts, including calls before a compaction boundary.
+An ordinary answer or summary remains chat text, and a recorded
+`ask_user` question keeps its answer. Session export can include the
+assistant's words, which may quote a result. Raw tool results remain
+transient. When the turn also uses protected worker evidence,
+[ADR-0245](../../decisions/0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md)
+still governs the combined response. Existing protected rows keep
+their restrictions because their origin cannot be separated on disk.
+
+Withdrawing one choice stops active assignments that
+depend on its facts, including a pending question. Settlement closes
+dispatch at each hop. Retire unclaimed choices at the turn boundary
+and release expired grants when the last admitted return ends.
+The reviewed return to the immediate
+parent has at most five minutes, subject to the earlier deadline,
+cancellation and explicit consumption. A chat permission can outlive a
+turn and remains revocable. A reviewed continuation of a one-task
+assignment has its own withdrawal action in Activity through that
+return. Withdrawing the new assignment cannot restore a model choice
+or recall an earlier send. Both scopes require a current owner,
+connection and operation. Opaque choices are absent from durable model context.
+
+`delegation_control` requires an `id` and an `action`. Use the observed
+`assignmentRevision` to identify the assignment. The host checks the
+live target before admitting a command.
+
+- `report` requires `reportRevision` and excludes `message`. Read a
+  particular available version without restarting the worker.
 
 - `send` queues one labelled follow-up (sender, order, delivery state). A follow-up is data; it is never approval
-  and cannot widen a grant.
-- `answer` resolves the question the worker is waiting on with the person's words. It is refused when no question
+  and cannot widen a grant. Use `deliverable: 'additional'` to keep a separate deliverable.
+  By default, request a replacement. Retain the earlier report until a usable successor exists.
+- `answer` requires the positive `questionRevision` and resolves the question the worker is waiting on with the person's words. It is refused when no question
   is pending.
 - `stop` stops the worker without spending a parent turn. A stopped worker keeps its recorded result and spend
   and is readable afterwards; it is not auto-delivered.
@@ -97,8 +250,61 @@ carry different memory and turn limits. Starting or draining
 workers must wait. Failed or actively stopped workers cannot reopen.
 A closed host releases the child. Restored Activity cannot receive a
 follow-up. A separate invocation of the same catalog definition starts
-another worker. The [MVP-12 continuity plan](../../roadmap/phases/mvp-12/agent-continuity.md)
-describes the planned discovery and dynamic workflow extensions.
+another worker. Retention is bounded. A visible report does not mean
+that the session still fits, has turns left or is permitted to send.
+Recheck these conditions when continuing. A refusal cannot silently
+start a new specialist. A catalog agent with a fallback chain cannot
+receive the earlier conversation on a follow-up. Start a new assignment
+on one verified connection. Prior findings are historical until
+rechecked against current inputs. The review shows both destinations
+for a continuation, including local connection labels. Each submitted
+assignment retains the restrictions of the model information used in
+its brief, through follow-ups and return. A reviewed handoff also depends
+on the source assignment. Temporary choice handles belong only in
+the selection field. Remove them from free text before dispatch.
+
+When the operator selects a particular assignment in Activity, offer
+only the corresponding tool for that request. After the assignment
+is taken, offer no further tools for that turn. Dispatch checks the
+exact action and destination independently. A rejected assignment
+uses the one attempt and appears as a failed action. The host also
+tells the operator it did not start. A model acknowledgement cannot
+confirm that an agent accepted the work.
+
+A catalog specialist can use a separate connection. Recheck its
+original account before automatic return, model access or reuse in a
+handoff, even if the parent account stayed the same. The first request
+uses the route's normal credential checks. Recheck each participating
+connection, including a fallback that received a request. An unused
+fallback provides no report and needs no return check. Releasing a
+conversation preserves the account check for the lifetime of its local
+report. If verification fails, the operator can still inspect the report
+locally.
+
+After a one-task return, the parent cannot discover or reopen that
+assignment. The operator can select **Continue with this agent** in
+Activity while the earlier context is still available. Review the
+revision, earlier conversation scope, both destinations and one new
+assignment. Back or clearing the draft leaves the agent closed. Only
+submitting the new instruction can authorize the same retained agent.
+The host compares the original account, model facts, effort and
+permissions again. A changed destination, lost context, spent budget
+or uncertain delivery prevents that send. The worker receives the
+submitted instruction. A model cannot substitute its own text, read
+the expired report again or use the earlier choice for another job.
+
+A catalog specialist with several routes can use eligible local read
+tools. It cannot start a nested worker or relay a question. Its earlier
+conversation does not transfer to a later assignment.
+
+The shared live history holds up to eight earlier versions per worker.
+Released worker details share the overall limit of 64 records and 4 MiB
+with those versions. An open review or pending return keeps its own
+reservation. Older eligible details can expire while the small Activity
+row and recorded charges remain visible. When a parent stops or fails,
+its completed child reports remain available in that bounded local
+history. A waiting return is dropped. A return already in flight has
+unknown delivery unless it settled before the parent closed.
 
 At most `DELEGATION_MAX_PENDING` follow-ups (8) may wait on one worker. A send while the worker is waiting on a
 question is refused: the model answers it first.
@@ -135,17 +341,22 @@ Result:
 ```
 
 - Delivery happens at the next safe boundary: after the current parent turn settles, or immediately when the
-  parent is idle. Results and questions that settle together are batched.
-- The parent transcript gets a notice (`Worker result: …`), not a user row; the durable user-role message still
-  carries the framed result for resume. A resumed transcript draws a `Worker result:`/`Worker question:` display
-  as a notice, not as a sentence the person appears to have written.
+  parent is idle. The root holds up to 32 deliveries and takes at most
+  eight frames fitting a combined 24 KiB envelope per turn. Preserve
+  the next eligible item for a later batch. Recheck ownership and expiry.
+- The live parent sees the framed payload. The transcript distinguishes
+  a worker delivery from an instruction. Store inert excerpts with
+  [typed origin](agent-session-spec.md#origin-of-delegated-messages).
+  A historical excerpt cannot reinstate a live parent or answer a question.
 - A worker that failed is delivered with its disposition and recorded error; the model must not invent a result.
   An **explicit stop** is not auto-delivered (it spends no parent turn); its recorded disposition and result stay
   readable in `/activity` and through `delegation_status`.
 - Check the result again when selecting a delivery inside the turn lock.
   A model read through `delegation_status` suppresses that exact completed
-  result, including one queued behind a user turn. A follow-up replaces
-  the earlier result. Reading the running status cannot consume the next
+  result only after the registry returns the complete matching item.
+  A cancelled, replayed, failed or truncated read cannot consume delivery.
+  This includes a result queued behind a user turn. A follow-up replaces
+  the earlier result only after a usable replacement arrives. Reading the running status cannot consume the next
   answer. The same rules apply to nested workers.
 - A one-off specialist's frame directs reuse requests to a separately reviewed
   operator-owned authoring flow. Model-driven saves are refused without a separate gate.
@@ -165,10 +376,17 @@ publishes a framed question to the **parent model**, which asks the person with 
 answer back with `delegation_control {action:'answer'}`.
 
 - The relay is framed as data; it cannot widen the child's tools.
-- The answer becomes the person's free text (`answers: [{ selected: [], other: '…' }]`) in the child's tool
-  result. The child still says any decision it relies on in its own reply.
-- A question times out after ten minutes, or resolves as skipped when the host has no relay or the chat closes.
-  A skipped question is a normal result, not an error.
+- Preserve the ordered questions, descriptions, choices and selection mode. The parent presents
+  the same card. Bind its answers to the pending worker, revision and turn. The answer action
+  includes the current positive `questionRevision`. For a single choice or a free answer,
+  provide the person's words on one line, up to 500 code points. For a card with multiple
+  questions or multiple selection, use `Return all recorded answers` after the person answers.
+  Only the host can supply those recorded values. Preserve each question's selections and free
+  text separately across nested relays. A stale card or a substituted answer cannot resolve it.
+- Even a single selection uses the private card. Typing an option label as free text preserves
+  that distinction. Skipping resolves only the live matching question. A question times out
+  after ten minutes. The child sees the existing skipped result for an unanswered question.
+  The operator's Chat flow distinguishes a skip, timeout, unavailable relay and stop.
 - A question is not approval. A governed action is still refused in a child.
 
 ## The read-only floor, child delegation and depth
@@ -179,9 +397,24 @@ answer back with `delegation_control {action:'answer'}`.
 
 Every launch intersects the allowed set with the parent's **offered** tools (not merely its declared grant). A
 catalog agent's authored tools are clamped the same way; its authored model/provider is kept. An ephemeral
-specialist inherits the parent's verified model and provider, along with the
-effective reasoning effort at launch, including an explicit `off`. Catalog
-agents keep their authored effort. A requested tool outside the allowed set
+specialist by default inherits the parent's verified model and provider, along with the
+effective reasoning effort at launch, including an explicit `off`.
+For an explicit one-off selection, pass `choice: { key, effort? }` to
+`delegate_task` with `inherit` or the reviewed key. Recheck the live
+choice and its permission for each attempt. Refuse a stale choice,
+an unsupported effort or an expired permission without substituting
+another connection. A chat effort restriction on a selected connection
+also covers new inherited assignments and follow-ups to nested workers
+on that connection. A conflicting pin blocks dispatch even when the
+child inherits a previously approved tier. A pinned effort
+applies to automatic conversation summaries. The client request alone
+cannot establish what a provider did. The operator can withdraw a
+grant during a run.
+Withdrawal cannot recall an earlier request. Catalog
+agents invoked directly by the chat keep their authored effort.
+A restored receipt without endpoint evidence cannot establish the
+reasoning requirements of a configurable connection.
+A requested tool outside the allowed set
 or the parent's grant is omitted. The launch note names omitted tools when
 they fit within 280 characters and otherwise gives their count.
 
@@ -275,7 +508,8 @@ A persistent definition must be reviewed through operator-owned authoring. A mod
 - **Prompt injection → no new authority.** The specialist's role is model-authored text and can be an injection
   surface, so it is bounded (4,000 chars) and travels as labelled data in the first user message, never in the
   child's system prompt. It cannot change the child's tools, model, fs scope, approvals or delegation. The child
-  has read-only local tools and no egress; its result is framed as untrusted data to the parent.
+  has read-only local tools. It can send the assignment and tool results to its approved model.
+  The child has no general network tool. The parent receives its result as untrusted data.
 - **No secrets.** Recognized credential-shaped text in a name, role, task, context, file reference, follow-up or
   answer is refused. Child definitions never contain a key; keys stay in the host resolver.
 - **A question is not approval.** `ask_user` relays a question and its answer; it changes no permission. A child's
@@ -288,7 +522,9 @@ A persistent definition must be reviewed through operator-owned authoring. A mod
 
 ## Viewing workers
 
-The interactive chat draws a compact one-line **work dock** whenever this chat has work. `Down` on an empty
+The [chat guide](../cli/chat-session.md) covers launch summaries and dock visibility.
+Live inspection distinguishes the tools granted at launch, those wired after construction
+and the reasons for omissions when available. `Down` on an empty
 composer opens the **work sheet** (also `/activity`): its **Agents** tab lists the delegated workers and its
 **Workflows** tab the inline runs plus the Home's saved run. `←/→` switches tabs, `↑/↓` selects, `Enter` opens
 the selected item, `[r]` refreshes and `[s]` stops a live worker, inline run or hosted leg. A worker opens its
@@ -298,6 +534,11 @@ sheet opens through a running turn as an inspection; its actions keep the turn g
 Workflows tab has no Home-owned saved run. After `chat resume`, the bounded session journal restores settled
 workers and inline runs under **Earlier in this session**: their recorded result or summary opens read-only, and
 the live chat flow, node detail and stop action are not offered for work from the previous process.
+
+The operator can inspect descendants on their own branches and stop
+a reviewed live subtree. These actions use the owner of that branch.
+The model can see and control only its own direct workers. Loading the
+journal confers no live grant. See [Activity and attachment](../cli/chat-session.md#review-and-use-a-worker-result).
 
 ## What is not in this increment
 

@@ -214,6 +214,7 @@ interface ProviderSetupPorts {
 }
 
 export interface PortableProviderPrompt {
+  readonly references?: (provider: string) => string;
   readonly flow: NativePromptFlow;
   readonly prompt: Pick<NativePromptFlow, 'select' | 'text' | 'password'>;
   readonly atStep?: (step: 1 | 2) => PortableProviderPrompt['prompt'];
@@ -1149,7 +1150,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
                 value: 'continue',
                 label:
                   source === 'environment'
-                    ? 'Review environment key'
+                    ? 'Review source'
                     : setup && source === 'keychain'
                       ? hasSavedKey
                         ? 'Continue to key options'
@@ -1185,7 +1186,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           'The key value will not be stored by Relavium.',
         ],
         options: [
-          { value: 'back', label: 'Back' },
+          { value: 'back', label: present ? 'Not now' : 'Back' },
           ...(present
             ? [{ value: 'approve', label: 'Approve environment key', guarded: true as const }]
             : []),
@@ -1194,6 +1195,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         escape: 'back',
       });
       if (!present || choice !== 'approve') {
+        if (present && choice === 'back') ui.flow.note('Key not enabled · review in /providers');
         if (choice === NATIVE_PROMPT_BACK || choice === 'back') onBack?.();
         return undefined;
       }
@@ -1366,8 +1368,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         connection,
         ports.now,
         ui.signal,
-        ports.egressWork,
-        ui.assertAdmitting,
+        { work: ports.egressWork, assertAdmitting: ui.assertAdmitting },
       );
       if (superseded) {
         const message = 'A newer account check finished. Reopen the connection to see its models.';
@@ -1814,7 +1815,13 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       async () => {
         const answer = await ui.prompt.select({
           message: `Remove ${name} and its saved keys?`,
-          details: [lifecycleEffect.removed],
+          details: [
+            `Connection · ${provider} · all routes`,
+            lifecycleEffect.removed,
+            'Environment keys and settings stay. Models may stop working.',
+            ...(ui.references ? [ui.references(provider)] : []),
+            'Connecting again requires new setup.',
+          ],
           options: [
             { value: 'cancel', label: 'Keep connection' },
             { value: 'remove', label: 'Remove connection and keys', guarded: true },
@@ -1843,7 +1850,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           ? [
               'The connection is inactive. Unlock the OS keychain and retry removal to clear the remaining keys.',
             ]
-          : ['Saved API keys cleared. You can set up the provider again from the catalog.']
+          : ['Saved keys cleared. Environment variables stay. Reconnect through a new setup.']
         : [lifecycleRepair[result.kind]],
       options: [{ value: 'done', label: 'Done' }],
       escape: 'back',
@@ -1871,7 +1878,11 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         value: 'key',
         label: entry.access === 'saved-key' ? 'Replace API key' : 'Save API key',
       };
-      const refresh = { value: 'refresh', label: 'Refresh account models' };
+      const refresh = {
+        value: 'refresh',
+        label: 'Refresh account models',
+        hint: 'List models · no model test',
+      };
       const use = [
         refresh,
         { value: 'account_usage', label: 'Account usage' },
@@ -2371,7 +2382,14 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           async () => {
             const confirmation = await ui.prompt.select({
               message: connection.displayName,
-              details: [lifecycleEffect[target]],
+              details: [
+                `Connection · ${provider} · all routes`,
+                lifecycleEffect[target],
+                ...(ui.references ? [ui.references(provider)] : []),
+                ...(target === 'disabled'
+                  ? ['Defaults stay. Re-enable to use this connection again.']
+                  : []),
+              ],
               options: [
                 { value: 'cancel', label: 'Cancel' },
                 { value: 'confirm', label: 'Confirm change', guarded: true },
@@ -2501,10 +2519,18 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       while (!ui.signal.aborted) {
         const selected = await ui.prompt.select({
           message: 'Other connection options',
+          details: [
+            'Signed catalog · /settings catalog · Check for updates',
+            'Manual setup updates keep local prices. Verify, import or pin there.',
+          ],
           options: [
             { value: ADD_CUSTOM_PROVIDER, label: 'Use a custom HTTPS address' },
             { value: IMPORT_PROVIDER, label: 'Import a provider definition', hint: 'TOML or YAML' },
-            { value: REFRESH_CATALOG_DIRECTORY, label: 'Refresh the public catalog' },
+            {
+              value: REFRESH_CATALOG_DIRECTORY,
+              label: 'Refresh the public catalog',
+              hint: 'Directory only',
+            },
           ],
           ...(previous === undefined ? {} : { initialValue: previous }),
           escape: 'back',

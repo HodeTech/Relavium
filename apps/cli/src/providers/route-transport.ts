@@ -31,6 +31,7 @@ interface RouteTransportLimits {
 interface ProviderRouteTransport {
   readonly route: ProviderRouteCoordinates;
   readonly operations: readonly RouteOperation[];
+  readonly waitForCapacity?: boolean;
   /** An independently reviewed exact address set for an HTTPS intranet route. */
   readonly intranetAddresses?: readonly string[];
   readonly limits?: RouteTransportLimits;
@@ -85,16 +86,83 @@ export class ProviderRouteDiagnosticsError extends SafeEgressError {
   }
 }
 
-function routeCapacity(key: string, maximum: number): () => () => void {
+// Advisory only. The transport acquires a permit again at each physical request.
+export function hasRouteCapacity(
+  provider: string,
+  route: string,
+  maximum: number | undefined,
+): boolean {
+  return (
+    (activeRoutes.get(JSON.stringify([provider, route])) ?? 0) <
+    withinLimit(MAX_ROUTE_CONCURRENCY, maximum)
+  );
+}
+
+// Optional naming must leave room for a foreground review or turn.
+// The final check runs after this attempt has acquired its own slot.
+export function titleCapacity(
+  provider: string,
+  route: string,
+  maximum: number | undefined,
+  acquired = false,
+) {
+  const active = activeRoutes.get(JSON.stringify([provider, route])) ?? 0;
+  return active + (acquired ? 0 : 1) < withinLimit(MAX_ROUTE_CONCURRENCY, maximum);
+}
+
+// Only governed generation may wait. No DNS, credentials or dispatch while
+// queued. The same request deadline and admission checks still apply on wake.
+interface WaitingRequest {
+  readonly maximum: number;
+  readonly admit: (release: () => void) => void;
+}
+const waitingRoutes = new Map<string, WaitingRequest[]>();
+const MAX_WAITING = 16;
+
+function permit(key: string): () => void {
+  activeRoutes.set(key, (activeRoutes.get(key) ?? 0) + 1);
   return () => {
-    const active = activeRoutes.get(key) ?? 0;
-    if (active >= maximum) throw new ProviderRouteCapacityError();
-    activeRoutes.set(key, active + 1);
-    return () => {
-      const remaining = (activeRoutes.get(key) ?? 1) - 1;
-      if (remaining === 0) activeRoutes.delete(key);
-      else activeRoutes.set(key, remaining);
-    };
+    const remaining = (activeRoutes.get(key) ?? 1) - 1;
+    if (remaining === 0) activeRoutes.delete(key);
+    else activeRoutes.set(key, remaining);
+    drainRoute(key);
+  };
+}
+
+function drainRoute(key: string) {
+  const queue = waitingRoutes.get(key);
+  if (!queue) return;
+  while (queue[0] && (activeRoutes.get(key) ?? 0) < queue[0].maximum) {
+    queue.shift()?.admit(permit(key));
+  }
+  if (!queue.length) waitingRoutes.delete(key);
+}
+
+function routeCapacity(key: string, maximum: number, wait = false) {
+  return (signal: AbortSignal) => {
+    const queue = waitingRoutes.get(key) ?? [];
+    if (!queue.length && (activeRoutes.get(key) ?? 0) < maximum) return permit(key);
+    if (!wait || queue.length >= MAX_WAITING) throw new ProviderRouteCapacityError();
+    return new Promise<() => void>((resolve, reject) => {
+      const cancel = () => {
+        const index = queue.indexOf(entry);
+        if (index < 0) return;
+        queue.splice(index, 1);
+        reject(new SafeEgressError('network', 'egress request cancelled'));
+        drainRoute(key);
+      };
+      const entry: WaitingRequest = {
+        maximum,
+        admit(release) {
+          signal.removeEventListener('abort', cancel);
+          resolve(release);
+        },
+      };
+      queue.push(entry);
+      waitingRoutes.set(key, queue);
+      if (signal.aborted) cancel();
+      else signal.addEventListener('abort', cancel, { once: true });
+    });
   };
 }
 
@@ -194,6 +262,7 @@ export function createProviderRouteTransport(
     acquire: routeCapacity(
       JSON.stringify([route.provider, route.route]),
       withinLimit(MAX_ROUTE_CONCURRENCY, input.limits?.maxConcurrency),
+      input.waitForCapacity,
     ),
     beforeResolve: (signal) => {
       // Native diagnostics can emit received bytes before the provider output guard runs.

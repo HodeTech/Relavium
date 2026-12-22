@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, fstatSync, lstatSync, realpathSync, type BigIntStats } from 'node:fs';
-import { lstat, mkdtemp, open, readFile, realpath, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -90,6 +90,7 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
     expect(owner.mode & 0o777n).toBe(0o700n);
     const mount = join(root, 'mounted');
     const image = join(root, 'cohort.sparseimage');
+    let publicationHome: string | undefined;
     let custodyVerified = true;
     const imageHandle = await open(
       image,
@@ -137,6 +138,7 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
         );
 
         const home = await mkdtemp(join(root, 'publication-home-'));
+        publicationHome = home;
         const manifest = recipeSchema.parse(
           JSON.parse(await readFile(join(root, 'cohort-recipe.json'), 'utf8')),
         );
@@ -513,7 +515,11 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
         await mountHandle.close();
       }
     } finally {
-      await imageHandle.close();
+      try {
+        await imageHandle.close();
+      } finally {
+        if (publicationHome) await rm(publicationHome, { recursive: true, force: true });
+      }
     }
     if (!custodyVerified) throw new Error('Managed fixture command custody was not verified.');
     await writeFile(join(root, 'worker-released'), 'released\n', { mode: 0o600, flag: 'wx' });

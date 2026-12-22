@@ -1,6 +1,6 @@
 # Desktop Routes & Screens
 
-> Last updated: 2026-06-03
+> Last updated: 2026-12-20
 
 - **Status**: Reference
 - **Surface**: Desktop (Tauri v2 + Vite + React 19 + TanStack Router)
@@ -97,4 +97,4 @@ The boundary is **agent capabilities (in scope) vs. an IDE shell (out of scope)*
 
 ## Phase 2 note
 
-> The web portal (`apps/portal`) is a separate Phase-2 SPA with its own route set (control-plane pages: usage, quota, runs, gates, team, audit). It is **not** where workflows are designed or run. See [../portal/api-reference.md](../portal/api-reference.md) and [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md).
+> The planned web portal has its own control-plane routes for usage, quota, runs, gates, team and audit. Design and run workflows in the client. The [Phase 6 ownership review](../../roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review) covers the proposed service boundary. See [../portal/api-reference.md](../portal/api-reference.md) and [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md).

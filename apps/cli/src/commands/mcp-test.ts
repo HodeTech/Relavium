@@ -1,3 +1,5 @@
+import { classified, incident } from '../diagnostics/source.js';
+import { shellProgress } from '../process/terminal-display.js';
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 
 import { createConsentGate } from '../engine/mcp-consent-gate.js';
@@ -56,12 +58,14 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
     const name = input.positionals[0];
     const allowed = input.options['allowMcpStdio'];
     const allowedDigests: readonly string[] = Array.isArray(allowed) ? allowed : [];
-    if (allowedDigests.some((value) => !isMcpConsentDigest(value)))
+    if (allowedDigests.some((value) => !isMcpConsentDigest(value))) {
+      incident('invocation_refused');
       return report(
         { status: 'refused', reason: 'invalid_stdio_digest' },
         'Use an exact stdio consent digest from a connection review.',
         EXIT_CODES.invalidInvocation,
       );
+    }
     const context = {
       home,
       cwd: global.cwd,
@@ -153,6 +157,7 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
               }),
         }),
       );
+      const progress = shellProgress(io, global);
       const result = await testMcpConnection(
         entry,
         {
@@ -187,6 +192,7 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
               (spawn === undefined || fingerprint(spawn) !== fingerprint(program.spawn))
             )
               throw new McpTestConsentRefused();
+            progress(entry.registration.transport === 'stdio' ? 'local' : 'network');
             return approvals;
           },
           ...(program === undefined
@@ -223,6 +229,13 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
         program,
         context,
         binding?.bindingVersion,
+        {
+          key: cacheKey,
+          startedAt,
+          onCleanupUnconfirmed(warning) {
+            if (!global.json) io.writeErr(warning + '\n');
+          },
+        },
       );
       return report(
         {
@@ -243,7 +256,8 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
           'MCP connection test cancelled.',
           EXIT_CODES.success,
         );
-      if (error instanceof McpAuthorityDatabaseError || isOwnedStorageFailure(error))
+      if (error instanceof McpAuthorityDatabaseError || isOwnedStorageFailure(error)) {
+        classified('storage_failed', error);
         return report(
           {
             status: 'failed',
@@ -253,6 +267,7 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
           'MCP credential custody is unavailable. Check the local keychain and operator state.',
           EXIT_CODES.workflowFailed,
         );
+      }
       if (error instanceof McpTestConsentRefused)
         return report(
           {
@@ -263,7 +278,8 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
           'Review the stdio program or supply its exact consent digest before testing.',
           EXIT_CODES.invalidInvocation,
         );
-      if (error instanceof StdioResolutionError)
+      if (error instanceof StdioResolutionError) {
+        classified('mcp_failed', error);
         return report(
           {
             status: 'refused',
@@ -273,7 +289,9 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
           'Review the local MCP executable and working directory.',
           EXIT_CODES.invalidInvocation,
         );
+      }
       if (!(error instanceof CliError)) throw error;
+      classified('mcp_failed', error);
       return report(
         { status: 'failed', reason: 'connection_refused', transport: entry.registration.transport },
         'MCP connection could not complete. Review the server and its consent.',

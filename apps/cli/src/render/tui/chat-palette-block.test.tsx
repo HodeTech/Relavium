@@ -30,7 +30,7 @@ const variant = (renderer: 'alt' | 'inline', cols: number, rows: number): Varian
   size: { cols, rows },
 });
 
-const LEGEND = '↑/↓ select · Enter run · Esc close';
+const LEGEND = 'Up/Down select | Enter run | Esc close';
 
 /**
  * The block stands in the content column of the grid (unit 9): every row of it begins `margin` columns from the left edge (6 at 80 columns, 8 from
@@ -107,7 +107,7 @@ describe.each(HOSTS)('the palette over a chat, in the %s host', (host) => {
         expect(frame, shown).toHaveLength(rows - 1);
         expect(frame.includes(indent(cols, '/')), 'no line of the query by itself').toBe(false);
         expect(
-          frame.some((row) => / · \d+ turns? · /u.test(row)),
+          frame.some((row) => / \| \d+ turns? \| /u.test(row)),
           'no status line while it is open',
         ).toBe(false);
         expect(
@@ -182,9 +182,11 @@ describe.each(HOSTS)('the palette over a chat, in the %s host', (host) => {
       });
       await m.settle();
       const frame = m.frame();
-      expect(frame.at(-1)).toMatch(at(80, '\\[/\\] commands · Shift\\+Tab mode · \\[Ctrl\\+C\\] '));
+      expect(frame.at(-1)).toMatch(
+        at(80, '\\[/\\] commands \\| Shift\\+Tab mode \\| \\[Ctrl\\+C\\] '),
+      );
       expect(
-        frame.some((row) => /ask mode · /u.test(row)),
+        frame.some((row) => /ask mode \| /u.test(row)),
         'the status line is back',
       ).toBe(true);
       expect(frame.some((row) => at(80, '> reply to continue').test(row))).toBe(true);

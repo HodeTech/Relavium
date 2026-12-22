@@ -117,7 +117,7 @@ async function typeKeys(m: HomeMount, line: string): Promise<void> {
 
 /** The legend row of each step of the bare Home's `/models`: its second step sets the default (there is no live chat, so no `Apply to`). */
 const HOME_MODELS_LEGEND_ROW: Readonly<Record<ModelsState, string | readonly string[]>> = {
-  list: '↑/↓ select · Enter next · Esc close',
+  list: '↑/↓ select · Enter review · Esc close',
   // A guarded form (the provider changes): its `Enter` waits (`(wait)`, dim) for the lockout after the `Enter` that reached it.
   form: [
     '←/→ effort · Enter set default (wait) · [Ctrl+C] close · Esc back',
@@ -134,8 +134,19 @@ function homeModelsSurface(state: ModelsState, title: string): HomeSurface {
     exitKey: 'Esc',
     landmark: MODELS_LANDMARKS[state],
     legendRow: HOME_MODELS_LEGEND_ROW[state],
+    plain:
+      state === 'form'
+        ? (columns) => ({
+            legendRow: [
+              columns < 86
+                ? 'Enter set default (wait) | [Ctrl+C] close | Esc back'
+                : 'Left/Right effort | Enter set default (wait) | [Ctrl+C] close | Esc back',
+              'Left/Right effort | Enter set default | [Ctrl+C] close | Esc back',
+            ],
+          })
+        : undefined,
     ...(state === 'list' ? { selectedRow: MODELS_SELECTED_ROW } : {}),
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: modelsPopupBox,
     setup: { deps: { models: homeModelsPort } },
     notes:
@@ -157,7 +168,7 @@ function homeDoctorSurface(state: DoctorState, title: string): HomeSurface {
     landmark: DOCTOR_LANDMARKS[state],
     ...(DOCTOR_LEGEND_ROW[state] === undefined ? {} : { legendRow: DOCTOR_LEGEND_ROW[state] }),
     ...(state === 'checks' ? { selectedRow: 'OS keychain' } : {}),
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: doctorPopupBox,
     setup: () => ({ doctor: doctorPortFor('home', DOCTOR_FIXTURE[state]) }),
     notes:
@@ -259,7 +270,7 @@ function homeNativePopupSurface(kind: NativePopupKind): HomeSurface {
     landmark: NATIVE_POPUP_LANDMARK[kind],
     ...(selected === undefined ? {} : { selectedRow: selected }),
     legendRow: NATIVE_POPUP_LEGEND_ROW[kind],
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: nativePopupBox(kind, 'home'),
     setup: NATIVE,
     notes:
@@ -280,7 +291,7 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     landmark: TEST_POPUP_TITLE,
     selectedRow: 'alpha check',
     legendRow: TEST_POPUP_LEGEND_ROW,
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: testPopupBox('home'),
     notes:
       'the body behind the popup: the empty, keyed landing (the banner, the wordmark, the hints, and the prompt with its cursor)',
@@ -297,7 +308,7 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     exitKey: 'Esc',
     landmark: TEST_POPUP_TITLE,
     selectedRow: 'alpha check',
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: testPopupBox('home'),
     setup: () => ({ snapshot: POPULATED_SNAPSHOT }),
     notes:
@@ -316,7 +327,7 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     exitKey: 'Esc',
     landmark: TEST_POPUP_TITLE,
     selectedRow: 'alpha check',
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: testPopupBox('home'),
     setup: () => ({ snapshot: POPULATED_SNAPSHOT }),
     notes:
@@ -338,8 +349,8 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     host: 'home',
     id: 'home.empty-keyed',
     title: 'The empty Home with a provider key',
-    exitKey: 'Ctrl+C',
-    landmark: 'Start as an agent',
+    exitKey: 'Ctrl+D',
+    landmark: 'Chat with an agent',
     open: async () => {},
   },
   {
@@ -347,7 +358,7 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     id: 'home.empty-title',
     // `show_banner = false` applies to page 1 of the Home in every state (empty or populated); this surface shows it with nothing to continue
     title: 'Page 1 of the Home with `show_banner = false`: the one-line title instead of the block',
-    exitKey: 'Ctrl+C',
+    exitKey: 'Ctrl+D',
     landmark: 'R  E  L  A  V  I  U  M',
     setup: { props: { showBanner: false } },
     open: async () => {},
@@ -356,8 +367,8 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     host: 'home',
     id: 'home.empty-keyless',
     title: 'The empty Home with no provider key (first run)',
-    exitKey: 'Ctrl+C',
-    landmark: 'No provider key yet',
+    exitKey: 'Ctrl+D',
+    landmark: 'No provider connected',
     setup: { keyless: true },
     open: async () => {},
   },
@@ -381,6 +392,7 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     exitKey: 'Esc',
     landmark: 'Esc start page',
     selectedRow: 'Conversation 1 · chat',
+    plain: () => ({ selectedRow: 'Conversation 1 | chat' }),
     setup: () => ({ snapshot: POPULATED_SNAPSHOT }),
     open: async (m) => {
       await m.until(() => m.homePainted());
@@ -401,6 +413,7 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     // inverse with colour; bold + inverse without), which the matrix's inverse check would refuse in the colour cells. Its look is pinned
     // with colour on and off by `home-work-selection.test.tsx`; the landmark is the row's own words.
     landmark: 'ship-it · approval',
+    plain: () => ({ landmark: 'ship-it | approval' }),
     setup: () => parkedRunSetup(APPROVAL_RUN, 'approval'),
     open: async (m) => {
       await m.until(() => m.homePainted());
@@ -434,6 +447,7 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     title: 'The / palette on the work page: above the docked prompt, as a chat’s',
     exitKey: 'Esc',
     landmark: 'select · Enter run',
+    plain: () => ({ landmark: 'select | Enter run' }),
     legendRow: PALETTE_LEGEND_ROW,
     selectedRow: '/resume',
     setup: () => ({ snapshot: POPULATED_SNAPSHOT }),
@@ -496,6 +510,7 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     title: 'The / palette on the landing',
     exitKey: 'Esc',
     landmark: 'select · Enter run',
+    plain: () => ({ landmark: 'select | Enter run' }),
     legendRow: PALETTE_LEGEND_ROW,
     selectedRow: '/run  ',
     open: async (m) => {
@@ -508,7 +523,7 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     id: 'home.notice',
     // `/doctor` is a popup now (ADR-0148 §8) and writes no notice; a command that answers in a line still does.
     title: 'A command’s one-line answer as the Home’s notice (`/clear` with no conversation)',
-    exitKey: 'Ctrl+C',
+    exitKey: 'Ctrl+D',
     landmark: 'no conversation to clear',
     open: async (m) => {
       await typeCommand(m, '/clear');
@@ -541,6 +556,15 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     title: 'The History tab (finished runs, every directory: `[a] here`)',
     exitKey: 'Esc',
     landmark: 'ship-it',
+    plain: (columns) => {
+      // The two-cell margin leaves room for the filter at 91 columns, then the chord at 102.
+      const filter = columns < 91 ? '' : '[f] filter | ';
+      const chord = columns >= 102 || (columns >= 89 && columns < 91) ? ' / [Ctrl+C]' : '';
+      return {
+        legendRow: `Tab next | Up/Down move | Enter open | [p] pin | [a] here | ${filter}Esc${chord} back to Home`,
+      };
+    },
+
     // `[f] filter` is named where the legend fits it (100 columns) and is the first key to go at 80 (review round 1, D-2); the way out names where it
     // goes, with the chord where it fits.
     legendRow: [
@@ -561,6 +585,7 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
       'The History tab at its first scope (this directory: none of the fixture’s runs is here), `[a] all`',
     exitKey: 'Esc',
     landmark: 'No finished run in this project yet.',
+    plain: () => ({ legendRow: 'Tab next | [a] all | [f] filter | Esc / [Ctrl+C] back to Home' }),
     legendRow: [
       '←/→ tab · [a] all · Esc back to Home',
       '←/→ tab · [a] all · [f] filter · Esc / [Ctrl+C] back to Home',
@@ -651,6 +676,7 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     exitKey: 'Esc',
     landmark: 'Ship the release?',
     selectedRow: 'g1 · approval',
+    plain: () => ({ selectedRow: 'g1 | approval' }),
     setup: () => parkedRunSetup(TWO_GATES_RUN, 'approval'),
     open: async (m) => {
       await m.until(() => m.homePainted());

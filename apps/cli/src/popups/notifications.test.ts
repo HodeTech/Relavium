@@ -43,6 +43,42 @@ function clock() {
 const text = (channel: ReturnType<typeof createNotificationChannel>): string | undefined =>
   channel.getSnapshot().current?.text;
 
+describe('inline notices', () => {
+  it('keeps the notice until a deliberate interaction with the same one', () => {
+    const time = clock();
+    const channel = createNotificationChannel({ inline: true, schedule: time.schedule });
+    channel.notify('first');
+    const first = channel.getSnapshot().current;
+    channel.notify('second');
+    time.advance(60_000);
+    expect(time.pending()).toBe(0);
+    expect(text(channel)).toBe('first');
+    channel.advance(first);
+    channel.advance(first);
+    expect(text(channel)).toBe('second');
+    channel.advance(channel.getSnapshot().current);
+    expect(text(channel)).toBeUndefined();
+  });
+  it.each([false, true])('a warning outranks a copy acknowledgement, inline %s', (inline) => {
+    const time = clock();
+    const channel = createNotificationChannel({ inline, schedule: time.schedule });
+    const source = {};
+    channel.notifyFromPopup('sent', source, 'success');
+    channel.notifyFromPopup('access changed', source);
+    expect(text(channel)).toBe('access changed');
+    const shown = channel.getSnapshot().current;
+    channel.advance(shown);
+    expect(text(channel)).toBe('access changed');
+    channel.seen('access changed');
+    channel.notifyFromPopup('copied again', source, 'success');
+    expect(text(channel)).toBe('access changed');
+    channel.advance(shown);
+    if (!inline) time.advance(NOTIFICATION_MS);
+    expect(text(channel)).toBe('copied again');
+    channel.dispose();
+  });
+});
+
 describe('one at a time, in order, for its few seconds', () => {
   it('shows the first at once, the next when it expires, and nothing after the last', () => {
     const time = clock();

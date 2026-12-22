@@ -4,6 +4,8 @@
 - **Date**: 2026-06-03
 - **Related**: [0012-managed-inference-dual-mode.md](0012-managed-inference-dual-mode.md), [0013-managed-key-vault-and-pools.md](0013-managed-key-vault-and-pools.md), [0014-managed-metering-quota-and-billing.md](0014-managed-metering-quota-and-billing.md), [0006-os-keychain-for-api-keys.md](0006-os-keychain-for-api-keys.md), [0008-local-first-phase-1-cloud-phase-2.md](0008-local-first-phase-1-cloud-phase-2.md), [../analysis/managed-inference-business-model-2026-06-03.md](../analysis/managed-inference-business-model-2026-06-03.md), [../tech-stack.md](../tech-stack.md)
 
+> Amended 2026-12-19 by [ADR-0252](0252-allow-isolated-managed-development.md) for isolated Phase 5 development only. The prerequisites for real integration and release remain in force.
+
 ## Context
 
 Relavium's privacy story is built on local-first: in BYOK-local mode no data and no keys leave the user's machine ([ADR-0008](0008-local-first-phase-1-cloud-phase-2.md), [ADR-0006](0006-os-keychain-for-api-keys.md)), and transcripts are never persisted off-device. Managed mode ([ADR-0012](0012-managed-inference-dual-mode.md)) changes the data path: prompts and completions now **transit Relavium's gateway** on their way to the provider, and the moment Relavium both bills and sits in the data path an entire compliance surface appears that does not exist for BYOK at all. The [business-model analysis](../analysis/managed-inference-business-model-2026-06-03.md) flags the casualty directly: of the UVP proof points, the one at risk is "zero data leaves the machine" — privacy must be reframed from a single headline into a **first-class, mode-scoped guarantee** kept permanently non-degraded for BYOK.

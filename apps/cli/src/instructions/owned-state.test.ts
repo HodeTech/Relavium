@@ -1,6 +1,7 @@
 import {
   existsSync,
   fstatSync,
+  unlinkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -18,8 +19,10 @@ import { createInstructionSession } from '../chat/instruction-session.js';
 import { createChatRequestContext } from '../chat/request-context-port.js';
 import { resolveConfig } from '../config/resolve.js';
 import { resolveWorkRoot } from '../config/work-root.js';
+import { withdrawalNotice } from '../popups/context-popup.js';
 import { createContextPort } from '../popups/context-port.js';
 import { discoverInstructions } from './discover.js';
+import { prepareInstructionInit } from './init.js';
 import { InstructionLedger } from './ledger.js';
 import { instructionsOptionFor } from './options.js';
 
@@ -106,7 +109,23 @@ describe.skipIf(process.platform === 'win32')('POSIX instruction publication bar
     expect(baselineParentFlushed).toBe(true);
   });
 
-  it('keeps withdrawal retryable until the visible tombstones have passed the file flush', async () => {
+  it('leaves the /init outcome uncertain if approval was appended before a failed flush', () => {
+    unlinkSync(join(cwd, 'AGENTS.md'));
+    mkdirSync(join(cwd, '.git'));
+    const records = join(state, 'instruction-consent.ndjson');
+    const offer = prepareInstructionInit(cwd, home);
+    beforeSync.mockImplementation((fd) => {
+      if (existsSync(records) && descriptorIs(fd, records))
+        throw new Error('Fixture ledger flush failed');
+    });
+    expect(offer?.publish(() => {})).toBe('unconfirmed');
+    expect(new InstructionLedger(home).read()).toMatchObject({
+      kind: 'ready',
+      state: { withdrawableCount: 1 },
+    });
+  });
+
+  it.each(['stale', 'sync failure'])('keeps withdrawal retryable after a %s', async (mode) => {
     const ledger = new InstructionLedger(home);
     const item = source();
     expect(ledger.approve([item], 'sheet')).toBe('saved');
@@ -125,21 +144,34 @@ describe.skipIf(process.platform === 'win32')('POSIX instruction publication bar
     });
     const report = createContextPort(session);
     if (report === undefined) throw new Error('Missing context report');
-    const held = (await report.read()).rows[0]?.entry.source;
+    const reviewed = (await report.read()).rows[0];
+    const held = reviewed?.entry.source;
     if (held?.kind !== 'source') throw new Error('Missing held source');
+    if (mode === 'stale') {
+      expect(ledger.approve([item], 'sheet')).toBe('saved');
+      const outcome = report.withdraw(held, reviewed?.withdrawalIds ?? []);
+      expect(outcome).toBe('stale');
+      expect(withdrawalNotice(outcome)).toContain('Review the source again');
+      const refreshed = (await report.read()).rows[0];
+      expect(refreshed?.withdrawalPending).toBeUndefined();
+      expect(refreshed?.withdrawalIds).toHaveLength(2);
+      expect(report.withdraw(held, refreshed?.withdrawalIds ?? [])).toBe(true);
+      expect(session.facts().instructions.sources).toBe(0);
+      return;
+    }
     const records = join(state, 'instruction-consent.ndjson');
     beforeSync.mockImplementation((fd) => {
       if (descriptorIs(fd, records)) throw new Error('Fixture ledger flush failed');
     });
-    expect(report.withdraw(held)).toBe(false);
+    expect(report.withdraw(held, reviewed?.withdrawalIds ?? [])).toBe(false);
     expect(ledger.read()).toMatchObject({ kind: 'ready', state: { withdrawableCount: 0 } });
     expect((await report.read()).rows[0]).toMatchObject({
       withdrawalPending: true,
       mayWithdraw: true,
     });
-    expect(report.withdraw(held)).toBe(false);
+    expect(report.withdraw(held, [])).toBe(false);
     beforeSync.mockReset();
-    expect(report.withdraw(held)).toBe(true);
+    expect(report.withdraw(held, [])).toBe(true);
     expect((await report.read()).rows[0]).toMatchObject({
       mayWithdraw: false,
       entry: { status: 'skipped', reason: 'revoked' },

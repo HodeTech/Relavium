@@ -562,8 +562,8 @@ describe('buildNodeDetailModel', () => {
     expect(
       model.attempts.map((attempt) => [attempt.attempt, attempt.status, attempt.cost.text]),
     ).toEqual([
-      [1, 'failed', '$0.0300'],
-      [2, 'completed', '$0.0400'],
+      [1, 'failed', 'Est. $0.0300'],
+      [2, 'completed', 'Est. $0.0400'],
     ]);
     expect(model.attempts[0]?.cost).toMatchObject({ source: 'attempts', microcents: 3_000_000 });
     expect(model.attempts[1]?.cost).toMatchObject({ source: 'attempts', microcents: 4_000_000 });
@@ -587,7 +587,11 @@ describe('buildNodeDetailModel', () => {
       unpricedCalls: 0,
       text: NOT_RECORDED,
     });
-    expect(model.cost).toMatchObject({ source: 'boundary', approximate: true, text: '~$0.0500' });
+    expect(model.cost).toMatchObject({
+      source: 'boundary',
+      approximate: true,
+      text: 'Est. $0.0500',
+    });
   });
 
   it('lists the models the node actually ran on, distinct, in first-use order, sanitized', () => {
@@ -792,6 +796,94 @@ describe('buildNodeDetailModel', () => {
     expect(model.attempts[0]?.tokens).toEqual(model.tokens);
   });
 
+  it('qualifies a saved prefix only where the next invocation is still pending', () => {
+    const first = {
+      nodeId: 'x',
+      model: 'model-a',
+      invocation: { producerId: 'owner', ordinal: 1, dispatchId: 'd', round: 0, chainAttempt: 1 },
+    };
+    const second = { ...first, invocation: { ...first.invocation, ordinal: 2, round: 1 } };
+    const call = settled(3, 'x', 3, { inputTokens: 5, outputTokens: 3 });
+    if (call.type !== 'cost:attempt_settled') throw new Error('expected settlement');
+    const events = [
+      coverageStarted(0),
+      started(1, 'x', 1),
+      { type: 'cost:usage_pending', ...base(2), ...first },
+      { ...call, ...first },
+      { type: 'cost:usage_pending', ...base(4), ...second },
+    ] satisfies RunEvent[];
+    const detail = stepDetail({ status: 'running', attemptNumber: 1 });
+    const current = buildNodeDetailModel({ detail, attempts: [], events });
+    expect(current.tokens.text).toBe('8 known tokens · incomplete · settled · ↑5 ↓3');
+    expect(current.attempts[0]?.tokens.text).toBe(current.tokens.text);
+    const retry = buildNodeDetailModel({
+      detail: stepDetail({ status: 'running', attemptNumber: 2 }),
+      attempts: [
+        stepSummary({ attemptNumber: 1, status: 'failed' }),
+        stepSummary({ attemptNumber: 2, status: 'running' }),
+      ],
+      events: [
+        ...events.slice(0, 4),
+        retrying(4, 'x', 1),
+        started(5, 'x', 2),
+        { type: 'cost:usage_pending', ...base(6), ...second },
+      ],
+    });
+    expect(retry.attempts.map((row) => row.tokens.text)).toEqual(['↑5 ↓3', 'Usage pending']);
+  });
+
+  it('keeps provisional usage with its own node and retry, excluding reasoning already in output', () => {
+    const first = {
+      nodeId: 'x',
+      model: 'model-a',
+      invocation: { producerId: 'owner', ordinal: 1, dispatchId: 'd', round: 0, chainAttempt: 1 },
+    };
+    const input = {
+      detail: stepDetail({ attemptNumber: 2 }),
+      attempts: [
+        stepSummary({ attemptNumber: 1, status: 'failed' }),
+        stepSummary({ attemptNumber: 2 }),
+      ],
+      events: [
+        coverageStarted(0),
+        started(1, 'x', 1),
+        { type: 'cost:usage_pending', ...base(2), ...first },
+        {
+          type: 'cost:usage_disposition',
+          ...base(3),
+          ...first,
+          receiptPending: true,
+          disposition: {
+            kind: 'incomplete',
+            evidence: {
+              kind: 'partial',
+              known: { outputTokens: 15, reasoningTokens: 5 },
+              reason: 'interrupted',
+            },
+          },
+        },
+        started(4, 'y'),
+        settled(5, 'y', 2, { inputTokens: 500 }),
+        retrying(6, 'x', 1),
+        started(7, 'x', 2),
+        settled(8, 'x', 1, { inputTokens: 10, outputTokens: 8 }),
+      ] satisfies RunEvent[],
+    } satisfies Parameters<typeof buildNodeDetailModel>[0];
+    const model = buildNodeDetailModel(input);
+    expect(model.tokens.text).toBe('33 known tokens · incomplete · settled · ↑10 ↓8');
+    expect(model.attempts.map((attempt) => attempt.tokens.text)).toEqual([
+      '15 known tokens · incomplete',
+      '↑10 ↓8',
+    ]);
+    const late = settled(9, 'x', 3, { inputTokens: 5, outputTokens: 16 });
+    if (late.type !== 'cost:attempt_settled') throw new Error('expected settlement');
+    const complete = buildNodeDetailModel({
+      ...input,
+      events: [...input.events, { ...late, ...first }],
+    });
+    expect(complete.attempts.map((attempt) => attempt.tokens.text)).toEqual(['↑5 ↓16', '↑10 ↓8']);
+  });
+
   it('sums every attempt for the node, keeps each attempt`s own figure, and says `not recorded` for an attempt with none', () => {
     const model = buildNodeDetailModel({
       detail: stepDetail({ attemptNumber: 2, inputTokens: 30, outputTokens: 6 }),
@@ -827,6 +919,31 @@ describe('buildNodeDetailModel', () => {
       buildNodeDetailModel({ detail, attempts: [], events: [], runFinished: true }).status,
     ).toBe('stopped');
     expect(buildNodeDetailModel({ detail, attempts: [], events: [] }).status).toBe('running');
+  });
+
+  it.each([0, 7])('shows offline exit %i when reopening an attempt', (offlineExit) => {
+    const model = buildNodeDetailModel({
+      detail: stepDetail({ attemptNumber: 1 }),
+      attempts: [],
+      events: [
+        started(1, 'x'),
+        completedWithTrace(2, 'x', [
+          { toolId: 'run_command', resultRecorded: true, ok: true, offlineExit },
+        ]),
+      ],
+    });
+    expect(model.toolActivity).toMatchObject({
+      entries: [
+        {
+          text:
+            (offlineExit ? 'failed' : 'completed') +
+            ' (exit ' +
+            String(offlineExit) +
+            ') - offline, loopback only, removed',
+          outcome: offlineExit ? 'failed' : 'ok',
+        },
+      ],
+    });
   });
 
   it('shows the tool activity of the terminal that closed the inspected attempt', () => {
@@ -899,15 +1016,24 @@ describe('buildNodeDetailModel', () => {
         retrying(4, 'x', 1),
         started(5, 'x', 2),
         settled(6, 'x', 0, { model: 'free-ish', priced: false }),
+        settled(8, 'x', 42, { model: 'token-floor', priced: false }),
       ],
     });
-    expect(model.timeline.map((row) => [row.sequenceNumber, row.label, row.detail])).toEqual([
+    expect(
+      model.timeline.map((row) => [
+        row.sequenceNumber,
+        row.label,
+        row.detail,
+        ...(row.price ? [row.price] : []),
+      ]),
+    ).toEqual([
       [1, 'Started', 'attempt 1'],
-      [2, 'Model call settled', 'primary · $0.0100'],
+      [2, 'Model call settled', 'primary', 'Est. $0.0100'],
       [4, 'Retrying', 'attempt 1 failed (tool_failed); next in 2.0s'],
       [5, 'Started', 'attempt 2'],
-      [6, 'Model call settled', 'free-ish · price unknown'],
+      [6, 'Model call settled', 'free-ish', 'price unknown'],
       [7, 'Completed', '1.5s'],
+      [8, 'Model call settled', 'token-floor', 'Est. $0.00000042 recorded · price unknown'],
     ]);
     expect(model.timeline.some((row) => /schedul/i.test(row.label))).toBe(false);
     expect(model.timelineOmitted).toBe(0);
@@ -1042,7 +1168,7 @@ describe('buildNodeDetailModel', () => {
       microcents: 3_000_000,
       approximate: false,
     });
-    expect(model.cost.text).toBe('$0.0300');
+    expect(model.cost.text).toBe('Est. $0.0300');
     expect(model.cost.text.startsWith('~')).toBe(false);
   });
 
@@ -1245,7 +1371,7 @@ describe('buildNodeDetailModel', () => {
       ],
     });
     const rows = model.timeline.filter((row) => row.label === 'Model call settled');
-    expect(rows[0]?.detail?.split(' · ')[0]).toBe(`${'m'.repeat(MAX_IDENTIFIER_CHARS)}…`);
+    expect(rows[0]?.detail).toBe(`${'m'.repeat(MAX_IDENTIFIER_CHARS)}…`);
     expect(rows[1]?.detail).not.toContain('sk-ant-api03');
     expect(rows[1]?.detail).toContain('leaky');
     // The same field in the models list gets the same treatment (it is the one stored value).
@@ -1257,16 +1383,14 @@ describe('buildNodeDetailModel', () => {
       attempts: [],
       events: [started(1, 'x'), settled(2, 'x', 1, { model: 'claude\u001b[31m\nmodel' })],
     });
-    expect(plain.timeline[1]?.detail?.split(' · ')[0]).toBe('claude model');
+    expect(plain.timeline[1]?.detail).toBe('claude model');
     // Above the scrub bound the name is neither scrubbed nor shown in part, in the row and in the list alike.
     const refused = buildNodeDetailModel({
       detail: stepDetail(),
       attempts: [],
       events: [started(1, 'x'), settled(2, 'x', 1, { model: 'm'.repeat(200_000) })],
     });
-    expect(refused.timeline[1]?.detail?.split(' · ')[0]).toBe(
-      'text too large to show (200000 bytes)',
-    );
+    expect(refused.timeline[1]?.detail).toBe('text too large to show (200000 bytes)');
     expect(refused.modelsUsed).toEqual(['text too large to show (200000 bytes)']);
   });
 
@@ -1323,7 +1447,7 @@ describe('buildNodeDetailModel', () => {
       source: 'boundary',
       microcents: 4_000_000,
       approximate: true,
-      text: '~$0.0400',
+      text: 'Est. $0.0400',
     });
   });
 
@@ -1357,8 +1481,11 @@ describe('buildNodeDetailModel', () => {
     const model = buildNodeDetailModel({ detail: stepDetail(), attempts: [], events });
     expect(model.timeline).toHaveLength(MAX_TIMELINE_ROWS);
     expect(model.timelineOmitted).toBe(501 - MAX_TIMELINE_ROWS);
-    expect(model.timeline[1]?.detail).toBe('model-0 · $0.0000');
-    expect(model.timeline.at(-1)?.detail).toBe(`model-${MAX_TIMELINE_ROWS - 2} · $0.0000`);
+    expect(model.timeline[1]).toMatchObject({ detail: 'model-0', price: 'Est. $0.00000001' });
+    expect(model.timeline.at(-1)).toMatchObject({
+      detail: `model-${MAX_TIMELINE_ROWS - 2}`,
+      price: 'Est. $0.00000001',
+    });
     expect(scrubbedModelNames()).toEqual(
       new Set(Array.from({ length: MAX_TIMELINE_ROWS - 1 }, (_, index) => `model-${index}`)),
     );

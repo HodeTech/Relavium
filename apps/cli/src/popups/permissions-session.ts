@@ -21,12 +21,13 @@
  * so its local command report has no row to withdraw. Web and MCP editors are separate child steps.
  */
 
+import { keyToken } from '../render/tui/legend.js';
 import type {
   PermissionEntry,
   PermissionsSnapshot,
   WithdrawAnswer,
 } from '../permissions/chat-permissions.js';
-import { keyHint } from '../render/tui/legend.js';
+import { openAccessOverview } from './access-overview.js';
 import {
   DECISIONS_CONTROL,
   recentDecisionsContent,
@@ -38,17 +39,14 @@ import {
   permissionsContent,
   permissionsControls,
   permissionsSpec,
+  permissionReview,
   WITHDRAW_CONTROL,
   withdrawLineContent,
   withdrawnAnnouncement,
   withdrawRefusedText,
 } from './permissions-popup.js';
-import type { PopupContent } from './frame-model.js';
-import { openWebAccess } from './web-access-session.js';
-import type { McpRegistrationSelection } from '../mcp/registration-review.js';
-import { openMcpManagement } from './mcp-management-session.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
-import { faultCode, startPopupWork } from './popup-work.js';
+import { faultCode, popupFailure, startPopupWork } from './popup-work.js';
 import type { SettingsOpenRequest } from './settings-port.js';
 
 /** The answer a withdrawal gets when the port itself throws: nothing is known to have changed. */
@@ -59,6 +57,18 @@ const WITHDRAW_FAULT: WithdrawAnswer = {
 
 /** Open the `/permissions` popup over `request.host` with the chat's port; see the module header. */
 export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenResult {
+  if (request.port.operator)
+    return openAccessOverview(request, (parent, back) => {
+      openCommands(request, parent, back);
+    });
+  return openCommands(request);
+}
+
+function openCommands(
+  request: SettingsOpenRequest,
+  parent?: PopupContext,
+  back?: () => void,
+): PopupOpenResult {
   const { host, port, origin } = request;
   const permissions = port.permissions;
   if (permissions === undefined) return { opened: false, reason: 'closed' };
@@ -66,44 +76,16 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
   let snapshot: PermissionsSnapshot | undefined;
   /** The entry the line was armed for, while it is up. */
   let armed: PermissionEntry | undefined;
+  let inspected: PermissionEntry | undefined;
+  const detail = 3;
   /** The bare Home has no chat: a `project` port draws the Home's read-only report (the repository's allowlist), which has no row and no key. */
   const forHome = permissions.port.surface === 'project';
-  const web = port.operator?.web;
-  const { models, operator } = port;
-  const switchModel = models?.switchModel;
-  const activeMode = operator?.activeMode;
-  const refreshTools =
-    web?.runtimeTools && models?.scope === 'chat' && switchModel && activeMode
-      ? () => {
-          const modelId = models.current();
-          const provider = models.currentProvider();
-          const effort = models.currentEffort();
-          if (!modelId || !provider)
-            return port.announce('No active model. Open a new chat to refresh tools.');
-          const mode = activeMode();
-          if (mode === 'plan')
-            return port.announce('Switch to Ask before connecting network tools.');
-          switchModel({
-            modelId,
-            provider,
-            refreshTools: mode === 'auto' && web.configuredAuto?.() ? 'configured-auto' : mode,
-            ...(effort ? { reasoningEffort: effort } : {}),
-          });
-        }
-      : undefined;
-  const network = [
-    ...(web === undefined ? [] : [{ key: 'w', verb: 'Web access' }]),
-    ...(port.operator?.mcp === undefined
-      ? []
-      : [{ key: 'm', verb: refreshTools ? 'MCP' : 'MCP permissions' }]),
-    ...(refreshTools ? [{ key: 't', verb: 'Refresh tools' }] : []),
-  ];
-
   /** The lists read now, or `undefined` when the port threw (a defect: nothing it could not read is shown). */
   const read = (): PermissionsSnapshot | undefined => {
     try {
       return permissions.port.load();
-    } catch {
+    } catch (cause) {
+      popupFailure(cause);
       return undefined;
     }
   };
@@ -117,7 +99,7 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
         result === undefined
           ? PERMISSIONS_UNREADABLE_CONTENT
           : PERMISSIONS_UNREADABLE_AGAIN_CONTENT,
-        network,
+        [],
       );
       return;
     }
@@ -131,79 +113,34 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
           permissions.confinement?.peek(),
           permissions.autoAccepted?.(),
         );
-    // The 80-column legend prioritizes withdrawal. Keep network and history
-    // shortcuts discoverable even when that leaves no room for another key.
-    const shortcuts = keyHint(
-      [...network, ...local.filter((control) => control.key !== 'd')].map(({ key, verb }) => ({
-        keys: key,
-        verb,
-      })),
+    context.setContent(
+      PERMISSIONS_STEP.list,
+      summary,
+      local,
+      parent && summary.kind === 'list' ? 'inspect' : false,
     );
-    let content: PopupContent = summary;
-    if (network.length && shortcuts) {
-      if (summary.kind === 'list') content = { ...summary, lead: shortcuts };
-      else if (summary.kind === 'report')
-        content = { ...summary, lines: [shortcuts, '', ...summary.lines] };
-      else if (summary.kind === 'empty')
-        content = { kind: 'report', lines: [shortcuts, '', summary.what, summary.next] };
-    }
-    context.setContent(PERMISSIONS_STEP.list, content, [...local, ...network]);
   };
 
   const handlers: PopupHandlers = {
+    enter(context, row) {
+      if (!parent || !snapshot || context.stepIndex() !== PERMISSIONS_STEP.list) return;
+      const entry = entryOfRow(snapshot, row);
+      if (!entry) return;
+      inspected = entry;
+      context.setContent(detail, permissionReview(entry, snapshot), [WITHDRAW_CONTROL]);
+      context.goToStep(detail);
+    },
     control: (context, key, row) => {
+      if (context.stepIndex() === detail && key === 'd' && inspected) {
+        if (!context.reportRead())
+          return context.notify('Read the approval review before withdrawing.');
+        armed = inspected;
+        inspected = undefined;
+        context.setContent(PERMISSIONS_STEP.withdraw, withdrawLineContent(armed));
+        context.goToStep(PERMISSIONS_STEP.withdraw);
+        return;
+      }
       if (context.stepIndex() !== PERMISSIONS_STEP.list) return;
-      const launch = (
-        permissions: PopupContext,
-        selection?: McpRegistrationSelection,
-        returnToSearch?: (parent: PopupContext) => void,
-      ) => {
-        openMcpManagement(
-          request,
-          permissions,
-          selection,
-          (current) => {
-            const reopened = openPermissionsPopup(request);
-            if (reopened.opened) launch(reopened.context, current, returnToSearch);
-          },
-          returnToSearch,
-        );
-      };
-      if (key === 't' && refreshTools) {
-        context.close();
-        refreshTools();
-        return;
-      }
-      if (key === 'w' && web !== undefined) {
-        const member = port.mode;
-        openWebAccess(
-          context,
-          origin,
-          web,
-          port.surface,
-          port.workOwner,
-          operator?.mcp ? launch : undefined,
-          undefined,
-          {
-            ...(refreshTools ? { refresh: refreshTools } : {}),
-            ...(member?.scope === 'chat' ? { ask: () => member.apply('ask') } : {}),
-          },
-          (message) => {
-            const opened = openPermissionsPopup(request);
-            if (!opened.opened) {
-              port.announce(message);
-              return undefined;
-            }
-            opened.context.notifyHost(message);
-            return opened.context;
-          },
-        );
-        return;
-      }
-      if (key === 'm' && port.operator?.mcp !== undefined) {
-        launch(context);
-        return;
-      }
       if (key === DECISIONS_CONTROL.key && snapshot?.decisions !== undefined) {
         context.setContent(PERMISSIONS_STEP.decisions, recentDecisionsContent(snapshot.decisions));
         context.goToStep(PERMISSIONS_STEP.decisions);
@@ -212,8 +149,15 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
       if (key !== WITHDRAW_CONTROL.key) return;
       const entry = snapshot === undefined ? undefined : entryOfRow(snapshot, row);
       if (entry === undefined) return;
+      const review = parent && snapshot ? permissionReview(entry, snapshot) : undefined;
+      if (review && review.lines.length > 9) {
+        inspected = entry;
+        context.setContent(detail, review, [WITHDRAW_CONTROL]);
+        context.goToStep(detail);
+        return;
+      }
       armed = entry;
-      context.setContent(PERMISSIONS_STEP.withdraw, withdrawLineContent(entry));
+      context.setContent(PERMISSIONS_STEP.withdraw, review ?? withdrawLineContent(entry));
       context.goToStep(PERMISSIONS_STEP.withdraw);
     },
     chord: (context) => {
@@ -225,6 +169,7 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
       try {
         answer = permissions.port.withdraw(entry);
       } catch (cause) {
+        popupFailure(cause);
         answer = WITHDRAW_FAULT;
         code = faultCode(cause);
       }
@@ -234,24 +179,45 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
       port.announce(withdrawnAnnouncement(entry, answer, code));
     },
     // However it closed (never an answer): a bare `relavium permissions` ends with it, which is the opener's to know.
-    closed: () => {
-      request.closed?.();
+    closed: (reason) => {
+      if (reason === 'escape') back?.();
+      if (!parent) request.closed?.();
     },
     // Not an answer: the host disarmed the line, or refused the `[d]` that would have armed it. Nothing was withdrawn, and the person is told
     // why. (`armed` is read only by the line's answer, which the host gives only on a line `[d]` armed afresh, so a disarmed one needs no reset.)
     chordRefused: (context, reason) => {
-      context.notify(withdrawRefusedText(reason));
+      armed = undefined;
+      context.notify(
+        parent
+          ? `Nothing changed. Press ${keyToken('d')} again, then wait for ${keyToken('Enter')}.`
+          : withdrawRefusedText(reason),
+      );
     },
   };
 
-  const opened = host.openForUser(
-    permissionsSpec(origin, { kind: 'loading', what: 'Reading the permissions' }, []),
+  const open = parent?.openChild ?? host.openForUser;
+  const spec = permissionsSpec(origin, { kind: 'loading', what: 'Reading the permissions' }, []);
+  const opened = open(
+    parent
+      ? {
+          ...spec,
+          title: 'Commands and tools',
+          steps: [
+            ...spec.steps,
+            { name: 'Approval', back: 0, content: { kind: 'report', lines: [] } },
+          ],
+        }
+      : spec,
     handlers,
   );
   if (!opened.opened) return opened;
   const { context } = opened;
   const confinement = permissions.confinement;
-  if (confinement !== undefined && confinement.peek() === undefined) {
+  // Home follows the current preferences for new chats. A chat keeps its own settings.
+  if (
+    confinement !== undefined &&
+    (forHome || confinement.currentProject || confinement.peek() === undefined)
+  ) {
     startPopupWork(
       port.workOwner,
       async () => {

@@ -4,6 +4,8 @@
  * `FallbackChain` runner (1.K), and the `CostTracker` (1.B) extend this surface as they land.
  */
 
+export { LlmRequestEvidenceSchema, type LlmRequestEvidence } from './request-evidence.js';
+
 export {
   ProviderIdSchema,
   BuiltInProviderIdSchema,
@@ -203,7 +205,13 @@ export {
   withFallback,
   stripReasoningParts,
 } from './fallback-chain.js';
-export { hasScopedSpending, quoteScopedSpend, scopedChargeUncertainty } from './scoped-spending.js';
+export {
+  hasScopedSpending,
+  supportsChatTitle,
+  chatTitleOutputLimit,
+  quoteScopedSpend,
+  scopedChargeUncertainty,
+} from './scoped-spending.js';
 export type {
   FallbackPlanEntry,
   FallbackChainOptions,

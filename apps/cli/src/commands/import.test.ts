@@ -9,7 +9,8 @@ import { isCliError } from '../process/errors.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import type { GlobalOptions } from '../process/options.js';
 import { captureIo } from '../test-support.js';
-import { importCommand, type ImportCommandDeps } from './import.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { prepareImport, importCommand, type ImportCommandDeps } from './import.js';
 
 const WORKFLOW = `schema_version: '1.0'
 workflow:
@@ -38,6 +39,48 @@ describe('importCommand (2.J)', () => {
   afterEach(() => {
     rmSync(cwd, { recursive: true, force: true });
   });
+
+  recordingCase(
+    'records only the published authoring warnings without contents or counts',
+    async () => {
+      const args = { path: 'incoming.agent.yaml', force: false };
+      const file = join(cwd, args.path);
+      writeFileSync(file, AGENT.replace('Review the code.', 'x'.repeat(16385)));
+      const homeDir = join(cwd, 'operator');
+      const { d, err } = deps(true);
+      await verifyRecording([], () => {
+        const preview = prepareImport(args, { global: d.global, homeDir });
+        expect(preview.warnings.join('')).toContain('scan is incomplete');
+      });
+      await verifyRecording(['scan_incomplete'], () => {
+        expect(importCommand(args, { ...d, homeDir })).toBe(EXIT_CODES.success);
+        expect(err()).toContain('scan is incomplete');
+      });
+      writeFileSync(
+        file,
+        AGENT.replace('Review the code.', 'sk-syntheticSnapshotCredential123456789'),
+      );
+      await verifyRecording(['snapshot_review'], () => {
+        expect(importCommand({ ...args, force: true }, { ...deps().d, homeDir })).toBe(
+          EXIT_CODES.success,
+        );
+      });
+      writeFileSync(file, AGENT + 'max_tokens: 1000000\n');
+      await verifyRecording(['authoring_advisory'], () => {
+        const advisory = deps(true);
+        expect(importCommand({ ...args, force: true }, { ...advisory.d, homeDir })).toBe(
+          EXIT_CODES.success,
+        );
+        expect(advisory.err()).toContain('route ceiling');
+      });
+      writeFileSync(file, AGENT);
+      await verifyRecording([], () => {
+        expect(importCommand({ ...args, force: true }, { ...deps().d, homeDir })).toBe(
+          EXIT_CODES.success,
+        );
+      });
+    },
+  );
 
   function deps(json = false): { d: ImportCommandDeps; out: () => string; err: () => string } {
     const { io, out, err } = captureIo();
@@ -226,6 +269,20 @@ describe('importCommand (2.J)', () => {
       }
     }
     expect(existsSync(join(cwd, '.relavium', 'agents'))).toBe(false); // nothing written
+    mkdirSync(join(cwd, '.relavium', 'agents'));
+    const agent = join(cwd, '.relavium', 'agents', 'code-review.agent.yaml');
+    const original = AGENT.replace('id: reviewer', 'id: code-review');
+    writeFileSync(agent, original);
+    seed('incoming.relavium.yaml', WORKFLOW);
+    for (const force of [false, true]) {
+      expect(() => importCommand({ path: 'incoming.relavium.yaml', force }, d)).toThrow(
+        "'code-review' already exists as an agent",
+      );
+      expect(readFileSync(agent, 'utf8')).toBe(original);
+      expect(existsSync(join(cwd, '.relavium', 'workflows', 'code-review.relavium.yaml'))).toBe(
+        false,
+      );
+    }
   });
 
   it('rejects a missing source path with exit 2', () => {

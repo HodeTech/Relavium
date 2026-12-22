@@ -42,7 +42,10 @@ export const EXPORT_QUESTION = 'Write this chat to a workflow file in the projec
 /** What the person is told when the line was answered No (`Ctrl+N`): in the family of `Nothing exported: <why>.`, with nothing to add. */
 export const EXPORT_DENIED = 'Nothing exported.';
 
-/** What the second line of the confirmation says: a new file, or this session's own earlier export rewritten in place. */
+const EXPORT_ACCESS =
+  'Chat approvals do not transfer. Check Providers on the Home and choose an active workflow model in the YAML.';
+
+/** The destination is either a new file or this session's earlier export rewritten in place. */
 export const EXPORT_NEW_FILE = 'A new file in the project.';
 export const EXPORT_OVERWRITES = 'It overwrites this session’s earlier export.';
 
@@ -67,16 +70,19 @@ export { EXPORT_FAILED };
 /** What the result says above the file when the write was made: the file is the row under it, as every flow's last step names its target. */
 export const EXPORT_DONE = 'Exported this chat as a workflow';
 
-/** The confirmation's lines: its question, the file, whether it is new, then the review notice's sentence, each wrapped to the popup's width. */
+/** The confirmation's lines: its question, the file, whether it is new, then the review and access guidance, each wrapped to the popup's width. */
 export function exportReviewContent(view: SessionExportView, review: string): PopupContent {
+  // Confirm the actual path only. A masked or transformed spelling cannot authorize a write.
+  if (!view.target || scrubPopupText(view.target) !== view.target)
+    return exportPrepareFailedContent('The workflow destination cannot be shown safely.');
   return {
     kind: 'report',
     lines: [
       ...wrapPopupText(EXPORT_QUESTION),
-      ...wrapPopupText(scrubPopupText(view.target)),
+      ...wrapPopupText(view.target),
       ...wrapPopupText(view.overwrites ? EXPORT_OVERWRITES : EXPORT_NEW_FILE),
-      '',
       ...wrapPopupText(review),
+      ...wrapPopupText(EXPORT_ACCESS),
     ],
   };
 }

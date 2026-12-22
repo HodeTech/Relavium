@@ -132,9 +132,9 @@ describe('without colour nothing is dim, and the words are the same', () => {
   it.each(ROWS)('%s', (_name, words, id) => {
     const line = lineOf(words, false);
     expect(line).not.toContain(DIM);
-    expect(plain(line).endsWith(` · ${id}`), plain(line)).toBe(true);
+    expect(plain(line).endsWith(` | ${id}`), plain(line)).toBe(true);
     // the same words from the name on (the lead glyph is the form's: `‖` or `||`)
     const from = (text: string): string => text.slice(text.indexOf(words));
-    expect(from(plain(line))).toBe(from(plain(lineOf(words, true))));
+    expect(from(plain(line))).toBe(from(plain(lineOf(words, true))).replaceAll(' · ', ' | '));
   });
 });

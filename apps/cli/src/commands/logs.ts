@@ -1,3 +1,9 @@
+import { incident } from '../diagnostics/source.js';
+import { LogReceipt } from '../history/log-receipt.js';
+import { displayRunId, relaviumRunCommand } from '../render/run-command-text.js';
+import { interactiveReport } from '../process/terminal-display.js';
+import { shellPark } from '../render/run-result.js';
+import { runWord } from '../render/run-words.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { acquireCommandResource, type CommandLifetime } from '../process/command-lifetime.js';
 import {
@@ -23,10 +29,12 @@ import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
 import { hostSleep } from '../process/sleep.js';
+import { settledText, tokenComponents } from '../render/receipt-text.js';
 import { formatUsdExact } from '../render/notation.js';
 import { writeRecordLines } from '../render/records.js';
 import { formatRunOutputs } from '../render/run-outputs.js';
 import { sanitizeInline } from '../render/sanitize.js';
+import { heldTerminalRunIds } from '../history/open.js';
 import { openHistoryReader, type OpenedReader } from '../history/reader.js';
 
 export interface LogsCommandArgs {
@@ -60,6 +68,7 @@ export const FOLLOW_RESUME_GRACE_MS = RUN_LEASE_HEARTBEAT_MS;
 const MAX_REPORTED_SKIPS = 8;
 
 export interface LogsCommandDeps {
+  readonly readTerminalOutbox?: (homeDir: string) => Promise<readonly RunEvent[]>;
   readonly commandLifetime?: CommandLifetime;
   readonly io: CliIo;
   readonly global: GlobalOptions;
@@ -82,17 +91,22 @@ export interface LogsCommandDeps {
  * events that carry a failure and the run's closing event (ADR-0140 §7). Framework-free.
  */
 export function logsCommand(args: LogsCommandArgs, deps: LogsCommandDeps): ExitCode {
-  const { reader, close } = openReader(deps);
+  const { db, reader, close } = openReader(deps);
   try {
-    const run = requireRun(reader, args.runId);
-    const { events, skipped } = reader.loadRunEventLog(args.runId);
+    const { run, events, skipped } = db.transaction(() => ({
+      run: requireRun(reader, args.runId),
+      ...reader.loadRunEventLog(args.runId),
+    }));
 
     // ADR-0074 §5: rows a NEWER binary wrote are dropped from the read. Say so — the count below and the `[seq]`
     // column would otherwise present a short log with a hole in its sequence as a complete one, and
     // `sse-event-schema.md` §Transport tells consumers to diagnose exactly that as data loss. It goes to
     // STDERR in both modes, so `--json`'s stdout stays a pure NDJSON `RunEvent` stream (the flag's contract).
     writeSkippedNote(deps.io, skipped);
+    const receipt = args.failed ? undefined : logSummary(deps);
+    receipt?.apply(events, skipped.length);
     writeLog(deps, run, events, args.failed === true);
+    if (receipt) deps.io.writeOut('  ' + receipt.summary() + '\n');
     return EXIT_CODES.success;
   } finally {
     if (deps.commandLifetime === undefined) close();
@@ -110,8 +124,8 @@ export function logsCommand(args: LogsCommandArgs, deps: LogsCommandDeps): ExitC
  * gets a terminal event, so a poll that found nothing also asks, at most once per
  * {@link FOLLOW_LIVENESS_INTERVAL_MS} of the injected clock, whether the run still has an owner: the run row gone,
  * or a lease that expired more than a TTL ago, or no lease row on a run that is not younger than a TTL, ends the follow with one
- * stderr note and exit `0` (see {@link followOwnerVerdict}), but only after one more read of the log: the owner
- * commits its closing event and releases its lease in that order, and the lease check can land between the two.
+ * stderr note and exit `0` (see {@link followOwnerVerdict}). A hidden or missing row ends follow immediately.
+ * A visible owner commits its closing event before releasing its lease, so read the log once more after lease loss.
  * If that read returns anything, the verdict is not acted on: the events are printed and the follow goes on, to
  * judge again at its next check. A run with a live lease keeps being followed.
  *
@@ -125,9 +139,9 @@ export async function logsFollowCommand(
   args: LogsCommandArgs,
   deps: LogsCommandDeps,
 ): Promise<ExitCode> {
-  const { reader, close } = openReader(deps);
+  const { db, reader, close, homeDir } = openReader(deps);
   try {
-    return await followRun(args, deps, reader);
+    return await followRun(args, deps, db, reader, homeDir);
   } finally {
     if (deps.commandLifetime === undefined) close();
   }
@@ -173,12 +187,22 @@ function judgeOwner(
 async function followRun(
   args: LogsCommandArgs,
   deps: LogsCommandDeps,
+  db: Db,
   reader: RunHistoryReader,
+  homeDir: string,
 ): Promise<ExitCode> {
-  const run = requireRun(reader, args.runId);
+  const { run, history } = db.transaction(() => ({
+    run: requireRun(reader, args.runId),
+    history: readHistory(reader, args.runId),
+  }));
   const failedOnly = args.failed === true;
-  const history = readHistory(reader, args.runId);
   writeSkippedNote(deps.io, history.skipped);
+  const receipt = failedOnly ? undefined : logSummary(deps);
+  receipt?.apply(history.events, history.skipped.length);
+  const finish = () => {
+    if (receipt) deps.io.writeOut('  ' + receipt.summary() + '\n');
+    return EXIT_CODES.success;
+  };
   writeLog(deps, run, history.events, failedOnly);
 
   const now = deps.now ?? Date.now;
@@ -190,43 +214,73 @@ async function followRun(
   };
   let cursor = history.scannedThroughSeq;
   let state = history.events.reduce((previous, event) => observeFollow(previous, event), QUIET_RUN);
-  /** One read after the cursor, printed through the same filter and writer; the events it returned. */
-  const readAndPrintTail = (): readonly RunEvent[] => {
-    const tail = reader.loadRunEventsAfter(args.runId, cursor, MAX_RUN_TAIL_EVENTS);
+  // Removal retains the event rows. Resolve visibility and the page in
+  // one snapshot, then release it before writing or waiting for more.
+  const readAndPrintTail = () => {
+    const tail = db.transaction(() =>
+      reader.loadRunSummariesByIds([run.id]).has(run.id)
+        ? reader.loadRunEventsAfter(run.id, cursor, MAX_RUN_TAIL_EVENTS)
+        : undefined,
+    );
+    if (!tail) return 'gone';
     // The cursor moves over the rows this read skipped too (`scannedThroughSeq`, never the last event's
     // number): parked on the last readable event, a log whose tail a newer binary wrote would be re-read, and
     // its skip note repeated, on every poll.
     cursor = tail.scannedThroughSeq;
     writeSkippedNote(deps.io, tail.skipped);
+    receipt?.apply(tail.events, tail.skipped.length);
     for (const event of tail.events) {
       // A run that closes in the failure view with no failure before it says so, as the log it replays does.
       if (failedOnly && !state.sawFailure && closesWithoutFailure(event)) writeNoFailureLine(deps);
       state = observeFollow(state, event);
       if (!failedOnly || inFailureView(event)) writeFollowed(deps, run.id, event, failedOnly);
     }
-    return tail.events;
+    return tail.events.length ? 'advanced' : 'empty';
+  };
+  const reportGate = async () => {
+    const live = !deps.global.json && interactiveReport(deps.io);
+    const held = live ? await heldTerminalRunIds(homeDir, deps.readTerminalOutbox) : undefined;
+    if (live && held === undefined)
+      deps.io.writeErr(
+        'Warning: terminal outbox unavailable; held terminal status could not be verified.\n',
+      );
+    writeGateNotice(deps, db, reader, run.id, state.parkedAtGate, held);
+  };
+  const ownerSettled = (verdict: OwnerVerdict) => {
+    // Lease loss may race a visible terminal commit. A missing or hidden
+    // owner always takes precedence over retained rows, even on this read.
+    const closing = verdict === 'run-gone' ? 'gone' : readAndPrintTail();
+    if (closing === 'advanced') return false;
+    writeOwnerNote(deps, run.id, closing === 'gone' ? 'run-gone' : verdict);
+    return true;
   };
   for (;;) {
-    const end = followEnd(state);
-    if (end === 'gate') writeGateNotice(deps, reader, run.id);
-    if (end === 'admission') writeAdmissionNotice(deps, run.id);
-    if (end !== undefined) return EXIT_CODES.success;
+    switch (followEnd(state)) {
+      case 'gate':
+        await reportGate();
+        return finish();
+      case 'admission':
+        writeAdmissionNotice(deps, run.id);
+        return finish();
+      case 'terminal':
+        return finish();
+      case undefined:
+        break;
+    }
     // A stopped owner refuses here, before another read, whatever the wait below did.
     deps.commandLifetime?.work.assertAdmitting();
-    if (readAndPrintTail().length > 0) continue;
+    const page = readAndPrintTail();
+    if (page === 'gone') {
+      writeOwnerNote(deps, run.id, 'run-gone');
+      return finish();
+    }
+    if (page === 'advanced') continue;
     // Nothing new, and the run is neither over nor parked at a gate (the top of the loop ended it): ask, but
     // not on every poll, whether anyone is still going to write to it.
     const verdict = judgeOwner(clock, reader, run.id, now());
     if (verdict !== undefined) {
-      // The owner may have committed its closing event and released its lease between the read above and the
-      // lease check, so a verdict alone must not end the follow before that event is shown: read once more,
-      // and print what it returns, first. Whatever it returns, the follow goes on: a closing event, or a gate
-      // park, ends it at the top of the loop as it always does (the note, which would say the run was left
-      // unsettled, is not written), and any other event shows the run was still writing, so the verdict is
-      // judged again at the next check. Only a read that returns nothing ends the follow on the note.
-      if (readAndPrintTail().length > 0) continue;
-      writeOwnerNote(deps, run.id, verdict);
-      return EXIT_CODES.success;
+      if (ownerSettled(verdict)) return finish();
+      continue;
     }
     await (deps.sleep ?? hostSleep)(FOLLOW_POLL_INTERVAL_MS, deps.commandLifetime?.work.signal);
   }
@@ -238,7 +292,7 @@ type OwnerVerdict = 'run-gone' | 'no-owner';
 /**
  * Whether a followed run can no longer grow. Two cases: the run row is gone, or nothing owns the run. A run parked
  * on a media job alone keeps its lease while the engine polls the job, so it keeps being followed; a run parked at
- * a gate released its lease, but the loop has already ended on that gate before this runs. `undefined` means the
+ * a gate has already ended follow, even when a media sibling keeps the lease. `undefined` means the
  * follow carries on.
  *
  * The no-owner rule is ADR-0079's (the 2026-11-06 amendment) and ADR-0140 §2's `stalled` rule: the owner renews its
@@ -279,7 +333,7 @@ function startedWithinLeaseTtl(run: RunRecord, nowMs: number): boolean {
  * dead one, and it says nothing about the log's future.
  */
 function writeOwnerNote(deps: LogsCommandDeps, runId: string, verdict: OwnerVerdict): void {
-  const id = sanitizeInline(runId);
+  const id = displayRunId(runId);
   if (verdict === 'run-gone') {
     deps.io.writeErr(
       `note: run ${id} is no longer in the history, so there is nothing more to follow.\n`,
@@ -288,22 +342,23 @@ function writeOwnerNote(deps: LogsCommandDeps, runId: string, verdict: OwnerVerd
   }
   deps.io.writeErr(
     `note: no running process found for run ${id}; following stops.\n` +
-      `\`relavium status ${id}\` shows where it stands.\n`,
+      `${relaviumRunCommand('status', runId)} shows where it stands.\n`,
   );
 }
 
 /** Open the history reader the way every `logs` mode does: resolved home, command-lifetime custody of the close. */
-function openReader(deps: LogsCommandDeps): OpenedReader {
+function openReader(deps: LogsCommandDeps): OpenedReader & { homeDir: string } {
   const { homeDir } = loadResolvedConfig({
     cwd: deps.global.cwd,
     configPath: deps.global.configPath,
   });
-  return acquireCommandResource(deps.commandLifetime, (captureClose) =>
+  const opened = acquireCommandResource(deps.commandLifetime, (captureClose) =>
     openHistoryReader(homeDir, deps.openDb, captureClose, {
       io: deps.io,
       invocation: deps.commandLifetime?.invocation,
     }),
   );
+  return { ...opened, homeDir };
 }
 
 function requireRun(reader: RunHistoryReader, runId: string): RunRecord {
@@ -346,7 +401,7 @@ interface FollowState {
   readonly terminal: boolean;
   readonly dispatchHeld: boolean;
   /** The run's latest `run:paused` named a gate and nothing has answered it since. */
-  readonly parkedAtGate: boolean;
+  readonly parkedAtGate: Extract<RunEvent, { type: 'run:paused' }> | undefined;
   /** An event that carries a failure has been seen: the failure view has something to show besides the close. */
   readonly sawFailure: boolean;
 }
@@ -354,7 +409,7 @@ interface FollowState {
 const QUIET_RUN: FollowState = {
   terminal: false,
   dispatchHeld: false,
-  parkedAtGate: false,
+  parkedAtGate: undefined,
   sawFailure: false,
 };
 
@@ -371,15 +426,17 @@ function observeFollow(state: FollowState, event: RunEvent): FollowState {
     // The aggregate park, emitted once the run is idle with gates pending: node-boundary granularity, and never for
     // a gate a sibling branch is still running past. A park on a media job alone names no gate to answer.
     case 'run:paused':
-      return { ...state, parkedAtGate: event.gateIds.length > 0 };
+      return { ...state, parkedAtGate: event.gateIds.length > 0 ? event : undefined };
     case 'run:dispatch_blocked':
       return { ...state, dispatchHeld: true };
     case 'run:dispatch_released':
-      return { ...state, dispatchHeld: false, parkedAtGate: false };
+      return { ...state, dispatchHeld: false, parkedAtGate: undefined };
     case 'human_gate:resumed':
-      return { ...state, parkedAtGate: false };
+      return { ...state, parkedAtGate: undefined };
     case 'budget:authorization':
-      return event.authorization.state === 'decided' ? { ...state, parkedAtGate: false } : state;
+      return event.authorization.state === 'decided'
+        ? { ...state, parkedAtGate: undefined }
+        : state;
     default:
       return state;
   }
@@ -460,53 +517,121 @@ function writeAdmissionNotice(deps: LogsCommandDeps, runId: string): void {
  * allowance, then the excluded-candidate notes) and commands, and a count of the rest. Under `--json` it goes to
  * stderr, so stdout stays a pure `RunEvent` stream.
  */
-function writeGateNotice(deps: LogsCommandDeps, reader: RunHistoryReader, runId: string): void {
-  const id = sanitizeInline(runId);
-  const parked = readPerRunOrDegrade<ReturnType<typeof pendingParkDisplays> | undefined>(
-    undefined,
-    () => pendingParkDisplays(reader.loadRunEventLog(runId).events),
-  ).value;
-  // The latest read may now name an admission hold even if the follower only saw the gate park.
+function writeGateNotice(
+  deps: LogsCommandDeps,
+  db: Db,
+  reader: RunHistoryReader,
+  runId: string,
+  observed: FollowState['parkedAtGate'],
+  held: ReadonlySet<string> | undefined,
+): void {
+  const id = displayRunId(runId);
+  const live = !deps.global.json && interactiveReport(deps.io);
+  // Reading the outbox yielded. Reconfirm the run and its owner before
+  // using retained gate data or offering any decision flags.
+  const snapshot = db.transaction(() => {
+    const at = (deps.now ?? Date.now)();
+    if (!reader.loadRunSummariesByIds([runId]).has(runId)) return 'gone';
+    return readPerRunOrDegrade(undefined, () => {
+      const { events, skipped } = reader.loadRunEventLog(runId);
+      return {
+        pending: pendingParkDisplays(events),
+        park:
+          live && !skipped.length
+            ? shellPark(events, (reader.loadRunLeases([runId]).get(runId)?.expiresAt ?? 0) > at)
+            : undefined,
+      };
+    }).value;
+  });
+  if (snapshot === 'gone') {
+    writeOwnerNote(deps, runId, 'run-gone');
+    return;
+  }
+  const parked = snapshot?.pending;
+  // The follow exit is based on the original tail. Only describe choices
+  // if another reader would still see the same aggregate and gate set.
+  if (live && (held?.has(runId) !== false || snapshot?.park?.timedOut)) {
+    const resolveReason = () => {
+      if (held?.has(runId)) return 'Run finished. Recording pending.';
+      if (snapshot?.park?.timedOut) return 'Run timed out. Final recording pending.';
+      return 'Gate state unconfirmed.';
+    };
+    const reason = resolveReason();
+    deps.io.writeOut(reason + ' Check ' + relaviumRunCommand('status', runId) + '.\n');
+    return;
+  }
   if (parked?.dispatchHold !== undefined) {
     writeAdmissionNotice(deps, runId);
     return;
   }
-  const gates = parked === undefined ? [] : gateAnswers(runId, parked);
+  if (live) {
+    const park = snapshot?.park;
+    const ids = parked
+      ? [...parked.pendingGates, ...parked.pendingBudgetGates].map((g) => g.gateId)
+      : [];
+    if (
+      !observed ||
+      !park ||
+      park.sequence !== observed.sequenceNumber ||
+      park.ids.size !== observed.gateIds.length ||
+      !observed.gateIds.every((id) => park.ids.has(id)) ||
+      ids.length !== park.ids.size ||
+      new Set(ids).size !== ids.length ||
+      !ids.every((id) => park.ids.has(id))
+    ) {
+      deps.io.writeOut(
+        'Check the current run state with ' + relaviumRunCommand('status', runId) + '.\n',
+      );
+      return;
+    }
+  }
+  const gateMode = live ? 'describe' : 'commands';
+  const gates = parked === undefined ? [] : gateAnswers(runId, parked, gateMode);
   const [first, ...rest] = gates;
-  const lines =
-    first === undefined
-      ? [`run ${id} is paused at a gate; \`relavium status ${id}\` shows how to answer it.`]
-      : [
-          `run ${id} is paused at a gate:`,
-          `  ${first.title}`,
-          ...first.notes.map((note) => `    ${note}`),
-          ...first.commands.map((command) => `    ${command}`),
-          ...(rest.length === 0
-            ? []
-            : [
-                `  ${rest.length} more pending gate${rest.length === 1 ? '' : 's'}: \`relavium status ${id}\` lists ${rest.length === 1 ? 'it' : 'them'}`,
-              ]),
-        ];
+  const noticeLines = () => {
+    if (!first)
+      return [
+        `run ${id} is paused at a gate; ${relaviumRunCommand('status', runId)} shows how to answer it.`,
+      ];
+    return [
+      snapshot?.park?.wait ? `run ${id} has a pending gate:` : `run ${id} is paused at a gate:`,
+      `  ${first.title}`,
+      ...first.notes.map((note) => `    ${note}`),
+      ...(snapshot?.park?.wait
+        ? [`    ${snapshot.park.wait}`]
+        : first.commands.map((command) => `    ${command}`)),
+      ...(rest.length === 0
+        ? []
+        : [
+            `  ${rest.length} more pending gate${rest.length === 1 ? '' : 's'}: ${relaviumRunCommand('status', runId)} lists ${rest.length === 1 ? 'it' : 'them'}`,
+          ]),
+    ];
+  };
+  const lines = noticeLines();
   // Every line carries recorded text (an id, a node id, a note), so each gets the one-line floor before the write.
   const text = lines.map((line) => `${sanitizeInline(line)}\n`).join('');
   if (deps.global.json) deps.io.writeErr(text);
   else deps.io.writeOut(text);
 }
 
-function gateAnswers(runId: string, pending: ReturnType<typeof pendingParkDisplays>): GateAnswer[] {
+function gateAnswers(
+  runId: string,
+  pending: ReturnType<typeof pendingParkDisplays>,
+  style: 'describe' | 'commands',
+): GateAnswer[] {
   return [
     ...pending.pendingBudgetGates.map(
       (gate): GateAnswer => ({
-        title: `pending budget gate ${budgetIdentifier(gate.gateId)} at ${budgetIdentifier(gate.nodeId)} — ${budgetPromptLabel(gate.allowance)}`,
+        title: `pending budget gate ${budgetIdentifier(gate.gateId)} at ${budgetIdentifier(gate.nodeId)} ${style === 'describe' ? '-' : '—'} ${budgetPromptLabel(gate.allowance)}`,
         notes: budgetPromptDetails(gate.allowance),
-        commands: budgetResumeHints(runId, gate.gateId, gate.allowance),
+        commands: budgetResumeHints(runId, gate.gateId, gate.allowance, style),
       }),
     ),
     ...pending.pendingGates.map(
       (gate): GateAnswer => ({
         title: `pending gate ${gate.gateId} (${gate.gateType}) at ${gate.nodeId}`,
         notes: [],
-        commands: humanGateResumeHints(runId, gate.gateId, gate.gateType),
+        commands: humanGateResumeHints(runId, gate.gateId, gate.gateType, style),
       }),
     ),
   ];
@@ -515,6 +640,7 @@ function gateAnswers(runId: string, pending: ReturnType<typeof pendingParkDispla
 /** The stderr note for rows a newer binary wrote (ADR-0074 §5); nothing when no row was skipped. */
 function writeSkippedNote(io: CliIo, skipped: readonly SkippedRunEvent[]): void {
   if (skipped.length === 0) return;
+  incident('history_partial');
   // BOUNDED, like the fixed native background-diagnostic bound: a run replayed under a much newer binary could
   // skip thousands of rows, and one unbounded line of comma-separated integers is not a diagnostic. The count
   // is the signal; the first few numbers are the lead. Each is read back from history.db, whose `seq` column takes
@@ -531,6 +657,9 @@ function writeSkippedNote(io: CliIo, skipped: readonly SkippedRunEvent[]): void 
 }
 
 /** The log as the mode asks for it: NDJSON `RunEvent`s under `--json`, else the header and one row per event. */
+function logSummary(deps: LogsCommandDeps) {
+  return !deps.global.json && interactiveReport(deps.io) ? new LogReceipt() : undefined;
+}
 function writeLog(
   deps: LogsCommandDeps,
   run: RunRecord,
@@ -555,8 +684,17 @@ function writeHumanLog(
 ): void {
   const total = `${events.length} event${events.length === 1 ? '' : 's'}`;
   // Both are read back from history.db, the trust boundary, so each gets the one-line floor the rows below get.
+  if (failedOnly && interactiveReport(io))
+    io.writeOut('Failures and closing events only. Usage totals omitted.\n');
   const count = failedOnly ? `${shown.length} of ${total}` : total;
-  io.writeOut(`run ${sanitizeInline(run.id)} — ${sanitizeInline(run.status)} (${count})\n`);
+  const live = interactiveReport(io);
+  const park =
+    live && (run.status === 'paused' || run.status === 'running') ? shellPark(events) : undefined;
+  const label = park?.label ?? runWord(run.status);
+  const prefix = live && (label === 'paused' || label === 'running') ? 'last recorded state: ' : '';
+  io.writeOut(
+    `run ${sanitizeInline(run.id)} ${live ? '-' : '—'} ${prefix}${sanitizeInline(label)} (${count})\n`,
+  );
   if (failedOnly && closedWithoutFailure(events)) io.writeOut(NO_FAILURE_LINE);
   for (const event of shown) writeHumanEvent(io, run.id, event, !failedOnly);
 }
@@ -568,7 +706,7 @@ function writeHumanLog(
 function writeHumanEvent(io: CliIo, runId: string, event: RunEvent, withOutputs: boolean): void {
   // One row per event: the line carries stored fields (a gate id, `decidedBy`, a node id), so it gets the
   // one-line floor before it reaches the terminal, as the plain run renderer does.
-  io.writeOut(`${sanitizeInline(formatLogLine(event))}\n`);
+  io.writeOut(`${sanitizeInline(formatLogLine(event, interactiveReport(io)))}\n`);
   if (withOutputs && event.type === 'run:completed') {
     for (const line of formatRunOutputs(event.outputs, '    ', runId)) {
       io.writeOut(`${line}\n`);
@@ -577,14 +715,49 @@ function writeHumanEvent(io: CliIo, runId: string, event: RunEvent, withOutputs:
 }
 
 /** A terse one-line human rendering of a durable event: `[<seq>] <type> <nodeId?> <detail?>`. */
-function formatLogLine(event: RunEvent): string {
+function formatLogLine(event: RunEvent, showUsage: boolean): string {
   const head = `[${event.sequenceNumber}] ${event.type}`;
   const node = 'nodeId' in event && typeof event.nodeId === 'string' ? ` ${event.nodeId}` : '';
-  return `${head}${node}${detailOf(event)}`;
+  const detail = detailOf(event, showUsage);
+  // Replace only the host prefix. A recorded field can contain its own dash.
+  return head + node + (showUsage ? detail.replace(/^ — /u, ' - ') : detail);
+}
+
+function usageDetail(event: RunEvent): string {
+  switch (event.type) {
+    case 'cost:attempt_settled':
+      return ' — ' + settledText(event).replaceAll(' · ', ' - ');
+    case 'cost:usage_pending':
+      return ' — Usage pending';
+    case 'cost:usage_disposition': {
+      if (event.disposition.kind !== 'incomplete') return '';
+      const evidence = event.disposition.evidence;
+      const components = evidence.kind === 'partial' ? tokenComponents(evidence.known) : '';
+      return components
+        ? ' — ' + components.replaceAll(' · ', ' - ') + ' - incomplete'
+        : ' — Usage unavailable';
+    }
+
+    case 'budget:warning':
+    case 'budget:paused':
+      return (
+        ' — ' +
+        formatUsdExact(event.spentMicrocents) +
+        ' recorded of ' +
+        formatUsdExact(event.limitMicrocents) +
+        (event.type === 'budget:warning' ? ' limit' : ' limit. Check allowance in status.')
+      );
+    case 'budget:authorization':
+      return ' — ' + event.authorization.state;
+    case 'cost:coverage_started':
+      return event.basis === 'complete' ? ' — Coverage started' : ' — Earlier usage unverified';
+    default:
+      return '';
+  }
 }
 
 /** The event-type-specific tail of a log line — secret-free (the engine masks before persistence). */
-function detailOf(event: RunEvent): string {
+function detailOf(event: RunEvent, showUsage: boolean): string {
   switch (event.type) {
     case 'human_gate:paused':
       return ` — gate ${event.gateId} (${event.gateType})`;
@@ -604,14 +777,14 @@ function detailOf(event: RunEvent): string {
       // existed at all, and it showed no amount.
       return ` — ~${formatUsdExact(event.estimateMicrocents)} estimated, possibly billed (~${formatUsdExact(event.cumulativeConservativeMicrocents)} total)`;
     case 'run:completed':
-      return ' — completed';
+      return showUsage ? '' : ' — completed';
     case 'run:cancelled':
-      return ' — cancelled';
+      return showUsage ? '' : ' — cancelled';
     case 'run:dispatch_blocked':
       return ' — model admission needs review';
     case 'run:dispatch_released':
       return ` — ${event.disposition}`;
     default:
-      return '';
+      return showUsage ? usageDetail(event) : '';
   }
 }

@@ -439,6 +439,6 @@ describe('at 80×24', () => {
     expect(small.fits).toBe(false);
     expect(small.rows).toHaveLength(1);
     expect(small.rows[0]?.role).toBe('keys');
-    expect(small.tooSmall).toContain('Terminal too small');
+    expect(small.tooSmall).toContain('Enlarge to 80x24');
   });
 });

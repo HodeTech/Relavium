@@ -1,11 +1,11 @@
 import { chmodSync, writeFileSync } from 'node:fs';
-import { chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createNodeFsCapability } from './fs.js';
 import * as nativeMetadata from './fs-native-metadata.js';
-import type { NativeMetadataWriteAdapter } from './fs-native-metadata.js';
+import type { NativeStructuralAdapter } from './fs-native-metadata.js';
 
 let root: string;
 beforeEach(async () => {
@@ -36,7 +36,19 @@ function fixture() {
     stageNewMetadata: vi.fn(() => Promise.resolve({})),
     publishMetadata: vi.fn(() => Promise.resolve(undefined)),
     releaseMetadataStage: vi.fn(() => Promise.resolve(undefined)),
-  } satisfies NativeMetadataWriteAdapter;
+    applyStructuralChange: vi.fn(),
+    makeCheckedDirectory: async (parent, name) => {
+      const folder = join(parent.path, name);
+      await mkdir(folder);
+      const info = await stat(folder, { bigint: true });
+      return {
+        dev: info.dev.toString(),
+        ino: info.ino.toString(),
+        birthNs: info.birthtimeNs.toString(),
+      };
+    },
+    prepareSkillNewMetadata: vi.fn(() => Promise.resolve({})),
+  } satisfies NativeStructuralAdapter;
   vi.spyOn(nativeMetadata, 'loadNativeMetadataWriteAdapter').mockResolvedValue(adapter);
   const fs = createNodeFsCapability({
     operatorHomeDir: root,
@@ -111,11 +123,15 @@ it('joins new-parent native preparation before the final missing-target proof', 
     content: 'new',
     createDirs: true,
   });
-  f.adapter.prepareNewMetadata.mockImplementationOnce(async () => {
+  f.adapter.prepareSkillNewMetadata.mockImplementationOnce(async () => {
     await writeFile(join(root, 'parent/file'), 'winner');
     return {};
   });
-  await expect(prepared.execute()).rejects.toMatchObject({ reason: 'stale_file' });
+  await expect(prepared.execute()).rejects.toMatchObject({
+    runErrorCode: 'effect_needs_attention',
+    retryable: false,
+    recoverable: false,
+  });
   expect(f.adapter.stageNewMetadata).not.toHaveBeenCalled();
   expect(await readFile(join(root, 'parent/file'), 'utf8')).toBe('winner');
   await prepared.release();

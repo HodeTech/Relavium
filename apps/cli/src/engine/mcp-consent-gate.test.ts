@@ -32,6 +32,7 @@ import { isCliError } from '../process/errors.js';
 import type { GlobalOptions } from '../process/options.js';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
 import { captureIo } from '../test-support.js';
+import { duringCommand, wasClassified, type Slot } from '../diagnostics/source.js';
 import { appendGrant } from './mcp-consent.js';
 import {
   assertStdioConsent,
@@ -115,7 +116,12 @@ describe('createConsentGate — the adapter the five surfaces actually wire', ()
       homeDir: home,
       prompt: () => Promise.resolve(false),
     });
-    await expect(gate([ref()], process.cwd(), undefined)).rejects.toSatisfy(isCliError);
+    const slot: Slot = {};
+    await duringCommand(slot, async () => {
+      await expect(gate([ref()], process.cwd(), undefined)).rejects.toSatisfy(
+        (error: unknown) => isCliError(error) && wasClassified(slot, error),
+      );
+    });
     expect(existsSync(mcpConsentPath(home))).toBe(false); // a refusal records nothing
   });
 });

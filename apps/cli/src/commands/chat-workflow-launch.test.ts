@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, renameSync, writeFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,7 +15,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { noInstructions } from '../instructions/options.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { buildChatSession } from '../chat/session-host.js';
-import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import type { LlmRequest } from '@relavium/llm';
+import { scrubPopupText } from '../popups/popup-text.js';
+import type { WorkflowRunRequest } from '../authoring/workflow-tool.js';
+import { loadChatConfig } from '../config/load.js';
+import { createStartingModeRuntime } from '../chat/starting-mode.js';
+import { scriptedResolver, textTurn, stop } from '../chat/test-support.js';
 import { resolveConfig } from '../config/resolve.js';
 import { createDelegationPort } from '../delegation/port.js';
 import { createChatStore } from '../render/tui/chat-store.js';
@@ -52,85 +57,215 @@ afterEach(() => {
 });
 
 describe('a model-requested workflow run', () => {
-  it('drains after the turn into the ordinary launch view, never from the tool call itself', async () => {
-    const delegation = createDelegationPort();
-    const providers = scriptedResolver([textTurn('I queued the run for you to confirm.')]);
-    const built = await buildChatSession({
-      requestContext: 'none',
-      instructions: noInstructions,
-      chat: resolveConfig({}).chat,
-      outputStoreFactory: () => Promise.resolve(undefined),
-      agentRef: undefined,
-      cwd,
-      projectConfigDir: undefined,
-      providers,
-      now: Date.now,
-      uuid: () => 'sess-workflow-launch',
-      delegation: delegation.delegates,
-    });
-    const chat = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
-    let row = 0;
-    const persister = createSessionPersister({
-      usageStore: createSessionUsageStore(client.db),
-      mode: 'fresh',
-      attachUsageWriter: built.attachUsageWriter,
-      governor: built.governor,
-      attachDurabilityProbe: built.attachDurabilityProbe,
-      attachEffectTurnAllocator: built.attachEffectTurnAllocator,
-      store,
-      handle: built.handle,
-      sessionId: built.sessionId,
-      agent: built.agent,
-      context: built.context,
-      now: Date.now,
-      uuid: () => `row-workflow-${String((row += 1))}`,
-    });
-    const launchWorkflow = vi.fn(() => Promise.resolve('Workflow started.'));
-    const { io } = captureIo();
-    const handler = createChatLineHandler(
-      {
-        built,
-        opened: { store, db: client.db, close: () => undefined },
-        store: chat,
-        persister,
-        doctorProbes: { keychain: () => undefined, config: () => undefined, toolHost: {} },
-        delegation: {
-          port: delegation,
-          buildSession: () => Promise.reject(new Error('this test starts no worker')),
-          projectConfigDir: undefined,
-          homeDir: home,
-          providers,
-          parentMaxCostMicrocents: undefined,
+  it.each([
+    'literal',
+    'shared',
+    'unavailable',
+    'guess',
+    'changed',
+    'unreadable',
+    'withdrawn',
+  ] as const)(
+    'limits launch to a reviewed or supplied name, after a completed turn (%s)',
+    async (scenario) => {
+      const delegation = createDelegationPort();
+      const projectConfigDir = join(cwd, '.relavium');
+      const dir = join(projectConfigDir, 'workflows');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, 'document.yaml'),
+        `schema_version: '1.0'
+workflow:
+  id: review-pr
+  name: Private title
+  nodes:
+    - { id: one, type: input }
+    - { id: two, type: output }
+  edges:
+    - { from: one, to: two }
+`,
+      );
+      const { startingMode } = createStartingModeRuntime(
+        loadChatConfig({ cwd, home }),
+        true,
+      ).forBuild(cwd);
+      const requests: LlmRequest[] = [];
+      const listing =
+        scenario === 'shared' ||
+        scenario === 'withdrawn' ||
+        scenario === 'changed' ||
+        scenario === 'unreadable';
+      const providers = scriptedResolver(
+        [
+          ...(listing
+            ? [
+                [
+                  { type: 'tool_call_start' as const, id: 'list', name: 'list_workflows' },
+                  { type: 'tool_call_delta' as const, id: 'list', argsJsonDelta: '{}' },
+                  { type: 'tool_call_end' as const, id: 'list' },
+                  stop('tool_use'),
+                ],
+              ]
+            : []),
+          [
+            { type: 'tool_call_start', id: 'call', name: 'run_workflow' },
+            {
+              type: 'tool_call_delta',
+              id: 'call',
+              argsJsonDelta: JSON.stringify({ workflow: 'review-pr' }),
+            },
+            { type: 'tool_call_end', id: 'call' },
+            stop('tool_use'),
+          ],
+          textTurn('Done.'),
+        ],
+        'anthropic',
+        (request) => {
+          requests.push(request);
+          if (scenario === 'changed' && requests.length === 3)
+            writeFileSync(join(dir, 'document.yaml'), 'changed');
+          if (scenario === 'unreadable' && requests.length === 3) {
+            renameSync(dir, dir + '-hidden');
+            writeFileSync(dir, 'No complete directory scan');
+          }
         },
-      },
-      {
-        io: { ...io, stdoutIsTty: true, stdinIsTty: true },
-        global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
-        surface: 'home-chat',
-        launchWorkflow,
-      },
-    );
-    const unsubscribe = built.handle.subscribe((event) => chat.apply(event));
-    try {
-      persister.start();
-      built.session.start();
-      // The model's tool call only enqueues; the queue lives on the built session.
-      expect(built.workflows?.queue).toBeDefined();
-      await built.workflows?.queue.request({ workflow: 'review-pr' });
-      expect(launchWorkflow).not.toHaveBeenCalled();
-      await handler.sendLiteral('queue that workflow');
-      expect(launchWorkflow).toHaveBeenCalledExactlyOnceWith({ workflow: 'review-pr' });
-      expect(
-        chat
-          .getSnapshot()
-          .state.transcript.some(
-            (entry) => entry.role === 'notice' && entry.text.includes('Workflow started.'),
-          ),
-      ).toBe(true);
-    } finally {
-      unsubscribe();
-      built.session.cancel();
-      await built.whenHostSafeToClose();
-    }
-  });
+      );
+      const built = await buildChatSession({
+        requestContext: 'chat',
+        startingMode,
+        instructions: noInstructions,
+        chat: resolveConfig({}).chat,
+        outputStoreFactory: () => Promise.resolve(undefined),
+        agentRef: undefined,
+        cwd,
+        projectConfigDir,
+        providers,
+        now: Date.now,
+        uuid: () => 'sess-workflow-launch',
+        delegation: delegation.delegates,
+      });
+      const chat = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      let row = 0;
+      const persister = createSessionPersister({
+        usageStore: createSessionUsageStore(client.db),
+        mode: 'fresh',
+        attachUsageWriter: built.attachUsageWriter,
+        governor: built.governor,
+        attachDurabilityProbe: built.attachDurabilityProbe,
+        attachEffectTurnAllocator: built.attachEffectTurnAllocator,
+        store,
+        handle: built.handle,
+        sessionId: built.sessionId,
+        agent: built.agent,
+        context: built.context,
+        now: Date.now,
+        uuid: () => `row-workflow-${String((row += 1))}`,
+      });
+      const launchWorkflow = vi.fn<(request: WorkflowRunRequest) => Promise<string>>(() =>
+        Promise.resolve('Workflow started.'),
+      );
+      const { io } = captureIo();
+      const handler = createChatLineHandler(
+        {
+          built,
+          opened: { store, db: client.db, close: () => undefined },
+          store: chat,
+          persister,
+          doctorProbes: { keychain: () => undefined, config: () => undefined, toolHost: {} },
+          delegation: {
+            port: delegation,
+            buildSession: () => Promise.reject(new Error('this test starts no worker')),
+            projectConfigDir: undefined,
+            homeDir: home,
+            providers,
+            parentMaxCostMicrocents: undefined,
+          },
+        },
+        {
+          io: { ...io, stdoutIsTty: true, stdinIsTty: true },
+          global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
+          surface: 'home-chat',
+          ...(scenario === 'unavailable' ? {} : { launchWorkflow }),
+        },
+      );
+      const unsubscribe = built.handle.subscribe((event) => chat.apply(event));
+      try {
+        persister.start();
+        built.session.start();
+        // The model's tool call only enqueues; the queue lives on the built session.
+        expect(built.workflows?.queue).toBeDefined();
+        await expect(
+          built.workflows?.queue.request({ workflow: 'review-pr' }),
+        ).resolves.toMatchObject({ status: 'refused' });
+        expect(launchWorkflow).not.toHaveBeenCalled();
+        expect(built.wiredTools).not.toContain('list_workflows');
+        const names = handler.reports?.workflows?.sharing;
+        if (!names) throw new Error('Missing workflow sharing port.');
+        if (listing) {
+          const page = await names.review();
+          if (!page) throw new Error('Missing selection.');
+          expect(scrubPopupText(page.destination)).toBe(page.destination);
+          expect(page.names).toEqual(['review-pr']);
+          expect(await names.apply(page, ['review-pr'], new AbortController().signal)).toBe(true);
+          expect(built.wiredTools).toContain('list_workflows');
+          if (scenario === 'withdrawn') {
+            const withdrawal = await names.review();
+            if (!withdrawal) throw new Error('Missing withdrawal.');
+            expect(await names.apply(withdrawal, [], new AbortController().signal)).toBe(true);
+          }
+        }
+        await handler.sendLiteral(
+          scenario === 'literal' || scenario === 'unavailable'
+            ? 'please run review-pr'
+            : 'choose a workflow',
+        );
+        const visible = listing && scenario !== 'withdrawn';
+        expect(requests[0]?.tools?.some(({ name }) => name === 'list_workflows')).toBe(visible);
+        if (visible) {
+          expect(JSON.stringify(requests[0])).not.toContain('review-pr');
+          expect(JSON.stringify(requests[1])).toContain('review-pr');
+          expect(JSON.stringify(requests[1])).not.toMatch(/Private title|document\.yaml/u);
+        }
+        if (scenario === 'changed' || scenario === 'unreadable') {
+          expect(JSON.stringify(requests[2]?.messages)).toContain('queued');
+          const notices = chat
+            .getSnapshot()
+            .state.transcript.flatMap((entry) =>
+              entry.role === 'notice' &&
+              /Workflow review-pr changed|queued workflow could not be verified/u.test(entry.text)
+                ? [entry.text]
+                : [],
+            );
+          expect(notices).toEqual([
+            scenario === 'changed'
+              ? 'Workflow review-pr changed. Review it again in /workflows.'
+              : 'The queued workflow could not be verified. Review it in /workflows and try again.',
+          ]);
+        }
+        if (scenario !== 'shared' && scenario !== 'literal') {
+          expect(launchWorkflow).not.toHaveBeenCalled();
+          return;
+        }
+        expect(launchWorkflow).toHaveBeenCalledTimes(1);
+        const launched = launchWorkflow.mock.calls[0]?.[0];
+        expect(launched?.workflow).toBe('review-pr');
+        expect(launched?.review.expectedSourceDigest).toMatch(/^[a-f0-9]{64}$/u);
+        expect(launched?.review.expectedArtifactIdentity.artifact.path).toBe(
+          join(dir, 'document.yaml'),
+        );
+        expect(launched?.review.reviewedReferences).toBeNull();
+        expect(
+          chat
+            .getSnapshot()
+            .state.transcript.some(
+              (entry) => entry.role === 'notice' && entry.text.includes('Workflow started.'),
+            ),
+        ).toBe(true);
+      } finally {
+        unsubscribe();
+        built.session.cancel();
+        await built.whenHostSafeToClose();
+      }
+    },
+  );
 });

@@ -1,10 +1,16 @@
 # Your first workflow
 
-Check the CLI, engine and history database in one run. This example uses a local calculation. It needs no model, API key or MCP server.
+Try a calculation on this device without a model, API key or MCP server. You can change the inputs, then save a different workflow to check history.
 
 ## Start in Home without writing YAML
 
-1. Type `relavium` in the [practice folder](installation.md). If provider setup opens, press Esc to skip it. On Home type `/create` and use the arrows and Enter to choose **First workflow**.
+1. Type `relavium` in the [practice folder](installation.md). Choose **Try a sample workflow** during setup. With no active connection, you can also find it in `/providers`. If `/workflows` has no valid workflow, press `s` there.
+2. Review `who` and `times`. With Ada and 3, wait for the prompt to unlock, then press Ctrl+Y. Look for `Hello, Ada!` and a count of 6. Choose **Change inputs** and try 5 for a count of 10.
+3. Return to Home. Esc or Ctrl+N cancels the sample review. The sample uses no network, creates no project file, chat or run record and leaves setup unchanged.
+
+## Save a workflow to check history
+
+1. From Home type `/create` and use the arrows and Enter to choose **First workflow**.
 2. Choose **Inspect YAML** and use **Next page** to look through the definition. Three steps carry the `text` input into a `message` field. Choose **Back to review**.
 3. Select **Save to project**. Check the path `.relavium/workflows/first-workflow.relavium.yaml`. When the wait indicator clears, press Ctrl+Y to save. This creates missing project directories.
 4. Select **Run workflow** on the saved screen. If you closed the popup, choose **First workflow** in `/run` on Home. Type `Hello` for `text` and press Enter. Review the summary and press Ctrl+Y to start.
@@ -20,14 +26,14 @@ workflow:
   id: hello-pipeline
   name: Hello pipeline
   inputs:
-    - { name: who, type: string }
-    - { name: times, type: number }
+    - { name: who, type: string, required: true }
+    - { name: times, type: number, required: true, validation: { min: -999999, max: 999999 } }
   nodes:
     - { id: start, type: input }
     - {
         id: greet,
         type: transform,
-        transform: "({ greeting: 'Hello, ' + inputs.who + '!', count: inputs.times * 2 })",
+        transform: "({ greeting: 'Hello, ' + (inputs.who.trim() || 'world') + '!', count: inputs.times * 2 })",
       }
     - { id: out, type: output }
   edges:
@@ -50,6 +56,8 @@ In `/workflows` press `h` for history. Select the run and inspect `start`, `gree
 ## From the shell
 
 You can run the file directly without importing it. Look for `outputs.out` in `run:completed`. Replace `RUN_ID` with the full `runId` from that line.
+
+Supply both inputs. Use a number from -999999 to 999999 for `times`. An explicit blank name (`who=`) on the command line gives `Hello, world!`. A value of `times=0` gives a count of `0`.
 
 ```bash
 relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json

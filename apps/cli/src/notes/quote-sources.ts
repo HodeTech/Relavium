@@ -18,6 +18,10 @@ export interface SubmittedNoteSource {
   /** A clean bracketed paste can be literal without qualifying as a Notes quote. */
   readonly noteEligible?: false;
   readonly literalEligible?: true;
+  /** No human instructions remain after excluding the consumed markers. */
+  readonly attachmentOnly?: true;
+  /** Host routing only. Never evidence for Notes, reviewer, titles or execution. */
+  readonly intentText?: string;
   readonly fileMarkers?: readonly string[];
   /** Host-private canonical paths of the file attachments that were sent. */
   readonly fileTouches?: readonly string[];

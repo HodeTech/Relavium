@@ -1,8 +1,31 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { expect, it } from 'vitest';
 import type { RunDeparture } from '@relavium/core';
 import { captureIo } from '../test-support.js';
 import { outcomeToExitCode, reportDepartureHealth, type RunOutcome } from './drive.js';
 
+recordingCase('records distinct final obligations even when the highest exit wins', async () => {
+  const { io } = captureIo();
+  await verifyRecording(
+    ['receipt_uncertain', 'effect_uncertain', 'terminal_uncertain', 'run_fenced'],
+    () => {
+      reportDepartureHealth(
+        io,
+        true,
+        { kind: 'closed', moneyDurability: 'uncertain', effectNeedsAttention: true },
+        'uncertain',
+        'completed',
+      );
+      reportDepartureHealth(
+        io,
+        false,
+        { kind: 'closed', moneyDurability: 'durable', effectNeedsAttention: false },
+        'uncertain',
+        undefined,
+      );
+    },
+  );
+});
 for (const json of [false, true]) {
   for (const observed of ['paused', 'completed', undefined] satisfies (RunOutcome | undefined)[]) {
     it(`reports combined receipt obligations from the actual primary terminal (${String(observed)}, json=${json})`, () => {

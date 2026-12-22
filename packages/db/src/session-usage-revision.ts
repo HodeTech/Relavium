@@ -10,6 +10,7 @@ export class SessionUsageError extends RelaviumError {
     | 'history_invalid'
     | 'revision_exhausted'
     | 'not_fresh'
+    | 'title_limit'
     | 'receipt_invalid';
 
   constructor(code: SessionUsageError['code'], options?: ErrorOptions) {

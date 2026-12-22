@@ -10,7 +10,8 @@ import {
   type MaskedCut,
 } from '../render/output-masking.js';
 import { sanitizeOutput } from '../render/sanitize.js';
-import { formatDuration, formatUsd } from '../render/notation.js';
+import { formatDuration } from '../render/notation.js';
+import { settledPrice } from '../render/receipt-text.js';
 import {
   NODE_ROW_GLYPH,
   absenceText,
@@ -59,7 +60,8 @@ import {
  * and its bounds are this page's own. The summary also reads the NAME of an output (the node's id) and masks a credential
  * value whole when it labels a credential; the page is given the node's id and reads it the same way. The engine already masked secrets at the write boundary (ADR-0050).
  *
- * **Tokens follow the cost, and carry no cached count.** A node's tokens are the sum of the `inputTokens` and
+ * **Only a receipt may add cache counts.** Known partial units supplement the settled
+ * count until replaced. Otherwise a node's tokens are the sum of the `inputTokens` and
  * `outputTokens` of its `cost:attempt_settled` rows (the same rows that give its cost), else the step row's tokens
  * for a completed node, else the row's absence sentence — `not recorded` for a finished node, `did not finish` for
  * one left stopped, `in progress` for one still running (see `buildNodeTokens` and `absenceText`); an attempt row
@@ -334,6 +336,7 @@ export interface AttemptRowView {
 
 /** One line of the node's event timeline. */
 export interface TimelineRowView {
+  readonly price?: string;
   readonly sequenceNumber: number;
   readonly timestamp: string;
   readonly label: string;
@@ -395,6 +398,7 @@ export interface NodeDetailModel {
  * the page scrubs the rows it shows (at most {@link MAX_TIMELINE_ROWS}) and never the rest of a long log.
  */
 interface TimelineDraft {
+  readonly price?: () => string;
   readonly sequenceNumber: number;
   readonly timestamp: string;
   readonly label: string;
@@ -432,12 +436,12 @@ function timelineDraft(event: RunEvent, nodeId: string): TimelineDraft | undefin
       return { ...base, label: 'Skipped', detail: () => scrubbedBounded(reason) };
     }
     case 'cost:attempt_settled': {
-      const { model, priced, costMicrocents } = event;
+      const { model } = event;
       return {
         ...base,
         label: 'Model call settled',
-        detail: () =>
-          `${scrubbedBounded(model)} · ${priced ? formatUsd(costMicrocents) : 'price unknown'}`,
+        detail: () => scrubbedBounded(model),
+        price: () => settledPrice(event),
       };
     }
     case 'human_gate:paused': {
@@ -463,8 +467,8 @@ function timelineDraft(event: RunEvent, nodeId: string): TimelineDraft | undefin
 
 /** A timeline row with its text built: the only place a draft's `detail` runs. */
 function timelineRow(draft: TimelineDraft): TimelineRowView {
-  const { detail, ...rest } = draft;
-  return detail === undefined ? rest : { ...rest, detail: detail() };
+  const { detail, price, ...rest } = draft;
+  return { ...rest, ...(detail ? { detail: detail() } : {}), ...(price ? { price: price() } : {}) };
 }
 
 /**
@@ -516,6 +520,7 @@ export function buildNodeDetailModel(input: NodeDetailInput): NodeDetailModel {
         ...(row.durationMs === undefined ? {} : { durationMs: row.durationMs }),
         tokens: buildNodeTokens({
           settled: attemptSettled,
+          partial: facts.partial?.(nodeId, row.attemptNumber),
           completedStep: completedStepTokens([row], attemptStatus),
           absence: absenceText(attemptStatus, runFinished),
         }),
@@ -563,6 +568,7 @@ export function buildNodeDetailModel(input: NodeDetailInput): NodeDetailModel {
       : { durationMs: detail.durationMs, durationText: formatDuration(detail.durationMs) }),
     tokens: buildNodeTokens({
       settled,
+      partial: facts.partial?.(nodeId),
       completedStep: completedStepTokens(attemptRows, nodeStatus),
       absence: nodeAbsence,
     }),

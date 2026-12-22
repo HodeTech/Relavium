@@ -19,7 +19,7 @@ import { join } from 'node:path';
 
 import { createClient, createProviderStore, runMigrations } from '@relavium/db';
 import type { Key } from 'ink';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigError } from '../config/errors.js';
 import {
@@ -69,10 +69,13 @@ import {
   KeychainUnavailableError,
   type KeychainStore,
 } from '../secrets/keychain.js';
+import { ADD_LOCAL_PROVIDER } from './portable-provider-setup.js';
 import { captureIo } from '../test-support.js';
 import {
+  type ProviderSetupDeps,
   consentMessage,
   createProviderSetupCoordinator,
+  sampleProviderSetup,
   FIRST_RUN_POPUP_TITLE,
   FIRST_STEP_ESCAPE_VERB,
   KEY_STEP_ENTER_VERB,
@@ -134,6 +137,8 @@ function memoryKeychain(down = false): KeychainStore & { readonly stored: Map<st
 function rig(
   options: {
     readonly env?: Record<string, string>;
+    readonly sample?: boolean;
+    readonly portable?: ProviderSetupDeps['portable'];
     readonly config?: 'none' | 'hand-made' | 'symlink';
     readonly validate?: (
       id: string,
@@ -205,6 +210,16 @@ function rig(
   };
   const coordinator = createProviderSetupCoordinator({
     flow: channel.flow,
+    ...(options.portable ? { portable: options.portable } : {}),
+    ...(options.sample
+      ? {
+          sample: {
+            plain: true,
+            chord: channel.flow.chord,
+            cached: () => sampleProviderSetup(resolver),
+          },
+        }
+      : {}),
     resolver,
     policy,
     globalConfig:
@@ -328,6 +343,208 @@ function frameRows(snapshot: NativePromptSnapshot): readonly string[] {
   return nativePopupFrameLines(snapshot, geometry, layout, false).map((line) => line.text.trim());
 }
 
+describe('first-run safety and recovery', () => {
+  it.each([
+    'legacy',
+    'reported',
+    'before paint',
+    'dropped by host',
+    'resized',
+    'lost visibility',
+  ] as const)('never persists a skip from Esc held out of the sample (%s)', async (kind) => {
+    const r = rig({ sample: true });
+    const running = r.coordinator.run('automatic');
+    try {
+      await r.choose(':sample');
+      await r.until((s) => s.kind === 'chord');
+      r.esc();
+      await r.until((s) => s.kind === 'select' && s.options.some((o) => o.value === ':sample'));
+      if (kind !== 'before paint') r.show();
+      r.advance(kind === 'reported' || kind === 'before paint' ? APPROVAL_LOCKOUT_MS + 1 : 40);
+      if (kind === 'resized' || kind === 'lost visibility') {
+        r.advance(APPROVAL_LOCKOUT_MS);
+        if (kind === 'resized') r.channel.ui.resized();
+        else r.channel.ui.bindVisibility(() => false);
+      }
+      if (kind === 'dropped by host') {
+        r.advance(APPROVAL_LOCKOUT_MS - 50);
+        r.channel.ui.unseenInput('', ESC);
+        r.advance(80);
+      }
+      r.key(kind === 'reported' ? { ...ESC, eventType: 'repeat' } : ESC);
+      await r.flush();
+      expect(existsSync(r.path)).toBe(false);
+      if (kind === 'lost visibility') r.channel.ui.bindVisibility(undefined);
+      const locked = r.channel.ui.lock.read();
+      expect(locked).toBe(true);
+      expect(nativePopupLegend(r.snapshot(), false, locked).items).toContainEqual(
+        expect.objectContaining({ keys: 'Esc', wait: true }),
+      );
+      expect(r.snapshot().kind).toBe('select');
+      r.show();
+      r.advance(APPROVAL_LOCKOUT_MS + 1);
+      r.key(ESC);
+      expect((await running).notice).toBe(setupSkippedNotice('home'));
+      expect(readFileSync(r.path, 'utf8')).toContain('first_run_setup_skipped = true');
+    } finally {
+      r.channel.flow.cancel();
+      await running;
+      r.close();
+    }
+  });
+  it('keeps the local draft outcome and the skip consequence together on return', async () => {
+    const r = rig({
+      sample: true,
+      portable: {
+        list: () => [],
+        open: (choice, ui) => {
+          expect(choice).toBe(ADD_LOCAL_PROVIDER);
+          ui.flow.note(
+            'Local setup saved as a draft. Select it under Needs attention to continue.',
+          );
+          return Promise.resolve(undefined);
+        },
+        openCatalogUpdate: () => Promise.resolve(undefined),
+      },
+    });
+    const running = r.coordinator.run('automatic');
+    try {
+      await r.choose(ADD_LOCAL_PROVIDER);
+      await r.until((s) => s.kind === 'select');
+      const rows = frameRows(r.snapshot()).join(' ').replace(/ +/gu, ' ');
+      expect(rows).toContain('Local setup saved as a draft');
+      expect(rows).toContain('Needs attention');
+      expect(rows).toContain('Setup may reopen');
+      expect(rows).toContain('skip setup');
+    } finally {
+      r.channel.flow.cancel();
+      await running;
+      r.close();
+    }
+  });
+  it('fits the sample and launch review at the terminal floor before an environment review', async () => {
+    const r = rig({ sample: true, env: { OPENAI_API_KEY: 'synthetic-environment-source' } });
+    const running = r.coordinator.run('automatic');
+    try {
+      await r.until((s) => s.kind === 'select');
+      const opening = frameRows(r.snapshot()).join(' ');
+      expect(opening).toContain('Try a sample workflow');
+      expect(opening).toContain('skip setup');
+      await r.choose(':sample');
+      const review = frameRows(r.snapshot()).join(' ');
+      expect(review).toContain('who (text) = Ada');
+      expect(review).toContain('times (number) = 3');
+      expect(review).toContain('Run sample');
+      expect(review).toContain('Ctrl+Y');
+      expect(review).not.toContain('synthetic-environment-source');
+    } finally {
+      r.channel.flow.cancel();
+      await running;
+      r.close();
+    }
+  });
+  it('reviews each edit and shows each new engine result on both renderers', async () => {
+    const r = rig({ sample: true });
+    const running = r.coordinator.sample();
+    const launch = async (who: string, times: number) => {
+      await r.until((s) => s.kind === 'chord');
+      expect(r.snapshot().details.join(' ')).toContain('who (text) = ' + who);
+      expect(r.snapshot().details.join(' ')).toContain('times (number) = ' + String(times));
+      r.show();
+      r.advance(4000);
+      r.key({ ...NONE, ctrl: true }, 'y');
+      await vi.waitFor(
+        () => expect(r.snapshot().message).toBe('Local sample · no model used · not saved'),
+        { timeout: 10000 },
+      );
+      for (const placement of ['overlay', 'replace'] as const) {
+        const snap = r.snapshot();
+        const { geometry, layout } = nativePopupGeometry(
+          snap,
+          placement,
+          { cols: 80, rows: 24 },
+          false,
+        );
+        if (!geometry.fits || !layout?.fits) throw new Error('result did not fit');
+        const result = nativePopupFrameLines(snap, geometry, layout, false)
+          .map((line) => line.text)
+          .join(' ');
+        expect(result).toContain('Hello, ' + who + '!');
+        expect(result).toContain('Count = ' + String(times * 2));
+        expect(result).toContain('Change inputs');
+        expect(result).toContain('Back to Home');
+      }
+    };
+    const edit = async (suffix: string) => {
+      await r.until((s) => s.kind === 'text');
+      r.show();
+      r.advance(1000);
+      if (suffix) r.key(NONE, suffix);
+      r.show();
+      r.advance(1000);
+      r.key(ENTER, '\r');
+      await r.flush();
+    };
+    try {
+      await launch('Ada', 3);
+      await r.choose('edit');
+      await edit('m');
+      await edit('');
+      await launch('Adam', 3);
+      await r.choose('edit');
+      await edit('');
+      await edit('5');
+      await launch('Adam', 35);
+      await r.choose('home');
+      expect(await running).toBe('home');
+      expect(r.written).toEqual([]);
+      expect(r.keychain.stored.size).toBe(0);
+    } finally {
+      r.channel.flow.cancel();
+      await running;
+      r.close();
+    }
+  }, 30000);
+  it('keeps a timed out read on a failed step until close, without reporting a missing key', async () => {
+    const r = rig({
+      resolver: (base) => ({
+        ...base,
+        availability: () => {
+          throw new DOMException('internal cause', 'TimeoutError');
+        },
+      }),
+    });
+    try {
+      const running = r.coordinator.run('explicit');
+      await r.until((s) => s.message === 'Setup could not finish.');
+      const frame = frameRows(r.snapshot()).join(' ');
+      expect(frame).toContain('Connection status unavailable');
+      expect(frame).not.toContain('internal cause');
+      await r.closeDone('esc');
+      expect(await running).toEqual({ status: 'incomplete', changed: false });
+    } finally {
+      r.close();
+    }
+  });
+  it('propagates an unexpected snapshot fault to the owner', async () => {
+    const fault = new Error('failure opening provider store');
+    const r = rig({
+      resolver: (base) => ({
+        ...base,
+        availability: () => {
+          throw fault;
+        },
+      }),
+    });
+    try {
+      await expect(r.coordinator.run('explicit')).rejects.toBe(fault);
+      expect(r.snapshot().active).toBe(false);
+    } finally {
+      r.close();
+    }
+  });
+});
+
 describe('the frame of the setup popup', () => {
   it('the automatic first run is titled `Connect a provider` (O7), its origin `first run` (OB-5a), on `Provider · Key · Done`; its first step steps back, so `Esc` (the skip) is told from `Ctrl+C` (close)', async () => {
     const r = rig();
@@ -335,7 +552,7 @@ describe('the frame of the setup popup', () => {
     await r.until((s) => s.message === 'Which provider?');
     // The top edge says what the popup is: the first run, not a `/providers` the person opened from the Home.
     const top = frameRows(r.snapshot())[0] ?? '';
-    expect(top).toContain('first run · step 1 of 3');
+    expect(top).toContain('first run | step 1 of 3');
     expect(top).not.toContain('from Home');
     expect(r.snapshot().popup).toEqual({
       title: FIRST_RUN_POPUP_TITLE,
@@ -364,7 +581,7 @@ describe('the frame of the setup popup', () => {
     expect(r.snapshot().popup?.title, 'the person typed `/providers`').toBe(PROVIDERS_POPUP_TITLE);
     // OB-5a: `/providers` keeps its origin; only the automatic first run says `first run`.
     expect(r.snapshot().popup?.origin).toBe('home');
-    expect(frameRows(r.snapshot())[0]).toContain('from Home · step 1 of 3');
+    expect(frameRows(r.snapshot())[0]).toContain('from Home | step 1 of 3');
     await r.choose('openai');
     await r.until((s) => s.message.startsWith('OPENAI_API_KEY is set for OpenAI.'));
     expect(r.snapshot().escape).toBe('back');
@@ -517,6 +734,7 @@ describe('the key step (ADR-0146 §6, G20) and its secret, inside the frame', ()
     ).toBe(true);
     expect(r.snapshot().message).toBe('Connected · OpenAI · gpt-5.4-mini');
     expect(r.snapshot().details).toEqual([
+      'For native scrollback and screen readers, use --no-alt-screen.',
       'Type a message to start, or /init to set up this folder',
     ]);
     expect(r.snapshot().popup?.stepIndex).toBe(2);
@@ -569,6 +787,7 @@ describe('the key step (ADR-0146 §6, G20) and its secret, inside the frame', ()
     expect(r.snapshot().message).toBe('Saved · Anthropic · claude-haiku-5-5');
     expect(r.snapshot().details).toEqual([
       UNVERIFIED_KEY_LINE,
+      'For native scrollback and screen readers, use --no-alt-screen.',
       'Type a message to start, or /init to set up this folder',
     ]);
     await r.closeDone('esc');
@@ -722,7 +941,7 @@ describe('a skip of the first run is remembered (ADR-0146 §6, ruled 2026-11-24)
       changed: true,
       notice: setupClosedNotice('home'),
     });
-    expect(setupClosedNotice('home')).toBe('Setup closed · it opens again next launch');
+    expect(setupClosedNotice('home')).toBe('Skipped this time · setup may reopen');
     expect(setupClosedNotice('home').length).toBeLessThanOrEqual(54);
     expect(existsSync(r.path), 'a Ctrl+C writes no remembered skip').toBe(false);
     r.close();
@@ -776,7 +995,11 @@ describe('a skip of the first run is remembered (ADR-0146 §6, ruled 2026-11-24)
       const running = r.coordinator.run('automatic');
       await r.choose(options.env === undefined ? 'cancel' : 'defer');
       const outcome = await running;
-      expect(outcome.notice).toBe(setupClosedNotice('home'));
+      expect(outcome.notice).toBe(
+        options.env === undefined
+          ? setupClosedNotice('home')
+          : 'Key not enabled · review in /providers',
+      );
       expect(existsSync(r.path), 'a Not now writes nothing').toBe(false);
       r.close();
     }
@@ -888,6 +1111,7 @@ describe('the environment-key consent (ADR-0146 §6, G15; ADR-0148 §3)', () => 
     expect(r.snapshot().message).toBe('Using OPENAI_API_KEY · OpenAI · gpt-5.4-mini');
     expect(r.snapshot().details).toEqual([
       'Saved to your global config; the variable stays yours.',
+      'For native scrollback and screen readers, use --no-alt-screen.',
       'Type a message to start, or /init to set up this folder',
     ]);
     expect(r.policy.allows('openai', 'OPENAI_API_KEY')).toBe(true);
@@ -970,6 +1194,37 @@ describe('the gaps the mutation review found (MVP-11 unit 6, round 1: M6)', () =
       },
     };
   }
+
+  it('keeps a timeout on Retry keychain on a failed step until dismissed', async () => {
+    let retry = false;
+    const r = rig({
+      keychain: recoveringKeychain(),
+      resolver: (base) => ({
+        ...base,
+        availability: (id) => {
+          if (retry) throw new DOMException('sensitive cause', 'TimeoutError');
+          if (!base.availability) throw new Error('Missing availability');
+          return base.availability(id);
+        },
+      }),
+    });
+    const running = r.coordinator.run('automatic');
+    try {
+      await r.until((s) => s.options.some((o) => o.value === 'retry'));
+      retry = true;
+      await r.choose('retry');
+      await r.until((s) => s.message === 'Setup could not finish.');
+      const frame = frameRows(r.snapshot()).join(' ');
+      expect(frame).toContain('Connection status unavailable');
+      expect(frame).not.toContain('sensitive cause');
+      await r.closeDone('esc');
+      expect(await running).toEqual({ status: 'incomplete', changed: false });
+    } finally {
+      r.channel.flow.cancel();
+      await running;
+      r.close();
+    }
+  });
 
   it('P22: `Retry keychain` after the keychain recovered goes on to the key step', async () => {
     const keychain = recoveringKeychain();
@@ -1375,7 +1630,7 @@ describe('MVP-11 unit 6, round 1 second pass (W7): the first run’s ways out, i
     const { items, exit } = nativePopupLegend(snapshot);
     return legend(items, exit);
   };
-  const SKIP_LEGEND = '↑/↓ select · Enter choose · Esc skip for now · [Ctrl+C] close';
+  const SKIP_LEGEND = '↑/↓ select · Enter choose · Esc skip setup · [Ctrl+C] close';
   const BACK_LEGEND = '↑/↓ select · Enter choose · Esc back · [Ctrl+C] close';
 
   /** The rail row of the frame the overlay draws at 80×24, in colour or in the plain glyphs. */
@@ -1403,11 +1658,11 @@ describe('MVP-11 unit 6, round 1 second pass (W7): the first run’s ways out, i
     (resolver: ProviderResolver): ProviderResolver => ({ ...resolver, availability });
 
   describe('item 1: the first step’s `Esc` is the skip, and its legend says so', () => {
-    it('`Which provider?` of the first run reads `Esc skip for now · [Ctrl+C] close`; the key step it leads to says `Esc back`; a step back finds the skip again', async () => {
+    it('`Which provider?` of the first run reads `Esc skip setup · [Ctrl+C] close`; the key step it leads to says `Esc back`; a step back finds the skip again', async () => {
       const r = rig();
       const running = r.coordinator.run('automatic');
       await r.until((s) => s.message === 'Which provider?');
-      expect(FIRST_STEP_ESCAPE_VERB).toBe('skip for now');
+      expect(FIRST_STEP_ESCAPE_VERB).toBe('skip setup');
       expect(r.snapshot().popup?.escapeVerb).toBe(FIRST_STEP_ESCAPE_VERB);
       expect(legendOf(r.snapshot())).toBe(SKIP_LEGEND);
       await r.choose('openai');
@@ -1504,15 +1759,25 @@ describe('MVP-11 unit 6, round 1 second pass (W7): the first run’s ways out, i
       });
       const running = r.coordinator.run('automatic');
       await r.until((s) => s.kind === 'password');
-      expect(legendOf(r.snapshot())).toBe('Enter check · Esc skip for now · [Ctrl+C] close');
+      expect(legendOf(r.snapshot())).toBe('Enter check · Esc skip setup · [Ctrl+C] close');
       await r.paste(SECRET);
       r.key(ENTER, '\r');
       await r.until((s) => s.options.some((o) => o.value === 'recheck'));
       expect(legendOf(r.snapshot())).toBe(BACK_LEGEND);
       r.esc();
       await r.until((s) => s.kind === 'password');
-      expect(legendOf(r.snapshot())).toBe('Enter check · Esc skip for now · [Ctrl+C] close');
-      r.esc();
+      expect(legendOf(r.snapshot())).toBe('Enter check · Esc skip setup · [Ctrl+C] close');
+      // The displayed skip lock applies even to a new, independently reported press.
+      r.show();
+      r.advance(1);
+      expect(r.channel.ui.lock.read()).toBe(true);
+      r.key({ ...ESC, eventType: 'press' });
+      await r.flush();
+      if (existsSync(r.path))
+        expect(readFileSync(r.path, 'utf8')).not.toContain('first_run_setup_skipped = true');
+      expect(r.snapshot().kind).toBe('password');
+      r.advance(APPROVAL_LOCKOUT_MS + 1);
+      r.key({ ...ESC, eventType: 'press' });
       expect((await running).notice).toBe(setupSkippedNotice('home'));
       expect(readFileSync(r.path, 'utf8')).toContain('first_run_setup_skipped = true');
       r.close();
@@ -1527,10 +1792,10 @@ describe('MVP-11 unit 6, round 1 second pass (W7): the first run’s ways out, i
         stepIndex: 0,
         stepCount: 3,
         exitLabel: 'close',
-        escapeVerb: 'skip\u001b[31m for\u202E now',
+        escapeVerb: 'skip\u001b[31m set\u202Eup',
         depth: 1,
       });
-      expect(channel.ui.getSnapshot().popup?.escapeVerb).toBe('skip for now');
+      expect(channel.ui.getSnapshot().popup?.escapeVerb).toBe('skip setup');
       channel.ui.dispose();
     });
   });

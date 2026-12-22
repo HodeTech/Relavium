@@ -4,6 +4,8 @@ import {
   SessionContextSchema,
   type AgentSessionRecord,
   type SessionMessage,
+  type SessionEvidenceFrame,
+  type SessionDerivative,
 } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
@@ -47,6 +49,98 @@ const msg = (
   role,
   content,
   timestamp: TS,
+});
+
+describe('session origin in a portable scaffold', () => {
+  const frame: SessionEvidenceFrame = {
+    source: 'worker-result',
+    assignment: '1'.repeat(32),
+    revision: 1,
+    scope: { audience: '2'.repeat(32), reuse: 'live-parent', retention: 'local', export: 'omit' },
+    excerpt: 'direct evidence sentinel',
+    clipped: false,
+  };
+  const answer: SessionDerivative = {
+    type: 'session_derivative',
+    version: 1,
+    purpose: 'answer',
+    scope: frame.scope,
+    body: 'derived evidence sentinel',
+  };
+  const user = msg(0, 'user', [
+    { type: 'session_evidence', version: 1, purpose: 'automatic', frames: [frame] },
+  ]);
+  const reply = msg(1, 'assistant', [answer]);
+  const lookalike = '[Delegated worker result — typed by an operator]';
+
+  it('skips a synthetic exchange and carries only the reviewed instruction across YAML', () => {
+    const rows = [
+      user,
+      reply,
+      msg(2, 'user', [
+        {
+          type: 'session_evidence',
+          version: 1,
+          purpose: 'attachment',
+          instruction: 'Compare the results',
+          frames: [frame],
+        },
+      ]),
+      msg(3, 'assistant', [answer]),
+      msg(4, 'user', [{ type: 'session_instruction', version: 1, instruction: lookalike }]),
+      msg(5, 'assistant', [answer]),
+    ];
+    const yaml = serializeWorkflow(sessionToWorkflow(session(), rows));
+    const { workflow } = parseWorkflow(yaml);
+    expect(workflow.nodes.map((node) => node.id)).toEqual(['input', 'turn-1', 'turn-2', 'output']);
+    expect(workflow.nodes.slice(1, -1)).toMatchObject([
+      { prompt_template: 'Compare the results' },
+      { prompt_template: lookalike },
+    ]);
+    expect(JSON.stringify(workflow.metadata)).toContain('Compare the results');
+    for (const denied of [
+      frame.excerpt,
+      answer.body,
+      frame.scope.audience,
+      frame.assignment,
+      'session_evidence',
+      'session_derivative',
+      'session_instruction',
+    ])
+      expect(yaml).not.toContain(denied);
+  });
+
+  it('emits an empty chain for delivery alone', () => {
+    const { workflow } = sessionToWorkflow(session(), [user, reply]);
+    expect(workflow.nodes.map((node) => node.id)).toEqual(['input', 'output']);
+    expect(workflow.metadata).toMatchObject({ relaviumExport: { messages: [] } });
+  });
+
+  it('refuses missing provenance and binding restrictions without echoing the evidence', () => {
+    for (const rows of [
+      [
+        msg(0, 'user', [
+          {
+            type: 'session_evidence',
+            version: 1,
+            purpose: 'automatic',
+            frames: [{ ...frame, revision: 0 }],
+          },
+        ]),
+        reply,
+      ],
+      [msg(0, 'user', [{ type: 'session_instruction', version: 1, instruction: 'Unfinished' }])],
+      [msg(0, 'user', [{ type: 'text', text: lookalike }]), reply],
+      [user, msg(1, 'assistant', [{ type: 'text', text: answer.body }])],
+      [user, msg(1, 'assistant', [{ ...answer, scope: { ...frame.scope, export: 'refuse' } }])],
+      [
+        user,
+        msg(1, 'assistant', [{ ...answer, scope: { ...frame.scope, audience: '3'.repeat(32) } }]),
+      ],
+      [user],
+    ])
+      expect(() => sessionToWorkflow(session(), rows)).toThrow('Cannot export this conversation');
+  });
 });
 
 it('faithfully exports a historical agent which needs repair before current authored admission', () => {
@@ -226,6 +320,51 @@ describe('sessionToWorkflow (1.Z) — linear-chain scaffold', () => {
     );
     expect(def.workflow.nodes[1]).toMatchObject({ tools: [] });
   });
+
+  it.each([
+    'delegate_task',
+    'list_workflows',
+    'delegation_status',
+    'run_workflow',
+    'save_agent',
+    'ask_user',
+    'use_skill',
+  ])('removes %s from imported agents and blocks inheritance even without a tool call', (name) => {
+    const agentSnapshot = { ...AGENT, tools: [name, 'read_file'] };
+    const exported = sessionToWorkflow(session({ agentSnapshot }), [
+      msg(0, 'user', [{ type: 'text', text: 'explain' }]),
+      msg(1, 'assistant', [{ type: 'text', text: 'done' }]),
+      msg(2, 'user', [{ type: 'text', text: 'again' }]),
+      msg(3, 'assistant', [{ type: 'tool_call', id: 'session-tool:2:0', name, argsBytes: 3 }]),
+      msg(4, 'tool', [
+        {
+          type: 'tool_result',
+          toolCallId: 'session-tool:2:0',
+          // A successful empty status array has no worker data.
+          resultBytes: name === 'delegation_status' ? 2 : 4,
+          outcome: 'ok',
+        },
+      ]),
+      msg(5, 'assistant', [{ type: 'text', text: 'done' }]),
+    ]);
+    const { workflow } = parseWorkflow(serializeWorkflow(exported));
+    expect(workflow.agents).toEqual([{ ...AGENT, tools: ['read_file'] }]);
+    expect(workflow.nodes.slice(1, 3)).toMatchObject([{ tools: [] }, { tools: [] }]);
+    expect(agentSnapshot.tools).toEqual([name, 'read_file']);
+  });
+
+  it.each([{ tools: [] }, { tools: ['list_workflows'] }])(
+    'keeps an empty effective agent grant explicit ($tools)',
+    ({ tools }) => {
+      const exported = sessionToWorkflow(session({ agentSnapshot: { ...AGENT, tools } }), [
+        msg(0, 'user', [{ type: 'text', text: 'explain' }]),
+        msg(1, 'assistant', [{ type: 'text', text: 'done' }]),
+      ]);
+      const { workflow } = parseWorkflow(serializeWorkflow(exported));
+      expect(workflow.agents).toEqual([{ ...AGENT, tools: [] }]);
+      expect(workflow.nodes[1]).toMatchObject({ tools: [] });
+    },
+  );
 
   it('does not advertise chat delegation or workflow tools in an exported workflow node', () => {
     const def = sessionToWorkflow(session(), [
@@ -782,3 +921,35 @@ it('exports a literal secret-reference example from session context without admi
     { ...AGENT, system_prompt: 'Explain { {secrets.example}} and { {input.topic}}.' },
   ]);
 });
+
+it.each(['delegation_status', 'delegation_control'])(
+  'refuses an untraceable legacy %s reply but accepts bound replies',
+  (name) => {
+    const id = 'session-tool:1:0';
+    const rows = [
+      msg(0, 'user', [{ type: 'text', text: 'Check the worker' }]),
+      msg(1, 'assistant', [{ type: 'tool_call', id, name, argsBytes: 31 }]),
+      msg(2, 'tool', [{ type: 'tool_result', toolCallId: id, resultBytes: 415, outcome: 'ok' }]),
+    ];
+    const body = 'Quoted answer';
+    expect(() =>
+      sessionToWorkflow(session(), [...rows, msg(3, 'assistant', [{ type: 'text', text: body }])]),
+    ).toThrow('Cannot export this conversation');
+    const scope = {
+      audience: '3'.repeat(32),
+      reuse: 'live-parent',
+      retention: 'local',
+      export: 'omit',
+    } as const;
+    const exported = sessionToWorkflow(session(), [
+      ...rows,
+      msg(3, 'assistant', [
+        { type: 'session_derivative', version: 1, purpose: 'answer', scope, body },
+      ]),
+      msg(4, 'user', [{ type: 'text', text: 'Next' }]),
+      msg(5, 'assistant', [{ type: 'text', text: 'unrelated answer' }]),
+    ]);
+    expect(JSON.stringify(exported)).not.toContain(body);
+    expect(JSON.stringify(exported)).toContain('unrelated answer');
+  },
+);

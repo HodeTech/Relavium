@@ -153,7 +153,13 @@ for (const schedule of ['fallback-inflight', 'before-return', 'after-return']) {
     const f = fixture(first, second, () => {
       if (schedule === 'before-return') old.resolve(result('late old answer', 7));
     });
-    const running = captureAgentTurnOutcome(f.params);
+    let receipts = 0;
+    const running = captureAgentTurnOutcome({
+      ...f.params,
+      onTurnFailure: (event) => {
+        if (event.kind === 'receipt') receipts++;
+      },
+    });
     await until(() => oldCalls === 1);
     f.expire();
     if (schedule === 'fallback-inflight') {
@@ -166,6 +172,7 @@ for (const schedule of ['fallback-inflight', 'before-return', 'after-return']) {
     const published = JSON.stringify(outcome);
     if (schedule === 'after-return') old.resolve(result('late old answer', 7));
     await f.join();
+    expect(receipts).toBe(1);
     expect(JSON.stringify(outcome)).toBe(published);
     expect(oldCalls).toBe(1);
     expect(fallbackCalls).toBe(1);

@@ -11,7 +11,7 @@ Type `relavium` in your terminal. From [Home](home.md), start a conversation, gi
 
 ## Before you start
 
-This guide covers the development CLI as of 2026-12-16. [Install the CLI](installation.md) to follow along. A globally installed package may expose different commands.
+This guide covers the development CLI on 2026-12-19. Check your [installed version](installation.md). If a feature is missing, use the [source build](source.md) to try it.
 
 The [website playground](../../../../site/index.html#playground) uses scripted replies. Downloading its YAML gives you an example to adapt. Running a real version requires suitable models and tools. Desktop, VS Code and Phase 2 cloud or managed execution are outside these CLI builds.
 

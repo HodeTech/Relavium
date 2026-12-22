@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import { multiselect } from '@clack/prompts';
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 
@@ -9,7 +10,7 @@ import {
   withMcpOperatorClaim,
 } from '../config/write.js';
 import { createConsentGate } from '../engine/mcp-consent-gate.js';
-import { fingerprint, isMcpConsentDigest } from '../engine/mcp-consent.js';
+import { fingerprint, isMcpConsentDigest, StdioResolutionError } from '../engine/mcp-consent.js';
 import {
   closePreparedMcp,
   connectAgentMcp,
@@ -103,12 +104,20 @@ export function mcpAttachmentCommand(
       else io.writeErr(message + '\n');
       return code;
     };
-    const refuse = (reason: string, message: string, conflict = false) =>
-      report(
+    const refuse = (reason: string, message: string, conflict = false) => {
+      if (
+        reason === 'invalid_scope' ||
+        reason === 'invalid_name' ||
+        reason === 'invalid_stdio_digest' ||
+        reason === 'selection_too_large'
+      )
+        incident('invocation_refused');
+      return report(
         { status: 'refused', reason, ...(conflict ? { outcome: 'conflict' } : {}) },
         message,
         EXIT_CODES.invalidInvocation,
       );
+    };
     const cancelled = () =>
       report({ status: 'ok', outcome: 'cancelled' }, 'MCP attachment review cancelled.');
     const committed = (revision: string, message: string) =>
@@ -269,11 +278,19 @@ export function mcpAttachmentCommand(
       }
       if ('network' in target) {
         const signal = tty.lifetime.work.signal;
+        let warned = false;
         const operation = await prepareMcpAttachmentReview(
           context,
           { source: entry.source, namespace: mcpRegistrationSelectionNamespace(name) },
           scope,
-          { assertAdmitting, work: tty.lifetime.work.work },
+          {
+            assertAdmitting,
+            work: tty.lifetime.work.work,
+            onCleanupUnconfirmed(warning) {
+              if (!global.json && !warned) io.writeErr(warning + '\n');
+              warned = true;
+            },
+          },
           profiles,
         );
         const connect = await reviewMcpDecision(tty, operation.lines, {
@@ -415,6 +432,13 @@ export function mcpAttachmentCommand(
       }
     } catch (error) {
       if (work?.signal.aborted === true) return cancelled();
+      if (error instanceof StdioResolutionError) {
+        classified('mcp_failed', error);
+        return refuse(
+          'stdio_unavailable',
+          'Check the local MCP program path and permissions, then try again.',
+        );
+      }
       if (
         error instanceof ConfigRevisionChangedError ||
         (error instanceof McpAuthorityDatabaseError && error.reason === 'conflict')
@@ -453,12 +477,17 @@ export function mcpAttachmentCommand(
         error instanceof McpAuthorityDatabaseError ||
         error instanceof ConfigWriteRefusedError ||
         isOwnedStorageFailure(error)
-      )
+      ) {
+        classified(
+          error instanceof ConfigWriteRefusedError ? 'access_failed' : 'storage_failed',
+          error,
+        );
         return report(
           { status: 'failed', reason: 'authority_unavailable', outcome: 'failed' },
           'Repair the local MCP authority store and retry.',
           EXIT_CODES.workflowFailed,
         );
+      }
       throw error;
     }
   });

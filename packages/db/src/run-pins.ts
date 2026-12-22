@@ -1,11 +1,18 @@
 import { realpathSync } from 'node:fs';
 
 import { RelaviumError } from '@relavium/shared';
-import { and, desc, asc, eq, isNotNull, notExists, sql, type SQL } from 'drizzle-orm';
+import { and, desc, asc, eq, isNotNull, exists, or, notExists, sql, type SQL } from 'drizzle-orm';
 
 import type { Db } from './client.js';
 import { withBusyRetry } from './retry.js';
-import { PIN_KINDS, runPins, runs, type NewRunPinRow, type PinKind } from './schema.js';
+import {
+  PIN_KINDS,
+  runPins,
+  runRemovals,
+  runs,
+  type NewRunPinRow,
+  type PinKind,
+} from './schema.js';
 
 /**
  * The Home's pins ([ADR-0140](../../../docs/decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md)
@@ -413,7 +420,15 @@ export function createRunPinStore(db: Db): RunPinStore {
                         eq(runPins.kind, 'run'),
                         eq(runs.id, runPins.ref),
                         isNotNull(runs.deletedAt),
-                        isNotNull(runs.historyArchiveId),
+                        or(
+                          isNotNull(runs.historyArchiveId),
+                          exists(
+                            db
+                              .select({ id: runRemovals.runId })
+                              .from(runRemovals)
+                              .where(eq(runRemovals.runId, runs.id)),
+                          ),
+                        ),
                       ),
                     ),
                 )

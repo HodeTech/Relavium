@@ -431,17 +431,16 @@ describe('the five properties, each on a surface that breaks it', () => {
       frame: () => [...lines],
       raw: () => lines.join('\n'),
     });
-    const merged = ['/models  Switch model', '↑/↓ select · Esc close  start a fresh session.'];
+    const plain = 'Up/Down select | Enter run | Esc close';
+    const merged = ['/models  Switch model', plain + '  start a fresh session.'];
+    expect(
+      observe(entry, mount(INLINE_80, [entry.legendRow])).violations.map((v) => v.property),
+    ).toEqual(['legend-row']);
     const result = observe(entry, mount(INLINE_80, merged));
     expect(result.violations.map((v) => v.property)).toEqual(['legend-row']);
-    expect(
-      observe(entry, mount(INLINE_80, ['↑/↓ select · Enter run · Esc close'])).violations,
-    ).toEqual([]);
+    expect(observe(entry, mount(INLINE_80, [plain])).violations).toEqual([]);
     // below the floor the surface's notice replaces it, so its legend is not asserted
-    const below = observe(
-      entry,
-      mount(BELOW_FLOOR_VARIANT, ['Terminal too small — enlarge the terminal']),
-    );
+    const below = observe(entry, mount(BELOW_FLOOR_VARIANT, ['Enlarge to 80x24']));
     expect(below.violations.map((v) => v.property)).not.toContain('legend-row');
     // a known failure of the property is an expected failure, and a plain violation where it does not apply
     const known = {
@@ -449,12 +448,9 @@ describe('the five properties, each on a surface that breaks it', () => {
       knownFailure: { property: 'legend-row' as const, reason: 'drawn over by the list' },
     };
     expect(problemsOf(known, result)).toEqual([]);
-    expect(
-      problemsOf(
-        known,
-        observe(entry, mount(INLINE_80, ['↑/↓ select · Enter run · Esc close'])),
-      )[0],
-    ).toContain('no longer fails here');
+    expect(problemsOf(known, observe(entry, mount(INLINE_80, [plain])))[0]).toContain(
+      'no longer fails here',
+    );
   });
 
   it('all of them together', () => {
@@ -488,8 +484,8 @@ describe.each([
   {
     entry: HOME,
     host: 'the Home',
-    greeting: 'Start as an agent',
-    exitKey: 'Ctrl+C',
+    greeting: 'Chat with an agent',
+    exitKey: 'Ctrl+D',
     plain: ALT_80,
   },
   {
@@ -703,7 +699,7 @@ describe('a known failure cannot rot', () => {
     const rowsOf = (count: number) => (
       <Box flexDirection="column">
         {Array.from({ length: count }, (_, index) => (
-          <Text key={index}>{index === 0 ? 'Ctrl+C row 0' : `row ${String(index)}`}</Text>
+          <Text key={index}>{index === 0 ? 'Ctrl+D row 0' : `row ${String(index)}`}</Text>
         ))}
       </Box>
     );

@@ -2,8 +2,8 @@ import type { ActiveRead } from '../../history/active-source.js';
 import type { RunDetailLoad } from '../../history/run-detail-source.js';
 import type { DefinedPort } from '../../history/defined-model.js';
 import type { ChatKey } from './chat-input.js';
-import { glyph } from './glyphs.js';
-import { homeFitsTerminal } from './home-floor.js';
+import { glyph, plainFormInForce } from './glyphs.js';
+import { homeFitsTerminal, TERMINAL_TOO_SMALL_TEXT } from './home-floor.js';
 import { isInterruptKey } from './interrupt-keymap.js';
 import {
   exitKey,
@@ -517,7 +517,10 @@ export function tabHostLegend(
   const exit = tabExit(state);
   const items = tabLegendItems(state, exit, columns);
   if (exit === TAB_HOST_KEYS.close) {
-    const both = legendFits(displayWidth(legend(items, TAB_HOST_CLOSE_EITHER)), columns);
+    const both = legendFits(
+      displayWidth(legend(items, TAB_HOST_CLOSE_EITHER, plainFormInForce())),
+      columns,
+    );
     return { items, exit: both ? TAB_HOST_CLOSE_EITHER : exit };
   }
   return { items: withInterruptItem(items, exit, columns), exit };
@@ -539,6 +542,7 @@ function withInterruptItem(
     exit,
     usableColumns(columns),
     displayWidth,
+    plainFormInForce(),
   );
 }
 
@@ -548,7 +552,7 @@ export function tabHostLegendText(
   columns: number = LEGEND_FLOOR_COLUMNS,
 ): string {
   const { items, exit } = tabHostLegend(state, columns);
-  return legend(items, exit);
+  return legend(items, exit, plainFormInForce());
 }
 
 function tabLegendItems(
@@ -556,8 +560,10 @@ function tabLegendItems(
   exit: LegendExit,
   columns: number,
 ): readonly LegendItem[] {
-  // `Tab` is a key of the screen but not an item of its legend: with two tabs `←/→ tab` says it, and the room goes to the keys of the tab.
-  const tabItems: readonly LegendItem[] = [TAB_HOST_KEYS.tab];
+  // Tab cycles between both lists. Its short label leaves room for Up/Down and the exit at 80 columns.
+  const tabItems: readonly LegendItem[] = [
+    plainFormInForce() ? { keys: TAB_HOST_KEYS.cycle.keys, verb: 'next' } : TAB_HOST_KEYS.tab,
+  ];
   if (state.active !== undefined) return activeLegendItems(state.active, tabItems);
   if (state.history !== undefined)
     return historyLegendItems(state.history, tabItems, exit, columns);
@@ -569,7 +575,6 @@ export function tabHostCanDraw(geometry: SheetGeometry): boolean {
   return homeFitsTerminal(geometry.columns, geometry.terminalRows);
 }
 
-const STRIP_SEPARATOR = '  │  ';
 /** The current tab's marker and its space: the one selection marker of the glyph table, in the form in force. */
 const currentMark = (): string => `${glyph('selection')} `;
 
@@ -577,10 +582,11 @@ const currentMark = (): string => `${glyph('selection')} `;
 function tabStrip(current: TabId, width: number): SheetLine {
   let text = '';
   const spans: SheetSpan[] = [];
+  const separator = plainFormInForce() ? '  |  ' : '  │  ';
   TABS.forEach((tab, index) => {
     if (index > 0) {
-      spans.push({ from: text.length, to: text.length + STRIP_SEPARATOR.length, role: 'dim' });
-      text += STRIP_SEPARATOR;
+      spans.push({ from: text.length, to: text.length + separator.length, role: 'dim' });
+      text += separator;
     }
     const label = tab.id === current ? `${currentMark()}${tab.title}` : tab.title;
     spans.push({
@@ -602,8 +608,12 @@ function rule(width: number): SheetLine {
 
 /** The legend as a line: the keys apart from the words, clipped to the width. */
 function legendLine(items: readonly LegendItem[], exit: LegendExit, width: number): SheetLine {
-  const text = clipLine(legend(items, exit), width);
-  return { kind: 'legend', text, spans: clampSpans(legendSpans(items, exit), text.length) };
+  const text = clipLine(legend(items, exit, plainFormInForce()), width);
+  return {
+    kind: 'legend',
+    text,
+    spans: clampSpans(legendSpans(items, exit, plainFormInForce()), text.length),
+  };
 }
 
 /** What a tab says when its data could not be read (Active has its own phase and is never drawn plain). */
@@ -621,7 +631,7 @@ function plainBody(state: TabHostState): readonly SheetLine[] {
  * back one level on a run's detail and on a node page, and closes the screen only from a tab's list, and the legend under this line says which of the
  * two it is at the level the person is on.
  */
-export const TAB_HOST_TOO_SMALL = 'Enlarge the terminal.';
+export const TAB_HOST_TOO_SMALL = TERMINAL_TOO_SMALL_TEXT;
 
 /** What `Esc` does on a run's detail and on a node page: it steps back one level, and the legend says which. */
 const TOO_SMALL_BACK_TO_LIST = exitKey.step('Esc', 'back to the list');
@@ -638,8 +648,14 @@ function tooSmallEscape(state: TabHostState): LegendExit {
  * The lines when the terminal is below the floor: why (the hint), and the way out (the legend), two lines. The legend names the level
  * `Esc` steps back to, so a run's detail and a node page do not promise a close that the key does not make.
  */
-function tooSmallLines(state: TabHostState): readonly SheetLine[] {
-  const exit = tooSmallEscape(state);
+function tooSmallLines(state: TabHostState, columns: number): readonly SheetLine[] {
+  const full = tooSmallEscape(state);
+  const fittingExit = () => {
+    if (displayWidth(legend([], full)) <= columns) return full;
+    if (full.class === 'close') return TAB_HOST_KEYS.close;
+    return exitKey.step('Esc', state.history?.detail?.node === undefined ? 'to list' : 'to run');
+  };
+  const exit = fittingExit();
   return [
     { kind: 'text', text: TAB_HOST_TOO_SMALL },
     { kind: 'legend', text: legend([], exit), spans: legendSpans([], exit) },
@@ -652,7 +668,7 @@ function tooSmallLines(state: TabHostState): readonly SheetLine[] {
  * two lines: the hint that says to enlarge, and the legend with the way out.
  */
 export function tabHostLines(state: TabHostState, geometry: SheetGeometry): readonly SheetLine[] {
-  if (!tabHostCanDraw(geometry)) return tooSmallLines(state);
+  if (!tabHostCanDraw(geometry)) return tooSmallLines(state, geometry.columns);
   const width = usableColumns(geometry.columns);
   const budget = Math.min(TAB_HOST_ROWS, geometry.terminalRows - 1);
   const head = [tabStrip(state.tab, width), rule(width)];

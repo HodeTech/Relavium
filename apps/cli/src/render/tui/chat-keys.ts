@@ -65,6 +65,19 @@ export const CHAT_KEYS = {
     verb: 'from an empty draft, take the last queued message back to edit it',
     presses: [{ input: '', key: { upArrow: true } }],
   },
+  preferences: {
+    keys: 'Ctrl+P',
+    verb: 'open Settings while idle and keep your draft',
+    presses: [{ input: 'p', key: { ctrl: true } }],
+  },
+  rename: {
+    keys: 'Ctrl+X then r',
+    verb: 'rename this chat while idle and keep your draft',
+    presses: [
+      { input: 'x', key: { ctrl: true } },
+      { input: 'r', key: {} },
+    ],
+  },
   queueManage: {
     keys: 'Ctrl+X then q',
     verb: 'open the waiting message controls to remove the shown message',
@@ -195,7 +208,7 @@ export const CHAT_KEYS = {
   },
   interrupt: {
     keys: 'Ctrl+C',
-    verb: 'stop the turn and pause waiting messages. When idle, clear the draft, then a paused queue. Press twice when empty to leave',
+    verb: 'stop and pause waiting messages. Press again within two seconds to leave and lose unsent work. Forced exit also loses it. When idle, review the draft or queue, or press twice when empty to leave',
     presses: [{ input: 'c', key: { ctrl: true } }],
   },
 } as const satisfies Readonly<Record<string, ChatKeyDefinition>>;

@@ -4,6 +4,8 @@ import { highlightCode } from './highlight/index.js';
 import { parseInline } from './inline.js';
 import type { MarkdownBlock, MarkdownDisplayLine, MarkdownSpan } from './types.js';
 
+export const CODE_GUTTER = '│ ';
+
 function appendRows(target: MarkdownDisplayLine[], rows: readonly MarkdownDisplayLine[]): void {
   for (const row of rows) target.push(row);
 }
@@ -27,7 +29,7 @@ function sameStyle(left: MarkdownSpan, right: MarkdownSpan): boolean {
  */
 function codeSpans(block: MarkdownBlock): MarkdownSpan[] {
   const segments = highlightCode(block.text, block.highlightInfo ?? block.info);
-  if (!segments) return [{ text: block.text, code: true }];
+  if (!segments) return [{ text: block.text, code: true, token: 'text' }];
   return segments.map((segment) => ({ text: segment.text, code: true, token: segment.token }));
 }
 
@@ -76,6 +78,7 @@ function wrap(
   continuation = firstPrefix,
   tabOffset = 0,
   dropBreakSpace = false,
+  markLine?: (at: number, index: number, first: number, rest: number) => void,
 ): MarkdownDisplayLine[] {
   if (columns < 1 || !Number.isFinite(columns)) return [];
   const limit = Math.trunc(columns);
@@ -115,7 +118,8 @@ function wrap(
   }
   const result: MarkdownDisplayLine[] = [];
   let prefix = firstPrefix;
-  for (const group of logical) {
+  for (const [index, group] of logical.entries()) {
+    markLine?.(result.length, index, prefix.length, continuation.length);
     if (!group.length) {
       result.push(line(prefix ? [{ text: prefix, dim: true }] : []));
       prefix = continuation;
@@ -191,6 +195,7 @@ function table(
   block: MarkdownBlock,
   columns: number,
   contentPrefixWidth: number,
+  markRow?: (at: number) => void,
 ): MarkdownDisplayLine[] | 'no-fit' | undefined {
   const rows = block.rows;
   if (!rows?.length) return undefined;
@@ -269,6 +274,7 @@ function table(
     line([{ text: left + widths.map((w) => '─'.repeat(w + 2)).join(mid) + right, dim: true }]);
   const output = [border('┌', '┬', '┐')];
   rendered.forEach((row, index) => {
+    if (index > 0) markRow?.(output.length);
     const spans: MarkdownSpan[] = [{ text: '│', dim: true }];
     row.forEach((cell, column) => {
       const width = displayWidth(cell.map((s) => s.text).join(''));
@@ -358,7 +364,11 @@ function stripLeadingSpace(spans: readonly MarkdownSpan[]): MarkdownSpan[] {
  * when the floors do not fit, which hands the table to records. A header-only table, a hard break in a cell, and a
  * width too narrow for any record value stay literal, as before.
  */
-function wrappedGrid(block: MarkdownBlock, columns: number): MarkdownDisplayLine[] | undefined {
+function wrappedGrid(
+  block: MarkdownBlock,
+  columns: number,
+  markRow?: (at: number) => void,
+): MarkdownDisplayLine[] | undefined {
   const rows = block.rows ?? [];
   if (rows.length < 2) return undefined;
   const cells = rows.map((row) => row.map((cell) => expandCell(parseInline(cell), 0)));
@@ -426,6 +436,7 @@ function wrappedGrid(block: MarkdownBlock, columns: number): MarkdownDisplayLine
     line([{ text: left + widths.map((w) => '─'.repeat(w + 2)).join(mid) + right, dim: true }]);
   const output: MarkdownDisplayLine[] = [border('┌', '┬', '┐')];
   wrapped.forEach((row, index) => {
+    if (index > 0) markRow?.(output.length);
     const height = Math.max(1, ...row.map((lines) => lines.length));
     for (let at = 0; at < height; at++) {
       const spans: MarkdownSpan[] = [{ text: '│', dim: true }];
@@ -465,7 +476,11 @@ function isBlankCell(spans: readonly MarkdownSpan[]): boolean {
  * stack bars. Alignment is not drawn. A header-only table, a hard cell break, or a width with no room past the
  * indent stays literal (`undefined`).
  */
-function records(block: MarkdownBlock, columns: number): MarkdownDisplayLine[] | undefined {
+function records(
+  block: MarkdownBlock,
+  columns: number,
+  markRow?: (at: number) => void,
+): MarkdownDisplayLine[] | undefined {
   const rows = block.rows ?? [];
   if (rows.length < 2 || columns <= displayWidth(RECORD_INDENT)) return undefined;
   const cells = rows.map((row) => row.map((cell) => parseInline(cell)));
@@ -493,6 +508,7 @@ function records(block: MarkdownBlock, columns: number): MarkdownDisplayLine[] |
     true,
   );
   for (const row of body) {
+    markRow?.(result.length);
     result.push(line([]));
     row.forEach((cell, column) => {
       result.push(
@@ -511,23 +527,66 @@ function records(block: MarkdownBlock, columns: number): MarkdownDisplayLine[] |
   return result;
 }
 
+/** Numeric layout metadata only. Prefixes belong to the renderer and can repeat on each soft wrap. */
+export type MarkMarkdownRow = (
+  start: number,
+  block: number,
+  row: number,
+  first?: number,
+  rest?: number,
+) => void;
+
+// A trailing heading needs no spacer until a following block arrives.
+// The streaming cache may keep the two blocks in separate segments.
+export function headingGap(
+  block: MarkdownBlock,
+  next: MarkdownBlock | undefined,
+  columns: number,
+): boolean {
+  return (
+    block.kind === 'heading' &&
+    (block.heading ?? 1) === 1 &&
+    next !== undefined &&
+    displayWidth(block.prefix ?? '') < columns &&
+    !(next.kind === 'literal' && next.source.trim() === '')
+  );
+}
+
 /** Lay out parsed blocks into terminal rows, without emitting ANSI. */
 export function layoutMarkdown(
   blocks: readonly MarkdownBlock[],
   columns: number,
+  // The transcript can follow one authored block or table record
+  // independently of grid rules, wrapping and repeated field labels.
+  mark?: MarkMarkdownRow,
 ): readonly MarkdownDisplayLine[] {
   if (!Number.isFinite(columns) || columns < 1) return [];
   const result: MarkdownDisplayLine[] = [];
-  for (const block of blocks) {
+  for (const [blockIndex, block] of blocks.entries()) {
+    const markLine =
+      mark &&
+      ((at: number, index: number, first: number, rest: number) =>
+        mark(
+          result.length + at,
+          blockIndex,
+          block.tableSource ? Math.max(0, index - 1) : index + 1,
+          first,
+          rest,
+        ));
+    // Header, separator, fence language and rules precede any authored body row.
+    if (block.kind === 'table' || block.kind === 'rule' || (block.kind === 'code' && block.info))
+      mark?.(result.length, blockIndex, 0);
     const containerPrefix = block.prefix ?? '';
     if (block.kind === 'table') {
       const continuationPrefix = block.continuation ?? containerPrefix;
       const contentColumns =
         columns - Math.max(displayWidth(containerPrefix), displayWidth(continuationPrefix));
-      const grid = table(block, contentColumns, displayWidth(continuationPrefix));
+      let logicalRow = 0;
+      const markRow = (at: number) => mark?.(result.length + at, blockIndex, ++logicalRow);
+      const grid = table(block, contentColumns, displayWidth(continuationPrefix), markRow);
       const rendered =
         grid === 'no-fit'
-          ? (wrappedGrid(block, contentColumns) ?? records(block, contentColumns))
+          ? (wrappedGrid(block, contentColumns, markRow) ?? records(block, contentColumns, markRow))
           : grid;
       if (rendered) {
         for (const [index, row] of rendered.entries())
@@ -543,7 +602,23 @@ export function layoutMarkdown(
           );
         continue;
       }
-      appendRows(result, wrap([{ text: block.source }], columns, '', '', block.tabOffset, true));
+      // The literal source starts with a header and delimiter. Its third
+      // logical line is the same first record as in both grid projections.
+      appendRows(
+        result,
+        wrap(
+          [{ text: block.source }],
+          columns,
+          '',
+          '',
+          block.tabOffset,
+          true,
+          mark &&
+            ((at, index) => {
+              if (index >= 2) mark(result.length + at, blockIndex, index - 1);
+            }),
+        ),
+      );
       continue;
     }
     if (block.kind === 'rule') {
@@ -558,9 +633,18 @@ export function layoutMarkdown(
         );
       continue;
     }
-    const prefix = block.kind === 'code' ? containerPrefix + '│ ' : containerPrefix;
+    const depth = block.kind === 'heading' ? (block.heading ?? 1) : 0;
+    const blockPrefix = () => {
+      if (block.kind === 'code') return CODE_GUTTER;
+      if (depth >= 3) return '#'.repeat(depth) + ' ';
+      return '';
+    };
+    const prefix = containerPrefix + blockPrefix();
     if (prefix && displayWidth(prefix) >= columns) {
-      appendRows(result, wrap([{ text: block.source }], columns, '', '', block.tabOffset));
+      appendRows(
+        result,
+        wrap([{ text: block.source }], columns, '', '', block.tabOffset, false, markLine),
+      );
       continue;
     }
     if (block.kind === 'code') {
@@ -574,9 +658,11 @@ export function layoutMarkdown(
         wrap(
           codeSpans(block),
           columns,
-          block.info && block.continuation ? block.continuation + '│ ' : prefix,
-          block.continuation ? block.continuation + '│ ' : prefix,
+          block.info && block.continuation ? block.continuation + CODE_GUTTER : prefix,
+          block.continuation ? block.continuation + CODE_GUTTER : prefix,
           block.tabOffset,
+          false,
+          markLine,
         ),
       );
       continue;
@@ -594,7 +680,8 @@ export function layoutMarkdown(
       : (block.spans?.map((span) => ({ ...baseStyle, ...span })) ??
         parseInline(block.text, baseStyle));
     const continuation =
-      block.continuation ?? (block.kind === 'list' ? ' '.repeat(displayWidth(prefix)) : prefix);
+      block.continuation ??
+      (block.kind === 'list' || depth >= 3 ? ' '.repeat(displayWidth(prefix)) : prefix);
     // A row the wrap starts begins at its text (the chat's hanging wrap, MVP-11 unit 9, review round 1, D-2): the space a paragraph, a list item, a
     // quotation or a heading broke at is dropped, never a source indent. A literal line keeps its spaces unless it is prose (the plain live tail)
     // or a table's source; a code block keeps its own (above).
@@ -607,8 +694,10 @@ export function layoutMarkdown(
         continuation,
         block.tabOffset,
         !literal || block.tableSource === true || block.prose === true,
+        markLine,
       ),
     );
+    if (headingGap(block, blocks[blockIndex + 1], columns)) result.push(line([]));
   }
   return result;
 }

@@ -12,6 +12,9 @@ import { clampOffset, maxOffset } from './viewport.js';
  * ScrollState} like they hold the editor / palette state and feed the live geometry.
  */
 export interface ScrollState {
+  /** Only held while reading a running reply. */
+  readonly noteAnchor?: object;
+  readonly reading?: import('./live-reply.js').ReadingReply;
   /** The top display-line index shown when NOT following. Ignored while `following` (the view is pinned to the tail,
    *  whose offset is derived from the live geometry — see {@link effectiveOffset}). */
   readonly offset: number;
@@ -38,7 +41,9 @@ export interface ScrollGeometry {
 export interface ViewportGeometry extends ScrollGeometry {
   /** The viewport's first rendered row, as a 0-based row in ink's frame. */
   readonly top: number;
-  /** The viewport's left edge, as a 0-based column in ink's frame. */
+  /** Full viewport origin, including the speaker gutter, for wheel events. */
+  readonly boxLeft?: number;
+  /** Origin of the content column for selection. */
   readonly left: number;
   /** The viewport's width in cells — the column a drag past the right edge clamps to. */
   readonly width: number;

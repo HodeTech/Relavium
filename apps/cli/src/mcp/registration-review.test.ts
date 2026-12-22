@@ -9,11 +9,29 @@ import {
   McpRegistrationCredentialFieldsError,
   prepareMcpRegistration,
 } from '../config/write.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { mcpConsentPath } from '../engine/mcp-consent-gate.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { scrubPopupText } from '../popups/popup-text.js';
 import { prepareMcpConnectionReview } from './connection-review.js';
 import { McpBearerEndpointError } from './endpoint.js';
-import { prepareMcpRegistrationReview } from './registration-review.js';
+import { mcpRegistrationNotice, prepareMcpRegistrationReview } from './registration-review.js';
+
+it.each(['remove', 'disable'] as const)(
+  'reports all combinations of disk and display outcomes after %s',
+  (action) => {
+    const verb = action === 'remove' ? 'removed' : 'saved';
+    for (const durability of ['confirmed', 'unconfirmed'] as const) {
+      for (const cleanupPending of [false, true]) {
+        const notice = mcpRegistrationNotice(action, { durability, cleanupPending });
+        expect(notice.toLowerCase()).toContain(verb);
+        expect(notice.includes('Disk sync')).toBe(durability === 'unconfirmed');
+        expect(notice.includes('display cleanup')).toBe(cleanupPending);
+        expect(notice.includes('unconfirmed')).toBe(cleanupPending || durability === 'unconfirmed');
+      }
+    }
+  },
+);
 
 async function withRegistrationContext(
   run: (context: { cwd: string; home: string }) => void | Promise<void>,
@@ -28,6 +46,40 @@ async function withRegistrationContext(
 }
 
 describe.skipIf(process.platform === 'win32')('exact MCP registration review', () => {
+  recordingCase(
+    'reports a damaged consent log once per local review without treating it as a grant',
+    async () => {
+      await withRegistrationContext(async (context) => {
+        prepareMcpRegistration(context, {
+          action: 'add',
+          registration: { name: 'sample', transport: 'stdio', command: process.execPath },
+        }).publish();
+        const noLaunch = (): never => {
+          throw new Error('Review cannot start a program');
+        };
+        const prepare = () =>
+          prepareMcpConnectionReview(
+            context,
+            { source: 'operator', namespace: 'sample' },
+            {
+              assertAdmitting: () => undefined,
+              native: { reserve: noLaunch, observeMcp: noLaunch },
+            },
+          );
+        await verifyRecording(['mcp_consent_unreadable'], async () => {
+          const before = await prepare();
+          writeFileSync(mcpConsentPath(context.home), '{PRIVATE_INVALID', {
+            flag: 'wx',
+            mode: 0o600,
+          });
+          const after = await prepare();
+          expect(after.lines).toEqual(before.lines);
+          expect(after.lines).not.toContain('A separate device approval matches this program.');
+        });
+      });
+    },
+  );
+
   it('prepares a connection review containing the entire saved destination', async () => {
     await withRegistrationContext(async (context) => {
       const url = 'https://fixture.invalid/' + 'a'.repeat(1100) + '?view=2';

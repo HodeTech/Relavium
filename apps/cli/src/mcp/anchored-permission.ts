@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { randomUUID } from 'node:crypto';
 import {
   McpAuthorityDatabaseError,
@@ -26,7 +27,18 @@ export interface LocalPermission<T> {
   readonly value?: T;
 }
 
-type Subject<T> = McpDecisionSubject<{ decisionId: string; value: T | null }>;
+type Subject<T> = McpDecisionSubject<{ decisionId: string; value: T | null }> & {
+  readonly searchReviewScope?: string;
+};
+
+function versionOf<T>(subject: Subject<T>, digest?: string, marker?: string) {
+  return mcpDigest([
+    subject.subject,
+    digest ?? null,
+    marker ?? null,
+    ...(subject.searchReviewScope ? [subject.searchReviewScope] : []),
+  ]);
+}
 
 /** The destination and unattended namespaces share the operator's private
  * journal. Distinct subjects, revisions and markers keep their grants separate. */
@@ -77,7 +89,7 @@ export function inspectPermission<T>(
   const row = store?.read(subject);
   const digest = row && proof(subject, row.revision, row.state, row.payload);
   const revision = row?.revision ?? 0;
-  const version = mcpDigest([subject.subject, digest ?? null, marker ?? null]);
+  const version = versionOf(subject, digest, marker);
   if (marker !== digest) return { revision, version, state: 'review_required' as const };
   if (!row || (row.state === 'withdrawn' && row.payload.value === null))
     return { revision, version, state: 'off' as const };
@@ -91,8 +103,13 @@ export function readPermission<T>(
   subject: Subject<T>,
 ): LocalPermission<T> & { readonly revision: number } {
   return (
-    withLocalMcpAuthority(home, false, (store) => inspectPermission(home, subject, store)) ??
-    inspectPermission(home, subject)
+    withLocalMcpAuthority(
+      home,
+      false,
+      (store) => inspectPermission(home, subject, store),
+      false,
+      subject.searchReviewScope,
+    ) ?? inspectPermission(home, subject)
   );
 }
 
@@ -105,11 +122,31 @@ export function replacePermission<T>(
   value: T | null,
   verify: () => void,
 ): string {
-  const result = withLocalMcpAuthority(home, true, (store) =>
-    store.admit(() => publish(home, store, subject, expected, value, verify)),
-  );
-  if (result === undefined) throw new McpAuthorityDatabaseError('unavailable');
-  return result;
+  // An admission refusal or a changed permission is not a failed write.
+  let refused = false;
+  const admit = () => {
+    try {
+      verify();
+    } catch (cause) {
+      refused = true;
+      throw cause;
+    }
+  };
+  try {
+    const result = withLocalMcpAuthority(
+      home,
+      true,
+      (store) => store.admit(() => publish(home, store, subject, expected, value, admit)),
+      false,
+      subject.searchReviewScope,
+    );
+    if (result === undefined) throw new McpAuthorityDatabaseError('unavailable');
+    return result;
+  } catch (cause) {
+    if (!refused && !(cause instanceof McpAuthorityDatabaseError && cause.reason === 'conflict'))
+      classified('storage_failed', cause);
+    throw cause;
+  }
 }
 
 /** Only a dependent withdrawal may use the state already locked by the
@@ -147,5 +184,5 @@ function publish<T>(
     recordedAt: Date.now(),
     payload: parsed.data,
   });
-  return mcpDigest([subject.subject, digest, digest]);
+  return versionOf(subject, digest, digest);
 }

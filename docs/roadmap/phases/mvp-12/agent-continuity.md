@@ -1,6 +1,6 @@
 # MVP-12 unit 3J — Return to a specialist or start fresh
 
-> Planned · 2026-12-17 · MVP-A42 · [ADR-0242](../../../decisions/0242-continue-eligible-agents-across-chat-turns.md) · [Observed behaviour](../../../analysis/dynamic-workflows-2026-12-17.md#what-survives-a-completed-task) · [Q26–Q29](verification.md#repeatable-integration-journeys)
+> [Development results](results.md#live-choices-adaptive-work-and-continuity) · Plan · 2026-12-17 · MVP-A42 · [ADR-0242](../../../decisions/0242-continue-eligible-agents-across-chat-turns.md) · [Observed behaviour](../../../analysis/dynamic-workflows-2026-12-17.md#what-survives-a-completed-task) · [Q26–Q29](verification.md#repeatable-integration-journeys)
 
 **Promise.** After an agent finishes, the root can find it again several
 turns later and ask it to take the work further. It can also choose a
@@ -132,10 +132,11 @@ substitution. Revocation of retention itself disposes the affected state.
 ### Match a command to what was observed
 
 The [existing controls](../../../../packages/shared/src/delegation.ts)
-accept an ID and action without a result or question version. Bind
-legacy calls at the host to the originating offer, turn, operation,
-owner, worker and observed revision. For an answer require the exact
-question. For a waiting read pin the targeted assignment and accept
+already require `questionRevision` on an answer. Preserve that check
+and the relay card owner. Other commands can carry an ID and action
+without an assignment or report version. Bind legacy calls at the
+host to the originating offer, turn, operation, owner, worker and
+observed revision. For a waiting read pin the targeted assignment and accept
 only its settlement. Never retarget a delayed call to the latest question
 or job. Reject ambiguous or stale controls without consuming anything
 and return a bounded refresh path. Legacy syntax remains valid when
@@ -293,7 +294,8 @@ Confirmed, usable unpriced work follows the normal uncapped rules.
   Keep a separate bounded idle set by count and bytes, shared across
   chat workers and adaptive agents. Include retained child trees and
   dependencies. Measure actual retained state beyond the visible result.
-  Choose and publish limits using unit 0 memory and latency measurements.
+  Apply the [retention limits](implementation-log.md#limits-selected-for-the-implementation)
+  from the unit 0 measurements.
   Exercise below, at and above both limits. Preserve ordinary later-turn
   use across dock expiry and unrelated turns. Never use the dock's age,
   a result view or a live-worker slot as the retention limit.

@@ -1,3 +1,4 @@
+import { classified, incident, propagateFailure } from '../diagnostics/source.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
 import {
@@ -6,8 +7,8 @@ import {
   type PathIdentity,
   type AuthoredLaunchIdentity,
 } from '../run-core/artifact-identity.js';
-import { prepareProjectInit } from './project-init.js';
-import { warnSnapshotLiterals } from './snapshot-notice.js';
+import { prepareProjectInit, type PreparedProjectInit } from './project-init.js';
+import { warnSnapshotLiterals, type SnapshotNotice } from './snapshot-notice.js';
 import { scrubSecrets } from '@relavium/llm';
 import { byCodeUnit } from '@relavium/shared';
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
@@ -64,12 +65,15 @@ import {
 } from '../process/native-process-owner.js';
 import { CliError } from '../process/errors.js';
 
-import { assertGenerationRequest, generatePrivateDraft } from './private-drafts.js';
+import {
+  assertGenerationRequest,
+  generatePrivateDraft,
+  incompleteDraft,
+} from './private-drafts.js';
 import { assertCatalogDraftBindings, type CatalogDraftBinding } from './catalog-draft-route.js';
-import { MAX_AUTHORING_REQUEST_CHARS } from './limits.js';
+import { MAX_AUTHORING_REQUEST_CHARS, MAX_DRAFT_CHARS } from './limits.js';
 
 export { MAX_AUTHORING_REQUEST_CHARS } from './limits.js';
-const MAX_DRAFT_CHARS = 48_000;
 const MAX_ATTEMPTS = 2;
 
 export type DraftRoute = Pick<AgentDefinition, 'provider' | 'model'> & {
@@ -85,6 +89,8 @@ export interface ArtifactDraft {
   readonly tools: readonly string[];
   readonly routes: readonly string[];
   readonly notices: readonly string[];
+  /** Closed classifications carried to publication, never derived from display text. */
+  readonly noticeSites?: readonly (SnapshotNotice | 'authoring_advisory')[];
   /** In-memory evidence. This field is never written into the artifact. */
   readonly catalogBindings?: readonly CatalogDraftBinding[];
 }
@@ -106,6 +112,8 @@ export interface SavedDraft {
   readonly kind: AuthoredKind;
 }
 export interface DraftHostOptions {
+  /** Bind an already published draft to its chat before asking about launch. */
+  readonly onSaved?: (draft: SavedDraft) => void;
   readonly ownerSessionId?: string;
   readonly cwd: string;
   readonly home: string;
@@ -193,7 +201,14 @@ export function draftFromParsed(
       'The draft is too large to review. Make a smaller workflow.',
     );
   const warnings = advisoryLines(prepared.advisories);
-  warnSnapshotLiterals(prepared.parsed.definition, { writeErr: (line) => warnings.unshift(line) });
+  const sites: (SnapshotNotice | 'authoring_advisory')[] = [];
+  // Draft construction is repeatable and may never reach a review.
+  warnSnapshotLiterals(
+    prepared.parsed.definition,
+    { writeErr: (line) => warnings.unshift(line) },
+    (site) => sites.push(site),
+  );
+  if (prepared.advisories.length) sites.push('authoring_advisory');
   return Object.freeze({
     kind: prepared.parsed.kind,
     slug: prepared.parsed.slug,
@@ -203,6 +218,7 @@ export function draftFromParsed(
     tools: Object.freeze(artifactTools(prepared.parsed)),
     routes: Object.freeze(artifactRoutes(prepared.parsed)),
     notices: Object.freeze(warnings),
+    ...(sites.length ? { noticeSites: Object.freeze(sites) } : {}),
   });
 }
 
@@ -225,28 +241,46 @@ export function draftDestination(
   draft: ArtifactDraft,
   options: DraftHostOptions,
 ): DraftDestination {
+  return locateDraft(draft, options, 'save');
+}
+
+/** Prepare the proposed file and pin its directory without looking up a
+ * model-supplied name. saveDraft checks the full destination after consent. */
+export function workflowReviewDestination(
+  draft: ArtifactDraft,
+  options: DraftHostOptions,
+): DraftDestination {
+  return locateDraft(draft, options, 'review');
+}
+
+function locateDraft(
+  draft: ArtifactDraft,
+  options: DraftHostOptions,
+  phase: 'review' | 'save',
+): DraftDestination {
   if (draft.reviewOnly === true)
     throw new CliError('invalid_invocation', 'This private draft is for review only.');
   if (draft.generated && !sandboxed(options))
     throw new CliError('invalid_invocation', 'Generated drafts require sandboxed project scope.');
   const { cwd, home } = options;
   const projectDirectory = resolveProjectConfigDir(cwd, home);
-  assertSlugAvailable({
-    projectConfigDir: projectDirectory,
-    cwd,
-    homeDir: home,
-    kind: draft.kind,
-    slug: draft.slug,
-    force: false,
-  });
+  if (phase === 'save')
+    assertSlugAvailable({
+      projectConfigDir: projectDirectory,
+      cwd,
+      homeDir: home,
+      kind: draft.kind,
+      slug: draft.slug,
+      force: false,
+    });
   const target = catalogPath(projectDirectory, draft.kind, draft.slug);
-  assertProjectArtifactPath(target, home);
+  assertProjectArtifactPath(phase === 'save' ? target : dirname(target), home);
   const { writeTarget, targetDisplay } = confineCatalogTarget({
     projectConfigDir: projectDirectory,
     cwd,
     target,
   });
-  if (lstatSync(writeTarget, { throwIfNoEntry: false }) !== undefined)
+  if (phase === 'save' && lstatSync(writeTarget, { throwIfNoEntry: false }) !== undefined)
     throw new CliError('invalid_invocation', 'The destination exists. Choose a different name.');
   const rootIdentity = observePathIdentity(dirname(projectDirectory), 'directory');
   const workspaceIdentity = observePathIdentity(cwd, 'directory');
@@ -296,6 +330,7 @@ export async function saveDraft(
   destination: DraftDestination,
   options: DraftHostOptions,
   signal: AbortSignal,
+  reviewedInit?: PreparedProjectInit,
 ): Promise<SavedDraft> {
   let initialized: PathIdentity | undefined;
   const recheck = (): void => {
@@ -322,7 +357,8 @@ export async function saveDraft(
     throw new CliError('invalid_invocation', 'Safe publication is unavailable on this filesystem.');
   recheck();
   if (destination.parentIdentity === undefined) {
-    const init = prepareProjectInit(options.cwd, options.home, { repairCatalogs: true });
+    const init =
+      reviewedInit ?? prepareProjectInit(options.cwd, options.home, { repairCatalogs: true });
     if (init.projectConfigDir !== destination.projectDirectory || init.alreadyInitialized)
       throw new CliError('invalid_invocation', 'The project destination changed. Review it again.');
     recheck();
@@ -393,6 +429,7 @@ export async function saveDraft(
   }
   if (published?.dev !== artifact.dev || published?.ino !== artifact.ino)
     throw nativeWriteAttentionFailure();
+  for (const site of draft.noticeSites ?? []) incident(site);
   const identity: AuthoredLaunchIdentity = {
     artifact,
     project: destination.rootIdentity,
@@ -509,8 +546,8 @@ export async function generateDraft(
           : 'The authoring request did not complete. Try again when ready.',
       );
     if (result.text.length > MAX_DRAFT_CHARS || result.stopReason !== 'stop')
-      throw new CliError(
-        'invalid_invocation',
+      throw incompleteDraft(
+        result.stopReason,
         'The draft was incomplete or too large. Ask for a smaller workflow.',
       );
     try {
@@ -523,12 +560,15 @@ export async function generateDraft(
     } catch (error) {
       if (!isCorrectableDraftError(error)) throw error;
       // Only fixed, value-free correction guidance goes back to the provider.
+      classified('validation_failed', error, { stage: 'validation' });
       correction = correctionFor(error);
     }
   }
-  throw new CliError(
-    'invalid_invocation',
-    `The model could not produce a valid workflow in two attempts. ${correction}`,
+  throw propagateFailure(
+    new CliError(
+      'invalid_invocation',
+      `The model could not produce a valid workflow in two attempts. ${correction}`,
+    ),
   );
 }
 
@@ -550,7 +590,7 @@ export function makeModelStarterDraft(options: DraftHostOptions): ArtifactDraft 
   const definition = parseWorkflow(AUTHORING_EXAMPLE);
   const agents = (definition.workflow.agents ?? []).map((agent) => {
     if ('$ref' in agent) throw new Error('The starter must be inline.');
-    return { ...agent, ...model };
+    return { ...agent, provider: model.provider, model: model.model };
   });
   return draftFromParsed(
     {
@@ -602,7 +642,8 @@ export function makeAgentStarterDraft(options: DraftHostOptions): ArtifactDraft 
     {
       kind: 'agent',
       name: 'Text reviewer',
-      ...route,
+      provider: route.provider,
+      model: route.model,
       systemPrompt: 'Review the provided text for clarity and suggest concise improvements.',
       tools: [],
     },

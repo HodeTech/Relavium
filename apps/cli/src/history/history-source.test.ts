@@ -313,7 +313,12 @@ describe('the cost: lazy, folded once per finished run', () => {
     const [first, second] = rows;
     if (first === undefined || second === undefined) throw new Error('the page has rows');
     const cost = source.cost(first);
-    expect(cost.kind).toBe('text');
+    expect(cost).toEqual({
+      kind: 'text',
+      qualifications: ['usage unverified'],
+      text: 'Usage unavailable · Est. $0.000001 recorded · usage unverified',
+      tokenSummary: 'Usage unavailable',
+    });
     source.cost(first);
     source.cost(second);
     source.cost(second);

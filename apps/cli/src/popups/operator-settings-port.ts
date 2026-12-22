@@ -1,12 +1,22 @@
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import type { ChatLimitKey, ChatMode, WebTurnLimits } from '@relavium/shared';
-import type { EgressWorkOptions, HistoryArchiveStore } from '@relavium/db';
+import type {
+  ChatHistoryAction,
+  ChatHistoryStore,
+  EgressWorkOptions,
+  HistoryArchiveStore,
+} from '@relavium/db';
 
 import { withdrawAutoRisks } from '../chat/auto-risks-store.js';
 import { startingModeConfigObserver, type StartingModeRuntime } from '../chat/starting-mode.js';
 import { ConfigError } from '../config/errors.js';
+import type { BudgetKey } from '../config/resolve.js';
 import type { LoadedConfig } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
-import { catalogPublicBase } from '../engine/signed-catalog/catalog-profile.js';
+import {
+  catalogChannelProfile,
+  catalogPublicBase,
+} from '../engine/signed-catalog/catalog-profile.js';
 import type { CatalogOperationAccess, runCatalogOperation } from '../commands/signed-catalog.js';
 import type { OperatorAutoRisksPort } from './auto-risks-settings.js';
 import type { SettingValue, SettingsSection } from '../config/operator-settings.js';
@@ -44,6 +54,13 @@ import {
 export type { SettingsSection };
 
 export interface HistoryMaintenancePort extends HistoryArchiveStore {
+  readonly chats?: ChatHistoryStore;
+  readonly workflows?: ChatHistoryStore;
+  readonly activity?: ChatHistoryStore;
+  /** Home polling pauses while the picker is open. Reconcile a peer commit on reread. */
+  refreshFromPeer?(): void;
+  workflowsChanged?(action: ChatHistoryAction, ids: readonly string[]): void;
+  chatsChanged?(action: ChatHistoryAction, ids: readonly string[]): void;
   readonly projectRoot: string;
   readonly database: string;
   changed(): void;
@@ -82,9 +99,18 @@ export interface WebPermissionsPort {
   readonly pages?: () => PageSettings;
   readonly publicWeb?: true;
   readonly pagesVisible?: () => boolean;
+  /** Read-only overview. No form, journal refresh or new admission. */
+  readonly inspect?: () => {
+    readonly pages?: () => PageSettings;
+    readonly domains: () => ReturnType<WebPermissionsPort['refresh']>;
+  };
   readonly runtimeTools?: boolean;
   readonly configuredAuto?: () => boolean;
-  search?(this: void, signal: AbortSignal): Promise<import('../web/guided-setup.js').GuidedSetup>;
+  search?(
+    this: void,
+    signal: AbortSignal,
+    onCleanupUnconfirmed?: (warning: string) => void,
+  ): Promise<import('../web/guided-setup.js').GuidedSetup>;
   readonly explicit: boolean;
   ready(): Promise<void>;
   suspended(): boolean;
@@ -104,11 +130,14 @@ export interface WebPermissionsPort {
 }
 
 export interface OperatorSettingsPort {
+  readonly diagnostics?: import('./diagnostics-session.js').OpenDiagnostics | undefined;
+  readonly titles?: import('../chat/title-operator.js').TitleOperator | undefined;
   readonly web?: WebPermissionsPort;
   readonly cwd: string;
   readonly target: string;
   readonly home: string;
   readonly explicit: boolean;
+  readonly display?: GlobalOptions['display'];
   readonly noAltScreen: boolean;
   readonly noMouse: boolean;
   readonly load: () => LoadedConfig;
@@ -134,6 +163,7 @@ export interface OperatorSettingsPort {
     selection: McpRegistrationSelection,
     scope: McpAttachmentScope,
     signal: AbortSignal,
+    onCleanupUnconfirmed?: (warning: string) => void,
   ) => ReturnType<typeof prepareMcpAttachmentReview>;
   readonly mcpAuto?: (
     selected: ScopedMcpReview,
@@ -167,7 +197,16 @@ export interface OperatorSettingsPort {
   ) => Promise<void>;
   readonly assertAdmitting: () => void;
   readonly assertMaintenanceAdmitting?: () => void;
+  /** The driver keeps these limits. The chat token limit reloads before each user turn. */
+  readonly activeCostWarn?: boolean;
+  readonly activeSources?: import('../delegation/driver-limits.js').DriverSources;
+  readonly workerAvailable?: boolean;
+  readonly activeBudgets?: Readonly<
+    Record<Exclude<BudgetKey, 'chat_max_total_tokens'>, number | undefined>
+  >;
   readonly activeLimits?: () => Readonly<Record<ChatLimitKey, number | undefined>> & WebTurnLimits;
+  /** Publish the same resolved chat policy the editor just read, including after restore. */
+  readonly onChatTokenCap?: ((cap: number | 'unverified' | undefined) => void) | undefined;
   readonly activeMode?: () => ChatMode;
   /** The acceptance of `auto`'s risks: its row's read and its closed withdrawal (ADR-0174 §3). */
   readonly autoRisks?: OperatorAutoRisksPort;
@@ -178,7 +217,7 @@ const loadMcpManagement = () => import('../mcp/management-runtime.js');
 export function createOperatorSettingsPort(
   runtime: StartingModeRuntime,
   cwd: string,
-  global: Pick<GlobalOptions, 'configPath' | 'noAltScreen' | 'noMouse'>,
+  global: Pick<GlobalOptions, 'configPath' | 'noAltScreen' | 'noMouse' | 'display'>,
   assertAdmitting: () => void,
   /** The chat in front moves out of `auto` now when the acceptance is withdrawn (its per-turn step); other chats follow before their next action. */
   afterWithdrawn?: () => void,
@@ -186,6 +225,7 @@ export function createOperatorSettingsPort(
     readonly work?: EgressWorkOptions;
     readonly nativeProcesses?: NativeProcessController;
     readonly mcpPrompts?: NativePromptFlow;
+    readonly preferenceDirectory?: () => string;
     readonly chatSave?: WebPermissionsPort['chatSave'];
     readonly network?: NetworkReviewAccess;
     readonly configuredAuto?: () => boolean;
@@ -195,24 +235,63 @@ export function createOperatorSettingsPort(
   const mcpAccess = catalogOptions?.network?.keyedOnly ? undefined : catalogOptions?.network;
   const explicit = global.configPath !== undefined;
   const standardFile = runtime.configPath === globalConfigPath(runtime.homeDir);
-  const writeOptions = (): OperatorSettingWriteOptions => ({
-    cwd,
-    targetDirectories: runtime.configWriteDirectories(cwd),
-    home: runtime.homeDir,
-    ...(explicit ? { configPath: runtime.configPath } : {}),
-    observer,
-  });
+  const preferenceDirectory = catalogOptions?.preferenceDirectory ?? (() => cwd);
+  const writeOptions = (): OperatorSettingWriteOptions => {
+    const directory = preferenceDirectory();
+    return {
+      cwd: directory,
+      preferenceDirectory,
+      targetDirectories: runtime.configWriteDirectories(directory),
+      home: runtime.homeDir,
+      ...(explicit ? { configPath: runtime.configPath } : {}),
+      observer,
+    };
+  };
   return {
     cwd,
     target: runtime.configPath,
     home: runtime.homeDir,
     explicit,
+    display: global.display,
     noAltScreen: global.noAltScreen === true,
     noMouse: global.noMouse === true,
-    load: () => runtime.read(cwd),
+    // Every page refresh also publishes the live chat budget to the footer.
+    // A broken link cannot clear a hold observed by the send path.
+    load: () => runtime.read(preferenceDirectory(), 'budget'),
     prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
     web: {
+      ...(runtime.inspectHttp
+        ? {
+            inspect() {
+              assertAdmitting();
+              const snapshot = runtime.inspectHttp?.(cwd);
+              if (!snapshot) throw new Error('HTTP status unavailable');
+              const { loaded, http } = snapshot;
+              const saved = loaded.globalConfig?.chat_http?.allowed_domains ?? [];
+              return {
+                ...(!explicit
+                  ? {
+                      pages() {
+                        if (!mcpAccess?.profiles.publicWeb) checkPageRefresh(http);
+                        return pageSettings(
+                          { home: runtime.homeDir, cwd },
+                          http,
+                          saved,
+                          mcpAccess,
+                          assertAdmitting,
+                        );
+                      },
+                    }
+                  : {}),
+                domains() {
+                  checkPageRefresh(http);
+                  return { saved, effective: http.domains() };
+                },
+              };
+            },
+          }
+        : {}),
       ...(catalogOptions?.chatSave ? { chatSave: catalogOptions.chatSave } : {}),
       standardFile,
       ...(mcpAccess && catalogOptions && !explicit
@@ -249,13 +328,14 @@ export function createOperatorSettingsPort(
       suspended: () => runtime.httpSuspended(),
       ...(!explicit
         ? {
-            async search(signal: AbortSignal) {
+            async search(signal: AbortSignal, onCleanupUnconfirmed?: (warning: string) => void) {
               const { readGuidedSetup } = await import('../web/guided-setup.js');
               signal.throwIfAborted();
               return readGuidedSetup(
                 { home: runtime.homeDir, cwd },
                 {
                   assertAdmitting,
+                  onCleanupUnconfirmed,
                   ...(catalogOptions?.work === undefined ? {} : { work: catalogOptions.work }),
                 },
                 catalogOptions?.network,
@@ -265,8 +345,6 @@ export function createOperatorSettingsPort(
           }
         : {}),
       async ready() {
-        const { preparePermissionState } =
-          await import('../engine/tool-host/fs-native-metadata.js');
         await preparePermissionState();
       },
       refresh(onIgnored) {
@@ -331,10 +409,7 @@ export function createOperatorSettingsPort(
     },
     assertAdmitting,
     mcp: async (signal, page) => {
-      const [{ readMcpManagementView }, { preparePermissionState }] = await Promise.all([
-        loadMcpManagement(),
-        import('../engine/tool-host/fs-native-metadata.js'),
-      ]);
+      const { readMcpManagementView } = await loadMcpManagement();
       await preparePermissionState();
       signal.throwIfAborted();
       assertAdmitting();
@@ -362,7 +437,7 @@ export function createOperatorSettingsPort(
                 : { native: catalogOptions.nativeProcesses }),
             });
           },
-          mcpAttach: async (selection, scope, signal) => {
+          mcpAttach: async (selection, scope, signal, onCleanupUnconfirmed) => {
             const { prepareMcpAttachmentReview } = await loadMcpManagement();
             signal.throwIfAborted();
             return prepareMcpAttachmentReview(
@@ -371,6 +446,7 @@ export function createOperatorSettingsPort(
               scope,
               {
                 assertAdmitting,
+                onCleanupUnconfirmed,
                 ...(catalogOptions?.work === undefined ? {} : { work: catalogOptions.work }),
                 ...(catalogOptions?.nativeProcesses === undefined
                   ? {}
@@ -479,10 +555,7 @@ export function createOperatorSettingsPort(
         }),
     catalogBase: () => catalogPublicBase(runtime.read(cwd).globalConfig?.catalog?.mirror_url),
     catalog: async (action, value, signal, reviewedBase) => {
-      const [{ runCatalogOperation }, { catalogChannelProfile }] = await Promise.all([
-        import('../commands/signed-catalog.js'),
-        import('../engine/signed-catalog/catalog-profile.js'),
-      ]);
+      const { runCatalogOperation } = await import('../commands/signed-catalog.js');
       signal.throwIfAborted();
       assertAdmitting();
       const profile = catalogChannelProfile(

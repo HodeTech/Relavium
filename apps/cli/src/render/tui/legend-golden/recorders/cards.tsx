@@ -13,7 +13,8 @@ import {
   projectInstructionCard,
   reduceInstructionKey,
 } from '../../instruction-consent-card.js';
-import { instructionRequest } from '../../surface-matrix/instruction-fixture.js';
+import { withGlyphForm } from '../../glyphs.js';
+import { instructionRequest, reviewRequest } from '../../surface-matrix/instruction-fixture.js';
 import {
   initialQuestionCard,
   reduceQuestionKey,
@@ -123,6 +124,7 @@ function questionCases(): readonly Case[] {
     ]);
   return [
     { state: 'one question, single choice', card: one },
+    { state: 'one question, skip focused', card: pressed(one, [['', { tab: true }]]) },
     { state: 'one question, single choice, own answer row highlighted', card: ownRow(one) },
     {
       state: 'one question, single choice, own answer field open',
@@ -284,15 +286,32 @@ const questionModel: Recorder = () => {
 
 const instructionConsent: Recorder = () => {
   const states: Record<string, readonly string[]> = {};
-  for (const size of [
-    { cols: 80, rows: 24 },
-    { cols: 100, rows: 30 },
-  ]) {
+  const recordReviews = (size: { cols: number; rows: number }) => {
+    for (const review of ['model-review', 'project-review'] as const) {
+      const card = openInstructionCard(reviewRequest(review));
+      for (const plain of [true, false]) {
+        const frame = withGlyphForm(plain, () => projectInstructionCard(card, size, false));
+        states[label({ columns: size.cols, review, plain })] = frame.keys;
+        const next = card.models
+          ? { ...card, models: { ...card.models, selected: [0], confirming: true } }
+          : { ...card, inspected: new Set(frame.required) };
+        states[label({ columns: size.cols, review, plain, confirm: true })] = withGlyphForm(
+          plain,
+          () => projectInstructionCard(next, size, false),
+        ).keys;
+      }
+    }
+  };
+  const recordFiles = (size: { cols: number; rows: number }) => {
     for (const hidden of [false, true]) {
       const card = openInstructionCard(instructionRequest(hidden));
       for (const held of [false, true]) {
         const frame = projectInstructionCard(card, size, held);
         states[label({ columns: size.cols, hidden, held })] = frame.keys;
+        if (!hidden && !held)
+          states[label({ columns: size.cols, context: true })] = frame.rows.filter((row) =>
+            row.includes('/context'),
+          );
         const inspection = reduceInstructionKey(card, frame, 'v', {});
         if (inspection.kind !== 'navigate') throw new Error('Instruction preview did not open');
         states[label({ columns: size.cols, hidden, preview: true })] = projectInstructionCard(
@@ -311,6 +330,13 @@ const instructionConsent: Recorder = () => {
         }
       }
     }
+  };
+  for (const size of [
+    { cols: 80, rows: 24 },
+    { cols: 100, rows: 30 },
+  ]) {
+    recordReviews(size);
+    recordFiles(size);
   }
   return states;
 };

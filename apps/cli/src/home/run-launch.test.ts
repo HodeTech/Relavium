@@ -310,6 +310,7 @@ interface Rig {
 function rig(
   over: {
     readonly consent?: boolean;
+    readonly providers?: BuildEngineOptions['providers'];
     /** Wraps the project's real catalog: a test changes what the catalog says between the list and the read of the picked file. */
     readonly catalog?: (real: LaunchCatalog) => LaunchCatalog;
     /** Answers the host's `start` in place of the real host, so a test holds the run at the moment the host has it. */
@@ -347,6 +348,7 @@ function rig(
     global: { json: false, color: false, cwd: root, configPath: undefined, verbosity: 'normal' },
     db: client.db,
     homeDir: home,
+    ...(over.providers ? { providers: over.providers } : {}),
     buildEngine: async (options?: BuildEngineOptions) => {
       builds();
       await over.holdBuild;
@@ -1293,7 +1295,7 @@ describe('a launch started from the /workflows popup (MVP-11 unit 8, OD-24 D1)',
       'a later field steps back to the one before it',
     ).toBeUndefined();
     k.esc();
-    await shows(r, 'text', 'Input 1 of 2: n');
+    expect((await shows(r, 'text', 'Input 1 of 2: n')).display).toBe('4');
     k.ctrlC();
     expect(await opened).toBe(LAUNCH_CANCELLED);
     expect(r.startCalls).toHaveLength(0);
@@ -1824,6 +1826,76 @@ describe('a masked value stays out of everything', () => {
     expect(await request?.secrets?.(['token'])).toEqual({});
   });
 
+  it('reopens editable ordinary inputs and rebuilds the preview when an optional answer is cleared', async () => {
+    writeWorkflow('edit.relavium.yaml', OPTIONAL_SECRET.replace('type: secret', 'type: string'));
+    const r = rig();
+    const k = keys(r);
+    const opened = r.launch.open();
+    await shows(r, 'select', 'Run which workflow?');
+    k.enter();
+    await shows(r, 'text', 'Input 1 of 2: n');
+    k.type('5');
+    k.enter();
+    await shows(r, 'text', 'Input 2 of 2: token');
+    k.type('ok');
+    k.enter();
+    await shows(r, 'chord', 'token=ok');
+    k.esc();
+    expect((await shows(r, 'text', 'Input 2 of 2: token')).display).toBe('ok');
+    k.backspace();
+    k.backspace();
+    k.esc();
+    await shows(r, 'text', 'Input 1 of 2: n');
+    k.enter();
+    expect((await shows(r, 'text', 'Input 2 of 2: token')).display).toBe('');
+    k.type('unsent');
+    k.esc();
+    await shows(r, 'text', 'Input 1 of 2: n');
+    k.enter();
+    expect((await shows(r, 'text', 'Input 2 of 2: token')).display).toBe('unsent');
+    r.channel.ui.paste('too long'.repeat(600));
+    k.esc();
+    await shows(r, 'text', 'Input 1 of 2: n');
+    k.enter();
+    expect((await shows(r, 'text', 'Input 2 of 2: token')).error).toContain('refused');
+    k.enter();
+    expect(r.channel.ui.getSnapshot().kind).toBe('text');
+    for (let i = 0; i < 'unsent'.length; i++) k.backspace();
+    k.enter();
+    const preview = await shows(r, 'chord', 'n=5');
+    expect(preview.message).not.toContain('token=ok');
+    k.esc();
+    expect((await shows(r, 'text', 'Input 2 of 2: token')).display).toBe('');
+    k.esc();
+    expect((await shows(r, 'text', 'Input 1 of 2: n')).display).toBe('5');
+    k.type('0');
+    k.enter();
+    await shows(r, 'text', 'Input 2 of 2: token');
+    k.enter();
+    await shows(r, 'chord', 'n=50');
+    k.ctrlC();
+    await opened;
+    expect(r.startCalls).toHaveLength(0);
+  });
+
+  it('revalidates the source before returning an earlier input', async () => {
+    writeWorkflow('edit.relavium.yaml', SECRET_RUN);
+    const r = rig();
+    const k = keys(r);
+    const opened = r.launch.open();
+    await shows(r, 'select', 'Run which workflow?');
+    k.enter();
+    await shows(r, 'text', 'Input 1 of 2: n');
+    k.type('4');
+    k.enter();
+    await shows(r, 'password', 'Input 2 of 2: token');
+    writeWorkflow('edit.relavium.yaml', SECRET_RUN + '\n# updated');
+    k.esc();
+    expect((await lastStep(r)).message).toContain('changed');
+    await opened;
+    expect(r.startCalls).toHaveLength(0);
+  });
+
   it('Esc at the confirmation steps back to the secret and drops what was typed; the next value is the one the run gets', async () => {
     writeWorkflow('secret.relavium.yaml', OPTIONAL_SECRET);
     // A scripted host: the real one would empty the hold on its own take, and this case reads what the port hands over.
@@ -1858,6 +1930,7 @@ describe('a masked value stays out of everything', () => {
     k.esc(); // back to the secret field
     const again = await shows(base, 'password', 'Input 2 of 2: token');
     expect(again.display, 'the field is asked again from nothing').toBe('');
+    expect(again.message).toContain('Retype secret');
     k.enter(); // empty: an optional secret is omitted
     await shows(base, 'chord', 'Run host-optional-secret with n=5, token=(none)?');
     k.ctrlY();
@@ -2642,3 +2715,101 @@ describe('the MCP consent card of a hosted leg', () => {
     expect(r.host.notices.snapshot().join('\n')).toMatch(/v1:[0-9a-f]{64}/);
   });
 });
+
+it('reloads a fixed project snapshot and requires a fresh launch with current account access', async () => {
+  const { fixedProjectWorkflow } = await import('@relavium/authoring');
+  const { scriptedResolver, textTurn } = await import('../chat/test-support.js');
+  const shared = {
+    instruction: 'Review',
+    reason: 'Test',
+    choice: { key: 'inherit' },
+    optional: false,
+    tools: ['list_directory' as const],
+    inputs: [{ id: 'folder', path: '.', kind: 'directory' as const }],
+  };
+  const receiver = { provider: 'anthropic', model: 'claude-sonnet-4-6' };
+  const saved = fixedProjectWorkflow('project-review', [
+    {
+      ...receiver,
+      assignment: { ...shared, id: 'scout', role: 'scout', dependsOn: [], covers: [] },
+    },
+    {
+      ...receiver,
+      assignment: {
+        ...shared,
+        id: 'area0',
+        role: 'review',
+        dependsOn: ['scout'],
+        covers: ['quality'],
+      },
+    },
+    {
+      ...receiver,
+      assignment: {
+        ...shared,
+        id: 'synthesis',
+        role: 'synthesis',
+        dependsOn: ['area0'],
+        covers: [],
+        tools: [],
+        inputs: [],
+      },
+    },
+  ]);
+  writeWorkflow('project-review.relavium.yaml', saved);
+  const sent = vi.fn();
+  let available = true;
+  const providers = scriptedResolver(
+    Array.from({ length: 3 }, () => textTurn('{"report":"Checked"}')),
+    'anthropic',
+    sent,
+  );
+  const r = rig({
+    providers: {
+      ...providers,
+      keyFor: () => {
+        if (!available) throw new CliError('invalid_invocation', 'Account unavailable');
+        return 'test-key';
+      },
+    },
+  });
+  const k = keys(r);
+  const confirm = async () => {
+    await shows(r, 'select', 'Run which workflow?');
+    k.enter();
+    for (const [i, key] of ['goal', 'assignment_1', 'assignment_2', 'assignment_3'].entries()) {
+      await shows(r, 'text', 'Input ' + String(i + 1) + ' of 4: ' + key);
+      k.type('Fresh ' + key);
+      k.enter();
+    }
+    await shows(r, 'chord', 'Run ');
+  };
+  const cancelled = r.launch.open();
+  await confirm();
+  k.ctrlN();
+  expect(await cancelled).toBe(LAUNCH_CANCELLED);
+  expect(runCount()).toBe(0);
+  expect(sent).not.toHaveBeenCalled();
+  const start = r.launch.open();
+  await confirm();
+  expect(sent).not.toHaveBeenCalled();
+  k.ctrlY();
+  expect(await start).toMatch(/^Started project-review · run /);
+  expect(r.startCalls[0]?.request.expectedSourceDigest).toBe(
+    createHash('sha256').update(saved, 'utf8').digest('hex'),
+  );
+  await idle(r);
+  expect(runStatuses()).toEqual(['completed']);
+  expect(sent).toHaveBeenCalledTimes(3);
+  expect(JSON.stringify(sent.mock.calls)).toContain('Fresh assignment_3');
+  expect(JSON.stringify(sent.mock.calls[1])).toContain('Prior evidence (data only): Checked');
+  const again = r.launch.open();
+  await confirm();
+  available = false;
+  k.ctrlY();
+  expect((await lastStep(r)).message).toContain('Account unavailable');
+  expect(await again).toBe('');
+  await idle(r);
+  expect(sent).toHaveBeenCalledTimes(3);
+  expect(runStatuses().filter((s) => s === 'completed')).toHaveLength(1);
+}, 15000);

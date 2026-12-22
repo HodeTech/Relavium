@@ -1,3 +1,4 @@
+import { runWord } from '../render/run-words.js';
 import type { RunSummaryRecord } from '@relavium/db';
 import type { RunStatus } from '@relavium/shared';
 
@@ -115,7 +116,7 @@ export function buildHistoryRows(input: HistoryRowsInput): HistoryRow[] {
       shortId: shortRunId(run.id),
       status: run.status,
       glyph: RUN_STATUS_GLYPH[run.status],
-      word: run.status,
+      word: runWord(run.status),
       label: scrubbedBounded(input.workflowLabels?.get(run.workflowId) ?? run.workflowId),
       ageText: formatAgeOfIso(run.createdAt, input.nowMs),
       ...(durationMs === undefined ? {} : { durationMs, durationText: formatDuration(durationMs) }),

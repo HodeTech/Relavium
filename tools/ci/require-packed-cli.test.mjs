@@ -551,13 +551,46 @@ for (const [label, alter] of [
   });
 }
 
+const platformChecks = [
+  [
+    'windows-concurrency',
+    'windows-build',
+    'Compiled title guard and unsupported diagnostic recording on Windows',
+    `node --input-type=module -e "import { verifyDiagnostics } from './tools/cli-bootstrap/diagnostics.mjs'; import { resolve } from 'node:path'; await verifyDiagnostics(resolve('apps/cli/dist/index.js'));"`,
+  ],
+  [
+    'macos-native-metadata',
+    'macos-build',
+    'Compiled private recording and title bootstrap',
+    'pnpm smoke:cli-bootstrap',
+  ],
+];
+for (const [jobId, buildId, name, command] of platformChecks) {
+  test(`${jobId} checks the compiled diagnostic and title workers after its build`, () => {
+    const { steps } = readWorkflow('ci').jobs[jobId];
+    const built = steps.findIndex((step) => step.id === buildId);
+    assert.ok(built >= 0);
+    assert.deepEqual(
+      steps.filter((step) => step.name === name),
+      [
+        {
+          name,
+          if: '${{ !cancelled() && steps.' + buildId + ".outcome == 'success' }}",
+          run: command,
+        },
+      ],
+    );
+    assert.ok(steps.findIndex((step) => step.name === name) > built);
+  });
+}
+
 function checkRequiredSourceSmokes(workflow) {
   // The smokes run in the workspace job, which the required `ci` context joins and refuses unless it succeeded.
   const job = workflow.jobs['ci-work'];
   assert.ok(job, 'source smokes must run in the workspace job the required ci context joins');
   assert.equal(job.if, undefined);
   assert.equal(job['continue-on-error'], undefined);
-  assert.ok(job['timeout-minutes'] > 0 && job['timeout-minutes'] <= 55);
+  assert.equal(job['timeout-minutes'], 75);
   assert.equal(workflow.defaults?.run?.['working-directory'], undefined);
   assert.equal(job.defaults?.run?.['working-directory'], undefined);
   const commands = [

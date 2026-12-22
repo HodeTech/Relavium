@@ -21,7 +21,7 @@ import { scriptedResolver, textTurn } from '../chat/test-support.js';
 import { currentStep, type PopupKey } from '../popups/popup-reducer.js';
 import { acknowledgeWrite } from '../process/io.js';
 import { RootApp, type RootAppProps } from '../render/tui/home-app.js';
-import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
+import { APPROVAL_CONFIRM_MIN_MS } from '../render/tui/tool-review-model.js';
 import { OwnedTtyInput, OwnedTtyOutput } from '../test-support.js';
 import { driveHome, type HomeDeps } from './drive-home.js';
 
@@ -215,6 +215,14 @@ async function fixture(config: string) {
   const close = async (): Promise<void> => {
     try {
       if (error === undefined) {
+        // Closing the card precedes release of the writer and the input gates.
+        await vi.waitFor(() => {
+          const current = mounted.controller.getSnapshot();
+          expect(current.submitBusy).toBe(false);
+          expect(current.nativeActionBusy).toBe(false);
+          expect(popupStep()).toBeUndefined();
+          expect(mounted.nativePrompt?.getSnapshot().active).toBe(false);
+        }, WAIT);
         if (mounted.controller.getSnapshot().session !== undefined) {
           command('/exit');
           await vi.waitFor(() => expect(mounted.controller.getSnapshot().mode).toBe('home'), WAIT);
@@ -257,9 +265,14 @@ function nativeOf(f: Awaited<ReturnType<typeof fixture>>) {
 
 /** Wait out a prompt's guards (the opening settle, a chord card's lockout) with no key pressed, then press `key` once. */
 async function patientPress(prompt: ReturnType<typeof nativeOf>, input: string, key: Key) {
-  await new Promise<void>((resolve) => {
-    setTimeout(resolve, APPROVAL_LOCKOUT_MS + 400);
-  });
+  const frame = prompt.getSnapshot();
+  await vi.waitFor(() => prompt.assertVisible(frame), WAIT);
+  const shown = performance.now();
+  await vi.waitFor(() => {
+    prompt.assertVisible(frame);
+    expect(prompt.lock.read()).toBe(false);
+    expect(performance.now() - shown).toBeGreaterThanOrEqual(APPROVAL_CONFIRM_MIN_MS);
+  }, WAIT);
   prompt.input(input, key);
 }
 
@@ -309,7 +322,11 @@ describe('`[s]` on auto in the chat the Home hosts, without the acceptance', () 
       await f.ready();
       f.command('/mode');
       await vi.waitFor(() => expect(f.popupStep()).toBe('mode:0'), WAIT);
-      f.press({ end: true }); // → auto
+      // End can be dropped before Ink acknowledges the list. Never send s on the old row.
+      await vi.waitFor(() => {
+        if (f.enterVerb() !== 'review risks') f.press({ end: true });
+        expect(f.enterVerb()).toBe('review risks');
+      }, WAIT);
       await f.pressFrom('mode:0', 's');
       expect(f.popupStep()).toBe('risks:0');
       await f.readThrough('risks:0');

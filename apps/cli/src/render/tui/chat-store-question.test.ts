@@ -126,6 +126,53 @@ describe('requestQuestion (ADR-0132 §3, §4)', () => {
     });
   });
 
+  it('requires a freshly displayed choice to skip without flow control', async () => {
+    const store = newStore();
+    const pending = store.requestQuestion(REQUEST);
+    store.bindQuestionVisibility(() => true);
+    settle();
+    store.handleReviewInput('', { tab: true });
+    store.handleReviewInput('', { return: true });
+    expect(store.getSnapshot().question?.skipFocused).toBe(true);
+    settle();
+    store.handleReviewInput('', { return: true });
+    expect(store.getSnapshot().question).toBeDefined();
+    vi.advanceTimersByTime(2000);
+    store.handleReviewInput('', { return: true, eventType: 'press' });
+    expect(await pending).toEqual({ kind: 'skipped' });
+  });
+
+  it('reviews full pages without authorizing a held send after a resize', async () => {
+    const store = newStore();
+    const pending = store.requestQuestion({
+      questions: [...REQUEST.questions, ...REQUEST.questions],
+    });
+    store.bindQuestionVisibility(
+      () => true,
+      () => 3,
+    );
+    for (const digit of ['1', '2']) {
+      settle();
+      store.handleReviewInput(digit, {});
+    }
+    settle();
+    const overview = store.getSnapshot().questionFrame;
+    store.handleReviewInput('', { downArrow: true });
+    expect(store.getSnapshot().question?.reviewPage).toBe(1);
+    expect(store.getSnapshot().questionFrame).not.toBe(overview);
+    store.invalidateToolReview();
+    store.handleReviewInput('', { return: true });
+    expect(store.getSnapshot().question?.reviewPage).toBe(0);
+    settle();
+    store.handleReviewInput('', { return: true });
+    expect(store.getSnapshot().question).toBeDefined();
+    vi.advanceTimersByTime(2000);
+    store.handleReviewInput('', { return: true, eventType: 'press' });
+    expect(await pending).toMatchObject({
+      answers: [{ selected: ['alpha.ts'] }, { selected: ['beta.ts'] }],
+    });
+  });
+
   it('resolves a skip as skipped and ends the wait', async () => {
     const store = newStore();
     const pending = store.requestQuestion(REQUEST);
@@ -327,7 +374,8 @@ describe('a question must be on screen long enough to read before a key counts (
     store.handleReviewInput('1', {});
     expect(store.getSnapshot().question).toBeDefined();
     vi.advanceTimersByTime(1);
-    store.handleReviewInput('1', {});
+    vi.advanceTimersByTime(2000);
+    store.handleReviewInput('1', { eventType: 'press' });
     expect(await outcome(pending)).toMatchObject({ ok: true });
   });
 
@@ -347,7 +395,8 @@ describe('a question must be on screen long enough to read before a key counts (
     store.handleReviewInput('1', {});
     expect(store.getSnapshot().question).toBeDefined();
     vi.advanceTimersByTime(1);
-    store.handleReviewInput('1', {});
+    vi.advanceTimersByTime(2000);
+    store.handleReviewInput('1', { eventType: 'press' });
     expect(await outcome(pending)).toMatchObject({ ok: true });
   });
 
@@ -358,28 +407,99 @@ describe('a question must be on screen long enough to read before a key counts (
     expect(store.handleReviewInput('c', { ctrl: true })).toBe('abort');
   });
 
+  it.each(['1', 'Enter'])('a continuous unmarked %s stays on its first answer', (choice) => {
+    const store = newStore();
+    void store.requestQuestion(THREE);
+    store.bindQuestionVisibility(() => true);
+    settle();
+    const press = () =>
+      choice === 'Enter'
+        ? store.handleReviewInput('', { return: true })
+        : store.handleReviewInput(choice, {});
+    press();
+    for (const gap of [1700, 450, 450, 450, 450, 450]) {
+      vi.advanceTimersByTime(gap);
+      press();
+      expect(store.getSnapshot().question?.index).toBe(1);
+    }
+    vi.advanceTimersByTime(2000);
+    press();
+    expect(store.getSnapshot().question?.index).toBe(2);
+  });
+
+  it.each(['1', 'Enter', 'Ctrl+S'])(
+    'guards an unmarked %s across separate question requests',
+    async (choice) => {
+      const store = newStore();
+      const first = store.requestQuestion(REQUEST);
+      store.bindQuestionVisibility(() => true);
+      const press = () => {
+        if (choice === 'Enter') return store.handleReviewInput('', { return: true });
+        if (choice === 'Ctrl+S') return store.handleReviewInput('s', { ctrl: true });
+        return store.handleReviewInput(choice, {});
+      };
+      const kind = choice === 'Ctrl+S' ? 'skipped' : 'answered';
+      settle();
+      press();
+      expect(await first).toMatchObject({ kind });
+      vi.advanceTimersByTime(1700);
+      press(); // the key repeats before the next request arrives
+      const second = store.requestQuestion(REQUEST);
+      vi.advanceTimersByTime(1700);
+      press();
+      expect(store.getSnapshot().question?.heldChoice).toBe(true);
+      vi.advanceTimersByTime(450);
+      press();
+      expect(store.getSnapshot().question?.heldChoice).toBe(true);
+      vi.advanceTimersByTime(2000);
+      press();
+      expect(await second).toMatchObject({ kind });
+    },
+  );
+
+  it('a held save does not send extra text, even once the list has settled', async () => {
+    const store = newStore();
+    const pending = store.requestQuestion({
+      questions: REQUEST.questions.map((q) => ({ ...q, multiSelect: true })),
+    });
+    store.bindQuestionVisibility(() => true);
+    settle();
+    store.handleReviewInput('my text', {});
+    store.handleReviewInput('', { return: true });
+    vi.advanceTimersByTime(1000);
+    store.handleReviewInput('', { return: true });
+    expect(store.getSnapshot().question?.heldChoice).toBe(true);
+    expect(store.getSnapshot().question?.entries[0]?.own).toBe('my text');
+    vi.advanceTimersByTime(1700);
+    store.handleReviewInput('', { return: true, eventType: 'press' });
+    expect(store.getSnapshot().question?.heldChoice).toBe(true);
+    vi.advanceTimersByTime(2000);
+    store.handleReviewInput('', { return: true, eventType: 'press' });
+    expect(await pending).toMatchObject({ answers: [{ other: 'my text' }] });
+  });
+
   it('a HELD Enter cannot answer every question with its first option: each new tab is a new frame that must settle', async () => {
     const store = newStore();
     const pending = store.requestQuestion(THREE);
     store.bindQuestionVisibility(() => true);
     settle();
-    store.handleReviewInput('', { return: true }); // answers question 1 with its first option
+    store.handleReviewInput('', { return: true, eventType: 'press' }); // answers question 1 with its first option
     expect(store.getSnapshot().question?.index).toBe(1);
     // The key repeats at once: question 2 has been visible for no time at all.
     store.handleReviewInput('', { return: true });
     store.handleReviewInput('', { return: true });
     expect(store.getSnapshot().question?.index).toBe(1);
     expect(store.getSnapshot().question?.entries[1]?.ticked).toEqual([]);
-    settle();
-    store.handleReviewInput('', { return: true });
+    vi.advanceTimersByTime(2000);
+    store.handleReviewInput('', { return: true, eventType: 'press' });
     expect(store.getSnapshot().question?.index).toBe(2);
-    settle();
-    store.handleReviewInput('', { return: true }); // answers question 3: the REVIEW tab shows, nothing is sent yet
+    vi.advanceTimersByTime(2000);
+    store.handleReviewInput('', { return: true, eventType: 'press' }); // answers question 3: the REVIEW tab shows, nothing is sent yet
     expect(store.getSnapshot().question?.index).toBe(3);
     store.handleReviewInput('', { return: true }); // held: the Review tab has not settled
     expect(store.getSnapshot().question).toBeDefined();
-    settle();
-    store.handleReviewInput('', { return: true }); // the person reviewed it and sends
+    vi.advanceTimersByTime(2000);
+    store.handleReviewInput('', { return: true, eventType: 'press' }); // the person reviewed it and sends
     expect(await outcome(pending)).toMatchObject({
       ok: true,
       answer: {
@@ -403,7 +523,8 @@ describe('a question must be on screen long enough to read before a key counts (
     expect(next).not.toBe(opening);
     store.handleReviewInput('s', { ctrl: true }); // ignored: the new frame has not settled
     settle();
-    store.handleReviewInput('s', { ctrl: true });
+    vi.advanceTimersByTime(2000);
+    store.handleReviewInput('s', { ctrl: true, eventType: 'press' });
     await pending;
     expect(store.getSnapshot().questionFrame).toBeUndefined();
   });
@@ -419,7 +540,8 @@ describe('a question must be on screen long enough to read before a key counts (
     store.handleReviewInput('1', {}); // a key typed right after `fg`, before the repaint
     expect(store.getSnapshot().question).toBeDefined();
     settle();
-    store.handleReviewInput('1', {});
+    vi.advanceTimersByTime(2000);
+    store.handleReviewInput('1', { eventType: 'press' });
     expect(await outcome(pending)).toMatchObject({ ok: true });
   });
 

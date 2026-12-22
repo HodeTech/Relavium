@@ -64,6 +64,8 @@ describe('createConsentPrompter', () => {
     const deps: ClackConsentDeps = {
       log: { message: (): void => undefined },
       confirm: (opts): Promise<boolean> => {
+        expect(opts.active).toBe('Allow and remember on this machine');
+        expect(opts.inactive).toBe('Deny');
         initial = opts.initialValue;
         return Promise.resolve(false);
       },

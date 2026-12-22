@@ -1,6 +1,6 @@
 # MVP-12 units 5.4 and 10.5 — Find, remove and restore saved chats
 
-> Planned · 2026-12-16 · [Home](entry-and-discovery.md) · [Settings](management.md) · [Protect unsent work](transcript.md#2a-stop-discard-and-leave)
+> [Development results](results.md#integrated-chat-and-history) · Plan · 2026-12-16 · [Home](entry-and-discovery.md) · [Settings](management.md) · [Protect unsent work](transcript.md#2a-stop-discard-and-leave)
 
 A developer returns after a week, recognizes a title on the third page and
 continues the right chat. Later they remove two test conversations and
@@ -90,12 +90,20 @@ Opening Help, Settings or Resume must never leave a chat automatically.
 | Remove one, several or all eligible chats in this folder | **Move to Deleted chats** after review. Hidden from ordinary lists and direct resume/export. Retained on disk and recoverable. |
 | Bring back a deleted chat | Open **Deleted chats**, choose the intended rows and review **Restore chats**. Never resume automatically. |
 
-The last two actions require [proposed ADR-0232](../../../decisions/0232-delete-selected-chats-with-a-recoverable-record.md).
+The last two actions require [ADR-0232](../../../decisions/0232-delete-selected-chats-with-a-recoverable-record.md).
 Use recoverable deletion for this phase. Irreversible erasure would require
 a separate retention decision covering accounting, content copies, logs,
 WAL, media and backups. Do not label this action permanent, offer a silent
 purge or suggest deleting the database. Keep [D33](../../current.md#wave-gating-decisions)
 shell retention and compatibility work separate.
+
+The [maintainer walkthrough](implementation-log.md#maintainer-walkthrough-on-2026-12-19)
+extends Settings with [separate recovery](../../../decisions/0256-recover-individual-workflow-and-agent-history-items.md)
+for workflow runs and historical Activity. Repeat the selection and
+confirmation checks below for each list. Verify pin preservation,
+retention across visible and removed summaries, parent chat recovery,
+terminal settlement and isolation from archives. Removing a chat must
+still leave every independent workflow run intact.
 
 ### Selection and review
 
@@ -159,8 +167,11 @@ cannot revive a deleted item. Never reuse a mixed archive operation to
 delete chats.
 
 - Reuse the admitted database identity, bounded cancellable preview,
-  revision check, sole-access WAL guard and transaction from
+  revision check and one transaction from
   [D64 maintenance](../../../standards/security-review.md#d64-settings-maintenance).
+  [ADR-0258](../../../decisions/0258-allow-readers-during-selective-history-changes.md)
+  allows WAL readers during the selective write. Mixed project archives
+  retain sole access.
   Recheck all selected IDs, versions and eligibility at publication. Exclude
   live, parked, held, unresolved and closing work. On any change abort the
   reviewed set atomically. Preserve receipts, provider registrations,

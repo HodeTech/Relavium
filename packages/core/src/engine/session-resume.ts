@@ -17,6 +17,7 @@
 import type { LlmMessage } from '@relavium/llm';
 import {
   completedSessionTurns,
+  resemblesLegacyDelivery,
   resumableSessionMessages,
   type AgentSessionRecord,
   type SessionContentPart,
@@ -25,6 +26,7 @@ import {
 } from '@relavium/shared';
 
 import { markUntrusted, type Untrusted } from '../tools/untrusted.js';
+import { firstAmbiguousOrigin } from './session-origin.js';
 import { deriveTurnReceipts, retainTurnReceipts, type TurnReceipts } from './turn-receipts.js';
 
 /**
@@ -56,6 +58,8 @@ export interface CompletedTurnSpan {
  * risking an orphaned `tool_use`. Do not assemble one by hand.
  */
 export interface SessionResumeState {
+  /** The host must disclose this loss of working context before another turn. */
+  readonly evidenceWithheld?: true;
   readonly messages: readonly LlmMessage[];
   /** Legacy text remains in messages without being invented into a completed turn. */
   readonly completedTurnSpans: readonly CompletedTurnSpan[];
@@ -115,28 +119,77 @@ export function reconstructSessionState(
   // both): the boundary is the max droppedThroughSequence across ALL markers (a later summary-less `/trim`
   // advances it), while the preamble is the summary of the NEWEST marker that HAS summary text (a `/compact`) —
   // so a later `/trim` advances the boundary but must NOT blank a prior compact's summary.
+  // The historical audience identifies a binding. It cannot prove that the
+  // binding is still live at a restart or after switching models. Positive
+  // instruction parts remain separable even if they match an old notice.
   const markers = ordered.filter((m) => m.compaction !== undefined);
-  let compactionSummary: Untrusted<string> | undefined;
-  for (let i = markers.length - 1; i >= 0; i -= 1) {
-    const summary = textOf(markers[i]?.content ?? []);
-    if (summary.length > 0) {
-      // Re-marked HERE: this is the reconstruction boundary, and it is the last place the value is a bare
-      // string. Everything downstream carries the brand.
-      compactionSummary = markUntrusted(summary);
-      break;
+  const turns = completedSessionTurns(ordered);
+  const ambiguous = firstAmbiguousOrigin(
+    ordered,
+    markers.length === 0 ? turns : completedSessionTurns(ordered, false),
+  );
+  let evidenceWithheld = false;
+  const protectedRow = (row: SessionMessage) =>
+    row.content.some(
+      (part) => part.type === 'session_evidence' || part.type === 'session_derivative',
+    ) ||
+    (row.sequenceNumber >= ambiguous &&
+      (row.role !== 'user' ||
+        row.content.some((part) => part.type === 'text' && resemblesLegacyDelivery(part.text))));
+  const visibleText = (row: SessionMessage) => {
+    const part = row.content[0];
+    if (!protectedRow(row))
+      return part?.type === 'session_instruction' ? part.instruction : textOf(row.content);
+    evidenceWithheld = true;
+    if (
+      part?.type === 'session_instruction' ||
+      (part?.type === 'session_evidence' && part.purpose === 'attachment')
+    )
+      return part.instruction + '\n\n[Earlier evidence withheld. Do not assume its contents.]';
+    return '[Earlier evidence withheld. Do not assume its contents.]';
+  };
+  const latestCompaction = () => {
+    let compactionSummary: Untrusted<string> | undefined;
+    for (let i = markers.length - 1; i >= 0; i -= 1) {
+      const marker = markers[i];
+      if (!marker || marker.content.length === 0) continue;
+      if (protectedRow(marker)) {
+        // This summary superseded any older preamble. Withholding it must
+        // not silently resurrect the text it replaced.
+        evidenceWithheld = true;
+        break;
+      }
+      const summary = textOf(marker.content);
+      if (summary.length > 0) {
+        // Re-marked HERE: this is the reconstruction boundary, and it is the last place the value is a bare
+        // string. Everything downstream carries the brand.
+        compactionSummary = markUntrusted(summary);
+        break;
+      }
     }
-  }
+
+    return compactionSummary;
+  };
+  const compactionSummary = latestCompaction();
   // The ONE projection the host persister also seeds from (`resumableMessageSequences`) — no drift.
   const surviving = resumableSessionMessages(ordered);
-  const turns = completedSessionTurns(ordered);
-  const lengths = new Map(
-    turns.map((turn) => [turn.user, textOf(turn.terminal.content).length === 0 ? 1 : 2]),
-  );
+  const retained = new Set(surviving);
+  const lengths = new Map(turns.map((turn) => [turn.user, retained.has(turn.terminal) ? 2 : 1]));
   // ADR-0128: one derivation and one retention rule, shared with a live session, so a restart or a reseat
   // retains the same records the original instance did. Derivation degrades a bad turn to incomplete; it never
   // fails a resume.
   const derived = deriveTurnReceipts(turns);
-  const receipts = new Map(turns.map((turn, index) => [turn.user, derived[index]]));
+  const receipts = new Map(
+    turns.map((turn, index) => {
+      const original = derived[index];
+      if (!original || !(protectedRow(turn.user) || protectedRow(turn.terminal)))
+        return [turn.user, original] as const;
+      evidenceWithheld = true;
+      // Keep structural outcomes. The question and answer can quote evidence.
+      const records = original.records.map(({ label, outcome }) => ({ label, outcome }));
+      return [turn.user, { ...original, records }] as const;
+    }),
+  );
   const interruptions = new Map(turns.map((turn) => [turn.user, turn.interruption]));
   const completedTurnSpans: CompletedTurnSpan[] = [];
   for (const [index, message] of surviving.entries()) {
@@ -153,10 +206,11 @@ export function reconstructSessionState(
   }
   const committed: LlmMessage[] = surviving.map((m) => ({
     role: m.role === 'assistant' ? 'assistant' : 'user',
-    content: [{ type: 'text', text: textOf(m.content) }],
+    content: [{ type: 'text', text: visibleText(m) }],
   }));
   return {
     messages: committed,
+    ...(evidenceWithheld ? { evidenceWithheld: true } : {}),
     completedTurnSpans: retainTurnReceipts(completedTurnSpans),
     turnCount: turns.length,
     cumulativeCostMicrocents: record.totalCostMicrocents,

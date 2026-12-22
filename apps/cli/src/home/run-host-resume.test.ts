@@ -342,6 +342,75 @@ describe('(a) a run belongs to the directory it was started in', () => {
 // 2. A decision the gate does not accept.
 // ---------------------------------------------------------------------------------------------------------------------
 
+describe('a reviewed Home input gate', () => {
+  it('checks the current question again after the separate secret prompt', async () => {
+    const r = rig();
+    const runId = await park(r, INPUT_GATED_SECRET, 'text.relavium.yaml', SECRETS);
+    const gate = events(client, runId).find((event) => event.type === 'human_gate:paused');
+    if (!gate || gate.type !== 'human_gate:paused') throw new Error('Input gate not parked');
+    const secrets = vi.fn<HostedSecretPort>(() => {
+      // Change only the reviewed text between the two strict reads of this test database.
+      const update = client.sqlite
+        .prepare(
+          "UPDATE run_events SET payload_json = json_set(payload_json, '$.message', ?) WHERE run_id = ? AND event_type = 'human_gate:paused'",
+        )
+        .run('Revised question', runId);
+      expect(update.changes).toBe(1);
+      return Promise.resolve({ api_key: 'secret-one', token: 'secret-two' });
+    });
+    const result = await r.host.resume({
+      runId,
+      gate: gate.gateId,
+      kind: 'human',
+      decision: inputDecision('before change'),
+      reviewedGate: gate,
+      secrets,
+    });
+    expect(secrets).toHaveBeenCalledOnce();
+    if (result.kind === 'started') await result.ended;
+    expect(events(client, runId)).toContainEqual(
+      expect.objectContaining({
+        type: 'human_gate:paused',
+        message: 'Revised question',
+      }),
+    );
+    expect(decisionsOf(client, runId)).toEqual([]);
+    expect(runStatus(client, runId)).toBe('paused');
+  });
+
+  it('checks the question before secrets and records the approved answer verbatim, separate from masked slots', async () => {
+    const r = rig();
+    const runId = await park(r, INPUT_GATED_SECRET, 'text.relavium.yaml', SECRETS);
+    const gate = events(client, runId).find((event) => event.type === 'human_gate:paused');
+    if (!gate || gate.type !== 'human_gate:paused') throw new Error('Input gate not parked');
+    const secrets = vi.fn<HostedSecretPort>(() =>
+      Promise.resolve({ api_key: 'secret-one', token: 'secret-two' }),
+    );
+    const request = {
+      runId,
+      kind: 'human' as const,
+      gate: gate.gateId,
+      secrets,
+      decision: inputDecision('0042'),
+    };
+    const stale = await r.host.resume({
+      ...request,
+      reviewedGate: { ...gate, message: 'changed question' },
+    });
+    expect(stale).toMatchObject({ kind: 'refused' });
+    expect(secrets).not.toHaveBeenCalled();
+    expect(decisionsOf(client, runId)).toEqual([]);
+    const result = await started(r.host.resume({ ...request, reviewedGate: gate }));
+    expect(result.terminal.disposition).toBe('completed');
+    expect(secrets).toHaveBeenCalledOnce();
+    const log = events(client, runId);
+    expect(log.filter((event) => event.type === 'human_gate:resumed')).toEqual([
+      expect.objectContaining({ payload: '0042', decision: 'input_provided' }),
+    ]);
+    expect(JSON.stringify(log)).not.toMatch(/secret-one|secret-two/u);
+  });
+});
+
 describe('(d) a decision that does not fit the gate type reads no secret', () => {
   it('refuses an input on an approval gate and an approval on an input gate before the port is asked', async () => {
     const approval = rig();

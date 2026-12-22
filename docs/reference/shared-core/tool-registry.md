@@ -404,6 +404,9 @@ interface ToolApprovalRequest {
   readonly argv?: readonly string[];
   /** Whether the allowlist admitted this call. Present only for a `process` request; a miss under a regime arrives as `false`. */
   readonly commandAdmitted?: boolean;
+  readonly preparedCommand?: PreparedCommandFacts;
+  readonly coverage?: UndoCoverage;
+  readonly targets?: readonly string[];
 }
 
 /** Secret-free (ENFORCED, not asserted), display-only — never a full URL/query, never a secret. */
@@ -416,9 +419,18 @@ interface ToolActionPreview {
 type ToolApprovalDecision =
   | {
       readonly outcome: 'approve';
-      readonly onDispatchSucceeded?: () => void; // commit a provisional mutation grant after real non-replay success
+      readonly commandDisposition?: CommandDisposition;
+      readonly onDispatchSucceeded?: () => void; // commit a provisional grant after a successful new call
+      readonly onMutation?: () => void; // invalidate authority even if delivery fails
     }
-  | { readonly outcome: 'reject'; readonly reason?: string }; // optional host-supplied explanation
+  | {
+      readonly outcome: 'reject';
+      readonly reason?: string;
+      readonly isolationBlocked?: true | 'inspection';
+      readonly denialClass?: ToolDenialClass;
+      readonly steer?: 'file_ops_use_typed_tools';
+      readonly unattendedStop?: true;
+    };
 ```
 
 **Denial explanation content.** An optional `reason` can be a fixed host label
@@ -653,8 +665,15 @@ tool and the host's typed reason. It pairs the [fixed feedback](built-in-tools.m
 with an empty argument object for that call. Sibling results and
 continuation tokens stay in order. No extra send, permission card, route
 change or counter reset follows. An unproductive round still counts
-against the correction budget. Other network stops keep their existing
-handling, including a changed recipient before the next model request.
+against the correction budget.
+
+[ADR-0260](../../decisions/0260-finish-chat-after-a-failed-search.md) applies
+those checks to an unsent search after a confirmed service failure.
+The host marks this separate refusal as `search_stopped` and distinguishes
+it from exhaustion. The failed request retains its own receipt. The new
+call is recorded as denied and shown as skipped. Search remains closed
+until the next turn. Uncertain sends, cancellation and changes in authority
+or recipients keep their original handling.
 
 ## Instantiation
 
@@ -816,6 +835,7 @@ type FsPrepareWriteRequest =
     };
 
 interface FsPreparedWrite {
+  readonly foldersToCreate?: number;
   readonly path: string;
   readonly before: string | null;
   readonly after: string;
@@ -871,6 +891,8 @@ interface ToolFileDiff {
   };
 }
 interface ToolPreview {
+  readonly append?: true;
+  readonly foldersToCreate?: number;
   readonly kind: 'operation' | 'saved-result';
   readonly target?: string;
   readonly fields: readonly { readonly name: string; readonly value: string }[];
@@ -887,9 +909,17 @@ type ToolLiveEvent =
       readonly preview: ToolPreview }
   | { readonly phase: 'completed'; readonly callId: string; readonly toolId: string;
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
+      readonly commandExecution?: PreparedCommand['execution'] | {
+        readonly route: 'blocked';
+        readonly inspection?: true;
+        readonly privateInstallFailed?: true;
+      };
+      readonly writeOutcome?: FileWriteOutcome;
       readonly workflowStatus?: RunWorkflowResult['status'];
+      readonly workflowCause?: WorkflowAttemptEvidence['cause'];
       readonly networkNotSent?: true;
       readonly networkLimit?: 'search' | 'page'; // Display only, confirmed unsent at the local limit.
+      readonly searchSkipped?: true; // Display only, unsent after a confirmed failure.
       readonly summary?: string;
       readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'] };
 type ToolLiveObserver = (event: ToolLiveEvent) => void;
@@ -924,7 +954,22 @@ state. Completion carries the outcome and may include a bounded summary,
 the [confirmed absence of a network send](#interactive-web-projections)
 or an undo limitation. Omit raw arguments and result bodies.
 
-For the built-in `run_workflow`, the optional `workflowStatus` on
+The optional `FileWriteOutcome` follows the [session stop observations](../contracts/sse-event-schema.md#session-event-namespace).
+The host may mark a lexical write denial with `protectedWrite: true` before
+resolution. It conveys no execution authority. A failure after execution
+started cannot establish a missing folder or a lexical refusal. An
+identical repeat of a declined write has its own started and completed
+observations without a second preview, approval or dispatch.
+
+The [adaptive binding](built-in-tools.md#adaptive-project-workflow) of
+`run_workflow` returns a decision with `status: 'ok'` or `'refused'`,
+an optional reason, observation and bounded information for the root.
+A refusal or unrecognized reply fails the call. A decision carries no
+`workflowStatus`. Read the observation for job states, gaps, revision,
+sequence, request count and remaining time. Keep report content out of
+the public summary.
+
+For YAML and slug calls to `run_workflow`, the optional `workflowStatus` on
 `ToolDispatchOutcome` and the completed live event preserves the
 [run result](built-in-tools.md) before bounding or output mapping.
 `completed` and `queued` have a successful tool outcome. The latter
@@ -932,7 +977,24 @@ only requests a confirmed saved launch. `failed` and `refused` set
 `toolResult.isError`, a failed live outcome and `success: false` on
 the tool-result event. An unrecognized status counts as failed. The
 summary is exactly `Workflow <status>`. Partial results stay available
-to the model within the usual bounds.
+to the model within the usual bounds. A failed result can carry the initiating
+[attempt's cause](../contracts/sse-event-schema.md#workflow-attempt-evidence)
+as `workflowCause` on the live event. Use only a validated initiating
+receipt at the head of the summary. Keep error prose, results and other
+tasks out of that field even when the preview is truncated.
+
+For a fresh `author_workflow` call the registry requires the host's
+`authorWorkflow.prepare(request)` and an interactive confirmation hook.
+Preparation returns a typed refusal or a private review and single-use
+`publish(signal, current)` operation. The approval binds the reviewed YAML to
+the logical `.relavium/workflows/<slug>.relavium.yaml` destination. For a nested
+working directory the Save view shows the resolved project path. Both the live
+result and session receipt retain the write marker. A refusal before approval has no effect to
+journal. Only `ToolApprovalLiveContext.privateReview` carries the proposed
+file to the pending approval. The live observer receives the slug preview
+and the durable tool-call event has empty input. The original arguments
+still determine effect identity. The host revalidates the generated document
+and destination before publication. See the [chat review](../cli/chat-session.md#model-authored-workflows-in-chat).
 
 For `author_workflow`, a saved receipt must match the requested slug and
 include a nonblank path, display name and note to earn `Workflow saved`.
@@ -1046,6 +1108,11 @@ reveal buffer or opaque preparation. Logs, session history/effects, display
 metadata and export code likewise receive none of those values. Curated new
 core exports and these additive capability signatures are part of the MVP-3
 plan's public-API approval; no LLM wire/seam schema change is proposed.
+
+**Missing parent.** The [file tool contract](built-in-tools.md#file-tool-inputs-results-and-resource-limits)
+also permits `missing_parent` for an admitted `write_file` before any effect.
+It requires a new call and never enables node retry. A protected destination,
+denied access or a write that already made a directory cannot use this route.
 
 **Correctable edit preconditions.** A closed typed preparation refusal identifies
 only `read_required`, `stale_file`, `match_not_found`, `match_not_unique`,

@@ -32,6 +32,24 @@ describe('the fields a new chat reads again', () => {
     ).toBeUndefined();
   });
 
+  it('carries the latest budgets, delegation controls and their removal', () => {
+    const startup = resolveConfig({}).chat;
+    const current = resolveConfig({
+      global: {
+        preferences: {
+          chat_max_total_tokens: 5_000,
+          chat_max_cost_microcents: 250,
+          delegation_max_active: 5,
+          delegation_max_depth: 2,
+          delegation_child_max_total_tokens: 50,
+          delegation_child_max_cost_microcents: 5,
+        },
+      },
+    }).chat;
+    expect({ ...startup, ...chatDriverPreferenceFields(current) }).toEqual(current);
+    expect({ ...current, ...chatDriverPreferenceFields(startup) }).toEqual(startup);
+  });
+
   it('carry the command time limit over the one the process started with', () => {
     const startup = chatWith(45);
     const now = chatWith(90);
@@ -50,6 +68,13 @@ describe('the fields a new chat reads again', () => {
     const startup = chatCorrecting(5);
     const now = chatCorrecting(7);
     expect({ ...startup, ...chatDriverPreferenceFields(now) }.maxToolCorrections).toBe(7);
+  });
+
+  it('uses the current global switch on a new chat and drops a reset override', () => {
+    const auto = resolveConfig({}).chat;
+    const off = resolveConfig({ global: { preferences: { confinement: 'off' } } }).chat;
+    expect({ ...auto, ...chatDriverPreferenceFields(off) }.confinement).toBe('off');
+    expect({ ...off, ...chatDriverPreferenceFields(auto) }.confinement).toBeUndefined();
   });
 
   it('carry a confinement opt-in and its removal over the startup snapshot', () => {

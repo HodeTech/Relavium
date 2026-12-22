@@ -417,6 +417,9 @@ export class SdkTransportOwner {
     } catch (error) {
       // Admission and synchronous pre-construction refusal prove there is no native resource.
       if (entered.raw === undefined) this.#acknowledgeNativeClose();
+      // A guard or observer can refuse after the transport acquired a child.
+      // Begin cleanup now. The owner's idempotent join retains any close fault.
+      else void this.close().catch(() => undefined);
       throw error;
     } finally {
       admissionOpen = false;

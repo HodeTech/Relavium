@@ -6,6 +6,7 @@ import { catalogModelFixture } from '../conformance/fixtures/catalog.js';
 
 import type { AbortSignalLike, ReasoningEffort } from '@relavium/shared';
 
+import { FallbackChain, type AttemptRecord } from '../fallback-chain.js';
 import { UnsupportedCapabilityError } from '../errors.js';
 import { LlmProviderError } from '../llm-error.js';
 import { GeminiToolCallIds } from '../tool-normalizer.js';
@@ -175,6 +176,66 @@ const REQ: LlmRequest = {
 };
 
 describe('Gemini adapter', () => {
+  for (const mode of ['stream', 'generate']) {
+    it.each(['resume', 'abort', 'deadline', 'withdraw'])(
+      'honors a hold after chain admission and before Gemini ' + mode + ' (%s)',
+      async (outcome) => {
+        const transport = fakeTransport({
+          candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'ok' }] } }],
+        });
+        const controller = new AbortController();
+        const records: AttemptRecord[] = [];
+        let expire = () => {};
+        let entered = false;
+        let authorized = true;
+        let waits = 0;
+        const chain = new FallbackChain(
+          [{ model: REQ.model, provider: createGeminiAdapter({ transport }), maxAttempts: 1 }],
+          {
+            keyFor: () => 'fixture',
+            sleep: () => Promise.resolve(),
+            newAbortController: () => new AbortController(),
+            setTimer: (_ms, fire) => {
+              expire = fire;
+              return () => {};
+            },
+            onAttempt: (record) => records.push(record),
+            admitRequest: () => {
+              if (entered) return authorized && waits === 2;
+              entered = true;
+              return true;
+            },
+            dispatchHold: () => {
+              if (!entered || waits === 2) return;
+              waits++;
+              if (outcome === 'deadline' || outcome === 'abort') {
+                queueMicrotask(outcome === 'deadline' ? expire : () => controller.abort());
+                return new Promise<void>(() => {});
+              }
+              return Promise.resolve().then(() => {
+                authorized = outcome !== 'withdraw';
+              });
+            },
+          },
+        );
+        const req = { ...REQ, signal: controller.signal };
+        const error =
+          outcome === 'deadline' ? 'timeout' : outcome === 'abort' ? 'cancelled' : 'bad_request';
+        const success = outcome === 'resume';
+        if (mode === 'stream') {
+          const last = (await collect(chain.stream(req))).at(-1);
+          expect(last).toMatchObject(
+            success ? { type: 'stop' } : { type: 'error', error: { kind: error } },
+          );
+        } else if (success)
+          await expect(chain.generate(req)).resolves.toMatchObject({ stopReason: 'stop' });
+        else await expect(chain.generate(req)).rejects.toMatchObject({ llmError: { kind: error } });
+        expect(waits).toBe(outcome === 'abort' || outcome === 'deadline' ? 1 : 2);
+        expect(!!transport.lastRequest).toBe(success);
+        expect(records).toEqual([expect.objectContaining({ providerInvoked: success })]);
+      },
+    );
+  }
   it('exposes the gemini id and capability surface', () => {
     expect(geminiAdapter.id).toBe('gemini');
     expect(geminiAdapter.supports.tools).toBe(true);

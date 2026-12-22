@@ -13,6 +13,11 @@ import { buildRunPlan, parseAgent, parseWorkflow } from '../../packages/core/dis
 const read = (path) => readFileSync(path, 'utf8');
 const hello = parseWorkflow(read('site/hello.relavium.yaml'));
 assert.deepEqual(buildRunPlan(hello).order, ['start', 'greet', 'out']);
+const embedded = read('apps/cli/src/home/sample-workflow.ts').match(
+  /export const HELLO_WORKFLOW_YAML = \x60([^\x60]*)\x60;/u,
+);
+assert.ok(embedded, 'The embedded workflow must be a static literal');
+assert.deepEqual(parseWorkflow(embedded[1]), hello, 'Home and downloadable workflow drifted');
 const quickStart = read('README.md').match(/\x60{3}yaml\n([\s\S]*?)\x60{3}/);
 assert.deepEqual(hello, parseWorkflow(quickStart[1]), 'README and downloadable workflow drifted');
 
@@ -240,6 +245,123 @@ function exerciseManual({ document, Event, localStorage, scrollY }) {
   check(topics.getAttribute('aria-expanded') === 'false', 'mobile topics did not close');
 }
 
+async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth }, locale) {
+  const find = (selector) => document.querySelector(selector);
+  function check(ok, message) {
+    if (!ok) throw new Error(locale + ' Diagnostics: ' + message);
+  }
+  function topic() {
+    return find('.edition:not([hidden]) article:not([hidden])');
+  }
+  const guide = topic();
+  const warning =
+    locale === 'tr'
+      ? 'Günlük dosyalarını teknik ekiple paylaşmadan önce kişisel bilgi ya da parola, API anahtarı, özel anahtar veya erişim belirteci gibi gizli bilgiler içerip içermediklerini kontrol edin.'
+      : 'Before sharing logs with technical support, check them for personal information and secrets.';
+  check(
+    guide.dataset.page === 'diagnose-mode' && guide.closest('.edition').lang === locale,
+    'direct link',
+  );
+  const caution = guide.querySelector('.snippet + blockquote');
+  check(caution?.innerText === warning, 'sharing warning after the report');
+  check(
+    caution.previousElementSibling
+      .querySelector('pre')
+      ?.textContent.includes('saved rows.\n\n+0 s · error'),
+    'report line breaks',
+  );
+  check(
+    caution.nextElementSibling?.querySelector('code')?.textContent === 'support-….txt',
+    'sharing warning immediately before the saved file instructions',
+  );
+  check(document.documentElement.scrollWidth <= innerWidth, 'horizontal overflow');
+  const select = find('#language');
+  function verifyLanguageSwitch(slug) {
+    for (const lang of [locale === 'tr' ? 'en' : 'tr', locale]) {
+      select.value = lang;
+      select.dispatchEvent(new Event('change'));
+      check(
+        topic().dataset.page === slug && topic().closest('.edition').lang === lang,
+        'lost topic ' + slug,
+      );
+    }
+  }
+  verifyLanguageSwitch('diagnose-mode');
+  async function open(slug, parent = topic()) {
+    const link = parent.querySelector('a[href="#' + slug + '"]');
+    check(link, 'missing link to ' + slug);
+    const changed = new Promise((resolve) =>
+      globalThis.addEventListener('hashchange', resolve, { once: true }),
+    );
+    link.click();
+    await changed;
+    check(
+      topic().dataset.page === slug && document.activeElement === topic().querySelector('h1'),
+      'keyboard focus at ' + slug,
+    );
+  }
+  for (const slug of ['settings', 'troubleshooting']) {
+    await open(slug);
+    await open('diagnose-mode');
+  }
+  document.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, key: 'k', bubbles: true }));
+  const input = find('#lookup input');
+  check(document.activeElement === input, 'shortcut focus');
+  input.value = locale === 'tr' ? 'sorunu tanılama' : 'prepare a support report';
+  input.dispatchEvent(new Event('input'));
+  check(find('#matches a[href^="#diagnose-mode"]'), 'search result');
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  check(document.activeElement === find('#matches a'), 'result navigation');
+  find('#lookup button').click();
+
+  const edition = guide.closest('.edition');
+  const topics = edition.querySelector('.topics');
+  const pages = [...edition.querySelectorAll('article')];
+  check(
+    pages.length > 0 && pages.length === topics.querySelectorAll('a').length,
+    'topic inventory',
+  );
+  function checkSnippets(article) {
+    for (const snippet of article.querySelectorAll('.snippet pre')) {
+      check(snippet.tabIndex < 0, 'passive example should not receive focus');
+      check(
+        snippet.scrollHeight <= snippet.clientHeight + 1 &&
+          snippet.scrollWidth <= snippet.clientWidth + 1,
+        'example needs an inner scroll area',
+      );
+    }
+  }
+  for (const article of pages) {
+    const slug = article.dataset.page;
+    if (topic() !== article) {
+      find('#topics-toggle').click();
+      await open(slug, topics);
+    }
+    check(document.documentElement.scrollWidth <= innerWidth, 'horizontal overflow in ' + slug);
+    checkSnippets(article);
+    if (slug === 'approvals') {
+      const steps = article.querySelector('[data-anchor="answer-from-home"] + ol');
+      check(
+        steps?.innerText.includes('relavium gate list RUN_ID') &&
+          !/PgUp|PgDn/.test(steps.innerText),
+        'read clipped approval messages with gate list',
+      );
+      const inputGuide = steps.nextElementSibling.innerText;
+      check(inputGuide.includes('PgUp') && inputGuide.includes('PgDn'), 'page through input gates');
+    }
+    check(find('#source-link').href.endsWith('/' + slug + '.md'), 'source at ' + slug);
+    verifyLanguageSwitch(slug);
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { ctrlKey: true, key: 'k', bubbles: true }),
+    );
+    check(document.activeElement === input, 'search focus in ' + slug);
+    input.value = article.querySelector('h1').textContent;
+    input.dispatchEvent(new Event('input'));
+    check(find('#matches a[href="#' + slug + '"]'), 'missing title match for ' + slug);
+    find('#lookup button').click();
+  }
+}
+
 async function run({ send, wait, errors }, directory, url) {
   await send('Browser.setDownloadBehavior', {
     behavior: 'allow',
@@ -252,6 +374,7 @@ async function run({ send, wait, errors }, directory, url) {
   const evaluate = async (expression) => {
     const result = await page('Runtime.evaluate', {
       expression,
+      awaitPromise: true,
       returnByValue: true,
       userGesture: true,
     });
@@ -310,6 +433,34 @@ async function run({ send, wait, errors }, directory, url) {
     'agents',
   );
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+  for (const lang of ['en', 'tr']) {
+    const loadedGuide = wait('Page.loadEventFired');
+    await page('Page.navigate', { url: url + '/docs?lang=' + lang + '#diagnose-mode' });
+    await loadedGuide;
+    await evaluate('(' + exerciseDiagnostics + ')(window,' + JSON.stringify(lang) + ')');
+  }
+  await page('Emulation.setScriptExecutionDisabled', { value: true });
+  const withoutScripts = wait('Page.loadEventFired');
+  await page('Page.navigate', { url: url + '/docs?lang=en#diagnose-mode' });
+  await withoutScripts;
+  const { root } = await page('DOM.getDocument');
+  const { nodeId } = await page('DOM.querySelector', {
+    nodeId: root.nodeId,
+    selector: '.edition[lang="en"] article#diagnose-mode blockquote',
+  });
+  assert.ok(nodeId > 0);
+  const { model } = await page('DOM.getBoxModel', { nodeId });
+  assert.ok(model.width > 0 && model.height > 0);
+  const pages = await page('DOM.querySelectorAll', {
+    nodeId: root.nodeId,
+    selector: '.edition[lang="en"] article',
+  });
+  assert.ok(pages.nodeIds.length > 0);
+  for (const pageId of pages.nodeIds) {
+    const box = await page('DOM.getBoxModel', { nodeId: pageId });
+    assert.ok(box.model.width > 0 && box.model.height > 0);
+  }
+  await page('Emulation.setScriptExecutionDisabled', { value: false });
   assert.deepEqual(errors, []);
 }
 

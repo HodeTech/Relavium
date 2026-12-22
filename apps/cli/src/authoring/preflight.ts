@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
@@ -174,7 +175,10 @@ export function preflightInvocation<T>(action: () => T): T {
       error instanceof ProviderDraftStorageError ||
       error instanceof AgentParseError
     )
-      throw new CliError('invalid_invocation', error.message, { cause: error });
+      throw classified(
+        'validation_failed',
+        new CliError('invalid_invocation', error.message, { cause: error }),
+      );
     throw error;
   }
 }

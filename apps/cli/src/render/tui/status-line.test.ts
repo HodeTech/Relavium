@@ -3,6 +3,8 @@
  * §2): its wording, the order in which it gives parts up, the words and the cost that are never cut or made to look clean, and the hostile
  * text every free string of it can carry. Texts are written out in full, so a drifted wording or a changed order shows as a diff.
  */
+import { promptRule } from './home-layout.js';
+import { withGlyphForm } from './glyphs.js';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -250,14 +252,14 @@ describe('the Home status line: mode and effort are never cut', () => {
 describe('the chat status line: its words', () => {
   it('reads provider, model, mode, turns, cost and context in that order', () => {
     expect(statusLine(CHAT, 120)).toEqual({
-      text: 'anthropic · claude-sonnet-4-6 · ask mode · 3 turns · $0.0123 · ctx 18% used',
+      text: 'anthropic · claude-sonnet-4-6 · ask mode · 3 turns · $0.0123 · Window used 18%',
       cut: [],
     });
   });
 
   it('puts the effort after the mode when it is set, and leaves it out when it is not', () => {
     expect(statusLine({ ...CHAT, effort: 'high' }, 120).text).toBe(
-      'anthropic · claude-sonnet-4-6 · ask mode · effort high · 3 turns · $0.0123 · ctx 18% used',
+      'anthropic · claude-sonnet-4-6 · ask mode · effort high · 3 turns · $0.0123 · Window used 18%',
     );
     expect(statusLine(CHAT, 120).text).not.toContain('effort');
   });
@@ -291,10 +293,10 @@ describe('the chat status line: its words', () => {
       'anthropic · claude-sonnet-4-6 · ask mode · 3 turns · $0.0123',
     );
     expect(statusLine({ ...CHAT, contextPercent: Number.NaN }, 120).text).not.toContain('ctx');
-    expect(statusLine({ ...CHAT, contextPercent: 0 }, 120).text).toContain(' · ctx 0% used');
-    expect(statusLine({ ...CHAT, contextPercent: 17.6 }, 120).text).toContain(' · ctx 18% used');
-    expect(statusLine({ ...CHAT, contextPercent: 250 }, 120).text).toContain(' · ctx 100% used');
-    expect(statusLine({ ...CHAT, contextPercent: -3 }, 120).text).toContain(' · ctx 0% used');
+    expect(statusLine({ ...CHAT, contextPercent: 0 }, 120).text).toContain(' · Window used 0%');
+    expect(statusLine({ ...CHAT, contextPercent: 17.6 }, 120).text).toContain(' · Window used 18%');
+    expect(statusLine({ ...CHAT, contextPercent: 250 }, 120).text).toContain(' · Window used 100%');
+    expect(statusLine({ ...CHAT, contextPercent: -3 }, 120).text).toContain(' · Window used 0%');
   });
 
   it('leaves the provider and its separator out when the provider is unknown', () => {
@@ -307,23 +309,23 @@ describe('the chat status line: its words', () => {
       contextPercent: 18,
     };
     expect(statusLine(input, 120).text).toBe(
-      'claude-sonnet-4-6 · ask mode · 3 turns · $0.0123 · ctx 18% used',
+      'claude-sonnet-4-6 · ask mode · 3 turns · $0.0123 · Window used 18%',
     );
   });
 });
 
 describe('the chat status line: what goes first, one step at a time', () => {
-  it('fits at its budget and cuts nothing: 81 columns hold 75', () => {
-    expect(statusLine(CHAT, 81).cut).toEqual([]);
-    expect(displayWidth(statusLine(CHAT, 81).text)).toBe(75);
+  it('fits at its budget and cuts nothing: 84 columns hold 78', () => {
+    expect(statusLine(CHAT, 84).cut).toEqual([]);
+    expect(displayWidth(statusLine(CHAT, 84).text)).toBe(78);
   });
 
   it('drops the TURNS first', () => {
     expect(statusLine(CHAT, 80)).toEqual({
-      text: 'anthropic · claude-sonnet-4-6 · ask mode · $0.0123 · ctx 18% used',
+      text: 'anthropic · claude-sonnet-4-6 · ask mode · $0.0123 · Window used 18%',
       cut: ['turns'],
     });
-    expect(statusLine(CHAT, 71).cut).toEqual(['turns']);
+    expect(statusLine(CHAT, 74).cut).toEqual(['turns']);
   });
 
   it('drops the CONTEXT second, before the cost is touched (the ADR’s refinement of OD-9)', () => {
@@ -379,13 +381,13 @@ describe('the chat status line: what goes first, one step at a time', () => {
 describe('a qualified cost never reads as a clean amount', () => {
   it('shows the full qualified form while it fits', () => {
     expect(statusLine(QUALIFIED, 130).text).toBe(
-      'anthropic · claude-sonnet-4-6 · ask mode · 3 turns · $0.12 known; usage unverified · ctx 18% used',
+      'anthropic · claude-sonnet-4-6 · ask mode · 3 turns · $0.12 known; usage unverified · Window used 18%',
     );
   });
 
   it('gives up the turns and the context before it gives up the qualifier, and then uses the short form WITH ITS MARKER', () => {
     expect(statusLine(QUALIFIED, 100)).toEqual({
-      text: 'anthropic · claude-sonnet-4-6 · ask mode · $0.12 known; usage unverified · ctx 18% used',
+      text: 'anthropic · claude-sonnet-4-6 · ask mode · $0.12 known; usage unverified · Window used 18%',
       cut: ['turns'],
     });
     // 84 columns (78 of budget) leave 6 free after both are dropped, and 62 (56) leave 6 free after the short form (`status-line-restore.test.ts`:
@@ -696,4 +698,67 @@ describe('keepStart', () => {
     expect(keepStart('提供者提供者', 6)).toBe('提供…');
     expect(displayWidth(keepStart('提供者提供者', 6))).toBe(5);
   });
+});
+
+it('keeps diagnostic state, approval mode and the cost qualification readable at supported sizes', () => {
+  for (const columns of [80, 100, 120]) {
+    for (const label of [
+      'Diagnostics on',
+      'Diagnostics paused',
+      'Diagnostics incomplete',
+      'Diagnostics partial',
+    ]) {
+      for (const plain of [true, false]) {
+        const home = withGlyphForm(plain, () =>
+          statusLine(
+            {
+              ...HOME,
+              model: 'claude-opus-4-6',
+              directory: '~/work',
+              mode: 'accept-edits',
+              effort: 'medium',
+            },
+            columns,
+            undefined,
+            label,
+          ),
+        );
+        expect(home.text.replace(/^Diag /u, 'Diagnostics ')).toContain(label);
+        expect(home.text).toContain('accept-edits mode');
+        expect(home.text).toContain('effort medium');
+        expect(displayWidth(home.text)).toBeLessThanOrEqual(budgetOf(columns));
+      }
+      for (const input of [HOME, QUALIFIED]) {
+        const line = statusLine({ ...input, mode: 'auto' }, columns, undefined, label);
+        if (input.surface === 'home') expect(line.text).toContain(label);
+        else
+          for (const plain of [true, false]) {
+            const rule = promptRule(68, plain, label);
+            expect(displayWidth(rule)).toBe(68);
+            expect(rule).toContain(label);
+            for (const partial of [true, false]) {
+              const facts = {
+                ...QUALIFIED,
+                mode: 'accept-edits',
+                effort: 'medium',
+                instructionsPartial: partial,
+                instructionsPending: !partial,
+              };
+              const floor = withGlyphForm(plain, () => statusLine(facts, 68, 0, label));
+              expect(floor.text).toContain('accept-edits mode');
+              expect(floor.text).toContain('effort medium');
+              expect(floor.text).toContain(partial ? 'instr partial' : 'instr pending');
+              expect(floor.text).toContain(QUALIFIED_SHORT);
+              expect(displayWidth(floor.text)).toBeLessThanOrEqual(68);
+            }
+          }
+        expect(line.text).toContain('auto mode');
+        expect(displayWidth(line.text)).toBeLessThanOrEqual(budgetOf(columns));
+        if (input.surface === 'chat')
+          expect(line.text.includes(QUALIFIED_FULL) || line.text.includes(QUALIFIED_SHORT)).toBe(
+            true,
+          );
+      }
+    }
+  }
 });

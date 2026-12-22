@@ -370,21 +370,36 @@ process.stdout.write('invalid-json\n');`;
         env: {},
         stderr: 'ignore',
       });
-      const errors: Error[] = [];
-      transport.onerror = (error) => errors.push(error);
       const work = new McpWorkScope();
+      // Hold the automatic cleanup at the SDK boundary until the fixture has had
+      // time to emit its malformed response, even on a slow process launch.
+      const allowClose = deferred();
+      const close = transport.close.bind(transport);
+      transport.close = async () => {
+        await allowClose.promise;
+        return close();
+      };
       const heldWork = deferred();
       void work.retainWork(() => heldWork.promise);
       const refusal = new Error('post-start hook refused');
+      let pid: number | undefined;
       const owner = new SdkTransportOwner(transport, work, undefined, {
         onStartEntered: () => {
+          pid = transport.pid ?? undefined;
           throw refusal;
         },
       });
-      let pid: number | undefined;
+      // Intercept the SDK input. The retired owner records native errors but
+      // intentionally no longer forwards them to application callbacks.
+      const errors: Error[] = [];
+      const onError = transport.onerror;
+      transport.onerror = (error) => {
+        errors.push(error);
+        onError?.(error);
+      };
       try {
         expect(() => owner.start()).toThrow(refusal);
-        pid = transport.pid ?? undefined;
+        expect(owner.retired).toBe(true);
         if (pid === undefined) throw new Error('missing real post-entry child PID');
         await until(() => existsSync(ready) && errors.length > 0);
         expect(owner.nativeCloseAcknowledged, 'MCP_SDK_ERROR_NOT_ACK').toBe(false);
@@ -393,6 +408,8 @@ process.stdout.write('invalid-json\n');`;
         const closing = owner.close().then(() => {
           complete = true;
         });
+        allowClose.resolve();
+        await tick();
         // SDK close makes its public getter blind before EOF/TERM/KILL or actual native close.
         expect(transport.pid).toBeNull();
         await tick();
@@ -409,6 +426,7 @@ process.stdout.write('invalid-json\n');`;
         await closing;
         expect(complete).toBe(true);
       } finally {
+        allowClose.resolve();
         heldWork.resolve();
         if (pid !== undefined && alive(pid)) process.kill(pid, 'SIGKILL');
         await owner.close();

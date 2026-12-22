@@ -127,6 +127,7 @@ const PERMISSIONS_PORT: PermissionsPort = {
 function mount(
   initial: RunHostSnapshot,
   options: {
+    mentionReader?: HomeControllerDeps['mentionReader'];
     cancelEndsLeg?: boolean;
     startChat?: HomeControllerDeps['startChat'];
     launchRun?: () => Promise<string>;
@@ -155,6 +156,7 @@ function mount(
     // By default a chat never arrives: the sites that build one say so, and the others never ask for one.
     startChat: options.startChat ?? (() => new Promise<HomeChatSession>(() => {})),
     homeStore: { read: () => EMPTY },
+    ...(options.mentionReader ? { mentionReader: options.mentionReader } : {}),
     permissions: PERMISSIONS_PORT,
     announce: () => undefined, // the settings port needs the Home's one channel to be built
     openSettings: (request) => {
@@ -175,6 +177,160 @@ function mount(
   };
   return { controller, run, clock, log, onExit, pass, settingsRequests };
 }
+
+it('keeps a held legacy Enter out of the landing after Keep', async () => {
+  const startChat = vi.fn(() => new Promise<HomeChatSession>(() => {}));
+  const { controller: c, pass } = mount(RUNNING, { startChat });
+  c.handlePaste('typed');
+  ctrl(c, 'c');
+  expect(c.discard.getSnapshot()).toBeDefined();
+  c.handleKey('', ENTER);
+  ctrl(c, 'n');
+  c.handleKey('', ENTER);
+  expect(startChat).not.toHaveBeenCalled();
+  pass(3000);
+  c.handleKey('', ENTER);
+  await flush();
+  expect(startChat).toHaveBeenCalledOnce();
+});
+
+it('requires a fresh second affirmative when a reviewed exit would also stop a run', async () => {
+  let finish = (): void => undefined;
+  const {
+    controller: c,
+    pass,
+    run,
+  } = mount(RUNNING, {
+    mentionReader: {
+      list: () => Promise.resolve([{ type: 'file', name: 'notes', path: 'notes' }]),
+      read: () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ content: 'x', sizeBytes: 1 });
+        }),
+    },
+  });
+  c.handleKey('@', {});
+  await flush();
+  c.handleKey('', ENTER);
+  type(c, '/exit');
+  finish();
+  await flush();
+  expect(c.getSnapshot().attachments).toHaveLength(1);
+  pass(3000);
+  c.handleKey('', ENTER);
+  const frame = c.discard.getSnapshot();
+  if (!frame) throw new Error('Expected a draft decision');
+  c.discard.shown(frame, () => true);
+  pass(3000);
+  ctrl(c, 'y');
+  expect(c.getSnapshot().exitGuard).toBe('confirm');
+  for (const key of [
+    { eventType: 'repeat' as const },
+    { eventType: 'release' as const },
+    { shift: true },
+    { super: true },
+    { hyper: true },
+  ]) {
+    pass(3000);
+    c.handleKey('y', { ctrl: true, ...key });
+    expect(run.host.cancel).not.toHaveBeenCalled();
+  }
+  pass(3000);
+  c.handleKey('y', { ctrl: true, eventType: 'press' });
+  expect(run.host.cancel).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['navigation', { return: true, eventType: 'repeat' }],
+  ['navigation', ENTER],
+  ['pending file', { return: true, eventType: 'repeat' }],
+  ['pending file', ENTER],
+] as const)(
+  'keeps Enter on the workflow guard after staying with a %s (%j)',
+  async (route, repeat) => {
+    let finish = (): void => undefined;
+    const startChat = vi.fn(() => new Promise<HomeChatSession>(() => {}));
+    const {
+      controller: c,
+      pass,
+      run,
+    } = mount(RUNNING, {
+      startChat,
+      mentionReader: {
+        list: () => Promise.resolve([{ type: 'file', name: 'notes', path: 'notes' }]),
+        read: () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ content: 'x', sizeBytes: 1 });
+          }),
+      },
+    });
+    c.handleKey('@', {});
+    await flush();
+    c.handleKey('', ENTER);
+    if (route === 'navigation') {
+      type(c, '/exit');
+      finish();
+      await flush();
+      pass(3000);
+      c.handleKey('', ENTER);
+      const frame = c.discard.getSnapshot();
+      if (!frame) throw new Error('Expected a draft decision');
+      c.discard.shown(frame, () => true);
+      pass(3000);
+      ctrl(c, 'y');
+    } else {
+      ctrl(c, 'd');
+    }
+    expect(c.getSnapshot().exitGuard).toBe('confirm');
+    pass(3000);
+    c.handleKey('', { return: true, eventType: 'press' });
+    if (route === 'pending file') {
+      finish();
+      await flush();
+    }
+    ctrl(c, 'n');
+    expect(c.getSnapshot().exitGuard).toBeUndefined();
+    const before = c.getSnapshot();
+    expect(before.attachments).toHaveLength(1);
+    c.handleKey('', repeat);
+    await flush();
+    expect(startChat).not.toHaveBeenCalled();
+    expect(run.host.cancel).not.toHaveBeenCalled();
+    expect(c.getSnapshot().input).toEqual(before.input);
+    expect(c.getSnapshot().attachments).toEqual(before.attachments);
+  },
+);
+
+it('a late selection invalidates the separate workflow exit decision', async () => {
+  let finish = (): void => undefined;
+  const {
+    controller: c,
+    pass,
+    run,
+    onExit,
+  } = mount(RUNNING, {
+    mentionReader: {
+      list: () => Promise.resolve([{ type: 'file', name: 'notes', path: 'notes' }]),
+      read: () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ content: 'x', sizeBytes: 1 });
+        }),
+    },
+  });
+  c.handleKey('@', {});
+  await flush();
+  c.handleKey('', ENTER);
+  ctrl(c, 'd');
+  expect(c.getSnapshot().exitGuard).toBe('confirm');
+  finish();
+  await flush();
+  expect(c.getSnapshot().attachments).toHaveLength(1);
+  pass();
+  ctrl(c, 'y');
+  expect(run.host.cancel).not.toHaveBeenCalled();
+  expect(c.getSnapshot().exitGuard).toBeUndefined();
+  expect(onExit).not.toHaveBeenCalled();
+});
 
 /** Every way to end the Home, each one a function of a fresh Home. `armed` ones are driven with a leg live and with none. */
 const SITES: readonly {

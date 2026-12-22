@@ -99,8 +99,20 @@ describe('cardRowBudget (ADR-0129 §2)', () => {
 
 describe('cardVerb', () => {
   it('says what the call does in one word', () => {
-    expect(cardVerb('write_file', 'fs_write', preview({ before: null }))).toBe('Create');
-    expect(cardVerb('write_file', 'fs_write', preview({ before: 'old\n' }))).toBe('Overwrite');
+    expect(cardVerb('write_file', 'fs_write', { ...preview({ before: 'a' }), append: true })).toBe(
+      'Append',
+    );
+    expect(cardVerb('delete_file', 'fs_write', preview({ before: 'text', after: '' }))).toBe(
+      'Delete file',
+    );
+    expect(cardVerb('delete_file', 'fs_write', preview({ before: '', after: '' }))).toBe(
+      'Delete file',
+    );
+    expect(cardVerb('delete_file', 'fs_write', { kind: 'operation', fields: [] })).toBe(
+      'Delete file',
+    );
+    expect(cardVerb('write_file', 'fs_write', preview({ before: null }))).toBe('Create file');
+    expect(cardVerb('write_file', 'fs_write', preview({ before: 'old\n' }))).toBe('Replace file');
     expect(cardVerb('edit_file', 'fs_write', preview({ before: 'old\n' }))).toBe('Edit');
     expect(cardVerb('run_command', 'process', undefined)).toBe('Run');
     expect(cardVerb('http_request', 'egress', undefined)).toBe('Request');
@@ -119,6 +131,9 @@ describe('cardStats', () => {
 
 describe('cardWarnings — only what applies (ADR-0129 §3)', () => {
   it('is empty for a clean change: a zero is not displayed as a fact', () => {
+    expect(
+      warn(createReviewDocument({ ...preview({ before: null }), foldersToCreate: 2 })),
+    ).toEqual(['Creates 2 folders.']);
     expect(warn(createReviewDocument(preview({})))).toEqual([]);
     expect(warn(createReviewDocument(preview({ before: 'a\n', beforeEndings: 'lf' })))).toEqual([]);
   });
@@ -355,18 +370,18 @@ describe('cardKeyRows (ADR-0129 §5)', () => {
   it('names the scope of "always" and what Esc does, in exactly two rows', () => {
     const rows = cardKeyRows({ inspected: true, cacheable: true, scope: 'file writes' });
     expect(rows).toHaveLength(CARD_KEY_ROWS);
-    expect(rows[0]).toBe('[Ctrl+Y] Allow · [Ctrl+G] Allow all file writes this session');
+    expect(rows[0]).toBe('[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat');
     expect(rows[1]).toBe(
-      '[Ctrl+N] Deny · [Ctrl+R] Deny + reason · [v] full diff · Esc stops the turn',
+      '[Ctrl+N] Deny · [Ctrl+R] Deny + why · [v] diff · [Ctrl+C] / Esc stops the turn',
     );
   });
   it('omits "always" when the answer would not be remembered', () => {
     const rows = cardKeyRows({ inspected: true, cacheable: false, scope: 'x' });
-    expect(rows[0]).toBe('[Ctrl+Y] Allow');
+    expect(rows[0]).toBe('[Ctrl+Y] Allow once');
     expect(rows[0]).not.toContain('Ctrl+G');
     // Deny stays on the second row: the refusals do not depend on what would be remembered.
     expect(rows[1]).toBe(
-      '[Ctrl+N] Deny · [Ctrl+R] Deny + reason · [v] full diff · Esc stops the turn',
+      '[Ctrl+N] Deny · [Ctrl+R] Deny + why · [v] diff · [Ctrl+C] / Esc stops the turn',
     );
   });
   it('does not offer Allow while it is locked, and says why', () => {
@@ -381,7 +396,7 @@ describe('cardKeyRows (ADR-0129 §5)', () => {
     expect(answers).toContain('locked');
     // Deny is never locked: it is on the second row, whole.
     expect(refusals).toContain('[Ctrl+N] Deny');
-    expect(refusals).toContain('[Ctrl+R] Deny + reason');
+    expect(refusals).toContain('[Ctrl+R] Deny + why');
   });
   it('names no bare letter as an answer in any state: the answers are chords, and a bare letter answers nothing', () => {
     const states = [
@@ -415,7 +430,9 @@ describe('cardKeyRows while the session-wide grant waits for its confirmation (G
     });
     expect(rows).toHaveLength(CARD_KEY_ROWS);
     expect(rows[0]).toBe('Press Enter to allow all file writes this session');
-    expect(rows[1]).toBe('any other key cancels \u00b7 Esc stops the turn');
+    expect(rows[1]).toBe(
+      'Enter confirm \u00b7 any other key cancels \u00b7 [Ctrl+C] / Esc stops the turn',
+    );
     expect(rows.join('\n'), 'a second Ctrl+G is no longer the confirmation').not.toContain(
       'Ctrl+G',
     );
@@ -450,9 +467,7 @@ describe('cardKeyRows while the session-wide grant waits for its confirmation (G
       'Keys were typed just before this answer \u2014 wait a moment, then press again.',
     );
     expect(CARD_TYPEAHEAD_NOTE).not.toContain('while this card was open');
-    expect(CARD_LOCKOUT_NOTE).toBe(
-      'This card opened right after your last answer \u2014 wait, then press again.',
-    );
+    expect(CARD_LOCKOUT_NOTE).toBe('Wait for the keys to unlock, then press again.');
   });
 });
 
@@ -492,6 +507,20 @@ describe('the command card chrome (ADR-0118 §1)', () => {
     expect(commandStandingRow(facts({ standing: 'allowlisted' })).length).toBeLessThanOrEqual(78);
   });
 
+  it('keeps direct access and the working directory together for dense approvals', () => {
+    const rows = commandFactRows(
+      facts({ access: 'local', commandClass: 'C3' }),
+      76,
+      false,
+      undefined,
+      true,
+    );
+    expect(rows[0]).toContain('Local files + network');
+    expect(rows[0]).toContain('Not pre-approved');
+    expect(rows[0]).toContain('Runs in: /work/project');
+    expect(rows).toHaveLength(2);
+  });
+
   it('shows the standing and the directory, and the two warnings only when they apply', () => {
     expect(commandFactRows(facts())).toEqual([
       'Standing: not pre-approved · Runs in: /work/project',
@@ -515,6 +544,17 @@ describe('the command card chrome (ADR-0118 §1)', () => {
       expect(commandFactRows(facts({ commandClass: 'C3', stop })), stop).toEqual([
         'Standing: not pre-approved · Runs in: /work/project',
       ]);
+    const combined = commandFactRows(
+      facts({ commandClass: 'C3', stop: 'remote', protectedPath: true, runsCode: true }),
+      76,
+      false,
+      undefined,
+      true,
+    ).join(' ');
+    expect(combined).toContain('Runs code');
+    expect(combined).toContain('protected path');
+    expect(combined).not.toContain('Blocked.');
+    expect(combined).toContain('Allow once only');
     // A stop does not hide the other warnings: a protected path on the same card still says so.
     expect(
       commandFactRows(facts({ commandClass: 'C3', stop: 'remote', protectedPath: true }))[1],
@@ -573,11 +613,11 @@ describe('the command card chrome (ADR-0118 §1)', () => {
     for (const row of rows) expect(row.length).toBeLessThanOrEqual(40);
   });
 
-  it('words the grants for THIS exact command: allow once, and allow this session', () => {
+  it('offers one call or review of broader access on an eligible command', () => {
     const base = { inspected: true, cacheable: true, scope: 'run_command calls', command: true };
     expect(cardKeyRows(base)).toEqual([
-      '[Ctrl+Y] Allow once · [Ctrl+G] Allow this session',
-      '[Ctrl+N] Deny · [Ctrl+R] Deny + reason · [v] full view · Esc stops the turn',
+      '[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat',
+      '[Ctrl+N] Deny · [Ctrl+R] Deny + why · [v] view · [Ctrl+C] / Esc stops the turn',
     ]);
     expect(cardKeyRows({ ...base, cacheable: false })[0]).toBe('[Ctrl+Y] Allow once');
   });
@@ -593,7 +633,7 @@ describe('the command card chrome (ADR-0118 §1)', () => {
       }),
     ).toEqual([
       'Press Enter to allow this exact command for this session',
-      'Enter confirm · any other key cancels, allowing nothing · Esc stops the turn',
+      'Enter confirm · any other key cancels · [Ctrl+C] / Esc stops the turn',
     ]);
     expect(
       cardKeyRows({
@@ -606,7 +646,7 @@ describe('the command card chrome (ADR-0118 §1)', () => {
       }),
     ).toEqual([
       'Press Enter to allow verify commands for this session',
-      'Enter confirm · any other key cancels, allowing nothing · Esc stops the turn',
+      'Enter confirm · any other key cancels · [Ctrl+C] / Esc stops the turn',
     ]);
   });
 
@@ -623,8 +663,8 @@ describe('the command card chrome (ADR-0118 §1)', () => {
 
   it('keeps a non-command card exactly as it was: the tool’s own grant words, full diff', () => {
     expect(cardKeyRows({ inspected: true, cacheable: true, scope: 'file writes' })).toEqual([
-      '[Ctrl+Y] Allow · [Ctrl+G] Allow all file writes this session',
-      '[Ctrl+N] Deny · [Ctrl+R] Deny + reason · [v] full diff · Esc stops the turn',
+      '[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat',
+      '[Ctrl+N] Deny · [Ctrl+R] Deny + why · [v] diff · [Ctrl+C] / Esc stops the turn',
     ]);
   });
 
@@ -688,4 +728,28 @@ describe('a command whose rows are not all on screen says what that costs (the r
       `${WARN} 1 row of this command is not shown ${DASH} press [v].`,
     );
   });
+});
+
+it('keeps folder, target, masking, omission and line-ending warnings within the floor', () => {
+  const document = createReviewDocument({
+    ...preview({
+      after: 'token = Bearer sk-proj-abcdefghijklmnopqrstuvw\r\n',
+      afterEndings: 'crlf',
+    }),
+    foldersToCreate: 1,
+  });
+  expect(document.masks.length).toBeGreaterThan(0);
+  const warnings = warn(document, {
+    shortenedTarget: true,
+    targetHiddenBytes: 20,
+    inspected: false,
+    changesNotShown: 14,
+  });
+  // Rule, two target rows, identity, two keys and at least one real body row.
+  expect(warnings.length + 7).toBeLessThanOrEqual(cardRowBudget(24));
+  expect(warnings.join(' ')).toContain('Creates 1 folder.');
+  expect(warnings.join(' ')).toContain('Target shortened');
+  expect(warnings.join(' ')).toContain('masked');
+  expect(warnings.join(' ')).toContain('14 changed lines');
+  expect(warnings.join(' ')).toContain('CRLF');
 });

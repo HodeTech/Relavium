@@ -1,3 +1,4 @@
+import { observeStream } from '../diagnostics/stream.js';
 import { ownSessionOutput } from '../chat/session-presentation.js';
 import { acquireNativeResource } from '../process/acquire-native-resource.js';
 import type { CliInvocation } from '../process/invocation.js';
@@ -489,7 +490,9 @@ async function runOneShotTurn(
   let unsubscribe: () => void = () => {};
   try {
     surfaceMcpSkipped(deps.io, built.mcpSkipped);
+    const observe = observeStream(built.handle);
     unsubscribe = built.handle.subscribe((event) => {
+      observe?.(event);
       if (event.type === 'session:turn_completed' && event.error !== undefined) {
         turnErrorCode = event.error.code;
       }

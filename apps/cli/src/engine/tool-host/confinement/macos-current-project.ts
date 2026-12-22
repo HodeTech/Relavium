@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, realpathSync, renameSync, unlinkSync } from 'node:fs';
+import { lstatSync, opendirSync, realpathSync, renameSync, unlinkSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 
@@ -12,6 +12,7 @@ import {
   readStateFile,
   syncStateDirectory,
   withStateFile,
+  type InstructionStateDirectory,
 } from '../../../instructions/owned-state.js';
 import { withOwnedStateClaim } from '../../../instructions/owned-state-claim.js';
 import type { NativeProcessController } from '../../../process/native-process-owner.js';
@@ -79,6 +80,133 @@ export interface ProjectConfinementObservation {
   readonly root: string;
   readonly sessionId: string;
   granted: boolean;
+  readonly preferences?: {
+    readonly confinement: 'auto' | 'off' | undefined;
+    readonly commandIsolation?: import('./isolation.js').CommandIsolation | undefined;
+    readonly nodeTestConfinement: boolean | undefined;
+  };
+}
+
+/** Model and tool changes rebuild the host, but do not start a new conversation. */
+export function observeChatProject(
+  root: string,
+  sessionId: string,
+  chat: {
+    readonly confinement?: 'auto' | 'off' | undefined;
+    readonly commandIsolation?: import('./isolation.js').CommandIsolation | undefined;
+    readonly nodeTestConfinement?: boolean | undefined;
+  },
+  previous?: ProjectConfinementObservation,
+) {
+  if (previous?.sessionId === sessionId && previous.root === root && previous.preferences)
+    return { observation: previous, preferences: previous.preferences };
+  const preferences = {
+    ...(chat.commandIsolation ? { commandIsolation: chat.commandIsolation } : {}),
+    confinement: chat.confinement,
+    nodeTestConfinement: chat.nodeTestConfinement,
+  };
+  const granted = previous?.sessionId === sessionId && previous.root === root && previous.granted;
+  return { observation: { root, sessionId, granted, preferences }, preferences };
+}
+
+export class RuntimeReferenced extends ConfinementToolchainUnavailableError {}
+
+const permissionCheck = (required: boolean) => {
+  try {
+    return checkedPermissionStateSync();
+  } catch (error) {
+    if (required) throw error;
+    return undefined;
+  }
+};
+const grantFolder = (home: string, create: boolean, nativeRequired = true) => {
+  const check = permissionCheck(nativeRequired);
+  const state = instructionStateDirectory(
+    home,
+    create,
+    undefined,
+    true,
+    check === undefined ? undefined : (fd, path) => check(fd, path, false),
+  );
+  const parent =
+    state === undefined ? undefined : instructionStateChild(state, 'confinement-grants', create);
+  if (parent !== undefined && check !== undefined)
+    syncStateDirectory(parent, (fd, path) => check(fd, path, false));
+  if (state !== undefined && create)
+    syncStateDirectory(
+      state,
+      check === undefined ? undefined : (fd, path) => check(fd, path, true),
+    );
+  return parent;
+};
+const readGrant = (parent: InstructionStateDirectory, name: string) => {
+  return withStateFile(parent, name, 'read', (file) => {
+    checkedPermissionStateSync()?.(file.fd, file.path, false);
+    const { bytes } = readStateFile(file, 8192);
+    return recordSchema.parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
+  });
+};
+
+// Lock order is runtime, then project. No asynchronous work or launch inside this barrier.
+function runtimeBarrier<T>(parent: InstructionStateDirectory, run: () => T): T {
+  const check = checkedPermissionStateSync();
+  return withOwnedStateClaim(
+    parent,
+    'runtime.lock',
+    run,
+    undefined,
+    check === undefined ? undefined : (fd, path) => check(fd, path, false),
+  );
+}
+
+function ensureNotSelected(parent: InstructionStateDirectory, name: string, path: string) {
+  const saved = readGrant(parent, name);
+  if (saved === undefined) throw refused();
+  if (
+    saved.runtime !== undefined &&
+    saved.runtime.normalize('NFD').toLowerCase() === path.normalize('NFD').toLowerCase()
+  )
+    throw new RuntimeReferenced('A project still selects this runtime.');
+}
+function ensureUnused(parent: InstructionStateDirectory, path: string) {
+  const dir = opendirSync(parent.path);
+  try {
+    for (let count = 0; count < 4096; count++) {
+      const entry = dir.readSync();
+      if (!entry) return;
+      // The writer holding this barrier can have a rollback journal. A concurrent
+      // per-project claim can also own its SQLite sidecar. Neither is a selection.
+      if (/^(?:runtime|[a-f0-9]{64})[.]lock(?:-journal)?$/u.test(entry.name)) continue;
+      // Under the runtime barrier no writer can still publish a UUID staging
+      // file. Verify its custody, leave its bytes alone and count it in the cap.
+      if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}[.]tmp$/u.test(entry.name)) {
+        if (
+          !withStateFile(parent, entry.name, 'read', (file) => {
+            checkedPermissionStateSync()?.(file.fd, file.path, false);
+            assertStateFilePath(parent, file.path, file.stat);
+            return true;
+          })
+        )
+          throw refused();
+        continue;
+      }
+      if (!/^[a-f0-9]{64}[.]json$/u.test(entry.name)) throw refused();
+      ensureNotSelected(parent, entry.name, path);
+    }
+    throw refused();
+  } finally {
+    dir.closeSync();
+    assertStateDirectory(parent);
+  }
+}
+
+export function withRuntimeBarrier<T>(
+  home: string,
+  run: (verifyUnused: (path: string) => void) => T,
+): T {
+  const parent = grantFolder(home, true);
+  if (parent === undefined) throw refused();
+  return runtimeBarrier(parent, () => run((path) => ensureUnused(parent, path)));
 }
 
 export function createCurrentProjectConfinement(
@@ -103,43 +231,9 @@ export function createCurrentProjectConfinement(
       throw refused();
     return macosAttachmentIdentity(info);
   };
-  const permissionCheck = (required: boolean) => {
-    try {
-      return checkedPermissionStateSync();
-    } catch (error) {
-      if (required) throw error;
-      return undefined;
-    }
-  };
-  const folder = (create: boolean, nativeRequired = true) => {
-    const check = permissionCheck(nativeRequired);
-    const state = instructionStateDirectory(
-      home,
-      create,
-      undefined,
-      true,
-      check === undefined ? undefined : (fd, path) => check(fd, path, false),
-    );
-    const parent =
-      state === undefined ? undefined : instructionStateChild(state, 'confinement-grants', create);
-    if (parent !== undefined && check !== undefined)
-      syncStateDirectory(parent, (fd, path) => check(fd, path, false));
-    if (state !== undefined && create)
-      syncStateDirectory(
-        state,
-        check === undefined ? undefined : (fd, path) => check(fd, path, true),
-      );
-    return parent;
-  };
-  const read = (parent: NonNullable<ReturnType<typeof folder>>) => {
-    return withStateFile(parent, name, 'read', (file) => {
-      checkedPermissionStateSync()?.(file.fd, file.path, false);
-      const { bytes } = readStateFile(file, 8192);
-      return recordSchema.parse(
-        JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
-      );
-    });
-  };
+  const folder = (create: boolean, nativeRequired = true) =>
+    grantFolder(home, create, nativeRequired);
+  const read = (parent: InstructionStateDirectory) => readGrant(parent, name);
   const claim = <T>(
     parent: NonNullable<ReturnType<typeof folder>>,
     run: () => T,
@@ -273,50 +367,61 @@ export function createCurrentProjectConfinement(
       const parent = folder(true);
       if (parent === undefined) throw refused();
       const check = checkedPermissionStateSync();
-      claim(parent, () => {
-        const current = read(parent);
-        if (
-          current?.revision !== observed.revision ||
-          (current !== undefined && current.identity !== identity && observed.replaced !== true)
-        )
-          throw refused('This project setting changed. Review it again.');
-        if (
-          runtime !== undefined &&
-          (granted || runtime !== current?.runtime) &&
-          resolveRuntime(runtime) !== runtime
-        )
-          throw refused('The selected Node path changed. Review it again.');
-        const revision = randomUUID();
-        const next = recordSchema.parse({ revision, identity, granted, runtime });
-        const temporary = `${revision}.tmp`;
-        let owned = false;
-        try {
-          withStateFile(parent, temporary, 'new', (file) => {
-            owned = true;
-            appendStateFile(
-              file,
-              file.stat,
-              [Buffer.from(JSON.stringify(next))],
-              check === undefined ? true : (fd, path) => check(fd, path, true),
-            );
-            assertStateFilePath(parent, file.path, file.stat);
+      const verifyWrite =
+        check === undefined ? undefined : (fd: number, path: string) => check(fd, path, true);
+      runtimeBarrier(parent, () =>
+        claim(parent, () => {
+          const current = read(parent);
+          if (
+            current?.revision !== observed.revision ||
+            (current !== undefined && current.identity !== identity && observed.replaced !== true)
+          )
+            throw refused('This project setting changed. Review it again.');
+          if (
+            runtime !== undefined &&
+            (granted || runtime !== current?.runtime) &&
+            resolveRuntime(runtime) !== runtime
+          )
+            throw refused('The selected Node path changed. Review it again.');
+          if (
+            current?.identity === identity &&
+            current.granted === granted &&
+            current.runtime === runtime
+          ) {
             beforeWrite();
             if (projectIdentity() !== identity) throw refused();
-            renameSync(file.path, join(parent.path, name));
-            owned = false;
             if (granted) observation.granted = true;
-            syncStateDirectory(
-              parent,
-              check === undefined ? undefined : (fd, path) => check(fd, path, true),
-            );
-          });
-        } finally {
-          if (owned) {
-            assertStateDirectory(parent);
-            unlinkSync(join(parent.path, temporary));
+            return;
           }
-        }
-      });
+          const revision = randomUUID();
+          const next = recordSchema.parse({ revision, identity, granted, runtime });
+          const temporary = `${revision}.tmp`;
+          let owned = false;
+          try {
+            withStateFile(parent, temporary, 'new', (file) => {
+              owned = true;
+              appendStateFile(
+                file,
+                file.stat,
+                [Buffer.from(JSON.stringify(next))],
+                verifyWrite ?? true,
+              );
+              assertStateFilePath(parent, file.path, file.stat);
+              beforeWrite();
+              if (projectIdentity() !== identity) throw refused();
+              renameSync(file.path, join(parent.path, name));
+              owned = false;
+              if (granted) observation.granted = true;
+              syncStateDirectory(parent, verifyWrite);
+            });
+          } finally {
+            if (owned) {
+              assertStateDirectory(parent);
+              unlinkSync(join(parent.path, temporary));
+            }
+          }
+        }),
+      );
     },
     async attach(native: NativeProcessController, signal: AbortSignal) {
       const identity = projectIdentity();

@@ -1,6 +1,6 @@
 # MVP-12 · A softer terminal palette
 
-> Planned · 2026-12-14 · [Visual system](visual-system.md) · [Terminal settings](access.md)
+> [Development results](results.md#entry-decisions-and-shell) · Plan · 2026-12-14 · [Visual system](visual-system.md) · [Terminal settings](access.md)
 
 Keep the page calm. Most cells use the terminal foreground. A small mint word marks completion, a warm amber word holds attention, and a rose verb marks an irreversible choice. Use the same soft cyan for the prompt mark and current step. Leave typed text, paragraphs, targets and code bodies in normal foreground. Reserve lavender for a few syntax tokens. A line containing a failure needs one short coloured phrase. It never needs a red background.
 

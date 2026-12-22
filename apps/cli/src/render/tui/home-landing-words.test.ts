@@ -20,6 +20,7 @@ import {
 import type { HomeSnapshot } from '../../home/home-store.js';
 import type { RunHostSnapshot } from '../../home/run-host.js';
 import { createChatStore } from './chat-store.js';
+import { operatorSettingsPortFor } from './surface-matrix/settings-fixture.js';
 import { HOME_KEYS, type HelpKeyPress } from './help-sheet.js';
 import {
   createHomeController,
@@ -87,10 +88,12 @@ function mount(
     readonly snapshot?: HomeSnapshot;
     readonly hosted?: RunHostSnapshot;
     readonly popups?: boolean;
+    readonly settings?: boolean;
   } = {},
 ) {
   const onExit = vi.fn();
   const openHomePopup = vi.fn();
+  const openSettings = vi.fn();
   const startChat = vi.fn(() => new Promise<HomeChatSession>(() => {}));
   const deps: HomeControllerDeps = {
     startChat,
@@ -105,6 +108,9 @@ function mount(
             close: () => Promise.resolve(),
           },
         }),
+    ...(options.settings
+      ? { announce: () => {}, openSettings, operatorSettings: operatorSettingsPortFor() }
+      : {}),
     ...(options.popups === true ? { openHomePopup } : {}),
     schedule: () => () => {},
     now: () => 1_000,
@@ -113,7 +119,7 @@ function mount(
       throw cause;
     },
   };
-  return { controller: createHomeController(deps), onExit, startChat, openHomePopup };
+  return { controller: createHomeController(deps), onExit, startChat, openHomePopup, openSettings };
 }
 type Home = ReturnType<typeof mount>;
 
@@ -140,6 +146,11 @@ const WORKS_IN_A_CHAT = (word: string): string =>
  * The test fails for a registry name that is not here, so a new command has to be given its answer.
  */
 const ANSWERS: Readonly<Record<string, (home: Home) => void | Promise<void>>> = {
+  rename: (home) => {
+    expect(home.controller.getSnapshot().notice).toBe(
+      'Open /resume, choose a chat and press [Ctrl+R] to rename it.',
+    );
+  },
   help: (home) => {
     // A popup `driveHome` always wires; with none, the one line every word with no port says.
     expect(home.controller.getSnapshot().notice).toBe('/help is not available here.');
@@ -236,6 +247,14 @@ describe('a registry word at the landing is answered, and never starts a chat', 
       await flush();
       expect(home.startChat, `/${name} starts no chat`).not.toHaveBeenCalled();
       const snapshot = home.controller.getSnapshot();
+      if (name === 'permissions') {
+        expect(snapshot.palette).toBeDefined();
+        expect(snapshot.notice).toBe(
+          unavailableNotice('permissions', 'no permission controls here'),
+        );
+        await home.controller.teardownActive();
+        return;
+      }
       if (name === 'clear') {
         // The Home has no conversation to clear, so /clear is a dim row: the palette says why and stays open (ADR-0145 §7.4). It is neither
         // run nor "unknown command"; the pasted word, which never reaches the palette, is answered above.
@@ -334,9 +353,7 @@ describe('Enter on a palette query that matches nothing, at the landing', () => 
 
     const stranger = mount();
     typed(stranger, '/nosuchword');
-    expect(stranger.controller.getSnapshot().notice).toBe(
-      'Unknown command: /nosuchword. /help lists the commands.',
-    );
+    expect(stranger.controller.getSnapshot().notice).toBe('Unknown command. Type / for commands.');
     for (const home of [help, cost, stranger]) expect(home.startChat).not.toHaveBeenCalled();
   });
 
@@ -359,7 +376,7 @@ describe('Enter on a palette query that matches nothing, at the landing', () => 
     typed(odd, '/Zzzz');
     const snapshot = odd.controller.getSnapshot();
     expect(snapshot.palette).toBeUndefined();
-    expect(snapshot.notice).toBe('Unknown command: /Zzzz. /help lists the commands.');
+    expect(snapshot.notice).toBe('Unknown command. Type / for commands.');
     expect(snapshot.screen).toBeUndefined();
     expect(snapshot.mode).toBe('home');
     expect(
@@ -387,7 +404,7 @@ describe('a word the registry does not know', () => {
     enter(home, '/nosuchword');
     await flush();
     const snapshot = home.controller.getSnapshot();
-    expect(snapshot.notice).toBe('Unknown command: /nosuchword. /help lists the commands.');
+    expect(snapshot.notice).toBe('Unknown command. Type / for commands.');
     expect(snapshot.mode).toBe('home');
     expect(snapshot.input.text).toBe('');
     expect(home.startChat).not.toHaveBeenCalled();
@@ -413,7 +430,7 @@ describe('a word the registry does not know', () => {
       const home = mount();
       pasted(home, line);
       const snapshot = home.controller.getSnapshot();
-      expect(snapshot.notice).toBe(`Unknown command: ${line}. /help lists the commands.`);
+      expect(snapshot.notice).toBe(`Unknown command. Type / for commands.`);
       expect(snapshot.mode).toBe('home');
       expect(snapshot.input.text).toBe('');
       expect(
@@ -431,7 +448,7 @@ describe('a word the registry does not know', () => {
     ['/exit now', '/exit accepts no arguments here. Start a chat to use them.'],
     ['/doctor why is this slow', '/doctor accepts no arguments here. Start a chat to use them.'],
     // A lower-case word the registry does not know names the word, and not the sentence after it.
-    ['/nosuchword and then some text', 'Unknown command: /nosuchword. /help lists the commands.'],
+    ['/nosuchword and then some text', 'Unknown command. Type / for commands.'],
     // A near miss keeps its suggestion, with text after it as well.
     ['/inti the project please', 'Unknown command. Did you mean /init?'],
     ['/tmp has junk, please clean it', 'Unknown command. Did you mean /mcp?'],
@@ -453,25 +470,21 @@ describe('a word the registry does not know', () => {
     },
   );
 
-  it('shows a line that is not a word as the chat does: printable ASCII only, and at most 64 characters', () => {
+  it('keeps an unrecognized line out of the notice, even with controls or multiple lines', () => {
     const control = mount();
     pasted(control, `/Users${String.fromCharCode(27)}[31mred`);
     // The escape never enters the draft (a paste drops every C0, DEL and C1 control but TAB and LF: `draftText`, round 2 F6), so the notice has no `?`
     // where it stood; what the notice itself does with a character it cannot show is pinned by the next case (`é` and the line break).
-    expect(control.controller.getSnapshot().notice).toBe(
-      'Unknown command: /Users[31mred. /help lists the commands.',
-    );
+    expect(control.controller.getSnapshot().notice).toBe('Unknown command. Type / for commands.');
 
     const multiline = mount();
     pasted(multiline, '/Users\nsecond line é');
-    expect(multiline.controller.getSnapshot().notice).toBe(
-      'Unknown command: /Users?second line ?. /help lists the commands.',
-    );
+    expect(multiline.controller.getSnapshot().notice).toBe('Unknown command. Type / for commands.');
 
     const long = mount();
     pasted(long, `/Users${'x'.repeat(100)}`);
     const notice = long.controller.getSnapshot().notice ?? '';
-    expect(notice).toBe(`Unknown command: /Users${'x'.repeat(58)}. /help lists the commands.`);
+    expect(notice).toBe(`Unknown command. Type / for commands.`);
     for (const home of [control, multiline, long])
       expect(home.startChat, 'none of them is sent').not.toHaveBeenCalled();
   });
@@ -489,16 +502,14 @@ describe('a word the registry does not know', () => {
   it('a bare slash word that matches nothing is answered at the landing, and is not sent', () => {
     const home = mount();
     pasted(home, '/zzqqx');
-    expect(home.controller.getSnapshot().notice).toBe(
-      'Unknown command: /zzqqx. /help lists the commands.',
-    );
+    expect(home.controller.getSnapshot().notice).toBe('Unknown command. Type / for commands.');
     expect(home.startChat).not.toHaveBeenCalled();
   });
 
   it('answers a word of any length: it is never sent either', () => {
     const home = mount();
     pasted(home, `/${'a'.repeat(200)}`);
-    expect(home.controller.getSnapshot().notice).toMatch(/^Unknown command: \/a+\. \/help lists/u);
+    expect(home.controller.getSnapshot().notice).toBe('Unknown command. Type / for commands.');
     expect(home.controller.getSnapshot().notice?.length).toBeLessThan(120);
     expect(home.startChat).not.toHaveBeenCalled();
   });
@@ -584,6 +595,16 @@ describe('every key the popup names does what it says on the landing', () => {
       expect(home.controller.getSnapshot().input.text).toBe('a\nb');
       expect(home.startChat).not.toHaveBeenCalled();
     },
+    preferences: () => {
+      const home = mount({ settings: true });
+      home.controller.handlePaste('unsent');
+      pressAll(home, 'preferences');
+      expect(home.openSettings).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ command: 'operator' }),
+      );
+      expect(home.controller.getSnapshot().input.text).toBe('unsent');
+      expect(home.startChat).not.toHaveBeenCalled();
+    },
     commands: () => {
       const home = mount();
       pressAll(home, 'commands');
@@ -658,4 +679,20 @@ describe('every key the popup names does what it says on the landing', () => {
   it.each(Object.keys(HOME_KEYS) as Id[])('%s', (id) => {
     landing[id]();
   });
+});
+
+describe('Runs is a pointer and never a new Home action', () => {
+  it.each([typed, pasted])(
+    'guides the exact word without opening or starting a chat (%#)',
+    async (submit) => {
+      const home = mount();
+      submit(home, '/runs');
+      await flush();
+      expect(home.controller.getSnapshot().notice).toContain(
+        '/workflows on Home and press [h] Runs',
+      );
+      expect(home.startChat).not.toHaveBeenCalled();
+      await home.controller.teardownActive();
+    },
+  );
 });

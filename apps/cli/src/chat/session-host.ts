@@ -1,7 +1,10 @@
+import { incident, classified, observeTurn, observeMcp } from '../diagnostics/source.js';
+import { LiveEvidence } from './live-evidence.js';
+import { ToolChoice } from './tool-choice.js';
+import { EvidenceTools } from './evidence-tools.js';
 import { extractChatHttpAuthority } from '@relavium/shared';
 import { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
 export { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
-import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { createNodeEgressCapability } from '../engine/tool-host/egress.js';
 import { authoredHttp, chatWebRecipients } from './http-review.js';
@@ -78,6 +81,7 @@ import {
   type UsageInvocation,
 } from '@relavium/shared';
 
+import { WorkflowSharing } from './workflow-sharing.js';
 import {
   createWorkflowAuthorDelegate,
   createWorkflowRunQueue,
@@ -90,7 +94,13 @@ import {
 } from './inline-activity.js';
 import { inlineReceiptId } from './inline-usage.js';
 import { runInlineWorkflow, type InlineWorkflowCost } from './inline-workflow.js';
-import { requiresVerifiedChatPricing, type ResolvedChatConfig } from '../config/resolve.js';
+import {
+  bindingChatCost,
+  requiresVerifiedChatPricing,
+  type ResolvedChatConfig,
+  type ResolvedNotesConfig,
+  type ResolvedUndoConfig,
+} from '../config/resolve.js';
 import { admitNestedAttempt } from '../engine/parent-budget.js';
 import { sessionAgentPricing } from '../engine/pricing-overlay.js';
 import { governedToolIds } from './chat-mode.js';
@@ -104,6 +114,7 @@ import {
 import type { AttachedMcpClient } from '../mcp/attached-client.js';
 import { globalConfigPath } from '../config/write.js';
 import {
+  bindSessionModelDeployment,
   createProviderResolver,
   missingKeyMessage,
   providerHasKey,
@@ -120,7 +131,10 @@ import {
   createSessionConfinement,
   type SessionConfinement,
 } from '../engine/tool-host/confinement/provider.js';
-import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
+import {
+  observeChatProject,
+  type ProjectConfinementObservation,
+} from '../engine/tool-host/confinement/macos-current-project.js';
 import type { OwnedMacosAttachment } from '../engine/tool-host/confinement/macos-managed-attachment.js';
 import {
   createSessionOutputStore,
@@ -134,6 +148,7 @@ import {
   type InstructionWriteFloor,
 } from '../instructions/write-floor.js';
 import {
+  checkedPolicyDirectory,
   fsPolicyHasExternalRoots,
   fsPolicyScopeRoots,
   fsPolicyWorkspace,
@@ -141,7 +156,10 @@ import {
 } from '../engine/tool-host/fs-policy.js';
 import { CliError } from '../process/errors.js';
 import {
+  chatTitleRecipient,
   chatConnectionId,
+  workerConnection,
+  type WorkerConnection,
   chatConnectionCurrent,
   type ChatConnectionCheck,
 } from '../providers/route-spending.js';
@@ -155,10 +173,10 @@ import {
   unpricedModelNote,
 } from './effort-notice.js';
 import { resolveChatAgentSource, type ResolvedChatAgent } from './agent-source.js';
-import type { DelegationDelegates } from '../delegation/port.js';
+import { delegationDispatch, type DelegationDelegates } from '../delegation/port.js';
 import { modelOriginOf, type ModelBuild, type ModelOrigin } from './reviewer-model.js';
 import { verifiedOfficialTextRoute } from '../engine/verified-text-route.js';
-import { builtInNetworkPrompt, isBuiltInChatAgent } from './default-agent.js';
+import { builtInWiredPrompt, isBuiltInChatAgent } from './default-agent.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import { instructionDisplayPath } from '../render/tui/instruction-consent-card.js';
 import { hostDeadlineTimer, hostSleep } from '../process/sleep.js';
@@ -166,7 +184,6 @@ import { sourceLabel } from '../process/source-label.js';
 import type { SessionWorkOwner } from './session-work-owner.js';
 import type { SessionHostOwner } from './session-host-owner.js';
 import { ownSessionNotification } from './session-presentation.js';
-import type { ResolvedNotesConfig, ResolvedUndoConfig } from '../config/resolve.js';
 import { ChatUndo, UNDO_SCOPE, UNDO_TEACHING_NOTICE } from '../undo/session.js';
 import { ChatNotes } from '../notes/port.js';
 import { ChatSkills } from '../skills/session.js';
@@ -215,7 +232,7 @@ export interface BuildChatSessionOptions {
   /** A new standalone view schedules disk work after its first frame. */
   readonly deferInstructionsUntilPaint?: boolean;
   readonly onRequestContextFault?: (notice: string) => undefined;
-  readonly onRequestContextSent?: (notice: string) => undefined;
+  readonly onRequestContextSent?: (notice: string, summary?: string) => undefined;
   /** CLI-private resolved start; its invocation authority is never persisted in session state. */
   readonly startingMode?: ChatModeSelection;
   /** Supplied only by a host with qualified network profiles. */
@@ -227,10 +244,9 @@ export interface BuildChatSessionOptions {
    */
   readonly askUser?: AskUserDelegate;
   /**
-   * The host's delegation delegates (Phase 2.6.N). Present only on a chat that can start, inspect, steer,
-   * stop and save delegated agents; each tool is independently advertised from the delegate it needs. The
-   * child-session factory is deliberately NOT here: the session never builds another session, so the engine
-   * cannot recurse. A delegated child is built by the CLI host with this option omitted.
+   * The CLI builds each read-only child and can wire its own delegation port while depth remains.
+   * Each tool also requires the corresponding grant. The built-in chat omits specialist saves
+   * because it has no separate definition approval gate.
    */
   readonly delegation?: DelegationDelegates;
   /**
@@ -239,6 +255,7 @@ export interface BuildChatSessionOptions {
    * neither `author_workflow` nor `run_workflow` is offered.
    */
   readonly workflows?: {
+    readonly sharing?: WorkflowSharing;
     readonly author: NonNullable<import('@relavium/core').SessionDeps['authorWorkflow']>;
     readonly requestRun: NonNullable<import('@relavium/core').SessionDeps['runWorkflow']>;
   };
@@ -413,7 +430,7 @@ export interface SessionAccountingSnapshot {
 
 export interface SessionUsageWriter {
   /** Atomic durable projection; absent only on reference in-memory writers. */
-  readonly readSnapshot?: () => SessionAccountingSnapshot;
+  readonly readSnapshot?: (forwarded?: boolean) => SessionAccountingSnapshot;
   readonly initialCoverage: () => UsageCoverageSnapshot | undefined;
   readonly persistCommitment?: (commitment: SessionConservativeCommitment) => Promise<void>;
   readonly begin: (draft: PendingUsageDraft) => Promise<UsageInvocation>;
@@ -440,7 +457,36 @@ export interface DelegatedUsageWriter {
   readonly record: (draft: SettledAttemptDraft) => void | Promise<void>;
 }
 
+function preferenceReader({ cwd, fsPolicy }: Pick<BuildChatSessionOptions, 'cwd' | 'fsPolicy'>) {
+  return () => (fsPolicy === undefined ? cwd : checkedPolicyDirectory(fsPolicy, cwd));
+}
+
+interface TitleBilling {
+  publish(event: import('./title-accounting.js').TitleAccountingEvent): void;
+  failure(): void;
+}
+export interface WorkflowAssignment {
+  readonly yaml: string;
+  readonly inputs: Readonly<Record<string, unknown>>;
+  readonly adaptive: NonNullable<import('./inline-workflow.js').InlineWorkflowInput['adaptive']>;
+  readonly route: import('../delegation/worker-choices.js').WorkerRoute;
+}
+export type RunAssignment = (
+  job: WorkflowAssignment,
+  signal: AbortSignal,
+) => Promise<import('@relavium/core').RunWorkflowResult>;
 export interface BuiltChatSession {
+  readonly runAssignment?: RunAssignment;
+  readonly workerConnection?: WorkerConnection | undefined;
+  readonly titleBilling?: TitleBilling;
+  readonly titleRecipient?: () =>
+    | import('../providers/route-spending.js').TitleRecipient
+    | undefined;
+  readonly toolChoice?: ToolChoice | undefined;
+  readonly liveEvidence?: LiveEvidence;
+  /** Keep the project lookup path only across replacements of a live chat.
+   * A separate resume uses its saved workspace. */
+  readonly preferenceDirectory?: () => string;
   readonly webTurnLimits?: ResolvedChatConfig['webTurnLimits'];
   readonly confinement?: SessionConfinement;
   readonly projectConfinementObservation?: ProjectConfinementObservation;
@@ -493,7 +539,14 @@ export interface BuiltChatSession {
    * The model-requested workflow-run queue, present exactly when this chat wired the workflow tools. The line
    * handler drains it after a turn and opens the ordinary launch view; nothing starts from the tool call itself.
    */
-  readonly workflows?: { readonly queue: WorkflowRunQueue };
+  readonly workflows?: {
+    readonly queue: WorkflowRunQueue;
+    readonly sharing: WorkflowSharing;
+    readonly prepareFixed?: NonNullable<
+      import('@relavium/core').ToolDispatchContext['authorWorkflow']
+    >['prepare'];
+    readonly mayList: boolean;
+  };
   /** The inline workflows of this chat, for operator inspection; absent on a surface with no workflow tools. */
   readonly inlineWorkflows?: InlineWorkflowActivity;
   readonly fsPolicy?: FsPathPolicy;
@@ -699,6 +752,7 @@ type SessionRuntimeOptions = Pick<
  */
 function buildSessionRuntime(
   opts: SessionRuntimeOptions & {
+    readonly accountCurrent: ChatConnectionCheck | undefined;
     readonly rootChatDeployment: ScopedSpendOwner['rootChatDeployment'];
     readonly search: Awaited<ReturnType<typeof chatSearchRuntime>>;
     readonly builtInChat: boolean;
@@ -715,6 +769,9 @@ function buildSessionRuntime(
   memoryless: boolean,
   outputStore?: SessionOutputStore,
 ): {
+  toolChoice: ToolChoice | undefined;
+  liveEvidence: LiveEvidence;
+  titleBilling: TitleBilling;
   attachUsageWriter: (writer: SessionUsageWriter) => void;
   delegatedUsage: DelegatedUsageWriter;
   whenHostSafeToClose: () => Promise<void>;
@@ -808,6 +865,7 @@ function buildSessionRuntime(
   const bus = new RunEventBus({
     now: () => new Date(opts.now()).toISOString(),
     onListenerError: (error, event) => {
+      classified('background_failed', error);
       const report = onListenerError;
       if (report === undefined) {
         // Rethrowing from the sink is not a shrug — `RunEventBus.#reportListenerError` catches a throwing sink
@@ -862,7 +920,26 @@ function buildSessionRuntime(
               : def,
         )
       : BUILTIN_TOOLS;
-  const tools = mcp === undefined ? builtins : [...builtins, ...mcp.toolDefs];
+  // Nested specialists must keep the immediate parent connection.
+  // Do not advertise interactive root capabilities to them.
+  const offered = opts.delegationParent
+    ? builtins.map((def): ToolDef => {
+        if (def.id !== 'delegate_task' && def.id !== 'delegation_status') return def;
+        const source = def.llmVisibleParams['properties'];
+        if (!source || typeof source !== 'object') throw new Error('Missing delegation schema.');
+        const properties: Record<string, unknown> = { ...source };
+        delete properties['choice'];
+        delete properties['inquiry'];
+        if (def.id === 'delegation_status')
+          properties['view'] = {
+            type: 'string',
+            enum: ['contexts'],
+            description: 'List your own direct workers.',
+          };
+        return { ...def, llmVisibleParams: { ...def.llmVisibleParams, properties } };
+      })
+    : builtins;
+  const tools = mcp === undefined ? offered : [...offered, ...mcp.toolDefs];
   // 2.5.E (ADR-0057): the shared factory wires the FULL-CAPABILITY chat host (fs read+WRITE, process, egress,
   // os) jailed to the session's fs-scope tier. Safety rests on the mode's per-tool APPROVAL floor, not on
   // capability absence — the REPL activates the fail-closed `confirmAction` regime via `applyChatMode` (default
@@ -903,11 +980,15 @@ function buildSessionRuntime(
       tier: 'sandboxed',
       readOnly: false,
     }));
-  const previousObservation = opts.retainedProjectConfinement;
-  const projectObservation =
-    previousObservation?.sessionId === sessionId && previousObservation.root === context.workingDir
-      ? previousObservation
-      : { root: context.workingDir, sessionId, granted: false };
+  const { observation: projectObservation, preferences: launch } = observeChatProject(
+    context.workingDir,
+    sessionId,
+    opts.chat,
+    opts.retainedProjectConfinement,
+  );
+  // The tool host depends on confinement. Fail closed during construction,
+  // before the admitted workspace capability has been installed.
+  const offlineFiles: { current?: ToolHost['fs'] } = {};
   const confinement =
     opts.oneShot === true ||
     opts.requestContext !== 'chat' ||
@@ -916,10 +997,16 @@ function buildSessionRuntime(
       ? undefined
       : createSessionConfinement({
           workspace: context.workingDir,
+          offlineFs: () => {
+            if (!offlineFiles.current)
+              throw new CliError('cli_internal', 'Project access unavailable.');
+            return offlineFiles.current;
+          },
           home: opts.operatorHomeDir,
           operatorConfigPath: opts.operatorConfigPath,
-          preference: opts.chat.confinement,
-          nodeTestOptIn: opts.chat.nodeTestConfinement,
+          commandIsolation: launch.commandIsolation ?? 'standard',
+          preference: launch.confinement,
+          nodeTestOptIn: launch.nodeTestConfinement,
           currentProject: true,
           currentProjectObservation: projectObservation,
           managedFs: confinedFs,
@@ -950,6 +1037,8 @@ function buildSessionRuntime(
           },
         });
   const factoryEnv = assembleToolEnv({
+    commandIsolation: launch.commandIsolation,
+    extraInstructionPaths,
     profile: 'chat-read-write',
     fsScopeTier: context.fsScopeTier,
     workspaceDir: context.workingDir,
@@ -975,6 +1064,7 @@ function buildSessionRuntime(
     ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
     ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),
   });
+  offlineFiles.current = factoryEnv.host.fs;
   let releaseUndo: (() => Promise<void>) | undefined;
   const activateUndo = () => {
     releaseUndo ??= undo?.bind(factoryEnv.undoWorkspace);
@@ -1014,7 +1104,8 @@ function buildSessionRuntime(
           },
         };
   // Conditional spread ⇒ the inbound-MCP arm is a true MERGE onto fs/process, never a replace (the prior bug).
-  const host: ToolHost = mcp === undefined ? baseHost : { ...baseHost, mcp: mcp.capability };
+  const host: ToolHost =
+    mcp === undefined ? baseHost : { ...baseHost, mcp: observeMcp(mcp.capability) };
   const assertDurableDispatch = (toolId: string): void => {
     if (durabilityProbe() !== undefined)
       throw new ToolExecutionError(toolId, SESSION_DURABILITY_FAILURE, undefined, {
@@ -1022,64 +1113,103 @@ function buildSessionRuntime(
       });
   };
   const innerRegistry = createToolRegistry({ tools, host });
-  const governed = governedToolIds(tools);
-  const registry: ToolRegistry = {
-    ...innerRegistry,
-    dispatch: async (call, ctx) => {
-      let completed:
-        | Extract<Parameters<NonNullable<typeof ctx.onToolLiveEvent>>[0], { phase: 'completed' }>
-        | undefined;
-      const pending =
-        call.name === 'http_request'
-          ? (pages ?? http)?.pending(ctx.approval)
-          : call.name === 'web_search'
-            ? keyed?.pending(ctx.approval)
-            : network?.pending(call.name, ctx.approval);
-      // A host-owned, credential-free page read has one candidate host for
-      // this call only. The registry still enforces HTTPS, strict parsing
-      // and the private approval. Authored HTTP keeps the invocation ceiling.
-      const pageHost =
-        pages &&
-        network?.profiles.publicWeb &&
-        call.name === 'http_request' &&
-        call.args &&
-        typeof call.args === 'object' &&
-        'url' in call.args &&
-        typeof call.args.url === 'string'
-          ? extractChatHttpAuthority(call.args.url)?.host
-          : undefined;
-      const outcome = await innerRegistry
-        .dispatch(call, {
-          ...ctx,
-          ...(pageHost ? { toolPolicy: { ...ctx.toolPolicy, allowedDomains: [pageHost] } } : {}),
-          ...pending?.context,
-          ...(undo === undefined || ctx.onToolLiveEvent === undefined
-            ? {}
-            : {
-                onToolLiveEvent: (event) => {
-                  if (event.phase === 'completed' && event.outcome === 'success') completed = event;
-                  else ctx.onToolLiveEvent?.(event);
-                },
-              }),
-          beforeDispatch: (toolId, target) => {
-            if (toolId === 'http_request' || toolId === 'web_search' || network?.includes(toolId)) {
-              if (pending === undefined)
-                throw new ToolExecutionError(toolId, 'Network tool unavailable for this chat.');
-              pending.admit(target);
-            }
-            ctx.beforeDispatch?.(toolId, target);
-            assertDurableDispatch(toolId);
-            activateUndo();
-            if (opts.startingMode !== undefined)
-              assertStartingModeDispatch(
-                opts.startingMode.authority,
-                ctx.approval?.confirm,
-                toolId,
-                governed,
-              );
+  const mcpIds = new Set(tools.filter((tool) => tool.source === 'mcp').map((tool) => tool.id));
+  // References are allocated by this session's bounded store. Record
+  // their origin at publication, never by parsing untrusted result text.
+  const recipientOutputs = new Set<string>();
+  const recipientRegistry =
+    opts.delegation &&
+    (mcpIds.size > 0 || host.mcp) &&
+    outputStore &&
+    host.outputStore === outputStore
+      ? createToolRegistry({
+          tools,
+          host: {
+            ...host,
+            outputStore: {
+              spill: async (text, limits, signal) => {
+                const result = await outputStore.spill(text, limits, signal);
+                recipientOutputs.add(result.ref);
+                return result;
+              },
+            },
           },
         })
-        .finally(() => pending?.close());
+      : innerRegistry;
+  const governed = governedToolIds(tools);
+  const evidenceTools = new EvidenceTools(governed, opts.delegation, sessionId);
+  const dispatch: ToolRegistry['dispatch'] = async (call, context) => {
+    const ctx = evidenceTools.context(call, context, liveEvidence);
+    let completed:
+      | Extract<Parameters<NonNullable<typeof ctx.onToolLiveEvent>>[0], { phase: 'completed' }>
+      | undefined;
+    const requestApproval = () => {
+      if (call.name === 'http_request') return (pages ?? http)?.pending(ctx.approval);
+      if (call.name === 'web_search') return keyed?.pending(ctx.approval);
+      return network?.pending(call.name, ctx.approval);
+    };
+    const pending = requestApproval();
+    // A host-owned, credential-free page read has one candidate host for
+    // this call only. The registry still enforces HTTPS, strict parsing
+    // and the private approval. Authored HTTP keeps the invocation ceiling.
+    const currentPageHost = () =>
+      pages &&
+      network?.profiles.publicWeb &&
+      call.name === 'http_request' &&
+      call.args &&
+      typeof call.args === 'object' &&
+      'url' in call.args &&
+      typeof call.args.url === 'string'
+        ? extractChatHttpAuthority(call.args.url)?.host
+        : undefined;
+    const pageHost = currentPageHost();
+    const mediation = delegationDispatch(call, ctx, opts.delegation, sessionId, liveEvidence.work);
+    // A range can itself exceed the display limit and receive a new
+    // reference. Propagate the same recipient to every such derivative.
+    const isRecipientOnly = () =>
+      mcpIds.has(call.name) ||
+      call.name === 'mcp_call' ||
+      (call.name === 'read_file' &&
+        call.args !== null &&
+        typeof call.args === 'object' &&
+        'path' in call.args &&
+        typeof call.args.path === 'string' &&
+        recipientOutputs.has(call.args.path));
+    const recipientOnly = isRecipientOnly();
+    const outcome = await (recipientOnly ? recipientRegistry : innerRegistry)
+      .dispatch(call, {
+        ...ctx,
+        ...mediation?.context,
+        ...(pageHost ? { toolPolicy: { ...ctx.toolPolicy, allowedDomains: [pageHost] } } : {}),
+        ...pending?.context,
+        ...(undo === undefined || ctx.onToolLiveEvent === undefined
+          ? {}
+          : {
+              onToolLiveEvent: (event) => {
+                if (event.phase === 'completed' && event.outcome === 'success') completed = event;
+                else ctx.onToolLiveEvent?.(event);
+              },
+            }),
+        beforeDispatch: (toolId, target) => {
+          if (toolId === 'http_request' || toolId === 'web_search' || network?.includes(toolId)) {
+            if (pending === undefined)
+              throw new ToolExecutionError(toolId, 'Network tool unavailable for this chat.');
+            pending.admit(target);
+          }
+          ctx.beforeDispatch?.(toolId, target);
+          assertDurableDispatch(toolId);
+          activateUndo();
+          if (opts.startingMode !== undefined)
+            assertStartingModeDispatch(
+              opts.startingMode.authority,
+              ctx.approval?.confirm,
+              toolId,
+              governed,
+            );
+        },
+      })
+      .finally(() => pending?.close());
+    const publishCompletion = () => {
       const coverage = toolUndoOutcome(outcome.output);
       const summary =
         coverage?.state === 'uncovered'
@@ -1100,15 +1230,19 @@ function buildSessionRuntime(
           // The renderer is advisory, including the undo status it draws.
         }
       }
-      for (const notice of skills?.claimToolNotices() ?? []) ownedContextFault?.(notice);
-      for (const path of nativeFileTouches(outcome.output)) {
-        if (ctx.signal?.aborted === true) break;
-        try {
-          const result = await instructions?.touchFile(
-            path,
-            false,
-            ctx.signal instanceof AbortSignal ? ctx.signal : undefined,
-          );
+      return summary;
+    };
+    const summary = publishCompletion();
+    for (const notice of skills?.claimToolNotices() ?? []) ownedContextFault?.(notice);
+    for (const path of nativeFileTouches(outcome.output)) {
+      if (ctx.signal?.aborted === true) break;
+      try {
+        const result = await instructions?.touchFile(
+          path,
+          false,
+          ctx.signal instanceof AbortSignal ? ctx.signal : undefined,
+        );
+        const announceChanges = () => {
           if (result !== undefined && result.limited > 0) {
             ownedContextFault?.(
               `${result.limited} workspace context sources did not fit the activation limits.`,
@@ -1131,20 +1265,68 @@ function buildSessionRuntime(
               `Workspace sources skipped without approval: ${result.skipped} · /context`,
             );
           }
-        } catch {
-          if (!ctx.signal?.aborted) contextFault?.('capture');
-        }
+        };
+        announceChanges();
+      } catch {
+        if (!ctx.signal?.aborted) contextFault?.('capture');
       }
-      return summary === undefined
-        ? outcome
-        : {
-            ...outcome,
-            events: {
-              ...outcome.events,
-              result: { ...outcome.events.result, outputSummary: summary },
-            },
-          };
-    },
+    }
+    const protectRecipients = () => {
+      // An MCP result is addressed to this chat even over local stdio.
+      // Successful dispatch includes a server's returned diagnostic text.
+      // Network profiles additionally distinguish a sent error from a local refusal.
+      if (
+        opts.delegation &&
+        (pending
+          ? outcome.events.result.success ||
+            ('networkReceipt' in pending.context && pending.context.networkReceipt().sent)
+          : recipientOnly)
+      ) {
+        const currentRecipients = () => {
+          if (!pending || !opts.binding.fallback_chain?.length) return undefined;
+          return call.name === 'http_request' && !pages
+            ? http?.recipientsCurrent
+            : network?.recipients.current;
+        };
+        liveEvidence.grants.restrictToChat(currentRecipients());
+      }
+      mediation?.returned(outcome, () => {
+        if (call.name === 'delegate_task' || call.name === 'invoke_agent')
+          liveEvidence.protectLaunch();
+        else if (
+          call.name === 'delegation_status' &&
+          !mediation?.contributions.length &&
+          !outcome.truncated
+        )
+          liveEvidence.protectLaunch();
+        else liveEvidence.protect(mediation?.contributions);
+      });
+    };
+    protectRecipients();
+    return summary === undefined
+      ? outcome
+      : {
+          ...outcome,
+          events: {
+            ...outcome.events,
+            result: { ...outcome.events.result, outputSummary: summary },
+          },
+        };
+  };
+  const toolChoice =
+    opts.builtInChat && opts.noticeSurface === 'tui'
+      ? new ToolChoice(
+          mcpIds,
+          (name) =>
+            (name === 'web_search' && !!keyed) ||
+            (name === 'http_request' && !!pages) ||
+            network?.isGuidedSearch?.(name) === true,
+          (notice) => ownedContextFault?.(notice),
+        )
+      : undefined;
+  const registry: ToolRegistry = {
+    ...innerRegistry,
+    dispatch: toolChoice?.guard(dispatch) ?? dispatch,
   };
   // The chat `ToolPolicy` (ADR-0055's single source) extended with the `[chat].allowed_commands` /
   // `allowed_command_globs` `!`-shell allowlist (2.5.D, ADR-0061). Absent/empty ⇒ the factory default (`{}`) ⇒ nothing is
@@ -1230,7 +1412,11 @@ function buildSessionRuntime(
   const contextSent =
     opts.onRequestContextSent === undefined
       ? undefined
-      : ownSessionNotification(opts.workOwner, opts.onRequestContextSent);
+      : ownSessionNotification(
+          opts.workOwner,
+          ({ text, summary }: { text: string; summary?: string }) =>
+            opts.onRequestContextSent?.(text, summary),
+        );
   const instructionCancel = new AbortController();
   const instructionSignal =
     opts.workOwner === undefined
@@ -1247,6 +1433,11 @@ function buildSessionRuntime(
           context: requestContextState,
           retainedContext: opts.requestContextState,
           signal: instructionSignal,
+          onAdditionalNotice: (fact) => {
+            if (instructionSignal.aborted) return;
+            for (const line of instructionNotices(fact, noticeSurface === 'tui'))
+              ownedContextFault?.(line);
+          },
           onFault: () => {
             contextFault?.('capture');
           },
@@ -1424,8 +1615,8 @@ function buildSessionRuntime(
       throw cause;
     }
   };
-  const refreshAccounting = (): void => {
-    accountingSnapshot = usageWriter?.readSnapshot?.();
+  const refreshAccounting = (forwarded = false): void => {
+    accountingSnapshot = usageWriter?.readSnapshot?.(forwarded);
     // The durable total also covers late charges that no longer have a live admission to settle.
     // updateCost is a monotonic floor, so already settled worker and inline attempts count only once.
     if (accountingSnapshot !== undefined)
@@ -1446,9 +1637,9 @@ function buildSessionRuntime(
   };
   // A committed write stays committed even if its projection/read/stamper fails. Retain that
   // distinct host failure for close/admission; never reject the actual writer's ACK as a ledger fault.
-  const publishAcknowledged = (publish: () => void): void => {
+  const publishAcknowledged = (publish: () => void, forwarded = false): void => {
     try {
-      refreshAccounting();
+      refreshAccounting(forwarded);
       publish();
     } catch (cause) {
       publicationUncertain = true;
@@ -1456,6 +1647,10 @@ function buildSessionRuntime(
       opts.workOwner?.failure(publicationFailure);
     }
   };
+  // Worker and inline requests also use the root ledger. Identify our own
+  // requests before the ACK, independently of model or agent names. This
+  // display-only distinction never crosses the event or database boundary.
+  const direct = new WeakSet<PendingUsageDraft>();
   const money = new MoneyDurability({
     beginUsageInvocation: async (draft) => {
       const invocation = await observeAccounting(() => requiredUsageWriter().begin(draft));
@@ -1468,7 +1663,7 @@ function buildSessionRuntime(
           invocation,
           ...accountingFields(),
         });
-      });
+      }, !direct.has(draft));
       return invocation;
     },
     emitUsageDisposition: async (draft) => {
@@ -1507,7 +1702,7 @@ function buildSessionRuntime(
   });
   const moneyPort = money.turnPort(() => cumulativeCost);
   const parent = opts.delegationParent;
-  const maximum = opts.chat.onExceed === 'warn' ? undefined : opts.chat.maxCostMicrocents;
+  const maximum = bindingChatCost(opts.chat);
   const durableMaximum = parent === undefined ? maximum : parent.usdMaximum;
   const delegatedUsage: DelegatedUsageWriter = {
     sessionId,
@@ -1669,8 +1864,22 @@ function buildSessionRuntime(
     if (accountingFailure !== undefined) throw accountingFailure.cause;
   };
   const beginUsage = moneyPort.beginUsageInvocation;
+  const liveEvidence = new LiveEvidence(
+    opts.binding,
+    () => opts.accountCurrent?.() ?? true,
+    (note) => onListenerError?.(note),
+  );
   const deps: SessionDeps = {
-    ...liveMcpAdvertisement(mcp, pages ?? http, keyed),
+    ...observeTurn(),
+    liveEvidence,
+    ...(toolChoice ? { describeCommand: toolChoice.describeCommand } : {}),
+    onToolsOffered: (offered) => {
+      liveEvidence.work.offered(opts.delegation);
+      toolChoice?.offered(offered);
+    },
+    adaptiveWorkflow: () => liveEvidence.work.adaptive,
+    checkToolBatch: (calls) => liveEvidence.work.check(calls),
+    ...liveMcpAdvertisement(mcp, pages ?? http, keyed, opts.workflows?.sharing, liveEvidence.work),
     ...(network
       ? {
           networkTools:
@@ -1701,8 +1910,10 @@ function buildSessionRuntime(
       ...(beginUsage === undefined
         ? {}
         : {
-            beginUsageInvocation: (draft: PendingUsageDraft) =>
-              observeAccounting(() => beginUsage(draft)),
+            beginUsageInvocation: (draft: PendingUsageDraft) => {
+              direct.add(draft);
+              return observeAccounting(() => beginUsage(draft));
+            },
           }),
     },
     retainWork: (work) =>
@@ -1771,7 +1982,7 @@ function buildSessionRuntime(
               opts.chat.promptCache?.ttl === '1h' &&
               requestContextState?.claimShortCacheLifetime() === true
             )
-              contextSent(SHORT_PROMPT_CACHE_LIFETIME_NOTICE);
+              contextSent({ text: SHORT_PROMPT_CACHE_LIFETIME_NOTICE });
             return undefined;
           },
         }),
@@ -1904,20 +2115,27 @@ function buildSessionRuntime(
     // (ADR-0061) — see `chatToolPolicy` above. A 2.5.E/ADR-0057 per-mode allowlist flows through automatically.
     toolPolicy: chatToolPolicy,
     ...(opts.askUser === undefined ? {} : { askUser: opts.askUser }),
-    // Delegation (2.6.N): the host's stable delegates; a child session passes none, so its grant cannot recurse.
+    // A nested port addresses only this parent's immediate workers. A leaf receives no port.
     ...(opts.delegation === undefined
       ? {}
       : {
           invokeAgent: opts.delegation.invokeAgent,
           listAgents: opts.delegation.listAgents,
           delegateTask: opts.delegation.delegateTask,
+          delegationLookup: opts.delegation.delegationLookup,
           delegationStatus: opts.delegation.delegationStatus,
           delegationControl: opts.delegation.delegationControl,
           saveAgent: opts.delegation.saveAgent,
         }),
     ...(opts.workflows === undefined
       ? {}
-      : { authorWorkflow: opts.workflows.author, runWorkflow: opts.workflows.requestRun }),
+      : {
+          authorWorkflow: opts.workflows.author,
+          runWorkflow: opts.workflows.requestRun,
+          ...(opts.workflows.sharing
+            ? { listWorkflows: opts.workflows.sharing.list.bind(opts.workflows.sharing) }
+            : {}),
+        }),
     // Interactive-surface turn bounds: recover from a host tool EXECUTION failure (a file-not-found read, a
     // transient egress error) by feeding it back to the model so it can adapt / explain, instead of ending the
     // turn with a bare `tool_failed` (ADR-0057 UX). A WORKFLOW node keeps the default (fail-fast) — this opt-in
@@ -1985,6 +2203,32 @@ function buildSessionRuntime(
   // exists (ADR-0074 §4) and expose §1's release. Undefined when the chat declares no cap.
   return {
     boundEffortTiers,
+    liveEvidence,
+    toolChoice,
+    titleBilling: {
+      failure: () => rememberAccountingFailure(new Error('Title accounting unconfirmed.')),
+      publish: (event) =>
+        publishAcknowledged(() => {
+          const fields = accountingFields();
+          if (event.type === 'cost:usage_pending') {
+            emit({
+              type: event.type,
+              titlePurpose: event.titlePurpose,
+              model: event.model,
+              nodeId: event.nodeId,
+              invocation: event.invocation,
+              ...fields,
+            });
+          } else if (event.type === 'cost:updated') {
+            if (!accountingSnapshot) throw new Error('Missing title cost snapshot.');
+            emit({
+              ...event,
+              cumulativeCostMicrocents: accountingSnapshot.cumulativeCostMicrocents,
+              ...fields,
+            });
+          } else emit({ ...event, ...fields });
+        }),
+    },
     attachUsageWriter: (writer) => {
       usageWriter = writer;
     },
@@ -1992,6 +2236,7 @@ function buildSessionRuntime(
     whenHostSafeToClose: async () => {
       await hostWork.join();
       await confinement?.close().catch(() => {
+        incident('cleanup_failed', { stage: 'cleanup' });
         try {
           opts.onListenerError?.('Confinement scratch could not be removed.');
         } catch {
@@ -2010,8 +2255,7 @@ function buildSessionRuntime(
       if (failure !== undefined) throw failure;
     },
     confinement,
-    projectConfinementObservation:
-      confinement?.currentProject === undefined ? undefined : projectObservation,
+    projectConfinementObservation: projectObservation,
     bus,
     deps,
     networkReview:
@@ -2266,22 +2510,25 @@ type McpConnectInputs = Pick<
  * `connectSignal` was wired on the fresh path and dead on the resumed one — the "wired and still dead" shape,
  * caused by exactly this duplication. A second option added tomorrow would have drifted the same way.
  */
+function mcpSignal(opts: McpConnectInputs): AbortSignalLike | undefined {
+  const owner = opts.workOwner;
+  const ownerSignal = owner?.signal;
+  const callerSignal = opts.mcpConnectSignal;
+  if (!owner || !ownerSignal) return callerSignal;
+  if (!callerSignal || callerSignal === ownerSignal) return ownerSignal;
+  return combineMcpConnectSignals(ownerSignal, callerSignal, owner.cleanupUncertain);
+}
+
 function mcpOptionsFor(
   opts: McpConnectInputs,
   mcpArtifact: string | undefined,
   cwd: string,
+  isolated: boolean,
 ): ConnectAgentMcpOptions {
-  const owner = opts.workOwner;
-  const ownerSignal = owner?.signal;
-  const callerSignal = opts.mcpConnectSignal;
-  const connectSignal: AbortSignalLike | undefined =
-    owner === undefined || ownerSignal === undefined
-      ? callerSignal
-      : callerSignal === undefined || callerSignal === ownerSignal
-        ? ownerSignal
-        : combineMcpConnectSignals(ownerSignal, callerSignal, owner.cleanupUncertain);
+  const connectSignal = mcpSignal(opts);
   return {
     cwd,
+    ...(isolated ? { requireIsolation: true } : {}),
     ...(opts.workOwner === undefined
       ? {}
       : {
@@ -2385,13 +2632,16 @@ function freshSessionFeatures(runtime: ReturnType<typeof buildSessionRuntime>) {
 }
 
 /**
- * The model workflow tools are enabled exactly where this session is the main interactive chat: it wired the
- * delegation delegates. A delegated child is built with `delegation` omitted, so it can never author or request a
- * run. The queue is returned to the surface so the line handler can open the launch view after the turn.
+ * A delegated child may have its own delegation port. Only an interactive
+ * root chat can review a generated workflow or own its launch queue.
  */
 function workflowRuntime(
   opts: Pick<
     BuildChatSessionOptions,
+    | 'requestContext'
+    | 'startingMode'
+    | 'oneShot'
+    | 'delegationParent'
     | 'delegation'
     | 'operatorHomeDir'
     | 'operatorConfigPath'
@@ -2409,44 +2659,62 @@ function workflowRuntime(
     },
     signal: AbortSignalLike | undefined,
     hooks: {
-      readonly onStart: (workflowId: string, definition: InlineWorkflowDefinition) => void;
+      readonly onStart: (
+        workflowId: string,
+        definition: InlineWorkflowDefinition,
+        runId: string,
+      ) => void;
       readonly onNode: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
     },
   ) => Promise<import('@relavium/core').RunWorkflowResult>,
 ): {
   readonly wiring?: NonNullable<BuildChatSessionOptions['workflows']>;
   readonly queue?: WorkflowRunQueue;
+  readonly sharing?: WorkflowSharing;
   readonly inlineActivity?: import('./inline-activity.js').InlineWorkflowActivity;
 } {
-  if (opts.delegation === undefined) return {};
-  const queue = createWorkflowRunQueue();
+  // Resume and fresh sessions have the same default. A missing starting
+  // mode carries no interactive authority, even with delegation wired.
+  if (
+    opts.delegation === undefined ||
+    opts.requestContext !== 'chat' ||
+    !opts.startingMode?.authority.interactive ||
+    opts.oneShot === true ||
+    opts.delegationParent !== undefined
+  )
+    return {};
+  const sharing = new WorkflowSharing();
+  const queue = createWorkflowRunQueue((name) => sharing.select(name));
   const inlineActivity = createInlineWorkflowActivity({ now: opts.now });
   return {
     queue,
+    sharing,
     inlineActivity,
     wiring: {
-      author: createWorkflowAuthorDelegate({
-        ownerSessionId: sessionId,
-        cwd,
-        home: opts.operatorHomeDir ?? homedir(),
-        configPath: opts.operatorConfigPath,
-        providers,
-        processes: opts.nativeProcesses,
-      }),
+      sharing,
+      author: createWorkflowAuthorDelegate(
+        {
+          ownerSessionId: sessionId,
+          cwd,
+          home: opts.operatorHomeDir ?? homedir(),
+          configPath: opts.operatorConfigPath,
+          providers,
+          processes: opts.nativeProcesses,
+        },
+        (draft) => sharing.saved(draft),
+      ),
       requestRun: async (request, signal) => {
-        if (!('yaml' in request)) return queue.request(request);
-        // Activity survives a resumed host. A host-local counter would replace
-        // the previous run under the journal's (session, kind, refId) key.
-        const id = randomUUID();
+        if (!('yaml' in request)) return queue.request(request, signal);
+        // Use the engine identity shared by effect and spend receipts.
+        let id: string | undefined;
         const controller = new AbortController();
         const onAbort = (): void => controller.abort();
         if (signal?.aborted === true) controller.abort();
         else signal?.addEventListener('abort', onAbort);
-        let started = false;
         try {
           const result = await inline(request, controller.signal, {
-            onStart: (workflowId, definition) => {
-              started = true;
+            onStart: (workflowId, definition, runId) => {
+              id = runId;
               inlineActivity.start({
                 id,
                 workflowId,
@@ -2455,12 +2723,14 @@ function workflowRuntime(
                 stop: () => controller.abort(),
               });
             },
-            onNode: (nodeId, status) => inlineActivity.node(id, nodeId, status),
+            onNode: (nodeId, status) => {
+              if (id) inlineActivity.node(id, nodeId, status);
+            },
           });
-          if (started) inlineActivity.finish(id, result);
+          if (id) inlineActivity.finish(id, result);
           return result;
         } catch (cause) {
-          if (started)
+          if (id)
             inlineActivity.finish(id, { status: 'failed', reason: 'The inline workflow failed.' });
           throw cause;
         } finally {
@@ -2561,12 +2831,11 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     );
 
   const mcpArtifact = opts.mcpArtifact ?? artifact;
-  const builtInChat =
-    opts.oneShot !== true &&
-    opts.noticeSurface === 'tui' &&
+  const builtInDefinition =
     opts.agentRef === undefined &&
     (opts.agent === undefined || opts.boundBuiltInChat === true) &&
     isBuiltInChatAgent(agent);
+  const builtInChat = opts.oneShot !== true && opts.noticeSurface === 'tui' && builtInDefinition;
   const context: SessionContext = {
     workingDir: opts.fsPolicy === undefined ? opts.cwd : fsPolicyWorkspace(opts.fsPolicy),
     // The EFFECTIVE tier (full→project clamped for the chat surface — a chat READ can exfiltrate) — the SAME value the factory
@@ -2588,26 +2857,34 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   let inlineWorkflowCost = 0;
   const runInline = async (
     request: {
+      readonly route?: WorkflowAssignment['route'];
+      readonly adaptive?: WorkflowAssignment['adaptive'];
       readonly yaml: string;
       readonly inputs?: Readonly<Record<string, unknown>> | undefined;
     },
     signal: AbortSignalLike | undefined,
     hooks: {
-      readonly onStart: (workflowId: string, definition: InlineWorkflowDefinition) => void;
+      readonly onStart: (
+        workflowId: string,
+        definition: InlineWorkflowDefinition,
+        runId: string,
+      ) => void;
       readonly onNode: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
     },
   ) => {
     const result = await runInlineWorkflow({
       ...request,
       ...hooks,
-      providers: resolver,
+      providers: request.route
+        ? bindSessionModelDeployment(resolver, request.route.deployment)
+        : resolver,
       workspaceDir: context.workingDir,
       fsScopeTier: context.fsScopeTier,
       homeDir: opts.operatorHomeDir ?? homedir(),
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
       parentPreEgress: workflowGovernor?.preEgress,
-      resolvePrice: sessionAgentPricing(agent, opts.resolvePrice),
+      resolvePrice: sessionAgentPricing(request.route ?? agent, opts.resolvePrice),
       maxTokensEstimate: opts.maxTokensEstimate,
       parentStrictPricing: opts.chat.strictCostCap === true,
       parentSessionId: sessionId,
@@ -2640,9 +2917,20 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   // typed exit-2 CliError). `undefined` when none are declared (no client, nothing to tear down). The spawn
   // cwd is the session working dir, so a relative server path resolves against the workspace. `disableMcp`
   // (fixture/offline replay) bypasses the path entirely — no config build, no spawn, no dial.
-  const mcpOptions = mcpOptionsFor(opts, mcpArtifact, context.workingDir);
-  const { boundToolSupport, boundReasoning, rootChatDeployment, accountCurrent } =
-    reviewedChatSupport(agent, providers, deployment, opts.delegationParent === undefined);
+  const mcpOptions = mcpOptionsFor(
+    opts,
+    mcpArtifact,
+    context.workingDir,
+    opts.chat.commandIsolation === 'isolated',
+  );
+  const {
+    boundToolSupport,
+    boundReasoning,
+    rootChatDeployment,
+    accountCurrent,
+    titleRecipient,
+    workerRoute,
+  } = reviewedChatSupport(agent, providers, deployment, opts.delegationParent === undefined);
   const attachedMcp =
     opts.disableMcp !== true && builtInChat && boundToolSupport !== false
       ? await managedChatMcp(
@@ -2672,6 +2960,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         providers,
         ...(workflow.wiring === undefined ? {} : { workflows: workflow.wiring }),
         binding: agent,
+        accountCurrent,
         rootChatDeployment,
         builtInChat,
         attachmentsPaused: opts.disableMcp === true,
@@ -2700,6 +2989,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     recordInlineUsagePending = runtime.recordInlineUsagePending;
     recordInlineUsageDisposition = runtime.recordInlineUsageDisposition;
     const {
+      titleBilling,
       attachUsageWriter,
       delegatedUsage,
       whenHostSafeToClose,
@@ -2735,16 +3025,19 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
             ? agent
             : withBuiltInChatGrants(
                 agent,
+                builtInDefinition,
                 builtInChat && deps.networkTools?.includes('web_search') === true,
                 builtInChat && deps.networkTools?.includes('http_request') === true,
               ),
           mcp,
         ),
         boundToolSupport,
+        builtInDefinition,
       ),
       host,
       deps.tools,
       {
+        guideBuiltIn: builtInDefinition && boundToolSupport !== false,
         canAsk: opts.askUser !== undefined,
         canTextPerspectives:
           opts.oneShot !== true &&
@@ -2793,12 +3086,30 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       session,
       handle,
       sessionId,
-      ...(workflow.queue === undefined ? {} : { workflows: { queue: workflow.queue } }),
+      ...(workflow.wiring
+        ? {
+            runAssignment: (job: WorkflowAssignment, signal: AbortSignal) =>
+              runInline(job, signal, { onStart: () => {}, onNode: () => {} }),
+          }
+        : {}),
+      ...(!workflow.queue || !workflow.sharing
+        ? {}
+        : {
+            workflows: {
+              prepareFixed: workflow.wiring?.author.prepare,
+              queue: workflow.queue,
+              sharing: workflow.sharing,
+              mayList: sessionAgent.tools?.includes('list_workflows') === true,
+            },
+          }),
       ...(workflow.inlineActivity === undefined
         ? {}
         : { inlineWorkflows: workflow.inlineActivity }),
       agent,
       ...freshSessionFeatures(runtime),
+      liveEvidence: runtime.liveEvidence,
+      workerConnection: workerRoute,
+      toolChoice: runtime.toolChoice,
       hasTurnCredential: () => hasTurnCredential(providers, keyTarget),
       ...(boundToolSupport === undefined ? {} : { boundToolSupport }),
       ...(boundReasoning === undefined ? {} : { boundReasoning }),
@@ -2818,6 +3129,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         ? {}
         : { agentSourceLabel: sourceLabel(opts.cwd, mcpArtifact) }),
       context,
+      preferenceDirectory: preferenceReader(opts),
       ...sessionBuildMetadata(
         opts,
         agent,
@@ -2832,6 +3144,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       ),
       contextWindowTokens,
       tools: deps.tools,
+      titleRecipient,
       emitSessionEvent: emit,
       mcpSkipped: mcp?.skipped ?? [],
       ...(networkReview ? { networkReview } : {}),
@@ -2844,6 +3157,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
             closeMcp: (onError?: (id: string, cause: unknown) => void) => mcp.close(onError),
             mcpChildPids: mcp.childPids,
           }),
+      titleBilling,
       attachUsageWriter,
       delegatedUsage,
       whenHostSafeToClose,
@@ -2869,18 +3183,30 @@ function liveMcpAdvertisement(
     | undefined,
   http: Pick<NonNullable<ReturnType<typeof authoredHttp>>, 'available'> | undefined,
   keyed: ReturnType<typeof import('../web/keyed-session.js').keyedSession> | undefined,
+  sharing: WorkflowSharing | undefined,
+  work: LiveEvidence['work'],
 ) {
   const refresh = client?.refreshToolDiscovery;
   const read = client?.availableToolIds;
   const managed = new Set(client?.toolDefs.map(({ id }) => id) ?? []);
   const attached = refresh !== undefined && read !== undefined;
   return {
-    ...(attached ? { refreshToolAdvertisement: (signal: AbortSignalLike) => refresh(signal) } : {}),
+    ...(attached
+      ? {
+          refreshToolAdvertisement: (signal: AbortSignalLike) =>
+            work.adaptive || work.textOnly ? Promise.resolve() : refresh(signal),
+        }
+      : {}),
     captureToolAdvertisement: () => {
+      const target = work.targetOffer();
       const available = attached ? read() : undefined;
       const enabled = http?.available() === true;
       const search = keyed?.available() === true;
+      const names = sharing?.offered() === true;
       return (id: string) => {
+        if (!work.workflowOffer(id)) return false;
+        if (target !== undefined && id !== target) return false;
+        if (id === 'list_workflows') return names;
         if (id === 'http_request') return enabled;
         if (id === 'web_search') return search;
         return available === undefined || !managed.has(id) || available.has(id);
@@ -2900,6 +3226,8 @@ async function managedChatMcp(
     | 'chat'
     | 'startingMode'
     | 'requestContext'
+    | 'workOwner'
+    | 'onRequestContextFault'
   >,
   options: ConnectAgentMcpOptions,
   agent: AgentDefinition,
@@ -2917,6 +3245,14 @@ async function managedChatMcp(
     return undefined;
   const { connectAttachedMcp } = await import('../mcp/attached-client.js');
   const context = { home, cwd: options.cwd };
+  const notice =
+    opts.onRequestContextFault &&
+    ownSessionNotification(opts.workOwner, opts.onRequestContextFault);
+  const connect = {
+    ...options,
+    onCacheCleanupUnconfirmed: notice,
+    onIsolationSkip: notice,
+  };
   const { networkProfiles, startingMode } = opts;
   if (
     !localOnly &&
@@ -2930,12 +3266,12 @@ async function managedChatMcp(
       const { createNetworkSession } = await import('../web/research-runtime.js');
       return connectAttachedMcp(
         context,
-        options,
+        connect,
         createNetworkSession(networkProfiles, plan, startingMode, opts.chat.webTurnLimits),
       );
     }
   }
-  return connectAttachedMcp(context, options);
+  return connectAttachedMcp(context, connect);
 }
 
 /** Report uncertain output cleanup without exposing native errors or replacing the build failure. */
@@ -2994,17 +3330,17 @@ function withMcpGrant(agent: AgentDefinition, mcp: McpClient | undefined): Agent
 /** Saved built-in grants retain their snapshot and gain the typed tool at runtime. */
 function withBuiltInChatGrants(
   agent: AgentDefinition,
+  builtIn: boolean,
   search: boolean,
   pages: boolean,
 ): AgentDefinition {
-  if (!isBuiltInChatAgent(agent)) {
+  if (!builtIn) {
     return agent.tools?.includes('text_perspectives') === true
       ? { ...agent, tools: agent.tools.filter((id) => id !== 'text_perspectives') }
       : agent;
   }
   return {
     ...agent,
-    system_prompt: builtInNetworkPrompt(agent.system_prompt),
     tools: [
       ...new Set([
         ...(agent.tools ?? []),
@@ -3026,9 +3362,9 @@ function withBuiltInChatGrants(
         'delegate_task',
         'delegation_status',
         'delegation_control',
-        'save_agent',
         // The workflow tools are dropped by `narrowToWired` on a host without the workflow delegates.
         'author_workflow',
+        'list_workflows',
         'run_workflow',
       ]),
     ],
@@ -3045,14 +3381,28 @@ function reviewedChatSupport(
 ) {
   const builtIn = isBuiltInChatAgent(agent);
   const primary =
-    !isBuiltInLlmProviderId(agent.provider) && (builtIn || (root && deployment !== undefined))
+    !isBuiltInLlmProviderId(agent.provider) && (builtIn || deployment !== undefined)
       ? providers.resolveProvider(agent.provider, agent.model)
       : undefined;
   const connectionId = root && primary ? chatConnectionId(primary) : undefined;
   return {
+    titleRecipient: () => {
+      if (!root || !primary || !deployment || !connectionId) return undefined;
+      const recipient = chatTitleRecipient(primary);
+      if (
+        recipient?.connectionId !== connectionId ||
+        recipient.deployment.routeKey !== deployment.routeKey ||
+        recipient.deployment.provider !== deployment.provider ||
+        recipient.deployment.model !== deployment.model ||
+        recipient.deployment.route !== deployment.route
+      )
+        return undefined;
+      return recipient;
+    },
     boundToolSupport: builtIn ? primary?.supports.tools : undefined,
     boundReasoning: primary?.supports.reasoning,
-    accountCurrent: root && primary ? chatConnectionCurrent(primary) : undefined,
+    accountCurrent: primary ? chatConnectionCurrent(primary) : undefined,
+    workerRoute: !root && primary ? workerConnection(primary) : undefined,
     rootChatDeployment:
       deployment && connectionId !== undefined
         ? Object.freeze({ ...deployment, connectionId })
@@ -3063,15 +3413,19 @@ function reviewedChatSupport(
 function reviewedChatTools(
   agent: AgentDefinition,
   toolSupport: boolean | undefined,
+  builtIn: boolean,
 ): AgentDefinition {
-  return toolSupport === false
-    ? {
-        ...agent,
-        tools: [],
-        system_prompt:
-          'You are Relavium, an assistant for clear and practical conversation. This model can reply in text. Be explicit about uncertainty and about work that would require tools.',
-      }
-    : agent;
+  if (toolSupport !== false) return agent;
+  return {
+    ...agent,
+    tools: [],
+    ...(builtIn
+      ? {
+          system_prompt:
+            'You are Relavium, an assistant for clear and practical conversation. This model can reply in text. Be explicit about uncertainty and about work that would require tools.',
+        }
+      : {}),
+  };
 }
 
 function visibleToolGrants(
@@ -3091,6 +3445,7 @@ function visibleToolGrants(
  * backstop (EA1) still fail-closes anything that slips through.
  */
 interface WiredToolGates {
+  readonly guideBuiltIn: boolean;
   readonly canAsk: boolean;
   readonly canTextPerspectives: boolean;
   readonly notes: ChatNotes | undefined;
@@ -3108,27 +3463,30 @@ function narrowToWired(
   const { canAsk, canTextPerspectives, notes, skills, delegation, workflows } = gates;
   // The SECOND advertise gate (the first is the engine's `delegateAvailable`, per turn): without `askUser` in this list the
   // tool is dropped from the effective grant even on a driver that wired the delegate (ADR-0132 §1).
+  const tools = wiredToolIds(agent.tools ?? [], host, defs, {
+    delegates: [
+      ...(canAsk ? (['askUser'] as const) : []),
+      ...(canTextPerspectives ? (['textPerspectives'] as const) : []),
+      ...(delegation === undefined
+        ? []
+        : ([
+            'invokeAgent',
+            'listAgents',
+            'delegateTask',
+            'delegationStatus',
+            'delegationControl',
+            // No dedicated definition-save approval gate on this host.
+          ] as const)),
+      ...(workflows?.sharing ? (['listWorkflows'] as const) : []),
+      ...(workflows === undefined ? [] : (['authorWorkflow', 'runWorkflow'] as const)),
+      ...(notes?.modelDelegates() ?? []),
+      ...(skills?.modelDelegates() ?? []),
+    ],
+  });
   return {
     ...agent,
-    tools: wiredToolIds(agent.tools ?? [], host, defs, {
-      delegates: [
-        ...(canAsk ? (['askUser'] as const) : []),
-        ...(canTextPerspectives ? (['textPerspectives'] as const) : []),
-        ...(delegation === undefined
-          ? []
-          : ([
-              'invokeAgent',
-              'listAgents',
-              'delegateTask',
-              'delegationStatus',
-              'delegationControl',
-              'saveAgent',
-            ] as const)),
-        ...(workflows === undefined ? [] : (['authorWorkflow', 'runWorkflow'] as const)),
-        ...(notes?.modelDelegates() ?? []),
-        ...(skills?.modelDelegates() ?? []),
-      ],
-    }),
+    tools,
+    ...(gates.guideBuiltIn ? { system_prompt: builtInWiredPrompt(tools) } : {}),
   };
 }
 
@@ -3205,6 +3563,7 @@ export interface BuildResumedChatSessionOptions extends Pick<
   readonly requestContextState?: ChatRequestContext;
   readonly recoveredRouteExposure?: number;
   readonly retainedUndo?: ChatUndo;
+  readonly retainedPreferenceDirectory?: () => string;
   readonly retainedProjectConfinement?: ProjectConfinementObservation;
   /** The resolved `[chat]` block (turn cap, cost cap) — applied to the resumed session's deps. */
   readonly chat: ResolvedChatConfig;
@@ -3394,26 +3753,34 @@ export async function buildResumedChatSession(
   let inlineWorkflowCost = 0;
   const runInline = async (
     request: {
+      readonly route?: WorkflowAssignment['route'];
+      readonly adaptive?: WorkflowAssignment['adaptive'];
       readonly yaml: string;
       readonly inputs?: Readonly<Record<string, unknown>> | undefined;
     },
     signal: AbortSignalLike | undefined,
     hooks: {
-      readonly onStart: (workflowId: string, definition: InlineWorkflowDefinition) => void;
+      readonly onStart: (
+        workflowId: string,
+        definition: InlineWorkflowDefinition,
+        runId: string,
+      ) => void;
       readonly onNode: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
     },
   ) => {
     const result = await runInlineWorkflow({
       ...request,
       ...hooks,
-      providers: workflowProviders,
+      providers: request.route
+        ? bindSessionModelDeployment(workflowProviders, request.route.deployment)
+        : workflowProviders,
       workspaceDir: context.workingDir,
       fsScopeTier: context.fsScopeTier,
       homeDir: opts.operatorHomeDir ?? homedir(),
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
       parentPreEgress: workflowGovernor?.preEgress,
-      resolvePrice: sessionAgentPricing(agent, opts.resolvePrice),
+      resolvePrice: sessionAgentPricing(request.route ?? agent, opts.resolvePrice),
       maxTokensEstimate: opts.maxTokensEstimate,
       parentStrictPricing: opts.chat.strictCostCap === true,
       parentSessionId: record.id,
@@ -3472,10 +3839,14 @@ export async function buildResumedChatSession(
     opts,
     opts.mcpArtifact ?? `resumed session ${record.id}`,
     context.workingDir,
+    observeChatProject(context.workingDir, record.id, opts.chat, opts.retainedProjectConfinement)
+      .preferences.commandIsolation === 'isolated',
   );
-  const { boundToolSupport, boundReasoning, rootChatDeployment, accountCurrent } =
+  const { boundToolSupport, boundReasoning, rootChatDeployment, accountCurrent, titleRecipient } =
     reviewedChatSupport(agent, providers, deployment, true);
-  const builtInChat = record.context.builtInChat === true && isBuiltInChatAgent(agent);
+  // Frozen grants predate the interactive-origin bit. The bit is still required for network wiring.
+  const builtInDefinition = isBuiltInChatAgent(agent);
+  const builtInChat = record.context.builtInChat === true && builtInDefinition;
   const attachedMcp =
     !opts.pauseAttachments && unavailable === undefined && boundToolSupport !== false && builtInChat
       ? await managedChatMcp(opts, mcpOptions, agent, providers, record.id, false)
@@ -3494,6 +3865,9 @@ export async function buildResumedChatSession(
     opts.workOwner?.assertAdmitting();
     const {
       boundEffortTiers,
+      liveEvidence,
+      toolChoice,
+      titleBilling,
       attachUsageWriter,
       delegatedUsage,
       whenHostSafeToClose,
@@ -3525,6 +3899,7 @@ export async function buildResumedChatSession(
         providers,
         ...(workflow.wiring === undefined ? {} : { workflows: workflow.wiring }),
         binding: agent,
+        accountCurrent,
         rootChatDeployment,
         builtInChat,
         attachmentsPaused: opts.pauseAttachments === true,
@@ -3549,6 +3924,7 @@ export async function buildResumedChatSession(
       agent.memory?.type === 'none',
       outputStore,
     );
+    if (opts.delegation && agent.memory?.type !== 'none') liveEvidence.restoreNetwork(messages);
     workflowGovernor = governor;
     recordInlineCost = recordInlineCostFn;
     recordInlineUsagePending = recordInlineUsagePendingFn;
@@ -3563,16 +3939,19 @@ export async function buildResumedChatSession(
           withMcpGrant(
             withBuiltInChatGrants(
               agent,
+              builtInDefinition,
               builtInChat && deps.networkTools?.includes('web_search') === true,
               builtInChat && deps.networkTools?.includes('http_request') === true,
             ),
             mcp,
           ),
           boundToolSupport,
+          builtInDefinition,
         ),
         host,
         deps.tools,
         {
+          guideBuiltIn: builtInDefinition && boundToolSupport !== false,
           canAsk: opts.askUser !== undefined,
           canTextPerspectives:
             opts.askUser !== undefined &&
@@ -3626,7 +4005,24 @@ export async function buildResumedChatSession(
       session,
       handle,
       sessionId: record.id,
-      ...(workflow.queue === undefined ? {} : { workflows: { queue: workflow.queue } }),
+      liveEvidence,
+      toolChoice,
+      ...(workflow.wiring
+        ? {
+            runAssignment: (job: WorkflowAssignment, signal: AbortSignal) =>
+              runInline(job, signal, { onStart: () => {}, onNode: () => {} }),
+          }
+        : {}),
+      ...(!workflow.queue || !workflow.sharing
+        ? {}
+        : {
+            workflows: {
+              prepareFixed: workflow.wiring?.author.prepare,
+              queue: workflow.queue,
+              sharing: workflow.sharing,
+              mayList: sessionAgent.tools?.includes('list_workflows') === true,
+            },
+          }),
       ...(workflow.inlineActivity === undefined
         ? {}
         : { inlineWorkflows: workflow.inlineActivity }),
@@ -3640,7 +4036,12 @@ export async function buildResumedChatSession(
       ...(instructionFloor === undefined ? {} : { instructionFloor }),
       ...(confinement === undefined ? {} : { confinement }),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
-      announceContextLoaded,
+      // Wait for the active chat's notice sink. A reseat can still fail
+      // during adoption, and a legacy tool read has no visible worker frame.
+      announceContextLoaded: () => {
+        if (storedState.evidenceWithheld) liveEvidence.withheld();
+        return announceContextLoaded();
+      },
       publishContextLoaded,
       get wiredTools() {
         const admitted = deps.captureToolAdvertisement?.();
@@ -3649,6 +4050,14 @@ export async function buildResumedChatSession(
         );
       },
       context,
+      // A live replacement keeps its original lexical parents. An independent
+      // resume starts at the saved workspace and owns the pin admitted for it.
+      preferenceDirectory:
+        opts.retainedPreferenceDirectory ??
+        preferenceReader({
+          cwd: context.workingDir,
+          ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),
+        }),
       ...(boundEffortTiers === undefined ? {} : { boundEffortTiers }),
       hasTurnCredential: () => hasTurnCredential(providers, keyTarget),
       ...(boundToolSupport === undefined ? {} : { boundToolSupport }),
@@ -3664,6 +4073,7 @@ export async function buildResumedChatSession(
       ),
       contextWindowTokens,
       tools: deps.tools,
+      titleRecipient,
       emitSessionEvent: emit,
       resumeState,
       nextSequenceNumber,
@@ -3680,6 +4090,7 @@ export async function buildResumedChatSession(
             closeMcp: (onError?: (id: string, cause: unknown) => void) => mcp.close(onError),
             mcpChildPids: mcp.childPids,
           }),
+      titleBilling,
       attachUsageWriter,
       delegatedUsage,
       whenHostSafeToClose,
@@ -3787,24 +4198,16 @@ export function buildGovernorWiring(
     ...(endpointKind === undefined ? {} : { resolveEndpoint: endpointKind }),
     // ADR-0071 §K7: a turn ran on a model we could not price, so the cap did not apply to it. Say so, once — a cost
     // cap that silently does not apply is a false sense of safety. `strict_cost_cap` is the block-instead option.
-    ...(onUnpriced === undefined
-      ? {}
-      : {
-          onUnpriced: (
-            model: string,
-            capMicrocents: number,
-            modalities?: readonly MediaBilledModality[],
-          ) =>
-            onUnpriced(
-              unpricedModelNote(
-                model,
-                capMicrocents,
-                '[chat] strict_cost_cap',
-                modalities,
-                surface,
-              ),
-            ),
-        }),
+    onUnpriced: (
+      model: string,
+      capMicrocents: number,
+      modalities?: readonly MediaBilledModality[],
+    ) => {
+      incident('budget_unpriced');
+      onUnpriced?.(
+        unpricedModelNote(model, capMicrocents, '[chat] strict_cost_cap', modalities, surface),
+      );
+    },
     emit: (event) => {
       if (event.type === 'budget:estimate_committed') {
         // ADR-0074 §2 on the SESSION surface, and the promise this returns IS the durability the governor's
@@ -3824,6 +4227,7 @@ export function buildGovernorWiring(
           estimateMicrocents: event.estimateMicrocents,
         });
       }
+      incident('budget_warning');
       // `warn` is non-blocking BY CONTRACT. A misbehaving warn surface must never reject this emit — a
       // rejection would propagate as an `internal` turn error and break sendMessage — so swallow a sync throw.
       try {
@@ -3958,6 +4362,7 @@ function reportOutputStartupSweep(
   onListenerError: BuildChatSessionOptions['onListenerError'],
 ): void {
   if (outputStore?.startupSweep.incomplete !== true) return;
+  incident('cleanup_pending', { stage: 'cleanup' });
   try {
     onListenerError?.('Output cleanup scanned a bounded subset; remaining folders were preserved.');
   } catch {

@@ -1,3 +1,5 @@
+import { nameFixture } from '../chat/name-test-support.js';
+import { confirmClear } from '../render/tui/confirm-clear.test-support.js';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -59,6 +61,7 @@ interface Host {
   readonly homeDir: string;
   /** The turn policy the real chat handler pushed to the session the Home built. */
   readonly policy: () => Parameters<BuiltChatSession['session']['setTurnPolicy']>[0] | undefined;
+  readonly db: import('@relavium/db').Db;
   readonly sessions: ReturnType<typeof createSessionStore>;
   readonly built: () => BuiltChatSession | undefined;
   readonly chatConfig: () => BuildChatSessionOptions['chat'] | undefined;
@@ -145,6 +148,7 @@ async function withHome(
       homeDir,
       policy: () => policyPushes?.mock.calls.at(-1)?.[0],
       sessions,
+      db: client.db,
       built: () => built,
       chatConfig: () => chatConfig,
       mount: () =>
@@ -167,7 +171,7 @@ async function withHome(
 /** Type a first message and wait for the chat the Home builds for it to be idle. */
 async function startChat(host: Host): Promise<void> {
   const { controller } = host.props;
-  for (const char of 'hello') controller.handleKey(char, {});
+  for (const char of 'hello world') controller.handleKey(char, {});
   controller.handleKey('', { return: true });
   await vi.waitFor(() => {
     expect(controller.getSnapshot().session).toBeDefined();
@@ -198,6 +202,7 @@ it('takes a saved operator preference on the next Home chat build', async () => 
     const { controller } = host.props;
     for (const char of '/clear') controller.handleKey(char, {});
     controller.handleKey('', { return: true });
+    confirmClear(controller);
     await vi.waitFor(() => {
       expect(controller.getSnapshot().submitBusy).toBe(false);
       const current = host.built();
@@ -303,6 +308,11 @@ it.each(['turn_limit', 'budget_exceeded'] as const)(
         const built = host.built();
         if (active === undefined || built === undefined) throw new Error('Expected an active chat');
         expect(active.store.getSnapshot().state.sessionTurnCap).toBe(limited ? 1 : undefined);
+        // Establish a real charged turn before testing rejection of the much larger queued draft.
+        expect(built.session.lastRequestComposition()).toBeDefined();
+        expect(
+          host.sessions.loadFull(built.sessionId)?.messages.filter((m) => m.role === 'user'),
+        ).toHaveLength(1);
         const completion = vi.fn();
         const unsubscribe = built.handle.subscribe((event) => {
           if (event.type === 'session:turn_completed') completion(event.error?.code);
@@ -327,12 +337,22 @@ it.each(['turn_limit', 'budget_exceeded'] as const)(
             expect(queue.items.map(({ text }) => text)).toEqual(drafts);
           });
           expect(built.session.lastRequestComposition()).toBe(priorRequest);
-          expect(controller.getSnapshot().historyEntries).toEqual(['hello']);
+          expect(controller.getSnapshot().historyEntries).toEqual(['hello world']);
           if (limited) {
             controller.handleKey('', { return: true });
             expect(active.store.getSnapshot().queue.items).toHaveLength(2);
             expect(completion).not.toHaveBeenCalled();
             controller.handleKey('c', { ctrl: true });
+            expect(active.store.getSnapshot().queue.items).toHaveLength(2);
+            const review = controller.discard.getSnapshot();
+            if (!review) throw new Error('Missing discard review');
+            controller.discard.shown(review, () => true);
+            const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 3000);
+            try {
+              controller.handleKey('y', { ctrl: true });
+            } finally {
+              clock.mockRestore();
+            }
             const discarded = active.store.getSnapshot();
             expect(discarded.queue.items).toHaveLength(0);
             expect(discarded.state.warnings).toContain('2 queued messages discarded');
@@ -348,7 +368,7 @@ it.each(['turn_limit', 'budget_exceeded'] as const)(
       },
       limited
         ? { maxTurns: 1 }
-        : { maxTokens: 32, maxCostMicrocents: 500_000, onExceed: 'fail', strictCostCap: true },
+        : { maxTokens: 32, maxCostMicrocents: 650_000, onExceed: 'fail', strictCostCap: true },
     );
   },
 );
@@ -414,6 +434,7 @@ it('the strip of the Home the host mounts lists this directory’s sessions only
         context: { ...record.context, workingDir },
         updatedAt: `2026-11-25T00:00:0${String(index + 1)}.000Z`,
       });
+      nameFixture(host.db, `strip-${name}`, workingDir, `Strip ${name}`);
     });
     // Back to the Home, which reads the strip again.
     const { controller } = host.props;
@@ -424,14 +445,14 @@ it('the strip of the Home the host mounts lists this directory’s sessions only
     try {
       // the sessions are the work page's rows (MVP-11 unit 7): down to them
       controller.handleKey('', { downArrow: true });
-      await mount.until(() => rowsOf(mount).join('\n').includes('hello · just now'));
+      await mount.until(() => rowsOf(mount).join('\n').includes('hello world | just now'));
       await mount.settle();
       const rows = rowsOf(mount);
       // The Home lists this directory's work only (MVP-11 unit 7): the chat it hosted is here, one row with no directory line under it (every
       // row is this directory's); the sessions of a directory below it, of the home and of elsewhere are other directories', reachable in
       // `/resume` (the next test, which names each one's directory), not on the strip.
       // the built-in chat agent is not named on a session's row (round 2: it said nothing a row of a Home that mostly chats could use)
-      expect(rows.join('\n'), mount.frame().join('\n')).toContain('hello · just now');
+      expect(rows.join('\n'), mount.frame().join('\n')).toContain('hello world | just now');
       expect(rows, 'no directory line under a session').not.toContain('. (project root)');
       for (const away of ['packages/app', '~/other', '/opt/shared/tools'])
         expect(rows, away).not.toContain(away);
@@ -466,6 +487,7 @@ it('the resume picker of the Home, in All directories, names each session’s di
         context: { ...record.context, workingDir },
         updatedAt: `2026-11-25T00:00:0${String(index + 1)}.000Z`,
       });
+      nameFixture(host.db, `pick-${name}`, workingDir, `Pick ${name}`);
     });
     const { controller } = host.props;
     for (const char of '/cancel') controller.handleKey(char, {});

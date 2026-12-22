@@ -1,15 +1,10 @@
+import { withRowKeys } from './row-keys.js';
+import { ROLE_COLOUR } from './display-colours.js';
 import { Box, useWindowSize } from 'ink';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import { useSyncExternalStore, type ReactElement } from 'react';
 
-import {
-  formatReportedCost,
-  formatProducedMedia,
-  formatTokens,
-  NODE_STATUS_ROLE,
-  spinnerFrame,
-  statusColor,
-} from './format.js';
+import { formatProducedMedia, NODE_STATUS_ROLE, spinnerFrame, statusColor } from './format.js';
 import {
   blankMarkerGlyphs,
   glyphOf,
@@ -22,6 +17,9 @@ import { colorProps, dimProps, nodeSuffix } from './projection.js';
 import type { RunStore } from './run-store.js';
 import { MAX_ACTIVE_TOKEN_LINES, type NodeView } from './run-view-model.js';
 import { sanitizeInline, stripTerminalControls } from '../sanitize.js';
+import { runFailureRows } from './run-failure.js';
+import { runFooter } from './final-summary.js';
+import { chatGrid } from './chat-grid.js';
 import { screenText } from './screen-text.js';
 import { inkRows } from './sheet-frame.js';
 import { expandTabs } from './viewport.js';
@@ -35,34 +33,40 @@ import { expandTabs } from './viewport.js';
  */
 
 function NodeLine(
-  props: Readonly<{ node: NodeView; tick: number; useColor: boolean }>,
+  props: Readonly<{ node: NodeView; tick: number | undefined; useColor: boolean }>,
 ): ReactElement {
   const { node, tick, useColor } = props;
   const role = NODE_STATUS_ROLE[node.status];
+  const plain = usePlainGlyphs(useColor);
   // A running node animates (the spinner is not a table glyph) in the column the static glyphs use; the others draw the table's glyph, in
   // its plain form when colour is off. The status word stands beside the glyph, and the row is cut at the terminal's edge from the END, so
   // a long node id is what is lost, never the word.
   const mark =
-    node.status === 'running'
-      ? spinnerFrame(tick).padEnd(statusCellOf(role, !useColor).length)
-      : statusCellOf(role, !useColor);
+    node.status === 'running' && !plain && tick !== undefined
+      ? spinnerFrame(tick).padEnd(statusCellOf(role, false).length)
+      : statusCellOf(role, plain);
   return (
     <Text {...colorProps(useColor, statusColor(node.status))} wrap="truncate-end">
       {mark} {wordOf(role).padEnd(STATUS_WORD_WIDTH)} {sanitizeInline(node.nodeId)}
-      {sanitizeInline(nodeSuffix(node))}
+      {sanitizeInline(nodeSuffix(node, plain))}
     </Text>
   );
 }
 
-export function RunApp(props: Readonly<{ store: RunStore }>): ReactElement {
-  const { state, tick, color } = useSyncExternalStore(
-    props.store.subscribe,
-    props.store.getSnapshot,
-  );
+export function RunApp(props: Readonly<{ store: RunStore; columns?: number }>): ReactElement {
+  const {
+    state,
+    tick,
+    color,
+    animate = true,
+  } = useSyncExternalStore(props.store.subscribe, props.store.getSnapshot);
   // A model's line (its reasoning, its tokens, a tool line, a warning) through the screen's filter, its marker glyphs blanked (the host's marks are
   // its own, as the chat's rows do) and its tabs spread to the stops a terminal draws, then cut by the layout's measure where ink would count it
   // narrower than a terminal draws it (MVP-11 unit 9, review round 5): ink cuts every other row itself.
-  const { columns } = useWindowSize();
+  const plain = usePlainGlyphs(color);
+  const separator = plain ? ' | ' : ' · ';
+  const size = useWindowSize();
+  const columns = props.columns ?? size.columns;
   const modelRow = (text: string): string =>
     inkRows(expandTabs(blankMarkerGlyphs(screenText(text))), Math.max(1, columns), 'truncate')[0] ??
     '';
@@ -83,7 +87,7 @@ export function RunApp(props: Readonly<{ store: RunStore }>): ReactElement {
         {state.nodeOrder.map((id) => {
           const node = state.nodes[id];
           return node === undefined ? null : (
-            <NodeLine key={id} node={node} tick={tick} useColor={color} />
+            <NodeLine key={id} node={node} tick={animate ? tick : undefined} useColor={color} />
           );
         })}
       </Box>
@@ -91,7 +95,10 @@ export function RunApp(props: Readonly<{ store: RunStore }>): ReactElement {
       {/* Live-only reasoning has the same bounded rows/control sanitization as answer text. */}
       {activeNode !== undefined && reasoningLines.length > 0 ? (
         <Box flexDirection="column" marginTop={1}>
-          <Text {...dimProps(color)}>thinking · {sanitizeInline(activeNode.nodeId)}</Text>
+          <Text {...dimProps(color)}>
+            thinking{separator}
+            {sanitizeInline(activeNode.nodeId)}
+          </Text>
           {reasoningLines.map((line, i) => (
             <Text key={i} {...dimProps(color)} wrap="truncate-end">
               {modelRow(stripTerminalControls(line))}
@@ -103,10 +110,10 @@ export function RunApp(props: Readonly<{ store: RunStore }>): ReactElement {
       {/* The active node's live token stream (trailing lines) */}
       {activeNode !== undefined && activeLines.length > 0 ? (
         <Box flexDirection="column" marginTop={1}>
-          <Text {...colorProps(color, 'cyan')}>
+          <Text {...colorProps(color, ROLE_COLOUR.accent)}>
             {/* the model's id is the provider's text: one row, cut by the layout's measure as the rows below it are (review round 6, I-4) */}
             {modelRow(
-              `${glyphOf('activeBar', !color)} ${sanitizeInline(activeNode.nodeId)}${state.activeModel === undefined ? '' : ` · ${sanitizeInline(state.activeModel)}`}`,
+              `${glyphOf('activeBar', plain)} ${sanitizeInline(activeNode.nodeId)}${state.activeModel === undefined ? '' : separator + sanitizeInline(state.activeModel)}`,
             )}
           </Text>
           {/* `truncate-end` bounds each logical line to one terminal row — a newline-free token blast or a
@@ -135,8 +142,8 @@ export function RunApp(props: Readonly<{ store: RunStore }>): ReactElement {
         <Box flexDirection="column" marginTop={1}>
           {state.producedMedia.map((media) => (
             // The content-addressed handle is unique (the view-model dedups by it) + stable — a sound React key.
-            <Text key={media.handle} {...colorProps(color, 'magenta')} wrap="truncate-end">
-              {sanitizeInline(withGlyphForm(!color, () => formatProducedMedia(media)))}
+            <Text key={media.handle} {...colorProps(color, ROLE_COLOUR.code)} wrap="truncate-end">
+              {sanitizeInline(withGlyphForm(plain, () => formatProducedMedia(media)))}
             </Text>
           ))}
         </Box>
@@ -145,29 +152,22 @@ export function RunApp(props: Readonly<{ store: RunStore }>): ReactElement {
       {/* Warnings (gap / budget / gate / timeout) */}
       {state.warnings.length > 0 ? (
         <Box flexDirection="column" marginTop={1}>
-          {state.warnings.map((w, i) => (
-            <Text key={i} {...colorProps(color, 'yellow')} wrap="truncate-end">
-              {modelRow(`${glyphOf('warning', !color)} ${sanitizeInline(w)}`)}
+          {withRowKeys(state.warnings, sanitizeInline).map(({ row: w, key }) => (
+            <Text key={key} {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
+              {modelRow(`${glyphOf('warning', plain)} ${sanitizeInline(w)}`)}
             </Text>
           ))}
         </Box>
       ) : null}
 
-      {/* Running cost footer (and total tokens once the run completes) */}
-      <Box marginTop={1}>
-        {/* one row however long the id: the footer is cut at the terminal's edge from the end, never wrapped */}
-        <Text {...colorProps(color, 'gray')} wrap="truncate-end">
-          {state.runId === undefined ? '' : `run ${sanitizeInline(state.runId)}  ·  `}
-          cost{' '}
-          {formatReportedCost(
-            state.cumulativeCostMicrocents,
-            state.usageCoverage,
-            state.unpricedCalls,
-          )}
-          {state.summary?.totalTokens === undefined
-            ? ''
-            : `  ·  ${formatTokens(state.summary.totalTokens)}`}
-        </Text>
+      {/* The host supplies its content budget. All usage facts fit before drawing. */}
+      <Box marginTop={1} flexDirection="column">
+        {runFailureRows(state, plain).map((row) => (
+          <Text key={row} wrap="truncate-end">
+            {row}
+          </Text>
+        ))}
+        <Text>{runFooter(state, chatGrid(columns).content, plain)}</Text>
       </Box>
     </Box>
   );

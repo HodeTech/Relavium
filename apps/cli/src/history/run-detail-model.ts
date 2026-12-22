@@ -1,6 +1,7 @@
 import type { RunDetailRecord, StepSummaryRecord } from '@relavium/db';
 import {
   isCorruptRunEventError,
+  UsageCoverageFold,
   type CostAttemptSettledEvent,
   type NodeCompletedEvent,
   type NodeFailedEvent,
@@ -30,6 +31,8 @@ import { sanitizeInline, sanitizeUntrustedInline } from '../render/sanitize.js';
 import { formatCostShort, formatReportedCost, formatTokens } from '../render/tui/format.js';
 import { formatDuration, shortId } from '../render/notation.js';
 import { glyphOf, type StatusGlyphRole } from '../render/tui/glyphs.js';
+import { RunReceiptText, receiptKey, type RunReceiptEvent } from '../render/receipt-text.js';
+import type { Meter } from '../render/usage-summary.js';
 import { UNVERIFIED_USAGE, createUsageAccumulator } from './usage-coverage.js';
 
 /**
@@ -41,13 +44,17 @@ import { UNVERIFIED_USAGE, createUsageAccumulator } from './usage-coverage.js';
  *
  * **Cost is never a bare zero.** A node's money is read in this order and the row says which it used:
  * (1) the sum of the node's `cost:attempt_settled` rows (exact, ADR-0076); (2) failing that, the node's boundary
- * cost from `step_executions.cost_microcents`, marked approximate (`~`) because under a fan-out it is a delta of
+ * cost from `step_executions.cost_microcents`, marked approximate because under a fan-out it is a delta of
  * the run-wide counter; (3) failing both, the row's absence sentence (below). The column defaults to `0`, so a `0`
  * there is indistinguishable from "never written" and is treated as absent, never shown as a price.
  *
- * **Tokens follow the cost, never a bare zero either.** A node's tokens are read in this order and the row says
+ * **Partial evidence.** The displayed count includes known partial units once, until
+ * a matching receipt replaces them. The input and output fields and the component
+ * breakdown remain settled-only. A step or run fallback cannot be added to receipts.
+ *
+ * **Without partial evidence, tokens follow cost.** A node's tokens are read in this order and the row says
  * which it used: (1) the sum of the `inputTokens` and `outputTokens` of the node's `cost:attempt_settled` rows,
- * the very attempts that give its cost, so a node that failed after a billed call and a node that succeeded on its
+ * plus any disjoint cache reads and writes. These are the same attempts that give its cost, so a node that failed after a billed call and a node that succeeded on its
  * second attempt both show every attempt's tokens beside a cost that covers every attempt; (2) failing that, the
  * step row's tokens, for a COMPLETED node only (the step row of a failed attempt carries no tokens, so its `0` is
  * "never written", not a count); (3) failing both, the row's absence sentence. The run header's total is the same sum
@@ -66,8 +73,9 @@ import { UNVERIFIED_USAGE, createUsageAccumulator } from './usage-coverage.js';
  * **Attempt grouping (the load-bearing rule).** `cost:attempt_settled.attemptNumber` counts WITHIN a fallback
  * chain and resets to 1 on every node retry, so it does NOT join `node:started.attemptNumber`, which is the
  * node-retry dispatch index. A node's settled rows are therefore partitioned by the node's own `node:started`
- * events in `sequenceNumber` order: a row belongs to the nearest `node:started` of the same node that precedes
- * it. A row with no earlier `node:started` (a log cut short) stays in {@link NodeEventLog.settledBeforeStart}:
+ * events in sequence order. Attribute an identified receipt at its first event, so a late
+ * settlement keeps the original attempt. Legacy receipts use their own position.
+ * A row with no earlier `node:started` (a log cut short) stays in {@link NodeEventLog.settledBeforeStart}:
  * it still counts toward the node's total and belongs to no attempt.
  */
 
@@ -227,6 +235,7 @@ export function allSettled(log: NodeEventLog | undefined): readonly CostAttemptS
  * detail pages read are kept: the node boundaries, the settled model calls, a skip and a decided gate.
  */
 export function indexNodeEvents(events: readonly RunEvent[]): ReadonlyMap<string, NodeEventLog> {
+  const receiptOwner = receiptOwners<CostAttemptSettledEvent[]>();
   const logs = new Map<string, MutableNodeEventLog>();
   const logFor = (nodeId: string, sequenceNumber: number): MutableNodeEventLog => {
     let log = logs.get(nodeId);
@@ -247,12 +256,14 @@ export function indexNodeEvents(events: readonly RunEvent[]): ReadonlyMap<string
         });
         break;
       }
+      case 'cost:usage_pending':
+      case 'cost:usage_disposition':
       case 'cost:attempt_settled': {
-        // The partition: the row goes to the nearest EARLIER `node:started` of this node. It is never keyed by
-        // `event.attemptNumber`, which counts within a fallback chain and resets for each node retry.
+        if (event.usageCoverage !== undefined) break;
+        const target = receiptOwner(event, logs.get(event.nodeId)?.groups.at(-1)?.settled);
+        if (event.type !== 'cost:attempt_settled') break;
         const log = logFor(event.nodeId, event.sequenceNumber);
-        const group = log.groups.at(-1);
-        (group === undefined ? log.settledBeforeStart : group.settled).push(event);
+        (target ?? log.settledBeforeStart).push(event);
         break;
       }
       case 'node:completed':
@@ -279,12 +290,97 @@ export function indexNodeEvents(events: readonly RunEvent[]): ReadonlyMap<string
 // Usage coverage — the qualification every cost figure carries.
 // ---------------------------------------------------------------------------------------------------------
 
+type PartialUsage = Meter & { readonly pending?: boolean };
+
 /** The accounting facts a cost figure is qualified with (ADR-0104). */
 export interface UsageFacts {
+  /** Unresolved usage. A zero call count means no units were observed. */
+  readonly partial?: (node?: string, attempt?: number) => PartialUsage | undefined;
   readonly run: UsageCoverage;
   readonly nodes: ReadonlyMap<string, UsageCoverage>;
   /** Calls whose price was unknown, as the run-level counter and the ledger rows agree on. */
   readonly unpricedCalls: number;
+}
+
+/** Completed receipts leave the map. An explicit missing owner keeps an
+ * incomplete log from assigning a prior call to a later retry. */
+function receiptOwners<T>() {
+  const pending = new Map<string, T | undefined>();
+  return (event: RunReceiptEvent, current: T | undefined) => {
+    const key = receiptKey(event);
+    if (key === undefined) return current;
+    const owner = pending.has(key) ? pending.get(key) : current;
+    if (
+      event.type === 'cost:usage_pending' ||
+      (event.type === 'cost:usage_disposition' && event.receiptPending)
+    )
+      pending.set(key, owner);
+    else pending.delete(key);
+    return owner;
+  };
+}
+
+interface AttemptReceipts {
+  readonly receipts: RunReceiptText;
+  readonly coverage: UsageCoverageFold;
+}
+
+/** Reuse the run and node folds. Only unresolved nodes need a separate fold
+ * per attempt. A later receipt still belongs to the original dispatch. */
+function partialUsage(
+  ordered: readonly RunEvent[],
+  coverage: UsageCoverage,
+  byNode: ReadonlyMap<string, UsageCoverage>,
+): UsageFacts['partial'] {
+  if (!coverage.pendingInvocations && !coverage.unknownCalls) return;
+  const run = new RunReceiptText();
+  const nodes = new Map<string, RunReceiptText>();
+  const attempts = new Map<string, Map<number, AttemptReceipts>>();
+  const current = new Map<string, number>();
+  const receiptOwner = receiptOwners<number>();
+  function applyReceipt(event: RunEvent) {
+    if (event.type === 'node:started') current.set(event.nodeId, event.attemptNumber ?? 1);
+    if (
+      event.type !== 'cost:usage_pending' &&
+      event.type !== 'cost:usage_disposition' &&
+      event.type !== 'cost:attempt_settled' &&
+      event.type !== 'media_job:submitted' &&
+      event.type !== 'node:completed'
+    )
+      return;
+    const { nodeId } = event;
+    const node = byNode.get(nodeId);
+    if (!node?.pendingInvocations && !node?.unknownCalls) return;
+    let index = current.get(nodeId);
+    if (event.type !== 'media_job:submitted' && event.type !== 'node:completed') {
+      if (!event.invocation || event.usageCoverage !== undefined) return;
+      index = receiptOwner(event, index);
+    }
+    if (!nodes.has(nodeId)) nodes.set(nodeId, new RunReceiptText());
+    run.apply(event);
+    nodes.get(nodeId)?.apply(event);
+    if (index === undefined) return;
+    const byAttempt = attempts.get(nodeId) ?? new Map<number, AttemptReceipts>();
+    attempts.set(nodeId, byAttempt);
+    const owner = byAttempt.get(index) ?? {
+      receipts: new RunReceiptText(),
+      coverage: new UsageCoverageFold(),
+    };
+    byAttempt.set(index, owner);
+    owner.receipts.apply(event);
+    owner.coverage.apply(event);
+  }
+  for (const event of ordered) applyReceipt(event);
+  function unresolved(receipts?: RunReceiptText, scope?: UsageCoverage): PartialUsage | undefined {
+    if (!receipts || (!scope?.pendingInvocations && !scope?.unknownCalls)) return;
+    return { ...receipts.snapshot().partial, pending: scope.pendingInvocations > 0 };
+  }
+  return (node, attempt) => {
+    if (node === undefined) return unresolved(run, coverage);
+    if (attempt === undefined) return unresolved(nodes.get(node), byNode.get(node));
+    const owner = attempts.get(node)?.get(attempt);
+    return unresolved(owner?.receipts, owner?.coverage.snapshot().coverage);
+  };
 }
 
 /**
@@ -305,7 +401,15 @@ export function foldUsageFacts(events: readonly RunEvent[]): UsageFacts {
     }
     throw cause;
   }
-  return { run: facts.coverage(), nodes: facts.nodes(), unpricedCalls: facts.unpricedCalls() };
+  const run = facts.coverage();
+  const nodes = facts.nodes();
+  const partial = partialUsage(ordered, run, nodes);
+  return {
+    run,
+    nodes,
+    unpricedCalls: facts.unpricedCalls(),
+    ...(partial ? { partial } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -323,7 +427,7 @@ export type NodeCost =
       readonly text: string;
     }
   | {
-      /** The step row's boundary cost — a delta of the run-wide counter, so approximate (`~`). */
+      /** The step row's boundary cost — a delta of the run-wide counter, so approximate. */
       readonly source: 'boundary';
       readonly microcents: number;
       readonly approximate: true;
@@ -372,13 +476,13 @@ export function buildNodeCost(input: {
       microcents: boundaryMicrocents,
       approximate: true,
       unpricedCalls: 0,
-      text: `~${formatReportedCost(boundaryMicrocents, coverage, 0)}`,
+      text: formatReportedCost(boundaryMicrocents, coverage, 0),
     };
   }
   return { source: 'none', approximate: false, unpricedCalls: 0, text: absence };
 }
 
-/** A node's (or an attempt's) tokens, with the source they were read from. There is no cached count: the column is never written. */
+/** A node's (or an attempt's) tokens, with the source they were read from. Cache counts come only from durable receipts. */
 export type NodeTokens =
   | {
       /** The sum of `cost:attempt_settled` rows — the same attempts that give the cost. */
@@ -399,6 +503,32 @@ export type NodeTokens =
       readonly source: 'none';
       readonly text: AbsenceText;
     };
+
+function attemptTokens(
+  sum: { input: number; output: number },
+  rows: readonly CostAttemptSettledEvent[],
+  partial?: PartialUsage,
+): string {
+  const read = rows.reduce((n, row) => n + (row.cacheReadTokens ?? 0), 0);
+  const written = rows.reduce((n, row) => n + (row.cacheWriteTokens ?? 0), 0);
+  const total = sum.input + sum.output + read + written + (partial?.tokens ?? 0);
+  if (partial?.incomplete || !Number.isSafeInteger(total)) return 'Token total out of range';
+  const count = (n: number) => n.toLocaleString('en-US');
+  const io = '↑' + count(sum.input) + ' ↓' + count(sum.output);
+  const lead = partial ? count(total) + ' known tokens · incomplete' : '';
+  if (!rows.length && !partial?.calls)
+    return partial?.pending ? 'Usage pending' : 'Usage unavailable';
+  if (!rows.length) return lead;
+  const detail = partial ? lead + ' · settled · ' + io : io;
+  if (read + written === 0) return detail;
+  const cache = [
+    ...(rows.some((row) => row.cacheReadTokens !== undefined) ? [count(read) + ' cache read'] : []),
+    ...(rows.some((row) => row.cacheWriteTokens !== undefined)
+      ? [count(written) + ' cache write']
+      : []),
+  ];
+  return (partial ? '' : count(total) + ' tokens · ') + [detail, ...cache].join(' · ');
+}
 
 /** The `inputTokens` and `outputTokens` of `rows`, summed. */
 function sumSettledTokens(rows: readonly CostAttemptSettledEvent[]): {
@@ -434,20 +564,21 @@ export function completedStepTokens(
 }
 
 /**
- * A node's (or an attempt's) tokens, by the rule of the module note: the sum of its `cost:attempt_settled` rows
+ * A node's (or an attempt's) tokens include known partial units and the sum of its `cost:attempt_settled` rows
  * when it has any (the same rows {@link buildNodeCost} sums), else the step row's figures when
  * `completedStep` is given (the caller gives it for a completed node only, see {@link completedStepTokens}), else
  * what `absence` says ({@link absenceText}; `not recorded` by default).
  */
 export function buildNodeTokens(input: {
+  readonly partial?: PartialUsage | undefined;
   readonly settled: readonly CostAttemptSettledEvent[];
   readonly completedStep: { readonly input: number; readonly output: number } | undefined;
   readonly absence?: AbsenceText;
 }): NodeTokens {
   const { settled, completedStep, absence = NOT_RECORDED } = input;
-  if (settled.length > 0) {
+  if (settled.length > 0 || input.partial) {
     const sum = sumSettledTokens(settled);
-    return { source: 'attempts', ...sum, text: formatTokens(sum) };
+    return { source: 'attempts', ...sum, text: attemptTokens(sum, settled, input.partial) };
   }
   if (completedStep !== undefined) {
     return { source: 'step', ...completedStep, text: formatTokens(completedStep) };
@@ -466,6 +597,8 @@ export interface ToolActivityRowView {
   readonly ok: boolean;
   /** A result paired with the call. `false` only for a call the node ended before it was answered. */
   readonly resultRecorded: boolean;
+  /** Verified private job exit. Keep this result visible even when a right column would be dropped. */
+  readonly offlineExit?: number;
   /** Measured by the engine; present only when it was (a refusal and an unpaired call have none). */
   readonly durationMs?: number;
   /**
@@ -513,6 +646,25 @@ function toolActivityRow(entry: ToolActivityEntry): ToolActivityRowView {
       resultRecorded: false,
       outcome: 'unpaired',
       text: NO_RESULT_RECORDED,
+    };
+  }
+  if (entry.ok && entry.offlineExit !== undefined) {
+    const ok = entry.offlineExit === 0;
+    const text =
+      (ok ? 'completed' : 'failed') +
+      ' (exit ' +
+      String(entry.offlineExit) +
+      ')' +
+      (entry.durationMs === undefined ? '' : ' ' + formatDuration(entry.durationMs)) +
+      ' - offline, loopback only, removed';
+    return {
+      toolId,
+      ok,
+      offlineExit: entry.offlineExit,
+      resultRecorded: true,
+      ...duration,
+      outcome: ok ? 'ok' : 'failed',
+      text,
     };
   }
   if (entry.ok) {
@@ -898,7 +1050,7 @@ export function spanMs(
 }
 
 /**
- * The run header's tokens: the sum over the whole log's `cost:attempt_settled` rows when it holds any, so the figure
+ * The run header includes known partial evidence, then uses the sum over the whole log's `cost:attempt_settled` rows when it holds any, so the figure
  * covers the same attempts the run's cost does (the run row keeps no tokens for a node that failed after a billed
  * call); the run row's own totals when the log holds none (an older log, or one that was not read). With no settled
  * row AND both totals `0` the figure is never a bare `↑0 ↓0`: the column defaults to `0`, so that zero is "never
@@ -911,13 +1063,15 @@ function runTokens(
   run: RunDetailRecord,
   events: readonly RunEvent[],
   finished: boolean,
+  partial?: PartialUsage,
 ): { readonly input: number; readonly output: number; readonly text: string } {
   const settledRows = events.filter(
-    (event): event is CostAttemptSettledEvent => event.type === 'cost:attempt_settled',
+    (event): event is CostAttemptSettledEvent =>
+      event.type === 'cost:attempt_settled' && event.usageCoverage === undefined,
   );
-  if (settledRows.length > 0) {
+  if (settledRows.length > 0 || partial) {
     const sum = sumSettledTokens(settledRows);
-    return { ...sum, text: formatTokens(sum) };
+    return { ...sum, text: attemptTokens(sum, settledRows, partial) };
   }
   const totals = { input: run.totalInputTokens, output: run.totalOutputTokens };
   const unrecorded = totals.input === 0 && totals.output === 0;
@@ -964,6 +1118,7 @@ function nodeRowOf(nodeId: string, context: RunRowContext): NodeRow {
     ...(last?.durationMs === undefined ? {} : { durationMs: last.durationMs }),
     tokens: buildNodeTokens({
       settled: allSettled(log),
+      partial: facts.partial?.(nodeId),
       completedStep: completedStepTokens(nodeSteps, status),
       absence,
     }),
@@ -1000,7 +1155,7 @@ export function buildRunDetailModel(input: RunDetailInput): RunDetailModel {
   const firstFailed = rows.find((row) => row.status === 'failed');
   const durationMs = spanMs(run.startedAt, run.completedAt);
   const error = readStoredError(run.errorJson, run.errorByteLength);
-  const { text: tokensText, ...tokens } = runTokens(run, events, runFinished);
+  const { text: tokensText, ...tokens } = runTokens(run, events, runFinished, facts.partial?.());
 
   return {
     header: {

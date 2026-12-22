@@ -9,6 +9,7 @@ import {
   DEFAULT_CHAT_MODEL,
   DEFAULT_CHAT_TOOLS,
   builtInNetworkPrompt,
+  builtInWiredPrompt,
   RECOGNISED_BUILT_IN_DEFINITIONS,
   buildDefaultChatAgent,
   inferProviderFromModel,
@@ -75,9 +76,9 @@ describe('buildDefaultChatAgent', () => {
       'delegate_task',
       'delegation_status',
       'delegation_control',
-      'save_agent',
       'author_workflow',
       'run_workflow',
+      'list_workflows',
     ]);
     expect(agent.system_prompt).toContain('same turn');
     // ADR-0132: the prompt prefers the question tool only where it exists, and never promises it.
@@ -85,13 +86,10 @@ describe('buildDefaultChatAgent', () => {
     expect(agent.system_prompt).toContain(
       'otherwise ask a brief clarifying question in plain text',
     );
-    expect(agent.system_prompt).toContain('In ask mode each write and command needs the user');
-    expect(agent.system_prompt).toContain('plan mode is read-only');
-    // ADR-0118: the prompt says what a command is and who decides it, and no longer claims there is no command execution.
-    expect(agent.system_prompt).toContain('run_command');
-    expect(agent.system_prompt).toContain('there is no shell');
-    expect(agent.system_prompt).toContain('needs their approval');
-    expect(agent.system_prompt).toContain('Plan mode cannot run commands');
+    expect(agent.system_prompt).toContain('use approval rules and prior grants');
+    expect(agent.system_prompt).toContain('Plan is read-only');
+    expect(agent.system_prompt).not.toContain('run_command');
+    expect(agent.system_prompt).not.toContain('every command is shown');
     expect(agent.system_prompt).not.toContain('no command execution');
     expect(agent.system_prompt).toContain('Only use network tools in the current tool list.');
     expect(agent.system_prompt).not.toContain('You have no network');
@@ -154,20 +152,18 @@ describe('the default agent’s command prompt says who decides (ADR-0118 §4, A
   const prompt = buildDefaultChatAgent(DEFAULT_CHAT_MODEL).system_prompt;
   it('a refusal is final for that call: it explains and asks, and does not look for another way', () => {
     expect(prompt).toContain(
-      'If an action is refused, explain that and ask what they would like instead of trying another way around it.',
+      'After refusal, withdrawal or uncertain execution stop that action, report what is known and wait for new instructions.',
     );
     expect(prompt).not.toContain('instead of trying another way to run it');
   });
-  it('describes exact session grants and a paused verify grant, outside auto only', () => {
-    expect(prompt).toContain(
-      'Outside auto, every command is shown to the user and needs their approval, except an exact command or a test, lint or build kind they approved for this session; an approved file write pauses a kind grant.',
-    );
+  it('keeps conditional route advice out of the saved prompt', () => {
+    expect(prompt).toContain('Respect the user’s choice of tool, account and target.');
   });
   it('tells the model auto acts without asking except for a few actions, and is not told a remembered command or the allowlist matters there', () => {
     expect(prompt).toContain(
-      'auto acts without asking except for a few actions the user must approve.',
+      'Auto can act without asking, subject to mandatory reviews and hard stops.',
     );
-    expect(prompt).toContain('accept-edits applies file edits without asking');
+    expect(prompt).toContain('Accept Edits applies eligible edits directly');
     expect(prompt).not.toContain('accept-edits and auto apply file edits without asking');
     expect(prompt).not.toContain('remember exact commands');
     expect(prompt).not.toContain('allowlist');
@@ -222,6 +218,9 @@ describe('isBuiltInChatAgent: the whole definition is the built-in one, not a su
 it('recognises all frozen prompts and grants alongside the current definition', () => {
   const [
     latest,
+    beforeReceipts,
+    beforeChoice,
+    beforeWired,
     beforeNetwork,
     beforeSaveGate,
     beforeWorkflow,
@@ -236,6 +235,9 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   ] = RECOGNISED_BUILT_IN_DEFINITIONS;
   if (
     latest === undefined ||
+    beforeReceipts === undefined ||
+    beforeChoice === undefined ||
+    beforeWired === undefined ||
     beforeNetwork === undefined ||
     beforeSaveGate === undefined ||
     beforeWorkflow === undefined ||
@@ -248,26 +250,52 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     foundation === undefined ||
     legacy === undefined
   )
-    throw new Error('Expected twelve built-in definitions');
+    throw new Error('Expected fifteen built-in definitions');
+  expect(
+    [beforeWired, beforeNetwork, beforeSaveGate, beforeWorkflow].map(({ systemPrompt }) =>
+      createHash('sha256').update(systemPrompt).digest('hex'),
+    ),
+  ).toEqual([
+    '200514d68a9bba5e78d718ad6876781195d25ec2c113a3555f3d8e308a1dc8ee',
+    '38777655d523a689b4da55d5ee16078d837ff2acb4084a040fadf754239bd4aa',
+    'eb56c79c8df14083db2f578d1de59cc9e27ff0630ffbbed06f952e20861ea2d3',
+    'a1909b9acd3937143d713799469a420908b41e87242da598a89e1321638c34db',
+  ]);
   expect(createHash('sha256').update(legacy.systemPrompt).digest('hex')).toBe(
     '96d40ca32d8aed31878cf7b62e4e0a3b5f7ca8d760678826746f361e2dbf3e2c',
   );
   const current = buildDefaultChatAgent(DEFAULT_CHAT_MODEL);
   expect(current.system_prompt).toBe(latest.systemPrompt);
+  expect(beforeReceipts.tools).toEqual(latest.tools);
+  expect(latest.systemPrompt).toContain('only when tool results confirm them');
+  expect(latest.systemPrompt.startsWith(beforeReceipts.systemPrompt)).toBe(true);
+  expect(beforeChoice.systemPrompt).toContain('Outside auto, every command is shown');
+  expect(beforeChoice.tools).toEqual(latest.tools);
   expect(beforeNetwork.systemPrompt).toContain('You have no network');
-  expect(isBuiltInChatAgent({ ...current, system_prompt: beforeNetwork.systemPrompt })).toBe(true);
+  expect(beforeWired.systemPrompt).toBe(builtInNetworkPrompt(beforeNetwork.systemPrompt));
   for (const definition of RECOGNISED_BUILT_IN_DEFINITIONS) {
+    expect(
+      isBuiltInChatAgent({
+        ...current,
+        tools: [...definition.tools],
+        system_prompt: definition.systemPrompt,
+      }),
+    ).toBe(true);
     const prompt = builtInNetworkPrompt(definition.systemPrompt);
     expect(prompt).not.toContain('You have no network');
     expect(prompt).toContain('Only use network tools in the current tool list.');
   }
   expect(current.tools).toEqual(latest.tools);
-  expect(isBuiltInChatAgent({ ...current, system_prompt: beforeSaveGate.systemPrompt })).toBe(true);
-  expect(current.system_prompt).toContain('Chat does not supply the required save gate');
+  expect(beforeSaveGate.systemPrompt).toContain('then use save_agent');
+  expect(beforeWired.systemPrompt).toContain('Chat does not supply the required save gate');
   // The release before delegation is still the built-in one for a session saved with it; the current grant is
   // that release plus the six delegation tools.
   expect(beforeDelegation.tools).toEqual([...beforePerspectives.tools, 'text_perspectives']);
-  expect(latest.tools).toEqual([...beforeWorkflow.tools, 'author_workflow', 'run_workflow']);
+  expect(beforeWired.tools).toEqual([...beforeWorkflow.tools, 'author_workflow', 'run_workflow']);
+  expect(latest.tools).toEqual([
+    ...beforeWired.tools.filter((id) => id !== 'save_agent'),
+    'list_workflows',
+  ]);
   expect(beforeWorkflow.tools).toEqual([
     ...beforeDelegation.tools,
     'list_agents',
@@ -277,9 +305,25 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     'delegation_control',
     'save_agent',
   ]);
-  expect(latest.systemPrompt).toContain('Delegation:');
-  expect(latest.systemPrompt).toContain('Workflows:');
-  expect(latest.systemPrompt).toContain('Inline workflows:');
+  expect(builtInWiredPrompt([])).toBe(latest.systemPrompt);
+  expect(latest.systemPrompt).not.toMatch(
+    /save_agent|delegate_task|run_workflow|text_perspectives/,
+  );
+  const guided = builtInWiredPrompt(latest.tools);
+  expect(guided).toContain('delegate_task');
+  expect(guided).toContain('exact requested project-relative path');
+  expect(guided).toContain('createDirs to true');
+  expect(builtInWiredPrompt(['read_file'])).not.toContain('createDirs');
+  expect(guided).toContain('Relay a worker question');
+  expect(builtInWiredPrompt(['delegate_task', 'ask_user'])).not.toContain(
+    'Relay a worker question',
+  );
+  expect(guided).toContain('run_workflow');
+  expect(guided).toContain('Check synthesis choices only when a final model is requested.');
+  expect(guided).toContain('text_perspectives');
+  expect(guided).not.toContain('save_agent');
+  expect(guided).toContain('task-specific brief');
+  expect(guided).toContain('unresolved if checking is restricted');
   expect(
     isBuiltInChatAgent({
       ...current,

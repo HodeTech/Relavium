@@ -1,3 +1,4 @@
+import { relayClassification } from '../diagnostics/source.js';
 import {
   AgentParseError,
   SessionContextError,
@@ -151,5 +152,8 @@ export function toCliError(value: unknown): CliError {
   } catch {
     // Hostile public errors cannot bypass the fixed projection.
   }
-  return new CliError(projected.code, projected.message, { cause: value });
+  return relayClassification(
+    value,
+    new CliError(projected.code, projected.message, { cause: value }),
+  );
 }

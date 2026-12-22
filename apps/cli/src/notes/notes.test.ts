@@ -18,13 +18,14 @@ import { join } from 'node:path';
 
 import { verifyNoteQuote } from '@relavium/core';
 import { NOTE_BOUNDS, NOTE_DEFAULTS, utf8ByteLength } from '@relavium/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ResolvedNotesConfig } from '../config/resolve.js';
 
 import { commitNotesExport, prepareNotesExport } from './export.js';
 import { encodeNote } from './format.js';
-import { proposalContent } from './gate.js';
+import { proposalContent, manualNote } from './gate.js';
 import { ChatNotes } from './port.js';
 import { eligibleNotes, recallNotes } from './projection.js';
 import { eligibleNoteSegments, hasLossyNoteInput, oversizedNotePaste } from './quote-sources.js';
@@ -443,6 +444,17 @@ describe('Notes storage and session policy', () => {
     expect(() =>
       prepareNotesExport(current, 'project', 'AGENTS.md', rig.cwd, rig.home, extras),
     ).toThrow();
+    expect(() =>
+      prepareNotesExport(current, 'project', '.relavium/hidden.md', rig.cwd, rig.home, extras),
+    ).toThrow();
+    symlinkSync(
+      rig.home,
+      join(rig.cwd, 'alias-home'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    expect(() =>
+      prepareNotesExport(current, 'project', 'alias-home/notes.md', rig.cwd, rig.home, extras),
+    ).toThrow('without symbolic links');
     writeFileSync(bundle.target, 'Existing file');
     await expect(commitNotesExport(bundle, () => current)).rejects.toThrow();
     expect(readFileSync(bundle.target, 'utf8')).toBe('Existing file');
@@ -597,6 +609,12 @@ describe('quote eligibility and bounds', () => {
     expect(proposalContent(summary, body, preference)).toMatchObject({ kind: 'ready', reason });
   });
 
+  it('refuses secret-shaped text before retention, even in the quoted source', () => {
+    const secret = ['sk-', 'ant-', 'api03-', 'AbCdEf0123456789xyz'].join('');
+    expect(manualNote(secret)).toEqual({ kind: 'secret' });
+    expect(proposalContent('Use short commits.', undefined, secret)).toEqual({ kind: 'secret' });
+  });
+
   it('keeps sentences starting with capitalised product names eligible for capture', () => {
     const proposal = proposalContent('Git tracks executable bits.', undefined, preference);
     expect(proposal).toMatchObject({ kind: 'ready' });
@@ -630,5 +648,18 @@ describe('quote eligibility and bounds', () => {
     expect(result).toContain(`${note.id} · project · ${note.summary} [summary only]`);
     expect(result).not.toContain('more notes not shown');
     expect(utf8ByteLength(result)).toBeLessThanOrEqual(NOTE_BOUNDS.replyBytes);
+  });
+});
+
+recordingCase('records only failed or uncertain storage for model proposals', async () => {
+  const notes = fixture().open();
+  notes.setMode('auto');
+  notes.recordSubmitted({ text: preference });
+  const save = vi.spyOn(notes.store, 'save');
+  await verifyRecording(['persistence_failed', 'write_uncertain'], () => {
+    for (const kind of ['unavailable', 'recovering', 'duplicate', 'limit'] as const) {
+      save.mockReturnValueOnce({ kind });
+      expect(propose(notes)).toBe(kind === 'unavailable' ? 'store' : kind);
+    }
   });
 });
