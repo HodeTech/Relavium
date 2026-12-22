@@ -108,7 +108,7 @@ cites the standards and delegates committing — it does not restate either.
    out anything you deferred or any rule you had to flag.
 
 10. **Produce a review prompt.** Emit a copy-paste block the maintainer can hand to the
-    [`relavium-reviewer` agent](../../../.claude/agents/relavium-reviewer.md),
+    [`relavium-reviewer` agent](../../agents/relavium-reviewer.md),
     naming the branch/diff, the package scope, the ADRs it implements, and any area you
     want scrutinized (e.g. "verify the seam holds in the new adapter").
 
@@ -152,7 +152,7 @@ cites the standards and delegates committing — it does not restate either.
 - [../code-review/SKILL.md](../code-review/SKILL.md) — review a diff against the standards.
 - [../security-review/SKILL.md](../security-review/SKILL.md) — the security pass.
 - [../commit-and-pr/SKILL.md](../commit-and-pr/SKILL.md) — committing and opening a PR.
-- [Relavium reviewer](../../../.claude/agents/relavium-reviewer.md) — the project reviewer.
+- [Relavium reviewer](../../agents/relavium-reviewer.md) — the project reviewer.
 - [../../../docs/standards/code-style-typescript.md](../../../docs/standards/code-style-typescript.md)
 - [../../../docs/standards/error-handling.md](../../../docs/standards/error-handling.md)
 - [../../../docs/standards/testing.md](../../../docs/standards/testing.md)

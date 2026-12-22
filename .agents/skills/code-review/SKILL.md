@@ -67,7 +67,7 @@ typecheck catch format and types; this review catches the rest. It applies the b
    [reference/](../../../docs/reference/) home and not paste a copy elsewhere.
 
 6. **Delegate the deep pass if warranted.** For a large or unfamiliar diff, hand the branch
-   to the [relavium-reviewer agent](../../../.claude/agents/relavium-reviewer.md) for a project-aware
+   to the [relavium-reviewer agent](../../agents/relavium-reviewer.md) for a project-aware
    sweep, then fold its findings into your report (deduplicated, re-severitized).
 
 7. **Report findings** in the output format below, sorted by severity. End with what you
@@ -147,7 +147,7 @@ Severity rubric:
 
 - [../implement-task/SKILL.md](../implement-task/SKILL.md) — the build flow this reviews.
 - [../security-review/SKILL.md](../security-review/SKILL.md) — the security pass.
-- [Relavium reviewer](../../../.claude/agents/relavium-reviewer.md) — the project reviewer.
+- [Relavium reviewer](../../agents/relavium-reviewer.md) — the project reviewer.
 - [../../../docs/standards/code-review.md](../../../docs/standards/code-review.md)
 - [../../../docs/standards/code-style-typescript.md](../../../docs/standards/code-style-typescript.md)
 - [../../../docs/standards/error-handling.md](../../../docs/standards/error-handling.md)

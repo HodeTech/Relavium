@@ -172,7 +172,7 @@ encryption (SQLCipher) path, or a new third-party dependency. When in doubt, run
 
 - [../code-review/SKILL.md](../code-review/SKILL.md) — the general review pass.
 - [../implement-task/SKILL.md](../implement-task/SKILL.md) — run this before review.
-- [Relavium reviewer](../../../.claude/agents/relavium-reviewer.md) — the project reviewer.
+- [Relavium reviewer](../../agents/relavium-reviewer.md) — the project reviewer.
 - [../../../docs/standards/security-review.md](../../../docs/standards/security-review.md)
 - [../../../docs/standards/error-handling.md](../../../docs/standards/error-handling.md)
 - [../../../docs/decisions/0006-os-keychain-for-api-keys.md](../../../docs/decisions/0006-os-keychain-for-api-keys.md)

@@ -23,7 +23,9 @@ git add -- .agents/skills/implement-task/SKILL.md .claude/skills/implement-task/
 node --test tools/ci/skill-parity.test.mjs
 ```
 
-The check compares paths, contents and executable bits in the Git index.
+The shared [reviewer](../../.agents/agents/relavium-reviewer.md) has its
+compatibility copy at [the Claude agent path](../agents/relavium-reviewer.md).
+Keep both staged together. The check compares paths, contents and executable bits in the Git index.
 It also rejects unstaged edits and untracked files in either tree.
 Stage both sides before checking. Only `.claude/skills/README.md` is exempt.
 Use regular files throughout. The same check runs in `pnpm test:acceptance-tools`.

@@ -33,6 +33,25 @@ test('staged compatibility copies match the repository skills', () => {
   checkSkills(new TextDecoder('utf-8', { fatal: true }).decode(index));
 });
 
+test('the reviewer is mirrored from the shared agent tree', () => {
+  const rows = execFileSync(
+    'git',
+    [
+      'ls-files',
+      '--stage',
+      '--',
+      '.agents/agents/relavium-reviewer.md',
+      '.claude/agents/relavium-reviewer.md',
+    ],
+    { cwd: new URL('../../', import.meta.url), encoding: 'utf8' },
+  )
+    .trim()
+    .split('\n');
+  assert.equal(rows.length, 2);
+  assert.match(rows[0], /^100644 [a-f0-9]+ 0\t\.agents\/agents\/relavium-reviewer\.md$/u);
+  assert.equal(rows[1], rows[0].replace('.agents/', '.claude/'));
+});
+
 test('both skill trees match the staged files locally', () => {
   const changes = execFileSync(
     'git',
@@ -45,6 +64,8 @@ test('both skill trees match the staged files locally', () => {
       '--',
       '.agents/skills',
       '.claude/skills',
+      '.agents/agents/relavium-reviewer.md',
+      '.claude/agents/relavium-reviewer.md',
     ],
     { cwd: new URL('../../', import.meta.url), encoding: 'utf8' },
   );
