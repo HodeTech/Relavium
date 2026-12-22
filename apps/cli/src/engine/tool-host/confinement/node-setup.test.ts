@@ -340,7 +340,17 @@ describe.skipIf(process.platform === 'win32')('local Node choice and project rev
     if (current.kind !== 'granted') throw new Error('Missing grant');
     await project.save(current, true, undefined, () => {});
     expect(project.status()).toEqual(current);
+    const staged = join(
+      home,
+      '.relavium',
+      'confinement-grants',
+      '12345678-1234-4123-8123-1234567890ab.tmp',
+    );
+    await writeFile(staged, 'partial', { mode: 0o600 });
     withRuntimeBarrier(home, (checkUnused) => checkUnused(candidate));
+    await chmod(staged, 0o644);
+    expect(() => withRuntimeBarrier(home, (checkUnused) => checkUnused(candidate))).toThrow();
+    await rm(staged);
     await writeFile(
       join(home, '.relavium', 'confinement-grants', 'f'.repeat(64) + '.json'),
       'invalid',

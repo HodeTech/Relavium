@@ -176,6 +176,8 @@ export interface LaunchConfinement extends ConfinementAvailability {
 }
 
 export interface SessionConfinement extends LaunchConfinement {
+  /** Host-only. A reviewed project runtime is never a local executable fallback. */
+  readonly projectTestRuntime?: (major: '22' | '24') => string | undefined;
   /** Typed Git uses the checked live repository without a writable command view. */
   readonly gitRead?: LaunchConfinement;
   readonly close: () => Promise<void>;
@@ -987,7 +989,18 @@ function probeBackend(
 }
 
 function nodeProbeFailure(cause: unknown): Exclude<NodeCheck, { kind: 'verified' }> {
-  if (cause instanceof NodeSetupError && cause.reason === 'withdrawn') return { kind: 'withdrawn' };
+  if (cause instanceof NodeSetupError) {
+    if (
+      cause.reason === 'withdrawn' ||
+      cause.reason === 'architecture' ||
+      cause.reason === 'file' ||
+      cause.reason === 'selection'
+    )
+      return { kind: cause.reason };
+    if (cause.reason === 'integrity') return { kind: 'file' };
+  }
+  if (hasCode(cause, 'ENOENT') || hasCode(cause, 'ENOTDIR') || hasCode(cause, 'EACCES'))
+    return { kind: 'file' };
   return { kind: 'unknown' };
 }
 
@@ -3250,6 +3263,7 @@ export function createSessionConfinement(
     }
   }
 
+  let offlineReader: ReturnType<typeof createNodeFsCapability> | undefined;
   const offline =
     options.currentProject && options.home && options.commandIsolation
       ? offlineProfile({
@@ -3261,12 +3275,12 @@ export function createSessionConfinement(
           fs:
             options.offlineFs ??
             (() =>
-              createNodeFsCapability({
+              (offlineReader ??= createNodeFsCapability({
                 workspaceDir: options.workspace,
                 tier: 'sandboxed',
                 operatorHomeDir: configuredHome,
                 readOnly: true,
-              })),
+              }))),
           extraInstructions: () => [
             ...(options.extraInstructionPaths ?? []),
             ...(options.discoveredInstructionPaths?.() ?? []),
@@ -3292,6 +3306,14 @@ export function createSessionConfinement(
       ? {}
       : {
           currentProject: live,
+          projectTestRuntime(major: '22' | '24') {
+            const ready = peek();
+            return ready?.kind === 'active' &&
+              ready.currentProject &&
+              currentProfile?.versions.has(major)
+              ? currentProfile.executable
+              : undefined;
+          },
           nodeSetup,
           async requiresCurrentProjectConfinement() {
             await preparePermissionState();

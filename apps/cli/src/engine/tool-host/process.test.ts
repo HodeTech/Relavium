@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { ToolCommandStoppedError } from '@relavium/core';
 import { forbiddenDeclaredEnvNames, forbiddenDeclaredEnvPrefixes } from '@relavium/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createNodeProcessCapability,
@@ -20,6 +20,54 @@ import { trustedExecutableRoute, windowsExecutablePath } from './executable-rout
  */
 
 const NODE = process.execPath;
+
+it.skipIf(process.platform === 'win32')(
+  'inspects only the reviewed project runtime without PATH, never releasing it locally',
+  async () => {
+    const state = {
+      kind: 'active',
+      mechanism: 'seatbelt',
+      version: 'test',
+      currentProject: true,
+      currentProjectNodeMajors: ['22'],
+    } as const;
+    const wrap = vi.fn(() => Promise.reject(new Error('fixture stop')));
+    const host = proc({
+      commandIsolation: 'isolated',
+      confinement: {
+        projectTestRuntime: (major) => (major === '22' ? NODE : undefined),
+        detect: () => Promise.resolve(state),
+        peek: () => state,
+        close: () => Promise.resolve(),
+        startFailed: () => {},
+        wrap,
+      },
+    });
+    vi.stubEnv('PATH', workspace);
+    try {
+      const test = await host.prepareCommand?.(
+        'node',
+        ['--test', '--experimental-test-isolation=none'],
+        {},
+        {},
+      );
+      expect(test?.facts).toMatchObject({ executableTrusted: true, isolation: { route: 'node' } });
+      await expect(test?.dispatch(undefined, { kind: 'release' })).rejects.toThrow();
+      expect(wrap).not.toHaveBeenCalled();
+      await expect(test?.dispatch(undefined, { kind: 'require' })).rejects.toThrow();
+      expect(wrap).toHaveBeenCalledWith(
+        expect.objectContaining({ executable: NODE }),
+        expect.anything(),
+        expect.anything(),
+      );
+      expect(
+        (await host.prepareCommand?.('node', ['--version'], {}, {}))?.facts.executableTrusted,
+      ).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
 let workspace: string;
 
 beforeEach(async () => {

@@ -151,6 +151,15 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
     await expect(confirming).rejects.toThrow();
     expect(build().state()).toBe('off');
   });
+  it('compares a workflow cwd to the real project root and rejects subfolders and escapes', async () => {
+    await grant();
+    execute.mockResolvedValue(success);
+    for (const cwd of ['./', workspace]) await settings().spawn('pnpm', ['test'], {}, { cwd });
+    await mkdir(join(workspace, 'sub'));
+    for (const cwd of ['sub', '../', 'missing'])
+      await expect(settings().spawn('pnpm', ['test'], {}, { cwd })).rejects.toThrow();
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
   it('keeps a pending withdrawal with its original owner', async () => {
     await grant();
     const review = await service.review(true, signal);

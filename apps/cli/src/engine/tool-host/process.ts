@@ -23,7 +23,7 @@ import {
 } from '@relavium/shared';
 
 import { findOnPath } from '../find-on-path.js';
-import { commandOperands } from '../../chat/command-classifier.js';
+import { commandOperands, inProcessNodeTestMajor } from '../../chat/command-classifier.js';
 import { trustedExecutableRoute, windowsExecutablePath } from './executable-route.js';
 import { isProtectedPath, isSensitiveReadPath } from './fs.js';
 import {
@@ -407,9 +407,23 @@ export function createNodeProcessCapability(
           },
         };
       }
+      // A current-project grant selects its own verified runtime. A command that
+      // uses it must go through wrap(), even if the host has no Node on PATH.
+      const major = command === 'node' ? inProcessNodeTestMajor(args) : undefined;
+      const confinement = config.confinement;
+      let projectRuntime: string | undefined;
+      if (
+        major &&
+        confinement?.projectTestRuntime &&
+        (route === 'node' || (await confinement.requiresCurrentProjectConfinement?.()))
+      ) {
+        await confinement.detect(signal);
+        throwIfAborted(signal);
+        projectRuntime = confinement.projectTestRuntime(major);
+      }
       let selected: string;
       try {
-        selected = await resolveExecutable(command);
+        selected = projectRuntime ?? (await resolveExecutable(command));
       } catch (error) {
         if (error instanceof ProcessDeniedError) return unavailable(error.message);
         throw error;
@@ -494,7 +508,7 @@ export function createNodeProcessCapability(
           ? { localCandidate: true }
           : { isolation: { route, ...(binding ? { binding } : {}) } }),
         cwd,
-        executableTrusted: trustedRoots !== undefined,
+        executableTrusted: projectRuntime !== undefined || trustedRoots !== undefined,
         operands: admitted ? 'admitted' : 'protected',
       });
       const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs);
@@ -531,6 +545,12 @@ export function createNodeProcessCapability(
               !sameExecutable(invocationIdentity, currentInvocation)))
         )
           throw new ProcessDeniedError('the executable changed after it was inspected');
+        if (
+          major &&
+          projectRuntime !== undefined &&
+          confinement?.projectTestRuntime?.(major) !== projectRuntime
+        )
+          throw new ProcessDeniedError('The reviewed Node runtime changed.');
         if (route !== routeFor([command, ...ownedArgs]))
           throw new ProcessDeniedError('The command environment changed after review.');
         if (currentCwd.dev !== cwdIdentity.dev || currentCwd.ino !== cwdIdentity.ino)
@@ -555,7 +575,7 @@ export function createNodeProcessCapability(
             )
               throw new IsolationDeniedError('Local access needs review.');
             if (
-              route === 'node' &&
+              (route === 'node' || projectRuntime !== undefined) &&
               (disposition?.kind !== 'require' ||
                 disposition.offerRelease ||
                 disposition.offerToolchainRelease)
@@ -661,8 +681,8 @@ export function createNodeProcessCapability(
         const argv = [command, ...args];
         if (
           routeFor(argv) === 'offline' &&
-          (opts.cwd === undefined || opts.cwd === '.') &&
-          !Object.keys(declaredEnv).length
+          !Object.keys(declaredEnv).length &&
+          (await jailCwd(config.workspaceDir, opts.cwd)) === (await realpath(config.workspaceDir))
         ) {
           const binding = access([command, ...args]);
           if (binding) {

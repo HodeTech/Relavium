@@ -168,6 +168,19 @@ function ensureUnused(parent: InstructionStateDirectory, path: string) {
       // The writer holding this barrier can have a rollback journal. A concurrent
       // per-project claim can also own its SQLite sidecar. Neither is a selection.
       if (/^(?:runtime|[a-f0-9]{64})[.]lock(?:-journal)?$/u.test(entry.name)) continue;
+      // Under the runtime barrier no writer can still publish a UUID staging
+      // file. Verify its custody, leave its bytes alone and count it in the cap.
+      if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}[.]tmp$/u.test(entry.name)) {
+        if (
+          !withStateFile(parent, entry.name, 'read', (file) => {
+            checkedPermissionStateSync()?.(file.fd, file.path, false);
+            assertStateFilePath(parent, file.path, file.stat);
+            return true;
+          })
+        )
+          throw refused();
+        continue;
+      }
       if (!/^[a-f0-9]{64}[.]json$/u.test(entry.name)) throw refused();
       const saved = readGrant(parent, entry.name);
       if (saved === undefined) throw refused();
