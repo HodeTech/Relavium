@@ -648,6 +648,11 @@ The review report itself is not tracked in git (it lives under the gitignored `d
 
 #### 2.5.5.B — LLM adapter & catalog money-safety hardening
 
+2026-12-23 follow-up for #177, #178 and #181. Direct model-kind tests,
+the output-cap fingerprint and context-tier admission now cover these
+items. See the [catalog contract](../../reference/shared-core/llm-provider-seam.md)
+and [guard tests](../../../packages/llm/src/catalog/snapshot-guard.test.ts).
+
 | Finding | Severity | Location | Issue | Work item |
 |---|---|---|---|---|
 | `#168` | `high` | `packages/llm/src/adapters/gemini.ts:1183` | Gemini and OpenAI silently downgrade their own classified bad_request errors to 'unknown' | Extend adapter-parity guards and error-classification fidelity across all three LLM adapters in… |

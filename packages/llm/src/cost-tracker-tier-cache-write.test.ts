@@ -186,7 +186,7 @@ describe('ADR-0150 cache write pricing', () => {
     ).toBe(7_897_683_434_661_005);
   });
 
-  it('keeps cache-disabled admission and settlement on the same legacy arithmetic', () => {
+  it('rounds the exact half microcent up for both cache-disabled admission and settlement', () => {
     const pricing = overlay({
       ...price,
       contextTiers: [],
@@ -205,8 +205,8 @@ describe('ADR-0150 cache write pricing', () => {
       estimateResolvedRequestCost(model, usage.inputTokens, usage.outputTokens, [], pricing),
     ).toMatchObject({
       kind: 'priced',
-      microcents: 288_231_185_623,
+      microcents: 288_231_185_624,
     });
-    expect(cost(model, usage, pricing).microcents).toBe(288_231_185_623);
+    expect(cost(model, usage, pricing).microcents).toBe(288_231_185_624);
   });
 });

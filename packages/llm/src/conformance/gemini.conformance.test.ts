@@ -13,11 +13,18 @@ import { GEMINI_FIXTURES } from './fixtures/gemini.js';
 import { replayGeminiError, type RecordedResponse } from './replay.js';
 import { defineConformanceSuite, type MakeReplayAdapter } from './spec.js';
 
-async function* toAsyncIterable(items: readonly GeminiResponse[]): AsyncIterable<GeminiResponse> {
+async function* toAsyncIterable(
+  items: readonly GeminiResponse[],
+  until?: AbortSignal,
+): AsyncIterable<GeminiResponse> {
   await Promise.resolve(); // a streamed transport is async; this fake yields a recorded sequence
   for (const item of items) {
     yield item;
   }
+  if (until && !until.aborted)
+    await new Promise<void>((resolve) =>
+      until.addEventListener('abort', () => resolve(), { once: true }),
+    );
 }
 
 // Validate the parsed fixture with a type guard rather than an unsafe `as` (CLAUDE.md): the fold reads
@@ -50,7 +57,7 @@ const isGeminiModelInfoArray = (value: unknown): value is GeminiModelInfo[] =>
 // Gemini has no `fetch` hook, so the conformance harness replays at the transport level: a recorded
 // SDK-output JSON (single response or an array of streamed responses) is parsed and served through a
 // fake GeminiTransport — no vendor SDK is imported here.
-const makeReplayAdapter: MakeReplayAdapter = (recorded) => {
+const makeReplayAdapter: MakeReplayAdapter = (recorded, options) => {
   // One-shot scenarios pass a single RecordedResponse; the multi-turn tool loop passes a sequence served
   // by call index (turn 1 → recordings[0], turn 2 → recordings[1]).
   const recordings: readonly RecordedResponse[] = 'status' in recorded ? [recorded] : recorded;
@@ -66,7 +73,8 @@ const makeReplayAdapter: MakeReplayAdapter = (recorded) => {
   const rejection = (recorded: RecordedResponse): Promise<never> =>
     Promise.reject(replayGeminiError(recorded));
   const transport: GeminiTransport = {
-    generate: () => {
+    generate: (request) => {
+      options?.observeRequest?.(request);
       const current = nextRecording();
       if (current.status >= 400) return rejection(current);
       const parsed: unknown = JSON.parse(current.body);
@@ -74,12 +82,13 @@ const makeReplayAdapter: MakeReplayAdapter = (recorded) => {
         ? Promise.resolve(parsed)
         : Promise.reject(new Error('replay fixture is not a GeminiResponse object'));
     },
-    stream: () => {
+    stream: (request) => {
+      options?.observeRequest?.(request);
       const current = nextRecording();
       if (current.status >= 400) return rejection(current);
       const parsed: unknown = JSON.parse(current.body);
       return isGeminiResponseArray(parsed)
-        ? Promise.resolve(toAsyncIterable(parsed))
+        ? Promise.resolve(toAsyncIterable(parsed, options?.pendingUntil))
         : Promise.reject(new Error('replay fixture is not a GeminiResponse[] array'));
     },
     generateImages: () => {

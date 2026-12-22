@@ -580,6 +580,7 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
           content.push(...fold.tools());
           output.assertClean(content);
           usage = chatUsage(reply.usage, binding, req, true, output, cap);
+          work.finishSuccess(binding.id, usage);
           return {
             content,
             stopReason: fold.stop ?? 'error',
@@ -590,7 +591,7 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
         } catch (error) {
           throw failedRouteCall(binding.id, error, work, usage);
         } finally {
-          work.retire();
+          work.retireAfterOutcome();
         }
       },
       stream(request, _key, invocation) {
@@ -795,6 +796,7 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
             if (reasoningOpen) yield { type: 'reasoning_end', id: 'reasoning' };
             const textTail = output.finish('text');
             if (textTail !== '') yield { type: 'text_delta', text: textTail };
+            active.finishSuccess(binding.id, usage);
             for (const tool of tools) {
               yield { type: 'tool_call_start', id: tool.id, name: tool.name };
               yield {
@@ -822,7 +824,7 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
               ).llmError,
             };
           } finally {
-            work?.retire();
+            work?.retireAfterOutcome();
           }
         });
       },

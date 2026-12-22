@@ -1,3 +1,4 @@
+import { preservingUnknownRecord } from '@relavium/shared';
 import { z } from 'zod';
 
 import type { BuiltInProviderId } from '../types.js';
@@ -34,7 +35,15 @@ const toMicrocents = (usdPerMtok: number): number =>
   Math.round(usdPerMtok * USD_PER_MTOK_TO_MICROCENTS);
 
 /** A price must be a non-negative, finite USD figure. A negative or NaN rate would corrupt the cost cap. */
-const UsdRate = z.number().finite().nonnegative();
+const UsdRate = z
+  .number()
+  .finite()
+  .nonnegative()
+  .refine((usd) => {
+    const converted = toMicrocents(usd);
+    return Number.isSafeInteger(converted) && (usd === 0 || converted > 0);
+  }, 'rate cannot be represented in microcents');
+const TokenCount = z.number().int().positive().safe();
 
 /**
  * One context-size pricing tier. Upstream expresses "above N context tokens, the rate changes" — which our flat
@@ -46,7 +55,8 @@ const CostTierSchema = z.object({
   output: UsdRate,
   cache_read: UsdRate.optional(),
   cache_write: UsdRate.optional(),
-  tier: z.object({ type: z.string(), size: z.number().finite().positive() }),
+  // models.dev names its context-token threshold 'context'. Never infer a unit from size.
+  tier: z.object({ type: z.literal('context'), size: TokenCount }),
 });
 
 const CostSchema = z.object({
@@ -63,9 +73,9 @@ const CostSchema = z.object({
 });
 
 const LimitSchema = z.object({
-  context: z.number().finite().positive(),
-  /** The model's max OUTPUT tokens — the ceiling nothing clamps against today, which is half of "max tokens errors". */
-  output: z.number().finite().positive(),
+  context: TokenCount,
+  /** The model's max OUTPUT tokens — used to clamp mapped output budgets. */
+  output: TokenCount,
 });
 
 /**
@@ -156,7 +166,7 @@ export type ModelsDevModel = z.infer<typeof ModelSchema>;
  * are validated ONE AT A TIME below (`parseModels`), so a single bad row is a dropped model, not a dead sync.
  */
 const ProviderSchema = z.object({
-  models: z.record(z.string(), z.unknown()),
+  models: preservingUnknownRecord,
 });
 
 /**
@@ -165,7 +175,7 @@ const ProviderSchema = z.object({
  * here — we key providers by the record key (which `CATALOG_PROVIDER_KEYS` maps), so a provider stub that omits
  * its own `id` field is no reason to fail.
  */
-export const ModelsDevPayloadSchema = z.record(z.string(), z.unknown());
+export const ModelsDevPayloadSchema = preservingUnknownRecord;
 export type ModelsDevPayload = z.infer<typeof ModelsDevPayloadSchema>;
 
 /** A model the upstream payload carried but we could not use, and why. Surfaced by the sync, never swallowed. */
@@ -357,6 +367,12 @@ function processModel(
     return;
   }
 
+  // The generated snapshot is an object literal. Reserved object names cannot
+  // be treated as ordinary model ids there (notably __proto__ sets its prototype).
+  if (Object.hasOwn(Object.prototype, model.modelId)) {
+    dropped.push({ provider: providerId, modelId: model.modelId, reason: 'reserved object key' });
+    return;
+  }
   const clash = catalog[model.modelId];
   if (clash !== undefined) {
     if (clash.provider !== providerId) {

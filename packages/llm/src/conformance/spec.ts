@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { MEDIA_SURFACES, type StopReason, type UsageEvidence } from '@relavium/shared';
 
+import { FallbackChain } from '../fallback-chain.js';
 import { LlmProviderError } from '../llm-error.js';
 import {
   LlmResultSchema,
@@ -17,7 +18,7 @@ import type {
   MediaGenRequest,
   StreamChunk,
 } from '../types.js';
-import type { RecordedResponse } from './replay.js';
+import type { RecordedResponse, ReplayOptions } from './replay.js';
 
 /**
  * The single conformance spec **every** `@relavium/llm` adapter must pass (1.F) — the biggest
@@ -83,6 +84,8 @@ export interface ConformanceFixtures {
   readonly cacheUsage?: RecordedResponse;
   /** A streamed text reply (SSE transcript). */
   readonly textStream: RecordedResponse;
+  /** A stream cut after its first text delta, before any completion signal. */
+  readonly truncatedStream: RecordedResponse;
   /** A streamed tool call (SSE transcript). */
   readonly toolStream: RecordedResponse;
   /** A 429 rate-limit error response (non-streaming). */
@@ -131,6 +134,7 @@ export interface ConformanceFixtures {
  */
 export type MakeReplayAdapter = (
   recorded: RecordedResponse | readonly RecordedResponse[],
+  options?: ReplayOptions,
 ) => LlmProvider;
 
 const KEY = 'conformance-test-key';
@@ -204,7 +208,22 @@ export function defineConformanceSuite(
     }
 
     it('generate: returns text content with the exact usage and canonical stop reason', async () => {
-      const result = await makeReplayAdapter(fixtures.textGenerate).generate(TEXT_REQUEST, KEY);
+      const sent: unknown[] = [];
+      const result = await makeReplayAdapter(fixtures.textGenerate, {
+        observeRequest: (body) => sent.push(body),
+      }).generate(TEXT_REQUEST, KEY);
+      const expectedInput =
+        name === 'gemini'
+          ? { contents: [{ role: 'user', parts: [{ text: 'Hi' }] }] }
+          : {
+              messages: [
+                {
+                  role: 'user',
+                  content: name === 'anthropic' ? [{ type: 'text', text: 'Hi' }] : 'Hi',
+                },
+              ],
+            };
+      expect(sent).toMatchObject([{ model: 'conformance-model', ...expectedInput }]);
       // Defense-in-depth: the whole result must satisfy the canonical LlmResult schema.
       expect(LlmResultSchema.safeParse(result).success).toBe(true);
       const text = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
@@ -266,8 +285,56 @@ export function defineConformanceSuite(
       }
     });
 
+    it('stream: refuses EOF after partial text without reporting a successful stop', async () => {
+      const chunks = await collect(
+        makeReplayAdapter(fixtures.truncatedStream).stream(TEXT_REQUEST, KEY),
+      );
+      expect(chunks).toMatchObject([
+        { type: 'text_delta', text: 'Hello, ' },
+        { type: 'error', error: { kind: 'transport', provider: name } },
+      ]);
+    });
+
+    it('stream: cancellation after the first delta closes this attempt without a second send', async () => {
+      const controller = new AbortController();
+      const provider = makeReplayAdapter(fixtures.truncatedStream, {
+        pendingUntil: controller.signal,
+      });
+      let attempts = 0;
+      const chain = new FallbackChain([{ provider, model: TEXT_REQUEST.model, maxAttempts: 2 }], {
+        keyFor: () => KEY,
+        sleep: () => Promise.resolve(),
+        onAttempt: () => {
+          attempts++;
+        },
+      });
+      const chunks: StreamChunk[] = [];
+      for await (const chunk of chain.stream({ ...TEXT_REQUEST, signal: controller.signal })) {
+        chunks.push(chunk);
+        if (chunk.type === 'text_delta') controller.abort();
+      }
+      expect(chunks).toMatchObject([
+        { type: 'text_delta' },
+        { type: 'error', error: { kind: 'cancelled' } },
+      ]);
+      expect(attempts).toBe(1);
+    });
+
+    it('errors: a provider cannot reflect a planted key in a classified error', async () => {
+      const planted = 'sk-' + 'offline'.repeat(6);
+      const body = fixtures.rateLimit.body.replace('"message":"', '"message":"' + planted + ' ');
+      expect(body).toContain(planted);
+      const provider = makeReplayAdapter({ ...fixtures.rateLimit, body });
+      const failure: unknown = await provider
+        .generate(TEXT_REQUEST, planted)
+        .catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(LlmProviderError);
+      expect(JSON.stringify(failure)).not.toContain(planted);
+      expect(String(failure)).not.toContain(planted);
+    });
+
     it('errors: a 429 surfaces a classified, retryable LlmError (generate rejects)', async () => {
-      const adapter = makeReplayAdapter(fixtures.rateLimit);
+      const adapter = makeReplayAdapter({ ...fixtures.rateLimit, retryAfter: '120' });
       let caught: unknown;
       try {
         await adapter.generate(TEXT_REQUEST, KEY);
@@ -277,6 +344,8 @@ export function defineConformanceSuite(
       expect(caught).toBeInstanceOf(LlmProviderError);
       if (caught instanceof LlmProviderError) {
         expect(caught.llmError.kind).toBe('rate_limit');
+        // Gemini's transport-level fixture does not provide HTTP headers.
+        if (name !== 'gemini') expect(caught.llmError.retryAfterMs).toBe(60_000);
         expect(caught.llmError.retryable).toBe(true);
         expect(caught.llmError.provider).toBe(name);
       }

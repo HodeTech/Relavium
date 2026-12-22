@@ -93,6 +93,7 @@ import {
   encodeMediaJobId,
   isAbortSignal,
   isRecord,
+  schemaRecord,
   redactKey,
   toModelListing,
   readRetryAfter,
@@ -916,15 +917,14 @@ export function profiledChatMessages(
     : [serialize({ role: systemRole, content: request.system }), ...messages];
 }
 
-function toOpenAiTool(toolDef: ToolDef): OpenAI.ChatCompletionTool {
+function toOpenAiTool(toolDef: ToolDef, provider: ProviderId): OpenAI.ChatCompletionTool {
   const wire = toWire(toolDef, 'openai');
   if (!('function' in wire)) {
     throw new Error('unreachable: the OpenAI wire shape always carries a function');
   }
   const fn: OpenAI.ChatCompletionFunctionTool['function'] = {
     name: wire.function.name,
-    // The canonical JSON-Schema is a valid OpenAI function-parameters object; bridge at the boundary.
-    parameters: wire.function.parameters as Record<string, unknown>,
+    parameters: schemaRecord(wire.function.parameters, provider),
   };
   if (wire.function.description !== undefined) {
     fn.description = wire.function.description;
@@ -993,7 +993,7 @@ function buildCommonBody(
     messages,
   };
   if (req.tools !== undefined) {
-    body.tools = req.tools.map(toOpenAiTool);
+    body.tools = req.tools.map((tool) => toOpenAiTool(tool, provider));
   }
   if (req.toolChoice !== undefined) {
     body.tool_choice = toOpenAiToolChoice(req.toolChoice);
@@ -1152,7 +1152,7 @@ function toOpenAiResponseFormat(
     type: 'json_schema',
     json_schema: {
       name: toJsonSchemaName(responseFormat.name),
-      schema: responseFormat.schema as Record<string, unknown>,
+      schema: schemaRecord(responseFormat.schema, provider),
       strict: responseFormat.strict ?? true,
     },
   };
@@ -1447,6 +1447,19 @@ async function* streamChunks(
         applicable = { ...applicable, outputAudio: true };
         usage = requireMediaUsage(usage, applicable);
       }
+      // A usage or media footer still supplies billing evidence. Never emit its
+      // contents or let a second finish change whether a tool would execute.
+      if (state.sawTerminal) {
+        if (chunk.choices.some((choice) => choice.finish_reason != null || choice.delta.refusal))
+          throw new LlmProviderError(
+            makeLlmError({
+              provider,
+              kind: 'protocol',
+              message: 'The provider sent a second final response.',
+            }),
+          );
+        continue;
+      }
       for (const out of foldChatChunk(chunk, state)) {
         yield out;
       }
@@ -1477,11 +1490,19 @@ async function* streamChunks(
     };
     return;
   }
+  const finalUsage = interruptedUsage(usage, authoritativeUsage);
+  try {
+    work?.finishSuccess(provider, finalUsage);
+  } catch (error) {
+    if (!(error instanceof LlmProviderError)) throw error;
+    yield { type: 'error', error: error.llmError };
+    return;
+  }
   yield {
     type: 'stop',
     ...evidence,
     stopReason: state.stopReason,
-    usage: interruptedUsage(usage, authoritativeUsage),
+    usage: finalUsage,
   };
 }
 
@@ -1832,7 +1853,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
             options,
           );
         } finally {
-          work.retire();
+          work.retireAfterOutcome();
         }
       });
     },

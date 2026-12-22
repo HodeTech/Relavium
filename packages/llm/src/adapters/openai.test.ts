@@ -2582,6 +2582,67 @@ describe('OpenAI-compatible adapter — truncation + refusal normalization', () 
     messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'hi' }] }],
   };
 
+  it.each([dchunk({}, 'stop'), dchunk({ refusal: 'late' }), dchunk({}, 'tool_calls')])(
+    'refuses a choice after a terminal tool call (%#)',
+    async (late) => {
+      const adapter = createOpenAiAdapter({
+        fetch: () =>
+          Promise.resolve(
+            sse([
+              dchunk(
+                {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call_1',
+                      type: 'function',
+                      function: { name: 'echo', arguments: '{}' },
+                    },
+                  ],
+                },
+                'tool_calls',
+              ),
+              late,
+            ]),
+          ),
+      });
+      const chunks = await collect(adapter.stream(REQ, 'fixture'));
+      expect(chunks.filter((chunk) => chunk.type === 'tool_call_end')).toHaveLength(1);
+      expect(chunks.some((chunk) => chunk.type === 'text_delta' || chunk.type === 'stop')).toBe(
+        false,
+      );
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'error',
+        error: { kind: 'protocol', retryable: false },
+      });
+    },
+  );
+
+  it('ignores content after the final choice while accepting a usage footer', async () => {
+    const adapter = createOpenAiAdapter({
+      fetch: () =>
+        Promise.resolve(
+          sse([
+            dchunk({ content: 'hello' }, 'stop'),
+            dchunk({ content: 'late' }),
+            {
+              choices: [],
+              usage: {
+                prompt_tokens: 5,
+                completion_tokens: 1,
+                prompt_tokens_details: { cached_tokens: 0 },
+              },
+            },
+          ]),
+        ),
+    });
+    const chunks = await collect(adapter.stream(REQ, 'fixture'));
+    expect(chunks).toMatchObject([
+      { type: 'text_delta', text: 'hello' },
+      { type: 'stop', stopReason: 'stop', usage: { kind: 'complete' } },
+    ]);
+  });
+
   it('emits a transport error (not a clean stop) when a stream ends without finish_reason', async () => {
     const adapter = createOpenAiAdapter({
       fetch: () => Promise.resolve(sse([dchunk({ content: 'partial' }, null)])),

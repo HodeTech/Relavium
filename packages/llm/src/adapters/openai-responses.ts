@@ -1153,12 +1153,13 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
           const result = resultFromWire(wire, req, binding, pending.remember);
           if ('failure' in result) throw result.failure;
           assertResultClean(result, output);
+          work.finishSuccess(binding.id, result.usage);
           if (result.stopReason !== 'content_filter') pending.publish(result);
           return { ...result, ...requestEvidenceFields(req, cap) };
         } catch (error) {
           throw failedCall(binding.id, error, work, usage);
         } finally {
-          work.retire();
+          work.retireAfterOutcome();
         }
       },
       stream(request, _key, invocation) {
@@ -1326,6 +1327,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
             if (textChunks.length === 0 && text.length > 0) yield { type: 'text_delta', text };
             const tail = output.finish('text');
             if (tail !== '') yield { type: 'text_delta', text: tail };
+            active.finishSuccess(binding.id, terminal.usage);
             if (terminal.stopReason !== 'content_filter') pending.publish(terminal);
             if (terminal.stopReason === 'tool_use')
               requestInteraction(request)?.recordLayout(terminal.content);
@@ -1342,7 +1344,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
               ).llmError,
             };
           } finally {
-            work?.retire();
+            work?.retireAfterOutcome();
           }
         });
       },

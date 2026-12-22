@@ -9,13 +9,13 @@ import { defineConformanceSuite, type MakeReplayAdapter } from './spec.js';
 // Wire the Anthropic adapter to replay recorded response(s) — note: no vendor SDK is imported here;
 // the adapter takes a `fetch` override, so the SDK stays inside src/adapters/* (the seam fence).
 // `replayFor` serves one body (one-shot scenarios) or a sequence (the multi-turn tool loop).
-const makeReplayAdapter: MakeReplayAdapter = (recorded) =>
-  createAnthropicAdapter({ fetch: replayFor(recorded) });
+const makeReplayAdapter: MakeReplayAdapter = (recorded, options) =>
+  createAnthropicAdapter({ fetch: replayFor(recorded, options) });
 
 defineConformanceSuite('anthropic', makeReplayAdapter, ANTHROPIC_FIXTURES);
 
 // Live nightly — runs only when ANTHROPIC_API_KEY is set; skipped in PR mode (testing.md). The
-// nightly job records fresh fixtures and asserts the same canonical invariants against real endpoints.
+// live smoke checks one response and does not record a cassette.
 const liveKey = process.env['ANTHROPIC_API_KEY'] ?? '';
 describe('anthropic — conformance (live, nightly)', () => {
   it.skipIf(liveKey === '')('generate hits the real API and returns canonical text', async () => {

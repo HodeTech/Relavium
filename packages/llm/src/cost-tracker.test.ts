@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { CostTracker, cost, mediaCost, priceModel } from './cost-tracker.js';
-import { UnknownModelError } from './errors.js';
+import { estimateResolvedNextCost } from './budget-estimator.js';
+import { InvalidTokenEstimateError, UnknownModelError } from './errors.js';
 import { catalogPricing, pricedModelIds } from './catalog/pricing.js';
 import type { ModelPricing } from './pricing.js';
 import type { MediaUnitsEntry } from './types.js';
@@ -474,5 +475,48 @@ describe('mediaCost — a hostile rate cannot buy cap headroom (`CR-55` review)'
     const out = mediaCost({ ...PRICED_MEDIA, mediaOutputRates: { image: 0 } }, units);
     expect(out.microcents).toBe(0);
     expect(out.unpricedModalities).toEqual([]); // the distinction ADR-0089 §4 turns on
+  });
+});
+
+describe('exact token accounting', () => {
+  const rate = 100_000_001;
+  const overlay = new Map([
+    [
+      'm',
+      {
+        ...PRICED_MEDIA,
+        inputPerMtokMicrocents: rate,
+        outputPerMtokMicrocents: rate,
+        cachedInputPerMtokMicrocents: rate,
+        cacheWritePerMtokMicrocents: rate,
+      },
+    ],
+  ]);
+  const tokens = 120_499_999;
+  // 120499999 * 100000001 = 12050000020.499999 million. A double product rounds up.
+  const charge = 12_050_000_020;
+
+  it('uses the same integer rounding for preflight and every realized token class', () => {
+    const usage = {
+      inputTokens: tokens,
+      outputTokens: tokens,
+      cacheReadTokens: tokens,
+      cacheWriteTokens: tokens,
+    };
+    expect(estimateResolvedNextCost('m', tokens, tokens, overlay)).toBe(charge * 2);
+    expect(cost('m', usage, overlay).microcents).toBe(charge * 4);
+    expect(cost('m', usage, overlay, true).microcents).toBe(charge * 4);
+  });
+
+  it('refuses an unrepresentable attempt or cumulative sum before mutating the tracker', () => {
+    const tracker = new CostTracker(overlay);
+    const usage = { inputTokens: 1, outputTokens: 0 };
+    expect(() => tracker.record('m', { ...usage, inputTokens: Number.MAX_SAFE_INTEGER })).toThrow(
+      InvalidTokenEstimateError,
+    );
+    expect(tracker.cumulativeCostMicrocents).toBe(0);
+    tracker.recordScopedUsd('m', usage, Number.MAX_SAFE_INTEGER);
+    expect(() => tracker.record('m', usage)).toThrow(InvalidTokenEstimateError);
+    expect(tracker.cumulativeCostMicrocents).toBe(Number.MAX_SAFE_INTEGER);
   });
 });

@@ -15,7 +15,7 @@ export type {
 
 import {
   priceModel,
-  roundedCacheTokenCharge,
+  roundedTokenCharge,
   worstCaseRateBasis,
   worstCaseRates,
   type MediaCost,
@@ -23,8 +23,6 @@ import {
 } from './cost-tracker.js';
 import { InvalidTokenEstimateError } from './errors.js';
 import { cappedMaxTokens, type EndpointKind } from './output-cap.js';
-
-const TOKENS_PER_MTOK = 1_000_000;
 
 /**
  * Compatibility output-only pricing for canonical authored caps (ADR-0071).
@@ -48,7 +46,7 @@ export function estimateMaxNextCost(
   // The HIGHEST tier the model has (ADR-0071 §11). The engine does not tokenize the prompt locally, so it cannot
   // know which side of a 200k/272k threshold this turn will land on — and on a SAFETY control, guessing the cheap
   // side is the guess that lets money escape.
-  return Math.round((capped * worstCaseRates(p).output) / TOKENS_PER_MTOK);
+  return roundedTokenCharge(capped, worstCaseRates(p).output);
 }
 
 function assertEstimate(value: number): void {
@@ -100,11 +98,11 @@ export function estimateResolvedRequestCost(
   }
   const media: MediaEstimateBasis[] = [];
   const gaps = new Set<MediaBilledModality>();
-  const inputCharge = cacheWritePossible
-    ? roundedCacheTokenCharge(Math.ceil(inputTokensEstimate), inputRate)
-    : Math.round((inputTokensEstimate * inputRate) / TOKENS_PER_MTOK);
-  let amount =
-    inputCharge + Math.round((outputTokensReservation * selected.rates.output) / TOKENS_PER_MTOK);
+  const inputCharge = roundedTokenCharge(
+    cacheWritePossible ? Math.ceil(inputTokensEstimate) : inputTokensEstimate,
+    inputRate,
+  );
+  let amount = inputCharge + roundedTokenCharge(outputTokensReservation, selected.rates.output);
   // Realized usage rounds the net, read and write classes separately. Their sum can be
   // one microcent above rounding the same prompt once, even at the maximum input rate.
   if (cacheWritePossible && inputTokensEstimate >= 2 && inputRate > 0) amount += 1;

@@ -1035,6 +1035,16 @@ describe('Gemini adapter — generate / stream via injected transport', () => {
     }
   });
 
+  it('rejects a duplicate finish without publishing its text', async () => {
+    const adapter = createGeminiAdapter({
+      transport: fakeTransport(textResponse, [textResponse, textResponse]),
+    });
+    expect(await collect(adapter.stream(REQ, 'k'))).toMatchObject([
+      { type: 'text_delta', text: 'Hello' },
+      { type: 'error', error: { kind: 'protocol' } },
+    ]);
+  });
+
   it('stream folds text + a tool call (start/delta/end) then a terminal stop', async () => {
     const toolChunk: GeminiResponse = {
       candidates: [

@@ -1266,6 +1266,30 @@ describe('AnthropicAdapter — stream edge cases', () => {
     }
   });
 
+  it.each([
+    { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 99 } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'late' } },
+  ])('refuses a late message after a terminal delta (%#)', async (late) => {
+    const body =
+      ev('message_start', {
+        type: 'message_start',
+        message: { usage: { input_tokens: 10, output_tokens: 1 } },
+      }) +
+      ev('message_delta', {
+        type: 'message_delta',
+        delta: { stop_reason: 'tool_use' },
+        usage: { output_tokens: 3 },
+      }) +
+      ev(late.type, late) +
+      '\n';
+    const adapter = createAnthropicAdapter({ fetch: () => Promise.resolve(sse(body)) });
+    const chunks = await collect(adapter.stream(REQ, 'fixture'));
+    expect(chunks).toMatchObject([
+      { type: 'error', error: { kind: 'protocol', retryable: false } },
+    ]);
+    expect(JSON.stringify(chunks)).not.toContain('99');
+  });
+
   it('emits a transport error (not a clean stop) when the stream ends before message_delta', async () => {
     // A stream cut after some content but before the terminal message_delta — must surface as an
     // error, never a successful stop that hides the truncation.
@@ -1664,3 +1688,19 @@ it.each([
     expect(fetch).toHaveBeenCalledTimes(cancel ? 0 : 1);
   },
 );
+
+it('refuses an incompatible tool schema locally before opening the transport', async () => {
+  const fetch = vi.fn(() => Promise.reject(new Error('unexpected transport')));
+  const provider = createAnthropicAdapter({ fetch });
+  await expect(
+    provider.generate(
+      {
+        model: 'claude-haiku-4-5',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'test' }] }],
+        tools: [{ name: 'echo', parameters: { type: 'array' } }],
+      },
+      'fixture',
+    ),
+  ).rejects.toMatchObject({ llmError: { kind: 'bad_request' } });
+  expect(fetch).not.toHaveBeenCalled();
+});

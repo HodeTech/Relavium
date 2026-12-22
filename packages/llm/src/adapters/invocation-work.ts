@@ -1,7 +1,9 @@
+import { LlmProviderError, makeLlmError } from '../llm-error.js';
 import { waitForDispatch } from '../dispatch-hold.js';
 import type { AbortSignalLike } from '@relavium/shared';
 import type {
   LlmInvocationOptions,
+  ProviderId,
   LlmProvider,
   MediaGenRequest,
   MediaGenResult,
@@ -331,6 +333,34 @@ export class ProviderInvocationWork {
   /** An admitted SDK iterator keeps its pending reads and actual return independently owed. */
   ownIterator<T>(source: AsyncIterable<T>): AsyncIterable<T> {
     return new ProviderIteratorWork(this, source);
+  }
+
+  /** A cleanup-only failure is observable, non-retryable and retains billed usage.
+   * Never pass a caller's opaque exception to the provider classifier. */
+  finishSuccess(provider: ProviderId, usage: UsageEvidence): void {
+    try {
+      this.retire();
+    } catch {
+      throw new LlmProviderError({
+        ...makeLlmError({
+          provider,
+          kind: 'unknown',
+          message: 'The provider attempt cleanup could not be completed.',
+        }),
+        usage,
+      });
+    }
+  }
+
+  /** After a classified failure or stream terminal, a caller's detach
+   * exception cannot replace that outcome. retire still seals, aborts and
+   * acknowledges joined work in its finally blocks. */
+  retireAfterOutcome(): void {
+    try {
+      this.retire();
+    } catch {
+      // Foreign detach faults have no authority to reclassify a completed attempt.
+    }
   }
 
   retire(): void {

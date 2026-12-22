@@ -523,7 +523,7 @@ interface LlmError {
   retryable: boolean;        // the classification the fallback runner acts on
   code?: string;             // provider/transport code, normalized where possible (e.g. 'rate_limit', 'overloaded')
   status?: number;           // upstream HTTP status when there was one (429, 5xx, 401, 400, …)
-  retryAfterMs?: number;     // normalized provider delay, a nonnegative integer in milliseconds
+  retryAfterMs?: number;     // normalized provider delay, an integer from 0 through 60,000 ms
   provider: LlmProvider['id']; // which adapter produced it
   message: string;           // human-readable, already redacted of any secret material
   cause?: unknown;           // original error, for debugging/escape hatch only — never re-thrown across the seam
@@ -2001,17 +2001,19 @@ measured by the harness. A row with both counts at zero is not evidence that cac
 **Prerequisite, and a blocker for the unit: no adapter sends any cache control before the write class can be priced.**
 
 1. `CatalogPriceTier` includes `cacheWritePerMtokMicrocents`, and `ratesFor` uses the selected tier to bill
-   cache writes. The models snapshot and its money fingerprint carry the tier rates through the existing money
+   cache writes. The models snapshot and its money fingerprint carry the tier rates and `maxOutputTokens` through the existing money
    guard ([ADR-0071](../../decisions/0071-models-dev-as-the-model-metadata-source.md)).
+   Only a `context` tier can supply a context-token threshold. An unknown
+   axis excludes the model from the imported catalog.
 2. `cost()` bills `cacheWriteTokens` at `cacheWritePerMtokMicrocents ?? 0`, so a model whose catalog row states no write
    rate would bill its cache writes at zero. Cache control is therefore lowered only for a model whose row states a
    write rate (and, where it has tiers, a tier rate). Otherwise the request goes out without it, whatever `cache` says
    *(OD-C2: the smallest rule that keeps a money path from billing a written token at zero)*.
    The cache-aware reservation allows one additional microcent for independent net, read and write rounding
    when the estimated input can split into multiple charged classes. The reported rate basis is unchanged.
-   Eligible cache rates are whole microcents. While the admitted hint is active, the estimator and
-   settlement use exact integer products when multiplication exceeds the safe-integer range.
-   Cache-disabled attempts preserve the prior arithmetic in both paths.
+   For whole token counts and rates, estimates and settlement use exact integer
+   products when multiplication exceeds the safe-integer range, with or without
+   a cache hint. Round each token class half up to a whole microcent.
 3. A one-hour write is priced differently from a five-minute write, and the seam keeps one write class. Until the catalog
    carries a rate that prices a one-hour write, the engine never sends `ttl: '1h'`; the operator setting then resolves to
    `'5m'` and the host says so *(OD-C1; wording is the unit's)*.

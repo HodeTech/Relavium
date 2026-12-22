@@ -1079,6 +1079,15 @@ function foldGeminiResponse(response: GeminiResponse, state: GeminiStreamState):
   }
   const candidates = response.candidates;
   const candidate = candidates?.[0];
+  const alreadyFinished = state.sawTerminal;
+  if (alreadyFinished && candidate?.finishReason !== undefined)
+    throw new LlmProviderError(
+      makeLlmError({
+        provider: PROVIDER,
+        kind: 'protocol',
+        message: 'The provider sent a candidate after the final response.',
+      }),
+    );
   const finishReason = candidate?.finishReason;
   if (finishReason !== undefined) {
     state.finishReason = finishReason;
@@ -1094,6 +1103,7 @@ function foldGeminiResponse(response: GeminiResponse, state: GeminiStreamState):
     state.applicability = { ...state.applicability, unreportedMedia: true };
     state.usage = requireMediaUsage(state.usage, state.applicability);
   }
+  if (alreadyFinished) return out;
   for (const part of candidate?.content?.parts ?? []) {
     out.push(...foldGeminiPart(part, state));
   }

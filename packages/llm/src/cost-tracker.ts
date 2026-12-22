@@ -272,18 +272,15 @@ export function cost(
   modelId: string,
   usage: Usage,
   overlay?: PricingOverlay,
-  cacheWritePossible = false,
+  _cacheWritePossible = false,
 ): MediaCost {
-  return costSnapshot(
-    modelId,
-    snapshotAccountableUsage(modelId, usage),
-    overlay,
-    cacheWritePossible,
-  );
+  // Kept for caller compatibility. The receipt, not the request, determines the priced buckets.
+  void _cacheWritePossible;
+  return costSnapshot(modelId, snapshotAccountableUsage(modelId, usage), overlay);
 }
 
-/** Eligible cache rates are whole microcents. Keep their half-up rounding exact at large values. */
-export function roundedCacheTokenCharge(tokens: number, rate: number): number {
+/** Keep half-up rounding exact when a whole token count times a whole rate exceeds 53 bits. */
+export function roundedTokenCharge(tokens: number, rate: number): number {
   const scaled = tokens * rate;
   if (Number.isSafeInteger(scaled) || !Number.isInteger(tokens) || !Number.isSafeInteger(rate)) {
     return Math.round(scaled / TOKENS_PER_MTOK);
@@ -296,7 +293,6 @@ function costSnapshot(
   modelId: string,
   usage: Usage,
   overlay: PricingOverlay | undefined,
-  cacheWritePossible: boolean,
 ): MediaCost {
   const p = priceModel(modelId, overlay);
   const cacheReadTokens = usage.cacheReadTokens ?? 0;
@@ -304,21 +300,18 @@ function costSnapshot(
   // The tier the prompt ACTUALLY landed in (ADR-0071 §11) — the whole input side, cached or not, is context the
   // model had to hold. A flat-priced model (and every user-stated price) resolves to its one set of rates.
   const rates = ratesFor(p, usage.inputTokens + cacheReadTokens + cacheWriteTokens);
-  const perClass = (tokens: number, ratePerMtok: number): number =>
-    Math.round((tokens * ratePerMtok) / TOKENS_PER_MTOK);
-  const promptCharge = cacheWritePossible ? roundedCacheTokenCharge : perClass;
   // Media is a DISJOINT addend (1.AF/D17, ADR-0044 §3) — priced per image / audio-second / video-second,
   // never mixed into the token cost path, so the cumulative figure folds realized media spend.
   const media = mediaCost(p, usage.mediaUnits);
-  return {
-    microcents:
-      promptCharge(usage.inputTokens, rates.input) +
-      perClass(usage.outputTokens, rates.output) +
-      promptCharge(cacheReadTokens, rates.cachedInput) +
-      promptCharge(cacheWriteTokens, rates.cacheWrite) +
-      media.microcents,
-    unpricedModalities: media.unpricedModalities,
-  };
+  const microcents =
+    roundedTokenCharge(usage.inputTokens, rates.input) +
+    roundedTokenCharge(usage.outputTokens, rates.output) +
+    roundedTokenCharge(cacheReadTokens, rates.cachedInput) +
+    roundedTokenCharge(cacheWriteTokens, rates.cacheWrite) +
+    media.microcents;
+  if (!Number.isSafeInteger(microcents) || microcents < 0)
+    throw new InvalidTokenEstimateError('unrepresentable_cost');
+  return { microcents, unpricedModalities: media.unpricedModalities };
 }
 
 /** The canonical billed unit per modality: `image` is per-COUNT, `audio`/`video` per-SECOND. */
@@ -424,19 +417,14 @@ export class CostTracker {
    * defence, but a tracker is also handed to custom hosts and callers, so the invariant is asserted here too,
    * where the arithmetic actually happens. Fail loud: a bad number is a defect, never something to round away.
    */
-  record(modelId: string, usage: Usage, cacheWritePossible = false): CostUpdate {
+  record(modelId: string, usage: Usage, _cacheWritePossible = false): CostUpdate {
+    void _cacheWritePossible;
     const snapshot = snapshotAccountableUsage(modelId, usage);
-    const priced = costSnapshot(modelId, snapshot, this.#overlay, cacheWritePossible);
+    const priced = costSnapshot(modelId, snapshot, this.#overlay);
     return this.#commitCost(snapshot, priced.microcents, priced.unpricedModalities);
   }
 
   recordScopedUsd(modelId: string, usage: Usage, microcents: number): CostUpdate {
-    if (
-      !Number.isSafeInteger(microcents) ||
-      microcents < 0 ||
-      !Number.isSafeInteger(this.#cumulativeMicrocents + microcents)
-    )
-      throw new InvalidTokenEstimateError('unrepresentable_cost');
     return this.#commitCost(snapshotAccountableUsage(modelId, usage), microcents, []);
   }
 
@@ -448,6 +436,12 @@ export class CostTracker {
     // The PRICED part is what folds into the running total. An unpriced modality adds nothing here on purpose:
     // fabricating a figure for it would put an invented number inside the cap, which is worse than a known gap.
     // The gap rides out on `unpricedModalities` so the caller can mark the egress unpriced (ADR-0089 §4).
+    if (
+      !Number.isSafeInteger(microcents) ||
+      microcents < 0 ||
+      !Number.isSafeInteger(this.#cumulativeMicrocents + microcents)
+    )
+      throw new InvalidTokenEstimateError('unrepresentable_cost');
     this.#cumulativeMicrocents += microcents;
     return {
       inputTokens: snapshot.inputTokens,

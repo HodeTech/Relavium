@@ -9,8 +9,8 @@ import { defineConformanceSuite, type MakeReplayAdapter } from './spec.js';
 // Wire the OpenAI adapter to replay recorded response(s) — no vendor SDK is imported here; the adapter
 // takes a `fetch` override, so the SDK stays inside src/adapters/* (the seam fence). `replayFor` serves
 // one body (one-shot scenarios) or a sequence (the multi-turn tool loop).
-const makeReplayAdapter: MakeReplayAdapter = (recorded) =>
-  createOpenAiAdapter({ providerId: 'openai', fetch: replayFor(recorded) });
+const makeReplayAdapter: MakeReplayAdapter = (recorded, options) =>
+  createOpenAiAdapter({ providerId: 'openai', fetch: replayFor(recorded, options) });
 
 defineConformanceSuite('openai', makeReplayAdapter, OPENAI_FIXTURES);
 
