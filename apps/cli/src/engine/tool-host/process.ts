@@ -339,26 +339,23 @@ export function createNodeProcessCapability(
       const cwd = await jailCwd(config.workspaceDir, opts.cwd);
       const workspace = await realpath(config.workspaceDir);
       const route = routeFor([command, ...args]);
-      const unavailable = (
-        reason: string,
-        offlineIssue?: 'withdrawn' | 'uncertain' | 'unavailable' | 'scope',
-      ): PreparedCommand => ({
+      type OfflineIssue = 'withdrawn' | 'uncertain' | 'unavailable' | 'scope';
+      const isolationFacts = (offlineIssue?: OfflineIssue) => {
+        if (route === 'standard') return {};
+        const inspection = route === 'blocked' ? {} : { inspection: true as const };
+        return {
+          isolation: {
+            route: 'blocked' as const,
+            ...(offlineIssue ? { offlineIssue } : inspection),
+          },
+        };
+      };
+      const unavailable = (reason: string, offlineIssue?: OfflineIssue): PreparedCommand => ({
         facts: Object.freeze({
           cwd,
           executableTrusted: false,
           operands: 'unknown',
-          ...(route !== 'standard'
-            ? {
-                isolation: {
-                  route: 'blocked' as const,
-                  ...(offlineIssue
-                    ? { offlineIssue }
-                    : route === 'blocked'
-                      ? {}
-                      : { inspection: true as const }),
-                },
-              }
-            : {}),
+          ...isolationFacts(offlineIssue),
         }),
         dispatch: (signal) => {
           throwIfAborted(signal);
@@ -508,12 +505,13 @@ export function createNodeProcessCapability(
               )
               .digest('hex')
           : undefined;
+      const commandIsolation = (): Pick<PreparedCommandFacts, 'isolation' | 'localCandidate'> => {
+        if (projectRuntime !== undefined) return { isolation: { route: 'node' as const } };
+        if (route === 'standard') return { localCandidate: true as const };
+        return { isolation: { route, ...(binding ? { binding } : {}) } };
+      };
       const facts = Object.freeze<PreparedCommandFacts>({
-        ...(projectRuntime !== undefined
-          ? { isolation: { route: 'node' as const } }
-          : route === 'standard'
-            ? { localCandidate: true }
-            : { isolation: { route, ...(binding ? { binding } : {}) } }),
+        ...commandIsolation(),
         cwd,
         executableTrusted: projectRuntime !== undefined || trustedRoots !== undefined,
         operands: admitted ? 'admitted' : 'protected',

@@ -394,16 +394,10 @@ export function createNodeFsEnvironment(input: NodeFsCapabilityConfig): {
   };
   projectInventories.set(capability, (select, signal, observeDirectory) =>
     guarded(async () =>
-      discover(
-        owned(),
-        '.',
-        { glob: '**/*' },
-        undefined,
-        signal,
-        await inventory('.', signal),
+      discover(owned(), '.', { glob: '**/*' }, undefined, signal, await inventory('.', signal), {
         select,
         observeDirectory,
-      ),
+      }),
     ),
   );
   evidenceAccess.set(capability, (scope, path, digest, start, end) => {
@@ -1266,15 +1260,13 @@ function sensitiveFileName(
 ): boolean {
   if (base === 'hosts.yml' && GITHUB_CLI_DIRECTORIES.has(parent ?? '')) return true;
   if (base === '.env' || base.startsWith('.env.')) return true;
-  if (base === 'config.json' && folded.indexOf('.docker') >= 0 && folded.indexOf('.docker') < end)
-    return true;
+  if (base === 'config.json' && folded.slice(0, end).includes('.docker')) return true;
   if (
     (base === 'config' || base === 'config.worktree') &&
     folded.some((segment, index) => index < end && (segment === '.git' || segment.endsWith('.git')))
   )
     return true;
-  if (base === 'credentials' && folded.indexOf('git') >= 0 && folded.indexOf('git') < end)
-    return true;
+  if (base === 'credentials' && folded.slice(0, end).includes('git')) return true;
   return SENSITIVE_READ_BASENAMES.has(base);
 }
 
@@ -2392,39 +2384,45 @@ async function prepareWrite(
     request.kind === 'edit' ? 'edit_file' : 'write_file',
   );
   if (parentReal === undefined) {
-    if (
-      managed !== undefined ||
-      request.kind !== 'write' ||
-      !ancestor.isDirectory() ||
-      predicted.count === 0
-    )
-      throw new FsCapabilityError('The target directory is unavailable.');
-    // Native preparation uses a temporary name in the ancestor. Check
-    // the actual destination before offering or creating a missing parent.
-    assertStructuralPath(lexical);
-    assertStructuralPath(intendedTarget);
+    const verifyStructuralRequest = () => {
+      if (
+        managed !== undefined ||
+        request.kind !== 'write' ||
+        !ancestor.isDirectory() ||
+        predicted.count === 0
+      )
+        throw new FsCapabilityError('The target directory is unavailable.');
+      // Native preparation uses a temporary name in the ancestor. Check
+      // the actual destination before offering or creating a missing parent.
+      assertStructuralPath(lexical);
+      assertStructuralPath(intendedTarget);
+    };
+    verifyStructuralRequest();
     // This is only an early refusal. The native operation rechecks at use.
     // Only check proposed names. Existing paths have already been resolved
     // by the host. Reject impossible leaves before creating any parent.
     // POSIX pathname limits include the final NUL. Check the canonical
     // destination too, as resolving a short alias can lengthen the path.
-    const pathLimit = process.platform === 'darwin' ? 1024 : 4096;
-    if (
-      process.platform !== 'win32' &&
-      [lexical, intendedTarget].some((value) => Buffer.byteLength(value, 'utf8') >= pathLimit)
-    )
-      throw new HostDeniedError('The target path is too long.');
-    for (const component of [...predicted.missing, intendedTarget]) {
-      const name = basename(component);
-      const length = process.platform === 'linux' ? Buffer.byteLength(name, 'utf8') : name.length;
+    const verifyProposedPaths = () => {
+      const pathLimit = process.platform === 'darwin' ? 1024 : 4096;
       if (
-        process.platform === 'win32' &&
-        (/(?:[<>"|?*]|[. ]$)/u.test(name) ||
-          Array.from(name).some((character) => character.charCodeAt(0) < 32))
+        process.platform !== 'win32' &&
+        [lexical, intendedTarget].some((value) => Buffer.byteLength(value, 'utf8') >= pathLimit)
       )
-        throw new HostDeniedError('The target name is unsupported.');
-      if (length > 255) throw new HostDeniedError('The target name is too long.');
-    }
+        throw new HostDeniedError('The target path is too long.');
+      for (const component of [...predicted.missing, intendedTarget]) {
+        const name = basename(component);
+        const length = process.platform === 'linux' ? Buffer.byteLength(name, 'utf8') : name.length;
+        if (
+          process.platform === 'win32' &&
+          (/(?:[<>"|?*]|[. ]$)/u.test(name) ||
+            Array.from(name).some((character) => (character.codePointAt(0) ?? 0) < 32))
+        )
+          throw new HostDeniedError('The target name is unsupported.');
+        if (length > 255) throw new HostDeniedError('The target name is too long.');
+      }
+    };
+    verifyProposedPaths();
     try {
       await access(deepest, constants.W_OK | constants.X_OK);
     } catch {
@@ -2605,7 +2603,8 @@ async function prepareWrite(
     }
     return nativePrepared;
   }
-  if (parentReal === undefined) {
+  const requireParentCreation = () => {
+    if (parentReal !== undefined) return;
     if (
       !supportsStructuralChanges(native) ||
       typeof native.makeCheckedDirectory !== 'function' ||
@@ -2613,9 +2612,12 @@ async function prepareWrite(
     )
       throw new HostDeniedError('checked parent creation is unavailable');
     undoIdentity(ancestor);
-  }
+  };
+  requireParentCreation();
   let nativePrepared = await prepareNative();
-  if (parentReal === undefined && request.kind === 'write' && request.createDirs !== true) {
+  const needsParentReview = () =>
+    parentReal === undefined && request.kind === 'write' && request.createDirs !== true;
+  if (needsParentReview()) {
     // Native preparation captured the ancestor without creating anything.
     // Release it first, then confirm that the same admitted plan is missing.
     await releaseFailedPreparation(nativePrepared);
@@ -2796,12 +2798,16 @@ async function prepareWrite(
         assertNotProtectedPath(actual, config.pathPolicy);
         assertFsPolicyPath(config.pathPolicy, lexical, actual);
         const info = await lstat(directory, { bigint: true });
-        if (!info.isDirectory() || info.isSymbolicLink())
-          throw new ToolPreparationError('stale_file');
-        parentIdentity = undoIdentity(info);
-        if (!sameUndoIdentity(witnessed, parentIdentity)) throw nativeWriteAttentionFailure();
+        const verifyDirectoryIdentity = () => {
+          if (!info.isDirectory() || info.isSymbolicLink())
+            throw new ToolPreparationError('stale_file');
+          parentIdentity = undoIdentity(info);
+          if (!sameUndoIdentity(witnessed, parentIdentity)) throw nativeWriteAttentionFailure();
+          if (capture !== undefined && !plannedDirs.includes(actual))
+            throw nativeWriteAttentionFailure();
+        };
+        verifyDirectoryIdentity();
         if (capture !== undefined) {
-          if (!plannedDirs.includes(actual)) throw nativeWriteAttentionFailure();
           createdDirs.push({ path: actual, identity: witnessed });
           await capture.createdDirectory({ path: actual, identity: witnessed });
         }
@@ -3132,6 +3138,10 @@ function assertDiscoveryArguments(
     throw new FsCapabilityError(SEARCH_PATTERN_LINE_BREAK);
 }
 
+interface DiscoveryFilters {
+  readonly select: (name: string) => boolean;
+  readonly observeDirectory: ((path: string) => void) | undefined;
+}
 async function discover(
   config: NodeFsCapabilityConfig,
   path: string,
@@ -3139,8 +3149,7 @@ async function discover(
   search: undefined,
   signal: AbortSignalLike | undefined,
   stage: FsStageInventory,
-  select?: (name: string) => boolean,
-  observeDirectory?: (path: string) => void,
+  filters?: DiscoveryFilters,
 ): Promise<FsFindResult>;
 async function discover(
   config: NodeFsCapabilityConfig,
@@ -3157,10 +3166,10 @@ async function discover(
   search: FsSearchOpts | undefined,
   signal: AbortSignalLike | undefined,
   stage: FsStageInventory,
-  select?: (name: string) => boolean,
-  observeDirectory?: (path: string) => void,
+  filters?: DiscoveryFilters,
 ): Promise<FsFindResult | FsSearchResult> {
   throwIfAborted(signal);
+  const { select, observeDirectory } = filters ?? {};
   const glob = find?.glob ?? search?.glob;
   assertDiscoveryArguments(path, glob, search);
   const inScope = buildScopeChecker(config);
@@ -3207,6 +3216,18 @@ async function discover(
     stats.incomplete = true;
     stats.limit ??= limit;
   };
+  const overWorkLimit = (work: number) => {
+    if (work <= SCAN_SEARCH_WORK) return false;
+    stop('work');
+    return true;
+  };
+
+  function stopOnMatchLimit(lastLine: boolean) {
+    if (matches.length < SCAN_MATCHES) return false;
+    if (lastLine) textFilesSearched++;
+    stop('matches');
+    return true;
+  }
   /**
    * An entry the walk reached and could not read is one counted skip: a vanished entry (`ENOENT`) by that name, anything else (a
    * permission or I/O failure) as unreadable. The caller goes on to the next entry; the verdict is set once, after the walk.
@@ -3632,20 +3653,14 @@ async function discover(
               const line = lines[i] ?? '';
               // The cheapest a line can cost is its own length and the loop's unit. A line that cannot fit even at that
               // price is not folded: the ceiling is a hard limit, so the work it names is not done first (ADR-0142).
-              if (searchWork + line.length + 1 > SCAN_SEARCH_WORK) {
-                stop('work');
-                break;
-              }
+              if (overWorkLimit(searchWork + line.length + 1)) break;
               const folded = insensitive ? await foldWithSpans(line, signal) : undefined;
               const haystack = folded?.text ?? line;
               // Charge the units each line is read in: the fold reads the line once, the matcher reads the haystack once,
               // and one unit covers the loop. Linear in the text, so the budget bounds real work (ADR-0142). The charge is
               // a lower bound of the reads: the ASCII test and the whole-word test read a little more, a constant factor.
               searchWork += (folded === undefined ? 0 : line.length) + haystack.length + 1;
-              if (searchWork > SCAN_SEARCH_WORK) {
-                stop('work');
-                break;
-              }
+              if (overWorkLimit(searchWork)) break;
               const at = firstLiteralStart(
                 line,
                 haystack,
@@ -3660,11 +3675,7 @@ async function discover(
                 line: i + 1,
                 ...searchExcerpt(line, at),
               });
-              if (matches.length >= SCAN_MATCHES) {
-                if (i + 1 === lines.length) textFilesSearched++;
-                stop('matches');
-                break;
-              }
+              if (stopOnMatchLimit(i + 1 === lines.length)) break;
             }
             if (halted) return 'stop';
             textFilesSearched++;

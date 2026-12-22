@@ -279,7 +279,7 @@ function show(text: string) {
         .slice(1, -1)
         .replace(
           /[\u005b\u005d]|[^\x20-\x7e]/g,
-          (unit) => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0'),
+          (unit) => String.raw`\u` + (unit.codePointAt(0) ?? 0).toString(16).padStart(4, '0'),
         );
       if (part.length + encoded.length > 46) flush();
       part += encoded;
@@ -351,10 +351,13 @@ export function proposal(
         if (before === null) output?.(name, true);
         else await original.accepted(name, text, signal);
       } catch (error) {
-        if (!started) refusal = error instanceof Error ? error : refused();
-        message = applied
-          ? 'File applied. Check the project before reviewing other changes.'
-          : 'Write outcome uncertain. Check the file and its folder before retrying.';
+        const describeWriteFailure = () => {
+          if (!started) refusal = error instanceof Error ? error : refused();
+          message = applied
+            ? 'File applied. Check the project before reviewing other changes.'
+            : 'Write outcome uncertain. Check the file and its folder before retrying.';
+        };
+        describeWriteFailure();
       } finally {
         try {
           await write.release();

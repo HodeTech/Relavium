@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import * as distribution from './node-distribution.js';
-import { releaseOffer, withdrawnNodeDigests } from './node-artifact.js';
+import { releaseOffer } from './node-artifact.js';
 
 describe('current-project support (ADR-0265)', () => {
   it.each([
@@ -41,7 +41,7 @@ describe('current-project support (ADR-0265)', () => {
     if (!release) throw new Error('Missing distribution');
     const host = vi.spyOn(distribution, 'hostNodeRelease').mockReturnValue(release);
     const clock = vi.spyOn(Date, 'now');
-    const withdrawn = vi.spyOn(withdrawnNodeDigests, 'has');
+    const withdrawn = vi.spyOn(distribution.withdrawnNodeDigests, 'has');
     try {
       const versions = distribution.currentProjectNodeVersions('darwin', cpu, '24.1.0', '24B88');
       expect(versions).toEqual(['22.24.0']);

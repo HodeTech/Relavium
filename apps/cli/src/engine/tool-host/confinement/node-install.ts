@@ -31,9 +31,9 @@ import {
   nodeRelease,
   privateNodePath,
   releaseOffer,
-  withdrawnNodeDigests,
   type NodeTransfer,
 } from './node-artifact.js';
+import { withdrawnNodeDigests } from './node-distribution.js';
 import {
   checkNodeLocation,
   fileStamp,
@@ -364,11 +364,19 @@ export async function installRuntime(
   project: string,
   offer: NodeDownload,
   signal: AbortSignal,
-  progress: (text: string) => void,
-  eligible: () => boolean,
-  verify: (path: string) => Promise<void>,
-  lifetime: NodeTransfer = {},
-  onPublished?: () => void,
+  {
+    progress,
+    eligible,
+    verify,
+    lifetime = {},
+    onPublished,
+  }: {
+    readonly progress: (text: string) => void;
+    readonly eligible: () => boolean;
+    readonly verify: (path: string) => Promise<void>;
+    readonly lifetime?: NodeTransfer;
+    readonly onPublished?: (() => void) | undefined;
+  },
 ) {
   let published = false;
   const check = () => {
@@ -377,8 +385,7 @@ export async function installRuntime(
     const current = releaseOffer(home, [offer.version]);
     if (
       !eligible() ||
-      !current ||
-      current.path !== offer.path ||
+      current?.path !== offer.path ||
       current.architecture !== offer.architecture ||
       current.url !== offer.url ||
       current.bytes !== offer.bytes ||

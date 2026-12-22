@@ -8,6 +8,9 @@ const license = {
   sha256: 'c738ae413cf561f174e34f6961f8ca458aae2369a73640dda6234c629b98bcc4',
 } as const;
 
+// Retain withdrawn executable digests across record updates, even for manual selection.
+export const withdrawnNodeDigests: ReadonlySet<string> = new Set<string>();
+
 const releases = {
   arm64: {
     version,

@@ -92,7 +92,7 @@ export function offlineProfile(options: OfflineOptions) {
   }
   function binding(argv: readonly string[] = []) {
     const value = current().value;
-    return value.revision + (batch && batch.command === argv.join(' ') ? '/' + batch.id : '');
+    return value.revision + (batch?.command === argv.join(' ') ? '/' + batch.id : '');
   }
   const project = () => ({
     root,
@@ -178,7 +178,7 @@ export function offlineProfile(options: OfflineOptions) {
       transfer: true,
       lines: [
         'Prepare dependencies for ' + command + '?',
-        JSON.stringify(root).replaceAll(' ', '\\u0020'),
+        JSON.stringify(root).replaceAll(' ', String.raw`\u0020`),
         'Relavium sends these names and versions to registry.npmjs.org via HTTPS GET on port 443. No credentials or redirects.',
         'Source - pnpm-lock.yaml. One batch within 5 minutes. Up to 2 MiB per package, 6 MiB total, 45 seconds.',
         'Use once in this chat within 5 minutes of download. Private pnpm install with scripts disabled. The requested command still runs project code. Packages may be unsafe.',
@@ -243,11 +243,10 @@ export function offlineProfile(options: OfflineOptions) {
             'Package preparation stopped',
             quantity(contacted, 'registry request') + ' attempted. No packages retained.',
           );
-          return contacted
-            ? 'Download incomplete. The registry may have received requests. Nothing installed.'
-            : stop.aborted
-              ? 'Download cancelled. No package requests sent.'
-              : 'Download could not start. Check network, project access and review expiry. Nothing installed.';
+          if (contacted)
+            return 'Download incomplete. The registry may have received requests. Nothing installed.';
+          if (stop.aborted) return 'Download cancelled. No package requests sent.';
+          return 'Download could not start. Check network, project access and review expiry. Nothing installed.';
         } finally {
           pendingTransfer = undefined;
         }
@@ -268,17 +267,16 @@ export function offlineProfile(options: OfflineOptions) {
           'Withdraw offline access for this folder?',
           'New launches and pending transfers will stop. Running jobs can finish privately.',
         ],
-        confirm: async (cancel, admit) => {
-          cancel.throwIfAborted();
-          if (closed) throw refused();
-          admit();
-          record.save(seen, { ...seen, enabled: false });
-          queue.clear();
-          forget('Project access withdrawn');
-          return Promise.resolve(
-            'Access withdrawn. Selected commands stop until you review access again.',
-          );
-        },
+        confirm: (cancel, admit) =>
+          new Promise<string>((resolve) => {
+            cancel.throwIfAborted();
+            if (closed) throw refused();
+            admit();
+            record.save(seen, { ...seen, enabled: false });
+            queue.clear();
+            forget('Project access withdrawn');
+            resolve('Access withdrawn. Selected commands stop until you review access again.');
+          }),
       };
     }
     const engine = localEngine(home, root);
@@ -305,9 +303,9 @@ export function offlineProfile(options: OfflineOptions) {
     return {
       lines: [
         'Allow offline tools for this project?',
-        JSON.stringify(root).replaceAll(' ', '\\u0020'),
+        JSON.stringify(root).replaceAll(' ', String.raw`\u0020`),
         'Local Docker Engine - Linux - ' +
-          JSON.stringify(engine.socketPath).replaceAll(' ', '\\u0020'),
+          JSON.stringify(engine.socketPath).replaceAll(' ', String.raw`\u0020`),
         'Image - ' + image,
         'Trust this engine and image only if they contain no credentials. The image supplies tools and dependencies.',
         'Protected and Isolated can run TypeScript, Vitest, pnpm scripts and Turbo here. Auto can run eligible commands without another prompt.',
@@ -406,26 +404,31 @@ export function offlineProfile(options: OfflineOptions) {
         admit,
       });
       if (result.installFailed) throw new OfflineInstallFailed();
-      let count = 0;
-      for (const change of result.changes) {
-        if (!options.interactive || result.exit !== 0 || signal.aborted || queue.size >= 8) break;
-        try {
-          const candidate = proposal(
-            scope,
-            original,
-            change,
-            argv.includes('format'),
-            output,
-            () => check(value),
-            project,
-          );
-          queue.set(String(++serial), candidate);
-          count++;
-        } catch {
-          // Stale, oversized and ineligible results stay private. Report every omission.
-          continue;
+      const queueProposals = () => {
+        let count = 0;
+        for (const change of result.changes) {
+          if (!options.interactive || result.exit !== 0 || signal.aborted || queue.size >= 8) break;
+          try {
+            const candidate = proposal(
+              scope,
+              original,
+              change,
+              argv.includes('format'),
+              output,
+              () => check(value),
+              project,
+            );
+            queue.set(String(++serial), candidate);
+            count++;
+          } catch {
+            // Stale, oversized and ineligible results stay private. Report every omission.
+            continue;
+          }
         }
-      }
+
+        return count;
+      };
+      const count = queueProposals();
       recordEvent(
         argv.join(' ') + ' - exit ' + String(result.exit),
         'Input ' +
@@ -454,31 +457,37 @@ export function offlineProfile(options: OfflineOptions) {
         cleanupMs: Math.ceil(result.cleanupMs),
       };
     } catch (error) {
-      if (error instanceof OfflineUncertain) {
-        uncertain.add(observation);
-        recordEvent(
-          argv.join(' ') + ' - offline job needs attention',
-          error.exit === undefined
-            ? error.stage === 'install-failed'
-              ? 'Private install failed. Command not started.'
-              : error.stage === 'not-sent'
-                ? 'Command not sent.'
-                : 'Exit unknown.'
-            : 'Exit ' + String(error.exit),
-          error.stage === 'retired'
-            ? 'Environment removed.'
-            : 'Check local engine cleanup before retrying.',
-        );
-      } else if (error instanceof OfflineInstallFailed)
-        recordEvent(
-          argv.join(' ') + ' - private install failed',
-          'Environment removed. Command not started.',
-        );
-      else
-        recordEvent(
-          argv.join(' ') + ' - offline command stopped',
-          'Check offline access, input changes and dependencies.',
-        );
+      const recordFailure = () => {
+        if (error instanceof OfflineUncertain) {
+          uncertain.add(observation);
+          const failureStage = () => {
+            if (error.exit === undefined) {
+              if (error.stage === 'install-failed')
+                return 'Private install failed. Command not started.';
+              if (error.stage === 'not-sent') return 'Command not sent.';
+              return 'Exit unknown.';
+            }
+            return 'Exit ' + String(error.exit);
+          };
+          recordEvent(
+            argv.join(' ') + ' - offline job needs attention',
+            failureStage(),
+            error.stage === 'retired'
+              ? 'Environment removed.'
+              : 'Check local engine cleanup before retrying.',
+          );
+        } else if (error instanceof OfflineInstallFailed)
+          recordEvent(
+            argv.join(' ') + ' - private install failed',
+            'Environment removed. Command not started.',
+          );
+        else
+          recordEvent(
+            argv.join(' ') + ' - offline command stopped',
+            'Check offline access, input changes and dependencies.',
+          );
+      };
+      recordFailure();
       throw error;
     } finally {
       cancel?.removeEventListener('abort', abort);
@@ -502,11 +511,12 @@ export function offlineProfile(options: OfflineOptions) {
           'Discard ' + quantity(keys.length, 'pending file') + '?',
           'Only the private proposals will be removed. Project files are unchanged.',
         ],
-        confirm: async (_signal: AbortSignal, admit: () => void) => {
-          admit();
-          for (const key of keys) queue.delete(key);
-          return Promise.resolve('Discarded pending files. No project files changed.');
-        },
+        confirm: (_signal: AbortSignal, admit: () => void) =>
+          new Promise<string>((resolve) => {
+            admit();
+            for (const key of keys) queue.delete(key);
+            resolve('Discarded pending files. No project files changed.');
+          }),
       };
     },
     pending: () =>

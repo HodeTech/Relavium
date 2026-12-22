@@ -547,16 +547,13 @@ export async function validateProviderKey(
     const probe = lifecycle?.work.retainWork(probeFactory) ?? probeFactory();
     const verdict = await Promise.race([probe, timeout, stopped]);
     if (verdict !== cancelled && !verdict.ok) {
-      incident(
-        verdict.reason === 'auth' || verdict.reason === 'permission'
-          ? 'provider_refused'
-          : verdict.reason === 'rate_limit'
-            ? 'provider_limited'
-            : verdict.reason === 'network'
-              ? 'provider_transport'
-              : 'provider_failed',
-        { delivery: 'unknown' },
-      );
+      const providerFailure = () => {
+        if (verdict.reason === 'auth' || verdict.reason === 'permission') return 'provider_refused';
+        if (verdict.reason === 'rate_limit') return 'provider_limited';
+        if (verdict.reason === 'network') return 'provider_transport';
+        return 'provider_failed';
+      };
+      incident(providerFailure(), { delivery: 'unknown' });
     }
     return verdict;
   } finally {

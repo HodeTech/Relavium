@@ -24,7 +24,11 @@ describe.skipIf(process.platform === 'win32')('private install failures stay loc
   const progress = vi.fn();
   const probe = vi.fn(() => Promise.resolve());
   const transfer = () =>
-    installRuntime(home, project, offer, signal.signal, progress, () => true, probe);
+    installRuntime(home, project, offer, signal.signal, {
+      progress,
+      eligible: () => true,
+      verify: probe,
+    });
   const entries = () => readdir(dirname(dirname(offer.path)));
   beforeEach(async () => {
     vi.spyOn(distribution, 'hostNodeRelease').mockReturnValue(
@@ -123,15 +127,11 @@ describe.skipIf(process.platform === 'win32')('private install failures stay loc
       { url: 'https://example.org' },
     ]) {
       await expect(
-        installRuntime(
-          home,
-          project,
-          { ...offer, ...change },
-          signal.signal,
+        installRuntime(home, project, { ...offer, ...change }, signal.signal, {
           progress,
-          () => true,
-          probe,
-        ),
+          eligible: () => true,
+          verify: probe,
+        }),
       ).rejects.toMatchObject({ reason: 'unavailable' });
     }
     expect(artifacts.downloadNodeArchive).not.toHaveBeenCalled();
@@ -146,13 +146,21 @@ describe.skipIf(process.platform === 'win32')('private install failures stay loc
       },
     );
     await expect(
-      installRuntime(home, project, offer, signal.signal, progress, () => current, probe),
+      installRuntime(home, project, offer, signal.signal, {
+        progress,
+        eligible: () => current,
+        verify: probe,
+      }),
     ).rejects.toMatchObject({ reason: 'unavailable' });
     expect(progress).not.toHaveBeenCalled();
   });
   it('stops an ineligible offer before any connection', async () => {
     await expect(
-      installRuntime(home, project, offer, signal.signal, progress, () => false, probe),
+      installRuntime(home, project, offer, signal.signal, {
+        progress,
+        eligible: () => false,
+        verify: probe,
+      }),
     ).rejects.toMatchObject({ reason: 'unavailable' });
     expect(artifacts.downloadNodeArchive).not.toHaveBeenCalled();
   });

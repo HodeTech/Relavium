@@ -91,7 +91,7 @@ function matchesVersion(range: string, resolved: string) {
   const base = version.safeParse(range.replace(/^[~^]/u, ''));
   if (!base.success) return false;
   if (base.data === resolved) return true;
-  if (range[0] !== '~' && range[0] !== '^') return false;
+  if (!range.startsWith('~') && !range.startsWith('^')) return false;
   const [major, minor, patch] = base.data.split('.').map(BigInt);
   const [nextMajor, nextMinor, nextPatch] = resolved.split('.').map(BigInt);
   if (
@@ -102,8 +102,8 @@ function matchesVersion(range: string, resolved: string) {
     nextPatch === undefined
   )
     return false;
-  if (minor !== nextMinor) return range[0] === '^' && major !== 0n && nextMinor > minor;
-  return nextPatch > patch && (range[0] === '~' || major !== 0n || minor !== 0n);
+  if (minor !== nextMinor) return range.startsWith('^') && major !== 0n && nextMinor > minor;
+  return nextPatch > patch && (range.startsWith('~') || major !== 0n || minor !== 0n);
 }
 
 export function packagePlan(files: readonly OfflineInput[]): PackageRequest[] {
@@ -205,7 +205,7 @@ export function packagePolicy() {
   }
 }
 
-export async function fetchPackages(
+export function fetchPackages(
   plan: readonly PackageRequest[],
   signal: AbortSignal,
   admit: () => void,

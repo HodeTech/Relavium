@@ -182,7 +182,7 @@ export function createNodeSetup(
         return fresh;
       });
       const old = batch.review.retired;
-      if (old && runtimeStamp(old.choice.path) === old.stamp)
+      if (old?.stamp !== undefined && runtimeStamp(old.choice.path) === old.stamp)
         r.retired = { choice: Object.freeze({ ...old.choice }), stamp: old.stamp };
       return { ...batch, choices };
     } catch {
@@ -198,8 +198,7 @@ export function createNodeSetup(
     if (
       !r ||
       r !== active ||
-      !profile ||
-      profile.home !== r.profile.home ||
+      profile?.home !== r.profile.home ||
       profile.versions.join() !== r.profile.versions.join() ||
       !sameRecord(r.seen, status())
     )
@@ -318,6 +317,35 @@ export function createNodeSetup(
       const choices = previous?.choices ?? [];
       let issue = previous?.issue;
       let incompleteSource = previous?.incompleteSource;
+      const rememberChoice = (result: NodeChoice | NodeIssue, path: string, source: string) => {
+        if ('kind' in result) {
+          if (path === current) issue = result;
+          if (result.kind === 'unknown') incompleteSource ??= source;
+        } else choices.push(result);
+      };
+      const recordFailure = (
+        error: unknown,
+        index: number,
+        started: boolean,
+        path: string,
+        source: string,
+      ) => {
+        signal.throwIfAborted();
+        if (timer.aborted && (index > start || !started)) {
+          requireReview(signal, r);
+          // Retry a candidate interrupted by the cumulative budget with
+          // a full budget of its own. Completed checks retain no consent.
+          continuation = { review: r, next: index, choices, issue, incompleteSource };
+          incompleteSource ??= source;
+          return false;
+        }
+        const missing = hasCode(error, 'ENOENT');
+        const invalid = error instanceof NodeSetupError && error.reason === 'file';
+        if (!missing && !invalid) incompleteSource ??= source;
+        if (path === current) issue = { kind: missing || invalid ? 'file' : 'unknown' };
+
+        return true;
+      };
       for (let index = start; index < entries.length; index++) {
         const pair = entries[index];
         if (!pair) continue;
@@ -338,24 +366,9 @@ export function createNodeSetup(
             );
             return work;
           }, cancel);
-          if ('kind' in result) {
-            if (path === current) issue = result;
-            if (result.kind === 'unknown') incompleteSource ??= source;
-          } else choices.push(result);
+          rememberChoice(result, path, source);
         } catch (error) {
-          signal.throwIfAborted();
-          if (timer.aborted && (index > start || !started)) {
-            requireReview(signal, r);
-            // Retry a candidate interrupted by the cumulative budget with
-            // a full budget of its own. Completed checks retain no consent.
-            continuation = { review: r, next: index, choices, issue, incompleteSource };
-            incompleteSource ??= source;
-            break;
-          }
-          const missing = hasCode(error, 'ENOENT');
-          const invalid = error instanceof NodeSetupError && error.reason === 'file';
-          if (!missing && !invalid) incompleteSource ??= source;
-          if (path === current) issue = { kind: missing || invalid ? 'file' : 'unknown' };
+          if (!recordFailure(error, index, started, path, source)) break;
         }
       }
       requireReview(signal, r);
@@ -364,7 +377,25 @@ export function createNodeSetup(
         r.retired?.choice ?? choices.find((choice) => choice.privateCopy && !choice.current);
       let unavailable = 'No approved download is available. Choose an existing file.';
       const offer = releaseOffer(profile.home, profile.versions);
-      if (offer && !incompleteSource && choices.length === 0) {
+      const gitFailure = (error: unknown) => {
+        signal.throwIfAborted();
+        if (timer.aborted && start < entries.length) {
+          continuation = {
+            review: r,
+            next: entries.length,
+            choices,
+            issue,
+            incompleteSource,
+          };
+          incompleteSource = 'Git isolation';
+        } else {
+          gitIssue =
+            error instanceof NodeSetupError
+              ? error.message
+              : new NodeSetupError('git-check').message;
+        }
+      };
+      const checkDownload = async (offer: NodeDownload) => {
         try {
           if (seen.runtime === offer.path)
             unavailable = 'Reset the missing project choice before downloading another copy.';
@@ -374,44 +405,33 @@ export function createNodeSetup(
               const ready = await awaitConfinementCheck(() => isolatedGit(cancel), cancel);
               r.offer = { value: offer, ready };
             } catch (error) {
-              signal.throwIfAborted();
-              if (timer.aborted && start < entries.length) {
-                continuation = {
-                  review: r,
-                  next: entries.length,
-                  choices,
-                  issue,
-                  incompleteSource,
-                };
-                incompleteSource = 'Git isolation';
-              } else {
-                gitIssue =
-                  error instanceof NodeSetupError
-                    ? error.message
-                    : new NodeSetupError('git-check').message;
-              }
+              gitFailure(error);
             }
           } else unavailable = 'The private copy couldn’t be verified. Choose another file.';
         } catch {
           unavailable = 'Private storage unavailable. Choose an existing file.';
         }
-      }
-      requireReview(signal, r);
-      return {
-        project: root,
-        granted: seen.kind === 'granted',
-        current,
-        currentSource: seen.runtime ? 'Project selection' : 'Relavium’s Node',
-        ...(incompleteSource ? { incompleteSource } : {}),
-        versions: profile.versions,
-        choices,
-        incomplete: incompleteSource !== undefined,
-        ...(gitIssue ? { gitIssue } : {}),
-        ...(continuation ? { more: true } : {}),
-        ...(issue ? { issue } : {}),
-        ...(removable && removable.path !== process.execPath ? { removable } : {}),
-        ...(r.offer ? { download: r.offer.value } : { unavailable }),
       };
+      if (offer && !incompleteSource && choices.length === 0) await checkDownload(offer);
+      requireReview(signal, r);
+      const scanResult = (): NodeScan => {
+        return {
+          project: root,
+          granted: seen.kind === 'granted',
+          current,
+          currentSource: seen.runtime ? 'Project selection' : 'Relavium’s Node',
+          ...(incompleteSource ? { incompleteSource } : {}),
+          versions: profile.versions,
+          choices,
+          incomplete: incompleteSource !== undefined,
+          ...(gitIssue ? { gitIssue } : {}),
+          ...(continuation ? { more: true } : {}),
+          ...(issue ? { issue } : {}),
+          ...(removable && removable.path !== process.execPath ? { removable } : {}),
+          ...(r.offer ? { download: r.offer.value } : { unavailable }),
+        };
+      };
+      return scanResult();
     },
     async check(value, signal) {
       const r = requireReview(signal);
@@ -453,7 +473,7 @@ export function createNodeSetup(
     async acquire(offer, signal, progress, onPublished) {
       const r = requireReview(signal);
       const review = r.offer;
-      if (!review || offer !== review.value) throw new NodeSetupError('stale');
+      if (offer !== review?.value) throw new NodeSetupError('stale');
       delete r.offer;
       const { home, versions } = r.profile;
       if (!review.ready()) throw new NodeSetupError('unavailable');
@@ -462,17 +482,13 @@ export function createNodeSetup(
       // successful earlier check establishes that Git is still available.
       let ready = await isolatedGit(signal);
       requireReview(signal, r);
-      await installRuntime(
-        home,
-        root,
-        offer,
-        signal,
+      await installRuntime(home, root, offer, signal, {
         progress,
-        () => {
+        eligible: () => {
           requireReview(signal, r);
           return ready() && releaseOffer(home, versions)?.url === offer.url;
         },
-        async (path) => {
+        verify: async (path) => {
           const result = await probe.check(path, signal);
           if (result.kind !== 'verified' || result.version !== offer.version)
             throw new NodeSetupError('integrity');
@@ -481,7 +497,7 @@ export function createNodeSetup(
         },
         lifetime,
         onPublished,
-      );
+      });
       try {
         return await verify(r, offer.path, 'Private download', signal);
       } catch {

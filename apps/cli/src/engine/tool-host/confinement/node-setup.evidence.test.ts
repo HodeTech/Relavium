@@ -10,7 +10,8 @@ import { createNativeProcessController } from '../../../process/native-process-o
 import { createNodeFsCapability } from '../fs.js';
 import { createNodeProcessCapability } from '../process.js';
 import { createCurrentProjectConfinement } from './macos-current-project.js';
-import { withdrawnNodeDigests, nodeRelease } from './node-artifact.js';
+import { nodeRelease } from './node-artifact.js';
+import { withdrawnNodeDigests } from './node-distribution.js';
 import { checkRuntimeReceipt, claimRuntimeUse } from './node-install.js';
 import { createNodeSetup } from './node-setup.js';
 import { createSessionConfinement } from './provider.js';

@@ -17,7 +17,7 @@ import { nodeEgressDeps } from '@relavium/db';
 import { preparePermissionState } from '../fs-native-metadata.js';
 import { createCurrentProjectConfinement, withRuntimeBarrier } from './macos-current-project.js';
 import * as install from './node-install.js';
-import { nodeInstallRoot, withdrawnNodeDigests } from './node-artifact.js';
+import { nodeInstallRoot } from './node-artifact.js';
 import * as distribution from './node-distribution.js';
 import * as paths from './node-local.js';
 import { localNodePath, NodeSetupError } from './node-local.js';
@@ -231,7 +231,7 @@ describe.skipIf(process.platform === 'win32')('local Node choice and project rev
     vi.mocked(probe.check).mockResolvedValueOnce({ kind: 'verified', version: download.version });
     const publish = vi.fn();
     vi.spyOn(install, 'installRuntime').mockImplementationOnce(
-      async (_home, _root, _offer, _signal, _progress, eligible, verify) => {
+      async (_home, _root, _offer, _signal, { eligible, verify }) => {
         expect(eligible()).toBe(true);
         await verify(candidate);
         publish();
@@ -264,8 +264,10 @@ describe.skipIf(process.platform === 'win32')('local Node choice and project rev
     await setup.scan(signal);
     vi.mocked(probe.check).mockClear();
     const digest = createHash('sha256').update('fixture').digest('hex');
-    vi.spyOn(withdrawnNodeDigests, 'size', 'get').mockReturnValue(1);
-    vi.spyOn(withdrawnNodeDigests, 'has').mockImplementation((value) => value === digest);
+    vi.spyOn(distribution.withdrawnNodeDigests, 'size', 'get').mockReturnValue(1);
+    vi.spyOn(distribution.withdrawnNodeDigests, 'has').mockImplementation(
+      (value) => value === digest,
+    );
     await expect(setup.check(candidate, signal)).rejects.toMatchObject({ reason: 'withdrawn' });
     expect(probe.check).not.toHaveBeenCalled();
     expect(project.status()).not.toHaveProperty('runtime');

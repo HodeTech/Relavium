@@ -159,6 +159,15 @@ function runtimeBarrier<T>(parent: InstructionStateDirectory, run: () => T): T {
   );
 }
 
+function ensureNotSelected(parent: InstructionStateDirectory, name: string, path: string) {
+  const saved = readGrant(parent, name);
+  if (saved === undefined) throw refused();
+  if (
+    saved.runtime !== undefined &&
+    saved.runtime.normalize('NFD').toLowerCase() === path.normalize('NFD').toLowerCase()
+  )
+    throw new RuntimeReferenced('A project still selects this runtime.');
+}
 function ensureUnused(parent: InstructionStateDirectory, path: string) {
   const dir = opendirSync(parent.path);
   try {
@@ -182,13 +191,7 @@ function ensureUnused(parent: InstructionStateDirectory, path: string) {
         continue;
       }
       if (!/^[a-f0-9]{64}[.]json$/u.test(entry.name)) throw refused();
-      const saved = readGrant(parent, entry.name);
-      if (saved === undefined) throw refused();
-      if (
-        saved.runtime !== undefined &&
-        saved.runtime.normalize('NFD').toLowerCase() === path.normalize('NFD').toLowerCase()
-      )
-        throw new RuntimeReferenced('A project still selects this runtime.');
+      ensureNotSelected(parent, entry.name, path);
     }
     throw refused();
   } finally {
@@ -364,6 +367,8 @@ export function createCurrentProjectConfinement(
       const parent = folder(true);
       if (parent === undefined) throw refused();
       const check = checkedPermissionStateSync();
+      const verifyWrite =
+        check === undefined ? undefined : (fd: number, path: string) => check(fd, path, true);
       runtimeBarrier(parent, () =>
         claim(parent, () => {
           const current = read(parent);
@@ -399,7 +404,7 @@ export function createCurrentProjectConfinement(
                 file,
                 file.stat,
                 [Buffer.from(JSON.stringify(next))],
-                check === undefined ? true : (fd, path) => check(fd, path, true),
+                verifyWrite ?? true,
               );
               assertStateFilePath(parent, file.path, file.stat);
               beforeWrite();
@@ -407,10 +412,7 @@ export function createCurrentProjectConfinement(
               renameSync(file.path, join(parent.path, name));
               owned = false;
               if (granted) observation.granted = true;
-              syncStateDirectory(
-                parent,
-                check === undefined ? undefined : (fd, path) => check(fd, path, true),
-              );
+              syncStateDirectory(parent, verifyWrite);
             });
           } finally {
             if (owned) {

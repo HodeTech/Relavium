@@ -57,24 +57,26 @@ const RECHECK = 'Command settings unavailable. Check project access again in Saf
 export function isolationSummary(state: ConfinementState): string {
   if (unknownSettings(state)) return RECHECK;
   const mode = state.commandIsolation ?? 'standard';
-  const scope =
-    state.kind === 'active'
-      ? 'Direct Node tests ready'
-      : optionalIsolation(state)
-        ? 'Optional Node tests off'
-        : 'Direct Node tests not ready';
-  const rest =
-    mode === 'isolated'
-      ? 'Unsupported commands stop.'
-      : mode === 'protected'
-        ? 'Other commands need local approval.'
-        : 'Local commands follow normal permissions.';
-  const tools =
-    state.offlineTools && state.offlineTools !== 'off'
-      ? state.offlineTools === 'selected'
-        ? ' Offline tools selected.'
-        : ' Offline tools stopped. Review Safeguards.'
-      : '';
+  const resolveScope = () => {
+    if (state.kind === 'active') return 'Direct Node tests ready';
+    if (optionalIsolation(state)) return 'Optional Node tests off';
+    return 'Direct Node tests not ready';
+  };
+  const scope = resolveScope();
+  const resolveRest = () => {
+    if (mode === 'isolated') return 'Unsupported commands stop.';
+    if (mode === 'protected') return 'Other commands need local approval.';
+    return 'Local commands follow normal permissions.';
+  };
+  const rest = resolveRest();
+  const resolveTools = () => {
+    if (state.offlineTools && state.offlineTools !== 'off') {
+      if (state.offlineTools === 'selected') return ' Offline tools selected.';
+      return ' Offline tools stopped. Review Safeguards.';
+    }
+    return '';
+  };
+  const tools = resolveTools();
   return ISOLATION_LABEL[mode] + ' · ' + scope + '.' + tools + ' ' + rest;
 }
 
@@ -114,11 +116,12 @@ export function previewIsolation(
     (route === 'node' || state?.currentProjectRequired || state?.kind === 'active' || !state)
   ) {
     const available = state?.kind === 'active' && supportsNodeTestMajor(state, major);
-    const status = available
-      ? 'Private copy · network off · checked changes can reach the project.'
-      : state?.kind === 'unavailable'
-        ? unavailableDetail(state)
-        : 'Verify Node setup and project access in Safeguards.';
+    const resolveStatus = () => {
+      if (available) return 'Private copy · network off · checked changes can reach the project.';
+      if (state?.kind === 'unavailable') return unavailableDetail(state);
+      return 'Verify Node setup and project access in Safeguards.';
+    };
+    const status = resolveStatus();
     return [
       heading,
       mode === 'standard'

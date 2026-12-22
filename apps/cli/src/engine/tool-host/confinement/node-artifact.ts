@@ -10,7 +10,7 @@ import {
   type EgressWorkOptions,
 } from '@relavium/db';
 
-import { hostNodeRelease, nodeDistribution } from './node-distribution.js';
+import { hostNodeRelease, nodeDistribution, withdrawnNodeDigests } from './node-distribution.js';
 import { NodeSetupError } from './node-local.js';
 import type { NodeDownload } from './node-setup.js';
 
@@ -19,9 +19,6 @@ export function nodeRelease() {
   if (!current) throw new NodeSetupError('unavailable');
   return current;
 }
-
-// Retain withdrawn executable digests across record updates, even for manual selection.
-export const withdrawnNodeDigests: ReadonlySet<string> = new Set<string>();
 
 export function nodeInstallRoot(home: string) {
   return join(home, 'Library', 'Application Support', 'Relavium', 'Test Runtimes');

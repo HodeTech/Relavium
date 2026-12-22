@@ -914,22 +914,25 @@ async function startMcpClientFailLoud(
     await owned?.done;
     // Only the MCP boundary's typed cancellation can recover the command's owned stop identity.
     // A generic failure racing an aborted signal retains its independent classification.
-    if (err instanceof McpAbortedError && connectSignal?.aborted) onOwnedCancellation?.();
-    if (windowsTeardownRefusal(err)) {
-      throw classified(
-        'mcp_failed',
-        new CliError('internal', WINDOWS_TEARDOWN_UNAVAILABLE_MESSAGE),
-      );
-    }
-    if (err instanceof McpError) {
-      const failure = new McpConnectionFailedError(
-        err instanceof McpDeadlineError,
-        `MCP server connection failed: ${err.message}${deadlineHint(err)}`,
-      );
-      if (err instanceof McpAbortedError && connectSignal?.aborted) throw failure;
-      throw classified('mcp_failed', failure);
-    }
-    throw err;
+    const reportFailure = (): never => {
+      if (err instanceof McpAbortedError && connectSignal?.aborted) onOwnedCancellation?.();
+      if (windowsTeardownRefusal(err)) {
+        throw classified(
+          'mcp_failed',
+          new CliError('internal', WINDOWS_TEARDOWN_UNAVAILABLE_MESSAGE),
+        );
+      }
+      if (err instanceof McpError) {
+        const failure = new McpConnectionFailedError(
+          err instanceof McpDeadlineError,
+          `MCP server connection failed: ${err.message}${deadlineHint(err)}`,
+        );
+        if (err instanceof McpAbortedError && connectSignal?.aborted) throw failure;
+        throw classified('mcp_failed', failure);
+      }
+      throw err;
+    };
+    return reportFailure();
   } finally {
     owned?.seal();
   }

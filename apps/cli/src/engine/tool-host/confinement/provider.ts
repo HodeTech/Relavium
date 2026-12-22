@@ -1156,9 +1156,15 @@ async function runManagedNodeProbe(
       const result = await addon.checkMacosNodeRuntime?.(executable, image, remaining);
       recheck();
       verifyImage();
-      if (result === false && addon.macosTestRuntimeArchitecture?.() === process.arch)
-        return { kind: 'architecture' };
-      if (result !== true) return { kind: 'unknown' };
+      const runtimeIssue = () => {
+        if (result === false && addon.macosTestRuntimeArchitecture?.() === process.arch)
+          return { kind: 'architecture' as const };
+        if (result !== true) return { kind: 'unknown' as const };
+
+        return undefined;
+      };
+      const issue = runtimeIssue();
+      if (issue) return issue;
     }
     await mkdir(view, { mode: 0o700 });
     await Promise.all(

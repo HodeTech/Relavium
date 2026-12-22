@@ -59,17 +59,20 @@ export function localEngine(home: string, root: string) {
         (socket.mode & 2n) !== 0n
       )
         continue;
-      let dir = dirname(socketPath);
-      while (dir !== '/') {
-        const item = lstatSync(dir);
-        if (
-          !item.isDirectory() ||
-          (item.uid !== 0 && item.uid !== uid) ||
-          (item.mode & 0o022) !== 0
-        )
-          throw error();
-        dir = dirname(dir);
-      }
+      const verifySocketParents = () => {
+        let dir = dirname(socketPath);
+        while (dir !== '/') {
+          const item = lstatSync(dir);
+          if (
+            !item.isDirectory() ||
+            (item.uid !== 0 && item.uid !== uid) ||
+            (item.mode & 0o022) !== 0
+          )
+            throw error();
+          dir = dirname(dir);
+        }
+      };
+      verifySocketParents();
       return {
         socketPath,
         identity: [socketPath, socket.dev, socket.ino, socket.ctimeNs].join(':'),
@@ -400,11 +403,12 @@ export async function runOfflineEngine(opts: {
     if (exit.ExitCode !== parsed.exit) throw error();
     result = parsed;
   } catch {
-    failure = attempted
-      ? new OfflineUncertain('retired')
-      : created && !containerId
-        ? new OfflineUncertain('not-sent')
-        : error();
+    const retirementFailure = () => {
+      if (attempted) return new OfflineUncertain('retired');
+      if (created && !containerId) return new OfflineUncertain('not-sent');
+      return error();
+    };
+    failure = retirementFailure();
   } finally {
     stream?.destroy();
     if (containerId) {
