@@ -23,8 +23,12 @@ import {
 } from './retention.mjs';
 import { decodeRuntimeReceipt, runtimeReceiptIdentity } from './runtime-receipt.mjs';
 import { sourceState, digest } from '../usage-coverage-controls/source-graph.mjs';
-test('only the native temporary worker cohort gets the longer process deadline', () => {
+test('limits the longer phase deadline to the native temporary workers and full chat suite', () => {
+  const chat = 'apps/cli/src/commands/chat.test.ts';
   assert.equal(phaseDeadlineMs({}), 90_000);
+  assert.equal(phaseDeadlineMs({ files: [chat] }), 150_000);
+  assert.equal(phaseDeadlineMs({ files: ['apps/cli/src/chat.test.ts'] }), 90_000);
+  assert.equal(phaseDeadlineMs({ files: [chat, 'other'] }), 90_000);
   assert.equal(phaseDeadlineMs({ nativeChild: { program: 'other' } }), 90_000);
   assert.equal(
     phaseDeadlineMs({

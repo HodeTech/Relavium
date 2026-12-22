@@ -173,7 +173,7 @@ export async function runControls({ repository, evidenceKind, mutations, toolRoo
     });
     assert.ok(
       existsSync(report),
-      `${control.id}/${name}: missing completed report (code=${child.code}, signal=${child.signal}, timedOut=${child.timedOut}, outputExceeded=${child.outputExceeded}, spawnFailed=${!!child.spawnError})`,
+      `${control.id}/${name}: missing completed report (code=${child.code}, signal=${child.signal}, timedOut=${child.timedOut}, outputExceeded=${child.outputExceeded}, started=${child.pid !== undefined}, processError=${!!child.spawnError})`,
     );
     for (const entry of infrastructure)
       assert.equal(digest(readFileSync(entry.path)), entry.sha256, 'Phase metadata changed');

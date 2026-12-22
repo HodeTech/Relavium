@@ -8,6 +8,12 @@ declares **141 independent controls and 556 required named assertion witnesses**
 These counts describe the workload; a declaration is not evidence that its removal
 passed. Actual fixed/removal/restored results belong to the coordinator's summary.
 
+The two live export controls each collect all 231 cases in
+[chat.test.ts](../../apps/cli/src/commands/chat.test.ts). A restored
+phase hit the 90-second process bound during concurrent local checks.
+The [phase limit](../causal-controls/README.md) allows 150 seconds for this
+suite. Every case, hook and assertion witness keeps its own limits.
+
 The two ADR-0237 URL controls separately remove nested-scheme detection
 and refusal of an ambiguous effect identity. Each executes the complete
 45-case URL suite. The run-service control forces eager construction
