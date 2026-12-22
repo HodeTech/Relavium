@@ -336,7 +336,14 @@ describe('a chosen file is queued exactly as in a chat', () => {
       expect(r.sent.at(-1)?.display).toContain(
         at === 'start' ? '@notes.md notes.md' : 'notes.md @notes.md',
       );
-      expect(r.sources.at(-1)).toBeUndefined();
+      // Routing retains only the surviving prose. Neither marker can be
+      // attributed to a trusted edit, so no evidence crosses either boundary.
+      expect(r.sources.at(-1)).toEqual({
+        text: '',
+        noteEligible: false,
+        reviewerEligible: false,
+        intentText: 'notes.md',
+      });
     },
   );
 

@@ -891,8 +891,12 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       ui.escape();
       await ui.until('Project');
       ui.choose('link');
+      await ui.until('Tasks');
+      expect(ui.rows().highlighted).toBe('pages');
+      expect(ui.screen('inline')).toContain('Use the default configuration');
+      ui.choose('domains');
       await ui.until('Domains');
-      expect(ui.rows().highlighted).toBe('link');
+      expect(ui.rows().all.join(' ')).toContain('Use host from HTTPS link');
       ui.key('s');
       await ui.until('Project');
       ui.escape();
