@@ -411,6 +411,8 @@ describe('Activity worker inspection', () => {
   it('keeps modified, repeated, pasted and wheel input out of the return gesture', async () => {
     const { rig: r, open } = arrange();
     open();
+    r.press('', { upArrow: true });
+    expect(r.host.getSnapshot().open).toBe(true);
     await painted(r);
     r.host.paste('\x1b[A');
     for (const flags of [

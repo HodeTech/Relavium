@@ -1946,8 +1946,9 @@ export function openOperatorSettings(
         scope: models.scope,
         providerName: models.providerName,
       });
-    } catch {
-      return undefined;
+    } catch (cause) {
+      classified('storage_failed', cause);
+      return 'unavailable' as const;
     }
   };
 
@@ -2009,6 +2010,10 @@ export function openOperatorSettings(
       }
       case 'model': {
         const picker = reviewerPicker(row);
+        if (picker === 'unavailable') {
+          context.notify('Model list unavailable. Check /models and try again.');
+          break;
+        }
         if (picker === undefined || pickStep === undefined) {
           context.notify('Choose this chat’s model first: /models.');
           break;

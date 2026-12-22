@@ -20,7 +20,8 @@ import type { PopupCopyPort } from './popup-copy.js';
  * The owner a popup's work is entered on (`enter`: the session's database stays open until the read has settled) and a fault of it goes to
  * (`failure`), never to an unhandled rejection. The one owner type of every popup's port: the doctor's and the four reports'.
  */
-export type PopupWorkOwner = Pick<InvocationWorkOwner, 'enter' | 'failure'>;
+export type PopupWorkOwner = Pick<InvocationWorkOwner, 'enter' | 'failure'> &
+  Partial<Pick<InvocationWorkOwner, 'signal'>>;
 
 /**
  * What every popup's port holds in common, written once for the two ports (`DoctorPort`, `ReportsPort`) to extend: the owner its work starts on

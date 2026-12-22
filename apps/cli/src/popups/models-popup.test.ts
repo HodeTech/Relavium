@@ -306,6 +306,15 @@ describe('the line above the rows (the refresh never blocks, and says so: ADR-00
     expect(modelsListContent(empty, undefined, { kind: 'refreshing' }, NOW, NAME)).toBe(
       MODELS_LOADING,
     );
+    const failed = modelsListContent(
+      empty,
+      undefined,
+      { kind: 'failed', providers: ['openai'] },
+      NOW,
+      NAME,
+    );
+    if (failed.kind !== 'error') throw new Error('Missing failed refresh');
+    expect(failed.next).toContain('OpenAI');
     const after = modelsListContent(empty, undefined, { kind: 'idle' }, NOW, NAME);
     expect(after).toMatchObject({ kind: 'empty', what: 'No models yet.' });
     if (after.kind !== 'empty') throw new Error('empty');

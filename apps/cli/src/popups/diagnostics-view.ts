@@ -2,7 +2,7 @@ import { deliveryWord } from '../diagnostics/report.js';
 import { join, isAbsolute, resolve } from 'node:path';
 import { DIAGNOSTIC_SITES, readDiagnosticLine, type DiagnosticRecord } from '@relavium/shared';
 import type { Health } from '../diagnostics/controller.js';
-import type { Issue, Options } from '../diagnostics/schema.js';
+import { DiagnosticIssue, type Issue, type Options } from '../diagnostics/schema.js';
 import type { Reply, Snapshot } from '../diagnostics/protocol.js';
 import { popupText, wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
 import { exactReviewPath, concisePath, SETTINGS_REPORT_WIDTH } from './settings-path.js';
@@ -53,7 +53,7 @@ export function menu(
 }
 export function destination(path: string) {
   const full = exactReviewPath(path);
-  if (!full || popupText(full) !== full) throw new Error('Unreviewable location');
+  if (!full || popupText(full) !== full) throw new DiagnosticIssue('unsafe');
   return full;
 }
 export function folder(home: string, value: string) {
@@ -276,7 +276,7 @@ export function listing(items: Reply<'incidents'>) {
   const parsed = items.lines.map((text) => readDiagnosticLine(text));
   const records: DiagnosticRecord[] = [];
   for (const r of parsed) {
-    if (!r) throw new Error('Unverified incident');
+    if (!r) throw new DiagnosticIssue('corrupt');
     records.push(r);
   }
   const latest = items.latest === null ? undefined : readDiagnosticLine(items.latest);

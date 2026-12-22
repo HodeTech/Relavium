@@ -802,12 +802,20 @@ export function openSearchSession(
           startPopupWork(
             owner,
             async () => {
-              await edit.run(new AbortController().signal);
+              // The native prompt deliberately replaces both popup levels.
+              // Only the work owner's lifetime spans that handoff.
+              const signal = owner?.signal ?? new AbortController().signal;
+              try {
+                if (!signal.aborted) await edit.run(signal);
+              } catch (cause) {
+                if (!signal.aborted) throw cause;
+              }
               release?.();
             },
             () => {
               try {
-                restore('Could not open masked input. Check account status.');
+                if (!owner?.signal?.aborted)
+                  restore('Could not open masked input. Check account status.');
               } finally {
                 release?.();
               }

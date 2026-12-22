@@ -76,6 +76,7 @@ function harness(project = 'Atlas', unreadable = false, confinement?: Confinemen
       homeSurface ? 'project' : 'chat',
     );
     const announce = vi.fn();
+    const owner = new AbortController();
     await openSettings({
       host: rig.host,
       command,
@@ -83,6 +84,7 @@ function harness(project = 'Atlas', unreadable = false, confinement?: Confinemen
       origin: homeSurface ? 'home' : 'chat',
       ...(direct ? { section: 'web' } : {}),
       port: {
+        workOwner: { signal: owner.signal, enter: (op) => op(), failure: vi.fn() },
         surface,
         announce,
         operator,
@@ -125,11 +127,52 @@ function harness(project = 'Atlas', unreadable = false, confinement?: Confinemen
       announce,
       session,
       permissions,
+      owner,
+      web: operator.web,
       confirm,
     };
   };
   return { open, home, cwd, get, egress };
 }
+
+it.each(['overlay', 'replace'] as const)(
+  'returns from masked key entry to a fresh account page in Permissions (%s)',
+  async (placement) => {
+    const ui = await harness().open('home-chat', placement, 'permissions');
+    const web = ui.web;
+    const source = web?.search;
+    if (!web || !source) throw new Error('No Search source');
+    const save = vi.fn((_origin: string, signal: AbortSignal) => {
+      expect(signal).toBe(ui.owner.signal);
+      // The native prompt requires the whole stack, including Permissions, to leave.
+      expect(ui.host.getSnapshot().open).toBe(false);
+      return Promise.resolve('Key saved.');
+    });
+    web.search = async (signal) => ({
+      ...(await source(signal)),
+      keyed: {
+        status: save.mock.calls.length ? 'Saved for account' : 'No key yet',
+        tag: 'Uses credits',
+        lines: [],
+        actions: [{ id: 'save', label: 'Save key', lines: ['Review key'], run: save }],
+      },
+    });
+    ui.choose('web');
+    await ui.until('Tasks');
+    ui.choose('search');
+    await ui.until('Project');
+    ui.choose('key');
+    await ui.until('With my search key');
+    expect(ui.screen()?.state.content).toMatchObject({ lead: 'No key yet' });
+    ui.choose('save');
+    await ui.until('Review key change');
+    ui.confirm();
+    await ui.until('With my search key');
+    expect(save).toHaveBeenCalledOnce();
+    expect(ui.screen()?.state.content).toMatchObject({ lead: 'Saved for account' });
+    expect(ui.announce).toHaveBeenCalledWith('Key saved.');
+  },
+);
 
 it('reloads isolation from live state without trusting a previous answer', async () => {
   const detect = vi

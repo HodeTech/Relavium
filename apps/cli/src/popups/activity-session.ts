@@ -914,6 +914,15 @@ export function openHostedActivityPopup(
           : decision === 'unavailable'
             ? ' · decision status unavailable'
             : '';
+      if (request.turnInFlight()) {
+        rows.push({
+          id: 'workflow-watch',
+          label: `Saved workflow · ${status}${decisionText}`,
+          detail: 'Wait for the current turn to finish, then refresh.',
+          enterVerb: 'refresh',
+        });
+        return rows;
+      }
       rows.push({
         id: 'workflow-watch',
         label: `Saved workflow · ${status}${decisionText}`,
@@ -1174,7 +1183,9 @@ export function openHostedActivityPopup(
         if (key === 's' && row !== undefined) {
           if (row.id === 'workflow-stop' || row.id === 'workflow-watch') {
             const selection = selectionOf();
-            if (selection === undefined || request.turnInFlight()) return;
+            if (request.turnInFlight())
+              return context.notify('Wait for the current turn to finish.');
+            if (selection === undefined) return;
             context.close();
             startPopupWork(
               request.port.workOwner,
@@ -1225,7 +1236,9 @@ export function openHostedActivityPopup(
         }
         if (row.id !== 'workflow-watch' && row.id !== 'workflow-stop') return;
         const selection = selectionOf();
-        if (selection === undefined || request.turnInFlight()) return;
+        if (row.enterVerb === 'refresh') return refresh(context);
+        if (request.turnInFlight()) return context.notify('Wait for the current turn to finish.');
+        if (selection === undefined) return;
         context.close();
         startPopupWork(
           request.port.workOwner,

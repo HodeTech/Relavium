@@ -581,13 +581,17 @@ export function modelsListContent(
   const lead = recovery ?? failures ?? skipped ?? accountHint;
   if (view.entries.length === 0 && preferenceView === undefined) {
     if (status.kind === 'refreshing') return MODELS_LOADING;
-    return recovery === undefined
-      ? modelsEmptyContent()
-      : {
-          kind: 'error',
-          what: 'Could not refresh the model list.',
-          next: recovery,
-        };
+    if (status.kind !== 'failed') return modelsEmptyContent();
+    const providers = status.providers.map((id) => scrubPopupText(providerName(id))).join(', ');
+    return {
+      kind: 'error',
+      what: 'Could not refresh the model list.',
+      next:
+        recovery ??
+        (providers
+          ? 'Check the connection and retry · ' + providers
+          : 'Check the connection and retry.'),
+    };
   }
   const rows = modelRows(
     view.entries,

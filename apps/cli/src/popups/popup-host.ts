@@ -1471,7 +1471,9 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         chord.resolved(stamp);
         return true;
       }
+      const action = reducePopupKey(input, key, currentStep(record.frame).spec);
       const boundary = stack.length === 1 ? activityBoundary(record.frame, input, key) : undefined;
+      if (boundary && !admitKey(record, action, stamp)) return true;
       if (boundary === 'chat') {
         returnKey = 'upArrow';
         returnedAt = now();
@@ -1482,7 +1484,6 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         guarded(() => record.handlers.previousWorkers?.(contextOf(record.frame.runId)));
         return true;
       }
-      const action = reducePopupKey(input, key, currentStep(record.frame).spec);
       // A line's answer key on a step that is not its line answers nothing: a refused affirmative, which restarts the lockout, so a key held
       // through the step that arms a line cannot answer that line on its auto-repeat (its repeat and its release included). `Ctrl+Y` is one in
       // every popup; `Enter` in a popup that has a line answered by it (`answersALine`).

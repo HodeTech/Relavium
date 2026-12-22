@@ -481,10 +481,7 @@ export function openChatHistory(
         else if (key === 'n' && data.next) readPage(ctx, [...cursors, data.next]);
         else if (key === 'b' && cursors.length) readPage(ctx, cursors.slice(0, -1));
         else if (key === 'r') readPage(ctx, cursors);
-        else if (key === 'd') {
-          scope = { action: 'restore', query: '' };
-          readPage(ctx, []);
-        }
+        else if (key === 'd') changeScope(ctx, { action: 'restore', query: '' });
       },
       enter(ctx, row, entry) {
         const step = ctx.stepIndex();

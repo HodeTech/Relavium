@@ -2,7 +2,8 @@ import { dirname } from 'node:path';
 import { DIAGNOSTIC_SITES, type DiagnosticRecord } from '@relavium/shared';
 import type { diagnosticsAccess } from '../diagnostics/entry.js';
 
-import type { Options, Issue } from '../diagnostics/schema.js';
+import { classified } from '../diagnostics/source.js';
+import { failure, type Options, type Issue } from '../diagnostics/schema.js';
 import type { Snapshot, Reply } from '../diagnostics/protocol.js';
 import { deliveryWord, type Selection } from '../diagnostics/report.js';
 import { flowLine } from '../render/tui/flow-text.js';
@@ -178,8 +179,11 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
       async () => {
         try {
           if (current()) await body(current);
-        } catch {
-          if (current()) problem('unavailable');
+        } catch (cause) {
+          if (current()) {
+            classified('storage_failed', cause);
+            problem(failure(cause));
+          }
         } finally {
           if (current()) {
             running = false;

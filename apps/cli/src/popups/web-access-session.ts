@@ -381,7 +381,7 @@ export function openWebAccess(
         );
         if (focus === 'link') {
           if (pages && port.pagesVisible?.() !== false) pages.pages(context);
-          else list(context, 'link');
+          else context.notify('Unavailable. Use the default configuration.');
         }
       },
       failed,

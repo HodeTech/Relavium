@@ -245,6 +245,7 @@ describe('the reviewer’s model in operator Settings', () => {
     });
     test.openPicker();
     expect(test.step().spec.name).toBe('Auto & safeguards · safeguards');
+    expect(test.host.getSnapshot().notice).toContain('Model list unavailable');
   });
 });
 

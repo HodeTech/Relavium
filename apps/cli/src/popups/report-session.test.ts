@@ -735,9 +735,10 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     expect(content.rows.map((row) => row.id)).toEqual([
       'workflows-saved',
       'workflow-watch',
-      'workflow-stop',
       'close',
     ]);
+    expect(content.rows[1]?.enterVerb).toBe('refresh');
+    expect(content.rows[1]?.detail).toContain('Wait for the current turn');
     expect(content.lead).toContain('Running');
     // A workflow action is never started from a view opened in a running turn: the activity view may open
     // (an inspection), its work may not.
