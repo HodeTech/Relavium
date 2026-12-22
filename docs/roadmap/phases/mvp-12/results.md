@@ -4,7 +4,7 @@
 
 ## How to read these results
 
-This is a development checkpoint on 2026-12-19. The
+This development checkpoint began on 2026-12-19 and includes follow-up evidence through 2026-12-22. The
 [baseline](implementation-log.md#development-baseline-on-2026-12-17)
 starts at `a2dbd73e6` on `development`. Each result belongs to the
 revision and fixture in its linked record. Codex implemented the changes
@@ -327,7 +327,7 @@ and participant evidence remains subject to the holds below.
 | C05–08, C17–19, F1–18, S P0-1–4, P1-3–6, P2-1/2/8/9, P3-1–3/6/7 · CLI renderer | Verified 84/96/132-cell limits, the 82–87 transition and contrast of at least 4.5 to 1 against the sample backgrounds. Two inline mounts emitted zero bytes and frames during the observed ten idle seconds. OSC 52 verifies a local write only. | [Step 3](implementation-log.md#step-3--terminal-transcript-and-budgets), [colours](../../../../apps/cli/src/render/tui/display-colours.test.ts), [grid](../../../../apps/cli/src/render/tui/chat-grid-chrome.test.tsx), [emphasis](../../../../apps/cli/src/render/tui/emphasis-guard.test.ts) and [groups](../../../../apps/cli/src/render/tui/tool-groups.test.tsx). |
 | C11–15, S P0-5/6, P1-1/2/7/8/10–12, P2-3–7 · CLI entry and management | Verified sample, availability and return controls in their fixtures. The Settings inventory includes Web and Diagnostics. CLI translation remains with 2.6.L. | Q01, Q07–09 and Q14, [management](management.md). |
 | C16 · scripting | Verified human and machine comparisons for the listed commands. | Q10. |
-| C20 · verification | The registry has 40 commands and 89 placements. The inventory matches all 218 mounted states. Each of the 65 popup placements also has a declared module path and a mounted fixture on the corresponding host. | [Matrix](../../../../apps/cli/src/render/tui/surface-matrix/surface-matrix-completeness.test.ts) and [limits](#qualification-and-rollback). |
+| C20 · verification | The registry has 40 commands and 89 placements. At the original checkpoint the inventory matched all 218 mounted states. Each of the 65 popup placements also has a declared module path and a mounted fixture on the corresponding host. | [Matrix](../../../../apps/cli/src/render/tui/surface-matrix/surface-matrix-completeness.test.ts) and [limits](#qualification-and-rollback). |
 | E 0–3.3, 3.5–7 · delegation | Verified restricted, rechecked and changed synthetic claims in three trials each. The reported 30/15 and 40/20 token pairs measure those fixtures. | [Delivery](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts). No general accuracy conclusion. |
 | E 3.4/8, W 0–4, 6, 8.1–2, 8.4–7 · grants | Corrected the root glob versus recursive scope and compared six manifest packages and the UI placeholder. | [Step 4](implementation-log.md#step-4--delegated-work-recovery-and-workflow-outcomes), [delegation](delegation.md). |
 | W 5, 9–11 · worker results | Verified scoped startup and delivery outcomes. | Q04 and Q06. |
@@ -344,12 +344,12 @@ link to their corresponding groups.
 Run these offline checks from a built workspace.
 
 ```sh
-pnpm --dir apps/cli exec vitest run src/chat/session-host.test.ts src/commands/chat-workflow-launch.test.ts src/chat/workflow-sharing.test.ts
+pnpm --dir apps/cli exec vitest run src/chat/session-host.test.ts src/chat/session-host-restore.test.ts src/commands/chat-workflow-launch.test.ts src/chat/workflow-sharing.test.ts
 ```
 
 - [Session host](../../../../apps/cli/src/chat/session-host.test.ts)
-  verifies the interactive root and delegation conditions. The V10
-  resume case keeps the saved grant unchanged and checks the two
+  verifies the interactive root and delegation conditions. The [V10
+  resume case](../../../../apps/cli/src/chat/session-host-restore.test.ts) keeps the saved grant unchanged and checks the two
   outgoing requests before and after selecting a workflow.
 - [Workflow launch](../../../../apps/cli/src/commands/chat-workflow-launch.test.ts)
   checks that a request includes `list_workflows` only while names
@@ -402,9 +402,11 @@ describes eligibility, offline use and withdrawal without calendar renewal.
   still failed in the Home Auto test and the required aggregate.
   Local regression tests do not establish a green merge revision.
 
-- **Terminal and usability.** The development inventory covers
-  98 Home states, 62 hosted chat states, 61 standalone chat states
-  and one live RunApp. It includes automatic first-run setup. The
+- **Terminal and usability.** The initial 218 states included
+  98 Home, 60 hosted chat, 59 standalone chat and one live RunApp.
+  At `11bdf42d7` the [inventory](../../../../apps/cli/src/render/tui/surface-matrix/product-surfaces.ts)
+  contains 222 states across the same four hosts (98, 62, 61 and 1).
+  It includes automatic first-run setup. The
   [registry test](../../../../apps/cli/src/commands/repl-registry.test.ts)
   checks declared module paths for 20, 23 and 22 placements.
   A synthetic native prompt remains a static header regression only.

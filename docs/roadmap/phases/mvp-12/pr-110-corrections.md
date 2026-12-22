@@ -144,7 +144,8 @@ the full import, export and private storage suites.
 
 The [final local checks](implementation-log.md#final-correction-checks)
 passed 37,847 CLI tests, 14,138 package tests and all 23 W8 controls.
-The W8 permanent group passed 652 cases. Counts from focused runs
+The W8 permanent group passed 652 cases at the `0c6b89def` checkpoint.
+At `11bdf42d7` the [workload](../../../../tools/usage-coverage-controls/workload.mjs) had grown to 662 cases with 71 native children. Counts from focused runs
 overlap these totals. Local packaging still requires CI assets.
 
 Two rounds used independent reviewers. The first round covered storage,
@@ -158,7 +159,7 @@ also verified the shared rule for seven negative final-role phrases.
 
 The CLI bundle check caught 258 emitted modules after integration.
 The chat launcher was already reachable through static imports. Reusing
-that path and the shared notation module reduced the graph to 247 modules
+that path and the shared notation module reduced the graph to 247 modules at that checkpoint (253 of 256 at `11bdf42d7`)
 under the unchanged limit of 256. See the [local test record](implementation-log.md#pr-110-review-corrections)
 for the exact evidence and the [qualification list](results.md#qualification-and-rollback)
 for the remaining platform, service and release work.

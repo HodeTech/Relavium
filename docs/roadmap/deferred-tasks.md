@@ -23,8 +23,9 @@ the layout at the time of the review.
 ## Watch list
 
 - Confirm that the [intended CI requirements](../../.github/workflows/ci.yml)
-  apply to `main`. On 2026-12-17 GitHub reported no branch protection or
-  matching branch rules. The [PR #109 checkpoint](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
+  apply to `main`. On 2026-12-22 the GitHub branch response still showed
+  `protected: false`. The rules endpoint returned HTTP 403 for the current
+  plan. Require successful checks on the exact candidate before merging. The [PR #109 checkpoint](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
   links to the separate final-head and merge checks.
 - Before v0.2.0, track [terminal checks](#terminal-qualification) and [upgrade notes](#release-notes).
   [D59 and the proposed release ADR](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)

@@ -335,8 +335,10 @@ at 22 planned and 638 parked entries.
   received no runner and executed no steps, leaving both workflows red.
   See [metadata](https://github.com/HodeTech/Relavium/actions/runs/50082630404/job/154412820407)
   and [confinement](https://github.com/HodeTech/Relavium/actions/runs/50082630094/job/154407237999).
-  Local macOS 27 checks passed 63 cases. They leave macOS 15 unverified
-  for these two jobs on that revision.
+  Local macOS 27 checks passed 63 cases. Those runner failures belong to
+  the first attempts. GitHub subsequently reported success on attempt 2
+  of both [CI](https://github.com/HodeTech/Relavium/actions/runs/50082630404/attempts/2)
+  and [confinement](https://github.com/HodeTech/Relavium/actions/runs/50082630094/attempts/2).
 - The [last commit](https://github.com/HodeTech/Relavium/commit/bebf3729cbf76b400cb274348b2993b38481c432)
   changed only documentation. The [final head](https://github.com/HodeTech/Relavium/actions/runs/50100730479)
   and [merge commit](https://github.com/HodeTech/Relavium/actions/runs/50100792471)
