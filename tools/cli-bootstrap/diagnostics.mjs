@@ -15,11 +15,27 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { finished } from 'node:stream/promises';
 import { join } from 'node:path';
 import { exitWithin } from '../cli-package/child-exit.mjs';
 import { spawnBounded } from './process.mjs';
 
 const route = '--internal-diagnostic-writer-v1';
+
+// Wait for both pipes as well as exit. An IPC disconnect can leave
+// ChildProcess.close pending even after the process and pipes are done.
+function drainedExit(child, timeoutMs) {
+  const options = { cleanup: true, signal: AbortSignal.timeout(timeoutMs) };
+  const drained = Promise.all([
+    exitWithin(child, timeoutMs),
+    finished(child.stdout, options),
+    finished(child.stderr, options),
+  ]).then(([exit]) => exit);
+  // A synchronous send failure must not abandon a pending rejection.
+  void drained.catch(() => undefined);
+  return drained;
+}
+
 function writer(home, entry) {
   const channel = randomBytes(16).toString('hex');
   const child = fork(entry, [route], {
@@ -51,7 +67,7 @@ function writer(home, entry) {
     async end() {
       if (child.exitCode !== null || child.signalCode !== null)
         assert.fail('Premature diagnostic child termination');
-      const exited = exitWithin(child, 5000);
+      const exited = drainedExit(child, 5000);
       try {
         if (child.connected) child.disconnect();
         assert.deepEqual(await exited, [0, null]);
@@ -91,7 +107,7 @@ async function verifyUnopenedWriter(entry, home) {
   child.stdout.on('data', observed);
   child.stderr.on('data', observed);
   try {
-    const ended = exitWithin(child, 10000);
+    const ended = drainedExit(child, 10000);
     child.send(
       JSON.stringify({ version: 1, channel, sequence: 1, payload: { kind: 'state' } }),
       () => {},
@@ -122,7 +138,7 @@ async function verifyTitleGuard(entry, home) {
       });
     try {
       // Invalid frames end an admitted worker before opening any store.
-      const ended = exitWithin(child, 10000);
+      const ended = drainedExit(child, 10000);
       child.send({}, () => {});
       assert.deepEqual(await ended, [code, null]);
       assert.equal(noise, false);
