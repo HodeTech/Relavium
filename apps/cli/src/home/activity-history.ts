@@ -93,7 +93,7 @@ export function activityWithHistory(
   const earlierRuns = new Set(historyInline.map((run) => run.id));
   const historyDisplays = new Set<() => void>();
   const mergedInline: InlineWorkflowActivityView | undefined =
-    inline === undefined && historyInline.length === 0
+    inline === undefined && historyInline.length === 0 && !historyWorkers.length && !restored.note
       ? undefined
       : {
           ...(inline?.projectUsage ? { projectUsage: inline.projectUsage } : {}),
@@ -136,6 +136,8 @@ export function activityWithHistory(
     retain(rows) {
       // Observe the committed prune, including equal creation times. Do not
       // move newly settled live workers into Earlier when they leave the dock.
+      const previousWorkers = history.earlier.length;
+      const previousNote = history.note;
       for (const id of earlierIds) {
         if (rows.some((row) => row.kind === 'worker' && row.refId === id)) continue;
         retireWorker(id);
@@ -147,7 +149,11 @@ export function activityWithHistory(
           earlierRuns.delete(id);
       if (rows.length === SESSION_ACTIVITY_LIMIT && !history.note?.includes(ACTIVITY_LIMIT_NOTE))
         history.note = [history.note, ACTIVITY_LIMIT_NOTE].filter(Boolean).join(' ');
-      if (previousRuns !== earlierRuns.size)
+      if (
+        previousRuns !== earlierRuns.size ||
+        previousWorkers !== history.earlier.length ||
+        previousNote !== history.note
+      )
         for (const display of historyDisplays) {
           try {
             display();

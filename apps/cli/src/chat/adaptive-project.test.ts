@@ -992,7 +992,12 @@ it('requires the complete guidance review on the live activity surface', async (
     const content = rig.content();
     if (content.kind !== 'report') throw new Error('Missing review.');
     expect(reportLinesFit(content.lines, 66)).toBe(true);
-    expect(content.lines.join('')).toContain('here');
+    const visible = content.lines.join(' ').replace(/\s+/gu, ' ');
+    expect(visible).toContain(
+      'Planner at the next update. A new attempt on this task can also receive the text.',
+    );
+    expect(visible).toContain('This does not start another call or change sent content.');
+    expect(visible).toContain('here');
     expect(rig.words()).toContain('parent');
     const state = initial.observation;
     if (!state) throw new Error('No start');

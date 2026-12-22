@@ -317,6 +317,13 @@ describe.skipIf(!posix)('stricter command preferences', () => {
       outcome: 'reject',
       isolationBlocked: true,
     });
+    const requiredProject = setup({ kind: 'off' }, undefined, undefined, true);
+    await expect(requiredProject.confirm(node)).resolves.toMatchObject({
+      outcome: 'reject',
+      reason: 'Current-project confinement is required.',
+      isolationBlocked: true,
+    });
+    expect(requiredProject.notify).toHaveBeenCalledOnce();
     const ready = setup({ ...ACTIVE, nodeTestsOnly: true, nodeTestExecution: '22' });
     expect(required(await ready.confirm(node))).toEqual({ kind: 'require' });
   });

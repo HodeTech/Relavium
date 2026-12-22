@@ -480,6 +480,9 @@ describe('MVP-3 restored structural tool groups', () => {
       ),
     }));
     const entries = restore(messages, new Map([[0, 'Delegation calls · 9 recorded']]));
+    expect(entries[0]?.text).toContain(
+      '4 structural tool calls restored (2 summarized as delegation)',
+    );
     expect(
       entries.filter(
         (entry) => entry.role === 'notice' && entry.text.startsWith('Delegation calls'),

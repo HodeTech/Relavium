@@ -80,6 +80,23 @@ describe('merging the activity journal into a chat’s live views', () => {
     expect(merged.history.inline.has('run-old')).toBe(true);
   });
 
+  it('repaints a worker-only history once when the last earlier worker is pruned', () => {
+    const merged = activityWithHistory(
+      undefined,
+      undefined,
+      restored({ workers: [worker('old', 'completed')] }),
+    );
+    let calls = 0;
+    const detach = merged?.inline?.subscribe?.(() => {
+      calls++;
+    });
+    merged?.retain([]);
+    merged?.retain([]);
+    expect(calls).toBe(1);
+    expect(merged?.history.earlier).toEqual([]);
+    detach?.();
+  });
+
   it('returns nothing when the chat has neither live nor restored activity', () => {
     expect(activityWithHistory(undefined, undefined, restored())).toBeUndefined();
   });

@@ -986,6 +986,9 @@ function buildSessionRuntime(
     opts.chat,
     opts.retainedProjectConfinement,
   );
+  // The tool host depends on confinement. Fail closed during construction,
+  // before the admitted workspace capability has been installed.
+  const offlineFiles: { current?: ToolHost['fs'] } = {};
   const confinement =
     opts.oneShot === true ||
     opts.requestContext !== 'chat' ||
@@ -995,8 +998,9 @@ function buildSessionRuntime(
       : createSessionConfinement({
           workspace: context.workingDir,
           offlineFs: () => {
-            if (!offlineFiles) throw new Error('Project access unavailable.');
-            return offlineFiles;
+            if (!offlineFiles.current)
+              throw new CliError('cli_internal', 'Project access unavailable.');
+            return offlineFiles.current;
           },
           home: opts.operatorHomeDir,
           operatorConfigPath: opts.operatorConfigPath,
@@ -1060,7 +1064,7 @@ function buildSessionRuntime(
     ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
     ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),
   });
-  const offlineFiles: ToolHost['fs'] = factoryEnv.host.fs;
+  offlineFiles.current = factoryEnv.host.fs;
   let releaseUndo: (() => Promise<void>) | undefined;
   const activateUndo = () => {
     releaseUndo ??= undo?.bind(factoryEnv.undoWorkspace);
@@ -2655,6 +2659,8 @@ function workflowRuntime(
   readonly sharing?: WorkflowSharing;
   readonly inlineActivity?: import('./inline-activity.js').InlineWorkflowActivity;
 } {
+  // Resume and fresh sessions have the same default. A missing starting
+  // mode carries no interactive authority, even with delegation wired.
   if (
     opts.delegation === undefined ||
     opts.requestContext !== 'chat' ||
@@ -3225,11 +3231,13 @@ async function managedChatMcp(
     return undefined;
   const { connectAttachedMcp } = await import('../mcp/attached-client.js');
   const context = { home, cwd: options.cwd };
+  const notice =
+    opts.onRequestContextFault &&
+    ownSessionNotification(opts.workOwner, opts.onRequestContextFault);
   const connect = {
     ...options,
-    onCacheCleanupUnconfirmed:
-      opts.onRequestContextFault &&
-      ownSessionNotification(opts.workOwner, opts.onRequestContextFault),
+    onCacheCleanupUnconfirmed: notice,
+    onIsolationSkip: notice,
   };
   const { networkProfiles, startingMode } = opts;
   if (

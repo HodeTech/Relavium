@@ -235,79 +235,81 @@ export function costParts(
         head: 'Before each new user turn, check saved input and output. The turn may exceed the limit. Cached units and worker calls do not count toward this limit.',
         tail: '',
       });
-    if (opts.titleUsage?.titles) {
-      const { titles, saved } = opts.titleUsage;
-      const { automatic, suggestion } = titles;
-      const hasUsage = (row: typeof automatic) => !!(row.calls || row.pending || row.unknown);
-      for (const [label, row] of [
-        ['Automatic titles', automatic],
-        ['Name suggestions', suggestion],
-      ] as const) {
-        if (!hasUsage(row)) continue;
-        const status = [
-          row.pending ? count(row.pending) + ' pending' : '',
-          row.unknown ? count(row.unknown) + ' incomplete' : '',
-        ].filter(Boolean);
-        notes.push({
-          head:
-            label +
-            ' · ' +
-            count(row.calls) +
-            ' settled · ' +
-            count(row.input) +
-            ' in · ' +
-            count(row.output) +
-            ' out · ' +
-            formatUsdExact(row.costMicrocents) +
-            ' included in total' +
-            (status.length ? ' · ' + status.join(' · ') : ''),
-          tail: '',
-        });
-      }
-      if (opts.budget.kind !== 'off' || hasUsage(automatic) || hasUsage(suggestion)) {
-        const first = saved ? saved.input + saved.output : undefined;
-        const all =
-          first === undefined
-            ? undefined
-            : first + automatic.input + automatic.output + suggestion.input + suggestion.output;
-        const proven =
-          titles.fromCreation &&
-          usage.complete &&
-          !automatic.pending &&
-          !suggestion.pending &&
-          !automatic.unknown &&
-          !suggestion.unknown &&
-          all !== undefined &&
-          Number.isSafeInteger(all) &&
-          saved !== undefined &&
-          Number.isSafeInteger(saved.input) &&
-          saved.input >= 0 &&
-          Number.isSafeInteger(saved.output) &&
-          saved.output >= 0 &&
-          automatic.calls + suggestion.calls <= usage.calls &&
-          saved.input + automatic.input + suggestion.input <= usage.input &&
-          saved.output + automatic.output + suggestion.output <= usage.output;
-        notes.push({
-          head:
-            'Saved chat · ' +
-            (first !== undefined && Number.isSafeInteger(first)
-              ? count(first) +
-                (usage.complete ? ' tokens' : ' recorded tokens · coverage incomplete')
-              : 'unavailable') +
-            ' · Title check · ' +
-            (proven ? count(all) + ' tokens including names' : 'incomplete'),
-          tail: '',
-        });
-        if (opts.budget.kind !== 'off')
-          notes.push({
-            group: 'policy',
-            head: !proven
-              ? 'Title requests paused until usage can be verified.'
-              : 'Before a title request, saved chat and title tokens must be below the chat limit. A request can exceed it.',
-            tail: '',
-          });
-      }
+  }
+  if (opts.titleUsage?.titles) {
+    const limited = opts.budget !== undefined && opts.budget.kind !== 'off';
+    const { titles, saved } = opts.titleUsage;
+    const { automatic, suggestion } = titles;
+    const hasUsage = (row: typeof automatic) => !!(row.calls || row.pending || row.unknown);
+    for (const [label, row] of [
+      ['Automatic titles', automatic],
+      ['Name suggestions', suggestion],
+    ] as const) {
+      if (!hasUsage(row)) continue;
+      const status = [
+        row.pending ? count(row.pending) + ' pending' : '',
+        row.unknown ? count(row.unknown) + ' incomplete' : '',
+      ].filter(Boolean);
+      notes.push({
+        head:
+          label +
+          ' · ' +
+          count(row.calls) +
+          ' settled · ' +
+          count(row.input) +
+          ' in · ' +
+          count(row.output) +
+          ' out · ' +
+          formatUsdExact(row.costMicrocents) +
+          ' included in total' +
+          (status.length ? ' · ' + status.join(' · ') : ''),
+        tail: '',
+      });
     }
+    if (limited || hasUsage(automatic) || hasUsage(suggestion)) {
+      const first = saved ? saved.input + saved.output : undefined;
+      const all =
+        first === undefined
+          ? undefined
+          : first + automatic.input + automatic.output + suggestion.input + suggestion.output;
+      const proven =
+        titles.fromCreation &&
+        usage.complete &&
+        !automatic.pending &&
+        !suggestion.pending &&
+        !automatic.unknown &&
+        !suggestion.unknown &&
+        all !== undefined &&
+        Number.isSafeInteger(all) &&
+        saved !== undefined &&
+        Number.isSafeInteger(saved.input) &&
+        saved.input >= 0 &&
+        Number.isSafeInteger(saved.output) &&
+        saved.output >= 0 &&
+        automatic.calls + suggestion.calls <= usage.calls &&
+        saved.input + automatic.input + suggestion.input <= usage.input &&
+        saved.output + automatic.output + suggestion.output <= usage.output;
+      notes.push({
+        head:
+          'Saved chat · ' +
+          (first !== undefined && Number.isSafeInteger(first)
+            ? count(first) + (usage.complete ? ' tokens' : ' recorded tokens · coverage incomplete')
+            : 'unavailable') +
+          ' · Title check · ' +
+          (proven ? count(all) + ' tokens including names' : 'incomplete'),
+        tail: '',
+      });
+      if (limited)
+        notes.push({
+          group: 'policy',
+          head: !proven
+            ? 'Title requests paused until usage can be verified.'
+            : 'Before a title request, saved chat and title tokens must be below the chat limit. A request can exceed it.',
+          tail: '',
+        });
+    }
+  }
+  if (opts.budget || opts.activeBudgets) {
     const budgets = opts.activeBudgets;
     if (budgets) {
       const dollars = (limit: number | undefined) =>

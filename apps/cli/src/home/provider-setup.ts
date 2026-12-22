@@ -1228,8 +1228,10 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
             sampleFlow({ ...deps.flow, chord: offer.chord }, signal, offer.plain),
           );
           if (choice === 'home' || signal.aborted) return CANCELLED;
-          if (choice === 'connect')
+          if (choice === 'connect') {
+            sampleOnly = false;
             previous = standardSources(false)[0]?.id ?? BROWSE_CATALOG_PROVIDERS;
+          }
           continue;
         }
         sampleOnly = false;

@@ -1044,7 +1044,8 @@ async function askAboutCommand(
       if (!projectNode || sensitive) return stop('This command cannot use the isolated view.');
       const priorScope = trace.scope;
       const proposal = await autoCommand(request, argv, classification, deps, trace, cwd, signal);
-      if (proposal.outcome !== 'approve' || proposal.commandDisposition?.kind !== 'require')
+      if (proposal.outcome !== 'approve') return { ...proposal, isolationBlocked: true };
+      if (proposal.commandDisposition?.kind !== 'require')
         return stop('Isolation required. Check Node setup and project access.');
       const required: ToolApprovalDecision = {
         outcome: 'approve',

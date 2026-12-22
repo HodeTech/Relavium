@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -443,6 +444,22 @@ describe('Q31 · saved, scripted and historical exports', () => {
       expect(readFileSync(other, 'utf8')).toBe('original');
     },
   );
+  it('does not replace a case-only alias of its owned export', () => {
+    const { options, path, turn } = fixture();
+    turn('New task');
+    const first = exportSessionToProject(options);
+    const alias = join(path, first.workflowId.toUpperCase() + '.relavium.yaml');
+    renameSync(first.path, alias);
+    if (existsSync(first.path)) {
+      expect(() => prepareSessionExport(options)).toThrow(/lowercase/);
+    } else {
+      expect(prepareSessionExport(options).workflowId).not.toBe(first.workflowId);
+    }
+    expect(readdirSync(path)).toHaveLength(1);
+    renameSync(alias, first.path);
+    expect(exportSessionToProject(options).path).toBe(first.path);
+  });
+
   it('rejects duplicate ownership on a fixed project export from review or a script', () => {
     const { options, path, turn } = fixture();
     turn('New task');

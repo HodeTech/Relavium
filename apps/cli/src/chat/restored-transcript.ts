@@ -261,11 +261,16 @@ export function restoreSessionTranscript(options: {
   });
   const omittedNotice = omitted === 0 ? '.' : `; ${omitted} earlier entries remain in history.`;
   const hiddenCalls = totalCalls - visibleCalls;
+  const summarized = selected.reduce(
+    (count, unit) => count + (unit.tools?.filter(recordedLaunch).length ?? 0),
+    0,
+  );
+  const grouped = summarized ? ` (${summarized} summarized as delegation)` : '';
   const callWord = (count: number) => (count === 1 ? 'call' : 'calls');
   const toolNotice =
     totalCalls === 0
       ? ''
-      : `${visibleCalls} structural tool ${callWord(visibleCalls)} restored; ${hiddenCalls} omitted tool ${callWord(hiddenCalls)}. Targets, previews, results and diff statistics are unavailable. `;
+      : `${visibleCalls} structural tool ${callWord(visibleCalls)} restored${grouped}; ${hiddenCalls} omitted tool ${callWord(hiddenCalls)}. Targets, previews, results and diff statistics are unavailable. `;
   const overview = [
     `Restored ${visible} entries`,
     // Prioritize omitted evidence over counts that can be inspected in the body.

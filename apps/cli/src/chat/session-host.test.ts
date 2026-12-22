@@ -98,6 +98,7 @@ describe('buildChatSession', () => {
     const delegation = createDelegationPort().delegates;
     for (const scenario of [
       { delegation },
+      { requestContext: 'chat' as const, delegation },
       { ...workflowRoot('/workspace', false), delegation },
       { ...workflowRoot('/workspace'), requestContext: 'none' as const, delegation },
       { ...workflowRoot('/workspace'), oneShot: true, delegation },

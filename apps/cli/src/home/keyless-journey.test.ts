@@ -1251,6 +1251,26 @@ describe('the doctor’s remedy hands off to /providers (maintainer, 2026-11-25;
 });
 
 describe('Local sample from Home', () => {
+  it('reports closing automatic setup after Connect returns from the sample', async () => {
+    const j = journey(undefined, {}, {}, 'none');
+    const p = await j.ready();
+    try {
+      await untilFirstRun(p);
+      const view = ui(p);
+      await choose(p, ':sample');
+      await settled(() => expect(view.getSnapshot().kind).toBe('chord'));
+      await sleep(GUARDED_ANSWER_WAIT_MS);
+      view.input('y', { ...key, ctrl: true });
+      await choosePopup(view, 'connect');
+      await untilFirstRun(p);
+      view.input('c', { ...key, ctrl: true });
+      await settled(() => expect(j.notified).toEqual([setupClosedNotice('home')]));
+      expect(existsSync(j.path)).toBe(false);
+    } finally {
+      await j.end(p);
+    }
+  });
+
   it.each(['automatic', 'explicit'])(
     'runs only on a fresh launch chord from %s and leaves the draft unsent',
     async (mode) => {

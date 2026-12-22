@@ -104,7 +104,18 @@ export function exportCatalog(root: string, cwd: string, homeDir: string) {
   return {
     taken: new Set(owners.keys()),
     assertFits: workflows.assertFits,
-    owns: (id: string) => owners.get(id) === join('workflows', id + '.relavium.yaml'),
+    owns: (id: string) => {
+      const actual = owners.get(id);
+      const expected = join('workflows', id + '.relavium.yaml');
+      // Replacement and inventory checks both use the exact reviewed path.
+      // On a case-insensitive volume the marker can match an alias.
+      if (actual !== expected && actual?.toLowerCase() === expected)
+        throw new CliError(
+          'invalid_invocation',
+          'Export filename case changed. Restore its lowercase spelling and run /export again.',
+        );
+      return actual === expected;
+    },
     current,
     verify: (target?: string) => {
       if (!current(target)) throw changedExport();
