@@ -248,16 +248,18 @@ export function scopeUncertain(
     delete known.costMicrocents;
     usage = { kind: 'partial', known, reason: 'missing_fields' };
   }
+  const chargeMessage = () => {
+    if (noCharge) return NO_CHARGE_UNCONFIRMED;
+    if (estimate !== undefined && estimate.reserved > 0)
+      return 'The provider charge could not be confirmed. The reservation remains held.';
+    return 'The provider charge could not be confirmed.';
+  };
   const error: LlmError = {
     ...makeLlmError({
       provider,
       kind: 'bad_request',
       code: 'route_spend_uncertain',
-      message: noCharge
-        ? NO_CHARGE_UNCONFIRMED
-        : estimate !== undefined && estimate.reserved > 0
-          ? 'The provider charge could not be confirmed. The reservation remains held.'
-          : 'The provider charge could not be confirmed.',
+      message: chargeMessage(),
     }),
     usage,
   };

@@ -20,7 +20,7 @@ export function requestEvidenceFields(
   if (outputTokens !== undefined && typeof outputTokens !== 'number') return {};
   const parsed = LlmRequestEvidenceSchema.safeParse({
     effort: appliedEffort ? (req.reasoningEffort ?? 'omitted') : 'omitted',
-    outputTokens: outputTokens === undefined ? 'omitted' : outputTokens,
+    outputTokens: outputTokens ?? 'omitted',
   });
   return parsed.success ? { requestEvidence: parsed.data } : {};
 }

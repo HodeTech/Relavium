@@ -1107,9 +1107,15 @@ async function* streamChunks(
   request: GeminiRequest,
   key: string,
   applicability: UsageApplicability,
-  chatDispatched?: () => void,
-  assertAdmitting?: () => void,
-  hold?: ReturnType<typeof chatDispatchHold>,
+  {
+    chatDispatched,
+    assertAdmitting,
+    hold,
+  }: {
+    readonly chatDispatched: (() => void) | undefined;
+    readonly assertAdmitting: (() => void) | undefined;
+    readonly hold: ReturnType<typeof chatDispatchHold>;
+  },
 ): AsyncIterable<StreamChunk> {
   const state: GeminiStreamState = {
     reasoningOpen: false,
@@ -1524,9 +1530,11 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
         lowered,
         key,
         billingApplicability(req, lowered),
-        chatDispatchObserver(options),
-        options?.nativeInvocationStarted?.bind(options),
-        chatDispatchHold(options),
+        {
+          chatDispatched: chatDispatchObserver(options),
+          assertAdmitting: options?.nativeInvocationStarted?.bind(options),
+          hold: chatDispatchHold(options),
+        },
       );
     },
     /**

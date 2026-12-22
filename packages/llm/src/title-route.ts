@@ -16,7 +16,7 @@ export function noteTitleTransport(provider: LlmProvider, binding: ProfiledRoute
     binding.credentialMode === 'none' &&
     binding.fetchChecksBeforeDispatch === true &&
     binding.profile.protocol === 'openai-chat' &&
-    /^https?:\/\/(?:127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?(?:\/[^?#\\]*)?$/u.test(binding.baseUrl)
+    /^https?:\/\/(?:127\.0\.0\.1|\[::1\])(?::\d{1,5})?(?:\/[^?#\\]*)?$/u.test(binding.baseUrl)
   )
     localChat.set(provider, {
       model: binding.model,
