@@ -112,7 +112,7 @@ to apply the general terminal roles from ADR-0220 of 2026-12-14.
 | 0070 | [Durable per-model session cost attribution — the `session_costs` aggregate, single-owner cost writes, and the reconciliation invariant](0070-durable-per-model-session-cost-attribution.md) | Accepted | 2026-07-12 |
 | <a id="adr-0071"></a>0071 | [models.dev as the model-metadata source; the hand-maintained registry is retired (supersedes two ADR-0064 clauses, corrects an ADR-0066 premise)](0071-models-dev-as-the-model-metadata-source.md) | Accepted, partially superseded by [0187](0187-model-catalog-is-independently-published-and-verified.md) | 2026-07-13 |
 | <a id="adr-0072"></a>0072 | [Model metadata in the DB behind the offline snapshot floor (partially supersedes ADR-0064 §4's seed-prohibition; amends ADR-0071 §3/§4/§9)](0072-model-metadata-in-the-db-behind-a-generated-offline-floor.md) | Accepted, partially superseded by [0187](0187-model-catalog-is-independently-published-and-verified.md) | 2026-07-14 |
-| 0073 | [`runMigrations` is serialized across processes by an OS lock file, not by a transaction](0073-history-db-migration-lock.md) | Accepted | 2026-07-29 |
+| 0073 | [`runMigrations` is serialized across processes by an OS lock file, not by a transaction](0073-history-db-migration-lock.md) | Accepted, amended by [0270](0270-refuse-contended-migration-after-timeout.md) | 2026-07-29 |
 | 0074 | [Durable conservative budget commitments across run and session resume (amends ADR-0028, ADR-0036, ADR-0045, ADR-0070)](0074-durable-conservative-budget-commitments.md) | Accepted | 2026-07-30 |
 | 0075 | [A resume fails closed on an unreadable event log (amends ADR-0074 §5)](0075-fail-closed-resume-on-an-unreadable-event-log.md) | Accepted | 2026-08-09 |
 | 0076 | [A durable per-attempt realized-cost ledger (amends ADR-0070, extends ADR-0074)](0076-durable-per-attempt-realized-cost-ledger.md) | Accepted | 2026-08-09 |
@@ -309,6 +309,7 @@ to apply the general terminal roles from ADR-0220 of 2026-12-14.
 | 0267 | [Run project tools in a disposable offline Linux environment](0267-run-project-tools-in-a-disposable-offline-linux-environment.md) | Accepted, amended by [0268](0268-scope-dependency-transfers-and-workflow-isolation-to-the-operation.md) | 2026-12-22 |
 | 0268 | [Scope dependency transfers and workflow isolation to the operation](0268-scope-dependency-transfers-and-workflow-isolation-to-the-operation.md) | Accepted | 2026-12-22 |
 | 0269 | [Record confirmed offline exits in the workflow tool trace](0269-record-confirmed-offline-exits-in-the-workflow-tool-trace.md) | Accepted | 2026-12-22 |
+| 0270 | [Refuse a contended migration after the lock timeout](0270-refuse-contended-migration-after-timeout.md) | Accepted | 2026-12-23 |
 
 ## Creating a new ADR
 

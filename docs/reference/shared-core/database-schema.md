@@ -2125,6 +2125,14 @@ not inherit operational storage provenance. A returned handle, swallowed cleanup
 error or elapsed shutdown budget is not evidence of native release. CLI ownership
 and refusal projection follow the [CLI lifecycle contract](../cli/commands.md#management-ownership-implementation-checkpoint).
 
+A file-backed migration waits up to ten seconds for an exclusive transaction
+on the separate lock database. If acquisition is still busy, the waiter
+releases its connection and stops before running any migrations. Retry after
+the other process finishes. A busy auxiliary database also stops the opener.
+Only non-contention failures opening or acquiring the auxiliary lock
+retain the run-then-reconcile fallback. In-memory databases skip the lock.
+See [ADR-0270](../../decisions/0270-refuse-contended-migration-after-timeout.md).
+
 `runMigrations(db, { dbPath, captureClose? })` forwards the separate migration-lock
 connection's idempotent native close immediately after its constructor and before
 its PRAGMA or lock acquisition. The CLI opener transfers one composite close to
