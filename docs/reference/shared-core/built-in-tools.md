@@ -512,7 +512,7 @@ for unattended execution. Typed Git inspection has its own read policy.
 | `http_request` | HTTPS request. The [built-in chat page reader](#interactive-web-tools) accepts a URL only. | response body or bounded page evidence | Block private, loopback, link-local and metadata addresses. Enforce the applicable host policy below. |
 | `web_search` | Search a host-selected endpoint. [Interactive chat](#interactive-web-tools) uses the fixed account-free Exa MCP route or a selected Exa key. | bounded search results | The host controls the route and any credential. Guided MCP search has a separate namespaced tool. |
 | `git_status` | Run `git status` / `git log` / `git diff` in the workspace (read-only). | the raw `git` process result | The model picks only the subcommand; any extra flags are **author-pinned via config**, not model-supplied (a model-controlled `--no-index`/`-p --all` would read arbitrary files / dump history). |
-| `git_commit` | Create a commit with a message, optionally restricted to given pathspecs (does **not** `git add`/stage). | commit result | **Requires `gateApproved`** at the registry boundary. Both production agent-context producers currently supply `false`, including workflows; chat confirmation cannot provide it. Review changes and commit manually. Pathspecs are `--`-separated so they cannot become Git options. |
+| `git_commit` | Create a commit with a message, optionally restricted to literal relative files (does **not** `git add`/stage). | commit result | **Requires `gateApproved`** at the registry boundary. Both production agent-context producers currently supply `false`, including workflows; chat confirmation cannot provide it. Review changes and commit manually. The CLI host requires explicit, unprotected regular files inside the workspace. Git options and pathspec magic are refused. |
 | `read_clipboard` | Read current clipboard text. | `string` | Powers "process what I just copied" triggers. |
 | `notify` | Send a native desktop notification (title, body, optional action buttons). | `void` | Lets an agent request attention mid-run without blocking the run. |
 | `mcp_call` | Connect to a registered MCP server and invoke one of its tools by name. | the MCP tool result as JSON | Server resolved from config; see [mcp-integration.md](mcp-integration.md). |
@@ -730,6 +730,8 @@ limits, independent of operating-system command-line capacity.
 | `write_file.content` | 8 MiB (8,388,608 bytes) |
 | `edit_file.old_string` / `edit_file.new_string` | 8 MiB each; `old_string` remains non-empty |
 | Filesystem tool `path` / `root`, and file discovery/list `glob` when supplied | 4,096 UTF-8 bytes; required paths remain non-empty |
+| `http_request.headers` | HTTP token names and byte values containing only tab, space, visible ASCII or bytes 128–255 |
+| `git_commit.files` | If supplied, 1–32 literal relative paths of at most 4 KiB each |
 | `http_request.body` | 1 MiB (1,048,576 bytes), when supplied |
 | `git_commit.message` | 16 KiB (16,384 bytes); still non-empty |
 | `run_command.args` | 256 entries, each at most 16 KiB, totaling at most 64 KiB (65,536 bytes) |

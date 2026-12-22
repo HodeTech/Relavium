@@ -58,6 +58,57 @@ function assertOrdered(events: readonly RunEvent[], first = 0): void {
   );
 }
 
+it.each([0, -1, NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+  'refuses invalid capacity %s before any run can stall',
+  (eventBufferCapacity) => {
+    expect(
+      () =>
+        new WorkflowEngine({
+          host: createInMemoryHost(),
+          executor: { execute: () => Promise.resolve({ kind: 'completed', output: 'ok' }) },
+          eventBufferCapacity,
+        }),
+    ).toThrow(/positive safe integer/u);
+  },
+);
+
+it.each(['start', 'owned'] as const)(
+  'closes locally without fabricating a timestamp after a permanent clock failure (%s)',
+  async (phase) => {
+    const host = createInMemoryHost();
+    let broken = phase === 'start';
+    const handle = new WorkflowEngine({
+      host: {
+        ...host,
+        clock: {
+          now: () => {
+            if (broken) throw new Error('private clock failure');
+            return host.clock.now();
+          },
+        },
+      },
+      executor: {
+        execute: () => {
+          broken = true;
+          return Promise.resolve({ kind: 'completed', output: 'ok' });
+        },
+      },
+    }).start({ workflow });
+    const drained = drain(handle);
+    await turns();
+    expect(handle.durability()).toBe('uncertain');
+    expect(handle.terminalError()).toBe('internal');
+    const events = await drained;
+    expect(events.at(0)?.type).toBe(phase === 'start' ? undefined : 'run:started');
+    expect(
+      events.some((event) => ['run:completed', 'run:failed', 'run:cancelled'].includes(event.type)),
+    ).toBe(false);
+    expect((await handle.depart()).kind).toBe('closed');
+    expect(await host.runLeases.read(handle.runId)).toBeUndefined();
+    expect(host.armedCount()).toBe(0);
+  },
+);
+
 it('the default capacity-one start waits before first pull and later delivers its complete terminal sequence', async () => {
   let calls = 0;
   const handle = new WorkflowEngine({

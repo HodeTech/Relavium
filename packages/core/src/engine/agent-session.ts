@@ -3469,6 +3469,8 @@ export class AgentSession {
       // session spend (ADR-0028) — without this the governor would stay at 0 and a tool-looping chat would
       // not fail safe.
       this.#deps.updateCost?.(this.#cumulativeCostMicrocents);
+      // Session consumers match usage_pending to this receipt by invocation (including
+      // interleaved tool rounds). The workflow path has a separate durable receipt for that job.
       this.#deps.emit({ ...event, cumulativeCostMicrocents: this.#cumulativeCostMicrocents });
       return;
     }

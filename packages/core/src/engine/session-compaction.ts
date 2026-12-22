@@ -126,6 +126,57 @@ export function renderConversationToSummarise(
   return { role: 'user', content: [{ type: 'text', text: parts.join('\n\n') }] };
 }
 
+type MeasuredChunk = { readonly prepared: PreparedAgentTurnRequest; readonly end: number };
+
+function fittingPrefix(
+  foldable: readonly LlmMessage[],
+  start: number,
+  measure: (end: number) => PreparedAgentTurnRequest,
+  fits: (prepared: PreparedAgentTurnRequest) => boolean,
+): MeasuredChunk | undefined {
+  let best: MeasuredChunk | undefined;
+  // Appending messages can only add rendered text, turn blocks or notice clauses.
+  // Probe exponentially, then bisect the first miss. Every candidate still goes
+  // through the complete preparation and per-fallback measurement.
+  const probe = (end: number): boolean => {
+    const prepared = measure(end);
+    if (!fits(prepared)) return false;
+    best = { prepared, end };
+    return true;
+  };
+  let accepted = start;
+  let textUnits = 0;
+  while (accepted < foldable.length) {
+    // Bound speculative materialisation too. A long prefix of small messages
+    // must not cause us to concatenate an entire batch of huge later messages.
+    const limit = Math.min(foldable.length, accepted + Math.max(1, accepted - start));
+    let end = accepted;
+    let added = 0;
+    while (end < limit) {
+      const message = foldable[end];
+      if (!message) throw new AgentTurnError('validation', 'missing compaction message', false);
+      const units = message.content.reduce(
+        (n, part) => n + (part.type === 'text' ? part.text.length : 0),
+        0,
+      );
+      if (end > accepted && added + units > Math.max(textUnits, 1024)) break;
+      added += units;
+      end++;
+    }
+    if (!probe(end)) {
+      while (accepted + 1 < end) {
+        const middle = Math.floor((accepted + end) / 2);
+        if (probe(middle)) accepted = middle;
+        else end = middle;
+      }
+      break;
+    }
+    textUnits += added;
+    accepted = end;
+  }
+  return best;
+}
+
 /** Greedily consume whole messages. Only an individually oversized foldable message is truncated. */
 export function prepareCompactionChunk(
   foldable: readonly LlmMessage[],
@@ -134,19 +185,20 @@ export function prepareCompactionChunk(
   prepare: (message: LlmMessage) => PreparedAgentTurnRequest,
   fits: (prepared: PreparedAgentTurnRequest) => boolean,
   evidence?: readonly (TurnEvidence | undefined)[],
-): { readonly prepared: PreparedAgentTurnRequest; readonly end: number } {
-  let best: { prepared: PreparedAgentTurnRequest; end: number } | undefined;
-  for (let end = start + 1; end <= foldable.length; end++) {
-    const prepared = prepare(
-      renderConversationToSummarise(
-        priorSummary,
-        foldable.slice(start, end),
-        evidence?.slice(start, end),
+): MeasuredChunk {
+  const best = fittingPrefix(
+    foldable,
+    start,
+    (end) =>
+      prepare(
+        renderConversationToSummarise(
+          priorSummary,
+          foldable.slice(start, end),
+          evidence?.slice(start, end),
+        ),
       ),
-    );
-    if (!fits(prepared)) break;
-    best = { prepared, end };
-  }
+    fits,
+  );
   if (best !== undefined) return best;
   const message = foldable[start];
   if (message === undefined)

@@ -1,6 +1,9 @@
 import { stringify as stringifyYaml } from 'yaml';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { WorkflowSchema } from '@relavium/shared';
+import { parseAgent, AgentParseError } from './agent-parser.js';
+import { countYamlTokens, MAX_YAML_TOKENS } from './yaml-decode.js';
 import { WorkflowSecretLeakError, WorkflowSyntaxError, WorkflowValidationError } from './errors.js';
 import { collectReferences } from './interpolation/collect.js';
 import { parseWorkflow } from './parser.js';
@@ -347,6 +350,46 @@ describe('parseWorkflow — hardened decode (ADR-0035)', () => {
       `schema_version: '1.0'\nworkflow:\n  id: w\n  metadata:\n    created: 2020-01-02\n  nodes:\n    - id: n\n      type: input\n  edges: []`,
     );
     expect(wf.workflow.metadata?.['created']).toBe('2020-01-02');
+  });
+});
+
+describe('nested input refuses with typed parser errors', () => {
+  it('keeps deeply nested flow collections inside the structural token budget', () => {
+    const depth = 50_000;
+    const input = '['.repeat(depth) + 'private' + ']'.repeat(depth);
+    expect(countYamlTokens(input)).toBeLessThan(MAX_YAML_TOKENS);
+    expect(() => parseWorkflow(input)).toThrow(WorkflowSyntaxError);
+    expect(() => parseAgent(input)).toThrow(AgentParseError);
+  });
+
+  it('turns a schema stack overflow into a fixed, field-named error and preserves unrelated failures', () => {
+    const validate = vi.spyOn(WorkflowSchema, 'safeParse');
+    try {
+      validate.mockImplementationOnce(() => {
+        throw new RangeError('private');
+      });
+      try {
+        parseWorkflow(VALID);
+        expect.fail('unexpected schema acceptance');
+      } catch (error) {
+        expect(error).toBeInstanceOf(WorkflowValidationError);
+        expect(error).toMatchObject({
+          issues: [
+            {
+              field: 'workflow',
+              message: 'the document is too large or too deeply nested to validate',
+            },
+          ],
+        });
+      }
+      const fault = new TypeError('unexpected');
+      validate.mockImplementationOnce(() => {
+        throw fault;
+      });
+      expect(() => parseWorkflow(VALID)).toThrow(fault);
+    } finally {
+      validate.mockRestore();
+    }
   });
 });
 

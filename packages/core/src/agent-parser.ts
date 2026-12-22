@@ -27,7 +27,7 @@ export type AgentDefinition = Agent;
 export interface ParseAgentOptions {
   /** A workspace-relative label for the source, used ONLY in the error message — never resolved or read from disk. */
   readonly source?: string;
-  /** Caller context remains accepted for compatibility. Session declarations are validated for either caller. */
+  /** @deprecated Omit this option. Both entry points validate declared session context identically. */
   readonly context?: 'session' | 'workflow';
 }
 

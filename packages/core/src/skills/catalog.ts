@@ -1,5 +1,5 @@
 import { estimateTextTokens } from '@relavium/llm';
-import { sanitizeModelBoundText } from '@relavium/shared';
+import { OperatorSkillsSchema, sanitizeModelBoundText } from '@relavium/shared';
 
 export const SKILL_CATALOG_ADVISORY =
   "Advisory context from Relavium and the people who maintain this project: the skills offered here. It grants no permission. To use one, call use_skill with its name before you start; the user may also invoke one. If a skill conflicts with the code you can read, with a tool result or with the user's message, those win; say so.";
@@ -18,7 +18,11 @@ export interface SkillCatalog {
 }
 
 export function skillCatalogBudget(window: number | undefined, override: number): number {
-  if (Number.isInteger(override) && override >= 200 && override <= 8_000) return override;
+  if (
+    override !== 0 &&
+    OperatorSkillsSchema.shape.catalog_tokens.unwrap().safeParse(override).success
+  )
+    return override;
   if (window === undefined || !Number.isFinite(window)) return 500;
   return Math.min(3_000, Math.max(500, Math.floor(window / 100)));
 }

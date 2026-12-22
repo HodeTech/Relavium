@@ -201,7 +201,14 @@ export function measureDraft(
     return undefined;
   }
   const bytes = serialisedByteLength(draft);
-  if (bytes === undefined || bytes <= SIZE_BOUNDS.durableEventBytes) {
+  if (bytes === undefined) {
+    return {
+      what: `event \`${type}\` is not serialisable`,
+      bytes: 0,
+      limit: SIZE_BOUNDS.durableEventBytes,
+    };
+  }
+  if (bytes <= SIZE_BOUNDS.durableEventBytes) {
     return undefined;
   }
   return { what: `event \`${type}\``, bytes, limit: SIZE_BOUNDS.durableEventBytes };

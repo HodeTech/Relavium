@@ -151,6 +151,38 @@ ${targets}
     expect(issuesOf(yaml).filter((i) => i.kind === 'ceiling_exceeded')).toEqual([]);
   });
 
+  it('counts condition handles only through their branches and keeps the authored edge limit', () => {
+    const n = ADMISSION_CEILINGS.edges - 1;
+    const width = ADMISSION_CEILINGS.fanOut + 1;
+    const branches = Array.from({ length: n }, (_, i) => ({
+      when: String(i),
+      target_node: 'b' + (i % width),
+    }));
+    const handles = branches.map((b) => ({ from: 'pick:' + b.when, to: b.target_node }));
+    const graph = (edges: typeof handles) =>
+      JSON.stringify({
+        schema_version: '1.0',
+        workflow: {
+          id: 'switchy',
+          nodes: [
+            { id: 'start', type: 'input' },
+            { id: 'pick', type: 'condition', expression_type: 'js', expression: 'x', branches },
+            ...Array.from({ length: width }, (_, i) => ({
+              id: 'b' + i,
+              type: 'transform',
+              transform: 'g',
+            })),
+          ],
+          edges: [{ from: 'start', to: 'pick' }, ...edges],
+        },
+      });
+    expect(issuesOf(graph([]))).toEqual([]);
+    expect(issuesOf(graph(handles))).toEqual([]);
+    expect(
+      issuesOf(graph([...handles, { from: 'pick:1', to: 'b1' }])).map((issue) => issue.field),
+    ).toContain('workflow.edges');
+  });
+
   it('counts the redundant form ONCE — the same graph, two documented spellings', () => {
     // The spec documents an explicit edge alongside a routing declaration as redundant-but-legal. A running
     // sum counted that width twice, so an author who wrote both spellings got rejected while an author who

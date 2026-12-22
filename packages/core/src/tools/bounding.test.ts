@@ -125,6 +125,16 @@ describe('boundForModel', () => {
     expect(bounded.summary.endsWith('…')).toBe(true); // capped → ellipsis marker, never the raw full text
   });
 
+  it('backs the summary cut up only when it splits a supplementary character', async () => {
+    for (const n of [498, 499, 500]) {
+      const prefix = 'x'.repeat(n);
+      const value = prefix + '🌿 more';
+      const bounded = await boundForModel(value, BIG, host());
+      expect(bounded.summary).toBe(prefix + (n === 498 ? '🌿' : '') + '…');
+      expect(bounded.value).toBe(value);
+    }
+  });
+
   it('truncates an over-byte result and spills via the output store', async () => {
     const spill = vi.fn((text: string) =>
       Promise.resolve({ ref: 'spill://abc', byteLength: text.length }),

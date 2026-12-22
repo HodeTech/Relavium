@@ -200,7 +200,6 @@ export class ToolUnavailableError extends ToolDispatchError {
   }
 }
 
-/** The host capability threw a non-cancel error. The cause is kept for logs, off the user message. */
 /**
  * Another attempt already holds this effect's journal identity
  * ([ADR-0080](../../../../docs/decisions/0080-durable-effect-journal-and-the-tiered-effect-contract.md) §7).

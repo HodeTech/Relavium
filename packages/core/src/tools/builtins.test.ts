@@ -2,6 +2,7 @@ import { INLINE_MEDIA_CEILING, compileJsonSchemaToZod } from '@relavium/shared';
 import type { Scope } from '@relavium/shared';
 import { describe, expect, it, vi } from 'vitest';
 
+import { createAbortController } from '../engine/execution-host.js';
 import { BUILTIN_TOOLS, BUILTIN_TOOL_IDS } from './builtins.js';
 import { ToolArgsInvalidError, ToolPolicyError, ToolUnavailableError } from './errors.js';
 import { takeMediaAttachment } from './media-attachment.js';
@@ -153,6 +154,38 @@ describe('built-in catalog', () => {
 });
 
 describe('built-in dispatch', () => {
+  it('preserves structural cancellation when releasing the checked file also fails', async () => {
+    const target = tool('delete_file');
+    const fs = fullHost().fs;
+    if (!fs || !target.prepare) throw new Error('missing structural fixture');
+    const controller = createAbortController();
+    const release = vi.fn(() => Promise.reject(new Error('private release detail')));
+    const checkedHost: ToolHost = {
+      fs: {
+        ...fs,
+        prepareStructural: () => {
+          controller.abort();
+          return Promise.resolve({
+            preview: { kind: 'operation' as const, fields: [] },
+            removedText: 'before',
+            coverage: { state: 'covered' as const },
+            targets: ['notes.txt'],
+            release,
+            execute: () => Promise.reject(new Error('unexpected execution')),
+          });
+        },
+      },
+    };
+    await expect(
+      target.prepare(target.parseArgs({ path: 'notes.txt' }), checkedHost, {
+        ...ctx,
+        signal: controller.signal,
+        approval: { confirm: () => Promise.reject(new Error('unexpected review')) },
+      }),
+    ).rejects.toMatchObject({ name: 'ToolCancelledError' });
+    expect(release).toHaveBeenCalledOnce();
+  });
+
   it('binds folder creation to the prepared host plan and append to the parsed write', async () => {
     const target = tool('write_file');
     const fs = fullHost().fs;
@@ -616,6 +649,21 @@ describe('built-in arg validation', () => {
     expect(() => tool('read_file').parseArgs({ path: 'a', surprise: 1 })).toThrow();
   });
 
+  it.each([
+    { 'bad name': 'x' },
+    { 'name:': 'x' },
+    { 'X-Header': 'value\r\nOther: injection' },
+    { 'X-Header': 'nul\0' },
+    { 'X-Header': 'bad\n' },
+    { 'X-Header': '🌿' },
+  ])('rejects invalid HTTP headers before dispatch, case %#', (headers) => {
+    const request = { url: 'https://example.test/', headers };
+    expect(() => tool('http_request').parseArgs(request)).toThrow();
+    expect(() =>
+      tool('http_request').parseArgs({ ...request, headers: { 'X-Custom': 'yes\tindeed' } }),
+    ).not.toThrow();
+  });
+
   it('rejects a missing required field', () => {
     expect(() => tool('git_commit').parseArgs({})).toThrow();
     expect(() => tool('mcp_call').parseArgs({ server: 's' })).toThrow();
@@ -637,6 +685,22 @@ describe('built-in git tool hardening', () => {
     expect(() => tool('git_commit').parseArgs({ message: 'm', files: ['--amend'] })).toThrow();
     expect(() => tool('git_commit').parseArgs({ message: 'm', files: ['--no-verify'] })).toThrow();
     expect(() => tool('git_commit').parseArgs({ message: 'm', files: ['ok.ts'] })).not.toThrow();
+  });
+
+  it.each([
+    ':!other',
+    ':(glob)*',
+    ':/',
+    '*.ts',
+    '../a',
+    '/a',
+    'x\\y',
+    'a/.',
+    'a//b',
+    'a\0',
+    'C:/a',
+  ])('git_commit refuses nonliteral or non-relative path %j', (file) => {
+    expect(() => tool('git_commit').parseArgs({ message: 'm', files: [file] })).toThrow();
   });
 
   it('git_commit inserts a `--` separator before pathspecs (M1)', async () => {

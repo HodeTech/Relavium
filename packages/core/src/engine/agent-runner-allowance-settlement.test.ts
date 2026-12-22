@@ -188,7 +188,7 @@ function zeroInfo(): PreEgressInfo {
   };
 }
 
-it('unsafe actual text cost conserves E exactly once and releases the in-flight slot before throwing', async () => {
+it('unsafe actual text cost conserves E exactly once and reports one non-retryable failure after billing', async () => {
   const overlay = new Map([[MODEL, price({ outputPerMtokMicrocents: 1_000_000_000_000_000 })]]);
   const test = setup(overlay, false, 2_000_000_000);
   let calls = 0;
@@ -207,7 +207,15 @@ it('unsafe actual text cost conserves E exactly once and releases the in-flight 
         },
       }),
     ),
-  ).rejects.toBeInstanceOf(InvalidTokenEstimateError);
+  ).resolves.toMatchObject({
+    kind: 'failed',
+    error: {
+      code: 'internal',
+      retryable: false,
+      message: 'cost accounting failed after a successful streamed attempt',
+    },
+    evidence: { send: 'received', stage: 'generation' },
+  });
   await test.governor.flushCommitments();
   expect(calls).toBe(1);
   expect(test.governor.conservativeCostMicrocents).toBe(1_000_000_000);
@@ -224,8 +232,20 @@ it('unsafe actual text cost conserves E exactly once and releases the in-flight 
     },
   ]);
   expect(test.durable).toHaveLength(1);
-  expect(test.events.filter((event) => event.type === 'cost:updated')).toEqual([]);
-  expect(test.records).toEqual([]);
+  // The seam rejects the unsafe sum before settlement. Preserve the provider's
+  // token receipt as explicitly unpriced, never as a realized cost record.
+  expect(test.events.filter((event) => event.type === 'cost:updated')).toMatchObject([
+    { outputTokens: 10_000_000, costMicrocents: 0, cumulativeCostMicrocents: 0, priced: false },
+  ]);
+  expect(test.records).toMatchObject([
+    {
+      nodeId: 'work',
+      attemptNumber: 1,
+      outputTokens: 10_000_000,
+      costMicrocents: 0,
+      priced: false,
+    },
+  ]);
   expect(test.governor.evaluatePreEgress(zeroInfo())).toMatchObject({
     kind: 'pause',
     error: { spentMicrocents: 0 },

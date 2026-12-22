@@ -160,7 +160,11 @@ import {
   type RunDeparture,
   type RunHandle,
 } from './run-handle.js';
-import type { EventConsumption, EventStreamDeliveryState } from './event-stream.js';
+import {
+  checkedStreamCapacity,
+  type EventConsumption,
+  type EventStreamDeliveryState,
+} from './event-stream.js';
 
 /** A vertex's live status in one run. `paused` (at a gate) and `running` are not yet *settled*. */
 type VertexStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped' | 'paused';
@@ -1045,8 +1049,8 @@ class RunExecution {
   #missedBeats = 0;
   /** Disarms the lease heartbeat. Cleared at settle, like every other timer this run arms. */
   #heartbeatDisarm: (() => void) | undefined;
-  /** Ends the handle's iteration without a terminal — the fenced path only (ADR-0079 §5). */
-  #closeStream: (() => void) | undefined;
+  /** Ends local iteration after fencing, detachment or an unpublishable terminal. */
+  #closeStream: ((error?: 'internal') => void) | undefined;
   #startEpochMs = 0;
   readonly #inlineSessionId: string | undefined;
   readonly #inlineSessionUsdMaximum: number | undefined;
@@ -5450,8 +5454,16 @@ class RunExecution {
     // deadline, the run-level `timeout_ms` and a cooperative cancel all stay armed across a park and all end
     // here, so this is the one place a parked process can still speak for the run. Usually nobody took it
     // over and the re-acquire is uncontended — a user Ctrl-C-ing their own parked run must still record the
-    // cancellation. When somebody DID take it over, the acquire fails and this process stops without
-    await this.#emitDurable(draft);
+    // cancellation. A failed re-acquisition leaves publication with the new owner.
+    try {
+      await this.#emitDurable(draft);
+    } catch {
+      // Even the minimal terminal could not be published (e.g. a permanently broken host clock).
+      // The latch forbids re-entry. Close locally without a fictional timestamp, persistence ACK
+      // or fencing loss. Retirement still owes the join and exact lease release below.
+      if (this.#terminalDurability === 'pending') this.#terminalDurability = 'uncertain';
+      this.#closeStream?.('internal');
+    }
     // The terminal was REFUSED (§5) — `#emitDurable` reconciled ownership, found it gone, and `#settleFenced`
     // already tore the run down without writing or delivering anything. Returning stops a loser from freeing
     // the winner's lease row and from firing `#onSettled` a second time.
@@ -6355,7 +6367,7 @@ class RunExecution {
       // next() advances only after successful stamping/validation. Retry this still-unstamped
       // terminal once with fixed data, before any append or delivery. Never retry persistence,
       // replay accounting, fabricate a timestamp or classify a broken clock as a fencing loss.
-      // A permanently unavailable host clock remains outside this bounded recovery guarantee.
+      // If stamping still fails, #settle closes the stream locally and reports uncertainty.
       durable = this.#terminalPreparationFailure(durable.type === 'run:cancelled');
       event = this.#bus.next(durable);
     }
@@ -6929,7 +6941,7 @@ export class WorkflowEngine {
     this.#executor = deps.executor;
     this.#validateEvents = deps.validateEvents ?? true;
     this.#includeAttemptEvidence = deps.includeAttemptEvidence ?? true;
-    this.#capacity = deps.eventBufferCapacity ?? 256;
+    this.#capacity = checkedStreamCapacity(deps.eventBufferCapacity);
     this.#resolverCapabilities = deps.resolverCapabilities ?? {};
     this.#maxTokensEstimate = deps.maxTokensEstimate ?? DEFAULT_MAX_TOKENS_ESTIMATE;
     this.#resolvePrice = deps.resolvePrice;
