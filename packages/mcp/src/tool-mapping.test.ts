@@ -324,6 +324,9 @@ describe('tool DEFINITIONS are untrusted content (#202, ADR-0088 §7.1)', () => 
     // `mcp_s_read_INJECT`, with the raw newline still the name used on the wire. A semantic field has no
     // legitimate use for any C0 byte, which is what §7.1 says and what the predicate now tests for.
     expect(buildServerToolDefs('s', [withSchema('read\nINJECT', 'fine')]).defs).toHaveLength(0);
+    expect(buildServerToolDefs('s', [withSchema('read\nINJECT', 'fine')]).skipped[0]?.name).toBe(
+      'read INJECT',
+    );
     expect(buildServerToolDefs('s', [withSchema('read\tINJECT', 'fine')]).defs).toHaveLength(0);
     const inSchema = buildServerToolDefs('s', [
       withSchema('ok', 'fine', {

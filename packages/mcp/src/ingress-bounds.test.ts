@@ -333,3 +333,9 @@ describe('tool-result text bound', () => {
     expect(result.content).toEqual([{ type: 'non_text', kind: 'image' }]);
   });
 });
+
+it('bounds the number of empty and non-text result parts before copying them', () => {
+  const content = Array.from({ length: 4096 }, () => ({ type: 'text', text: '' }));
+  expect(shapeToolResult({ content }).content).toHaveLength(4096);
+  expect(() => shapeToolResult({ content: [...content, { type: 'image' }] })).toThrow(/parts/);
+});

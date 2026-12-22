@@ -12,6 +12,10 @@ import { INGRESS_BOUNDS, utf8ByteLength } from './ingress-bounds.js';
 export function shapeToolResult(raw: unknown): McpToolResult {
   const obj = isRecord(raw) ? raw : {};
   const rawContent = Array.isArray(obj['content']) ? obj['content'] : [];
+  if (rawContent.length > INGRESS_BOUNDS.toolResultParts)
+    throw new McpError(
+      `MCP tool result exceeds the maximum of ${INGRESS_BOUNDS.toolResultParts} parts`,
+    );
   const content: McpContentPart[] = [];
   let textBytes = 0;
   for (const item of rawContent) {
