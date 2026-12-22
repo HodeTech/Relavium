@@ -561,13 +561,18 @@ workflow:
       // Keep the unusable database for the network case, before any connection.
       if (sample.stdio) renameSync(authority, authority + '.broken');
       if (sample.healthyHistory) renameSync(database, database + '.directory');
-      const input = sample.stdio
-        ? `[[mcp_servers]]\nname="sample"\ntransport="stdio"\ncommand=` +
-          JSON.stringify(sample.stdio) +
-          '\n'
-        : sample.networkRegistration
-          ? '[[mcp_servers]]\nname="sample"\ntransport="http"\nurl="https://docs.example/mcp"\nauth={mode="bearer",secret="fake"}\n'
-          : '[unterminated\n';
+      const resolveInput = () => {
+        if (sample.stdio)
+          return (
+            `[[mcp_servers]]\nname="sample"\ntransport="stdio"\ncommand=` +
+            JSON.stringify(sample.stdio) +
+            '\n'
+          );
+        if (sample.networkRegistration)
+          return '[[mcp_servers]]\nname="sample"\ntransport="http"\nurl="https://docs.example/mcp"\nauth={mode="bearer",secret="fake"}\n';
+        return '[unterminated\n';
+      };
+      const input = resolveInput();
       const consent = join(home, '.relavium', 'mcp-consent.ndjson');
       if (sample.brokenConsent)
         writeFileSync(consent, '{PRIVATE_INCOMPLETE\n', { mode: 0o600, flag: 'wx' });
@@ -593,17 +598,22 @@ workflow:
       logs.length + variants.length <= 128,
       'diagnostic fixtures exceed the recording bound',
     );
-    const controls = [];
-    for (const sample of variants) {
-      const result = await runCase(sample);
-      assert.equal(result.code, sample.code, sample.args.join(' '));
-      if (sample.brokenConsent) assert.match(result.stderr, /could not be read/u);
-      if (sample.closedPipe)
-        assert.match(result.stderr, /output_unavailable|CLI output could not be delivered/u);
-      else if (!sample.checks && sample.args[0] === '--json')
-        assert.equal(JSON.parse(result.stdout).reason, sample.reason ?? 'registry_unavailable');
-      controls.push(result);
-    }
+    const runControls = async () => {
+      const controls = [];
+      for (const sample of variants) {
+        const result = await runCase(sample);
+        assert.equal(result.code, sample.code, sample.args.join(' '));
+        if (sample.brokenConsent) assert.match(result.stderr, /could not be read/u);
+        if (sample.closedPipe)
+          assert.match(result.stderr, /output_unavailable|CLI output could not be delivered/u);
+        else if (!sample.checks && sample.args[0] === '--json')
+          assert.equal(JSON.parse(result.stdout).reason, sample.reason ?? 'registry_unavailable');
+        controls.push(result);
+      }
+
+      return controls;
+    };
+    const controls = await runControls();
     const { state: off } = await support.request({ kind: 'state' }, 'view');
     const prepared = await support.request(
       { kind: 'prepare', revision: off.revision, change: 'start', settings: off.settings },
@@ -614,27 +624,30 @@ workflow:
       'view',
     );
     const selection = { revision: again.revision, place: 0 };
-    for (const [i, sample] of variants.entries()) {
-      assert.deepEqual(await runCase(sample), controls[i]);
-      const inventory = await support.request({ kind: 'collection', ...selection }, 'collection');
-      const created = inventory.logs.filter((item) => !logs.some((old) => old.id === item.id));
-      if (sample.site === null) {
-        assert.equal(created.length, 0, sample.reason);
-        continue;
+    const checkRecordings = async () => {
+      for (const [i, sample] of variants.entries()) {
+        assert.deepEqual(await runCase(sample), controls[i]);
+        const inventory = await support.request({ kind: 'collection', ...selection }, 'collection');
+        const created = inventory.logs.filter((item) => !logs.some((old) => old.id === item.id));
+        if (sample.site === null) {
+          assert.equal(created.length, 0, sample.reason);
+          continue;
+        }
+        assert.equal(created.length, 1, sample.args.join(' '));
+        const item = created[0];
+        assert.ok(item.closed && !item.unconfirmed);
+        const details = await support.request(
+          { kind: 'incidents', ...selection, recording: item.id, offset: 0 },
+          'incidents',
+        );
+        assert.deepEqual(
+          details.lines.map((text) => JSON.parse(text).site),
+          [sample.site ?? (sample.config ? 'configuration_invalid' : 'storage_failed')],
+        );
+        logs.push(item);
       }
-      assert.equal(created.length, 1, sample.args.join(' '));
-      const item = created[0];
-      assert.ok(item.closed && !item.unconfirmed);
-      const details = await support.request(
-        { kind: 'incidents', ...selection, recording: item.id, offset: 0 },
-        'incidents',
-      );
-      assert.deepEqual(
-        details.lines.map((text) => JSON.parse(text).site),
-        [sample.site ?? (sample.config ? 'configuration_invalid' : 'storage_failed')],
-      );
-      logs.push(item);
-    }
+    };
+    await checkRecordings();
     await support.request(
       { kind: 'stop', generation: again.active.generation, revision: again.active.revision },
       'stopped',
