@@ -638,8 +638,20 @@ describe('bounded resume navigation and stale selection', () => {
       const { cwd } = r.picker;
       const store = createSessionStore(client.db);
       const id = 'legacy';
-      seedRows(client.db, store, cwd, () => id, 1);
-      client.sqlite.prepare('DELETE FROM session_names WHERE session_id = ?').run(id);
+      // A predecessor writes only the owner, without the newer name metadata.
+      client.sqlite
+        .prepare(
+          `INSERT INTO agent_sessions
+        (id, agent_slug, title, status, working_dir, context_json, created_at, updated_at)
+        VALUES (?, 'reviewer', 'x%_ review', 'ended', ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          cwd,
+          JSON.stringify({ workingDir: cwd, fsScopeTier: 'sandboxed' }),
+          NOW - 1000,
+          NOW - 1000,
+        );
       const memory: SessionPickerMemory = {};
       const { flow } = r.channel;
       const result = runSessionPicker({ ...r.picker, store, flow, memory });
