@@ -948,13 +948,13 @@ export function createResponsesPilot(input: ResponsesPilot): LlmProvider | undef
           );
           if (work.signal.aborted) break;
         }
+        if (work.signal.aborted) throw invalid('openai', 'cancelled', 'The request was stopped.');
       }
       if (
         url !== RESPONSES_PILOT_URL + '/responses' ||
         init?.method !== 'POST' ||
         typeof init.body !== 'string' ||
         work === undefined ||
-        work.signal.aborted ||
         current() !== true
       )
         throw invalid(

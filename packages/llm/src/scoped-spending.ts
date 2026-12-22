@@ -171,7 +171,13 @@ function scopedQuote(
   plan: PreparedOutputCapPlan,
   owner?: ScopedSpendOwner,
 ) {
-  if (owner?.chatTitle && !validTitleWire(provider, request)) throw scopeRefused(provider);
+  if (
+    owner?.chatTitle &&
+    (!validTitleWire(provider, request) ||
+      plan.mappedValue !== request.maxTokens ||
+      plan.effectiveCap !== request.maxTokens)
+  )
+    throw scopeRefused(provider);
   const quote = scopedProviders.get(provider)?.(request, plan, owner);
   if (quote === undefined) return undefined;
   const { unit, reserved, scale } = quote.estimate;

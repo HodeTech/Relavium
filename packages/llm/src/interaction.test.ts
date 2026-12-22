@@ -125,7 +125,7 @@ it('skips lookalike destinations and retires a pinned issuer when its binding ro
   expect(exchange).toHaveBeenCalledTimes(1);
 });
 
-it.each(['resume', 'withdraw', 'cancel'])(
+it.each(['resume', 'withdraw', 'cancel', 'cancel-on-release'])(
   'checks the Responses pilot hold before consuming admission on %s',
   async (action) => {
     const signal = new AbortController();
@@ -163,12 +163,17 @@ it.each(['resume', 'withdraw', 'cancel'])(
     expect(dispatched).not.toHaveBeenCalled();
     expect(exchange).not.toHaveBeenCalled();
     if (action === 'cancel') signal.abort();
-    else resume();
+    else {
+      resume();
+      if (action === 'cancel-on-release') signal.abort();
+    }
+    const cancelled = action.startsWith('cancel');
+    if (cancelled) await expect(call).rejects.toMatchObject({ llmError: { kind: 'cancelled' } });
     if (action === 'resume')
       await expect(result).resolves.toMatchObject({ stopReason: 'tool_use' });
     else await expect(result).resolves.toBeUndefined();
-    expect(hold).toHaveBeenCalledTimes(action === 'cancel' ? 1 : 2);
-    expect(current).toHaveBeenCalledTimes(action === 'cancel' ? 0 : 1);
+    expect(hold).toHaveBeenCalledTimes(cancelled ? 1 : 2);
+    expect(current).toHaveBeenCalledTimes(cancelled ? 0 : 1);
     expect(exchange).toHaveBeenCalledTimes(action === 'resume' ? 1 : 0);
     expect(dispatched).toHaveBeenCalledTimes(action === 'resume' ? 1 : 0);
     resume();

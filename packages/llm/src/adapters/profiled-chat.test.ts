@@ -15,6 +15,8 @@ import {
   prepareScopedSpend,
   bindScopedSpend,
   scopedChargeUncertainty,
+  routeInputLimit,
+  type ScopedSpendOwner,
   supportsChatTitle,
 } from '../scoped-spending.js';
 import type { LlmRequest, StreamChunk } from '../types.js';
@@ -1831,10 +1833,25 @@ describe('ADR-0244 title route isolation', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
   it('allows only one zero USD title call within the reviewed output limit', async () => {
-    const fetch = vi.fn<ProviderFetch>();
+    const fetch = vi.fn<ProviderFetch>((_url, _init, work) => {
+      work?.assertChatDispatch?.();
+      work?.markChatDispatched?.();
+      return Promise.resolve(
+        Response.json({
+          ...structuredReply,
+          usage: {
+            prompt_tokens: 16,
+            prompt_tokens_details: { cached_tokens: 0 },
+            completion_tokens: 4,
+            total_tokens: 20,
+          },
+        }),
+      );
+    });
+    const finish = vi.fn(() => ({ kind: 'settled' as const, amount: 0 }));
     const open = vi.fn(() => ({
       beforeDispatch: () => {},
-      finish: () => ({ kind: 'unsent' as const }),
+      finish,
     }));
     const safe = { ...request, exactOneShot: true, temperature: 0, maxTokens: 28 } as const;
     const owner = {
@@ -1880,8 +1897,91 @@ describe('ADR-0244 title route isolation', () => {
     await expect(provider.generate({ ...safe, maxTokens: 29 }, '', options())).rejects.toThrow(
       LlmProviderError,
     );
+    const inflated = prepareOutputCapPlan({ ...plan, maxTokens: 512 });
+    expect(() => prepareScopedSpend(provider, safe, inflated, owner)).toThrow(LlmProviderError);
+    await expect(
+      provider.generate({ ...safe, preparedOutputCaps: [inflated] }, '', options()),
+    ).rejects.toThrow(LlmProviderError);
     expect(open).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
+    const approved = options();
+    const capped = { ...safe, preparedOutputCaps: [plan] };
+    await expect(provider.generate(capped, '', approved)).resolves.toMatchObject({
+      stopReason: 'stop',
+    });
+    await expect(provider.generate(capped, '', approved)).rejects.toThrow(LlmProviderError);
+    expect(open).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledOnce();
+    const body = fetch.mock.calls[0]?.[1]?.body;
+    expect(JSON.parse(typeof body === 'string' ? body : '{}')).toMatchObject({ max_tokens: 28 });
+    expect(finish.mock.calls).toMatchObject([
+      [
+        {
+          kind: 'measured',
+          usage: {
+            kind: 'complete',
+            usage: { inputTokens: 16, outputTokens: 4 },
+          },
+        },
+      ],
+    ]);
+  });
+  it('attributes an unsent local input limit only to the owning chat', async () => {
+    const safe = { ...request, exactOneShot: true, temperature: 0, maxTokens: 28 } as const;
+    const finish = vi.fn(() => ({ kind: 'unsent' as const }));
+    const provider = protectScopedProvider(
+      adapter(
+        () => Promise.reject(routeInputLimit('anthropic', 'limit')),
+        false,
+        false,
+        false,
+        {},
+        local,
+      ),
+      () => ({
+        estimate: {
+          unit: 'USD',
+          scale: 8,
+          reserved: 0,
+          routeKey: 'route',
+          priceSha256: 'price',
+          inputLimit: 2048,
+          outputLimit: 28,
+        },
+        open: () => ({ beforeDispatch: () => {}, finish }),
+      }),
+      () => {},
+    );
+    const plan = prepareOutputCapPlan({
+      provider: provider.id,
+      model,
+      maxTokens: 28,
+      providerOptions: undefined,
+      endpoint: 'custom',
+    });
+    const root: ScopedSpendOwner = { kind: 'session', id: 'chat' };
+    const owners: ScopedSpendOwner[] = [
+      root,
+      { ...root, reviewer: true },
+      { ...root, inlineSessionId: 'other' },
+      { ...root, chatTitle: { attemptId: 'title', purpose: 'automatic' } },
+      { kind: 'run', id: 'workflow' },
+    ];
+    for (const owner of owners) {
+      const options = bindScopedSpend(
+        { retainWork: (factory) => factory() },
+        prepareScopedSpend(provider, safe, plan, owner),
+        { owner },
+      );
+      const error: unknown = await provider
+        .generate(safe, '', options)
+        .catch((cause: unknown) => cause);
+      if (!(error instanceof LlmProviderError)) throw new Error('Expected local refusal');
+      expect(error.llmError.code).toBe('route_request_limit');
+      expect(error.llmError.cause).toBe(owner === root ? owner : undefined);
+    }
+    expect(finish).toHaveBeenCalledTimes(owners.length);
+    expect(finish).toHaveBeenCalledWith({ kind: 'unsent' });
   });
   it.each(['fragmented', 'large', 'late-last-read'])(
     'preserves normal one-shot receipt capacity until cancellation (%s)',

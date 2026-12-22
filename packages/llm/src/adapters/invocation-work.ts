@@ -105,6 +105,12 @@ export function chatReceiptObserver(
   return options === undefined ? undefined : chatReceipts.get(options);
 }
 
+export function chatDispatchHold(
+  options: LlmInvocationOptions | undefined,
+): DispatchHold | undefined {
+  return options === undefined ? undefined : chatDispatchHolds.get(options);
+}
+
 export function chatDispatchObserver(
   options: LlmInvocationOptions | undefined,
 ): (() => void) | undefined {

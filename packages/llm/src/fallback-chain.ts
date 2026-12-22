@@ -1118,6 +1118,7 @@ export class FallbackChain {
               key,
               reportsNative ? observeInvocation : undefined,
               tracksDispatch,
+              deadline,
             ),
           ),
         );
@@ -1537,6 +1538,7 @@ export class FallbackChain {
               key,
               reportsNative ? observeInvocation : undefined,
               tracksDispatch,
+              deadline,
               reportsNative
                 ? (receipt) => {
                     usage = ownUsageEvidence(receipt);
@@ -2031,11 +2033,14 @@ export class FallbackChain {
     provider: ProviderId,
     signal: AbortSignalLike | undefined,
     onFailure?: (failure: NativeBoundaryFailure) => void,
+    deadline?: DeadlineScope,
   ) {
+    const interrupted = () =>
+      deadline ? this.#classifyDeadline(deadline, provider) : this.#cancelledError(provider);
     const refuse = (): never => {
       const error = new LlmProviderError(
         signal?.aborted
-          ? this.#cancelledError(provider)
+          ? interrupted()
           : makeLlmError({
               provider,
               kind: 'bad_request',
@@ -2049,11 +2054,9 @@ export class FallbackChain {
     try {
       const pending = this.#options.dispatchHold?.();
       if (!pending) return undefined;
-      return waitForDispatch(
-        pending,
-        signal,
-        () => new LlmProviderError(this.#cancelledError(provider)),
-      ).catch(refuse);
+      return waitForDispatch(pending, signal, () => new LlmProviderError(interrupted())).catch(
+        refuse,
+      );
     } catch {
       return refuse();
     }
@@ -2570,6 +2573,7 @@ export class FallbackChain {
     key: string,
     observeInvocation: (() => void) | undefined,
     tracksDispatch: boolean,
+    deadline: DeadlineScope | undefined,
     observeReceipt?: (receipt: UsageEvidence) => void,
   ): LlmInvocationOptions {
     const assertCurrentRequest = () => {
@@ -2690,9 +2694,9 @@ export class FallbackChain {
         }
         assertActive();
         for (
-          let wait = this.#dispatchHold(provider.id, request.signal, boundaryFailure);
+          let wait = this.#dispatchHold(provider.id, request.signal, boundaryFailure, deadline);
           wait;
-          wait = this.#dispatchHold(provider.id, request.signal, boundaryFailure)
+          wait = this.#dispatchHold(provider.id, request.signal, boundaryFailure, deadline)
         ) {
           await wait;
           assertActive();
@@ -2720,7 +2724,7 @@ export class FallbackChain {
           ? undefined
           : () => {
               assertActive();
-              return this.#dispatchHold(provider.id, request.signal, boundaryFailure);
+              return this.#dispatchHold(provider.id, request.signal, boundaryFailure, deadline);
             },
       ),
       this.#scopedSpending.get(info),

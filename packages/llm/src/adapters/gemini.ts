@@ -63,6 +63,7 @@ import type {
 } from '../types.js';
 import {
   chatDispatchObserver,
+  chatDispatchHold,
   trackNativeInvocation,
   trackNativeMediaInvocation,
 } from './invocation-work.js';
@@ -1108,6 +1109,7 @@ async function* streamChunks(
   applicability: UsageApplicability,
   chatDispatched?: () => void,
   assertAdmitting?: () => void,
+  hold?: ReturnType<typeof chatDispatchHold>,
 ): AsyncIterable<StreamChunk> {
   const state: GeminiStreamState = {
     reasoningOpen: false,
@@ -1123,6 +1125,9 @@ async function* streamChunks(
   let sdkStream: AsyncIterable<GeminiResponse>;
   try {
     const active = transport ?? (await loadTransport());
+    // The chain owns cancellation and the deadline of each hold. No
+    // asynchronous gap is allowed between the final check and SDK entry.
+    for (let pending = hold?.(); pending; pending = hold?.()) await pending;
     requireLiveTransport(signal);
     assertAdmitting?.();
     // This SDK owns fetch. Entering it is the last point where zero starts are provable.
@@ -1425,7 +1430,9 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
           Object.hasOwn(lowered.config, 'thinkingConfig'),
         );
         const applicable = billingApplicability(req, lowered);
+        const hold = chatDispatchHold(options);
         const active = transport ?? (await loadTransport());
+        for (let pending = hold?.(); pending; pending = hold?.()) await pending;
         requireLiveTransport(req.signal);
         options?.nativeInvocationStarted?.();
         chatDispatchObserver(options)?.();
@@ -1519,6 +1526,7 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
         billingApplicability(req, lowered),
         chatDispatchObserver(options),
         options?.nativeInvocationStarted?.bind(options),
+        chatDispatchHold(options),
       );
     },
     /**

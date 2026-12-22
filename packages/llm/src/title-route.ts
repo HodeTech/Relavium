@@ -46,6 +46,9 @@ export function chatTitleOutputLimit(provider: LlmProvider, model: string): numb
 }
 
 export function validTitleWire(provider: LlmProvider, req: LlmRequest): boolean {
+  // The chain projects a single owned cap plan. Do not allow a second
+  // selection or a different ceiling to reach the quote or the wire.
+  const plans = req.preparedOutputCaps;
   const first = req.messages[0];
   const part = first?.content[0];
   return (
@@ -63,6 +66,10 @@ export function validTitleWire(provider: LlmProvider, req: LlmRequest): boolean 
     req.maxTokens !== undefined &&
     Number.isSafeInteger(req.maxTokens) &&
     req.maxTokens > 0 &&
+    (plans === undefined ||
+      (plans.length === 1 &&
+        plans[0]?.mappedValue === req.maxTokens &&
+        plans[0].effectiveCap === req.maxTokens)) &&
     req.maxTokens <= (chatTitleOutputLimit(provider, req.model) ?? 0) &&
     !req.tools?.length &&
     req.toolChoice === undefined &&
