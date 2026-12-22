@@ -1777,31 +1777,55 @@ describe('the delegation host (2.6.N)', () => {
     }
   });
 
-  it('delivers a descendant result to the worker that owns it before the root settles', async () => {
-    const { host, children, built, outcomes } = rig({
-      hangFirstOnly: true,
-      maxDepth: 2,
-    });
-    const launch = await host.delegateTask({ name: 'lead', task: 'coordinate' });
-    if (launch.status !== 'accepted') throw new Error('launch refused');
-    await vi.waitFor(() => expect(built[0]?.options.delegation).toBeDefined());
-    const nested = built[0]?.options.delegation;
-    if (nested === undefined) throw new Error('child has no delegation');
-    const grandchild = await nested.delegateTask({ name: 'child', task: 'inspect' });
-    expect(grandchild.status).toBe('accepted');
-    await vi.waitFor(() => expect(children[1]?.sent).toHaveLength(1));
-    // The grandchild is at the configured floor: it may not delegate again.
-    expect(built[1]?.options.delegation).toBeUndefined();
-    // The lead's first turn finishes; the drain then hands it the descendant result as its own turn.
-    children[0]?.release();
-    await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
-    expect(children[0]?.sent[1]).toContain('Result from a worker you started');
-    children[0]?.release();
-    await host.status([launch.worker.id], 1_000);
-    expect(outcomes).toHaveLength(1);
-    expect(outcomes[0]?.worker.status).toBe('completed');
-    await host.close();
-  });
+  it.each(['probe', 'no probe', 'throw without probe', 'interrupted without probe'])(
+    'records delivery of a descendant result to its owner (%s)',
+    async (mode) => {
+      const { host, children, built, outcomes, deliveries } = rig({
+        hangFirstOnly: true,
+        maxDepth: 2,
+      });
+      try {
+        const launch = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+        if (launch.status !== 'accepted') throw new Error('launch refused');
+        await vi.waitFor(() => expect(built[0]?.options.delegation).toBeDefined());
+        const nested = built[0]?.options.delegation;
+        if (nested === undefined) throw new Error('child has no delegation');
+        const grandchild = await nested.delegateTask({ name: 'child', task: 'inspect' });
+        if (grandchild.status !== 'accepted') throw new Error('child refused');
+        await vi.waitFor(() => expect(children[1]?.sent).toHaveLength(1));
+        // The grandchild is at the configured floor: it may not delegate again.
+        expect(built[1]?.options.delegation).toBeUndefined();
+        // The lead's first turn finishes; the drain then hands it the descendant result as its own turn.
+        const lead = children[0];
+        if (!lead) throw new Error('missing lead');
+        if (mode !== 'probe') Reflect.deleteProperty(lead.session, 'lastRequestComposition');
+        if (mode === 'throw without probe')
+          vi.spyOn(lead.session, 'sendMessage').mockRejectedValueOnce(
+            new Error('transport failed'),
+          );
+        lead.release();
+        if (mode !== 'throw without probe') {
+          await vi.waitFor(() => expect(lead.sent).toHaveLength(2));
+          expect(lead.sent[1]).toContain('Result from a worker you started');
+          lead.release(mode === 'interrupted without probe' ? 'interrupted' : undefined);
+        }
+        await host.status([launch.worker.id], 1_000);
+        expect(outcomes).toHaveLength(1);
+        const completed = mode === 'probe' || mode === 'no probe';
+        expect(outcomes[0]?.worker.status).toBe(completed ? 'completed' : 'failed');
+        expect(deliveries).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: grandchild.worker.id,
+            parentId: launch.worker.id,
+            state: completed ? 'sent' : 'unknown',
+            frame: 'missing',
+          }),
+        );
+      } finally {
+        await host.close();
+      }
+    },
+  );
 
   it.each(['stop', 'fail'])('retires queued results on nested parent %s', async (end) => {
     const { host, children, built, deliveries } = rig({ hangFirstOnly: true, maxDepth: 2 });
@@ -1943,7 +1967,7 @@ describe('the delegation host (2.6.N)', () => {
       host.recordDelivery(sent, { state: 'dropped' });
       await toolRead(host.delegates, 'delegation_status', { ids: [id] });
       expect(host.delivery(id, 1)).toMatchObject({
-        label: 'Delivery dropped · Returned to parent tool call',
+        label: 'Delivery dropped · result read by parent tool',
         toolRead: true,
       });
       expect(deliveries).toHaveBeenLastCalledWith(

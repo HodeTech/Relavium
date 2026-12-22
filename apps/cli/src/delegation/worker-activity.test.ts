@@ -48,6 +48,10 @@ it('bounds released history and updates nested counts, priority, alerts and stop
   expect(view.snapshot().unresolved).toBe(1);
   const read = view.openRoots?.();
   expect(read?.(0).workers[0]?.id).toBe('lead');
+  projection.register({ ...worker('stale'), status: 'failed', endedAt: 3 }, undefined, owner);
+  projection.detach('stale');
+  const ranked = view.openRoots?.();
+  expect(ranked?.(0).workers.map((row) => row.id)).toContain('stale');
   for (let n = 0; n <= ACTIVITY_PAGE_SIZE * 2; n++) {
     const id = 'history-' + String(n);
     projection.register({ ...worker(id), status: 'completed', endedAt: 2 }, undefined, owner);
@@ -55,6 +59,7 @@ it('bounds released history and updates nested counts, priority, alerts and stop
   }
   expect(view.worker('first')).toBeUndefined();
   expect(view.worker('history-0')).toBeUndefined();
+  expect(ranked?.(0).workers.map((row) => row.id)).not.toContain('stale');
   expect(view.worker('lead')).toMatchObject({ descendants: { current: 0 }, descendantAlerts: 0 });
   expect(view.snapshot()).toMatchObject({
     attention: 0,

@@ -596,11 +596,15 @@ export class WorkerProjection {
         }
       }
       if (!oldest) return;
+      const index = this.#order.indexOf(oldest);
+      const siblings = oldest.parent?.children ?? this.#roots;
+      const siblingIndex = siblings.indexOf(oldest);
+      if (index < 0 || siblingIndex < 0) throw new Error('Worker activity order is inconsistent.');
       this.#released.delete(oldest);
       this.#entries.delete(oldest.row.id);
-      this.#order.splice(this.#order.indexOf(oldest), 1);
-      const siblings = oldest.parent?.children;
-      if (siblings) siblings.splice(siblings.indexOf(oldest), 1);
+      this.#order.splice(index, 1);
+      // Open inspectors use root list identity to invalidate their saved ranking.
+      if (oldest.parent) siblings.splice(siblingIndex, 1);
       else this.#roots = this.#roots.filter((root) => root !== oldest);
       this.#setAlert(oldest, undefined, oldest.row);
       const before = countWorkers([oldest.row]);

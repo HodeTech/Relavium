@@ -2634,7 +2634,7 @@ export class DelegationHost {
     }
     const attempt: NonNullable<Worker['childAttempt']> = { uncertain: false, response: 'unknown' };
     const prior = built.session.lastRequestComposition?.();
-    const sent = () => built.session.lastRequestComposition?.() !== prior;
+    let sentWithoutProbe = false;
     for (const { source } of frames) nested.beginDelivery(source.delivery);
     worker.childAttempt = attempt;
     worker.status = 'running';
@@ -2656,9 +2656,14 @@ export class DelegationHost {
           frames.map(({ source, data, clipped }) => ({ source: source.delivery, data, clipped })),
           (source, check) => nested.deliveryRevision(source, check),
         );
+        // Without a composition probe only a finished response confirms delivery.
+        // A failure before sendMessage is still a known drop.
+        sentWithoutProbe = built.session.lastRequestComposition === undefined;
         await built.session.sendMessage(text, undefined, evidence);
+        if (sentWithoutProbe && attempt.response !== 'finished') attempt.uncertain = true;
       }
     } catch (cause) {
+      if (sentWithoutProbe) attempt.uncertain = true;
       if (!isTerminated(worker))
         this.#fail(worker, expectedReason(cause) ?? 'The worker’s turn failed.');
       return false;
@@ -2668,7 +2673,11 @@ export class DelegationHost {
       delete worker.childAttempt;
       built.liveEvidence?.bindRevision(undefined);
       // Child sessions are ephemeral. A completed response has no durable parent frame.
-      if (attempt.uncertain || sent())
+      if (
+        attempt.uncertain ||
+        sentWithoutProbe ||
+        built.session.lastRequestComposition?.() !== prior
+      )
         record({
           state: attempt.uncertain ? 'unknown' : 'sent',
           response: attempt.response,
