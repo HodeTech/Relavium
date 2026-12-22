@@ -795,7 +795,8 @@ function inlineRow(run: InlineWorkflowSnapshot, historical = false): PopupListRo
   };
 }
 
-type ActivityTab = 0 | 1;
+type ActivityTab = 0 | 1 | 2;
+const JOBS_TAB: ActivityTab = 2;
 const AGENTS_TAB: ActivityTab = 0;
 const WORKFLOWS_TAB: ActivityTab = 1;
 
@@ -813,7 +814,9 @@ export function openHostedActivityPopup(
   const countSaved = () => (state.active || state.last || state.launching ? 1 : 0);
   const workflowCount = () => countInline() + countSaved();
   let decision = port.decision?.();
+  const jobs = () => port.offline?.() ?? [];
   const chooseTab = (): ActivityTab => {
+    if (jobs().length && !tree.counts.current && !workflowCount()) return JOBS_TAB;
     if (!workflowCount())
       return !tree.counts.current && !tree.earlier.length && inlineRuns.length
         ? WORKFLOWS_TAB
@@ -981,7 +984,18 @@ export function openHostedActivityPopup(
   };
 
   const rowsFor = (which: ActivityTab): PopupListRow[] =>
-    which === AGENTS_TAB ? agentRows() : workflowRows();
+    which === JOBS_TAB
+      ? [
+          ...jobs().map((job) => ({
+            id: 'job-' + String(job.id),
+            label: job.title,
+            enterVerb: 'details',
+          })),
+          { id: 'close', label: 'Close', enterVerb: 'close' },
+        ]
+      : which === AGENTS_TAB
+        ? agentRows()
+        : workflowRows();
 
   const agentsLead = (): string => {
     if (!tree.counts.current && !tree.earlier.length)
@@ -1022,7 +1036,11 @@ export function openHostedActivityPopup(
   };
 
   const leadFor = (which: ActivityTab): string =>
-    which === AGENTS_TAB ? agentsLead() : workflowsLead();
+    which === JOBS_TAB
+      ? 'Offline tools in this chat. Newest first.'
+      : which === AGENTS_TAB
+        ? agentsLead()
+        : workflowsLead();
 
   const contentFor = (which: ActivityTab, focusRow?: string): PopupContent => {
     const rows = rowsFor(which);
@@ -1030,7 +1048,11 @@ export function openHostedActivityPopup(
     return {
       kind: 'list',
       tabs: {
-        labels: [`Agents ${String(tree.counts.current)}`, `Workflows ${String(workflowCount())}`],
+        labels: [
+          `Agents ${String(tree.counts.current)}`,
+          `Workflows ${String(workflowCount())}`,
+          ...(jobs().length ? ['Offline ' + String(jobs().length)] : []),
+        ],
         selected: which,
         verb: 'tabs',
       },
@@ -1131,8 +1153,9 @@ export function openHostedActivityPopup(
       switchList: (context, direction, row) => {
         if (row !== undefined) positions.set(tab, row.id);
         const raw = tab + direction;
-        if (raw < AGENTS_TAB || raw > WORKFLOWS_TAB) return;
-        const next: ActivityTab = raw === AGENTS_TAB ? AGENTS_TAB : WORKFLOWS_TAB;
+        if (raw < AGENTS_TAB || raw > (jobs().length ? JOBS_TAB : WORKFLOWS_TAB)) return;
+        const next: ActivityTab =
+          raw === JOBS_TAB ? JOBS_TAB : raw === AGENTS_TAB ? AGENTS_TAB : WORKFLOWS_TAB;
         if (next === tab) return;
         tab = next;
         lastTab.set(port, tab);
@@ -1165,6 +1188,26 @@ export function openHostedActivityPopup(
       },
       enter: (context, row) => {
         if (row === undefined || row.id === 'close') return context.close();
+        if (row.id.startsWith('job-')) {
+          const job = port.offline?.().find((item) => 'job-' + String(item.id) === row.id);
+          if (!job) return context.notify('That job is no longer available.');
+          context.openChild(
+            {
+              id: row.id,
+              title: 'Offline tools',
+              origin: request.origin,
+              steps: [
+                {
+                  name: 'Details',
+                  content: activityReport([job.title, ...job.details.filter(Boolean)]),
+                  enter: 'close',
+                },
+              ],
+            },
+            { enter: (child) => child.close() },
+          );
+          return;
+        }
         if (row.id === 'worker-permissions' && port.delegations?.operator?.choices)
           return workerPermissions(request, context, port.delegations.operator.choices);
         if (row.id === 'next-workers' || row.id === 'previous-workers') {

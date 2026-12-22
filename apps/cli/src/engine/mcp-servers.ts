@@ -88,6 +88,7 @@ import {
 
 /** Options for {@link connectAgentMcp} — the spawn working dir + an injectable client starter (tests). */
 export interface ConnectAgentMcpOptions {
+  readonly requireIsolation?: boolean;
   /** Advisory only. A stale display must never report a live connection fault. */
   readonly onCacheCleanupUnconfirmed?: ((message: string) => void) | undefined;
   /** The session/run working directory — the spawned server's `cwd` (relative server paths resolve here). */
@@ -740,6 +741,14 @@ async function registeredNetworkAuthorization(
   );
 }
 
+function checkLocalService(required: boolean, ref: ResolvedServerRef) {
+  if (required && ref.transport === 'stdio')
+    throw new CliError(
+      'invalid_invocation',
+      'A local MCP server cannot start under Isolated. Remove the local service from this agent or use an independently approved remote service.',
+    );
+}
+
 export async function connectAgentMcp(
   mcpServers: readonly McpServerRef[] | undefined,
   opts: ConnectAgentMcpOptions,
@@ -750,6 +759,7 @@ export async function connectAgentMcp(
   const inline = (mcpServers ?? []).map((entry) =>
     resolveMcpServerRef(entry, opts.registrations ?? []),
   );
+  for (const ref of inline) checkLocalService(opts.requireIsolation === true, ref);
   // **The gate, before anything is built** (ADR-0084 §1). On the resolved INLINE refs, because an agent may
   // declare a server with no `[[mcp_servers]]` registration at all — the imported-artifact case.
   const checks =
@@ -1010,6 +1020,7 @@ export interface WorkflowMcpRuntime {
 
 /** Options for {@link connectWorkflowMcp} — the run cwd + an injectable client starter (tests). */
 export interface ConnectWorkflowMcpOptions {
+  readonly requireIsolation?: boolean;
   /** Resume compares the current discovered set with the frozen grant, without widening or reordering it. */
   readonly preserveFrozenGrants?: boolean;
   readonly frozenNetworkBindings?: ReadonlyMap<string, string>;
@@ -1092,10 +1103,22 @@ export async function connectWorkflowMcp(
   // spec ⇒ one shared connection; same id with a conflicting spec ⇒ fail loud (the namespaced tool ids would
   // otherwise collide across two different servers). The resolved id (a registration name for a `ref`) is also
   // the per-agent grant key below.
+  const isolatedSteps = new Set(def.workflow.tools?.isolatedSteps);
+  const isolatedAgents = new Set(
+    def.workflow.nodes.flatMap((node) =>
+      node.type === 'agent' && isolatedSteps.has(node.id) ? [node.agent_ref] : [],
+    ),
+  );
   const byId = new Map<string, ResolvedServerRef>();
   for (const agent of inlineAgents) {
     for (const entry of agent.mcp_servers ?? []) {
       const ref = resolveMcpServerRef(entry, registrations);
+      checkLocalService(
+        opts.requireIsolation === true ||
+          def.workflow.tools?.requireIsolation === true ||
+          isolatedAgents.has(agent.id),
+        ref,
+      );
       if (ref.id === undefined) continue; // unreachable (resolved refs carry an id); narrows for the Map key
       const existing = byId.get(ref.id);
       if (existing === undefined) {

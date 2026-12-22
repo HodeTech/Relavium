@@ -22,7 +22,7 @@ const hex = z.string().regex(/^[0-9a-f]{64}$/u);
 const grant = z
   .object({
     revision: z.string().uuid(),
-    version: z.literal(1),
+    version: z.union([z.literal(1), z.literal(2)]),
     enabled: z.boolean(),
     root: hex,
     endpoint: hex,
@@ -65,7 +65,7 @@ export function projectRecord(home: string, root: string) {
       if (!folder) throw refused();
       withOwnedStateClaim(folder, name + '.lock', () => {
         if (read()?.revision !== seen?.revision) throw refused();
-        const value = grant.parse({ ...next, revision: randomUUID(), version: 1 });
+        const value = grant.parse({ ...next, revision: randomUUID(), version: 2 });
         const bytes = Buffer.from(JSON.stringify(value) + '\n');
         withStateFile(folder, name, 'append', (file) => {
           if (file.stat.size + BigInt(bytes.length) + (next.enabled ? 512n : 0n) > 512n * 1024n)
@@ -128,7 +128,7 @@ export async function snapshot(project: ProjectFiles, signal: AbortSignal) {
   const versions = new Map<string, string>();
   const parents = new Map<string, string>();
   const hashes = new Map<string, string>();
-  for (const name of names) {
+  async function read(name: string) {
     signal.throwIfAborted();
     const path = join(root, name);
     const parent = dirname(path);
@@ -147,7 +147,18 @@ export async function snapshot(project: ProjectFiles, signal: AbortSignal) {
       throw refused();
     versions.set(name, current);
     hashes.set(name, digest(file.content));
-    files.push({ name, text: file.content });
+    return { name, text: file.content };
+  }
+  // Limit concurrent file opens, join even a refused batch, and retain deterministic order.
+  for (let offset = 0; offset < names.length; offset += 4) {
+    const batch = await Promise.allSettled(names.slice(offset, offset + 4).map(read));
+    for (const entry of batch) {
+      if (entry.status === 'rejected') {
+        signal.throwIfAborted();
+        throw refused();
+      }
+      files.push(entry.value);
+    }
   }
   const verify = () => {
     if (identity !== room(root)) throw refused();
@@ -217,6 +228,7 @@ export async function buildTargets(root: string) {
 }
 
 export interface OfflineReview {
+  readonly transfer?: true;
   readonly lines: readonly string[];
   readonly confirm: (signal: AbortSignal, admit: () => void) => Promise<string>;
 }

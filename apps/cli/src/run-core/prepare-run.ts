@@ -654,6 +654,7 @@ export async function prepareRun(
     privateSource === undefined && workflowDeclaresMcp(def, skipAgents)
       ? await resources.connectMcp(() =>
           connectWorkflowMcp(def, {
+            ...(config.chat.commandIsolation === 'isolated' ? { requireIsolation: true } : {}),
             skipAgents,
             ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
             cwd: deps.global.cwd,

@@ -364,6 +364,35 @@ describe('ToolRegistry — guardrails run on the EFFECTIVE args (no tool-node by
   });
 });
 
+describe('workflow isolation never broadens an allowlist', () => {
+  it('keeps concurrent sibling authority separate', async () => {
+    const spawn = vi.fn(async () =>
+      Promise.resolve({ exitCode: 0, stdout: 'ordinary', stderr: '', durationMs: 1 }),
+    );
+    const spawnIsolated = vi.fn(async () =>
+      Promise.resolve({ exitCode: 0, stdout: 'private', stderr: '', durationMs: 1 }),
+    );
+    const host = registry({ process: { spawn, spawnIsolated } });
+    const command = call('run_command', { command: 'pnpm', args: ['test'] });
+    const toolPolicy = { allowedCommands: ['pnpm test'], isolatedSteps: ['test'] };
+    const [a, b] = await Promise.all(
+      ['test', 'other'].map((nodeId) => host.dispatch(command, ctx({ nodeId, toolPolicy }))),
+    );
+    expect(a?.output).toMatchObject({ stdout: 'private' });
+    expect(b?.output).toMatchObject({ stdout: 'ordinary' });
+    await expect(
+      host.dispatch(command, ctx({ toolPolicy: { requireIsolation: true } })),
+    ).rejects.toMatchObject({ code: 'tool_denied' });
+    await expect(
+      registry({ process: { spawn } }).dispatch(
+        command,
+        ctx({ toolPolicy: { ...toolPolicy, requireIsolation: true } }),
+      ),
+    ).rejects.toMatchObject({ code: 'capability_unavailable', runErrorCode: 'tool_unavailable' });
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(spawnIsolated).toHaveBeenCalledOnce();
+  });
+});
 /* --- run_command allowlist matching --- */
 
 describe('ToolRegistry — run_command allowlist', () => {

@@ -149,3 +149,45 @@ also verified missing Git and changed permissions. The other architecture
 fixture and a separately provisioned checkout were absent. A separate
 Linux image check applied two files each from build and format, one
 explicit review per file.
+
+## Step 3 pilot
+
+[ADR-0268](../../decisions/0268-scope-dependency-transfers-and-workflow-isolation-to-the-operation.md)
+separates an operator's [one-use package transfer](../../reference/cli/offline-tools.md#prepare-dependencies)
+from the offline install and [workflow requirements](../../reference/contracts/workflow-yaml-spec.md).
+The design review separated project enrollment, workstation policy, review
+expiry, cancellation, registry contact and consumption. A new enrollment
+makes the effect of a workflow requirement visible in Standard. Earlier
+pilot records can be withdrawn, but need a fresh review to authorize work.
+
+A synthetic checkout pinned picocolors 1.1.1. A real reviewed public
+transfer supplied one private install. The test used the installed copy
+and verified that the install hook did not run. The host had no new
+dependencies and the batch was spent. A separate four-way concurrent
+registry check under Standard ran a private test and build, stopped a
+required but unsupported version query and allowed an ordinary sibling
+version query. It left no build outputs or pending file reviews on the host.
+These checks used the real process and tool capabilities with synthetic
+dispatch inputs. They did not contact a model or a remote MCP server.
+
+### Warm performance by command
+
+A second run at `cc599c2ae` used the same five-file fixture and a
+provisioned image. All 550 launches exited successfully. Excluding the
+first ten for each command gives 100 observations per row. Each pair
+reports p50 and p95 milliseconds by nearest rank.
+
+| Invocation | Prepare | Execute | Retire |
+| --- | ---: | ---: | ---: |
+| `pnpm run build` | 131 / 231 | 569 / 740 | 51 / 80 |
+| `pnpm test` | 131 / 247 | 578 / 702 | 50 / 89 |
+| `tsc --noEmit` | 130 / 245 | 400 / 551 | 50 / 72 |
+| `turbo run lint typecheck` | 128 / 171 | 1,455 / 1,888 | 53 / 86 |
+| `vitest run` | 128 / 218 | 404 / 528 | 50 / 76 |
+
+These process measurements clear the proposed one-second warm preparation
+threshold for this small fixture only. They omit human review, publication,
+image provisioning and downloads. They cannot establish 80% coverage of
+arbitrary agent requests, a 25% reduction in prompts or a two-point task
+success margin. Those comparisons require representative paired tasks and
+matching model budgets. Keep this profile opt-in.

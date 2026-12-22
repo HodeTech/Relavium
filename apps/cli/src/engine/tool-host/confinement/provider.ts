@@ -3256,6 +3256,7 @@ export function createSessionConfinement(
           workspace: options.workspace,
           home: options.home,
           interactive: options.offlineFs !== undefined,
+          preparePackages: options.commandIsolation !== 'standard',
           fs:
             options.offlineFs ??
             (() =>

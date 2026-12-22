@@ -5696,13 +5696,16 @@ export function createChatLineHandler(
               return { transcript, ...(viewBoundary === undefined ? {} : { viewBoundary }) };
             },
           },
-          // A stand-alone chat has no hosted workflow run, so its `/activity` lists only the workers this chat
-          // started plus the bounded history the session journal restored. The same popup serves both surfaces.
+          // Stand-alone chats can have offline activity even without a worker or inline run.
           get activity() {
             const adopted = historyAfterAdoption();
-            return (
-              adopted &&
-              createDelegationsActivityPort(adopted.delegations, adopted.inline, adopted.history)
+            const offline = built.confinement?.offline?.activity;
+            if (!adopted && !offline) return undefined;
+            return createDelegationsActivityPort(
+              adopted?.delegations,
+              adopted?.inline,
+              adopted?.history,
+              offline,
             );
           },
           cost: {

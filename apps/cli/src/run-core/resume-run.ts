@@ -795,6 +795,7 @@ async function connectResumeMcp(
     : host.config.mcpServers;
   const mcpRuntime = await resources.connectMcp(() =>
     connectWorkflowMcp(input.workflow, {
+      ...(host.config.chat.commandIsolation === 'isolated' ? { requireIsolation: true } : {}),
       ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
       cwd: input.saveToRoot,
       preserveFrozenGrants: true,

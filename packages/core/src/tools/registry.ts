@@ -682,7 +682,7 @@ interface DispatchProgress {
 
 async function dispatch(
   tools: ReadonlyMap<ToolId, ToolDef>,
-  host: ToolHost,
+  supplied: ToolHost,
   toolCall: ToolCallPart,
   ctx: ToolDispatchContext,
   progress: DispatchProgress,
@@ -690,6 +690,18 @@ async function dispatch(
   const { callId } = progress;
   throwIfAborted(ctx, undefined);
   const def = workflowVariant(resolveGrantedTool(tools, toolCall, ctx), ctx.adaptive);
+  let host = supplied;
+  if (
+    def.source === 'builtin' &&
+    (def.id === 'run_command' || def.id === 'git_commit') &&
+    (ctx.toolPolicy.requireIsolation || ctx.toolPolicy.isolatedSteps?.includes(ctx.nodeId))
+  ) {
+    const process = supplied.process;
+    if (!process?.spawnIsolated || ctx.approval)
+      throw new ToolUnavailableError(def.id, 'isolated process');
+    // Bind to this dispatch only. Other nodes may be running concurrently on the same registry.
+    host = { ...supplied, process: { spawn: process.spawnIsolated.bind(process) } };
+  }
   const adaptive =
     ctx.adaptive !== undefined && def.source === 'builtin' && def.id === 'run_workflow';
   const network = def.policy.egress === undefined ? undefined : ctx.reviewNetwork;

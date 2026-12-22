@@ -419,6 +419,24 @@ export function openOperatorSettings(
       enter: 'edit',
     },
   );
+  const packageCommand = specs.length;
+  specs.push({
+    name: 'Prepare dependencies',
+    back: projectReturn,
+    content: report([
+      'Enter the exact offline command, for example pnpm test. Review packages before downloading. No command starts here.',
+    ]),
+    textEntry: true,
+    filter: true,
+    deliberateEnter: true,
+    exactPaste: true,
+    entryLabel: 'Command',
+    entryDisplay: scrubPopupText,
+    enter: 'review',
+  });
+  const transferStep = specs.length;
+  specs.push({ name: 'Package download', back: projectReturn, content: report([]) });
+  let transferCancel: AbortController | undefined;
   const offlineLoading = specs.length;
   specs.push({ name: 'Offline tools', back: projectReturn, content: report([]) });
   let offlineCancel: AbortController | undefined;
@@ -965,6 +983,27 @@ export function openOperatorSettings(
           enterVerb: 'review',
           effect: 'Stop future jobs and pending file transfers for this folder.',
         });
+      if (status === 'selected' && offline.packages) {
+        const prepared = offline.prepared();
+        rows.push(
+          prepared
+            ? {
+                id: 'offline-forget',
+                label: 'Discard prepared packages',
+                detail: prepared,
+                enterVerb: 'discard',
+                effect: 'Forget the private copy. Completed downloads cannot be undone.',
+              }
+            : {
+                id: 'offline-packages',
+                label: 'Prepare dependencies',
+                detail: 'For one command',
+                enterVerb: 'choose',
+                effect:
+                  'Review public packages from the project lockfile. The command stays offline.',
+              },
+        );
+      }
       if (offline.pending().length)
         rows.push({
           id: 'offline-discard',
@@ -2037,9 +2076,24 @@ export function openOperatorSettings(
         context.setContent(step, sectionView('safeguards'), [SEARCH, PATH]);
       },
       enter: (context, selected, entry) => {
-        if (selected?.id.startsWith('offline-') && confinement?.offline) {
+        if (selected?.id === 'offline-packages') {
+          context.goToStep(packageCommand);
+          return;
+        }
+        if (selected?.id === 'offline-forget') {
+          confinement?.offline?.dropPackages();
+          result = 'Prepared packages discarded.';
+          read(context);
+          return;
+        }
+        if (
+          (selected?.id.startsWith('offline-') || context.stepIndex() === packageCommand) &&
+          confinement?.offline
+        ) {
           const service = confinement.offline;
-          const id = selected.id;
+          const id =
+            context.stepIndex() === packageCommand ? 'offline-packages' : (selected?.id ?? '');
+          const owner = request.port.workOwner;
           const ticket = ++offlineAttempt;
           offlineArmed = false;
           offlinePending = undefined;
@@ -2059,11 +2113,17 @@ export function openOperatorSettings(
             request.port.workOwner,
             async () => {
               const pending =
-                id === 'offline-discard'
-                  ? service.discard()
-                  : id.startsWith('offline-file-')
-                    ? service.change(id.slice('offline-file-'.length))
-                    : await service.review(id === 'offline-withdraw', check);
+                id === 'offline-packages' && service.packages
+                  ? await service.packages(
+                      entry ?? '',
+                      check,
+                      owner ? { retainWork: (factory) => owner.enter(factory) } : undefined,
+                    )
+                  : id === 'offline-discard'
+                    ? service.discard()
+                    : id.startsWith('offline-file-')
+                      ? service.change(id.slice('offline-file-'.length))
+                      : await service.review(id === 'offline-withdraw', check);
               if (!relevant()) return;
               if (pending.lines.some((line) => scrubPopupText(line) !== line))
                 throw new OfflineSetupError(
@@ -2500,12 +2560,25 @@ export function openOperatorSettings(
           offlineArmed = false;
           offlinePending = undefined;
           const ticket = offlineAttempt;
+          const applying = pending.transfer ? transferStep : offlineStep;
+          if (pending.transfer) {
+            transferCancel = new AbortController();
+            context.setContent(transferStep, {
+              kind: 'loading',
+              what: 'Fetching approved packages',
+            });
+            context.goToStep(transferStep);
+          }
+          const cancel = transferCancel
+            ? AbortSignal.any([context.signal, transferCancel.signal])
+            : context.signal;
           const admit = () => {
             assertAdmitting(context);
-            if (offlineAttempt !== ticket || context.stepIndex() !== offlineStep)
+            if (offlineAttempt !== ticket || context.stepIndex() !== applying)
               throw new Error('Review closed.');
           };
-          context.setContent(offlineStep, { kind: 'loading', what: 'Checking reviewed access' });
+          if (!pending.transfer)
+            context.setContent(offlineStep, { kind: 'loading', what: 'Checking reviewed access' });
           const done = (message: string) => {
             if (context.signal.aborted || offlineAttempt !== ticket) return;
             result = message;
@@ -2516,7 +2589,7 @@ export function openOperatorSettings(
             request.port.workOwner,
             async () => {
               admit();
-              done(await pending.confirm(context.signal, admit));
+              done(await pending.confirm(cancel, admit));
             },
             () =>
               done(
@@ -2556,7 +2629,12 @@ export function openOperatorSettings(
           offlineCancel = undefined;
           if (to !== offlineStep) offlineAttempt++;
         }
-        if (from === offlineStep) {
+        if (from === transferStep) {
+          transferCancel?.abort();
+          transferCancel = undefined;
+          offlineAttempt++;
+        }
+        if (from === offlineStep && to !== transferStep) {
           offlineAttempt++;
           offlinePending = undefined;
           offlineArmed = false;

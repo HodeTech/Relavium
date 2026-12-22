@@ -1,0 +1,121 @@
+import { createHash } from 'node:crypto';
+import { describe, it, expect, vi } from 'vitest';
+import type { EgressDeps } from '@relavium/db';
+import { packagePlan, fetchPackages } from './offline-packages.js';
+
+const body = Buffer.from('small fixture');
+const integrity = 'sha512-' + createHash('sha512').update(body).digest('base64');
+const record = { resolution: { integrity } };
+const data = {
+  lockfileVersion: '9.0',
+  importers: { '.': { dependencies: { '@test/one': { specifier: '^1.0.0', version: '1.0.0' } } } },
+  packages: { '@test/one@1.0.0': record, 'two@2.0.0': record },
+  snapshots: { '@test/one@1.0.0': { dependencies: { two: '2.0.0' } }, 'two@2.0.0': {} },
+};
+function plan(lock: unknown = data, other = {}) {
+  return packagePlan([
+    {
+      name: 'package.json',
+      text: JSON.stringify({ dependencies: { '@test/one': '^1.0.0' }, ...other }),
+    },
+    { name: 'pnpm-lock.yaml', text: JSON.stringify(lock) },
+  ]);
+}
+function testNetwork(status = 200, bytes = body, headers = {}) {
+  const dispose = vi.fn();
+  const deps: EgressDeps = {
+    resolveHost: vi.fn(() => Promise.resolve(['93.184.216.34'])),
+    openConnection: vi.fn(() =>
+      Promise.resolve({
+        status,
+        headers,
+        location: status === 302 ? 'https://example.org' : undefined,
+        dispose,
+        body: (async function* () {
+          yield Promise.resolve(bytes);
+        })(),
+      }),
+    ),
+  };
+  return { deps, dispose };
+}
+describe('one reviewed dependency batch', () => {
+  it('selects the exact reachable versions, including scoped packages', () => {
+    expect(plan().map((x) => x.path)).toEqual([
+      '/@test/one/-/one-1.0.0.tgz',
+      '/two/-/two-2.0.0.tgz',
+    ]);
+    expect(() => plan(data, { pnpm: {} })).toThrow();
+    expect(() => plan(data, { dependencies: { other: '1.0.0' } })).toThrow();
+  });
+  it.each([
+    {
+      ...data,
+      packages: {
+        ...data.packages,
+        'two@2.0.0': { resolution: { integrity, tarball: 'https://example.org' } },
+      },
+    },
+    {
+      ...data,
+      packages: { ...data.packages, 'two@2.0.0': { resolution: { integrity: 'missing' } } },
+    },
+    { ...data, snapshots: { '@test/one@1.0.0': {}, 'two@2.0.0': {} } },
+    { ...data, lockfileVersion: '6.0' },
+    {
+      ...data,
+      importers: {
+        '.': { dependencies: { '@test/one': { specifier: '^1.0.0', version: 'file:local' } } },
+      },
+    },
+  ])('refuses unsupported locks before network work', (lock) => expect(() => plan(lock)).toThrow());
+  it('fetches approved versions without auth and closes each response', async () => {
+    const { deps, dispose } = testNetwork();
+    const requests = vi.fn();
+    const packages = await fetchPackages(
+      plan(),
+      new AbortController().signal,
+      vi.fn(),
+      requests,
+      undefined,
+      deps,
+    );
+    expect(requests).toHaveBeenCalledTimes(2);
+    expect(packages.map((p) => p.base64)).toEqual(Array(2).fill(body.toString('base64')));
+    expect(dispose).toHaveBeenCalledTimes(2);
+    const request = vi.mocked(deps.openConnection).mock.calls[0]?.[0];
+    expect(request).toMatchObject({
+      scheme: 'https',
+      method: 'GET',
+      port: 443,
+      pinnedIp: '93.184.216.34',
+    });
+    expect(request?.headers).toBeUndefined();
+  });
+  it('checks policy again after name resolution', async () => {
+    const { deps } = testNetwork();
+    const check = vi
+      .fn()
+      .mockImplementationOnce(() => undefined)
+      .mockImplementation(() => {
+        throw new Error('changed');
+      });
+    await expect(
+      fetchPackages(plan(), new AbortController().signal, check, vi.fn(), undefined, deps),
+    ).rejects.toThrow();
+    expect(deps.resolveHost).toHaveBeenCalledOnce();
+    expect(deps.openConnection).not.toHaveBeenCalled();
+  });
+  it.each([
+    testNetwork(302),
+    testNetwork(200, Buffer.from('wrong')),
+    testNetwork(200, Buffer.alloc(2 * 1024 * 1024 + 1)),
+    testNetwork(200, body, { 'content-encoding': 'gzip' }),
+  ])('stops at the first unusable body without retry', async ({ deps, dispose }) => {
+    await expect(
+      fetchPackages(plan(), new AbortController().signal, vi.fn(), vi.fn(), undefined, deps),
+    ).rejects.toThrow();
+    expect(deps.openConnection).toHaveBeenCalledOnce();
+    expect(dispose).toHaveBeenCalledOnce();
+  });
+});

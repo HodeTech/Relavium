@@ -43,6 +43,9 @@ export interface HostedActivityHistory extends Pick<
  * the chat does not have.
  */
 export interface HostedActivityPort {
+  readonly offline?:
+    | import('../engine/tool-host/confinement/offline-profile.js').OfflineProfile['activity']
+    | undefined;
   /** Render-safe. Reading the dock must never touch the database. */
   readonly snapshot: () => RunHostSnapshot;
   readonly activitySnapshot?: () => RunHostSnapshot;
@@ -59,15 +62,17 @@ export interface HostedActivityPort {
 
 /** The `/activity` port of a chat with no hosted run: delegated workers and inline runs, and no saved-run action. */
 export function createDelegationsActivityPort(
-  delegations: HostedActivityDelegations,
+  delegations: HostedActivityDelegations | undefined,
   inline?: InlineWorkflowActivityView,
   history?: HostedActivityHistory,
+  offline?: HostedActivityPort['offline'],
 ): HostedActivityPort {
   return {
+    offline,
     snapshot: () => ({ launching: false, active: undefined, last: undefined }),
     watch: () => Promise.resolve(),
     stop: () => Promise.resolve(),
-    delegations,
+    ...(delegations ? { delegations } : {}),
     ...(inline === undefined ? {} : { inline }),
     ...(history === undefined ? {} : { history }),
   };
@@ -94,12 +99,14 @@ export function createHostedActivityPort(input: {
   readonly delegations?: HostedActivityDelegations;
   readonly inline?: InlineWorkflowActivityView;
   readonly history?: HostedActivityHistory;
+  readonly offline?: HostedActivityPort['offline'];
 }): HostedActivityPort {
   const { host, db, flow, assertAdmitting, notice, delegations, inline, history } = input;
   const snapshot = () => host.activitySnapshot?.() ?? host.snapshot();
   return {
     snapshot: () => host.snapshot(),
     activitySnapshot: snapshot,
+    offline: input.offline,
     ...(host.subscribe ? { subscribe: host.subscribe.bind(host) } : {}),
     ...(host.decision ? { decision: host.decision.bind(host) } : {}),
     ...(delegations === undefined ? {} : { delegations }),

@@ -1,0 +1,227 @@
+import { createHash } from 'node:crypto';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { parseDocument } from 'yaml';
+import { z } from 'zod';
+import {
+  connectValidated,
+  nodeEgressDeps,
+  withEgressTimeout,
+  type EgressDeps,
+  type EgressWorkOptions,
+} from '@relavium/db';
+import { digest, refused } from './offline-project.js';
+import type { OfflineInput } from './offline-engine.js';
+
+const registry = 'registry.npmjs.org';
+const totalLimit = 6 * 1024 * 1024;
+const fileLimit = 2 * 1024 * 1024;
+const name = z
+  .string()
+  .max(160)
+  .regex(/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u)
+  .refine((value) => !['constructor', 'prototype'].includes(value));
+const version = z
+  .string()
+  .max(48)
+  .regex(/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u);
+const group = z.record(name, z.object({ specifier: z.string().min(1).max(80), version }).strict());
+const resolution = z
+  .object({ integrity: z.string().regex(/^sha512-[a-zA-Z0-9+/]{86}==$/u) })
+  .strict();
+const lock = z
+  .object({
+    lockfileVersion: z.literal('9.0'),
+    settings: z
+      .object({ autoInstallPeers: z.literal(true), excludeLinksFromLockfile: z.literal(false) })
+      .strict()
+      .optional(),
+    importers: z
+      .object({
+        '.': z
+          .object({ dependencies: group.optional(), devDependencies: group.optional() })
+          .strict(),
+      })
+      .strict(),
+    packages: z.record(
+      z.string(),
+      z
+        .object({
+          resolution,
+          engines: z.record(z.string(), z.string()).optional(),
+          hasBin: z.boolean().optional(),
+        })
+        .strict(),
+    ),
+    snapshots: z.record(
+      z.string(),
+      z.object({ dependencies: z.record(name, version).optional() }).strict(),
+    ),
+  })
+  .strict();
+
+export interface PackageRequest {
+  readonly id: string;
+  readonly path: string;
+  readonly integrity: string;
+}
+export interface PreparedPackage {
+  readonly path: string;
+  readonly base64: string;
+}
+export function packagePlan(files: readonly OfflineInput[]): PackageRequest[] {
+  const content = files.find((f) => f.name === 'pnpm-lock.yaml')?.text;
+  const manifest = files.find((f) => f.name === 'package.json')?.text;
+  if (
+    !manifest ||
+    !content ||
+    Buffer.byteLength(content) > 256 * 1024 ||
+    files.some((f) => f.name === 'pnpm-workspace.yaml' || f.name.endsWith('/package.json'))
+  )
+    throw refused();
+  const meta = z
+    .object({
+      dependencies: z.record(name, z.string()).optional(),
+      devDependencies: z.record(name, z.string()).optional(),
+      packageManager: z.literal('pnpm@9.12.3').optional(),
+      pnpm: z.never().optional(),
+      devEngines: z.never().optional(),
+      workspaces: z.never().optional(),
+      optionalDependencies: z.never().optional(),
+      peerDependencies: z.never().optional(),
+    })
+    .parse(JSON.parse(manifest));
+  const doc = parseDocument(content, { schema: 'core', uniqueKeys: true, merge: false });
+  if (doc.errors.length || doc.warnings.length) throw refused();
+  const data = lock.parse(doc.toJS({ maxAliasCount: 0 }));
+  const root = data.importers['.'];
+  const keys = Object.keys(data.packages);
+  if (!keys.length || keys.length > 32 || Object.keys(data.snapshots).length !== keys.length)
+    throw refused();
+  const requests = new Map<string, PackageRequest>();
+  function add(pkg: string, v: string) {
+    const id = pkg + '@' + v;
+    if (requests.has(id)) return;
+    const item = data.packages[id],
+      snapshot = data.snapshots[id];
+    if (!item || !snapshot) throw refused();
+    const path = '/' + pkg + '/-/' + pkg.slice(pkg.lastIndexOf('/') + 1) + '-' + v + '.tgz';
+    requests.set(id, { id, path, integrity: item.resolution.integrity });
+    for (const [child, resolved] of Object.entries(snapshot.dependencies ?? {}))
+      add(child, resolved);
+  }
+  for (const key of ['dependencies', 'devDependencies'] as const) {
+    const deps = root[key] ?? {};
+    if (Object.keys(meta[key] ?? {}).length !== Object.keys(deps).length) throw refused();
+    for (const [pkg, entry] of Object.entries(deps)) {
+      if (meta[key]?.[pkg] !== entry.specifier || !/^[~^]?\d+\.\d+\.\d+$/u.test(entry.specifier))
+        throw refused();
+      add(pkg, entry.version);
+    }
+  }
+  if (requests.size !== keys.length) throw refused();
+  return [...requests.values()];
+}
+
+/** Absence permits a fresh review. Only a root-owned, non-writable-by-others file may narrow it. */
+export function packagePolicy() {
+  const base = realpathSync.native('/etc');
+  if (base !== '/etc' && base !== '/private/etc') throw refused();
+  const folder = join(base, 'relavium');
+  const path = join(folder, 'offline-tools.json');
+  for (const directory of [base, folder]) {
+    const st = lstatSync(directory, { throwIfNoEntry: false });
+    if (!st) return 'absent';
+    if (!st.isDirectory() || st.uid !== 0 || st.mode & 0o022) throw refused();
+  }
+  const st = lstatSync(path, { throwIfNoEntry: false, bigint: true });
+  if (!st) return 'absent';
+  if (!st.isFile() || st.nlink !== 1n || st.uid !== 0n || st.mode & 0o022n || st.size > 1024n)
+    throw refused();
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const checked = fstatSync(fd, { bigint: true });
+    if (checked.dev !== st.dev || checked.ino !== st.ino || checked.ctimeNs !== st.ctimeNs)
+      throw refused();
+    const text = readFileSync(fd, 'utf8');
+    z.object({ version: z.literal(1), packageRegistry: z.literal(registry) })
+      .strict()
+      .parse(JSON.parse(text));
+    return digest([st.dev, st.ino, st.ctimeNs, text].join(':'));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export async function fetchPackages(
+  plan: readonly PackageRequest[],
+  signal: AbortSignal,
+  admit: () => void,
+  contact: () => void,
+  work?: EgressWorkOptions,
+  deps: EgressDeps = nodeEgressDeps,
+) {
+  return withEgressTimeout(
+    signal,
+    45000,
+    async (cancel, owner) => {
+      let total = 0;
+      const files: PreparedPackage[] = [];
+      for (const item of plan) {
+        cancel.throwIfAborted();
+        admit();
+        const response = await connectValidated(
+          'https://' + registry + item.path,
+          { method: 'GET' },
+          {
+            resolveHost: deps.resolveHost,
+            openConnection(request, stop, lifetime) {
+              stop.throwIfAborted();
+              admit();
+              contact();
+              return deps.openConnection(request, stop, lifetime);
+            },
+          },
+          cancel,
+          owner,
+        );
+        try {
+          const encoding = response.headers?.['content-encoding'];
+          if (
+            response.status !== 200 ||
+            response.location !== undefined ||
+            (encoding !== undefined && encoding !== 'identity')
+          )
+            throw refused();
+          const data = Buffer.alloc(fileLimit);
+          const integrity = createHash('sha512');
+          let offset = 0;
+          for await (const chunk of response.body) {
+            cancel.throwIfAborted();
+            total += chunk.byteLength;
+            if (total > totalLimit || offset + chunk.byteLength > fileLimit) throw refused();
+            data.set(chunk, offset);
+            integrity.update(chunk);
+            offset += chunk.byteLength;
+          }
+          if (!offset || 'sha512-' + integrity.digest('base64') !== item.integrity) throw refused();
+          files.push({ path: item.path, base64: data.subarray(0, offset).toString('base64') });
+        } finally {
+          response.dispose();
+        }
+      }
+      cancel.throwIfAborted();
+      admit();
+      return files;
+    },
+    work,
+  );
+}

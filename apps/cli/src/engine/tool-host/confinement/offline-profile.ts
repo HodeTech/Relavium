@@ -1,3 +1,11 @@
+import { randomUUID } from 'node:crypto';
+import type { EgressWorkOptions } from '@relavium/db';
+import {
+  packagePlan,
+  packagePolicy,
+  fetchPackages,
+  type PreparedPackage,
+} from './offline-packages.js';
 import { offlineCommand } from './offline-command.js';
 import { isAbsolute, relative, resolve } from 'node:path';
 import type { FsCapability } from '@relavium/core';
@@ -15,6 +23,7 @@ import {
   type OfflineGrant,
 } from './offline-project.js';
 
+export class OfflineInstallFailed extends Error {}
 export class OfflineSetupError extends Error {}
 export type OfflineState = 'off' | 'selected' | 'withdrawn' | 'unavailable' | 'uncertain';
 export interface OfflineOptions {
@@ -23,6 +32,7 @@ export interface OfflineOptions {
   readonly fs: () => FsCapability;
   readonly extraInstructions?: () => readonly string[];
   readonly interactive: boolean;
+  readonly preparePackages?: boolean;
 }
 export interface OfflineReceipt {
   readonly exitCode: number;
@@ -43,6 +53,33 @@ export function offlineProfile(options: OfflineOptions) {
   const owner = new AbortController();
   const queue = new Map<string, OfflineReview>();
   let serial = 0;
+  let batch:
+    | {
+        id: string;
+        command: string;
+        revision: string;
+        inputs: string;
+        expires: number;
+        policy: string;
+        files: PreparedPackage[];
+      }
+    | undefined;
+  let expiration: NodeJS.Timeout | undefined;
+  let pendingTransfer = false;
+  const events: { id: number; title: string; details: string[] }[] = [];
+  let eventId = 0;
+  function recordEvent(title: string, ...details: string[]) {
+    events.unshift({ id: ++eventId, title, details });
+    if (events.length > 32) events.pop();
+  }
+  function forget() {
+    clearTimeout(expiration);
+    batch = undefined;
+  }
+  function binding(argv: readonly string[] = []) {
+    const value = current().value;
+    return value.revision + (batch && batch.command === argv.join(' ') ? '/' + batch.id : '');
+  }
   const project = () => ({
     root,
     fs: options.fs(),
@@ -65,7 +102,7 @@ export function offlineProfile(options: OfflineOptions) {
       if (!value) return selected ? 'unavailable' : 'off';
       selected = true;
       if (!value.enabled) return 'withdrawn';
-      return value.root === room(root) ? 'selected' : 'unavailable';
+      return value.version === 2 && value.root === room(root) ? 'selected' : 'unavailable';
     } catch {
       return 'unavailable';
     }
@@ -77,6 +114,7 @@ export function offlineProfile(options: OfflineOptions) {
       closed ||
       uncertain ||
       !value?.enabled ||
+      value.version !== 2 ||
       !engine ||
       digest(engine.identity) !== value.endpoint ||
       room(root) !== value.root
@@ -86,6 +124,98 @@ export function offlineProfile(options: OfflineOptions) {
   }
   function check(saved: OfflineGrant) {
     if (current().value.revision !== saved.revision) throw refused();
+  }
+  async function packages(
+    command: string,
+    signal: AbortSignal,
+    work?: EgressWorkOptions,
+  ): Promise<OfflineReview> {
+    if (!options.preparePackages || !options.interactive || !offlineCommand(command.split(' ')))
+      throw new OfflineSetupError('Enter a supported offline command, for example pnpm test.');
+    if (batch || pendingTransfer)
+      throw new OfflineSetupError('Use or discard the current package batch first.');
+    const { value, engine } = current();
+    let policy: string;
+    try {
+      policy = packagePolicy();
+    } catch {
+      throw new OfflineSetupError(
+        'Package preparation is blocked. Check system policy with your administrator.',
+      );
+    }
+    if ((await toolsImage(engine.socketPath, signal)) !== value.image) throw refused();
+    const original = await snapshot(project(), signal);
+    if (original.names !== value.names) throw refused();
+    const plan = (() => {
+      try {
+        return packagePlan(original.files);
+      } catch {
+        throw new OfflineSetupError(
+          'Requires one package.json and a pnpm v9 lockfile with 1 to 32 public, pinned packages. For workspaces or private sources use a prepared image.',
+        );
+      }
+    })();
+    const expires = performance.now() + 300000;
+    let used = false;
+    return {
+      transfer: true,
+      lines: [
+        'Prepare dependencies for ' + command + '?',
+        JSON.stringify(root).replaceAll(' ', '\\u0020'),
+        'Relavium sends these names and versions to registry.npmjs.org via HTTPS GET on port 443. No credentials or redirects.',
+        'Source - pnpm-lock.yaml. One batch within 5 minutes. Up to 2 MiB per package, 6 MiB total, 45 seconds.',
+        'Use once in this chat within 5 minutes of download. Private pnpm install with scripts disabled. The requested command still runs project code. Packages may be unsafe.',
+        'Only this job can read the downloaded bytes. No external network for the command. No project changes.',
+        ...plan.map((p) => p.id),
+      ],
+      confirm: async (cancel, admit) => {
+        if (used || pendingTransfer || batch) throw refused();
+        used = true;
+        pendingTransfer = true;
+        let contacted = 0;
+        const stop = AbortSignal.any([cancel, owner.signal]);
+        const recheck = () => {
+          stop.throwIfAborted();
+          admit();
+          check(value);
+          if (performance.now() >= expires || packagePolicy() !== policy) throw refused();
+          original.verify();
+        };
+        try {
+          recheck();
+          await original.revalidate(stop, project());
+          const files = await fetchPackages(plan, stop, recheck, () => contacted++, work);
+          recheck();
+          batch = {
+            id: randomUUID(),
+            command,
+            revision: value.revision,
+            inputs: digest(JSON.stringify(original.files)),
+            expires: performance.now() + 300000,
+            policy,
+            files,
+          };
+          expiration = setTimeout(forget, 300000);
+          expiration.unref();
+          recordEvent(
+            'Packages ready for ' + command,
+            'One reviewed batch. Relavium HTTPS GET to registry.npmjs.org on port 443.',
+            String(files.length) + ' verified archives. No command started.',
+          );
+          return 'Packages ready for one ' + command + ' within 5 minutes. Command not started.';
+        } catch {
+          recordEvent(
+            'Package preparation stopped',
+            String(contacted) + ' registry requests attempted. No packages retained.',
+          );
+          return contacted
+            ? 'Download incomplete. The registry may have received requests. Nothing installed.'
+            : 'Review expired or access changed. Nothing installed.';
+        } finally {
+          pendingTransfer = false;
+        }
+      },
+    };
   }
   async function review(withdraw: boolean, signal: AbortSignal): Promise<OfflineReview> {
     const seen = record.read();
@@ -105,6 +235,7 @@ export function offlineProfile(options: OfflineOptions) {
           admit();
           record.save(seen, { ...seen, enabled: false });
           queue.clear();
+          forget();
           return Promise.resolve(
             'Access withdrawn. Selected commands stop until you review access again.',
           );
@@ -140,7 +271,8 @@ export function offlineProfile(options: OfflineOptions) {
           JSON.stringify(engine.socketPath).replaceAll(' ', '\\u0020'),
         'Image - ' + image,
         'Trust this engine and image only if they contain no credentials. The image supplies tools and dependencies.',
-        'Protected and Isolated can run TypeScript, Vitest, pnpm scripts and Turbo here, including workflows. Auto can run eligible commands without another prompt.',
+        'Protected and Isolated can run TypeScript, Vitest, pnpm scripts and Turbo here. Auto can run eligible commands without another prompt.',
+        'Includes workflows. A step requiring isolation can use this access even in Standard. Workflow permissions still apply.',
         'Private copy - subprocesses allowed - private loopback only. No host mounts. Scripts can read every listed file, including future edits.',
         'Up to 768 MiB and 128 processes. Setup takes extra time. Only the result status goes to the model. Review file changes separately in this chat. Other changes expire.',
         'Withdraw access here at any time. Review the list again if files change.',
@@ -169,7 +301,8 @@ export function offlineProfile(options: OfflineOptions) {
           names: original.names,
         });
         selected = true;
-        return 'Offline access saved for this project. Select Protected or Isolated for new chats and workflows.';
+        forget();
+        return 'Offline access saved for this project. Select Protected or Isolated for new chats. Workflows may also require isolation.';
       },
     };
   }
@@ -189,16 +322,27 @@ export function offlineProfile(options: OfflineOptions) {
     const start = performance.now();
     try {
       const { value, engine } = current();
-      if (
-        value.revision !== revision ||
-        (await toolsImage(engine.socketPath, signal)) !== value.image
-      )
-        throw refused();
+      if (binding(argv) !== revision) throw refused();
+      const supplied = batch?.command === argv.join(' ') ? batch : undefined;
+      if (supplied) forget();
+      const verifyBatch = () => {
+        if (
+          supplied &&
+          (supplied.revision !== value.revision ||
+            performance.now() >= supplied.expires ||
+            packagePolicy() !== supplied.policy)
+        )
+          throw refused();
+      };
+      verifyBatch();
+      if ((await toolsImage(engine.socketPath, signal)) !== value.image) throw refused();
       const scope = project();
       const original = await snapshot(scope, signal);
       if (original.names !== value.names || original.identity !== value.root) throw refused();
+      if (supplied && supplied.inputs !== digest(JSON.stringify(original.files))) throw refused();
       const output = argv.includes('build') ? await buildTargets(root) : undefined;
       const admit = () => {
+        verifyBatch();
         check(value);
         original.verify();
         signal.throwIfAborted();
@@ -210,11 +354,13 @@ export function offlineProfile(options: OfflineOptions) {
         image: value.image,
         argv,
         files: original.files,
+        packages: supplied?.files,
         revalidate: () => original.revalidate(signal, project()),
         signal,
         timeout,
         admit,
       });
+      if (result.installFailed) throw new OfflineInstallFailed();
       let count = 0;
       for (const change of result.changes) {
         if (!options.interactive || result.exit !== 0 || signal.aborted || queue.size >= 8) break;
@@ -235,6 +381,25 @@ export function offlineProfile(options: OfflineOptions) {
           continue;
         }
       }
+      recordEvent(
+        argv.join(' ') + ' - exit ' + String(result.exit),
+        'Input ' +
+          digest(JSON.stringify(original.files)).slice(0, 12) +
+          ' - ' +
+          String(original.files.length) +
+          ' files.',
+        'Setup ' +
+          String(Math.ceil(prepared + result.setupMs)) +
+          ' ms, work ' +
+          String(Math.ceil(result.workMs)) +
+          ' ms, cleanup ' +
+          String(Math.ceil(result.cleanupMs)) +
+          ' ms.',
+        'Private Linux job removed. Project access from Offline tools. Network limited to private loopback.',
+        supplied ? 'Reviewed dependencies used once.' : 'Image dependencies only.',
+        String(count) + ' files offered for review. No automatic writes.',
+        result.omitted || count < result.changes.length ? 'Some files were omitted.' : '',
+      );
       return {
         exitCode: result.exit,
         review: count,
@@ -244,7 +409,26 @@ export function offlineProfile(options: OfflineOptions) {
         cleanupMs: Math.ceil(result.cleanupMs),
       };
     } catch (error) {
-      if (error instanceof OfflineUncertain) uncertain = true;
+      if (error instanceof OfflineUncertain) {
+        uncertain = true;
+        recordEvent(
+          'Offline job needs attention',
+          error.exit === undefined
+            ? error.stage === 'not-sent'
+              ? 'Command not sent.'
+              : 'Exit unknown.'
+            : 'Exit ' + String(error.exit),
+          error.stage === 'retired'
+            ? 'Environment removed.'
+            : 'Check local engine cleanup before retrying.',
+        );
+      } else if (error instanceof OfflineInstallFailed)
+        recordEvent('Private install failed', 'Environment removed. Command not started.');
+      else
+        recordEvent(
+          'Offline command stopped',
+          'Check offline access, input changes and dependencies.',
+        );
       throw error;
     } finally {
       cancel?.removeEventListener('abort', abort);
@@ -254,7 +438,11 @@ export function offlineProfile(options: OfflineOptions) {
     state,
     review,
     run,
-    binding: () => current().value.revision,
+    binding,
+    activity: () => events.slice(),
+    packages: options.preparePackages && options.interactive ? packages : undefined,
+    prepared: () => batch?.command,
+    dropPackages: forget,
     discard: () => {
       const keys = [...queue.keys()];
       if (!keys.length) throw refused();
@@ -279,12 +467,20 @@ export function offlineProfile(options: OfflineOptions) {
         lines: item.lines,
         confirm: async (signal, admit) => {
           if (!queue.delete(key)) throw refused();
-          return item.confirm(signal, admit);
+          try {
+            const message = await item.confirm(signal, admit);
+            recordEvent('File review', item.lines[0] ?? 'One private result', message);
+            return message;
+          } catch (error) {
+            recordEvent('File review stopped', 'Check for conflicting inputs or changed access.');
+            throw error;
+          }
         },
       };
     },
     close: () => {
       closed = true;
+      forget();
       queue.clear();
       owner.abort();
     },

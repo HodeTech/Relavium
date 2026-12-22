@@ -510,6 +510,8 @@ export interface PreparedCommand {
 }
 
 export interface ProcessCapability {
+  /** Explicit capability for workflow commands requiring isolation. Never substitute local spawn. */
+  readonly spawnIsolated?: ProcessCapability['spawn'];
   /** Prepare a command without spawning it. This port supplies no approval. */
   prepareCommand?(
     command: string,

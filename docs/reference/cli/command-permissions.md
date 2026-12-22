@@ -1182,6 +1182,11 @@ withdrawn profile stops its commands. No reviewer or allowlist can release
 them locally. Approval for local commands under Protected is committed only
 after successful dispatch.
 
+[Workflow requirements](../contracts/workflow-yaml-spec.md#require-isolated-commands)
+can also require an isolated launch. [Local MCP](../shared-core/mcp-integration.md#isolated-command-hosts)
+cannot start under Isolated. Private package preparation needs an
+[explicit review](offline-tools.md#prepare-dependencies) in a chat.
+
 An eligible Node command uses bare `node`, then `--test`, then the explicit
 in-process flag for the runtime and optional admitted file operands.
 Support is determined before checking readiness. There is no local retry

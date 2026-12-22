@@ -773,6 +773,10 @@ describe('operator Settings', () => {
       review,
       binding: () => '',
       pending: () => [],
+      activity: () => [],
+      packages: undefined,
+      prepared: () => undefined,
+      dropPackages: () => undefined,
       discard: () => {
         throw new Error('unknown');
       },
@@ -814,6 +818,31 @@ describe('operator Settings', () => {
     test.answer();
     await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
     expect(JSON.stringify(test.step().state.content)).toContain('Access saved.');
+    const transfer = vi.fn(() => Promise.resolve('Packages ready.'));
+    const packages = vi.fn((command: string) =>
+      Promise.resolve({
+        transfer: true as const,
+        lines: ['Review for ' + command + '?'],
+        confirm: transfer,
+      }),
+    );
+    const setup = projectSettings({ kind: 'off', identity: 'fixture' }, false, cwd, {
+      ...service,
+      state: () => 'selected',
+      packages,
+    });
+    setup.select('offline-packages');
+    for (const char of 'pnpm test') setup.key(char);
+    setup.key('', ENTER);
+    await vi.waitFor(() => expect(packages).toHaveBeenCalledOnce());
+    expect(packages.mock.calls[0]?.[0]).toEqual('pnpm test');
+    expect(transfer).not.toHaveBeenCalled();
+    setup.settle();
+    setup.key('', ENTER);
+    expect(setup.step().state.chordArmed).toBe(true);
+    setup.answer();
+    await vi.waitFor(() => expect(transfer).toHaveBeenCalledOnce());
+    expect(JSON.stringify(setup.step().state.content)).toContain('Packages ready.');
   });
 
   it('keeps setup reachable without access and restores the same tab and row on cancellation', async () => {

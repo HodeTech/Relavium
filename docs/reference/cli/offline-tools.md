@@ -6,7 +6,9 @@ end, press Enter, then use the confirmation chord. Esc cancels. Selecting
 this environment does not change [Command isolation](command-permissions.md#command-isolation).
 Choose **Protected** or **Isolated** and start a new chat. Workflows read
 the preference on start and resume. **Standard** continues to use the
-ordinary permissions of this machine.
+ordinary permissions of this machine. A [workflow isolation requirement](../contracts/workflow-yaml-spec.md)
+can use the reviewed environment even in Standard. Reconfirm any early
+pilot grant that predates this choice. A workflow cannot grant access.
 
 Use **Check a command** for a preview. No command or environment starts there.
 For example, with access to this environment, `pnpm test` runs the original
@@ -88,3 +90,67 @@ Closing or replacing the chat host discards unreviewed proposals.
 **Withdraw offline access** stops new launches and pending transfers for
 the project. A running operation can finish privately. A checked write that
 has already started can finish. Inspect the project before requesting undo.
+
+## Prepare dependencies
+
+Use **Prepare dependencies** in this project's safeguards in a Protected
+or Isolated chat with offline access. Enter the exact command, for example
+`pnpm test`. Review the list and confirm the download. Ask for that same
+command or enter `!pnpm test` in this chat. The ordinary command decision
+still applies. Use **Discard prepared packages** to remove unused bytes.
+
+Relavium sends the reviewed package names and versions to
+`registry.npmjs.org` using HTTPS GET on port 443. It sends no registry
+credentials, follows no redirects and limits the batch to 45 seconds.
+Each archive may be at most 2 MiB and the combined limit is 6 MiB.
+The review expires after five minutes. A successful transfer is held for
+up to five more minutes in this chat host and consumed at the first matching
+launch attempt, even if setup fails. Check **/activity → Offline** after interruption. Earlier requests may have reached the registry.
+Withdrawing access or undoing files cannot reverse those requests.
+
+This pilot supports a single package with a pnpm 9 lockfile, 1 to 32
+reachable public dependencies with SHA-512 integrity and simple versions
+such as `1.2.3`, `^1.2.3` or `~1.2.3`. Use the reviewed image with
+pnpm 9.12.3 at `/usr/local/bin/pnpm`. A workspace, custom package source,
+peer or optional dependency rules, install hooks that are needed for a
+successful build or an unsupported lockfile require a provisioned image.
+The integrity check matches the reviewed lockfile. Review the project and
+its dependencies for suitability before use.
+
+Installation uses the frozen lockfile, a new store and disabled lifecycle
+scripts. An installer in the private job can read the checked archives over
+that job's own loopback. The service closes before the command starts. Test
+scripts still run project code. They receive no network grant or credential.
+A failed install stops the command. Neither a workflow nor a different
+chat can reuse the batch.
+
+A system administrator can create the root-owned regular file
+`/etc/relavium/offline-tools.json` under a root-owned directory. Both
+must deny group and other writes. Use the following to block downloads.
+
+```json
+{"version":1,"packageRegistry":null}
+```
+
+Setting `packageRegistry` to `"registry.npmjs.org"` or leaving the file
+absent permits individual review. An unreadable, invalid or changed policy
+stops an outstanding transfer. This setting applies only to Relavium's
+package preparation. It does not control local programs running outside the
+offline profile or authorize remote MCP, provider or Web requests.
+
+## Review and recovery
+
+The Offline tab of **/activity** holds the last 32 offline operations in
+this chat host. Open an entry for status, the input fingerprint and timings
+where available. A package transfer and a file publication have their own
+entries. The list expires when the host closes. A model change can replace
+the host. For a saved workflow use its own step results. A failed command
+can have a known exit and unconfirmed cleanup at the same time.
+
+Quoted changes use JSON escapes and mark continued lines with `cont.`.
+Look for the undo coverage message after applying each file. Review
+**/undo** before relying on a recorded reversal. If underlying files
+changed, inspect them again. **Discard pending files** frees space without
+touching the project. A cleanup warning calls for checking your local
+engine before starting a new chat. Do not repeat a command whose effects
+are still unknown.

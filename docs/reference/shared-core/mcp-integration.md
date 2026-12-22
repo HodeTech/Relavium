@@ -22,6 +22,23 @@ An agent declares the MCP servers it uses in its `mcp_servers` list (see [../con
 
 The `mcp_call` built-in tool is the lower-level path for invoking a registered server's tool by name (see [built-in-tools.md](built-in-tools.md)). In Phase-1/2 it is reached as a granted built-in **inside an agent node**; the dedicated `tool`-node form is an engine-internal node type, not yet an authorable workflow node (see [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md#nodes)).
 
+### Isolated command hosts
+
+[ADR-0268](../../decisions/0268-scope-dependency-transfers-and-workflow-isolation-to-the-operation.md)
+applies to agent and workflow startup, including resume. Under Isolated the
+CLI refuses required local stdio programs and omits optional local chat
+attachments. Resolve registered names before this check. A workflow can also
+[require isolated commands](../contracts/workflow-yaml-spec.md#require-isolated-commands).
+Check each agent before sharing servers. If an agent is used in any required
+step its local process cannot be started for another step. Use a separate
+agent with its own services when the desired access differs. In other modes
+local startup still requires the existing program consent. Service management
+and explicit connection tests are separate operator actions.
+
+Remote servers execute outside the command environment. Their connection,
+credentials, tool grants, visibility to the model and permission to use a
+specific tool remain independent. A command grant supplies none of them.
+
 ### `McpServerRef` shape
 
 In an **agent** declaration (`agent.mcp_servers`), each entry is an `McpServerRef` — one of two mutually-exclusive forms ([ADR-0052](../../decisions/0052-inbound-mcp-client-package-lifecycle-registration.md) §5):

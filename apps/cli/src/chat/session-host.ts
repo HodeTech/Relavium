@@ -2491,6 +2491,7 @@ function mcpOptionsFor(
   opts: McpConnectInputs,
   mcpArtifact: string | undefined,
   cwd: string,
+  isolated: boolean,
 ): ConnectAgentMcpOptions {
   const owner = opts.workOwner;
   const ownerSignal = owner?.signal;
@@ -2503,6 +2504,7 @@ function mcpOptionsFor(
         : combineMcpConnectSignals(ownerSignal, callerSignal, owner.cleanupUncertain);
   return {
     cwd,
+    ...(isolated ? { requireIsolation: true } : {}),
     ...(opts.workOwner === undefined
       ? {}
       : {
@@ -2889,7 +2891,12 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   // typed exit-2 CliError). `undefined` when none are declared (no client, nothing to tear down). The spawn
   // cwd is the session working dir, so a relative server path resolves against the workspace. `disableMcp`
   // (fixture/offline replay) bypasses the path entirely — no config build, no spawn, no dial.
-  const mcpOptions = mcpOptionsFor(opts, mcpArtifact, context.workingDir);
+  const mcpOptions = mcpOptionsFor(
+    opts,
+    mcpArtifact,
+    context.workingDir,
+    opts.chat.commandIsolation === 'isolated',
+  );
   const {
     boundToolSupport,
     boundReasoning,
@@ -3805,6 +3812,8 @@ export async function buildResumedChatSession(
     opts,
     opts.mcpArtifact ?? `resumed session ${record.id}`,
     context.workingDir,
+    observeChatProject(context.workingDir, record.id, opts.chat, opts.retainedProjectConfinement)
+      .preferences.commandIsolation === 'isolated',
   );
   const { boundToolSupport, boundReasoning, rootChatDeployment, accountCurrent, titleRecipient } =
     reviewedChatSupport(agent, providers, deployment, true);

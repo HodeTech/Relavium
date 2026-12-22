@@ -280,7 +280,10 @@ the selected model and approval mode under **Reviewer**.
 
 [Offline tools](offline-tools.md) reviews a separate Linux environment for
 project tests, lint and builds. Select the image and file scope explicitly.
-Use the same section in chat to review proposed changes or withdraw access.
+Use the same section in chat to review proposed changes, discard pending
+results or withdraw access. After enrollment, a Protected or Isolated chat
+offers [Prepare dependencies](offline-tools.md#prepare-dependencies) for one
+command. Only confirmation of the package list can start downloads.
 
 **Command isolation** selects the [command boundary](command-permissions.md#command-isolation)
 for new or reopened chats and new run hosts. **Check a command** previews

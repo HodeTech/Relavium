@@ -77,6 +77,7 @@ async function openAttachedServer(
   network: NetworkSession | undefined,
 ): Promise<AttachedServer | undefined> {
   const { registration } = row;
+  if (connect.requireIsolation && registration.transport === 'stdio') return undefined;
   if (registration.disabled === true || (registration.transport !== 'stdio' && !network))
     return undefined;
   const decision = attachmentDecision(context, row);

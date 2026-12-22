@@ -1952,6 +1952,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   ...reports,
                   surface: 'home-chat' as const,
                   activity: createHostedActivityPort({
+                    offline: built.confinement?.offline?.activity,
                     host: hostedRuns,
                     db: opened.db,
                     flow: nativePrompt.flow,

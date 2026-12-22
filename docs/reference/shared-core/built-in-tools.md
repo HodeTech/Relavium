@@ -492,6 +492,14 @@ changes no permission; and know that the question and the answer are kept with t
 
 ## The built-in tools
 
+[Workflow isolation](../contracts/workflow-yaml-spec.md#require-isolated-commands)
+selects the host's optional `ProcessCapability.spawnIsolated` for the
+affected `run_command` or `git_commit` dispatch only. An absent capability
+is unavailable. No invocation of ordinary `spawn` may replace it.
+Approval and existing checks, including the commit gate, still apply.
+The CLI implementation supports the [offline profile](../cli/offline-tools.md)
+for unattended execution. Typed Git inspection has its own read policy.
+
 | Tool id | Purpose | Returns (shape) | Notes |
 | --- | --- | --- | --- |
 | `read_file` | Read UTF-8 text, optionally by line/byte range or multi-file glob. | `{ content, mimeType, sizeBytes, lastModified, range? }`; generic media-capable hosts may use durable handles, while CLI hosts refuse binary/invalid UTF-8 text | Respects FS scope; source evidence requires an untruncated result and a later model response. A multi-file glob read grants **no** edit evidence — re-read a file by its own path before `edit_file`. In a glob view each file's header name has control characters, line separators and Unicode format characters (bidi controls, zero-width marks, a BOM, tag characters) written as `\uXXXX` (`\u{XXXXX}` above the BMP). |

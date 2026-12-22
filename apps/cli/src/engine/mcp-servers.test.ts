@@ -1240,6 +1240,19 @@ describe('connectWorkflowMcp (run path)', () => {
       });
     },
   );
+  it('refuses an isolated local service before sharing, consent or secret resolution', async () => {
+    const def = wf(
+      '    - { id: scanner, model: claude-sonnet-4-6, provider: anthropic, system_prompt: go, mcp_servers: [{ id: fs, transport: stdio, command: node }] }\n',
+    );
+    const opts = { cwd: '/w', requireIsolation: true };
+    await expect(connectAgentMcp([stdioRef()], opts)).rejects.toThrow('local MCP server');
+    await expect(connectWorkflowMcp(def, opts)).rejects.toThrow('local MCP server');
+    for (const tools of [{ requireIsolation: true as const }, { isolatedSteps: ['a'] }]) {
+      await expect(
+        connectWorkflowMcp({ ...def, workflow: { ...def.workflow, tools } }, { cwd: '/w' }),
+      ).rejects.toThrow('local MCP server');
+    }
+  });
   it('refuses missing stdio consent wiring as fixed infrastructure failure (ADR-0084 §1)', async () => {
     const def = wf(
       `    - { id: scanner, model: claude-sonnet-4-6, provider: anthropic, system_prompt: go, mcp_servers: [{ id: fs, transport: stdio, command: node }] }\n`,

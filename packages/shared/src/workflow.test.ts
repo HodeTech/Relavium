@@ -1173,3 +1173,22 @@ describe('frozen workflow structural compatibility', () => {
     );
   });
 });
+
+it('accepts only narrowing isolation on known agent steps and retains it in snapshots', () => {
+  const definition = (tools: unknown) => ({
+    ...codeReviewPipeline,
+    workflow: { ...codeReviewPipeline.workflow, tools },
+  });
+  const policy = { requireIsolation: true, isolatedSteps: ['security-scan-node'] };
+  for (const schema of [WorkflowSchema, WorkflowSnapshotSchema]) {
+    expect(schema.parse(definition(policy)).workflow.tools).toEqual(policy);
+    for (const tools of [
+      { requireIsolation: false },
+      { isolatedSteps: ['missing'] },
+      { isolatedSteps: ['input'] },
+      { isolatedSteps: ['security-scan-node', 'security-scan-node'] },
+    ]) {
+      expect(schema.safeParse(definition(tools)).success).toBe(false);
+    }
+  }
+});

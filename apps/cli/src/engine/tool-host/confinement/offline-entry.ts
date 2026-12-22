@@ -18,16 +18,46 @@ process.stdin.on('data',chunk=>{
  line+=chunk;
  if(!line.endsWith('\n'))return;
  running=true;
- const {argv,files,timeout}=JSON.parse(line);
+ const {argv,files,timeout,packages}=JSON.parse(line);
+ line='';
  clearTimeout(lifetime);
  setTimeout(fail,timeout+1000);
  for(const {name,text} of files){
   fs.mkdirSync(require('node:path').dirname(name),{recursive:true});
   fs.writeFileSync(name,text,{flag:'wx',mode:0o600});
  }
+ const path='/node_modules/.bin:/usr/local/bin:/usr/bin:/bin';
+ if(packages){
+  const failed=()=>process.stdout.write(JSON.stringify({installFailed:true,exit:125,omitted:false,changes:[]}),()=>process.exit(125));
+  const bodies=new Map(packages.map(item=>[item.path,Buffer.from(item.base64,'base64')]));
+  const server=require('node:http').createServer((request,response)=>{
+    const body=request.method==='GET'&&bodies.get(request.url);
+    if(!body){response.writeHead(404);response.end();return}
+    response.writeHead(200,{'content-length':body.length,'content-type':'application/octet-stream','connection':'close'});
+    response.end(body);
+  });
+  server.on('error',fail);
+  server.listen(0,'127.0.0.1',()=>{
+    const registry='http://127.0.0.1:'+server.address().port+'/';
+    const install=cp.spawn('/usr/local/bin/pnpm',['install','--frozen-lockfile','--ignore-scripts','--ignore-pnpmfile','--store-dir=/tmp/store','--fetch-retries=0','--registry='+registry],{
+      stdio:'ignore',
+      env:{HOME:'/tmp',PATH:'/usr/local/bin:/usr/bin:/bin',CI:'1',COREPACK_ENABLE_NETWORK:'0',npm_config_manage_package_manager_versions:'false',npm_config_registry:registry}
+    });
+    install.on('error',()=>{});
+    install.once('close',code=>{
+      server.close(err=>{
+        if(err)fail();
+        bodies.clear();
+        if(code===0)run();else failed();
+      });
+      server.closeAllConnections();
+    });
+  });
+ }else run();
+ function run(){
  const child=cp.spawn(argv[0],argv.slice(1),{
   stdio:'ignore',
-  env:{HOME:'/tmp',PATH:'/node_modules/.bin:/usr/local/bin:/usr/bin:/bin',CI:'1',TURBO_TELEMETRY_DISABLED:'1',npm_config_offline:'true'}
+  env:{HOME:'/tmp',PATH:path,COREPACK_ENABLE_NETWORK:'0',CI:'1',TURBO_TELEMETRY_DISABLED:'1',npm_config_offline:'true'}
  });
  child.on('error',fail);
  child.on('exit',code=>{
@@ -74,5 +104,6 @@ process.stdin.on('data',chunk=>{
   }
   process.stdout.write(JSON.stringify({exit:code,changes,omitted}),()=>process.exit(code));
  });
+ }
 });
 `;

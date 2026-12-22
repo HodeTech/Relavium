@@ -20,11 +20,12 @@ const TMPFS = {
 const IMAGE_TAG = 'relavium-tools:local';
 const error = () => new Error('Offline environment could not be verified.');
 export class OfflineUncertain extends Error {
-  constructor(
-    readonly stage: 'not-sent' | 'unconfirmed' | 'retired' = 'unconfirmed',
-    readonly exit?: number,
-  ) {
+  readonly stage: 'not-sent' | 'unconfirmed' | 'retired';
+  readonly exit: number | undefined;
+  constructor(stage: 'not-sent' | 'unconfirmed' | 'retired' = 'unconfirmed', exit?: number) {
     super('Could not confirm offline execution or cleanup. Check the local container engine.');
+    this.stage = stage;
+    this.exit = exit;
   }
 }
 
@@ -184,6 +185,7 @@ export function outputFrames(bytes: Buffer) {
         .array(z.object({ name: z.string().max(240), text: z.string().max(16384) }).strict())
         .max(8),
       omitted: z.boolean(),
+      installFailed: z.literal(true).optional(),
     })
     .strict()
     .parse(result);
@@ -297,6 +299,7 @@ export async function runOfflineEngine(opts: {
   image: string;
   argv: readonly string[];
   files: readonly OfflineInput[];
+  packages?: readonly import('./offline-packages.js').PreparedPackage[] | undefined;
   signal: AbortSignal;
   timeout: number;
   admit: () => void;
@@ -359,7 +362,12 @@ export async function runOfflineEngine(opts: {
     opts.admit();
     await call('POST', prefix + '/start');
     const payload =
-      JSON.stringify({ argv: opts.argv, files: opts.files, timeout: opts.timeout }) + '\n';
+      JSON.stringify({
+        argv: opts.argv,
+        files: opts.files,
+        timeout: opts.timeout,
+        packages: opts.packages,
+      }) + '\n';
     opts.admit();
     signal.throwIfAborted();
     if (stream.destroyed || stream.readableEnded || !stream.writable) throw error();

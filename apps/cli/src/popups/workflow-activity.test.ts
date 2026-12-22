@@ -45,6 +45,32 @@ function fixture() {
 }
 
 describe('workflow Activity', () => {
+  it('keeps package and private job evidence in a separate tab with a stable detail', async () => {
+    const { rig, paint } = fixture();
+    const offline = () => [
+      {
+        id: 7,
+        title: 'pnpm test - exit 7',
+        details: ['Private Linux job removed.', 'Network limited to private loopback.'],
+      },
+    ];
+    rig.open(
+      { activity: createDelegationsActivityPort(undefined, undefined, undefined, offline) },
+      { kind: 'activity' },
+    );
+    expect(rig.content()).toMatchObject({
+      tabs: { selected: 2, labels: ['Agents 0', 'Workflows 0', 'Offline 1'] },
+    });
+    expect(rig.words()).toContain('pnpm test');
+    await paint();
+    rig.press('', { return: true });
+    await paint();
+    expect(rig.words()).toContain('Private Linux job removed');
+    rig.press('', { escape: true });
+    expect(rig.words()).toContain('pnpm test');
+    rig.press('', { leftArrow: true });
+    expect(rig.content()).toMatchObject({ tabs: { selected: 1 } });
+  });
   it('keeps earlier runs separate and follows starts, node changes and settlement with a paged reader', async () => {
     const { rig, port, store, start, paint, stop } = fixture();
     rig.open({ activity: port }, { kind: 'activity' });

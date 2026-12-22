@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { OfflineInstallFailed } from './confinement/offline-profile.js';
 import { OfflineUncertain } from './confinement/offline-engine.js';
 import { offlineCommand } from './confinement/offline-command.js';
 import { isolationRoute } from './confinement/isolation.js';
@@ -248,9 +249,9 @@ export function createNodeProcessCapability(
         ? offline?.state()
         : undefined,
     );
-  const access = () => {
+  const access = (argv: readonly string[]) => {
     try {
-      return offline?.binding();
+      return offline?.binding(argv);
     } catch {
       return undefined;
     }
@@ -280,6 +281,10 @@ export function createNodeProcessCapability(
         (receipt.omitted ? ' Some outputs were not retained.' : '');
       return { receipt, result: { exitCode, durationMs, stdout, stderr: '' } };
     } catch (error) {
+      if (error instanceof OfflineInstallFailed)
+        throw new IsolationDeniedError(
+          'Private installation failed. Command not started. Check the lockfile and offline pnpm image.',
+        );
       if (error instanceof OfflineUncertain)
         throw new ToolCommandStoppedError(
           undefined,
@@ -307,6 +312,12 @@ export function createNodeProcessCapability(
     }
   }
   return {
+    spawnIsolated: (command, args, env, opts, signal) =>
+      createNodeProcessCapability({
+        ...config,
+        nativeProcesses,
+        commandIsolation: 'isolated',
+      }).spawn(command, args, env, opts, signal),
     prepareCommand: async (command, args, declaredEnv, opts, signal) => {
       throwIfAborted(signal);
       assertSafeDeclaredEnv(declaredEnv);
@@ -360,7 +371,7 @@ export function createNodeProcessCapability(
         );
       }
       if (route === 'offline') {
-        const binding = access();
+        const binding = access([command, ...args]);
         if (!binding || cwd !== workspace || Object.keys(declaredEnv).length)
           return unavailable(
             'Offline tools require the project root and no custom environment.',
@@ -649,7 +660,7 @@ export function createNodeProcessCapability(
           (opts.cwd === undefined || opts.cwd === '.') &&
           !Object.keys(declaredEnv).length
         ) {
-          const binding = access();
+          const binding = access([command, ...args]);
           if (binding)
             return (
               await runTools(

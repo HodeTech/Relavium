@@ -6,6 +6,7 @@ import { createNodeFsCapability } from '../fs.js';
 import { createNodeProcessCapability } from '../process.js';
 import { wrapRows } from '../../../popups/frame-model.js';
 import { scrubPopupText } from '../../../popups/popup-text.js';
+import * as transfers from './offline-packages.js';
 import { offlineCommand } from './offline-command.js';
 import { offlineProfile } from './offline-profile.js';
 import { OfflineUncertain, outputFrames, runOfflineEngine } from './offline-engine.js';
@@ -86,6 +87,7 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
           readOnly: false,
         }),
       interactive: true,
+      preparePackages: true,
     });
   let service: ReturnType<typeof build>;
   const settings = () =>
@@ -111,12 +113,14 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
   });
   afterEach(async () => {
     service.close();
+    vi.restoreAllMocks();
     await rm(base, { recursive: true, force: true });
   });
   it('separates review, enrollment and actual launch with no user environment', async () => {
     expect(service.state()).toBe('off');
     const review = await service.review(false, signal);
     expect(review.lines).toContain('main.ts');
+    expect(review.lines.join(' ')).toContain('even in Standard');
     expect(review.lines.map(scrubPopupText)).toEqual(review.lines);
     expect(review.lines).not.toContain('.env');
     expect(service.state()).toBe('off');
@@ -232,6 +236,7 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
     const review = await service.review(false, signal);
     expect(review.lines).toContain('200.ts');
     expect(review.lines).toContain('main.ts');
+    expect(review.lines.join(' ')).toContain('even in Standard');
   });
   it('blocks local release when the profile becomes mandatory', async () => {
     const prepared = await settings().prepareCommand?.('pnpm', ['test'], {}, {});
@@ -250,6 +255,37 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
       offline: 'unconfirmed',
       managedProgress: { exitCode: 7, cleanup: 'unconfirmed' },
     });
+  });
+  it('burns one batch before the first launch await and refuses drift', async () => {
+    await grant();
+    vi.spyOn(transfers, 'packagePolicy').mockReturnValue('absent');
+    vi.spyOn(transfers, 'packagePlan').mockReturnValue([
+      { id: 'one@1.0.0', integrity: 'mock', path: '/one' },
+    ]);
+    const fetch = vi
+      .spyOn(transfers, 'fetchPackages')
+      .mockResolvedValue([{ path: '/one', base64: 'aGk=' }]);
+    if (!service.packages) throw new Error('package setup missing');
+    const review = await service.packages('pnpm test', signal);
+    expect(review.lines.map(scrubPopupText)).toEqual(review.lines);
+    expect(fetch).not.toHaveBeenCalled();
+    await review.confirm(signal, admit);
+    await expect(review.confirm(signal, admit)).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledOnce();
+    const a = await settings().prepareCommand?.('pnpm', ['test'], {}, {});
+    const b = await settings().prepareCommand?.('pnpm', ['test'], {}, {});
+    const running = a?.dispatch(signal, { kind: 'require' });
+    await expect(b?.dispatch(signal, { kind: 'require' })).rejects.toThrow();
+    await running;
+    expect(execute).toHaveBeenCalledOnce();
+    expect(execute.mock.calls[0]?.[0].packages).toHaveLength(1);
+    expect(service.prepared()).toBeUndefined();
+    expect(JSON.stringify(service.activity())).not.toContain('aGk=');
+    await (await service.packages('pnpm test', signal)).confirm(signal, admit);
+    await writeFile(join(workspace, 'main.ts'), 'changed');
+    await expect(settings().spawn('pnpm', ['test'], {}, {})).rejects.toThrow();
+    expect(execute).toHaveBeenCalledOnce();
+    expect(service.prepared()).toBeUndefined();
   });
   it('preserves newer content between review and publication', async () => {
     await grant();
