@@ -31,6 +31,7 @@ import {
   inertLegendText,
   keyHint,
   legendSeparator,
+  legendItems,
   waitMark,
   type LegendExit,
   type LegendItem,
@@ -476,6 +477,19 @@ export function pickerPageText(snapshot: NativePromptSnapshot, plain = false): s
   return parts.join(legendSeparator(plain));
 }
 
+/** The host chooses the separator at draw time in both layouts. */
+export function nativePromptNote(snapshot: NativePromptSnapshot, plain: boolean): string {
+  return snapshot.kind === 'picker' && snapshot.picker?.showActions && !snapshot.note
+    ? legendItems(
+        [
+          { keys: 'Ctrl+X', verb: 'Actions' },
+          { keys: 'Ctrl+R', verb: 'Rename' },
+        ],
+        plain,
+      ).text
+    : snapshot.note;
+}
+
 /** The picker: its question, its scope and page, its filter line, its state, and its rows in a window. */
 function pickerLayout(
   snapshot: NativePromptSnapshot,
@@ -483,7 +497,7 @@ function pickerLayout(
 ): NativeBodyLayout {
   const width = geometry.innerWidth;
   const head: SheetLine[] = [
-    ...wrapped('text', popupText(snapshot.note), width),
+    ...wrapped('text', popupText(nativePromptNote(snapshot, plainFormInForce())), width),
     ...wrapped('message', popupText(snapshot.message), width),
     ...wrapped('text', pickerPageText(snapshot, plainFormInForce()), width),
     { kind: 'row', text: pickerFilterRow(snapshot, width) },

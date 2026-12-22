@@ -110,6 +110,23 @@ function open(kind: 'text' | 'password') {
   return { ...channel, answer };
 }
 
+it.each(['value\n', 'value\r', 'value\r\n'])(
+  'keeps coalesced text %j without submitting the field',
+  async (value) => {
+    const { ui, flow, answer } = open('text');
+    try {
+      ui.input(value, enter);
+      expect(ui.getSnapshot()).toMatchObject({ kind: 'text', display: 'value', error: '' });
+      ui.input('', enter);
+      expect(await answer).toBe('value');
+    } finally {
+      flow.cancel();
+      await flow.end();
+      ui.dispose();
+    }
+  },
+);
+
 it.each(['Name\n', 'Name\r\n', 'A\nB', 'A\r\nB\r\n', 'A\n\n', 'A\tB\n'])(
   'takes one copied title line, never a carried Enter (%j)',
   async (value) => {

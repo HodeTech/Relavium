@@ -29,6 +29,7 @@ import { dimProps } from './projection.js';
 import { displayWidth } from './viewport.js';
 import {
   nativeFramed,
+  nativePromptNote,
   nativeLegendParts,
   pickerEmptyText,
   pickerLoadingText,
@@ -205,6 +206,7 @@ export function NativePromptView({
     (overflow?.snapshot === snapshot && overflow.cols === size.cols && overflow.rows === size.rows);
   // A prompt a flow set as a popup is drawn in the popup frame by the host's overlay slot (ADR-0148 §2), which measures it there.
   const framed = nativeFramed(snapshot);
+  const note = nativePromptNote(snapshot, plain);
   const selectWindow =
     snapshot.active && !framed && snapshot.kind === 'select'
       ? withGlyphForm(plain, () => selectLayout(snapshot, size))
@@ -253,8 +255,8 @@ export function NativePromptView({
   return (
     <Box ref={ref} flexDirection="column" flexShrink={0}>
       {/* ink wraps these itself only where it counts them as a terminal draws them; else they are the layout's own rows (review round 5) */}
-      {snapshot.note !== '' &&
-        inkRows(snapshot.note, size.cols, 'wrap').map((row, at) => (
+      {note !== '' &&
+        inkRows(note, size.cols, 'wrap').map((row, at) => (
           <Text key={`note-${String(at)}`} wrap="wrap">
             {row}
           </Text>

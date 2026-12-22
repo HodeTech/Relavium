@@ -46,7 +46,7 @@ export function createLaunchSummary() {
         ),
       };
       if (launch.status === 'refused') return next;
-      if (byWorker.has(launch.workerId)) return state;
+      if (byWorker.has(launch.workerId)) return next;
       current ??= {
         turnKey: key.turnKey,
         group: { index: state.transcript.length, count: 0, attention: new Set() },
@@ -65,6 +65,8 @@ export function createLaunchSummary() {
     },
     finish(state: SessionViewState): SessionViewState {
       current = undefined;
+      // The alternate screen can update an earlier launch for a late worker
+      // failure. Inline scrollback is immutable after the turn is printed.
       if (!state.inlineLaunches) return state;
       byWorker.clear();
       return {

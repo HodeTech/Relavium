@@ -159,7 +159,9 @@ export async function openInEditor(
 
   try {
     // VS Code otherwise returns before opening the temporary document.
-    const directCode = /^(?:code|code-insiders)(?:\.exe)?$/iu.test(basename(editor.command));
+    const directCode = /^(?:code|code-insiders)(?:\.(?:exe|cmd|bat|ps1))?$/iu.test(
+      basename(editor.command),
+    );
     const separator = editor.args.indexOf('--');
     const flags = separator < 0 ? editor.args : editor.args.slice(0, separator);
     const args =

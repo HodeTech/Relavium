@@ -9,7 +9,7 @@ import {
   type EditorState,
   type ChatKey,
 } from './chat-input.js';
-import { exitKey, legend, legendItems } from './legend.js';
+import { exitKey, legend } from './legend.js';
 import type { NativePromptEscape, NativePromptOption } from './native-prompt-channel.js';
 
 export const NATIVE_PICKER_PAGE_SIZE = 6;
@@ -48,6 +48,7 @@ export interface NativePickerOptions {
   ) => Promise<NativePickerResult>;
 }
 export interface NativePickerSnapshot {
+  readonly showActions?: true;
   readonly display: string;
   readonly notice?: string;
   readonly cursor: number;
@@ -97,16 +98,7 @@ export function createNativePicker(
   const publish = (): void => {
     if (!active()) return;
     const notice = [
-      current?.notice ??
-        (options.onAction && current?.options[selected] && !current.options[selected]?.otherFolder
-          ? legendItems(
-              [
-                { keys: 'Ctrl+X', verb: 'Actions' },
-                { keys: 'Ctrl+R', verb: 'Rename' },
-              ],
-              true,
-            ).text
-          : undefined),
+      current?.notice,
       !chooseAgain && current?.options[selected]?.otherFolder
         ? 'Open Home in that folder to resume this chat.'
         : undefined,
@@ -115,6 +107,12 @@ export function createNativePicker(
       .join(' ');
     options.onChange({
       ...(notice ? { notice } : {}),
+      ...(!notice &&
+      options.onAction &&
+      current?.options[selected] &&
+      !current.options[selected]?.otherFolder
+        ? { showActions: true }
+        : {}),
       display: sanitizeInline(editor.text),
       cursor: sanitizeInline(editor.text.slice(0, editor.cursor)).length,
       allDirectories,
@@ -289,7 +287,10 @@ export function createNativePicker(
         if (choice === undefined || choice.otherFolder) return;
         const verify = current?.verify;
         if (verify) load(() => verify(choice.value), false, choice.value, action);
-        else if (!action) options.onChoose(choice.value);
+        else {
+          if (action) options.onAction?.(action);
+          options.onChoose(choice.value);
+        }
         return;
       }
       if (key.pageDown || key.pageUp) {

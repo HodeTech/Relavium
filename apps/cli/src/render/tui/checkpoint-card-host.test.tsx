@@ -230,9 +230,10 @@ describe.each(['chat', 'home'] as const)('the docked checkpoint card %s (ADR-013
     void answer.then((value) => {
       settled = value;
     });
+    const routed = vi.spyOn(f.store, 'handleReviewInput');
     f.input.push(CTRL_Y); // typed ahead: the card is not even on screen yet
     await vi.waitFor(() => expect(f.text()).toContain('Continue for 32 more?'));
-    await pause();
+    await vi.waitFor(() => expect(routed).toHaveBeenCalled());
     expect(
       settled,
       'the key arrived before the card had been on screen long enough',
@@ -253,9 +254,11 @@ describe.each(['chat', 'home'] as const)('the docked checkpoint card %s (ADR-013
     });
     await vi.waitFor(() => expect(f.text()).toContain('Continue for 32 more?'));
     await settle();
+    const routed = vi.spyOn(f.store, 'handleReviewInput');
     for (const key of ['y', 'n', 'c', 'a', '1', '2', 'continue please', '\r']) {
+      routed.mockClear();
       f.input.push(key);
-      await pause();
+      await vi.waitFor(() => expect(routed).toHaveBeenCalled());
     }
     expect(settled).toBeUndefined();
     expect(f.store.getSnapshot().checkpoint).toBeDefined();
@@ -272,8 +275,9 @@ describe.each(['chat', 'home'] as const)('the docked checkpoint card %s (ADR-013
     await vi.waitFor(() => expect(f.text()).toContain('private'));
     const answer = f.store.requestCheckpoint(INFO);
     await vi.waitFor(() => expect(f.text()).toContain('Checkpoint'));
+    const routed = vi.spyOn(f.store, 'handleReviewInput');
     f.input.push('\r');
-    await pause();
+    await vi.waitFor(() => expect(routed).toHaveBeenCalled());
     f.input.push('\x1b');
     expect(await answer).toBe('stop');
     f.store.apply(TURN_ENDED);
@@ -282,7 +286,7 @@ describe.each(['chat', 'home'] as const)('the docked checkpoint card %s (ADR-013
     await pause();
     expect(f.submitted).toEqual([]);
     f.input.push('!');
-    await pause();
+    await vi.waitFor(() => expect(f.text()).toContain('private!'));
     f.input.push('\r');
     await vi.waitFor(() => expect(f.submitted).toEqual(['private!']));
     expect(f.errors).toEqual([]);

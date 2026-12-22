@@ -156,7 +156,7 @@ describe('the rows a docked sheet leaves the conversation, from the code’s con
 
   it('without colour the sheet’s heavy rule is `=` and the chat’s thin rule `-`: the two read apart on the grid', async () => {
     const m = mount(true, { cols: 80, rows: 24 });
-    await pause(40);
+    await vi.waitFor(() => expect(m.rowsWith('commands').length).toBeGreaterThan(1));
     const before = m.rowsWith('commands');
     expect(
       // the rule is the content column wide, after exactly the margin (6 columns at 80)
@@ -186,9 +186,14 @@ describe('what a pending sheet writes while it waits (ADR-0147 §2: the byte-cou
     readonly shown: readonly (readonly string[])[];
   }> {
     const from = m.output.frames.length;
-    const timer = setInterval(() => m.store.tick(), 80);
+    let ticks = 0;
+    const timer = setInterval(() => {
+      ticks++;
+      m.store.tick();
+    }, 80);
     await pause(ms);
     clearInterval(timer);
+    expect(ticks, 'measure bytes only after the frame loop has run').toBeGreaterThan(0);
     const written = m.output.frames.slice(from).join('');
     const rowsOf = (segment: string): readonly string[] => segment.replace(CONTROL, '').split('\n');
     const before = m.output.frames.slice(0, from).join('').split(SYNC_BEGIN).at(-1) ?? '';

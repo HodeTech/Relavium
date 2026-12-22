@@ -546,6 +546,21 @@ describe('operator launch summary', () => {
     },
   );
 
+  it('links distinct tool calls to one worker without double counting its launch', () => {
+    const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+    store.apply(started);
+    store.apply(turnStarted);
+    for (const callId of ['session-tool:2:1', 'session-tool:2:2']) {
+      store.applyToolLiveEvent({ phase: 'started', callId, toolId: 'delegate_task' });
+      expect(
+        store.observeLaunch(callId, { status: 'accepted', workerId: 'worker', omitted: false }),
+      ).toBe(true);
+    }
+    const { state } = store.getSnapshot();
+    expect(state.liveToolCalls.map((call) => call.launch)).toEqual(['accepted', 'accepted']);
+    expect(state.transcript.map((item) => item.text)).toEqual(['Started 1 worker · /activity']);
+  });
+
   it('distinguishes private install failure from a missing permission', () => {
     const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
     store.apply(started);

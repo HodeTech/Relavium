@@ -53,12 +53,13 @@ describe('owned searchable session picker', () => {
     async (key) => {
       const onChoose = vi.fn();
       const states: NativePickerSnapshot[] = [];
+      const onAction = vi.fn();
       const picker = createNativePicker({
         signal: new AbortController().signal,
         message: 'Resume a session',
         load: () => Promise.resolve({ ...page('only'), notice: 'Chat renamed.' }),
         onChange: (state) => states.push(state),
-        onAction: vi.fn(),
+        onAction,
         onFailure: vi.fn(),
         onChoose,
       });
@@ -66,12 +67,15 @@ describe('owned searchable session picker', () => {
       await picker.whenSettled();
       expect(states.at(-1)?.notice).toBe('Chat renamed.');
       picker.input('', key);
-      expect(states.at(-1)?.notice).toBe('[Ctrl+X] Actions | [Ctrl+R] Rename');
+      expect(states.at(-1)?.showActions).toBe(true);
       expect(states.at(-1)?.selected).toBe(0);
       expect(onChoose).not.toHaveBeenCalled();
       const published = states.length;
       picker.input('', key);
       expect(states).toHaveLength(published);
+      picker.input('r', { ctrl: true });
+      expect(onAction).toHaveBeenCalledWith('rename');
+      expect(onChoose).toHaveBeenCalledWith('only');
     },
   );
 

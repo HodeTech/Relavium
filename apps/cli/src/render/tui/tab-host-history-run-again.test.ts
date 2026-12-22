@@ -537,7 +537,8 @@ describe('the legend keeps `Enter open` beside `[r] run again`, and gives up the
     const r = rig();
     r.onDetail();
     r.openNodePage();
-    expect(r.state.history?.detail?.node).toBeDefined();
+    expect(r.state.history?.detail?.node?.row.nodeId).toBe('build');
+    expect(r.text()).toContain('build');
   });
 
   it('the line under the legend is the hint where `r` is offered, and a message a key leaves takes its row only until the next key', () => {

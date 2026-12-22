@@ -212,6 +212,35 @@ describe('the delegated-agents dock', () => {
     view.unmount();
   });
 
+  it('shows newly active and waiting workers ahead of old settlements on overflow', () => {
+    const workers = [
+      ...Array.from({ length: 7 }, (_, index) =>
+        worker({
+          id: 'done-' + String(index),
+          name: 'earlier ' + String(index),
+          status: 'completed',
+          endedAt: 1,
+        }),
+      ),
+      worker({ id: 'live', name: 'new work', status: 'running' }),
+      worker({ id: 'ask', name: 'new question', status: 'running', question: 'Which?' }),
+    ];
+    const view = render(
+      createElement(AgentsPanel, {
+        workers,
+        state: { open: true, selected: 6 },
+        nowMs: 2,
+        color: false,
+      }),
+    );
+    const lines = withoutStyles(view.lastFrame() ?? '')?.split('\n');
+    expect(lines?.[1]).toContain('new question');
+    expect(lines?.[2]).toContain('new work');
+    expect(lines?.[6]).toContain('earlier 6');
+    expect(lines?.at(-1)).toContain('3 more');
+    view.unmount();
+  });
+
   it('keeps six rows plus the overflow row when more workers exist', async () => {
     const now = 1_000;
     const workers = Array.from({ length: 9 }, (_, index) =>

@@ -62,6 +62,25 @@ export function visibleAgents(
     : [];
 }
 
+// Activity still owns admission order and the selected index. Keep that
+// exact worker visible without sorting the full list on each repaint.
+function dockWorkers(
+  workers: readonly DelegationSnapshot[],
+  selected: DelegationSnapshot | undefined,
+) {
+  if (workers.length <= AGENTS_PANEL_MAX_ROWS) return workers;
+  const waiting: DelegationSnapshot[] = [];
+  const live: DelegationSnapshot[] = [];
+  const older: DelegationSnapshot[] = [];
+  for (const worker of workers) {
+    const rows = worker.question !== undefined ? waiting : isLive(worker) ? live : older;
+    if (rows.length < AGENTS_PANEL_MAX_ROWS) rows.push(worker);
+  }
+  const dock = [...waiting, ...live, ...older].slice(0, AGENTS_PANEL_MAX_ROWS);
+  if (selected && !dock.includes(selected)) dock[AGENTS_PANEL_MAX_ROWS - 1] = selected;
+  return dock;
+}
+
 export function workflowCount(port: HostedActivityPort | undefined): number {
   if (!port) return 0;
   const hosted = port.snapshot();
@@ -214,7 +233,7 @@ export function AgentsPanel(
   if (visible.length === 0 && workflows === 0) return undefined;
   const counts = (visible.length ? props.page?.counts : undefined) ?? countWorkers(visible);
   const summary = workerCountsText(counts, separator);
-  const selected = Math.max(0, Math.min(props.state.selected, Math.max(visible.length - 1, 0)));
+  const selected = visible[Math.max(0, Math.min(props.state.selected, visible.length - 1))];
   const workflowWords = `${String(workflows)} workflow${workflows === 1 ? '' : 's'}`;
   const alerts = (n: number) => String(n) + ' alert' + (n === 1 ? '' : 's');
   const unresolved = props.page?.unresolved ?? 0;
@@ -274,11 +293,11 @@ export function AgentsPanel(
       </Box>
       {props.state.open && (
         <Box flexDirection="column">
-          {visible.slice(0, AGENTS_PANEL_MAX_ROWS).map((worker, index) => (
+          {dockWorkers(visible, selected).map((worker) => (
             <WorkerRow
               key={worker.id}
               worker={worker}
-              selected={index === selected}
+              selected={worker === selected}
               color={props.color}
             />
           ))}

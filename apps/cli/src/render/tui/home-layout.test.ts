@@ -46,7 +46,7 @@ describe('the wordmark and the block', () => {
     expect(displayWidth(WORDMARK)).toBe(22);
   });
 
-  it('reserves twelve rows including summary, secondary routes and prompt', () => {
+  it('reserves twelve rows for the Home block', () => {
     expect(HOME_BLOCK_ROWS).toBe(12);
   });
 });

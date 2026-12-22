@@ -183,7 +183,14 @@ export interface NativePromptSnapshot {
   readonly kind: 'idle' | 'select' | 'text' | 'password' | 'busy' | 'picker' | 'chord';
   readonly picker?: Pick<
     NativePickerSnapshot,
-    'allDirectories' | 'page' | 'cursor' | 'loading' | 'hasNext' | 'hasPrevious' | 'retryable'
+    | 'allDirectories'
+    | 'page'
+    | 'cursor'
+    | 'loading'
+    | 'hasNext'
+    | 'hasPrevious'
+    | 'retryable'
+    | 'showActions'
   > &
     Pick<NativePickerOptions, 'purpose'> & { readonly editorId?: symbol };
   readonly message: string;
@@ -1061,7 +1068,13 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       !input.includes('\x1b')
     ) {
       chord.foreign(stamp);
-      append(input);
+      // A single trailing Enter is a transport boundary. Embedded returns
+      // remain invalid. Masked fields retain the full rejection rule.
+      append(
+        snapshot.kind === 'text' && !snapshot.chatNameField
+          ? input.replace(/(?:\r\n?|\n)$/u, '')
+          : input,
+      );
       return true;
     }
     if (boundary >= 0 && takeBoundary(input, key, boundary, stamp.now)) return true;
@@ -1314,6 +1327,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
               escape: options.escape ?? 'cancel',
               picker: {
                 editorId,
+                ...(state.showActions ? { showActions: true } : {}),
                 ...(options.purpose === undefined ? {} : { purpose: options.purpose }),
                 allDirectories: state.allDirectories,
                 page: state.page,

@@ -25,7 +25,11 @@ import { settleFrames } from '../render/tui/harness-util.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { retryRestoredHistory } from '../chat/restore-history.js';
-import { pickerPageText, pickerLegendParts } from '../popups/native-popup-body.js';
+import {
+  nativePromptNote,
+  pickerPageText,
+  pickerLegendParts,
+} from '../popups/native-popup-body.js';
 import { POPUP_SELECT_SETTLE_MS } from '../popups/opening-guard.js';
 import type { NativePickerResult } from '../render/tui/native-picker.js';
 import { pauseQueue } from '../render/tui/type-ahead-queue.js';
@@ -665,6 +669,13 @@ describe('bounded resume navigation and stale selection', () => {
       if (!session || !row) throw new Error('Missing predecessor');
       expect(row.nameRevision).toBe(0);
       expect(sameSelectedChat(memory, session, client.db)).toBe(true);
+      const unreadable = createClient(':memory:');
+      try {
+        expect(sameSelectedChat(memory, session, unreadable.db)).toBe(false);
+        expect(memory.notice).toContain('Cannot verify the saved chat name');
+      } finally {
+        unreadable.sqlite.close();
+      }
       nameFixture(client.db, id, cwd, 'Changed');
       expect(sameSelectedChat(memory, session, client.db)).toBe(false);
       const actions = savedChatActions({
@@ -820,7 +831,8 @@ describe('bounded resume navigation and stale selection', () => {
       try {
         await until(r, loaded);
         await settleFrames();
-        expect(r.snapshot().note).toContain('Rename');
+        expect(nativePromptNote(r.snapshot(), false)).toContain('Actions · [Ctrl+R] Rename');
+        expect(nativePromptNote(r.snapshot(), true)).toContain('Actions | [Ctrl+R] Rename');
         expect(ack.commit(r.snapshot(), node, () => Promise.resolve())).toBe(true);
         await settleFrames();
         r.advance(2000);

@@ -303,7 +303,7 @@ function sessionHead(row: HomeSessionRow): readonly RowField[] {
   if (title === undefined)
     return [
       { text: 'Untitled #' + chatReference(row.sessionId), role: 'keep' },
-      { text: clipLine(agent, 20), role: 'name' },
+      { text: cutRow(agent, 20), role: 'name' },
     ];
   const text = row.titleClipped ? title + (plainFormInForce() ? '...' : '…') : title;
   if (row.agentSlug === DEFAULT_CHAT_AGENT_ID) return [{ text, role: 'name' }];

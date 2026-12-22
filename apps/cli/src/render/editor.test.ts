@@ -605,6 +605,9 @@ it('a failed partial removal reports cleanup uncertainty, preserves the primary 
 
 it.each([
   ['code', 'code --wait'],
+  ['code.cmd', 'code.cmd --wait'],
+  ['code-insiders.ps1', 'code-insiders.ps1 --wait'],
+  ['code.bat --wait', 'code.bat --wait'],
   ['"/Apps/Code/bin/code" --reuse-window --', '/Apps/Code/bin/code --wait --reuse-window --'],
   ['code -w', 'code -w'],
   ['vim', 'vim'],
