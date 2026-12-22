@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { createDelegationPort } from '../delegation/port.js';
 import { noInstructions } from '../instructions/options.js';
 import type { StdioNativeLifetime } from '@relavium/mcp';
 import type { NativeProcessController } from '../process/native-process-owner.js';
@@ -705,6 +706,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
     'invalid-field',
     'invalid-header',
     'fallback-drift',
+    'fallback-approved',
     'auth',
     'content_filter',
     'late-change',
@@ -723,6 +725,18 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
       const blocked =
         action === 'blocked' || action === 'invalid-field' || action === 'invalid-header';
       const drift = action === 'fallback-drift';
+      const approved = action === 'fallback-approved';
+      const offline = [
+        {
+          type: 'error',
+          error: {
+            kind: 'transport',
+            retryable: true,
+            provider: 'anthropic',
+            message: 'synthetic',
+          },
+        },
+      ] as const;
       const lookups: boolean[] = [];
       const url = blocked
         ? 'https://api.example/guide?token=request-canary'
@@ -747,6 +761,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
                 }),
             ...(action === 'invalid-field' ? { unknown_field: 1 } : {}),
           }),
+          ...(approved ? [[...offline], [...offline]] : []),
           drift
             ? [
                 {
@@ -810,7 +825,10 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         requestContext: 'chat',
         noticeSurface: 'tui',
         startingMode,
-        agentRef: writeAgent(['http_request'], drift),
+        agentRef: writeAgent(['http_request'], drift || approved || action === 'sent'),
+        ...(approved || drift || action === 'sent'
+          ? { delegation: createDelegationPort().delegates }
+          : {}),
         providers: {
           ...providers,
           endpointKind: () => 'official',
@@ -897,6 +915,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         );
         expect(requests[0]?.tools?.some((t) => t.name === 'http_request')).toBe(true);
         expect(sends).toEqual([]);
+        if (approved || drift) expect(local).toContain('claude-haiku-4-5');
         if (action === 'withdraw') {
           writeFileSync(configPath, '[chat_http]\nallowed_domains=[]');
           runtime.forBuild(cwd);
@@ -924,6 +943,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
             action === 'sent' ||
             uncertain ||
             modelFailure ||
+            approved ||
             drift
             ? 1
             : 0,
@@ -941,7 +961,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         if (action === 'sent' || action === 'recipient' || action === 'get-recipient' || uncertain)
           expect(requests).toHaveLength(1);
         expect(store.getSnapshot().review).toBeUndefined();
-        if (action === 'approve' || action === 'profile' || modelFailure) {
+        if (action === 'approve' || action === 'profile' || modelFailure || approved) {
           expect(sends[0]).toMatchObject({
             method: 'POST',
             url,
@@ -976,6 +996,16 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         if (action === 'decline') {
           expect(requests).toHaveLength(2);
           expect(ended?.error).toBeUndefined();
+        }
+        if (approved) {
+          expect(requests.map((r) => r.model)).toEqual([
+            'claude-sonnet-4-6',
+            'claude-sonnet-4-6',
+            'claude-sonnet-4-6',
+            'claude-haiku-4-5',
+          ]);
+          expect(ended?.error).toBeUndefined();
+          expect(built.liveEvidence?.networkResult()).toBe(true);
         }
         if (drift) {
           expect(lookups).not.toContain(false);

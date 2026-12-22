@@ -51,6 +51,25 @@ function setup() {
   return { liveEvidence, tools, ctx, port };
 }
 
+it('intersects reviewed chat plans without granting delegation or reviving a local receipt', () => {
+  const live = evidence();
+  let valid = true;
+  const bound = () => live.boundRequest('turn', 'main', 'test', { model: 'fallback' });
+  live.grants.restrictToChat(() => valid);
+  live.grants.restrictToChat(() => true);
+  expect(bound()).toBeUndefined();
+  expect(live.grants.mayPlan(undefined, 'other')).toBe(false);
+  expect(live.grants.allows(live.grants.base, 'delegate')).toBe(false);
+  valid = false;
+  expect(bound()).toBe(false);
+  expect(live.boundRequest('summary', 'main', 'test')).toBe(false);
+  valid = true;
+  live.grants.restrictToChat();
+  live.grants.restrictToChat(() => true);
+  expect(bound()).toBe(false);
+  expect(live.boundRequest('turn', 'main', 'test')).toBe(true);
+});
+
 it('retains the host explanation when a mandate changes at dispatch', () => {
   const { tools, liveEvidence, ctx } = setup();
   const finish = liveEvidence.work.begin('user');

@@ -34,10 +34,27 @@ export class EvidenceGrants {
   readonly #entries = new Map<string, readonly Contribution[]>([[this.base.audience, []]]);
   readonly #active = new Map<string, (check: object) => boolean>();
   #chatOnly = false;
+  // Each runtime has at most two stable plans (authored HTTP and managed
+  // network tools). A local or restored receipt has no live plan to lend.
+  readonly #chatPlans = new Set<() => boolean>();
+  #primaryOnly = false;
   /** Web and MCP results authorize the chat recipient only. This is a
    * transfer restriction, independent of worker evidence retention. */
-  restrictToChat() {
+  restrictToChat(current?: () => boolean) {
     this.#chatOnly = true;
+    if (!current) this.#primaryOnly = true;
+    else this.#chatPlans.add(current);
+  }
+  /** Undefined keeps the primary-only floor. A stale proof refuses the
+   * entire handoff, including any derivative sent on a later turn. */
+  chatPlanCurrent(): boolean | undefined {
+    if (!this.#chatPlans.size) return;
+    try {
+      for (const current of this.#chatPlans) if (current() !== true) return false;
+      return this.#primaryOnly ? undefined : true;
+    } catch {
+      return false;
+    }
   }
   get chatOnly() {
     return this.#chatOnly;

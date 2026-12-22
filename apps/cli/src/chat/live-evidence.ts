@@ -70,8 +70,14 @@ export class LiveEvidence implements SessionOriginBinding {
     // every physical turn and summary, even when no route was selected.
     const limit = this.#effort?.();
     if (limit?.reason) return false;
-    if (this.grants.chatOnly && !this.available()) return false;
-    if (!route && !limit && !this.grants.chatOnly) return;
+    if (this.grants.chatOnly) {
+      if (!this.available()) return false;
+      const reviewed = this.grants.chatPlanCurrent();
+      if (reviewed === false) return false;
+      // The existing chat plan already owns these exact destinations.
+      // A worker route and protected evidence both impose tighter limits.
+      if (reviewed && !route && !limit) return;
+    } else if (!route && !limit) return;
     const recipient = route ?? this.#primary;
     const tier = route?.effort ?? limit?.effort;
     return (

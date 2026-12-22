@@ -3373,18 +3373,22 @@ async function driveAgentTurn(
     usage.localRefusal = new AgentTurnError('validation', message, false);
     throw usage.localRefusal;
   };
-  const checkRecipient = (request?: LlmRequest) => {
+  const checkRecipient = (request?: LlmRequest, nextRound?: LlmRequest) => {
     let restricted: boolean;
     try {
       restricted = params.evidence?.check(request) === true;
     } catch (error) {
-      if (error instanceof AgentTurnError && error.code === 'validation')
-        refuseAdmission(EVIDENCE_UNAVAILABLE);
+      if (error instanceof AgentTurnError && error.code === 'validation') {
+        const withheld =
+          usage.withheldNetwork ?? networkHandoffFailure(params, nextRound ?? round.request, usage);
+        refuseAdmission(withheld?.message ?? EVIDENCE_UNAVAILABLE);
+      }
       throw error;
     }
     throwIfAborted(params.signal);
-    if (restricted && entries.length !== 1)
+    if (restricted && !nextRound && entries.length !== 1)
       refuseAdmission('Evidence requires its original recipient.');
+    return restricted;
   };
   const verifySources = async (verification: Promise<boolean>) => {
     const fresh = await verification;
@@ -3791,7 +3795,7 @@ async function driveAgentTurn(
         // A tool may be the first source of restricted evidence. Narrow
         // before measurement and scoped-spend quoting, preserving the same
         // interaction, cost ledger and cancellation signal across rounds.
-        if (params.evidence?.check() && entries.length > 1) {
+        if (params.evidence && checkRecipient(undefined, nextRequest) && entries.length > 1) {
           entries = [primary];
           chain = new FallbackChain([...entries], chainOptions);
         }

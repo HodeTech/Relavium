@@ -1268,7 +1268,13 @@ function buildSessionRuntime(
           ('networkReceipt' in pending.context && pending.context.networkReceipt().sent)
         : recipientOnly)
     )
-      liveEvidence.grants.restrictToChat();
+      liveEvidence.grants.restrictToChat(
+        pending && opts.binding.fallback_chain?.length
+          ? call.name === 'http_request' && !pages
+            ? http?.recipientsCurrent
+            : network?.recipients.current
+          : undefined,
+      );
     mediation?.returned(outcome, () => {
       if (call.name === 'delegate_task' || call.name === 'invoke_agent')
         liveEvidence.protectLaunch();
