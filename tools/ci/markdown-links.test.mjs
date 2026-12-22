@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { dirname, join, normalize } from 'node:path/posix';
 import { test } from 'node:test';
@@ -7,6 +8,22 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
 const root = new URL('../../', import.meta.url);
+
+test('the offline Node setup walkthrough only authorizes its own embedded stylesheet', () => {
+  const page = readFileSync(
+    new URL('docs/roadmap/phases/mvp-12/node-test-setup.html', root),
+    'utf8',
+  ).replaceAll('\r\n', '\n');
+  const styles = [...page.matchAll(/<style>(.*?)<\/style>/gsu)];
+  assert.equal(styles.length, 1);
+  const digest = createHash('sha256').update(styles[0][1]).digest('base64');
+  const policy = `default-src 'none'; style-src 'sha256-${digest}'; base-uri 'none'; form-action 'none'`;
+  assert.ok(
+    page
+      .slice(0, styles[0].index)
+      .includes(`http-equiv="Content-Security-Policy" content="${policy}"`),
+  );
+});
 
 // Compare paths against the Git inventory, including case, even on a
 // case-insensitive developer machine. Never open a link destination.
