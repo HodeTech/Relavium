@@ -1,8 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { readDiagnosticLine } from '@relavium/shared';
-import { IncidentQueue } from './queue.js';
+import { IncidentQueue, diagnosticProduct } from './queue.js';
 
 describe('bounded private incident queue', () => {
+  it('keeps build metadata out of a valid diagnostic product', () => {
+    expect(diagnosticProduct('0.1.1')).toBe('0.1.1');
+    for (const version of ['0.2.0-rc.1', '0.2.0+private', '0.2.0-dev'])
+      expect(diagnosticProduct(version)).toBe('0.2.0-dev');
+  });
   it('protects failures and a reserved fatal slot and retains lost counts', () => {
     const q = new IncidentQueue();
     for (let i = 0; i < 300; i++) q.add({ site: 'runtime_warning' }, 10000, i);

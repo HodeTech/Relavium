@@ -161,6 +161,8 @@ export function installNativeInvocation(
       return;
     }
     await reportFailure();
+    // A competing fault may have acquired the write during the preceding await.
+    if (lateReport) await lateReport;
     if (hasExited() || disposed) return;
     registry.sampleWorkflowHealth();
     if (
@@ -188,7 +190,7 @@ export function installNativeInvocation(
         !diagnosticStarted &&
         registry.observations.hasInfrastructureFailure()
       )
-        lateReport = reportFailure();
+        lateReport = reportFailure().catch(() => fail('cli_internal'));
       return;
     }
     finalizationPending = true;

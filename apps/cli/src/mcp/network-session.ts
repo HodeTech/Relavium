@@ -248,7 +248,9 @@ export function createNetworkSession(
             const limit = stopped?.active !== active;
             summary = limit
               ? 'Search limit reached for this turn. Search not sent.'
-              : 'Previous search failed. Search not sent.';
+              : stopped?.confirmed
+                ? 'Previous search failed. Search not sent.'
+                : 'Previous search outcome unknown. This search was not sent.';
             throw new ToolDeniedByUserError(id, 'user_rejected', summary, {
               denialClass: 'mode',
               fatal: !limit && !stopped?.confirmed,

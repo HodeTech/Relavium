@@ -196,7 +196,9 @@ export function keyedSession(
         if (!query || (anonymous && query.numResults !== 5)) return refuse();
         const stopped = network.searchStopped();
         if (stopped) {
-          summary = 'Previous search failed. Search not sent.';
+          summary = stopped.confirmed
+            ? 'Previous search failed. Search not sent.'
+            : 'Previous search outcome unknown. This search was not sent. Check credits before retrying.';
           throw new ToolDeniedByUserError(id, 'user_rejected', summary, {
             denialClass: 'mode',
             fatal: !stopped.confirmed,

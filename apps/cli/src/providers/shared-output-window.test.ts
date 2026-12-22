@@ -70,6 +70,11 @@ it('counts UTF-8 framing and schemas and refuses missing or ambiguous wire bound
   const body = JSON.stringify({ messages: ['🧭'], tools: [{ name: 'probe' }], max_tokens: 512 });
   expect(fitsSharedWindow({ context: 512 + Buffer.byteLength(body) }, body)).toBe(true);
   expect(fitsSharedWindow({ context: 512 + body.length }, body)).toBe(false);
+  const completion = JSON.stringify({ max_completion_tokens: 512 });
+  expect(fitsSharedWindow({ context: 512 + Buffer.byteLength(completion) }, completion)).toBe(true);
+  expect(fitsSharedWindow({ context: 511 + Buffer.byteLength(completion) }, completion)).toBe(
+    false,
+  );
   for (const invalid of [
     undefined,
     '{',

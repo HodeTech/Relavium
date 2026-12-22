@@ -236,7 +236,12 @@ function removeSessionFolder(
 }
 
 function claimBusy(cause: unknown): boolean {
-  return cause instanceof Error && 'code' in cause && cause.code === 'SQLITE_BUSY';
+  return (
+    cause instanceof Error &&
+    'code' in cause &&
+    typeof cause.code === 'string' &&
+    /^SQLITE_BUSY(?:_|$)/u.test(cause.code)
+  );
 }
 
 export async function sweepEndedUndo(

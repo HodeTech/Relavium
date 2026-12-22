@@ -22,6 +22,7 @@ import type { GlobalConfig, ProjectConfig } from '@relavium/shared';
 import { parse as parseToml } from 'smol-toml';
 import { z, ZodError, type ZodIssue, type ZodType } from 'zod';
 
+import { CliError } from '../process/cli-error.js';
 import { budgetAdmissionError, ConfigError, OperatorConfigError } from './errors.js';
 import { findProjectConfigDir, globalConfigDir } from './paths.js';
 import { resolveConfig, type ResolvedConfig } from './resolve.js';
@@ -457,10 +458,10 @@ function resolveLayers(
       chat === undefined ? undefined : 'verify-budget',
     );
   } catch (cause) {
-    if (chat === undefined) throw cause;
+    if (chat === undefined || !(cause instanceof CliError)) throw cause;
     // Preserve the path-free budget refusal even when discovery blocks startup
     // before a one-shot command has a turn or a stream to report it on.
-    throw budgetAdmissionError();
+    throw budgetAdmissionError('Cannot verify the token budget. ' + cause.message);
   }
   const { workspace, project } = readRepositoryLayers(projectConfigDir, home);
 

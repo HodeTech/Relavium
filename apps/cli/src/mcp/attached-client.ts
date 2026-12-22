@@ -75,13 +75,18 @@ async function openAttachedServer(
   row: LocalMcpRegistration,
   connect: ConnectAgentMcpOptions,
   network: NetworkSession | undefined,
+  onIsolated: () => void,
 ): Promise<AttachedServer | undefined> {
   const { registration } = row;
-  if (connect.requireIsolation && registration.transport === 'stdio') return undefined;
+
   if (registration.disabled === true || (registration.transport !== 'stdio' && !network))
     return undefined;
   const decision = attachmentDecision(context, row);
   if (decision?.row.state !== 'approved' || !decision.row.current) return undefined;
+  if (connect.requireIsolation && registration.transport === 'stdio') {
+    onIsolated();
+    return undefined;
+  }
   if (registration.transport !== 'stdio') {
     const purpose = decision.row.payload.networkPurpose;
     if (!network || !purpose) return undefined;
@@ -261,7 +266,9 @@ async function openAttachedServer(
 /** Compose independent clients. Only qualified interactive hosts can supply network access. */
 export async function connectAttachedMcp(
   context: McpRegistrationContext,
-  options: ConnectAgentMcpOptions,
+  options: ConnectAgentMcpOptions & {
+    readonly onIsolationSkip?: ((notice: string) => void) | undefined;
+  },
   network?: NetworkSession,
 ): Promise<AttachedMcpClient | undefined> {
   if ((!network && options.consentGate === undefined) || context.configPath !== undefined)
@@ -275,11 +282,14 @@ export async function connectAttachedMcp(
     return undefined;
   }
   const clients = new Map<string, AttachedServer>();
+  let isolated = false;
   // Keep stdio approval prompts and connection starts ordered. A denied server cannot consume another row's prompt.
   for (const row of rows) {
     if (options.connectSignal?.aborted === true) break;
     try {
-      const server = await openAttachedServer(context, row, options, network);
+      const server = await openAttachedServer(context, row, options, network, () => {
+        isolated = true;
+      });
       if (server !== undefined) clients.set(server.target.id, server);
     } catch {
       // The operator can inspect or test this registration separately in MCP management.
@@ -301,6 +311,15 @@ export async function connectAttachedMcp(
   } catch (error) {
     await close(options.onCloseError);
     throw error;
+  }
+  if (isolated) {
+    try {
+      options.onIsolationSkip?.(
+        'Isolated mode skipped local MCP servers. Review /settings safeguards.',
+      );
+    } catch {
+      /* A display failure cannot change server authority or strand connected clients. */
+    }
   }
   const failures: McpAttachmentObservation[] = [...(network?.failed ?? [])].map(
     ([server, reason]) => ({

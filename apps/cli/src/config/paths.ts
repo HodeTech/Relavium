@@ -34,10 +34,14 @@ export function ensureGlobalConfigDir(home: string = homedir()): string {
 // select a less restrictive ancestor during a token budget check.
 function isDirectory(path: string, strict: boolean): boolean {
   if (strict) {
-    const entry = statSync(path, { throwIfNoEntry: false });
-    if (entry === undefined && lstatSync(path, { throwIfNoEntry: false }) === undefined)
-      return false;
-    if (entry?.isDirectory()) return true;
+    try {
+      const entry = statSync(path, { throwIfNoEntry: false });
+      if (entry === undefined && lstatSync(path, { throwIfNoEntry: false }) === undefined)
+        return false;
+      if (entry?.isDirectory()) return true;
+    } catch (cause) {
+      if (errorCode(cause) === undefined) throw cause;
+    }
     throw new CliError('invalid_invocation', 'Cannot verify the project configuration directory.');
   }
   try {

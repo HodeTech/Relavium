@@ -313,7 +313,10 @@ export class DiagnosticController {
       if (
         !s.unconfirmed &&
         !s.end &&
-        (reason === 'unavailable' || reason === 'uncertain' || reason === 'timeout')
+        (reason === 'unavailable' ||
+          reason === 'busy' ||
+          reason === 'uncertain' ||
+          reason === 'timeout')
       )
         s.connectionPause = true;
     } else delete s.connectionPause;

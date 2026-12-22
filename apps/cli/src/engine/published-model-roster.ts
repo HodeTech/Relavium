@@ -182,7 +182,16 @@ export function readPublishedModelRoster(
         if (route === undefined) return undefined;
         const deployment = catalogDeploymentId(definition.id, routeId, model.id);
         if (!selected.hasRoute(route.routeKey, deployment)) return undefined;
-        const effective = store.price(active.manifest.channel, deployment, route.routeKey, now);
+        let effective: ReturnType<typeof store.price>;
+        try {
+          effective = store.price(active.manifest.channel, deployment, route.routeKey, now);
+        } catch (cause) {
+          // Price projection runs later, outside the roster read transaction.
+          // Never substitute an unverified price or discard an otherwise valid model.
+          if (cause instanceof SignedCatalogStateError || isOwnedStorageFailure(cause))
+            return undefined;
+          throw cause;
+        }
         if (
           effective === undefined ||
           effective.manifestSha256 !== active.manifest.manifestSha256 ||

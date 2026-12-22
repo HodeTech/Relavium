@@ -23,12 +23,9 @@ import { EgressWorkScope, egressWorkEntryFailure } from './egress-work.js';
  *
  * **Streaming-safe:** `connectValidated` returns a LIVE `AsyncIterable` body (it never buffers — `readBounded` is
  * a separate helper), which this wraps in a **backpressure-aware** `ReadableStream`, so an SSE completion streams
- * chunk-by-chunk. It deliberately does NOT wrap the call in `withEgressTimeout` — that would abort a long-lived
- * stream at a fixed working deadline; the caller's `AbortSignal` (the OpenAI SDK's own timeout, `boundedListModels`'s
- * 15s, `validateProviderKey`'s 10s) drives cancellation and tears the socket down on connect AND during streaming.
- * A caller signal is only composed (`AbortSignal.any`) with a very generous, no-op-in-practice ceiling
- * ({@link DEFAULT_EGRESS_CEILING_MS}) that backstops a signal-less / never-firing caller against an infinite hang —
- * it sits far above every real deadline, so it never clips normal streaming. Every escaping error is normalized to a reason-only `SafeEgressError` (never the url/IP/host/key) —
+ * chunk-by-chunk. Caller cancellation covers both connection and streaming. The route
+ * deadline, when configured, includes capacity waits, dispatch holds and the streamed body.
+ * All requests also have a 15-minute absolute ceiling. Every escaping error is normalized to a reason-only `SafeEgressError` (never the url/IP/host/key) —
  * `connectValidated`'s own throws already are, and a raw resolver/socket fault (a DNS error carries the non-secret
  * hostname) is re-wrapped here. The `Authorization` key rides the request headers to the endpoint (as the API
  * requires) but is never logged. The `EgressDeps` (DNS + connect) are injectable so the SSRF policy is
@@ -247,11 +244,7 @@ async function normalizeRequest(
   return { url, method: rawMethod, headers, body, signal };
 }
 
-/** A very generous backstop deadline (NOT a working timeout). A signal-less — or a never-firing — caller would
- *  otherwise ride an unowned `AbortController` signal that never aborts, so the request could hang forever. This
- *  ceiling sits far ABOVE every real caller deadline (the OpenAI SDK's own request timeout, `boundedListModels`'s
- *  15s, `validateProviderKey`'s 10s) and above any normal streamed completion, so a real caller's (shorter) signal
- *  always wins in practice — it never clips normal long-lived streaming, it only backstops a pathological hang. */
+// A shorter route deadline remains binding for the entire request.
 const DEFAULT_EGRESS_CEILING_MS = 15 * 60_000; // 15 minutes — a backstop, not a working deadline
 
 /** Compose the caller's `AbortSignal` (if any) with the generous {@link DEFAULT_EGRESS_CEILING_MS} backstop.

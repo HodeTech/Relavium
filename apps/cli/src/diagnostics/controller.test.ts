@@ -308,6 +308,18 @@ describe('per-invocation admission and drain', () => {
     await vi.advanceTimersByTimeAsync(10001);
     expect(f.controller.health()).toMatchObject({ saved: 1, pending: 0 });
   });
+  it('recovers after exhausted lock contention on a reservation before any publication', async () => {
+    await f.join();
+    f.controller.observe({ site: 'worker_failed' });
+    f.controls.contention = 100;
+    const saved = f.controller.save();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await saved).toBe(false);
+    expect(f.batches()).toHaveLength(0);
+    f.controls.contention = 0;
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(f.batches()).toHaveLength(1);
+  });
   it('retries a lost reservation after a verified poll before any rows were sent', async () => {
     await f.join();
     f.controller.observe({ site: 'worker_failed' });

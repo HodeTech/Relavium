@@ -125,7 +125,7 @@ it.each([false, true])(
       code: 'config_error',
       exitCode: EXIT_CODES.invalidInvocation,
       message:
-        'Cannot verify the token budget. The current settings could not be read. No message was sent. Check the chat budget, configuration files and saved usage before retrying.',
+        'Cannot verify the token budget. Cannot verify the project configuration directory. No message was sent. Check the chat budget, configuration files and saved usage before retrying.',
     });
     expect(requests).toEqual([]);
     expect(err()).not.toMatch(/settings delegation|check again with .cost|unexpected|charged/iu);

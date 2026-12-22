@@ -18,11 +18,15 @@ const platform =
   process.platform === 'darwin' || process.platform === 'linux' || process.platform === 'win32'
     ? process.platform
     : 'other';
+// Retain the narrow wire format and never include private build identifiers.
+export function diagnosticProduct(version: string) {
+  return version.replace(/^((?:[0-9]{1,4}\.){2}[0-9]{1,4})[-+].+$/u, '$1-dev');
+}
 const runtime = {
   version: 1,
   platform,
   node: parseInt(process.versions.node, 10),
-  product: CLI_VERSION,
+  product: diagnosticProduct(CLI_VERSION),
 };
 
 export interface Flight {

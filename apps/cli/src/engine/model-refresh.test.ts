@@ -10,7 +10,7 @@ import {
   type DbClient,
 } from '@relavium/db';
 import type { LlmProvider, ModelListing, BuiltInProviderId } from '@relavium/llm';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CliError } from '../process/cli-error.js';
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
@@ -99,6 +99,16 @@ describe('createModelRefreshService', () => {
     });
     return { svc, providerStore, catalogStore };
   }
+
+  it('does not refresh a provider whose freshness could not be read', async () => {
+    const resolver = stubResolver({ adapters: {}, keys: { anthropic: SECRET_KEY } });
+    const { svc, providerStore } = service(resolver, ['anthropic']);
+    const read = vi.spyOn(providerStore, 'get').mockImplementation(() => {
+      throw new Error('unreadable');
+    });
+    expect(await svc.refreshIfStale()).toBeUndefined();
+    expect(read).toHaveBeenCalledOnce();
+  });
 
   recordingCase('counts an account list failure once', async () => {
     await verifyRecording(['discovery_failed'], async () => {

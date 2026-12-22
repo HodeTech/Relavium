@@ -72,10 +72,15 @@ export function sharedOutputWindow(
   return { context, preferred: Math.min(preferred, maximum ?? preferred) };
 }
 
-const bounded = z.object({
-  max_tokens: z.number().int().positive(),
-  max_completion_tokens: z.never().optional(),
-});
+const tokens = z.number().int().positive();
+const bounded = z.union([
+  z
+    .object({ max_tokens: tokens, max_completion_tokens: z.never().optional() })
+    .transform((value) => value.max_tokens),
+  z
+    .object({ max_completion_tokens: tokens, max_tokens: z.never().optional() })
+    .transform((value) => value.max_completion_tokens),
+]);
 
 /** Apply the portable byte guard to the final body, including framing and tools.
  * This is a conservative local check, not a provider tokenizer. */
@@ -85,7 +90,7 @@ export function fitsSharedWindow(window: SharedOutputWindow, body: unknown): boo
   if (remaining < 1) return false;
   try {
     const parsed = bounded.safeParse(JSON.parse(body));
-    return parsed.success && parsed.data.max_tokens <= remaining;
+    return parsed.success && parsed.data <= remaining;
   } catch {
     // A non-JSON body has no verifiable bound. Keep its contents private.
     return false;

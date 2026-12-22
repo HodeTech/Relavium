@@ -759,34 +759,40 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
         continue;
       }
       deps.assertAdmitting?.();
-      const record = deps.providerStore.get(id);
-      const { source, key } = credential;
-      const revision = publishedRevision(source, id, record);
-      const refreshedAt =
-        record === undefined
-          ? undefined
-          : revision !== undefined
-            ? observedBinding(id, record, revision, key)
-              ? deps.catalogStore.keychainCheckedAt?.(record.id, revision)
-              : undefined
-            : source === 'injected'
-              ? deps.catalogStore.providerRefreshedAt(record.id)
-              : undefined;
-      // Freshest of the successful-row stamp AND the last-attempt stamp: a provider that FAILED (no row written)
-      // or returned `[]` (all live rows deactivated) has no `refreshedAt`, but IS bounded by its attempt stamp
-      // (FIX 3 / ADR-0064 §5c) — so it is not re-egressed within the TTL despite `providerRefreshedAt` being
-      // undefined. A never-attempted, never-refreshed provider stays stale (both undefined).
-      const attempt = lastAttempt.get(id);
-      const sameBinding =
-        attempt?.source === source &&
-        (source === 'injected' || attempt.tag === tag(key, source, record)) &&
-        !attempt.changed &&
-        attempt.revision === (record?.nativeBindingRevision ?? 0) &&
-        attempt.registrationId === record?.id;
-      const newest =
-        attempt === undefined || sameBinding ? maxDefined(refreshedAt, attempt?.at) : undefined;
-      if (newest === undefined || now - newest >= TTL_MS) {
-        stale.push(id);
+      try {
+        const record = deps.providerStore.get(id);
+        const { source, key } = credential;
+        const revision = publishedRevision(source, id, record);
+        const refreshedAt =
+          record === undefined
+            ? undefined
+            : revision !== undefined
+              ? observedBinding(id, record, revision, key)
+                ? deps.catalogStore.keychainCheckedAt?.(record.id, revision)
+                : undefined
+              : source === 'injected'
+                ? deps.catalogStore.providerRefreshedAt(record.id)
+                : undefined;
+        // Freshest of the successful-row stamp AND the last-attempt stamp: a provider that FAILED (no row written)
+        // or returned `[]` (all live rows deactivated) has no `refreshedAt`, but IS bounded by its attempt stamp
+        // (FIX 3 / ADR-0064 §5c) — so it is not re-egressed within the TTL despite `providerRefreshedAt` being
+        // undefined. A never-attempted, never-refreshed provider stays stale (both undefined).
+        const attempt = lastAttempt.get(id);
+        const sameBinding =
+          attempt?.source === source &&
+          (source === 'injected' || attempt.tag === tag(key, source, record)) &&
+          !attempt.changed &&
+          attempt.revision === (record?.nativeBindingRevision ?? 0) &&
+          attempt.registrationId === record?.id;
+        const newest =
+          attempt === undefined || sameBinding ? maxDefined(refreshedAt, attempt?.at) : undefined;
+        if (newest === undefined || now - newest >= TTL_MS) {
+          stale.push(id);
+        }
+      } catch (cause) {
+        incident('storage_failed');
+        deps.onHostFailure?.(cause);
+        deps.assertAdmitting?.();
       }
     }
     if (stale.length === 0) {

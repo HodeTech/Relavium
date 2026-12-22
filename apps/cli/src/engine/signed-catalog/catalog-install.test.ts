@@ -410,6 +410,26 @@ describe('verified catalog install', () => {
     );
   });
 
+  it('keeps model selection usable when price storage fails after loading the roster', async () => {
+    await withCatalog(async (ctx, publisher, client) => {
+      const local = { ...ctx, uptimeMs: catalogUptimeMs };
+      await installOfflineCatalog(local, publisher.generation(1).offline);
+      const profile = vi
+        .spyOn(catalogProfile, 'catalogChannelProfile')
+        .mockReturnValue({ ...ctx.policy, base: 'https://catalog.example.test' });
+      try {
+        const roster = readPublishedModelRoster(client.db, dirname(ctx.directory), now);
+        const definition = roster.definitions.find((d) => d.id === 'catalog-fixture');
+        const model = definition?.models?.find((m) => m.id === 'Lab/Model');
+        if (!definition || !model || !roster.tariff) throw new Error('Missing signed fixture');
+        client.sqlite.exec('DROP TABLE catalog_price_history');
+        expect(roster.tariff(definition, model)).toBeUndefined();
+      } finally {
+        profile.mockRestore();
+      }
+    });
+  });
+
   it('keeps the native picker in a portable-only setup and applies signed withdrawals', async () => {
     await withCatalog(async (ctx, publisher, client) => {
       const policy = {

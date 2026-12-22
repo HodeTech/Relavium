@@ -301,15 +301,20 @@ describe.skipIf(process.platform === 'win32')(
           } finally {
             await review.close();
           }
+          const onIsolationSkip = vi.fn();
           const unexpectedStart = vi.fn(() => Promise.reject(new Error('must not start')));
           await expect(
             connectAttachedMcp(context, {
               ...options,
               requireIsolation: true,
+              onIsolationSkip,
               startMcpClient: unexpectedStart,
             }),
           ).resolves.toBeUndefined();
           expect(unexpectedStart).not.toHaveBeenCalled();
+          expect(onIsolationSkip).toHaveBeenCalledWith(
+            expect.stringContaining('Isolated mode skipped local MCP'),
+          );
           const attached = await connectAttachedMcp(context, options);
           if (attached === undefined) throw new Error('Missing approved discovery.');
           try {
