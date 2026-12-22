@@ -10,6 +10,8 @@ Part of [reference/](../README.md).
 
 | File | Reference |
 |------|-----------|
+| [offline-tools.md](offline-tools.md) | Project access, isolated commands, package transfer and output review |
+| [official-fixture.md](official-fixture.md) | Disconnected account catalog fixture, revision handling and withdrawal |
 | [settings.md](settings.md) | Operator preferences, the installed version and environment, recovery copies for preference reset, and reversible project history archives. |
 | [diagnose-mode.md](diagnose-mode.md) | Operator consent, private local recording, event file format, retention and support copies. |
 | [commands.md](commands.md) | Shell commands, interactive shortcuts, provider and model management, permissions, budgeting, history and JSON output. |

@@ -322,8 +322,6 @@ Built in MVP-5 unit 8 ([unit-8-os-confinement.md](../roadmap/phases/mvp-5/unit-8
 
 > Amended 2026-12-22 by [ADR-0266](0266-separate-command-isolation-from-approval.md) for commands approved under stricter isolation preferences.
 
-## Amendment on 2026-12-22
-
-[ADR-0267](0267-run-project-tools-in-a-disposable-offline-linux-environment.md) permits a distinct,
-explicitly enrolled offline Linux tool profile. It changes no qualification
-requirement for automatic native activation or existing Node access.
+> Amended 2026-12-22: [ADR-0267](0267-run-project-tools-in-a-disposable-offline-linux-environment.md) permits a distinct,
+> explicitly enrolled offline Linux tool profile. It changes no qualification
+> requirement for automatic native activation or existing Node access.

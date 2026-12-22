@@ -65,8 +65,6 @@ extending Linux coverage to another mechanism.
 
 > **Clarified 2026-12-01.** Qualification records the non-setuid installation, the `--overlay-src` and `--overlay` capability, effective policy and measured results. `overlay-unavailable` and `qualification-pending` use the [closed availability reasons](../reference/cli/command-permissions.md#confinement-availability) and retain ADR-0154’s ordinary approval matrix. [ADR-0163](0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md) and representative workspace/toolchain evidence gate Linux activation.
 
-## Amendment on 2026-12-22
-
-[ADR-0267](0267-run-project-tools-in-a-disposable-offline-linux-environment.md) permits a distinct,
-explicitly enrolled offline Linux tool profile. It changes no qualification
-requirement for automatic native activation or existing Node access.
+> Amended 2026-12-22: [ADR-0267](0267-run-project-tools-in-a-disposable-offline-linux-environment.md) permits a distinct,
+> explicitly enrolled offline Linux tool profile. It changes no qualification
+> requirement for automatic native activation or existing Node access.

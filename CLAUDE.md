@@ -139,7 +139,7 @@ Web production checks continue in parallel. MVP-10 follows acceptance.
 On 2026-12-05 the first **2.6.N / 2.6.O delegation increment** landed: independent, read-only child
 `AgentSession`s (`invoke_agent` for a catalog agent, `delegate_task` for a structured ephemeral
 specialist), the standardized [delegation I/O contract](docs/reference/contracts/delegation-io.md),
-up to five parallel workers, automatic result delivery to the parent model, the Home `/activity`
+parallel workers (20 active by default, configurable), automatic result delivery to the parent model, the Home `/activity`
 worker rows, and a reviewed project/library save ([ADR-0200](docs/decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md),
 [ADR-0201](docs/decisions/0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md)). On
 2026-12-06 the second increment added the agents dock (`Down` on an empty composer, usable while a

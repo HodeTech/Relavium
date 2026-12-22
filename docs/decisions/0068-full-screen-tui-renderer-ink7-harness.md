@@ -512,9 +512,7 @@ perf thresholds for the full-screen frame loop.
 
 > Implementation note 2026-11-28 (MVP-11 close-out; [ADR-0146](0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md) and its note of the same date). **The banner:** `[preferences].show_banner` is read as two effective values, not three: `true` or absent draws the landing's block (the wordmark, the rail and its taglines) and `false` draws the one-line spaced wordmark, whatever the Home holds, because page 1 is the landing in both states of the Home (`showsLandingBlock`, `apps/cli/src/render/tui/home-layout.ts:59-67`). The amendment of 2026-11-24 above says the key "keeps its three values"; the key is still optional and boolean, but absent and `true` mean the same. It stays cosmetic and gates no feature. **Decision (b), "rendering exactly the visible `rows`":** the full-screen frame of the Home and of the chat is `rows − 1`, never `rows`, because a frame as tall as the terminal makes Ink clear the whole terminal, scrollback included, on every update; every geometry reads one function for it (`frameRows`, `home-layout.ts:31-39`).
 
-### Local transcript reading · 2026-12-21
-
-[ADR-0262](0262-browse-the-current-chat-without-an-external-editor.md)
-extends §e. The external editor still uses the shared suspension path.
-The local reader uses the shared report popup gate when the person
-requests it or has no editor configured.
+> Amended 2026-12-21: Local transcript reading. [ADR-0262](0262-browse-the-current-chat-without-an-external-editor.md)
+> extends §e. The external editor still uses the shared suspension path.
+> The local reader uses the shared report popup gate when the person
+> requests it or has no editor configured.

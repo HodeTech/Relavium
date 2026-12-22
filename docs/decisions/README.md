@@ -36,7 +36,7 @@ a collision. An unqualified citation here means a product ADR.
 
 Dates are the original record dates. A dated amendment records when the
 clarification was added. For example, ADR-0144 was amended on 2026-12-18
-to reflect ADR-0220 of 2026-12-14.
+to apply the general terminal roles from ADR-0220 of 2026-12-14.
 
 | # | Title | Status | Date |
 |---|-------|--------|------|
@@ -68,7 +68,7 @@ to reflect ADR-0220 of 2026-12-14.
 | 0026 | [Session export to workflow YAML — the chat-to-workflow continuum](0026-session-export-to-workflow.md) | Accepted, refined by [0245](0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md) | 2026-06-05 |
 | 0027 | [Expression sandbox for `condition` / `transform` / `merge_fn`](0027-expression-sandbox.md) | Accepted | 2026-06-05 |
 | 0028 | [Workflow resource governance — pre-egress budget, run timeout, concurrency cap](0028-workflow-resource-governance.md) | Accepted | 2026-06-05 |
-| 0029 | [Tool-policy hardening — command match, tool narrowing, secret interpolation, SSRF](0029-tool-policy-hardening.md) | Accepted | 2026-06-05 |
+| 0029 | [Tool-policy hardening — command match, tool narrowing, secret interpolation, SSRF](0029-tool-policy-hardening.md) | Accepted, amended by [0268](0268-scope-dependency-transfers-and-workflow-isolation-to-the-operation.md) | 2026-06-05 |
 | 0030 | [`@relavium/llm` seam-shape amendment — reasoning channel, responseFormat, providerExecuted](0030-llm-seam-shape-amendment-reasoning-response-format-provider-executed.md) | Accepted | 2026-06-07 |
 | 0031 | [`@relavium/llm` seam-shape amendment — first-class multimodal I/O](0031-llm-seam-shape-amendment-multimodal-io.md) | Accepted | 2026-06-08 |
 | 0032 | [Desktop Rust-side media de-inlining on the egress path (amends 0018)](0032-desktop-rust-media-de-inline-amends-0018.md) | Accepted | 2026-06-08 |
@@ -107,7 +107,7 @@ to reflect ADR-0220 of 2026-12-14.
 | 0065 | [Provider economics and extensibility — user-supplied pricing, the cost-path pricing-injection seam, pricing-reference capture, and custom OpenAI-compatible endpoints](0065-provider-economics-and-extensibility.md) | Accepted | 2026-07-05 |
 | 0066 | [Normalized reasoning-effort control — a provider-agnostic tier, per-adapter native mapping, and a per-model capability](0066-normalized-reasoning-effort-control.md) | Accepted | 2026-07-06 |
 | 0067 | [Node supported-floor `>=22` and re-affirmed `better-sqlite3` (supersedes ADR-0021)](0067-node-supported-floor-22-reaffirm-better-sqlite3.md) | Accepted | 2026-07-09 |
-| 0068 | [Full-screen TUI renderer, `ink` 7, and the CLI component test harness (refines ADR-0047)](0068-full-screen-tui-renderer-ink7-harness.md) | Accepted | 2026-07-09 |
+| 0068 | [Full-screen TUI renderer, `ink` 7, and the CLI component test harness (refines ADR-0047)](0068-full-screen-tui-renderer-ink7-harness.md) | Accepted, amended by [0262](0262-browse-the-current-chat-without-an-external-editor.md) | 2026-07-09 |
 | 0069 | [`string-width` for the CLI renderer's display-width measurement](0069-string-width-for-the-cli-renderer.md) | Accepted | 2026-07-10 |
 | 0070 | [Durable per-model session cost attribution — the `session_costs` aggregate, single-owner cost writes, and the reconciliation invariant](0070-durable-per-model-session-cost-attribution.md) | Accepted | 2026-07-12 |
 | <a id="adr-0071"></a>0071 | [models.dev as the model-metadata source; the hand-maintained registry is retired (supersedes two ADR-0064 clauses, corrects an ADR-0066 premise)](0071-models-dev-as-the-model-metadata-source.md) | Accepted, partially superseded by [0187](0187-model-catalog-is-independently-published-and-verified.md) | 2026-07-13 |
@@ -123,7 +123,7 @@ to reflect ADR-0220 of 2026-12-14.
 | 0081 | [The compaction summary is untrusted content, and the system prompt becomes a branded type (supersedes ADR-0062 §1)](0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md) | Accepted | 2026-08-18 |
 | 0082 | [The stream grammar is a seam obligation the chain verifies, and every chain attempt has a hard deadline](0082-the-stream-grammar-is-a-seam-obligation-and-every-attempt-has-a-deadline.md) | Accepted | 2026-08-18 |
 | 0083 | [One input-admission gate in the engine, and a resume that verifies its own identity](0083-input-admission-and-a-resume-that-verifies-its-own-identity.md) | Accepted | 2026-08-19 |
-| 0084 | [Consent before a local MCP spawn](0084-consent-before-a-local-mcp-spawn.md) | Accepted, amended by 0105 and 0223 | 2026-08-20 |
+| 0084 | [Consent before a local MCP spawn](0084-consent-before-a-local-mcp-spawn.md) | Accepted, amended by 0105 and 0223, amended by [0268](0268-scope-dependency-transfers-and-workflow-isolation-to-the-operation.md) | 2026-08-20 |
 | 0085 | [The node executor owes liveness, the engine enforces it, and a late dispatch is fenced](0085-the-node-executor-owes-liveness-and-the-engine-enforces-it.md) | Accepted | 2026-08-25 |
 | 0086 | [Authored values get absolute admission ceilings, and an omitted concurrency cap is finite](0086-absolute-admission-ceilings-on-authored-values.md) | Accepted | 2026-08-28 |
 | 0087 | [A stream is bounded by whether anyone reads it; outputs and events are bounded by size; finished runs are bounded by count](0087-consumed-streams-size-bounds-and-run-retention.md) | Accepted | 2026-09-04 |
@@ -179,7 +179,7 @@ to reflect ADR-0220 of 2026-12-14.
 | 0137 | [`/permissions` is a sheet, and `Esc` steps back one level out of the full view](0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md) | Accepted | 2026-11-20 |
 | 0138 | [A file write the chat applied is remembered for the project, and it outdates the grants made before it](0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md) | Accepted | 2026-11-21 |
 | 0139 | [A workflow run is hosted inside the Home, one executing leg at a time, under the Home's own owners](0139-a-workflow-run-is-hosted-inside-the-home.md) | Accepted | 2026-11-22 |
-| 0140 | [The Home's management browsers read the durable run record, drill from a run to a node, and a few additive fields complete that record](0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) | Accepted | 2026-11-22 |
+| 0140 | [The Home's management browsers read the durable run record, drill from a run to a node, and a few additive fields complete that record](0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) | Accepted, amended by [0269](0269-record-confirmed-offline-exits-in-the-workflow-tool-trace.md) | 2026-11-22 |
 | 0141 | [A table too wide for its grid renders as records, not as its source](0141-a-table-too-wide-for-its-grid-renders-as-records.md) | Superseded by 0143 | 2026-11-23 |
 | 0142 | [A literal search is linear in the text it reads, and its work budget charges what it reads](0142-a-literal-search-is-linear-and-its-work-budget-charges-what-it-reads.md) | Accepted | 2026-11-23 |
 | 0143 | [A wide table keeps its grid, with each cell wrapped inside its column; records are the last resort](0143-a-wide-table-keeps-its-grid-and-records-are-the-last-resort.md) | Accepted | 2026-11-23 |
@@ -195,13 +195,13 @@ to reflect ADR-0220 of 2026-12-14.
 | 0153 | [Relavium keeps project notes and global notes, as files the operator owns, with the model's text tied to a quote of the user's own words](0153-relavium-keeps-project-and-global-notes.md) | Accepted | 2026-11-29 |
 | 0154 | [The policy of asking in `auto` — command classes, a session grant for a kind, typed git inspection and a decision record](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | Accepted, amended by 0155, 0160, 0174 and 0222 | 2026-11-29 |
 | 0155 | [File changes made by the agent's file tools are snapshotted and can be undone](0155-file-changes-are-snapshotted-and-can-be-undone.md) | Accepted | 2026-11-29 |
-| 0156 | [Commands run confined by the operating system where it can, and the product says when it cannot](0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Accepted for implementation, amended by 0163 | 2026-11-29 |
+| 0156 | [Commands run confined by the operating system where it can, and the product says when it cannot](0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Accepted for implementation, amended by 0163, amended by [0266](0266-separate-command-isolation-from-approval.md), [0267](0267-run-project-tools-in-a-disposable-offline-linux-environment.md) | 2026-11-29 |
 | 0157 | [Input typed ahead is queued, and it never answers a card](0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) | Accepted | 2026-11-29 |
 | 0158 | [A second model may approve what `auto` would ask, and can never refuse or grant](0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) | Accepted, amended by 0230 | 2026-11-29 |
 | 0159 | [Notes export publishes a private file through a pinned directory](0159-notes-export-publishes-a-private-file-through-a-pinned-directory.md) | Accepted | 2026-11-30 |
 | 0160 | [Pending native file publication makes remembered commands ask](0160-native-file-publication-suspends-remembered-commands.md) | Accepted | 2026-12-01 |
 | 0161 | [Linux confinement requires a verified filesystem view](0161-linux-confinement-requires-a-verified-filesystem-view.md) | Accepted | 2026-12-01 |
-| 0162 | [Linux auto confinement requires copy-on-write](0162-linux-auto-confinement-requires-copy-on-write.md) | Accepted | 2026-12-01 |
+| 0162 | [Linux auto confinement requires copy-on-write](0162-linux-auto-confinement-requires-copy-on-write.md) | Accepted, amended by [0267](0267-run-project-tools-in-a-disposable-offline-linux-environment.md) | 2026-12-01 |
 | 0163 | [Linux confinement inspects overlay metadata through the native adapter](0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md) | Accepted, amended by 0164 | 2026-12-01 |
 | 0164 | [Linux publication requires a verified merged view](0164-linux-publication-requires-a-verified-merged-view.md) | Accepted | 2026-12-01 |
 | 0165 | [Linux verification uses checked toolchain runtimes](0165-linux-verification-uses-checked-toolchain-runtimes.md) | Accepted | 2026-12-02 |
@@ -213,7 +213,7 @@ to reflect ADR-0220 of 2026-12-14.
 | 0171 | [Agent turn limits are opt-in](0171-agent-turn-limits-are-opt-in.md) | Accepted | 2026-12-02 |
 | 0172 | [Settings edits operator preferences one row at a time](0172-settings-edits-operator-preferences-one-row-at-a-time.md) | Accepted | 2026-12-02 |
 | 0173 | [Settings maintenance handles preferences and history separately](0173-settings-maintenance-keeps-preferences-and-history-separate.md) | Accepted | 2026-12-03 |
-| 0174 | [`auto` acts on its own once the person has accepted its risks](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) | Accepted, amended by 0185, 0193, 0217 and 0222 | 2026-12-03 |
+| 0174 | [`auto` acts on its own once the person has accepted its risks](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) | Accepted, amended by 0185, 0193, 0217 and 0222, amended by [0266](0266-separate-command-isolation-from-approval.md) | 2026-12-03 |
 | 0175 | [Automatic confinement is qualified by macOS profile](0175-automatic-confinement-is-qualified-by-macos-profile.md) | Accepted | 2026-12-03 |
 | 0176 | [macOS confinement requires a verified workspace view](0176-macos-confinement-requires-a-verified-workspace-view.md) | Accepted | 2026-12-03 |
 | 0177 | [macOS confinement can qualify an isolated project volume](0177-macos-confinement-can-qualify-an-isolated-project-volume.md) | Accepted, amended by 0185 | 2026-12-03 |
@@ -264,7 +264,7 @@ to reflect ADR-0220 of 2026-12-14.
 | 0222 | [Inspect delegated work and recover without replay](0222-inspect-delegated-work-and-recover-without-replay.md) | Accepted | 2026-12-14 |
 | 0223 | [Separate configuration from effective access in the CLI](0223-separate-configuration-from-effective-access-in-the-cli.md) | Accepted | 2026-12-14 |
 | 0224 | [Review built-in Web requests at use](0224-review-built-in-web-requests-at-use.md) | Accepted, amended by 0226 | 2026-12-14 |
-| 0225 | [Keep Web evidence at the turn limit](0225-keep-web-evidence-at-the-turn-limit.md) | Accepted, amended by 0226 | 2026-12-15 |
+| 0225 | [Keep Web evidence at the turn limit](0225-keep-web-evidence-at-the-turn-limit.md) | Accepted, amended by 0226, amended by [0260](0260-finish-chat-after-a-failed-search.md) | 2026-12-15 |
 | 0226 | [Make Web turn limits optional](0226-make-web-turn-limits-optional.md) | Accepted | 2026-12-15 |
 | 0227 | [Use provider evidence for interactive catalog models](0227-use-provider-evidence-for-interactive-catalog-models.md) | Accepted, amended by 0228, 0239 | 2026-12-15 |
 | 0228 | [Keep interactive model support on the chat deployment](0228-keep-interactive-model-support-on-the-chat-deployment.md) | Accepted, amended by 0230, 0239 | 2026-12-15 |
@@ -291,22 +291,22 @@ to reflect ADR-0220 of 2026-12-14.
 | 0249 | [Use one CLI child per title attempt for accounting](0249-use-one-cli-child-per-title-attempt-for-accounting.md) | Accepted | 2026-12-18 |
 | 0250 | [Coordinate private diagnostic files in the CLI adapter](0250-coordinate-private-diagnostic-files-in-the-cli-adapter.md) | Accepted | 2026-12-19 |
 | 0251 | [Align Managed clients and account ownership](0251-align-managed-clients-and-account-ownership.md) | Proposed | 2026-12-19 |
-| 0252 | [Allow isolated Managed development during Product Phase 1](0252-allow-isolated-managed-development.md) | Accepted, amended 2026-12-20 | 2026-12-19 |
+| 0252 | [Allow isolated Managed development during Product Phase 1](0252-allow-isolated-managed-development.md) | Accepted, amended 2026-12-20, clarified 2026-12-22 | 2026-12-19 |
 | 0253 | [Admit bounded conjuncts in structured questions](0253-admit-bounded-conjuncts-in-structured-questions.md) | Accepted | 2026-12-19 |
-| 0254 | [Keep twelve inspection rows at 80×24](0254-keep-twelve-inspection-rows-at-the-terminal-floor.md) | Accepted | 2026-12-19 |
+| 0254 | [Keep twelve inspection rows at 80×24](0254-keep-twelve-inspection-rows-at-the-terminal-floor.md) | Accepted, amended 2026-12-20 | 2026-12-19 |
 | 0255 | [Keep compact chat views separate from execution](0255-keep-compact-chat-views-separate-from-execution.md) | Accepted | 2026-12-19 |
-| 0256 | [Recover individual workflow and agent history items](0256-recover-individual-workflow-and-agent-history-items.md) | Accepted | 2026-12-19 |
+| 0256 | [Recover individual workflow and agent history items](0256-recover-individual-workflow-and-agent-history-items.md) | Accepted, amended by [0258](0258-allow-readers-during-selective-history-changes.md) | 2026-12-19 |
 | 0257 | [Bound local chat requests and wait for route capacity](0257-bound-local-chat-requests-and-wait-for-route-capacity.md) | Accepted | 2026-12-20 |
 | 0258 | [Allow readers during selective history changes](0258-allow-readers-during-selective-history-changes.md) | Accepted | 2026-12-21 |
-| 0259 | [Review account-free search after a store identity change](0259-review-account-free-search-after-a-store-identity-change.md) | Accepted | 2026-12-21 |
+| 0259 | [Review account-free search after a store identity change](0259-review-account-free-search-after-a-store-identity-change.md) | Accepted, amended by [0261](0261-review-a-new-search-account-after-a-store-change.md) | 2026-12-21 |
 | 0260 | [Finish chat after a failed search](0260-finish-chat-after-a-failed-search.md) | Accepted | 2026-12-21 |
 | 0261 | [Review a new search account after a store change](0261-review-a-new-search-account-after-a-store-change.md) | Accepted | 2026-12-21 |
 | 0262 | [Browse the current chat without an external editor](0262-browse-the-current-chat-without-an-external-editor.md) | Accepted | 2026-12-21 |
-| 0263 | [Guide Node setup for confined tests](0263-guide-node-setup-for-confined-tests.md) | Accepted | 2026-12-21 |
+| 0263 | [Guide Node setup for confined tests](0263-guide-node-setup-for-confined-tests.md) | Accepted, amended by [0265](0265-check-node-setup-by-host-capability.md) | 2026-12-21 |
 | 0264 | [Qualify Node 22.24.0 for guided current-project setup](0264-qualify-node-22-24-for-guided-current-project-setup.md) | Superseded by 0265 | 2026-12-21 |
 | 0265 | [Check Node setup by host capability](0265-check-node-setup-by-host-capability.md) | Accepted | 2026-12-21 |
 | 0266 | [Separate command isolation from approval](0266-separate-command-isolation-from-approval.md) | Accepted | 2026-12-22 |
-| 0267 | [Run project tools in a disposable offline Linux environment](0267-run-project-tools-in-a-disposable-offline-linux-environment.md) | Accepted | 2026-12-22 |
+| 0267 | [Run project tools in a disposable offline Linux environment](0267-run-project-tools-in-a-disposable-offline-linux-environment.md) | Accepted, amended by [0268](0268-scope-dependency-transfers-and-workflow-isolation-to-the-operation.md) | 2026-12-22 |
 | 0268 | [Scope dependency transfers and workflow isolation to the operation](0268-scope-dependency-transfers-and-workflow-isolation-to-the-operation.md) | Accepted | 2026-12-22 |
 | 0269 | [Record confirmed offline exits in the workflow tool trace](0269-record-confirmed-offline-exits-in-the-workflow-tool-trace.md) | Accepted | 2026-12-22 |
 

@@ -17,28 +17,26 @@ flowchart TB
     H["history.db<br/>(desktop: SQLCipher · CLI: 0600/0700 OS perms)<br/>full run + event + cost history"]
   end
   subgraph Project["{projectRoot}/.relavium/ (per-project, git-committed)"]
-    R["runs.db<br/>(run metadata only,<br/>no event payloads)"]
-    WF[".relavium/*.relavium.yaml<br/>workflows (source of truth)"]
+    WF[".relavium/workflows/*.relavium.yaml<br/>workflows (source of truth)"]
     AG[".relavium/agents/*.agent.yaml<br/>agents (source of truth)"]
   end
   WF -. parsed at run time .-> H
   AG -. parsed at run time .-> H
-  H -. metadata mirror .-> R
 ```
 
-Two SQLite databases exist:
+The CLI stores run and chat history in the operator database. The project
+contains authored definitions. The CLI creates no project history mirror.
 
 | Database | Path | Encryption | Contents | Git |
 |----------|------|-----------|----------|-----|
 | Global history | `~/.relavium/history.db` | Desktop: SQLCipher (key from OS keychain) · CLI: none — `0600`/`0700` OS perms ([ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md)) | Full runs, every event, every cost row, the catalog tables | Never committed |
-| Project history | `{projectRoot}/.relavium/runs.db` | None | Run **metadata only** (no event payloads) so teammates see historical run summaries after a `git pull` | Committed |
 
 Private authoring definitions and personal library templates are separate
 non-database operator state, not run history or project catalog aliases.
 The checked storage layout, ownership and recovery contracts are in
 [artifact custody](../cli/artifact-custody.md).
 
-The database is opened with `PRAGMA journal_mode = WAL` (readers never block the writer and vice-versa — but SQLite still allows **only one writer at a time**, so engine authors must funnel `run_events` and other hot-path writes through a single serialized writer, never concurrent writers) and `PRAGMA foreign_keys = ON` per connection (SQLite does **not** enforce foreign keys by default). Run events in `history.db` are pruned after 90 days by a background job that runs on app launch.
+The database is opened with `PRAGMA journal_mode = WAL` (readers never block the writer and vice-versa — but SQLite still allows **only one writer at a time**, so engine authors must funnel `run_events` and other hot-path writes through a single serialized writer, never concurrent writers) and `PRAGMA foreign_keys = ON` per connection (SQLite does **not** enforce foreign keys by default). The CLI has no automatic 90-day expiry for run events. Archiving history changes visibility and keeps the records available for restoration.
 
 The Node client also uses `secure_delete = ON`. After migration and session-effect high-water initialization,
 it clears all legacy session effect results in an owned transaction, then checkpoints WAL with `TRUNCATE`;
@@ -99,7 +97,7 @@ Because this schema is adapted from a Postgres-first design (see [../../analysis
 | Enum | `CREATE TYPE ... AS ENUM` | `TEXT` with a `CHECK` constraint |
 | Soft delete | `deleted_at TIMESTAMPTZ` partial index | `deleted_at INTEGER NULL`; partial indexes supported since SQLite 3.8.9 |
 
-A full 14-item porting table lives in [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md).
+See the [PostgreSQL divergences](#phase-2-postgresql-divergences) for cloud execution.
 
 ## Tables
 
@@ -107,7 +105,12 @@ The local schema is the Postgres 13-table design reduced to what a single-user, 
 
 ### Entity relationships
 
-The 21 tables below, trimmed to the columns that define structure (full column lists follow per table). Every edge is a real foreign key in `schema.ts`; two are deliberately absent — see the note beneath the diagram. `model_metadata` and `catalog_meta` ([ADR-0072](../../decisions/0072-model-metadata-in-the-db-behind-a-generated-offline-floor.md)) are **FK-less leaves** (no edges): `model_metadata` is keyed by `model_id`, not the `model_catalog` UUID, on purpose. `run_effects` ([ADR-0080](../../decisions/0080-durable-effect-journal-and-the-tiered-effect-contract.md)) is a third, for a different reason: an unresolved effect row is exactly the record an operator needs **after** the run is purged, so a cascade would delete it at the worst moment. `run_pins` ([ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §5) is a fourth: a workflow pin names a catalog slug that lives on disk, and a run pin must outlive its run's purge to be shown as gone.
+This diagram focuses on execution, session and history records. It shows
+structural columns. See the [provider, catalog and spend inventory](#mvp-9-provider-catalog-and-spend-persistence)
+for the other tables and the [Drizzle schema](../../../packages/db/src/schema.ts)
+for the complete column definitions.
+
+Every edge is a real foreign key in `schema.ts`; two are deliberately absent — see the note beneath the diagram. `model_metadata` and `catalog_meta` ([ADR-0072](../../decisions/0072-model-metadata-in-the-db-behind-a-generated-offline-floor.md)) are **FK-less leaves** (no edges): `model_metadata` is keyed by `model_id`, not the `model_catalog` UUID, on purpose. `run_effects` ([ADR-0080](../../decisions/0080-durable-effect-journal-and-the-tiered-effect-contract.md)) is a third, for a different reason: an unresolved effect row is exactly the record an operator needs **after** the run is purged, so a cascade would delete it at the worst moment. `run_pins` ([ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §5) is a fourth: a workflow pin names a catalog slug that lives on disk, and a run pin must outlive its run's purge to be shown as gone.
 
 ```mermaid
 erDiagram
@@ -137,6 +140,7 @@ erDiagram
     }
     runs {
         uuid id PK
+        uuid history_archive_id FK
         uuid workflow_id FK
         text status
         text execution_mode
@@ -169,8 +173,11 @@ erDiagram
         uuid model_id FK
         text node_id
     }
-    run_leases {
+    run_admission_writes {
         uuid run_id PK
+    }
+    run_leases {
+        uuid run_id PK, FK
         text owner_id
         integer generation
         integer expires_at
@@ -184,12 +191,49 @@ erDiagram
     }
     agent_sessions {
         uuid id PK
+        uuid history_archive_id FK
         int effect_turn_high_water
         int usage_invocation_high_water
         uuid agent_id FK
         uuid model_id FK
         text status
         text title
+    }
+    history_archives {
+        uuid id PK
+        text project_root
+        integer archived_at
+        integer restored_at
+    }
+    session_names {
+        uuid session_id PK, FK
+        text seed
+        text source
+    }
+    title_activations {
+        text operator PK
+        text activation
+    }
+    session_title_usage {
+        uuid session_id PK, FK
+        text purpose PK
+    }
+    chat_removals {
+        uuid session_id PK, FK
+        text operation_id
+    }
+    session_model_attempts {
+        uuid session_id PK, FK
+        integer ordinal PK
+    }
+    approval_decisions {
+        integer id PK
+        uuid session_id FK
+    }
+    session_active_context {
+        uuid session_id PK, FK
+        text kind PK
+        text rel_path PK
     }
     session_messages {
         uuid id PK
@@ -271,6 +315,14 @@ erDiagram
         int catalog_checked_at
     }
 
+    history_archives |o--o{ runs : history_archive_id
+    history_archives |o--o{ agent_sessions : history_archive_id
+    agent_sessions ||--o| session_names : "session_id CASCADE"
+    agent_sessions ||--o| chat_removals : "session_id CASCADE"
+    agent_sessions ||--o{ session_title_usage : "session_id CASCADE"
+    agent_sessions ||--o{ session_model_attempts : "session_id CASCADE"
+    agent_sessions ||--o{ approval_decisions : "session_id CASCADE"
+    agent_sessions ||--o{ session_active_context : "session_id CASCADE"
     llm_providers ||--o{ model_catalog : provider_id
     model_catalog ||--o{ agents : model_id
     model_catalog |o--o{ step_executions : "model_id (nullable)"
@@ -642,7 +694,13 @@ the original database file's identity and the preview's database revision under 
 access before writing the tombstones. Check the Home and external session
 writer claims at preview and again under the lock. Reject changes to held
 membership in either direction. Restore only when the archive members
-are free of active claims. Migration `0027` includes `history_archive_id` in the
+are free of active claims. Preview, publication and restore also check each
+run holder independently of the current or last run shown in Home.
+Restore checks groups of up to 200 owners in the same transaction.
+Selective removal reserves each run through commit or rollback. If a lock
+release cannot be confirmed, the receipt distinguishes a committed change
+from a rollback. Restart Relavium before making another selection.
+Migration `0027` includes `history_archive_id` in the
 session usage revision trigger's business column inventory.
 See [ADR-0173](../../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md).
 
@@ -800,7 +858,7 @@ CREATE INDEX idx_run_events_step        ON run_events (step_execution_id, ts ASC
 CREATE INDEX idx_run_events_run_type    ON run_events (run_id, event_type, ts ASC);
 ```
 
-> `token`-level events are high volume. They are stored to support full replay but are the primary target of the 90-day pruning job; `runs`/`step_executions` metadata is retained longer.
+> `token`-level events are high volume. The CLI retains them for replay with the rest of the recorded events.
 
 > **Timestamp unit at the persistence boundary.** The wire `RunEvent.timestamp` is an **ISO-8601 string** ([sse-event-schema.md](../contracts/sse-event-schema.md) envelope), but it is persisted here as `run_events.ts` = **epoch-milliseconds `INTEGER`** (the table convention, for reliable ordering). The conversion ISO ↔ epoch-ms happens at the `@relavium/db` write/read boundary; the logical `RunSchema` timestamps (`createdAt`/`startedAt`/…) are already epoch-ms and pass through unchanged.
 
@@ -979,6 +1037,15 @@ refer to `agent_sessions.id`. No transcript read is needed for the upgrade.
   is null. Its export still uses the original ID fallback. Existing
   legacy text stays hidden. Neither a discovery read nor a name change
   acknowledges an older writer's accounting revision.
+  [Migration 0066](../../../packages/db/drizzle/0066_title_owner_and_receipt_guards.sql)
+  protects an existing title left on a pending seed by a predecessor.
+  It is a hidden legacy export identity. An existing user label stays
+  visible. The next eligible turn, rename or export materializes this
+  ownership atomically without changing its accounting generation.
+  The owner cannot be removed while the chat exists or rebound through
+  replacement. New title receipts allow up to 4,096 bytes of invocation
+  JSON and 64 bytes per nonempty attempt or timestamp field, with no NUL.
+  The migration does not rewrite prior rows.
 - `chat_removals` is keyed by `session_id`. Each member records the
   operation ID, canonical working directory and removal time. Publication
   sets `deleted_at` to that time and requires a null `history_archive_id`.
@@ -1855,7 +1922,7 @@ Byte/format verification and exact host shapes live in the
 
 > **Refcount ↔ authz keying — one junction, two roles ([ADR-0042](../../decisions/0042-engine-media-storage-substrate-mediastore-deinline-retention.md) §3 / [ADR-0044](../../decisions/0044-media-access-governance-read-media-save-to-cost.md)).** A handle's refcount is its **row count** here. `scope_kind` is a deliberate **superset**: `run` / `node` references are lifetime/refcount entries ONLY (the terminal-state sweep reclaims a run's `run` rows when it reaches `run:completed|failed|cancelled`), while `session` / (reserved) `workspace` are ALSO the `read_media` authz `Scope` kinds — `read_media` authz consults **only** the `session`/`workspace` rows, so a `run`/`node` reference **never grants read**. A handle may carry both a `run` reference (lifetime) and a `session` reference (authz); the terminal sweep removing the run row leaves the handle alive while a session row remains.
 
-> **Retention / GC ([ADR-0042](../../decisions/0042-engine-media-storage-substrate-mediastore-deinline-retention.md) §4).** A handle whose reference count reaches zero enters a **grace window** (default **7 days**, measured from `last_referenced_at`); refcount-GC reclaims the bytes and sets `deleted_at` only after it elapses — distinct from the 90-day `run_events` prune. GC ownership is the host's (Rust on desktop / filesystem on CLI/VS Code).
+> **Retention / GC ([ADR-0042](../../decisions/0042-engine-media-storage-substrate-mediastore-deinline-retention.md) §4).** A handle whose reference count reaches zero enters a **grace window** (default **7 days**, measured from `last_referenced_at`); refcount-GC reclaims the bytes and sets `deleted_at` only after it elapses. GC ownership is the host's (Rust on desktop / filesystem on CLI/VS Code).
 
 ## Proposed approval-decision and active-context tables — MVP-5
 
@@ -2090,7 +2157,6 @@ At-rest encryption of `history.db` is **per-surface**:
 - **Desktop:** opened with SQLCipher. The passphrase is derived from a stable machine secret (combined with the OS keychain entry) so the database opens on restart without prompting the user; see [keychain-and-secrets.md](../desktop/keychain-and-secrets.md).
 - **CLI (Phase 2):** opened with `better-sqlite3` **unencrypted**, guarded by owner-only OS file permissions — `~/.relavium/` at `0700` and `history.db` (with its `-wal`/`-shm` sidecars) at `0600`, set with an explicit `chmod` (umask-independent, applied even to a pre-existing directory). On Windows, POSIX mode bits do not apply (`chmod` is a no-op); protection falls to the per-user `%USERPROFILE%` NTFS ACL. Relavium-managed provider keys stay in the OS keychain ([ADR-0006](../../decisions/0006-os-keychain-for-api-keys.md)) and a `secret`-typed input persists only as its `{ secret: true, ref }` placeholder ([ADR-0036](../../decisions/0036-run-loop-substrate-event-bus-and-execution-host.md)). This custody guarantee does not imply that the file contains no credentials or sensitive content. The retained-content limits follow [ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md)'s note of 2026-09-14: tool-I/O redaction is shape-based and applied upstream to event copies, not by the bus; and user-injected content plus a committed tier-3 effect's bounded result are genuinely at rest (a run's until that run's terminal sweep). W7 Step 4, merged to `main` in PR #90 on 2026-10-10, implements [ADR-0098](../../decisions/0098-a-session-effect-row-holds-no-result-and-never-replays.md): session effect results are SQL NULL, legacy result values are cleared, and sessions never replay them. Rationale and the cross-surface Phase-3 follow-on: [ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md).
 
-The per-project `runs.db` is **not** encrypted on any surface because it is intentionally git-committed and contains only non-sensitive run metadata (no prompts, completions, or tokens).
 
 ### Secrets at the write boundary
 
@@ -2128,13 +2194,13 @@ record or sanitize replayed content. Existing effect/money recovery requirements
 
 ## Phase 2 (PostgreSQL) divergences
 
-> The following applies only to **Phase 2 cloud execution**. None of it ships in Phase 1. See [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md) for the full design and the complete 14-item SQLite-vs-Postgres porting table.
+> The following applies only to **Phase 2 cloud execution**. None of it ships in Phase 1. See [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md) for the cloud design.
 
 Drizzle ORM is used for both engines, so table and column names are identical and only the driver changes. The notable divergences:
 
 - **Types restored to native Postgres**: `TEXT` UUIDs → `UUID DEFAULT gen_random_uuid()`; JSON `TEXT` → `JSONB` (with GIN indexes on `tags`, `definition`); epoch `INTEGER` → `TIMESTAMPTZ`; micro-cent `INTEGER` → `NUMERIC(14,8)`; `CHECK`-string statuses → native enums.
 - **Multi-tenancy**: an `org_id` column is added to every table with Postgres row-level security and team-level sharing permissions.
-- **`run_events` partitioning**: the unbounded event log uses Postgres declarative `RANGE`-by-month partitioning (or a TimescaleDB hypertable) with `pg_cron` retention `DROP TABLE`. SQLite has no partitioning, hence the local 90-day archive/prune job.
+- **`run_events` partitioning**: the unbounded event log uses Postgres declarative `RANGE`-by-month partitioning (or a TimescaleDB hypertable) with `pg_cron` retention `DROP TABLE`. Local SQLite uses a single table without a scheduled expiry.
 - **Concurrency**: Postgres MVCC supports many concurrent writers; SQLite's single-writer WAL lock is adequate locally but would bottleneck cloud-scale parallel runs.
 - **Session usage revision protection (ADR-0104)**: PostgreSQL must implement the same entry-mismatch/sticky-taint/final-acknowledgement transition table with dialect-specific triggers and locking/migration tests before that persistence target is enabled. SQLite's migration-owned trigger DDL is not portable by driver substitution. This local W8 foundation implements/tests SQLite only; it claims no PostgreSQL implementation or tested parity.
 - **Reintroduced tables**: `workflow_schedules` (cron/interval triggers) becomes functional in Phase 2; `*_versions` tables may return if portal-managed (non-git) versioning is needed.

@@ -163,9 +163,11 @@ Committed to git (minus secrets) so a team shares the same workflows and agents.
   workspace.toml                     # OPTIONAL shared variables (default model, shared tool configs)
   workflows/*.relavium.yaml          # workflow definitions
   agents/*.agent.yaml                # agent definitions
-  runs.db                            # OPTIONAL project run metadata (summaries only, no event logs)
-  .relaviumignore                    # which .relavium/ files git should ignore (e.g. secrets, runs.db)
 ```
+
+CLI run history lives in the [operator database](../shared-core/database-schema.md#storage-layout).
+The project root’s `.relaviumignore` controls file discovery. Use
+`.gitignore` separately to exclude local files from Git.
 
 Opening a workspace loads every `*.relavium.yaml` and `*.agent.yaml` under `<projectRoot>/.relavium/`. An optional `workspace.toml` can declare shared variables (default model, shared tool configs) inherited by all workflows in that workspace.
 

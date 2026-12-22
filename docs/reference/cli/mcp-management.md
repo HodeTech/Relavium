@@ -5,6 +5,12 @@
 
 ## Entry and lifecycle
 
+In Isolated mode the chat skips approved local stdio attachments before
+starting a program and shows one notice. Network servers still require
+their own approval. If the discovery cache contains an unexpected entry,
+Relavium refuses maintenance of that inventory. It leaves unknown files in
+place and requires fresh evidence for attachment.
+
 Open `/mcp` on Home or between chat turns, or choose **MCP servers** in
 [Settings](settings.md). Filter by name, source or transport across all
 registrations. Use **Next page** and **Previous page** for large results.

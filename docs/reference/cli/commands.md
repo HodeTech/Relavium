@@ -38,9 +38,11 @@ checkout. See [ADR-0181](../../decisions/0181-managed-macos-provisioning-retains
 
 `relavium chat --managed NAME` opens the enrolled workspace for an interactive
 session. The checkout is mounted during the session, and shutdown waits for
-entered work. For [Node test confinement](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md),
-start Relavium with the official signed Node binary and put its directory on
-`PATH` so Auto resolves `node` to that same binary.
+entered work. The [managed Node profiles](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md)
+use the signed launcher and require the same binary on `PATH`.
+For an eligible current project, [Node for confined tests](settings.md#node-for-confined-tests)
+can use a separately verified runtime even with no `node` on `PATH`.
+A local approval in Standard still uses the ordinary executable.
 
 ## Output modes
 
@@ -457,6 +459,13 @@ The Home's **History** tab on the [Runs screen](home.md#the-runs-screen-active-a
 
 #### `logs --failed` and `--follow`
 
+The initial read and each follow page check run visibility and read events in
+one SQLite snapshot. If the run disappears, follow stops successfully with
+a notice on stderr. It never prints retained events for a hidden run.
+A pending gate can be visible while the running process holds the lease.
+The terminal waits for handoff before offering a decision and identifies
+pending media work when available.
+
 Two additive flags ([ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §7, recorded here as [ADR-0110](../../decisions/0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md) asks): every invocation without them is byte-identical to the one above, the usage and the exit codes are unchanged, and neither flag conflicts with the other.
 
 - **`--failed`** prints only the events that carry a failure (`node:failed`, `node:retrying`, `run:failed`) and the run's closing event (`run:completed`, `run:failed` or `run:cancelled`, whichever the log holds). The human header counts what it shows against the log (`run <id> — failed (3 of 8 events)`), and a `run:completed` row carries no outputs block here: it is a view of failures, one row per event. When the log holds a closing `run:completed` or `run:cancelled` and no failure event at all (no `node:failed`, `node:retrying` or `run:failed`), the human output prints one plain line between the header and the closing row, so that a closing row alone is not read as a view that hid a failure: `no failure events in this run.` A run that has not closed gets no such line (it may still fail), and under `--json` nothing is added to stdout: the closing event is the answer.
@@ -516,6 +525,10 @@ Two rows the replay may not be able to read, and it says which is which ([ADR-00
 - a **damaged** row — unreadable JSON, or a `type` this binary knows whose body does not parse — **fails** the command (exit `1`), naming the run and the row's `seq`. It is never silently dropped. Other runs stay listable: `logs`/`status`/`gate list` isolate a damaged run so one bad row cannot blank the whole listing.
 
 ### `relavium status`
+
+Interactive status shows pending gates during a live lease and offers the
+decision commands after handoff. An unreadable media outbox produces a
+warning. The JSON schema stays the same.
 
 On a terminal, look for the elapsed time or final duration beside
 the available usage and spend. Native credits keep their own unit.

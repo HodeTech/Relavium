@@ -75,3 +75,5 @@ one archive for the [updated current-project profile](0264-qualify-node-22-24-fo
 independently of host qualification. The normal build, chat, Doctor and
 project checkout require no download. A project, workflow, registry,
 provider or environment override cannot choose an artifact.
+
+> Amended 2026-12-22: The no-download wording under Context describes the proposal before acceptance. The acceptance note authorizes only the reviewed acquisition flow, subject to [ADR-0265](0265-check-node-setup-by-host-capability.md).

@@ -36,3 +36,5 @@ Waiting for every agreement before starting would defer compatibility feedback. 
 
 - A simulator can diverge from the agreed service. Keep scope and revision on each result and repeat affected checks against approved integrations before relying on them. [ADR-0251](0251-align-managed-clients-and-account-ownership.md) remains proposed.
 - If isolation breaks or the decision is withdrawn, stop affected work, disable the path, invalidate dependent results and return to the previous local baseline. Reassess scope before resuming.
+
+> Amended 2026-12-22: The three repositories in Consequences are Relavium, relavium-portal and relavium-catalog. This clarification does not settle the [proposed ownership split](0251-align-managed-clients-and-account-ownership.md).

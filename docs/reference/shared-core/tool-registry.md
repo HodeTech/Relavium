@@ -404,6 +404,9 @@ interface ToolApprovalRequest {
   readonly argv?: readonly string[];
   /** Whether the allowlist admitted this call. Present only for a `process` request; a miss under a regime arrives as `false`. */
   readonly commandAdmitted?: boolean;
+  readonly preparedCommand?: PreparedCommandFacts;
+  readonly coverage?: UndoCoverage;
+  readonly targets?: readonly string[];
 }
 
 /** Secret-free (ENFORCED, not asserted), display-only — never a full URL/query, never a secret. */
@@ -416,9 +419,18 @@ interface ToolActionPreview {
 type ToolApprovalDecision =
   | {
       readonly outcome: 'approve';
-      readonly onDispatchSucceeded?: () => void; // commit a provisional mutation grant after real non-replay success
+      readonly commandDisposition?: CommandDisposition;
+      readonly onDispatchSucceeded?: () => void; // commit a provisional grant after a successful new call
+      readonly onMutation?: () => void; // invalidate authority even if delivery fails
     }
-  | { readonly outcome: 'reject'; readonly reason?: string }; // optional host-supplied explanation
+  | {
+      readonly outcome: 'reject';
+      readonly reason?: string;
+      readonly isolationBlocked?: true | 'inspection';
+      readonly denialClass?: ToolDenialClass;
+      readonly steer?: 'file_ops_use_typed_tools';
+      readonly unattendedStop?: true;
+    };
 ```
 
 **Denial explanation content.** An optional `reason` can be a fixed host label
@@ -823,6 +835,7 @@ type FsPrepareWriteRequest =
     };
 
 interface FsPreparedWrite {
+  readonly foldersToCreate?: number;
   readonly path: string;
   readonly before: string | null;
   readonly after: string;
@@ -878,6 +891,8 @@ interface ToolFileDiff {
   };
 }
 interface ToolPreview {
+  readonly append?: true;
+  readonly foldersToCreate?: number;
   readonly kind: 'operation' | 'saved-result';
   readonly target?: string;
   readonly fields: readonly { readonly name: string; readonly value: string }[];
@@ -894,6 +909,11 @@ type ToolLiveEvent =
       readonly preview: ToolPreview }
   | { readonly phase: 'completed'; readonly callId: string; readonly toolId: string;
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
+      readonly commandExecution?: PreparedCommand['execution'] | {
+        readonly route: 'blocked';
+        readonly inspection?: true;
+        readonly privateInstallFailed?: true;
+      };
       readonly writeOutcome?: FileWriteOutcome;
       readonly workflowStatus?: RunWorkflowResult['status'];
       readonly workflowCause?: WorkflowAttemptEvidence['cause'];
@@ -966,7 +986,10 @@ tasks out of that field even when the preview is truncated.
 For a fresh `author_workflow` call the registry requires the host's
 `authorWorkflow.prepare(request)` and an interactive confirmation hook.
 Preparation returns a typed refusal or a private review and single-use
-`publish(signal)` operation. A refusal before approval has no effect to
+`publish(signal, current)` operation. The approval binds the reviewed YAML to
+the logical `.relavium/workflows/<slug>.relavium.yaml` destination. For a nested
+working directory the Save view shows the resolved project path. Both the live
+result and session receipt retain the write marker. A refusal before approval has no effect to
 journal. Only `ToolApprovalLiveContext.privateReview` carries the proposed
 file to the pending approval. The live observer receives the slug preview
 and the durable tool-call event has empty input. The original arguments

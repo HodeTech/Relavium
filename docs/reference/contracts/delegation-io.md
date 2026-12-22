@@ -189,6 +189,15 @@ local stdio. A later range read from a session output reference and
 any further reference created for that range retain this restriction.
 A worker selection alone cannot convey that material.
 
+The grant reader rejects duplicate tool names, contradictory grants and
+a combined depth above the shared delegation limit.
+
+For a live Web or network MCP receipt the chat can continue through
+its reviewed fallback chain while the host rechecks recipient authority
+on every dispatch. Local stdio or restored receipts without those live
+proofs restrict the chat to its primary model. This never grants a worker
+or workflow access to the receipt.
+
 Web and MCP results restrict model-generated worker and workflow
 requests in the chat. On resume with conversation memory, the host
 reapplies this restriction from recorded tool calls paired with success

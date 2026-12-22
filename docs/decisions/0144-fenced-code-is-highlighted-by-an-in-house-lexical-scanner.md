@@ -93,3 +93,5 @@ This note corrects two sentences that said more than the code did. The decisions
 - **Verification: "A one-second wall limit stays only as a coarse net."** It no longer does. The wall-clock assertion was removed from `highlight-invariants.test.ts`: a clock measures the machine's load as much as the scanner, and the suite runs beside other jobs, so the bound could fail on a busy runner while no scanner changed. The work counter is the proof and the only bound, which is the same on every machine.
 
 > Amended 2026-12-18 by [ADR-0220](0220-use-shared-terminal-roles-and-a-readable-content-grid.md). In decision 3, a fence with no recognized language uses the normal reading foreground. Short inline code keeps its accent. Language selection, lexical scanning, class boundaries, source text and the limits of highlighting stay unchanged.
+
+> Amended 2026-12-22: The foreground rule in the 2026-12-18 note applies the general roles of [ADR-0220](0220-use-shared-terminal-roles-and-a-readable-content-grid.md) to code. This record owns the specific fence and inline-code choices.
