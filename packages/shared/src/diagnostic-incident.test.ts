@@ -116,7 +116,7 @@ describe('private incident vocabulary (ADR-0234)', () => {
       { level: 'fatal' },
       { sessionId: '123' },
     ]) {
-      expect(diagnosticLine({ ...record, ...value }) === undefined).toBe(true);
+      expect(diagnosticLine({ ...record, ...value })).toBeUndefined();
     }
     expect(diagnosticFact({ site: 'tool_failed', event: 'agent:tool_result' })).toBeUndefined();
     expect(diagnosticFact({ site: 'tool_failed', sequence: 1, stream: 1 })).toBeUndefined();

@@ -63,8 +63,14 @@ function fit(text: string, bytes: number): string {
   }
   let clipped = text.slice(0, end);
   // Both fitting passes can split a reference. Never authorize its prefix.
-  if (end < text.length && /^\p{N}/u.test(text.slice(end).normalize('NFKC')))
-    clipped = clipped.replace(/\p{N}+$/u, '').replace(/[#＃﹟]\s*$/u, '');
+  if (end < text.length && /^\p{N}/u.test(text.slice(end).normalize('NFKC'))) {
+    const points = Array.from(clipped);
+    while (points.length && /^\p{N}$/u.test(points.at(-1) ?? '')) points.pop();
+    clipped = points
+      .join('')
+      .trimEnd()
+      .replace(/[#＃﹟]$/u, '');
+  }
   return clipped.trimEnd();
 }
 
@@ -98,7 +104,9 @@ export function combineTitleExcerpts(excerpts: readonly string[], mask: Check): 
 // closing bracket. A label can contain nested images, brackets or escapes.
 // We only need to decline a formatted suggestion, never resolve its link.
 function formattedTitle(text: string): boolean {
-  if (/<[^>]*>|^(?:```|~~~)|!\[/u.test(text)) return true;
+  const tag = text.indexOf('<');
+  if (tag >= 0 && text.includes('>', tag + 1)) return true;
+  if (/^(?:```|~~~)|!\[/u.test(text)) return true;
   const start = text.indexOf('[');
   if (start < 0) return false;
   const label = text.slice(start + 1);
@@ -114,8 +122,7 @@ export function modelChatName(raw: string, excerpt: string, project: Check): Cha
     formattedTitle(checked.comparison)
   )
     return undefined;
-  const references = (s: string) =>
-    [...s.matchAll(/#[^\S\n]*([\p{N}]+)/gu)].map((match) => match[1]);
+  const references = (s: string) => [...s.matchAll(/#[^\S\n]*(\p{N}+)/gu)].map((match) => match[1]);
   const normalized = excerpt.normalize('NFKC');
   // A model can express the same issue without the hash. Require complete
   // numeric runs even there, and stronger evidence for a hash reference.

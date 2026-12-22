@@ -343,7 +343,7 @@ const record = z
     version: z.literal(1),
     utc: z
       .string()
-      .regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/u)
+      .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u)
       .refine((value) => {
         const time = Date.parse(value);
         return (
@@ -351,7 +351,7 @@ const record = z
         );
       }),
     order: count.positive(),
-    product: z.string().regex(/^(?:[0-9]{1,4}\.){2}[0-9]{1,4}(?:-dev)?$/u),
+    product: z.string().regex(/^(?:\d{1,4}\.){2}\d{1,4}(?:-dev)?$/u),
     platform: z.enum(['darwin', 'linux', 'win32', 'other']),
     node: count.min(1).max(255),
     ...evidence,
