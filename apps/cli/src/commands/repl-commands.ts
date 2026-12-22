@@ -468,13 +468,13 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       'home-chat': {
         group: 'inspect',
         rank: 45,
-        description: 'Inspect workers and workflows in this chat.',
+        description: 'Inspect workers, workflows and offline jobs.',
         surface: 'popup',
       },
       'standalone-chat': {
         group: 'inspect',
         rank: 45,
-        description: 'Inspect workers and workflows in this chat.',
+        description: 'Inspect workers, workflows and offline jobs.',
         surface: 'popup',
       },
     },

@@ -798,6 +798,7 @@ export type UserCommandOutcome =
   | {
       readonly kind: 'failed';
       readonly message: string;
+      readonly privateInstallFailed?: true;
       readonly attention?: ToolCancelledError['managedCommandAttention'];
     }
   | {
@@ -1989,7 +1990,12 @@ export class AgentSession {
           message: err.message,
         };
       }
-      if (err instanceof ToolDispatchError) return { kind: 'failed', message: err.message };
+      if (err instanceof ToolDispatchError)
+        return {
+          kind: 'failed',
+          message: err.message,
+          ...(err.privateInstallFailed ? { privateInstallFailed: true } : {}),
+        };
       throw err; // an unexpected non-tool error (a wiring bug) — surface loudly, never swallow
     } finally {
       this.#abort = undefined;

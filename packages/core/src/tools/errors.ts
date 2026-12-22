@@ -333,7 +333,7 @@ export class ToolCommandStoppedError extends ToolDispatchError {
   readonly limitSeconds: number | undefined;
   readonly managedProgress: ManagedCommandProgress | undefined;
   readonly managed: boolean;
-  readonly offline: 'not-sent' | 'unconfirmed' | 'retired' | undefined;
+  readonly offline: 'not-sent' | 'unconfirmed' | 'retired' | 'install-failed' | undefined;
 
   constructor(
     toolId: ToolId | undefined,
@@ -343,7 +343,7 @@ export class ToolCommandStoppedError extends ToolDispatchError {
       readonly limitSeconds?: number;
       readonly managedProgress?: ManagedCommandProgress;
       readonly managed?: boolean;
-      readonly offline?: 'not-sent' | 'unconfirmed' | 'retired';
+      readonly offline?: 'not-sent' | 'unconfirmed' | 'retired' | 'install-failed';
     } = {},
     cause?: unknown,
   ) {
@@ -352,11 +352,13 @@ export class ToolCommandStoppedError extends ToolDispatchError {
         ? `the command did not finish within ${String(detail.limitSeconds ?? 0)} s and was stopped`
         : kind === 'unverified'
           ? detail.offline && !detail.managedProgress
-            ? detail.offline === 'not-sent'
-              ? 'Offline command not sent. Check the local engine for unfinished cleanup.'
-              : detail.offline === 'retired'
-                ? 'Offline environment removed. Command outcome unverified.'
-                : 'Offline execution and cleanup need verification. Check the local engine.'
+            ? detail.offline === 'install-failed'
+              ? 'Private install failed. Command not started. Check local engine cleanup.'
+              : detail.offline === 'not-sent'
+                ? 'Offline command not sent. Check the local engine for unfinished cleanup.'
+                : detail.offline === 'retired'
+                  ? 'Offline environment removed. Command outcome unverified.'
+                  : 'Offline execution and cleanup need verification. Check the local engine.'
             : detail.managedProgress === undefined
               ? 'the command ran under OS confinement and its outcome could not be verified'
               : [
@@ -420,7 +422,7 @@ export class ToolCancelledError extends ToolDispatchError {
     cause?: unknown,
     readonly managedCommandAttention?: {
       readonly progress?: ManagedCommandProgress;
-      readonly offline?: 'not-sent' | 'unconfirmed' | 'retired';
+      readonly offline?: 'not-sent' | 'unconfirmed' | 'retired' | 'install-failed';
     },
   ) {
     super(

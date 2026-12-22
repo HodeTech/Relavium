@@ -19,7 +19,7 @@ import {
 } from '../../notes/quote-sources.js';
 import { isDeepStrictEqual } from 'node:util';
 
-import { formatManagedCommandAttention } from './chat-projection.js';
+import { formatManagedCommandAttention, PRIVATE_INSTALL_FAILURE } from './chat-projection.js';
 import type { UserCommandOutcome } from '@relavium/core';
 import type { ReasoningEffort, RunStatus } from '@relavium/shared';
 
@@ -5494,6 +5494,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (outcome.kind === 'denied') {
       if (!outcome.isolationBlocked)
         active.store.note(shellDenyHint(parsed, outcome.allowlist, mode));
+      return;
+    }
+    if (outcome.kind === 'failed' && outcome.privateInstallFailed) {
+      active.store.notice(PRIVATE_INSTALL_FAILURE);
       return;
     }
     if (outcome.attention) {

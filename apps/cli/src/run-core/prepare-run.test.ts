@@ -258,6 +258,61 @@ async function refusalOf(call: () => Promise<unknown>): Promise<{ code: string; 
   throw new Error('the call was expected to refuse');
 }
 
+it('rechecks operator isolation at workflow start and before reconnecting a paused run', async () => {
+  const configPath = join(root, 'isolated.toml');
+  writeFileSync(configPath, '[preferences]\ncommand_isolation = "isolated"\n', { mode: 0o600 });
+  const request = {
+    workflow: writeWorkflow(`schema_version: '1.0'
+workflow:
+  id: isolated-mcp
+  agents:
+    - { id: worker, model: claude-sonnet-4-6, provider: anthropic, system_prompt: fixture, mcp_servers: [{ id: fs, transport: stdio, command: fixture }] }
+  nodes:
+    - { id: gate, type: human_gate, gate_type: approval }
+    - { id: work, type: agent, agent_ref: worker, prompt_template: fixture }
+  edges:
+    - { from: gate, to: work }
+`),
+    rawInputs: {},
+  };
+  const providers = scriptedResolver([textTurn('unused')]);
+  const refused = rig(providers);
+  try {
+    await expect(refused.prepare(request, undefined, configPath)).rejects.toThrow(
+      'local MCP server',
+    );
+    expect(refused.services.startMcpClient).not.toHaveBeenCalled();
+  } finally {
+    await refused.cleanup();
+  }
+  const initial = rig(providers);
+  let runId: string | undefined;
+  try {
+    const handle = (await initial.prepare(request)).start();
+    for await (const event of handle.events)
+      if (event.type === 'run:paused') {
+        runId = handle.runId;
+        break;
+      }
+    expect(initial.services.startMcpClient).toHaveBeenCalledOnce();
+  } finally {
+    await initial.cleanup();
+  }
+  if (!runId) throw new Error('Expected paused run');
+  const resume = rig(providers);
+  try {
+    await expect(
+      resume.resume(
+        { runId, kind: 'human', decision: { decision: 'approved', decidedBy: 'fixture' } },
+        configPath,
+      ),
+    ).rejects.toThrow('local MCP server');
+    expect(resume.services.startMcpClient).not.toHaveBeenCalled();
+  } finally {
+    await resume.cleanup();
+  }
+});
+
 describe.skipIf(process.platform === 'win32')('authenticated authored workflow binding', () => {
   it('freezes a canonical launch and resumes only the same binding through canonical config', async () => {
     await preparePermissionState();

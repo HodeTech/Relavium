@@ -113,10 +113,33 @@ export interface ProjectFiles {
   readonly fs: FsCapability;
   readonly extras: readonly string[];
 }
-export async function snapshot(project: ProjectFiles, signal: AbortSignal) {
+function inventoryVersion(path: string) {
+  const st = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!st) return 'absent';
+  return [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':');
+}
+
+export async function snapshot(project: ProjectFiles, signal: AbortSignal, transfer = false) {
   const { root, fs, extras } = project;
   const identity = room(root);
-  const found = await offlineInventory(fs, (name) => allowedInput(name, root, extras), signal);
+  // Before registry contact, also detect a new input inside a previously empty
+  // directory or changes to membership rules. Publication has its own rescan
+  // because an approved sibling write can itself change a directory stamp.
+  const membership = new Map<string, string>();
+  const observe = (path: string) => {
+    if (!membership.has(path)) membership.set(path, inventoryVersion(path));
+  };
+  if (transfer) {
+    observe(root);
+    observe(join(root, '.gitignore'));
+    observe(join(root, '.relaviumignore'));
+  }
+  const found = await offlineInventory(
+    fs,
+    (name) => allowedInput(name, root, extras),
+    signal,
+    transfer ? observe : undefined,
+  );
   if (!found || found.stats.limit || found.stats.unreadable) throw refused();
   const names = found.files
     .map((file) => file.path)
@@ -162,6 +185,7 @@ export async function snapshot(project: ProjectFiles, signal: AbortSignal) {
   }
   const verify = () => {
     if (identity !== room(root)) throw refused();
+    for (const [path, stamp] of membership) if (inventoryVersion(path) !== stamp) throw refused();
     for (const [parent, id] of parents) if (room(parent) !== id) throw refused();
     for (const [name, stamp] of versions) if (version(join(root, name)) !== stamp) throw refused();
   };

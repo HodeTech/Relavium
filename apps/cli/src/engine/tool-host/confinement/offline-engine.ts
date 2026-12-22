@@ -20,13 +20,22 @@ const TMPFS = {
 const IMAGE_TAG = 'relavium-tools:local';
 const error = () => new Error('Offline environment could not be verified.');
 export class OfflineUncertain extends Error {
-  readonly stage: 'not-sent' | 'unconfirmed' | 'retired';
+  readonly stage: 'not-sent' | 'unconfirmed' | 'retired' | 'install-failed';
   readonly exit: number | undefined;
-  constructor(stage: 'not-sent' | 'unconfirmed' | 'retired' = 'unconfirmed', exit?: number) {
+  constructor(
+    stage: 'not-sent' | 'unconfirmed' | 'retired' | 'install-failed' = 'unconfirmed',
+    exit?: number,
+  ) {
     super('Could not confirm offline execution or cleanup. Check the local container engine.');
     this.stage = stage;
     this.exit = exit;
   }
+}
+
+// An installer status belongs to setup. It cannot attest an exit of the requested command.
+export function cleanupUncertain(attempted: boolean, result?: ReturnType<typeof outputFrames>) {
+  if (result?.installFailed) return new OfflineUncertain('install-failed');
+  return new OfflineUncertain(attempted ? 'unconfirmed' : 'not-sent', result?.exit);
 }
 
 export function localEngine(home: string, root: string) {
@@ -407,7 +416,7 @@ export async function runOfflineEngine(opts: {
         await exchange(socket, cleanup, 'DELETE', prefix + '?force=1&v=1');
         await exchange(socket, cleanup, 'GET', prefix + '/json', undefined, true);
       } catch {
-        failure = new OfflineUncertain(attempted ? 'unconfirmed' : 'not-sent', result?.exit);
+        failure = cleanupUncertain(attempted, result);
       }
     }
   }

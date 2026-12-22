@@ -13,7 +13,7 @@ import {
   type StdioServerSpec,
 } from '@relavium/mcp';
 import type { Agent, McpServerRef, McpServerRegistration } from '@relavium/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { CliError, isCliError } from '../process/errors.js';
 import { createMcpFetch, type McpFetch, type McpFetchConfig } from './mcp-fetch.js';
@@ -1598,6 +1598,36 @@ describe('connectWorkflowMcp (run path)', () => {
     ).rejects.toThrow(/ref 'unknown' is not registered/);
   });
 
+  it('checks both agents before deduplicating a local registration on start or resume', async () => {
+    const def = wf(
+      ['writer', 'scanner']
+        .map(
+          (id) =>
+            '    - { id: ' +
+            id +
+            ', model: claude-sonnet-4-6, provider: anthropic, system_prompt: go, mcp_servers: [{ ref: shared }] }\n',
+        )
+        .join(''),
+    );
+    const consentGate = vi.fn(PASS_CONSENT);
+    const startMcpClient = vi.fn(fakeStart(new Map()));
+    for (const preserveFrozenGrants of [true, false]) {
+      await expect(
+        connectWorkflowMcp(
+          { ...def, workflow: { ...def.workflow, tools: { isolatedSteps: ['a'] } } },
+          {
+            cwd: '/w',
+            registrations: [{ name: 'shared', transport: 'stdio', command: 'x' }],
+            preserveFrozenGrants,
+            consentGate,
+            startMcpClient,
+          },
+        ),
+      ).rejects.toThrow('local MCP server');
+    }
+    expect(consentGate).not.toHaveBeenCalled();
+    expect(startMcpClient).not.toHaveBeenCalled();
+  });
   it('dedups two agents each referencing the SAME registration by name to one connection (both granted)', async () => {
     const def = wf(
       [
@@ -1631,6 +1661,7 @@ describe('connectWorkflowMcp (run path)', () => {
       cwd: '/w',
       consentGate: PASS_CONSENT,
       registrations: [{ name: 'remote', transport: 'http', url: 'https://api.example/mcp' }],
+      requireIsolation: true,
       startMcpClient: fakeStart(new Map([['remote', ['mcp_remote_x']]])),
     });
     expect(runtime).toBeDefined(); // a remote https ref resolves + passes the SSRF floor (no fail-loud)

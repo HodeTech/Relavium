@@ -1289,6 +1289,27 @@ describe('buildChatSession + MCP host wiring (2.R)', () => {
     return path;
   }
 
+  it('refuses a local MCP server in a fresh Isolated chat before consent or startup', async () => {
+    const agentRef = writeMcpAgent();
+    const consentGate = vi.fn(() => Promise.resolve(new Map()));
+    const startMcpClient = vi.fn(() => Promise.reject(new Error('must not start')));
+    try {
+      await expect(
+        build({
+          agentRef,
+          providers: scriptedResolver([textTurn('hi')]),
+          chat: { ...EMPTY_CHAT, commandIsolation: 'isolated' },
+          consentGate,
+          startMcpClient,
+        }),
+      ).rejects.toThrow('local MCP server');
+      expect(consentGate).not.toHaveBeenCalled();
+      expect(startMcpClient).not.toHaveBeenCalled();
+    } finally {
+      rmSync(dirname(agentRef), { recursive: true, force: true });
+    }
+  });
+
   it('refuses a keyless provider BEFORE asking for MCP consent or starting a server (MVP-A4)', async () => {
     const consentGate = vi.fn(() => Promise.resolve(new Map()));
     const startMcpClient = vi.fn(() => Promise.reject(new Error('must not start')));
@@ -2467,6 +2488,42 @@ describe('the default model follows the stored key (MVP-A4)', () => {
     for (const text of [home, standalone]) expect(text).not.toMatch(/relavium|set-key/u);
     // A resolver that names no surface (a scripting path, an injected stub) keeps the shell's own remedy.
     expect(await refusalOf(build({ providers: keyedOnly([]) }))).toContain('set-key anthropic');
+  });
+
+  it('refuses a RESUMED isolated chat with local MCP BEFORE asking for MCP consent or starting a server (MVP-A4)', async () => {
+    const ISO = '2026-06-25T00:00:00.000Z';
+    const agent: Agent = {
+      ...buildDefaultChatAgent('claude-sonnet-4-6'),
+      mcp_servers: [{ id: 'fs', transport: 'stdio', command: 'my-server' }],
+    };
+    const consentGate = vi.fn(() => Promise.resolve(new Map()));
+    const startMcpClient = vi.fn(() => Promise.reject(new Error('must not start')));
+    const resumed = buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
+      chat: { ...EMPTY_CHAT, commandIsolation: 'isolated' },
+      record: {
+        id: 'sess-mcp',
+        agentSlug: agent.id,
+        agentSnapshot: agent,
+        context: { workingDir: '/workspace', fsScopeTier: 'project' },
+        status: 'ended',
+        totalInputTokens: 0,
+        totalOutputTokens: 0,
+        totalCostMicrocents: 0,
+        totalConservativeMicrocents: 0,
+        createdAt: ISO,
+        updatedAt: ISO,
+      },
+      messages: [],
+      now: () => Date.parse(ISO),
+      providers: keyedOnly(['anthropic']),
+      consentGate,
+      startMcpClient,
+    });
+    expect(await refusalOf(resumed)).toContain('local MCP server');
+    expect(consentGate).not.toHaveBeenCalled();
+    expect(startMcpClient).not.toHaveBeenCalled();
   });
 
   it('refuses a RESUMED keyless session BEFORE asking for MCP consent or starting a server (MVP-A4)', async () => {

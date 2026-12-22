@@ -1682,12 +1682,14 @@ See [how delivery works](../contracts/delegation-io.md#delivery-to-the-parent).
 
 ## Hosted workflow activity in chat
 
-The Home-hosted chat's `/activity` popup is the chat's **work sheet**: two tabs,
+The Home-hosted chat's `/activity` popup shows work on two main tabs,
 **Agents** for the delegated workers this chat started and **Workflows** for its
 inline runs and the workflow already owned by the Home
 ([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)).
-Open it by typing the word, using the palette's Inspect group, or pressing
-`Down` on an empty composer when this chat has work. It also opens **while a
+Both Home and standalone chat add an [Offline tab](offline-tools.md#review-and-recovery)
+for this chat host's recent private jobs, package transfers and file reviews.
+Type `/activity` or use the palette's Inspect group. With a live worker or
+workflow in the dock you can also press `Down` on an empty composer. It also opens **while a
 turn runs** as an inspection; only the saved-workflow watch/stop action waits
 for the turn to end. Worker and inline stop requests are operator actions and
 remain available. Every other refusal — a card, a sheet, an armed step, another
@@ -1697,7 +1699,7 @@ Home's status row, so the conversation stays visible above it; the inline
 renderer keeps its replacing block. `←/→` switch tabs, `↑/↓` select, `Enter`
 opens the selected item and `[r]` refreshes the live lists. Press `[s]` to
 review stopping a live worker or a saved run, or to stop an inline run.
-On either tab, press Up on the first selectable row to return to chat
+On any tab, press Up on the first selectable row to return to chat
 once you reach the first page. The Workflows tab names the current run
 or the last settled leg. Find older saved runs in Home. A launch still
 uses the normal reviewed definition, inputs and separate run confirmation.

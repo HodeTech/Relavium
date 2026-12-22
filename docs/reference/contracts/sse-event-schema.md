@@ -226,6 +226,8 @@ Its optional `progress` has the observed exit code, number of confirmed writes, 
 The optional `managedCommandAttention.offline` field applies to the
 [offline profile](../cli/offline-tools.md). A value of `not-sent` means
 that the command was never submitted and environment cleanup is uncertain.
+With `install-failed` the private installer failed and removal needs
+verification. No command exit is known because the command did not start.
 With `unconfirmed` the payload may have run and removal needs verification.
 It can carry a verified exit in `progress` with zero confirmed writes and
 unconfirmed cleanup. The value `retired` confirms removal while leaving the

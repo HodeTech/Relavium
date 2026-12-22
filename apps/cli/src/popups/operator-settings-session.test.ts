@@ -843,6 +843,23 @@ describe('operator Settings', () => {
     setup.answer();
     await vi.waitFor(() => expect(transfer).toHaveBeenCalledOnce());
     expect(JSON.stringify(setup.step().state.content)).toContain('Packages ready.');
+    const dropPackages = vi.fn();
+    const discard = projectSettings({ kind: 'off', identity: 'fixture' }, false, cwd, {
+      ...service,
+      state: () => 'selected',
+      packages,
+      prepared: () => 'pnpm test',
+      dropPackages,
+    });
+    discard.key('/');
+    discard.settle();
+    discard.host.paste('Discard prepared packages');
+    expect(discard.rows().highlighted).toBe('offline-forget');
+    discard.key('', ENTER);
+    expect(dropPackages).not.toHaveBeenCalled();
+    expect(discard.rows().highlighted).toBe('offline-forget');
+    discard.key('', ENTER);
+    expect(dropPackages).toHaveBeenCalledOnce();
   });
 
   it('keeps setup reachable without access and restores the same tab and row on cancellation', async () => {

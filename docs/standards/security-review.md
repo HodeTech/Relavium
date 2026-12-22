@@ -139,7 +139,14 @@ A chat-only relaxation of any rule here is a security violation, not a feature �
   bytes as **UNTRUSTED, nonce-fenced, bounded** context. **Editing the chat `allowed_commands` set, the input-layer
   boundary reuse, or the read-side confidentiality floor is a mandatory-review trigger** (below).
 
-## Network and outbound URLs (SSRF — four attacker-influenceable egress paths, all on one primitive; plus one fixed-host path)
+## Network and outbound URLs (SSRF — four attacker-influenceable egress paths, all on one primitive; plus fixed-host transfers)
+
+> [Offline dependency preparation](../reference/cli/offline-tools.md#prepare-dependencies)
+> is a separate operator-confirmed transfer under [ADR-0268](../decisions/0268-scope-dependency-transfers-and-workflow-isolation-to-the-operation.md).
+> Only the reviewed public package names and versions go to the fixed npm
+> registry over validated HTTPS GET without credentials or redirects. Check
+> workstation policy and current inputs before each connection. The private
+> installer and command inherit no external network access.
 
 > **Amended 2026-07-13 ([ADR-0071](../decisions/0071-models-dev-as-the-model-metadata-source.md)) — a FIFTH
 > outbound path exists: the model-catalog refresh.** It is listed apart from the four below **on purpose**, and
@@ -150,7 +157,7 @@ A chat-only relaxation of any rule here is a security violation, not a feature �
 > category as the provider fetch of [ADR-0064](../decisions/0064-live-model-catalog.md) §9, not the same as
 > `http_request`.
 >
-> It is nonetheless **egress**, and this inventory is a closed list, so it is recorded here rather than left to
+> The provider refresh is nonetheless **egress**, and this inventory is a closed list, so it is recorded here rather than left to
 > be discovered. Its posture:
 >
 > - **HTTPS only**, to a fixed hostname; certificate validation never disabled. A **cross-host redirect is an

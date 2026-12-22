@@ -72,11 +72,16 @@ import { clipLine } from './sheet-frame.js';
 
 export { stripTerminalControls };
 
+export const PRIVATE_INSTALL_FAILURE =
+  'Private install failed. Command not started. Check the lockfile and offline image before preparing a new batch.';
+
 export function formatManagedCommandAttention(
   progress: ManagedCommandProgress | undefined,
-  offline?: 'not-sent' | 'unconfirmed' | 'retired',
+  offline?: 'not-sent' | 'unconfirmed' | 'retired' | 'install-failed',
 ): string {
   if (offline) {
+    if (offline === 'install-failed')
+      return 'Private install failed. Command not started. Check local engine cleanup before retrying.';
     if (offline === 'retired')
       return 'Offline environment removed. Command outcome unknown. Check before retrying.';
     const status = progress
@@ -2125,7 +2130,12 @@ export function describeCall(
   if (call.commandExecution?.route === 'blocked')
     return label(
       'not started',
-      gap + (call.commandExecution.inspection ? 'check program and folder' : 'access required'),
+      gap +
+        (call.commandExecution.privateInstallFailed
+          ? 'private install failed'
+          : call.commandExecution.inspection
+            ? 'check program and folder'
+            : 'access required'),
       'attention',
     );
   if (call.commandExecution) {

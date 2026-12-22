@@ -2076,20 +2076,21 @@ export function openOperatorSettings(
         context.setContent(step, sectionView('safeguards'), [SEARCH, PATH]);
       },
       enter: (context, selected, entry) => {
-        if (selected?.id === 'offline-packages') {
+        const offlineAction =
+          context.stepIndex() === safeguardsList && selected?.id.startsWith('offline-');
+        if (offlineAction && selected?.id === 'offline-packages') {
           context.goToStep(packageCommand);
           return;
         }
-        if (selected?.id === 'offline-forget') {
-          confinement?.offline?.dropPackages();
-          result = 'Prepared packages discarded.';
+        if (offlineAction && selected?.id === 'offline-forget') {
+          if (confinement?.offline?.prepared()) {
+            confinement.offline.dropPackages();
+            result = 'Prepared packages discarded.';
+          } else result = 'No batch remains. Prepare packages again if needed.';
           read(context);
           return;
         }
-        if (
-          (selected?.id.startsWith('offline-') || context.stepIndex() === packageCommand) &&
-          confinement?.offline
-        ) {
+        if ((offlineAction || context.stepIndex() === packageCommand) && confinement?.offline) {
           const service = confinement.offline;
           const id =
             context.stepIndex() === packageCommand ? 'offline-packages' : (selected?.id ?? '');

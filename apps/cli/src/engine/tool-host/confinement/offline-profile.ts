@@ -144,7 +144,7 @@ export function offlineProfile(options: OfflineOptions) {
       );
     }
     if ((await toolsImage(engine.socketPath, signal)) !== value.image) throw refused();
-    const original = await snapshot(project(), signal);
+    const original = await snapshot(project(), signal, true);
     if (original.names !== value.names) throw refused();
     const plan = (() => {
       try {
@@ -185,6 +185,7 @@ export function offlineProfile(options: OfflineOptions) {
           recheck();
           await original.revalidate(stop, project());
           const files = await fetchPackages(plan, stop, recheck, () => contacted++, work);
+          await original.revalidate(stop, project());
           recheck();
           batch = {
             id: randomUUID(),
@@ -195,7 +196,13 @@ export function offlineProfile(options: OfflineOptions) {
             policy,
             files,
           };
-          expiration = setTimeout(forget, 300000);
+          expiration = setTimeout(() => {
+            forget();
+            recordEvent(
+              'Prepared packages expired',
+              'Nothing installed. Prepare a fresh batch if needed.',
+            );
+          }, 300000);
           expiration.unref();
           recordEvent(
             'Packages ready for ' + command,
@@ -210,7 +217,9 @@ export function offlineProfile(options: OfflineOptions) {
           );
           return contacted
             ? 'Download incomplete. The registry may have received requests. Nothing installed.'
-            : 'Review expired or access changed. Nothing installed.';
+            : stop.aborted
+              ? 'Download cancelled. No package requests sent.'
+              : 'Download could not start. Check network, project access and review expiry. Nothing installed.';
         } finally {
           pendingTransfer = false;
         }
@@ -414,9 +423,11 @@ export function offlineProfile(options: OfflineOptions) {
         recordEvent(
           'Offline job needs attention',
           error.exit === undefined
-            ? error.stage === 'not-sent'
-              ? 'Command not sent.'
-              : 'Exit unknown.'
+            ? error.stage === 'install-failed'
+              ? 'Private install failed. Command not started.'
+              : error.stage === 'not-sent'
+                ? 'Command not sent.'
+                : 'Exit unknown.'
             : 'Exit ' + String(error.exit),
           error.stage === 'retired'
             ? 'Environment removed.'

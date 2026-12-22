@@ -111,6 +111,7 @@ import {
 } from '../../chat/chat-mode.js';
 import {
   formatSessionFooter,
+  PRIVATE_INSTALL_FAILURE,
   hasUnconfirmedProviderOutcome,
   stoppedTurnFields,
 } from './chat-projection.js';
@@ -2784,9 +2785,11 @@ function updateToolDisplay(
         ? {
             summary:
               event.commandExecution.route === 'blocked'
-                ? event.commandExecution.inspection
-                  ? 'Not started. Check the program installation and working directory.'
-                  : 'Not started. Review Command isolation in /settings safeguards.'
+                ? event.commandExecution.privateInstallFailed
+                  ? PRIVATE_INSTALL_FAILURE
+                  : event.commandExecution.inspection
+                    ? 'Not started. Check the program installation and working directory.'
+                    : 'Not started. Review Command isolation in /settings safeguards.'
                 : (event.commandExecution.route === 'isolated'
                     ? event.commandExecution.offline
                       ? offlineSummary(event.commandExecution.offline)

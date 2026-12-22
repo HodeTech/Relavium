@@ -122,6 +122,7 @@ type FsFindOpts = Parameters<NonNullable<FsCapability['findFiles']>>[1];
 type OfflineInventory = (
   select: (name: string) => boolean,
   signal: AbortSignalLike,
+  observeDirectory?: (path: string) => void,
 ) => Promise<FsFindResult>;
 const projectInventories = new WeakMap<FsCapability, OfflineInventory>();
 /** Host-only selection before the result cap. Ordinary find_files keeps its own limits. */
@@ -129,8 +130,9 @@ export function offlineInventory(
   fs: FsCapability,
   select: (name: string) => boolean,
   signal: AbortSignalLike,
+  observeDirectory?: (path: string) => void,
 ) {
-  return projectInventories.get(fs)?.(select, signal);
+  return projectInventories.get(fs)?.(select, signal, observeDirectory);
 }
 type FsFindResult = Awaited<ReturnType<NonNullable<FsCapability['findFiles']>>>;
 type FsSearchOpts = Parameters<NonNullable<FsCapability['searchFiles']>>[1];
@@ -390,7 +392,7 @@ export function createNodeFsEnvironment(input: NodeFsCapabilityConfig): {
         listOne(owned(), maxGlobMatches, path, opts, signal, await inventory(path, signal)),
       ),
   };
-  projectInventories.set(capability, (select, signal) =>
+  projectInventories.set(capability, (select, signal, observeDirectory) =>
     guarded(async () =>
       discover(
         owned(),
@@ -400,6 +402,7 @@ export function createNodeFsEnvironment(input: NodeFsCapabilityConfig): {
         signal,
         await inventory('.', signal),
         select,
+        observeDirectory,
       ),
     ),
   );
@@ -3137,6 +3140,7 @@ async function discover(
   signal: AbortSignalLike | undefined,
   stage: FsStageInventory,
   select?: (name: string) => boolean,
+  observeDirectory?: (path: string) => void,
 ): Promise<FsFindResult>;
 async function discover(
   config: NodeFsCapabilityConfig,
@@ -3154,6 +3158,7 @@ async function discover(
   signal: AbortSignalLike | undefined,
   stage: FsStageInventory,
   select?: (name: string) => boolean,
+  observeDirectory?: (path: string) => void,
 ): Promise<FsFindResult | FsSearchResult> {
   throwIfAborted(signal);
   const glob = find?.glob ?? search?.glob;
@@ -3396,6 +3401,7 @@ async function discover(
     }
     const resolved = await resolveDirectory(next.dir);
     if (resolved === undefined) return true;
+    observeDirectory?.(resolved);
     const nestedIgnore = await probeNestedIgnore(resolved);
     if (nestedIgnore === undefined) {
       // The probe is a `lstat` inside the directory: it fails where the directory cannot be searched, so nothing in it can be read.

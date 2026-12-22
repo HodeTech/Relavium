@@ -57,7 +57,7 @@ process.stdin.on('data',chunk=>{
  function run(){
  const child=cp.spawn(argv[0],argv.slice(1),{
   stdio:'ignore',
-  env:{HOME:'/tmp',PATH:path,COREPACK_ENABLE_NETWORK:'0',CI:'1',TURBO_TELEMETRY_DISABLED:'1',npm_config_offline:'true'}
+  env:{HOME:'/tmp',PATH:packages && argv[0]!=='pnpm' ? '/work/node_modules/.bin:'+path : path,COREPACK_ENABLE_NETWORK:'0',CI:'1',TURBO_TELEMETRY_DISABLED:'1',npm_config_offline:'true'}
  });
  child.on('error',fail);
  child.on('exit',code=>{

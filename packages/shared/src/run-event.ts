@@ -389,7 +389,7 @@ export const AgentToolResultEventSchema = z.object({
   managedCommandAttention: z
     .object({
       progress: ManagedCommandProgressSchema.optional(),
-      offline: z.enum(['not-sent', 'unconfirmed', 'retired']).optional(),
+      offline: z.enum(['not-sent', 'unconfirmed', 'retired', 'install-failed']).optional(),
     })
     .optional(),
   // How long the registry's dispatch of THIS call took, in whole milliseconds (ADR-0140 §4): the engine reads its

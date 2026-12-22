@@ -1170,7 +1170,7 @@ describe('cost:updated and sequenceNumber invariants', () => {
       publication: 'complete',
       cleanup: 'unconfirmed',
     };
-    for (const offline of ['unconfirmed', 'not-sent', 'retired']) {
+    for (const offline of ['unconfirmed', 'not-sent', 'retired', 'install-failed']) {
       const managedCommandAttention = {
         offline,
         ...(offline === 'unconfirmed' ? { progress } : {}),

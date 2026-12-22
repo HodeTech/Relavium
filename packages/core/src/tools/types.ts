@@ -398,7 +398,11 @@ export type ToolLiveEvent =
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
       readonly commandExecution?:
         | PreparedCommand['execution']
-        | { readonly route: 'blocked'; readonly inspection?: true };
+        | {
+            readonly route: 'blocked';
+            readonly inspection?: true;
+            readonly privateInstallFailed?: true;
+          };
       readonly writeOutcome?: FileWriteOutcome;
       /** The host workflow result's status. A queued launch still awaits confirmation. */
       readonly workflowStatus?: RunWorkflowResult['status'];

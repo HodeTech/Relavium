@@ -213,6 +213,10 @@ class IsolationDeniedError extends ProcessDeniedError {
   override readonly refusedBeforeLaunch = true;
 }
 
+class PrivateInstallError extends IsolationDeniedError {
+  override readonly privateInstallFailed = true;
+}
+
 const CONFINEMENT_UNKNOWN_OUTCOME =
   'the command outcome could not be verified under OS confinement';
 const CONFINEMENT_TRAILER =
@@ -282,7 +286,7 @@ export function createNodeProcessCapability(
       return { receipt, result: { exitCode, durationMs, stdout, stderr: '' } };
     } catch (error) {
       if (error instanceof OfflineInstallFailed)
-        throw new IsolationDeniedError(
+        throw new PrivateInstallError(
           'Private installation failed. Command not started. Check the lockfile and offline pnpm image.',
         );
       if (error instanceof OfflineUncertain)

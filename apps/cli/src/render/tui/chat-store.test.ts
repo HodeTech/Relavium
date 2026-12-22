@@ -546,6 +546,23 @@ describe('operator launch summary', () => {
     },
   );
 
+  it('distinguishes private install failure from a missing permission', () => {
+    const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+    store.apply(started);
+    store.apply(turnStarted);
+    const id = { callId: 'install', toolId: 'run_command' };
+    store.applyToolLiveEvent({ phase: 'started', ...id });
+    store.applyToolLiveEvent({
+      phase: 'completed',
+      ...id,
+      outcome: 'failure',
+      commandExecution: { route: 'blocked', privateInstallFailed: true },
+    });
+    expect(store.getSnapshot().toolDisplays.get('install')?.summary).toContain(
+      'Private install failed. Command not started.',
+    );
+  });
+
   it('keeps a nonzero exit visible in the transcript and details after successful dispatch', () => {
     const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
     store.apply(started);

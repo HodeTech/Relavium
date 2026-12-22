@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, it, expect, vi } from 'vitest';
 import type { EgressDeps } from '@relavium/db';
-import { packagePlan, fetchPackages } from './offline-packages.js';
+import { checkPackagePolicy, packagePlan, fetchPackages } from './offline-packages.js';
 
 const body = Buffer.from('small fixture');
 const integrity = 'sha512-' + createHash('sha512').update(body).digest('base64');
@@ -40,6 +40,48 @@ function testNetwork(status = 200, bytes = body, headers = {}) {
   return { deps, dispose };
 }
 describe('one reviewed dependency batch', () => {
+  it.each([
+    ['1.0.0', '1.0.1', false],
+    ['^1.2.0', '1.3.0', true],
+    ['^1.2.0', '2.0.0', false],
+    ['^1.2.0', '1.1.9', false],
+    ['~1.2.0', '1.3.0', false],
+    ['~1.2.0', '1.2.9', true],
+    ['^0.2.1', '0.2.3', true],
+    ['^0.2.1', '0.3.0', false],
+    ['^0.0.1', '0.0.2', false],
+  ] as const)('checks %s against %s before resolution', (specifier, version, valid) => {
+    const id = 'one@' + version;
+    const check = () =>
+      plan(
+        {
+          lockfileVersion: '9.0',
+          importers: { '.': { dependencies: { one: { specifier, version } } } },
+          packages: { [id]: record },
+          snapshots: { [id]: {} },
+        },
+        { dependencies: { one: specifier } },
+      );
+    if (valid) expect(check()[0]?.id).toBe(id);
+    else expect(check).toThrow();
+  });
+  it('requires an unambiguous admin policy and package manifest', () => {
+    const allow = '"packageRegistry":"registry.npmjs.org"}';
+    expect(() => checkPackagePolicy(Buffer.from('{"version":1,' + allow))).not.toThrow();
+    for (const invalid of [
+      '{"version":1,"packageRegistry":null,' + allow,
+      '{"version":1,"packageRegistry":null}',
+      '{"version":2,' + allow,
+      '{}',
+    ])
+      expect(() => checkPackagePolicy(Buffer.from(invalid))).toThrow();
+    expect(() =>
+      packagePlan([
+        { name: 'package.json', text: '{"dependencies":{},"dependencies":{"@test/one":"^1.0.0"}}' },
+        { name: 'pnpm-lock.yaml', text: JSON.stringify(data) },
+      ]),
+    ).toThrow();
+  });
   it('selects the exact reachable versions, including scoped packages', () => {
     expect(plan().map((x) => x.path)).toEqual([
       '/@test/one/-/one-1.0.0.tgz',

@@ -18,6 +18,7 @@ import {
   type EgressDeps,
   type EgressWorkOptions,
 } from '@relavium/db';
+import { parseWireJson } from '../../signed-catalog/wire-json.js';
 import { digest, refused } from './offline-project.js';
 import type { OfflineInput } from './offline-engine.js';
 
@@ -77,6 +78,26 @@ export interface PreparedPackage {
   readonly path: string;
   readonly base64: string;
 }
+// Only stable numeric triples and exact, caret or tilde requests are supported.
+function matchesVersion(range: string, resolved: string) {
+  const base = version.safeParse(range.replace(/^[~^]/u, ''));
+  if (!base.success) return false;
+  if (base.data === resolved) return true;
+  if (range[0] !== '~' && range[0] !== '^') return false;
+  const [major, minor, patch] = base.data.split('.').map(BigInt);
+  const [nextMajor, nextMinor, nextPatch] = resolved.split('.').map(BigInt);
+  if (
+    major !== nextMajor ||
+    minor === undefined ||
+    nextMinor === undefined ||
+    patch === undefined ||
+    nextPatch === undefined
+  )
+    return false;
+  if (minor !== nextMinor) return range[0] === '^' && major !== 0n && nextMinor > minor;
+  return nextPatch > patch && (range[0] === '~' || major !== 0n || minor !== 0n);
+}
+
 export function packagePlan(files: readonly OfflineInput[]): PackageRequest[] {
   const content = files.find((f) => f.name === 'pnpm-lock.yaml')?.text;
   const manifest = files.find((f) => f.name === 'package.json')?.text;
@@ -98,7 +119,7 @@ export function packagePlan(files: readonly OfflineInput[]): PackageRequest[] {
       optionalDependencies: z.never().optional(),
       peerDependencies: z.never().optional(),
     })
-    .parse(JSON.parse(manifest));
+    .parse(parseWireJson(Buffer.from(manifest), 1024 * 1024));
   const doc = parseDocument(content, { schema: 'core', uniqueKeys: true, merge: false });
   if (doc.errors.length || doc.warnings.length) throw refused();
   const data = lock.parse(doc.toJS({ maxAliasCount: 0 }));
@@ -122,7 +143,7 @@ export function packagePlan(files: readonly OfflineInput[]): PackageRequest[] {
     const deps = root[key] ?? {};
     if (Object.keys(meta[key] ?? {}).length !== Object.keys(deps).length) throw refused();
     for (const [pkg, entry] of Object.entries(deps)) {
-      if (meta[key]?.[pkg] !== entry.specifier || !/^[~^]?\d+\.\d+\.\d+$/u.test(entry.specifier))
+      if (meta[key]?.[pkg] !== entry.specifier || !matchesVersion(entry.specifier, entry.version))
         throw refused();
       add(pkg, entry.version);
     }
@@ -132,6 +153,12 @@ export function packagePlan(files: readonly OfflineInput[]): PackageRequest[] {
 }
 
 /** Absence permits a fresh review. Only a root-owned, non-writable-by-others file may narrow it. */
+export function checkPackagePolicy(bytes: Uint8Array) {
+  z.object({ version: z.literal(1), packageRegistry: z.literal(registry) })
+    .strict()
+    .parse(parseWireJson(bytes, 1024));
+}
+
 export function packagePolicy() {
   const base = realpathSync.native('/etc');
   if (base !== '/etc' && base !== '/private/etc') throw refused();
@@ -151,10 +178,8 @@ export function packagePolicy() {
     const checked = fstatSync(fd, { bigint: true });
     if (checked.dev !== st.dev || checked.ino !== st.ino || checked.ctimeNs !== st.ctimeNs)
       throw refused();
-    const text = readFileSync(fd, 'utf8');
-    z.object({ version: z.literal(1), packageRegistry: z.literal(registry) })
-      .strict()
-      .parse(JSON.parse(text));
+    const text = readFileSync(fd);
+    checkPackagePolicy(text);
     return digest([st.dev, st.ino, st.ctimeNs, text].join(':'));
   } finally {
     closeSync(fd);

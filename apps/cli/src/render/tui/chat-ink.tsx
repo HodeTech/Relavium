@@ -209,7 +209,7 @@ import {
   shellDenyHint,
   type ShellCommand,
 } from './shell.js';
-import { formatManagedCommandAttention } from './chat-projection.js';
+import { formatManagedCommandAttention, PRIVATE_INSTALL_FAILURE } from './chat-projection.js';
 import type { UserCommandOutcome } from '@relavium/core';
 import {
   EMPTY_HISTORY,
@@ -3099,6 +3099,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (outcome.kind === 'denied') {
       if (!outcome.isolationBlocked)
         props.store.note(shellDenyHint(parsed, outcome.allowlist, mode));
+      return;
+    }
+    if (outcome.kind === 'failed' && outcome.privateInstallFailed) {
+      props.store.notice(PRIVATE_INSTALL_FAILURE);
       return;
     }
     if (outcome.attention) {

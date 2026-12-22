@@ -277,7 +277,10 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
         return result;
       } catch (error) {
         if (error instanceof ToolDispatchError && error.refusedBeforeLaunch === true)
-          progress.commandExecution = { route: 'blocked' };
+          progress.commandExecution = {
+            route: 'blocked',
+            ...(error.privateInstallFailed ? { privateInstallFailed: true } : {}),
+          };
         const network =
           ctx.reviewNetwork !== undefined && tools.get(toolCall.name)?.policy.egress !== undefined;
         const receipt = network ? ctx.networkReceipt?.() : undefined;
@@ -672,7 +675,11 @@ function reportWrite(ctx: ToolDispatchContext, writeOutcome: FileWriteOutcome | 
 interface DispatchProgress {
   commandExecution?:
     | PreparedCommand['execution']
-    | { readonly route: 'blocked'; readonly inspection?: true };
+    | {
+        readonly route: 'blocked';
+        readonly inspection?: true;
+        readonly privateInstallFailed?: true;
+      };
   fileWrite?: true;
   writeRefusal?: Exclude<FileWriteOutcome, 'written' | 'uncertain'>;
   readonly callId: string;

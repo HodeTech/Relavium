@@ -118,7 +118,9 @@ The integrity check matches the reviewed lockfile. Review the project and
 its dependencies for suitability before use.
 
 Installation uses the frozen lockfile, a new store and disabled lifecycle
-scripts. An installer in the private job can read the checked archives over
+scripts. After preparation a direct TypeScript, Vitest or Turbo invocation
+looks in the private project's installed binaries first. The pnpm driver
+still comes from the trusted image. An installer in the private job can read the checked archives over
 that job's own loopback. The service closes before the command starts. Test
 scripts still run project code. They receive no network grant or credential.
 A failed install stops the command. Neither a workflow nor a different

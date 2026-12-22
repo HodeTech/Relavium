@@ -9,7 +9,12 @@ import { scrubPopupText } from '../../../popups/popup-text.js';
 import * as transfers from './offline-packages.js';
 import { offlineCommand } from './offline-command.js';
 import { offlineProfile } from './offline-profile.js';
-import { OfflineUncertain, outputFrames, runOfflineEngine } from './offline-engine.js';
+import {
+  cleanupUncertain,
+  OfflineUncertain,
+  outputFrames,
+  runOfflineEngine,
+} from './offline-engine.js';
 import { previewIsolation } from './isolation.js';
 import { allowedInput } from './offline-project.js';
 
@@ -255,6 +260,52 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
       offline: 'unconfirmed',
       managedProgress: { exitCode: 7, cleanup: 'unconfirmed' },
     });
+  });
+  it('reports a failed private install separately from uncertain cleanup', async () => {
+    await grant();
+    const failure = cleanupUncertain(true, {
+      exit: 125,
+      installFailed: true,
+      changes: [],
+      omitted: false,
+    });
+    expect(failure.exit).toBeUndefined();
+    execute.mockRejectedValueOnce(failure);
+    await expect(settings().spawn('pnpm', ['test'], {}, {})).rejects.toMatchObject({
+      offline: 'install-failed',
+      managedProgress: undefined,
+    });
+    expect(service.activity()[0]?.details.join(' ')).toContain('Command not started');
+    expect(service.state()).toBe('uncertain');
+  });
+  it('stops additional requests after a new eligible input appears in an empty directory', async () => {
+    await mkdir(join(workspace, 'new'));
+    await grant();
+    vi.spyOn(transfers, 'packagePolicy').mockReturnValue('absent');
+    vi.spyOn(transfers, 'packagePlan').mockReturnValue([
+      { id: 'one@1.0.0', integrity: 'mock', path: '/one' },
+    ]);
+    const sent = vi.fn();
+    vi.spyOn(transfers, 'fetchPackages').mockImplementation(
+      async (_plan, _stop, check, contact) => {
+        check();
+        contact();
+        sent();
+        await writeFile(join(workspace, 'new', 'index.ts'), 'new');
+        check();
+        contact();
+        sent();
+        return [];
+      },
+    );
+    const review = await service.packages?.('pnpm test', signal);
+    expect(await review?.confirm(signal, admit)).toContain('Download incomplete');
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(service.prepared()).toBeUndefined();
+    vi.mocked(transfers.fetchPackages).mockRejectedValueOnce(new Error('no route'));
+    await rm(join(workspace, 'new', 'index.ts'));
+    const retry = await service.packages?.('pnpm test', signal);
+    expect(await retry?.confirm(signal, admit)).toContain('Check network');
   });
   it('burns one batch before the first launch await and refuses drift', async () => {
     await grant();
