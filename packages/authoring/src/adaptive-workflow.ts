@@ -13,13 +13,16 @@ export interface AdaptiveOccurrence {
   readonly effort?: AgentDefinition['reasoning_effort'];
 }
 
-function agent(id: string, job: AdaptiveOccurrence, fixed = false) {
-  const { assignment, provider, model, effort } = job;
+function verifyToolGrant(assignment: AdaptiveAssignment) {
   if (
     assignment.tools.some((tool) => !GENERATED_READ_TOOLS.has(tool)) ||
     (assignment.role === 'synthesis' && assignment.tools.length)
   )
     throw new AuthoringError('Unexpected adaptive tool grant.');
+}
+function agent(id: string, job: AdaptiveOccurrence, fixed = false) {
+  const { assignment, provider, model, effort } = job;
+  verifyToolGrant(assignment);
   return {
     id,
     provider,
