@@ -37,7 +37,7 @@ import type { GlobalOptions } from '../process/options.js';
 import { writeRecordLines } from '../render/records.js';
 import { openHistoryReader } from '../history/reader.js';
 import { sanitizeInline, sanitizeUntrustedInline } from '../render/sanitize.js';
-import { glyph, withGlyphForm } from '../render/tui/glyphs.js';
+import { glyph, plainFormInForce, withGlyphForm } from '../render/tui/glyphs.js';
 import { batchedStateEvents } from '../history/batched-state-events.js';
 import { readPerRunOrDegrade } from '../history/per-run-read.js';
 import { readRunUsageCoverage, UNVERIFIED_USAGE } from '../history/usage-coverage.js';
@@ -374,7 +374,7 @@ function renderRun(io: CliIo, status: ActiveRunStatus, outboxKnown: boolean): vo
     if (finished) io.writeOut('  Inspect with ' + relaviumRunCommand('logs', status.run.id) + '\n');
   }
   for (const credit of status.nativeCredits)
-    io.writeOut('  ' + formatNativeCreditSpending(credit) + '\n');
+    io.writeOut('  ' + formatNativeCreditSpending(credit, plainFormInForce()) + '\n');
   renderSteps(io, status, finished || inactive);
   if (status.terminalHeld) {
     // The run reads `running` because its terminal never became durable; without this line the exit-5

@@ -606,13 +606,14 @@ export function directoryLabel(
 }
 
 /** Format the native decimal unit exactly, without converting it to USD. */
-export function formatNativeCreditSpending(row: NativeCreditSpending): string {
+export function formatNativeCreditSpending(row: NativeCreditSpending, plain = false): string {
   const decimal = (amount: number) => {
     const digits = String(amount).padStart(row.scale + 1, '0');
     const split = digits.length - row.scale;
     return row.scale === 0 ? digits : digits.slice(0, split) + '.' + digits.slice(split);
   };
   const name = sanitizeUntrustedInline(row.unit);
-  const held = row.held > 0 ? ' · ' + decimal(row.held) + ' reserved or uncertain' : '';
-  return name + ' · ' + decimal(row.realized) + ' settled' + held;
+  const separator = plain ? ' - ' : ' · ';
+  const held = row.held > 0 ? separator + decimal(row.held) + ' reserved or uncertain' : '';
+  return name + separator + decimal(row.realized) + ' settled' + held;
 }

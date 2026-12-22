@@ -14,6 +14,7 @@ import {
   formatAgeOfIso,
   formatDuration,
   formatElapsed,
+  formatNativeCreditSpending,
   formatPrice,
   formatPricePair,
   formatRefreshed,
@@ -30,6 +31,16 @@ import {
   usdDecimal,
   withoutTrailingZeros,
 } from './notation.js';
+
+it('uses ASCII separators for settled and reserved native credits in plain reports', () => {
+  const credit = { provider: 'sample', unit: 'credits', scale: 2, realized: 307, held: 4 };
+  expect(formatNativeCreditSpending(credit, true)).toBe(
+    'credits - 3.07 settled - 0.04 reserved or uncertain',
+  );
+  expect(formatNativeCreditSpending(credit)).toBe(
+    'credits · 3.07 settled · 0.04 reserved or uncertain',
+  );
+});
 
 describe('formatTokensCompact', () => {
   it.each([
