@@ -36,7 +36,15 @@ const version = z
   .regex(/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u);
 const group = z.record(name, z.object({ specifier: z.string().min(1).max(80), version }).strict());
 const resolution = z
-  .object({ integrity: z.string().regex(/^sha512-[a-zA-Z0-9+/]{86}==$/u) })
+  .object({
+    integrity: z
+      .string()
+      .regex(/^sha512-[a-zA-Z0-9+/]{86}==$/u)
+      .refine((value) => {
+        const bytes = Buffer.from(value.slice(7), 'base64');
+        return bytes.length === 64 && 'sha512-' + bytes.toString('base64') === value;
+      }),
+  })
   .strict();
 const lock = z
   .object({
@@ -115,15 +123,26 @@ export function packagePlan(files: readonly OfflineInput[]): PackageRequest[] {
       packageManager: z.literal('pnpm@9.12.3').optional(),
       pnpm: z.never().optional(),
       devEngines: z.never().optional(),
+      dependenciesMeta: z.object({}).strict().optional(),
+      publishConfig: z.object({ directory: z.never().optional() }).optional(),
       workspaces: z.never().optional(),
       optionalDependencies: z.never().optional(),
       peerDependencies: z.never().optional(),
     })
     .parse(parseWireJson(Buffer.from(manifest), 1024 * 1024));
-  const doc = parseDocument(content, { schema: 'core', uniqueKeys: true, merge: false });
+  const doc = parseDocument(content, {
+    schema: 'core',
+    stringKeys: true,
+    uniqueKeys: true,
+    merge: false,
+  });
   if (doc.errors.length || doc.warnings.length) throw refused();
   const data = lock.parse(doc.toJS({ maxAliasCount: 0 }));
   const root = data.importers['.'];
+  if (
+    Object.keys(root.dependencies ?? {}).some((id) => Object.hasOwn(root.devDependencies ?? {}, id))
+  )
+    throw refused();
   const keys = Object.keys(data.packages);
   if (!keys.length || keys.length > 32 || Object.keys(data.snapshots).length !== keys.length)
     throw refused();
@@ -194,6 +213,13 @@ export async function fetchPackages(
   work?: EgressWorkOptions,
   deps: EgressDeps = nodeEgressDeps,
 ) {
+  const deadline = performance.now() + 45000;
+  function check(cancel: AbortSignal) {
+    cancel.throwIfAborted();
+    admit();
+    cancel.throwIfAborted();
+    if (performance.now() >= deadline) throw refused();
+  }
   return withEgressTimeout(
     signal,
     45000,
@@ -201,16 +227,14 @@ export async function fetchPackages(
       let total = 0;
       const files: PreparedPackage[] = [];
       for (const item of plan) {
-        cancel.throwIfAborted();
-        admit();
+        check(cancel);
         const response = await connectValidated(
           'https://' + registry + item.path,
           { method: 'GET' },
           {
             resolveHost: deps.resolveHost,
             openConnection(request, stop, lifetime) {
-              stop.throwIfAborted();
-              admit();
+              check(stop);
               contact();
               return deps.openConnection(request, stop, lifetime);
             },
@@ -243,8 +267,7 @@ export async function fetchPackages(
           response.dispose();
         }
       }
-      cancel.throwIfAborted();
-      admit();
+      check(cancel);
       return files;
     },
     work,

@@ -34,6 +34,9 @@ step its local process cannot be started for another step. Use a separate
 agent with its own services when the desired access differs. In other modes
 local startup still requires the existing program consent. Service management
 and explicit connection tests are separate operator actions.
+This restriction covers startup. If a sibling already connected a service,
+an independently granted tool or generic `mcp_call` can still reach that
+service. Review those grants separately when assigning a private step.
 
 Remote servers execute outside the command environment. Their connection,
 credentials, tool grants, visibility to the model and permission to use a

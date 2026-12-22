@@ -2582,6 +2582,7 @@ export function openOperatorSettings(
             context.setContent(offlineStep, { kind: 'loading', what: 'Checking reviewed access' });
           const done = (message: string) => {
             if (context.signal.aborted || offlineAttempt !== ticket) return;
+            transferCancel = undefined;
             result = message;
             read(context, message);
             context.goToStep(projectReturn);
@@ -2631,7 +2632,12 @@ export function openOperatorSettings(
           if (to !== offlineStep) offlineAttempt++;
         }
         if (from === transferStep) {
-          transferCancel?.abort();
+          if (transferCancel) {
+            transferCancel.abort();
+            context.notify(
+              'Download stopped. Earlier requests may have reached the registry. Check /activity.',
+            );
+          }
           transferCancel = undefined;
           offlineAttempt++;
         }

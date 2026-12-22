@@ -145,7 +145,8 @@ offline profile or authorize remote MCP, provider or Web requests.
 The Offline tab of **/activity** holds the last 32 offline operations in
 this chat host. Open an entry for status, the input fingerprint and timings
 where available. A package transfer and a file publication have their own
-entries. The list expires when the host closes. A model change can replace
+entries. While cancellation settles the entry lists attempted requests.
+Check the latest entry for consumed, expired or discarded packages. The list expires when the host closes. A model change can replace
 the host. For a saved workflow use its own step results. A failed command
 can have a known exit and unconfirmed cleanup at the same time.
 

@@ -82,12 +82,38 @@ describe('one reviewed dependency batch', () => {
       ]),
     ).toThrow();
   });
+  it('rejects ambiguous importer groups and noncanonical lock integrity before transfer', () => {
+    const dependencies = data.importers['.'].dependencies;
+    expect(() =>
+      plan(
+        { ...data, importers: { '.': { dependencies, devDependencies: dependencies } } },
+        { devDependencies: { '@test/one': '^1.0.0' } },
+      ),
+    ).toThrow();
+    const malformed = integrity.slice(0, -3) + 'B==';
+    expect(() =>
+      plan({
+        ...data,
+        packages: { ...data.packages, 'two@2.0.0': { resolution: { integrity: malformed } } },
+      }),
+    ).toThrow();
+  });
   it('selects the exact reachable versions, including scoped packages', () => {
     expect(plan().map((x) => x.path)).toEqual([
       '/@test/one/-/one-1.0.0.tgz',
       '/two/-/two-2.0.0.tgz',
     ]);
     expect(() => plan(data, { pnpm: {} })).toThrow();
+    expect(() => plan(data, { dependenciesMeta: { dep: { injected: true } } })).toThrow();
+    expect(() => plan(data, { publishConfig: { directory: 'out' } })).toThrow();
+    const lock = JSON.stringify(data);
+    const first = lock.replace('{"@test/one":', '{12: {}, "12": {}, "@test/one":');
+    expect(() =>
+      packagePlan([
+        { name: 'package.json', text: '{"dependencies":{"@test/one":"^1.0.0"}}' },
+        { name: 'pnpm-lock.yaml', text: first },
+      ]),
+    ).toThrow();
     expect(() => plan(data, { dependencies: { other: '1.0.0' } })).toThrow();
   });
   it.each([
@@ -133,6 +159,31 @@ describe('one reviewed dependency batch', () => {
       pinnedIp: '93.184.216.34',
     });
     expect(request?.headers).toBeUndefined();
+  });
+  it('stops before starting a new connection when the caller aborts during DNS', async () => {
+    const { deps } = testNetwork();
+    const owner = new AbortController();
+    vi.mocked(deps.resolveHost).mockImplementation(() => {
+      owner.abort();
+      return Promise.resolve(['93.184.216.34']);
+    });
+    await expect(
+      fetchPackages(plan(), owner.signal, vi.fn(), vi.fn(), undefined, deps),
+    ).rejects.toThrow();
+    expect(deps.openConnection).not.toHaveBeenCalled();
+  });
+  it('applies the aggregate limit across individually valid bodies', async () => {
+    const bytes = Buffer.alloc(2 * 1024 * 1024);
+    const { deps, dispose } = testNetwork(200, bytes);
+    const items = Array.from({ length: 5 }, (_, i) => ({
+      path: '/item-' + String(i),
+      id: String(i),
+      integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64'),
+    }));
+    await expect(
+      fetchPackages(items, new AbortController().signal, vi.fn(), vi.fn(), undefined, deps),
+    ).rejects.toThrow();
+    expect(dispose).toHaveBeenCalledTimes(4);
   });
   it('checks policy again after name resolution', async () => {
     const { deps } = testNetwork();

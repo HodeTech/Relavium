@@ -80,8 +80,9 @@ describe('offline profile grammar', () => {
 
 describe.skipIf(process.platform === 'win32')('offline project authority', () => {
   let base: string, home: string, workspace: string;
-  const build = () =>
+  const build = (observation?: object) =>
     offlineProfile({
+      observation,
       workspace,
       home,
       fs: () =>
@@ -261,6 +262,19 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
       managedProgress: { exitCode: 7, cleanup: 'unconfirmed' },
     });
   });
+  it('retains an unresolved offline job across a model or tool refresh', async () => {
+    await grant();
+    const observation = {};
+    const first = build(observation);
+    const replacement = build(observation);
+    execute.mockRejectedValueOnce(new OfflineUncertain('retired'));
+    await expect(first.run(['pnpm', 'test'], first.binding(), 5000)).rejects.toThrow();
+    first.close();
+    expect(replacement.state()).toBe('uncertain');
+    expect(() => replacement.binding()).toThrow();
+    expect(service.state()).toBe('selected');
+    replacement.close();
+  });
   it('reports a failed private install separately from uncertain cleanup', async () => {
     await grant();
     const failure = cleanupUncertain(true, {
@@ -306,6 +320,72 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
     await rm(join(workspace, 'new', 'index.ts'));
     const retry = await service.packages?.('pnpm test', signal);
     expect(await retry?.confirm(signal, admit)).toContain('Check network');
+  });
+  it.each(['cancel', 'close'])(
+    'shows partial contact during %s and never retains a late batch',
+    async (action) => {
+      await grant();
+      vi.spyOn(transfers, 'packagePolicy').mockReturnValue('absent');
+      vi.spyOn(transfers, 'packagePlan').mockReturnValue([
+        { id: 'one@1.0.0', integrity: 'mock', path: '/one' },
+      ]);
+      let resume!: () => void;
+      const pause = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      let started!: () => void;
+      const arrived = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      vi.spyOn(transfers, 'fetchPackages').mockImplementation(
+        async (_plan, _stop, check, contact) => {
+          check();
+          contact();
+          started();
+          await pause;
+          check();
+          return [];
+        },
+      );
+      const cancel = new AbortController();
+      const review = await service.packages?.('pnpm test', signal);
+      const pending = review?.confirm(cancel.signal, admit);
+      await arrived;
+      if (action === 'cancel') cancel.abort();
+      else service.close();
+      expect(service.activity()[0]?.title).toContain('Cancelling');
+      expect(service.activity()[0]?.details[0]).toContain('registry.npmjs.org - 1');
+      await expect(service.packages?.('pnpm test', signal)).rejects.toThrow('still settling');
+      resume();
+      expect(await pending).toContain('may have received');
+      expect(service.prepared()).toBeUndefined();
+    },
+  );
+  it('expires review and prepared bytes independently and records a discard', async () => {
+    await grant();
+    vi.spyOn(transfers, 'packagePolicy').mockReturnValue('absent');
+    vi.spyOn(transfers, 'packagePlan').mockReturnValue([
+      { id: 'one@1.0.0', integrity: 'mock', path: '/one' },
+    ]);
+    const fetch = vi
+      .spyOn(transfers, 'fetchPackages')
+      .mockResolvedValue([{ path: '/one', base64: 'aGk=' }]);
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(5);
+    const stale = await service.packages?.('pnpm test', signal);
+    clock.mockReturnValue(300006);
+    await stale?.confirm(signal, admit);
+    expect(fetch).not.toHaveBeenCalled();
+    const ready = await service.packages?.('pnpm test', signal);
+    await ready?.confirm(signal, admit);
+    service.dropPackages();
+    expect(service.activity()[0]?.title).toContain('discarded');
+    const again = await service.packages?.('pnpm test', signal);
+    await again?.confirm(signal, admit);
+    const cmd = await settings().prepareCommand?.('pnpm', ['test'], {}, {});
+    clock.mockReturnValue(600007);
+    await expect(cmd?.dispatch(signal, { kind: 'require' })).rejects.toThrow();
+    expect(execute).not.toHaveBeenCalled();
+    expect(service.activity().some((e) => e.title.includes('consumed'))).toBe(true);
   });
   it('burns one batch before the first launch await and refuses drift', async () => {
     await grant();

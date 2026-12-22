@@ -33,6 +33,8 @@ export interface OfflineOptions {
   readonly extraInstructions?: () => readonly string[];
   readonly interactive: boolean;
   readonly preparePackages?: boolean;
+  /** Shared only by successive hosts for one chat and workspace. */
+  readonly observation?: object | undefined;
 }
 export interface OfflineReceipt {
   readonly exitCode: number;
@@ -43,13 +45,16 @@ export interface OfflineReceipt {
   readonly cleanupMs: number;
 }
 
+// Refreshing tools or changing models cannot clear an unresolved command.
+// Keep the stop and the fact of enrollment, never packages or file proposals.
+const uncertain = new WeakSet<object>();
+const selected = new WeakSet<object>();
 export function offlineProfile(options: OfflineOptions) {
   const root = resolve(options.workspace);
   const home = resolve(options.home);
   const record = projectRecord(home, root);
-  let uncertain = false;
+  const observation = options.observation ?? {};
   let closed = false;
-  let selected = false;
   const owner = new AbortController();
   const queue = new Map<string, OfflineReview>();
   let serial = 0;
@@ -65,14 +70,19 @@ export function offlineProfile(options: OfflineOptions) {
       }
     | undefined;
   let expiration: NodeJS.Timeout | undefined;
-  let pendingTransfer = false;
+  let pendingTransfer: (() => (typeof events)[number]) | undefined;
   const events: { id: number; title: string; details: string[] }[] = [];
   let eventId = 0;
   function recordEvent(title: string, ...details: string[]) {
     events.unshift({ id: ++eventId, title, details });
     if (events.length > 32) events.pop();
   }
-  function forget() {
+  function forget(reason?: string) {
+    if (reason && batch)
+      recordEvent(
+        reason + ' - ' + batch.command,
+        'No unused packages retained. Earlier registry requests cannot be reversed.',
+      );
     clearTimeout(expiration);
     batch = undefined;
   }
@@ -88,7 +98,7 @@ export function offlineProfile(options: OfflineOptions) {
     ),
   });
   function state(): OfflineState {
-    if (uncertain) {
+    if (uncertain.has(observation)) {
       try {
         if (record.read()?.enabled === false) return 'withdrawn';
       } catch {
@@ -99,8 +109,8 @@ export function offlineProfile(options: OfflineOptions) {
     if (closed) return 'unavailable';
     try {
       const value = record.read();
-      if (!value) return selected ? 'unavailable' : 'off';
-      selected = true;
+      if (!value) return selected.has(observation) ? 'unavailable' : 'off';
+      selected.add(observation);
       if (!value.enabled) return 'withdrawn';
       return value.version === 2 && value.root === room(root) ? 'selected' : 'unavailable';
     } catch {
@@ -112,7 +122,7 @@ export function offlineProfile(options: OfflineOptions) {
     const engine = localEngine(home, root);
     if (
       closed ||
-      uncertain ||
+      uncertain.has(observation) ||
       !value?.enabled ||
       value.version !== 2 ||
       !engine ||
@@ -132,8 +142,11 @@ export function offlineProfile(options: OfflineOptions) {
   ): Promise<OfflineReview> {
     if (!options.preparePackages || !options.interactive || !offlineCommand(command.split(' ')))
       throw new OfflineSetupError('Enter a supported offline command, for example pnpm test.');
-    if (batch || pendingTransfer)
-      throw new OfflineSetupError('Use or discard the current package batch first.');
+    if (pendingTransfer)
+      throw new OfflineSetupError(
+        'A transfer is still settling. Check /activity before starting another batch.',
+      );
+    if (batch) throw new OfflineSetupError('Use or discard the current package batch first.');
     const { value, engine } = current();
     let policy: string;
     try {
@@ -171,15 +184,26 @@ export function offlineProfile(options: OfflineOptions) {
       confirm: async (cancel, admit) => {
         if (used || pendingTransfer || batch) throw refused();
         used = true;
-        pendingTransfer = true;
         let contacted = 0;
         const stop = AbortSignal.any([cancel, owner.signal]);
+        const transferId = ++eventId;
+        pendingTransfer = () => ({
+          id: transferId,
+          title: (stop.aborted ? 'Cancelling download for ' : 'Preparing packages for ') + command,
+          details: [
+            'Requests attempted to registry.npmjs.org - ' +
+              String(contacted) +
+              '. No packages ready yet.',
+          ],
+        });
         const recheck = () => {
           stop.throwIfAborted();
           admit();
           check(value);
           if (performance.now() >= expires || packagePolicy() !== policy) throw refused();
           original.verify();
+          stop.throwIfAborted();
+          if (performance.now() >= expires) throw refused();
         };
         try {
           recheck();
@@ -221,7 +245,7 @@ export function offlineProfile(options: OfflineOptions) {
               ? 'Download cancelled. No package requests sent.'
               : 'Download could not start. Check network, project access and review expiry. Nothing installed.';
         } finally {
-          pendingTransfer = false;
+          pendingTransfer = undefined;
         }
       },
     };
@@ -229,7 +253,7 @@ export function offlineProfile(options: OfflineOptions) {
   async function review(withdraw: boolean, signal: AbortSignal): Promise<OfflineReview> {
     const seen = record.read();
     if (closed) throw refused();
-    if (uncertain && !withdraw)
+    if (uncertain.has(observation) && !withdraw)
       throw new OfflineSetupError(
         'Check your local engine for jobs labeled dev.relavium.temporary-job. Start a new chat after confirming cleanup.',
       );
@@ -244,7 +268,7 @@ export function offlineProfile(options: OfflineOptions) {
           admit();
           record.save(seen, { ...seen, enabled: false });
           queue.clear();
-          forget();
+          forget('Project access withdrawn');
           return Promise.resolve(
             'Access withdrawn. Selected commands stop until you review access again.',
           );
@@ -291,7 +315,7 @@ export function offlineProfile(options: OfflineOptions) {
       confirm: async (cancel, admit) => {
         if (
           closed ||
-          uncertain ||
+          uncertain.has(observation) ||
           image !==
             (await toolsImage(
               engine.socketPath,
@@ -309,8 +333,8 @@ export function offlineProfile(options: OfflineOptions) {
           image,
           names: original.names,
         });
-        selected = true;
-        forget();
+        selected.add(observation);
+        forget('Project access updated');
         return 'Offline access saved for this project. Select Protected or Isolated for new chats. Workflows may also require isolation.';
       },
     };
@@ -333,7 +357,7 @@ export function offlineProfile(options: OfflineOptions) {
       const { value, engine } = current();
       if (binding(argv) !== revision) throw refused();
       const supplied = batch?.command === argv.join(' ') ? batch : undefined;
-      if (supplied) forget();
+      if (supplied) forget('Package batch consumed');
       const verifyBatch = () => {
         if (
           supplied &&
@@ -419,9 +443,9 @@ export function offlineProfile(options: OfflineOptions) {
       };
     } catch (error) {
       if (error instanceof OfflineUncertain) {
-        uncertain = true;
+        uncertain.add(observation);
         recordEvent(
-          'Offline job needs attention',
+          argv.join(' ') + ' - offline job needs attention',
           error.exit === undefined
             ? error.stage === 'install-failed'
               ? 'Private install failed. Command not started.'
@@ -434,10 +458,13 @@ export function offlineProfile(options: OfflineOptions) {
             : 'Check local engine cleanup before retrying.',
         );
       } else if (error instanceof OfflineInstallFailed)
-        recordEvent('Private install failed', 'Environment removed. Command not started.');
+        recordEvent(
+          argv.join(' ') + ' - private install failed',
+          'Environment removed. Command not started.',
+        );
       else
         recordEvent(
-          'Offline command stopped',
+          argv.join(' ') + ' - offline command stopped',
           'Check offline access, input changes and dependencies.',
         );
       throw error;
@@ -450,10 +477,11 @@ export function offlineProfile(options: OfflineOptions) {
     review,
     run,
     binding,
-    activity: () => events.slice(),
+    activity: () =>
+      pendingTransfer ? [pendingTransfer(), ...events.slice(0, 31)] : events.slice(),
     packages: options.preparePackages && options.interactive ? packages : undefined,
     prepared: () => batch?.command,
-    dropPackages: forget,
+    dropPackages: () => forget('Prepared packages discarded'),
     discard: () => {
       const keys = [...queue.keys()];
       if (!keys.length) throw refused();
