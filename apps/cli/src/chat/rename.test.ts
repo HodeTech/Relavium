@@ -41,6 +41,7 @@ it.each(['accept', 'deny', 'abort', 'stale', 'unsafe', 'back', 600, 2048] as con
         signal: controller.signal,
         titles: {
           begin: () => undefined,
+          input: () => {},
           interrupt: () => {},
           manualSave: () => {},
           review: () => ({

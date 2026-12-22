@@ -37,6 +37,26 @@ function add(state: QueueState, text: string): QueueState {
 }
 
 describe('type-ahead ownership', () => {
+  it.each([true, false])('restores one paused draft without later arrivals (busy %s)', (busy) => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const show = vi.fn();
+    const restore = budgetRestorerFor(store, {
+      text: 'held',
+      files: [],
+      noteEligible: true,
+      reviewerBulk: false,
+      busy: () => busy,
+      restore: show,
+      clearUnchanged: vi.fn(),
+    });
+    const finish = restore.reserve?.();
+    expect(store.getSnapshot().queue.items).toEqual([]);
+    finish?.(false);
+    restore();
+    expect(show).toHaveBeenCalledTimes(busy ? 0 : 1);
+    expect(store.getSnapshot().queue.items.map((item) => item.text)).toEqual(busy ? ['held'] : []);
+  });
+
   it('reserves the earlier draft and its command attachment until the live budget decision', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const command = {
@@ -482,6 +502,7 @@ describe('type-ahead ownership', () => {
         'Inspect @alpha\n\n@alpha is also an ordinary mention\n\nCompare @beta',
       );
       expect(display).not.toContain('check result');
+      expect(admit?.intentText).toBe('Inspect\n\n@alpha is also an ordinary mention\n\nCompare');
       expect(source?.fileTouches).toEqual(['/work/alpha', '/work/beta']);
       expect(admit?.noteSources).toEqual([
         { text: 'Inspect @alpha', fileMarkers: ['@alpha'] },

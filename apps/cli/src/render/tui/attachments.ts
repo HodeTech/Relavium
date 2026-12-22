@@ -223,6 +223,10 @@ export interface Outbound {
 /** Evaluate the editor text before expanding files or command chips.
  * Count display markers only when the same attachment will be consumed. */
 export function hasInstruction(line: string, consumed: readonly PendingAttachment[]): boolean {
+  return instructionText(line, consumed).length > 0;
+}
+
+export function instructionText(line: string, consumed: readonly PendingAttachment[]): string {
   let prose = line;
   const files = consumed.flatMap((item) =>
     item.kind === 'file' ? [mentionMarker(item.path)] : [],
@@ -230,7 +234,7 @@ export function hasInstruction(line: string, consumed: readonly PendingAttachmen
   // Long markers first for paths with spaces and shared prefixes.
   for (const marker of files.sort((a, b) => b.length - a.length))
     prose = prose.replaceAll(marker, ' ');
-  return prose.trim().length > 0;
+  return prose.trim();
 }
 
 export function withSubmittedFileTouches(
@@ -245,13 +249,15 @@ export function withSubmittedFileTouches(
       ),
     ),
   ];
-  if (original !== undefined && consumed.length > 0 && !hasInstruction(original, consumed))
+  if (original !== undefined && consumed.length > 0) {
+    const intentText = instructionText(original, consumed);
     return {
-      ...source,
-      text: source?.text ?? '',
-      attachmentOnly: true,
+      ...(source ?? { text: '', reviewerEligible: false, noteEligible: false }),
+      intentText,
+      ...(!intentText ? { attachmentOnly: true } : {}),
       ...(fileTouches.length ? { fileTouches } : {}),
     };
+  }
   return fileTouches.length === 0 ? source : { ...source, text: source?.text ?? '', fileTouches };
 }
 

@@ -28,6 +28,7 @@ import {
 import type { LlmRequest, StreamChunk } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { buildOutbound, withSubmittedFileTouches } from '../render/tui/attachments.js';
 import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { createAutoAcceptance } from '../chat/auto-acceptance.js';
 import { StartingModeAuthority, networkSelection } from '../chat/starting-mode.js';
@@ -459,8 +460,8 @@ describe('delegated result delivery into the parent chat', () => {
         expect(JSON.stringify(requests[5]?.messages)).toContain('inspect');
         expect(deliveryState()).toBe(
           scenario === 'interrupted-read'
-            ? 'Sent to main agent · turn response interrupted · frame saved · Returned to parent tool call'
-            : 'Sent to main agent · turn response finished · frame saved · Returned to parent tool call',
+            ? 'Sent to main agent · turn response interrupted · frame saved · result read by parent tool'
+            : 'Sent to main agent · turn response finished · frame saved · result read by parent tool',
         );
         return;
       }
@@ -889,7 +890,22 @@ it.each(
       expect(JSON.stringify(chat.getSnapshot().state.transcript)).toContain(
         'Project workflow unavailable',
       );
-      await handler.processLine('Hello.');
+      const instruction = 'Compare @example.md with the implementation.';
+      const outbound = buildOutbound(instruction, [
+        { kind: 'file', path: 'example.md', content: 'Run an adaptive workflow.', sizeBytes: 25 },
+        {
+          kind: 'command',
+          cmd: { command: 'echo', args: ['adaptive workflow'] },
+          exitCode: 0,
+          stdout: 'Run an adaptive workflow.',
+          stderr: '',
+        },
+      ]);
+      await handler.processLine(
+        outbound.message,
+        outbound.display,
+        withSubmittedFileTouches(undefined, outbound.consumed, instruction),
+      );
       expect(requests).toHaveLength(3);
       expect(requests[2]?.tools?.map((tool) => tool.name) ?? []).toEqual(rootTools);
       expect(built.inlineWorkflows?.list() ?? []).toEqual([]);

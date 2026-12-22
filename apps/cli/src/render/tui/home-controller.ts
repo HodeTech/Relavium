@@ -1772,11 +1772,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     literalEvidenceIneligible = true;
   };
   let reviewerBulkInput = false;
+  let textRevision = 0;
   const noteMarkers = new NoteDraftMarkers();
   const set = (patch: Partial<HomeControllerState>): void => {
     const noticeRevision = state.noticeRevision + ('notice' in patch ? 1 : 0);
     const before = state;
     state = { ...state, ...patch, noticeRevision };
+    if (before.input.text !== state.input.text) textRevision++;
     if ((before.shellBusy || before.submitBusy) && !state.shellBusy && !state.submitBusy)
       before.session?.store.clearBusyHint();
     // Leaving startup retires the loading frame's question even when
@@ -5822,6 +5824,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       keepBudgetDraft(active)
     )
       return;
+    let restoredRevision: number | undefined;
     const before = {
       editor: state.input,
       files: state.attachments,
@@ -5841,13 +5844,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         overlayOwnsKeyboard(overlayFlags()),
       restore: () => {
         set({ input: before.editor, attachments: before.files });
+        restoredRevision = textRevision;
         noteEvidenceIneligible = before.note;
         literalEvidenceIneligible = before.literal;
         reviewerBulkInput = before.bulk;
         promptRestored();
       },
       clearUnchanged: () => {
-        if (state.input !== before.editor || state.attachments !== before.files) return;
+        if (textRevision !== restoredRevision || state.attachments !== before.files) return;
         set({ input: emptyEditor(), attachments: isSlashCommandLine(trimmed) ? before.files : [] });
       },
     });

@@ -1857,7 +1857,9 @@ async function chatResumeCommandBody(
     if (ownership === undefined) closeQuietly(deps.io, 'session store', () => opened.close());
     return EXIT_CODES.success;
   }
+  const launched = deps;
   const prepare = async (selectedSessionId: string, host?: SessionHostOwner) => {
+    let deps = launched;
     const assertResumeAdmitting = (): void => {
       host?.work.assertAdmitting();
       ownership?.surface.work.assertAdmitting();
@@ -1898,7 +1900,7 @@ async function chatResumeCommandBody(
           !loaded.session.agentSnapshot ||
           !sameSelectedChat(bookmark, loaded.session, opened.db))
       ) {
-        bookmark.notice = 'Saved chat changed or cannot be restored. Choose again.';
+        bookmark.notice ??= 'Saved chat changed or cannot be restored. Choose again.';
         return undefined;
       }
       if (loaded === undefined) {
@@ -2034,7 +2036,7 @@ async function chatResumeCommandBody(
       if (pick) {
         const current = opened.store.loadSession(selectedSessionId);
         if (!current?.agentSnapshot || !sameSelectedChat(bookmark, current, opened.db)) {
-          bookmark.notice = 'Saved chat changed. Choose again.';
+          bookmark.notice ??= 'Saved chat changed. Choose again.';
           return undefined;
         }
       }
@@ -2284,6 +2286,7 @@ async function chatResumeCommandBody(
     // A resumed session already landed at idle inside `AgentSession.resume`; calling start() would throw and
     // re-emitting `session:started` would double a lifecycle event. Disclose only once the driver is active.
     return {
+      deps,
       wiring: {
         authoringServices: { providers, mcpSecretResolver },
         startingModes,
@@ -2389,7 +2392,7 @@ async function chatResumeCommandBody(
   return await runReplLoop(
     prepared.wiring,
     {
-      ...deps,
+      ...prepared.deps,
       effectAttention,
       ...(ownership === undefined ? {} : { chatLifetime: ownership }),
     },
@@ -3401,7 +3404,7 @@ export function createChatLineHandler(
           },
         })
       : undefined;
-  if (titles) store.bindTitleInput?.(titles.interrupt);
+  if (titles) store.bindTitleInput?.(titles.input);
   interface AutomaticDelivery {
     readonly frames: ReturnType<WorkerInbox['take']>['frames'];
     saved: boolean;
@@ -4551,12 +4554,12 @@ export function createChatLineHandler(
     // `ask` alone is not enough: a standing "always" grant (a tool id, an exact command argv or the verify kind)
     // was made before the worker's text existed, so this turn ignores it and offers no session answer.
     const modeForDelivery = store.getSnapshot().mode;
+    // Attachment frames, filenames and command output are context only.
+    // Routing never confers literal authoring or execution authority.
+    const intentText = admit?.intentText ?? source?.intentText ?? display?.trim() ?? line;
     const selection =
       projects && !skillName && !reportTurn && !attempt
-        ? projects.consume(
-            source?.text.trim() || display?.trim() || line,
-            isLiteralAuthoringSource(line, display, source, admit),
-          )
+        ? projects.consume(intentText, isLiteralAuthoringSource(line, display, source, admit))
         : undefined;
     const follow = selection?.kind === 'follow' ? selection : undefined;
     if (selection && (!follow || !follow.context.current() || modeForDelivery === 'plan')) {
@@ -4568,7 +4571,7 @@ export function createChatLineHandler(
     const projectIntent = follow
       ? 'review'
       : interactive && !skillName && !reportTurn && !attempt
-        ? adaptiveIntent(line)
+        ? adaptiveIntent(intentText)
         : undefined;
     const deliveryGuard = kind === 'delegated' || reportTurn !== undefined || !!projectIntent;
     const deliveryMode: ChatMode =
@@ -5312,13 +5315,13 @@ export function createChatLineHandler(
       });
     }
     if (
+      authoring !== undefined &&
+      isLiteralAuthoringSource(line, display, source, admit) &&
       !(
         interactive &&
         (adaptiveIntent(line) ||
           /^(?:follow up|devam|new reviewer|yeni incelemeci)\s*:/iu.test(line))
       ) &&
-      authoring !== undefined &&
-      isLiteralAuthoringSource(line, display, source, admit) &&
       (await handleLiteralAuthoring(authoring, source?.text ?? raw, line))
     )
       return;

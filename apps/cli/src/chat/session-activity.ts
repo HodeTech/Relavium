@@ -79,7 +79,7 @@ export function deliveryLabel(update: WorkerDeliveryUpdate): string {
       : update.state === 'sent' || update.frame
         ? ['frame ' + (update.frame ?? 'unknown')]
         : []),
-    ...(update.toolRead && update.state !== 'returned' ? [phrases.returned] : []),
+    ...(update.toolRead && update.state !== 'returned' ? ['result read by parent tool'] : []),
   ].join(' · ');
 }
 
@@ -234,9 +234,17 @@ function sanitizedValue(value: unknown): unknown {
 }
 
 function sanitizedObject(value: object): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(value).map(([key, child]) => [label(key), sanitizedValue(child)]),
-  );
+  // Different source keys can have the same display label after redaction.
+  // Preserve every value without placing the original key in the journal.
+  const entries = new Map<string, unknown>();
+  let suffix = 1;
+  for (const [key, child] of Object.entries(value)) {
+    const base = label(key);
+    let display = base;
+    while (entries.has(display)) display = base + ' (' + String(++suffix) + ')';
+    entries.set(display, sanitizedValue(child));
+  }
+  return Object.fromEntries(entries);
 }
 
 /** The durable form of a worker row: the same summary the sheet draws, with credentials removed at rest. */

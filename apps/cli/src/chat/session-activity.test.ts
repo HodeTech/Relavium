@@ -161,6 +161,18 @@ describe('the session activity journal', () => {
     expect(JSON.stringify(restored.inline[0]?.outputs)).toContain('[REDACTED]');
   });
 
+  it('keeps distinct outputs even when two keys have the same redacted label', () => {
+    const secret = 'sk-ant-api03-' + 'a'.repeat(40);
+    recordInlineActivity(client.db, 's1', {
+      ...run,
+      outputs: { review: { '[REDACTED]': 1, '[REDACTED] (2)': 2, [secret]: 3 } },
+    });
+    expect(loadSessionActivity(client.db, 's1').inline[0]?.outputs).toEqual({
+      review: { '[REDACTED]': 1, '[REDACTED] (2)': 2, '[REDACTED] (3)': 3 },
+    });
+    expect(listSessionActivity(client.db, 's1')[0]?.payloadJson).not.toContain(secret);
+  });
+
   it('drops an oversized inline output with an explicit history note', () => {
     const huge: InlineWorkflowSnapshot = {
       ...run,
@@ -259,7 +271,7 @@ it('retains a dropped delivery and a later complete tool read independently', ()
   journal.delivery(loss);
   journal.delivery({ ...loss, toolRead: true });
   journal.delivery(update);
-  expect(evidence()?.delivery).toBe('Delivery dropped · Returned to parent tool call');
+  expect(evidence()?.delivery).toBe('Delivery dropped · result read by parent tool');
 });
 
 it('applies only current owner, current revision evidence and does not resurrect a former delivery', () => {

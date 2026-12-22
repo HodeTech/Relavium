@@ -1552,6 +1552,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     props.terminalRows < 1
       ? undefined
       : chatFrameRows(props.terminalRows));
+  // promptWindow floors maxRows to three to fit its two clipping indicators.
   const draftRows = useMemo(
     () =>
       editorRows === undefined
@@ -2669,10 +2670,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     literalEvidenceIneligible.current = true;
   };
   const reviewerBulkInput = useRef(false);
+  const textRevision = useRef(0);
   const [noteMarkers] = useState(() => new NoteDraftMarkers());
   const applyEditor = (next: (current: EditorState) => EditorState): void => {
     const previous = editorRef.current;
     const value = next(previous);
+    if (previous.text !== value.text) textRevision.current++;
     editorRef.current = value;
     if (!noteMarkers.edit(previous, value)) invalidateNoteInput();
     if (value.text === '') {
@@ -3537,6 +3540,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // the literal editor only, never the framed message or stale evidence.
   const budgetRestorer = (line: string) => {
     const editor = editorRef.current;
+    let restoredRevision: number | undefined;
     const files = attachmentsRef.current;
     const flags = {
       note: noteEvidenceIneligible.current,
@@ -3554,6 +3558,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         overlayOwnsKeyboard(liveOverlays()),
       restore: () => {
         applyEditor(() => editor);
+        restoredRevision = textRevision.current;
         applyAttachments(files);
         noteEvidenceIneligible.current = flags.note;
         literalEvidenceIneligible.current = flags.literal;
@@ -3561,7 +3566,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         discard.restored();
       },
       clearUnchanged: () => {
-        if (editorRef.current !== editor || attachmentsRef.current !== files) return;
+        if (textRevision.current !== restoredRevision || attachmentsRef.current !== files) return;
         if (!isSlashCommandLine(line.trim())) applyAttachments([]);
         applyEditor(() => emptyEditor());
       },

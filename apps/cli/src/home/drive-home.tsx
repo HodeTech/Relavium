@@ -2629,7 +2629,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         if (loaded.session.context.workingDir !== fsPolicyWorkspace(fsPolicy))
           return { notice: RESUME_ANOTHER_DIRECTORY };
         if (resumeMemory.confirmed && !sameSelectedChat(resumeMemory, loaded.session, opened.db))
-          return { notice: 'Saved chat changed. Choose again in /resume.' };
+          return { notice: resumeMemory.notice ?? 'Saved chat changed. Choose again in /resume.' };
         // The restore is the `/resume` popup's second step (MVP-11 unit 6): inside the one frame the controller holds from the picker to here
         // (`resumeFrame`), or a frame of its own when it is asked directly. Its wait and its retry question are drawn there, `Esc` cancels it.
         const flow = resumeFlow ?? resumePopup(promptFlow, 'home');
@@ -2656,7 +2656,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           if (resumeMemory.confirmed) {
             const current = opened.store.loadSession(sessionId);
             if (!current?.agentSnapshot || !sameSelectedChat(resumeMemory, current, opened.db))
-              return { notice: 'Saved chat changed. Choose again in /resume.' };
+              return {
+                notice: resumeMemory.notice ?? 'Saved chat changed. Choose again in /resume.',
+              };
           }
           const built = await restoreChat(sessionId, undefined, transcript, true, loaded, signal);
           if (signal.aborted) {

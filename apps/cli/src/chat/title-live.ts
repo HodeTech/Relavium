@@ -44,12 +44,12 @@ export function liveTitles(options: Options) {
   const recent: string[] = [];
   let epoch = 0;
   let automatic = !!options.generation;
-  let active: AbortController | undefined;
+  let active: { controller: AbortController; purpose: ChatTitlePurpose } | undefined;
   const available = () =>
     !operator.unsupported && !!workOwner && !!titleBilling && !workOwner.signal.aborted;
   function interrupt() {
     epoch++;
-    active?.abort();
+    active?.controller.abort();
   }
   workOwner?.signal.addEventListener(
     'abort',
@@ -134,14 +134,14 @@ export function liveTitles(options: Options) {
       spent = true;
       const until = performance.now() + CHAT_TITLE_DEADLINE_MS;
       const controller = new AbortController();
-      active = controller;
+      active = { controller, purpose };
       const stop = () => controller.abort();
       const combined = AbortSignal.any([signal, controller.signal, workOwner.signal]);
       const timer = setTimeout(stop, CHAT_TITLE_DEADLINE_MS);
       const eligible = () =>
         !combined.aborted &&
         performance.now() < until &&
-        active === controller &&
+        active?.controller === controller &&
         live() &&
         options.idle(purpose);
       const stillCurrent = () => {
@@ -161,7 +161,7 @@ export function liveTitles(options: Options) {
       const release = () => {
         clearTimeout(timer);
         clearInterval(watch);
-        if (active === controller) active = undefined;
+        if (active?.controller === controller) active = undefined;
       };
       const attempt = async () => {
         try {
@@ -316,6 +316,11 @@ export function liveTitles(options: Options) {
   }
   return {
     begin,
+    // The waiting editor owns suggestion cancellation (Esc or Ctrl+C).
+    // Incidental keys interrupt only the automatic, idle opportunity.
+    input: () => {
+      if (active?.purpose !== 'suggestion') interrupt();
+    },
     interrupt,
     review,
     manualSave: () => {

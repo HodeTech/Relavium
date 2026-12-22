@@ -186,6 +186,30 @@ function createTitleAccount(
   const port = writer.turnPort(() => 0);
   const { beginUsageInvocation, claimUsage, usageDisposition } = port;
   if (!beginUsageInvocation || !claimUsage || !usageDisposition) return refuse();
+  // A shutdown and ordinary settlement may race. Join one acknowledged close.
+  let closing: Promise<void> | undefined;
+  async function close(): Promise<void> {
+    try {
+      await writer.join();
+      if ((writer.durabilityBroken && !skipped) || broken) return fail();
+      if (settled) await settled;
+      if (
+        (!skipped || !prepared) &&
+        (await channel.send({ kind: 'close', unsent: !handoff })).kind !== 'ack'
+      )
+        return fail();
+    } catch {
+      if (!skipped || broken) fail();
+    } finally {
+      closed = true;
+      if (active.get(attemptId) === owner) active.delete(attemptId);
+      try {
+        await channel.join();
+      } catch {
+        if (prepared && !skipped) fail();
+      }
+    }
+  }
   const owner = {
     sessionId,
     connection: claim.connection,
@@ -252,28 +276,9 @@ function createTitleAccount(
     get skipped() {
       return skipped && !broken;
     },
-    async close() {
-      if (closed) return;
-      try {
-        await writer.join();
-        if ((writer.durabilityBroken && !skipped) || broken) return fail();
-        if (settled) await settled;
-        if (
-          (!skipped || !prepared) &&
-          (await channel.send({ kind: 'close', unsent: !handoff })).kind !== 'ack'
-        )
-          return fail();
-      } catch {
-        if (!skipped || broken) fail();
-      } finally {
-        closed = true;
-        if (active.get(attemptId) === owner) active.delete(attemptId);
-        try {
-          await channel.join();
-        } catch {
-          if (prepared && !skipped) fail();
-        }
-      }
+    close(): Promise<void> {
+      closing ??= close();
+      return closing;
     },
   };
   return owner;

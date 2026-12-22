@@ -239,6 +239,13 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
     const ui = plan.run(back.signal);
     try {
       await started;
+      titles.input();
+      expect(
+        await Promise.race([
+          ui,
+          new Promise<string>((resolve) => setImmediate(() => resolve('pending'))),
+        ]),
+      ).toBe('pending');
       back.abort();
       const outcome = await Promise.race([
         ui,
@@ -497,7 +504,9 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
           expect(failures).toBe(0);
           expect(owner.finish({ kind: 'unsent' }, now + 3300).status).toBe('released');
           await joined;
-          await owner.close();
+          const closing = owner.close();
+          expect(owner.close()).toBe(closing);
+          await closing;
           expect(h.totals().coverage.pendingInvocations).toBe(0);
           expect(failures).toBe(0);
           return;

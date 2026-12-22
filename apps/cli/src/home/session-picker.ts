@@ -87,6 +87,9 @@ export function sameSelectedChat(
   try {
     name = db && createChatNameStore(db).read(session.id, session.context.workingDir);
   } catch {
+    // A damaged name cannot verify the selected revision. Keep refusing
+    // activation, but don't ask the person to repeat the same selection.
+    memory.notice = 'Cannot verify the saved chat name. Check history.';
     return false;
   }
   return (

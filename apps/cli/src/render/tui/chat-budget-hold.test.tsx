@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { queueDraft } from './queue-host.js';
 import { removeQueuedHead } from './type-ahead-queue.js';
 import { fakeCost } from '../../popups/report.test-support.js';
 import type { ChatBudget } from '../../popups/report-port.js';
@@ -103,6 +104,70 @@ for (const renderer of ['inline', 'alt'] as const) {
           await m.until(() => delivered.length > 0, 5000);
           expect(delivered).toEqual(['hold me!']);
         } finally {
+          m.unmount();
+        }
+      },
+    );
+    it.each([
+      ['home-chat', 'cursor'],
+      ['standalone-chat', 'cursor'],
+      ['home-chat', 'retype'],
+      ['standalone-chat', 'retype'],
+    ] as const)(
+      'clears only the original accepted full-queue draft on %s after %s',
+      async (surface, edit) => {
+        const reports = {
+          ...reportsPortFor(surface, 'cost'),
+          cost: { ...fakeCost().port, checkBudget: () => off },
+        };
+        let finish = () => {};
+        const wait = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        const delivered: string[] = [];
+        const submit: import('./home-controller.js').HomeChatSession['processLine'] = async (
+          line,
+          _display,
+          _source,
+          _queue,
+          pause,
+        ) => {
+          if (line === 'h') return;
+          delivered.push(line);
+          await wait;
+          pause?.admitted?.();
+        };
+        const m =
+          surface === 'home-chat'
+            ? await mountHostedChat(variant, {
+                reports,
+                hosted: { session: { processLine: submit } },
+              })
+            : mountStandaloneChat(variant, { reports, standalone: { onSubmit: submit } });
+        try {
+          await m.settle();
+          for (let i = 0; i < 8; i++)
+            expect(queueDraft(m.store, 'queued ' + String(i), [], true)).toBe(true);
+          await m.typeLine('send once');
+          expect(
+            await m.until(() => delivered.length > 0 && m.text().includes('send once'), 5000),
+          ).toBe(true);
+          if (edit === 'cursor') m.key('\x1b[D');
+          else {
+            m.key('\x7f');
+            await m.settle();
+            m.key('e');
+          }
+          await m.settle();
+          finish();
+          await m.settle();
+          m.key('!');
+          await m.settle();
+          if (edit === 'cursor') expect(m.text()).not.toContain('send onc');
+          else expect(m.text()).toContain('send once!');
+          expect(delivered).toEqual(['send once']);
+        } finally {
+          finish();
           m.unmount();
         }
       },
