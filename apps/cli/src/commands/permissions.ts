@@ -204,19 +204,17 @@ function revokeAll(deps: PermissionsDeps): ExitCode {
   }
   if (deps.global.json) {
     writeRecords(deps, [{ action: 'revoke-all', removed: removed.removed }]);
-  } else {
-    if (describeScope(deps)) {
-      const file = removed.removed
-        ? 'Removed legacy commands for every project.'
-        : 'No legacy command file to remove for any project.';
-      const result = {
-        removed: 'Removed the verification key.',
-        absent: 'No verification key was present.',
-        kept: 'Could not confirm deletion of the verification key. Check the OS keychain.',
-      };
-      write(deps, file + ' ' + result[removed.key] + ' ' + legacyScope + '\n');
-    } else write(deps, revokeAllText(removed.removed, removed.key));
-  }
+  } else if (describeScope(deps)) {
+    const file = removed.removed
+      ? 'Removed legacy commands for every project.'
+      : 'No legacy command file to remove for any project.';
+    const result = {
+      removed: 'Removed the verification key.',
+      absent: 'No verification key was present.',
+      kept: 'Could not confirm deletion of the verification key. Check the OS keychain.',
+    };
+    write(deps, file + ' ' + result[removed.key] + ' ' + legacyScope + '\n');
+  } else write(deps, revokeAllText(removed.removed, removed.key));
   return EXIT_CODES.success;
 }
 

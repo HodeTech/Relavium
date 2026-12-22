@@ -89,8 +89,13 @@ export class AdaptiveEvidence {
       signal: Signal,
       read: (signal: Signal) => Promise<T>,
       complete: (result: T) => boolean,
-      empty?: (result: T) => boolean,
-      visit?: (value: T, listed: ListedKind) => void,
+      {
+        empty,
+        visit,
+      }: {
+        empty?: (result: T) => boolean;
+        visit?: (value: T, listed: ListedKind) => void;
+      } = {},
     ): Promise<T> => {
       const kind = tool === 'read_file' ? 'file' : 'directory';
       const item = this.assignment.inputs.find(
@@ -143,11 +148,13 @@ export class AdaptiveEvidence {
           signal,
           (s) => fs.listDirectory(path, opts, s),
           (value) => !value.incomplete && !value.truncated,
-          (value) => !opts.glob && !value.entries.length,
-          (value, listed) => {
-            for (const entry of value.entries)
-              if (entry.type !== 'symlink')
-                listed(path === '.' ? entry.name : path + '/' + entry.name, entry.type);
+          {
+            empty: (value) => !opts.glob && !value.entries.length,
+            visit: (value, listed) => {
+              for (const entry of value.entries)
+                if (entry.type !== 'symlink')
+                  listed(path === '.' ? entry.name : path + '/' + entry.name, entry.type);
+            },
           },
         ),
       findFiles: (path, opts, signal) =>

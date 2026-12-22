@@ -262,16 +262,16 @@ export function mcpRegistrationCommand(
             ? 'No MCP registrations.'
             : registrations
                 .map((row) => {
+                  const transportDetails = () => {
+                    if (row.transport === 'stdio') return [];
+                    return [
+                      row.attachmentScope ?? 'this project',
+                      'Auto ' +
+                        (row.unattended === 'none' ? 'off' : row.unattended.replaceAll('_', ' ')),
+                    ];
+                  };
                   const details = [
-                    ...(row.transport === 'stdio'
-                      ? []
-                      : [
-                          row.attachmentScope ?? 'this project',
-                          'Auto ' +
-                            (row.unattended === 'none'
-                              ? 'off'
-                              : row.unattended.replaceAll('_', ' ')),
-                        ]),
+                    ...transportDetails(),
                     ...(row.namespace.startsWith('legacy/') ? [row.namespace] : []),
                     ...(row.credential === 'none' ? [] : [row.credential.replaceAll('_', ' ')]),
                     ...(row.lastCheck === 'never' ? [] : ['discovery ' + row.lastCheck]),

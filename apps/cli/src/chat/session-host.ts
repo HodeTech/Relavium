@@ -1,5 +1,4 @@
-import { incident, classified } from '../diagnostics/source.js';
-import { observeTurn, observeMcp } from '../diagnostics/source.js';
+import { incident, classified, observeTurn, observeMcp } from '../diagnostics/source.js';
 import { LiveEvidence } from './live-evidence.js';
 import { ToolChoice } from './tool-choice.js';
 import { EvidenceTools } from './evidence-tools.js';
@@ -99,6 +98,8 @@ import {
   bindingChatCost,
   requiresVerifiedChatPricing,
   type ResolvedChatConfig,
+  type ResolvedNotesConfig,
+  type ResolvedUndoConfig,
 } from '../config/resolve.js';
 import { admitNestedAttempt } from '../engine/parent-budget.js';
 import { sessionAgentPricing } from '../engine/pricing-overlay.js';
@@ -183,7 +184,6 @@ import { sourceLabel } from '../process/source-label.js';
 import type { SessionWorkOwner } from './session-work-owner.js';
 import type { SessionHostOwner } from './session-host-owner.js';
 import { ownSessionNotification } from './session-presentation.js';
-import type { ResolvedNotesConfig, ResolvedUndoConfig } from '../config/resolve.js';
 import { ChatUndo, UNDO_SCOPE, UNDO_TEACHING_NOTICE } from '../undo/session.js';
 import { ChatNotes } from '../notes/port.js';
 import { ChatSkills } from '../skills/session.js';
@@ -1143,16 +1143,16 @@ function buildSessionRuntime(
     let completed:
       | Extract<Parameters<NonNullable<typeof ctx.onToolLiveEvent>>[0], { phase: 'completed' }>
       | undefined;
-    const pending =
-      call.name === 'http_request'
-        ? (pages ?? http)?.pending(ctx.approval)
-        : call.name === 'web_search'
-          ? keyed?.pending(ctx.approval)
-          : network?.pending(call.name, ctx.approval);
+    const requestApproval = () => {
+      if (call.name === 'http_request') return (pages ?? http)?.pending(ctx.approval);
+      if (call.name === 'web_search') return keyed?.pending(ctx.approval);
+      return network?.pending(call.name, ctx.approval);
+    };
+    const pending = requestApproval();
     // A host-owned, credential-free page read has one candidate host for
     // this call only. The registry still enforces HTTPS, strict parsing
     // and the private approval. Authored HTTP keeps the invocation ceiling.
-    const pageHost =
+    const currentPageHost = () =>
       pages &&
       network?.profiles.publicWeb &&
       call.name === 'http_request' &&
@@ -1162,10 +1162,11 @@ function buildSessionRuntime(
       typeof call.args.url === 'string'
         ? extractChatHttpAuthority(call.args.url)?.host
         : undefined;
+    const pageHost = currentPageHost();
     const mediation = delegationDispatch(call, ctx, opts.delegation, sessionId, liveEvidence.work);
     // A range can itself exceed the display limit and receive a new
     // reference. Propagate the same recipient to every such derivative.
-    const recipientOnly =
+    const isRecipientOnly = () =>
       mcpIds.has(call.name) ||
       call.name === 'mcp_call' ||
       (call.name === 'read_file' &&
@@ -1174,6 +1175,7 @@ function buildSessionRuntime(
         'path' in call.args &&
         typeof call.args.path === 'string' &&
         recipientOutputs.has(call.args.path));
+    const recipientOnly = isRecipientOnly();
     const outcome = await (recipientOnly ? recipientRegistry : innerRegistry)
       .dispatch(call, {
         ...ctx,
@@ -1207,26 +1209,30 @@ function buildSessionRuntime(
         },
       })
       .finally(() => pending?.close());
-    const coverage = toolUndoOutcome(outcome.output);
-    const summary =
-      coverage?.state === 'uncovered'
-        ? `Undo: ${undoCoverageText(coverage)} · ${outcome.events.result.outputSummary ?? ''}`
-        : undefined;
-    if (completed !== undefined) {
-      try {
-        ctx.onToolLiveEvent?.(
-          coverage?.state !== 'uncovered'
-            ? completed
-            : {
-                ...completed,
-                undoUncovered: coverage.reason,
-                ...(summary === undefined ? {} : { summary }),
-              },
-        );
-      } catch {
-        // The renderer is advisory, including the undo status it draws.
+    const publishCompletion = () => {
+      const coverage = toolUndoOutcome(outcome.output);
+      const summary =
+        coverage?.state === 'uncovered'
+          ? `Undo: ${undoCoverageText(coverage)} · ${outcome.events.result.outputSummary ?? ''}`
+          : undefined;
+      if (completed !== undefined) {
+        try {
+          ctx.onToolLiveEvent?.(
+            coverage?.state !== 'uncovered'
+              ? completed
+              : {
+                  ...completed,
+                  undoUncovered: coverage.reason,
+                  ...(summary === undefined ? {} : { summary }),
+                },
+          );
+        } catch {
+          // The renderer is advisory, including the undo status it draws.
+        }
       }
-    }
+      return summary;
+    };
+    const summary = publishCompletion();
     for (const notice of skills?.claimToolNotices() ?? []) ownedContextFault?.(notice);
     for (const path of nativeFileTouches(outcome.output)) {
       if (ctx.signal?.aborted === true) break;
@@ -1236,60 +1242,67 @@ function buildSessionRuntime(
           false,
           ctx.signal instanceof AbortSignal ? ctx.signal : undefined,
         );
-        if (result !== undefined && result.limited > 0) {
-          ownedContextFault?.(
-            `${result.limited} workspace context sources did not fit the activation limits.`,
-          );
-        }
-        for (const { kind, path: name } of result?.activated ?? []) {
-          ownedContextFault?.(
-            `${kind} active: ${instructionDisplayPath(name)} · from the next turn · /context`,
-          );
-        }
-        // `auto` does not wait for a nested source that needs approval: it names it, and the chat offers it after the turn.
-        for (const { path: name, queued } of result?.deferred ?? [])
-          ownedContextFault?.(nestedDeferredNotice(name, queued));
-        if (
-          result !== undefined &&
-          result.skipped > 0 &&
-          instructions?.option.mode === 'headless'
-        ) {
-          ownedContextFault?.(
-            `Workspace sources skipped without approval: ${result.skipped} · /context`,
-          );
-        }
+        const announceChanges = () => {
+          if (result !== undefined && result.limited > 0) {
+            ownedContextFault?.(
+              `${result.limited} workspace context sources did not fit the activation limits.`,
+            );
+          }
+          for (const { kind, path: name } of result?.activated ?? []) {
+            ownedContextFault?.(
+              `${kind} active: ${instructionDisplayPath(name)} · from the next turn · /context`,
+            );
+          }
+          // `auto` does not wait for a nested source that needs approval: it names it, and the chat offers it after the turn.
+          for (const { path: name, queued } of result?.deferred ?? [])
+            ownedContextFault?.(nestedDeferredNotice(name, queued));
+          if (
+            result !== undefined &&
+            result.skipped > 0 &&
+            instructions?.option.mode === 'headless'
+          ) {
+            ownedContextFault?.(
+              `Workspace sources skipped without approval: ${result.skipped} · /context`,
+            );
+          }
+        };
+        announceChanges();
       } catch {
         if (!ctx.signal?.aborted) contextFault?.('capture');
       }
     }
-    // An MCP result is addressed to this chat even over local stdio.
-    // Successful dispatch includes a server's returned diagnostic text.
-    // Network profiles additionally distinguish a sent error from a local refusal.
-    if (
-      opts.delegation &&
-      (pending
-        ? outcome.events.result.success ||
-          ('networkReceipt' in pending.context && pending.context.networkReceipt().sent)
-        : recipientOnly)
-    )
-      liveEvidence.grants.restrictToChat(
-        pending && opts.binding.fallback_chain?.length
-          ? call.name === 'http_request' && !pages
+    const protectRecipients = () => {
+      // An MCP result is addressed to this chat even over local stdio.
+      // Successful dispatch includes a server's returned diagnostic text.
+      // Network profiles additionally distinguish a sent error from a local refusal.
+      if (
+        opts.delegation &&
+        (pending
+          ? outcome.events.result.success ||
+            ('networkReceipt' in pending.context && pending.context.networkReceipt().sent)
+          : recipientOnly)
+      ) {
+        const currentRecipients = () => {
+          if (!pending || !opts.binding.fallback_chain?.length) return undefined;
+          return call.name === 'http_request' && !pages
             ? http?.recipientsCurrent
-            : network?.recipients.current
-          : undefined,
-      );
-    mediation?.returned(outcome, () => {
-      if (call.name === 'delegate_task' || call.name === 'invoke_agent')
-        liveEvidence.protectLaunch();
-      else if (
-        call.name === 'delegation_status' &&
-        !mediation?.contributions.length &&
-        !outcome.truncated
-      )
-        liveEvidence.protectLaunch();
-      else liveEvidence.protect(mediation?.contributions);
-    });
+            : network?.recipients.current;
+        };
+        liveEvidence.grants.restrictToChat(currentRecipients());
+      }
+      mediation?.returned(outcome, () => {
+        if (call.name === 'delegate_task' || call.name === 'invoke_agent')
+          liveEvidence.protectLaunch();
+        else if (
+          call.name === 'delegation_status' &&
+          !mediation?.contributions.length &&
+          !outcome.truncated
+        )
+          liveEvidence.protectLaunch();
+        else liveEvidence.protect(mediation?.contributions);
+      });
+    };
+    protectRecipients();
     return summary === undefined
       ? outcome
       : {
@@ -2497,21 +2510,22 @@ type McpConnectInputs = Pick<
  * `connectSignal` was wired on the fresh path and dead on the resumed one — the "wired and still dead" shape,
  * caused by exactly this duplication. A second option added tomorrow would have drifted the same way.
  */
+function mcpSignal(opts: McpConnectInputs): AbortSignalLike | undefined {
+  const owner = opts.workOwner;
+  const ownerSignal = owner?.signal;
+  const callerSignal = opts.mcpConnectSignal;
+  if (!owner || !ownerSignal) return callerSignal;
+  if (!callerSignal || callerSignal === ownerSignal) return ownerSignal;
+  return combineMcpConnectSignals(ownerSignal, callerSignal, owner.cleanupUncertain);
+}
+
 function mcpOptionsFor(
   opts: McpConnectInputs,
   mcpArtifact: string | undefined,
   cwd: string,
   isolated: boolean,
 ): ConnectAgentMcpOptions {
-  const owner = opts.workOwner;
-  const ownerSignal = owner?.signal;
-  const callerSignal = opts.mcpConnectSignal;
-  const connectSignal: AbortSignalLike | undefined =
-    owner === undefined || ownerSignal === undefined
-      ? callerSignal
-      : callerSignal === undefined || callerSignal === ownerSignal
-        ? ownerSignal
-        : combineMcpConnectSignals(ownerSignal, callerSignal, owner.cleanupUncertain);
+  const connectSignal = mcpSignal(opts);
   return {
     cwd,
     ...(isolated ? { requireIsolation: true } : {}),
@@ -3376,8 +3390,7 @@ function reviewedChatSupport(
       if (!root || !primary || !deployment || !connectionId) return undefined;
       const recipient = chatTitleRecipient(primary);
       if (
-        !recipient ||
-        recipient.connectionId !== connectionId ||
+        recipient?.connectionId !== connectionId ||
         recipient.deployment.routeKey !== deployment.routeKey ||
         recipient.deployment.provider !== deployment.provider ||
         recipient.deployment.model !== deployment.model ||

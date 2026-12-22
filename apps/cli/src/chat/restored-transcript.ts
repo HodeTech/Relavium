@@ -117,11 +117,17 @@ function historyBoundary(region: Region, withheld: boolean, hasSummary: boolean)
       };
 }
 
+function interruptedLabel({ reason }: SessionInterruption) {
+  if (reason === 'aborted') return 'Interrupted by you';
+  if (reason === 'failed') return 'Interrupted · failed';
+  return reason === 'denied' ? 'Interrupted · denied' : 'Interrupted · limit';
+}
 function recordedAnswer(message: SessionMessage): string {
   return message.content
-    .flatMap((part) =>
-      part.type === 'text' ? [part.text] : part.type === 'session_derivative' ? [part.body] : [],
-    )
+    .flatMap((part) => {
+      if (part.type === 'text') return [part.text];
+      return part.type === 'session_derivative' ? [part.body] : [];
+    })
     .join('\n\n');
 }
 
@@ -364,13 +370,7 @@ export function restoreSessionTranscript(options: {
           {
             id: 'resume:stop:' + unit.user.sequenceNumber,
             summary: [
-              unit.interruption.reason === 'aborted'
-                ? 'Interrupted by you'
-                : unit.interruption.reason === 'failed'
-                  ? 'Interrupted · failed'
-                  : unit.interruption.reason === 'denied'
-                    ? 'Interrupted · denied'
-                    : 'Interrupted · limit',
+              interruptedLabel(unit.interruption),
               'stop saved',
               ...(unit.tools?.length || unit.omittedCalls ? ['Check effects first'] : []),
             ].join(' · '),

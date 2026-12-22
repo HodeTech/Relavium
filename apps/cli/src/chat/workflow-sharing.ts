@@ -45,8 +45,8 @@ export class WorkflowSharing implements WorkflowNamesPort {
   #owner: Owner | undefined;
   #pending: Review | undefined;
   #selected = new Map<string, string>();
-  #known = new Map<string, Origin>();
-  #saved = new Map<string, Origin>();
+  readonly #known = new Map<string, Origin>();
+  readonly #saved = new Map<string, Origin>();
   // Lexical history can roll over. The isolation requirement of this
   // chat's published workflows must survive that and a catalog outage.
   #generated = new Set<string>();
@@ -79,7 +79,7 @@ export class WorkflowSharing implements WorkflowNamesPort {
       /* Lost workspace or destination. */
     }
     this.close();
-    return;
+    return undefined;
   }
   offered() {
     return this.#selected.size > 0 && this.#current()?.list === true;
@@ -165,13 +165,7 @@ export class WorkflowSharing implements WorkflowNamesPort {
   async apply(page: WorkflowNamesReview, selected: readonly string[], signal: AbortSignal) {
     const owner = this.#current(),
       pending = this.#pending;
-    if (
-      signal.aborted ||
-      !owner?.list ||
-      !pending ||
-      pending.page !== page ||
-      pending.epoch !== this.#epoch
-    )
+    if (signal.aborted || !owner?.list || pending?.page !== page || pending.epoch !== this.#epoch)
       return false;
     this.#pending = undefined;
     const names = [...selected];
@@ -182,19 +176,23 @@ export class WorkflowSharing implements WorkflowNamesPort {
       if (!pending.catalog) return false;
       const now = await this.#read(owner);
       if (!now) return false;
-      for (const name of names.sort(byCodeUnit)) {
-        const digest = pending.catalog.get(name)?.digest;
-        const item = now.get(name);
-        if (!digest || item?.digest !== digest) return false;
-        const pin = this.#pins.get(name);
-        const origin = this.#origin(name);
-        if (
-          (pin && pin.digest !== digest) ||
-          (origin?.source === 'saved' && !matches(origin.draft, item))
-        )
-          replaced.push(name);
-        next.set(name, digest);
-      }
+      const verify = (catalog: NonNullable<typeof pending.catalog>) => {
+        for (const name of names.sort(byCodeUnit)) {
+          const digest = catalog.get(name)?.digest;
+          const item = now.get(name);
+          if (!digest || item?.digest !== digest) return false;
+          const pin = this.#pins.get(name);
+          const origin = this.#origin(name);
+          if (
+            (pin && pin.digest !== digest) ||
+            (origin?.source === 'saved' && !matches(origin.draft, item))
+          )
+            replaced.push(name);
+          next.set(name, digest);
+        }
+        return true;
+      };
+      if (!verify(pending.catalog)) return false;
     }
     if (signal.aborted || this.#epoch !== pending.epoch || owner !== this.#current()) return false;
     // Commit together. The new selection covers the reviewed version
@@ -246,8 +244,7 @@ export class WorkflowSharing implements WorkflowNamesPort {
   async recheck(request: WorkflowRunRequest): Promise<'current' | 'notified' | 'unavailable'> {
     const now = await this.#select(request.workflow);
     if (now === 'changed') return 'notified';
-    return now !== undefined &&
-      now.digest === request.review.digest &&
+    return now?.digest === request.review.digest &&
       now.requireSandboxed === request.review.requireSandboxed
       ? 'current'
       : 'unavailable';

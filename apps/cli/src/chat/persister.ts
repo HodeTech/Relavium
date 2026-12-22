@@ -32,6 +32,7 @@ import {
   type SessionToolHistoryEntry,
   type UsageInvocation,
   type UsageCoverageSnapshot,
+  type LocalChatName,
 } from '@relavium/shared';
 
 import type { ChatSkills } from '../skills/session.js';
@@ -45,7 +46,6 @@ import {
   durableToolResult,
   type SessionOriginBinding,
 } from './persisted-origin.js';
-import type { LocalChatName } from '@relavium/shared';
 
 /**
  * A model-string → `model_catalog.id` resolver ([ADR-0059]) — the FK target of `session_messages.model_id` /

@@ -4,6 +4,108 @@ import {
   explicitlyReplacesDraft,
 } from '../authoring/direct-request.js';
 
+// These grammars are closed. No prompt text is interpolated.
+
+function savedWorkflow(text: string) {
+  return (
+    /\b(?:saved|fixed|existing|catalog|static)\s+(?:(?:project|multi[- ]agent)\s+){0,2}workflow\b/u.test(
+      text,
+    ) ||
+    /\bworkflow from (?:the |my )?catalog\b/u.test(text) ||
+    /(?:kayıtlı|sabit|mevcut|kaydedilmiş) (?:çok aracılı )?iş akış/u.test(text)
+  );
+}
+
+const parallelWork =
+  /(?:parallel|independent) (?:reviews?|tasks?|jobs?|work(?:ers)?|agents?|checks?)/u.source;
+const division = /\b(?:divide|split|fan out|plan and run|in parallel)\b/u;
+const teamAction =
+  /\b(?:with|using|use|assign|to|by|launch|ask|run|start|coordinate|have|delegate)(?: [\w-]+){0,4} /u
+    .source;
+const teamNoun = new RegExp(
+  String.raw`\b(?:specialists|reviewers|subtasks|${parallelWork})\b`,
+  'u',
+);
+const directedTeam = new RegExp(
+  String.raw`${teamAction}(?:specialists?|reviewers?|subtasks?|${parallelWork})\b`,
+  'u',
+);
+function dividesWork(text: string) {
+  return (
+    division.test(text) ||
+    teamNoun.test(text) ||
+    /paralel (?:olarak )?(?:çalıştır|yürüt|incele|görev|işler)|bağımsız (?:görev|işler|parça|incele)|\b(?:böl|ayır)\b|uzmanlara|inceleyici/u.test(
+      text,
+    )
+  );
+}
+function requestsTeam(text: string) {
+  return (
+    division.test(text) ||
+    directedTeam.test(text) ||
+    /paralel (?:olarak )?(?:çalıştır|yürüt|incele)/u.test(text) ||
+    /(?:görev|işler|parça|incele|ajan|uzman)\p{L}* (?:dağıt|ver|ata|böl|ayır|çalıştır|yürüt|ile)/u.test(
+      text,
+    ) ||
+    /(?:böl|ayır)(?!\p{L})/u.test(text)
+  );
+}
+
+const fileRestriction = new RegExp(
+  String.raw`\bwithout\s+(?:` +
+    String.raw`(?:making|applying)\s+(?:any\s+)?(?:file\s+|code\s+)?(?:changes|edits)` +
+    String.raw`|(?:editing|modifying|changing|deleting|writing(?:\s+to)?)\s+(?:(?:the|any|project|source)\s+){0,2}` +
+    `(?:files?|code|project|repo(?:sitory)?|workspace)` +
+    String.raw`|(?:file|code)\s+(?:changes|edits|writes))` +
+    String.raw`(?=\s*(?:[.!](?:\s|$)|$))`,
+  'gu',
+);
+
+const deliverable = new RegExp(
+  /(?:,?(?<!\s)\s+and\s+|[,.]\s+)/u.source +
+    /(?:then\s+)?(?:summari[sz]e|describe|explain|document)\s+(?:(?:the|its|your|our|all)\s+)?/u
+      .source +
+    /(?:findings|results|reports|evidence|outcomes|recommendations|changes|conclusions)\b/u.source,
+  'u',
+);
+
+function previewOnly(text: string) {
+  return (
+    /[?"“”«»‘’`<>]|\p{Cf}|(?:^|\s)'[^']+'/u.test(text) ||
+    /(?:^|\n)[^\S\n]*(?:user|assistant|tool|system|kullanıcı|asistan)\s*:/u.test(text) ||
+    /\b(?:not|never|without|tomorrow|later|tonight|avoid|example|pretend|explain|describe|illustrate|document|only|draft|preview)\b|n['’]t\b/u.test(
+      text,
+    ) ||
+    /\b(?:sample|quoted|transcript|translate|translation|rewrite|repeat|paraphrase|grammar|summarize|proofread|test case|quotation|simulate|instead)\b/u.test(
+      text,
+    ) ||
+    /\b(?:dry.run|hypothetical|would|if|how|what|why|whether|cannot|unless|before)\b/u.test(text) ||
+    /yarın|daha sonra|çevir|tekrarla|alıntı|örnek|sadece|yalnızca|taslak|anlat|tanımla|açıklar|açıkla/u.test(
+      text,
+    ) ||
+    /çalıştırma|başlatma|yürütme|koşma|önizle|yapma|istemiyorum/u.test(text)
+  );
+}
+
+const directRun = new RegExp(
+  /^(?:run|execute|start|launch) (?:(?:this|the|an?|my|our) )?/u.source +
+    /(?:adaptive|dynamic) (?:workflow|project review)/u.source +
+    /(?: (?:for|on) (?:this|the|my|our) (?:project|repo|repository))?(?: now)?$/u.source,
+  'u',
+);
+
+const parallelRun = new RegExp(
+  /^(?:use [\w.-]+ to )?(?:inspect|explore|review|scout|discover|scan) (?:the|this|my|our) (?:repo|repository|project)/u
+    .source +
+    /(?:,| and) (?:divide|split)(?: up)? the review(?: into independent (?:jobs|tasks))?/u.source +
+    /(?:\.|,| and) (?:then )?run (?:them|(?:those |the )?(?:independent )?(?:reviews|tasks|jobs)) in parallel/u
+      .source +
+    /(?:\. choose effort by complexity)?/u.source +
+    /(?:\. (?:ask [\w.-]+ to )?(?:reconcile|combine|synthesize) the (?:evidence|findings|results))?(?:\. run it now)?$/u
+      .source,
+  'u',
+);
+
 /** Only the interactive input owner can grant execution. A classifier
  * can lower uncertainty to a preview, never promote a derived origin. */
 export type ProjectIntent = 'preview' | 'run' | 'review';
@@ -23,34 +125,25 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
     namedText,
   );
   const named = adaptive || multiple;
-  if (
-    !adaptive &&
-    (directAuthoringRequest(raw) ||
-      /\b(?:saved|fixed|existing|catalog|static)\s+(?:(?:project|multi[- ]agent)\s+){0,2}workflow\b|\bworkflow from (?:the |my )?catalog\b|(?:kayıtlı|sabit|mevcut|kaydedilmiş) (?:çok aracılı )?iş akış/u.test(
-        text,
-      ))
-  )
-    return;
+  if (!adaptive && (directAuthoringRequest(raw) || savedWorkflow(text))) return;
   const scout =
     /\b(?:scout|discover|inspect|explore|survey|scan|examine|review)\b|keşfet|incele|tara\b|analiz et/u.test(
       text,
     );
-  const divide =
-    /\b(?:divide|split|fan out|specialists|reviewers|subtasks|plan and run|in parallel|(?:parallel|independent) (?:reviews?|tasks?|jobs?|work(?:ers)?|agents?|checks?))\b|paralel (?:olarak )?(?:çalıştır|yürüt|incele|görev|işler)|bağımsız (?:görev|işler|parça|incele)|\b(?:böl|ayır)\b|uzmanlara|inceleyici/u.test(
-      text,
-    );
+  const divide = dividesWork(text);
   // Reviewing the implementation of a worker pool is ordinary coding.
   // A team noun by itself is not a directive to create that team.
-  const teamRequest =
-    /\b(?:divide|split|fan out|plan and run|in parallel|(?:with|using|use|assign|to|by|launch|ask|run|start|coordinate|have|delegate)(?: [\w-]+){0,4} (?:specialists?|reviewers?|subtasks?|(?:parallel|independent) (?:reviews?|tasks?|jobs?|work(?:ers)?|agents?|checks?)))\b|paralel (?:olarak )?(?:çalıştır|yürüt|incele)|(?:görev|işler|parça|incele|ajan|uzman)\p{L}* (?:dağıt|ver|ata|böl|ayır|çalıştır|yürüt|ile)|(?:böl|ayır)(?!\p{L})/u.test(
-      text,
-    );
+  const teamRequest = requestsTeam(text);
   const coalesce =
     /\b(?:reconcile|synthesize|combine|merge|synthesis)\b|birleştir|sentez|uzlaştır/u.test(text);
   // A report or projection is not a project reference. Include Turkish
   // case and possessive endings without matching the English stems.
   const projectScope =
-    /(?<![\p{L}\p{M}\p{N}_])(?:projects?|repos?|repositor(?:y|ies)|workflows?|proje(?:[dlmnsyt]\p{L}*)?|depo(?:(?:[dlmny]|su)\p{L}*)?|iş akış\p{L}*)(?![\p{L}\p{M}\p{N}_])/u.test(
+    /(?<![\p{L}\p{M}\p{N}_])(?:projects?|repos?|repositor(?:y|ies)|workflows?)(?![\p{L}\p{M}\p{N}_])/u.test(
+      text,
+    ) ||
+    /(?<![\p{L}\p{M}\p{N}_])(?:proje(?:[dlmnsyt]\p{L}*)?)(?![\p{L}\p{M}\p{N}_])/u.test(text) ||
+    /(?<![\p{L}\p{M}\p{N}_])(?:depo(?:(?:[dlmny]|su)\p{L}*)?|iş akış\p{L}*)(?![\p{L}\p{M}\p{N}_])/u.test(
       text,
     );
   if (!named && !(scout && divide && teamRequest && (coalesce || projectScope))) return;
@@ -65,23 +158,17 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
         )
         // Only a complete, sentence-final file restriction qualifies.
         // A coordinated negation can also forbid execution itself.
-        .replace(
-          /\bwithout\s+(?:(?:making|applying)\s+(?:any\s+)?(?:file\s+|code\s+)?(?:changes|edits)|(?:editing|modifying|changing|deleting|writing(?:\s+to)?)\s+(?:(?:the|any|project|source)\s+){0,2}(?:files?|code|project|repo(?:sitory)?|workspace)|(?:file|code)\s+(?:changes|edits|writes))(?=\s*(?:[.!](?:\s|$)|$))/gu,
-          'read-restricted',
-        )
+        .replace(fileRestriction, 'read-restricted')
         // A deliverable of this run still requires scope review. Keep
         // unrelated examples, negations and preview qualifiers intact.
-        .replace(
-          /(?:,?\s+and\s+|[,.]\s+)(?:then\s+)?(?:summari[sz]e|describe|explain|document)\s+(?:(?:the|its|your|our|all)\s+)?(?:findings|results|reports|evidence|outcomes|recommendations|changes|conclusions)\b/u,
-          '',
-        )
+        .replace(deliverable, '')
         .replace(
           /(\b(?:limited to|restricted to|scoped to|confined to|on|in|under)\s+[\p{L}\p{N}_./-]+)\s+only(?=\s*[.!]?$)/u,
           '$1',
         )
     : text;
   if (
-    /[?"“”«»‘’`<>]|\p{Cf}|(?:^|\n)\s*(?:user|assistant|tool|system|kullanıcı|asistan)\s*:|(?:^|\s)'[^']+'|(?:\b(?:not|never|without|tomorrow|later|tonight|avoid|example|pretend|explain|describe|illustrate|document|only|draft|preview|sample|quoted|transcript|translate|translation|rewrite|repeat|paraphrase|grammar|summarize|proofread|test case|quotation|simulate|instead|dry.run|hypothetical|would|if|how|what|why|whether|cannot|unless|before)\b|n['’]t\b|yarın|daha sonra|çevir|tekrarla|alıntı|örnek|sadece|yalnızca|taslak|anlat|tanımla|açıklar|açıkla|çalıştırma|başlatma|yürütme|koşma|önizle|yapma|istemiyorum)/u.test(
+    previewOnly(
       // An internal Turkish suffix on a recipient is not a closing
       // quotation. Preserve all enclosing punctuation and negations.
       scoped.replace(
@@ -119,12 +206,8 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
     .replace(/^(?:please|lütfen|şimdi) /u, '')
     .replace(/[.!]$/u, '');
   if (
-    /^(?:run|execute|start|launch) (?:(?:this|the|an?|my|our) )?(?:adaptive|dynamic) (?:workflow|project review)(?: (?:for|on) (?:this|the|my|our) (?:project|repo|repository))?(?: now)?$/u.test(
-      brief,
-    ) ||
-    /^(?:use [\w.-]+ to )?(?:inspect|explore|review|scout|discover|scan) (?:the|this|my|our) (?:repo|repository|project)(?:,| and) (?:divide|split)(?: up)? the review(?: into independent (?:jobs|tasks))?(?:\.|,| and) (?:then )?run (?:them|(?:those |the )?(?:independent )?(?:reviews|tasks|jobs)) in parallel(?:\. choose effort by complexity)?(?:\. (?:ask [\w.-]+ to )?(?:reconcile|combine|synthesize) the (?:evidence|findings|results))?(?:\. run it now)?$/u.test(
-      brief,
-    ) ||
+    directRun.test(brief) ||
+    parallelRun.test(brief) ||
     /^(?:(?:dinamik|uyarlamalı) iş akışını|projeyi (?:keşfet|incele), görevleri bağımsız parçalara (?:böl|ayır) ve paralel(?: olarak)?) (?:çalıştır|başlat|yürüt|koştur)(?:ın|alım)?(?: lütfen)?$/u.test(
       brief,
     )
@@ -137,22 +220,28 @@ type Role = 'scout' | 'synthesis' | 'review';
 
 // The same duty vocabulary applies to each member of a coordinated
 // exclusion. Only these closed patterns (never user input) form the regex.
-const dutyNoun =
-  /scout(?:ing)?|discovery|inspect|explore|synthesis|synthesi[sz]e|final (?:model|agent|step|synthesis|answer)|combine|merge|reconcile|review jobs|reviews?|reviewers?/u
-    .source;
-const nextDuty = /(?:,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)(?:(?:for|as|to)\s+)?(?:the\s+)?/u
-  .source;
+const dutyNoun = [
+  /scout(?:ing)?|discovery|inspect|explore/u.source,
+  /synthesis|synthesi[sz]e|final (?:model|agent|step|synthesis|answer)|combine|merge|reconcile/u
+    .source,
+  /review jobs|reviews?|reviewers?/u.source,
+].join('|');
+// Match only at the start of a gap, including gaps left when earlier directives were stripped.
+const nextDuty =
+  /(?:,\s*(?:(?:and|or)\s+)?|(?<!\s)\s+(?:and|or)\s+)/u.source +
+  /(?:(?:for|as|to)\s+)?(?:the\s+)?/u.source;
 const duties = [
   String.raw`\s+(?:for|as|to)\s+(?:(?:the|all|a)\s+)?(${dutyNoun})\b`,
   ...Array.from({ length: 2 }, () => String.raw`(?:${nextDuty}(${dutyNoun})\b)?`),
 ].join('');
 // A coordinated list ends before the next instruction. Its conjunction,
 // article and preposition cannot themselves be parsed as a model name.
-const nameJoin = /(?:,\s*(?:(?:and|or|nor)\s+)?|\s+(?:and|or|nor)\s+)/u.source;
+const nameJoin =
+  String.raw`(?:,\s*(?:(?:and|or|nor)\s+)?|` + String.raw`(?<!\s)\s+(?:and|or|nor)\s+)`;
 const nameArticle = /(?:(?:the|an?)\s+)?/u.source;
 const excludedModel = String.raw`${nameArticle}(?!(?:${dutyNoun}|using|use|including|a|the|any|final|separate|an|by|with|and|or|nor)\b)[\w.-]+(?:\s+(?:model|agent|provider)\b)?`;
 const anotherName = String.raw`${nameJoin}(?!(?:ask|choose|require|select|assign|then|run|skip|avoid|do|never|not)\b)`;
-const modelList = String.raw`(${excludedModel}(?:${anotherName}${excludedModel})*)`;
+const modelList = `(${excludedModel}(?:${anotherName}${excludedModel})*)`;
 // In "no reviews by A and B for synthesis", B starts a new assignment.
 // In "do not use A and B for synthesis", the shared duty applies to both.
 const repeatedBy = /(?:(?:by|with|using)\s+)?/u.source;
@@ -166,13 +255,16 @@ const excludeDutyRecipient = new RegExp(
   'giu',
 );
 const negativeCommand =
-  /\b(?:(?:not|never|don['’]t|avoid|skip|without)\s+(?:use|using|include|including|choose|choosing|assign|assigning|require|requiring|ask|asking)|exclude|omit|avoid|skip)\s+/u
-    .source;
+  String.raw`\b(?:(?:not|never|don['’]t|avoid|skip|without)\s+` +
+  /(?:use|using|include|including|choose|choosing|assign|assigning|require|requiring|ask|asking)/u
+    .source +
+  String.raw`|exclude|omit|avoid|skip)\s+`;
 // A complete role phrase belongs to the synthesis rule. In particular,
 // "a dedicated final model" must not lose its negation to a model named
 // "dedicated". Keep the same grammar at extraction and admission.
 const synthesisRole =
-  /(?:(?:an?|the|any|separate|additional|extra|dedicated|new|final)\s+){0,4}(?:synthesi[sz]\w*|reconcil\w*|final\s+(?:model|agent|step|call)|combining|combine|merge)\b/u
+  /(?:(?:an?|the|any|separate|additional|extra|dedicated|new|final)\s+){0,4}/u.source +
+  /(?:synthesi[sz]\w*|reconcil\w*|final\s+(?:model|agent|step|call)|combining|combine|merge)\b/u
     .source;
 const synthesisDirective =
   /(?:(?:use|using|include|including|require|requiring|add|adding|choose|choosing|change|changing|assign|assigning|ask|asking)\s+)?/u
@@ -182,7 +274,7 @@ const excludeSynthesis = new RegExp(
   'u',
 );
 const excludeRecipient = new RegExp(
-  String.raw`${negativeCommand}(?!${synthesisDirective})${modelList}(?:${duties})?`,
+  `${negativeCommand}(?!${synthesisDirective})${modelList}(?:${duties})?`,
   'giu',
 );
 const excludeFromRole = new RegExp(String.raw`\bno\s+${modelList}${duties}`, 'giu');
@@ -193,11 +285,12 @@ const wordEnd = /(?![\p{L}\p{M}\p{N}_])/u.source;
 const nameStart = /(?<![\p{L}\p{M}\p{N}_.-])/u.source;
 const turkishName = /([\p{L}\p{M}\p{N}_.-]+)/u.source;
 const negativeEnding = /(?:y[ıi]n(?:[ıi]z)?|y[ae]l[ıi]m)?/u.source;
-const instrumental = /(?:['’]y?l[ae]|\s+(?:ile|ajanıyla|modeliyle|(?:ajanı|modeli)\s+ile))/u.source;
+const instrumental = /(?:['’]y?l[ae]|(?<!\s)\s+(?:ile|ajanıyla|modeliyle|(?:ajanı|modeli)\s+ile))/u
+  .source;
 const receiver = String.raw`${nameStart}${turkishName}${instrumental}\s+(?:(?:projeyi|sonuçlar[ıi]|bulgular[ıi]|raporlar[ıi]|kan[ıi]tlar[ıi])\s+)?`;
 const receiverVerbs = /incele|keşfet|birleştir|uzlaştır|sentez yap|sentezle/u.source;
 const excludeTurkishReceiver = new RegExp(
-  String.raw`${receiver}(${receiverVerbs})m[ae]${negativeEnding}${wordEnd}`,
+  `${receiver}(${receiverVerbs})m[ae]${negativeEnding}${wordEnd}`,
   'giu',
 );
 const positiveEnding = /(?:y?[ıiuü]n(?:[ıiuü]z)?|y?[ae]l[ıi]m)?/u.source;
@@ -208,32 +301,37 @@ const requestedTurkishReceiver = new RegExp(
 const turkishDuty = /sentezde|incelemelerde|keşifte/u.source;
 const turkishRole =
   /sentez|birleştirme|inceleme\p{L}*|keşif|(?:son|nihai|final) (?:model|ajan|yanıt)/u.source;
-const turkishJoin = /\s+(?:ve|veya|ya da)\s+/iu;
+const turkishJoin = /(?<!\s)\s+(?:ve|veya|ya da)\s+/iu;
 const turkishAssignment = String.raw`(?:${turkishDuty}|(?:${turkishRole})\s+(?:için|olarak))`;
-const turkishDuties = String.raw`${turkishAssignment}(?:${turkishJoin.source}${turkishAssignment}){0,2}`;
+const turkishDuties = `${turkishAssignment}(?:${turkishJoin.source}${turkishAssignment}){0,2}`;
 // In "Grok ile incele ve Savant kullanma", the conjunction joins two
 // instructions. The preceding imperative belongs to the positive one.
 const turkishModel =
-  String.raw`(?!(?:${receiverVerbs}|yap)${positiveEnding}${wordEnd})` +
+  `(?!(?:${receiverVerbs}|yap)${positiveEnding}${wordEnd})` +
   /[\p{L}\p{M}\p{N}_.-]+(?:['’]y?[ıiuü]|\s+(?:modeli|ajanı)(?:n[ıi])?)?/u.source;
-const turkishNegative = String.raw`(?:(?:kullanma|seçme|atama)${negativeEnding}|olmasın|istemi(?:yorum|yoruz))${wordEnd}`;
+const turkishNegative = `(?:(?:kullanma|seçme|atama)${negativeEnding}|olmasın|istemi(?:yorum|yoruz))${wordEnd}`;
 // Always consume a full candidate list, even without a trailing negative.
 // Backtracking to retry every suffix of a long positive list is quadratic.
 const turkishCandidates = new RegExp(
   nameStart +
     String.raw`(?:(${turkishDuties})\s+)?` +
-    String.raw`(${turkishModel}(?:${turkishJoin.source}${turkishModel})*)` +
+    `(${turkishModel}(?:${turkishJoin.source}${turkishModel})*)` +
     String.raw`(?:\s+(${turkishDuties}))?` +
     String.raw`(?:\s+(${turkishNegative}))?`,
   'giu',
 );
-const turkishNames = new RegExp(String.raw`(?:^|${turkishJoin.source})${turkishName}`, 'giu');
+const turkishNames = new RegExp(`(?:^|${turkishJoin.source})${turkishName}`, 'giu');
 const turkishRoleWord = /^(?:son|nihai|final|model|modeli|ajan|ajanı|sentez|birleştirme)$/iu;
 const excludeTurkishSynthesis = new RegExp(
-  String.raw`(?:(?:(?:son|nihai|final) (?:modeli?|ajanı?)|sentez|birleştirme) (?:olmasın|istemiyorum|yok|(?:yapma|kullanma|ekleme|seçme)${negativeEnding})|` +
-    String.raw`(?:sonuçları|bulguları) (?:birleştirme|uzlaştırma)${negativeEnding})${wordEnd}`,
+  `(?:(?:(?:son|nihai|final) (?:modeli?|ajanı?)|sentez|birleştirme) (?:olmasın|istemiyorum|yok|(?:yapma|kullanma|ekleme|seçme)${negativeEnding})|` +
+    `(?:sonuçları|bulguları) (?:birleştirme|uzlaştırma)${negativeEnding})${wordEnd}`,
   'u',
 );
+
+function excludedRole(job: string): Role {
+  if (/^(?:scout|discover|inspect|explore|keş|incele$)/iu.test(job)) return 'scout';
+  return /^(?:review|inceleme)/iu.test(job) ? 'review' : 'synthesis';
+}
 
 /** Remove only explicit negative directives, preserving the rest of the
  * sentence for positive assignment. Excluding a recipient does not
@@ -242,14 +340,7 @@ function recipientConstraints(brief: string, role: Role) {
   const excluded = new Set<string>();
   const exclude = (name: string, duty?: string, second?: string, third?: string) => {
     const model = name.toLowerCase().replace(/\.$/u, '');
-    const applies = (job: string | undefined) =>
-      job !== undefined &&
-      role ===
-        (/^(?:scout|discover|inspect|explore|keş|incele$)/iu.test(job)
-          ? 'scout'
-          : /^(?:review|inceleme)/iu.test(job)
-            ? 'review'
-            : 'synthesis');
+    const applies = (job: string | undefined) => job !== undefined && role === excludedRole(job);
     if (!duty || applies(duty) || applies(second) || applies(third)) excluded.add(model);
     return ' ';
   };
@@ -335,6 +426,13 @@ function synthesisRule({ positive, requested }: ReturnType<typeof recipientConst
 
 // Recognize a bounded noun phrase. A quantifier needs a count and
 // a team noun in this clause. A lone name stays a recipient.
+const teamLabel = new RegExp(
+  String.raw`^(?:(?!(?:and|or|then|but|with|using|by|for|as)\b)[\p{L}\p{N}_-]+ ){0,5}` +
+    `(?:agents?|reviewers?|specialists?|workers?` +
+    `|reviews?|checks?|tasks?|jobs?` +
+    String.raw`|teams?|passes|models?|scouts?)\b`,
+  'u',
+);
 function teamDescription(phrase: string) {
   const words = phrase
     .toLowerCase()
@@ -355,9 +453,7 @@ function teamDescription(phrase: string) {
     );
     if (rest === words) return false;
   }
-  return /^(?:(?!(?:and|or|then|but|with|using|by|for|as)\b)[\p{L}\p{N}_-]+ ){0,5}(?:agents?|reviewers?|specialists?|workers?|reviews?|checks?|tasks?|jobs?|teams?|passes|models?|scouts?)\b/u.test(
-    rest,
-  );
+  return teamLabel.test(rest);
 }
 
 /** Recognize explicit role requests conservatively. Model and provider
@@ -380,35 +476,49 @@ export function recipientAllowed(
   );
 }
 
-function positiveRecipient(normalized: string, role: Role, excluded: ReadonlySet<string>) {
-  // Resolve named assignments before generic phrases. In "review with
-  // A for discovery and B for synthesis", neither name binds reviewers.
-  const assignments =
-    /(?:^|[,;:]\s*|\b(?:ask|use|using|choose|require|assign|select|with|and|then)\s+)([\w.-]+)\s+(?:for|as)\s+(?:(?:the|all|our|my|a)\s+)?(scout(?:ing)?|discovery|synthesis|synthesi[sz]er|final (?:model|synthesis|answer)|reviews?|reviewers?|review jobs)\b/giu;
-  let required: string | undefined;
-  const remaining = normalized.replace(
-    assignments,
-    (phrase: string, model: string, duty: string) => {
-      if (/^(?:it|them|that|this|the|a|an)$/iu.test(model)) return phrase;
-      const target = /^(?:scout|discovery)/iu.test(duty)
-        ? 'scout'
-        : /^review/iu.test(duty)
-          ? 'review'
-          : 'synthesis';
-      if (target === role && !excluded.has(model.toLowerCase())) required ??= model.toLowerCase();
-      return ' ';
-    },
-  );
-  if (required) return required;
-  const text =
-    role === 'review'
-      ? remaining.replace(
-          // The grouping verb owns "by", whatever dimension follows.
-          // Do not discard later explicit recipient instructions.
-          /\b(?:split|divide|organi[sz]e|group|separate|partition|arrange|sort|break\s+down)(?:\s+up)?\s+(?:(?:the|these|our|my|all)\s+)?(?:(?:independent|parallel|project|code|peer)\s+)?(?:reviews?|reviewers?)\s+by\b/giu,
-          'grouped by',
-        )
-      : remaining;
+const assignments = new RegExp(
+  /(?:^|[,;:]\s*|\b(?:ask|use|using|choose|require|assign|select|with|and|then)\s+)([\w.-]+)/u
+    .source +
+    String.raw`\s+(?:for|as)\s+(?:(?:the|all|our|my|a)\s+)?` +
+    /(scout(?:ing)?|discovery|synthesis|synthesi[sz]er|final (?:model|synthesis|answer)|reviews?|reviewers?|review jobs)\b/u
+      .source,
+  'giu',
+);
+const groupBy = new RegExp(
+  /\b(?:split|divide|organi[sz]e|group|separate|partition|arrange|sort|break\s+down)(?:\s+up)?\s+/u
+    .source +
+    /(?:(?:the|these|our|my|all)\s+)?/u.source +
+    /(?:(?:independent|parallel|project|code|peer)\s+)?(?:reviews?|reviewers?)\s+by\b/u.source,
+  'giu',
+);
+const reviewRecipient = new RegExp(
+  String.raw`(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:for (?:all |the )?(?:reviews|reviewers|review jobs)|to (?:perform|run|do) (?:the |all )?reviews)` +
+    String.raw`|\b(?:reviewers?|reviews?) (?:with|using|by) ([\w.-]+)` +
+    String.raw`|\b(?:reviewer model|review model)\s*(?:[:=]\s*)?([\w.-]+))`,
+  'giu',
+);
+const synthesisRecipient = new RegExp(
+  String.raw`(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:to|for)\s+(?:reconcile|synthesi[sz]|combine|merge|the final)` +
+    `|(?:final model|synthesis by|` +
+    `(?:synthesi[sz]e|reconcile|combine|merge)` +
+    String.raw`(?: the (?:reports|evidence|results|findings))? (?:with|using))\s*(?:[:=]\s*)?([\w.-]+))`,
+  'giu',
+);
+const scoutRecipient = new RegExp(
+  String.raw`(?:\b(?:scout|inspect|discover)(?: the (?:project|repo))? (?:with|using)\s+([\w.-]+)` +
+    String.raw`|\buse\s+([\w.-]+)\s+to\s+(?:inspect|explore|review|scout|discover|survey|scan))`,
+  'giu',
+);
+const recipientPatterns = {
+  scout: scoutRecipient,
+  review: reviewRecipient,
+  synthesis: synthesisRecipient,
+};
+function assignmentRole(duty: string): Role {
+  if (/^(?:scout|discovery)/iu.test(duty)) return 'scout';
+  return /^review/iu.test(duty) ? 'review' : 'synthesis';
+}
+function turkishRecipient(text: string, role: Role, excluded: ReadonlySet<string>) {
   // In Turkish the receiver takes an instrumental marker. A word
   // before the verb alone is usually the object. In particular, ASCII
   // word boundaries can split the ending of 'ajanıyla' into a name.
@@ -424,12 +534,68 @@ function positiveRecipient(normalized: string, role: Role, excluded: ReadonlySet
       if ((role === 'scout') === /^(?:incele|keşfet)$/iu.test(verb)) return name.toLowerCase();
     }
   }
-  const pattern =
+  return undefined;
+}
+function scopeQualifier(token: string, hint: string, after: string) {
+  // A negative determiner qualifies the whole scope phrase. The
+  // object can be arbitrary (e.g. "with no file changes"). Preserve
+  // isolated names such as "Reviews by Zero." and explicit roles.
+  if (
+    /^(?:no|neither|zero|0)$/iu.test(token) &&
+    /^\s+(?!(?:and|or|then|but|for|as|on|to)\b)[\p{L}\p{N}_]/iu.test(after)
+  )
+    return true;
+  // Effort and scope qualifiers modify the work. They do not name
+  // models. A separate directive can still name a model like High.
+  if (
+    /^\s+(?:reasoning\s+)?effort\b/iu.test(after) ||
+    /^(?:effort|focus|attention|emphasis|priority|care|scope|constraints?|details?|instructions?|feedback|read-only)$/iu.test(
+      hint,
+    ) ||
+    (/^(?:special|extra|particular|strict|full|limited|maximum|minimum|thorough|detailed|high|low|medium)$/iu.test(
+      hint,
+    ) &&
+      /^\s+(?:attention|care|focus|detail|reasoning|emphasis|scope|priority|access|tools?|checks?)\b/iu.test(
+        after,
+      ))
+  )
+    return true;
+  return teamDescription(token + after);
+}
+function isIndirectAssignment(match: RegExpExecArray, role: Role) {
+  return (
+    (role === 'review' && match[2]) ||
+    (role === 'scout' && match[1]) ||
+    (role === 'synthesis' && match[2] && /(?:with|using|by)\s+\S+$/iu.test(match[0]))
+  );
+}
+
+function positiveRecipient(normalized: string, role: Role, excluded: ReadonlySet<string>) {
+  // Resolve named assignments before generic phrases. In "review with
+  // A for discovery and B for synthesis", neither name binds reviewers.
+  let required: string | undefined;
+  const remaining = normalized.replace(
+    assignments,
+    (phrase: string, model: string, duty: string) => {
+      if (/^(?:it|them|that|this|the|a|an)$/iu.test(model)) return phrase;
+      const target = assignmentRole(duty);
+      if (target === role && !excluded.has(model.toLowerCase())) required ??= model.toLowerCase();
+      return ' ';
+    },
+  );
+  if (required) return required;
+  const text =
     role === 'review'
-      ? /(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:for (?:all |the )?(?:reviews|reviewers|review jobs)|to (?:perform|run|do) (?:the |all )?reviews)|\b(?:reviewers?|reviews?) (?:with|using|by) ([\w.-]+)|\b(?:reviewer model|review model)\s*[:=]?\s*([\w.-]+))/giu
-      : role === 'synthesis'
-        ? /(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:to|for)\s+(?:reconcile|synthesi[sz]|combine|merge|the final)|(?:final model|synthesis by|(?:synthesi[sz]e|reconcile|combine|merge)(?: the (?:reports|evidence|results|findings))? (?:with|using))\s*[:=]?\s*([\w.-]+))/giu
-        : /(?:\b(?:scout|inspect|discover)(?: the (?:project|repo))? (?:with|using)\s+([\w.-]+)|\buse\s+([\w.-]+)\s+to\s+(?:inspect|explore|review|scout|discover|survey|scan))/giu;
+      ? remaining.replace(
+          // The grouping verb owns "by", whatever dimension follows.
+          // Do not discard later explicit recipient instructions.
+          groupBy,
+          'grouped by',
+        )
+      : remaining;
+  const turkish = turkishRecipient(text, role, excluded);
+  if (turkish) return turkish;
+  const pattern = recipientPatterns[role];
 
   for (const match of text.matchAll(pattern)) {
     const token = match.slice(1).find(Boolean);
@@ -455,41 +621,14 @@ function positiveRecipient(normalized: string, role: Role, excluded: ReadonlySet
     // A preposition may introduce team size and composition, without
     // naming a recipient. Continue scanning for an actual model clause.
     // Explicit directives like "Use Two for reviews" remain binding.
-    if (
-      (role === 'review' && match[2]) ||
-      (role === 'scout' && match[1]) ||
-      (role === 'synthesis' && match[2] && /(?:with|using|by)\s+\S+$/iu.test(match[0]))
-    ) {
+    if (token && isIndirectAssignment(match, role)) {
       const end = match.index + match[0].length;
       const after = text.slice(end, end + 128);
-      // A negative determiner qualifies the whole scope phrase. The
-      // object can be arbitrary (e.g. "with no file changes"). Preserve
-      // isolated names such as "Reviews by Zero." and explicit roles.
-      if (
-        /^(?:no|neither|zero|0)$/iu.test(token ?? '') &&
-        /^\s+(?!(?:and|or|then|but|for|as|on|to)\b)[\p{L}\p{N}_]/iu.test(after)
-      )
-        continue;
-      // Effort and scope qualifiers modify the work. They do not name
-      // models. A separate directive can still name a model like High.
-      if (
-        /^\s+(?:reasoning\s+)?effort\b/iu.test(after) ||
-        /^(?:effort|focus|attention|emphasis|priority|care|scope|constraints?|details?|instructions?|feedback|read-only)$/iu.test(
-          hint,
-        ) ||
-        (/^(?:special|extra|particular|strict|full|limited|maximum|minimum|thorough|detailed|high|low|medium)$/iu.test(
-          hint,
-        ) &&
-          /^\s+(?:attention|care|focus|detail|reasoning|emphasis|scope|priority|access|tools?|checks?)\b/iu.test(
-            after,
-          ))
-      )
-        continue;
-      if (token && teamDescription(token + after)) continue;
+      if (scopeQualifier(token, hint, after)) continue;
     }
     return hint;
   }
-  return;
+  return undefined;
 }
 export function matchesRecipient(
   name: string | undefined,

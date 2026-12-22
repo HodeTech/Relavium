@@ -60,7 +60,11 @@ export class ProjectMemory {
   readonly #running = new Set<ProjectContext>();
   #expired = false;
   #selection:
-    | { row: ProjectRecord; context?: ProjectContext; mode: 'follow' | 'independent' | 'save' }
+    | {
+        row: ProjectRecord & { contexts: ProjectContext[] };
+        context?: ProjectContext;
+        mode: 'follow' | 'independent' | 'save';
+      }
     | undefined;
   constructor(readonly ledger: AgentRetention) {}
   hasRecord(id: string) {
@@ -239,7 +243,7 @@ export class ProjectMemory {
   consume(text: string, direct = true): ProjectSelection | undefined {
     const item = this.#selection;
     this.#selection = undefined;
-    const match = /^(?:follow up|devam|new reviewer|yeni incelemeci)\s*:\s*(.+)$/isu.exec(text);
+    const match = /^(?:follow up|devam|new reviewer|yeni incelemeci)\s*:(.+)$/isu.exec(text);
     const save = /^(?:save fixed workflow|sabit iş akışını kaydet)$/iu.test(text);
     const stale = this.#expired;
     this.#expired = false;
@@ -247,7 +251,7 @@ export class ProjectMemory {
     if (!match && !save) return;
     if (!item) return stale ? expired : undefined;
     if (!direct) return expired;
-    if (![...this.#rows.values()].some((row) => row === item.row)) return expired;
+    if (![...this.#rows.values()].includes(item.row)) return expired;
     if (save)
       return item.mode === 'save' && item.row.fixed?.current()
         ? { kind: 'save', ...item.row.fixed }

@@ -105,14 +105,13 @@ function refuse(
   statusOnly = false,
   detail?: Readonly<Record<string, unknown>>,
 ): CatalogOperationOutcome {
+  const catalogFailure = () => {
+    if (reason === 'storage_unavailable') return 'storage_failed';
+    if (reason === 'invalid_file' || reason === 'invalid_generation') return 'validation_failed';
+    return 'catalog_unavailable';
+  };
   if (reason !== 'cancelled' && !(statusOnly && (reason === 'empty' || reason === 'unconfigured')))
-    incident(
-      reason === 'storage_unavailable'
-        ? 'storage_failed'
-        : reason === 'invalid_file' || reason === 'invalid_generation'
-          ? 'validation_failed'
-          : 'catalog_unavailable',
-    );
+    incident(catalogFailure());
   return {
     record: {
       status: statusOnly ? 'partial' : 'refused',

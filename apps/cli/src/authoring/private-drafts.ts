@@ -143,22 +143,43 @@ function workflowPasteIssue(cause: WorkflowParseError): string {
   if (cause.code === 'secret_interpolation') return 'Remove secret references from templates.';
   if (cause.code === 'invalid_graph')
     return 'Check workflow nodes, references and edge directions.';
-  if (cause instanceof WorkflowValidationError) {
-    const field = cause.issues[0]?.field ?? '';
-    if (field === 'schema_version') return 'Use schema_version "1.0" and a workflow mapping.';
-    if (field === 'description') return 'Use text for the workflow description.';
-    if (field === 'inputs' || field.startsWith('input ') || field.startsWith('inputs['))
-      return 'Check each input name, type and validation rules.';
-    if (field === 'agents' || field.startsWith('agent ') || field.startsWith('agents['))
-      return 'Check inline agent definitions and model names.';
-    if (field === 'nodes' || field.startsWith('node ') || field.startsWith('nodes['))
-      return 'Check workflow nodes, their types and required fields.';
-    if (field === 'edges' || field.startsWith('edge ') || field.startsWith('edges['))
-      return 'Check workflow edges and their source and target IDs.';
-  }
+  return workflowFieldIssue(
+    cause instanceof WorkflowValidationError ? (cause.issues[0]?.field ?? '') : '',
+  );
+}
+function workflowFieldIssue(field: string) {
+  if (field === 'schema_version') return 'Use schema_version "1.0" and a workflow mapping.';
+  if (field === 'description') return 'Use text for the workflow description.';
+  if (field === 'inputs' || field.startsWith('input ') || field.startsWith('inputs['))
+    return 'Check each input name, type and validation rules.';
+  if (field === 'agents' || field.startsWith('agent ') || field.startsWith('agents['))
+    return 'Check inline agent definitions and model names.';
+  if (field === 'nodes' || field.startsWith('node ') || field.startsWith('nodes['))
+    return 'Check workflow nodes, their types and required fields.';
+  if (field === 'edges' || field.startsWith('edge ') || field.startsWith('edges['))
+    return 'Check workflow edges and their source and target IDs.';
   return 'Check the workflow ID and field types. Remove unsupported keys.';
 }
 
+function generatedPolicyIssue(error: GeneratedPolicyError): string {
+  if (error.field === 'model') return 'Choose a configured, verified text model.';
+  if (error.field === 'workflow.tools') return 'Remove the workflow tool policy.';
+  if (error.field === 'tools' || error.field.endsWith('.tools'))
+    return 'Use tools: [] on each agent and omit node tool grants.';
+  if (error.field.startsWith('workflow.inputs['))
+    return 'Use ordinary inputs without secrets, paths or patterns.';
+  if (error.field.endsWith('_schema')) return 'Use a smaller schema without regex constraints.';
+  if (error.field.endsWith('.save_to')) return 'Remove save_to from output nodes.';
+  if (error.field === 'workflow.trigger') return 'Use a manual workflow trigger.';
+  if (error.field.endsWith('.output_modalities')) return 'Use text output only.';
+  if (
+    error.field === 'agent_ref' ||
+    error.field.startsWith('workflow.agents[') ||
+    error.field.endsWith('.mcp_servers')
+  )
+    return 'Declare inline agents without external references or MCP.';
+  return 'Use input and node references without context or filters.';
+}
 // Only known, local input errors belong in the editable field. Never render parser
 // messages, user-defined field paths, or generation/retry advice for a paste.
 export function pastedDraftIssue(kind: AuthoredKind, error: unknown): string | undefined {
@@ -166,25 +187,7 @@ export function pastedDraftIssue(kind: AuthoredKind, error: unknown): string | u
   if (error instanceof DraftCandidateError) return 'Use a shorter definition without credentials.';
   if (!(error instanceof AuthoringError || error instanceof WorkflowParseError)) return undefined;
   classified('validation_failed', error, { stage: 'validation' });
-  if (error instanceof GeneratedPolicyError) {
-    if (error.field === 'model') return 'Choose a configured, verified text model.';
-    if (error.field === 'workflow.tools') return 'Remove the workflow tool policy.';
-    if (error.field === 'tools' || error.field.endsWith('.tools'))
-      return 'Use tools: [] on each agent and omit node tool grants.';
-    if (error.field.startsWith('workflow.inputs['))
-      return 'Use ordinary inputs without secrets, paths or patterns.';
-    if (error.field.endsWith('_schema')) return 'Use a smaller schema without regex constraints.';
-    if (error.field.endsWith('.save_to')) return 'Remove save_to from output nodes.';
-    if (error.field === 'workflow.trigger') return 'Use a manual workflow trigger.';
-    if (error.field.endsWith('.output_modalities')) return 'Use text output only.';
-    if (
-      error.field === 'agent_ref' ||
-      error.field.startsWith('workflow.agents[') ||
-      error.field.endsWith('.mcp_servers')
-    )
-      return 'Declare inline agents without external references or MCP.';
-    return 'Use input and node references without context or filters.';
-  }
+  if (error instanceof GeneratedPolicyError) return generatedPolicyIssue(error);
   const cause = error instanceof AuthoringError ? error.cause : error;
   if (cause instanceof AgentParseError) {
     if (cause.code === 'agent_syntax') return 'Check YAML syntax. Enter one agent mapping.';

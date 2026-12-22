@@ -1911,7 +1911,7 @@ it.each(['skip', 'cancel', 'stop'])(
           omissions: ['job:target'],
         });
         expect(reply.status).toBe('refused');
-        expect(review.mock.calls.length).toBe(calls + 1);
+        expect(review.mock.calls).toHaveLength(calls + 1);
       }
     } finally {
       await close();

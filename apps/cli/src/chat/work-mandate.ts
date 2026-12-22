@@ -122,102 +122,112 @@ export class WorkMandate {
 
   check(calls: readonly Call[]): string | undefined {
     if (this.#textOnly && calls.length) return 'Explain the example in text without using tools.';
-    if (this.#adaptive) {
-      const blocked =
-        'Use one local model inquiry, question or workflow action for the active project.';
-      const [call] = calls;
-      if (!call || calls.length !== 1 || call.providerExecuted || !this.workflowOffer(call.name))
-        return blocked;
-      if (call.name === 'ask_user') return;
-      if (call.name === 'delegation_status') {
-        if (this.#adaptive.linked) return blocked;
-        const inquiry = workflowInquiry.safeParse(call.args);
-        return inquiry.success && ['workflow', 'synthesis'].includes(inquiry.data.inquiry.purpose)
-          ? undefined
-          : blocked;
-      }
-      const op = adaptiveCall.safeParse(call.args);
-      if (!op.success) {
-        // Only the closed schema's field paths, never rejected keys or values.
-        const fields = op.error.issues
-          .slice(0, 4)
-          .map((issue) => issue.path.join('.') || 'adaptive');
-        const extra = op.error.issues.some((issue) => issue.code === 'unrecognized_keys');
-        return (
-          'Check ' +
-          fields.join(', ') +
-          '. Use one adaptive object, a fresh operation ID and the fields for this action.' +
-          (extra
-            ? this.#adaptive.linked
-              ? ' Remove extra fields.'
-              : ' Remove extra fields. Only start and preview take plan.'
-            : '') +
-          (!this.#adaptive.linked && fields.some((field) => field.includes('.covers'))
-            ? ' Copy exact IDs from information.requiredIds into covers. File paths belong in inputs.'
-            : '') +
-          (this.#adaptive.started
-            ? ' Copy run and base from run and revision.' +
-              (this.#adaptive.linked ? '' : ' Use lookup with page to recover them.')
-            : '')
-        );
-      }
-      if (
-        this.#adaptive.linked
-          ? !['follow', 'observe', 'pause', 'resume', 'answer', 'skip', 'stop'].includes(
-              op.data.adaptive.action,
-            )
-          : op.data.adaptive.action === 'follow'
-      )
-        return blocked;
-      return !this.#adaptive.previewOnly || op.data.adaptive.action === 'preview'
+    if (this.#adaptive) return this.#checkProject(calls, this.#adaptive);
+    if (this.#target) return this.#checkTarget(calls, this.#target);
+    return this.#checkChanges(calls);
+  }
+  #checkProject(calls: readonly Call[], project: NonNullable<WorkMandate['adaptive']>) {
+    const blocked =
+      'Use one local model inquiry, question or workflow action for the active project.';
+    const [call] = calls;
+    if (!call || calls.length !== 1 || call.providerExecuted || !this.workflowOffer(call.name))
+      return blocked;
+    if (call.name === 'ask_user') return;
+    if (call.name === 'delegation_status') {
+      if (project.linked) return blocked;
+      const inquiry = workflowInquiry.safeParse(call.args);
+      return inquiry.success && ['workflow', 'synthesis'].includes(inquiry.data.inquiry.purpose)
         ? undefined
         : blocked;
     }
-    const target = this.#target;
-    if (target) {
-      const [only] = calls;
-      const blocked =
-        'Use only the selected worker action in a single call. Review the selection in Activity if it changed.';
-      if (
-        this.#claim !== 'available' ||
-        !only ||
-        calls.length !== 1 ||
-        only.providerExecuted ||
-        !target.current() ||
-        this.#observe?.(target.id) !== target.revision
-      )
-        return blocked;
-      if (target.intent !== 'continue') return only.name === 'delegate_task' ? undefined : blocked;
-      const parsed = DelegationControlSchema.safeParse(only.args);
-      if (only.name !== 'delegation_control' || !parsed.success) return blocked;
-      const { id, action, assignmentRevision } = parsed.data;
-      return action === 'send' &&
-        (id === target.id || id === 'selected') &&
-        (assignmentRevision === undefined || assignmentRevision === target.revision)
-        ? undefined
-        : blocked;
-    }
+    const op = adaptiveCall.safeParse(call.args);
+    if (!op.success) return this.#invalidProject(op.error, project);
+    if (
+      project.linked
+        ? !['follow', 'observe', 'pause', 'resume', 'answer', 'skip', 'stop'].includes(
+            op.data.adaptive.action,
+          )
+        : op.data.adaptive.action === 'follow'
+    )
+      return blocked;
+    return !project.previewOnly || op.data.adaptive.action === 'preview' ? undefined : blocked;
+  }
+  #invalidProject(error: z.ZodError, project: NonNullable<WorkMandate['adaptive']>) {
+    // Only the closed schema's field paths, never rejected keys or values.
+    const fields = error.issues.slice(0, 4).map((issue) => issue.path.join('.') || 'adaptive');
+    const extra = error.issues.some((issue) => issue.code === 'unrecognized_keys');
+    const extraHint = project.linked
+      ? ' Remove extra fields.'
+      : ' Remove extra fields. Only start and preview take plan.';
+    const lookupHint = project.linked ? '' : ' Use lookup with page to recover them.';
+    return (
+      'Check ' +
+      fields.join(', ') +
+      '. Use one adaptive object, a fresh operation ID and the fields for this action.' +
+      (extra ? extraHint : '') +
+      (!project.linked && fields.some((field) => field.includes('.covers'))
+        ? ' Copy exact IDs from information.requiredIds into covers. File paths belong in inputs.'
+        : '') +
+      (project.started ? ' Copy run and base from run and revision.' + lookupHint : '')
+    );
+  }
+  #checkTarget(calls: readonly Call[], target: WorkTarget) {
+    const [only] = calls;
+    const blocked =
+      'Use only the selected worker action in a single call. Review the selection in Activity if it changed.';
+    if (
+      this.#claim !== 'available' ||
+      !only ||
+      calls.length !== 1 ||
+      only.providerExecuted ||
+      !target.current() ||
+      this.#observe?.(target.id) !== target.revision
+    )
+      return blocked;
+    if (target.intent !== 'continue') return only.name === 'delegate_task' ? undefined : blocked;
+    const parsed = DelegationControlSchema.safeParse(only.args);
+    if (only.name !== 'delegation_control' || !parsed.success) return blocked;
+    const { id, action, assignmentRevision } = parsed.data;
+    return action === 'send' &&
+      (id === target.id || id === 'selected') &&
+      (assignmentRevision === undefined || assignmentRevision === target.revision)
+      ? undefined
+      : blocked;
+  }
+  #recordChange(
+    id: string,
+    action: string,
+    assignmentRevision: number | undefined,
+    changed: Set<string>,
+  ) {
+    const observed = this.#observe?.(id);
+    if (
+      this.#observe &&
+      (observed === undefined ||
+        (assignmentRevision !== undefined && observed !== assignmentRevision))
+    )
+      return 'Worker changed. Refresh delegation_status with view contexts before trying again.';
+    if (action === 'report') return undefined;
+    if (changed.has(id)) return 'Send only one change per worker per response.';
+    changed.add(id);
+    return undefined;
+  }
+  #canLaunch() {
+    return this.#origin === undefined || this.#origin === 'assignment' || this.user;
+  }
+  #checkChanges(calls: readonly Call[]) {
     const changed = new Set<string>();
     for (const call of calls) {
       if (call.name === 'delegation_control') {
         const result = DelegationControlSchema.safeParse(call.args);
         if (!result.success) continue;
         const { action, id, assignmentRevision } = result.data;
-        const observed = this.#observe?.(id);
-        if (
-          this.#observe &&
-          (observed === undefined ||
-            (assignmentRevision !== undefined && observed !== assignmentRevision))
-        )
-          return 'Worker changed. Refresh delegation_status with view contexts before trying again.';
-        if (action === 'report') continue;
-        if (changed.has(id)) return 'Send only one change per worker per response.';
-        changed.add(id);
+        const issue = this.#recordChange(id, action, assignmentRevision, changed);
+        if (issue) return issue;
         if (action !== 'send') continue;
       } else if (!launches.has(call.name)) continue;
-      if (this.#origin !== undefined && this.#origin !== 'assignment' && !this.user)
-        return 'Only a new user instruction can authorize this work.';
+      if (!this.#canLaunch()) return 'Only a new user instruction can authorize this work.';
     }
-    return;
+    return undefined;
   }
 }

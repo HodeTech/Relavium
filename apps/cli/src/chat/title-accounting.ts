@@ -47,12 +47,7 @@ export function titleSpendOwner(
   connection: string,
 ) {
   const value = active.get(id);
-  if (
-    !value ||
-    value.sessionId !== owner ||
-    value.purpose !== purpose ||
-    value.connection !== connection
-  )
+  if (value?.sessionId !== owner || value.purpose !== purpose || value.connection !== connection)
     return refuse();
   return value;
 }

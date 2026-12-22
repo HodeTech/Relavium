@@ -19,31 +19,24 @@ export function assignmentSupport(wired: readonly string[], offered: readonly st
 }
 export type AssignmentSupport = ReturnType<typeof assignmentSupport>;
 
+function workers(s: AssignmentSupport) {
+  if (s.catalog && s.temporary) return 'Catalog and temporary workers';
+  if (s.catalog) return 'Catalog workers only';
+  if (s.temporary) return 'Temporary workers only';
+  return s.modeLimited
+    ? 'No worker launch in this mode. Work directly within scope'
+    : 'No worker launch in this chat. Work directly within scope';
+}
+function workflowTools(s: AssignmentSupport) {
+  if (s.inline && s.publish) return 'Workflow tools connected.';
+  if (s.inline) return 'Run only. No workflow publishing.';
+  return s.publish ? 'Publish only. No workflow runs.' : 'No workflow tools here.';
+}
 export function assignmentWords(s: AssignmentSupport): string {
-  const launch =
-    s.catalog && s.temporary
-      ? 'Catalog and temporary workers'
-      : s.catalog
-        ? 'Catalog workers only'
-        : s.temporary
-          ? 'Temporary workers only'
-          : s.modeLimited
-            ? 'No worker launch in this mode. Work directly within scope'
-            : 'No worker launch in this chat. Work directly within scope';
-  const relay =
-    s.catalog || s.temporary
-      ? s.relay
-        ? ' Relay available where granted.'
-        : ' No question relay.'
-      : '';
-  const workflows =
-    s.inline && s.publish
-      ? 'Workflow tools connected.'
-      : s.inline
-        ? 'Run only. No workflow publishing.'
-        : s.publish
-          ? 'Publish only. No workflow runs.'
-          : 'No workflow tools here.';
+  const launch = workers(s);
+  const availability = s.relay ? ' Relay available where granted.' : ' No question relay.';
+  const relay = s.catalog || s.temporary ? availability : '';
+  const workflows = workflowTools(s);
   return (
     launch +
     '.' +

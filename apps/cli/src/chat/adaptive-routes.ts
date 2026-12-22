@@ -119,7 +119,8 @@ export class AdaptiveRoutes {
           }
           entries.set(id, route);
         }
-        if (!accepted) for (const key of this.#facts) if (!facts.has(key)) this.#facts.delete(key);
+        if (accepted) return;
+        for (const key of this.#facts) if (!facts.has(key)) this.#facts.delete(key);
       },
     };
   }
@@ -144,7 +145,7 @@ export class AdaptiveRoutes {
       if ('reason' in selected) return selected.reason;
       this.#routes.set(id, selected);
       this.#approved.add(choice.key);
-      return;
+      return undefined;
     };
     for (const choice of [plan.scout.choice, ...plan.reviewers]) {
       const reason = add(choice, false);
@@ -164,7 +165,7 @@ export class AdaptiveRoutes {
       )
     )
       return 'Required model unavailable for this role. Review Models or agree on a revised brief before starting.';
-    return;
+    return undefined;
   }
   check(jobs: readonly AdaptiveAssignment[]) {
     if (!this.current()) return false;

@@ -79,12 +79,9 @@ export function chatListCommand(deps: ChatListCommandDeps): ExitCode {
             formatDateTime(session.updatedAt) || 'Not recorded',
           ]);
           const title = safeChatTitle(session.title);
+          const ellipsis = session.titleClipped ? '…' : '';
           const label =
-            '"' +
-            (title === undefined
-              ? 'Untitled'
-              : sanitizeInline(title) + (session.titleClipped ? '…' : '')) +
-            '"';
+            '"' + (title === undefined ? 'Untitled' : sanitizeInline(title) + ellipsis) + '"';
           const receipt = sanitizeInline(headline);
           const combined = label + '  ' + receipt;
           const columns = Math.max(1, reportColumns(deps.io) - 4);
@@ -130,10 +127,8 @@ function renderLine(
   // terminal escape. The remaining fields are byte-constrained (agentSlug a kebab id, status an enum,
   // updatedAt an ISO timestamp).
   const label = safeChatTitle(session.title);
-  const title =
-    label === undefined
-      ? '  "Untitled"'
-      : `  "${sanitizeInline(label)}${session.titleClipped ? '…' : ''}"`;
+  const ellipsis = session.titleClipped ? '…' : '';
+  const title = label === undefined ? '  "Untitled"' : `  "${sanitizeInline(label)}${ellipsis}"`;
   return `  ${sanitizeInline(session.id)}  ${session.agentSlug}  [${session.status}]  ${session.updatedAt}${title}${usage === undefined ? '' : '  ' + usage}\n`;
 }
 

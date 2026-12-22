@@ -103,7 +103,7 @@ export function logsCommand(args: LogsCommandArgs, deps: LogsCommandDeps): ExitC
     // `sse-event-schema.md` §Transport tells consumers to diagnose exactly that as data loss. It goes to
     // STDERR in both modes, so `--json`'s stdout stays a pure NDJSON `RunEvent` stream (the flag's contract).
     writeSkippedNote(deps.io, skipped);
-    const receipt = logSummary(deps, args.failed === true);
+    const receipt = args.failed ? undefined : logSummary(deps);
     receipt?.apply(events, skipped.length);
     writeLog(deps, run, events, args.failed === true);
     if (receipt) deps.io.writeOut('  ' + receipt.summary() + '\n');
@@ -197,7 +197,7 @@ async function followRun(
   }));
   const failedOnly = args.failed === true;
   writeSkippedNote(deps.io, history.skipped);
-  const receipt = logSummary(deps, failedOnly);
+  const receipt = failedOnly ? undefined : logSummary(deps);
   receipt?.apply(history.events, history.skipped.length);
   const finish = () => {
     if (receipt) deps.io.writeOut('  ' + receipt.summary() + '\n');
@@ -237,19 +237,36 @@ async function followRun(
     }
     return tail.events.length ? 'advanced' : 'empty';
   };
+  const reportGate = async () => {
+    const live = !deps.global.json && interactiveReport(deps.io);
+    const held = live ? await heldTerminalRunIds(homeDir, deps.readTerminalOutbox) : undefined;
+    if (live && held === undefined)
+      deps.io.writeErr(
+        'Warning: terminal outbox unavailable; held terminal status could not be verified.\n',
+      );
+    writeGateNotice(deps, db, reader, run.id, state.parkedAtGate, held);
+  };
+  const ownerSettled = (verdict: OwnerVerdict) => {
+    // Lease loss may race a visible terminal commit. A missing or hidden
+    // owner always takes precedence over retained rows, even on this read.
+    const closing = verdict === 'run-gone' ? 'gone' : readAndPrintTail();
+    if (closing === 'advanced') return false;
+    writeOwnerNote(deps, run.id, closing === 'gone' ? 'run-gone' : verdict);
+    return true;
+  };
   for (;;) {
-    const end = followEnd(state);
-    if (end === 'gate') {
-      const live = !deps.global.json && interactiveReport(deps.io);
-      const held = live ? await heldTerminalRunIds(homeDir, deps.readTerminalOutbox) : undefined;
-      if (live && held === undefined)
-        deps.io.writeErr(
-          'Warning: terminal outbox unavailable; held terminal status could not be verified.\n',
-        );
-      writeGateNotice(deps, db, reader, run.id, state.parkedAtGate, held);
+    switch (followEnd(state)) {
+      case 'gate':
+        await reportGate();
+        return finish();
+      case 'admission':
+        writeAdmissionNotice(deps, run.id);
+        return finish();
+      case 'terminal':
+        return finish();
+      case undefined:
+        break;
     }
-    if (end === 'admission') writeAdmissionNotice(deps, run.id);
-    if (end !== undefined) return finish();
     // A stopped owner refuses here, before another read, whatever the wait below did.
     deps.commandLifetime?.work.assertAdmitting();
     const page = readAndPrintTail();
@@ -262,12 +279,8 @@ async function followRun(
     // not on every poll, whether anyone is still going to write to it.
     const verdict = judgeOwner(clock, reader, run.id, now());
     if (verdict !== undefined) {
-      // Lease loss may race a visible terminal commit. A missing or hidden
-      // owner always takes precedence over retained rows, even on this read.
-      const closing = verdict === 'run-gone' ? 'gone' : readAndPrintTail();
-      if (closing === 'advanced') continue;
-      writeOwnerNote(deps, run.id, closing === 'gone' ? 'run-gone' : verdict);
-      return finish();
+      if (ownerSettled(verdict)) return finish();
+      continue;
     }
     await (deps.sleep ?? hostSleep)(FOLLOW_POLL_INTERVAL_MS, deps.commandLifetime?.work.signal);
   }
@@ -538,11 +551,12 @@ function writeGateNotice(
   // The follow exit is based on the original tail. Only describe choices
   // if another reader would still see the same aggregate and gate set.
   if (live && (held?.has(runId) !== false || snapshot?.park?.timedOut)) {
-    const reason = held?.has(runId)
-      ? 'Run finished. Recording pending.'
-      : snapshot?.park?.timedOut
-        ? 'Run timed out. Final recording pending.'
-        : 'Gate state unconfirmed.';
+    const resolveReason = () => {
+      if (held?.has(runId)) return 'Run finished. Recording pending.';
+      if (snapshot?.park?.timedOut) return 'Run timed out. Final recording pending.';
+      return 'Gate state unconfirmed.';
+    };
+    const reason = resolveReason();
     deps.io.writeOut(reason + ' Check ' + relaviumRunCommand('status', runId) + '.\n');
     return;
   }
@@ -571,27 +585,29 @@ function writeGateNotice(
       return;
     }
   }
-  const gates =
-    parked === undefined ? [] : gateAnswers(runId, parked, live ? 'describe' : 'commands');
+  const gateMode = live ? 'describe' : 'commands';
+  const gates = parked === undefined ? [] : gateAnswers(runId, parked, gateMode);
   const [first, ...rest] = gates;
-  const lines =
-    first === undefined
-      ? [
-          `run ${id} is paused at a gate; ${relaviumRunCommand('status', runId)} shows how to answer it.`,
-        ]
-      : [
-          snapshot?.park?.wait ? `run ${id} has a pending gate:` : `run ${id} is paused at a gate:`,
-          `  ${first.title}`,
-          ...first.notes.map((note) => `    ${note}`),
-          ...(snapshot?.park?.wait
-            ? [`    ${snapshot.park.wait}`]
-            : first.commands.map((command) => `    ${command}`)),
-          ...(rest.length === 0
-            ? []
-            : [
-                `  ${rest.length} more pending gate${rest.length === 1 ? '' : 's'}: ${relaviumRunCommand('status', runId)} lists ${rest.length === 1 ? 'it' : 'them'}`,
-              ]),
-        ];
+  const noticeLines = () => {
+    if (!first)
+      return [
+        `run ${id} is paused at a gate; ${relaviumRunCommand('status', runId)} shows how to answer it.`,
+      ];
+    return [
+      snapshot?.park?.wait ? `run ${id} has a pending gate:` : `run ${id} is paused at a gate:`,
+      `  ${first.title}`,
+      ...first.notes.map((note) => `    ${note}`),
+      ...(snapshot?.park?.wait
+        ? [`    ${snapshot.park.wait}`]
+        : first.commands.map((command) => `    ${command}`)),
+      ...(rest.length === 0
+        ? []
+        : [
+            `  ${rest.length} more pending gate${rest.length === 1 ? '' : 's'}: ${relaviumRunCommand('status', runId)} lists ${rest.length === 1 ? 'it' : 'them'}`,
+          ]),
+    ];
+  };
+  const lines = noticeLines();
   // Every line carries recorded text (an id, a node id, a note), so each gets the one-line floor before the write.
   const text = lines.map((line) => `${sanitizeInline(line)}\n`).join('');
   if (deps.global.json) deps.io.writeErr(text);
@@ -641,10 +657,8 @@ function writeSkippedNote(io: CliIo, skipped: readonly SkippedRunEvent[]): void 
 }
 
 /** The log as the mode asks for it: NDJSON `RunEvent`s under `--json`, else the header and one row per event. */
-function logSummary(deps: LogsCommandDeps, failedOnly: boolean) {
-  return !deps.global.json && interactiveReport(deps.io) && !failedOnly
-    ? new LogReceipt()
-    : undefined;
+function logSummary(deps: LogsCommandDeps) {
+  return !deps.global.json && interactiveReport(deps.io) ? new LogReceipt() : undefined;
 }
 function writeLog(
   deps: LogsCommandDeps,
@@ -709,6 +723,39 @@ function formatLogLine(event: RunEvent, showUsage: boolean): string {
   return head + node + (showUsage ? detail.replace(/^ — /u, ' - ') : detail);
 }
 
+function usageDetail(event: RunEvent): string {
+  switch (event.type) {
+    case 'cost:attempt_settled':
+      return ' — ' + settledText(event).replaceAll(' · ', ' - ');
+    case 'cost:usage_pending':
+      return ' — Usage pending';
+    case 'cost:usage_disposition': {
+      if (event.disposition.kind !== 'incomplete') return '';
+      const evidence = event.disposition.evidence;
+      const components = evidence.kind === 'partial' ? tokenComponents(evidence.known) : '';
+      return components
+        ? ' — ' + components.replaceAll(' · ', ' - ') + ' - incomplete'
+        : ' — Usage unavailable';
+    }
+
+    case 'budget:warning':
+    case 'budget:paused':
+      return (
+        ' — ' +
+        formatUsdExact(event.spentMicrocents) +
+        ' recorded of ' +
+        formatUsdExact(event.limitMicrocents) +
+        (event.type === 'budget:warning' ? ' limit' : ' limit. Check allowance in status.')
+      );
+    case 'budget:authorization':
+      return ' — ' + event.authorization.state;
+    case 'cost:coverage_started':
+      return event.basis === 'complete' ? ' — Coverage started' : ' — Earlier usage unverified';
+    default:
+      return '';
+  }
+}
+
 /** The event-type-specific tail of a log line — secret-free (the engine masks before persistence). */
 function detailOf(event: RunEvent, showUsage: boolean): string {
   switch (event.type) {
@@ -725,42 +772,6 @@ function detailOf(event: RunEvent, showUsage: boolean): string {
     // did not run and not why, which is the same "silent skip" gap the live surface had.
     case 'node:skipped':
       return ` — ${event.reason}`;
-    case 'cost:attempt_settled':
-      return showUsage ? ' — ' + settledText(event).replaceAll(' · ', ' - ') : '';
-    case 'cost:usage_pending':
-      return showUsage ? ' — Usage pending' : '';
-    case 'cost:usage_disposition': {
-      if (!showUsage || event.disposition.kind !== 'incomplete') return '';
-      const evidence = event.disposition.evidence;
-      const components = evidence.kind === 'partial' ? tokenComponents(evidence.known) : '';
-      return components
-        ? ' — ' + components.replaceAll(' · ', ' - ') + ' - incomplete'
-        : ' — Usage unavailable';
-    }
-    case 'budget:warning':
-      return showUsage
-        ? ' — ' +
-            formatUsdExact(event.spentMicrocents) +
-            ' recorded of ' +
-            formatUsdExact(event.limitMicrocents) +
-            ' limit'
-        : '';
-    case 'budget:paused':
-      return showUsage
-        ? ' — ' +
-            formatUsdExact(event.spentMicrocents) +
-            ' recorded of ' +
-            formatUsdExact(event.limitMicrocents) +
-            ' limit. Check allowance in status.'
-        : '';
-    case 'budget:authorization':
-      return showUsage ? ' — ' + event.authorization.state : '';
-    case 'cost:coverage_started':
-      return showUsage
-        ? event.basis === 'complete'
-          ? ' — Coverage started'
-          : ' — Earlier usage unverified'
-        : '';
     case 'budget:estimate_committed':
       // ADR-0074 §1 — an ESTIMATE, said in those words. `logs` was the only human surface that showed the event
       // existed at all, and it showed no amount.
@@ -774,6 +785,6 @@ function detailOf(event: RunEvent, showUsage: boolean): string {
     case 'run:dispatch_released':
       return ` — ${event.disposition}`;
     default:
-      return '';
+      return showUsage ? usageDetail(event) : '';
   }
 }

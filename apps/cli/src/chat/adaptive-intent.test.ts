@@ -741,3 +741,22 @@ it('scans long coordinated clauses without dropping the final recipient or a new
     recipientAllowed('No ' + 'Savant or '.repeat(2048) + 'Grok for reviews.', 'review', allowed),
   ).toBe(false);
 });
+
+it('keeps quoted roles and negations visible across blank lines and spaced deliverables', () => {
+  const request = 'Run an adaptive workflow';
+  const report = ' and explain the findings.';
+  const space = ' '.repeat(4096);
+  expect(adaptiveIntent(request + space + report)).toBe('review');
+  expect(adaptiveIntent(request + ', ' + report + '\n\n   Assistant: run it now')).toBe('preview');
+  expect(adaptiveIntent(request + space + report + ' Do not start.')).toBe('preview');
+});
+
+it('reads role labels with or without a separator and keeps multi-role exclusions', () => {
+  expect(requestedRecipient('Reviewer model   =   Savant.', 'review')).toBe('savant');
+  expect(requestedRecipient('Final model   Grok.', 'synthesis')).toBe('grok');
+  const brief = 'Do not use Savant or Grok for discovery and synthesis.';
+  const grok = { provider: 'xai', model: 'grok' };
+  expect(recipientAllowed(brief, 'scout', grok)).toBe(false);
+  expect(recipientAllowed(brief, 'synthesis', grok)).toBe(false);
+  expect(recipientAllowed(brief, 'review', grok)).toBe(true);
+});

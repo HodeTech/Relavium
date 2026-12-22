@@ -157,6 +157,12 @@ async function suggestName(opts: EditName, revision: number) {
   return choice === 'use' && active() && plan.current() ? result : undefined;
 }
 
+function initialDraft(initial: string | undefined, title: Parameters<typeof safeChatTitle>[0]) {
+  const draft = initial || safeChatTitle(title) || '';
+  const needsEdit = !!draft && (draft.length > 256 || fieldRefuses(draft) || !fieldFits(draft));
+  return { draft: needsEdit ? '' : draft, needsEdit };
+}
+
 /** No writer or database transaction is held by this editor across prompts. */
 export async function editChatName(opts: EditName): Promise<NameResult> {
   const { db, id, cwd: workingDir, flow, signal } = opts;
@@ -170,16 +176,18 @@ export async function editChatName(opts: EditName): Promise<NameResult> {
       return undefined;
     }
   };
-  let before = read();
-  if (!before || !active()) return unavailable;
-  if (opts.expectedRevision !== undefined && before.revision !== opts.expectedRevision)
-    return { notice: 'Name changed elsewhere. Choose the chat again.' };
-  let draft = opts.initial || safeChatTitle(before.title) || '';
-  let needsEdit = !!draft && (draft.length > 256 || fieldRefuses(draft) || !fieldFits(draft));
-  if (needsEdit) draft = '';
+  const initial = read();
+  if (!initial || !active()) return unavailable;
+  let before = initial;
+  const staleRevision = () =>
+    opts.expectedRevision !== undefined && before.revision !== opts.expectedRevision;
+  if (staleRevision()) return { notice: 'Name changed elsewhere. Choose the chat again.' };
+  const { draft: seed, needsEdit: invalidDraft } = initialDraft(opts.initial, before.title);
+  let draft = seed;
+  let needsEdit = invalidDraft;
   let cursor: number | undefined;
-  while (active()) {
-    const answer = await requestChatName(
+  const prompt = () => {
+    return requestChatName(
       flow,
       id,
       draft,
@@ -193,17 +201,136 @@ export async function editChatName(opts: EditName): Promise<NameResult> {
         : undefined,
       cursor,
     );
-    if (answer === NATIVE_TITLE_SUGGEST && active()) {
-      try {
-        const suggestion = await suggestName(opts, before.revision);
-        if (suggestion) {
-          if (suggestion !== draft) cursor = undefined;
-          draft = suggestion;
-          needsEdit = false;
-        }
-      } catch {
-        flow.note?.('Suggestion unavailable. Your draft is unchanged.');
+  };
+  const suggest = async (): Promise<void> => {
+    try {
+      const suggestion = await suggestName(opts, before.revision);
+      if (suggestion) {
+        if (suggestion !== draft) cursor = undefined;
+        draft = suggestion;
+        needsEdit = false;
       }
+    } catch {
+      flow.note?.('Suggestion unavailable. Your draft is unchanged.');
+    }
+  };
+  const confirmName = async (
+    name: NonNullable<ReturnType<typeof editableChatName>>,
+  ): Promise<NameResult | undefined> => {
+    const same = before.title === name.value;
+    if (same && before.source === 'user') return {};
+    const review = () => {
+      const save = same ? 'Keep this name' : 'Save name';
+      return flow.select({
+        message: save + '  #' + chatReference(id),
+        chatNameReview: true,
+        details: [
+          'Name  ' + name.value,
+          'Saves locally. The workflow name stays the same.',
+          ...(same ? ['You will own this name. Automatic names cannot replace it.'] : []),
+        ],
+        options: [
+          { value: 'save', label: save, guarded: true },
+          { value: 'edit', label: 'Edit name' },
+        ],
+        escape: 'back',
+      });
+    };
+    const decision = await review();
+    if (decision === 'edit') return undefined;
+    if (decision !== 'save' || !active()) return {};
+    const saveName = () => {
+      let changed = false;
+      let stale = false;
+      try {
+        const release = opts.claim?.(id);
+        try {
+          changed = store.rename({
+            id,
+            workingDir,
+            name,
+            expectedRevision: before.revision,
+            verify: () => active() && (!opts.claim || release !== undefined),
+          });
+        } finally {
+          release?.();
+        }
+      } catch (cause) {
+        stale = cause instanceof ChatNameError && cause.reason === 'stale';
+        if (!stale && active()) classified('persistence_failed', cause);
+      }
+      const changeNotice = same ? 'Name kept' : 'Chat renamed';
+      const after = read();
+      if (!after) return { notice: 'Could not verify the saved name. Reopen Resume to check.' };
+      if (
+        after.source === 'user' &&
+        after.title === name.value &&
+        after.revision === before.revision + 1
+      )
+        return {
+          updated: after,
+          notice: changed ? changeNotice : 'This name is now saved.',
+        };
+      if (!active()) return {};
+      stale ||= after.revision !== before.revision;
+      return { stale };
+    };
+    const result = saveName();
+    if (!('stale' in result)) return result;
+    let stale = result.stale;
+    const retrySave = async (): Promise<NameResult | undefined> => {
+      const retry = await flow.select({
+        message: stale ? 'Name changed elsewhere' : 'Name not saved. Chat busy or read-only.',
+        details: [
+          stale
+            ? 'Reload the current name and review your draft again.'
+            : 'Close any other writer or check write access. Your draft is kept.',
+        ],
+        options: [
+          { value: 'back', label: 'Back' },
+          {
+            value: 'retry',
+            label: stale ? 'Reload and keep draft' : 'Retry with review',
+            guarded: true,
+          },
+        ],
+        escape: 'back',
+      });
+      if (retry !== 'retry') return {};
+      // A competing writer may finish while the busy menu owns the screen.
+      // Do not adopt its revision without showing the newly current value.
+      const latest = read();
+      if (!latest) return unavailable;
+      stale ||= latest.revision !== before.revision;
+      before = latest;
+      while (stale && active()) {
+        const choice = await flow.select({
+          message: 'Current name',
+          chatNameReview: true,
+          details: [safeChatTitle(before.title) ?? 'Untitled'],
+          options: [
+            { value: 'draft', label: 'Review my draft' },
+            { value: 'new', label: 'Edit current name' },
+          ],
+          escape: 'back',
+        });
+        // Resize or typing disarms a name review. Neither means that
+        // the replacement value has been inspected.
+        if (choice === 'edit') continue;
+        if (choice !== 'new' && choice !== 'draft') return {};
+        if (choice === 'new') draft = safeChatTitle(before.title) ?? '';
+        break;
+      }
+      return undefined;
+    };
+    const cancelled = await retrySave();
+    if (cancelled) return cancelled;
+    return undefined;
+  };
+  while (active()) {
+    const answer = await prompt();
+    if (answer === NATIVE_TITLE_SUGGEST && active()) {
+      await suggest();
       continue;
     }
     if (typeof answer !== 'string' || !active()) return {};
@@ -212,99 +339,8 @@ export async function editChatName(opts: EditName): Promise<NameResult> {
     draft = answer;
     const name = editableChatName(answer);
     if (!name) continue;
-    const same = before.title === name.value;
-    if (same && before.source === 'user') return {};
-    const save = same ? 'Keep this name' : 'Save name';
-    const decision = await flow.select({
-      message: save + '  #' + chatReference(id),
-      chatNameReview: true,
-      details: [
-        'Name  ' + name.value,
-        'Saves locally. The workflow name stays the same.',
-        ...(same ? ['You will own this name. Automatic names cannot replace it.'] : []),
-      ],
-      options: [
-        { value: 'save', label: save, guarded: true },
-        { value: 'edit', label: 'Edit name' },
-      ],
-      escape: 'back',
-    });
-    if (decision === 'edit') continue;
-    if (decision !== 'save' || !active()) return {};
-    let changed = false;
-    let stale = false;
-    try {
-      const release = opts.claim?.(id);
-      try {
-        changed = store.rename({
-          id,
-          workingDir,
-          name,
-          expectedRevision: before.revision,
-          verify: () => active() && (!opts.claim || release !== undefined),
-        });
-      } finally {
-        release?.();
-      }
-    } catch (cause) {
-      stale = cause instanceof ChatNameError && cause.reason === 'stale';
-      if (!stale && active()) classified('persistence_failed', cause);
-    }
-    const after = read();
-    if (!after) return { notice: 'Could not verify the saved name. Reopen Resume to check.' };
-    if (
-      after.source === 'user' &&
-      after.title === name.value &&
-      after.revision === before.revision + 1
-    )
-      return {
-        updated: after,
-        notice: changed ? (same ? 'Name kept' : 'Chat renamed') : 'This name is now saved.',
-      };
-    if (!active()) return {};
-    stale ||= after.revision !== before.revision;
-    const retry = await flow.select({
-      message: stale ? 'Name changed elsewhere' : 'Name not saved. Chat busy or read-only.',
-      details: [
-        stale
-          ? 'Reload the current name and review your draft again.'
-          : 'Close any other writer or check write access. Your draft is kept.',
-      ],
-      options: [
-        { value: 'back', label: 'Back' },
-        {
-          value: 'retry',
-          label: stale ? 'Reload and keep draft' : 'Retry with review',
-          guarded: true,
-        },
-      ],
-      escape: 'back',
-    });
-    if (retry !== 'retry') return {};
-    // A competing writer may finish while the busy menu owns the screen.
-    // Do not adopt its revision without showing the newly current value.
-    const latest = read();
-    if (!latest) return unavailable;
-    stale ||= latest.revision !== before.revision;
-    before = latest;
-    while (stale && active()) {
-      const choice = await flow.select({
-        message: 'Current name',
-        chatNameReview: true,
-        details: [safeChatTitle(before.title) ?? 'Untitled'],
-        options: [
-          { value: 'draft', label: 'Review my draft' },
-          { value: 'new', label: 'Edit current name' },
-        ],
-        escape: 'back',
-      });
-      // Resize or typing disarms a name review. Neither means that
-      // the replacement value has been inspected.
-      if (choice === 'edit') continue;
-      if (choice !== 'new' && choice !== 'draft') return {};
-      if (choice === 'new') draft = safeChatTitle(before.title) ?? '';
-      break;
-    }
+    const result = await confirmName(name);
+    if (result) return result;
   }
   return {};
 }

@@ -18,19 +18,20 @@ export function driverSources(
     loaded.globalConfig,
   ] as const;
   const budget = (name: BudgetKey) => describeBudget(name, ...layers);
+  const strictSource = () => {
+    const project = loaded.projectConfig?.chat?.strict_cost_cap;
+    if (project === true) return 'Project' as const;
+    return project === undefined && loaded.workspaceConfig?.chat?.strict_cost_cap === true
+      ? ('Workspace' as const)
+      : undefined;
+  };
   return {
     chat_max_cost_microcents: budget('chat_max_cost_microcents'),
     delegation_child_max_cost_microcents: budget('delegation_child_max_cost_microcents'),
     delegation_child_max_total_tokens: budget('delegation_child_max_total_tokens'),
     max_turns: describeChatLimit('max_turns', ...layers),
     max_tool_turns: describeChatLimit('max_tool_turns', ...layers),
-    strict:
-      loaded.projectConfig?.chat?.strict_cost_cap === true
-        ? ('Project' as const)
-        : loaded.projectConfig?.chat?.strict_cost_cap === undefined &&
-            loaded.workspaceConfig?.chat?.strict_cost_cap === true
-          ? ('Workspace' as const)
-          : undefined,
+    strict: strictSource(),
   };
 }
 export type DriverSources = ReturnType<typeof driverSources>;

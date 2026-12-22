@@ -266,7 +266,7 @@ export class WorkerProjection {
     recipient: (id: string) => this.#entries.get(id)?.owner?.recipient?.(),
     holdReview: (id: string, revision: number) => {
       const entry = this.#entries.get(id);
-      if (!entry || entry.row.revision !== revision || !entry.owner) return;
+      if (entry?.row.revision !== revision || !entry.owner) return;
       return entry.owner.holdReview ? entry.owner.holdReview() : () => {};
     },
     previewForget: (id: string) => {
@@ -287,8 +287,7 @@ export class WorkerProjection {
       const current = owner?.forgetScope?.();
       if (
         !owner?.forget ||
-        !current ||
-        current.length !== preview.scope.length ||
+        current?.length !== preview.scope.length ||
         !current.every(
           ({ id, revision }, i) =>
             id === preview.scope[i]?.id && revision === preview.scope[i]?.revision,
@@ -453,7 +452,7 @@ export class WorkerProjection {
   }
   recordDelivery(id: string, revision: number, label: string, warning = false): boolean {
     const entry = this.#entries.get(id);
-    if (!entry || entry.row.revision !== revision) return false;
+    if (entry?.row.revision !== revision) return false;
     entry.delivery = { revision, label, warning };
     this.#attention(entry, entry.row);
     this.#invalidate();
@@ -582,46 +581,51 @@ export class WorkerProjection {
     this.#invalidate();
   }
 
+  #oldestReleased() {
+    for (const entry of this.#released) {
+      if (
+        entry.children.length === 0 &&
+        (entry.row.endedAt !== undefined ||
+          ['failed', 'completed', 'stopped'].includes(entry.row.status))
+      ) {
+        return entry;
+      }
+    }
+    return undefined;
+  }
+  #removeReleased(oldest: Entry) {
+    const index = this.#order.indexOf(oldest);
+    const siblings = oldest.parent?.children ?? this.#roots;
+    const siblingIndex = siblings.indexOf(oldest);
+    if (index < 0 || siblingIndex < 0) throw new Error('Worker activity order is inconsistent.');
+    this.#released.delete(oldest);
+    this.#entries.delete(oldest.row.id);
+    this.#order.splice(index, 1);
+    // Open inspectors use root list identity to invalidate their saved ranking.
+    if (oldest.parent) siblings.splice(siblingIndex, 1);
+    else this.#roots = this.#roots.filter((root) => root !== oldest);
+    this.#setAlert(oldest, undefined, oldest.row);
+    const before = countWorkers([oldest.row]);
+    this.#counts = adjust(this.#counts, before, empty);
+    for (let ancestor = oldest.parent; ancestor; ancestor = ancestor.parent) {
+      ancestor.stopGeneration++;
+      ancestor.row = Object.freeze({
+        ...ancestor.row,
+        descendants: adjust(ancestor.row.descendants, before, empty),
+      });
+    }
+    if (this.#latestEndedAt === oldest.row.endedAt) {
+      this.#latestEndedAt = undefined;
+      for (const { row } of this.#order)
+        if (row.endedAt !== undefined)
+          this.#latestEndedAt = Math.max(this.#latestEndedAt ?? 0, row.endedAt);
+    }
+  }
   #trimReleased() {
     while (this.#released.size > RELEASED_ROWS) {
-      let oldest: Entry | undefined;
-      for (const entry of this.#released) {
-        if (
-          entry.children.length === 0 &&
-          (entry.row.endedAt !== undefined ||
-            ['failed', 'completed', 'stopped'].includes(entry.row.status))
-        ) {
-          oldest = entry;
-          break;
-        }
-      }
+      const oldest = this.#oldestReleased();
       if (!oldest) return;
-      const index = this.#order.indexOf(oldest);
-      const siblings = oldest.parent?.children ?? this.#roots;
-      const siblingIndex = siblings.indexOf(oldest);
-      if (index < 0 || siblingIndex < 0) throw new Error('Worker activity order is inconsistent.');
-      this.#released.delete(oldest);
-      this.#entries.delete(oldest.row.id);
-      this.#order.splice(index, 1);
-      // Open inspectors use root list identity to invalidate their saved ranking.
-      if (oldest.parent) siblings.splice(siblingIndex, 1);
-      else this.#roots = this.#roots.filter((root) => root !== oldest);
-      this.#setAlert(oldest, undefined, oldest.row);
-      const before = countWorkers([oldest.row]);
-      this.#counts = adjust(this.#counts, before, empty);
-      for (let ancestor = oldest.parent; ancestor; ancestor = ancestor.parent) {
-        ancestor.stopGeneration++;
-        ancestor.row = Object.freeze({
-          ...ancestor.row,
-          descendants: adjust(ancestor.row.descendants, before, empty),
-        });
-      }
-      if (this.#latestEndedAt === oldest.row.endedAt) {
-        this.#latestEndedAt = undefined;
-        for (const { row } of this.#order)
-          if (row.endedAt !== undefined)
-            this.#latestEndedAt = Math.max(this.#latestEndedAt ?? 0, row.endedAt);
-      }
+      this.#removeReleased(oldest);
     }
   }
 

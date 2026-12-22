@@ -268,7 +268,7 @@ export async function saveProviderProposal(
       if (work?.isStoppedFailure(cause) === true) throw cause;
       if (!isOwnedStorageFailure(cause) && projectCliError(cause)?.code !== 'storage_unavailable')
         throw cause;
-      return Promise.resolve(registryFailure(owned, action, 'commit_failed', evidence, cause));
+      return registryFailure(owned, action, 'commit_failed', evidence, cause);
     }
     try {
       work?.assertAdmitting();

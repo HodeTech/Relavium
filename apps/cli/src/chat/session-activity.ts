@@ -68,17 +68,15 @@ export function deliveryLabel(update: WorkerDeliveryUpdate): string {
     unknown: 'Delivery unknown',
     stopped: 'Stopped',
   };
+  const frame =
+    update.state === 'sent' || update.frame ? ['frame ' + (update.frame ?? 'unknown')] : [];
   return [
     phrases[update.state],
     ...(update.clipped ? ['delivery excerpt clipped'] : []),
     ...(update.state === 'sent' || update.response
       ? ['turn response ' + (update.response ?? 'unknown')]
       : []),
-    ...(update.parentId && update.frame === 'missing'
-      ? ['temporary parent frame']
-      : update.state === 'sent' || update.frame
-        ? ['frame ' + (update.frame ?? 'unknown')]
-        : []),
+    ...(update.parentId && update.frame === 'missing' ? ['temporary parent frame'] : frame),
     ...(update.toolRead && update.state !== 'returned' ? ['result read by parent tool'] : []),
   ].join(' · ');
 }
@@ -195,6 +193,7 @@ function restoredEvidence(
         (delivery.state === 'stopped') === (worker.status === 'stopped'),
     );
   }
+  const stopped = worker.status === 'stopped' ? { delivery: 'Stopped' } : {};
   return {
     activity: {
       ...worker,
@@ -214,11 +213,7 @@ function restoredEvidence(
       errors,
     },
     truncated,
-    ...(delivery
-      ? { delivery: deliveryLabel(delivery) }
-      : worker.status === 'stopped'
-        ? { delivery: 'Stopped' }
-        : {}),
+    ...(delivery ? { delivery: deliveryLabel(delivery) } : stopped),
   };
 }
 
@@ -474,7 +469,7 @@ export function loadSessionActivity(db: Db, sessionId: string): RestoredSessionA
   const inline: InlineWorkflowSnapshot[] = [];
   const rows = listSessionActivity(db, sessionId);
   let damaged = 0;
-  for (const row of rows) {
+  const restore = (row: (typeof rows)[number]) => {
     try {
       check(row.sessionId === sessionId);
       if (row.kind === 'worker') {
@@ -497,7 +492,8 @@ export function loadSessionActivity(db: Db, sessionId: string): RestoredSessionA
     } catch {
       damaged += 1;
     }
-  }
+  };
+  for (const row of rows) restore(row);
 
   const inconsistent = [...workerEvidence].filter(
     ([, evidence]) => evidence.activity && !consistentLineage(evidence.activity, workerEvidence),
@@ -508,18 +504,20 @@ export function loadSessionActivity(db: Db, sessionId: string): RestoredSessionA
     damaged++;
   }
   const limited = rows.length === SESSION_ACTIVITY_LIMIT;
+  const noun = damaged === 1 ? 'entry' : 'entries';
   const note = [
-    damaged === 1
-      ? '1 damaged entry skipped.'
-      : damaged
-        ? String(damaged) + ' damaged entries skipped.'
-        : '',
+    damaged ? String(damaged) + ' damaged ' + noun + ' skipped.' : '',
     limited ? ACTIVITY_LIMIT_NOTE : '',
   ]
     .filter(Boolean)
     .join(' ');
+  const health = (): NonNullable<RestoredSessionActivity['health']> => {
+    if (damaged) return 'damaged';
+    if (limited) return 'limited';
+    return rows.length ? 'available' : 'empty';
+  };
   return {
-    health: damaged ? 'damaged' : limited ? 'limited' : rows.length ? 'available' : 'empty',
+    health: health(),
     ...(note ? { note } : {}),
     workers: workers.filter((worker) => workerResults.has(worker.id)),
     workerResults,

@@ -18,6 +18,7 @@ import {
   type RunWorkflowResult,
 } from '@relavium/core';
 import {
+  compareCodeUnits,
   ADAPTIVE_LIMITS as cap,
   type AbortSignalLike,
   type AdaptiveOperation,
@@ -139,9 +140,22 @@ function mentionsPath(report: string, path: string) {
 // compatibility forms, blanks host glyphs and collapses whitespace.
 function exactPath(path: string) {
   return Array.from(path, (c) =>
-    /^[a-zA-Z0-9_./]$/u.test(c) ? c : '\\u{' + c.codePointAt(0)?.toString(16) + '}',
+    /^[a-zA-Z0-9_./]$/u.test(c) ? c : String.raw`\u{` + c.codePointAt(0)?.toString(16) + '}',
   ).join('');
 }
+function reviewLabels(op: AdaptiveOperation) {
+  switch (op.action) {
+    case 'repair':
+      return { title: 'Review one new attempt', action: 'Retry this task' };
+    case 'join':
+      return { title: 'Review partial coverage', action: 'Accept these gaps' };
+    case 'start':
+      return { title: 'Review this project workflow', action: 'Run this plan' };
+    default:
+      return { title: 'Review changed work', action: 'Allow this change' };
+  }
+}
+
 function review(
   op: AdaptiveOperation,
   routes: AdaptiveRoutes,
@@ -174,16 +188,8 @@ function review(
         ]
       : []),
   ];
-  const title =
-    op.action === 'repair'
-      ? 'Review one new attempt'
-      : op.action === 'join'
-        ? 'Review partial coverage'
-        : op.action === 'start'
-          ? 'Review this project workflow'
-          : 'Review changed work';
   return {
-    title,
+    ...reviewLabels(op),
     lines: [
       ...('base' in op
         ? [
@@ -202,7 +208,9 @@ function review(
           ]
         : []),
       ...(tasks.some((task) => task.inputs.some((i) => exactPath(i.path) !== i.path))
-        ? ['Read paths show special characters as Unicode code points, e.g. \\u{20} for a space.']
+        ? [
+            String.raw`Read paths show special characters as Unicode code points, e.g. \u{20} for a space.`,
+          ]
         : []),
       ...(proposed
         ? [
@@ -252,14 +260,6 @@ function review(
       'One workflow. Recipients receive the goal, their assignment, selected project data and dependency reports. The chat receives results and questions.',
       'Up to 16 tasks and 128 requests including planning. Existing cost limits apply. Each new request can cost money. Missing prices remain unknown.',
     ],
-    action:
-      op.action === 'repair'
-        ? 'Retry this task'
-        : op.action === 'join'
-          ? 'Accept these gaps'
-          : op.action === 'start'
-            ? 'Run this plan'
-            : 'Allow this change',
   };
 }
 
@@ -295,7 +295,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   #paused = false;
   #operatorHold = false;
   #invocations = 0;
-  #releaseHold = new Set<() => void>();
+  readonly #releaseHold = new Set<() => void>();
   #deliveredTerminal = false;
   // A new operation ID cannot re-open a declined repair for this attempt.
   readonly #declinedRepairs = new Map<string, number>();
@@ -433,6 +433,10 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       if (!this.#valid()) throw new Error('Workflow stopped.');
     }
   }
+  #requestPhase() {
+    if (this.#deliveredTerminal) return 'reply';
+    return this.#state.terminal ? 'observation' : 'planner';
+  }
   readonly attempts: AdaptiveAttemptGuard = {
     resetPlanner: async () => {
       if (!this.#started) return false;
@@ -477,11 +481,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       this.#valid() &&
       provider === this.options.root.provider &&
       model === this.options.root.model &&
-      this.#state.request(
-        this.#clock(),
-        logical,
-        this.#deliveredTerminal ? 'reply' : this.#state.terminal ? 'observation' : 'planner',
-      ),
+      this.#state.request(this.#clock(), logical, this.#requestPhase()),
     current: () => !this.#stale && !this.#operatorHold && this.#valid(),
   };
   #publish() {
@@ -669,16 +669,37 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       for (const dep of this.#assignments.get(id)?.dependsOn ?? []) seen.add(dep);
     return seen;
   }
+  #portableWorkflow(jobs: AdaptiveOccurrence[], current: ProjectResult['current']) {
+    let fixed: ProjectRecord['fixed'];
+    if (
+      !this.linked &&
+      jobs.length === this.#assignments.size &&
+      this.view.observation.status === 'complete'
+    ) {
+      try {
+        const yaml = this.options.authoringHome
+          ? withAuthoringFacts(this.options.authoringHome, (facts) =>
+              fixedProjectWorkflow('project-review', jobs, facts),
+            )
+          : fixedProjectWorkflow('project-review', jobs);
+        fixed = { yaml, current };
+      } catch {
+        /* A narrowing or a nonportable choice needs fresh authoring. */
+      }
+    }
+    return fixed;
+  }
+
   #retain(save: (record: ProjectRecord) => void) {
     const current = this.#routes.witnesses();
     const contexts: ProjectContext[] = [];
     const results: ProjectResult[] = [];
     const observation = this.view.observation;
     const jobs: AdaptiveOccurrence[] = [];
-    for (const [id, assignment] of this.#assignments) {
+    const retainAssignment = (id: string, assignment: AdaptiveAssignment) => {
       const report = this.#receipts.get(id);
       const route = this.#routes.route(assignment);
-      if (!route || !report) continue;
+      if (!route || !report) return;
       if (
         !route.deployment &&
         assignment.choice.key === 'inherit' &&
@@ -727,24 +748,9 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
           current,
           sources,
         });
-    }
-    let fixed: ProjectRecord['fixed'];
-    if (
-      !this.linked &&
-      jobs.length === this.#assignments.size &&
-      this.view.observation.status === 'complete'
-    ) {
-      try {
-        const yaml = this.options.authoringHome
-          ? withAuthoringFacts(this.options.authoringHome, (facts) =>
-              fixedProjectWorkflow('project-review', jobs, facts),
-            )
-          : fixedProjectWorkflow('project-review', jobs);
-        fixed = { yaml, current };
-      } catch {
-        /* A narrowing or a nonportable choice needs fresh authoring. */
-      }
-    }
+    };
+    for (const [id, assignment] of this.#assignments) retainAssignment(id, assignment);
+    const fixed = this.#portableWorkflow(jobs, current);
     save({
       results,
       brief: this.linked ? '' : this.options.brief,
@@ -808,6 +814,63 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     this.#stale = true;
     this.#publish();
   }
+  async #refreshBaseline(
+    selected: NonNullable<typeof this.options.selected>,
+    signal: AbortSignalLike | undefined,
+  ) {
+    if (!this.#baseline) {
+      const snapshot: AdaptiveEvidence[] = [];
+      for (const source of selected.context.sources) {
+        if (!this.#valid() || signal?.aborted) return false;
+        const checked = await source.baseline(signal);
+        if (source !== checked) this.#historical = true;
+        snapshot.push(checked);
+      }
+      this.#baseline = snapshot;
+      return true;
+    }
+    for (const source of this.#baseline) {
+      if (!(await source.current(signal))) {
+        if (!signal?.aborted) this.stop('failed');
+        return false;
+      }
+    }
+    return true;
+  }
+  async #refreshQuestions(signal: AbortSignalLike | undefined, relevant?: ReadonlySet<string>) {
+    // Invalidation mutates the map. Check a stable snapshot across awaits.
+    for (const [id, reader] of Array.from(this.#questionEvidence)) {
+      if (relevant && !relevant.has(id)) continue;
+      if (!(await reader.current(signal)) && this.#questionEvidence.get(id) === reader) {
+        if (signal?.aborted || this.#state.terminal) return false;
+        this.#invalidate(id);
+      }
+    }
+    return true;
+  }
+  #confirmedListing(id: string, record: AcceptedReport, listed?: ListedKind) {
+    return id === 'scout' && this.#confirmed.has(record) ? listed : undefined;
+  }
+  async #refreshReports(
+    signal: AbortSignalLike | undefined,
+    relevant: ReadonlySet<string> | undefined,
+    listed?: ListedKind,
+  ) {
+    for (const [id, record] of Array.from(this.#receipts)) {
+      if (relevant && !relevant.has(id)) continue;
+      if (!this.#valid() || signal?.aborted) return false;
+      const fresh = await record.evidence.current(
+        signal,
+        this.#confirmedListing(id, record, listed),
+      );
+      if (signal?.aborted) return false;
+      if (!fresh && this.#receipts.get(id) === record) {
+        if (this.#state.terminal) return false;
+        this.#invalidate(id);
+      }
+    }
+    return this.#valid();
+  }
   async #refresh(
     signal: AbortSignalLike | undefined,
     dependencies?: readonly string[],
@@ -818,49 +881,14 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     await new Promise<void>((resolve) => setImmediate(resolve));
     if (this.#closed || this.#abort.signal.aborted || signal?.aborted) return false;
     const selected = this.options.selected;
-    if (selected && !selected.independent) {
-      if (!this.#baseline) {
-        const snapshot: AdaptiveEvidence[] = [];
-        for (const source of selected.context.sources) {
-          if (!this.#valid() || signal?.aborted) return false;
-          const checked = await source.baseline(signal);
-          if (source !== checked) this.#historical = true;
-          snapshot.push(checked);
-        }
-        this.#baseline = snapshot;
-      } else
-        for (const source of this.#baseline) {
-          if (!(await source.current(signal))) {
-            if (!signal?.aborted) this.stop('failed');
-            return false;
-          }
-        }
-    }
+    if (selected && !selected.independent && !(await this.#refreshBaseline(selected, signal)))
+      return false;
     const relevant = dependencies ? this.#dependencies(dependencies) : undefined;
-    for (const [id, reader] of [...this.#questionEvidence]) {
-      if (relevant && !relevant.has(id)) continue;
-      if (!(await reader.current(signal)) && this.#questionEvidence.get(id) === reader) {
-        if (signal?.aborted || this.#state.terminal) return false;
-        this.#invalidate(id);
-      }
-    }
-    for (const [id, record] of [...this.#receipts]) {
-      if (relevant && !relevant.has(id)) continue;
-      if (!this.#valid() || signal?.aborted) return false;
-      const fresh = await record.evidence.current(
-        signal,
-        id === 'scout' && this.#confirmed.has(record) ? listed : undefined,
-      );
-      if (signal?.aborted) return false;
-      if (!fresh && this.#receipts.get(id) === record) {
-        if (this.#state.terminal) return false;
-        this.#invalidate(id);
-      }
-    }
-    return this.#valid();
+    if (!(await this.#refreshQuestions(signal, relevant))) return false;
+    return this.#refreshReports(signal, relevant, listed);
   }
 
-  async run(op: AdaptiveOperation, signal: AbortSignalLike | undefined): Promise<AdaptiveReply> {
+  #preflight(op: AdaptiveOperation, signal: AbortSignalLike | undefined) {
     if (this.#globalStop) return refused(projectStops[this.#globalStop]);
     if (
       this.#busy ||
@@ -869,208 +897,312 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       (this.previewOnly && op.action !== 'preview')
     )
       return refused('Use the active workflow decision.');
-    this.#busy = true;
-    const stop = () => this.stop();
-    signal?.addEventListener('abort', stop);
-    try {
-      if (
-        !this.#valid() ||
-        !this.options.live.grants.mayPlan(this.options.live.current(), this.#id) ||
-        containsCredentialText(op)
-      )
-        return refused('Review the workflow scope, protected inputs and permissions.');
-      if (this.#state.terminal) {
-        if (op.action !== 'observe')
-          return refused('Only the pending final observation is available.');
-        const read = this.#state.decide(op, this.#clock(), { authorize: () => false });
-        if (!read.accepted) return refused(read.reason);
-        if (read.replayed) return refused('Use a fresh operation ID for the final observation.');
-        if (!(await this.#refresh(signal))) return refused('Review changed inputs.');
-        return this.#reply();
-      }
-      const withhold = (reason: string) => {
-        const decision = this.#state.decide(op, this.#clock(), {
-          authorize: () => false,
-          withheld: reason,
-        });
-        if (this.#state.terminal) this.stop('failed');
-        return refused(decision.accepted ? reason : decision.reason);
-      };
-      if (op.action === 'repair' && this.#declinedRepairs.get(op.id) === op.attempt)
-        return withhold('The user declined this repair. Do not ask again for this attempt.');
-      const epoch = this.#pauseEpoch;
-      const sequence = this.#state.sequence;
-      if (this.#operatorHold && op.action === 'resume')
-        return withhold('Only the person who paused the review may resume it in Activity.');
-      if (!this.#prepared) {
-        this.options.live.protect([{ id: this.#id, revision: 1, source: 'workflow-report' }]);
-        this.#prepared = true;
-      }
-      // Check only paths already described to the planner. Reuse the
-      // authorized, acknowledged discovery read. No probing of proposed
-      // paths, extra reads or disclosure of missing entries.
-      const kinds = new Map<string, 'file' | 'directory' | 'conflict'>();
-      const discovery = this.#receipts.get('scout');
-      if (op.action === 'revise' && discovery && this.#confirmed.has(discovery)) {
-        for (const task of op.tasks)
-          for (const item of task.inputs) {
-            if (!mentionsPath(discovery.text, item.path)) continue;
-            const prior = kinds.get(item.path);
-            kinds.set(item.path, prior && prior !== item.kind ? 'conflict' : item.kind);
-          }
-      }
-      let mismatch = false;
-      const listed: ListedKind = (path, kind) => {
-        if (kinds.has(path) && kinds.get(path) !== kind) mismatch = true;
-      };
-      if (
-        (this.#started || op.action === 'follow') &&
-        op.action !== 'stop' &&
-        !(await this.#refresh(signal, undefined, kinds.size ? listed : undefined))
-      )
-        return withhold('Evidence unavailable.');
-      if (this.#stale && op.action !== 'stop')
-        return withhold('Evidence changed. Refresh current tasks.');
-      if (
-        op.action === 'revise' &&
-        this.#receipts.has('scout') &&
-        (!discovery || !this.#confirmed.has(discovery))
-      )
-        return withhold('Call observe to read the discovery report before assigning reviewers.');
-      if (mismatch)
-        return withhold(
-          'Check the input kind against discovery. Use file with read_file for a file or directory with a permitted directory tool. Correct the revision with a fresh operation ID.',
+    return undefined;
+  }
+  #validate(op: AdaptiveOperation) {
+    if (
+      !this.#valid() ||
+      !this.options.live.grants.mayPlan(this.options.live.current(), this.#id) ||
+      containsCredentialText(op)
+    )
+      return refused('Review the workflow scope, protected inputs and permissions.');
+    return undefined;
+  }
+  #pendingObservation(op: AdaptiveOperation) {
+    if (op.action !== 'observe') return refused('Only the pending final observation is available.');
+    const read = this.#state.decide(op, this.#clock(), { authorize: () => false });
+    if (!read.accepted) return refused(read.reason);
+    if (read.replayed) return refused('Use a fresh operation ID for the final observation.');
+    return undefined;
+  }
+  #requireReview(op: AdaptiveOperation, jobs: readonly AdaptiveAssignment[], newChoice: boolean) {
+    switch (op.action) {
+      case 'follow':
+      case 'repair':
+        return true;
+      case 'start':
+        return (
+          this.options.intent === 'review' ||
+          this.#routes.crossing ||
+          !op.plan.scout.inputs.some((input) => input.path === '.' && input.kind === 'directory')
         );
-      if (op.action === 'join' && [...this.#receipts.values()].some((r) => !this.#confirmed.has(r)))
-        return withhold('Call observe to read remaining reports before joining.');
-      if (op.action === 'answer' && this.options.selected?.independent)
-        return withhold(
-          'Keep this reviewer independent. Skip the question and request a fresh operator instruction.',
-        );
-      const empty = this.#receipts.get('scout')?.empty === true;
-      const jobs = this.#state.proposal(op, empty);
-      if (
-        jobs &&
-        op.action === 'answer' &&
-        (!this.#questionEvidence.has(op.id) || !this.#history.has(op.id))
-      )
-        return withhold('Earlier conversation unavailable. Skip this question or stop.');
-      if (jobs?.some((job) => job.continueFrom && !this.#history.has(job.continueFrom.id)))
-        return withhold(
-          'Earlier conversation unavailable. Keep the report or request a fresh review.',
-        );
-      const conflicts = () =>
-        op.action === 'revise' &&
-        jobs?.some(
-          (job) =>
-            this.#guidance.has(job.id) &&
-            JSON.stringify(job) !== JSON.stringify(this.#assignments.get(job.id)),
-        );
-      const held =
-        'A task has operator guidance. Keep its assignment or request cancellation in Activity.';
-      if (conflicts()) return withhold(held);
-      const extension =
-        op.action === 'revise' && jobs ? this.#routes.extend(jobs, this.options.brief) : undefined;
-      const newChoice =
-        op.action === 'revise' &&
-        jobs?.some(
-          (job) =>
-            !this.#state.plan?.reviewers.some(
-              (c) => c.key === job.choice.key && c.effort === job.choice.effort,
-            ),
-        );
-      let issue = extension?.issue;
-      let approved = false;
-      const keys =
-        jobs && op.action !== 'preview'
-          ? this.options.live.grants.disclosures(this.options.live.current())
-          : [];
-      let comparisons: readonly string[] = [];
-      if (jobs) {
-        if ('plan' in op) {
-          issue = this.#routes.resolve(op.plan, this.options.brief);
-          if (this.finalRole === 'excluded' && op.plan.synthesis)
-            issue = 'The brief excludes a final model. Omit synthesis from the plan.';
-          if (this.finalRole === 'required' && !op.plan.synthesis)
-            issue = 'Select a permitted final model before starting.';
-        }
-        if (!issue) {
-          const facts = this.#routes.describeFacts(keys);
-          if (!facts)
-            issue =
-              'Use only reviewed choices in this plan. Review contributing model permissions first.';
-          else comparisons = facts;
-        }
-        if (!issue && !this.#routes.check(jobs))
-          issue = jobs.some((job) => !feasibleRead(job))
-            ? 'Use exact project-relative paths from discovery. Omit a leading ./ or trailing slash. Only directories can use . and files need the actual filename.'
-            : 'Review tools and selected recipients.';
-        const confirmation =
-          (comparisons.length > 0 && this.#routes.undisclosed(keys)) ||
-          (op.action === 'follow' || op.action === 'start'
-            ? op.action === 'follow' ||
-              this.options.intent === 'review' ||
-              this.#routes.crossing ||
-              !op.plan.scout.inputs.some(
-                (input) => input.path === '.' && input.kind === 'directory',
-              )
-            : op.action === 'repair' ||
-              (op.action === 'join' && op.omissions.length > 0) ||
-              (op.action === 'revise' &&
-                (newChoice ||
-                  this.options.intent === 'review' ||
-                  this.#routes.crossing ||
-                  jobs.some(
-                    (a) =>
-                      !!a.continueFrom ||
-                      a.inputs.some(
-                        (input) =>
-                          !this.#state.plan?.scout.inputs.some(
-                            (root) =>
-                              (root.kind === input.kind && root.path === input.path) ||
-                              (root.kind === 'directory' &&
-                                (root.path === '.' || input.path.startsWith(root.path + '/'))),
-                          ),
-                      ),
-                  ))) ||
-              (op.action === 'answer' && this.#routes.crossing));
-        approved =
-          !issue &&
-          (!confirmation ||
-            (await this.options.review(
-              review(
-                op,
-                this.#routes,
-                jobs,
-                this.#historical
-                  ? this.options.brief +
-                      '\nInputs changed since the last review. Earlier reports are historical. The reviewer must inspect current inputs.'
-                  : this.options.brief,
-                this.#assignments,
-                this.#state.plan,
-                comparisons,
+      case 'join':
+        return op.omissions.length > 0;
+      case 'revise':
+        return (
+          newChoice ||
+          this.options.intent === 'review' ||
+          this.#routes.crossing ||
+          jobs.some(
+            (a) =>
+              !!a.continueFrom ||
+              a.inputs.some(
+                (input) =>
+                  !this.#state.plan?.scout.inputs.some(
+                    (root) =>
+                      (root.kind === input.kind && root.path === input.path) ||
+                      (root.kind === 'directory' &&
+                        (root.path === '.' || input.path.startsWith(root.path + '/'))),
+                  ),
               ),
-              this.#abort.signal,
-            )));
-        if (!approved && confirmation && !issue) {
-          issue = 'Decision declined. Keep the original scope.';
-          if (op.action === 'repair') {
-            this.#declinedRepairs.set(op.id, op.attempt);
-            issue = 'The user declined this repair. Do not ask again for this attempt.';
-          }
-          if (op.action === 'start' || op.action === 'follow') {
-            this.stop();
-            return refused(issue);
-          }
-        }
-        if (approved && confirmation && (this.#started || op.action === 'follow'))
-          approved = await this.#refresh(signal);
+          )
+        );
+      case 'answer':
+        return this.#routes.crossing;
+      default:
+        return false;
+    }
+  }
+  #discoveryCheck(op: AdaptiveOperation) {
+    // Check only paths already described to the planner. Reuse the
+    // authorized, acknowledged discovery read. No probing of proposed
+    // paths, extra reads or disclosure of missing entries.
+    const kinds = new Map<string, 'file' | 'directory' | 'conflict'>();
+    const discovery = this.#receipts.get('scout');
+    if (op.action === 'revise' && discovery && this.#confirmed.has(discovery)) {
+      for (const item of op.tasks.flatMap((task) => task.inputs)) {
+        if (!mentionsPath(discovery.text, item.path)) continue;
+        const prior = kinds.get(item.path);
+        kinds.set(item.path, prior && prior !== item.kind ? 'conflict' : item.kind);
       }
-      // A person may have taken the pause during the asynchronous checks.
-      if ((this.#operatorHold || epoch !== this.#pauseEpoch) && op.action === 'resume')
-        return withhold('Resume in Activity.');
-      if (op.action === 'resume' && sequence !== this.#state.sequence)
-        return withhold('The paused review changed. Observe before resuming.');
+    }
+    let mismatch = false;
+    const listed: ListedKind = (path, kind) => {
+      if (kinds.has(path) && kinds.get(path) !== kind) mismatch = true;
+    };
+    return { discovery, listed: kinds.size ? listed : undefined, mismatch: () => mismatch };
+  }
+  #checkEvidence(op: AdaptiveOperation, discovery: AcceptedReport | undefined, mismatch: boolean) {
+    if (this.#stale && op.action !== 'stop') return 'Evidence changed. Refresh current tasks.';
+    if (
+      op.action === 'revise' &&
+      this.#receipts.has('scout') &&
+      (!discovery || !this.#confirmed.has(discovery))
+    )
+      return 'Call observe to read the discovery report before assigning reviewers.';
+    if (mismatch)
+      return 'Check the input kind against discovery. Use file with read_file for a file or directory with a permitted directory tool. Correct the revision with a fresh operation ID.';
+    if (op.action === 'join' && [...this.#receipts.values()].some((r) => !this.#confirmed.has(r)))
+      return 'Call observe to read remaining reports before joining.';
+    if (op.action === 'answer' && this.options.selected?.independent)
+      return 'Keep this reviewer independent. Skip the question and request a fresh operator instruction.';
+    return undefined;
+  }
+  #missingHistory(op: AdaptiveOperation, jobs: readonly AdaptiveAssignment[] | undefined) {
+    if (
+      jobs &&
+      op.action === 'answer' &&
+      (!this.#questionEvidence.has(op.id) || !this.#history.has(op.id))
+    )
+      return 'Earlier conversation unavailable. Skip this question or stop.';
+    if (jobs?.some((job) => job.continueFrom && !this.#history.has(job.continueFrom.id)))
+      return 'Earlier conversation unavailable. Keep the report or request a fresh review.';
+    return undefined;
+  }
+  #extendChoices(op: AdaptiveOperation, jobs: readonly AdaptiveAssignment[] | undefined) {
+    const extension =
+      op.action === 'revise' && jobs ? this.#routes.extend(jobs, this.options.brief) : undefined;
+    const newChoice =
+      op.action === 'revise' &&
+      jobs?.some(
+        (job) =>
+          !this.#state.plan?.reviewers.some(
+            (c) => c.key === job.choice.key && c.effort === job.choice.effort,
+          ),
+      );
+    return { extension, newChoice };
+  }
+  #resolvePlan(plan: AdaptivePlan) {
+    let issue = this.#routes.resolve(plan, this.options.brief);
+    if (this.finalRole === 'excluded' && plan.synthesis)
+      issue = 'The brief excludes a final model. Omit synthesis from the plan.';
+    if (this.finalRole === 'required' && !plan.synthesis)
+      issue = 'Select a permitted final model before starting.';
+    return issue;
+  }
+  #choices(op: AdaptiveOperation, jobs: readonly AdaptiveAssignment[] | undefined) {
+    const { extension, newChoice } = this.#extendChoices(op, jobs);
+    let issue = extension?.issue;
+    const keys =
+      jobs && op.action !== 'preview'
+        ? this.options.live.grants.disclosures(this.options.live.current())
+        : [];
+    let comparisons: readonly string[] = [];
+    if (!jobs) return { extension, newChoice, issue, keys, comparisons };
+    if ('plan' in op) issue = this.#resolvePlan(op.plan);
+    if (!issue) {
+      const facts = this.#routes.describeFacts(keys);
+      if (!facts)
+        issue =
+          'Use only reviewed choices in this plan. Review contributing model permissions first.';
+      else comparisons = facts;
+    }
+    if (!issue && !this.#routes.check(jobs))
+      issue = jobs.some((job) => !feasibleRead(job))
+        ? 'Use exact project-relative paths from discovery. Omit a leading ./ or trailing slash. Only directories can use . and files need the actual filename.'
+        : 'Review tools and selected recipients.';
+    return { extension, newChoice, issue, keys, comparisons };
+  }
+  #reviewPrompt(
+    op: AdaptiveOperation,
+    jobs: readonly AdaptiveAssignment[],
+    comparisons: readonly string[],
+  ) {
+    return review(
+      op,
+      this.#routes,
+      jobs,
+      this.#historical
+        ? this.options.brief +
+            '\nInputs changed since the last review. Earlier reports are historical. The reviewer must inspect current inputs.'
+        : this.options.brief,
+      this.#assignments,
+      this.#state.plan,
+      comparisons,
+    );
+  }
+  #lookup(page: number): AdaptiveReply {
+    const state = this.view.observation;
+    const offset = (page - 1) * 4;
+    const contexts = state.jobs.slice(offset, offset + 4).map((job) => {
+      const continued = this.#state.continued(job.id);
+      const unavailable = continued ? 'continued' : 'unavailable';
+      const eligible =
+        !continued &&
+        job.state === 'usable' &&
+        this.#history.has(job.id) &&
+        ['review', 'verify'].includes(job.role);
+      return {
+        id: job.id,
+        role: job.role,
+        attempt: job.attempt,
+        revision: job.revision,
+        state: job.state,
+        coverage: job.covers,
+        question: job.question,
+        scope: 'current project',
+        eligible,
+        availability: eligible ? 'retained' : unavailable,
+      };
+    });
+    return {
+      status: 'ok',
+      information: {
+        run: state.run,
+        revision: state.revision,
+        sequence: state.sequence,
+        contexts,
+        more: state.jobs.length > offset + 4,
+      },
+    };
+  }
+  #applyDecision(op: AdaptiveOperation, jobs: readonly AdaptiveAssignment[] | undefined) {
+    if (op.action === 'start' || op.action === 'follow') {
+      this.#started = true;
+      this.#routes.watch(() => this.stop('interrupted'));
+    }
+    if (jobs) this.#routes.identify(this.#state.revision);
+    for (const job of jobs ?? []) {
+      const prior = this.#assignments.get(job.id);
+      if (op.action !== 'revise' || JSON.stringify(prior) !== JSON.stringify(job))
+        this.#assignments.set(job.id, job);
+    }
+    if (op.action === 'pause' || op.action === 'resume') {
+      this.#pauseEpoch++;
+      this.#paused = op.action === 'pause';
+      if (!this.#paused) this.#resumeWaiting();
+    }
+    if (op.action === 'stop' && (!op.id || this.cancelStopsRun(op.id))) this.stop();
+    this.#prune();
+    this.#publish();
+    this.#pump();
+  }
+  #afterAcceptance(
+    op: AdaptiveOperation,
+    jobs: readonly AdaptiveAssignment[] | undefined,
+    replayed: boolean,
+  ): AdaptiveReply | undefined {
+    if (op.action === 'lookup') return this.#lookup(op.page);
+    if (replayed) return;
+    if (op.action === 'preview') {
+      this.#routes.release(false);
+      return { status: 'ok', information: { preview: true, started: false } };
+    }
+    this.#applyDecision(op, jobs);
+    return undefined;
+  }
+  #observeWait(op: AdaptiveOperation) {
+    const queued = this.view.observation.jobs.some((j) => j.state === 'queued');
+    if (
+      op.action === 'observe' &&
+      (this.#inflight.size || this.#paused || queued) &&
+      !this.#pending()
+    ) {
+      return { last: this.#lastSequence, after: op.after, waitMs: op.waitMs ?? cap.waitMs, queued };
+    }
+    return undefined;
+  }
+  #park(last: number, queued: boolean) {
+    // A short poll may return to the host, but never fund a chain of
+    // unchanged planner requests. A new direction wakes the wait.
+    if (
+      this.#state.sequence === last &&
+      !this.#pending() &&
+      (this.#paused || this.#inflight.size > 0 || queued)
+    )
+      this.#parkedObservation = last;
+  }
+  #setupDecision(op: AdaptiveOperation) {
+    const withhold = (reason: string) => {
+      const decision = this.#state.decide(op, this.#clock(), {
+        authorize: () => false,
+        withheld: reason,
+      });
+      if (this.#state.terminal) this.stop('failed');
+      return refused(decision.accepted ? reason : decision.reason);
+    };
+    if (op.action === 'repair' && this.#declinedRepairs.get(op.id) === op.attempt)
+      return {
+        error: withhold('The user declined this repair. Do not ask again for this attempt.'),
+      };
+    const epoch = this.#pauseEpoch;
+    const sequence = this.#state.sequence;
+    if (this.#operatorHold && op.action === 'resume')
+      return {
+        error: withhold('Only the person who paused the review may resume it in Activity.'),
+      };
+    if (!this.#prepared) {
+      this.options.live.protect([{ id: this.#id, revision: 1, source: 'workflow-report' }]);
+      this.#prepared = true;
+    }
+    return { withhold, epoch, sequence };
+  }
+  #prepareProposal(op: AdaptiveOperation) {
+    const empty = this.#receipts.get('scout')?.empty === true;
+    const jobs = this.#state.proposal(op, empty);
+    const missing = this.#missingHistory(op, jobs);
+    if (missing) return { error: missing };
+    const conflicts = () =>
+      op.action === 'revise' &&
+      jobs?.some(
+        (job) =>
+          this.#guidance.has(job.id) &&
+          JSON.stringify(job) !== JSON.stringify(this.#assignments.get(job.id)),
+      );
+    const held =
+      'A task has operator guidance. Keep its assignment or request cancellation in Activity.';
+    if (conflicts()) return { error: held };
+    const { extension, newChoice, issue, keys, comparisons } = this.#choices(op, jobs);
+    const confirmation =
+      !!jobs &&
+      ((comparisons.length > 0 && this.#routes.undisclosed(keys)) ||
+        this.#requireReview(op, jobs, !!newChoice));
+    const decide = (
+      approved: boolean,
+      problem: string | undefined,
+      signal: AbortSignalLike | undefined,
+    ) => {
+      let issue = problem;
       // Activity remains available while a new recipient or scope is reviewed.
       if (conflicts()) {
         approved = false;
@@ -1091,92 +1223,55 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         ...(op.action === 'join' && approved ? { reviewedOmissions: op.omissions } : {}),
       });
       extension?.finish(decision.accepted, () => this.stop('interrupted'));
-      if (!decision.accepted) {
-        // A linked follow-up has a single route bound when the operator
-        // selected the worker. A stale observation must not consume it.
-        if (!this.#started && !this.linked) this.#routes.release(false);
-        if (this.#state.terminal) this.stop('failed');
-        return { ...refused(decision.reason), observation: this.view.observation };
+      return decision;
+    };
+    return { jobs, issue, confirmation, comparisons, decide };
+  }
+  #decline(op: AdaptiveOperation) {
+    let issue = 'Decision declined. Keep the original scope.';
+    if (op.action === 'repair') {
+      this.#declinedRepairs.set(op.id, op.attempt);
+      issue = 'The user declined this repair. Do not ask again for this attempt.';
+    }
+    return issue;
+  }
+  #checkPause(op: AdaptiveOperation, epoch: number, sequence: number) {
+    // A person may have taken the pause during the asynchronous checks.
+    if ((this.#operatorHold || epoch !== this.#pauseEpoch) && op.action === 'resume')
+      return 'Resume in Activity.';
+    if (op.action === 'resume' && sequence !== this.#state.sequence)
+      return 'The paused review changed. Observe before resuming.';
+    return undefined;
+  }
+
+  async run(op: AdaptiveOperation, signal: AbortSignalLike | undefined): Promise<AdaptiveReply> {
+    const preflight = this.#preflight(op, signal);
+    if (preflight) return preflight;
+    this.#busy = true;
+    const stop = () => this.stop();
+    signal?.addEventListener('abort', stop);
+    try {
+      const invalid = this.#validate(op);
+      if (invalid) return invalid;
+      if (this.#state.terminal) {
+        const blocked = this.#pendingObservation(op);
+        if (blocked) return blocked;
+        if (!(await this.#refresh(signal))) return refused('Review changed inputs.');
+        return this.#reply();
       }
-      if (op.action === 'lookup') {
-        const state = this.view.observation;
-        const offset = (op.page - 1) * 4;
-        const contexts = state.jobs.slice(offset, offset + 4).map((job) => {
-          const continued = this.#state.continued(job.id);
-          const eligible =
-            !continued &&
-            job.state === 'usable' &&
-            this.#history.has(job.id) &&
-            ['review', 'verify'].includes(job.role);
-          return {
-            id: job.id,
-            role: job.role,
-            attempt: job.attempt,
-            revision: job.revision,
-            state: job.state,
-            coverage: job.covers,
-            question: job.question,
-            scope: 'current project',
-            eligible,
-            availability: eligible ? 'retained' : continued ? 'continued' : 'unavailable',
-          };
-        });
-        return {
-          status: 'ok',
-          information: {
-            run: state.run,
-            revision: state.revision,
-            sequence: state.sequence,
-            contexts,
-            more: state.jobs.length > offset + 4,
-          },
-        };
-      }
-      if (!decision.replayed) {
-        if (op.action === 'preview') {
-          this.#routes.release(false);
-          return { status: 'ok', information: { preview: true, started: false } };
-        }
-        if (op.action === 'start' || op.action === 'follow') {
-          this.#started = true;
-          this.#routes.watch(() => this.stop('interrupted'));
-        }
-        if (jobs) this.#routes.identify(this.#state.revision);
-        for (const job of jobs ?? []) {
-          const prior = this.#assignments.get(job.id);
-          if (op.action !== 'revise' || JSON.stringify(prior) !== JSON.stringify(job))
-            this.#assignments.set(job.id, job);
-        }
-        if (op.action === 'pause' || op.action === 'resume') {
-          this.#pauseEpoch++;
-          this.#paused = op.action === 'pause';
-          if (!this.#paused) this.#resumeWaiting();
-        }
-        if (op.action === 'stop' && (!op.id || this.cancelStopsRun(op.id))) this.stop();
-        this.#prune();
-        this.#publish();
-        this.#pump();
-        if ((op.action === 'join' || op.action === 'follow') && this.#inflight.size)
-          await this.#wait(this.#state.sequence, cap.waitMs, signal);
-      }
-      const queued = this.view.observation.jobs.some((j) => j.state === 'queued');
+      const setup = this.#setupDecision(op);
+      if (setup.error) return setup.error;
+      const { withhold, epoch, sequence } = setup;
+      const check = this.#discoveryCheck(op);
       if (
-        op.action === 'observe' &&
-        (this.#inflight.size || this.#paused || queued) &&
-        !this.#pending()
-      ) {
-        const last = this.#lastSequence;
-        await this.#wait(op.after, op.waitMs ?? cap.waitMs, signal);
-        // A short poll may return to the host, but never fund a chain of
-        // unchanged planner requests. A new direction wakes the wait.
-        if (
-          this.#state.sequence === last &&
-          !this.#pending() &&
-          (this.#paused || this.#inflight.size > 0 || queued)
-        )
-          this.#parkedObservation = last;
-      }
-      return this.#reply();
+        (this.#started || op.action === 'follow') &&
+        op.action !== 'stop' &&
+        !(await this.#refresh(signal, undefined, check.listed))
+      )
+        return withhold('Evidence unavailable.');
+      const unavailable = this.#checkEvidence(op, check.discovery, check.mismatch());
+      if (unavailable) return withhold(unavailable);
+      return await this.#reviewAndApply(op, signal, withhold, epoch, sequence);
     } catch {
       this.stop('failed');
       return refused('Workflow stopped. Inspect Activity and usage before retrying.');
@@ -1186,6 +1281,64 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     }
   }
 
+  async #reviewAndApply(
+    op: AdaptiveOperation,
+    signal: AbortSignalLike | undefined,
+    withhold: (reason: string) => AdaptiveReply,
+    epoch: number,
+    sequence: number,
+  ): Promise<AdaptiveReply> {
+    const proposal = this.#prepareProposal(op);
+    if (proposal.error !== undefined) return withhold(proposal.error);
+    const { jobs, comparisons, confirmation, decide } = proposal;
+    let { issue } = proposal;
+    let approved = !!jobs && !issue;
+    if (approved && jobs && confirmation) {
+      approved = await this.options.review(
+        this.#reviewPrompt(op, jobs, comparisons),
+        this.#abort.signal,
+      );
+      if (!approved) {
+        issue = this.#decline(op);
+        if (op.action === 'start' || op.action === 'follow') {
+          this.stop();
+          return refused(issue);
+        }
+      } else if (this.#started || op.action === 'follow') approved = await this.#refresh(signal);
+    }
+    const pause = this.#checkPause(op, epoch, sequence);
+    if (pause) return withhold(pause);
+    const decision = decide(approved, issue, signal);
+    return this.#decisionResult(op, signal, jobs, decision);
+  }
+  async #decisionResult(
+    op: AdaptiveOperation,
+    signal: AbortSignalLike | undefined,
+    jobs: readonly AdaptiveAssignment[] | undefined,
+    decision: ReturnType<AdaptiveRun['decide']>,
+  ): Promise<AdaptiveReply> {
+    if (!decision.accepted) {
+      // A linked follow-up has a single route bound when the operator
+      // selected the worker. A stale observation must not consume it.
+      if (!this.#started && !this.linked) this.#routes.release(false);
+      if (this.#state.terminal) this.stop('failed');
+      return { ...refused(decision.reason), observation: this.view.observation };
+    }
+    const response = this.#afterAcceptance(op, jobs, !!decision.replayed);
+    if (response) return response;
+    if (
+      !decision.replayed &&
+      (op.action === 'join' || op.action === 'follow') &&
+      this.#inflight.size
+    )
+      await this.#wait(this.#state.sequence, cap.waitMs, signal);
+    const wait = this.#observeWait(op);
+    if (wait) {
+      await this.#wait(wait.after, wait.waitMs, signal);
+      this.#park(wait.last, wait.queued);
+    }
+    return this.#reply();
+  }
   #pending() {
     return (
       this.#newDirections.size > 0 ||
@@ -1263,8 +1416,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     };
   }
 
-  #reply(): AdaptiveReply {
-    const { observation, questions } = this.view;
+  #noProgress(observation: AdaptiveObservation) {
     if (
       observation.sequence === this.#lastSequence &&
       !this.#inflight.size &&
@@ -1278,6 +1430,13 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       }
     } else this.#idle = 0;
     this.#lastSequence = observation.sequence;
+    return undefined;
+  }
+
+  #reply(): AdaptiveReply {
+    const { observation, questions } = this.view;
+    const stalled = this.#noProgress(observation);
+    if (stalled) return stalled;
     const reports: { id: string; attempt: number; report: string }[] = [];
     const requiredIds = this.#state.plan?.required.map((item) => item.id) ?? [];
     const information = {
@@ -1290,50 +1449,57 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     };
     const reply = { status: 'ok' as const, observation, information };
     const limit = DEFAULT_TOOL_RESULT_LIMITS.maxBytes;
-    for (const item of questions) {
-      if (this.#shownQuestions.has(item.id)) continue;
-      information.questions.push(item);
-      if (Buffer.byteLength(JSON.stringify(reply)) > limit) {
-        information.questions.pop();
-        break;
+    const appendQuestions = () => {
+      for (const item of questions) {
+        if (this.#shownQuestions.has(item.id)) continue;
+        information.questions.push(item);
+        if (Buffer.byteLength(JSON.stringify(reply)) > limit) {
+          information.questions.pop();
+          break;
+        }
+        this.#shownQuestions.add(item.id);
       }
-      this.#shownQuestions.add(item.id);
-    }
-    for (const [id, record] of [...this.#receipts].sort(([a], [b]) =>
-      a < b ? -1 : a > b ? 1 : 0,
-    )) {
-      if (this.#issued.has(record)) continue;
-      reports.push({ id, attempt: record.task.attempt, report: record.text });
-      if (Buffer.byteLength(JSON.stringify(reply)) > limit) {
-        reports.pop();
-        information.moreReports = true;
-        break;
+    };
+    const appendReports = () => {
+      for (const [id, record] of [...this.#receipts].sort(([a], [b]) => compareCodeUnits(a, b))) {
+        if (this.#issued.has(record)) continue;
+        reports.push({ id, attempt: record.task.attempt, report: record.text });
+        if (Buffer.byteLength(JSON.stringify(reply)) > limit) {
+          reports.pop();
+          information.moreReports = true;
+          break;
+        }
+        this.#issued.add(record);
       }
-      this.#issued.add(record);
-    }
-    // Only return the planner's opaque choice reference. Account names
-    // and local connection labels belong to the human review.
-    for (const entry of this.#usage.slice(this.#shownUsage)) {
-      const { id, attempt, requests, effort, cost, costComplete, usageComplete, tokens } = entry;
-      information.usage.push({
-        id,
-        attempt,
-        requests,
-        effort,
-        ...(cost !== undefined ? { cost } : {}),
-        costComplete: costComplete === true,
-        usageComplete: usageComplete === true,
-        ...(tokens ? { tokens } : {}),
-        choice: this.linked
-          ? 'linked reviewer'
-          : (this.#assignments.get(id)?.choice.key ?? 'unavailable'),
-      });
-      if (Buffer.byteLength(JSON.stringify(reply)) > limit) {
-        information.usage.pop();
-        break;
+    };
+    const appendUsage = () => {
+      // Only return the planner's opaque choice reference. Account names
+      // and local connection labels belong to the human review.
+      for (const entry of this.#usage.slice(this.#shownUsage)) {
+        const { id, attempt, requests, effort, cost, costComplete, usageComplete, tokens } = entry;
+        information.usage.push({
+          id,
+          attempt,
+          requests,
+          effort,
+          ...(cost !== undefined ? { cost } : {}),
+          costComplete: costComplete === true,
+          usageComplete: usageComplete === true,
+          ...(tokens ? { tokens } : {}),
+          choice: this.linked
+            ? 'linked reviewer'
+            : (this.#assignments.get(id)?.choice.key ?? 'unavailable'),
+        });
+        if (Buffer.byteLength(JSON.stringify(reply)) > limit) {
+          information.usage.pop();
+          break;
+        }
+        this.#shownUsage++;
       }
-      this.#shownUsage++;
-    }
+    };
+    appendQuestions();
+    appendReports();
+    appendUsage();
     this.#newDirections.clear();
     information.moreReports = this.#pending();
     if (
@@ -1435,6 +1601,10 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     });
   }
 
+  #priorHistory(source: string | undefined) {
+    if (source) return this.#history.get(source);
+    return this.options.selected?.independent ? undefined : this.options.selected?.context.history;
+  }
   async #execute(job: AdaptiveAttempt, signal: AbortSignal) {
     const plan = this.#state.plan;
     const a = job.assignment;
@@ -1472,11 +1642,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         route.parallelToolCalls,
       );
       const source = job.answer ? a.id : a.continueFrom?.id;
-      const history = source
-        ? this.#history.get(source)
-        : this.options.selected?.independent
-          ? undefined
-          : this.options.selected?.context.history;
+      const history = this.#priorHistory(source);
       if ((source && !history) || (job.answer && !prior)) {
         this.#state.settle(
           job,
@@ -1551,30 +1717,33 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
           return;
         }
       }
-      const accepted = this.#state.settle(job, outcome.result, this.#clock());
-      if (outcome.globalStop) {
-        // Fence new admissions and signal every live sibling before
-        // releasing this slot. Existing receipts still drain on close.
-        this.#globalStop ??= outcome.globalStop;
-        this.stop('failed');
-        return;
-      }
-      if (accepted && outcome.report) this.#receipts.set(a.id, outcome.report);
-      if (
-        outcome.question &&
-        this.view.observation.jobs.some((j) => j.id === a.id && j.state === 'question')
-      ) {
-        this.#questions.set(a.id, outcome.question);
-        this.#questionEvidence.set(a.id, evidence);
-      }
-      const response = accepted ? outcome.report?.text : outcome.question;
-      if (response) {
-        const exchanges = [...(history ?? []), { assignment: packet, response }];
-        if (Buffer.byteLength(JSON.stringify(exchanges)) <= cap.perTaskBytes)
-          this.#history.set(a.id, exchanges);
-        else this.#history.delete(a.id);
-      }
-      if (guidance === this.#guidance.get(a.id)) this.#guidance.delete(a.id);
+      const retainOutcome = () => {
+        const accepted = this.#state.settle(job, outcome.result, this.#clock());
+        if (outcome.globalStop) {
+          // Fence new admissions and signal every live sibling before
+          // releasing this slot. Existing receipts still drain on close.
+          this.#globalStop ??= outcome.globalStop;
+          this.stop('failed');
+          return;
+        }
+        if (accepted && outcome.report) this.#receipts.set(a.id, outcome.report);
+        if (
+          outcome.question &&
+          this.view.observation.jobs.some((j) => j.id === a.id && j.state === 'question')
+        ) {
+          this.#questions.set(a.id, outcome.question);
+          this.#questionEvidence.set(a.id, evidence);
+        }
+        const response = accepted ? outcome.report?.text : outcome.question;
+        if (response) {
+          const exchanges = [...(history ?? []), { assignment: packet, response }];
+          if (Buffer.byteLength(JSON.stringify(exchanges)) <= cap.perTaskBytes)
+            this.#history.set(a.id, exchanges);
+          else this.#history.delete(a.id);
+        }
+        if (guidance === this.#guidance.get(a.id)) this.#guidance.delete(a.id);
+      };
+      retainOutcome();
     } catch {
       this.#state.settle(
         job,

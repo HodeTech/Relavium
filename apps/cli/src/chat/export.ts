@@ -232,13 +232,14 @@ function publishProjectExport(
     plan.fixed?.verify(target);
   };
   guard();
-  const selected = ticket
-    ? ticket.identity
-      ? ticket.workflowId
-      : undefined
-    : findOwnedExport(plan, opts.sessionId)?.workflowId;
-  if (selected !== undefined) {
-    const id = selected;
+  const ownedId = () => {
+    if (!ticket) return findOwnedExport(plan, opts.sessionId)?.workflowId;
+    return ticket.identity ? ticket.workflowId : undefined;
+  };
+  const selected = ownedId();
+  if (selected !== undefined) return replaceOwned(selected);
+  return createProjectExport();
+  function replaceOwned(id: string): ExportResult {
     const path = join(dir, `${id}.relavium.yaml`);
     const real = join(realDir, `${id}.relavium.yaml`);
     const own = ownExport(real, opts.sessionId);
@@ -263,7 +264,6 @@ function publishProjectExport(
     }
     return exportResult(path, definition, loaded);
   }
-  return createProjectExport();
   function createProjectExport(): ExportResult {
     for (const id of candidates) {
       if (taken.has(id) || isWindowsDeviceName(id)) continue;
@@ -465,7 +465,9 @@ function findOwnedExport(plan: ProjectExportPlan, sessionId: string) {
   const { realDir, candidates } = plan;
   let selected: { workflowId: string; identity: StorageFileIdentity } | undefined;
   // The bounded legacy scan already checked all other files. Only reopen the proven owner.
-  const possible = plan.legacy ? (plan.legacy.owner ? [plan.legacy.owner] : []) : candidates;
+  const legacyOwner = plan.legacy?.owner;
+  const owned = legacyOwner ? [legacyOwner] : [];
+  const possible = plan.legacy ? owned : candidates;
   for (const workflowId of possible) {
     const own = ownExport(join(realDir, `${workflowId}.relavium.yaml`), sessionId);
     if (!own) continue;

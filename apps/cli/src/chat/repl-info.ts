@@ -202,181 +202,207 @@ export function costParts(
     head: formatNativeCreditSpending(row),
     tail: '',
   }));
-  if (opts.noChargeAttempt !== undefined) {
-    notes.push({
-      head:
-        opts.noChargeAttempt === 'settled'
-          ? 'No-charge attempt on record · $0 reserved · settled at $0.'
-          : 'No-charge attempt on record · $0 reserved · outcome unconfirmed.',
-      tail: '',
-    });
-  }
+  const chargeNote = () => {
+    if (opts.noChargeAttempt !== undefined) {
+      notes.push({
+        head:
+          opts.noChargeAttempt === 'settled'
+            ? 'No-charge attempt on record · $0 reserved · settled at $0.'
+            : 'No-charge attempt on record · $0 reserved · outcome unconfirmed.',
+        tail: '',
+      });
+    }
+  };
+  chargeNote();
   const usage = observedUsage(rows, opts.coverage);
   const count = (n: number) => n.toLocaleString('en-US');
-  if (!usage.overflow && usage.calls > 0) {
-    const tokenPairs: [string, string] = [
-      count(usage.input) + ' net input · ' + count(usage.output) + ' output',
-      count(usage.read) + ' cache read · ' + count(usage.written) + ' cache write',
-    ];
-    notes.push({ head: tokenPairs.join(' · '), tail: '', tokenPairs });
-  }
-  if (totalCostMicrocents > 0 || usage.calls > usage.unknown)
-    notes.push({ group: 'rates', head: 'Your provider may apply different rates.', tail: '' });
-  notes.push({
-    group: 'billing',
-    head: 'Check your provider for remaining usage and billing.',
-    tail: '',
-  });
-  if (opts.budget) {
-    notes.push({ group: 'limit', head: budgetStatusLine(opts.budget), tail: '' });
-    if (opts.budget.kind !== 'off')
-      notes.push({
-        group: 'policy',
-        head: 'Before each new user turn, check saved input and output. The turn may exceed the limit. Cached units and worker calls do not count toward this limit.',
-        tail: '',
-      });
-  }
-  if (opts.titleUsage?.titles) {
-    const limited = opts.budget !== undefined && opts.budget.kind !== 'off';
-    const { titles, saved } = opts.titleUsage;
-    const { automatic, suggestion } = titles;
-    const hasUsage = (row: typeof automatic) => !!(row.calls || row.pending || row.unknown);
-    for (const [label, row] of [
-      ['Automatic titles', automatic],
-      ['Name suggestions', suggestion],
-    ] as const) {
-      if (!hasUsage(row)) continue;
-      const status = [
-        row.pending ? count(row.pending) + ' pending' : '',
-        row.unknown ? count(row.unknown) + ' incomplete' : '',
-      ].filter(Boolean);
-      notes.push({
-        head:
-          label +
-          ' · ' +
-          count(row.calls) +
-          ' settled · ' +
-          count(row.input) +
-          ' in · ' +
-          count(row.output) +
-          ' out · ' +
-          formatUsdExact(row.costMicrocents) +
-          ' included in total' +
-          (status.length ? ' · ' + status.join(' · ') : ''),
-        tail: '',
-      });
+  const usageNotes = () => {
+    if (!usage.overflow && usage.calls > 0) {
+      const tokenPairs: [string, string] = [
+        count(usage.input) + ' net input · ' + count(usage.output) + ' output',
+        count(usage.read) + ' cache read · ' + count(usage.written) + ' cache write',
+      ];
+      notes.push({ head: tokenPairs.join(' · '), tail: '', tokenPairs });
     }
-    if (limited || hasUsage(automatic) || hasUsage(suggestion)) {
-      const first = saved ? saved.input + saved.output : undefined;
-      const all =
-        first === undefined
-          ? undefined
-          : first + automatic.input + automatic.output + suggestion.input + suggestion.output;
-      const proven =
-        titles.fromCreation &&
-        usage.complete &&
-        !automatic.pending &&
-        !suggestion.pending &&
-        !automatic.unknown &&
-        !suggestion.unknown &&
-        all !== undefined &&
-        Number.isSafeInteger(all) &&
-        saved !== undefined &&
-        Number.isSafeInteger(saved.input) &&
-        saved.input >= 0 &&
-        Number.isSafeInteger(saved.output) &&
-        saved.output >= 0 &&
-        automatic.calls + suggestion.calls <= usage.calls &&
-        saved.input + automatic.input + suggestion.input <= usage.input &&
-        saved.output + automatic.output + suggestion.output <= usage.output;
-      notes.push({
-        head:
-          'Saved chat · ' +
-          (first !== undefined && Number.isSafeInteger(first)
-            ? count(first) + (usage.complete ? ' tokens' : ' recorded tokens · coverage incomplete')
-            : 'unavailable') +
-          ' · Title check · ' +
-          (proven ? count(all) + ' tokens including names' : 'incomplete'),
-        tail: '',
-      });
-      if (limited)
+    if (totalCostMicrocents > 0 || usage.calls > usage.unknown)
+      notes.push({ group: 'rates', head: 'Your provider may apply different rates.', tail: '' });
+    notes.push({
+      group: 'billing',
+      head: 'Check your provider for remaining usage and billing.',
+      tail: '',
+    });
+    if (opts.budget) {
+      notes.push({ group: 'limit', head: budgetStatusLine(opts.budget), tail: '' });
+      if (opts.budget.kind !== 'off')
         notes.push({
           group: 'policy',
-          head: !proven
-            ? 'Title requests paused until usage can be verified.'
-            : 'Before a title request, saved chat and title tokens must be below the chat limit. A request can exceed it.',
+          head: 'Before each new user turn, check saved input and output. The turn may exceed the limit. Cached units and worker calls do not count toward this limit.',
           tail: '',
         });
     }
-  }
-  if (opts.budget || opts.activeBudgets) {
-    const budgets = opts.activeBudgets;
-    if (budgets) {
-      const dollars = (limit: number | undefined) =>
-        limit === undefined || limit === 0 ? 'Off' : formatUsdExact(limit);
-      const { worker, chatCost, warnOnly, strict } = budgets;
-      if (worker) {
-        const tokens =
-          worker.tokens === undefined || worker.tokens === 0
-            ? 'Off'
-            : worker.tokens.toLocaleString('en-US') + ' per worker · before each follow-up';
-        notes.push({ group: 'limit', head: 'Worker token budget · ' + tokens, tail: '' });
+  };
+  usageNotes();
+  const titleNotes = () => {
+    if (opts.titleUsage?.titles) {
+      const limited = opts.budget !== undefined && opts.budget.kind !== 'off';
+      const { titles, saved } = opts.titleUsage;
+      const { automatic, suggestion } = titles;
+      const hasUsage = (row: typeof automatic) => !!(row.calls || row.pending || row.unknown);
+      const includeTitle = (label: string, row: typeof automatic) => {
+        if (!hasUsage(row)) return;
+        const status = [
+          row.pending ? count(row.pending) + ' pending' : '',
+          row.unknown ? count(row.unknown) + ' incomplete' : '',
+        ].filter(Boolean);
+        notes.push({
+          head:
+            label +
+            ' · ' +
+            count(row.calls) +
+            ' settled · ' +
+            count(row.input) +
+            ' in · ' +
+            count(row.output) +
+            ' out · ' +
+            formatUsdExact(row.costMicrocents) +
+            ' included in total' +
+            (status.length ? ' · ' + status.join(' · ') : ''),
+          tail: '',
+        });
+      };
+
+      for (const [label, row] of [
+        ['Automatic titles', automatic],
+        ['Name suggestions', suggestion],
+      ] as const) {
+        includeTitle(label, row);
       }
+      if (limited || hasUsage(automatic) || hasUsage(suggestion)) {
+        const titleCoverage = () => {
+          const first = saved ? saved.input + saved.output : undefined;
+          const all =
+            first === undefined
+              ? undefined
+              : first + automatic.input + automatic.output + suggestion.input + suggestion.output;
+          const proven =
+            titles.fromCreation &&
+            usage.complete &&
+            !automatic.pending &&
+            !suggestion.pending &&
+            !automatic.unknown &&
+            !suggestion.unknown &&
+            all !== undefined &&
+            Number.isSafeInteger(all) &&
+            saved !== undefined &&
+            Number.isSafeInteger(saved.input) &&
+            saved.input >= 0 &&
+            Number.isSafeInteger(saved.output) &&
+            saved.output >= 0 &&
+            automatic.calls + suggestion.calls <= usage.calls &&
+            saved.input + automatic.input + suggestion.input <= usage.input &&
+            saved.output + automatic.output + suggestion.output <= usage.output;
+          const qualifier = usage.complete ? ' tokens' : ' recorded tokens · coverage incomplete';
+          notes.push({
+            head:
+              'Saved chat · ' +
+              (first !== undefined && Number.isSafeInteger(first)
+                ? count(first) + qualifier
+                : 'unavailable') +
+              ' · Title check · ' +
+              (proven ? count(all) + ' tokens including names' : 'incomplete'),
+            tail: '',
+          });
+          if (limited)
+            notes.push({
+              group: 'policy',
+              head: !proven
+                ? 'Title requests paused until usage can be verified.'
+                : 'Before a title request, saved chat and title tokens must be below the chat limit. A request can exceed it.',
+              tail: '',
+            });
+        };
+        titleCoverage();
+      }
+    }
+  };
+  titleNotes();
+  const limitNotes = () => {
+    if (opts.budget || opts.activeBudgets) {
+      const budgets = opts.activeBudgets;
+      const includeLimits = () => {
+        if (budgets) {
+          const dollars = (limit: number | undefined) =>
+            limit === undefined || limit === 0 ? 'Off' : formatUsdExact(limit);
+          const { worker, chatCost, warnOnly, strict } = budgets;
+          if (worker) {
+            const tokens =
+              worker.tokens === undefined || worker.tokens === 0
+                ? 'Off'
+                : worker.tokens.toLocaleString('en-US') + ' per worker · before each follow-up';
+            notes.push({ group: 'limit', head: 'Worker token budget · ' + tokens, tail: '' });
+          }
+          notes.push({
+            group: 'limit',
+            head:
+              'Chat cost budget · ' +
+              dollars(chatCost) +
+              (warnOnly && (chatCost ?? 0) > 0 ? ' · warn only' : '') +
+              (strict ? ' · strict pricing' : ''),
+            tail: '',
+          });
+          if (worker)
+            notes.push({
+              group: 'limit',
+              head: 'Worker cost budget · ' + dollars(worker.cost),
+              tail: '',
+            });
+        }
+      };
+      includeLimits();
       notes.push({
-        group: 'limit',
-        head:
-          'Chat cost budget · ' +
-          dollars(chatCost) +
-          (warnOnly && (chatCost ?? 0) > 0 ? ' · warn only' : '') +
-          (strict ? ' · strict pricing' : ''),
+        group: 'settings',
+        head: 'Review /settings delegation. Run /cost to check again without sending a message.',
         tail: '',
       });
-      if (worker)
-        notes.push({
-          group: 'limit',
-          head: 'Worker cost budget · ' + dollars(worker.cost),
-          tail: '',
-        });
     }
-    notes.push({
-      group: 'settings',
-      head: 'Review /settings delegation. Run /cost to check again without sending a message.',
-      tail: '',
-    });
-  }
-  const receiptTotal = opts.receipts?.reduce((sum, receipt) => sum + receipt.amount, 0) ?? 0;
-  const routeHeld = Math.max(receiptTotal, opts.routeHeldMicrocents ?? 0);
-  if (routeHeld > 0) {
-    notes.push({
-      head: `Provider receipts hold ${formatUsdExact(routeHeld)} of USD capacity. Review /cost --receipts against provider billing. /cost --release leaves these holds in place.`,
-      tail: '',
-    });
-  }
-  if (
-    routeHeld === 0 &&
-    opts.receipts?.length === 0 &&
-    !opts.durabilityBroken &&
-    (usage.unknown > 0 || opts.coverage?.unverified || (opts.coverage?.unknownCalls ?? 0) > 0)
-  ) {
-    for (const head of receiptReviewLines(opts)) notes.push({ head, tail: '' });
-  }
-  if (opts.released !== undefined && opts.released > 0) {
-    notes.push({
-      head: `Released ~${formatUsdExact(opts.released)} of estimated-but-unconfirmed spend back to the cap.`,
-      tail: '',
-    });
-  }
-  if (opts.durabilityBroken === true) {
-    // Says only what is true: the cap IS still being enforced in this process; what is broken is the record's
-    // survival. A user who reads "the cap is off" would behave very differently from one who reads this.
-    notes.push({
-      group: 'warning',
-      head:
-        'warning: a conservative commitment could not be written durably — the cap still holds in this ' +
-        'session, but a resume would not see it. Use /cost --release to clear it deliberately.',
-      tail: '',
-    });
-  }
+  };
+  limitNotes();
+  const receiptNotes = () => {
+    const receiptTotal = opts.receipts?.reduce((sum, receipt) => sum + receipt.amount, 0) ?? 0;
+    const routeHeld = Math.max(receiptTotal, opts.routeHeldMicrocents ?? 0);
+    if (routeHeld > 0) {
+      notes.push({
+        head: `Provider receipts hold ${formatUsdExact(routeHeld)} of USD capacity. Review /cost --receipts against provider billing. /cost --release leaves these holds in place.`,
+        tail: '',
+      });
+    }
+    if (
+      routeHeld === 0 &&
+      opts.receipts?.length === 0 &&
+      !opts.durabilityBroken &&
+      (usage.unknown > 0 || opts.coverage?.unverified || (opts.coverage?.unknownCalls ?? 0) > 0)
+    ) {
+      for (const head of receiptReviewLines(opts)) notes.push({ head, tail: '' });
+    }
+    if (opts.released !== undefined && opts.released > 0) {
+      notes.push({
+        head: `Released ~${formatUsdExact(opts.released)} of estimated-but-unconfirmed spend back to the cap.`,
+        tail: '',
+      });
+    }
+    if (opts.durabilityBroken === true) {
+      // Says only what is true: the cap IS still being enforced in this process; what is broken is the record's
+      // survival. A user who reads "the cap is off" would behave very differently from one who reads this.
+      notes.push({
+        group: 'warning',
+        head:
+          'warning: a conservative commitment could not be written durably — the cap still holds in this ' +
+          'session, but a resume would not see it. Use /cost --release to clear it deliberately.',
+        tail: '',
+      });
+    }
+  };
+  receiptNotes();
   // A usage-only model has no realized-money row. Keep it visible without inventing a completed call.
   for (const entry of opts.models ?? []) {
     if (!rows.some((row) => !row.isLegacy && row.model === entry.model))
@@ -711,14 +737,15 @@ export function modelSwitchNotice(
   const to = label(newModel, 'to');
   const plain = plainFormInForce();
   const separator = plain ? ' | ' : ' · ';
+  const arrow = plain ? '->' : '→';
   const change = reapplyConnection
     ? `Model connection updated for ${to}`
-    : `model changed ${from} ${plain ? '->' : '→'} ${to}`;
+    : `model changed ${from} ${arrow} ${to}`;
+  const unavailable =
+    effective?.effortTiers?.length === 0 ? 'effort unavailable' : 'no explicit effort';
   const effort =
     effective?.reasoningEffort === undefined
-      ? effective?.effortTiers?.length === 0
-        ? 'effort unavailable'
-        : 'no explicit effort'
+      ? unavailable
       : `${effortRowLabel(newModel, effective.reasoningEffort, effective.effortTiers).label} effort`;
   const settings =
     effective === undefined ? '' : `${separator}${effective.mode} mode${separator}${effort}`;

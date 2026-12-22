@@ -264,11 +264,10 @@ export class ApprovalCache {
   /** A withdrawal must refer to the instance reviewed, including when
    * the same argv has since been approved again. Never persisted. */
   approvalStamp(key: string | readonly string[] | undefined): object | undefined {
-    return key === undefined
-      ? this.#verifyStamp
-      : typeof key === 'string'
-        ? this.#always.get(key)
-        : this.#commands.get(JSON.stringify(key));
+    if (key === undefined) return this.#verifyStamp;
+    return typeof key === 'string'
+      ? this.#always.get(key)
+      : this.#commands.get(JSON.stringify(key));
   }
   #confinementIntroduced = false;
   #unconfinedFallbackNoted = false;
@@ -1101,11 +1100,13 @@ async function askAboutCommand(
       paths: deps.commandPaths,
       sessionOffered,
     });
-    const why = instructionPath
-      ? 'instruction_file'
-      : trace.mode === 'auto' && !sensitive && !forcesOnce(classification)
+    const promptReason = () => {
+      if (instructionPath) return 'instruction_file';
+      return trace.mode === 'auto' && !sensitive && !forcesOnce(classification)
         ? 'protected_local'
         : commandWhy(trace, classification, deps.cache, false);
+    };
+    const why = promptReason();
     const answer = await promptDecision(deps, trace, why, request, sessionOffered, signal, live, {
       ...facts,
       access: 'local',

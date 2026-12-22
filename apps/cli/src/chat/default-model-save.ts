@@ -69,31 +69,11 @@ function refusalOf(cause: unknown): 'symlink' | 'cancelled' | 'failed' {
 }
 
 /** Run the writer for `choice` and say what it came to; see the module header. Never rejects. */
-export async function saveDefaultModel(
+function savedEffect(
   options: DefaultModelSaveOptions,
   choice: ModelChoice,
-): Promise<DefaultModelSaveResult> {
-  let written: void | ConfigWriteResult;
-  try {
-    written =
-      choice.deployment === undefined
-        ? await options.write(choice.modelId, choice.provider, choice.reasoningEffort)
-        : await options.write(
-            choice.modelId,
-            choice.provider,
-            choice.reasoningEffort,
-            choice.deployment,
-          );
-  } catch (cause) {
-    if (options.closing()) return { kind: 'refused', reason: 'closing' };
-    // A card that could not be shown published nothing: the save is refused, and the session goes on (it is no fault of the terminal).
-    if (cause instanceof ModelChoiceChangedError) return { kind: 'refused', reason: 'changed' };
-    if (!isDefaultModelCancelled(cause)) configurationFailure(cause, 'publish');
-    if (!(cause instanceof NativeHostUnavailableError)) options.failure?.(cause);
-    return { kind: 'refused', reason: refusalOf(cause) };
-  }
-  if (options.closing()) return { kind: 'refused', reason: 'closing' };
-  const durability = written === undefined ? 'confirmed' : written.durability;
+  durability: ConfigWriteResult['durability'],
+): DefaultModelSaveResult {
   let effective: string | undefined;
   let deployment: ReviewedModelDeployment | undefined;
   let provider: string | undefined;
@@ -122,6 +102,33 @@ export async function saveDefaultModel(
         ? 'applies'
         : 'overridden',
   };
+}
+export async function saveDefaultModel(
+  options: DefaultModelSaveOptions,
+  choice: ModelChoice,
+): Promise<DefaultModelSaveResult> {
+  let written: void | ConfigWriteResult;
+  try {
+    written =
+      choice.deployment === undefined
+        ? await options.write(choice.modelId, choice.provider, choice.reasoningEffort)
+        : await options.write(
+            choice.modelId,
+            choice.provider,
+            choice.reasoningEffort,
+            choice.deployment,
+          );
+  } catch (cause) {
+    if (options.closing()) return { kind: 'refused', reason: 'closing' };
+    // A card that could not be shown published nothing: the save is refused, and the session goes on (it is no fault of the terminal).
+    if (cause instanceof ModelChoiceChangedError) return { kind: 'refused', reason: 'changed' };
+    if (!isDefaultModelCancelled(cause)) configurationFailure(cause, 'publish');
+    if (!(cause instanceof NativeHostUnavailableError)) options.failure?.(cause);
+    return { kind: 'refused', reason: refusalOf(cause) };
+  }
+  if (options.closing()) return { kind: 'refused', reason: 'closing' };
+  const durability = written === undefined ? 'confirmed' : written.durability;
+  return savedEffect(options, choice, durability);
 }
 
 /** What a writer throws when the person cancelled the card it saves behind (`invalid_invocation`, so a save says it was cancelled, not failed). */

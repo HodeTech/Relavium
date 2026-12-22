@@ -168,8 +168,7 @@ export class ReportSelection implements WorkerAttachmentPort {
       row.resultAvailable === true &&
       row.parentId === undefined &&
       !row.question &&
-      receipt !== undefined &&
-      receipt.label === report.delivery
+      receipt?.label === report.delivery
     );
   }
   #ready(): boolean {
@@ -227,6 +226,39 @@ export class ReportSelection implements WorkerAttachmentPort {
     this.#issued.set(issued, { version, mode });
     return issued;
   };
+  #permission(id: string, intent: WorkerIntent | undefined) {
+    if ((intent && this.#reports.length) || this.#reports.some((item) => item.intent))
+      return { reason: 'Remove the current selection before choosing a worker.' };
+    const permission = this.#host.operator.shareRefusal?.(id);
+    if (
+      intent !== 'independent' &&
+      !(intent === 'continue' && this.#host.operator.continuationRefusal) &&
+      permission
+    )
+      return { reason: permission };
+    if (intent === 'continue') {
+      const reason = this.#continuationRefusal(id);
+      if (reason) return { reason };
+    }
+    if (this.#reports.some((report) => report.id === id))
+      return { reason: 'Already attached to your draft.' };
+    return undefined;
+  }
+  #instruction(intent: WorkerIntent | undefined, excerpt: ReturnType<typeof frame>) {
+    if (intent === 'continue')
+      return {
+        excerpt:
+          '[Selected agent. Use delegation_control send with id "selected". Only the new user instruction will reach this agent. Do not launch a replacement.]',
+        clipped: false,
+      };
+    if (intent === 'independent')
+      return {
+        excerpt:
+          '[Independent review requested. Use delegate_task once. The host supplies only the new user instruction and read tools. Do not continue another worker.]',
+        clipped: false,
+      };
+    return excerpt;
+  }
   preview = (
     id: string,
     revision: number,
@@ -244,21 +276,8 @@ export class ReportSelection implements WorkerAttachmentPort {
       row.question
     )
       return { reason: unavailable };
-    if ((intent && this.#reports.length) || this.#reports.some((item) => item.intent))
-      return { reason: 'Remove the current selection before choosing a worker.' };
-    const permission = this.#host.operator.shareRefusal?.(id);
-    if (
-      intent !== 'independent' &&
-      !(intent === 'continue' && this.#host.operator.continuationRefusal) &&
-      permission
-    )
-      return { reason: permission };
-    if (intent === 'continue') {
-      const reason = this.#continuationRefusal(id);
-      if (reason) return { reason };
-    }
-    if (this.#reports.some((report) => report.id === id))
-      return { reason: 'Already attached to your draft.' };
+    const issue = this.#permission(id, intent);
+    if (issue) return issue;
     const delivery = this.#host.delivery(id, revision);
     if (!delivery || delivery.state === 'ready' || delivery.state === 'paused')
       return { reason: 'This result is waiting for automatic delivery.' };
@@ -274,19 +293,7 @@ export class ReportSelection implements WorkerAttachmentPort {
       id,
       revision,
       ...(intent ? { intent } : {}),
-      ...(intent === 'continue'
-        ? {
-            excerpt:
-              '[Selected agent. Use delegation_control send with id "selected". Only the new user instruction will reach this agent. Do not launch a replacement.]',
-            clipped: false,
-          }
-        : intent === 'independent'
-          ? {
-              excerpt:
-                '[Independent review requested. Use delegate_task once. The host supplies only the new user instruction and read tools. Do not continue another worker.]',
-              clipped: false,
-            }
-          : excerpt),
+      ...this.#instruction(intent, excerpt),
       delivery: delivery.label,
       mayHaveSeen: delivery.state !== 'dropped' || delivery.toolRead === true,
       destination: attachmentDisplay(this.#host.destination),
@@ -304,8 +311,7 @@ export class ReportSelection implements WorkerAttachmentPort {
     const issue = this.#issued.get(preview);
     this.#issued.delete(preview);
     if (
-      !issue ||
-      issue.version !== this.#version ||
+      issue?.version !== this.#version ||
       issue.mode !== this.#host.mode() ||
       !this.#valid(preview) ||
       !(this.#reports.length ? this.#ready() : this.#host.valid())
@@ -383,25 +389,31 @@ export class ReportSelection implements WorkerAttachmentPort {
     );
   }
 
-  async #submit(version: number, input: ReportSubmit): Promise<void> {
+  #fresh(input: ReportSubmit) {
+    return !(
+      (input.source?.text ?? input.display).trim() !== input.text.trim() ||
+      input.source?.fileMarkers?.length ||
+      input.source?.fileTouches?.length ||
+      input.text.length > DELEGATION_FOLLOW_UP_MAX_CHARS
+    );
+  }
+  #canSubmit(version: number, input: ReportSubmit) {
     if (version !== this.#version || this.#phase !== 'draft' || !this.#ready()) {
       this.refresh();
       this.#host.note(changed);
-      return;
+      return false;
     }
     if (!input.display.trim() || input.source?.attachmentOnly === true) {
       this.#host.note('Add your instructions before sending the result.');
-      return;
+      return false;
     }
+    return true;
+  }
+  async #submit(version: number, input: ReportSubmit): Promise<void> {
+    if (!this.#canSubmit(version, input)) return;
     const reports = this.#reports;
     const first = reports[0];
-    if (
-      first?.intent &&
-      ((input.source?.text ?? input.display).trim() !== input.text.trim() ||
-        input.source?.fileMarkers?.length ||
-        input.source?.fileTouches?.length ||
-        input.text.length > DELEGATION_FOLLOW_UP_MAX_CHARS)
-    ) {
+    if (first?.intent && !this.#fresh(input)) {
       this.#host.note(
         'Write a fresh instruction of up to 8,000 characters without attachments or expansions.',
       );

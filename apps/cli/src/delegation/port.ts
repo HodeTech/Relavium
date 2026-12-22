@@ -252,54 +252,55 @@ export function delegationDispatch(
     status: 'refused',
     reason: 'This reviewed assignment is no longer current.',
   } as const;
-  const context: Partial<DelegationDelegates> =
-    mandate?.targeted && control
-      ? {
-          delegationControl: async () => {
-            const target = mandate.take();
-            if (!target || target.intent !== 'continue') return unavailable;
-            const result = await delegates.delegationControl(
-              {
-                action: 'send',
-                id: target.id,
-                message: target.instruction,
-                assignmentRevision: target.revision,
-              },
-              { ...read, reviewed: target },
-            );
-            if (result.status === 'ok') mandate.accept(target);
-            return result;
-          },
-        }
-      : mandate?.targeted && launch
-        ? {
-            delegateTask: async () => {
-              const target = mandate.take();
-              if (!target || target.intent === 'continue' || !delegates.freshTask)
-                return unavailable;
-              const result = await delegates.freshTask(target, ctx.effectAttempt?.toolCallId);
-              if (result.status === 'accepted') mandate.accept(target);
-              return result;
+  const dispatchContext = (): Partial<DelegationDelegates> => {
+    if (mandate?.targeted && control)
+      return {
+        delegationControl: async () => {
+          const target = mandate.take();
+          if (target?.intent !== 'continue') return unavailable;
+          const result = await delegates.delegationControl(
+            {
+              action: 'send',
+              id: target.id,
+              message: target.instruction,
+              assignmentRevision: target.revision,
             },
-          }
-        : status
+            { ...read, reviewed: target },
+          );
+          if (result.status === 'ok') mandate.accept(target);
+          return result;
+        },
+      };
+    if (mandate?.targeted && launch)
+      return {
+        delegateTask: async () => {
+          const target = mandate.take();
+          if (!target || target.intent === 'continue' || !delegates.freshTask) return unavailable;
+          const result = await delegates.freshTask(target, ctx.effectAttempt?.toolCallId);
+          if (result.status === 'accepted') mandate.accept(target);
+          return result;
+        },
+      };
+    if (status)
+      return {
+        delegationStatus: (ids, waitMs) => delegates.delegationStatus(ids, waitMs, read),
+        ...(delegates.delegationLookup && ctx.delegationLookup === delegates.delegationLookup
           ? {
-              delegationStatus: (ids, waitMs) => delegates.delegationStatus(ids, waitMs, read),
-              ...(delegates.delegationLookup && ctx.delegationLookup === delegates.delegationLookup
-                ? {
-                    delegationLookup: (
-                      view: 'contexts' | 'models',
-                      page: number,
-                      inquiry?: ModelInquiry,
-                    ) =>
-                      delegates.delegationLookup?.(view, page, inquiry, read) ??
-                      Promise.resolve(undefined),
-                  }
-                : {}),
+              delegationLookup: (
+                view: 'contexts' | 'models',
+                page: number,
+                inquiry?: ModelInquiry,
+              ) =>
+                delegates.delegationLookup?.(view, page, inquiry, read) ??
+                Promise.resolve(undefined),
             }
-          : control
-            ? { delegationControl: (input) => delegates.delegationControl(input, read) }
-            : launchDispatch(call.name, ctx, delegates);
+          : {}),
+      };
+    return control
+      ? { delegationControl: (input) => delegates.delegationControl(input, read) }
+      : launchDispatch(call.name, ctx, delegates);
+  };
+  const context = dispatchContext();
   return {
     context,
     contributions,

@@ -288,14 +288,12 @@ export function mcpSecretCommand(
         error instanceof KeychainUnavailableError ||
         isOwnedStorageFailure(error)
       ) {
-        classified(
-          error instanceof KeychainUnavailableError
-            ? 'credential_failed'
-            : error instanceof ConfigWriteRefusedError
-              ? 'access_failed'
-              : 'storage_failed',
-          error,
-        );
+        const failureSite = () => {
+          if (error instanceof KeychainUnavailableError) return 'credential_failed';
+          if (error instanceof ConfigWriteRefusedError) return 'access_failed';
+          return 'storage_failed';
+        };
+        classified(failureSite(), error);
         return report(
           { status: 'failed', reason: 'custody_unavailable', outcome: 'failed' },
           'MCP credential custody is unavailable. Check the local keychain and operator state.',

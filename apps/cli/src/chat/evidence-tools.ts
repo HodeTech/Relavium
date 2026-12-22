@@ -59,6 +59,75 @@ export class EvidenceTools {
     this.#sessionId = sessionId;
   }
 
+  #control(call: Call, ctx: Context, evidence: LiveEvidence, restricted: boolean | undefined) {
+    const turn = ctx.askUserTurn;
+    const parsed = DelegationControlSchema.safeParse(call.args);
+    if (!parsed.success) return ctx; // existing validation failure
+    const control = parsed.data;
+    if (
+      control.action === 'report' ||
+      control.action === 'stop' ||
+      (control.action === 'send' && (!restricted || evidence.canContinue(control.id)))
+    )
+      return ctx;
+    const answer = turn && this.#answers.get(turn)?.get(control.id);
+    if (
+      control.action === 'answer' &&
+      answer &&
+      control.questionRevision === answer.card.owner.revision &&
+      control.message === answer.message &&
+      answer.card.owner.current()
+    )
+      return withRelayCard(ctx, answer.card);
+    return refuse(call.name);
+  }
+  #restricted(
+    call: Call,
+    ctx: Context,
+    evidence: LiveEvidence,
+    restricted: boolean | undefined,
+  ): Context {
+    if (call.name === 'delegate_task') {
+      const parsed = EphemeralAgentSpecSchema.safeParse(call.args);
+      if (parsed.success && evidence.mayDelegate(parsed.data.choice?.key ?? 'inherit')) return ctx;
+    }
+    if (this.#governed.has(call.name))
+      return reviewsEvidence(ctx.approval?.confirm, evidence) ? ctx : refuse(call.name);
+
+    if (local.has(call.name)) return ctx;
+    const turn = ctx.askUserTurn;
+    const ask = ctx.askUser;
+    if (call.name === 'ask_user' && ask && turn) {
+      return {
+        ...ctx,
+        askUser: async (request, signal) => {
+          const owner = this.#delegation?.questionOwner?.(request, this.#sessionId);
+          const answer = await ask(request, signal);
+          if (answer.kind === 'skipped') {
+            if (!signal?.aborted && owner?.current()) owner.skip?.();
+            return answer;
+          }
+          if (!signal?.aborted && owner?.current()) {
+            const answers = this.#answers.get(turn) ?? new Map<string, Answer>();
+            const card = {
+              owner: { ...owner, current: () => !signal?.aborted && owner.current() },
+              answers: answer.answers.map(({ selected, other }) => ({
+                selected: [...selected],
+                ...(other === undefined ? {} : { other: other.trim() }),
+              })),
+            };
+            const message = relayMessage(request, card.answers);
+            if (message) answers.set(owner.id, { message, card });
+            this.#answers.set(turn, answers);
+          }
+          // A card derived from a worker is never a source for Notes.
+          return { ...answer, noteEvidenceIneligible: true };
+        },
+      };
+    }
+    if (call.name === 'delegation_control') return this.#control(call, ctx, evidence, restricted);
+    return refuse(call.name);
+  }
   context(call: Call, ctx: Context, evidence: LiveEvidence): Context {
     // Preserve the registry's provider-executed and grant denials.
     // A child can already be waiting while its parent still has only the
@@ -101,64 +170,6 @@ export class EvidenceTools {
       !ctx.grantedToolIds.has(call.name)
     )
       return ctx;
-    if (call.name === 'delegate_task') {
-      const parsed = EphemeralAgentSpecSchema.safeParse(call.args);
-      if (parsed.success && evidence.mayDelegate(parsed.data.choice?.key ?? 'inherit')) return ctx;
-    }
-    if (this.#governed.has(call.name))
-      return reviewsEvidence(ctx.approval?.confirm, evidence) ? ctx : refuse(call.name);
-
-    if (local.has(call.name)) return ctx;
-    const turn = ctx.askUserTurn;
-    const ask = ctx.askUser;
-    if (call.name === 'ask_user' && ask && turn) {
-      return {
-        ...ctx,
-        askUser: async (request, signal) => {
-          const owner = this.#delegation?.questionOwner?.(request, this.#sessionId);
-          const answer = await ask(request, signal);
-          if (answer.kind === 'skipped') {
-            if (!signal?.aborted && owner?.current()) owner.skip?.();
-            return answer;
-          }
-          if (!signal?.aborted && owner?.current()) {
-            const answers = this.#answers.get(turn) ?? new Map<string, Answer>();
-            const card = {
-              owner: { ...owner, current: () => !signal?.aborted && owner.current() },
-              answers: answer.answers.map(({ selected, other }) => ({
-                selected: [...selected],
-                ...(other === undefined ? {} : { other: other.trim() }),
-              })),
-            };
-            const message = relayMessage(request, card.answers);
-            if (message) answers.set(owner.id, { message, card });
-            this.#answers.set(turn, answers);
-          }
-          // A card derived from a worker is never a source for Notes.
-          return { ...answer, noteEvidenceIneligible: true };
-        },
-      };
-    }
-    if (call.name === 'delegation_control') {
-      const parsed = DelegationControlSchema.safeParse(call.args);
-      if (!parsed.success) return ctx; // existing validation failure
-      const control = parsed.data;
-      if (
-        control.action === 'report' ||
-        control.action === 'stop' ||
-        (control.action === 'send' && (!restricted || evidence.canContinue(control.id)))
-      )
-        return ctx;
-      const answer = turn && this.#answers.get(turn)?.get(control.id);
-      if (
-        control.action === 'answer' &&
-        answer &&
-        control.questionRevision === answer.card.owner.revision &&
-        control.message === answer.message &&
-        answer.card.owner.current()
-      )
-        return withRelayCard(ctx, answer.card);
-    }
-    return refuse(call.name);
+    return this.#restricted(call, ctx, evidence, restricted);
   }
 }

@@ -580,12 +580,14 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
       if (!terminal.sealed) {
         // A buffered pause can predate another owner taking the run.
         // Use the same terminal test as exit 5/6, after the final ACK.
-        const notice =
-          finalDurability === 'uncertain'
-            ? isTerminalOutcome(outcome)
-              ? 'unconfirmed'
-              : 'taken-over'
-            : undefined;
+        const resolveNotice = () => {
+          if (finalDurability === 'uncertain') {
+            if (isTerminalOutcome(outcome)) return 'unconfirmed';
+            return 'taken-over';
+          }
+          return undefined;
+        };
+        const notice = resolveNotice();
         await terminal.runViewOperation(() => renderer?.finalize?.(notice), false);
       }
     } catch (cause) {

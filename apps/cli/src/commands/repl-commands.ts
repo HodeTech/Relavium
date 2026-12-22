@@ -1236,10 +1236,11 @@ export function commandExamples(command: ReplCommand): string[] {
   if (command.name === 'rename') return [prefix + ' [name]'];
   if (command.rest) {
     const flag = command.args?.[0]?.flag;
+    const flagUsage = flag === undefined ? '' : ' [' + flag + ']';
     return [
       command.name === 'skills'
         ? prefix + ' [name] [instructions]'
-        : prefix + (flag === undefined ? '' : ' [' + flag + ']') + ' <text>',
+        : prefix + flagUsage + ' <text>',
     ];
   }
   if (command.positional !== undefined) {

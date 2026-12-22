@@ -72,11 +72,9 @@ function workflowReview(
     const count = Math.min(8, items.length);
     const prefix = items.slice(0, count).join(', ');
     if (items.length === 0) return 'none';
-    return prefix.length > 2000
-      ? `${items.length} listed in YAML`
-      : count === items.length
-        ? prefix
-        : `${prefix} and ${items.length - count} more in YAML`;
+    if (prefix.length > 2000) return `${items.length} listed in YAML`;
+    if (count === items.length) return prefix;
+    return `${prefix} and ${items.length - count} more in YAML`;
   };
   // Keep the policy path project-relative on every platform. Show the
   // actual cwd-relative destination as well for a nested or linked catalog.
@@ -249,17 +247,17 @@ export function createWorkflowRunQueue(
       const existing = queued.findIndex((entry) => entry.workflow === request.workflow);
       if (existing >= 0) queued.splice(existing, 1);
       if (queued.length >= 4)
-        return Promise.resolve({
+        return {
           status: 'refused',
           reason:
             'Too many workflow runs are already queued for this turn. Let the operator confirm or decline those first.',
-        });
+        };
       queued.push({ workflow: request.workflow, review });
-      return Promise.resolve({
+      return {
         status: 'queued',
         workflow: request.workflow,
         note: 'Queued for review. The operator must provide inputs and confirm the launch.',
-      });
+      };
     },
     drain: () => queued.splice(0, queued.length),
     clear: () => {

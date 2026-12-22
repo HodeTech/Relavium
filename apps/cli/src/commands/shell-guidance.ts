@@ -14,5 +14,5 @@ export const shellGuidance = {
 export function parserGuidance(message: string) {
   if (message.startsWith('error: unknown command ')) return shellGuidance.command;
   if (message.startsWith('error: unknown option ')) return shellGuidance.option;
-  return;
+  return undefined;
 }

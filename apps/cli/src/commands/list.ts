@@ -215,6 +215,25 @@ function toJson(entry: CatalogEntry, kind: CatalogKind, last: RunRecord | undefi
   };
 }
 
+function groupWorkflows(entries: readonly CatalogEntry[]) {
+  const byTag = new Map<string, CatalogEntry[]>();
+  for (const entry of entries) {
+    const tags = entry.tags.length > 0 ? entry.tags : [UNTAGGED];
+    for (const tag of tags) {
+      const bucket = byTag.get(tag) ?? [];
+      bucket.push(entry);
+      byTag.set(tag, bucket);
+    }
+  }
+  const tags = [...byTag.keys()].sort((a, b) => {
+    // Untagged sinks to the bottom; named tags sort alphabetically.
+    if (a === UNTAGGED) return 1;
+    if (b === UNTAGGED) return -1;
+    return byCodeUnit(a, b);
+  });
+  return { tags, byTag };
+}
+
 /** Render the catalog grouped by tag (workflows) or flat (agents) to a terse, human-readable listing. */
 function renderHuman(
   io: CliIo,
@@ -241,59 +260,40 @@ function renderHuman(
           '    ',
         )
       : undefined;
+  const entryStatus = (entry: CatalogEntry, last?: RunRecord) => {
+    if (entry.valid) {
+      if (kind === 'agents') return 'Available';
+      if (last) return runWord(last.status);
+      return 'No run recorded';
+    }
+    return (
+      'Invalid' + (entry.error === undefined ? '' : ' - ' + sanitizeUntrustedInline(entry.error))
+    );
+  };
   const cells = (entry: CatalogEntry, last?: RunRecord) => [
     sanitizeUntrustedInline(entry.slug),
     entry.name === undefined ? '-' : sanitizeUntrustedInline(entry.name),
-    entry.valid
-      ? kind === 'agents'
-        ? 'Available'
-        : last
-          ? runWord(last.status)
-          : 'No run recorded'
-      : 'Invalid' + (entry.error === undefined ? '' : ' - ' + sanitizeUntrustedInline(entry.error)),
+    entryStatus(entry, last),
   ];
-  if (kind === 'agents') {
+  const renderEntries = (rows: readonly CatalogEntry[]) => {
     const row = table();
-    for (const entry of entries) {
-      if (row) {
-        row(cells(entry));
-        continue;
-      }
-      io.writeOut(`  ${entryLine(entry, undefined)}\n`);
+    for (const entry of rows) {
+      const last = kind === 'agents' ? undefined : lookupHistory(entry);
+      if (row) row(cells(entry, last));
+      else if (kind === 'agents') io.writeOut(`  ${entryLine(entry, undefined)}\n`);
+      // A workflow without history has a last-run label, while agents have no such field.
+      else io.writeOut(`    ${entryLine(entry, last ?? null)}\n`);
     }
-    return;
-  }
+  };
+  if (kind === 'agents') return renderEntries(entries);
 
   // Workflows: group by tag (an entry appears under each of its tags; untagged → one bucket), sorted.
-  const byTag = new Map<string, CatalogEntry[]>();
-  for (const entry of entries) {
-    const tags = entry.tags.length > 0 ? entry.tags : [UNTAGGED];
-    for (const tag of tags) {
-      const bucket = byTag.get(tag) ?? [];
-      bucket.push(entry);
-      byTag.set(tag, bucket);
-    }
-  }
-  const tags = [...byTag.keys()].sort((a, b) => {
-    // Untagged sinks to the bottom; named tags sort alphabetically.
-    if (a === UNTAGGED) return 1;
-    if (b === UNTAGGED) return -1;
-    return byCodeUnit(a, b);
-  });
+  const { tags, byTag } = groupWorkflows(entries);
   for (const tag of tags) {
     // An authored tag is artifact text, sanitized at the sink like every catalog field this listing prints.
     const header = tag === UNTAGGED ? UNTAGGED : `#${sanitizeUntrustedInline(tag)}`;
     io.writeOut(`  ${header}\n`);
-    const row = table();
-    for (const entry of byTag.get(tag) ?? []) {
-      if (row) {
-        row(cells(entry, lookupHistory(entry)));
-        continue;
-      }
-      // `?? null` so a valid never-run workflow (and any invalid entry, which never gets an overlay) shows
-      // `[last: —]`; `undefined` would omit the label entirely (that is the agents-only case).
-      io.writeOut(`    ${entryLine(entry, lookupHistory(entry) ?? null)}\n`);
-    }
+    renderEntries(byTag.get(tag) ?? []);
   }
 }
 

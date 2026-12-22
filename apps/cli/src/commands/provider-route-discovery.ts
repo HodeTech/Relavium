@@ -192,16 +192,11 @@ export async function providerRouteDiscoveryCommand(
         return { db: opened.db, close: () => opened.sqlite.close() };
       });
       try {
-        return await refreshReviewedProviderModels(
-          resource.db,
-          connection,
-          Date.now,
-          signal,
-          owner?.work,
-          () => owner?.assertAdmitting(),
-          true,
+        return await refreshReviewedProviderModels(resource.db, connection, Date.now, signal, {
+          work: owner?.work,
+          assertAdmitting: () => owner?.assertAdmitting(),
           beforeListing,
-        );
+        });
       } finally {
         if (owned.commandLifetime === undefined) resource.close();
       }

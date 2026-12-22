@@ -227,12 +227,10 @@ export function liveTitles(options: Options) {
             options.refresh();
             return name.value;
           } finally {
-            notice =
-              owner.status === 'limit'
-                ? 'Not sent. Chat limit reached or unverified. See /cost.'
-                : owner.status === 'not-sent'
-                  ? 'Not sent. Check the connection and /cost. Draft kept.'
-                  : notice;
+            if (owner.status === 'limit')
+              notice = 'Not sent. Chat limit reached or unverified. See /cost.';
+            else if (owner.status === 'not-sent')
+              notice = 'Not sent. Check the connection and /cost. Draft kept.';
             await owner.close();
           }
         } catch {

@@ -151,17 +151,21 @@ function assertProviderRefreshInvocable(
   if (report === undefined) return;
   const connected = report.providers.filter((p) => p.status !== 'skipped-no-key');
   if (connected.length === 0 && catalogResult?.status !== 'refreshed') {
-    throw new CliError(
-      'invalid_invocation',
-      interactive
-        ? (catalogResult?.status === 'failed'
-            ? 'Catalog refresh failed. Using local model data. '
-            : '') +
-            (report.providers.some((p) => p.route !== undefined)
-              ? 'No account eligible for a saved refresh. ' + shellGuidance.route
-              : 'No provider key available. ' + shellGuidance.key)
-        : 'no provider key configured — store one with `relavium provider set-key <name>`, or set RELAVIUM_<PROVIDER>_API_KEY.',
-    );
+    const refreshMessage = () => {
+      if (!interactive)
+        return 'no provider key configured — store one with `relavium provider set-key <name>`, or set RELAVIUM_<PROVIDER>_API_KEY.';
+      const catalogNotice =
+        catalogResult?.status === 'failed'
+          ? 'Catalog refresh failed. Using local model data. '
+          : '';
+      return (
+        catalogNotice +
+        (report.providers.some((p) => p.route !== undefined)
+          ? 'No account eligible for a saved refresh. ' + shellGuidance.route
+          : 'No provider key available. ' + shellGuidance.key)
+      );
+    };
+    throw new CliError('invalid_invocation', refreshMessage());
   }
 }
 
@@ -414,6 +418,13 @@ function oneLine(text: string): string {
   return stripTerminalControls(text).replace(/\s+/gu, ' ').trim();
 }
 
+function writeRefreshGuidance(io: CliIo, p: RefreshProviderResult, routeSkip: boolean) {
+  if (p.status === 'skipped-no-key')
+    io.writeOut('    ' + (routeSkip ? shellGuidance.route : shellGuidance.key) + '\n');
+  if (p.status === 'skipped-unsupported') io.writeOut('    ' + shellGuidance.unsupported + '\n');
+  if (p.status === 'failed' && p.reason === undefined)
+    io.writeOut('    ' + shellGuidance.listing + '\n');
+}
 function renderRefreshReport(io: CliIo, report: RefreshReport): void {
   io.writeOut('Model catalog refresh:\n');
   const live = interactiveReport(io);
@@ -425,11 +436,7 @@ function renderRefreshReport(io: CliIo, report: RefreshReport): void {
       : refreshDetail(p);
     io.writeOut(`  ${live ? oneLine(connection) : connection}\t${detail}\n`);
     if (!live) continue;
-    if (p.status === 'skipped-no-key')
-      io.writeOut('    ' + (routeSkip ? shellGuidance.route : shellGuidance.key) + '\n');
-    if (p.status === 'skipped-unsupported') io.writeOut('    ' + shellGuidance.unsupported + '\n');
-    if (p.status === 'failed' && p.reason === undefined)
-      io.writeOut('    ' + shellGuidance.listing + '\n');
+    writeRefreshGuidance(io, p, routeSkip);
   }
 }
 

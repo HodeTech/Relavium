@@ -32,40 +32,42 @@ function inventory(root: string) {
       'invalid_invocation',
       'Could not read the workflows or agents catalog. Check directory access and the entry limit.',
     );
-  try {
-    for (const kind of kinds) {
-      const path = join(root, kind);
-      const catalog = lstatSync(path, { throwIfNoEntry: false });
-      // discoverCatalog owns the invocation diagnostic for a non-directory.
-      if (!catalog || (!catalog.isDirectory() && !catalog.isSymbolicLink())) continue;
-      const dir = canonicalProjectPath(path);
-      if (!dir || !isWithinFsRoot(root, dir)) throw unreadable();
-      const stream = opendirSync(dir);
-      try {
-        for (let i = 0; ; i++) {
-          const entry = stream.readSync();
-          if (!entry) break;
-          if (i >= MAX_CATALOG_DIRECTORY_ENTRIES) throw unreadable();
-          if (!/\.ya?ml$/iu.test(entry.name)) continue;
-          if (entry.name.includes('\ufffd')) throw changedExport();
-          const file = join(dir, entry.name);
-          const linked = lstatSync(file, { bigint: true });
-          const target = linked.isSymbolicLink() ? canonicalProjectPath(file) : undefined;
-          const inside =
-            target && isWithinFsRoot(root, target)
-              ? lstatSync(target, { bigint: true })
-              : undefined;
-          files.set(join(kind, entry.name), {
-            dir,
-            file: stamp(linked),
-            target,
-            inside: inside && stamp(inside),
-          });
-        }
-      } finally {
-        stream.closeSync();
+  const include = (kind: string, dir: string, entry: { name: string }) => {
+    if (!/\.ya?ml$/iu.test(entry.name)) return;
+    if (entry.name.includes('\ufffd')) throw changedExport();
+    const file = join(dir, entry.name);
+    const linked = lstatSync(file, { bigint: true });
+    const target = linked.isSymbolicLink() ? canonicalProjectPath(file) : undefined;
+    const inside =
+      target && isWithinFsRoot(root, target) ? lstatSync(target, { bigint: true }) : undefined;
+    files.set(join(kind, entry.name), {
+      dir,
+      file: stamp(linked),
+      target,
+      inside: inside && stamp(inside),
+    });
+  };
+  const collect = (kind: string) => {
+    const path = join(root, kind);
+    const catalog = lstatSync(path, { throwIfNoEntry: false });
+    // discoverCatalog owns the invocation diagnostic for a non-directory.
+    if (!catalog || (!catalog.isDirectory() && !catalog.isSymbolicLink())) return;
+    const dir = canonicalProjectPath(path);
+    if (!dir || !isWithinFsRoot(root, dir)) throw unreadable();
+    const stream = opendirSync(dir);
+    try {
+      for (let i = 0; ; i++) {
+        const entry = stream.readSync();
+        if (!entry) break;
+        if (i >= MAX_CATALOG_DIRECTORY_ENTRIES) throw unreadable();
+        include(kind, dir, entry);
       }
+    } finally {
+      stream.closeSync();
     }
+  };
+  try {
+    for (const kind of kinds) collect(kind);
     return files;
   } catch (error) {
     if (error instanceof CliError) throw error;

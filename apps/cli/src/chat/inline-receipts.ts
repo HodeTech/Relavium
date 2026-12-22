@@ -52,10 +52,10 @@ export class InlineReceipts {
         break;
       case 'node:retrying':
       case 'node:failed': {
-        const cancelled = event.error.code === 'cancelled';
+        const failedStatus = event.error.code === 'cancelled' ? 'cancelled' : 'failed';
         this.#rows.set(event.nodeId, {
           nodeId: event.nodeId,
-          status: event.type === 'node:retrying' ? 'unsettled' : cancelled ? 'cancelled' : 'failed',
+          status: event.type === 'node:retrying' ? 'unsettled' : failedStatus,
           ...observation(event),
           code: event.error.code,
           retryable: event.error.retryable,
@@ -76,7 +76,7 @@ export class InlineReceipts {
       ? buildRunPlan(definition)
       : undefined;
     const result: Row[] = [];
-    for (const { id } of spec.nodes) {
+    const addRow = (id: string) => {
       const row = this.#rows.get(id);
       const stoppedBy = stop ?? 'unknown';
       if (!row) {
@@ -104,7 +104,8 @@ export class InlineReceipts {
         result.push({ ...row, failure: 'cancelled', stoppedBy });
       } else if (row.status === 'unsettled') result.push({ ...row, stoppedBy });
       else result.push(row);
-    }
+    };
+    for (const { id } of spec.nodes) addRow(id);
     return result;
   }
 }
@@ -136,17 +137,21 @@ export function inlineFailure(failed: RunFailedEvent, rows: readonly Row[]): str
     case 'route_usage_limit':
       return 'internal: The provider reported token usage above the approved route limits.';
   }
-  const remedy =
-    first?.evidence?.cause === 'response_call_limit'
-      ? 'Too many tool calls in one response. Request smaller batches.'
-      : code === 'budget_exceeded'
-        ? 'Review /cost before starting another run.'
-        : code === 'context_overflow'
-          ? 'Split the input into smaller tasks.'
-          : code === 'provider_auth'
-            ? 'Check the selected connection.'
-            : code === 'turn_limit'
-              ? 'Split the work into smaller tasks.'
-              : 'Review the settled tasks in /activity before trying again.';
-  return label + ' failed (' + code + '). ' + remedy;
+  const remedy = () => {
+    if (first?.evidence?.cause === 'response_call_limit')
+      return 'Too many tool calls in one response. Request smaller batches.';
+    switch (code) {
+      case 'budget_exceeded':
+        return 'Review /cost before starting another run.';
+      case 'context_overflow':
+        return 'Split the input into smaller tasks.';
+      case 'provider_auth':
+        return 'Check the selected connection.';
+      case 'turn_limit':
+        return 'Split the work into smaller tasks.';
+      default:
+        return 'Review the settled tasks in /activity before trying again.';
+    }
+  };
+  return label + ' failed (' + code + '). ' + remedy();
 }

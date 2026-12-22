@@ -1,10 +1,10 @@
 import { classified, CLI_FAILURE_SITE, incident, propagateFailure } from '../diagnostics/source.js';
 import { diagnosticsAccess } from '../diagnostics/entry.js';
-import type { AbortSignalLike } from '@relavium/shared';
+
 import { savedChatActions } from '../home/saved-chat-actions.js';
 import { freshTitleGeneration, titleOperator } from '../chat/title-operator.js';
 import { liveTitles } from '../chat/title-live.js';
-import { renameArgument } from './slash-line.js';
+import { renameArgument, isSlashCommandLine } from './slash-line.js';
 import { editChatName, liveRenamePopup } from '../chat/rename.js';
 import { readChatBudget, seedMeter } from '../render/usage-summary.js';
 import { keyToken } from '../render/tui/legend.js';
@@ -93,10 +93,15 @@ import {
   createChatNameStore,
   createActiveContextStore,
   createApprovalDecisionStore,
+  createEffectJournalPort,
+  createEffectJournalStore,
+  createSessionUsageStore,
+  createRouteSpendStore,
 } from '@relavium/db';
 import { batchApprovalDecisions } from '../chat/approval-decision-log.js';
 import { catalogModel, type ProviderId } from '@relavium/llm';
 import {
+  type AbortSignalLike,
   AUTO_RISKS_VERSION,
   REASONING_EFFORTS,
   isBuiltInLlmProviderId,
@@ -189,7 +194,7 @@ import {
   type ReplCommand,
   type ReplCommandContext,
 } from './repl-commands.js';
-import { isSlashCommandLine } from './slash-line.js';
+
 import {
   CHAT_MODES,
   MODE_DESCRIPTION,
@@ -413,12 +418,6 @@ import { createMentionReader, type MentionReader } from '../render/tui/mention.j
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import { instructionDisplayPath } from '../render/tui/instruction-consent-card.js';
 import { NESTED_NOT_OFFERED_NOTICE, nestedDeferredNotice } from '../chat/instruction-session.js';
-import {
-  createEffectJournalPort,
-  createEffectJournalStore,
-  createSessionUsageStore,
-  createRouteSpendStore,
-} from '@relavium/db';
 
 /**
  * `relavium chat` (2.M) — the agent-first interactive REPL over `@relavium/core`'s `AgentSession`. It binds
@@ -1891,55 +1890,63 @@ async function chatResumeCommandBody(
     let closeMcp: (() => Promise<void>) | undefined;
     let closeOutputStore: (() => Promise<void>) | undefined;
     try {
-      // The current `[chat]` config governs the resumed turn/cost caps; the agent, model, and context are the
-      // frozen originals from the record. An absent session is a clean exit-2 invocation fault.
-      const loaded = loadSessionSpendSnapshot(opened.db, opened.store, selectedSessionId);
-      if (
-        pick &&
-        (!loaded ||
-          !loaded.session.agentSnapshot ||
-          !sameSelectedChat(bookmark, loaded.session, opened.db))
-      ) {
-        bookmark.notice ??= 'Saved chat changed or cannot be restored. Choose again.';
-        return undefined;
-      }
-      if (loaded === undefined) {
-        throw new CliError('invalid_invocation', `no session found with id ${selectedSessionId}`);
-      }
-      if (loaded.session.agentSnapshot === undefined) {
-        throw new CliError(
-          'invalid_invocation',
-          'The session has no stored agent snapshot and cannot be resumed.',
-        );
-      }
-      const savedAgent = loaded.session.agentSnapshot;
-      // Recover the original workspace before reading project/workspace selectors. Launch cwd cannot substitute it.
-      const originalCwd = loaded.session.context.workingDir;
-      if (continueWorkingDir !== undefined && originalCwd !== continueWorkingDir)
-        throw new CliError(
-          'invalid_invocation',
-          args.continueLatest === true
-            ? 'The latest saved session has an inconsistent workspace anchor.'
-            : 'The selected chat belongs to another folder. Open it there.',
-        );
-      if (!isAbsolute(originalCwd)) {
-        throw new CliError(
-          'invalid_invocation',
-          'This legacy session has no absolute workspace anchor and cannot be safely resumed.',
-        );
-      }
-      let canonicalCwd: string;
-      try {
-        canonicalCwd = realpathSync.native(originalCwd);
-      } catch {
-        throw new CliError('invalid_invocation', 'The original session workspace is unavailable.');
-      }
-      if (canonicalCwd !== originalCwd) {
-        throw new CliError(
-          'invalid_invocation',
-          'This legacy session has an ambiguous workspace alias and cannot be safely resumed.',
-        );
-      }
+      const readResumeSnapshot = () => {
+        // The current `[chat]` config governs the resumed turn/cost caps; the agent, model, and context are the
+        // frozen originals from the record. An absent session is a clean exit-2 invocation fault.
+        const loaded = loadSessionSpendSnapshot(opened.db, opened.store, selectedSessionId);
+        if (
+          pick &&
+          (!loaded?.session.agentSnapshot || !sameSelectedChat(bookmark, loaded.session, opened.db))
+        ) {
+          bookmark.notice ??= 'Saved chat changed or cannot be restored. Choose again.';
+          return undefined;
+        }
+        if (loaded === undefined) {
+          throw new CliError('invalid_invocation', `no session found with id ${selectedSessionId}`);
+        }
+        if (loaded.session.agentSnapshot === undefined) {
+          throw new CliError(
+            'invalid_invocation',
+            'The session has no stored agent snapshot and cannot be resumed.',
+          );
+        }
+        const savedAgent = loaded.session.agentSnapshot;
+        // Recover the original workspace before reading project/workspace selectors. Launch cwd cannot substitute it.
+        const originalCwd = loaded.session.context.workingDir;
+        if (continueWorkingDir !== undefined && originalCwd !== continueWorkingDir)
+          throw new CliError(
+            'invalid_invocation',
+            args.continueLatest === true
+              ? 'The latest saved session has an inconsistent workspace anchor.'
+              : 'The selected chat belongs to another folder. Open it there.',
+          );
+        if (!isAbsolute(originalCwd)) {
+          throw new CliError(
+            'invalid_invocation',
+            'This legacy session has no absolute workspace anchor and cannot be safely resumed.',
+          );
+        }
+        let canonicalCwd: string;
+        try {
+          canonicalCwd = realpathSync.native(originalCwd);
+        } catch {
+          throw new CliError(
+            'invalid_invocation',
+            'The original session workspace is unavailable.',
+          );
+        }
+        if (canonicalCwd !== originalCwd) {
+          throw new CliError(
+            'invalid_invocation',
+            'This legacy session has an ambiguous workspace alias and cannot be safely resumed.',
+          );
+        }
+
+        return { loaded, savedAgent, originalCwd };
+      };
+      const snapshot = readResumeSnapshot();
+      if (!snapshot) return undefined;
+      const { loaded, savedAgent, originalCwd } = snapshot;
       let loadedConfig = startingModes.forBuild(originalCwd).loaded;
       ({ config, projectConfigDir } = loadedConfig);
       fsPolicy = admitChatFsPolicy(grants, originalCwd, config.chat.extraRoots);
@@ -1974,26 +1981,26 @@ async function chatResumeCommandBody(
             );
           },
         });
-      let restored = chatIsInteractive(deps.io, deps.global) ? await restore() : [];
+      const restoreIfInteractive = () => chatIsInteractive(deps.io, deps.global);
+      let restored = restoreIfInteractive() ? await restore() : [];
       assertResumeAdmitting();
-      if (restored === undefined) {
+      const abandonResume = () => {
         if (ownership === undefined) closeQuietly(deps.io, 'session store', () => opened.close());
         return undefined;
-      }
+      };
+      if (restored === undefined) return abandonResume();
       const keys = deps.resolveKeys?.(opened.db, loadedConfig);
       providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
-      if (providers.inspectReviewedRoute !== undefined) {
-        const ready = preparePermissionState();
-        if (ready !== undefined) {
-          await ready;
-          assertResumeAdmitting();
-        }
+      const permissionReadiness = () =>
+        providers.inspectReviewedRoute === undefined ? undefined : preparePermissionState();
+      const ready = permissionReadiness();
+      if (ready !== undefined) {
+        await ready;
+        assertResumeAdmitting();
       }
       mcpSecretResolver =
         deps.mcpSecretResolver ?? keys?.mcpSecretResolver ?? createMcpSecretResolver(deps.io.env);
-      if (
-        chatIsInteractive(deps.io, deps.global) &&
-        keys?.prepareInteractiveSetup !== undefined &&
+      const canConfigureProvider = () =>
         loaded.session.context.modelDeployment === undefined &&
         unavailableSessionEntry(
           savedAgent,
@@ -2005,9 +2012,19 @@ async function chatResumeCommandBody(
             loaded.session.id,
           ),
           loaded.session.id,
-        ) === undefined
-      ) {
-        await keys.prepareInteractiveSetup(
+        ) === undefined;
+      const setupKey = () => {
+        if (
+          !chatIsInteractive(deps.io, deps.global) ||
+          !keys?.prepareInteractiveSetup ||
+          !canConfigureProvider()
+        )
+          return undefined;
+        return keys.prepareInteractiveSetup.bind(keys);
+      };
+      const configure = setupKey();
+      if (configure) {
+        await configure(
           ownership,
           opened.db,
           startingModeConfigObserver(startingModes.authority),
@@ -2026,20 +2043,22 @@ async function chatResumeCommandBody(
         historyBound = currentBound;
         restored = await restore();
         assertResumeAdmitting();
-        if (restored === undefined) {
-          if (ownership === undefined) closeQuietly(deps.io, 'session store', () => opened.close());
-          return undefined;
-        }
+        if (restored === undefined) return abandonResume();
       }
 
       // Recheck after a history retry or interactive setup before the actual build.
-      if (pick) {
-        const current = opened.store.loadSession(selectedSessionId);
-        if (!current?.agentSnapshot || !sameSelectedChat(bookmark, current, opened.db)) {
-          bookmark.notice ??= 'Saved chat changed. Choose again.';
-          return undefined;
+      const selectionStillCurrent = () => {
+        if (pick) {
+          const current = opened.store.loadSession(selectedSessionId);
+          if (!current?.agentSnapshot || !sameSelectedChat(bookmark, current, opened.db)) {
+            bookmark.notice ??= 'Saved chat changed. Choose again.';
+            return false;
+          }
         }
-      }
+
+        return true;
+      };
+      if (!selectionStillCurrent()) return undefined;
       // The ADR-0065 §2 user-pricing overlay (2.5.G S10), read from the ALREADY-OPEN session db — so a resumed
       // session enforces + tracks a user-priced model exactly like a fresh `chat`. Non-fatal (an empty map on a
       // read fault): a corrupt pricing row must not fail an otherwise-valid resume.
@@ -2129,7 +2148,8 @@ async function chatResumeCommandBody(
           onListenerError: (note: string) => emitLiveNotice(deps.io, note),
           onUnpriced: (note) => emitLiveNotice(deps.io, note),
         });
-      const resumed = host === undefined ? await build() : await host.build(build);
+      const buildSelected = () => (host === undefined ? build() : host.build(build));
+      const resumed = await buildSelected();
       if (!start.current()) await discardStaleBuild(resumed);
       closeMcp = resumed.closeMcp;
       closeOutputStore = resumed.closeOutputStore;
@@ -2164,20 +2184,23 @@ async function chatResumeCommandBody(
         directory: originalCwd,
         launchRoots,
       });
-      // Pre-flight the hard turn cap: a session resumed under a config whose `[chat].max_turns` is now at/below
-      // its prior turn count would have EVERY new turn blocked loudly as `turn_limit` (the engine cap counts the
-      // carried turns) with no way forward but /exit. Warn up front (stderr, non-blocking) so the user isn't
-      // silently trapped. The session owns the merged host and agent limit.
-      const cap = resumed.session.turnLimits.max_turns;
-      if (cap !== undefined && turns >= cap) {
-        const owner = limitSource(cap, driverLimits.sources?.max_turns);
-        const review = chatIsInteractive(deps.io, deps.global)
-          ? 'Review /settings limits. Saved turns still count when reopening.'
-          : 'Review the configured turn limit and saved agent before reopening.';
-        deps.io.writeErr(
-          `note: this session has ${turns} turns, at or over its ${cap}-turn cap. New turns will be refused. ${owner}${review}\n`,
-        );
-      }
+      const warnIfAtLimit = () => {
+        // Pre-flight the hard turn cap: a session resumed under a config whose `[chat].max_turns` is now at/below
+        // its prior turn count would have EVERY new turn blocked loudly as `turn_limit` (the engine cap counts the
+        // carried turns) with no way forward but /exit. Warn up front (stderr, non-blocking) so the user isn't
+        // silently trapped. The session owns the merged host and agent limit.
+        const cap = resumed.session.turnLimits.max_turns;
+        if (cap !== undefined && turns >= cap) {
+          const owner = limitSource(cap, driverLimits.sources?.max_turns);
+          const review = chatIsInteractive(deps.io, deps.global)
+            ? 'Review /settings limits. Saved turns still count when reopening.'
+            : 'Review the configured turn limit and saved agent before reopening.';
+          deps.io.writeErr(
+            `note: this session has ${turns} turns, at or over its ${cap}-turn cap. New turns will be refused. ${owner}${review}\n`,
+          );
+        }
+      };
+      warnIfAtLimit();
     } catch (err) {
       // A pre-loop fault (not-found, no snapshot, build failure, or a post-build setup throw) must not strand the
       // open db handle NOR the spawned MCP children — tear BOTH down (a reject in one must not skip the other), and
@@ -2192,41 +2215,46 @@ async function chatResumeCommandBody(
       throw err;
     }
 
-    const doctorProbes =
-      deps.doctorProbes ??
-      assembleDoctorProbes({
-        display: deps.global.display,
-        noticeSurface: chatNoticeSurface(deps.io, deps.global),
-        readConfig: () => {
-          startingModes.read(built.context.workingDir);
-        },
-        instructions: {
-          cwd: built.context.workingDir,
-          home: homeDir,
-          config: () => config.instructions,
-          session: built.instructions,
-        },
-        operatorHomeDir: homeDir,
-        ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
-        cwd: deps.global.cwd,
-        ...(deps.global.configPath === undefined ? {} : { configPath: deps.global.configPath }),
-        resolver: providers,
-        // The MCP tier REPORTS the live session's status (read-only) — the bound agent's declared servers (all
-        // connected, since this session is live) + the tools the manager dropped. It never re-connects/spawns.
-        agentMcpServers: built.agent.mcp_servers ?? [],
-        wiredTools: () => built.wiredTools,
-        mcpSkipped: built.mcpSkipped,
-        mcpAttachmentObservations: built.mcpAttachmentObservations,
-        confinement: built.confinement,
-        modelDeployment: built.context.modelDeployment,
-        boundToolSupport: built.boundToolSupport,
-        connectionNeedsReapply: built.connectionNotice !== undefined,
-        reviewer: () => reviewerFactsOf(built, store.reviewerState),
-      });
+    const resumeDiagnostics = () => {
+      const doctorProbes =
+        deps.doctorProbes ??
+        assembleDoctorProbes({
+          display: deps.global.display,
+          noticeSurface: chatNoticeSurface(deps.io, deps.global),
+          readConfig: () => {
+            startingModes.read(built.context.workingDir);
+          },
+          instructions: {
+            cwd: built.context.workingDir,
+            home: homeDir,
+            config: () => config.instructions,
+            session: built.instructions,
+          },
+          operatorHomeDir: homeDir,
+          ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
+          cwd: deps.global.cwd,
+          ...(deps.global.configPath === undefined ? {} : { configPath: deps.global.configPath }),
+          resolver: providers,
+          // The MCP tier REPORTS the live session's status (read-only) — the bound agent's declared servers (all
+          // connected, since this session is live) + the tools the manager dropped. It never re-connects/spawns.
+          agentMcpServers: built.agent.mcp_servers ?? [],
+          wiredTools: () => built.wiredTools,
+          mcpSkipped: built.mcpSkipped,
+          mcpAttachmentObservations: built.mcpAttachmentObservations,
+          confinement: built.confinement,
+          modelDeployment: built.context.modelDeployment,
+          boundToolSupport: built.boundToolSupport,
+          connectionNeedsReapply: built.connectionNotice !== undefined,
+          reviewer: () => reviewerFactsOf(built, store.reviewerState),
+        });
+
+      return doctorProbes;
+    };
+    const doctorProbes = resumeDiagnostics();
 
     // The `/clear` (ADR-0062 §7) re-drive rebuild: a FRESH session (NOT a re-resume) bound to the resumed agent —
     // `built.agent` is the frozen snapshot agent (no on-disk ref), passed verbatim. Same shared contract as `chat`.
-    const rebuild = createClearRebuild({
+    const rebuildOptions = () => ({
       instructionFlags: args,
       ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
       onEffectAttention: effectAttention.note,
@@ -2241,7 +2269,6 @@ async function chatResumeCommandBody(
       ...(config.maxTokensEstimate === undefined
         ? {}
         : { maxTokensEstimate: config.maxTokensEstimate }),
-      projectConfigDir,
       now,
       uuid,
       providers,
@@ -2251,127 +2278,113 @@ async function chatResumeCommandBody(
       io: deps.io,
       global: deps.global,
       altScreen: config.altScreen,
-      // A `/clear` rebuild re-reads the user-pricing overlay FRESH from the shared db (buildFreshChatWiring).
     });
+    const options = rebuildOptions();
+    // A `/clear` rebuild re-reads the user-pricing overlay FRESH from the shared db (buildFreshChatWiring).
+    const rebuild = createClearRebuild({ ...options, projectConfigDir });
 
     // The `/models` reseat rebuild (ADR-0059) — a NEW-model session carrying the transcript, over the SHARED db.
     // Reloads the just-ended session (which may itself already be a resume), so it needs no captured agent.
     const reseatRebuild = createReseatRebuild({
-      instructionFlags: args,
-      ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
-      onEffectAttention: effectAttention.note,
-      startingModes,
-      ...(deps.networkProfiles ? { networkProfiles: deps.networkProfiles } : {}),
-      homeDir,
-      ...(ownership === undefined ? {} : { ownership }),
-      chat: config.chat,
-      fsPolicy,
-      consentGate,
-      ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
-      ...(config.maxTokensEstimate === undefined
-        ? {}
-        : { maxTokensEstimate: config.maxTokensEstimate }),
-      now,
-      uuid,
-      providers,
-      mcpSecretResolver,
-      opened,
+      ...options,
       buildResumedSession: deps.buildResumedSession ?? buildResumedChatSession,
-      buildSession: deps.buildSession ?? buildChatSession,
-      io: deps.io,
-      global: deps.global,
-      altScreen: config.altScreen,
     });
 
     // A resumed session already landed at idle inside `AgentSession.resume`; calling start() would throw and
     // re-emitting `session:started` would double a lifecycle event. Disclose only once the driver is active.
-    return {
-      deps,
-      wiring: {
-        authoringServices: { providers, mcpSecretResolver },
-        startingModes,
-        built,
-        opened,
-        store,
-        persister,
-        doctorProbes,
-        ...(delegationPort === undefined
-          ? {}
-          : {
-              delegation: {
-                port: delegationPort,
-                buildSession: createDelegationSessionFactory({
-                  parentUsage: built.delegatedUsage,
-                  buildSession: deps.buildSession ?? buildChatSession,
-                  cwd: built.context.workingDir,
+    const resumedChat = () => {
+      return {
+        deps,
+        wiring: {
+          authoringServices: { providers, mcpSecretResolver },
+          startingModes,
+          built,
+          opened,
+          store,
+          persister,
+          doctorProbes,
+          ...(delegationPort === undefined
+            ? {}
+            : {
+                delegation: {
+                  port: delegationPort,
+                  buildSession: createDelegationSessionFactory({
+                    parentUsage: built.delegatedUsage,
+                    buildSession: deps.buildSession ?? buildChatSession,
+                    cwd: built.context.workingDir,
+                    projectConfigDir,
+                    homeDir,
+                    providers,
+                    chat: {
+                      ...config.chat,
+                      ...chatDriverPreferenceFields(driverChat, config.chat),
+                    },
+                    now,
+                    uuid,
+                    ...(fsPolicy === undefined ? {} : { fsPolicy }),
+                    ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
+                    ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
+                  }),
                   projectConfigDir,
                   homeDir,
                   providers,
-                  chat: { ...config.chat, ...chatDriverPreferenceFields(driverChat, config.chat) },
-                  now,
-                  uuid,
-                  ...(fsPolicy === undefined ? {} : { fsPolicy }),
-                  ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
-                  ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
-                }),
-                projectConfigDir,
-                homeDir,
-                providers,
-                ...delegationLimits(driverChat),
+                  ...delegationLimits(driverChat),
+                },
+              }),
+          driverLimits,
+          startSession: () => {
+            if (
+              !chatIsInteractive(deps.io, deps.global) ||
+              (built.notes === undefined && built.instructions?.option.mode === 'off')
+            )
+              void built.announceContextLoaded?.();
+          },
+          ...(built.connectionNotice !== undefined
+            ? { sendGuard: () => built.connectionNotice }
+            : missingKey === undefined
+              ? {}
+              : { sendGuard: missingKeyGuard(providers, missingKey) }),
+          onActivated: (isActive, flushNotice) => {
+            if (built.connectionNotice !== undefined) store.notice(built.connectionNotice);
+            else if (missingKey !== undefined)
+              store.notice(resumeMissingKeyNotice(providers, missingKey));
+            return reconcileResumedSessionEffects({
+              io: deps.io,
+              ...(built.workOwner === undefined ? {} : { owner: built.workOwner }),
+              db: opened.db,
+              sessionId: built.sessionId,
+              sanitize: sanitizeInline,
+              isActive,
+              ...(flushNotice === undefined ? {} : { flushNotice }),
+              deliverNotice: (text) => {
+                if (chatIsInteractive(deps.io, deps.global)) return store.notice(text);
+                else return deps.io.writeErrAcknowledged(`${text}\n`);
               },
-            }),
-        driverLimits,
-        startSession: () => {
-          if (
-            !chatIsInteractive(deps.io, deps.global) ||
-            (built.notes === undefined && built.instructions?.option.mode === 'off')
-          )
-            void built.announceContextLoaded?.();
-        },
-        ...(built.connectionNotice !== undefined
-          ? { sendGuard: () => built.connectionNotice }
-          : missingKey === undefined
+            });
+          },
+          intro,
+          modelCatalog: buildChatModelsPort(
+            opened,
+            providers,
+            built.agent.model,
+            homeDir,
+            now,
+            uuid,
+            driverChat,
+            built.workOwner,
+          ),
+          altScreen: config.altScreen,
+          mouse: config.mouse,
+          copyOnSelect: config.copyOnSelect,
+          ...(config.chat.maxMessages === undefined
             ? {}
-            : { sendGuard: missingKeyGuard(providers, missingKey) }),
-        onActivated: (isActive, flushNotice) => {
-          if (built.connectionNotice !== undefined) store.notice(built.connectionNotice);
-          else if (missingKey !== undefined)
-            store.notice(resumeMissingKeyNotice(providers, missingKey));
-          return reconcileResumedSessionEffects({
-            io: deps.io,
-            ...(built.workOwner === undefined ? {} : { owner: built.workOwner }),
-            db: opened.db,
-            sessionId: built.sessionId,
-            sanitize: sanitizeInline,
-            isActive,
-            ...(flushNotice === undefined ? {} : { flushNotice }),
-            deliverNotice: (text) => {
-              if (chatIsInteractive(deps.io, deps.global)) return store.notice(text);
-              else return deps.io.writeErrAcknowledged(`${text}\n`);
-            },
-          });
-        },
-        intro,
-        modelCatalog: buildChatModelsPort(
-          opened,
-          providers,
-          built.agent.model,
-          homeDir,
-          now,
-          uuid,
-          driverChat,
-          built.workOwner,
-        ),
-        altScreen: config.altScreen,
-        mouse: config.mouse,
-        copyOnSelect: config.copyOnSelect,
-        ...(config.chat.maxMessages === undefined
-          ? {}
-          : { chatMaxMessages: config.chat.maxMessages }),
-      } satisfies ReplWiring,
-      rebuild,
-      reseatRebuild,
+            : { chatMaxMessages: config.chat.maxMessages }),
+        } satisfies ReplWiring,
+        rebuild,
+        reseatRebuild,
+      };
     };
+    return resumedChat();
   };
   // Only pre-build, recoverable interruptions return undefined. A new selection must
   // come from another visible picker. Fatal faults still follow normal host cleanup.
@@ -3032,16 +3045,22 @@ function validateSlashTokens(command: ReplCommand, tokens: readonly string[]): s
   const nonFlag = tokens.filter((token) => !flags.has(token)); // candidate positional value(s)
   // Reject a non-flag token unless it is the FREE positional's value or a declared FIXED positional value (a
   // zero-positional command rejects ANY non-flag token — so `/exit now` still fails).
-  if (!freePositional) {
-    const bad = nonFlag.find((token) => !positionalValues.includes(token));
-    if (bad !== undefined) {
-      const hint = command.rejectHint === undefined ? '' : ` ${command.rejectHint}`;
-      if (flags.size > 0) return `/${command.name} accepts ${[...flags].join(' or ')}.`;
-      return positional === undefined
-        ? `/${command.name} accepts no arguments.${hint}`
-        : `/${command.name} needs a valid ${positional.name}.${validHint}${hint}`;
+  const invalidArgument = () => {
+    if (!freePositional) {
+      const bad = nonFlag.find((token) => !positionalValues.includes(token));
+      if (bad !== undefined) {
+        const hint = command.rejectHint === undefined ? '' : ` ${command.rejectHint}`;
+        if (flags.size > 0) return `/${command.name} accepts ${[...flags].join(' or ')}.`;
+        return positional === undefined
+          ? `/${command.name} accepts no arguments.${hint}`
+          : `/${command.name} needs a valid ${positional.name}.${validHint}${hint}`;
+      }
     }
-  }
+
+    return undefined;
+  };
+  const issue = invalidArgument();
+  if (issue !== undefined) return issue;
   // A single positional value (fixed OR free) — more than one is rejected, not silently dropped downstream.
   if (positional !== undefined && nonFlag.length > 1) {
     return `/${command.name}: takes a single ${positional.name} value (got ${nonFlag.length}).${validHint}`;
@@ -3145,7 +3164,7 @@ export function createChatLineHandler(
       const current = names.read(built.sessionId, built.context.workingDir);
       const label = safeChatTitle(current?.title);
       store.setChatTitle(
-        label ? label : current?.hidden || persister.hasSavedTurns ? 'Untitled' : '',
+        label || (current?.hidden || persister.hasSavedTurns ? 'Untitled' : ''),
         !!label && current?.clipped === true,
       );
       return current;
@@ -3238,9 +3257,19 @@ export function createChatLineHandler(
   // answers `requestApproval`, so the mode control uses a reject-immediately prompt (no deadlock). Also drives
   // `emitOutput` (a NOTICE in-view vs. a stderr diagnostic).
   const interactive = deps.interactive ?? chatIsInteractive(deps.io, deps.global);
+  const historyState = () => {
+    if (persister.durabilityFailure) return 'failed';
+    if (persister.hasSavedTurns) return 'saved';
+    return 'empty';
+  };
+  const adviceHost = () => {
+    if (deps.surface === 'home-chat') return 'home-chat';
+    if (interactive) return 'standalone-chat';
+    return 'plain';
+  };
   store.bindTurnAdvice?.(() => ({
-    host: deps.surface === 'home-chat' ? 'home-chat' : interactive ? 'standalone-chat' : 'plain',
-    saved: persister.durabilityFailure ? 'failed' : persister.hasSavedTurns ? 'saved' : 'empty',
+    host: adviceHost(),
+    saved: historyState(),
     ...(wiring.driverLimits?.sources ? { sources: wiring.driverLimits.sources } : {}),
     toolRounds: built.session.turnLimits.max_tool_turns,
   }));
@@ -3543,17 +3572,7 @@ export function createChatLineHandler(
         ...(questions.length > 0 ? [`Worker question: ${questions.length}`] : []),
         ...(batch.length > 0 ? [`Worker result: ${batch.length}`] : []),
       ].join(' · ');
-      await sendUserTurnNow(
-        text,
-        display,
-        undefined,
-        undefined,
-        undefined,
-        'delegated',
-        undefined,
-        undefined,
-        attempt,
-      );
+      await sendUserTurnNow(text, { display, kind: 'delegated', attempt });
       if (attempt.sent) delegatedDeliveryFailures = 0;
     } catch {
       // A delivery fault must not end the chat; the result stays recorded in /activity and the transcript says so.
@@ -3565,28 +3584,24 @@ export function createChatLineHandler(
     }
     // A terminal alone is insufficient. A cancelled or interrupted request may have
     // left this process even without a saved turn. Never retry that request here.
-    const state = deliveryPaused
-      ? 'unknown'
-      : attempt.sent
-        ? 'sent'
-        : delegatedDeliveryFailures + (threw ? 0 : 1) >= 3
-          ? 'paused'
-          : 'ready';
+    const resolveState = () => {
+      if (deliveryPaused) return 'unknown';
+      if (attempt.sent) return 'sent';
+      if (delegatedDeliveryFailures + (threw ? 0 : 1) >= 3) return 'paused';
+      return 'ready';
+    };
+    const state = resolveState();
+    const frameState = () => {
+      if (attempt.saved) return 'saved' as const;
+      if (persister.durabilityFailure || attempt.response === 'unknown') return 'unknown' as const;
+      return 'missing' as const;
+    };
+    const evidence =
+      state === 'sent' || state === 'unknown'
+        ? { response: attempt.response, frame: frameState() }
+        : {};
     for (const { source, clipped } of batch) {
-      delegationHost?.recordDelivery(source, {
-        state,
-        clipped,
-        ...(state === 'sent' || state === 'unknown'
-          ? {
-              response: attempt.response,
-              frame: attempt.saved
-                ? 'saved'
-                : persister.durabilityFailure || attempt.response === 'unknown'
-                  ? 'unknown'
-                  : 'missing',
-            }
-          : {}),
-      });
+      delegationHost?.recordDelivery(source, { state, clipped, ...evidence });
     }
     if (deliveryPaused) {
       // The model may already have received this batch. Keep the worker
@@ -3831,9 +3846,12 @@ export function createChatLineHandler(
               (check.kind === 'hold' ? ' · Usage unconfirmed' : ''),
           }
         : check;
-    store.setChatTokenCap?.(
-      budget.kind === 'hold' ? 'unverified' : budget.kind === 'off' ? undefined : budget.cap,
-    );
+    const effectiveTokenCap = () => {
+      if (budget.kind === 'hold') return 'unverified';
+      if (budget.kind === 'off') return undefined;
+      return budget.cap;
+    };
+    store.setChatTokenCap?.(effectiveTokenCap());
     return budget;
   };
   const costPresentation = (): CostPresentation => {
@@ -4379,42 +4397,47 @@ export function createChatLineHandler(
     const command =
       name !== undefined && name.length > 0 ? REPL_COMMANDS_BY_NAME.get(name) : undefined;
     if (command === undefined) {
-      if (
-        interactive &&
-        built.skills !== undefined &&
-        parseSkillInvocation(line.slice(1)) !== undefined
-      ) {
-        if ((await built.instructions?.ready()) === false || stop || signal.aborted) return;
-        const skill = skillInvocationFromLine(line, built.skills?.inventory);
-        if (skill !== undefined) {
-          await showSkills(skill.input, skill.display, onPause);
+      const handleUnregistered = async () => {
+        if (
+          interactive &&
+          built.skills !== undefined &&
+          parseSkillInvocation(line.slice(1)) !== undefined
+        ) {
+          if ((await built.instructions?.ready()) === false || stop || signal.aborted) return;
+          const skill = skillInvocationFromLine(line, built.skills?.inventory);
+          if (skill !== undefined) {
+            await showSkills(skill.input, skill.display, onPause);
+            return;
+          }
+        }
+        // A word only the Home has (`/providers`, `/init`, `/import`, `/pricing`, `/run`, `/agents`, and `/resume`, which a stand-alone chat
+        // has no list for): one line that names the Home, and nothing opens (ADR-0145 §7.4). It is not an unknown command. This handler
+        // is a stand-alone chat's (and a plain or `--json` driver's): the chat the Home hosts answers those words in its controller first,
+        // with its own sentence, so this is the `standalone-chat` surface, which also says how to reach the Home.
+        const pointer = name === undefined ? undefined : homeOnlyPointer(name, 'standalone-chat');
+        if (pointer !== undefined) {
+          emitOutput(pointer);
           return;
         }
-      }
-      // A word only the Home has (`/providers`, `/init`, `/import`, `/pricing`, `/run`, `/agents`, and `/resume`, which a stand-alone chat
-      // has no list for): one line that names the Home, and nothing opens (ADR-0145 §7.4). It is not an unknown command. This handler
-      // is a stand-alone chat's (and a plain or `--json` driver's): the chat the Home hosts answers those words in its controller first,
-      // with its own sentence, so this is the `standalone-chat` surface, which also says how to reach the Home.
-      const pointer = name === undefined ? undefined : homeOnlyPointer(name, 'standalone-chat');
-      if (pointer !== undefined) {
-        emitOutput(pointer);
-        return;
-      }
-      emitOutput(
-        name === 'runs' && tokens.length === 0
-          ? `Open /workflows on Home and press ${keyToken('h')} Runs. Start Relavium without arguments for Home.`
-          : interactive
-            ? 'Unknown command. Type / for commands.'
-            : 'Unknown command. Use /help for commands.',
-      );
-      return;
+        const commandHint = () => {
+          if (name === 'runs' && tokens.length === 0)
+            return `Open /workflows on Home and press ${keyToken('h')} Runs. Start Relavium without arguments for Home.`;
+          if (interactive) return 'Unknown command. Type / for commands.';
+          return 'Unknown command. Use /help for commands.';
+        };
+        emitOutput(commandHint());
+      };
+      return handleUnregistered();
     }
     if (command.rest === true) {
       const raw = line.slice(command.name.length + 1).trimStart();
-      const flag = command.args?.[0]?.flag;
-      const first = /^\S+(?=\s|$)/u.exec(raw)?.[0];
-      const hasFlag = flag !== undefined && first === flag;
-      await command.run(context, hasFlag ? [raw.slice(flag.length).trimStart(), flag] : [raw]);
+      const runRestCommand = async () => {
+        const flag = command.args?.[0]?.flag;
+        const first = /^\S+(?=\s|$)/u.exec(raw)?.[0];
+        const hasFlag = flag !== undefined && first === flag;
+        await command.run(context, hasFlag ? [raw.slice(flag.length).trimStart(), flag] : [raw]);
+      };
+      await runRestCommand();
       return;
     }
     const rejection = validateSlashTokens(command, tokens);
@@ -4454,19 +4477,16 @@ export function createChatLineHandler(
       : source?.attachmentOnly !== true && line.trim().length > 0;
     const prepare = instruction ? built.toolChoice?.prepare() : undefined;
     await withTurnSlot(() =>
-      sendUserTurnNow(
-        line,
+      sendUserTurnNow(line, {
         display,
         source,
         skillName,
         admit,
-        'user',
-        signal,
+        kind: 'user',
+        preparing: signal,
         onPause,
-        undefined,
-        undefined,
-        prepare,
-      ),
+        prepareInstruction: prepare,
+      }),
     );
   }
 
@@ -4494,45 +4514,64 @@ export function createChatLineHandler(
     return !signal.aborted;
   }
 
+  interface TurnSubmission {
+    readonly display?: string | undefined;
+    readonly source?: SubmittedNoteSource | undefined;
+    readonly skillName?: string | undefined;
+    readonly admit?: QueuedTurnAdmission | undefined;
+    readonly kind: 'user' | 'delegated';
+    readonly preparing?: AbortSignal | undefined;
+    readonly onPause?: OnBudgetPause | undefined;
+    readonly attempt?: AutomaticDelivery;
+    readonly reportTurn?: ReportTurn;
+    readonly prepareInstruction?: (() => () => void) | undefined;
+  }
   async function sendUserTurnNow(
     line: string,
-    display?: string,
-    source?: SubmittedNoteSource,
-    skillName?: string,
-    admit?: QueuedTurnAdmission,
-    kind: 'user' | 'delegated' = 'user',
-    preparing?: AbortSignal,
-    onPause?: OnBudgetPause,
-    attempt?: AutomaticDelivery,
-    reportTurn?: ReportTurn,
-    prepareInstruction?: () => () => void,
+    {
+      display,
+      source,
+      skillName,
+      admit,
+      kind,
+      preparing,
+      onPause,
+      attempt,
+      reportTurn,
+      prepareInstruction,
+    }: TurnSubmission,
   ): Promise<void> {
-    if (preparing?.aborted) return;
-    const refusal = wiring.sendGuard?.();
-    if (refusal !== undefined) {
-      emitOutput(refusal);
-      return;
-    }
-    // The token budget is a turn-boundary admission cap, not a pre-egress projection: the durable session total
-    // is the authority, so a resumed chat carries what it already spent. It gates the PERSON's turns only; a
-    // delegated result the host already produced must still reach the model, or the work would be stranded.
-    if (kind === 'user') {
-      const checked = checkBudget(undefined, true);
-      if (checked.kind === 'hold' || checked.kind === 'reached') {
-        // Even a paused submit must withdraw Auto if its acceptance is gone or unreadable.
-        modeControl.beforeTurn();
-        const reason =
-          checked.message +
-          (interactive || deps.surface === 'home-chat'
-            ? ' Review /settings delegation or check again with /cost.'
-            : ' Check the current chat limit and saved usage before submitting again.');
-        if (admit) admit.refuse(reason);
-        else if (onPause) onPause(checked);
-        else emitOutput(reason);
-        return;
+    const admitSubmission = () => {
+      if (preparing?.aborted) return false;
+      const refusal = wiring.sendGuard?.();
+      if (refusal !== undefined) {
+        emitOutput(refusal);
+        return false;
       }
-      onPause?.admitted?.();
-    }
+      // The token budget is a turn-boundary admission cap, not a pre-egress projection: the durable session total
+      // is the authority, so a resumed chat carries what it already spent. It gates the PERSON's turns only; a
+      // delegated result the host already produced must still reach the model, or the work would be stranded.
+      if (kind === 'user') {
+        const checked = checkBudget(undefined, true);
+        if (checked.kind === 'hold' || checked.kind === 'reached') {
+          // Even a paused submit must withdraw Auto if its acceptance is gone or unreadable.
+          modeControl.beforeTurn();
+          const reason =
+            checked.message +
+            (interactive || deps.surface === 'home-chat'
+              ? ' Review /settings delegation or check again with /cost.'
+              : ' Check the current chat limit and saved usage before submitting again.');
+          if (admit) admit.refuse(reason);
+          else if (onPause) onPause(checked);
+          else emitOutput(reason);
+          return false;
+        }
+        onPause?.admitted?.();
+      }
+
+      return true;
+    };
+    if (!admitSubmission()) return;
     const cancelled = (): boolean =>
       stop ||
       preparing?.aborted === true ||
@@ -4556,68 +4595,91 @@ export function createChatLineHandler(
     const modeForDelivery = store.getSnapshot().mode;
     // Attachment frames, filenames and command output are context only.
     // Routing never confers literal authoring or execution authority.
-    const intentText = admit?.intentText ?? source?.intentText ?? display?.trim() ?? line;
-    const selection =
-      projects && !skillName && !reportTurn && !attempt
-        ? projects.consume(intentText, isLiteralAuthoringSource(line, display, source, admit))
-        : undefined;
-    const follow = selection?.kind === 'follow' ? selection : undefined;
+    const takeProjectSelection = () => {
+      const intentText = admit?.intentText ?? source?.intentText ?? display?.trim() ?? line;
+      const selection =
+        projects && !skillName && !reportTurn && !attempt
+          ? projects.consume(intentText, isLiteralAuthoringSource(line, display, source, admit))
+          : undefined;
+      const follow = selection?.kind === 'follow' ? selection : undefined;
+
+      return { intentText, selection, follow };
+    };
+    const { intentText, selection, follow } = takeProjectSelection();
     if (selection && (!follow || !follow.context.current() || modeForDelivery === 'plan')) {
       follow?.finish();
       emitOutput('Review the selected task and current mode in /activity. No new work started.');
       turnInFlight = false;
       return;
     }
-    const projectIntent = follow
-      ? 'review'
-      : interactive && !skillName && !reportTurn && !attempt
-        ? adaptiveIntent(intentText)
-        : undefined;
+    const resolveProjectIntent = () => {
+      if (follow) return 'review';
+      if (interactive && !skillName && !reportTurn && !attempt) return adaptiveIntent(intentText);
+      return undefined;
+    };
+    const projectIntent = resolveProjectIntent();
     const deliveryGuard = kind === 'delegated' || reportTurn !== undefined || !!projectIntent;
     const deliveryMode: ChatMode =
       modeForDelivery === 'auto' || modeForDelivery === 'accept-edits' ? 'ask' : modeForDelivery;
-    if (deliveryGuard)
-      modeControl.applyTurnPolicy(deliveryMode, {
-        ignoreStandingGrants: true,
-        automaticDelivery,
+    const prepareTurnContext = () => {
+      if (deliveryGuard)
+        modeControl.applyTurnPolicy(deliveryMode, {
+          ignoreStandingGrants: true,
+          automaticDelivery,
+        });
+      built.notes?.ready();
+      built.notes?.setMode(store.getSnapshot().mode);
+      built.notes?.setNotice((message) => {
+        emitOutput(message);
+        built.publishContextLoaded?.();
       });
-    built.notes?.ready();
-    built.notes?.setMode(store.getSnapshot().mode);
-    built.notes?.setNotice((message) => {
-      emitOutput(message);
-      built.publishContextLoaded?.();
-    });
-    // `display` is the COMPACT transcript form (prose + chip note) when a message carried `@`/`!` attachments; the
-    // model + the durable transcript get the full framed `line` (resume fidelity), the live transcript the compact one.
-    built.skills?.prepareTurn();
+      // `display` is the COMPACT transcript form (prose + chip note) when a message carried `@`/`!` attachments; the
+      // model + the durable transcript get the full framed `line` (resume fidelity), the live transcript the compact one.
+      built.skills?.prepareTurn();
+    };
+    prepareTurnContext();
     // Whether the person has been shown this turn (and with it any notice that a source was left out): a turn withdrawn before it
     // began showed nothing, so there is no promise of an offer to take back.
     let userShown = false;
-    const localName =
-      kind === 'user' && !skillName && !reportTurn
-        ? authoredChatName(
-            admit?.typedSources ?? [
-              source ??
-                (!interactive && (display === undefined || display.trim() === line)
-                  ? { text: line }
-                  : undefined),
-            ],
-          )
-        : undefined;
+    const submissionName = () => {
+      const localName =
+        kind === 'user' && !skillName && !reportTurn
+          ? authoredChatName(
+              admit?.typedSources ?? [
+                source ??
+                  (!interactive && (display === undefined || display.trim() === line)
+                    ? { text: line }
+                    : undefined),
+              ],
+            )
+          : undefined;
+
+      return localName;
+    };
+    const localName = submissionName();
     try {
-      if (skillName !== undefined) {
-        const result = built.skills?.requireSkill(skillName);
-        if (result !== 'active' && result !== 'already_active') {
-          emitOutput(
-            result === 'limit'
-              ? 'Active context is full. Stop an item in /skills.'
-              : 'That skill is not available.',
-          );
-          return;
+      const activateSkill = () => {
+        if (skillName !== undefined) {
+          const result = built.skills?.requireSkill(skillName);
+          if (result !== 'active' && result !== 'already_active') {
+            emitOutput(
+              result === 'limit'
+                ? 'Active context is full. Stop an item in /skills.'
+                : 'That skill is not available.',
+            );
+            return false;
+          }
         }
-      }
+
+        return true;
+      };
+      if (!activateSkill()) return;
       let skippedContext = 0;
       const pendingNotices: string[] = [];
+      const contextNotice = (text: string) => {
+        if (admit === undefined) emitOutput(text);
+        else pendingNotices.push(text);
+      };
       for (const path of source?.fileTouches ?? []) {
         if (cancelled()) return;
         try {
@@ -4629,28 +4691,30 @@ export function createChatLineHandler(
           if (cancelled()) return;
           for (const { kind, path: name } of touched?.activated ?? []) {
             const notice = `${kind} active: ${instructionDisplayPath(name)} · in this request · /context`;
-            if (admit === undefined) emitOutput(notice);
-            else pendingNotices.push(notice);
+            contextNotice(notice);
           }
           for (const { path: name, queued } of touched?.deferred ?? []) {
-            if (admit === undefined) emitOutput(nestedDeferredNotice(name, queued));
-            else pendingNotices.push(nestedDeferredNotice(name, queued));
+            contextNotice(nestedDeferredNotice(name, queued));
           }
           skippedContext += touched?.skipped ?? 0;
         } catch {
           if (cancelled()) return;
-          if (admit === undefined) emitOutput(REQUEST_CONTEXT_FAULT_NOTICE);
-          else pendingNotices.push(REQUEST_CONTEXT_FAULT_NOTICE);
+          contextNotice(REQUEST_CONTEXT_FAULT_NOTICE);
         }
       }
       if (cancelled()) return;
-      if (admit !== undefined) {
-        if (!built.session.canContinueRecipient()) {
-          admit.refuse('Waiting messages kept · connection changed · reconnect in /models');
-          return;
+      const beginQueuedTurn = () => {
+        if (admit !== undefined) {
+          if (!built.session.canContinueRecipient()) {
+            admit.refuse('Waiting messages kept · connection changed · reconnect in /models');
+            return false;
+          }
+          if (!admit.begin()) return false;
         }
-        if (!admit.begin()) return;
-      }
+
+        return true;
+      };
+      if (!beginQueuedTurn()) return;
       const showUser = (): void => {
         if (kind === 'delegated') {
           // A worker result is host-delivered context, not something the person typed. It gets a transcript
@@ -4680,78 +4744,91 @@ export function createChatLineHandler(
         if (reportTurn) {
           reportTurn.dispatched();
           modeControl.reviewer.typedTurn([source]);
-        } else if (kind === 'user' && (admit === undefined || !admit.commit())) return;
+        } else if (kind === 'user' && !admit?.commit()) return;
         committed = true;
         stopWatchingDispatch?.();
         showUser();
         // A queued group is typed messages only: a skill arrives by its own slash line, never with an admission.
         if (admit) modeControl.reviewer.typedTurn(admit.typedSources);
       };
-      if (admit === undefined && kind === 'user' && !reportTurn) {
-        if (source !== undefined) built.notes?.recordSubmitted(source);
-        // The reviewer reads only what the person typed: a skill's expansion is not their words, and a message that was not eligible
-        // evidence has no source at all (either one ends the words before it, ADR-0158 section 4).
-        showUser();
-        modeControl.reviewer.typedTurn([skillName === undefined ? source : undefined]);
-      } else {
-        stopWatchingDispatch = store.observeQueuedTurn(observeDispatch);
-      }
-      const finishQuotes =
-        reportTurn && source
-          ? built.notes?.stageSubmitted([source], sent)
-          : admit === undefined
-            ? undefined
-            : built.notes?.stageSubmitted(admit.noteSources, sent);
+      const observeSubmission = () => {
+        if (admit === undefined && kind === 'user' && !reportTurn) {
+          if (source !== undefined) built.notes?.recordSubmitted(source);
+          // The reviewer reads only what the person typed: a skill's expansion is not their words, and a message that was not eligible
+          // evidence has no source at all (either one ends the words before it, ADR-0158 section 4).
+          showUser();
+          modeControl.reviewer.typedTurn([skillName === undefined ? source : undefined]);
+        } else {
+          stopWatchingDispatch = store.observeQueuedTurn(observeDispatch);
+        }
+      };
+      observeSubmission();
+      const resolveFinishQuotes = () => {
+        if (reportTurn && source) return built.notes?.stageSubmitted([source], sent);
+        if (admit === undefined) return undefined;
+        return built.notes?.stageSubmitted(admit.noteSources, sent);
+      };
+      const finishQuotes = resolveFinishQuotes();
       const automatic = attempt
         ? delegationHost?.trackDeliveries(attempt.frames.map(({ source }) => source))
         : undefined;
       try {
         const owner = built.liveEvidence;
-        if (attempt) {
-          if (!owner) throw new Error('Worker delivery is unavailable in this session.');
-          owner.bindRevision(
-            (check) => built.session.canContinueRecipient() && automatic?.current(check) === true,
-          );
-        }
-        if (reportTurn) {
-          if (!owner || !reportTurn.current() || !built.session.canContinueRecipient()) {
-            emitOutput('Report or destination changed. Review the result again in /activity.');
-            return;
+        const bindEvidence = () => {
+          if (attempt) {
+            if (!owner) throw new Error('Worker delivery is unavailable in this session.');
+            owner.bindRevision(
+              (check) => built.session.canContinueRecipient() && automatic?.current(check) === true,
+            );
           }
-          owner.bindRevision(
-            () =>
-              (owner.work.accepted && reportTurn.target?.intent === 'continue'
-                ? reportTurn.destinationCurrent?.() === true
-                : reportTurn.current()) && built.session.canContinueRecipient(),
-            reportTurn.reports.some((report) => report.workflow)
-              ? (signal) => reportSourcesCurrent(reportTurn, signal)
-              : undefined,
-          );
-        }
-        const evidence = reportTurn
-          ? owner?.attachment(line, reportTurn.reports)
-          : attempt
-            ? owner?.automatic(attempt.frames, (source, check) =>
-                delegationHost?.deliveryRevision(source, check),
-              )
-            : undefined;
+          if (reportTurn) {
+            if (!owner || !reportTurn.current() || !built.session.canContinueRecipient()) {
+              emitOutput('Report or destination changed. Review the result again in /activity.');
+              return false;
+            }
+            owner.bindRevision(
+              () =>
+                (owner.work.accepted && reportTurn.target?.intent === 'continue'
+                  ? reportTurn.destinationCurrent?.() === true
+                  : reportTurn.current()) && built.session.canContinueRecipient(),
+              reportTurn.reports.some((report) => report.workflow)
+                ? (signal) => reportSourcesCurrent(reportTurn, signal)
+                : undefined,
+            );
+          }
+
+          return true;
+        };
+        if (!bindEvidence()) return;
+        const resolveEvidence = () => {
+          if (reportTurn) return owner?.attachment(line, reportTurn.reports);
+          if (attempt)
+            return owner?.automatic(attempt.frames, (source, check) =>
+              delegationHost?.deliveryRevision(source, check),
+            );
+          return undefined;
+        };
+        const evidence = resolveEvidence();
         const receipt: TurnReceipt = { saved: false };
-        persister.beginUserTurn(line, display, owner, evidence, receipt, localName);
-        if (interactive && kind === 'user' && !skillName && !reportTurn)
-          confirmTitle = titles?.begin(admit?.typedSources ?? [source]);
-        built.undo?.preparePromptLabel(display ?? line);
-        modeControl.beforeTurn();
-        if (projectIntent)
-          modeControl.applyTurnPolicy(deliveryMode, {
-            ignoreStandingGrants: true,
-            automaticDelivery: false,
-          });
-        if (interactive)
-          store.stageTurnDetails(
-            receipt,
-            deliveryGuard ? deliveryMode : store.getSnapshot().mode,
-            deps.surface === 'home-chat' || historyAfterAdoption() !== undefined,
-          );
+        const beginTurn = () => {
+          persister.beginUserTurn(line, display, owner, evidence, receipt, localName);
+          if (interactive && kind === 'user' && !skillName && !reportTurn)
+            confirmTitle = titles?.begin(admit?.typedSources ?? [source]);
+          built.undo?.preparePromptLabel(display ?? line);
+          modeControl.beforeTurn();
+          if (projectIntent)
+            modeControl.applyTurnPolicy(deliveryMode, {
+              ignoreStandingGrants: true,
+              automaticDelivery: false,
+            });
+          if (interactive)
+            store.stageTurnDetails(
+              receipt,
+              deliveryGuard ? deliveryMode : store.getSnapshot().mode,
+              deps.surface === 'home-chat' || historyAfterAdoption() !== undefined,
+            );
+        };
+        beginTurn();
         const perspectives = textPerspectiveTurnOptions({
           interactive: interactive && kind === 'user' && !reportTurn,
           mode: store.getSnapshot().mode,
@@ -4765,7 +4842,7 @@ export function createChatLineHandler(
           notice: emitOutput,
         });
         let capturedWorkflowNames = false;
-        const observeDelivery = built.handle.subscribe((event) => {
+        const recordWorkflowNames = () => {
           if (
             workflowSharing &&
             !capturedWorkflowNames &&
@@ -4782,6 +4859,9 @@ export function createChatLineHandler(
             } else if (isLiteralAuthoringSource(line, display, source, undefined))
               workflowSharing.supplied(source?.text ?? line);
           }
+        };
+        const observeDelivery = built.handle.subscribe((event) => {
+          recordWorkflowNames();
           if (event.type === 'session:compaction_failed' && event.deliveryUncertain === true)
             deliveryPaused = true;
           if (event.type !== 'session:turn_completed') return;
@@ -4800,18 +4880,18 @@ export function createChatLineHandler(
             deliveryPaused = false;
         });
         const finishInstruction = prepareInstruction?.();
-        const finishMandate = owner?.work.begin(
-          attempt
-            ? 'automatic'
-            : reportTurn
-              ? 'attachment'
-              : kind === 'user' &&
-                  !skillName &&
-                  (admit ? admit.manualInstruction === true : source?.attachmentOnly !== true)
-                ? 'user'
-                : 'derived',
-          reportTurn?.target,
-        );
+        const workKind = () => {
+          if (attempt) return 'automatic';
+          if (reportTurn) return 'attachment';
+          if (
+            kind === 'user' &&
+            !skillName &&
+            (admit ? admit.manualInstruction === true : source?.attachmentOnly !== true)
+          )
+            return 'user';
+          return 'derived';
+        };
+        const finishMandate = owner?.work.begin(workKind(), reportTurn?.target);
         // End the idle permission window on the next user message, including
         // selections and file-only turns. Only WorkMandate grants launch rights.
         const endChoices =
@@ -4948,75 +5028,87 @@ export function createChatLineHandler(
               );
             }
           }
-          if (reportTurn?.target && !owner?.work.accepted)
-            emitOutput(
-              'Selected worker action was not started. Review Activity before trying again.',
-            );
-          endChoices?.();
-          finishMandate?.();
-          finishInstruction?.();
-          if (attempt) attempt.saved = receipt.saved;
-          retainedForTitle = receipt.retainedForTitle === true && sent();
-          observeDelivery();
+          const finishDelivery = () => {
+            if (reportTurn?.target && !owner?.work.accepted)
+              emitOutput(
+                'Selected worker action was not started. Review Activity before trying again.',
+              );
+            endChoices?.();
+            finishMandate?.();
+            finishInstruction?.();
+            if (attempt) attempt.saved = receipt.saved;
+            retainedForTitle = receipt.retainedForTitle === true && sent();
+            observeDelivery();
+          };
+          finishDelivery();
         }
       } finally {
-        if (attempt) attempt.sent = sent();
-        automatic?.end();
-        if (attempt || reportTurn) built.liveEvidence?.bindRevision(undefined);
-        stopWatchingDispatch?.();
-        finishQuotes?.();
-        observeDispatch();
-        if (admit !== undefined && !committed) {
-          admit.refuse('Waiting messages kept · review before retrying');
-        }
-        built.undo?.preparePromptLabel(undefined);
+        const finishSubmission = () => {
+          if (attempt) attempt.sent = sent();
+          automatic?.end();
+          if (attempt || reportTurn) built.liveEvidence?.bindRevision(undefined);
+          stopWatchingDispatch?.();
+          finishQuotes?.();
+          observeDispatch();
+          if (admit !== undefined && !committed) {
+            admit.refuse('Waiting messages kept · review before retrying');
+          }
+          built.undo?.preparePromptLabel(undefined);
+        };
+        finishSubmission();
       }
       if (!cancelled()) await offerDeferredInstructions(admit?.signal);
-      if (
-        interactive &&
-        !exportHintShown &&
-        !cancelled() &&
-        sent() &&
-        store.getSnapshot().queue.items.length === 0
-      ) {
-        const latest = store
-          .getSnapshot()
-          .state.transcript.findLast((entry) => entry.role === 'assistant');
+      const offerNextSteps = () => {
         if (
-          latest?.role === 'assistant' &&
-          latest.text.length > 0 &&
-          latest.summary?.stopReason === 'stop' &&
-          exportHintEnabled()
+          interactive &&
+          !exportHintShown &&
+          !cancelled() &&
+          sent() &&
+          store.getSnapshot().queue.items.length === 0
         ) {
-          exportHintShown = true;
-          announce(
-            'Save a workflow scaffold with /export. Review it before running. Change tips in /settings.',
-          );
+          const latest = store
+            .getSnapshot()
+            .state.transcript.findLast((entry) => entry.role === 'assistant');
+          if (
+            latest?.role === 'assistant' &&
+            latest.text.length > 0 &&
+            latest.summary?.stopReason === 'stop' &&
+            exportHintEnabled()
+          ) {
+            exportHintShown = true;
+            announce(
+              'Save a workflow scaffold with /export. Review it before running. Change tips in /settings.',
+            );
+          }
         }
-      }
-      if (skillName !== undefined) {
-        if (built.session.lastRequestComposition() !== priorRequest)
-          emitInfo(`skill ${skillName} started · /skills`);
-        else if (interactive) emitInfo('Press ↑ to recall your skill command.');
-      }
+        if (skillName !== undefined) {
+          if (built.session.lastRequestComposition() !== priorRequest)
+            emitInfo(`skill ${skillName} started · /skills`);
+          else if (interactive) emitInfo('Press ↑ to recall your skill command.');
+        }
+      };
+      offerNextSteps();
     } finally {
-      follow?.finish();
-      turnInFlight = false;
-      if (userShown) refreshName();
-      if (deliveryGuard) modeControl.applyTurnPolicy(store.getSnapshot().mode);
-      built.skills?.discardTurn();
-      // What the turn left unasked is offered above, and the offer clears it; a turn that threw, was stopped or never sent
-      // leaves no offers behind for a later, unrelated turn, and the notice that promised one is taken back.
-      if (built.instructions?.dropDeferred() === true && userShown)
-        emitOutput(NESTED_NOT_OFFERED_NOTICE);
-      // A worker result that settled during this turn is handed to the model now, at a safe boundary. A delegated
-      // turn schedules the next batch too, so more than eight settled workers are not stranded until the person types.
-      scheduleDelegatedDelivery();
-      // A model-requested workflow run opens the ordinary launch view now: after the turn, so its confirmation and
-      // input form own the keyboard, and never from inside the tool call that asked for it. A turn the person
-      // aborted leaves no request to confirm.
-      if (!completedForLaunch || cancelled() || persister.durabilityFailure)
-        built.workflows?.queue.clear();
+      const releaseTurn = () => {
+        follow?.finish();
+        turnInFlight = false;
+        if (userShown) refreshName();
+        if (deliveryGuard) modeControl.applyTurnPolicy(store.getSnapshot().mode);
+        built.skills?.discardTurn();
+        // What the turn left unasked is offered above, and the offer clears it; a turn that threw, was stopped or never sent
+        // leaves no offers behind for a later, unrelated turn, and the notice that promised one is taken back.
+        if (built.instructions?.dropDeferred() === true && userShown)
+          emitOutput(NESTED_NOT_OFFERED_NOTICE);
+        // A worker result that settled during this turn is handed to the model now, at a safe boundary. A delegated
+        // turn schedules the next batch too, so more than eight settled workers are not stranded until the person types.
+        scheduleDelegatedDelivery();
+        // A model-requested workflow run opens the ordinary launch view now: after the turn, so its confirmation and
+        // input form own the keyboard, and never from inside the tool call that asked for it. A turn the person
+        // aborted leaves no request to confirm.
+        if (!completedForLaunch || cancelled() || persister.durabilityFailure)
+          built.workflows?.queue.clear();
+      };
+      releaseTurn();
       await launchQueuedWorkflows();
       confirmTitle?.(
         retainedForTitle &&
@@ -5172,62 +5264,64 @@ export function createChatLineHandler(
     }
     const initialName = renameArgument(raw);
     if (initialName !== undefined) {
-      if (!interactive || !deps.notesFlow) {
-        emitOutput('Rename a chat in an interactive terminal or from Resume.');
-        return;
-      }
-      const current = () => {
-        const snap = store.getSnapshot();
-        return (
-          !turnInFlight &&
-          reservedTurns === 0 &&
-          !workflowLaunchRunning &&
-          !delegatedDeliveryRunning &&
-          !stop &&
-          !cancelled &&
-          !store.isSealed() &&
-          !snap.approval &&
-          !snap.question &&
-          !snap.checkpoint &&
-          !snap.instructionConsent &&
-          !snap.review &&
-          !snap.state.compacting &&
-          snap.state.status !== 'running' &&
-          persister.ownsWriter?.() === true &&
-          (opened.claimSessionWriter !== undefined || opened.db.$client.memory)
-        );
-      };
-      if (renameOpen || !current()) {
-        store.note('Rename is available in an idle saved chat.', 'session');
-        return;
-      }
-      titles?.interrupt();
-      const flow = liveRenamePopup(deps.notesFlow);
-      const active = flow.begin({ subscribe: store.subscribe, current });
-      renameOpen = true;
-      try {
-        const result = await editChatName({
-          flow,
-          db: opened.db,
-          id: built.sessionId,
-          cwd: built.context.workingDir,
-          signal: active,
-          initial: initialName,
-          current,
-          ...(titles ? { titles } : {}),
-        });
-        if (result.updated) titles?.manualSave();
-        refreshName();
-        if (result.notice) store.note(result.notice, 'session');
-      } finally {
-        try {
-          await flow.end();
-        } finally {
-          renameOpen = false;
-          scheduleDelegatedDelivery();
+      const renameChat = async () => {
+        if (!interactive || !deps.notesFlow) {
+          emitOutput('Rename a chat in an interactive terminal or from Resume.');
+          return;
         }
-      }
-      return;
+        const current = () => {
+          const snap = store.getSnapshot();
+          return (
+            !turnInFlight &&
+            reservedTurns === 0 &&
+            !workflowLaunchRunning &&
+            !delegatedDeliveryRunning &&
+            !stop &&
+            !cancelled &&
+            !store.isSealed() &&
+            !snap.approval &&
+            !snap.question &&
+            !snap.checkpoint &&
+            !snap.instructionConsent &&
+            !snap.review &&
+            !snap.state.compacting &&
+            snap.state.status !== 'running' &&
+            persister.ownsWriter?.() === true &&
+            (opened.claimSessionWriter !== undefined || opened.db.$client.memory)
+          );
+        };
+        if (renameOpen || !current()) {
+          store.note('Rename is available in an idle saved chat.', 'session');
+          return;
+        }
+        titles?.interrupt();
+        const flow = liveRenamePopup(deps.notesFlow);
+        const active = flow.begin({ subscribe: store.subscribe, current });
+        renameOpen = true;
+        try {
+          const result = await editChatName({
+            flow,
+            db: opened.db,
+            id: built.sessionId,
+            cwd: built.context.workingDir,
+            signal: active,
+            initial: initialName,
+            current,
+            ...(titles ? { titles } : {}),
+          });
+          if (result.updated) titles?.manualSave();
+          refreshName();
+          if (result.notice) store.note(result.notice, 'session');
+        } finally {
+          try {
+            await flow.end();
+          } finally {
+            renameOpen = false;
+            scheduleDelegatedDelivery();
+          }
+        }
+      };
+      return renameChat();
     }
     // A key after a stray slash still receives the fixed notice before any echo or model request.
     if (line.startsWith('/') && looksLikeProviderKey(line)) {
@@ -5412,14 +5506,14 @@ export function createChatLineHandler(
           built.publishContextLoaded?.();
           return { saved: true, text: 'Approved for use.' };
         }
+        const approvalNotice = () => {
+          if (result === 'full' || result === 'unavailable') return approvalWriteNotice(result);
+          if (result === 'skipped') return 'Approval cancelled.';
+          return 'Reopen Skills and review the current file.';
+        };
         return {
           saved: false,
-          text:
-            result === 'full' || result === 'unavailable'
-              ? approvalWriteNotice(result)
-              : result === 'skipped'
-                ? 'Approval cancelled.'
-                : 'Reopen Skills and review the current file.',
+          text: approvalNotice(),
         };
       },
     };
@@ -5520,29 +5614,28 @@ export function createChatLineHandler(
                   emitOutput('Review the attached report and send a new instruction.');
                   return;
                 }
-                const display =
-                  input.display +
-                  ' · ' +
-                  (turn.target
-                    ? intentLabels[turn.target.intent]
-                    : turn.reports.some((report) => !!report.workflow)
-                      ? String(turn.reports.length) +
-                        (turn.reports.length === 1 ? ' report' : ' reports')
-                      : String(turn.reports.length) +
-                        (turn.reports.length === 1 ? ' worker report' : ' worker reports'));
-                await sendUserTurnNow(
-                  input.text,
+                const reportLabel = () => {
+                  if (turn.target) return intentLabels[turn.target.intent];
+                  const count = turn.reports.length;
+                  let workflow = false;
+                  for (const report of turn.reports)
+                    if (report.workflow) {
+                      workflow = true;
+                      break;
+                    }
+                  const noun = workflow ? 'report' : 'worker report';
+                  return String(count) + ' ' + noun + (count === 1 ? '' : 's');
+                };
+                const display = input.display + ' · ' + reportLabel();
+                await sendUserTurnNow(input.text, {
                   display,
-                  input.source,
-                  undefined,
-                  undefined,
-                  'user',
-                  signal,
-                  input.pause,
-                  undefined,
-                  turn,
+                  source: input.source,
+                  kind: 'user',
+                  preparing: signal,
+                  onPause: input.pause,
+                  reportTurn: turn,
                   prepareInstruction,
-                );
+                });
               });
             if (workOwner) await workOwner.enter(perform);
             else await perform();
@@ -6613,6 +6706,11 @@ async function buildReseatWiring(
     checkConnection();
     if (target?.refreshTools !== undefined && target.reasoningEffort !== undefined)
       resumed.session.setReasoningEffort(target.reasoningEffort);
+    const recoveryReason = () => {
+      if (target === undefined) return 'session recovery';
+      if (target.refreshTools === undefined) return 'model switch';
+      return 'tool refresh';
+    };
     seeded = seedResumedWiring(
       resumed,
       deps.opened,
@@ -6622,11 +6720,7 @@ async function buildReseatWiring(
       transcriptBoundFor(chatAltActive(deps, deps.altScreen)),
       carriedTranscript,
       loaded,
-      target === undefined
-        ? 'session recovery'
-        : target.refreshTools === undefined
-          ? 'model switch'
-          : 'tool refresh',
+      recoveryReason(),
     );
     // Complete adoption inside the guarded swap. The driver starts this
     // idempotent persister again only after the replacement is usable.

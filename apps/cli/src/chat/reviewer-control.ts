@@ -274,22 +274,19 @@ export function createReviewerControl(input: ReviewerControlInput): ReviewerCont
       );
       // Said once for the chat, at its first turn: a `/models` reseat builds this control before it adopts the old state, so the notice waits
       // for the first turn, by which time the carried state already says it was heard.
-      if (input.interactive && state.announceStart(!current.ok))
-        store.notice(
-          startNoticeOf(settings, current),
-          undefined,
-          !current.ok
-            ? undefined
-            : settings.mode === 'on'
-              ? {
-                  summary: 'Reviewer on · Extra call may approve in error',
-                  compact: 'Reviewer on · Extra call can err',
-                }
-              : {
-                  summary: 'Shadow review · Extra model call, no approvals',
-                  compact: 'Shadow · Extra call, no approvals',
-                },
-        );
+      if (input.interactive && state.announceStart(!current.ok)) {
+        const summary =
+          settings.mode === 'on'
+            ? {
+                summary: 'Reviewer on · Extra call may approve in error',
+                compact: 'Reviewer on · Extra call can err',
+              }
+            : {
+                summary: 'Shadow review · Extra model call, no approvals',
+                compact: 'Shadow · Extra call, no approvals',
+              };
+        store.notice(startNoticeOf(settings, current), undefined, current.ok ? summary : undefined);
+      }
     },
     facts: () => factsOf(built, settings, currentModel(), state, localCheckOnly),
   };

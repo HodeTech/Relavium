@@ -338,11 +338,12 @@ function renderRun(io: CliIo, status: ActiveRunStatus, outboxKnown: boolean): vo
   const timedOut = live && !finished && status.park?.timedOut === true;
   const inactive = held || timedOut;
   const label = live && !finished && status.park ? status.park.label : runWord(status.run.status);
-  const shown = held
-    ? 'finished - recording pending'
-    : live && !finished && !outboxKnown
-      ? 'last recorded state: ' + label
-      : label;
+  const resolveShown = () => {
+    if (held) return 'finished - recording pending';
+    if (live && !finished && !outboxKnown) return 'last recorded state: ' + label;
+    return label;
+  };
+  const shown = resolveShown();
   io.writeOut(
     `run ${sanitizeInline(status.run.id)} ${separator} ${sanitizeInline(shown)} (workflow ${sanitizeInline(status.run.workflowId)})\n`,
   );
@@ -351,28 +352,7 @@ function renderRun(io: CliIo, status: ActiveRunStatus, outboxKnown: boolean): vo
       `  ${glyph('warning')} usage coverage unavailable ${separator} this run's event log could not be read\n`,
     );
   }
-  if (interactiveReport(io)) {
-    const start = Date.parse(status.run.startedAt ?? '');
-    const end = finished ? Date.parse(status.run.completedAt ?? '') : Date.now();
-    // Wall timestamps may be coarser than the recorded run duration.
-    // Prefer the measured interval used in logs and the terminal receipt.
-    const elapsed =
-      status.usage.completedDurationMs !== undefined && finished && !inactive
-        ? 'Duration ' + formatDuration(status.usage.completedDurationMs)
-        : Number.isSafeInteger(end - start) && end >= start && !inactive
-          ? (finished ? 'Duration ' : 'Elapsed ') + formatDuration(end - start)
-          : 'Duration not recorded';
-    io.writeOut(
-      '  ' +
-        [
-          elapsed,
-          ...(inactive ? ['Recorded usage only'] : finished ? [] : ['Not final']),
-          ...(status.usage.summary ? [status.usage.summary.replaceAll(' · ', ' - ')] : []),
-        ].join(' - ') +
-        '\n',
-    );
-    if (finished) io.writeOut('  Inspect with ' + relaviumRunCommand('logs', status.run.id) + '\n');
-  }
+  if (interactiveReport(io)) renderDuration(io, status, finished, inactive);
   for (const credit of status.nativeCredits)
     io.writeOut('  ' + formatNativeCreditSpending(credit, plainFormInForce()) + '\n');
   renderSteps(io, status, finished || inactive);
@@ -414,6 +394,41 @@ function renderRun(io: CliIo, status: ActiveRunStatus, outboxKnown: boolean): vo
   renderPendingGates(io, status);
 }
 
+function renderDuration(
+  io: CliIo,
+  status: ActiveRunStatus,
+  finished: boolean,
+  inactive: boolean,
+): void {
+  const start = Date.parse(status.run.startedAt ?? '');
+  const end = finished ? Date.parse(status.run.completedAt ?? '') : Date.now();
+  // Wall timestamps may be coarser than the recorded run duration.
+  // Prefer the measured interval used in logs and the terminal receipt.
+  const resolveElapsed = () => {
+    if (status.usage.completedDurationMs !== undefined && finished && !inactive)
+      return 'Duration ' + formatDuration(status.usage.completedDurationMs);
+    if (Number.isSafeInteger(end - start) && end >= start && !inactive)
+      return (finished ? 'Duration ' : 'Elapsed ') + formatDuration(end - start);
+    return 'Duration not recorded';
+  };
+  const elapsed = resolveElapsed();
+  const usageNotes = () => {
+    if (inactive) return ['Recorded usage only'];
+    if (finished) return [];
+    return ['Not final'];
+  };
+  io.writeOut(
+    '  ' +
+      [
+        elapsed,
+        ...usageNotes(),
+        ...(status.usage.summary ? [status.usage.summary.replaceAll(' · ', ' - ')] : []),
+      ].join(' - ') +
+      '\n',
+  );
+  if (finished) io.writeOut('  Inspect with ' + relaviumRunCommand('logs', status.run.id) + '\n');
+}
+
 /** One row per recorded step, or a line saying no node ran (or none has yet, on an active run). */
 function renderSteps(io: CliIo, status: ActiveRunStatus, finished: boolean): void {
   if (status.steps.length === 0) {
@@ -432,7 +447,7 @@ function renderSteps(io: CliIo, status: ActiveRunStatus, finished: boolean): voi
       !status.park?.wait && status.park?.ids.has(gate.gateId) ? 'paused' : 'waiting',
     ]),
   );
-  for (const step of status.steps) {
+  const writeStep = (step: ActiveRunStatus['steps'][number]) => {
     // A history.db value: text SQLite keeps as text but JavaScript reads as a number past 1 ('\u30002\f') must not
     // reach the terminal raw.
     const attempt =
@@ -449,33 +464,37 @@ function renderSteps(io: CliIo, status: ActiveRunStatus, finished: boolean): voi
         step.nodeType === 'human_in_the_loop' ? 'Human gate' : step.nodeType,
         state + attempt,
       ]);
-      continue;
+      return;
     }
     io.writeOut(
       `  ${sanitizeInline(shown).padEnd(9)} ${sanitizeInline(step.nodeId)} [${sanitizeInline(step.nodeType)}]${attempt}\n`,
     );
-  }
+  };
+  for (const step of status.steps) writeStep(step);
 }
 
 /** Each pending budget gate, then each pending human gate, with the commands that continue it. */
 function renderPendingGates(io: CliIo, status: ActiveRunStatus): void {
   const style = interactiveReport(io) ? 'describe' : 'commands';
   const separator = style === 'describe' ? '-' : '—';
-  for (const gate of status.pendingBudgetGates) {
+  const waiting = (gateId: string) => {
+    if (style !== 'describe' || (!status.park?.wait && status.park?.ids.has(gateId))) return false;
+    io.writeOut(
+      '    ' + (status.park?.wait ?? 'Pause not confirmed. Check status before deciding.') + '\n',
+    );
+    return true;
+  };
+  const renderBudgetGate = (gate: ActiveRunStatus['pendingBudgetGates'][number]) => {
     const gateId = budgetIdentifier(gate.gateId);
     io.writeOut(
       `  ${glyph('paused')} pending budget gate ${gateId} at ${budgetIdentifier(gate.nodeId)} ${separator} ${budgetPromptLabel(gate.allowance)}\n`,
     );
     for (const detail of budgetPromptDetails(gate.allowance)) io.writeOut(`    ${detail}\n`);
-    if (style === 'describe' && (status.park?.wait || !status.park?.ids.has(gate.gateId))) {
-      io.writeOut(
-        '    ' + (status.park?.wait ?? 'Pause not confirmed. Check status before deciding.') + '\n',
-      );
-      continue;
-    }
+    if (waiting(gate.gateId)) return;
     for (const hint of budgetResumeHints(status.run.id, gate.gateId, gate.allowance, style))
       io.writeOut(`    ${hint}\n`);
-  }
+  };
+  for (const gate of status.pendingBudgetGates) renderBudgetGate(gate);
   for (const gate of status.pendingGates) {
     // The SAME `human_gate:paused.message` the interactive prompt sanitizes (`clack-prompter.ts`), and it is
     // `resolveTemplate(node.message_template, …)` — i.e. interpolated upstream NODE OUTPUT, the most
@@ -490,12 +509,7 @@ function renderPendingGates(io: CliIo, status: ActiveRunStatus): void {
       `  ${glyph('paused')} pending gate ${sanitizeInline(gate.gateId)} (${gate.gateType}) at ${sanitizeInline(gate.nodeId)}${message}\n`,
     );
     // The command that continues it: a resumed run's final summary sends a gate it cannot classify here.
-    if (style === 'describe' && (status.park?.wait || !status.park?.ids.has(gate.gateId))) {
-      io.writeOut(
-        '    ' + (status.park?.wait ?? 'Pause not confirmed. Check status before deciding.') + '\n',
-      );
-      continue;
-    }
+    if (waiting(gate.gateId)) continue;
     for (const hint of humanGateResumeHints(status.run.id, gate.gateId, gate.gateType, style))
       io.writeOut(`    ${hint}\n`);
   }

@@ -46,6 +46,18 @@ function render(data: WorkerData, length: number): string {
 /** Measure the encoded string with delimiters, including double escaping
  * quoted data. Shorten an oversized item only when it is first. A later
  * item stays intact for the next turn. Callers own the original queue. */
+function clippedSize(item: WorkerData, accepts: (part: string) => boolean) {
+  let low = 0;
+  let high = Math.min(item.body.length - 1, DELEGATION_DELIVERY_MAX_CHARS);
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (accepts(render(item, middle))) low = middle;
+    else high = middle - 1;
+  }
+  let size = low;
+  if (size > 0 && /[\ud800-\udbff]/u.test(item.body.charAt(size - 1))) size--;
+  return size;
+}
 export function workerBatch<T>(
   sources: readonly T[],
   describe: (source: T) => WorkerData,
@@ -64,15 +76,7 @@ export function workerBatch<T>(
     let part = render(item, size);
     if (!accepts(part)) {
       if (frames.length) break;
-      let low = 0;
-      let high = Math.min(size - 1, DELEGATION_DELIVERY_MAX_CHARS);
-      while (low < high) {
-        const middle = Math.ceil((low + high) / 2);
-        if (accepts(render(item, middle))) low = middle;
-        else high = middle - 1;
-      }
-      size = low;
-      if (size > 0 && /[\ud800-\udbff]/u.test(item.body.charAt(size - 1))) size--;
+      size = clippedSize(item, accepts);
       part = render(item, size);
       if (!accepts(part)) throw new RangeError('Worker labels exceed the delivery limit.');
     }

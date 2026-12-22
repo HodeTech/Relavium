@@ -308,7 +308,7 @@ async function providerList(args: ProviderCommandArgs, deps: ProviderCommandDeps
     if (row) row([p.name, stripInline(p.baseUrl), status]);
     else deps.io.writeOut(`${p.name}\t${stripInline(p.baseUrl)}\t[${status}]\n`);
   }
-  for (const provider of connections) {
+  const writeRoutes = (provider: (typeof connections)[number]) => {
     for (const route of provider.routes) {
       if (row)
         row([provider.name, route.id + ' - ' + route.protocol, connectionRouteLabel(route.state)]);
@@ -317,7 +317,8 @@ async function providerList(args: ProviderCommandArgs, deps: ProviderCommandDeps
           `${provider.name}\t${route.id} · ${route.protocol}\t[${connectionRouteLabel(route.state)}]\n`,
         );
     }
-  }
+  };
+  for (const provider of connections) writeRoutes(provider);
   if (args.verify === true && connections.length > 0)
     deps.io.writeOut(
       'Check an imported route with `relavium provider test <name> --route <route>`.\n',

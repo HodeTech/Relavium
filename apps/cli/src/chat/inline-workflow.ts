@@ -426,25 +426,16 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     costFailure ??= 'The engine could not verify the final cost record.';
   const cause = failed?.error.nodeId;
   const budgetStopped = budgetPaused || failed?.error.code === 'budget_exceeded';
-  const summary = receipts.finish(
-    workflow,
-    timedOut
-      ? 'timeout'
-      : budgetStopped
-        ? 'budget'
-        : cause
-          ? 'run-failure'
-          : costFailure
-            ? 'accounting'
-            : paused
-              ? 'pause'
-              : aborted
-                ? 'operator'
-                : failed
-                  ? 'run-failure'
-                  : undefined,
-    cause,
-  );
+  const stopReason = () => {
+    if (timedOut) return 'timeout';
+    if (budgetStopped) return 'budget';
+    if (cause) return 'run-failure';
+    if (costFailure) return 'accounting';
+    if (paused) return 'pause';
+    if (aborted) return 'operator';
+    return failed ? 'run-failure' : undefined;
+  };
+  const summary = receipts.finish(workflow, stopReason(), cause);
   const failureNote = failed ? inlineFailure(failed, summary) : undefined;
   const accounting = {
     ...usage,

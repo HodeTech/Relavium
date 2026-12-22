@@ -10,6 +10,11 @@ import {
 const recognized = new Set<string>(BUILTIN_TOOL_IDS);
 const candidateTools = [...DELEGABLE_READ_TOOLS, ...DELEGATION_CHILD_TOOLS, 'ask_user'];
 
+function omission(tool: string, remainingDepth: number, relayWired: boolean) {
+  if (isDelegationChildTool(tool)) return remainingDepth === 0 ? 'depth' : undefined;
+  if (tool === 'ask_user') return relayWired ? undefined : 'no_relay';
+  return isDelegableReadTool(tool) ? undefined : 'excluded';
+}
 /** Compare the agent the host actually admitted with each policy boundary.
  * Neither a description nor this receipt supplies authority for dispatch. */
 export function describeGrant(input: {
@@ -32,17 +37,7 @@ export function describeGrant(input: {
       unknown++;
       continue;
     }
-    const reason = isDelegationChildTool(tool)
-      ? remainingDepth === 0
-        ? 'depth'
-        : undefined
-      : tool === 'ask_user'
-        ? input.relayWired
-          ? undefined
-          : 'no_relay'
-        : isDelegableReadTool(tool)
-          ? undefined
-          : 'excluded';
+    const reason = omission(tool, remainingDepth, input.relayWired);
     omitted.push({
       tool,
       reason: reason ?? (!input.parent.includes(tool) ? 'not_granted' : 'not_requested'),

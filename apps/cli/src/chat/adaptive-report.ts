@@ -69,12 +69,14 @@ export function assignmentPacket(
   parallelToolCalls = false,
 ) {
   const { assignment: a, answer } = task;
+  const reviewFormat =
+    a.role === 'synthesis'
+      ? 'Return {observations:[{source:jobId,detail:string}],hypotheses:string[],disagreements:string[],uncertainty:string[],omissions:string[]}. Cite each report. Compare actual findings and record conflicting values even when individual reviewers did not label them as disagreements. Copy the supplied gap IDs exactly into omissions.'
+      : 'Return {scope:jobId,examined:inputId[],conclusion:{kind:"findings",items:[{evidenceId:inputId,detail:string}]} OR {kind:"no-findings",basis:string},uncertainty:string[],omissions:inputId[]}. Examine each input with its read tool. Check exact wording, inclusive vs exclusive limits and line numbers including blank lines.';
   const format =
     a.role === 'scout'
       ? 'Inspect each exact input path once with its granted tool. For a single input, make just one call. Return only JSON. Example for one input with id root: {"examined":["root"],"areas":[{"input":"root","detail":"observed paths and review area"}],"uncertainty":[]}. Copy inputs[].id exactly, once each in examined. Each area.input must be an assigned ID, never a discovered path. Put actual paths in detail. Only an empty unfiltered directory listing permits zero areas.'
-      : a.role === 'synthesis'
-        ? 'Return {observations:[{source:jobId,detail:string}],hypotheses:string[],disagreements:string[],uncertainty:string[],omissions:string[]}. Cite each report. Compare actual findings and record conflicting values even when individual reviewers did not label them as disagreements. Copy the supplied gap IDs exactly into omissions.'
-        : 'Return {scope:jobId,examined:inputId[],conclusion:{kind:"findings",items:[{evidenceId:inputId,detail:string}]} OR {kind:"no-findings",basis:string},uncertainty:string[],omissions:inputId[]}. Examine each input with its read tool. Check exact wording, inclusive vs exclusive limits and line numbers including blank lines.';
+      : reviewFormat;
   const sources = [...a.dependsOn].sort(byCodeUnit).map((job) => {
     const report = reports.get(job);
     if (!report) throw new Error('Review missing evidence.');
@@ -136,35 +138,40 @@ export function assessAssignment(
       : result.summary?.find((row) => row.nodeId === 'inspect');
   const proof = node?.evidence;
   const uncertain = proof?.send === 'unknown' || proof?.send === 'invoked' || (!proof && entered);
-  const failureClass =
-    result.status === 'failed' || result.status === 'refused' ? result.failureClass : undefined;
-  if (failureClass === 'budget' || failureClass === 'accounting' || failureClass === 'policy')
-    return {
-      globalStop: failureClass,
-      result: {
-        state: uncertain ? 'unknown' : 'failed',
-        reason:
-          projectStops[failureClass] +
-          (uncertain ? ' Delivery uncertain. Verify provider usage.' : ''),
-      },
-    };
-  if (uncertain)
-    return {
-      result: {
-        state: 'unknown',
-        reason: 'Delivery uncertain. Verify provider usage before any new work.',
-      },
-    };
-  if ((result.status === 'failed' && result.cancelled) || failureClass === 'cancelled')
-    return { result: { state: 'cancelled', reason: 'Cancelled.' } };
-  if (proof?.delivery === 'empty-collection')
-    return failure('Empty report. Check the required fields before repair.');
-  if (proof?.delivery === 'malformed')
-    return failure('Invalid report format. Check the required fields before repair.');
-  if (proof?.cause === 'response_call_limit')
-    return failure('Too many calls. Split into batches of at most 16.');
-  if (proof?.delivery === 'reasoning-only' || proof?.stopReason === 'length')
-    return failure('No complete answer. Narrow the job or review the output allowance.');
+  const deliveryProblem = (): ReportOutcome | undefined => {
+    const failureClass =
+      result.status === 'failed' || result.status === 'refused' ? result.failureClass : undefined;
+    if (failureClass === 'budget' || failureClass === 'accounting' || failureClass === 'policy')
+      return {
+        globalStop: failureClass,
+        result: {
+          state: uncertain ? 'unknown' : 'failed',
+          reason:
+            projectStops[failureClass] +
+            (uncertain ? ' Delivery uncertain. Verify provider usage.' : ''),
+        },
+      };
+    if (uncertain)
+      return {
+        result: {
+          state: 'unknown',
+          reason: 'Delivery uncertain. Verify provider usage before any new work.',
+        },
+      };
+    if ((result.status === 'failed' && result.cancelled) || failureClass === 'cancelled')
+      return { result: { state: 'cancelled', reason: 'Cancelled.' } };
+    if (proof?.delivery === 'empty-collection')
+      return failure('Empty report. Check the required fields before repair.');
+    if (proof?.delivery === 'malformed')
+      return failure('Invalid report format. Check the required fields before repair.');
+    if (proof?.cause === 'response_call_limit')
+      return failure('Too many calls. Split into batches of at most 16.');
+    if (proof?.delivery === 'reasoning-only' || proof?.stopReason === 'length')
+      return failure('No complete answer. Narrow the job or review the output allowance.');
+    return undefined;
+  };
+  const problem = deliveryProblem();
+  if (problem) return problem;
   if (
     result.status !== 'completed' ||
     node?.status !== 'completed' ||
@@ -193,65 +200,73 @@ export function assessAssignment(
     )
   )
     return failure('Report unavailable. Narrow the job and remove protected data.');
-  const { assignment: a } = task;
-  const ask = question.safeParse(output);
-  if (ask.success && !containsCredentialText(ask.data))
+  const assessBody = (): ReportOutcome => {
+    const { assignment: a } = task;
+    const ask = question.safeParse(output);
+    if (ask.success && !containsCredentialText(ask.data))
+      return {
+        result: { state: 'question', question: ask.data.question },
+        question: ask.data.detail,
+      };
+    const required = a.inputs.map((item) => item.id);
+    if (!exact(evidence.examined, required))
+      return failure(
+        'Incomplete inspection. Check file and directory targets and read the assigned inputs.',
+      );
+    let empty = false;
+    if (a.role === 'scout') {
+      const assessDiscovery = (): ReportOutcome | undefined => {
+        const parsed = discovery.safeParse(output);
+        if (!parsed.success)
+          return failure(
+            'Invalid discovery report. Return only examined, areas and uncertainty in the requested JSON format.',
+          );
+        if (
+          !exact(parsed.data.examined, required) ||
+          parsed.data.areas.some((area) => !required.includes(area.input))
+        )
+          return failure(
+            'Use only the assigned input IDs in examined and areas. Put discovered paths in detail.',
+          );
+        if (
+          (parsed.data.areas.length === 0) !== evidence.empty ||
+          (evidence.empty && parsed.data.uncertainty.length)
+        )
+          return failure('Discovery did not establish review areas or a verified empty scope.');
+        empty = evidence.empty;
+        return undefined;
+      };
+      const problem = assessDiscovery();
+      if (problem) return problem;
+    } else if (a.role === 'synthesis') {
+      const parsed = conclusion.safeParse(output);
+      if (
+        !parsed.success ||
+        !exact([...new Set(parsed.data.observations.map((o) => o.source))], a.dependsOn) ||
+        !exact(parsed.data.omissions, gaps)
+      )
+        return failure('Check sources and omitted work against the coverage list.');
+    } else {
+      const operationId = randomUUID();
+      const expected = defineWorkflowDeliverable({
+        kind: 'review',
+        operationId,
+        scope: a.id,
+        required,
+      });
+      if (
+        !expected?.assess(
+          { operationId, status: 'completed', output, evidence: proof },
+          evidence.examined.map((evidenceId) => ({ operationId, evidenceId, current: true })),
+        ).usable
+      )
+        return failure('Check citations, scope and missing inputs.');
+    }
+    if (containsCredentialText(output)) return failure('Protected content in report.');
     return {
-      result: { state: 'question', question: ask.data.question },
-      question: ask.data.detail,
+      result: { state: 'usable', bytes: Buffer.byteLength(body) },
+      report: { task, evidence, empty, text: body },
     };
-  const required = a.inputs.map((item) => item.id);
-  if (!exact(evidence.examined, required))
-    return failure(
-      'Incomplete inspection. Check file and directory targets and read the assigned inputs.',
-    );
-  let empty = false;
-  if (a.role === 'scout') {
-    const parsed = discovery.safeParse(output);
-    if (!parsed.success)
-      return failure(
-        'Invalid discovery report. Return only examined, areas and uncertainty in the requested JSON format.',
-      );
-    if (
-      !exact(parsed.data.examined, required) ||
-      parsed.data.areas.some((area) => !required.includes(area.input))
-    )
-      return failure(
-        'Use only the assigned input IDs in examined and areas. Put discovered paths in detail.',
-      );
-    if (
-      (parsed.data.areas.length === 0) !== evidence.empty ||
-      (evidence.empty && parsed.data.uncertainty.length)
-    )
-      return failure('Discovery did not establish review areas or a verified empty scope.');
-    empty = evidence.empty;
-  } else if (a.role === 'synthesis') {
-    const parsed = conclusion.safeParse(output);
-    if (
-      !parsed.success ||
-      !exact([...new Set(parsed.data.observations.map((o) => o.source))], a.dependsOn) ||
-      !exact(parsed.data.omissions, gaps)
-    )
-      return failure('Check sources and omitted work against the coverage list.');
-  } else {
-    const operationId = randomUUID();
-    const expected = defineWorkflowDeliverable({
-      kind: 'review',
-      operationId,
-      scope: a.id,
-      required,
-    });
-    if (
-      !expected?.assess(
-        { operationId, status: 'completed', output, evidence: proof },
-        evidence.examined.map((evidenceId) => ({ operationId, evidenceId, current: true })),
-      ).usable
-    )
-      return failure('Check citations, scope and missing inputs.');
-  }
-  if (containsCredentialText(output)) return failure('Protected content in report.');
-  return {
-    result: { state: 'usable', bytes: Buffer.byteLength(body) },
-    report: { task, evidence, empty, text: body },
   };
+  return assessBody();
 }

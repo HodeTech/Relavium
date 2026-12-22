@@ -98,22 +98,27 @@ export class ReportHistory {
       collected: false,
       ...(details ? { details } : {}),
     };
-    const victims: RecordEntry[] = [];
-    const owned = this.#owned(frame.worker.id);
-    if (!details && owned.length >= 8) {
-      const first = owned.find((entry) => !entry.promise);
-      if (!first) return false;
-      victims.push(first);
-    }
-    let space = this.#bytes + bytes - (victims[0]?.bytes ?? 0);
-    for (const entry of this.#rows.values()) {
-      if (space <= 4 * 1024 * 1024 && this.#rows.size - victims.length < 64) break;
-      if (!entry.promise && !entry.details?.pinned() && !victims.includes(entry)) {
-        victims.push(entry);
-        space -= entry.bytes;
+    const evictionPlan = () => {
+      const victims: RecordEntry[] = [];
+      const owned = this.#owned(frame.worker.id);
+      if (!details && owned.length >= 8) {
+        const first = owned.find((entry) => !entry.promise);
+        if (!first) return false;
+        victims.push(first);
       }
-    }
-    if (space > 4 * 1024 * 1024 || this.#rows.size - victims.length >= 64) return false;
+      let space = this.#bytes + bytes - (victims[0]?.bytes ?? 0);
+      for (const entry of this.#rows.values()) {
+        if (space <= 4 * 1024 * 1024 && this.#rows.size - victims.length < 64) break;
+        if (!entry.promise && !entry.details?.pinned() && !victims.includes(entry)) {
+          victims.push(entry);
+          space -= entry.bytes;
+        }
+      }
+      if (space > 4 * 1024 * 1024 || this.#rows.size - victims.length >= 64) return false;
+      return victims;
+    };
+    const victims = evictionPlan();
+    if (!victims) return false;
     if (pending && pending.deadline > now) {
       if (!this.#ledger.narrow(owner, frame, Buffer.byteLength(JSON.stringify(prior))))
         return false;

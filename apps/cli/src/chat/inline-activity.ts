@@ -260,7 +260,7 @@ export function createInlineWorkflowActivity(input: {
     },
     project: (id, project, terminal) => {
       const run = find(id);
-      if (!run || run.status !== 'running') return;
+      if (run?.status !== 'running') return;
       const { observation, usage } = project.view;
       run.project = project;
       run.costMicrocents = usage.reduce((total, attempt) => total + (attempt.cost ?? 0), 0);
@@ -277,34 +277,27 @@ export function createInlineWorkflowActivity(input: {
         }),
         { input: 0, output: 0 },
       );
-      run.summary = observation.jobs.map((job, i) => ({
-        nodeId: job.role + '-' + String(i + 1),
-        ...(job.attempt ? { attemptNumber: job.attempt } : {}),
-        status:
-          job.state === 'usable'
-            ? 'completed'
-            : job.state === 'skipped'
-              ? 'skipped'
-              : job.state === 'cancelled'
-                ? 'cancelled'
-                : job.state === 'failed'
-                  ? 'failed'
-                  : job.attempt
-                    ? 'unsettled'
-                    : 'not-started',
-      }));
+      run.summary = observation.jobs.map((job, i) => {
+        const status = () => {
+          if (job.state === 'usable') return 'completed';
+          if (job.state === 'skipped' || job.state === 'cancelled' || job.state === 'failed')
+            return job.state;
+          return job.attempt ? 'unsettled' : 'not-started';
+        };
+        return {
+          nodeId: job.role + '-' + String(i + 1),
+          ...(job.attempt ? { attemptNumber: job.attempt } : {}),
+          status: status(),
+        };
+      });
       if (terminal) {
         delete run.project;
         // Keep names and individual reasons in memory only.
         run.projectUsage = usage;
         run.endedAt = input.now();
         run.workflowId = 'Project review · ' + observation.status;
-        run.status =
-          observation.status === 'complete'
-            ? 'completed'
-            : observation.status === 'cancelled'
-              ? 'cancelled'
-              : 'failed';
+        if (observation.status === 'complete') run.status = 'completed';
+        else run.status = observation.status === 'cancelled' ? 'cancelled' : 'failed';
         run.reason =
           'Revision ' +
           String(observation.revision) +

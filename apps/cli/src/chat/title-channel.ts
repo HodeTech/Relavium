@@ -88,7 +88,8 @@ export class TitleChannel {
     return new Promise((resolve, reject) => {
       // The child alone may wait to account for a received bill. The
       // publication deadline and foreground admission remain independent.
-      const wait = step.kind === 'open' ? 5000 : step.kind === 'prepare' ? 3000 : 8000;
+      const operationWait = step.kind === 'prepare' ? 3000 : 8000;
+      const wait = step.kind === 'open' ? 5000 : operationWait;
       const timeout = setTimeout(() => this.#fail(), wait);
       const receive = (value: unknown) => {
         if (this.#receive !== receive) return;

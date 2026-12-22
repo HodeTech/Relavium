@@ -73,7 +73,7 @@ class TitleAccountant {
       seq !== this.#next++
     )
       return refused();
-    if (msg.kind === 'open') {
+    const open = (msg: Extract<TitleCommand, { kind: 'open' }>): TitleResponse => {
       if (this.#opened || msg.claim.attemptId !== attemptId || seq !== 0) return refused();
       this.#opened = msg;
       try {
@@ -91,6 +91,9 @@ class TitleAccountant {
         this.done = true;
         return { ...header, kind: 'skip' };
       }
+    };
+    if (msg.kind === 'open') {
+      return open(msg);
     }
     const opened = this.#opened;
     if (!opened || !this.#client || opened.attemptId !== attemptId) return refused();
@@ -98,7 +101,7 @@ class TitleAccountant {
     const { claim, sessionId, model } = opened;
     if (titleDatabase(db).identity !== opened.identity) return refused();
     const usage = createSessionUsageStore(db);
-    if (msg.kind === 'prepare') {
+    const prepare = (msg: Extract<TitleCommand, { kind: 'prepare' }>): TitleResponse => {
       if (this.#prepared || msg.challenge !== this.challenge) return refused();
       this.#prepared = true;
       try {
@@ -113,24 +116,30 @@ class TitleAccountant {
         });
         return { ...header, kind: 'pending', invocation: this.#receipt.invocation };
       } catch (error) {
-        if (
-          !db.$client.inTransaction &&
-          error instanceof SessionUsageError &&
-          error.code === 'title_limit'
-        ) {
-          this.done = true;
-          return { ...header, kind: 'skip', limit: true };
-        }
-        if (
-          !db.$client.inTransaction &&
-          ((error instanceof SessionUsageError && error.code === 'receipt_invalid') ||
-            (error instanceof Error && 'code' in error && error.code === 'SQLITE_BUSY'))
-        ) {
-          this.done = true;
-          return { ...header, kind: 'skip' };
-        }
-        return refused();
+        const failedClaim = (): TitleResponse => {
+          if (
+            !db.$client.inTransaction &&
+            error instanceof SessionUsageError &&
+            error.code === 'title_limit'
+          ) {
+            this.done = true;
+            return { ...header, kind: 'skip', limit: true };
+          }
+          if (
+            !db.$client.inTransaction &&
+            ((error instanceof SessionUsageError && error.code === 'receipt_invalid') ||
+              (error instanceof Error && 'code' in error && error.code === 'SQLITE_BUSY'))
+          ) {
+            this.done = true;
+            return { ...header, kind: 'skip' };
+          }
+          return refused();
+        };
+        return failedClaim();
       }
+    };
+    if (msg.kind === 'prepare') {
+      return prepare(msg);
     }
     // Preparation always uses timeout zero. Only this private child can wait
     // to preserve an existing receipt. Five mandatory writer attempts at 1.25s
@@ -156,28 +165,32 @@ class TitleAccountant {
         return refused();
       return row;
     };
-    if (msg.kind === 'close') {
-      if (!this.#resolved) {
-        if (this.#provisional && this.#outcome) {
-          usage.retire(receipt);
-        } else if (
-          msg.unsent &&
-          !this.#provisional &&
-          (!this.#outcome || this.#outcome.kind === 'unsent')
-        ) {
-          const row = this.#outcome ? undefined : route();
-          if (row)
-            routes.settle(attemptId, Math.max(row.createdAt, Date.now()), { kind: 'unsent' });
-          if (!usage.disposition(receipt, { kind: 'not_invoked', reason: 'cancelled' }))
-            return refused();
-        } else return refused();
+    const close = (msg: Extract<TitleCommand, { kind: 'close' }>): TitleResponse => {
+      if (this.#resolved) {
+        this.done = true;
+        return ack;
       }
+      if (this.#provisional && this.#outcome) {
+        usage.retire(receipt);
+      } else if (
+        msg.unsent &&
+        !this.#provisional &&
+        (!this.#outcome || this.#outcome.kind === 'unsent')
+      ) {
+        const row = this.#outcome ? undefined : route();
+        if (row) routes.settle(attemptId, Math.max(row.createdAt, Date.now()), { kind: 'unsent' });
+        if (!usage.disposition(receipt, { kind: 'not_invoked', reason: 'cancelled' }))
+          return refused();
+      } else return refused();
       this.done = true;
       return ack;
+    };
+    if (msg.kind === 'close') {
+      return close(msg);
     }
     if (this.#resolved || canonicalJson(msg.invocation) !== canonicalJson(receipt.invocation))
       return refused();
-    if (msg.kind === 'route') {
+    const recordRoute = (msg: Extract<TitleCommand, { kind: 'route' }>): TitleResponse => {
       const row = route();
       if (
         !row ||
@@ -192,8 +205,13 @@ class TitleAccountant {
         return refused();
       this.#priced = final.status === 'settled' && final.realized === 0;
       return { ...header, kind: 'route', status: final.status };
+    };
+    if (msg.kind === 'route') {
+      return recordRoute(msg);
     }
-    if (msg.kind === 'disposition') {
+    const recordDisposition = (
+      msg: Extract<TitleCommand, { kind: 'disposition' }>,
+    ): TitleResponse => {
       if (msg.disposition.kind === 'not_invoked') {
         if (this.#outcome ? this.#outcome.kind !== 'unsent' : !!route()) return refused();
       } else if (!msg.provisional && !this.#outcome) return refused();
@@ -205,33 +223,39 @@ class TitleAccountant {
         this.#resolved = true;
       }
       return ack;
+    };
+    if (msg.kind === 'disposition') {
+      return recordDisposition(msg);
     }
-    const evidence = this.#outcome?.kind === 'measured' ? this.#outcome.usage : undefined;
-    if (
-      evidence?.kind !== 'complete' ||
-      msg.priced !== this.#priced ||
-      msg.inputTokens !== evidence.usage.inputTokens ||
-      msg.outputTokens !== evidence.usage.outputTokens ||
-      (msg.cacheReadTokens ?? 0) !== (evidence.usage.cacheReadTokens ?? 0) ||
-      (msg.cacheWriteTokens ?? 0) !== (evidence.usage.cacheWriteTokens ?? 0)
-    )
-      return refused();
-    const accepted = createSessionStore(db).recordSessionCost({
-      sessionId,
-      model,
-      id: attemptId,
-      ts: msg.at,
-      usageReceipt: receipt,
-      priced: msg.priced,
-      costMicrocents: 0,
-      inputTokens: msg.inputTokens,
-      outputTokens: msg.outputTokens,
-      ...(msg.cacheReadTokens === undefined ? {} : { cacheReadTokens: msg.cacheReadTokens }),
-      ...(msg.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: msg.cacheWriteTokens }),
-    });
-    if (!accepted) return refused();
-    this.#resolved = true;
-    return ack;
+    const recordCost = (): TitleResponse => {
+      const evidence = this.#outcome?.kind === 'measured' ? this.#outcome.usage : undefined;
+      if (
+        evidence?.kind !== 'complete' ||
+        msg.priced !== this.#priced ||
+        msg.inputTokens !== evidence.usage.inputTokens ||
+        msg.outputTokens !== evidence.usage.outputTokens ||
+        (msg.cacheReadTokens ?? 0) !== (evidence.usage.cacheReadTokens ?? 0) ||
+        (msg.cacheWriteTokens ?? 0) !== (evidence.usage.cacheWriteTokens ?? 0)
+      )
+        return refused();
+      const accepted = createSessionStore(db).recordSessionCost({
+        sessionId,
+        model,
+        id: attemptId,
+        ts: msg.at,
+        usageReceipt: receipt,
+        priced: msg.priced,
+        costMicrocents: 0,
+        inputTokens: msg.inputTokens,
+        outputTokens: msg.outputTokens,
+        ...(msg.cacheReadTokens === undefined ? {} : { cacheReadTokens: msg.cacheReadTokens }),
+        ...(msg.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: msg.cacheWriteTokens }),
+      });
+      if (!accepted) return refused();
+      this.#resolved = true;
+      return ack;
+    };
+    return recordCost();
   }
 
   close() {

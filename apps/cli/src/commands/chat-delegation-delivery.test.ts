@@ -2559,7 +2559,7 @@ it.each(
           const usage = built.inlineWorkflows?.projectUsage?.(summary.id);
           expect(usage).toHaveLength(7);
           expect(usage?.reduce((n, u) => n + u.requests, 0)).toBe(13);
-          expect(requests.length).toBe(roots.length + 13);
+          expect(requests).toHaveLength(roots.length + 13);
           expect(actions?.reviewers.map((item) => item.id).sort()).toEqual([
             'area1',
             'area2',

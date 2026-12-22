@@ -113,7 +113,6 @@ function identity(entry: ModelPickerEntry) {
 }
 type Capture = () => boolean;
 export type ConnectionCaptures = Map<string, Capture | undefined>;
-type Captures = ConnectionCaptures;
 // Ranking and observation times do not change a reviewed model. Keep
 // all other fields in the comparison, including future capabilities.
 function sameChoice(before: ModelPickerEntry, after: ModelPickerEntry) {
@@ -147,7 +146,8 @@ class InventoryPage {
   }
   #live: boolean | undefined;
   live(host: Inventory) {
-    return (this.#live ??= host.current() && host.parentCurrent());
+    this.#live ??= host.current() && host.parentCurrent();
+    return this.#live;
   }
   current(capture: Capture) {
     let current = this.#checked.get(capture);
@@ -259,12 +259,7 @@ function rates(entry: ModelPickerEntry) {
     ...(price.contextTiers?.length ? { baseRatesOnly: true } : {}),
   };
 }
-function reason(
-  entry: ModelPickerEntry,
-  query: ModelInquiry,
-  capped: boolean,
-  exactParent: boolean,
-) {
+function connectionProblem(entry: ModelPickerEntry) {
   if (!safeLabel(entry.modelId)) return 'No shareable model label. Review Models.';
   if (entry.lifecycle === 'retired' || entry.connectionStatus === 'retired')
     return 'Retired. Select another model.';
@@ -277,6 +272,28 @@ function reason(
       entry.modelId !== entry.deployment.model)
   )
     return 'No exact deployment. Review Models.';
+  return undefined;
+}
+const boundedAttempt = 'bounded attempt';
+function toolCapability(entry: ModelPickerEntry) {
+  if (
+    entry.toolRestriction ||
+    entry.connectionCapabilities?.tools === false ||
+    entry.toolsQualified === false
+  )
+    return 'unavailable';
+  if (entry.toolAttempt) return boundedAttempt;
+  return entry.toolsQualified || entry.connectionCapabilities?.tools ? 'qualified' : 'check at use';
+}
+
+function reason(
+  entry: ModelPickerEntry,
+  query: ModelInquiry,
+  capped: boolean,
+  exactParent: boolean,
+) {
+  const connection = connectionProblem(entry);
+  if (connection) return connection;
   if (
     query.purpose === 'worker' &&
     !exactParent &&
@@ -307,7 +324,7 @@ function reason(
     query.inputTokens >= entry.contextWindowTokens
   )
     return 'Input estimate leaves no room for a reply.';
-  return;
+  return undefined;
 }
 function describe(entry: ModelPickerEntry) {
   return {
@@ -321,19 +338,10 @@ function describe(entry: ModelPickerEntry) {
         : effortMappings(entry.modelId, entry.provider),
     path: 'text input and text output only',
     streaming: entry.streamAttempt
-      ? 'bounded attempt'
+      ? boundedAttempt
       : (entry.connectionCapabilities?.streaming ?? 'unknown'),
-    capacity: entry.independentAttempt ? 'bounded attempt' : 'check at use',
-    tools:
-      entry.toolRestriction ||
-      entry.connectionCapabilities?.tools === false ||
-      entry.toolsQualified === false
-        ? 'unavailable'
-        : entry.toolAttempt
-          ? 'bounded attempt'
-          : entry.toolsQualified || entry.connectionCapabilities?.tools
-            ? 'qualified'
-            : 'check at use',
+    capacity: entry.independentAttempt ? boundedAttempt : 'check at use',
+    tools: toolCapability(entry),
     contextTokens: entry.contextWindowTokens ?? 'unknown',
     outputTokens: entry.maxOutputTokens ?? 'unknown',
     cache: entry.promptCacheSupported ?? 'unknown',
@@ -384,9 +392,21 @@ function local(entry: ModelPickerEntry, issue: string | undefined): LocalChoice 
   };
 }
 
+interface ReviewOption {
+  readonly entry: ModelPickerEntry;
+  readonly local: LocalChoice;
+  readonly witness: ((page?: InventoryPage) => boolean) | undefined;
+}
+interface ReviewDecision {
+  indices: readonly number[];
+  permission: ModelPermission;
+  effort?: ReasoningEffort;
+}
+
 /** One owner per interactive root. Loading is strictly local, with no refresh
  * or generation. Connection witnesses remain in this object. Each grant
  * binds a concrete entry even for two accounts showing the same label. */
+
 export class WorkerChoices {
   readonly #host: Inventory;
   readonly #grants = new Map<string, Grant>();
@@ -433,7 +453,7 @@ export class WorkerChoices {
   #epoch = 0;
   #closed = false;
   #review: AbortController | undefined;
-  #declined = new WeakSet<object>();
+  readonly #declined = new WeakSet<object>();
   constructor(host: Inventory) {
     this.#host = host;
     this.#mode = host.mode();
@@ -450,12 +470,11 @@ export class WorkerChoices {
         if (!isBuiltInLlmProviderId(entry.provider)) return entry;
         const kind = this.#host.catalog.endpointKind?.(entry.provider);
         if (!kind) return entry;
-        const price =
-          entry.pricingSource === 'user'
-            ? entry.pricing
-            : kind === 'official'
-              ? catalogPricing(entry.modelId)
-              : undefined;
+        const selectedPrice = () => {
+          if (entry.pricingSource === 'user') return entry.pricing;
+          return kind === 'official' ? catalogPricing(entry.modelId) : undefined;
+        };
+        const price = selectedPrice();
         const metered = price?.provider === entry.provider;
         delete entry.pricing;
         delete entry.schedule;
@@ -487,13 +506,17 @@ export class WorkerChoices {
       isDeepStrictEqual(entry.deployment, parent.deployment)
     );
   }
-  #capture(captures: Captures, provider: ProviderId, deployment?: ReviewedModelDeployment) {
+  #capture(
+    captures: ConnectionCaptures,
+    provider: ProviderId,
+    deployment?: ReviewedModelDeployment,
+  ) {
     const key = JSON.stringify([provider, deployment]);
     if (!captures.has(key))
       captures.set(key, this.#host.catalog.captureConnection?.(provider, deployment));
     return captures.get(key);
   }
-  #witness(entry: ModelPickerEntry, captures: Captures = new Map()) {
+  #witness(entry: ModelPickerEntry, captures: ConnectionCaptures = new Map()) {
     const mode = this.#host.mode();
     const epoch = this.#epoch;
     // Idle review may precede the first native request. Bind the recipient
@@ -523,6 +546,153 @@ export class WorkerChoices {
         return false;
       }
     };
+  }
+
+  #reviewOptions(
+    entries: readonly ModelPickerEntry[],
+    query: ModelInquiry,
+    matches: (entry: ModelPickerEntry) => boolean,
+  ) {
+    const captures: ConnectionCaptures = new Map();
+    return entries.filter(matches).map((entry) => {
+      const issue = reason(entry, query, this.#host.capped(query.purpose), this.#parent(entry));
+      const witness = issue ? undefined : this.#witness(entry, captures);
+      return {
+        entry,
+        witness,
+        local: local(entry, issue ?? (!witness ? 'Connection could not be verified.' : undefined)),
+      };
+    });
+  }
+  #grantReviewed(
+    query: ModelInquiry,
+    turn: object | undefined,
+    entries: readonly ModelPickerEntry[],
+    choices: readonly ReviewOption[],
+    decision: ReviewDecision,
+    accounts: ReadonlyMap<ModelPickerEntry, Capture>,
+  ) {
+    const selected = decision.indices.map((i) => choices[i]);
+    const pinned = decision.effort;
+    if (pinned && selected.some((item) => !item?.local.efforts?.includes(pinned)))
+      return refuse('Effort unavailable. Review again.');
+    if (
+      decision.permission !== 'discover' &&
+      selected.some((item) => item?.entry.deployment && !accounts.has(item.entry))
+    )
+      return refuse('Account verification missing. Review again.');
+    const reviewed = new InventoryPage(entries);
+    if (
+      selected.some((item) => !item?.witness?.(reviewed) || accounts.get(item.entry)?.() === false)
+    )
+      return refuse('The connection changed. Review the choices again.');
+    if (decision.permission === 'task' && turn && turn !== this.#turn)
+      return refuse('Task review expired.');
+    const existing = new Map(
+      [...this.#grants.values()]
+        .filter((g) => g.purpose === query.purpose && !g.closed && !g.owner)
+        .map((g) => [identity(g.entry), g]),
+    );
+    // A facts-only decision must never replace an assignment
+    // permission, including an expired pin. Check the whole group
+    // before applying any part of this review.
+    if (
+      decision.permission === 'discover' &&
+      selected.some((item) => {
+        const grant = item && existing.get(identity(item.entry));
+        return grant && grant.scope !== 'discover' && !grant.current(reviewed);
+      })
+    )
+      return refuse(
+        'A sending permission changed. Review or withdraw it in Activity before sharing model facts.',
+      );
+    const grantItem = (item: ReviewOption | undefined) => {
+      if (!item?.witness) return;
+      const previous = existing.get(identity(item.entry));
+      const equivalent = previous?.current(reviewed);
+      if (
+        previous &&
+        ((decision.permission === 'discover' && previous.scope !== 'discover') ||
+          (equivalent && previous.scope === decision.permission && previous.effort === pinned))
+      )
+        return;
+      const key = opaque();
+      const witness = item.witness;
+      const observed = accounts.get(item.entry);
+      const next: Grant = {
+        key,
+        purpose: query.purpose,
+        scope: decision.permission,
+        ...(decision.permission === 'task' && turn ? { turn } : {}),
+        ...(pinned ? { effort: pinned } : {}),
+        entry: structuredClone(item.entry),
+        current: (page) => witness(page) && (!observed || observed()),
+      };
+      if (previous) this.#replaceGrant(previous, next, equivalent);
+      this.#grants.set(key, next);
+    };
+    for (const item of selected) grantItem(item);
+    return undefined;
+  }
+  #replaceGrant(previous: Grant, next: Grant, equivalent: boolean | undefined) {
+    // Carry disclosure of identical facts forward without ever
+    // making a superseded dispatch handle usable again.
+    if (equivalent) {
+      for (const [alias, grant] of this.#aliases)
+        if (grant === previous) this.#aliases.set(alias, next);
+      this.#aliases.set(previous.key, next);
+    }
+    this.#withdraw(previous);
+  }
+  #visibleChoices(
+    query: ModelInquiry,
+    entries: readonly ModelPickerEntry[],
+    matches: (entry: ModelPickerEntry) => boolean,
+    turn: object | undefined,
+  ) {
+    const inventory = new InventoryPage(entries);
+    const parent = entries.find((entry) => matches(entry) && this.#parent(entry));
+    const choices = [];
+    const pinned = this.inheritedLimit(query.purpose);
+    if (
+      parent &&
+      (!pinned ||
+        (pinned.current(inventory) && (!query.effort || query.effort === pinned.effort))) &&
+      !reason(parent, query, this.#host.capped(query.purpose), true)
+    )
+      choices.push({
+        ...describe(parent),
+        ...(pinned?.effort ? { efforts: [pinned.effort] } : {}),
+        choice: 'inherit',
+        scope: 'current chat',
+      });
+    const visible = (grant: Grant) =>
+      !(
+        grant.purpose !== query.purpose ||
+        grant.closed ||
+        (query.effort && grant.effort && query.effort !== grant.effort) ||
+        grant.owner ||
+        (grant.scope === 'task' && (!grant.turn || grant.turn !== turn)) ||
+        !matches(grant.entry) ||
+        !grant.current(inventory) ||
+        reason(grant.entry, query, this.#host.capped(query.purpose), this.#parent(grant.entry))
+      );
+    for (const grant of this.#grants.values()) {
+      if (!visible(grant)) continue;
+      choices.push({
+        ...describe(grant.entry),
+        ...(grant.effort ? { efforts: [grant.effort] } : {}),
+        choice: grant.key,
+        scope: grant.scope,
+      });
+    }
+    return choices;
+  }
+  #reviewNotice(cancelled: boolean, reviewedCount: number | undefined) {
+    if (cancelled) return 'Model review cancelled. Permissions unchanged.';
+    return reviewedCount
+      ? 'Model permissions reviewed for ' + String(reviewedCount) + ' choices.'
+      : 'No connected models. Open Models to check connections.';
   }
 
   async browse(
@@ -557,240 +727,122 @@ export class WorkerChoices {
       const term = query.query?.trim().toLowerCase() ?? '';
       const matches = (entry: ModelPickerEntry) =>
         !term || entry.modelId.toLowerCase().includes(term);
+      const modelPage = () => {
+        const choices = this.#visibleChoices(query, entries, matches, turn);
+
+        // An offset is meaningful only on the same ordered public set.
+        // Do not reveal private catalog revisions through the page token.
+        if (turn) {
+          const filter = JSON.stringify([
+            query.purpose,
+            query.tools,
+            query.inputTokens,
+            query.effort,
+            term,
+          ]);
+          const membership = JSON.stringify(
+            choices.map((item) => (item.choice === 'inherit' ? item : item.choice)),
+          );
+          if (page > 1 && this.#pages.get(filter) !== membership)
+            return refuse('Model choices changed. Start again at page 1.');
+          if (page === 1) {
+            if (this.#pages.size >= 16) this.#pages.clear();
+            this.#pages.set(filter, membership);
+          }
+        } else this.#host.notify?.(this.#reviewNotice(cancelled, reviewedCount));
+        const offset = (page - 1) * pageSize;
+        return {
+          page,
+          models: choices.slice(offset, offset + pageSize),
+          ...(offset + pageSize < choices.length ? { nextPage: page + 1 } : {}),
+          review:
+            query.effort && !choices.length
+              ? 'No visible matches. If effort is optional, omit inquiry.effort and search again with inquiry.review set to false. Discovery alone does not permit a send.'
+              : 'Request review to share more choices. Discovery alone does not permit a send.',
+        };
+      };
       if (query.review && (!turn || !this.#declined.has(turn))) {
         if (this.#review || signal?.aborted) return refuse('Review unavailable.');
-        // Capture before the operator reads, never after an asynchronous wait.
-        const captures: Captures = new Map();
-        const choices = entries.filter(matches).map((entry) => {
-          const issue = reason(entry, query, this.#host.capped(query.purpose), this.#parent(entry));
-          const witness = issue ? undefined : this.#witness(entry, captures);
-          return {
-            entry,
-            witness,
-            local: local(
-              entry,
-              issue ?? (!witness ? 'Connection could not be verified.' : undefined),
-            ),
-          };
-        });
+        const choices = this.#reviewOptions(entries, query, matches);
         if (choices.length) {
-          const controller = new AbortController();
-          this.#review = controller;
-          const abort = () => controller.abort();
-          signal?.addEventListener('abort', abort);
-          let decision:
-            | { indices: readonly number[]; permission: ModelPermission; effort?: ReasoningEffort }
-            | undefined;
-          const accounts = new Map<ModelPickerEntry, Capture>();
-          let approved = false;
-          const preparation = new AbortController();
-          const cancelPreparation = () => preparation.abort();
-          controller.signal.addEventListener('abort', cancelPreparation, { once: true });
-          try {
-            approved = await this.#host.review(
-              {
-                purpose: query.purpose,
-                idle: !turn,
-                options: choices.map((item) => item.local),
-                ...(choices.some((item) => item.entry.deployment)
-                  ? {
-                      prepare: async (indices: readonly number[]) => {
-                        accounts.clear();
-                        try {
-                          for (const index of indices) {
-                            const item = choices[index];
-                            if (!item?.entry.deployment) continue;
-                            if (preparation.signal.aborted || !item.witness?.()) return false;
-                            const observed = await this.#host.catalog.captureWorkerAccount?.(
-                              item.entry.deployment,
-                              preparation.signal,
-                            );
-                            if (preparation.signal.aborted || !observed?.()) return false;
-                            accounts.set(item.entry, observed);
+          const reviewChoices = async () => {
+            const controller = new AbortController();
+            this.#review = controller;
+            const abort = () => controller.abort();
+            signal?.addEventListener('abort', abort);
+            let decision: ReviewDecision | undefined;
+            const accounts = new Map<ModelPickerEntry, Capture>();
+            let approved = false;
+            const preparation = new AbortController();
+            const cancelPreparation = () => preparation.abort();
+            controller.signal.addEventListener('abort', cancelPreparation, { once: true });
+            try {
+              approved = await this.#host.review(
+                {
+                  purpose: query.purpose,
+                  idle: !turn,
+                  options: choices.map((item) => item.local),
+                  ...(choices.some((item) => item.entry.deployment)
+                    ? {
+                        prepare: async (indices: readonly number[]) => {
+                          accounts.clear();
+                          try {
+                            for (const index of indices) {
+                              const item = choices[index];
+                              if (!item?.entry.deployment) continue;
+                              if (preparation.signal.aborted || !item.witness?.()) return false;
+                              const observed = await this.#host.catalog.captureWorkerAccount?.(
+                                item.entry.deployment,
+                                preparation.signal,
+                              );
+                              if (preparation.signal.aborted || !observed?.()) return false;
+                              accounts.set(item.entry, observed);
+                            }
+                            return !preparation.signal.aborted;
+                          } catch {
+                            return false;
                           }
-                          return !preparation.signal.aborted;
-                        } catch {
-                          return false;
-                        }
-                      },
-                    }
-                  : {}),
-                decision: (indices, permission, effort) => {
-                  decision = {
-                    indices: [...new Set(indices)],
-                    permission,
-                    ...(effort ? { effort } : {}),
-                  };
+                        },
+                      }
+                    : {}),
+                  decision: (indices, permission, effort) => {
+                    decision = {
+                      indices: [...new Set(indices)],
+                      permission,
+                      ...(effort ? { effort } : {}),
+                    };
+                  },
                 },
-              },
-              controller.signal,
-            );
-          } finally {
-            cancelPreparation();
-            controller.signal.removeEventListener('abort', cancelPreparation);
-            signal?.removeEventListener('abort', abort);
-            if (this.#review === controller) this.#review = undefined;
-          }
-          if (
-            controller.signal.aborted ||
-            epoch !== this.#epoch ||
-            !this.#host.current() ||
-            !this.#host.parentCurrent()
-          )
-            return refuse('Review expired.');
-          entries = this.#load();
-          if (!approved || !decision?.indices.length) {
-            cancelled = true;
-            if (turn) this.#declined.add(turn);
-          } else {
-            reviewedCount = decision.indices.length;
-            const selected = decision.indices.map((i) => choices[i]);
-            const pinned = decision.effort;
-            if (pinned && selected.some((item) => !item?.local.efforts?.includes(pinned)))
-              return refuse('Effort unavailable. Review again.');
-            if (
-              decision.permission !== 'discover' &&
-              selected.some((item) => item?.entry.deployment && !accounts.has(item.entry))
-            )
-              return refuse('Account verification missing. Review again.');
-            const reviewed = new InventoryPage(entries);
-            if (
-              selected.some(
-                (item) => !item?.witness?.(reviewed) || accounts.get(item.entry)?.() === false,
-              )
-            )
-              return refuse('The connection changed. Review the choices again.');
-            if (decision.permission === 'task' && turn && turn !== this.#turn)
-              return refuse('Task review expired.');
-            const existing = new Map(
-              [...this.#grants.values()]
-                .filter((g) => g.purpose === query.purpose && !g.closed && !g.owner)
-                .map((g) => [identity(g.entry), g]),
-            );
-            // A facts-only decision must never replace an assignment
-            // permission, including an expired pin. Check the whole group
-            // before applying any part of this review.
-            if (
-              decision.permission === 'discover' &&
-              selected.some((item) => {
-                const grant = item && existing.get(identity(item.entry));
-                return grant && grant.scope !== 'discover' && !grant.current(reviewed);
-              })
-            )
-              return refuse(
-                'A sending permission changed. Review or withdraw it in Activity before sharing model facts.',
+                controller.signal,
               );
-            for (const item of selected) {
-              if (!item?.witness) continue;
-              const previous = existing.get(identity(item.entry));
-              const equivalent = previous?.current(reviewed);
-              if (
-                previous &&
-                ((decision.permission === 'discover' && previous.scope !== 'discover') ||
-                  (equivalent &&
-                    previous.scope === decision.permission &&
-                    previous.effort === pinned))
-              )
-                continue;
-              const key = opaque();
-              const witness = item.witness;
-              const observed = accounts.get(item.entry);
-              const next: Grant = {
-                key,
-                purpose: query.purpose,
-                scope: decision.permission,
-                ...(decision.permission === 'task' && turn ? { turn } : {}),
-                ...(pinned ? { effort: pinned } : {}),
-                entry: structuredClone(item.entry),
-                current: (page) => witness(page) && (!observed || observed()),
-              };
-              if (previous) {
-                // Carry disclosure of identical facts forward without ever
-                // making a superseded dispatch handle usable again.
-                if (equivalent) {
-                  for (const [alias, grant] of this.#aliases)
-                    if (grant === previous) this.#aliases.set(alias, next);
-                  this.#aliases.set(previous.key, next);
-                }
-                this.#withdraw(previous);
-              }
-              this.#grants.set(key, next);
+            } finally {
+              cancelPreparation();
+              controller.signal.removeEventListener('abort', cancelPreparation);
+              signal?.removeEventListener('abort', abort);
+              if (this.#review === controller) this.#review = undefined;
             }
-          }
+            if (
+              controller.signal.aborted ||
+              epoch !== this.#epoch ||
+              !this.#host.current() ||
+              !this.#host.parentCurrent()
+            )
+              return refuse('Review expired.');
+            entries = this.#load();
+            if (!approved || !decision?.indices.length) {
+              cancelled = true;
+              if (turn) this.#declined.add(turn);
+            } else {
+              reviewedCount = decision.indices.length;
+              const issue = this.#grantReviewed(query, turn, entries, choices, decision, accounts);
+              if (issue) return issue;
+            }
+            return modelPage();
+          };
+          return await reviewChoices();
         }
       }
-      const inventory = new InventoryPage(entries);
-      const parent = entries.find((entry) => matches(entry) && this.#parent(entry));
-      const choices = [];
-      const pinned = this.inheritedLimit(query.purpose);
-      if (
-        parent &&
-        (!pinned ||
-          (pinned.current(inventory) && (!query.effort || query.effort === pinned.effort))) &&
-        !reason(parent, query, this.#host.capped(query.purpose), true)
-      )
-        choices.push({
-          ...describe(parent),
-          ...(pinned?.effort ? { efforts: [pinned.effort] } : {}),
-          choice: 'inherit',
-          scope: 'current chat',
-        });
-      for (const grant of this.#grants.values()) {
-        if (
-          grant.purpose !== query.purpose ||
-          grant.closed ||
-          (query.effort && grant.effort && query.effort !== grant.effort) ||
-          grant.owner ||
-          (grant.scope === 'task' && (!grant.turn || grant.turn !== turn)) ||
-          !matches(grant.entry) ||
-          !grant.current(inventory) ||
-          reason(grant.entry, query, this.#host.capped(query.purpose), this.#parent(grant.entry))
-        )
-          continue;
-        choices.push({
-          ...describe(grant.entry),
-          ...(grant.effort ? { efforts: [grant.effort] } : {}),
-          choice: grant.key,
-          scope: grant.scope,
-        });
-      }
-      // An offset is meaningful only on the same ordered public set.
-      // Do not reveal private catalog revisions through the page token.
-      if (turn) {
-        const filter = JSON.stringify([
-          query.purpose,
-          query.tools,
-          query.inputTokens,
-          query.effort,
-          term,
-        ]);
-        const membership = JSON.stringify(
-          choices.map((item) => (item.choice === 'inherit' ? item : item.choice)),
-        );
-        if (page > 1 && this.#pages.get(filter) !== membership)
-          return refuse('Model choices changed. Start again at page 1.');
-        if (page === 1) {
-          if (this.#pages.size >= 16) this.#pages.clear();
-          this.#pages.set(filter, membership);
-        }
-      } else
-        this.#host.notify?.(
-          cancelled
-            ? 'Model review cancelled. Permissions unchanged.'
-            : reviewedCount
-              ? 'Model permissions reviewed for ' + String(reviewedCount) + ' choices.'
-              : 'No connected models. Open Models to check connections.',
-        );
-      const offset = (page - 1) * pageSize;
-      return {
-        page,
-        models: choices.slice(offset, offset + pageSize),
-        ...(offset + pageSize < choices.length ? { nextPage: page + 1 } : {}),
-        review:
-          query.effort && !choices.length
-            ? 'No visible matches. If effort is optional, omit inquiry.effort and search again with inquiry.review set to false. Discovery alone does not permit a send.'
-            : 'Request review to share more choices. Discovery alone does not permit a send.',
-      };
+      return modelPage();
     } catch {
       return refuse('Model choices unavailable. Check Models.');
     }
@@ -852,7 +904,8 @@ export class WorkerChoices {
         source.turn !== this.#turn
       )
         continue;
-      (source.borrowers ??= new Set()).add(owner);
+      source.borrowers ??= new Set();
+      source.borrowers.add(owner);
       held.add(source);
     }
     return () => {
@@ -996,12 +1049,21 @@ export class WorkerChoices {
     );
   }
 
+  #available(grant: Grant | undefined, purpose: ModelPurpose, owner: object) {
+    return (
+      !!grant &&
+      !grant.closed &&
+      (grant.scope !== 'task' || (!!grant.turn && grant.turn === this.#turn)) &&
+      grant.purpose === purpose &&
+      (!grant.owner || grant.owner === owner)
+    );
+  }
   admit(
     choice: WorkerChoice,
     purpose: ModelPurpose,
     tools: boolean,
     owner: object,
-    captures?: Captures,
+    captures?: ConnectionCaptures,
   ): WorkerRoute | { reason: string } {
     try {
       this.observeMode();
@@ -1021,12 +1083,7 @@ export class WorkerChoices {
         !current ||
         !scope ||
         scope === 'discover' ||
-        (!inherited &&
-          (!grant ||
-            grant.closed ||
-            (grant.scope === 'task' && (!grant.turn || grant.turn !== this.#turn)) ||
-            grant.purpose !== purpose ||
-            (grant.owner && grant.owner !== owner)))
+        (!inherited && !this.#available(grant, purpose, owner))
       )
         return issue;
       if (choice.effort && grant?.effort && choice.effort !== grant.effort)
@@ -1035,105 +1092,108 @@ export class WorkerChoices {
       const inquiry = { purpose, tools, ...(effort ? { effort } : {}) };
       const why = reason(entry, inquiry, this.#host.capped(inquiry.purpose), this.#parent(entry));
       if (why) return { reason: why };
-      const epoch = this.#epoch;
-      // A first chat-wide effort restriction can arrive after the
-      // assignment. Inspect the current pin for this exact role too.
-      const withinLimit = (page?: InventoryPage) => {
-        if (purpose !== 'workflow' && purpose !== 'synthesis') return true;
-        const latest = this.inheritedLimit(purpose, {
-          provider: entry.provider,
-          model: entry.modelId,
-          ...(entry.deployment ? { deployment: entry.deployment } : {}),
-        });
-        return (
-          !latest ||
-          (!latest.expired &&
-            latest.effort === effort &&
-            (latest === grant || latest.current(page)))
-        );
-      };
-      const returns = (entries?: InventoryPage) =>
-        withinLimit(entries) &&
-        !this.#closed &&
-        epoch === this.#epoch &&
-        current(entries) &&
-        (!grant || this.#grants.get(grant.key) === grant);
-      if (!returns()) return issue;
-      if (grant && scope === 'task') grant.owner = owner;
-      return {
-        ...(entry.connectionCapabilities?.parallelToolCalls
-          ? { parallelToolCalls: true as const }
-          : {}),
-        reasoningFacts: reasoningFacts(entry.modelId, entry.provider, entry),
-        recipient: local(entry, undefined).connection + ' · ' + entry.modelId,
-        model: entry.modelId,
-        provider: entry.provider,
-        ...(entry.deployment ? { deployment: entry.deployment } : {}),
-        ...(effort ? { effort } : {}),
-        scope,
-        returns: (check) => {
-          try {
-            return returns(check ? this.#page(check) : undefined);
-          } catch {
-            return false;
-          }
-        },
-        inspect: (pages) => {
-          try {
-            let entries = pages.get(this.#host);
-            if (!entries) {
-              entries = new InventoryPage(this.#load());
-              pages.set(this.#host, entries);
-            }
-            return (
-              returns(entries) &&
-              (!grant || grant.scope !== 'task' || grant.owner === owner) &&
-              !grant?.closed &&
-              !reason(entry, inquiry, this.#host.capped(inquiry.purpose), this.#parent(entry))
-            );
-          } catch {
-            return false;
-          }
-        },
-        valid: () =>
-          returns() &&
-          (!grant || grant.scope !== 'task' || grant.owner === owner) &&
-          !grant?.closed &&
-          !reason(entry, inquiry, this.#host.capped(inquiry.purpose), this.#parent(entry)),
-        unchanged: (page) =>
-          withinLimit(page) &&
-          !grant?.revoked &&
-          epoch === this.#epoch &&
+      const bindRoute = (): WorkerRoute | { reason: string } => {
+        const epoch = this.#epoch;
+        // A first chat-wide effort restriction can arrive after the
+        // assignment. Inspect the current pin for this exact role too.
+        const withinLimit = (page?: InventoryPage) => {
+          if (purpose !== 'workflow' && purpose !== 'synthesis') return true;
+          const latest = this.inheritedLimit(purpose, {
+            provider: entry.provider,
+            model: entry.modelId,
+            ...(entry.deployment ? { deployment: entry.deployment } : {}),
+          });
+          return (
+            !latest ||
+            (!latest.expired &&
+              latest.effort === effort &&
+              (latest === grant || latest.current(page)))
+          );
+        };
+        const returns = (entries?: InventoryPage) =>
+          withinLimit(entries) &&
           !this.#closed &&
-          current(page) &&
-          !reason(entry, inquiry, this.#host.capped(inquiry.purpose), this.#parent(entry)),
-        owner,
-        releaseReturn: () => {
-          if (grant?.scope === 'task' && grant.owner === owner) {
-            grant.closed = true;
-            delete grant.owner;
-            this.#retire(grant);
-          }
-        },
-        receivesFacts: (source, check) =>
-          purpose === 'worker' &&
-          this.allowsDiscovery(source, 'delegate', choice.key, check, owner),
-        releaseClaim: () => {
-          if (grant?.scope === 'task' && grant.owner === owner && !grant.closed) {
-            delete grant.owner;
-            this.#retire(grant);
-          }
-        },
-        finish: () => {
-          if (grant?.scope === 'task') grant.closed = true;
-        },
-        revoke: (stop) => {
-          this.#stops.set(stop, grant);
-          return () => {
-            this.#stops.delete(stop);
-          };
-        },
+          epoch === this.#epoch &&
+          current(entries) &&
+          (!grant || this.#grants.get(grant.key) === grant);
+        if (!returns()) return issue;
+        if (grant && scope === 'task') grant.owner = owner;
+        return {
+          ...(entry.connectionCapabilities?.parallelToolCalls
+            ? { parallelToolCalls: true as const }
+            : {}),
+          reasoningFacts: reasoningFacts(entry.modelId, entry.provider, entry),
+          recipient: local(entry, undefined).connection + ' · ' + entry.modelId,
+          model: entry.modelId,
+          provider: entry.provider,
+          ...(entry.deployment ? { deployment: entry.deployment } : {}),
+          ...(effort ? { effort } : {}),
+          scope,
+          returns: (check) => {
+            try {
+              return returns(check ? this.#page(check) : undefined);
+            } catch {
+              return false;
+            }
+          },
+          inspect: (pages) => {
+            try {
+              let entries = pages.get(this.#host);
+              if (!entries) {
+                entries = new InventoryPage(this.#load());
+                pages.set(this.#host, entries);
+              }
+              return (
+                returns(entries) &&
+                (grant?.scope !== 'task' || grant.owner === owner) &&
+                !grant?.closed &&
+                !reason(entry, inquiry, this.#host.capped(inquiry.purpose), this.#parent(entry))
+              );
+            } catch {
+              return false;
+            }
+          },
+          valid: () =>
+            returns() &&
+            (grant?.scope !== 'task' || grant.owner === owner) &&
+            !grant?.closed &&
+            !reason(entry, inquiry, this.#host.capped(inquiry.purpose), this.#parent(entry)),
+          unchanged: (page) =>
+            withinLimit(page) &&
+            !grant?.revoked &&
+            epoch === this.#epoch &&
+            !this.#closed &&
+            current(page) &&
+            !reason(entry, inquiry, this.#host.capped(inquiry.purpose), this.#parent(entry)),
+          owner,
+          releaseReturn: () => {
+            if (grant?.scope === 'task' && grant.owner === owner) {
+              grant.closed = true;
+              delete grant.owner;
+              this.#retire(grant);
+            }
+          },
+          receivesFacts: (source, check) =>
+            purpose === 'worker' &&
+            this.allowsDiscovery(source, 'delegate', choice.key, check, owner),
+          releaseClaim: () => {
+            if (grant?.scope === 'task' && grant.owner === owner && !grant.closed) {
+              delete grant.owner;
+              this.#retire(grant);
+            }
+          },
+          finish: () => {
+            if (grant?.scope === 'task') grant.closed = true;
+          },
+          revoke: (stop) => {
+            this.#stops.set(stop, grant);
+            return () => {
+              this.#stops.delete(stop);
+            };
+          },
+        };
       };
+      return bindRoute();
     } catch {
       return { reason: 'Choice unavailable. Review Models.' };
     }
@@ -1146,7 +1206,7 @@ export class WorkerChoices {
   #withdraw(grant: Grant) {
     if (!this.#remove(grant)) return false;
     grant.revoked = true;
-    for (const [stop, item] of [...this.#stops]) {
+    for (const [stop, item] of Array.from(this.#stops)) {
       if (item !== grant) continue;
       this.#stops.delete(stop);
       stop();
@@ -1164,9 +1224,8 @@ export class WorkerChoices {
   #affected(grant: Grant) {
     if (grant.scope !== 'task') return [];
     const label = (owner: object) => this.#assignments.get(owner) ?? 'Awaiting assignment';
-    const affected = [
-      grant.owner ? label(grant.owner) : grant.closed ? 'Assignment closed' : 'Unclaimed',
-    ];
+    const unassigned = grant.closed ? 'Assignment closed' : 'Unclaimed';
+    const affected = [grant.owner ? label(grant.owner) : unassigned];
     for (const owner of grant.borrowers ?? [])
       if (owner !== grant.owner) affected.push('Facts for ' + label(owner));
     return affected;
@@ -1193,17 +1252,14 @@ export class WorkerChoices {
       ...[...this.#grants.values()].map((grant) => {
         const entry = local(grant.entry, undefined);
         const affected = this.#affected(grant);
+        const state = grant.closed ? 'Task ended' : grant.scope;
         return {
           title: entry.title,
           details: [
             ...affected,
             entry.connection,
             purposeLabel[grant.purpose],
-            grant.expired
-              ? 'Expired · Review again or withdraw'
-              : grant.closed
-                ? 'Task ended'
-                : grant.scope,
+            grant.expired ? 'Expired · Review again or withdraw' : state,
             grant.effort ? 'Only ' + grant.effort : 'Any supported effort',
             ...(grant.purpose === 'worker' && grant.scope === 'chat' && grant.effort
               ? [
@@ -1227,16 +1283,16 @@ export class WorkerChoices {
   }
   #notifyWithdrawal() {
     const inspect = inspectRoutes();
-    for (const watch of [...this.#watchers]) watch(inspect);
+    for (const watch of Array.from(this.#watchers)) watch(inspect);
   }
   withdraw() {
     this.#epoch++;
-    for (const row of [...this.#renewals]) row.withdraw();
+    for (const row of Array.from(this.#renewals)) row.withdraw();
     this.#aliases.clear();
     this.#grants.clear();
     this.#pages.clear();
     this.#review?.abort();
-    for (const stop of [...this.#stops.keys()]) stop();
+    for (const stop of Array.from(this.#stops.keys())) stop();
     this.#stops.clear();
     this.#notifyWithdrawal();
   }
