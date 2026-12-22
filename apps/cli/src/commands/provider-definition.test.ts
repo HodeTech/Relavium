@@ -62,7 +62,7 @@ afterEach(() => {
 });
 
 async function invoke(
-  action: 'validate' | 'import' | 'explain' | 'init' | 'export',
+  action: 'enable' | 'disable' | 'remove' | 'validate' | 'import' | 'explain' | 'init' | 'export',
   argument: string,
   json = true,
   options: CommandInput['options'] = {},
@@ -775,6 +775,23 @@ describe('provider scaffold and export', () => {
 });
 
 describe('provider draft lifecycle', () => {
+  it.each(['enable', 'disable', 'remove'] as const)(
+    'distinguishes %s storage failures from refusals',
+    async (action) => {
+      const invalid = await invoke(action, 'Bad Provider');
+      expect(invalid.code).toBe(2);
+      expect(JSON.parse(invalid.out)).toMatchObject({
+        status: 'refused',
+        reason: 'invalid_provider',
+      });
+      const unavailable = await invoke(action, 'example-ai', true, { force: true });
+      expect(unavailable.code).toBe(1);
+      expect(JSON.parse(unavailable.out)).toMatchObject({
+        status: 'failed',
+        reason: 'unavailable',
+      });
+    },
+  );
   it('persists a draft across invocations without joining the legacy live provider set', async () => {
     writeFileSync(join(cwd, 'example.toml'), toml);
     writeFileSync(join(cwd, 'example.yaml'), yaml);

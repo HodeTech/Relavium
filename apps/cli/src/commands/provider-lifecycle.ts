@@ -38,7 +38,7 @@ export function providerLifecycleCommand(
           {
             schemaVersion: 1,
             action: `provider ${operation.action}`,
-            status: 'refused',
+            status: code === EXIT_CODES.workflowFailed ? 'failed' : 'refused',
             reason,
             ...(provider.success ? { provider: provider.data } : {}),
           },
