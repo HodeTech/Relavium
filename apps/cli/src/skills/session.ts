@@ -182,12 +182,13 @@ export class ChatSkills implements SkillSessionPort {
         continue;
       }
       const entry = this.#sources.get(key);
-      const body =
-        item.kind === 'nested_instruction'
-          ? this.#readNested(item)
-          : entry === undefined || !sameActiveVersion(item, entry)
-            ? undefined
-            : this.#read(entry);
+      const restoredBody = () => {
+        if (item.kind === 'nested_instruction') return this.#readNested(item);
+        return entry !== undefined && sameActiveVersion(item, entry)
+          ? this.#read(entry)
+          : undefined;
+      };
+      const body = restoredBody();
       if (body === undefined || tokens + body.totalTokens > this.#config.maxTokens) {
         // Deliberate withdrawal has its own result. Only unexpected drops
         // should tell the operator that a source changed on disk.

@@ -60,7 +60,7 @@ function observeChange(result: ApprovalChange): void {
     typeof result === 'string' ? [result] : result;
   if (outcomes.some((item) => item === 'unavailable' || item === 'unconfirmed'))
     incident('instruction_approval_unconfirmed');
-  else if (outcomes.some((item) => item === 'full')) incident('instruction_approvals_full');
+  else if (outcomes.includes('full')) incident('instruction_approvals_full');
 }
 
 interface AutomaticAcceptance {

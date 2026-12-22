@@ -274,33 +274,39 @@ export function keyedSession(
           if (notSent) sent = false;
           failed = !sent || !evidence || evidence.kind === 'No usable response';
           const limited = sent && failure === 'Rate limited';
-          summary = failed
-            ? limited
-              ? 'Exa MCP rate limited. No other search service contacted.'
-              : !sent
-                ? (failure ?? 'No usable response') + '. Search not sent.'
-                : evidence?.kind === 'No usable response'
-                  ? 'Search sent. ' + evidence.reason + '. Search paused for this turn.'
-                  : 'Could not confirm a response. Your query may have been sent to Exa MCP.'
-            : 'Exa MCP · Unverified server text' +
+          const responseSummary = () => {
+            if (failed) {
+              if (limited) return 'Exa MCP rate limited. No other search service contacted.';
+              if (!sent) return (failure ?? 'No usable response') + '. Search not sent.';
+              if (evidence?.kind === 'No usable response')
+                return 'Search sent. ' + evidence.reason + '. Search paused for this turn.';
+              return 'Could not confirm a response. Your query may have been sent to Exa MCP.';
+            }
+            return (
+              'Exa MCP · Unverified server text' +
               (evidence && 'truncated' in evidence && evidence.truncated ? ' · shortened' : '') +
-              (reservation?.exhausted() ? ' · Search limit reached' : '');
+              (reservation?.exhausted() ? ' · Search limit reached' : '')
+            );
+          };
+          summary = responseSummary();
           if (failed)
             network.stopSearch(turn, sent && (limited || evidence?.kind === 'No usable response'));
           if (!sent) throw new ToolUnavailableError(id, 'search');
+          const searchEvidence = () => {
+            if (evidence) {
+              if (evidence.kind === 'No usable response') return evidence.reason;
+              return 'Server text';
+            }
+            if (limited) return 'Rate limited';
+            return 'Query may have been sent';
+          };
           network.sources.guided(
             ctx.effectAttempt?.toolCallId,
             summary,
             evidence && 'text' in evidence ? evidence.text : '',
             !!evidence && 'truncated' in evidence && evidence.truncated,
             !failed && reservation?.exhausted(),
-            evidence
-              ? evidence.kind === 'No usable response'
-                ? evidence.reason
-                : 'Server text'
-              : limited
-                ? 'Rate limited'
-                : 'Query may have been sent',
+            searchEvidence(),
           );
           if (!evidence && failure !== 'Rate limited') throw new Error('Search outcome unknown.');
           return (

@@ -1,16 +1,15 @@
-import { expect } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { RunEventSchema, SessionEventSchema } from '@relavium/shared';
 import { ownSessionSubscriber } from '../chat/session-presentation.js';
-import { recordingCase, verifyRecording } from './recording.test-support.js';
+import { recordingSupported, verifyRecording } from './recording.test-support.js';
 import { observeStream } from './stream.js';
 import { observeTurn, observeMcp } from './source.js';
 
 const timestamp = '2026-12-18T00:00:00.000Z';
 const error = { code: 'validation', retryable: false, message: 'PRIVATE_ECHO\n\u001b' };
 const tokensUsed = { input: 0, output: 0 };
-recordingCase(
-  'records stamped originals with independent sequences and no repeated terminal',
-  async () => {
+describe.runIf(recordingSupported)('stream diagnostics', () => {
+  it('records stamped originals with independent sequences and no repeated terminal', async () => {
     let shown = 0;
     const rows = await verifyRecording(
       [
@@ -156,11 +155,8 @@ recordingCase(
       [5, 3],
       [5, 5],
     ]);
-  },
-);
-recordingCase(
-  'records truncated final replies once and keeps normal and aborted turns quiet',
-  async () => {
+  });
+  it('records truncated final replies once and keeps normal and aborted turns quiet', async () => {
     await verifyRecording(['turn_failed'], () => {
       const session = ownSessionSubscriber(undefined, () => undefined);
       for (const [sequenceNumber, stopReason] of ['stop', 'length', 'aborted'].entries()) {
@@ -176,11 +172,8 @@ recordingCase(
         session(event);
       }
     });
-  },
-);
-recordingCase(
-  'ignores returned properties that would require calling untrusted getters',
-  async () => {
+  });
+  it('ignores returned properties that would require calling untrusted getters', async () => {
     let reads = 0;
     await verifyRecording([], async () => {
       const result = {
@@ -195,12 +188,9 @@ recordingCase(
       );
     });
     expect(reads).toBe(0);
-  },
-);
+  });
 
-recordingCase(
-  'keeps each turn classification, retry and occurrence distinct at the file boundary',
-  async () => {
+  it('keeps each turn classification, retry and occurrence distinct at the file boundary', async () => {
     const providers = [
       'preparation',
       'auth',
@@ -287,12 +277,9 @@ recordingCase(
       rows.slice(0, providers.length).map((r) => [r.operation, r.attempt, r.occurrence]),
     ).toEqual(providers.map((_, i) => [1, 1, i + 1]));
     expect(rows.find((r) => r.site === 'provider_recovered')?.recovery).toBe('continued');
-  },
-);
+  });
 
-recordingCase(
-  'counts a provisional loss and its retirement as one call within each stream',
-  async () => {
+  it('counts a provisional loss and its retirement as one call within each stream', async () => {
     const rows = await verifyRecording(['usage_unknown', 'usage_unknown', 'usage_unknown'], () => {
       const send = observeStream();
       function partial(sequenceNumber: number, ordinal: number, open = false) {
@@ -327,5 +314,5 @@ recordingCase(
       [1, 2],
       [2, 1],
     ]);
-  },
-);
+  });
+});

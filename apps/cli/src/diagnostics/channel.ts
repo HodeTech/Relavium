@@ -42,12 +42,16 @@ export class DiagnosticChannel implements Link {
   #lost = false;
   #closed = false;
   #closing = false;
-  #ready: Promise<Outgoing>;
+  #ready?: Promise<Outgoing>;
   #queue = Promise.resolve();
   #depth = 0;
-  constructor(
+  static open(registry: InvocationRegistry, home: string, lifetime: Lifetime) {
+    const channel = new DiagnosticChannel(registry, lifetime);
+    channel.#ready = channel.#request({ kind: 'open', home }, 2500);
+    return channel;
+  }
+  private constructor(
     readonly registry: InvocationRegistry,
-    home: string,
     readonly lifetime: Lifetime,
   ) {
     const entry = titleEntry();
@@ -129,7 +133,6 @@ export class DiagnosticChannel implements Link {
       if (!this.#reply) this.#break();
       else this.#reply(message);
     });
-    this.#ready = this.#request({ kind: 'open', home }, 2500);
   }
   #kill() {
     if (this.#closed) return;
@@ -181,6 +184,7 @@ export class DiagnosticChannel implements Link {
     const value = this.#queue
       .then(async () => {
         const ready = await this.#ready;
+        if (!ready) return fail('unavailable');
         if (ready.kind !== 'ready') return ready.kind === 'failed' ? ready : fail('unavailable');
         const reply = await this.#request(input, wait);
         if (reply.kind === 'ready') {

@@ -99,14 +99,13 @@ export type HistoryCost =
 /** A qualification has priority over a number when only one fact fits. */
 function conciseUsage(read: ReturnType<typeof readRunUsageCoverage>) {
   const { usageCoverage: coverage, unpricedCalls, tokenSummary } = read;
-  const qualifier =
-    coverage.pendingInvocations > 0
-      ? 'Usage pending'
-      : coverage.unverified
-        ? 'usage unverified'
-        : coverage.unknownCalls > 0
-          ? 'Usage incomplete'
-          : undefined;
+  const resolveQualifier = () => {
+    if (coverage.pendingInvocations > 0) return 'Usage pending';
+    if (coverage.unverified) return 'usage unverified';
+    if (coverage.unknownCalls > 0) return 'Usage incomplete';
+    return undefined;
+  };
+  const qualifier = resolveQualifier();
   return {
     ...(tokenSummary === undefined ? {} : { tokenSummary }),
     qualifications: [

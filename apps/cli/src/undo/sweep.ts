@@ -275,9 +275,7 @@ export async function sweepEndedUndo(
     let unfinished = scanned < slots;
     let trim = false;
     const now = Date.now();
-    for (const candidate of candidates.sort((left, right) => left.at - right.at)) {
-      await yieldToLoop();
-      if (performance.now() >= deadline - 10 || budget.names === 0) return 'incomplete';
+    const retire = (candidate: SweepCandidate) => {
       try {
         const removed = withUndoRootClaim(
           root,
@@ -308,6 +306,11 @@ export async function sweepEndedUndo(
         if (!claimBusy(cause)) budget.failed = true;
         unfinished = true;
       }
+    };
+    for (const candidate of candidates.sort((left, right) => left.at - right.at)) {
+      await yieldToLoop();
+      if (performance.now() >= deadline - 10 || budget.names === 0) return 'incomplete';
+      retire(candidate);
     }
     return !unfinished && performance.now() < deadline ? 'complete' : 'incomplete';
   } catch (cause) {

@@ -157,12 +157,14 @@ export async function readMcpManagementView(
     ? all
     : all.filter((row) => {
         const safe = projectMcpRegistration(row);
-        return [
-          safe.serverId,
-          safe.source,
-          safe.transport,
-          safe.transport === 'http' ? 'https' : safe.transport === 'stdio' ? 'local program' : '',
-        ].some((field) => field.toLowerCase().includes(query));
+        const transportLabel = () => {
+          if (safe.transport === 'http') return 'https';
+          if (safe.transport === 'stdio') return 'local program';
+          return '';
+        };
+        return [safe.serverId, safe.source, safe.transport, transportLabel()].some((field) =>
+          field.toLowerCase().includes(query),
+        );
       });
   const selected = request.selection;
   const index =

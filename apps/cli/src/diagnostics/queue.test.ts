@@ -11,7 +11,7 @@ describe('bounded private incident queue', () => {
   it('protects failures and a reserved fatal slot and retains lost counts', () => {
     const q = new IncidentQueue();
     for (let i = 0; i < 300; i++) q.add({ site: 'runtime_warning' }, 10000, i);
-    expect(q.length).toBe(255);
+    expect(q).toHaveLength(255);
     expect(q.lost.warn).toBe(45);
     q.add({ site: 'tool_failed' }, 10000, 300);
     q.add({ site: 'process_fatal' }, 10000, 301);
@@ -48,6 +48,6 @@ describe('bounded private incident queue', () => {
     expect(JSON.stringify(batch).includes('PRIVATE')).toBe(false);
     q.accept(batch);
     expect(q.oldest).toBe(301);
-    expect(q.length).toBe(1);
+    expect(q).toHaveLength(1);
   });
 });

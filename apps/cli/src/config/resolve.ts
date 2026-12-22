@@ -30,6 +30,7 @@ type ProjectDefaults = NonNullable<ProjectConfig['defaults']>;
 type FsScope = ProjectDefaults['fs_scope'];
 type McpServerRegistration = NonNullable<GlobalConfig['mcp_servers']>[number];
 type ChatConfig = NonNullable<ProjectConfig['chat']>;
+type PreferenceSource = 'Project' | 'Workspace' | 'Operator' | 'Default';
 export type CompactionPreference = 'auto_compact' | 'compact_threshold';
 
 export class McpRegistrationCollisionError extends CliError {
@@ -46,7 +47,7 @@ export function describeCompactionPreference<K extends CompactionPreference>(
   global: GlobalConfig | undefined,
 ): {
   readonly value: ChatConfig[K];
-  readonly source: 'Project' | 'Workspace' | 'Operator' | 'Default';
+  readonly source: PreferenceSource;
 } {
   const projectValue = project?.[key];
   if (projectValue !== undefined) return { value: projectValue, source: 'Project' };
@@ -528,27 +529,31 @@ function resolveChat(
   // wizard, and `buildDefaultChatAgent` would then bind an OpenAI agent over a Claude id (a 404 the pre-change id
   // inference avoided). The layer that sets the model owns its provider (absent ⇒ inference); else global
   // `[preferences]`. This is the same coupling `allowed_commands`/`allowed_command_globs` get just above.
-  let defaultModel: ChatConfig['default_model'];
-  let defaultProvider: ChatConfig['default_provider'];
-  let defaultModelSource: ResolvedChatConfig['defaultModelSource'] = 'none';
-  if (p?.default_model !== undefined) {
-    defaultModel = p.default_model;
-    defaultProvider = p.default_provider;
-    defaultModelSource = 'project';
-  } else if (w?.default_model !== undefined) {
-    defaultModel = w.default_model;
-    defaultProvider = w.default_provider;
-    defaultModelSource = 'workspace';
-  } else if (global?.preferences?.default_model !== undefined) {
-    defaultModel = global.preferences.default_model;
-    defaultProvider = global.preferences.default_provider;
-    defaultModelSource = 'global';
-  } else {
-    // No layer sets a MODEL — so no layer's provider is coupled to one. A stray global `default_provider` (a
-    // hand-edited config; the picker/wizard always write the pair) must NOT pair with the built-in DEFAULT model.
-    defaultModel = undefined;
-    defaultProvider = undefined;
-  }
+  const configuredModel = () => {
+    let defaultModel: ChatConfig['default_model'];
+    let defaultProvider: ChatConfig['default_provider'];
+    let defaultModelSource: ResolvedChatConfig['defaultModelSource'] = 'none';
+    if (p?.default_model !== undefined) {
+      defaultModel = p.default_model;
+      defaultProvider = p.default_provider;
+      defaultModelSource = 'project';
+    } else if (w?.default_model !== undefined) {
+      defaultModel = w.default_model;
+      defaultProvider = w.default_provider;
+      defaultModelSource = 'workspace';
+    } else if (global?.preferences?.default_model !== undefined) {
+      defaultModel = global.preferences.default_model;
+      defaultProvider = global.preferences.default_provider;
+      defaultModelSource = 'global';
+    } else {
+      // No layer sets a MODEL — so no layer's provider is coupled to one. A stray global `default_provider` (a
+      // hand-edited config; the picker/wizard always write the pair) must NOT pair with the built-in DEFAULT model.
+      defaultModel = undefined;
+      defaultProvider = undefined;
+    }
+    return { defaultModel, defaultProvider, defaultModelSource };
+  };
+  const { defaultModel, defaultProvider, defaultModelSource } = configuredModel();
   const cacheMode = global?.preferences?.prompt_cache;
   const cacheTtl = global?.preferences?.prompt_cache_ttl;
   return {

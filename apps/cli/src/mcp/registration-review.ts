@@ -338,6 +338,18 @@ export function prepareMcpRegistrationReview(
   const row = prepared.candidate ?? prepared.previous;
   if (row === undefined) throw new ConfigWriteRefusedError();
   const safe = projectMcpRegistration({ source: 'operator', registration: row });
+  const changeNotes = () => {
+    if (change.action === 'remove')
+      return [
+        'Removes this operator registration. No undo. Running calls may finish. History, credentials and local program approvals remain. Withdraw shared keys separately before removal.',
+      ];
+    if (change.action === 'disable')
+      return [
+        'Disabled names stay reserved. Enabling later requires new access reviews. Running calls may finish.',
+      ];
+    if (change.action === 'add') return ['Save only. No connection or tools will run.'];
+    return [];
+  };
   return {
     namespace: safe.namespace,
     lines: [
@@ -362,17 +374,7 @@ export function prepareMcpRegistrationReview(
         ? ['Saving reserializes the operator TOML and removes its comments.']
         : []),
       ...describeMcpRegistrationImpact(context, prepared, change.action),
-      ...(change.action === 'remove'
-        ? [
-            'Removes this operator registration. No undo. Running calls may finish. History, credentials and local program approvals remain. Withdraw shared keys separately before removal.',
-          ]
-        : change.action === 'disable'
-          ? [
-              'Disabled names stay reserved. Enabling later requires new access reviews. Running calls may finish.',
-            ]
-          : change.action === 'add'
-            ? ['Save only. No connection or tools will run.']
-            : []),
+      ...changeNotes(),
     ],
     publish: (admit?: () => void) => publishMcpChange(home, previous, prepared, admit),
   };

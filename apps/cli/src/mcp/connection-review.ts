@@ -47,18 +47,21 @@ export async function prepareMcpConnectionReview(
   if (entry === undefined || entry.registration.disabled === true)
     throw new CliError('invalid_invocation', 'Choose an enabled MCP registration.');
   const { registration } = entry;
-  if (
-    selection.namespace.startsWith('legacy/') ||
-    hasUnsafeMcpRegistrationFields(registration, { allowLiteralEnvironment: true })
-  )
-    throw new McpRegistrationCredentialFieldsError();
-  if (registration.transport !== 'stdio' && registration.url !== undefined)
-    assertSafeNetworkEndpoint(
-      mcpServerNamespace(registration.name),
-      registration.url,
-      registration.transport,
-      registration.allow_local_endpoint === true,
-    );
+  const checkEndpoint = () => {
+    if (
+      selection.namespace.startsWith('legacy/') ||
+      hasUnsafeMcpRegistrationFields(registration, { allowLiteralEnvironment: true })
+    )
+      throw new McpRegistrationCredentialFieldsError();
+    if (registration.transport !== 'stdio' && registration.url !== undefined)
+      assertSafeNetworkEndpoint(
+        mcpServerNamespace(registration.name),
+        registration.url,
+        registration.transport,
+        registration.allow_local_endpoint === true,
+      );
+  };
+  checkEndpoint();
   const home = resolveHomeDir(context);
   const program =
     registration.transport === 'stdio'
@@ -113,18 +116,20 @@ export async function prepareMcpConnectionReview(
       ? []
       : ['Approved SSE POST path: ' + exactMcpReviewValue(status.continuationPath)]),
   ];
+  const connectionDetails = () => {
+    if (program)
+      return [
+        ...(remembered ? ['A separate device approval matches this program.'] : []),
+        'Start this local program once. Its own actions may have effects.',
+      ];
+    if (status) return ['Connect and send the bound credential to this destination.'];
+    return ['Connect to this destination.'];
+  };
   return {
     destinationLines,
     lines: [
       ...destinationLines,
-      ...(program
-        ? [
-            ...(remembered ? ['A separate device approval matches this program.'] : []),
-            'Start this local program once. Its own actions may have effects.',
-          ]
-        : status
-          ? ['Connect and send the bound credential to this destination.']
-          : ['Connect to this destination.']),
+      ...connectionDetails(),
       'List tools without running them. This action grants no tool access.',
     ],
     async run(

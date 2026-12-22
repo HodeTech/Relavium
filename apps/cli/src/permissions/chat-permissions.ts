@@ -270,13 +270,12 @@ export function createPermissionsPort(
       return { ...snapshot, decisions: { ...snapshot.decisions, dropped: 0 } };
     },
     withdraw: (entry) => {
-      const current = deps.session?.approvalStamp?.(
-        entry.kind === 'session'
-          ? entry.row.argv
-          : entry.kind === 'tool'
-            ? entry.row.toolId
-            : undefined,
-      );
+      const approvedCommand = () => {
+        if (entry.kind === 'session') return entry.row.argv;
+        if (entry.kind === 'tool') return entry.row.toolId;
+        return undefined;
+      };
+      const current = deps.session?.approvalStamp?.(approvedCommand());
       if (current && stamps.get(entry.row) !== current)
         return { tone: 'failed', text: 'Approval changed. Review it again.' };
       switch (entry.kind) {

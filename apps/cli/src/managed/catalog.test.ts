@@ -19,7 +19,7 @@ it('keeps the official profile separate from the generic directory', () => {
   expect(readOfficialFixture(first, first, 12)).toBeUndefined();
   expect(readOfficialFixture(first, Buffer.alloc(0), 1)).toBeUndefined();
   const conflicting = Buffer.from(first.toString().replace('Haiku', 'Haiko'));
-  expect(conflicting.length).toBe(first.length);
+  expect(conflicting).toHaveLength(first.length);
   expect(readOfficialFixture(conflicting, first, 11)).toBeUndefined();
   for (const bytes of [
     Buffer.from('{'),

@@ -111,8 +111,8 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       expect(() =>
         use((lib) => lib.append(current, { lost: noLoss(), rows: [line(5) + 'PRIVATE'] }, 7)),
       ).toThrow('invalid');
-      expect(body() === [line(1), line(2), line(4), ''].join('\n')).toBe(true);
-      expect(logs().length).toBe(1);
+      expect(body()).toBe([line(1), line(2), line(4), ''].join('\n'));
+      expect(logs()).toHaveLength(1);
       expect(readdirSync(folder).some((p) => p.endsWith('.tmp'))).toBe(false);
     });
     it('reserves room before opening the next recording at the file count limit', () => {
@@ -143,7 +143,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
             rows: [line(1)],
           }),
         ).toThrow('uncertain');
-        expect(lib.data.recordings.length).toBe(128);
+        expect(lib.data.recordings).toHaveLength(128);
         expect(lib.recording(current.recording).closed).toBe(false);
         // A full backlog must yield the lock to a foreground writer.
         expect(lib.cleanup(0)).toBe(false);
@@ -179,7 +179,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       };
       use((lib) => lib.append(current, batch(1), 7), host);
       expect(lost).toBe(1);
-      expect(body() === line(1) + '\n').toBe(true);
+      expect(body()).toBe(line(1) + '\n');
     });
     it.each([true, false])(
       'recovers the same reservation after an inventory fault, published %s',
@@ -255,7 +255,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       expect(use((lib) => lib.data.pending?.kind)).toBe('log');
       use((lib) => lib.append(current, batch(1), 7));
       expect(use((lib) => lib.data.pending)).toBeNull();
-      expect(body() === line(1) + '\n').toBe(true);
+      expect(body()).toBe(line(1) + '\n');
       expect(readdirSync(folder).some((p) => p.endsWith('.tmp'))).toBe(false);
     });
     it('keeps support copies and unrelated files outside retention and log removal', () => {

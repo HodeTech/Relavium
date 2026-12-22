@@ -91,83 +91,92 @@ export async function testMcpConnection(
     const unsupported = client.hasToolsCapability?.(id) === false;
     // Retire contradicted evidence even if a later review rejects this listing.
     // Failure of optional local storage cannot block a live check or retirement.
-    let cleanupUnconfirmed = false;
-    if (live && observe) {
-      try {
-        cleanupUnconfirmed = observe(id, live, unsupported) === false;
-      } catch {
-        cleanupUnconfirmed = true;
-      }
-      // Report before custody checks and close, either of which can still fail.
-      if (cleanupUnconfirmed) {
-        incident('cleanup_failed', { stage: 'cleanup' });
+    const recordDiscovery = () => {
+      let cleanupUnconfirmed = false;
+      if (live && observe) {
         try {
-          observation?.onCleanupUnconfirmed?.('Older MCP check may appear elsewhere. Test again.');
+          cleanupUnconfirmed = observe(id, live, unsupported) === false;
         } catch {
-          // A failed notification must not interrupt permission reconciliation.
+          cleanupUnconfirmed = true;
+        }
+        // Report before custody checks and close, either of which can still fail.
+        if (cleanupUnconfirmed) {
+          incident('cleanup_failed', { stage: 'cleanup' });
+          try {
+            observation?.onCleanupUnconfirmed?.(
+              'Older MCP check may appear elsewhere. Test again.',
+            );
+          } catch {
+            // A failed notification must not interrupt permission reconciliation.
+          }
         }
       }
-    }
-    if (live && observed && project && revision) {
-      const home = resolveHomeDir(observed);
-      // An empty store cannot contain an older permission. Do not create
-      // operator state to run a keyless connection check.
-      if (registration.auth || mcpAuthorityExists(home)) {
-        withMcpOperatorClaim(home, (verify) => {
-          const current = () => {
-            verify();
-            options.assertAdmitting?.();
-            // Identical TOML can point at a different account after a key
-            // replacement. A listing made under the old account cannot
-            // retire tools approved for the new one.
-            if (registration.auth) {
-              const target = readMcpNetworkTarget(observed, registration.name, selected);
-              const binding = target && inspectMcpNetworkCredential(home, target);
-              if (!binding?.ready || binding.bindingVersion !== reviewedBinding)
+      return cleanupUnconfirmed;
+    };
+    const cleanupUnconfirmed = recordDiscovery();
+    const reconcileApprovals = () => {
+      if (live && observed && project && revision) {
+        const home = resolveHomeDir(observed);
+        // An empty store cannot contain an older permission. Do not create
+        // operator state to run a keyless connection check.
+        if (registration.auth || mcpAuthorityExists(home)) {
+          withMcpOperatorClaim(home, (verify) => {
+            const current = () => {
+              verify();
+              options.assertAdmitting?.();
+              // Identical TOML can point at a different account after a key
+              // replacement. A listing made under the old account cannot
+              // retire tools approved for the new one.
+              if (registration.auth) {
+                const target = readMcpNetworkTarget(observed, registration.name, selected);
+                const binding = target && inspectMcpNetworkCredential(home, target);
+                if (!binding?.ready || binding.bindingVersion !== reviewedBinding)
+                  throw new McpAuthorityDatabaseError('conflict');
+              }
+              if (
+                read() !== live ||
+                mcpAttachmentProjectIdentity(observed) !== project ||
+                registrationSnapshot(observed, selected) !== revision ||
+                (program && !currentMcpAttachmentTarget(program))
+              )
                 throw new McpAuthorityDatabaseError('conflict');
-            }
-            if (
-              read() !== live ||
-              mcpAttachmentProjectIdentity(observed) !== project ||
-              registrationSnapshot(observed, selected) !== revision ||
-              (program && !currentMcpAttachmentTarget(program))
-            )
-              throw new McpAuthorityDatabaseError('conflict');
-          };
-          current();
-          // Another terminal may approve, replace or withdraw while discovery
-          // runs. Reconcile current decisions only, inside a single claim.
-          const approvals = readMcpAttachmentDecisions(observed, [registration.name]).get(
-            registration.name,
-          );
-          for (const scope of ['project', 'operator'] as const) {
-            const approval = approvals?.[scope];
-            if (
-              !approval ||
-              approval.state !== 'approved' ||
-              !approval.current ||
-              approval.payload.registrationRevision !== revision ||
-              (scope === 'operator' && selected.source !== 'operator')
-            )
-              continue;
-            if (
-              program
-                ? approval.payload.proof !== program.proof
-                : !approval.payload.networkPurpose ||
-                  approval.payload.registrationSource !== selected.source
-            )
-              continue;
-            reconcileMcpToolRetirements(
-              mcpToolRetirements(observed, approval, verify),
-              approval.payload,
-              id,
-              live,
-              current,
+            };
+            current();
+            // Another terminal may approve, replace or withdraw while discovery
+            // runs. Reconcile current decisions only, inside a single claim.
+            const approvals = readMcpAttachmentDecisions(observed, [registration.name]).get(
+              registration.name,
             );
-          }
-        });
+            for (const scope of ['project', 'operator'] as const) {
+              const approval = approvals?.[scope];
+              if (
+                !approval ||
+                approval.state !== 'approved' ||
+                !approval.current ||
+                approval.payload.registrationRevision !== revision ||
+                (scope === 'operator' && selected.source !== 'operator')
+              )
+                continue;
+              if (
+                program
+                  ? approval.payload.proof !== program.proof
+                  : !approval.payload.networkPurpose ||
+                    approval.payload.registrationSource !== selected.source
+              )
+                continue;
+              reconcileMcpToolRetirements(
+                mcpToolRetirements(observed, approval, verify),
+                approval.payload,
+                id,
+                live,
+                current,
+              );
+            }
+          });
+        }
       }
-    }
+    };
+    reconcileApprovals();
     // A reviewed attachment uses the live listing independently of display storage.
     const current = () => read() === live;
     if (live) observation?.inspect?.(live, current);
@@ -175,11 +184,13 @@ export async function testMcpConnection(
       live === undefined || retain === undefined || cleanupUnconfirmed
         ? false
         : await retain(live, current, unsupported);
-    const discovery = unsupported
-      ? 'not_supported'
-      : client.skipped.length === 0 && live?.hasUnadmittedTools !== true && read() !== undefined
-        ? 'complete'
-        : 'partial';
+    const resolveDiscovery = () => {
+      if (unsupported) return 'not_supported';
+      if (client.skipped.length === 0 && live?.hasUnadmittedTools !== true && read() !== undefined)
+        return 'complete';
+      return 'partial';
+    };
+    const discovery = resolveDiscovery();
     if (discovery === 'partial' && !client.partialDiscovery) incident('mcp_partial');
     return {
       discovery,

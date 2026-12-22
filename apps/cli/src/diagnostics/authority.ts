@@ -36,13 +36,15 @@ export function live(tx: Transaction) {
 }
 export function state(tx: Transaction, home: string) {
   const { stored, damaged } = tx.readControl(SETTINGS, preferences);
-  const damage = tx.damagedConsent
-    ? damaged
-      ? 'both'
-      : 'consent'
-    : damaged
-      ? 'settings'
-      : undefined;
+  const resolveDamage = () => {
+    if (tx.damagedConsent) {
+      if (damaged) return 'both';
+      return 'consent';
+    }
+    if (damaged) return 'settings';
+    return undefined;
+  };
+  const damage = resolveDamage();
   const grant = live(tx);
   const settings = grant?.settings ?? stored?.data.settings ?? defaults(home);
   const places = stored?.data.places ?? [];
@@ -195,6 +197,15 @@ export function fresh(tx: Transaction, reviewed: ClockSample) {
     'changed',
   );
 }
+function checkedRetention(tx: Transaction, proposal: Proposal) {
+  const { destination, settings } = proposal;
+  const checkedNames = proposal.retention ? tx.attach(destination) : undefined;
+  if (checkedNames) {
+    const impact = retentionImpact(new Library(tx, checkedNames), settings.days);
+    check(impact.stamp === proposal.retention?.stamp, 'changed');
+  }
+  return checkedNames;
+}
 export function apply(tx: Transaction, home: string, proposal: Proposal) {
   const { revision, change, settings, destination, started, until } = proposal;
   fresh(tx, proposal.reviewed);
@@ -210,11 +221,7 @@ export function apply(tx: Transaction, home: string, proposal: Proposal) {
       actual.parent === destination.parent,
     'changed',
   );
-  const checkedNames = proposal.retention ? tx.attach(destination) : undefined;
-  if (checkedNames) {
-    const impact = retentionImpact(new Library(tx, checkedNames), settings.days);
-    check(impact.stamp === proposal.retention?.stamp, 'changed');
-  }
+  const checkedNames = checkedRetention(tx, proposal);
   const selected: Preferences = {
     version: 1,
     owner: tx.owner,

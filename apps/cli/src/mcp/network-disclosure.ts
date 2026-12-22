@@ -108,14 +108,16 @@ export function readGuidedReply(result: unknown, signal?: AbortSignalLike) {
   const evidence = text === undefined ? undefined : guidedEvidence(text);
   if (evidence) return evidence;
   // Never display or infer a service diagnosis from free-form server text.
-  const reason =
-    result && typeof result === 'object' && 'isError' in result && result.isError === true
-      ? 'Search service error'
-      : text !== undefined
-        ? text.trim()
-          ? 'Response could not be displayed safely'
-          : 'Empty response'
-        : 'Unsupported response format';
+  const resolveReason = () => {
+    if (result && typeof result === 'object' && 'isError' in result && result.isError === true)
+      return 'Search service error';
+    if (text !== undefined) {
+      if (text.trim()) return 'Response could not be displayed safely';
+      return 'Empty response';
+    }
+    return 'Unsupported response format';
+  };
+  const reason = resolveReason();
   return {
     source: 'Exa MCP · web_search_exa',
     kind: 'No usable response',

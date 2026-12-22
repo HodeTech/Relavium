@@ -338,7 +338,7 @@ function partialUsage(
   const attempts = new Map<string, Map<number, AttemptReceipts>>();
   const current = new Map<string, number>();
   const receiptOwner = receiptOwners<number>();
-  for (const event of ordered) {
+  function applyReceipt(event: RunEvent) {
     if (event.type === 'node:started') current.set(event.nodeId, event.attemptNumber ?? 1);
     if (
       event.type !== 'cost:usage_pending' &&
@@ -347,19 +347,19 @@ function partialUsage(
       event.type !== 'media_job:submitted' &&
       event.type !== 'node:completed'
     )
-      continue;
+      return;
     const { nodeId } = event;
     const node = byNode.get(nodeId);
-    if (!node?.pendingInvocations && !node?.unknownCalls) continue;
+    if (!node?.pendingInvocations && !node?.unknownCalls) return;
     let index = current.get(nodeId);
     if (event.type !== 'media_job:submitted' && event.type !== 'node:completed') {
-      if (!event.invocation || event.usageCoverage !== undefined) continue;
+      if (!event.invocation || event.usageCoverage !== undefined) return;
       index = receiptOwner(event, index);
     }
     if (!nodes.has(nodeId)) nodes.set(nodeId, new RunReceiptText());
     run.apply(event);
     nodes.get(nodeId)?.apply(event);
-    if (index === undefined) continue;
+    if (index === undefined) return;
     const byAttempt = attempts.get(nodeId) ?? new Map<number, AttemptReceipts>();
     attempts.set(nodeId, byAttempt);
     const owner = byAttempt.get(index) ?? {
@@ -370,6 +370,7 @@ function partialUsage(
     owner.receipts.apply(event);
     owner.coverage.apply(event);
   }
+  for (const event of ordered) applyReceipt(event);
   function unresolved(receipts?: RunReceiptText, scope?: UsageCoverage): PartialUsage | undefined {
     if (!receipts || (!scope?.pendingInvocations && !scope?.unknownCalls)) return;
     return { ...receipts.snapshot().partial, pending: scope.pendingInvocations > 0 };

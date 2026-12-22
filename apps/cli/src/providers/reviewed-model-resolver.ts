@@ -700,10 +700,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
           connection,
           now,
           signal,
-          work,
-          undefined,
-          false,
-          beforeListing,
+          { work, foreground: false, beforeListing },
         );
         signal.throwIfAborted();
         if (superseded) return { ...target, status: 'superseded' };

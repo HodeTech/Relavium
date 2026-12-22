@@ -8,11 +8,12 @@ import { diagnosticNative } from './native.js';
 import { DiagnosticService } from './service.js';
 import { duringCommand, type Slot } from './source.js';
 
+export const recordingSupported = process.platform === 'darwin' || process.platform === 'linux';
+
 /** Exercise a producer inside an invocation, including intake, canonical
  * serialization, private publication and an independent read after close. */
-export const recordingCase: (name: string, work: () => Promise<void>) => void = it.runIf(
-  process.platform === 'darwin' || process.platform === 'linux',
-);
+export const recordingCase: (name: string, work: () => Promise<void>) => void =
+  it.runIf(recordingSupported);
 export async function verifyRecording(
   expected: DiagnosticSite[],
   work: () => Promise<void> | void,
@@ -66,7 +67,6 @@ export async function withRecordingCheck(
   expected: DiagnosticSite[],
   work: () => void | Promise<void>,
 ) {
-  if (process.platform === 'darwin' || process.platform === 'linux')
-    await verifyRecording(expected, work);
+  if (recordingSupported) await verifyRecording(expected, work);
   else await work();
 }

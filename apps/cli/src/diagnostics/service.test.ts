@@ -110,7 +110,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       send(save, 'saved');
       const target = { place: 0, revision: confirmed.revision };
       const items = send({ kind: 'incidents', ...target, recording, offset: 0 }, 'incidents');
-      expect(items.latest === rows[3]).toBe(true);
+      expect(items.latest).toBe(rows[3]);
       const selected = {
         recording,
         order: 1,

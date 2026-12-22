@@ -377,13 +377,16 @@ export async function resumeRun(
     nativeProcesses: nativeProcessesForInvocation(lifetime.invocation),
   };
   const reviewed = request.kind === 'media' ? undefined : request.reviewedGate;
-  if (
-    reviewed &&
-    (request.kind !== 'human' ||
-      reviewed.runId !== request.runId ||
-      reviewed.gateId !== request.gate)
-  )
-    throw new CliError('invalid_invocation', 'The gate changed. Review it again.');
+  const checkReviewedGate = () => {
+    if (
+      reviewed &&
+      (request.kind !== 'human' ||
+        reviewed.runId !== request.runId ||
+        reviewed.gateId !== request.gate)
+    )
+      throw new CliError('invalid_invocation', 'The gate changed. Review it again.');
+  };
+  checkReviewedGate();
   // A local producer publishes run:paused before finishing its lease release.
   // Let that turn drain before taking the read snapshot. A different process
   // that still owns the run must keep exclusive authority.

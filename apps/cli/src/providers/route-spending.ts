@@ -1,4 +1,9 @@
-import { hasRouteCapacity, titleCapacity } from './route-transport.js';
+import {
+  hasRouteCapacity,
+  titleCapacity,
+  MAX_ROUTE_REQUEST_BYTES,
+  PROVIDER_ROUTE_DEADLINE_MS,
+} from './route-transport.js';
 import { titleSpendOwner } from '../chat/title-accounting.js';
 import { prepareProviderRouteReview } from './route-preview.js';
 import {
@@ -86,7 +91,6 @@ import {
   type ProbeSpendRefusal,
 } from './route-adapter.js';
 import { approvedPriceScope, routePriceScope, routeRateUnitMatches } from './route-pricing.js';
-import { MAX_ROUTE_REQUEST_BYTES, PROVIDER_ROUTE_DEADLINE_MS } from './route-transport.js';
 
 const PROBE_BILLING_WINDOW_MS = 30_000;
 const ROUTE_QUOTE_ADMISSION_WINDOW_MS = 30_000;
@@ -382,12 +386,17 @@ export function createGovernedRouteAdapter(
         ? { cause: preparingOwner }
         : {};
     const refuse = (message?: string, code?: 'route_request_limit'): never => {
+      const admissionCode = () => {
+        if (message === undefined) return { code: 'route_admission_limit' };
+        if (code) return { code };
+        return {};
+      };
       throw new LlmProviderError(
         makeLlmError({
           provider,
           kind: 'bad_request',
           ...diagnostic,
-          ...(message === undefined ? { code: 'route_admission_limit' } : code ? { code } : {}),
+          ...admissionCode(),
           message: message ?? 'Review the price and token limits for this exact provider route.',
         }),
       );

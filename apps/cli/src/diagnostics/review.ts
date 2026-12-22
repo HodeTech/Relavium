@@ -17,7 +17,7 @@ function inspect(library: Library, record: Recording, visit: (record: Diagnostic
   let order = 0;
   let previousTime = 0;
   let gaps = hasLoss(record.lost);
-  for (const part of record.parts) {
+  const inspectPart = (part: Recording['parts'][number]) => {
     const file = library.read(part);
     hash.update(encoded([part.id, file.body.length])).update(file.body);
     if (!file.intact) gaps = true;
@@ -42,7 +42,8 @@ function inspect(library: Library, record: Recording, visit: (record: Diagnostic
       count++;
       visit(row);
     }
-  }
+  };
+  for (const part of record.parts) inspectPart(part);
   const pending = library.data.pending;
   if (order !== record.order || (pending?.kind === 'log' && pending.recording === record.id))
     gaps = true;
@@ -111,34 +112,31 @@ export function preview(
   const chosen: DiagnosticRecord[] = [];
   let anchor: DiagnosticRecord | undefined;
   const half = Math.floor((MAX_WINDOW - 1) / 2);
-  const details = inspect(lib, record, (event) => {
-    if (event.order < selected.order) {
-      if (selected.scope === 'window') {
-        before.push(event);
-        if (before.length > half) before.shift();
-      }
-      if (
-        selected.scope === 'operation' &&
+  const retainBefore = (event: DiagnosticRecord) => {
+    if (
+      selected.scope === 'window' ||
+      (selected.scope === 'operation' &&
         event.operation !== undefined &&
-        event.operation === selected.operation
-      ) {
-        before.push(event);
-        if (before.length > half) before.shift();
-      }
-      return;
+        event.operation === selected.operation)
+    ) {
+      before.push(event);
+      if (before.length > half) before.shift();
     }
-    if (event.order === selected.order) {
-      anchor = event;
-      const at = Date.parse(event.utc);
-      if (selected.scope === 'window')
-        chosen.push(...before.filter((r) => Math.abs(at - Date.parse(r.utc)) <= 30000));
-      if (selected.scope === 'operation') {
-        check(event.operation !== undefined && event.operation === selected.operation, 'invalid');
-        chosen.push(...before);
-      }
-      chosen.push(event);
-      return;
+  };
+  const chooseAnchor = (event: DiagnosticRecord) => {
+    anchor = event;
+    const at = Date.parse(event.utc);
+    if (selected.scope === 'window')
+      chosen.push(...before.filter((r) => Math.abs(at - Date.parse(r.utc)) <= 30000));
+    if (selected.scope === 'operation') {
+      check(event.operation !== undefined && event.operation === selected.operation, 'invalid');
+      chosen.push(...before);
     }
+    chosen.push(event);
+  };
+  const details = inspect(lib, record, (event) => {
+    if (event.order < selected.order) return retainBefore(event);
+    if (event.order === selected.order) return chooseAnchor(event);
     if (anchor && chosen.length < MAX_WINDOW) {
       if (selected.scope === 'operation' && event.operation === anchor.operation)
         chosen.push(event);

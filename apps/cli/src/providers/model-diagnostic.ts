@@ -287,31 +287,25 @@ export async function runNativeCheck(
       (attempt.error?.kind !== 'cancelled' || attempt.deliveryUncertain)
     ) {
       observed = true;
-      incident(
-        attempt.deliveryUncertain
-          ? 'delivery_unknown'
-          : !attempt.providerInvoked
-            ? 'provider_preparation'
-            : attempt.error?.kind === 'timeout'
-              ? 'provider_timeout'
-              : attempt.error?.kind === 'auth'
-                ? 'provider_refused'
-                : attempt.error?.kind === 'rate_limit'
-                  ? 'provider_limited'
-                  : 'provider_failed',
-        {
-          delivery: attempt.deliveryUncertain
-            ? 'unknown'
-            : attempt.contentReceived
-              ? 'partial'
-              : !attempt.providerInvoked
-                ? 'not_sent'
-                : reason !== undefined
-                  ? 'refused'
-                  : 'unknown',
-          attempt: attempt.attemptNumber,
-        },
-      );
+      const incidentSite = () => {
+        if (attempt.deliveryUncertain) return 'delivery_unknown';
+        if (!attempt.providerInvoked) return 'provider_preparation';
+        if (attempt.error?.kind === 'timeout') return 'provider_timeout';
+        if (attempt.error?.kind === 'auth') return 'provider_refused';
+        if (attempt.error?.kind === 'rate_limit') return 'provider_limited';
+        return 'provider_failed';
+      };
+      const deliveryState = () => {
+        if (attempt.deliveryUncertain) return 'unknown';
+        if (attempt.contentReceived) return 'partial';
+        if (!attempt.providerInvoked) return 'not_sent';
+        if (reason !== undefined) return 'refused';
+        return 'unknown';
+      };
+      incident(incidentSite(), {
+        delivery: deliveryState(),
+        attempt: attempt.attemptNumber,
+      });
     }
     if (attempt.error?.kind === 'timeout') timedOut = true;
     if (receipt === undefined || attempt.receiptPending) return;

@@ -357,11 +357,14 @@ export class InstructionLoader {
     );
     signal.throwIfAborted();
     if (choice === 'approve') {
-      const approved = questions.map(({ source }) => source);
-      const recorded = this.ledger.approve(approved, 'sheet');
-      if (recorded !== 'saved')
-        this.additionalNotice?.({ kind: recorded === 'full' ? 'full' : 'unavailable' });
-      for (const source of approved) allowed.add(source);
+      const approveSources = () => {
+        const approved = questions.map(({ source }) => source);
+        const recorded = this.ledger.approve(approved, 'sheet');
+        if (recorded !== 'saved')
+          this.additionalNotice?.({ kind: recorded === 'full' ? 'full' : 'unavailable' });
+        for (const source of approved) allowed.add(source);
+      };
+      approveSources();
     } else for (const { source } of questions) skipForProcess(source);
     return allowed;
   }
@@ -1331,11 +1334,14 @@ export class InstructionLoader {
       this.pendingWithdrawals.add(key);
       return false;
     }
-    this.pendingWithdrawals.delete(key);
-    for (const version of this.additionalAutomatic.keys())
-      if (version.startsWith(key + '\0')) this.additionalAutomatic.delete(version);
-    for (const version of this.additionalIncludes)
-      if (version.startsWith(key + '\0')) this.additionalIncludes.delete(version);
+    const clearWithdrawal = () => {
+      this.pendingWithdrawals.delete(key);
+      for (const version of this.additionalAutomatic.keys())
+        if (version.startsWith(key + '\0')) this.additionalAutomatic.delete(version);
+      for (const version of this.additionalIncludes)
+        if (version.startsWith(key + '\0')) this.additionalIncludes.delete(version);
+    };
+    clearWithdrawal();
     const ownsContent =
       removesContent(source) || snapshot.discoveredIncludes?.some(removesContent) === true;
     let entries: InstructionEntry[] = snapshot.entries.map((entry) =>
@@ -1344,7 +1350,8 @@ export class InstructionLoader {
         : entry,
     );
     let staticIncludes = snapshot.staticIncludes;
-    if (ownsContent && staticIncludes !== undefined && staticIncludes.size > 0) {
+    const rebuildIncludes = () => {
+      if (!ownsContent || !staticIncludes?.size) return;
       const trees = new Map<InstructionSource, NonNullable<ReturnType<typeof discoverIncludes>>>();
       const loaded = new Map(
         entries.flatMap((entry) =>
@@ -1390,47 +1397,51 @@ export class InstructionLoader {
         ),
         ...(projected?.visible ?? parents),
       ];
-    }
-    const inventory = snapshot.skills;
-    const skills =
-      onDemand === undefined || inventory === undefined || source.layer === 'global'
-        ? inventory
-        : {
-            ...inventory,
-            skills: inventory.skills.map((entry) => {
-              if ('builtin' in entry) return entry;
-              return 'manifest' in entry && entry === onDemand
-                ? { ...entry, status: 'not_approved' as const }
-                : entry;
-            }),
-            rules: inventory.rules.map((entry) =>
-              'file' in entry && entry === onDemand
-                ? { ...entry, status: 'not_approved' as const }
-                : entry,
-            ),
-          };
-    this.snapshot = {
-      ...snapshot,
-      entries,
-      automaticGuidance: new Map(
-        [...(snapshot.automaticGuidance ?? [])].filter(
-          ([version]) => !version.startsWith(key + '\0'),
-        ),
-      ),
-      budget: planBudget(entries, option.config),
-      ledger,
-      notices: [],
-      ...(skills === undefined ? {} : { skills }),
-      ...(staticIncludes === undefined ? {} : { staticIncludes }),
-      ...(snapshot.approvedIncludes === undefined
-        ? {}
-        : {
-            approvedIncludes: new Set(
-              [...snapshot.approvedIncludes].filter((version) => !version.startsWith(key + '\0')),
-            ),
-          }),
-      consent: ownsContent ? 'declined' : snapshot.consent,
     };
+    rebuildIncludes();
+    const publishWithdrawal = () => {
+      const inventory = snapshot.skills;
+      const skills =
+        onDemand === undefined || inventory === undefined || source.layer === 'global'
+          ? inventory
+          : {
+              ...inventory,
+              skills: inventory.skills.map((entry) => {
+                if ('builtin' in entry) return entry;
+                return 'manifest' in entry && entry === onDemand
+                  ? { ...entry, status: 'not_approved' as const }
+                  : entry;
+              }),
+              rules: inventory.rules.map((entry) =>
+                'file' in entry && entry === onDemand
+                  ? { ...entry, status: 'not_approved' as const }
+                  : entry,
+              ),
+            };
+      this.snapshot = {
+        ...snapshot,
+        entries,
+        automaticGuidance: new Map(
+          [...(snapshot.automaticGuidance ?? [])].filter(
+            ([version]) => !version.startsWith(key + '\0'),
+          ),
+        ),
+        budget: planBudget(entries, option.config),
+        ledger,
+        notices: [],
+        ...(skills === undefined ? {} : { skills }),
+        ...(staticIncludes === undefined ? {} : { staticIncludes }),
+        ...(snapshot.approvedIncludes === undefined
+          ? {}
+          : {
+              approvedIncludes: new Set(
+                [...snapshot.approvedIncludes].filter((version) => !version.startsWith(key + '\0')),
+              ),
+            }),
+        consent: ownsContent ? 'declined' : snapshot.consent,
+      };
+    };
+    publishWithdrawal();
     return true;
   }
 

@@ -116,13 +116,10 @@ export function readGuidedSetup(
   const recovery = !!choice?.searchReviewScope;
   const stored = choice?.value?.route;
   const route = stored === 'exa-mcp' || stored === 'exa-api' ? stored : undefined;
+  const disabledChoice = recovery || anonymous || stored === 'exa-public' ? 'disabled' : null;
   const off =
     choice && stored !== 'disabled' && (anonymous || choice.state !== 'off')
-      ? prepareSearchChoice(
-          context,
-          choice.version,
-          recovery || anonymous || stored === 'exa-public' ? 'disabled' : null,
-        )
+      ? prepareSearchChoice(context, choice.version, disabledChoice)
       : undefined;
   const previous =
     route === 'exa-api'

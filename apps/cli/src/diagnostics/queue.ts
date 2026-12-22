@@ -20,12 +20,12 @@ const platform =
     : 'other';
 // Retain the narrow wire format and never include private build identifiers.
 export function diagnosticProduct(version: string) {
-  return version.replace(/^((?:[0-9]{1,4}\.){2}[0-9]{1,4})[-+].+$/u, '$1-dev');
+  return version.replace(/^((?:\d{1,4}\.){2}\d{1,4})[-+].+$/u, '$1-dev');
 }
 const runtime = {
   version: 1,
   platform,
-  node: parseInt(process.versions.node, 10),
+  node: Number.parseInt(process.versions.node, 10),
   product: diagnosticProduct(CLI_VERSION),
 };
 
@@ -42,8 +42,8 @@ export class IncidentQueue {
   #order = 0;
   #bytes = 0;
   #flight: Flight | undefined;
-  #operations = new WeakMap<symbol, number>();
-  #streams = new WeakMap<object, number>();
+  readonly #operations = new WeakMap<symbol, number>();
+  readonly #streams = new WeakMap<object, number>();
   #stream = 0;
   #operation = 0;
   operation(key: symbol, recovery: boolean) {

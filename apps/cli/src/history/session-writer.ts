@@ -183,14 +183,49 @@ export function hostedRunHeld(root: string, id: string, phase?: 'preview'): bool
   }
 }
 
+type WriterKind = 'chat' | 'title' | 'run' | 'run-reservation';
+function usesRunDirectory(kind: WriterKind) {
+  return kind === 'run' || kind === 'run-reservation';
+}
+function writerFailure(cause: unknown, kind: WriterKind): never {
+  if (
+    cause instanceof Error &&
+    'code' in cause &&
+    (cause.code === 'EMFILE' || cause.code === 'ENFILE')
+  )
+    throw new WriterCapacity(
+      'invalid_invocation',
+      'Too many local files are open. Try a smaller selection.',
+    );
+  if (kind !== 'run' && cause instanceof Error && 'code' in cause && cause.code === 'SQLITE_BUSY')
+    throw heldSession();
+  // A transient WAL conflict is not proof of a parent host. In particular
+  // it must never admit a title child on the HeldWriter path.
+  if (
+    cause instanceof Error &&
+    'code' in cause &&
+    typeof cause.code === 'string' &&
+    (cause.code.startsWith('SQLITE_BUSY') || cause.code.startsWith('SQLITE_LOCKED'))
+  )
+    throw new HistoryBusy('invalid_invocation', 'Local history is busy. Try again in a moment.');
+  if (usesRunDirectory(kind))
+    throw new CliError('invalid_invocation', 'Could not verify access to workflow history.');
+  throw new CliError(
+    'invalid_invocation',
+    'Relavium could not confirm exclusive access to this conversation.',
+  );
+}
+function privateWriterEntry(entry: import('node:fs').BigIntStats, uid: number | undefined) {
+  return uid === undefined || (entry.uid === BigInt(uid) && (entry.mode & 0o077n) === 0n);
+}
 function takeWriter(
   root: string,
   sessionId: string,
   create: boolean,
-  kind: 'chat' | 'title' | 'run' | 'run-reservation' = 'chat',
+  kind: WriterKind = 'chat',
   phase?: 'preview',
 ) {
-  const runClaim = kind === 'run' || kind === 'run-reservation';
+  const runClaim = usesRunDirectory(kind);
   const directory = join(root, runClaim ? 'run-holders' : 'session-writers');
   const name = createHash('sha256').update(sessionId, 'utf8').digest('hex');
   const path = join(directory, name + (kind === 'title' ? '.titles.db' : '.db'));
@@ -200,10 +235,7 @@ function takeWriter(
     const parent = lstatSync(directory, { bigint: true, throwIfNoEntry: false });
     if (parent === undefined) return undefined;
     const uid = process.getuid?.();
-    if (
-      !parent.isDirectory() ||
-      (uid !== undefined && (parent.uid !== BigInt(uid) || (parent.mode & 0o077n) !== 0n))
-    )
+    if (!parent.isDirectory() || !privateWriterEntry(parent, uid))
       throw new Error('Private session writer directory is unavailable.');
     if (!create && !lstatSync(path, { throwIfNoEntry: false })) return undefined;
     const fd = openSync(
@@ -218,11 +250,7 @@ function takeWriter(
         closeSync(fd);
       }
     })();
-    if (
-      !file.isFile() ||
-      file.nlink !== 1n ||
-      (uid !== undefined && (file.uid !== BigInt(uid) || (file.mode & 0o077n) !== 0n))
-    )
+    if (!file.isFile() || file.nlink !== 1n || !privateWriterEntry(file, uid))
       throw new Error('Private session writer file is unavailable.');
     const runMode = kind === 'run' && create ? 'reader' : 'exclusive';
     close = acquireHistoryClaim(path, runClaim ? runMode : 'writer', phase);
@@ -238,31 +266,6 @@ function takeWriter(
     return close;
   } catch (cause) {
     close?.();
-    if (
-      cause instanceof Error &&
-      'code' in cause &&
-      (cause.code === 'EMFILE' || cause.code === 'ENFILE')
-    )
-      throw new WriterCapacity(
-        'invalid_invocation',
-        'Too many local files are open. Try a smaller selection.',
-      );
-    if (kind !== 'run' && cause instanceof Error && 'code' in cause && cause.code === 'SQLITE_BUSY')
-      throw heldSession();
-    // A transient WAL conflict is not proof of a parent host. In particular
-    // it must never admit a title child on the HeldWriter path.
-    if (
-      cause instanceof Error &&
-      'code' in cause &&
-      typeof cause.code === 'string' &&
-      (cause.code.startsWith('SQLITE_BUSY') || cause.code.startsWith('SQLITE_LOCKED'))
-    )
-      throw new HistoryBusy('invalid_invocation', 'Local history is busy. Try again in a moment.');
-    if (runClaim)
-      throw new CliError('invalid_invocation', 'Could not verify access to workflow history.');
-    throw new CliError(
-      'invalid_invocation',
-      'Relavium could not confirm exclusive access to this conversation.',
-    );
+    writerFailure(cause, kind);
   }
 }

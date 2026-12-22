@@ -124,30 +124,107 @@ export class DiagnosticService {
       }
     }
   }
+  #readState(tx: Transaction): Answer {
+    try {
+      return { kind: 'view', state: this.#state(tx) };
+    } catch (error) {
+      // Withdrawal needs verified consent only. Unreadable preferences
+      // must not keep a persistent authorization alive indefinitely.
+      const grant = live(tx);
+      if (!grant) throw error;
+      return {
+        kind: 'view',
+        state: {
+          settings: grant.settings,
+          active: binding(grant),
+          degraded: true,
+          revision: digest(grant.revision),
+          places: [],
+        },
+      };
+    }
+  }
+  #append(tx: Transaction, input: Extract<Request, { kind: 'save' }>): Answer {
+    const grant = tx.grant(input.generation);
+    const lib = new Library(tx, tx.attach(grant.destination));
+    if (!this.#claim) {
+      this.#claim = lib.acquire(input);
+      this.#generation = grant.generation;
+    } else {
+      lib.reconcile();
+      const record = lib.recording(input.recording);
+      check(
+        record.batch === input.previous || record.batch === batchStamp(input.rows),
+        'uncertain',
+      );
+    }
+    check(
+      this.#generation === grant.generation && this.#claim.recording === input.recording,
+      'withdrawn',
+    );
+    lib.append(this.#claim, input, grant.settings.days);
+    return { kind: 'saved', active: binding(grant), count: input.rows.length };
+  }
+  #finish(tx: Transaction, input: Extract<Request, { kind: 'finish' }>): Answer {
+    const grant = tx.grant(input.generation);
+    const lib = new Library(tx, tx.attach(grant.destination));
+    lib.reconcile();
+    const record = lib.data.recordings.find((r) => r.id === input.recording);
+    // An end can have reached disk before its acknowledgement.
+    // Match the recording, grant, prefix and loss counts. A late fatal
+    // can increase one counter from a known value without reopening.
+    if (record?.closed) {
+      check(
+        record.owner === digest(grant.generation + input.recording) &&
+          (!this.#claim ||
+            (this.#claim.recording === input.recording && this.#claim.identity === record.claim)) &&
+          record.lost.warn === input.lost.warn &&
+          record.lost.error === input.lost.error &&
+          (record.lost.fatal === input.lost.fatal || record.lost.fatal === input.lateFatalFrom) &&
+          record.lost.rejected === input.lost.rejected &&
+          record.lost.interrupted === input.lost.interrupted,
+        'uncertain',
+      );
+      lib.checkpoint(record, input);
+      if (input.lateFatalFrom !== undefined && input.lost.fatal !== record.lost.fatal)
+        lib.noteLateFatal(record, input.lateFatalFrom, input.lost.fatal, grant);
+      tx.confirm(true, 'inventory.json', lib.revision);
+      this.#release();
+      return { kind: 'finished' };
+    }
+    if (!this.#claim) {
+      this.#claim = lib.acquire(input);
+      this.#generation = grant.generation;
+    }
+    check(
+      this.#claim.recording === input.recording && this.#generation === input.generation,
+      'changed',
+    );
+    lib.reconcile();
+    lib.checkpoint(lib.recording(input.recording), input);
+    lib.close(this.#claim, input.lost);
+    this.#release();
+    return { kind: 'finished' };
+  }
+  #reserve(tx: Transaction, input: Extract<Request, { kind: 'reserve' }>): Answer {
+    const grant = tx.grant(input.generation);
+    if (!this.#claim) {
+      const lib = new Library(tx, tx.attach(grant.destination));
+      this.#claim = lib.acquire({ ...input, previous: null }, grant.settings.days);
+      this.#generation = grant.generation;
+    }
+    check(
+      this.#generation === grant.generation && this.#claim.recording === input.recording,
+      'withdrawn',
+    );
+    return { kind: 'reserved' };
+  }
   #work(tx: Transaction, input: Request): Answer {
     switch (input.kind) {
       case 'join':
         return { kind: 'active', active: binding(participate(tx, input.candidate)) };
-      case 'state': {
-        try {
-          return { kind: 'view', state: this.#state(tx) };
-        } catch (error) {
-          // Withdrawal needs verified consent only. Unreadable preferences
-          // must not keep a persistent authorization alive indefinitely.
-          const grant = live(tx);
-          if (!grant) throw error;
-          return {
-            kind: 'view',
-            state: {
-              settings: grant.settings,
-              active: binding(grant),
-              degraded: true,
-              revision: digest(grant.revision),
-              places: [],
-            },
-          };
-        }
-      }
+      case 'state':
+        return this.#readState(tx);
       case 'repair': {
         const current = this.#state(tx);
         check(current.repair && current.revision === input.revision, 'changed');
@@ -198,83 +275,12 @@ export class DiagnosticService {
         tx.retire(input.generation);
         this.#release();
         return { kind: 'stopped' };
-      case 'reserve': {
-        const grant = tx.grant(input.generation);
-        if (!this.#claim) {
-          const lib = new Library(tx, tx.attach(grant.destination));
-          this.#claim = lib.acquire({ ...input, previous: null }, grant.settings.days);
-          this.#generation = grant.generation;
-        }
-        check(
-          this.#generation === grant.generation && this.#claim.recording === input.recording,
-          'withdrawn',
-        );
-        return { kind: 'reserved' };
-      }
-      case 'save': {
-        const grant = tx.grant(input.generation);
-        const lib = new Library(tx, tx.attach(grant.destination));
-        if (!this.#claim) {
-          this.#claim = lib.acquire(input);
-          this.#generation = grant.generation;
-        } else {
-          lib.reconcile();
-          const record = lib.recording(input.recording);
-          check(
-            record.batch === input.previous || record.batch === batchStamp(input.rows),
-            'uncertain',
-          );
-        }
-        check(
-          this.#generation === grant.generation && this.#claim.recording === input.recording,
-          'withdrawn',
-        );
-        lib.append(this.#claim, input, grant.settings.days);
-        return { kind: 'saved', active: binding(grant), count: input.rows.length };
-      }
-      case 'finish': {
-        const grant = tx.grant(input.generation);
-        const lib = new Library(tx, tx.attach(grant.destination));
-        lib.reconcile();
-        const record = lib.data.recordings.find((r) => r.id === input.recording);
-        // An end can have reached disk before its acknowledgement.
-        // Match the recording, grant, prefix and loss counts. A late fatal
-        // can increase one counter from a known value without reopening.
-        if (record?.closed) {
-          check(
-            record.owner === digest(grant.generation + input.recording) &&
-              (!this.#claim ||
-                (this.#claim.recording === input.recording &&
-                  this.#claim.identity === record.claim)) &&
-              record.lost.warn === input.lost.warn &&
-              record.lost.error === input.lost.error &&
-              (record.lost.fatal === input.lost.fatal ||
-                record.lost.fatal === input.lateFatalFrom) &&
-              record.lost.rejected === input.lost.rejected &&
-              record.lost.interrupted === input.lost.interrupted,
-            'uncertain',
-          );
-          lib.checkpoint(record, input);
-          if (input.lateFatalFrom !== undefined && input.lost.fatal !== record.lost.fatal)
-            lib.noteLateFatal(record, input.lateFatalFrom, input.lost.fatal, grant);
-          tx.confirm(true, 'inventory.json', lib.revision);
-          this.#release();
-          return { kind: 'finished' };
-        }
-        if (!this.#claim) {
-          this.#claim = lib.acquire(input);
-          this.#generation = grant.generation;
-        }
-        check(
-          this.#claim.recording === input.recording && this.#generation === input.generation,
-          'changed',
-        );
-        lib.reconcile();
-        lib.checkpoint(lib.recording(input.recording), input);
-        lib.close(this.#claim, input.lost);
-        this.#release();
-        return { kind: 'finished' };
-      }
+      case 'reserve':
+        return this.#reserve(tx, input);
+      case 'save':
+        return this.#append(tx, input);
+      case 'finish':
+        return this.#finish(tx, input);
       case 'stop': {
         this.#pending = undefined;
         stop(tx, input.generation, input.revision);

@@ -44,6 +44,22 @@ function number(map: Map<number, number>, key: number) {
   return value;
 }
 
+function eventDetails(
+  event: DiagnosticRecord,
+  operations: Map<number, number>,
+  streams: Map<number, number>,
+) {
+  const details: string[] = [];
+  if (event.operation !== undefined)
+    details.push('Operation ' + String(number(operations, event.operation)));
+  if (event.attempt !== undefined) details.push('Attempt ' + String(event.attempt));
+  if (event.occurrence !== undefined) details.push('Occurrence ' + String(event.occurrence));
+  if (event.stage) details.push('Stage ' + event.stage);
+  if (event.stream !== undefined && event.event)
+    details.push('Stream ' + String(number(streams, event.stream)) + ' · ' + event.event);
+  if (event.recovery) details.push('Recovery ' + event.recovery);
+  return details;
+}
 /** Only approved wording and technical fields enter the support copy.
  * Use fresh numbers, relative seconds and no file or recording identifier. */
 export function reportText(input: Evidence) {
@@ -61,8 +77,6 @@ export function reportText(input: Evidence) {
       ' · ' +
       String(input.omitted) +
       ' other valid events omitted',
-  );
-  header.push(
     view.gaps ? 'Gaps detected. Events may be missing.' : 'No known gaps in the saved rows.',
   );
   if (view.unconfirmed) header.push('The end of this recording is unconfirmed.');
@@ -92,15 +106,7 @@ export function reportText(input: Evidence) {
       event.site,
       description,
     );
-    const details: string[] = [];
-    if (event.operation !== undefined)
-      details.push('Operation ' + String(number(operations, event.operation)));
-    if (event.attempt !== undefined) details.push('Attempt ' + String(event.attempt));
-    if (event.occurrence !== undefined) details.push('Occurrence ' + String(event.occurrence));
-    if (event.stage) details.push('Stage ' + event.stage);
-    if (event.stream !== undefined && event.event)
-      details.push('Stream ' + String(number(streams, event.stream)) + ' · ' + event.event);
-    if (event.recovery) details.push('Recovery ' + event.recovery);
+    const details = eventDetails(event, operations, streams);
     if (details.length) header.push(details.join(' · '));
     header.push('Delivery ' + deliveryWord(event.delivery));
   }

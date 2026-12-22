@@ -48,10 +48,17 @@ export async function refreshReviewedProviderModels(
   connection: AdmittedProviderRoute,
   now: () => number,
   signal: AbortSignal,
-  work?: EgressWorkOptions,
-  assertAdmitting?: () => void,
-  foreground = true,
-  beforeListing?: () => void,
+  {
+    work,
+    assertAdmitting,
+    foreground = true,
+    beforeListing,
+  }: {
+    readonly work?: EgressWorkOptions | undefined;
+    readonly assertAdmitting?: (() => void) | undefined;
+    readonly foreground?: boolean;
+    readonly beforeListing?: (() => void) | undefined;
+  } = {},
 ) {
   signal.throwIfAborted();
   if (connection.operation !== 'discover')

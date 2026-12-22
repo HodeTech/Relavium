@@ -246,11 +246,12 @@ export function createNetworkSession(
         if (guided) {
           if (active && (active.status('search') === 'limit' || stopped?.active === active)) {
             const limit = stopped?.active !== active;
-            summary = limit
-              ? 'Search limit reached for this turn. Search not sent.'
-              : stopped?.confirmed
-                ? 'Previous search failed. Search not sent.'
-                : 'Previous search outcome unknown. This search was not sent.';
+            const searchSummary = () => {
+              if (limit) return 'Search limit reached for this turn. Search not sent.';
+              if (stopped?.confirmed) return 'Previous search failed. Search not sent.';
+              return 'Previous search outcome unknown. This search was not sent.';
+            };
+            summary = searchSummary();
             throw new ToolDeniedByUserError(id, 'user_rejected', summary, {
               denialClass: 'mode',
               fatal: !limit && !stopped?.confirmed,

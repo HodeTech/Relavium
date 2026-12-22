@@ -129,11 +129,12 @@ export async function prepareMcpAttachmentReview(
         .filter((tool) => chosen.has(tool.id))
         .map((tool) => {
           const old = existing.get(tool.id);
-          const action = !old
-            ? 'Add'
-            : old.name === tool.name && old.schema === tool.schema
-              ? 'Keep'
-              : 'Replace changed tool';
+          const resolveAction = () => {
+            if (!old) return 'Add';
+            if (old.name === tool.name && old.schema === tool.schema) return 'Keep';
+            return 'Replace changed tool';
+          };
+          const action = resolveAction();
           return action + ' · ' + exactMcpReviewValue(tool.name) + ' · ' + tool.id;
         });
       return [

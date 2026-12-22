@@ -73,8 +73,8 @@ export class DiagnosticController {
   #budget: RemainingBudget | undefined;
   #resumeGeneration: string | undefined;
   #pending: Confirmation | undefined;
-  #warning = () => this.observe({ site: 'runtime_warning' });
-  #listeners = new Set<() => void>();
+  readonly #warning = () => this.observe({ site: 'runtime_warning' });
+  readonly #listeners = new Set<() => void>();
   #changed = false;
   #operator: Binding | null = null;
   #managementTicket: string | undefined;
@@ -128,17 +128,16 @@ export class DiagnosticController {
   }
   status() {
     const h = this.health();
-    if (!h.active)
-      return h.endUnconfirmed || h.uncertain || h.discarded || hasLoss(h.lost)
-        ? 'Diagnostics incomplete'
-        : h.paused && h.paused !== 'expired' && h.paused !== 'withdrawn'
-          ? 'Diagnostics paused'
-          : undefined;
-    return h.paused
-      ? 'Diagnostics paused'
-      : hasLoss(h.lost)
-        ? 'Diagnostics partial'
-        : 'Diagnostics on';
+    if (!h.active) {
+      if (h.endUnconfirmed || h.uncertain || h.discarded || hasLoss(h.lost))
+        return 'Diagnostics incomplete';
+      if (h.paused && h.paused !== 'expired' && h.paused !== 'withdrawn')
+        return 'Diagnostics paused';
+      return undefined;
+    }
+    if (h.paused) return 'Diagnostics paused';
+    if (hasLoss(h.lost)) return 'Diagnostics partial';
+    return 'Diagnostics on';
   }
   #valid(s: Running) {
     if (s !== this.#session) return false;
@@ -446,17 +445,20 @@ export class DiagnosticController {
     let result = await this.#send(end);
     // A fatal during the close transaction cannot enter the sealed batch.
     // Amend only its loss counter, once, inside the original shutdown budget.
-    if (s === this.#session && s.queue.lost.fatal > end.lost.fatal) {
+    const lateFatal = s === this.#session && s.queue.lost.fatal > end.lost.fatal;
+    if (!lateFatal) return this.#recordEnd(s, end, result);
+    end = withLateFatal(end);
+    if (result.kind === 'finished')
+      result = this.#budget?.remainingMs() === 0 ? fail('timeout') : await this.#send(end);
+    // A second fatal can land while the amendment is in flight. Keep
+    // that delta unconfirmed without extending the shutdown budget.
+    if (result.kind === 'finished' && s.queue.lost.fatal > end.lost.fatal) {
       end = withLateFatal(end);
-      if (result.kind === 'finished')
-        result = this.#budget?.remainingMs() === 0 ? fail('timeout') : await this.#send(end);
-      // A second fatal can land while the amendment is in flight. Keep
-      // that delta unconfirmed without extending the shutdown budget.
-      if (result.kind === 'finished' && s.queue.lost.fatal > end.lost.fatal) {
-        end = withLateFatal(end);
-        result = fail('uncertain');
-      }
+      result = fail('uncertain');
     }
+    return this.#recordEnd(s, end, result);
+  }
+  #recordEnd(s: Running, end: End, result: Answer) {
     delete s.finishing;
     if (s !== this.#session) return false;
     s.previous = null;
@@ -525,6 +527,19 @@ export class DiagnosticController {
     this.#link = link;
     return link;
   }
+  #retryDelays(input: Request) {
+    // Nonblocking locks. A short bounded retry is only for contention,
+    // never for a business operation or an uncertain write.
+    // Simultaneous short commands each take several durable locks.
+    // Give their participants room to finish. Polls and interactive
+    // reviews must remain responsive. Never extend a termination budget.
+    const delivery =
+      input.kind === 'join' ||
+      input.kind === 'reserve' ||
+      input.kind === 'save' ||
+      input.kind === 'finish';
+    return delivery ? [12, 32, 64, 110, 155, 188, 212, 237] : [12, 32, 64, 110];
+  }
   async #send(input: Request): Promise<Answer> {
     try {
       if (!this.#link && this.#disconnect) await this.#disconnect;
@@ -554,17 +569,7 @@ export class DiagnosticController {
       };
       const result = await send();
       if (result.kind !== 'failed' || result.reason !== 'busy') return result;
-      // Nonblocking locks. A short bounded retry is only for contention,
-      // never for a business operation or an uncertain write.
-      // Simultaneous short commands each take several durable locks.
-      // Give their participants room to finish. Polls and interactive
-      // reviews must remain responsive. Never extend a termination budget.
-      const delivery =
-        input.kind === 'join' ||
-        input.kind === 'reserve' ||
-        input.kind === 'save' ||
-        input.kind === 'finish';
-      const delays = delivery ? [12, 32, 64, 110, 155, 188, 212, 237] : [12, 32, 64, 110];
+      const delays = this.#retryDelays(input);
       for (const ms of delays) {
         if (this.#link !== link) return fail('uncertain');
         const remaining = this.#budget?.remainingMs();
@@ -601,87 +606,39 @@ export class DiagnosticController {
       await this.#close();
     }
   }
-  async request(input: OperatorRequest): Promise<Answer> {
-    if (this.#ending) return fail('closed');
-    if (input.kind !== 'confirm') {
-      this.#pending = undefined;
-      this.#managementTicket = undefined;
-    }
-    if (input.kind === 'stop') {
-      const current = this.#session;
-      if (current && current.active.generation !== input.generation) return fail('changed');
-      if (current) {
-        try {
-          await this.#finish(current);
-        } finally {
-          this.#deactivate(current);
-        }
-      }
-      const stopped = await this.#send(input);
-      if (stopped.kind === 'stopped') {
-        this.#resumeGeneration = undefined;
-        this.#operator = null;
-        delete this.#last.paused;
-        this.#notify();
-        await this.#close();
-      }
-      return stopped;
-    }
-    if (input.kind === 'confirm' && this.#pending?.review.ticket === input.ticket) {
-      const { review, previous } = this.#pending;
-      this.#pending = undefined;
-      const current = this.#session;
-      const switching =
-        current &&
-        previous?.generation === current.active.generation &&
-        (previous.until !== review.until || this.#folder !== review.settings.folder);
-      if (switching) {
-        current.switching = true;
-        const saved = await this.#finish(current);
-        if (!saved && !input.discard) {
-          current.sealing = false;
-          delete current.switching;
-          delete current.interruptedSwitch;
-          this.#notify();
-          this.#schedule(current);
-          return fail('incomplete');
-        }
-      }
-      const answer = await this.#send({ kind: 'confirm', ticket: input.ticket });
-      if (answer.kind === 'view') {
-        if (switching) this.#deactivate(current);
-        this.#operator = answer.state.active;
-        this.#folder = answer.state.settings.folder;
-        if (
-          answer.state.active &&
-          (review.change === 'start' ||
-            (current !== undefined &&
-              previous?.generation === current.active.generation &&
-              (switching || this.#session === current)))
-        )
-          this.#activate(answer.state.active);
-      } else if (switching) {
-        // A sealed recording cannot be reopened. Only a fresh view of the
-        // same authority can permit a new local queue after a rejected edit.
-        if (
-          this.#session === current &&
-          answer.kind === 'failed' &&
-          ['changed', 'busy', 'unsafe', 'quota'].includes(answer.reason) &&
-          !current.end &&
-          !current.queue.length
-        )
-          this.#resumeGeneration = current.active.generation;
-        this.#deactivate(current, 'uncertain');
-      }
-      return answer;
-    }
-    if (input.kind === 'confirm') {
-      if (input.ticket !== this.#managementTicket) return fail('changed');
-      this.#managementTicket = undefined;
-    }
-    const result = await this.#send(
-      input.kind === 'confirm' ? { kind: 'confirm', ticket: input.ticket } : input,
-    );
+  #reviewAccepted(
+    answer: Reply<'view'>,
+    pending: Confirmation,
+    current: Running | undefined,
+    switching: boolean | undefined,
+  ) {
+    const { review, previous } = pending;
+    if (switching && current) this.#deactivate(current);
+    this.#operator = answer.state.active;
+    this.#folder = answer.state.settings.folder;
+    if (
+      answer.state.active &&
+      (review.change === 'start' ||
+        (current !== undefined &&
+          previous?.generation === current.active.generation &&
+          (switching || this.#session === current)))
+    )
+      this.#activate(answer.state.active);
+  }
+  #switchFailed(current: Running, answer: Answer) {
+    // A sealed recording cannot be reopened. Only a fresh view of the
+    // same authority can permit a new local queue after a rejected edit.
+    if (
+      this.#session === current &&
+      answer.kind === 'failed' &&
+      ['changed', 'busy', 'unsafe', 'quota'].includes(answer.reason) &&
+      !current.end &&
+      !current.queue.length
+    )
+      this.#resumeGeneration = current.active.generation;
+    this.#deactivate(current, 'uncertain');
+  }
+  #observeAnswer(result: Answer) {
     if (result.kind === 'view') {
       const participant = this.#session;
       if (participant && participant.active.generation !== result.state.active?.generation)
@@ -710,6 +667,72 @@ export class DiagnosticController {
         this.#idle.unref();
       }
     }
+  }
+  async #stopRecording(input: Extract<OperatorRequest, { kind: 'stop' }>): Promise<Answer> {
+    const current = this.#session;
+    if (current && current.active.generation !== input.generation) return fail('changed');
+    if (current) {
+      try {
+        await this.#finish(current);
+      } finally {
+        this.#deactivate(current);
+      }
+    }
+    const stopped = await this.#send(input);
+    if (stopped.kind === 'stopped') {
+      this.#resumeGeneration = undefined;
+      this.#operator = null;
+      delete this.#last.paused;
+      this.#notify();
+      await this.#close();
+    }
+    return stopped;
+  }
+  async #confirmReview(
+    input: Extract<OperatorRequest, { kind: 'confirm' }>,
+    pending: Confirmation,
+  ): Promise<Answer> {
+    const { review, previous } = pending;
+    this.#pending = undefined;
+    const current = this.#session;
+    const switching =
+      current &&
+      previous?.generation === current.active.generation &&
+      (previous.until !== review.until || this.#folder !== review.settings.folder);
+    if (switching) {
+      current.switching = true;
+      const saved = await this.#finish(current);
+      if (!saved && !input.discard) {
+        current.sealing = false;
+        delete current.switching;
+        delete current.interruptedSwitch;
+        this.#notify();
+        this.#schedule(current);
+        return fail('incomplete');
+      }
+    }
+    const answer = await this.#send({ kind: 'confirm', ticket: input.ticket });
+    if (answer.kind === 'view') this.#reviewAccepted(answer, pending, current, switching);
+    else if (switching) this.#switchFailed(current, answer);
+    return answer;
+  }
+  async request(input: OperatorRequest): Promise<Answer> {
+    if (this.#ending) return fail('closed');
+    if (input.kind !== 'confirm') {
+      this.#pending = undefined;
+      this.#managementTicket = undefined;
+    }
+    if (input.kind === 'stop') return this.#stopRecording(input);
+    if (input.kind === 'confirm' && this.#pending?.review.ticket === input.ticket)
+      return this.#confirmReview(input, this.#pending);
+    if (input.kind === 'confirm') {
+      if (input.ticket !== this.#managementTicket) return fail('changed');
+      this.#managementTicket = undefined;
+    }
+    const result = await this.#send(
+      input.kind === 'confirm' ? { kind: 'confirm', ticket: input.ticket } : input,
+    );
+    this.#observeAnswer(result);
     return result;
   }
   #folder: string | undefined;
@@ -721,5 +744,5 @@ export type OperatorRequest =
     >
   | { kind: 'confirm'; ticket: string; discard?: boolean };
 export function controller(registry: InvocationRegistry, home: string) {
-  return new DiagnosticController((lifetime) => new DiagnosticChannel(registry, home, lifetime));
+  return new DiagnosticController((lifetime) => DiagnosticChannel.open(registry, home, lifetime));
 }

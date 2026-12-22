@@ -315,17 +315,24 @@ export function legacyExportCatalog(
     const exists = lstatSync(path, { throwIfNoEntry: false });
     const directory = exists ? referenceDirectoryIdentity(path) : undefined;
     const owners = new Map<string, string | undefined>();
-    const files = directory
-      ? boundedWorkflowFiles(
-          path,
-          owners,
-          true,
-          kind === 'workflows' ? room.countEntries : undefined,
-        )
-      : [];
+    const entryCounter = kind === 'workflows' ? room.countEntries : undefined;
+    const files = directory ? boundedWorkflowFiles(path, owners, true, entryCounter) : [];
     if (files.length > MAX_CATALOG_FILES) throw uncertain();
     const checks: (() => boolean)[] = [];
     const budget = newScanBudget(kind, checks);
+    function inspectExport(name: string, yaml: string) {
+      room.record(name, budget);
+      const definition = parseWorkflow(yaml);
+      const slug = definition.workflow.id;
+      claimWorkflowName(owners, slug.toLowerCase(), name);
+      if (
+        definition.workflow.metadata?.['relaviumExport'] === undefined ||
+        readSessionExportMarker(yaml) !== sessionId
+      )
+        return;
+      if (owner !== undefined || name !== `${slug}.relavium.yaml`) throw uncertain();
+      owner = slug;
+    }
     for (const name of files) {
       if (!directory) throw uncertain();
       // Both catalogs require exact regular files. No linked names or external reference resolution.
@@ -339,17 +346,7 @@ export function legacyExportCatalog(
         claimWorkflowName(owners, agent.id.toLowerCase(), name);
         continue;
       }
-      room.record(name, budget);
-      const definition = parseWorkflow(text.yaml);
-      const slug = definition.workflow.id;
-      claimWorkflowName(owners, slug.toLowerCase(), name);
-      if (
-        definition.workflow.metadata?.['relaviumExport'] === undefined ||
-        readSessionExportMarker(text.yaml) !== sessionId
-      )
-        continue;
-      if (owner !== undefined || name !== `${slug}.relavium.yaml`) throw uncertain();
-      owner = slug;
+      inspectExport(name, text.yaml);
     }
     if (
       owner !== undefined &&
@@ -406,6 +403,48 @@ function collectWorkflowNames(context: {
   const dir = directory.path;
   const eligible = new Map<string, WorkflowSelection>();
   let references = 0;
+  const selectionFor = (
+    authored: WorkflowDefinition,
+    path: string,
+    text: Extract<CatalogText, { ok: true }>,
+  ): WorkflowSelection | undefined => {
+    references += authored.workflow.agents?.filter((agent) => '$ref' in agent).length ?? 0;
+    if (references > MAX_CATALOG_FILES) return undefined;
+    const resolved = resolveWorkflowAgents(authored, path, homeDir, budget);
+    // Repeat the parser's static gates after references are materialised, as preflight does.
+    context.validateAuthoredWorkflow(
+      resolved.referenceDigest === undefined
+        ? authored
+        : parseWorkflow(serializeWorkflow(resolved.definition)),
+    );
+    const digest = createHash('sha256')
+      .update('relavium-chat-workflow-v1\0')
+      .update(
+        JSON.stringify([
+          context.workspace,
+          context.project,
+          String(directory.dev),
+          String(directory.ino),
+          text.canonical,
+          text.identity,
+          text.yaml,
+          resolved.referenceDigest,
+        ]),
+      )
+      .digest('hex');
+    const artifact = observePathIdentity(text.canonical, 'file');
+    if (artifact.dev + ':' + artifact.ino !== text.identity) return undefined;
+    return {
+      digest,
+      expectedSourceDigest: workflowSourceDigest(text.yaml),
+      expectedArtifactIdentity: {
+        artifact,
+        workspace: context.workspace,
+        project: context.project,
+      },
+      reviewedReferences: resolved.referenceDigest ?? null,
+    };
+  };
   for (const name of scan.names) {
     const path = join(dir, name);
     const text = readCatalogText(path, cwd, dir, budget, homeDir, {
@@ -418,42 +457,9 @@ function collectWorkflowNames(context: {
       const slug = authored.workflow.id;
       claimWorkflowName(owners, slug.toLowerCase(), name);
       if (owners.get(slug) !== name || !shareableSlug(slug, context.scrubPopupText)) continue;
-      references += authored.workflow.agents?.filter((agent) => '$ref' in agent).length ?? 0;
-      if (references > MAX_CATALOG_FILES) return undefined;
-      const resolved = resolveWorkflowAgents(authored, path, homeDir, budget);
-      // Repeat the parser's static gates after references are materialised, as preflight does.
-      context.validateAuthoredWorkflow(
-        resolved.referenceDigest === undefined
-          ? authored
-          : parseWorkflow(serializeWorkflow(resolved.definition)),
-      );
-      const digest = createHash('sha256')
-        .update('relavium-chat-workflow-v1\0')
-        .update(
-          JSON.stringify([
-            context.workspace,
-            context.project,
-            String(directory.dev),
-            String(directory.ino),
-            text.canonical,
-            text.identity,
-            text.yaml,
-            resolved.referenceDigest,
-          ]),
-        )
-        .digest('hex');
-      const artifact = observePathIdentity(text.canonical, 'file');
-      if (artifact.dev + ':' + artifact.ino !== text.identity) return undefined;
-      eligible.set(slug, {
-        digest,
-        expectedSourceDigest: workflowSourceDigest(text.yaml),
-        expectedArtifactIdentity: {
-          artifact,
-          workspace: context.workspace,
-          project: context.project,
-        },
-        reviewedReferences: resolved.referenceDigest ?? null,
-      });
+      const selection = selectionFor(authored, path, text);
+      if (!selection) return undefined;
+      eligible.set(slug, selection);
     } catch (error) {
       // An invalid document never supplies a name. Keep its prior claims to reject shadows.
       if (!(error instanceof WorkflowParseError || error instanceof CliError)) return undefined;
@@ -485,6 +491,21 @@ function shareableSlug(slug: string, scrub: (text: string) => string): boolean {
   );
 }
 
+function eligibleWorkflowFile(
+  entry: import('node:fs').Dirent,
+  owners: Map<string, string | undefined>,
+  strict: boolean,
+): boolean {
+  if (!/\.ya?ml$/iu.test(entry.name)) return false;
+  if (entry.name.includes('\ufffd'))
+    throw new CliError('invalid_invocation', 'Could not distinguish workflow filenames.');
+  // Reserve possible bare selectors even for case-insensitive or non-file shadows.
+  claimWorkflowName(owners, fileStem(entry.name.toLowerCase()), entry.name);
+  if (strict && (!entry.isFile() || !/\.ya?ml$/u.test(entry.name)))
+    throw new CliError('invalid_invocation', 'A catalog file is ambiguous.');
+  if (!/\.ya?ml$/u.test(entry.name)) return false;
+  return entry.isFile() || entry.isSymbolicLink();
+}
 /** Streaming limit for chat discovery, including unrelated entries that readdir would allocate. */
 function boundedWorkflowFiles(
   dir: string,
@@ -503,15 +524,7 @@ function boundedWorkflowFiles(
       }
       if (count >= MAX_CATALOG_DIRECTORY_ENTRIES)
         throw new CliError('invalid_invocation', 'Too many workflow directory entries.');
-      if (!/\.ya?ml$/iu.test(entry.name)) continue;
-      if (entry.name.includes('\ufffd'))
-        throw new CliError('invalid_invocation', 'Could not distinguish workflow filenames.');
-      // Reserve possible bare selectors even for case-insensitive or non-file shadows.
-      claimWorkflowName(owners, fileStem(entry.name.toLowerCase()), entry.name);
-      if (strict && (!entry.isFile() || !/\.ya?ml$/u.test(entry.name)))
-        throw new CliError('invalid_invocation', 'A catalog file is ambiguous.');
-      if (!/\.ya?ml$/u.test(entry.name)) continue;
-      if (entry.isFile() || entry.isSymbolicLink()) files.push(entry.name);
+      if (eligibleWorkflowFile(entry, owners, strict)) files.push(entry.name);
       if (files.length > MAX_CATALOG_FILES) return files;
     }
   } finally {

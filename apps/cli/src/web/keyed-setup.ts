@@ -233,21 +233,19 @@ export function readKeyedSetup(
         ? 'Checked · ' + formatDateTime(new Date(test.checked).toISOString())
         : 'Key saved · not checked';
     const cleanup = account.state === 'ready' && account.allowed.includes('cleanup');
-    const state = cleanup
-      ? 'Key saved · cleanup pending'
-      : account.state === 'empty'
-        ? account.searchReviewScope
-          ? 'Previous keys unavailable · Save a separate key'
-          : 'No key saved'
-        : account.state === 'ready'
-          ? checked
-          : account.state === 'lost'
-            ? 'Key missing or changed · remove to reset'
-            : account.state === 'removing'
-              ? 'Removal incomplete · retry removal'
-              : account.state === 'repair'
-                ? 'Review local key storage'
-                : 'Key change incomplete';
+    const resolveState = () => {
+      if (cleanup) return 'Key saved · cleanup pending';
+      if (account.state === 'empty') {
+        if (account.searchReviewScope) return 'Previous keys unavailable · Save a separate key';
+        return 'No key saved';
+      }
+      if (account.state === 'ready') return checked;
+      if (account.state === 'lost') return 'Key missing or changed · remove to reset';
+      if (account.state === 'removing') return 'Removal incomplete · retry removal';
+      if (account.state === 'repair') return 'Review local key storage';
+      return 'Key change incomplete';
+    };
+    const state = resolveState();
     const observation = [
       state,
       ...(cleanup ? ['Active key · ' + checked] : previous ? ['Previous key · ' + checked] : []),

@@ -250,24 +250,20 @@ export class Transaction {
     check(body.length <= 512 * 1024, 'quota');
     const item = this.stage(target);
     try {
-      return this.publish(
-        target,
-        name,
-        prior,
-        item,
-        body,
-        grant !== undefined
-          ? fence(this.clock(), grant)
-          : name === AUTHORITY
-            ? // Revocation writes only the inactive marker, even on a clock
-              // step. It cannot extend or create a grant.
-              {
-                earliest: 1,
-                deadline: Number.MAX_SAFE_INTEGER,
-                elapsedLimit: Number.MAX_SAFE_INTEGER,
-              }
-            : undefined,
-      );
+      const writeFence = () => {
+        if (grant !== undefined) return fence(this.clock(), grant);
+        if (name === AUTHORITY) {
+          // Revocation writes only the inactive marker, even on a clock
+          // step. It cannot extend or create a grant.
+          return {
+            earliest: 1,
+            deadline: Number.MAX_SAFE_INTEGER,
+            elapsedLimit: Number.MAX_SAFE_INTEGER,
+          };
+        }
+        return undefined;
+      };
+      return this.publish(target, name, prior, item, body, writeFence());
     } catch (error) {
       try {
         if (this.read(target, item.stage, false)?.id === item.identity)
