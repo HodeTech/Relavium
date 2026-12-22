@@ -22,6 +22,7 @@ import {
   type ManagedCommandProgress,
 } from '@relavium/shared';
 
+import { minimalBaseEnv } from '../../process/minimal-base-env.js';
 import { findOnPath } from '../find-on-path.js';
 import { commandOperands, inProcessNodeTestMajor } from '../../chat/command-classifier.js';
 import { trustedExecutableRoute, windowsExecutablePath } from './executable-route.js';
@@ -88,36 +89,6 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_TIMEOUT_MS = 120_000;
 /** Default per-stream capture ceiling — stdout and stderr are each truncated past this (memory DoS guard). */
 const DEFAULT_MAX_BUFFER_BYTES = 1024 * 1024;
-
-/** The audited platform-minimal base env: only these ambient keys reach a subprocess (never the full env). */
-const POSIX_ENV_KEYS = [
-  'PATH',
-  'HOME',
-  'LANG',
-  'LC_ALL',
-  'LC_CTYPE',
-  'TZ',
-  'TMPDIR',
-  'TERM',
-] as const;
-const WINDOWS_ENV_KEYS = [
-  'PATH',
-  'Path',
-  'PATHEXT',
-  'SystemRoot',
-  'SystemDrive',
-  'ComSpec',
-  'windir',
-  'TEMP',
-  'TMP',
-  'USERPROFILE',
-  'APPDATA',
-  'LOCALAPPDATA',
-  'ProgramData',
-  'ProgramFiles',
-  'NUMBER_OF_PROCESSORS',
-  'OS',
-] as const;
 
 export interface NodeProcessCapabilityConfig {
   readonly nativeProcesses?: NativeProcessController;
@@ -680,6 +651,8 @@ export function createNodeProcessCapability(
           }),
       };
     },
+    // Direct spawn serves host-owned invocations. Model-authored run_command
+    // uses prepareCommand and dispatches the exact inspected executable.
     spawn: async (command, args, declaredEnv, opts, signal) => {
       throwIfAborted(signal);
       if (config.commandIsolation && config.commandIsolation !== 'standard') {
@@ -706,9 +679,13 @@ export function createNodeProcessCapability(
         );
       }
       assertSafeDeclaredEnv(declaredEnv);
-      const executable = await resolveExecutable(command);
       const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs);
       const cwd = await jailCwd(config.workspaceDir, opts.cwd);
+      const executable =
+        command === 'git' && args[0] === 'commit'
+          ? await checkedGitCommit(args, cwd, config)
+          : await resolveExecutable(command);
+      throwIfAborted(signal);
       return asModelCommand(() =>
         runChild({
           executable,
@@ -724,6 +701,48 @@ export function createNodeProcessCapability(
       );
     },
   };
+}
+
+/** A human gate cannot certify an implicit index or an entire directory.
+ * Core admits literal path syntax. Here we also have the live filesystem. */
+async function checkedGitCommit(
+  args: readonly string[],
+  cwd: string,
+  config: NodeProcessCapabilityConfig,
+): Promise<string> {
+  const denied = () =>
+    new ProcessDeniedError(
+      'Git commit requires explicit, unprotected project files and a trusted Git executable.',
+    );
+  const paths = args.slice(4);
+  const root = await realpath(config.workspaceDir);
+  if (
+    args[1] !== '-m' ||
+    args[3] !== '--' ||
+    !paths.length ||
+    paths.length > 32 ||
+    cwd !== root ||
+    !(await checkOperandPaths(root, cwd, paths, true, config.fsPolicy)) ||
+    (await containingCheckout(root)) !== root
+  )
+    throw denied();
+  for (const file of paths) {
+    const target = resolve(cwd, file);
+    if (
+      isAbsolute(file) ||
+      /[\\:*?[\]]/u.test(file) ||
+      file.split('/').some((part) => !part || part === '.' || part === '..')
+    )
+      throw denied();
+    try {
+      if (!(await lstat(target)).isFile() || (await realpath(target)) !== target) throw denied();
+    } catch {
+      throw denied();
+    }
+  }
+  const git = await trustedExecutableRoute(await resolveExecutable('git'), [root]);
+  if (!git) throw denied();
+  return git;
 }
 
 function pathUnder(root: string, target: string): boolean {
@@ -1644,17 +1663,6 @@ async function jailCwd(workspaceDir: string, cwd: string | undefined): Promise<s
     throw new ProcessDeniedError('the working directory is outside the workspace');
   }
   return real;
-}
-
-/** The audited platform-minimal base env: only the allowlisted ambient keys (never the full `process.env`). */
-function minimalBaseEnv(): Record<string, string> {
-  const keys = process.platform === 'win32' ? WINDOWS_ENV_KEYS : POSIX_ENV_KEYS;
-  const base: Record<string, string> = {};
-  for (const key of keys) {
-    const value = process.env[key];
-    if (value !== undefined) base[key] = value;
-  }
-  return base;
 }
 
 /** Cooperative cancellation — reject before spawning if the run already aborted (shared reason-only helper). */

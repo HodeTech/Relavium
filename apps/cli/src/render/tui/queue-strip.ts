@@ -27,7 +27,7 @@ export function queuePreview(message: QueuedMessage, columns: number, plain = fa
   // Host glyphs and blank terminal cells must not crowd the readable text out of a preview.
   const line = spaceBlankCells(source).trim();
   const clipped = clipLine(line, columns, cut);
-  const shown = clipped !== line ? clipped.slice(0, -cut.length) : clipped;
+  const shown = clipped !== line && columns > cut.length ? clipped.slice(0, -cut.length) : clipped;
   const canRemove = displayWidth(shown.trim()) > 0;
   const preview = {
     canRemove,

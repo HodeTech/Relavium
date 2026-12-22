@@ -709,7 +709,7 @@ function requireGateForStdio(
 ): void {
   if (gate !== undefined) return;
   if (!refs.some((ref) => ref.transport === 'stdio')) return;
-  throw new CliError('cli_internal', '');
+  throw new CliError('mcp_consent_unavailable', '');
 }
 
 /**

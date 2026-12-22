@@ -2,6 +2,7 @@ import { historyFailure, historyRefreshed } from './history-observer.js';
 import {
   CHAT_HISTORY_SELECTION_LIMIT,
   HistoryArchiveError,
+  SessionNameSearchLimitError,
   type ChatHistoryAction,
   type ChatHistoryCursor,
   type ChatHistoryPage,
@@ -176,8 +177,22 @@ export function openChatHistory(
   }
 
   function fail(ctx: PopupContext, cause: unknown, count = 0): void {
-    if (!ctx.signal.aborted) historyFailure(cause);
     resetSelection();
+    if (cause instanceof SessionNameSearchLimitError) {
+      ctx.setContent(
+        LIST,
+        {
+          kind: 'error',
+          what: 'Too many matching chat names.',
+          next: 'Press / to refine or clear the search.',
+        },
+        [search],
+        false,
+      );
+      ctx.goToStep(LIST);
+      return;
+    }
+    if (!ctx.signal.aborted) historyFailure(cause);
     const restart = cause instanceof HistoryArchiveError && cause.code === 'release_unverified';
     ctx.setContent(LIST, problem(cause, count), restart ? [] : [reread], false);
     ctx.goToStep(LIST);

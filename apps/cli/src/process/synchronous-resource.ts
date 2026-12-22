@@ -1,3 +1,4 @@
+import { isInfrastructureCode } from './cli-error.js';
 import { CliError, toUserFacing } from './errors.js';
 import type { CliInvocation } from './invocation.js';
 import type { OwnerRetirement } from './invocation-registry.js';
@@ -78,10 +79,7 @@ export function withSynchronousResource<Resource extends { readonly close: () =>
     } catch (cause) {
       // Trusted owned acquisition adapters either return their close capability or classify
       // a cleaned-up refusal. Unknown partial construction never certifies resource retirement.
-      if (
-        toUserFacing(cause).code === 'cli_internal' ||
-        toUserFacing(cause).code === 'output_unavailable'
-      ) {
+      if (isInfrastructureCode(toUserFacing(cause).code)) {
         invocation.finiteExit.fail('cli_internal');
       }
       throw cause;

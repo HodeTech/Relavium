@@ -619,3 +619,30 @@ it.skipIf(process.platform === 'win32')(
     });
   },
 );
+
+it('retains exact line numbers through empty runs and unterminated folded text', async () => {
+  const prefix = '\n'.repeat(65536);
+  await writeFile(join(root, 'dense.txt'), prefix + 'Needle\n\nİNEEDLE');
+  const result = await capability().searchFiles?.('.', { pattern: 'needle', caseSensitive: false });
+  expect(result?.matches.map((row) => row.line)).toEqual([65537, 65539]);
+  expect(result?.stats.incomplete).toBe(false);
+});
+
+it('yields to a pending cancellation while scanning a single file of empty lines', async () => {
+  await writeFile(join(root, 'dense.txt'), '\n'.repeat(65_536));
+  const controller = new AbortController();
+  let polls = 0;
+  const signal = {
+    get aborted(): boolean {
+      // Initiate the cancellation from inside the line loop. A microtask
+      // continuation alone would starve the event loop until the next file.
+      if (++polls === 1_000) setImmediate(() => controller.abort());
+      return controller.signal.aborted;
+    },
+    addEventListener: controller.signal.addEventListener.bind(controller.signal),
+    removeEventListener: controller.signal.removeEventListener.bind(controller.signal),
+  };
+  const work = capability().searchFiles?.('.', { pattern: 'needle' }, signal);
+  await expect(work).rejects.toThrow(/aborted/);
+  expect(polls).toBeLessThan(32_768);
+});

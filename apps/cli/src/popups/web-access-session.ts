@@ -5,6 +5,8 @@ import { extractChatHttpAuthority, normalizeChatHttpDomain } from '@relavium/sha
 import { IGNORED_DOMAINS } from '../chat/chat-http.js';
 import {
   ConfigRevisionChangedError,
+  ConfigSymlinkError,
+  DomainWriteRefusedError,
   ConfigWriteRefusedError,
   ConfigWriteSizeError,
   RepositoryConfigTargetError,
@@ -56,25 +58,19 @@ function linkDomain(value: string) {
 
 function repair(error: unknown): string {
   if (error instanceof ConfigRevisionChangedError) return 'Settings changed. Review again.';
-  if (error instanceof ConfigWriteRefusedError)
+  if (error instanceof ConfigSymlinkError)
     return 'Edit the link target manually or use a regular file.';
+  if (error instanceof ConfigWriteRefusedError) return 'Check the settings file and refresh.';
   if (error instanceof ConfigWriteSizeError)
     return 'Config would exceed 256 KiB. Shorten it first.';
   if (error instanceof RepositoryConfigTargetError)
     return 'Use a global file outside project settings.';
-  if (error instanceof CliError && error.code === 'invalid_invocation') {
-    // Do not forward arbitrary config errors into terminal notices.
-    switch (error.message) {
-      case 'Choose between 1 and 128 domains.':
-      case 'Choose distinct exact DNS names.':
-      case 'Already allowed. Review the saved domains.':
-        return error.message;
-      case 'The global limit is 128 domains. Remove one before adding another.':
-        return '128 domains saved. Remove one before adding more.';
-      default:
-        return 'Check the global domain list and retry.';
-    }
-  }
+  if (error instanceof DomainWriteRefusedError)
+    return error.reason === 'limit'
+      ? '128 domains saved. Remove one before adding more.'
+      : error.message;
+  if (error instanceof CliError && error.code === 'invalid_invocation')
+    return 'Check the global domain list and retry.';
   return 'Check global settings and refresh before retrying.';
 }
 

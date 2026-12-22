@@ -10,10 +10,13 @@ import { resumeIntro } from './resume-intro.js';
  */
 const LAUNCH = { cwd: '/work/project', home: '/home/me' } as const;
 
-const intro = (directory: string, over: { turns?: number; sessionId?: string } = {}): string =>
+const intro = (
+  directory: string,
+  over: { turns?: number; sessionId?: string; agentId?: string } = {},
+): string =>
   resumeIntro({
     sessionId: over.sessionId ?? 'sess-1',
-    agentId: 'coder',
+    agentId: over.agentId ?? 'coder',
     turns: over.turns ?? 3,
     directory,
     launchRoots: LAUNCH,
@@ -50,7 +53,10 @@ describe('resumeIntro', () => {
   });
 
   it('shortens first and makes the text safe after: nothing in the id or the directory reaches the terminal as a control', () => {
-    const text = intro('/work/pro\u0007ject/x', { sessionId: 'evil\u001b]0;x\u0007\nFAKE-ROW' });
+    const text = intro('/work/pro\u0007ject/x', {
+      agentId: 'name\u0007\nsecond',
+      sessionId: 'evil\u001b]0;x\u0007\nFAKE-ROW',
+    });
     expect(text).toContain('in /work/project/x.');
     for (const character of ['\u001b', '\u0007', '\n'])
       expect(text, JSON.stringify(character)).not.toContain(character);

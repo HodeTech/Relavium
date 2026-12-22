@@ -143,7 +143,10 @@ describe('actual OS bridge → provider command → diagnostic rendering (Wave 2
             expect(native.construct).not.toHaveBeenCalled();
 
             const caught = await catchCommandFailure(() =>
-              runProviderCommand({ action, name: 'anthropic' }, deps),
+              runProviderCommand(
+                { action, name: 'anthropic', force: action === 'remove-key' },
+                deps,
+              ),
             );
             const message =
               action === 'set-key'
@@ -208,7 +211,9 @@ describe('actual OS bridge → provider command → diagnostic rendering (Wave 2
     expect(native.set).toHaveBeenCalledExactlyOnceWith(SECRET);
     expect(store.get('anthropic')?.apiKeyKeychainRef).toBe(ACCOUNT);
     native.remove.mockReturnValueOnce(true);
-    expect(await runProviderCommand({ action: 'remove-key', name: 'anthropic' }, deps)).toBe(0);
+    expect(
+      await runProviderCommand({ action: 'remove-key', name: 'anthropic', force: true }, deps),
+    ).toBe(0);
     expect(store.get('anthropic')?.apiKeyKeychainRef).toBeUndefined();
     expect(native.construct.mock.calls).toEqual([
       [SERVICE, ACCOUNT],

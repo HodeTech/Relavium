@@ -1,3 +1,4 @@
+import { type InfrastructureCode } from './cli-error.js';
 import { createBackgroundObserver } from './background-observer.js';
 import type { DiagnosticPolicy } from './diagnostic-policy.js';
 import { formatFixedDiagnostic } from './fixed-diagnostic.js';
@@ -17,7 +18,7 @@ export interface NativeInvocationPorts {
 }
 
 export interface NativeInvocation {
-  readonly fail: (code: 'cli_internal' | 'output_unavailable') => void;
+  readonly fail: (code: InfrastructureCode) => void;
   /** Caller owns the original absolute terminating-signal deadline, not a renewed cleanup allowance. */
   readonly signal: (signalNumber: number, deadline: number) => void;
   /** Runtime owners publish the actual surface outcome/health before calling complete. */
@@ -121,7 +122,7 @@ export function installNativeInvocation(
       queueMicrotask(exitNow);
     }
   };
-  const fail = (code: 'cli_internal' | 'output_unavailable'): void => {
+  const fail = (code: InfrastructureCode): void => {
     if (hasExited() || disposed) return;
     void registry.terminate({ kind: 'infrastructure', code });
   };

@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { constants, type BigIntStats } from 'node:fs';
+import { constants } from 'node:fs';
+import { macosAttachmentIdentity } from './macos-attachment-identity.js';
+export { macosAttachmentIdentity };
 import { lstat, open, type FileHandle } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -135,10 +137,6 @@ export interface MacosAttachmentInspector {
   /** Observe using the signal and join the owned utility before returning. */
   images(signal: AbortSignal): Promise<unknown>;
   volume(mountPath: string, signal: AbortSignal): Promise<unknown>;
-}
-
-export function macosAttachmentIdentity(value: Pick<BigIntStats, 'dev' | 'ino' | 'birthtimeNs'>) {
-  return `${value.dev}:${value.ino}:${value.birthtimeNs}`;
 }
 
 function refused(): HostDeniedError {

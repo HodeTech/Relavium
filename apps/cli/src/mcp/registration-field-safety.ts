@@ -24,6 +24,19 @@ function hasMcpCredentialParameters(params: URLSearchParams): boolean {
   return false;
 }
 
+export function parseMcpUrl(value: string): URL | undefined {
+  try {
+    return new URL(value);
+  } catch {
+    return undefined;
+  }
+}
+
+function unsafeUrl(value: string): boolean {
+  const url = parseMcpUrl(value);
+  return url === undefined || hasMcpUrlCredentialFields(url);
+}
+
 export function hasMcpUrlCredentialFields(url: URL): boolean {
   if (hasMcpCredentialParameters(url.searchParams)) return true;
   const inspect = (part: string) =>
@@ -59,7 +72,7 @@ export function hasUnsafeMcpRegistrationFields(
       Object.entries(env ?? {}),
     ]) ||
     args?.some(isMcpCredentialOption) === true ||
-    (url !== undefined && hasMcpUrlCredentialFields(new URL(url))) ||
+    (url !== undefined && unsafeUrl(url)) ||
     Object.entries(env ?? {}).some(
       ([variable, value]) =>
         soleMcpSecretName(value) === undefined &&

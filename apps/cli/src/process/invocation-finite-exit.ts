@@ -1,4 +1,4 @@
-import { CliError } from './cli-error.js';
+import { CliError, type InfrastructureCode, isInfrastructureCode } from './cli-error.js';
 import { assertTerminatingSignalNumber } from './exit-observations.js';
 import {
   FATAL_TERMINATION_MS,
@@ -15,7 +15,7 @@ export interface FiniteExitPorts {
 export interface InvocationFiniteExit {
   /** A real command activates the sole observer before native owners can fail autonomously. */
   readonly activateFallback: () => void;
-  readonly fail: (code: 'cli_internal' | 'output_unavailable') => void;
+  readonly fail: (code: InfrastructureCode) => void;
   readonly signal: (signalNumber: number) => void;
   /** Bound an existing forced cooperative outcome without relabelling it as an external signal. */
   readonly cooperativeCancel: (outcome: 1 | 4) => void;
@@ -130,9 +130,8 @@ export function createInvocationFiniteExit(
   };
   return Object.freeze({
     activateFallback,
-    fail: (code: 'cli_internal' | 'output_unavailable') => {
-      if (code !== 'cli_internal' && code !== 'output_unavailable')
-        throw new CliError('cli_internal', '');
+    fail: (code: InfrastructureCode) => {
+      if (!isInfrastructureCode(code)) throw new CliError('cli_internal', '');
       if (exited || mode === 'disposed') return;
       activateFallback();
       // Fast cleanup leaves outer diagnostic rendering time; only the unchanged absolute backstop

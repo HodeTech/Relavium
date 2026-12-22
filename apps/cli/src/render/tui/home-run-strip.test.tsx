@@ -89,7 +89,7 @@ const rowsOf = (frame: string): string[] => frame.split('\n');
  * The strip's run row, in the form the colour setting draws (these frames are drawn with colour off): the running glyph `~`, the cancelling
  * `#` or the starting `..`, then the run's id (or `run`), then its state as a word.
  */
-const RUN_ROW = /^\s*(?:~|#|\.\.) \S+ {2}\| {2}(?:running|cancelling|starting)/u;
+const RUN_ROW = /^\s*(?:~|#|\.\.) \S+ \| (?:running|cancelling|starting)/u;
 const runRows = (frame: string): string[] => rowsOf(frame).filter((line) => RUN_ROW.test(line));
 
 function hintRow(frame: string): string {
@@ -143,7 +143,7 @@ describe('the run row', () => {
     const rows = runRows(frameOf({ hostedRun: running() }));
     expect(rows).toHaveLength(1);
     // The short id, the first eight characters, never the whole id (MVP-11 unit 7, round 1: OB74).
-    expect(rows[0]?.trimStart()).toMatch(new RegExp(`^~ ${RUN_ID.slice(0, 8)}  \\|`, 'u'));
+    expect(rows[0]?.trimStart()).toMatch(new RegExp(`^~ ${RUN_ID.slice(0, 8)} \\|`, 'u'));
     expect(rows[0]).toContain('running');
   });
 

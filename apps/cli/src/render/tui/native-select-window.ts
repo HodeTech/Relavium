@@ -2,6 +2,7 @@ import { glyph, plainFormInForce } from './glyphs.js';
 import { legend, waitMark, type LegendItem } from './legend.js';
 import { nativeLeave, type NativePromptSnapshot } from './native-prompt-channel.js';
 import { reviewTerminalFits, type TerminalFrameSize } from './measured-frame-acknowledgement.js';
+import { hardWrap } from './question-card.js';
 import { moreAboveText, moreBelowText, windowBody } from './sheet-frame.js';
 import { displayWidth, wrapWords } from './viewport.js';
 
@@ -87,12 +88,41 @@ export interface SelectLayout {
 }
 
 /** The rows `text` takes when it wraps at `columns`: the larger of the word wrap and the plain division, so the estimate is never short. */
-function rowsOf(text: string, columns: number): number {
-  return Math.max(
-    1,
-    wrapWords(text, columns).length,
-    Math.ceil(displayWidth(text) / Math.max(1, columns)),
-  );
+export function nativeTextRows(text: string, columns: number): number {
+  return text
+    .split('\n')
+    .reduce(
+      (total, line) =>
+        total +
+        Math.max(
+          1,
+          wrapWords(line, columns).length,
+          Math.ceil(displayWidth(line) / Math.max(1, columns)),
+        ),
+      0,
+    );
+}
+
+// Details leave a two-column gutter on either side in both glyph forms.
+export function detailRowLines(line: string, columns: number): string[] {
+  return hardWrap(line, Math.max(1, columns - 4));
+}
+
+/** Both the Home and the select paginator reserve the rows the native card actually paints. */
+export function nativeDetailRows(snapshot: NativePromptSnapshot, columns: number): number {
+  return snapshot.details.reduce((n, line) => n + detailRowLines(line, columns).length, 0);
+}
+
+/** Once an option crosses the budget, no later option can make the list fit. */
+export function selectOptionsHeight(
+  snapshot: NativePromptSnapshot,
+  columns: number,
+  budget: number,
+): number {
+  let rows = 0;
+  for (let index = 0; index < snapshot.options.length && rows <= budget; index += 1)
+    rows += selectRowLines(snapshot, index, columns).length;
+  return rows;
 }
 
 /**
@@ -109,18 +139,18 @@ export function selectLayout(
   const columns = Math.trunc(size.cols);
   const available = Math.trunc(size.rows) - RESERVED_ROWS;
   const aboveRows =
-    (snapshot.note === '' ? 0 : rowsOf(snapshot.note, columns)) +
-    (snapshot.message === '' ? 0 : rowsOf(snapshot.message, columns)) +
-    (snapshot.error === '' ? 0 : rowsOf(snapshot.error, columns));
+    nativeDetailRows(snapshot, columns) +
+    (snapshot.note === '' ? 0 : nativeTextRows(snapshot.note, columns)) +
+    (snapshot.message === '' ? 0 : nativeTextRows(snapshot.message, columns)) +
+    (snapshot.error === '' ? 0 : nativeTextRows(snapshot.error, columns));
   const back = snapshot.escape === 'back';
   // Reserve the longer legend for every page of a guarded list. Unlocking or moving
   // off the guarded row must not change the number of options a page key walks.
   const guarded = snapshot.options.some((option) => option.guarded === true);
-  let whole = aboveRows + rowsOf(selectLegend(back, false, guarded), columns);
-  for (let index = 0; index < total; index += 1)
-    whole += selectRowLines(snapshot, index, columns).length;
-  if (whole <= available) return undefined;
-  const room = available - aboveRows - rowsOf(selectLegend(back, true, guarded), columns);
+  const budget =
+    available - aboveRows - nativeTextRows(selectLegend(back, false, guarded), columns);
+  if (selectOptionsHeight(snapshot, columns, budget) <= budget) return undefined;
+  const room = available - aboveRows - nativeTextRows(selectLegend(back, true, guarded), columns);
   if (room < 1) return undefined;
   const selected = Math.max(0, Math.min(snapshot.selected, total - 1));
   const { start, end } = windowBody(total, selected, room);

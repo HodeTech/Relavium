@@ -32,6 +32,7 @@ import {
 import {
   ConfigRevisionChangedError,
   ConfigWriteRefusedError,
+  ConfigSymlinkError,
   ConfigWriteSizeError,
   RepositoryConfigTargetError,
   type PreparedOperatorSetting,
@@ -256,8 +257,9 @@ function saveError(cause: unknown, phase: 'prepare' | 'publish' = 'prepare'): st
   if (cause instanceof ConfigRecoveryError) return cause.message;
   if (cause instanceof ConfigRevisionChangedError)
     return 'File changed. Review the current value and retry.';
-  if (cause instanceof ConfigWriteRefusedError)
+  if (cause instanceof ConfigSymlinkError)
     return 'The selected config is a symbolic link. Choose a regular config file.';
+  if (cause instanceof ConfigWriteRefusedError) return 'Check the selected config and reload.';
   if (cause instanceof ConfigWriteSizeError)
     return 'Could not save. The resulting config exceeds the 256 KiB file size limit.';
   if (cause instanceof RepositoryConfigTargetError) return cause.message;

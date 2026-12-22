@@ -61,6 +61,7 @@ describe('CliError', () => {
     'cli_internal',
     'output_unavailable',
     'storage_unavailable',
+    'mcp_consent_unavailable',
     'config_write_refused',
   ] as const)(
     'retains the fixed %s diagnostic even if the native Error message is mutated',

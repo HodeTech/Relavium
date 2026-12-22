@@ -5,6 +5,7 @@ import type { LoadedConfig } from '../config/load.js';
 import { applyInvocationDefault } from '../config/invocation-default.js';
 import { ConfigError } from '../config/errors.js';
 import {
+  ConfigSymlinkError,
   ConfigWriteRefusedError,
   prepareGlobalPreferences,
   type PreparedConfigWrite,
@@ -171,7 +172,7 @@ export async function runStandaloneProviderSetup(deps: {
                   throw cause;
                 const refused = cause instanceof ConfigWriteRefusedError;
                 flow.note(
-                  refused
+                  cause instanceof ConfigSymlinkError
                     ? 'Config is a symbolic link. Edit it manually or replace it with a regular file.'
                     : 'Provider source is ready, but the default could not be saved.',
                 );

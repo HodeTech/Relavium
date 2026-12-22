@@ -1011,8 +1011,7 @@ export function createProviderResolver(
     discoveryBases,
   );
   const endpointCurrent = (id: BuiltInProviderId): boolean => {
-    if ((id !== 'openai' && id !== 'deepseek') || options.providerStore?.get === undefined)
-      return true;
+    if (options.providerStore?.get === undefined) return true;
     // A registration can be edited in place. Bind custody to the destination
     // captured at adapter construction, including its API path.
     const original = configuredRows.get(id);
@@ -1334,7 +1333,7 @@ type StoredProviderRow = ReturnType<ProviderStore['list']>[number];
  * Rebind a provider's adapter to a validated CUSTOM-endpoint adapter when its stored row carries a `base_url` that
  * differs from the known default (2.5.G S9, ADR-0065 §3–4). Only **OpenAI-compatible** (`openai`/`deepseek`) is
  * supported this round; `provider add` refuses a custom `base_url` on `anthropic`/`gemini`, so a stored one on them
- * shouldn't exist — skipped defensively. The custom endpoint's egress rides the host's **SSRF-validated fetch**
+ * refuses dispatch and discovery until repaired. The custom endpoint's egress rides the host's **SSRF-validated fetch**
  * (`connectValidated`), and the adapter's construction-time `assertHttpsBaseUrl` (HTTPS + private-range + no-creds)
  * gate re-validates the URL. A `base_url` that fails that gate makes the provider **refuse every call** (`CR-80`)
  * rather than crashing resolver creation for EVERY command — the fail-fast refusal is at `provider add`; this is
@@ -1378,8 +1377,9 @@ function applyCustomEndpointForRow(
   if (id === undefined) return; // this lane only owns legacy built-in connections
   const baseURL = row.baseUrl;
   if (baseURL === KNOWN_PROVIDERS[id].baseUrl) return; // the default endpoint — keep the default adapter
-  if (id !== 'openai' && id !== 'deepseek') return; // custom base_url is openai-compatible only this round (§3)
   try {
+    if (id !== 'openai' && id !== 'deepseek')
+      throw new InvalidBaseUrlError('', 'This provider does not support a custom endpoint');
     const fetch = getValidatedFetch();
     adapters[id] = createCustomOpenAiProvider({
       providerId: id,
@@ -1446,10 +1446,11 @@ function refusingProvider(
   replaced: LlmProvider,
   cause: InvalidBaseUrlError,
 ): LlmProvider {
+  const override = id === 'openai' || id === 'deepseek' ? ' --base-url <url>' : '';
   const refusal = (): InvalidBaseUrlError =>
     new InvalidBaseUrlError(
       cause.url,
-      `${cause.reason} — refusing provider '${id}' rather than falling back to the official endpoint; fix or remove the stored base URL with \`relavium provider add ${id} --base-url <url>\``,
+      `${cause.reason}. Refusing provider '${id}'. No request was sent to the official endpoint. Repair the saved address with \`relavium provider add ${id}${override}\``,
     );
   return {
     id,

@@ -686,6 +686,14 @@ describe('keepEnds', () => {
 });
 
 describe('keepStart', () => {
+  it('never turns the plain cut mark into punctuation', () => {
+    withGlyphForm(true, () => {
+      expect(keepStart('long', 1)).toBe('');
+      expect(keepStart('long', 2)).toBe('');
+      expect(keepStart('long', 3)).toBe('...');
+    });
+  });
+
   it('keeps the start behind a …', () => {
     expect(keepStart('anthropic', 6)).toBe('anthr…');
     expect(keepStart('anthropic', 2)).toBe('a…');

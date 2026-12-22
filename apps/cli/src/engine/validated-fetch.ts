@@ -10,6 +10,7 @@ import {
   type LocalEndpoint,
 } from '@relavium/db';
 
+import { incident } from '../diagnostics/source.js';
 import { EgressWorkScope, egressWorkEntryFailure } from './egress-work.js';
 
 /**
@@ -106,7 +107,9 @@ export function createValidatedFetch(
         if (policy !== undefined) {
           const release = await policy.acquire(signal);
           // The permit follows actual DNS, socket and response-reader work through disposal.
-          void admitted.done.then(release);
+          void admitted.done
+            .then(release)
+            .catch(() => incident('cleanup_failed', { stage: 'cleanup' }));
           assertNotCancelled(signal);
         }
         await policy?.beforeResolve(signal);

@@ -275,7 +275,9 @@ choose takes precedence. [ADR-0243](../../decisions/0243-keep-chat-names-separat
   the draft stays available for another review.
 - Paste the name into the filter to find it again. Search treats `%`,
   `_` and backslash literally. When a row leaves the results the filter
-  stays. Use the arrows to select again.
+  stays. Use the arrows to select again. A page can check up to 5,000 candidate
+  titles and probe once for more. If that cannot produce a reliable page,
+  narrow the filter. The CLI withholds partial results.
 
 With [automatic chat titles](settings.md#automatic-chat-titles) enabled
 when you start a new chat, the CLI can send up to 2 KiB of the first
@@ -1637,7 +1639,10 @@ are not activated by this increment. See [artifact custody and qualified admissi
 Generated drafts allow inline, manually launched text workflows, ordinary data
 inputs and the read-only project tools named in the ADR. They refuse effectful
 grants, external references, credentials, indirect template filters and output
-files. The review summarizes the project destination, model routes, tools and advisory count.
+files. Every template site in a generated draft, including a system prompt,
+admits only direct input and node references without filters. The same check
+applies when reviewing a saved generated artifact.
+The review summarizes the project destination, model routes, tools and advisory count.
 Choose **Inspect details** for the full path, model routes, tools and validation advisories.
 A destination that cannot fit faithfully in the summary offers **Review destination to save**;
 complete the full detail review before Save is offered. Inspect the paginated YAML. Lines changed by the safety renderer use reversible Unicode code-point notation; the saved content is the exact canonical YAML without display transformations. Saving always

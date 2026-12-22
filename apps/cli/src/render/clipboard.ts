@@ -144,10 +144,12 @@ export async function copyToClipboard(
 ): Promise<ClipboardOutcome> {
   if (text.length === 0) return { kind: 'empty' };
 
-  const base64 = Buffer.from(text, 'utf8').toString('base64');
-  if (base64.length > OSC52_MAX_BASE64_LENGTH) {
-    return { kind: 'too-large', base64Length: base64.length, limit: OSC52_MAX_BASE64_LENGTH };
+  // Account for UTF-8 and padding exactly without allocating an oversized payload.
+  const base64Length = Math.ceil(Buffer.byteLength(text, 'utf8') / 3) * 4;
+  if (base64Length > OSC52_MAX_BASE64_LENGTH) {
+    return { kind: 'too-large', base64Length, limit: OSC52_MAX_BASE64_LENGTH };
   }
+  const base64 = Buffer.from(text, 'utf8').toString('base64');
 
   await deps.writeControl(encodeOsc52(base64, detectMultiplexer(deps.env)));
   return { kind: 'written', characters: text.length };

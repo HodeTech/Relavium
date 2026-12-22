@@ -44,6 +44,7 @@ function fakeSpawn(script: readonly ScriptedCall[]): {
   const spawnImpl: OsSpawnFn = (executable, args, options) => {
     const scripted = script[index] ?? {};
     index += 1;
+    expect(options.stdio).toEqual(['ignore', 'pipe', 'ignore']);
     calls.push({ executable, args, env: options.env });
     if (scripted.throwOnSpawn === true) throw new Error('ENOENT');
     const child = new EventEmitter() as EventEmitter & OsSpawnLike;
@@ -95,6 +96,7 @@ function controllableSpawn(): {
     subscribeExit: () => () => undefined,
   });
   const spawnImpl: OsSpawnFn = (executable, args, options) => {
+    expect(options.stdio).toEqual(['ignore', 'pipe', 'ignore']);
     calls.push({ executable, args, env: options.env });
     const child = new EventEmitter() as EventEmitter & OsSpawnLike;
     const stdout = new EventEmitter();
@@ -237,7 +239,30 @@ describe('createNodeOsCapability — notify', () => {
     expect((err as OsCapabilityError).message).toBe('the os command could not be started');
   });
 
-  it('merges the notify env OVERLAY over the ambient env (so DISPLAY/DBUS survive)', async () => {
+  it('limits both OS helpers to desktop access and explicit notification fields', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'private');
+    vi.stubEnv('UNRELATED_CREDENTIAL', 'private');
+    vi.stubEnv('DISPLAY', ':17');
+    vi.stubEnv('DBUS_SESSION_BUS_ADDRESS', 'unix:desktop');
+    try {
+      const { spawnImpl, calls } = fakeSpawn([{ code: 0 }, { code: 0, stdout: 'copied' }]);
+      const os = createNodeOsCapability({ platform: 'darwin', spawnImpl });
+      await os.notify({ title: 't', body: 'b' });
+      await os.readClipboard();
+      expect(calls).toHaveLength(2);
+      for (const call of calls) {
+        expect(call.env['DISPLAY']).toBe(':17');
+        expect(call.env['DBUS_SESSION_BUS_ADDRESS']).toBe('unix:desktop');
+        expect(call.env).not.toHaveProperty('OPENAI_API_KEY');
+        expect(call.env).not.toHaveProperty('UNRELATED_CREDENTIAL');
+      }
+      expect(calls[1]?.env).not.toHaveProperty('RELAVIUM_NOTIFY_TITLE');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('merges the notify overlay with the platform search path', async () => {
     const { spawnImpl, calls } = fakeSpawn([{ code: 0 }]);
     const os = createNodeOsCapability({ platform: 'darwin', spawnImpl });
     await os.notify({ title: 't', body: 'b' });

@@ -433,3 +433,39 @@ describe('reviewed provider HTTP transport', () => {
     }
   });
 });
+
+it.each([undefined, 8 * 1024 * 1024])(
+  'respects the explicit Responses wire ceiling %s',
+  async (maxBytes) => {
+    const size = 8 * 1024 * 1024 + 1;
+    const deps = fakeTransport({
+      response: {
+        status: 200,
+        location: undefined,
+        headers: { 'content-type': 'text/event-stream' },
+        body: {
+          async *[Symbol.asyncIterator]() {
+            yield await Promise.resolve(new Uint8Array(size));
+          },
+        },
+        dispose: vi.fn(),
+      },
+    });
+    const send = createProviderRouteTransport(
+      {
+        route: coordinates(),
+        operations: [{ method: 'POST', path: '/responses' }],
+        assertCurrent: () => undefined,
+        readCredential: () => Promise.resolve('fixture-key'),
+        ...(maxBytes === undefined ? {} : { limits: { maxBytes } }),
+      },
+      deps,
+    );
+    const response = await send('https://relay.example.com/v1/responses', {
+      method: 'POST',
+      body: '{}',
+    });
+    if (maxBytes === undefined) expect((await response.arrayBuffer()).byteLength).toBe(size);
+    else await expect(response.arrayBuffer()).rejects.toThrow(/configured limit/u);
+  },
+);

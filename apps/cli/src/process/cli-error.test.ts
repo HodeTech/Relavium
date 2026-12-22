@@ -21,6 +21,7 @@ describe('closed CLI diagnostic authority', () => {
     'cli_internal',
     'output_unavailable',
     'storage_unavailable',
+    'mcp_consent_unavailable',
     'config_write_refused',
   ];
 
@@ -36,6 +37,7 @@ describe('closed CLI diagnostic authority', () => {
     ['not_implemented', 'invocation'],
     ['run_owned_elsewhere', 'ownership'],
     ['internal', 'operational'],
+    ['mcp_consent_unavailable', 'infrastructure'],
     ['cli_internal', 'infrastructure'],
     ['output_unavailable', 'output'],
     ['storage_unavailable', 'storage'],
@@ -53,6 +55,7 @@ describe('closed CLI diagnostic authority', () => {
     ['not_implemented', 2],
     ['run_owned_elsewhere', 6],
     ['internal', 1],
+    ['mcp_consent_unavailable', 9],
     ['cli_internal', 9],
     ['output_unavailable', 9],
     ['storage_unavailable', 1],
@@ -92,6 +95,7 @@ describe('closed CLI diagnostic authority', () => {
     'cli_internal',
     'output_unavailable',
     'storage_unavailable',
+    'mcp_consent_unavailable',
     'config_write_refused',
   ] satisfies readonly CliErrorCode[])(
     'fixes the %s message independently of arbitrary constructor text',

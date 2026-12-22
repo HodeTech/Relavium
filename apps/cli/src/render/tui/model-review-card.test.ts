@@ -135,6 +135,11 @@ it('searches a large local roster and keeps immutable indices across page jumps 
   key('/');
   key('', { escape: true });
   expect(card.models?.search).toBe('');
+  key('/');
+  key('x'.repeat(119) + '𐐷y');
+  expect(card.models?.search).toBe('x'.repeat(119) + '𐐷');
+  key('', { backspace: true });
+  expect(card.models?.search).toBe('x'.repeat(119));
   expect(card.models?.selected).toEqual([10, 11999]);
 });
 

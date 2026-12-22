@@ -85,7 +85,11 @@ it.each(cases)(
     expect(start).not.toHaveBeenCalled();
     expect(f.registry.activeOwners).toBe(0);
     if (scenario === 'missing') {
-      expect(toUserFacing(failed?.cause)).toMatchObject({ code: 'cli_internal', exitCode: 9 });
+      expect(toUserFacing(failed?.cause)).toMatchObject({
+        code: 'mcp_consent_unavailable',
+        exitCode: 9,
+      });
+      expect(toUserFacing(failed?.cause).message).toContain('Retry in an interactive session');
       expect(toUserFacing(failed?.cause).message).not.toContain('private-server-id');
     }
   },

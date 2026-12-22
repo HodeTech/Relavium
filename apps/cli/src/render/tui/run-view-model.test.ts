@@ -398,6 +398,22 @@ describe('reduceRunEvent', () => {
     },
   );
 
+  it('bounds a wide tool summary in display columns', () => {
+    const s = reduceAll([
+      {
+        type: 'agent:tool_result',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 1,
+        nodeId: 'a',
+        toolId: 'read_file',
+        success: true,
+        outputSummary: '界'.repeat(60),
+      },
+    ]);
+    expect(s.toolLines).toEqual(['✓ completed read_file: ' + '界'.repeat(39) + '…']);
+  });
+
   it('renders a tool_result line with a success marker and a clipped summary', () => {
     const s = reduceAll([
       {

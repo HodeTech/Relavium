@@ -1173,7 +1173,12 @@ describe('the consent gate is REQUIRED, not optional (ADR-0084 §1)', () => {
           return Promise.resolve(fakeClient());
         },
       }),
-    ).rejects.toMatchObject({ code: 'cli_internal', exitCode: 9 });
+    ).rejects.toMatchObject({
+      code: 'mcp_consent_unavailable',
+      exitCode: 9,
+      message:
+        'Local MCP startup needs approval. No program started. Retry in an interactive session or remove the local server declaration.',
+    });
     expect(started).toBe(0);
   });
 
@@ -1266,7 +1271,12 @@ describe('connectWorkflowMcp (run path)', () => {
           return fakeStart(new Map())();
         },
       }),
-    ).rejects.toMatchObject({ code: 'cli_internal', exitCode: 9 });
+    ).rejects.toMatchObject({
+      code: 'mcp_consent_unavailable',
+      exitCode: 9,
+      message:
+        'Local MCP startup needs approval. No program started. Retry in an interactive session or remove the local server declaration.',
+    });
     expect(started).toBe(0);
   });
 

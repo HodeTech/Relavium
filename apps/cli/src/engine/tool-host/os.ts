@@ -1,3 +1,4 @@
+import { minimalBaseEnv } from '../../process/minimal-base-env.js';
 import { spawn } from 'node:child_process';
 
 import type { NotifyInput, OsCapability } from '@relavium/core';
@@ -95,7 +96,12 @@ export interface OsSpawnLike {
 export type OsSpawnFn = (
   executable: string,
   args: readonly string[],
-  options: { readonly shell: false; readonly windowsHide: true; readonly env: NodeJS.ProcessEnv },
+  options: {
+    readonly shell: false;
+    readonly windowsHide: true;
+    readonly stdio: ['ignore', 'pipe', 'ignore'];
+    readonly env: NodeJS.ProcessEnv;
+  },
 ) => OsSpawnLike;
 
 const nodeSpawn: OsSpawnFn = (executable, args, options) => spawn(executable, [...args], options);
@@ -252,7 +258,8 @@ async function spawnCapturing(
       child = spawnImpl(plan.executable, plan.args, {
         shell: false, // SECURITY: no shell — the binary is fixed and model input rides as argv/env data, not code
         windowsHide: true,
-        env: plan.env === undefined ? process.env : { ...process.env, ...plan.env },
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: { ...minimalBaseEnv('desktop'), ...plan.env },
       });
     } catch {
       native.abandon();

@@ -173,6 +173,53 @@ describe('the session activity journal', () => {
     expect(listSessionActivity(client.db, 's1')[0]?.payloadJson).not.toContain(secret);
   });
 
+  it.each(['definition', 'details', 'statuses'] as const)(
+    'retains usage and the initiating failure when reducing an oversized record at the %s stage',
+    (stage) => {
+      const failure = {
+        nodeId: 'failed',
+        status: 'failed',
+        failure: 'initiating',
+        attemptNumber: 3,
+      } as const;
+      const node = {
+        nodeId: 'waiting',
+        status: 'not-started',
+        waitingFor: ['x'.repeat(65_000)],
+      } as const;
+      const summary =
+        stage === 'definition'
+          ? [failure]
+          : [failure, stage === 'details' ? node : { ...node, nodeId: 'y'.repeat(65_000) }];
+      const definition = {
+        agents: [],
+        nodes: [{ id: 'n'.repeat(65_000), type: 'input' }],
+        edgeCount: 0,
+      };
+      recordInlineActivity(client.db, 's1', { ...run, status: 'failed', definition, summary });
+      const restored = loadSessionActivity(client.db, 's1').inline[0];
+      expect(restored).toMatchObject({
+        status: 'failed',
+        costMicrocents: run.costMicrocents,
+        tokens: run.tokens,
+        outputs: run.outputs,
+      });
+      expect(restored?.definition).toBeUndefined();
+      expect(restored?.summary).toEqual(
+        stage === 'details' ? [failure, { nodeId: 'waiting', status: 'not-started' }] : [failure],
+      );
+      const note = {
+        definition: 'Workflow definition omitted',
+        details: 'some node details omitted',
+        statuses: 'Showing 1 of 2 nodes',
+      };
+      expect(restored?.historyNote).toContain(note[stage]);
+      expect(listSessionActivity(client.db, 's1')[0]?.payloadJson.length).toBeLessThanOrEqual(
+        64_000,
+      );
+    },
+  );
+
   it('drops an oversized inline output with an explicit history note', () => {
     const huge: InlineWorkflowSnapshot = {
       ...run,

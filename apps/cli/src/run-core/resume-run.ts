@@ -1,3 +1,4 @@
+import { tryReconcile } from '../history/reconcile-warning.js';
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { setImmediate as yieldImmediate } from 'node:timers/promises';
@@ -501,7 +502,10 @@ export async function resumeRun(
   // `relavium` start", and it is the one a user reaches for after seeing the `durabilityUncertain` exit code
   // on a gated run. The run this command resumes is parked at its gate, so `reconcile()` leaves it alone.
   lifetime.checkpoint();
-  await engine.reconcile().catch(() => undefined);
+  await tryReconcile(
+    () => engine.reconcile(),
+    lifetime.notification((text: string) => deps.io.writeErr('warning: ' + text + '\n')),
+  );
   lifetime.checkpoint();
   // THE COMMIT POINT (H1): the last checkpoint is behind us and the engine is next, so nothing may stop the leg between the two.
   ports.commit?.();

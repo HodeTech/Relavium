@@ -395,7 +395,7 @@ describe('the hosted run’s row, the exit guard and a notice on the landing', (
       expect(rows[gap + 7]?.trim().startsWith('> e.g. summarize'), 'the prompt has not moved').toBe(
         true,
       );
-      expect(rows[gap + 10]).toMatch(/^ {6}~ run-0001 {2}\| {2}running/u);
+      expect(rows[gap + 10]).toMatch(/^ {6}~ run-0001 \| running/u);
       expect(rows[gap + 11]?.trim(), 'the blank row under it').toBe('');
       expect(rows[gap + 12]).toContain('[Ctrl+C] exit (twice)');
       expect(used(rows)).toBe(gap + 13);

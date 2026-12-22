@@ -202,14 +202,13 @@ function clip(
   text: string,
   maxChars: number,
 ): { readonly text: string; readonly chars: number; readonly truncated: boolean } {
-  const points = Array.from(text);
-  let end = Math.min(points.length, Math.max(maxChars, 0));
+  let end = 0;
+  let chars = 0;
   let newlines = 0;
-  for (let index = 0; index < end; index += 1) {
-    if (points[index] === '\n' && ++newlines === MAX_VALUE_LINES) {
-      end = index;
-      break;
-    }
+  for (const point of text) {
+    if (chars >= maxChars || (point === '\n' && ++newlines === MAX_VALUE_LINES)) break;
+    end += point.length;
+    chars++;
   }
-  return { text: points.slice(0, end).join(''), chars: end, truncated: end < points.length };
+  return { text: text.slice(0, end), chars, truncated: end < text.length };
 }

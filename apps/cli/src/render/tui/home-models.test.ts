@@ -11,7 +11,7 @@ import type { ModelCatalogEntry } from '@relavium/llm';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ReseatTarget } from '../../commands/chat.js';
-import { ConfigWriteRefusedError } from '../../config/write.js';
+import { ConfigSymlinkError } from '../../config/write.js';
 import type { HomeSnapshot, HomeStore } from '../../home/home-store.js';
 import { CliError } from '../../process/errors.js';
 import {
@@ -207,7 +207,7 @@ describe('the Home’s writer of the default of new chats (the popup hands off t
   it('a refused or failed write is said by kind, an unexpected fault is the owner’s first, and the Home takes input again', async () => {
     const failure = vi.fn();
     for (const [cause, reason] of [
-      [new ConfigWriteRefusedError(), 'symlink'],
+      [new ConfigSymlinkError(), 'symlink'],
       [new CliError('invalid_invocation', 'Default model change cancelled.'), 'cancelled'],
       [new Error('disk full'), 'failed'],
     ] as const) {

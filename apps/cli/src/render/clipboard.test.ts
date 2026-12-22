@@ -131,6 +131,16 @@ describe('copyToClipboard', () => {
     expect(writes).toEqual([]); // a half-copied selection is worse than a refusal
   });
 
+  it('counts UTF-8 bytes and padding for an over-limit selection', async () => {
+    const { deps, writes } = harness();
+    const text = '😀'.repeat(20_000);
+    expect(await copyToClipboard(deps, text)).toMatchObject({
+      kind: 'too-large',
+      base64Length: b64(text).length,
+    });
+    expect(writes).toEqual([]);
+  });
+
   it('the bound is INCLUSIVE, exercised on BOTH sides of it', async () => {
     // base64 length is always 4·ceil(n/3), so no payload lands exactly on 74 994: 56 244 chars encode to 74 992
     // (fits) and one more char pushes it to 74 996 (refused). Testing a rounder number would miss the boundary.

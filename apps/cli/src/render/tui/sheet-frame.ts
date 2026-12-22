@@ -148,7 +148,8 @@ export function wrappedLines(text: string, width: number, max: number): readonly
  * `width`, and drawn strong; the dashes are dim.
  */
 export function titleRule(title: string, width: number): SheetLine {
-  const shown = clipLine(title, Math.max(1, width - 5));
+  if (width < 6) return { kind: 'rule', text: thinRuleText(width) };
+  const shown = clipLine(title, width - 5);
   const rule = glyph('thinRule');
   const lead = `${rule} ${shown} `;
   const text = `${lead}${rule.repeat(Math.max(2, width - displayWidth(lead)))}`;
@@ -251,10 +252,16 @@ export function sheetRule(label: string, clock: string, width: number): SheetLin
   const tail = ` ${heavy}${heavy}`;
   // `━━ ` + label + ` ` + at least two rule glyphs + ` ` + the reserved clock + ` ━━`
   const room = width - displayWidth(lead) - 1 - 2 - 1 - WAIT_CLOCK_COLUMNS - displayWidth(tail);
-  const shown = clipLine(label, Math.max(1, room));
+  // Below the supported terminal floor, keep the label in place of the
+  // reserved clock. If even the label frame cannot fit, draw only the rule.
+  if (width < 9) return { kind: 'rule', text: heavy.repeat(Math.max(0, width)) };
+  const shown = clipLine(label, room < 1 ? width - 8 : room);
   const head = `${lead}${shown} `;
   // With no clock the rule runs on unbroken to its end.
-  const end = clock === '' ? `${heavy}${heavy}` : ` ${clipLine(clock, WAIT_CLOCK_COLUMNS)}${tail}`;
+  const end =
+    clock === '' || room < 1
+      ? `${heavy}${heavy}`
+      : ` ${clipLine(clock, WAIT_CLOCK_COLUMNS)}${tail}`;
   const between = Math.max(2, width - displayWidth(head) - displayWidth(end));
   return {
     kind: 'rule',

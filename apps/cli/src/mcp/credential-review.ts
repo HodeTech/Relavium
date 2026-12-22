@@ -18,7 +18,12 @@ import {
 } from './network-custody.js';
 import { findMcpSelection, type McpRegistrationSelection } from './registration-review.js';
 import { stdioCredentialNames, type McpRegistrationContext } from './registrations.js';
-import { inspectStdioSecret, writeStdioSecret } from './stdio-custody.js';
+import {
+  inspectStdioSecret,
+  writeStdioSecret,
+  stdioSecretTooLong,
+  MAX_STDIO_SECRET_BYTES,
+} from './stdio-custody.js';
 
 export function prepareMcpCredentialReview(
   context: McpRegistrationContext,
@@ -98,7 +103,12 @@ export function prepareMcpCredentialReview(
           admit();
           const provided = await flow.password({
             message: 'MCP credential',
-            validate: (value) => (value.trim().length === 0 ? 'Enter the credential.' : undefined),
+            validate: (value) => {
+              if (value.trim().length === 0) return 'Enter the credential.';
+              if (target === undefined && stdioSecretTooLong(value.trim()))
+                return `Use a credential of at most ${MAX_STDIO_SECRET_BYTES} bytes.`;
+              return undefined;
+            },
           });
           if (typeof provided !== 'string' || input.aborted) return 'cancelled';
           secret = provided.trim();

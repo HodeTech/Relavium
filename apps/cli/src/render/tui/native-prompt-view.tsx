@@ -42,9 +42,9 @@ import { PromptEditor } from './prompt-view.js';
 import { PROMPT_WINDOW_MIN_ROWS } from './prompt-window.js';
 import { clipLine, inkRows } from './sheet-frame.js';
 import { SelectableText, selectionMarker } from './selectable-text.js';
-import { hardWrap } from './question-card.js';
 import {
   SELECT_MARKER_INDENT,
+  detailRowLines,
   selectLayout,
   selectRowLines,
   selectRowText,
@@ -113,7 +113,7 @@ function DetailRows({
   return (
     <>
       {details.flatMap((line, index) =>
-        hardWrap(line, Math.max(1, cols - gutter(plain).length - 2)).map((row, part) => (
+        detailRowLines(line, cols).map((row, part) => (
           <Text key={`${String(index)}:${String(part)}`} wrap="truncate-end">
             {gutter(plain)}
             {row}

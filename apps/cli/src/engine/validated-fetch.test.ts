@@ -296,3 +296,21 @@ describe('createValidatedFetch', () => {
     expect(captured?.headers?.['authorization']).toBe('Bearer sk-x'); // the key header still rides through
   });
 });
+
+it('observes a late permit release failure without replacing the response', async () => {
+  const release = vi.fn(() => {
+    throw new Error('fixture cleanup failure');
+  });
+  const send = createValidatedFetch(fakeDeps({ ips: ['93.184.216.34'] }), {
+    acquire: () => release,
+    admitTarget: () => undefined,
+    beforeResolve: () => undefined,
+    deadlineMs: 3000,
+    idleMs: 1000,
+    maxBytes: 1024,
+    maxRequestBytes: 1024,
+    headersForConnection: (request) => Promise.resolve(request.headers ?? {}),
+  });
+  expect(await (await send('https://example.com/')).text()).toBe('{"ok":true}');
+  await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
+});

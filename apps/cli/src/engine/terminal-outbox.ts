@@ -60,7 +60,8 @@ const TOMBSTONE_KEY = '__relaviumOutboxRemoved';
 /** The runId a tombstone line resolves, or `undefined` when the line is not a tombstone. */
 function tombstoneRunId(raw: unknown): string | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined;
-  const value = (raw as Record<string, unknown>)[TOMBSTONE_KEY];
+  if (!(TOMBSTONE_KEY in raw)) return undefined;
+  const value = raw[TOMBSTONE_KEY];
   return typeof value === 'string' ? value : undefined;
 }
 

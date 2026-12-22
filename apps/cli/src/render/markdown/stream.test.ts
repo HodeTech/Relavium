@@ -870,3 +870,15 @@ describe('incremental markdown stream', () => {
     expect(rows(stream)).toEqual(['next']);
   });
 });
+
+it.each(['a\n\n', '## title\n\n', '\n', 'a\n\n\n', '~~~\nx\n~~~\n', '---\n', '> x\n\n'])(
+  'preserves implicit final rows in live, frozen and finished layouts for %j',
+  (source) => {
+    const stream = oneByteAtATime(source);
+    for (const columns of [3, 11, 80]) {
+      const expected = layoutMarkdown(parseMarkdown(source), columns);
+      for (const max of [1, 2, 5]) expect(stream.tail(columns, max)).toEqual(expected.slice(-max));
+      expect(layoutMarkdown(stream.snapshot(), columns)).toEqual(expected);
+    }
+  },
+);

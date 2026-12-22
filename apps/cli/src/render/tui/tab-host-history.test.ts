@@ -964,6 +964,18 @@ describe('the pin state of a run belongs to the detail and the pin store, not to
   const message = (r: ReturnType<typeof rig>): string | undefined =>
     r.state.history?.detail?.message;
 
+  it('withholds a malformed stored timestamp in run detail', () => {
+    const r = rig({ total: 2 });
+    r.state = enterHistoryAtDetail(freshTabMemory('history'), r.context(), FOREIGN);
+    const detail = detailRead();
+    const header = { ...detail.model.header, startedAt: 'PRIVATE\n\x1b[31m' };
+    r.state = withHistoryLoad(r.state, FOREIGN, {
+      kind: 'ready',
+      detail: { ...detail, model: { ...detail.model, header } },
+    });
+    expect(r.text()).toContain('Started not recorded');
+    expect(r.text()).not.toContain('PRIVATE');
+  });
   it('says when the run started as a date, a 24-hour clock time and its zone, not as the stored millisecond timestamp (ADR-0145 §8)', () => {
     const r = foreignDetail({});
     expect(r.text()).toContain('Started 2026-11-23 10:00 UTC  ·  took');

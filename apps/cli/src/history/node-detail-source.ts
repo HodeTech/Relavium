@@ -3,7 +3,7 @@ import type { RunHistoryReader } from '@relavium/db';
 import { buildNodeDetailModel, type NodeDetailModel } from './node-detail-model.js';
 import { readPerRunOrDegrade } from './per-run-read.js';
 import { collapseAttemptRows, isFinishedRun, lastAttemptRow } from './run-detail-model.js';
-import { pageRunEvents, type PagedEvents } from './run-detail-source.js';
+import { pageRunEvents, RUN_DETAIL_MAX_STEPS, type PagedEvents } from './run-detail-source.js';
 import { readSnapshotNodes, type SnapshotNode } from './snapshot-nodes.js';
 
 /**
@@ -14,7 +14,7 @@ import { readSnapshotNodes, type SnapshotNode } from './snapshot-nodes.js';
  * - **The output and the error come through the store's size gate.** `loadStepDetail` returns a document only when it is at most 1 MiB (in SQL);
  *   an over-bound one arrives as `null` text with its byte length, and the model says the length and shows no text. Nothing here parses a
  *   document: the model's masking and caps are the only way an output or an error reaches a page.
- * - **Which attempt.** The node's LAST attempt unless the caller names one (the page's `n` names the first that failed). An attempt number the
+ * - **Which attempt.** The node's last visible attempt unless the caller names one (the page's `n` names the first that failed). An attempt number the
  *   node has no row for is `unavailable`, never another attempt in its place.
  * - **The place and the type are the workflow's.** The frozen snapshot, when it can be read, says how many nodes the workflow has, which one this
  *   is, and the type the workflow authored; with no snapshot the page shows neither and says nothing about the workflow.
@@ -60,6 +60,8 @@ export interface NodeDetailRead {
   readonly attemptNumbers: readonly number[];
   /** `false` when the run's log is longer than the pages read: the figures cover the first part of it. */
   readonly eventsComplete: boolean;
+  /** A full-sized step page can omit attempts, including newer attempts of the inspected node. */
+  readonly stepsComplete: boolean;
 }
 
 /** What one open of a node's page came to. */
@@ -71,6 +73,7 @@ export type NodeDetailLoad =
       readonly position?: NodePosition;
       readonly authoredType?: string;
     }
+  | { readonly kind: 'steps-incomplete' }
   | { readonly kind: 'unavailable' };
 
 export interface NodeDetailLoaderDeps {
@@ -122,13 +125,16 @@ export function readNodeDetail(
   const { runId, nodeId } = request;
   const run = reader.loadRunSummariesByIds([runId]).get(runId);
   if (run === undefined) return { kind: 'unavailable' };
-  const rows = reader.listStepSummaries(runId).filter((row) => row.nodeId === nodeId);
+  const steps = reader.listStepSummaries(runId);
+  const stepsComplete = steps.length < RUN_DETAIL_MAX_STEPS;
+  const rows = steps.filter((row) => row.nodeId === nodeId);
   const { node, position } = placeIn(snapshotOf(deps, runId), nodeId);
   const place = {
     ...(position === undefined ? {} : { position }),
     ...(node === undefined ? {} : { authoredType: node.type }),
   };
-  if (rows.length === 0) return { kind: 'no-attempts', ...place };
+  if (rows.length === 0)
+    return stepsComplete ? { kind: 'no-attempts', ...place } : { kind: 'steps-incomplete' };
 
   const attempts = collapseAttemptRows(rows).sort((a, b) => a.attemptNumber - b.attemptNumber);
   const inspected = request.attemptNumber ?? lastAttemptRow(attempts)?.attemptNumber;
@@ -165,6 +171,7 @@ export function readNodeDetail(
       ...place,
       attemptNumbers: attempts.map((row) => row.attemptNumber),
       eventsComplete: log.complete,
+      stepsComplete,
     },
   };
 }

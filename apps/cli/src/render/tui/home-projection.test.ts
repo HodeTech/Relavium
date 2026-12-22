@@ -254,18 +254,14 @@ const ENDED_LAST: RunHostSnapshot = {
 
 describe('the run row of the strip (ADR-0139 §3)', () => {
   it('shows the active run’s id and its state as a word, behind a glyph, in one line', () => {
-    expect(hostedRunLabel(running(false))).toBe(
-      `◐ ${shortId(RUN_ID)}  ·  running  ·  Enter show it`,
-    );
-    expect(hostedRunLabel(running(true))).toBe(
-      `■ ${shortId(RUN_ID)}  ·  cancelling  ·  Enter show it`,
-    );
+    expect(hostedRunLabel(running(false))).toBe(`◐ ${shortId(RUN_ID)} · running · Enter show it`);
+    expect(hostedRunLabel(running(true))).toBe(`■ ${shortId(RUN_ID)} · cancelling · Enter show it`);
     expect(hostedRunLabel(running(false))).not.toContain('\n');
   });
 
   it('says it is starting while the engine has not named the run yet', () => {
     expect(hostedRunLabel({ launching: true, active: undefined, last: undefined })).toBe(
-      '◌ run  ·  starting',
+      '◌ run · starting',
     );
     expect(
       hostedRunLabel({
@@ -273,7 +269,7 @@ describe('the run row of the strip (ADR-0139 §3)', () => {
         active: { leg: 'start', runId: undefined, cancelling: false },
         last: undefined,
       }),
-    ).toBe('◌ run  ·  starting');
+    ).toBe('◌ run · starting');
   });
 
   it('is nothing at all when no run is active: no host, an idle host, and a host whose last leg ended', () => {

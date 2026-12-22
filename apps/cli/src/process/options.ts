@@ -206,10 +206,10 @@ function assignValueFlag(
       (raw.allowFsRoots ??= []).push(value);
       return undefined;
     case 'cwd':
-      raw.cwd = value;
-      return undefined;
     case 'config':
-      raw.config = value;
+      if (raw[option.binding] !== undefined)
+        return new CliError('invalid_invocation', 'Specify --' + option.binding + ' only once.');
+      raw[option.binding] = value;
       return undefined;
     case 'json':
     case 'color':

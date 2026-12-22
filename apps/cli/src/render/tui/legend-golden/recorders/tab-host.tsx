@@ -464,6 +464,7 @@ function nodeRead(): NodeDetailRead {
     position: { index: 2, of: 4 },
     authoredType: 'agent',
     attemptNumbers: [1],
+    stepsComplete: true,
     eventsComplete: true,
   };
 }

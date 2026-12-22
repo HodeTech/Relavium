@@ -220,6 +220,7 @@ function cutAtWord(text: string, limit: number): string {
     if (closed !== undefined) return closed;
   }
   for (let at = limit - 1; at > 0; at -= 1) {
+    if ((text.codePointAt(at - 1) ?? 0) > 0xffff) continue;
     const closed = closedWithin(text.slice(0, at), limit);
     if (closed !== undefined) return closed;
   }

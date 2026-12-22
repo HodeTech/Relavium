@@ -2,7 +2,11 @@ import { classified, incident, CLI_FAILURE_SITE } from '../diagnostics/source.js
 import { shellDetails, shellTableLine } from '../render/shell-table.js';
 import { interactiveReport } from '../process/terminal-display.js';
 import { select } from '@clack/prompts';
-import { McpServerRegistrationSchema, type McpServerRegistration } from '@relavium/shared';
+import {
+  McpServerRegistrationSchema,
+  urlHasCredentials,
+  type McpServerRegistration,
+} from '@relavium/shared';
 
 import { runSessionPrompt } from '../chat/session-prompt.js';
 import { ConfigError } from '../config/errors.js';
@@ -25,7 +29,11 @@ import {
   readMcpRegistrationInventory,
   readMcpRegistrations,
 } from '../mcp/registrations.js';
-import { McpBearerEndpointError, RemoteMcpWebSocketError } from '../mcp/endpoint.js';
+import {
+  McpNetworkEndpointError,
+  McpBearerEndpointError,
+  RemoteMcpWebSocketError,
+} from '../mcp/endpoint.js';
 import {
   describeMcpRegistrationImpact,
   exactMcpRegistrationReview,
@@ -41,6 +49,35 @@ import { isInteractiveTerminal } from '../process/output-mode.js';
 import { writeRecordLines } from '../render/records.js';
 import type { McpRegistrationAction } from './descriptors.js';
 import type { CommandInput, DispatchContext } from './input.js';
+
+const ENDPOINT_REPAIR = {
+  malformed: 'Use a valid HTTPS URL for a remote MCP server.',
+  credentials: 'Remove credentials from the URL and use a named MCP secret reference.',
+  private:
+    'This address is private. Use a public HTTPS URL or pass --allow-local-endpoint for a trusted local server.',
+  metadata: 'Link-local and cloud metadata addresses are blocked. Choose a different server.',
+  insecure: 'Remote HTTP and SSE servers require an HTTPS URL.',
+} satisfies Record<McpNetworkEndpointError['reason'], string>;
+
+class McpRegistrationInputError extends CliError {
+  constructor(fields: Partial<McpServerRegistration>, invalidUrl: boolean) {
+    const repair = () => {
+      if (!fields.transport) return 'Choose a transport with --transport.';
+      if (fields.transport === 'stdio')
+        return 'Use --command for stdio and remove the network URL and network options.';
+      if (invalidUrl) {
+        if (fields.url && urlHasCredentials(fields.url)) return ENDPOINT_REPAIR.credentials;
+        return fields.transport === 'websocket'
+          ? 'Use a local ws:// or wss:// URL and pass --allow-local-endpoint.'
+          : 'Provide a valid --url. Remote HTTP and SSE servers require HTTPS.';
+      }
+      if (fields.auth !== undefined)
+        return 'For Bearer authentication, use a named secret with a public HTTPS endpoint.';
+      return 'Check the connection fields. Network transports do not use command, arguments or environment variables.';
+    };
+    super('invalid_invocation', repair());
+  }
+}
 
 function connectionCandidate(
   input: CommandInput,
@@ -104,9 +141,9 @@ function connectionCandidate(
   }
   const parsed = McpServerRegistrationSchema.safeParse(fields);
   if (!parsed.success)
-    throw new CliError(
-      'invalid_invocation',
-      'The registration has invalid or incompatible connection fields.',
+    throw new McpRegistrationInputError(
+      fields,
+      parsed.error.issues.some((issue) => issue.path[0] === 'url'),
     );
   return parsed.data;
 }
@@ -487,7 +524,14 @@ export function mcpRegistrationCommand(
           'WebSocket is local only. For a remote server use Streamable HTTP over HTTPS with --transport http.',
         );
       }
-      if (error instanceof McpRegistrationCredentialFieldsError) {
+      if (error instanceof McpNetworkEndpointError) {
+        classified('validation_failed', error);
+        return refuse('invalid_registration', ENDPOINT_REPAIR[error.reason]);
+      }
+      if (
+        error instanceof McpRegistrationCredentialFieldsError ||
+        error instanceof McpRegistrationInputError
+      ) {
         classified('validation_failed', error);
         return refuse('invalid_registration', error.message);
       }

@@ -16,7 +16,8 @@ import { glyphOf, markWithWord, type StatusGlyphRole } from '../render/tui/glyph
  * The `/doctor` health-check core (2.5.C S5) — a staged check of the local setup, surfaced as a notice (chat) or
  * the Home output overlay. PURE + framework-free: every check takes an injected probe and returns a structured
  * {@link DoctorCheck}, so the fast tier is unit-tested with no real keychain / config / FS, and the **`--deep`**
- * tier (provider-key validation + MCP connectivity) injects its async probes so the secret-redaction + the
+ * tier inventories provider keys and checks MCP connectivity. Only the consented popup can validate a key
+ * with a live generation. It injects its async probes so the secret-redaction and the
  * bounded-timeout discipline live in ONE tested place. The report is rendered by {@link formatDoctorReport};
  * every detail string is sanitized + secret-free by construction.
  */

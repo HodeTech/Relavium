@@ -904,12 +904,12 @@ describe('createProviderResolver custom endpoints (2.5.G S9 / ADR-0065 §3–4)'
     const message = err instanceof Error ? err.message : '';
     expect(message).not.toContain('hunter2'); // the password never reaches the message
     expect(message).not.toContain('alice'); // nor the username
-    expect(message).toContain('refusing'); // it says it refused...
-    expect(message).toContain('rather than falling back to the official endpoint'); // ...and what it did NOT do
+    expect(message).toContain('Refusing provider'); // it says it refused...
+    expect(message).toContain('No request was sent to the official endpoint'); // ...and what it did NOT do
     expect(message).toContain('relavium provider add openai --base-url'); // and how to fix the row
   });
 
-  it('SKIPS a custom base_url on anthropic/gemini (openai-compatible only this round) — no crash', () => {
+  it('refuses unsupported stored endpoints on use and keeps them out of discovery', async () => {
     const { fetch } = recordingFetch();
     const resolver = createProviderResolver({}, undefined, {
       providerStore: {
@@ -920,8 +920,21 @@ describe('createProviderResolver custom endpoints (2.5.G S9 / ADR-0065 §3–4)'
       },
       validatedFetch: fetch,
     });
-    expect(resolver.resolveProvider('anthropic')).toBeDefined();
-    expect(resolver.resolveProvider('gemini')).toBeDefined();
+    for (const id of ['anthropic', 'gemini'] as const) {
+      const provider = resolver.resolveProvider(id);
+      expect(provider?.customEndpoint).toBe(true);
+      expect(provider && 'listModels' in provider).toBe(false);
+      expect(resolver.endpointBaseIdentity?.(id)).toBeUndefined();
+      await expect(
+        provider?.generate({ model: 'fixture', messages: [] }, 'fixture'),
+      ).rejects.toThrow(`relavium provider add ${id}`);
+      await expect(
+        provider
+          ?.stream({ model: 'fixture', messages: [] }, 'fixture')
+          [Symbol.asyncIterator]()
+          .next(),
+      ).rejects.toThrow(InvalidBaseUrlError);
+    }
   });
 
   it('leaves a DEFAULT base_url row alone — no custom adapter is built (the resolver builds cleanly)', () => {

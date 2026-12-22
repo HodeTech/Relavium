@@ -208,7 +208,7 @@ export interface ChatStoreSnapshot {
   /** The active chat mode (ADR-0057) — REPL-set (Shift+Tab / `/mode`), shown in the footer. */
   readonly mode: ChatMode;
   /**
-   * The session's active reasoning-effort tier ([ADR-0066](../../../../docs/decisions/0066-normalized-reasoning-effort-control.md))
+   * The session's active reasoning-effort tier ([ADR-0066](../../../../../docs/decisions/0066-normalized-reasoning-effort-control.md))
    * — the effective `session-override → agent` tier, shown in the footer (parity with `mode`) and read by the
    * `/models` effort sub-list + `/effort`. Present only when the bound model is reasoning-capable (a non-reasoning
    * model has no controllable tier), so the footer never shows an inert effort. `undefined` ⇒ no tier / not capable.

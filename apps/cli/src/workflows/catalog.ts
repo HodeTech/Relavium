@@ -1210,7 +1210,7 @@ interface ReferencePreparation {
 }
 function parseReferencedAgent(yaml: string, field: string): AgentDefinition {
   try {
-    return parseAgent(yaml, { source: field, context: 'workflow' });
+    return parseAgent(yaml, { source: field });
   } catch (error) {
     if (error instanceof AgentParseError)
       throw new CliError('invalid_invocation', error.message, { cause: error });

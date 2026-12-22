@@ -91,7 +91,7 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
   text and its envelope. The reviewed host counts every wire byte, including
   repeated text and event headers. A successful Responses event stream has
   a 64 MiB limit. Other reviewed provider replies retain the 8 MiB limit.
-  A smaller approved `max_response_bytes` always wins. The adapter accepts
+  A smaller approved `max_response_bytes` always wins, including an explicit 8 MiB cap on Responses SSE. The adapter accepts
   up to 4,194,304 text code units subject to those independent wire limits.
   A failed
   response may carry final usage for the verified model and response.

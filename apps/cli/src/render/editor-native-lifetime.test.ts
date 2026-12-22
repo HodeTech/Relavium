@@ -10,11 +10,27 @@ import { createNodeSpawnEditor } from './editor.js';
 vi.mock('node:child_process', { spy: true });
 const native = await vi.importActual<typeof import('node:child_process')>('node:child_process');
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.mocked(spawn).mockReset();
   vi.mocked(spawn).mockImplementation(native.spawn);
 });
 
 describe('foreground editor actual native lifetime', () => {
+  it('keeps desktop access while removing unrelated secrets from the real editor process', async () => {
+    vi.stubEnv('DISPLAY', ':22');
+    vi.stubEnv('RELAVIUM_TEST_API_KEY', 'private');
+    vi.stubEnv('OPENAI_API_KEY', 'private');
+    vi.stubEnv('SOME_OTHER_TOKEN', 'private');
+    const outcome = await createNodeSpawnEditor()(
+      process.execPath,
+      [
+        '-e',
+        "const e=process.env; process.exit(e.DISPLAY === ':22' && !e.OPENAI_API_KEY && !e.RELAVIUM_TEST_API_KEY && !e.SOME_OTHER_TOKEN ? 0 : 1)",
+      ],
+      'synthetic-unused-file',
+    );
+    expect(outcome).toEqual({ code: 0, signal: null });
+  });
   it.each(['ENOENT', 'EACCES', 'unknown'])(
     'observes actual native %s before presentation and retains child ownership after public rejection',
     async (code) => {

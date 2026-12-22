@@ -391,7 +391,8 @@ export function resolveById(opts: {
       matches.push({ kind, path: resolve(opts.cwd, entry.path) });
     }
   }
-  if (matches.length === 0) {
+  const [match] = matches;
+  if (match === undefined) {
     throw new CliError(
       'invalid_invocation',
       `no workflow or agent with id '${opts.id}' in this project.`,
@@ -403,7 +404,7 @@ export function resolveById(opts: {
       `'${opts.id}' names both a workflow and an agent — rename one to disambiguate.`,
     );
   }
-  return matches[0]!;
+  return match;
 }
 
 /** True if a VALID catalog entry of `kind` already has this `slug` (a single-catalog membership check). */

@@ -386,6 +386,46 @@ describe.skipIf(process.platform === 'win32')('custom provider key custody', () 
     }
   });
 
+  it.each([false, true])(
+    'requires explicit removal of a built-in key through the real dispatcher, JSON %s',
+    async (json) => {
+      const captured = captureIo({});
+      const context = {
+        io: { ...captured.io, stdinIsTty: json, stdoutIsTty: json },
+        global: {
+          cwd: workspace,
+          json,
+          color: false,
+          configPath: undefined,
+          verbosity: 'normal' as const,
+        },
+      };
+      const dispatch = (force: boolean) =>
+        executeLazyCommand(
+          'provider.remove-key',
+          {
+            positionals: ['anthropic'],
+            options: force ? { force: true } : {},
+          },
+          context,
+        );
+      stored.set('anthropic:default', firstKey);
+      await expect(dispatch(false)).rejects.toThrow('--force');
+      expect(createOsKeychainStore).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+      vi.mocked(createOsKeychainStore).mockReturnValue({
+        get: () => null,
+        set: () => {},
+        delete: remove,
+        claimBuiltIn: () => Promise.resolve({ verify: () => true, close: () => {} }),
+      });
+      expect(await dispatch(true)).toBe(0);
+      expect(remove).toHaveBeenCalledWith('anthropic:default');
+      expect(remove).toHaveBeenCalledOnce();
+      expect(captured.out() + captured.err()).not.toContain(firstKey);
+    },
+  );
+
   it('keeps both key commands headless in CI even when it receives a pseudo-terminal', async () => {
     const invocation = createCliInvocation({ setExitCode: vi.fn(), exit: vi.fn() });
     for (const action of ['set-key', 'remove-key'] as const) {

@@ -366,6 +366,25 @@ describe.skipIf(process.platform === 'win32')(
       });
     });
 
+    it('rejects oversized stdio credentials before a claim or keychain write', async () => {
+      await withFixture((f) => {
+        const before = inspectStdioSecret(f.context.home, 'test');
+        const admit = vi.fn();
+        expect(() =>
+          writeStdioSecret(
+            f.context.home,
+            'test',
+            '界'.repeat(2800),
+            before.token,
+            f.keychain(''),
+            admit,
+          ),
+        ).toThrow(/8192 bytes/);
+        expect(admit).not.toHaveBeenCalled();
+        expect(inspectStdioSecret(f.context.home, 'test')).toEqual(before);
+      });
+    });
+
     recordingCase(
       'observes mismatched native readback for network and stdio without a send',
       async () => {

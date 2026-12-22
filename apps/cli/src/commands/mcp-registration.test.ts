@@ -33,6 +33,47 @@ import { executeLazyCommand } from './lazy-dispatch.js';
 describe.skipIf(process.platform === 'win32')(
   'MCP registration through the actual shell dispatch',
   () => {
+    it.each([
+      ['http://docs.example/private-path', 'HTTPS'],
+      ['https://127.0.0.1/private-path', '--allow-local-endpoint'],
+      ['https://169.254.169.254/private-path', 'metadata'],
+      ['file:///private-path', 'HTTPS'],
+      ['https://user:secret@docs.example/private-path', 'credentials'],
+    ])(
+      'offers a specific credential-free remedy in a rejected HTTP dry-run for %s',
+      async (url, repair) => {
+        const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-repair-'));
+        vi.stubEnv('HOME', home);
+        vi.stubEnv('USERPROFILE', home);
+        const io = captureIo({});
+        try {
+          const code = await executeLazyCommand(
+            'mcp.add',
+            { positionals: ['tools'], options: { transport: 'http', url, dryRun: true } },
+            {
+              io: io.io,
+              global: {
+                cwd: home,
+                json: false,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          );
+          expect(code).toBe(2);
+          expect(io.err()).toContain(repair);
+          expect(io.err()).not.toMatch(
+            /docs\.example|private-path|127\.0\.0\.1|169\.254|user:secret/u,
+          );
+          expect(existsSync(globalConfigPath(home))).toBe(false);
+        } finally {
+          vi.unstubAllEnvs();
+          rmSync(home, { recursive: true, force: true });
+        }
+      },
+    );
+
     it('exclusively creates the operator config with a preview, then refuses stale and authored writes', async () => {
       const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-registration-'));
       const cwd = join(home, 'project');

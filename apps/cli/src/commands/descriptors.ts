@@ -617,7 +617,8 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
   {
     path: ['chat', 'resume'],
     label: 'Resume chat',
-    description: 'Reload a persisted session from history.db and continue the conversation.',
+    description:
+      'Resume a saved chat. Choose a session interactively or pass its ID. Outside an interactive terminal the ID is required.',
     effect: 'write',
     availability: 'implemented',
     aliases: [
@@ -1912,7 +1913,8 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         repetition: 'single',
         negated: false,
         required: false,
-        description: 'skip removal confirmation for an imported custom route',
+        description:
+          'remove the stored key without confirmation (required outside an interactive terminal)',
         conflicts: [],
         model: false,
       },

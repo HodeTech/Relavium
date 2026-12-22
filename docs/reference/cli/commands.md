@@ -171,8 +171,8 @@ before parsing the subcommand).
 | `--json` | Emit machine-readable NDJSON output (disables the TUI) — see [Output modes](#output-modes). |
 | `--color` | Force colored (ANSI) output on. |
 | `--no-color` | Disable colored (ANSI) output. |
-| `--cwd <dir>` | Run as if started in `<dir>` (project discovery and relative paths resolve from here). On chat resume this cannot replace the original workspace. The directory is made absolute **as text** at the argv boundary (`apps/cli/src/process/options.ts`; no filesystem read), so `.` and its absolute spelling name one directory to every reader that records or compares it. `run` refuses a credential or secret-store directory as the workspace before anything is read or created, as chat does. |
-| `--config <path>` | Use an explicit global config file instead of `~/.relavium/config.toml` — the project `.relavium/` layers still apply ([config-spec.md](../contracts/config-spec.md)). Chat resume uses this current global override while discovering current project layers at its original workspace. |
+| `--cwd <dir>` | Run as if started in `<dir>` (project discovery and relative paths resolve from here). On chat resume this cannot replace the original workspace. Supply once. Resolve relative paths from the launch directory. Execution requires an existing directory. Help and version only resolve the spelling. `run` refuses a credential or secret-store directory as the workspace before anything is read or created, as chat does. |
+| `--config <path>` | Supply once to use an explicit global config file instead of `~/.relavium/config.toml` — the project `.relavium/` layers still apply ([config-spec.md](../contracts/config-spec.md)). Chat resume uses this current global override while discovering current project layers at its original workspace. |
 | `--allow-fs-root <absolute-directory>` | Repeatable invocation-only filesystem grant for bare Home (and so a bare `relavium permissions` on a terminal, which opens the Home), `chat`, `chat-resume` and `agent run`; at most 16 arguments, at most 4096 characters each, naming existing accessible directories. Other commands, including workflow `run`, refuse it (exit `2`). [Project/workspace selectors](../contracts/config-spec.md#chat-filesystem-root-selectors) can narrow these grants. |
 | `--no-alt-screen` | Keep the live prompt and native scrollback in Home and chat. Useful with screen readers. Overrides `[preferences].alt_screen`. A standalone run already stays inline. See [accessibility](accessibility.md). |
 | `--no-mouse` | Disable terminal mouse reporting (DECSET 1002+1006) inside the full-screen renderer. The wheel stops scrolling the transcript (PgUp/PgDn + Ctrl+Home/Ctrl+End still page), in-app selection and copy-on-select go with it, and the emulator's own click-drag selection works again without a modifier. Overrides `[preferences].mouse`, and forces `[preferences].copy_on_select` off. Ignored outside the alt screen ([ADR-0068](../../decisions/0068-full-screen-tui-renderer-ink7-harness.md) §e, [accessibility.md](accessibility.md)). |
@@ -191,7 +191,7 @@ The command set below is the confirmed surface. Commands ship **per workstream**
 |---------|---------|
 | `relavium run <workflow> [--input k=v] [--secret-inputs-stdin] [--allow-mcp-stdio <digest>]` | Execute a workflow. Streams progress; resolves with the workflow output. |
 | `relavium chat [--agent <ref>]` | Start an interactive [agent session](../contracts/agent-session-spec.md) (the agent-first REPL). See [chat-session.md](chat-session.md). |
-| `relavium chat resume [sessionId]` | Reload a persisted session from `history.db` and continue the conversation. |
+| `relavium chat resume [sessionId]` | Reload a persisted session from `history.db` and continue the conversation. Outside an interactive terminal, supply the session ID. |
 | `relavium chat list` | List past agent sessions (id, agent, last activity), the way `relavium list` lists workflows. |
 | `relavium chat export <sessionId>` | Export a session to a `.relavium.yaml` scaffold for review ([ADR-0026](../../decisions/0026-session-export-to-workflow.md)). |
 | `relavium agent run <agent> [--fixture <path>] [--json] [--allow-mcp-stdio <digest>]` | Run a single agent **one-shot** (non-interactive) on the same AgentSession infra — the prompt is read from stdin, one turn, then exit. See [`relavium agent run`](#relavium-agent-run) and [agent-run-fixture.md](agent-run-fixture.md). |
@@ -1209,7 +1209,10 @@ syntactically valid frame paths as negative controls.
 These are CLI dispositions, separate from engine ErrorCode. One closed
 `CliErrorCode`/classification authority in the pure process layer owns the new
 `cli_internal`, `output_unavailable`, `storage_unavailable` and
-`config_write_refused` codes; ADR-0112 does not create a parallel error union.
+`config_write_refused` codes. A local MCP launch without a usable consent gate
+reports `mcp_consent_unavailable` (exit 9) and starts the same bounded
+shutdown as other infrastructure failures. Restore the interactive consent
+path before retrying. ADR-0112 does not create a parallel error union.
 
 | Surface / origin | Proposed disposition |
 |---|---|
@@ -1221,7 +1224,8 @@ These are CLI dispositions, separate from engine ErrorCode. One closed
 | Typed corrupt/unreadable history or known departure-unacknowledged | Existing known operational 1/remedy, unless actual workflow health overrides |
 | Owned storage boundary: a DbOpenError with owned storage provenance, or filesystem EACCES/EPERM/ENOSPC/EROFS | Fixed `storage_unavailable`, operational 1; correct permissions/capacity before retry. Native import/ABI failures retain infrastructure 9, including constructor-time failures wrapped as open_failed. No arbitrary cause text |
 | Failed-output/EPIPE/write acknowledgement on any surface | Fixed `output_unavailable`, exit 9 unless actual stronger workflow health overrides |
-| Unexpected CLI throw, invariant, native import/ABI or wiring failure on any surface | Fixed `cli_internal`, exit 9 unless actual stronger workflow health overrides; never chat-end 4/Home success |
+| Missing local MCP consent gate | Fixed `mcp_consent_unavailable`, exit 9 subject to the same workflow precedence |
+| Unexpected CLI throw, invariant, native import/ABI or other wiring failure on any surface | Fixed `cli_internal`, exit 9 unless actual stronger workflow health overrides; never chat-end 4/Home success |
 | Recoverable unhandled background rejection | Keepalive; upgrade only otherwise clean 0 to 9, preserve established nonzero outcomes |
 | Fatal exception / rejected invocation | Stop admission and enter one bounded fatal shutdown; compute disposition from actual observations |
 
@@ -2272,6 +2276,9 @@ See [machine outcomes](#machine-outcomes-and-exits) for result formats.
 
 ### Arguments and local policy
 
+- The built-in Anthropic and Gemini providers refuse a saved custom base URL.
+  Run `relavium provider add anthropic` or `relavium provider add gemini`
+  to restore the official endpoint. Review the destination before using it.
 - The legacy `provider add <name> --base-url <url>` keeps its documented
   interpretation when no novel arguments are supplied. An operator can import
   a definition for the same endpoint under an independent custom ID and use

@@ -195,15 +195,26 @@ export interface ConfigReadObserver {
   readonly failed: () => void;
 }
 
-/** Fixed, path-free refusal for an existing final-component symlink. */
+/** Fixed, path-free refusal for an operator config target or claim that cannot be verified. */
 export class ConfigWriteRefusedError extends CliError {
-  readonly reason = 'symlink_target';
-  constructor() {
+  readonly reason: 'unsafe_target' | 'symlink_target';
+  constructor(reason: 'unsafe_target' | 'symlink_target' = 'unsafe_target') {
     super(
       'config_error',
-      'Config is a symbolic link. Edit it manually or replace the link with a regular file.',
+      reason === 'symlink_target'
+        ? 'Config is a symbolic link. Edit it manually or replace the link with a regular file.'
+        : 'The operator config could not be written safely. Check the selected config and reload.',
     );
+    this.reason = reason;
     this.name = 'ConfigWriteRefusedError';
+  }
+}
+
+/** Reserve link-specific recovery for a confirmed final-component symlink. */
+export class ConfigSymlinkError extends ConfigWriteRefusedError {
+  constructor() {
+    super('symlink_target');
+    this.name = 'ConfigSymlinkError';
   }
 }
 
@@ -477,6 +488,22 @@ export interface OperatorSettingWriteOptions {
   readonly observer?: ConfigReadObserver;
 }
 
+const DOMAIN_REFUSALS = {
+  count: 'Choose between 1 and 128 domains.',
+  invalid: 'Choose distinct exact DNS names.',
+  duplicate: 'Already allowed. Review the saved domains.',
+  limit: 'The global limit is 128 domains. Remove one before adding another.',
+} as const;
+
+/** Closed set of domain validation failures that a settings surface can explain. */
+export class DomainWriteRefusedError extends CliError {
+  readonly reason: keyof typeof DOMAIN_REFUSALS;
+  constructor(reason: keyof typeof DOMAIN_REFUSALS) {
+    super('invalid_invocation', DOMAIN_REFUSALS[reason]);
+    this.reason = reason;
+  }
+}
+
 /** One reviewed set, under the same revision and publication checks as Settings. */
 export function prepareChatHttpDomains(
   action: 'add' | 'remove',
@@ -484,12 +511,10 @@ export function prepareChatHttpDomains(
   options: OperatorSettingWriteOptions,
 ): CheckedConfigWrite & { readonly domains: readonly string[] } {
   const domains = new Set<string>();
-  if (input.length === 0 || input.length > 128)
-    throw new CliError('invalid_invocation', 'Choose between 1 and 128 domains.');
+  if (input.length === 0 || input.length > 128) throw new DomainWriteRefusedError('count');
   for (const value of input) {
     const host = normalizeChatHttpDomain(value);
-    if (host === null || domains.has(host))
-      throw new CliError('invalid_invocation', 'Choose distinct exact DNS names.');
+    if (host === null || domains.has(host)) throw new DomainWriteRefusedError('invalid');
     domains.add(host);
   }
   const edit = prepareWrite(
@@ -497,19 +522,14 @@ export function prepareChatHttpDomains(
       const next = new Set(existing.chat_http?.allowed_domains);
       for (const domain of domains) {
         if (action === 'add') {
-          if (next.has(domain))
-            throw new CliError('invalid_invocation', 'Already allowed. Review the saved domains.');
+          if (next.has(domain)) throw new DomainWriteRefusedError('duplicate');
           next.add(domain);
         } else if (!next.delete(domain))
           throw new ConfigRevisionChangedError(
             options.configPath ?? globalConfigPath(options.home ?? homedir()),
           );
       }
-      if (next.size > 128)
-        throw new CliError(
-          'invalid_invocation',
-          'The global limit is 128 domains. Remove one before adding another.',
-        );
+      if (next.size > 128) throw new DomainWriteRefusedError('limit');
       return { ...existing, chat_http: { allowed_domains: [...next] } };
     },
     options.home ?? homedir(),
@@ -766,7 +786,7 @@ function assertSeparateOperatorTarget(targetPath?: string, projectConfigDir?: st
 function readWriteTarget(target: string): ConfigRevision | undefined {
   try {
     const stats = lstatSync(target);
-    if (stats.isSymbolicLink()) throw new ConfigWriteRefusedError();
+    if (stats.isSymbolicLink()) throw new ConfigSymlinkError();
   } catch (err) {
     if (err instanceof ConfigWriteRefusedError) throw err;
     if (typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT')

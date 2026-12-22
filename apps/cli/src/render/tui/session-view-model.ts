@@ -1,3 +1,4 @@
+import { dropOrphanPrefix } from './screen-text.js';
 import { QUEUE_NOTICE } from './type-ahead-queue.js';
 import { SessionToolNameSchema } from '@relavium/shared';
 import type { TurnReceipt } from '../../chat/persister.js';
@@ -12,7 +13,7 @@ import {
   type SessionStopReason,
   type UsageCoverage,
 } from '@relavium/shared';
-import { formatManagedCommandAttention } from './chat-projection.js';
+import { formatManagedCommandAttention } from './managed-command-attention.js';
 
 /**
  * The pure, framework-free view model for the `relavium chat` ink REPL (workstream **2.M**) — the session
@@ -590,9 +591,10 @@ function appendBounded(
   max: number,
 ): { readonly text: string; readonly truncated: boolean } {
   const next = buffer + text;
-  return next.length > max
-    ? { text: next.slice(next.length - max), truncated: true }
-    : { text: next, truncated: false };
+  if (next.length <= max) return { text: next, truncated: false };
+  let start = next.length - max;
+  if ((next.codePointAt(start - 1) ?? 0) > 0xffff) start++;
+  return { text: dropOrphanPrefix(next.slice(start)), truncated: true };
 }
 
 /**

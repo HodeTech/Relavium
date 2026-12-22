@@ -5,6 +5,7 @@ import { formatFixedDiagnostic, type FixedDiagnosticKind } from './fixed-diagnos
 const kinds: readonly FixedDiagnosticKind[] = [
   'cli_internal',
   'output_unavailable',
+  'mcp_consent_unavailable',
   'background_failure',
   'background_suppressed',
 ];
@@ -13,8 +14,9 @@ describe('fixed native diagnostics', () => {
   it.each(kinds)(
     'projects %s as a single fixed stderr JSON envelope at every verbosity',
     (kind) => {
-      const expectedCode = kind === 'output_unavailable' ? kind : 'cli_internal';
+      const expectedCode = kind.startsWith('background_') ? 'cli_internal' : kind;
       const messages = {
+        mcp_consent_unavailable: CLI_ERROR_POLICY.mcp_consent_unavailable.fixedMessage,
         cli_internal: CLI_ERROR_POLICY.cli_internal.fixedMessage,
         output_unavailable: CLI_ERROR_POLICY.output_unavailable.fixedMessage,
         background_failure:

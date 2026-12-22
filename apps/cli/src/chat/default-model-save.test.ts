@@ -26,7 +26,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { loadResolvedConfig } from '../config/load.js';
-import { ConfigWriteRefusedError } from '../config/write.js';
+import { ConfigSymlinkError, ConfigWriteRefusedError } from '../config/write.js';
 import type { NoticeFlush } from '../engine/effect-retention.js';
 import { ModelChoiceChangedError } from '../popups/model-confirmation.js';
 import { CliError } from '../process/errors.js';
@@ -98,6 +98,10 @@ describe('saveDefaultModel: what a write came to, never a rejection', () => {
       );
     await expect(refused(new ConfigWriteRefusedError())).resolves.toEqual({
       kind: 'refused',
+      reason: 'failed',
+    });
+    await expect(refused(new ConfigSymlinkError())).resolves.toEqual({
+      kind: 'refused',
       reason: 'symlink',
     });
     await expect(
@@ -107,7 +111,7 @@ describe('saveDefaultModel: what a write came to, never a rejection', () => {
       kind: 'refused',
       reason: 'failed',
     });
-    expect(failure).toHaveBeenCalledTimes(3);
+    expect(failure).toHaveBeenCalledTimes(4);
   });
 
   it('only the dedicated cancel marker is a cancel: any other invalid_invocation is a failure the owner hears of', async () => {
@@ -395,7 +399,7 @@ describe('a stand-alone chat’s writer (the Home’s path and consent)', () => 
     const target = join(f.root, 'elsewhere.toml');
     writeFileSync(target, '[preferences]\n');
     symlinkSync(target, f.configPath);
-    await expect(f.write('gpt-5', 'openai')).rejects.toBeInstanceOf(ConfigWriteRefusedError);
+    await expect(f.write('gpt-5', 'openai')).rejects.toBeInstanceOf(ConfigSymlinkError);
     expect(lstatSync(f.configPath).isSymbolicLink()).toBe(true);
     expect(readFileSync(target, 'utf8')).toBe('[preferences]\n');
   });

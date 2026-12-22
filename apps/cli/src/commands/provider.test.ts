@@ -267,7 +267,7 @@ describe('relavium provider commands (2.C)', () => {
     await Promise.all([runProviderCommand(selection, d), runProviderCommand(selection, d)]);
     expect(generate).toHaveBeenCalledOnce();
     await expect(runProviderCommand(selection, d)).rejects.toThrow('scope changed');
-    await runProviderCommand({ action: 'remove-key', name: 'anthropic' }, d);
+    await runProviderCommand({ action: 'remove-key', name: 'anthropic', force: true }, d);
     const history = createModelDiagnosticStore(client.db).recent();
     expect(history).toMatchObject([
       { operation: 'verify', status: 'complete', bindingRevision: 2, usage: pong.usage },
@@ -501,11 +501,100 @@ describe('relavium provider commands (2.C)', () => {
     expect(deps({}).store.get('openai')).toBeUndefined();
   });
 
+  it.each(['anthropic', 'gemini'] as const)(
+    're-adding %s restores its supported default and announces the repair',
+    async (name) => {
+      const d = deps({});
+      const baseUrl = 'https://legacy.invalid/unsupported';
+      d.store.upsert({
+        name,
+        displayName: name,
+        baseUrl,
+        pricingReferenceUrl: 'https://pricing.invalid/',
+      });
+      await expect(runProviderCommand({ action: 'add', name, baseUrl }, d)).rejects.toThrow(
+        'OpenAI-compatible',
+      );
+      expect(d.store.get(name)?.baseUrl).toBe(baseUrl);
+      await runProviderCommand({ action: 'add', name }, d);
+      expect(d.store.get(name)).toMatchObject({
+        baseUrl: KNOWN_PROVIDERS[name].baseUrl,
+        pricingReferenceUrl: 'https://pricing.invalid/',
+      });
+      expect(io.out()).toContain('Restored the official');
+      expect(io.out()).not.toContain(baseUrl);
+    },
+  );
+
+  it.each(['stdin', 'stdout', 'json', 'ci', 'missing prompt'])(
+    'refuses unconfirmed key removal (%s) before claiming an account',
+    async (mode) => {
+      const keychain = memKeychain();
+      const claim = vi.spyOn(keychain, 'claimBuiltIn');
+      const confirmKeyRemoval = vi.fn(() => Promise.resolve('confirmed' as const));
+      const d = deps({
+        keychain,
+        io: {
+          ...io.io,
+          stdinIsTty: mode !== 'stdin',
+          stdoutIsTty: mode !== 'stdout',
+          env: mode === 'ci' ? { CI: '1' } : {},
+        },
+        global: { ...jsonGlobal, json: mode === 'json' },
+        ...(mode === 'missing prompt' ? {} : { confirmKeyRemoval }),
+      });
+      await expect(
+        runProviderCommand({ action: 'remove-key', name: 'anthropic' }, d),
+      ).rejects.toThrow('--force');
+      expect(claim).not.toHaveBeenCalled();
+      expect(confirmKeyRemoval).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['cancelled', 'confirmed', 'aborted'] as const)(
+    'asks under the account claim and rechecks admission after a %s answer',
+    async (outcome) => {
+      const keychain = memKeychain({ 'anthropic:default': RAW_KEY });
+      const close = vi.fn();
+      keychain.claimBuiltIn = () => Promise.resolve({ verify: () => true, close });
+      const remove = vi.spyOn(keychain, 'delete');
+      const get = vi.spyOn(keychain, 'get');
+      let aborted = false;
+      const confirmKeyRemoval = vi.fn(() => {
+        expect(close).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+        aborted = outcome === 'aborted';
+        return Promise.resolve(
+          outcome === 'cancelled' ? ('cancelled' as const) : ('confirmed' as const),
+        );
+      });
+      const d = deps({
+        keychain,
+        io: { ...io.io, stdinIsTty: true, stdoutIsTty: true, env: {} },
+        confirmKeyRemoval,
+        assertAdmitting: () => {
+          if (aborted) throw new Error('closed');
+        },
+      });
+      const result = runProviderCommand({ action: 'remove-key', name: 'anthropic' }, d);
+      if (outcome === 'aborted') await expect(result).rejects.toThrow('closed');
+      else await expect(result).resolves.toBe(0);
+      expect(confirmKeyRemoval).toHaveBeenCalledWith('anthropic');
+      expect(remove).toHaveBeenCalledTimes(outcome === 'confirmed' ? 1 : 0);
+      expect(close).toHaveBeenCalledOnce();
+      expect(get).not.toHaveBeenCalled();
+      if (outcome === 'cancelled') expect(io.out()).toContain('cancelled');
+    },
+  );
+
   it('remove-key deletes the keychain entry and clears the db ref', async () => {
     const keychain = memKeychain();
     const d = deps({ keychain });
     await runProviderCommand({ action: 'set-key', name: 'anthropic' }, d);
-    const code = await runProviderCommand({ action: 'remove-key', name: 'anthropic' }, d);
+    const code = await runProviderCommand(
+      { action: 'remove-key', name: 'anthropic', force: true },
+      d,
+    );
     expect(code).toBe(0);
     expect(keychain.get('anthropic:default')).toBeNull();
     expect(d.store.get('anthropic')?.apiKeyKeychainRef).toBeUndefined();
@@ -777,7 +866,7 @@ describe('relavium provider commands (2.C)', () => {
       const remove = vi.spyOn(keychain, 'delete');
       const close = vi.fn();
       delete keychain.claimBuiltIn;
-      const args = { action, name: 'openai' };
+      const args = { action, name: 'openai', force: action === 'remove-key' };
       await expect(runProviderCommand(args, d)).rejects.toMatchObject({
         code: 'invalid_invocation',
       });

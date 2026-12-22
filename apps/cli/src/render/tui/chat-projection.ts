@@ -20,7 +20,6 @@ import {
   PROVIDER_KEY_REJECTED,
   providerRequestNotice,
   responseProtocolNotice,
-  type ManagedCommandProgress,
   type Memory,
 } from '@relavium/shared';
 
@@ -75,38 +74,7 @@ export { stripTerminalControls };
 export const PRIVATE_INSTALL_FAILURE =
   'Private install failed. Command not started. Check the lockfile and offline image before preparing a new batch.';
 
-export function formatManagedCommandAttention(
-  progress: ManagedCommandProgress | undefined,
-  offline?: 'not-sent' | 'unconfirmed' | 'retired' | 'install-failed',
-): string {
-  if (offline) {
-    if (offline === 'install-failed')
-      return 'Private install failed. Command not started. Check local engine cleanup before retrying.';
-    if (offline === 'retired')
-      return 'Offline environment removed. Command outcome unknown. Check before retrying.';
-    const executionStatus = () => {
-      if (progress) return 'Command exited with code ' + String(progress.exitCode) + '.';
-      if (offline === 'not-sent') return 'Command not sent.';
-      return 'Command outcome unknown.';
-    };
-    const status = executionStatus();
-    return (
-      status +
-      ' No files applied. Check the local engine for jobs labeled dev.relavium.temporary-job before retrying.'
-    );
-  }
-  const details =
-    progress === undefined
-      ? 'The outcome of the confined command needs verification.'
-      : [
-          `The confined command exited with code ${String(progress.exitCode)}.`,
-          `${String(progress.confirmedWrites)} file ${progress.confirmedWrites === 1 ? 'write' : 'writes'} confirmed.`,
-          ...(progress.publication === 'complete' ? [] : ['Publication needs verification.']),
-          ...(progress.pendingWrite ? ['One later write needs verification.'] : []),
-          ...(progress.cleanup === 'released' ? [] : ['Cleanup needs verification.']),
-        ].join(' ');
-  return `${details} Inspect the workspace before repeating the command.`;
-}
+export { formatManagedCommandAttention } from './managed-command-attention.js';
 
 /** The max length of a typed denial reason (`[c]`, Step 14) — bounds what rides the `ToolDeniedByUserError` into
  *  the turn outcome / `--json` / logs, so a pasted wall of text can't blow up one error line. */
@@ -1692,7 +1660,7 @@ export function transcriptEntrySpan(
 }
 
 /**
- * The LIVE alt-screen scroll geometry for a scroll keypress (2.6.F Step 4b-2, [ADR-0068](../../../../docs/decisions/0068-full-screen-tui-renderer-ink7-harness.md) §c):
+ * The LIVE alt-screen scroll geometry for a scroll keypress (2.6.F Step 4b-2, [ADR-0068](../../../../../docs/decisions/0068-full-screen-tui-renderer-ink7-harness.md) §c):
  * the transcript wrapped at the CURRENT width for an up-to-the-tick `totalLines`, paired with the viewport's
  * last-measured `height`. The owner reads this by wrapping the store's transcript AT the keypress (a rare, user-driven
  * event — never per frame) so `reduceScroll` sees the freshest bottom, rather than the `onMeasure`-lifted geometry ref

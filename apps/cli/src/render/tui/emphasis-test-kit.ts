@@ -36,8 +36,17 @@ const OFF: Readonly<Record<string, readonly string[]>> = {
 
 /** Applies the parameters of one SGR sequence to the set of active styles. */
 function apply(active: Set<string>, params: string): void {
-  for (const code of params.split(';')) {
+  const codes = params.split(';');
+  for (let index = 0; index < codes.length; index++) {
+    const code = codes[index] ?? '';
     const number = Number(code === '' ? '0' : code);
+    if (number === 38 || number === 48 || number === 58) {
+      if (number === 38) active.add('colour');
+      if (number === 48) active.add('background');
+      if (codes[index + 1] === '2') index += 4;
+      else if (codes[index + 1] === '5') index += 2;
+      continue;
+    }
     if (number === 0) active.clear();
     else if (ON[code] !== undefined) active.add(ON[code]);
     else if (OFF[code] !== undefined) for (const name of OFF[code]) active.delete(name);

@@ -18,6 +18,27 @@ afterEach(() => {
   for (const path of initRefusalDirectories.splice(0))
     rmSync(path, { recursive: true, force: true });
 });
+it.each(['.relavium', 'missing'])(
+  'rejects a file or missing --cwd (%s) at admission only',
+  async (name) => {
+    const path = join(initRefusalCwd(), name);
+    const { io, out, err } = captureIo();
+    expect(await run(argv('--cwd', path, 'models', '--json'), io)).toBe(
+      EXIT_CODES.invalidInvocation,
+    );
+    expect(out()).toBe('');
+    expect(err()).toContain('--cwd');
+    expect(err()).not.toContain(path);
+    const help = captureIo();
+    expect(await run(argv('--cwd', path, 'models', '--help'), help.io)).toBe(EXIT_CODES.success);
+    const home = fakeOpenHome(EXIT_CODES.success);
+    expect(await run(argv('--cwd', path), interactiveIo().io, home.openHome)).toBe(
+      EXIT_CODES.invalidInvocation,
+    );
+    expect(home.calls()).toHaveLength(0);
+  },
+);
+
 function initRefusalCwd(): string {
   const path = mkdtempSync(join(tmpdir(), 'relavium-init-refusal-'));
   initRefusalDirectories.push(path);

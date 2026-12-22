@@ -205,7 +205,10 @@ async function readKey(
   }
 }
 
-async function confirmRemoval(ctx: DispatchContext, route: ProviderKeyRoute) {
+export async function confirmKeyRemoval(
+  ctx: DispatchContext,
+  target: string,
+): Promise<'confirmed' | 'cancelled' | 'confirmation_required'> {
   const interactive = interactiveOutput(ctx);
   if (interactive === undefined || !isSameSecretTerminal(interactive.input, interactive.output))
     return 'confirmation_required';
@@ -218,7 +221,7 @@ async function confirmRemoval(ctx: DispatchContext, route: ProviderKeyRoute) {
     work.failure,
     (signal) =>
       select({
-        message: `Remove the stored API key for ${route.provider} / ${route.route}?`,
+        message: `Remove the stored API key for ${target}?`,
         initialValue: 'cancel',
         options: [
           { value: 'cancel', label: 'Cancel' },
@@ -403,7 +406,10 @@ export async function providerRouteKeyCommand(
           if (preview === undefined && approval === undefined && latestRevision === 0)
             return refuse('route_not_found');
           if (input.options['force'] !== true) {
-            const confirmed = await confirmRemoval(owned, subject);
+            const confirmed = await confirmKeyRemoval(
+              owned,
+              `${subject.provider} / ${subject.route}`,
+            );
             if (confirmed !== 'confirmed') return refuse(confirmed);
           }
           await setImmediate();

@@ -194,7 +194,9 @@ describe('retained catalog credential changes', () => {
         },
         resolver: f.resolver,
       };
-      await expect(runProviderCommand({ action, name: 'openai' }, deps)).rejects.toThrow();
+      await expect(
+        runProviderCommand({ action, name: 'openai', force: action === 'remove-key' }, deps),
+      ).rejects.toThrow();
       expect(beforeWrite).toHaveBeenCalledTimes(action === 'set-key' ? 2 : 1);
       expect(
         f.catalogStore.publishKeychainDiscovery(f.provider.id, 1, pending, [], 1000),
@@ -434,10 +436,17 @@ describe('retained catalog credential changes', () => {
     });
     /** The rows of the open list once its refresh has settled (the line above them no longer says a refresh is in flight). */
     const settledRows = async () => {
-      await vi.waitFor(() => {
-        const content = host.getSnapshot().frame?.steps[0]?.content;
-        expect(content?.kind).toBe('list');
-        if (content?.kind === 'list') expect(content.heading?.status).not.toBe('running');
+      // Lazy popup loading can exceed a poll interval on a cold worker. Wait for the
+      // actual model-list publication and let the suite's outer deadline guard hangs.
+      await new Promise<void>((resolve) => {
+        const check = () => {
+          const content = host.getSnapshot().frame?.steps[0]?.content;
+          if (content?.kind !== 'list' || content.heading?.status === 'running') return;
+          unsubscribe();
+          resolve();
+        };
+        const unsubscribe = host.subscribe(check);
+        check();
       });
       const content = host.getSnapshot().frame?.steps[0]?.content;
       return content?.kind === 'list' ? content.rows : [];

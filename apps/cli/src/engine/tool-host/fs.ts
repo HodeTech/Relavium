@@ -3647,14 +3647,29 @@ async function discover(
             const failure = literalFailureTable(needle);
             // The pattern is read once per file, to build its failure table; the lines never re-read it.
             searchWork += needle.length;
-            const lines = text.split('\n');
-            for (let i = 0; i < lines.length; i++) {
+            // Avoid an array entry and a resolved promise per empty line.
+            // Preserve the trailing empty line and its work charge (ADR-0142).
+            let start = 0;
+            for (let i = 0; start <= text.length; i++) {
+              if (i > 0 && i % 16384 === 0)
+                await new Promise<void>((resolve) => setImmediate(resolve));
               throwIfAborted(signal);
-              const line = lines[i] ?? '';
+              const end = text.indexOf('\n', start);
+              const line = end < 0 ? text.slice(start) : text.slice(start, end);
+              start = (end < 0 ? text.length : end) + 1;
+              if (line.length === 0) {
+                searchWork += 1;
+                if (overWorkLimit(searchWork)) break;
+                continue;
+              }
               // The cheapest a line can cost is its own length and the loop's unit. A line that cannot fit even at that
               // price is not folded: the ceiling is a hard limit, so the work it names is not done first (ADR-0142).
               if (overWorkLimit(searchWork + line.length + 1)) break;
-              const folded = insensitive ? await foldWithSpans(line, signal) : undefined;
+              let folded: FoldedLine | undefined;
+              if (insensitive)
+                folded = isAsciiText(line)
+                  ? { text: line.toLowerCase() }
+                  : await foldWithSpans(line, signal);
               const haystack = folded?.text ?? line;
               // Charge the units each line is read in: the fold reads the line once, the matcher reads the haystack once,
               // and one unit covers the loop. Linear in the text, so the budget bounds real work (ADR-0142). The charge is
@@ -3675,7 +3690,7 @@ async function discover(
                 line: i + 1,
                 ...searchExcerpt(line, at),
               });
-              if (stopOnMatchLimit(i + 1 === lines.length)) break;
+              if (stopOnMatchLimit(end < 0)) break;
             }
             if (halted) return 'stop';
             textFilesSearched++;
@@ -3779,7 +3794,6 @@ async function foldWithSpans(
   line: string,
   signal: AbortSignalLike | undefined,
 ): Promise<FoldedLine> {
-  if (isAsciiText(line)) return { text: line.toLowerCase() };
   const chunks: string[] = [];
   const starts: number[] = [];
   const ends: number[] = [];

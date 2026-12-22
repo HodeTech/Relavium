@@ -79,12 +79,25 @@ export function budgetInstructions(
   const parts: BudgetedInstruction[] = [];
   const omitted: InstructionSource[] = [];
   let remaining = config.maxTokens;
-  for (const source of selection) {
+  // Includes can arrive before their parent or outlive its consent. Never reserve
+  // tokens for an include until the matching parent has actually received a grant.
+  const admitted = new Set<string>();
+  const waiting = new Map<string, InstructionSource[]>();
+  function admit(source: InstructionSource): void {
+    if (source.includedFrom !== undefined) {
+      const parent = source.rootKey + '\0' + source.includedFrom;
+      if (!admitted.has(parent)) {
+        const pending = waiting.get(parent) ?? [];
+        pending.push(source);
+        waiting.set(parent, pending);
+        return;
+      }
+    }
     const grant = Math.min(source.tokens, config.maxFileTokens, remaining);
     const cut = grant < source.tokens;
     if (cut && grant < MIN_CUT_TOKENS) {
       omitted.push(source);
-      continue;
+      return;
     }
     parts.push({
       source,
@@ -93,29 +106,39 @@ export function budgetInstructions(
       shedPriority: parts.length,
     });
     remaining -= grant;
+    const key = source.rootKey + '\0' + source.path;
+    admitted.add(key);
+    const children = waiting.get(key);
+    if (children) {
+      waiting.delete(key);
+      for (const child of children) admit(child);
+    }
   }
+  for (const source of selection) admit(source);
   parts.sort(
     ({ source: a }, { source: b }) =>
       ruleRank(a) - ruleRank(b) || a.depth - b.depth || presentationRank(a) - presentationRank(b),
   );
-  const grouped = orderIncludes(parts);
-  for (const part of grouped.orphaned) {
-    remaining += part.grant;
-    omitted.push(part.source);
-  }
-  const footer =
-    omitted.length === 0
-      ? undefined
-      : `[relavium: ${String(omitted.length)} more instruction files were not sent because the ${COUNT.format(config.maxTokens)}-token budget was reached: ${omitted.map(({ modelLabel }) => modelLabel).join(', ')}]`;
-  return { parts: grouped.parts, omitted, footer, tokens: config.maxTokens - remaining };
+  const orphaned = [...waiting.values()].flat();
+  const notices: string[] = [];
+  if (omitted.length)
+    notices.push(
+      `[relavium: ${String(omitted.length)} more instruction files were not sent because the ${COUNT.format(config.maxTokens)}-token budget was reached: ${omitted.map(({ modelLabel }) => modelLabel).join(', ')}]`,
+    );
+  if (orphaned.length)
+    notices.push(
+      `[relavium: skipped includes because their parent instructions were not sent: ${orphaned.map(({ modelLabel }) => modelLabel).join(', ')}]`,
+    );
+  return {
+    parts: orderIncludes(parts),
+    omitted: [...omitted, ...orphaned],
+    footer: notices.length ? notices.join('\n') : undefined,
+    tokens: config.maxTokens - remaining,
+  };
 }
 
-function orderIncludes(parts: readonly BudgetedInstruction[]): {
-  readonly parts: readonly BudgetedInstruction[];
-  readonly orphaned: readonly BudgetedInstruction[];
-} {
-  if (parts.every(({ source }) => source.includedFrom === undefined))
-    return { parts, orphaned: [] };
+function orderIncludes(parts: readonly BudgetedInstruction[]): readonly BudgetedInstruction[] {
+  if (parts.every(({ source }) => source.includedFrom === undefined)) return parts;
   const children = new Map<string, BudgetedInstruction[]>();
   const top: BudgetedInstruction[] = [];
   for (const part of parts) {
@@ -139,5 +162,5 @@ function orderIncludes(parts: readonly BudgetedInstruction[]): {
     for (const child of children.get(source.rootKey + '\0' + source.path) ?? []) append(child);
   }
   for (const part of top) append(part);
-  return { parts: ordered, orphaned: parts.filter((part) => !seen.has(part)) };
+  return ordered;
 }

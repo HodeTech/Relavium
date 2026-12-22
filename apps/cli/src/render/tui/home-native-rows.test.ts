@@ -42,3 +42,12 @@ describe('promptRows for a chord card', () => {
     expect(promptRows(wrapped, COLUMNS) - promptRows(select, COLUMNS)).toBe(1);
   });
 });
+
+it('reserves each wrapped question and hanging option row before the legend', () => {
+  const words = Array(3).fill('x'.repeat(39)).join(' ');
+  const select: NativePromptSnapshot = { ...chord(words), kind: 'select' };
+  expect(promptRows(select, 80)).toBe(4);
+  const long = Array(3).fill('x'.repeat(40)).join(' ');
+  expect(promptRows({ ...select, message: long, note: long, error: long }, 80)).toBe(13);
+  expect(promptRows({ ...select, details: ['x'.repeat(77)] }, 80)).toBe(6);
+});

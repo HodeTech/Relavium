@@ -19,6 +19,7 @@ import {
 } from '../../gate/budget.js';
 import type { RunReceipts } from '../receipt-text.js';
 import { formatDuration, formatUsdExact } from '../notation.js';
+import { clipLine } from './sheet-frame.js';
 import { glyph, plainFormInForce, wordOf } from './glyphs.js';
 
 /**
@@ -273,14 +274,9 @@ function trackSeq(state: RunViewState, event: RunEvent): SeqTracking {
   };
 }
 
-/** Truncate a single-line summary to keep tool lines compact. Unicode-safe (splits on code points). */
+/** Keep tool summaries within the display budget without cutting a grapheme. */
 function clip(text: string, max = 80): string {
-  const oneLine = text.replace(/\s+/g, ' ').trim();
-  const chars = [...oneLine]; // code-point array — never split a surrogate pair mid-character
-  const ellipsis = plainFormInForce() ? '...' : '…';
-  return chars.length > max
-    ? `${chars.slice(0, max - ellipsis.length).join('')}${ellipsis}`
-    : oneLine;
+  return clipLine(text.replace(/\s+/g, ' ').trim(), max, plainFormInForce() ? '...' : '…');
 }
 
 /**

@@ -16,7 +16,12 @@ import {
   readMcpWithdrawalTarget,
   withdrawMcpNetworkCredential,
 } from '../mcp/network-custody.js';
-import { inspectStdioSecret, writeStdioSecret } from '../mcp/stdio-custody.js';
+import {
+  inspectStdioSecret,
+  writeStdioSecret,
+  stdioSecretTooLong,
+  MAX_STDIO_SECRET_BYTES,
+} from '../mcp/stdio-custody.js';
 import { mcpInteractiveTerminal, reviewMcpDecision } from '../mcp/terminal-review.js';
 import { withCommandLifetime } from '../process/command-lifetime.js';
 import { CliError } from '../process/cli-error.js';
@@ -224,6 +229,11 @@ export function mcpSecretCommand(
           );
       }
       assertAdmitting();
+      if (target === undefined && secret !== undefined && stdioSecretTooLong(secret))
+        return refuse(
+          'credential_invalid',
+          `Use a credential of at most ${MAX_STDIO_SECRET_BYTES} bytes.`,
+        );
       let revisionToken: string;
       let cleanupPending = false;
       if (target === undefined) {

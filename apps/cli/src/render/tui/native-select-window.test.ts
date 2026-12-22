@@ -39,6 +39,12 @@ const optionsOf = (lines: readonly SelectLine[]): number[] =>
 const markersOf = (lines: readonly SelectLine[]): string[] =>
   lines.flatMap((line) => (line.kind === 'marker' ? [line.text] : []));
 
+it('reserves wrapped details and explicit line breaks before paging the options', () => {
+  const snapshot = card(20, { note: 'first\nsecond', details: ['x'.repeat(77)] });
+  const layout = selectLayout(snapshot, SIZE_80x24);
+  expect(layout?.lines.length).toBeLessThanOrEqual(17);
+});
+
 describe('selectLayout: a select card the terminal cannot hold whole', () => {
   it('draws a short list whole: no layout at all, so the card is what it always was', () => {
     for (const count of [1, 3, 10]) {

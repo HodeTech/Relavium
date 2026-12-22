@@ -87,7 +87,6 @@ const ALLOWED: readonly Allowance[] = [
   {
     characters: /[│└]/u,
     files: [
-      'render/tui/home-app.tsx',
       'render/tui/native-prompt-view.tsx',
       'render/tui/question-card.ts',
       'render/tui/question-card-record.ts',

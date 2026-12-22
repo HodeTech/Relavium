@@ -25,7 +25,7 @@ import {
 import { runNativeStage } from '../fs-native-write.js';
 import { normalizeNodeFsIdentity } from '../fs-stage-inventory.js';
 import { isProtectedPath } from '../fs.js';
-import { macosAttachmentIdentity } from './macos-managed-attachment.js';
+import { macosAttachmentIdentity } from './macos-attachment-identity.js';
 
 const PROJECTS_DIRECTORY = 'managed-projects';
 const ENROLLMENT_NAME = 'enrollment.json';

@@ -22,6 +22,7 @@ import { join } from 'node:path';
 import { detectAndParse, serializeAuthored } from '@relavium/authoring';
 import {
   AUTHORING_EXAMPLE,
+  WorkflowEngine,
   createInMemoryHost,
   parseWorkflow,
   type RunHandle,
@@ -44,6 +45,7 @@ import { PrivateRunSourceStore } from '../authoring/private-run-source.js';
 import type { PrivateDraftReceipt } from '../authoring/private-drafts.js';
 import * as preflight from '../authoring/preflight.js';
 import { prepareAuthoredWorkflow } from '../authoring/preflight.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { HostedRunLifetime } from '../home/hosted-run-lifetime.js';
 import { loadResolvedConfig } from '../config/load.js';
 import { globalConfigPath, prepareMcpRegistration } from '../config/write.js';
@@ -236,6 +238,8 @@ function rig(privateProviders?: ProviderResolver) {
     adoptHandle,
     register,
     err: io.err,
+    out: io.out,
+    lifetime,
     cleanup: async (): Promise<void> => {
       await resources.releaseMcp();
       await lifetime.finish();
@@ -257,6 +261,81 @@ async function refusalOf(call: () => Promise<unknown>): Promise<{ code: string; 
   }
   throw new Error('the call was expected to refuse');
 }
+
+it('preserves the lifetime stop during history acquisition', async () => {
+  const launch = rig();
+  launch.services.openRunStore.mockImplementationOnce(() => {
+    launch.lifetime.stop();
+    launch.lifetime.checkpoint();
+    throw new Error('Expected a stop marker.');
+  });
+  try {
+    const result = await launch.prepare({ workflow: writeWorkflow(PLAIN), rawInputs: {} }).then(
+      () => false,
+      (cause: unknown) => launch.lifetime.isStoppedFailure(cause),
+    );
+    expect(result).toBe(true);
+    expect(launch.services.buildEngine).not.toHaveBeenCalled();
+  } finally {
+    await launch.cleanup();
+  }
+});
+
+recordingCase(
+  'reports a failed repair once and continues both the start and the resume',
+  async () => {
+    const providers = scriptedResolver([textTurn('done')]);
+    const request = {
+      workflow: writeWorkflow(`schema_version: '1.0'
+workflow:
+  id: test-reconcile
+  nodes:
+    - { id: ask, type: human_gate, gate_type: approval }
+    - { id: done, type: output }
+  edges:
+    - { from: ask, to: done }
+`),
+      rawInputs: {},
+    };
+    vi.spyOn(WorkflowEngine.prototype, 'reconcile').mockImplementation(() =>
+      Promise.reject(new Error('PRIVATE_fault detail')),
+    );
+    const expectWarning = (host: ReturnType<typeof rig>) => {
+      expect(host.out()).toBe('');
+      expect(host.err().match(/previous runs/gu)).toHaveLength(1);
+      expect(host.err()).not.toContain('PRIVATE_fault detail');
+    };
+    await verifyRecording(['cleanup_failed', 'cleanup_failed'], async () => {
+      const launch = rig(providers);
+      let runId: string | undefined;
+      try {
+        const handle = (await launch.prepare(request)).start();
+        for await (const event of handle.events)
+          if (event.type === 'run:paused') {
+            runId = handle.runId;
+            break;
+          }
+        expectWarning(launch);
+      } finally {
+        await launch.cleanup();
+      }
+      if (!runId) throw new Error('Expected parked run.');
+      const resume = rig(providers);
+      try {
+        const leg = await resume.resume({
+          runId,
+          kind: 'human',
+          decision: { decision: 'approved', decidedBy: 'fixture' },
+        });
+        expect(leg.kind).toBe('resumed');
+        if (leg.kind === 'resumed') await drain(leg.handle);
+        expectWarning(resume);
+      } finally {
+        await resume.cleanup();
+      }
+    });
+  },
+);
 
 it('rechecks operator isolation at workflow start and before reconnecting a paused run', async () => {
   const configPath = join(root, 'isolated.toml');

@@ -39,5 +39,5 @@ export function resumeIntro(input: {
   readonly launchRoots: DisplayPathRoots;
 }): string {
   const turns = `${String(input.turns)} prior ${input.turns === 1 ? 'turn' : 'turns'}`;
-  return `Resuming session ${safeForBanner(input.sessionId)} — ${input.agentId}, ${turns}, in ${resumePlace(input.directory, input.launchRoots)}. Type a message, or /exit to end.`;
+  return `Resuming session ${safeForBanner(input.sessionId)} — ${safeForBanner(input.agentId)}, ${turns}, in ${resumePlace(input.directory, input.launchRoots)}. Type a message, or /exit to end.`;
 }

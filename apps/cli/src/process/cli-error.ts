@@ -11,9 +11,19 @@ export type CliErrorCode =
   /** Historical known operational refusals. Do not globally reinterpret this as infrastructure. */
   | 'internal'
   | 'cli_internal'
+  | 'mcp_consent_unavailable'
   | 'output_unavailable'
   | 'storage_unavailable'
   | 'config_write_refused';
+
+export type InfrastructureCode = 'cli_internal' | 'output_unavailable' | 'mcp_consent_unavailable';
+
+/** These fixed diagnostics require the invocation owner's finite shutdown, including during startup. */
+export function isInfrastructureCode(code: unknown): code is InfrastructureCode {
+  return (
+    code === 'cli_internal' || code === 'output_unavailable' || code === 'mcp_consent_unavailable'
+  );
+}
 
 export type CliFailureOrigin =
   | 'invocation'
@@ -42,6 +52,12 @@ export const CLI_ERROR_POLICY: Readonly<Record<CliErrorCode, CliErrorPolicy>> = 
     exitCode: EXIT_CODES.runOwnedElsewhere,
   }),
   internal: Object.freeze({ origin: 'operational', exitCode: EXIT_CODES.workflowFailed }),
+  mcp_consent_unavailable: Object.freeze({
+    origin: 'infrastructure',
+    exitCode: EXIT_CODES.infrastructureFailed,
+    fixedMessage:
+      'Local MCP startup needs approval. No program started. Retry in an interactive session or remove the local server declaration.',
+  }),
   cli_internal: Object.freeze({
     origin: 'infrastructure',
     exitCode: EXIT_CODES.infrastructureFailed,

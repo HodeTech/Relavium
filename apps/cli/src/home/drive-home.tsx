@@ -140,6 +140,7 @@ import { admitFsInvocation, admitChatFsPolicy } from '../engine/tool-host/fs-adm
 import { faultForTranscript } from '../config/config-error-text.js';
 import { ConfigError } from '../config/errors.js';
 import {
+  ConfigSymlinkError,
   ConfigWriteRefusedError,
   prepareGlobalPreferences,
   type PreparedConfigWrite,
@@ -1063,7 +1064,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             throw cause;
           const refused = cause instanceof ConfigWriteRefusedError;
           promptFlow.note(
-            refused
+            cause instanceof ConfigSymlinkError
               ? 'Config is a symbolic link. Edit it manually or replace it with a regular file.'
               : 'Provider source is ready, but the default could not be saved.',
           );
@@ -2860,7 +2861,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // (until then the lease still claims it, and it reads `running` for up to a minute). Here, after the signal
     // and exit nets (#50): an await before mount must not open a listener-free window. Best-effort and never rejects. The opener supplies it, so the database and the outbox belong to
     // one home; an injected test store has none and mounts without the extra turn.
-    if (opened.reconcileInterruptedRuns !== undefined) await opened.reconcileInterruptedRuns();
+    if (opened.reconcileInterruptedRuns !== undefined) {
+      await opened.reconcileInterruptedRuns((text) =>
+        notifications.notify(text, homeAnnouncements),
+      );
+    }
 
     ownership?.surface.work.assertAdmitting();
     // Bracketed paste (DECSET 2004) is enabled by ink 7's `usePaste` on mount (home-app.tsx). The defensive

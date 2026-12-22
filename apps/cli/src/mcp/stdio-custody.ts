@@ -1,3 +1,4 @@
+import { CliError } from '../process/cli-error.js';
 import { classified } from '../diagnostics/source.js';
 import { randomUUID } from 'node:crypto';
 
@@ -9,6 +10,12 @@ import { mcpSecretAccount } from '../secrets/mcp-secret.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { publishMcpAttachmentAnchor, readMcpAttachmentAnchor } from './attachment-anchor.js';
 import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
+
+export const MAX_STDIO_SECRET_BYTES = 8192;
+
+export function stdioSecretTooLong(value: string): boolean {
+  return Buffer.byteLength(value) > MAX_STDIO_SECRET_BYTES;
+}
 
 const payload = z.object({ decisionId: z.string().uuid().optional() }).strict();
 
@@ -59,6 +66,11 @@ export function writeStdioSecret(
   keys: KeychainStore,
   assertAdmitting: () => void,
 ): string {
+  if (secret !== undefined && stdioSecretTooLong(secret))
+    throw new CliError(
+      'invalid_invocation',
+      `Use a credential of at most ${MAX_STDIO_SECRET_BYTES} bytes.`,
+    );
   const result = withMcpOperatorClaim(
     home,
     (verify) =>

@@ -902,6 +902,16 @@ describe('session-view-model', () => {
     });
   });
 
+  it.each(['😀', 'e\u0301', 'x\u200d'])(
+    'keeps the visible token head whole after clipping %s',
+    (prefix) => {
+      const e = events();
+      const suffix = 'x'.repeat(MAX_LIVE_TOKEN_CHARS - 1);
+      const state = reduceAll([e.started(), e.turnStarted(), e.token(prefix + suffix)]);
+      expect(state.liveTokens).toBe(suffix);
+    },
+  );
+
   it('bounds the live token buffer to the trailing MAX_LIVE_TOKEN_CHARS', () => {
     const e = events();
     const big = 'x'.repeat(MAX_LIVE_TOKEN_CHARS + 500);

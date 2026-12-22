@@ -86,14 +86,17 @@ export function legacyMouseFilter() {
     push,
     flushDelay: () => {
       if (!partial) return undefined;
-      if (partial === ESC) return 20;
-      return 200;
+      if (partial === ESC) return INK_ESCAPE_FLUSH_MS;
+      // X10 has a definite three-byte prefix. Allow its coordinates to arrive
+      // over a slow terminal link, but retire an abandoned report before it
+      // can consume a later, unrelated keystroke.
+      return partial.startsWith(LEGACY) ? 1_000 : 200;
     },
     flush: () => {
       const key = partial;
       if (pasting || PASTE.startsWith(key)) forwarded = key;
       partial = '';
-      return key;
+      return key.startsWith(LEGACY) ? '' : key;
     },
     // Mirror Ink's handleReadable: each read restarts its escape timer.
     // It retains a five-byte start and an open paste without a deadline.

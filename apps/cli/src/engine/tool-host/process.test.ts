@@ -563,3 +563,32 @@ describe('command isolation at dispatch', () => {
     expect(command.execution).toEqual({ route: 'local', exitCode: 7 });
   });
 });
+
+it.each([
+  '',
+  '.env',
+  '.git/config',
+  '.relavium/settings',
+  'src',
+  ':(glob)**',
+  '../outside',
+  'missing',
+])('refuses an unchecked Git commit target %s before launch', async (target) => {
+  await mkdir(join(workspace, 'src'));
+  await writeFile(join(workspace, '.env'), 'fixture');
+  const args = ['commit', '-m', 'fixture', '--', ...(target ? [target] : [])];
+  await expect(proc().spawn('git', args, {}, {})).rejects.toThrow(/unprotected project files/);
+});
+
+it('requires a project checkout and passes a literal file to Git for its own checks', async () => {
+  const file = 'one file.txt';
+  const args = ['commit', '-m', 'fixture', '--', file];
+  await writeFile(join(workspace, file), 'fixture');
+  await expect(proc().spawn('git', args, {}, {})).rejects.toThrow(/unprotected project files/);
+  // A deliberately invalid marker lets Git reject the checkout without ever
+  // finding a real repository, running a hook or creating a commit.
+  await writeFile(join(workspace, '.git'), 'invalid fixture');
+  const result = await proc().spawn('git', args, {}, {});
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr).toContain('.git');
+});

@@ -50,6 +50,18 @@ recordingCase(
 const REPORT = '\x1b[M #!';
 const PASTE = '\x1b[200~' + REPORT + '\x1b[201~';
 
+it('holds an identified X10 packet across delayed reads without delaying ambiguous Escape', () => {
+  const reader = legacyMouseFilter();
+  expect(reader.push(REPORT.slice(0, 4))).toBe('');
+  expect(reader.flushDelay()).toBeGreaterThan(200);
+  expect(reader.push(REPORT.slice(4) + 'draft')).toBe('draft');
+  expect(reader.push(REPORT.slice(0, 5))).toBe('');
+  expect(reader.flush()).toBe('');
+  expect(reader.push('x')).toBe('x');
+  expect(reader.push('\x1b')).toBe('');
+  expect(reader.flushDelay()).toBe(20);
+});
+
 it('keeps paste, ordinary brackets, SGR and adjacent Escape intact at every split', () => {
   const preserved = '[M #! /test' + PASTE + '\x1b[<0;52;17M';
   const input = REPORT + preserved + REPORT + 'x' + REPORT + '\x1b';

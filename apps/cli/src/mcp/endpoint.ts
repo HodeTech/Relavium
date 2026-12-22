@@ -1,4 +1,4 @@
-import { hasMcpUrlCredentialFields } from './registration-field-safety.js';
+import { hasMcpUrlCredentialFields, parseMcpUrl } from './registration-field-safety.js';
 import type { LocalEndpoint } from '@relavium/db';
 import {
   extractEgressAuthority,
@@ -16,6 +16,18 @@ export class RemoteMcpWebSocketError extends CliError {
       'invalid_invocation',
       "A remote 'websocket' MCP server is not supported. WebSocket is local only. Use Streamable HTTP over HTTPS (transport: 'http').",
     );
+  }
+}
+
+type EndpointRefusal = 'malformed' | 'credentials' | 'metadata' | 'private' | 'insecure';
+
+/** Registration can give a fixed remedy without rendering the authored destination. */
+export class McpNetworkEndpointError extends CliError {
+  readonly reason: EndpointRefusal;
+
+  constructor(reason: EndpointRefusal, message: string) {
+    super('invalid_invocation', message);
+    this.reason = reason;
   }
 }
 
@@ -49,17 +61,18 @@ export function assertSafeNetworkEndpoint(
   allowLocal: boolean,
 ): LocalEndpoint | undefined {
   const parsed = extractEgressAuthority(url);
-  if (parsed === null) {
-    // The ONE parser. `new URL` here would have been a second reading of the same bytes, and the dialer's
-    // `host:port` scope must be derived from the SAME parse the admission approved or the two can disagree.
-    throw new CliError(
-      'invalid_invocation',
+  // Only the shared authority parser sets the dialer's scope. The URL
+  // object supplies query and fragment fields for the credential check.
+  const fields = parseMcpUrl(url);
+  if (parsed === null || fields === undefined) {
+    throw new McpNetworkEndpointError(
+      'malformed',
       `MCP server '${serverId}': malformed url or unsupported scheme (http/https/ws/wss only).`,
     );
   }
-  if (parsed.hasCredentials || urlHasCredentials(url) || hasMcpUrlCredentialFields(new URL(url))) {
-    throw new CliError(
-      'invalid_invocation',
+  if (parsed.hasCredentials || urlHasCredentials(url) || hasMcpUrlCredentialFields(fields)) {
+    throw new McpNetworkEndpointError(
+      'credentials',
       `MCP server '${serverId}': the url must not embed credentials. Use a reviewed credential reference.`,
     );
   }
@@ -67,24 +80,24 @@ export function assertSafeNetworkEndpoint(
     // Refused before the opt-in is even consulted. `169.254.169.254` is inside the private ranges, so it
     // would otherwise satisfy every condition for an "authored local endpoint" — and ADR-0053's own Context
     // names a registry pointing a server there as the motivating threat.
-    throw new CliError(
-      'invalid_invocation',
+    throw new McpNetworkEndpointError(
+      'metadata',
       `MCP server '${serverId}': '${parsed.host}' is a link-local or cloud-metadata address, which no ` +
         `'allow_local_endpoint' opt-in may name.`,
     );
   }
   const isLocalHost = isPrivateOrLocalHost(parsed.host);
   if (isLocalHost && !allowLocal) {
-    throw new CliError(
-      'invalid_invocation',
+    throw new McpNetworkEndpointError(
+      'private',
       `MCP server '${serverId}': '${parsed.host}' is a private/loopback/link-local address. ` +
         `Set 'allow_local_endpoint: true' on the server to permit a local MCP endpoint.`,
     );
   }
   if (transport === 'websocket' && !isLocalHost) throw new RemoteMcpWebSocketError();
   if (!isLocalHost && parsed.scheme !== 'https' && parsed.scheme !== 'wss') {
-    throw new CliError(
-      'invalid_invocation',
+    throw new McpNetworkEndpointError(
+      'insecure',
       `MCP server '${serverId}': a remote MCP url must use https/wss (got '${parsed.scheme}').`,
     );
   }
@@ -100,7 +113,8 @@ export function reviewableMcpBearerEndpoint(
   local: boolean | undefined,
 ): string | undefined {
   if (url === undefined || !permitsMcpNetworkBearer(transport, url, local)) return undefined;
-  const endpoint = new URL(url).href;
+  const endpoint = parseMcpUrl(url)?.href;
+  if (endpoint === undefined) return undefined;
   return /[?#]/u.test(endpoint) ? undefined : endpoint;
 }
 

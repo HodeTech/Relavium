@@ -12,6 +12,7 @@ import { statusCommand } from '../commands/status.js';
 import { createHistoryCheckpointer } from '../engine/checkpointer.js';
 import { buildHomeSnapshot } from '../home/home-store.js';
 import { captureIo, parseNdjson } from '../test-support.js';
+import { LogReceipt } from './log-receipt.js';
 import { readRunUsageCoverage } from './usage-coverage.js';
 const timestamp = '2026-10-11T00:00:00.000Z';
 
@@ -128,6 +129,13 @@ describe('schema-valid semantic usage corruption stays isolated to its run', () 
         // Each stored row is individually valid. The strict reconstruction interprets their sequence.
         const originalRows = store.loadRunEventLogForReplay('damaged');
         expect(originalRows.every((event) => RunEventSchema.safeParse(event).success)).toBe(true);
+        const receipt = new LogReceipt();
+        receipt.apply(originalRows.slice(0, -1), 0);
+        expect(receipt.summary()).not.toContain('disagree');
+        receipt.apply(originalRows.slice(-1), 0);
+        expect(receipt.summary()).toBe('Usage unavailable. The recorded usage events disagree.');
+        receipt.apply([], 1);
+        expect(receipt.summary()).toBe('Usage unavailable. The recorded usage events disagree.');
         let corruption: unknown;
         try {
           readRunUsageCoverage(reader, 'damaged');

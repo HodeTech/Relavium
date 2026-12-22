@@ -18,7 +18,9 @@ import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { loadChatConfig } from '../config/load.js';
 import {
   ConfigRevisionChangedError,
+  DomainWriteRefusedError,
   ConfigWriteRefusedError,
+  ConfigSymlinkError,
   ConfigWriteSizeError,
   RepositoryConfigTargetError,
   prepareChatHttpDomains,
@@ -99,7 +101,8 @@ describe('Web access in /permissions', () => {
       key('x');
     }
     key('w');
-    await vi.waitFor(() => expect(rig.rows().highlighted).toBe('search'));
+    // Wait for the actual Web selection, including the first cold load of its child.
+    await vi.waitFor(() => expect(rig.rows().highlighted).toBe('search'), { timeout: 5000 });
     key('', { downArrow: true });
     key('', { downArrow: true });
     key('', ENTER);
@@ -1164,6 +1167,24 @@ describe('Web access in /permissions', () => {
     expect(saved()).toBe(original);
   });
 
+  it.each([
+    [new ConfigSymlinkError(), 'Edit the link target manually or use a regular file.'],
+    [new ConfigWriteRefusedError(), 'Check the settings file and refresh.'],
+    [new DomainWriteRefusedError('limit'), '128 domains saved. Remove one before adding more.'],
+    [new DomainWriteRefusedError('duplicate'), 'Already allowed. Review the saved domains.'],
+    [
+      new CliError('invalid_invocation', 'Already allowed. Review the saved domains.'),
+      'Check the global domain list and retry.',
+    ],
+  ] as const)('shows specific advice only for typed refusals (%#)', async (error, expected) => {
+    const f = await open('home', {
+      prepare: () => {
+        throw error;
+      },
+    });
+    f.enter();
+    expect(f.host.getSnapshot().notice).toBe(expected);
+  });
   it('checks the already-saved status on the keyboard path through Add', async () => {
     const f = await open();
     f.key('', { downArrow: true });

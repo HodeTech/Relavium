@@ -359,9 +359,12 @@ describe('reconcileInterruptedRuns (2.6.G liveness, #229)', () => {
   it('never rejects, even over a closed connection', async () => {
     const runId = await startedRun();
     client.sqlite.close();
+    const warnings: string[] = [];
     await expect(
-      reconcileInterruptedRuns(client.db, terminalOutboxPath(dir)),
+      reconcileInterruptedRuns(client.db, terminalOutboxPath(dir), (text) => warnings.push(text)),
     ).resolves.toBeUndefined();
+    expect(warnings).toEqual([expect.stringContaining('previous runs')]);
+    expect(warnings[0]).not.toContain(dir);
     // Reopen so afterEach can close it, and show the run was not touched by the failed attempt.
     client = createClient(join(dir, '.relavium', 'history.db'));
     expect(terminal(runId)).toBeUndefined();

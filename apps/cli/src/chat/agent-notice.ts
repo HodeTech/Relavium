@@ -8,7 +8,7 @@ import {
   type SheetLine,
   type SheetSpan,
 } from '../render/tui/sheet-frame.js';
-import { displayWidth, fitColumns, wrapWords } from '../render/tui/viewport.js';
+import { displayWidth, fitColumns, padTo, wrapWords } from '../render/tui/viewport.js';
 import type { BoundAgentView } from './bound-agent-view.js';
 
 /**
@@ -79,7 +79,7 @@ function pairedFields(
   width: number,
 ): SheetLine {
   const firstLead = fieldLead(first[0]);
-  const firstShown = clipLine(first[1], PAIR_VALUE_WIDTH - 1).padEnd(PAIR_VALUE_WIDTH);
+  const firstShown = padTo(clipLine(first[1], PAIR_VALUE_WIDTH - 1), PAIR_VALUE_WIDTH);
   const secondAt = firstLead.length + firstShown.length;
   const text = clipLine(`${firstLead}${firstShown}${second[0]}  ${second[1]}`, width);
   const spans: readonly SheetSpan[] = [

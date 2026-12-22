@@ -1,6 +1,6 @@
 /**
  * The landing's hosted-run row (MVP-11 unit 7, round 1: OB74; ADR-0139 §3): it named the run by its whole 36-character id
- * (`◐ 5e2f2a1b-fe68-…  ·  running  ·  Enter show it`, cut by the row), where the notice a moment earlier said `run 5e2f2a1b`. The run host's
+ * (`◐ 5e2f2a1b-fe68-… · running · Enter show it`, cut by the row), where the notice a moment earlier said `run 5e2f2a1b`. The run host's
  * snapshot carries no workflow name, so the row names the run by its short id, the first eight characters, as every other surface does; never
  * the whole id. The id is stored text: it passes the full scrub of the Home's rows (`flowLine`) before it is cut, so no control, bidirectional,
  * invisible or line-separator character, no key, no host glyph and no separator survives into the row. The glyph and word forms are as before.
@@ -22,20 +22,20 @@ const live = (runId: string | undefined, cancelling = false): RunHostSnapshot =>
 const ch = (code: number): string => String.fromCodePoint(code);
 /** The id part of a row: what stands between the glyph and the first separator. */
 const idOf = (label: string | undefined): string =>
-  (label ?? '').split('  ·  ')[0]?.split(' ').slice(1).join(' ') ?? '';
+  (label ?? '').split(' · ')[0]?.split(' ').slice(1).join(' ') ?? '';
 
 describe('the hosted run’s row names the run by its short id', () => {
   it('running and cancelling: the glyph, the first eight characters of the id, the word and the cue', () => {
-    expect(hostedRunLabel(live(RUN_ID))).toBe('◐ 5e2f2a1b  ·  running  ·  Enter show it');
-    expect(hostedRunLabel(live(RUN_ID, true))).toBe('■ 5e2f2a1b  ·  cancelling  ·  Enter show it');
+    expect(hostedRunLabel(live(RUN_ID))).toBe('◐ 5e2f2a1b · running · Enter show it');
+    expect(hostedRunLabel(live(RUN_ID, true))).toBe('■ 5e2f2a1b · cancelling · Enter show it');
     expect(hostedRunLabel(live(RUN_ID))).not.toContain(RUN_ID);
   });
 
   it('in the plain glyph forms without colour, and `starting` while the engine has not named the run', () => {
     expect(withGlyphForm(true, () => hostedRunLabel(live(RUN_ID)))).toBe(
-      '~ 5e2f2a1b  |  running  |  Enter show it',
+      '~ 5e2f2a1b | running | Enter show it',
     );
-    expect(hostedRunLabel(live(undefined))).toBe('◌ run  ·  starting');
+    expect(hostedRunLabel(live(undefined))).toBe('◌ run · starting');
   });
 });
 
@@ -63,9 +63,9 @@ describe('the id is scrubbed before it is cut', () => {
     expect(shown, 'no separator inside the id').not.toContain(' · ');
     expect(shown, 'no key').not.toMatch(/sk-ant/u);
     expect(Array.from(shown).length, 'eight characters at most').toBeLessThanOrEqual(8);
-    expect(label.endsWith('  ·  running  ·  Enter show it')).toBe(true);
+    expect(label.endsWith(' · running · Enter show it')).toBe(true);
     expect(displayWidth(label)).toBeLessThanOrEqual(
-      displayWidth('◐ 00000000  ·  running  ·  Enter show it') + 8,
+      displayWidth('◐ 00000000 · running · Enter show it') + 8,
     );
   });
 });

@@ -33,6 +33,12 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
     expect(legacyFixture).toHaveLength(24);
     // Keep the historical fixture and record the intentional help-text updates here.
     const revisedLegacy = legacyFixture.map((entry) => {
+      if (entry.id === 'chat-resume')
+        return {
+          ...entry,
+          description:
+            'Resume a saved chat. Choose a session interactively or pass its ID. Outside an interactive terminal the ID is required.',
+        };
       if (entry.id === 'agent.run' && entry.args !== undefined)
         return {
           ...entry,

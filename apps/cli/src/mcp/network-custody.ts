@@ -499,7 +499,13 @@ function collectRetired(
     }
     verify();
     // Recheck the physical store before releasing custody over each retired account.
-    store.read(subject);
+    const current = store.read(subject);
+    if (
+      current?.revision !== intent.revision ||
+      current.payload.decisionId !== intent.payload.decisionId ||
+      !current.payload.ids.includes(id)
+    )
+      throw new McpAuthorityDatabaseError('conflict');
     try {
       keys.delete(account(id));
     } catch {
