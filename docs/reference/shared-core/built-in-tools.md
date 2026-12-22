@@ -660,6 +660,8 @@ slugs, credential-shaped names and personal library items. Use the optional
 integer `page` from 1 through 4. Each page lists up to eight selected names in
 code-unit order. An empty page is a successful read. A missing or changed
 recipient, inaccessible catalog or unusable response cannot supply names.
+If a bounded file read fails, the host withholds the entire name list.
+It cannot establish that another file does not claim an otherwise eligible slug.
 Recheck source identity and remove stale selections. Do not include paths,
 descriptions, definitions or inputs. The worker host receives no delegate.
 

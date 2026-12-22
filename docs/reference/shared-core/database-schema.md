@@ -1765,7 +1765,11 @@ excerpt, clipping flag and scope. The scope uses an inert audience, live parent
 reuse, local retention and an export rule. Assignment and audience use 32 lower
 case hexadecimal digits each. Each excerpt and the combined attachment are
 limited to 24,000 UTF-16 code units. All frames have the same audience.
-A worker question cannot be an attachment. Protected questions omit `ask`.
+A worker question cannot be an attachment. On a protected turn the
+[session writer](../../../apps/cli/src/chat/persisted-origin.ts) omits the
+entire `ask` record, including the answer, even after interruption. Either
+half can quote protected material. The structural receipt survives.
+The ordinary question and answer retention rule applies outside that scope.
 
 An older reader rejects the new parts. Do not write with both versions at once.
 Adoption compares the complete history inside the writer transaction.

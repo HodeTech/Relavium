@@ -138,6 +138,16 @@ native abort, hard kill, power loss, clock uncertainty, storage failure
 or resource exhaustion can leave gaps or no trace. File absence does
 not establish that an operation failed before delivery.
 
+The [native writer](../../../apps/cli/native/fs-metadata/src/diagnostic.rs)
+checks both the wall-clock window and a host-local elapsed deadline.
+The macOS adapter uses `CLOCK_MONOTONIC_RAW`. The Linux adapter uses
+`CLOCK_BOOTTIME`, which includes suspended time. Never transfer elapsed
+values between hosts. These checks do not enable recording on an unsupported host.
+
+If a newly created directory cannot be verified, setup may leave an empty
+private directory behind. Cleanup requires proof of the directory identity
+and emptiness. Its presence does not authorize recording.
+
 ## Version 1 event rows
 
 Each complete row is canonical, compact UTF-8 JSON followed by LF,
@@ -151,7 +161,7 @@ Treat an incomplete tail as missing evidence.
 | Fields | Meaning |
 | --- | --- |
 | `version`, `utc`, `order` | Version 1, UTC time to seconds and positive observation order within this recording. A gap is possible. |
-| `product`, `platform`, `node` | CLI version, coarse OS family and Node major. |
+| `product`, `platform`, `node` | Numeric CLI version, coarse OS family and Node major. Prerelease and build suffixes are recorded as `-dev` to withhold private labels. |
 | `site` | Fixed product code. Its registry entry supplies level, component, operation and explanation. No exception or message text. |
 | `stream`, `sequence`, `event` | Optional group identifying a local stream ordinal, source sequence and event kind. Event bodies stay at their producer. |
 | `operation`, `occurrence`, `attempt` | A linked operation includes all three. Attempt alone can describe a retry. Distinct occurrences can share an attempt number. |
