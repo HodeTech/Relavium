@@ -1,7 +1,7 @@
 /** A live job has exactly one occurrence and no portable account binding.
  * Keep the brief and reports in admitted data, never in system instructions. */
 import type { AdaptiveAssignment, AgentDefinition } from '@relavium/core';
-import { SCHEMA_VERSION } from '@relavium/shared';
+import { ADAPTIVE_LIMITS, SCHEMA_VERSION } from '@relavium/shared';
 import { AuthoringError, detectAndParse, serializeAuthored } from './document.js';
 import { GENERATED_READ_TOOLS, validateGeneratedArtifact } from './generated.js';
 import type { AuthoringFacts } from './validation.js';
@@ -166,7 +166,9 @@ export function fixedProjectWorkflow(
       id: slug,
       inputs,
       max_parallel: 4,
-      timeout_ms: 900000,
+      // Preserve the default whole-run budget. The operator can edit the
+      // saved document before running it. A live extension does not transfer.
+      timeout_ms: ADAPTIVE_LIMITS.defaultMs,
       agents: occurrences.map((job, i) => agent('agent-' + String(i + 1), job, true)),
       nodes: [{ id: 'start', type: 'input' }, ...nodes, { id: 'result', type: 'output' }],
       edges,
