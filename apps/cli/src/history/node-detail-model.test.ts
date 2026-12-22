@@ -939,7 +939,7 @@ describe('buildNodeDetailModel', () => {
             (offlineExit ? 'failed' : 'completed') +
             ' (exit ' +
             String(offlineExit) +
-            ') - offline, private loopback only, removed',
+            ') - offline, loopback only, removed',
           outcome: offlineExit ? 'failed' : 'ok',
         },
       ],

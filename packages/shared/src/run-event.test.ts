@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import { RUN_EVENT_TYPES, SESSION_EVENT_TYPES } from './constants.js';
 import {
+  AgentToolResultEventSchema,
   CostUpdatedEventSchema,
   CostUsageDispositionEventSchema,
   RunOrSessionEventSchema,
@@ -1168,6 +1169,7 @@ describe('cost:updated and sequenceNumber invariants', () => {
       success: true,
       offlineExit: 7,
     };
+    expect(AgentToolResultEventSchema.parse(event)).toMatchObject({ offlineExit: 7 });
     expect(RunEventSchema.parse(event)).toMatchObject({ offlineExit: 7 });
     for (const invalid of [
       { toolId: 'echo' },
@@ -1176,8 +1178,11 @@ describe('cost:updated and sequenceNumber invariants', () => {
       { offlineExit: '7' },
       { managedCommandAttention: {} },
       { sessionId: 's', runId: undefined },
-    ])
+      { sessionId: 's' },
+    ]) {
+      expect(AgentToolResultEventSchema.safeParse({ ...event, ...invalid }).success).toBe(false);
       expect(RunEventSchema.safeParse({ ...event, ...invalid }).success).toBe(false);
+    }
     const entry = { toolId: 'run_command', resultRecorded: true, ok: true, offlineExit: 0 };
     const base = valid['node:completed'];
     expect(RunEventSchema.parse({ ...base, toolActivity: [entry] })).toMatchObject({

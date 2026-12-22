@@ -653,8 +653,9 @@ function toolActivityRow(entry: ToolActivityEntry): ToolActivityRowView {
       (ok ? 'completed' : 'failed') +
       ' (exit ' +
       String(entry.offlineExit) +
-      ') - offline, private loopback only, removed' +
-      (entry.durationMs === undefined ? '' : ' - ' + formatDuration(entry.durationMs));
+      ')' +
+      (entry.durationMs === undefined ? '' : ' ' + formatDuration(entry.durationMs)) +
+      ' - offline, loopback only, removed';
     return {
       toolId,
       ok,

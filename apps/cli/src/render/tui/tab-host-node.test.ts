@@ -622,7 +622,8 @@ describe('the node order follows the frozen snapshot', () => {
         const lines = withGlyphForm(plain, () => nodeBody(node, usableColumns(80), 100));
         const row = lines.find((line) => line.text.includes('run_command'))?.text;
         expect(row).toContain(offlineExit ? 'failed (exit 7)' : 'completed (exit 0)');
-        expect(row).toContain('removed');
+        expect(row).toContain('7ms - offline, loopback only, removed');
+        expect(row).not.toMatch(/…|\.\.\./u);
         if (plain) expect(row).not.toContain('·');
       }
     },

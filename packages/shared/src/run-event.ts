@@ -378,7 +378,7 @@ export const ManagedCommandProgressSchema = z.object({
 });
 export type ManagedCommandProgress = Readonly<z.infer<typeof ManagedCommandProgressSchema>>;
 
-export const AgentToolResultEventSchema = z.object({
+const AgentToolResultEventObjectSchema = z.object({
   type: z.literal('agent:tool_result'),
   ...dualBase,
   nodeId: nonEmptyString,
@@ -403,6 +403,28 @@ export const AgentToolResultEventSchema = z.object({
   durationMs: nonNegativeInt.optional(),
   attemptNumber: positiveInt.optional(), // 1-based within-chain attempt — matches cost:updated
 });
+
+function refineOfflineExit(
+  event: z.infer<typeof AgentToolResultEventObjectSchema>,
+  ctx: z.RefinementCtx,
+): void {
+  if (
+    event.offlineExit !== undefined &&
+    (!event.runId ||
+      event.sessionId !== undefined ||
+      event.toolId !== 'run_command' ||
+      !event.success ||
+      event.managedCommandAttention !== undefined)
+  )
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['offlineExit'],
+      message: 'An offline exit needs a confirmed workflow command result.',
+    });
+}
+
+export const AgentToolResultEventSchema =
+  AgentToolResultEventObjectSchema.superRefine(refineOfflineExit);
 
 /** The closed side-effecting action class a per-tool approval governs (ADR-0057 EA3). The `ToolActionClass`
  *  TYPE is owned by constants.ts (the `TOOL_ACTION_CLASSES` tuple); this is its validating schema. */
@@ -1080,7 +1102,7 @@ const RunEventUnionSchema = z.discriminatedUnion('type', [
   AgentTokenEventSchema,
   AgentReasoningEventSchema,
   AgentToolCallEventSchema,
-  AgentToolResultEventSchema,
+  AgentToolResultEventObjectSchema,
   AgentApprovalRequestedEventSchema,
   AgentFilePatchProposedEventSchema,
   CostUpdatedEventSchema,
@@ -1307,19 +1329,7 @@ function refineApprovalPreview(event: RunEventUnion, ctx: z.RefinementCtx): void
  */
 export const RunEventSchema = RunEventUnionSchema.superRefine((event, ctx) => {
   refineCorrelationKey(event, ctx);
-  if (
-    event.type === 'agent:tool_result' &&
-    event.offlineExit !== undefined &&
-    (!event.runId ||
-      event.toolId !== 'run_command' ||
-      !event.success ||
-      event.managedCommandAttention !== undefined)
-  )
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['offlineExit'],
-      message: 'An offline exit needs a confirmed workflow command result.',
-    });
+  if (event.type === 'agent:tool_result') refineOfflineExit(event, ctx);
   if (
     'titlePurpose' in event &&
     event.titlePurpose !== undefined &&
