@@ -2047,3 +2047,11 @@ describe('workflow attempt evidence', () => {
     },
   );
 });
+
+it.each(['run:completed', 'run:failed'])('preserves every own output name on %s', (type) => {
+  const field = type === 'run:completed' ? 'outputs' : 'partialOutputs';
+  const outputs = { ['__proto__']: { name: 'value' }, title: 'result' };
+  const parsed = RunEventSchema.parse({ ...valid[type], [field]: outputs });
+  expect(parsed).toMatchObject({ [field]: outputs });
+  expect(JSON.stringify(parsed)).toContain('"__proto__"');
+});

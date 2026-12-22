@@ -209,3 +209,9 @@ describe('SessionStatusSchema', () => {
     expect(SessionStatusSchema.options).toEqual(['active', 'idle', 'exported', 'ended']);
   });
 });
+
+it('refuses unexpected fields on the durable session record', () => {
+  expect(AgentSessionSchema.safeParse(baseSession({ toolResult: 'unexpected' })).success).toBe(
+    false,
+  );
+});

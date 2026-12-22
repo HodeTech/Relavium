@@ -586,7 +586,12 @@ export function isEffectConflictError(value: unknown): value is EffectConflictEr
 export function nodeIdFromRunScope(scope: string): string | undefined {
   const parts = scope.split(':');
   if (parts.length !== 3 || parts[0] !== 'run') return undefined;
-  return decodeURIComponent(parts[2] ?? '');
+  try {
+    return decodeURIComponent(parts[2] ?? '');
+  } catch (cause) {
+    if (cause instanceof URIError) return undefined;
+    throw cause;
+  }
 }
 
 /**

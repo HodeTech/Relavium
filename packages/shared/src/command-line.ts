@@ -119,6 +119,8 @@ export function isUsableCommandLine(entry: string): boolean {
   const parsed = tokenizeCommandLine(entry);
   // The program is the first token and cannot be empty: `''` or `'' x` tokenizes but could never name anything to run,
   // so accepting it would be the silent non-match this check exists to remove.
+  // Quoted spaces are literal argv bytes, including in a POSIX executable
+  // name. An unquoted whitespace-only entry already yields no tokens.
   return !parsed.unterminatedQuote && parsed.tokens.length > 0 && parsed.tokens[0] !== '';
 }
 

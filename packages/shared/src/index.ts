@@ -14,10 +14,11 @@
  * `docs/reference/contracts/` (workflow / agent YAML, the run-event stream, config)
  * and `docs/reference/shared-core/`. The schemas are a **public API**: breaking a
  * field is a versioned `schema_version` event with a migration path, never a silent
- * change. The internal Zod primitives in `common.ts` are deliberately not exported —
- * the public surface is the named domain schemas and their inferred types below.
+ * change. Only the opaque record parser shared by catalog and event admission
+ * is public from `common.ts`. Other construction primitives stay internal.
  */
 
+export { preservingUnknownRecord } from './common.js';
 export * from './relavium-error.js';
 export * from './bytes.js';
 export * from './diagnostic-incident.js';

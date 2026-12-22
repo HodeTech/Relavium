@@ -69,6 +69,11 @@
       "types": "./dist/terminal-safe.d.ts",
       "import": "./dist/terminal-safe.js",
       "default": "./dist/terminal-safe.js"
+    },
+    "./test-vectors": {
+      "types": "./dist/test-vectors.d.ts",
+      "import": "./dist/test-vectors.js",
+      "default": "./dist/test-vectors.js"
     }
   },
   "main": "./dist/index.js",

@@ -52,9 +52,15 @@ const MAX_CANONICAL_DEPTH = 64;
  * one package's internals is not a contract another package can be held to. It is pure: the HASH stays with
  * each caller, since `node:crypto` may not be imported from a package the desktop WebView loads.
  */
-export function canonicalJson(value: unknown, depth = 0): string {
-  if (depth > MAX_CANONICAL_DEPTH) {
-    throw new NonCanonicalValueError('the value is nested deeper than the canonical form allows');
+export function canonicalJson(value: unknown, depth = 0, maxDepth = MAX_CANONICAL_DEPTH): string {
+  if (
+    !Number.isSafeInteger(depth) ||
+    depth < 0 ||
+    !Number.isSafeInteger(maxDepth) ||
+    depth > maxDepth ||
+    depth > MAX_CANONICAL_DEPTH
+  ) {
+    throw new NonCanonicalValueError('value nests deeper than the canonical form allows');
   }
   if (typeof value === 'number' && !Number.isFinite(value)) {
     // `JSON.stringify` renders these as `null`, which COLLIDES with a real `null` — two different values,
@@ -69,7 +75,7 @@ export function canonicalJson(value: unknown, depth = 0): string {
     // `Array.from`, not `.map` — `map` SKIPS holes, and `join(',')` renders a hole as an empty string, so a
     // sparse array serialized to `[,1]`, which is not JSON at all. A byte contract a second implementation
     // must reproduce cannot emit something that implementation could not parse.
-    return `[${Array.from(value, (item) => canonicalJson(item, depth + 1)).join(',')}]`;
+    return `[${Array.from(value, (item) => canonicalJson(item, depth + 1, maxDepth)).join(',')}]`;
   }
   const prototype: unknown = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) {
@@ -91,7 +97,7 @@ export function canonicalJson(value: unknown, depth = 0): string {
       if (hasLoneSurrogate(k)) {
         throw new NonCanonicalValueError('a lone surrogate in a key has no canonical form');
       }
-      return `${JSON.stringify(k)}:${canonicalJson(v, depth + 1)}`;
+      return `${JSON.stringify(k)}:${canonicalJson(v, depth + 1, maxDepth)}`;
     })
     .join(',')}}`;
 }

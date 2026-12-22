@@ -28,7 +28,7 @@ slug ([ADR-0022](../../docs/decisions/0022-run-references-workflow-by-uuid.md)).
 - Extends the strict root [`tsconfig.base.json`](../../tsconfig.base.json) and **never
   loosens a strict flag** — a relaxation needs a justification comment and review
   ([code-style-typescript.md](../../docs/standards/code-style-typescript.md#strictness)).
-- The public surface is a curated `src/index.ts` — never `export *` of internals.
+- The public surface is curated by module in `src/index.ts`. Every export of a starred module is public. Use named exports for mixed modules.
 - Run-event names are the canonical **colon-namespaced** form with `sequenceNumber` —
   never the legacy dotted names, never `seqNo`.
 

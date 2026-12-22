@@ -46,3 +46,10 @@ describe('ISO BMFF ordinary and extended box sizes remain distinct', () => {
       });
   });
 });
+
+it('streams a final unbounded mdat with a partial last chunk and requires payload', () => {
+  const head = videoWithFinalMdat('eof').slice(0, -3);
+  expect(outcome(head, head.length)).toMatchObject({ status: 'rejected' });
+  const full = join(head, new Uint8Array(1024 * 1024 + 17));
+  expect(outcome(full, head.length + 1)).toMatchObject({ status: 'fulfilled' });
+});

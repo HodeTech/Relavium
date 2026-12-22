@@ -27,6 +27,9 @@ export const SessionEvidenceFrameSchema = z
   .strict();
 export type SessionEvidenceFrame = z.infer<typeof SessionEvidenceFrameSchema>;
 
+// Automatic delivery preserves up to eight individually bounded excerpts.
+// The assembled request still passes normal context and spend admission.
+// An explicit attachment shares one delivery allowance across all selections.
 const Frames = z.array(SessionEvidenceFrameSchema).min(1).max(8);
 export const SessionEvidenceInputSchema = z
   .discriminatedUnion('purpose', [

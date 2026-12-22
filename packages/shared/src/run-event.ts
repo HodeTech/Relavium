@@ -810,7 +810,7 @@ export type HumanGateEvent = HumanGatePausedEvent | HumanGateResumedEvent;
 export const RunCompletedEventSchema = z.object({
   type: z.literal('run:completed'),
   ...runBase,
-  outputs: z.record(z.string(), z.unknown()),
+  outputs: preservingUnknownRecord,
   totalTokensUsed: z.object({ input: nonNegativeInt, output: nonNegativeInt }),
   totalCostMicrocents: nonNegativeInt, // integer micro-cents closing total for the run
   durationMs: nonNegativeInt,
@@ -820,7 +820,7 @@ export const RunFailedEventSchema = z.object({
   type: z.literal('run:failed'),
   ...runBase,
   error: z.object({ ...eventErrorFields, nodeId: nonEmptyString.optional() }), // nodeId = root-cause node
-  partialOutputs: z.record(z.string(), z.unknown()),
+  partialOutputs: preservingUnknownRecord,
   // The run-wide cost running total at failure (integer micro-cents). The root-cause node's node:failed snapshots
   // the cumulative as of THAT node, but a SIBLING node's paid media job abandoned by the failure is still billed
   // provider-side and its lone estimate addend is folded only just BEFORE this terminal (ADR-0045 §5) — after that
