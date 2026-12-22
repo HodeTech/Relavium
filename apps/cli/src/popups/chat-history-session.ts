@@ -54,6 +54,12 @@ const reviewStep = (verb: string): PopupStep => ({
 
 function problem(cause: unknown, count = 0): PopupContent {
   const code = cause instanceof HistoryArchiveError ? cause.code : 'storage';
+  if (code === 'release_unverified')
+    return {
+      kind: 'error',
+      what: 'History unchanged. A workflow lock may still be held.',
+      next: 'Close and restart Relavium before changing history.',
+    };
   if (code === 'busy')
     return {
       kind: 'error',
@@ -172,7 +178,8 @@ export function openChatHistory(
   function fail(ctx: PopupContext, cause: unknown, count = 0): void {
     if (!ctx.signal.aborted) historyFailure(cause);
     resetSelection();
-    ctx.setContent(LIST, problem(cause, count), [reread], false);
+    const restart = cause instanceof HistoryArchiveError && cause.code === 'release_unverified';
+    ctx.setContent(LIST, problem(cause, count), restart ? [] : [reread], false);
     ctx.goToStep(LIST);
   }
 

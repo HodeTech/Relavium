@@ -957,6 +957,32 @@ recordingCase('records contention once when a fresh review succeeds', async () =
   });
 });
 
+it('offers only close after a rolled back change with an unverified workflow lock', async () => {
+  seed('chat');
+  const ui = rig();
+  ui.chats.prepare.mockImplementationOnce(async (...args) => {
+    const real = await ui.store.prepare(...args);
+    return {
+      ...real,
+      publish() {
+        throw new HistoryArchiveError('release_unverified');
+      },
+    };
+  });
+  await ui.open();
+  ui.enter();
+  await ui.arm();
+  await ui.yes();
+  expect(ui.draw()).toContain('History unchanged');
+  expect(ui.draw()).toContain('restart Relavium');
+  expect(ui.draw()).not.toMatch(/Review again|Reread history|Start over/u);
+  ui.key('v');
+  ui.key('r');
+  await ui.ready();
+  expect(ui.draw()).toContain('restart Relavium');
+  expect(ui.chats.prepare).toHaveBeenCalledOnce();
+});
+
 recordingCase(
   'counts a failed history read and an unverified committed move without replay',
   async () => {

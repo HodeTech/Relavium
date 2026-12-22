@@ -28,7 +28,7 @@ import { maintainArchiveBatch, withSessionMaintenance } from './session-usage-wr
 
 export class HistoryArchiveError extends RelaviumError {
   constructor(
-    readonly code: 'busy' | 'changed' | 'storage' | 'limit' | 'unsettled',
+    readonly code: 'busy' | 'changed' | 'storage' | 'limit' | 'unsettled' | 'release_unverified',
     options?: ErrorOptions,
     /** Positions in an explicit selection. Never carry operator identifiers in errors. */
     readonly unsettledPositions: readonly number[] = [],
@@ -104,23 +104,24 @@ export function publishSelection(
   const timeout = publicationTimeout(db);
   let acquired = false;
   let connectionVerified: boolean;
-  let count: number;
+  let result: { count: number } | { cause: unknown };
   let claimReleaseUnverified = false;
   const claims: (() => void)[] = [];
   try {
     db.$client.pragma('busy_timeout = 0');
-    count = withSessionMaintenance(
-      db,
-      owners,
-      (tx) => apply(tx, (release) => claims.push(release)),
-      () => {
-        acquired = true;
-        checkRevision();
-      },
-    );
+    result = {
+      count: withSessionMaintenance(
+        db,
+        owners,
+        (tx) => apply(tx, (release) => claims.push(release)),
+        () => {
+          acquired = true;
+          checkRevision();
+        },
+      ),
+    };
   } catch (cause) {
-    if (!acquired && isRetryableLockError(cause)) throw new HistoryArchiveError('busy', { cause });
-    throw cause;
+    result = { cause };
   } finally {
     connectionVerified = restoreConnection(db, timeout);
     for (const release of claims) {
@@ -132,8 +133,14 @@ export function publishSelection(
       }
     }
   }
+  if ('cause' in result) {
+    const { cause } = result;
+    if (claimReleaseUnverified) throw new HistoryArchiveError('release_unverified', { cause });
+    if (!acquired && isRetryableLockError(cause)) throw new HistoryArchiveError('busy', { cause });
+    throw cause;
+  }
   return {
-    count,
+    count: result.count,
     connectionVerified,
     ...(claimReleaseUnverified ? { claimReleaseUnverified: true } : {}),
   };
