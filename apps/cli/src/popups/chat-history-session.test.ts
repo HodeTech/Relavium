@@ -957,7 +957,7 @@ recordingCase('records contention once when a fresh review succeeds', async () =
   });
 });
 
-it('offers only close after a rolled back change with an unverified workflow lock', async () => {
+it('offers only close after a rollback with an unverified history lock', async () => {
   seed('chat');
   const ui = rig();
   ui.chats.prepare.mockImplementationOnce(async (...args) => {
@@ -974,12 +974,41 @@ it('offers only close after a rolled back change with an unverified workflow loc
   await ui.arm();
   await ui.yes();
   expect(ui.draw()).toContain('History unchanged');
+  expect(ui.draw()).toContain('A history lock may still be held');
   expect(ui.draw()).toContain('restart Relavium');
   expect(ui.draw()).not.toMatch(/Review again|Reread history|Start over/u);
   ui.key('v');
   ui.key('r');
   await ui.ready();
   expect(ui.draw()).toContain('restart Relavium');
+  expect(ui.chats.prepare).toHaveBeenCalledOnce();
+});
+
+it('reports a committed move with an uncertain history lock without offering another action', async () => {
+  seed('chat');
+  const ui = rig();
+  ui.chats.prepare.mockImplementationOnce(async (...args) => {
+    const real = await ui.store.prepare(...args);
+    return {
+      ...real,
+      publish: () => ({
+        ...real.publish(),
+        connectionVerified: false,
+        claimReleaseUnverified: true,
+      }),
+    };
+  });
+  await ui.open();
+  ui.enter();
+  await ui.arm();
+  await ui.yes();
+  expect(ui.draw()).toContain('Moved 1 chat');
+  expect(ui.draw()).toContain('a history lock may still be held');
+  expect(ui.draw()).not.toMatch(/Reread history|Open Deleted/u);
+  ui.key('d');
+  ui.key('r');
+  await ui.ready();
+  expect(ui.draw()).toContain('Do not repeat the change');
   expect(ui.chats.prepare).toHaveBeenCalledOnce();
 });
 

@@ -57,7 +57,7 @@ function problem(cause: unknown, count = 0): PopupContent {
   if (code === 'release_unverified')
     return {
       kind: 'error',
-      what: 'History unchanged. A workflow lock may still be held.',
+      what: 'History unchanged. A history lock may still be held.',
       next: 'Close and restart Relavium before changing history.',
     };
   if (code === 'busy')
@@ -366,7 +366,7 @@ export function openChatHistory(
         resetSelection();
         // A refresh failure cannot turn a committed operation into an invitation to retry.
         const { count, connectionVerified } = committed.value;
-        // The receipt offers both destinations. Reread returns to saved chats
+        // A verified lock release permits navigation. Reread returns to saved chats
         // even after a restore. The Deleted view is always explicit.
         scope = { action: 'move', query: '' };
         const invalidated = tryCall(() => {
@@ -386,7 +386,9 @@ export function openChatHistory(
             kind,
             committed.value.claimReleaseUnverified,
           ),
-          [{ key: 'd', verb: 'Open ' + copy.deleted, firstPressOnly: true }, reread],
+          committed.value.claimReleaseUnverified
+            ? []
+            : [{ key: 'd', verb: 'Open ' + copy.deleted, firstPressOnly: true }, reread],
           false,
         );
       },
