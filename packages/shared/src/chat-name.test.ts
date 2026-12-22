@@ -145,6 +145,8 @@ it('extracts a compact local topic after checking the complete original input', 
   );
   for (const greeting of [
     'Merhaba ekip, ',
+    'MERHABA EKİP, ',
+    'İYİ GÜNLER, ',
     'Selam arkadaşlar! ',
     'Hello there, ',
     'Hi everyone, ',

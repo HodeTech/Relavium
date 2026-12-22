@@ -152,6 +152,7 @@ describe('plain model names', () => {
       '[Guide][ref]',
       '![CI][]',
       '![CI]',
+      'Fix CI ![logo]',
       '［Fix CI ［Android］］（guide.md）',
       '![a](a) ![b](b)',
       '[CI](a(b).md "label")',

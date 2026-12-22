@@ -106,7 +106,7 @@ export function combineTitleExcerpts(excerpts: readonly string[], mask: Check): 
 function formattedTitle(text: string): boolean {
   const tag = text.indexOf('<');
   if (tag >= 0 && text.includes('>', tag + 1)) return true;
-  if (/^(?:```|~~~)|!\[/u.test(text)) return true;
+  if (text.startsWith('```') || text.startsWith('~~~') || text.includes('![')) return true;
   const start = text.indexOf('[');
   if (start < 0) return false;
   const label = text.slice(start + 1);

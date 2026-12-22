@@ -69,12 +69,14 @@ function compactChatName(text: string, project: Projection): LocalChatName | und
 }
 
 // Match the delimiter as well so an opening word inside a task is left alone.
-// Retain dotted capital İ separately from the Unicode case fold of i.
 const TURKISH_GREETING =
-  /^(?:merhaba|selam)(?: (?:ek(?:i|İ)p|arkadaşlar|herkese))?(?:[,!.?…]+(?: |$)|$)/iu;
-const TURKISH_WISH = /^(?:i|İ)y(?:i|İ) (?:günler|akşamlar|sabahlar)(?:[,!.?…]+(?: |$)|$)/iu;
-function turkishGreeting(text: string) {
-  return TURKISH_GREETING.exec(text) ?? TURKISH_WISH.exec(text);
+  /^(?:merhaba|selam)(?: (?:ekip|arkadaşlar|herkese))?(?:[,!.?…]+(?: |$)|$)/iu;
+const TURKISH_WISH = /^iyi (?:günler|akşamlar|sabahlar)(?:[,!.?…]+(?: |$)|$)/iu;
+// Unicode simple case folding leaves capital dotted İ distinct from i.
+// Fold it only for matching. Offsets still address the original spelling.
+function turkishGreetingLength(text: string) {
+  const folded = text.replaceAll('İ', 'i');
+  return (TURKISH_GREETING.exec(folded) ?? TURKISH_WISH.exec(folded))?.[0].length;
 }
 const ENGLISH_GREETING =
   /^(?:(?:hello|hi|hey)(?: (?:there|everyone|team|all))?|good (?:morning|evening|afternoon))(?:[,!.?…]+(?: |$)|$)/iu;
@@ -126,7 +128,7 @@ export function* eligibleChatTasks(
     const prose = authoredText(text, source.fileMarkers ?? []);
     if (
       !prose ||
-      (turkishGreeting(prose) ?? ENGLISH_GREETING.exec(prose))?.[0] === prose ||
+      (turkishGreetingLength(prose) ?? ENGLISH_GREETING.exec(prose)?.[0].length) === prose.length ||
       GREETING.test(prose) ||
       GREETING.test(prose.toLocaleLowerCase('tr')) ||
       mask(prose) !== prose
@@ -148,10 +150,15 @@ function topicClause(request: string, clause: string) {
   }
   return topic;
 }
+function startsWithSalutation(clause: string) {
+  return (
+    /^(?:hello|hey|hi|merhaba|selam|good) /iu.test(clause) ||
+    /^iyi /iu.test(clause.slice(0, 4).replaceAll('İ', 'i'))
+  );
+}
 function localTopic(prose: string, original: LocalChatName, project: Projection) {
-  const turkish = turkishGreeting(prose);
-  const greeting = turkish ?? ENGLISH_GREETING.exec(prose);
-  const withoutGreeting = greeting ? prose.slice(greeting[0].length) : prose;
+  const turkish = turkishGreetingLength(prose);
+  const withoutGreeting = prose.slice(turkish ?? ENGLISH_GREETING.exec(prose)?.[0].length ?? 0);
   const withoutPreface = withoutGreeting.replace(
     /^(?:(?:could|can|would) you (?:please )?|please |lütfen )/iu,
     '',
@@ -165,8 +172,7 @@ function localTopic(prose: string, original: LocalChatName, project: Projection)
   const request = launch?.[2] ?? withoutPreface;
   const clause = request.split(/[.!?](?: |$)|[,;] /u, 1)[0] ?? '';
   // A salutation with an unfamiliar addressee is never the whole task.
-  if (clause !== request && /^(?:hello|hey|hi|merhaba|selam|good|(?:i|İ)y(?:i|İ)) /iu.test(clause))
-    return original;
+  if (clause !== request && startsWithSalutation(clause)) return original;
   let topic = topicClause(request, clause);
   if (launch?.[1]) topic = launch[1] + ' - ' + topic;
   else if (withoutPreface !== prose) {
