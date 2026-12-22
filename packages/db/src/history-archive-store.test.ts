@@ -2042,12 +2042,14 @@ it('reserves run claims through selective commit and reports an unverified relea
     },
   });
   const first = await history.prepare('move', 'all');
-  expect(() => first.publish()).toThrow(
-    expect.objectContaining({
-      code: 'release_unverified',
-      cause: expect.objectContaining({ code: 'changed' }),
-    }),
-  );
+  try {
+    first.publish();
+    expect.unreachable('A failed reservation must roll the selection back.');
+  } catch (error) {
+    if (!(error instanceof HistoryArchiveError)) throw error;
+    expect(error.code).toBe('release_unverified');
+    expect(error.cause).toMatchObject({ code: 'changed' });
+  }
   expect(history.list('move').rows).toHaveLength(2);
   expect(release).toHaveBeenCalledWith('b');
   refuse = false;
