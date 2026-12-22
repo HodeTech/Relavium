@@ -308,6 +308,7 @@ to reflect ADR-0220 of 2026-12-14.
 | 0266 | [Separate command isolation from approval](0266-separate-command-isolation-from-approval.md) | Accepted | 2026-12-22 |
 | 0267 | [Run project tools in a disposable offline Linux environment](0267-run-project-tools-in-a-disposable-offline-linux-environment.md) | Accepted | 2026-12-22 |
 | 0268 | [Scope dependency transfers and workflow isolation to the operation](0268-scope-dependency-transfers-and-workflow-isolation-to-the-operation.md) | Accepted | 2026-12-22 |
+| 0269 | [Record confirmed offline exits in the workflow tool trace](0269-record-confirmed-offline-exits-in-the-workflow-tool-trace.md) | Accepted | 2026-12-22 |
 
 ## Creating a new ADR
 

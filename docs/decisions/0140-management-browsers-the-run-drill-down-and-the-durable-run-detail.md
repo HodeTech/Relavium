@@ -236,3 +236,8 @@ MVP-11 units 4, 7 and 8 changed what §2, §3, §4 and §6 say the Home's lists 
 - **§4, the new reads.** `countRunSummaries` and filters on `listRunSummaries` (`projectRoot`, `workflowId`, `since`, `exceptStatus`, `failedOnlyBefore`, one shared where-builder; an empty or ill-typed value is refused with the typed `invalid_filter`: `run-history-store.ts:367`, `:440-456`), `listSessions({ workingDir })` and `countSessions` (`session-store.ts:493-506`) are read-only and served by an index; their plans are pinned in the perf-budget test (the log's unit 7, 7.3).
 - **§2, `r` on a run's detail.** The detail of a run of this directory offers `[r] run again` when the decision, taken once against the catalogue as the detail lands, is to run it; it changes no run, asks the host for the same `run` request as `[r]` in `/workflows`, and the launch flow asks the inputs again (a run's inputs are never kept for reuse, [ADR-0113](0113-secret-derived-context-keeps-provenance-at-public-sinks.md)), with `Ctrl+Y` the only start (`tab-host-history.ts:98-106`).
 - **§3, the commands of a chat.** `/agent` is a report popup and not a docked sheet, and `/help` in an interactive chat opens a popup instead of printing its list (a plain, `--json` or one-shot chat prints today's text): `popups/report-port.ts:1-14`, the log's unit 4.4. The chat's `/permissions` is a popup too ([ADR-0137](0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md)'s note of the same date).
+
+### 2026-12-22 amendment
+
+[ADR-0269](0269-record-confirmed-offline-exits-in-the-workflow-tool-trace.md) adds an optional
+confirmed offline command exit to the bounded trace in section 4.
