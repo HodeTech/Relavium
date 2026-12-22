@@ -3,17 +3,46 @@ import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import * as database from '@relavium/db';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   holdHostedRun,
   hostedRunHeld,
   reserveHostedRun,
+  reserveHistoryWriter,
   claimTitleWriter,
   claimSessionWriter,
   sessionWriterClaims,
   sessionWriterHeld,
 } from './session-writer.js';
+
+it.each(['SQLITE_BUSY_RECOVERY', 'SQLITE_BUSY_SNAPSHOT', 'SQLITE_LOCKED'])(
+  'treats %s as temporary contention without inferring a title parent',
+  (code) => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-transient-claim-'));
+    try {
+      claimSessionWriter(root, 'chat')();
+      const claim = vi.spyOn(database, 'acquireHistoryClaim').mockImplementation(() => {
+        throw Object.assign(new Error('private path'), { code });
+      });
+      expect(() => claimSessionWriter(root, 'chat')).toThrow('Local history is busy');
+      expect(() => claimTitleWriter(root, 'chat')).toThrow('Local history is busy');
+      expect(claim).toHaveBeenCalledTimes(2);
+      for (const reserve of [reserveHistoryWriter, reserveHostedRun]) {
+        try {
+          reserve(root, 'chat')();
+          expect.unreachable('A busy writer cannot be reserved.');
+        } catch (error) {
+          expect(error).toMatchObject({ code: 'busy' });
+        }
+      }
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 describe('conversation writer ownership', () => {
   it('protects retiring and recovered work until the same Home adopts it or exits', () => {

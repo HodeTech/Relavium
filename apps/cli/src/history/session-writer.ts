@@ -8,6 +8,15 @@ import { CliError } from '../process/errors.js';
 
 class HeldWriter extends CliError {}
 class WriterCapacity extends CliError {}
+class HistoryBusy extends CliError {}
+
+function reservationError(cause: unknown) {
+  if (cause instanceof WriterCapacity) return new HistoryArchiveError('limit', { cause });
+  if (cause instanceof HistoryBusy) return new HistoryArchiveError('busy', { cause });
+  if (cause instanceof HeldWriter) return new HistoryArchiveError('changed', { cause });
+  return new HistoryArchiveError('storage', { cause });
+}
+
 function heldSession(): CliError {
   return new HeldWriter(
     'invalid_invocation',
@@ -99,9 +108,7 @@ export function reserveHistoryWriter(root: string, id: string): () => void {
       throw cause;
     }
   } catch (cause) {
-    if (cause instanceof WriterCapacity) throw new HistoryArchiveError('limit', { cause });
-    if (cause instanceof HeldWriter) throw new HistoryArchiveError('changed', { cause });
-    throw new HistoryArchiveError('storage', { cause });
+    throw reservationError(cause);
   }
 }
 
@@ -160,12 +167,10 @@ export function holdHostedRun(root: string, id: string): () => void {
 export function reserveHostedRun(root: string, id: string): () => void {
   try {
     const close = takeWriter(root, id, true, 'run-reservation');
-    if (!close) throw new HistoryArchiveError('changed');
+    if (!close) throw heldSession();
     return close;
   } catch (cause) {
-    if (cause instanceof WriterCapacity) throw new HistoryArchiveError('limit', { cause });
-    if (cause instanceof HeldWriter) throw new HistoryArchiveError('changed', { cause });
-    throw new HistoryArchiveError('storage', { cause });
+    throw reservationError(cause);
   }
 }
 
@@ -185,10 +190,8 @@ function takeWriter(
   kind: 'chat' | 'title' | 'run' | 'run-reservation' = 'chat',
   phase?: 'preview',
 ) {
-  const directory = join(
-    root,
-    kind === 'run' || kind === 'run-reservation' ? 'run-holders' : 'session-writers',
-  );
+  const runClaim = kind === 'run' || kind === 'run-reservation';
+  const directory = join(root, runClaim ? 'run-holders' : 'session-writers');
   const name = createHash('sha256').update(sessionId, 'utf8').digest('hex');
   const path = join(directory, name + (kind === 'title' ? '.titles.db' : '.db'));
   let close: (() => void) | undefined;
@@ -221,15 +224,8 @@ function takeWriter(
       (uid !== undefined && (file.uid !== BigInt(uid) || (file.mode & 0o077n) !== 0n))
     )
       throw new Error('Private session writer file is unavailable.');
-    const mode =
-      kind === 'run-reservation'
-        ? 'exclusive'
-        : kind === 'run'
-          ? create
-            ? 'reader'
-            : 'exclusive'
-          : 'writer';
-    close = acquireHistoryClaim(path, mode, phase);
+    const runMode = kind === 'run' && create ? 'reader' : 'exclusive';
+    close = acquireHistoryClaim(path, runClaim ? runMode : 'writer', phase);
     const current = lstatSync(path, { bigint: true });
     const currentParent = lstatSync(directory, { bigint: true });
     if (
@@ -242,8 +238,6 @@ function takeWriter(
     return close;
   } catch (cause) {
     close?.();
-    if (kind === 'run')
-      throw new CliError('invalid_invocation', 'Could not verify access to workflow history.');
     if (
       cause instanceof Error &&
       'code' in cause &&
@@ -253,18 +247,19 @@ function takeWriter(
         'invalid_invocation',
         'Too many local files are open. Try a smaller selection.',
       );
-    if (cause instanceof Error && 'code' in cause && cause.code === 'SQLITE_BUSY')
+    if (kind !== 'run' && cause instanceof Error && 'code' in cause && cause.code === 'SQLITE_BUSY')
       throw heldSession();
     // A transient WAL conflict is not proof of a parent host. In particular
     // it must never admit a title child on the HeldWriter path.
     if (
       cause instanceof Error &&
       'code' in cause &&
-      (cause.code === 'SQLITE_BUSY_RECOVERY' ||
-        cause.code === 'SQLITE_BUSY_SNAPSHOT' ||
-        cause.code === 'SQLITE_LOCKED')
+      typeof cause.code === 'string' &&
+      (cause.code.startsWith('SQLITE_BUSY') || cause.code.startsWith('SQLITE_LOCKED'))
     )
-      throw new CliError('invalid_invocation', 'Local history is busy. Try again in a moment.');
+      throw new HistoryBusy('invalid_invocation', 'Local history is busy. Try again in a moment.');
+    if (runClaim)
+      throw new CliError('invalid_invocation', 'Could not verify access to workflow history.');
     throw new CliError(
       'invalid_invocation',
       'Relavium could not confirm exclusive access to this conversation.',
