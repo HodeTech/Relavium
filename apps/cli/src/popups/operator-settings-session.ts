@@ -1021,20 +1021,20 @@ export function openOperatorSettings(
         });
     }
     const project = projectConfinement?.status();
+    if (
+      project?.kind === 'unavailable' ||
+      (confinementState?.kind === 'unavailable' &&
+        confinementState.reason === 'current-project-unverified')
+    ) {
+      rows.push({
+        id: 'project-confinement-retry',
+        label: 'Check project access again',
+        effect: 'Relavium couldn’t verify this checkout or its settings. Retry the local check.',
+        enterVerb: 'check again',
+      });
+    }
     if (project !== undefined) {
       const grantReady = project.kind !== 'unavailable' && canReviewProject(project);
-      if (
-        project.kind === 'unavailable' ||
-        (confinementState?.kind === 'unavailable' &&
-          confinementState.reason === 'current-project-unverified')
-      ) {
-        rows.push({
-          id: 'project-confinement-retry',
-          label: 'Check project access again',
-          effect: 'Relavium couldn’t verify this checkout or its settings. Retry the local check.',
-          enterVerb: 'check again',
-        });
-      }
       rows.push({
         id: 'project-confinement-grant',
         label: 'Current project confinement',
@@ -1499,12 +1499,20 @@ export function openOperatorSettings(
     context.goToStep(steps.list);
   };
 
-  const checkConfinement = (context: PopupContext, fresh = false): void => {
+  const checkConfinement = (
+    context: PopupContext,
+    action: 'detect' | 'refresh' | 'retry' = 'detect',
+  ): void => {
     if (!confinement) return;
+    const fresh = action !== 'detect';
     if (fresh) refreshingSetup = true;
     const redraw = () => {
       if (fresh) refreshingSetup = false;
-      if (!context.signal.aborted && loaded !== undefined) paintSections(context);
+      if (context.signal.aborted || loaded === undefined) return;
+      // The operator may have repaired the file outside this popup. Read its
+      // current value together with the refreshed Home readiness.
+      if (action === 'retry' && atHome) read(context);
+      else paintSections(context);
     };
     startPopupWork(
       request.port.workOwner,
@@ -1722,6 +1730,13 @@ export function openOperatorSettings(
       const count = prepared.removals.length;
       const label = `Restored ${String(count)} editable ${count === 1 ? 'preference' : 'preferences'}.`;
       const reloaded = read(context, label);
+      if (
+        atHome &&
+        prepared.removals.some(
+          ({ row }) => row.name === 'command_isolation' || row.name === 'node_test_confinement',
+        )
+      )
+        checkConfinement(context, 'refresh');
       showReceipt(context, [
         label,
         `Applied ${new Date().toISOString()}`,
@@ -1830,7 +1845,7 @@ export function openOperatorSettings(
       atHome &&
       (current.row.name === 'node_test_confinement' || current.row.name === 'command_isolation')
     )
-      checkConfinement(context, true);
+      checkConfinement(context, 'refresh');
   };
 
   const commit = (context: PopupContext, current: Draft, value: SettingValue | null): void => {
@@ -2190,16 +2205,25 @@ export function openOperatorSettings(
                 observed.nodeRequested !== (preferences?.node_test_confinement === true)));
           context.setContent(
             checkCommand + 1,
-            report([
-              'Saved settings · new sessions',
-              ...previewIsolation(
-                entry ?? '',
-                mode,
-                stale ? undefined : observed,
-                confinement?.offline?.state(),
-              ),
-              ...(stale ? ['Settings changed. Readiness will be checked in a new chat.'] : []),
-            ]),
+            report(
+              stale && atHome
+                ? [
+                    'Command settings changed. Reopen Settings to check them again.',
+                    'No preview available. Nothing ran.',
+                  ]
+                : [
+                    'Saved settings · new sessions',
+                    ...previewIsolation(
+                      entry ?? '',
+                      mode,
+                      stale ? undefined : observed,
+                      confinement?.offline?.state(),
+                    ),
+                    ...(stale
+                      ? ['Settings changed. Readiness will be checked in a new chat.']
+                      : []),
+                  ],
+            ),
           );
           context.goToStep(checkCommand + 1);
           return;
@@ -2450,7 +2474,7 @@ export function openOperatorSettings(
           }
           if (selected?.id.startsWith('project-confinement-') === true) {
             if (selected.id === 'project-confinement-retry') {
-              checkConfinement(context, true);
+              checkConfinement(context, 'retry');
               return;
             }
             if (selected.id === 'project-confinement-node' && confinement !== undefined) {
@@ -2462,7 +2486,7 @@ export function openOperatorSettings(
                 assertAdmitting: port.assertAdmitting,
                 onReturn: () => {
                   result = undefined;
-                  checkConfinement(context, true);
+                  checkConfinement(context, 'refresh');
                   read(context);
                 },
               });

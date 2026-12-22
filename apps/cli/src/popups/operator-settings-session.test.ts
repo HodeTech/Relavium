@@ -920,6 +920,80 @@ describe('operator Settings', () => {
     expect(masked.save).not.toHaveBeenCalled();
   });
 
+  it('rechecks a repaired Home preference without needing a native project grant', async () => {
+    const configPath = join(home, 'operator.toml');
+    writeFileSync(configPath, '[preferences]\ncommand_isolation = "standard"\n');
+    const failed = { kind: 'unavailable', reason: 'current-project-unverified' } as const;
+    const recovered = { kind: 'off', commandIsolation: 'isolated' } as const;
+    let current: typeof failed | typeof recovered = failed;
+    const refresh = vi.fn(() => {
+      current = recovered;
+      return Promise.resolve(recovered);
+    });
+    const test = rig('safeguards', {
+      configPath,
+      permissions: {
+        port: {
+          surface: 'project',
+          load: () => ({ session: [] }),
+          withdraw: () => ({ tone: 'note', text: 'No approval.' }),
+        },
+        confinement: { peek: () => current, detect: () => Promise.resolve(current), refresh },
+      },
+    });
+    const select = (id: string) => {
+      test.key('', { home: true });
+      for (let i = 0; i < 12 && test.rows().highlighted !== id; i++) test.key('', DOWN);
+      expect(test.rows().highlighted).toBe(id);
+      test.key('', ENTER);
+    };
+    writeFileSync(configPath, '[preferences]\ncommand_isolation = "isolated"\n');
+    select('project-confinement-retry');
+    await vi.waitFor(() =>
+      expect(test.rows().all.join(' ')).toContain('Command isolation Isolated'),
+    );
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(test.rows().all.join(' ')).not.toContain('Check project access again');
+    select('check-command');
+    test.settle();
+    test.host.paste('pnpm test');
+    test.key('', ENTER);
+    expect(test.lines().join(' ')).toContain('cannot start');
+    expect(test.lines().join(' ')).not.toContain('Local access');
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'refreshes Home after restoring an isolation preference',
+    async () => {
+      const configPath = join(home, 'operator.toml');
+      writeFileSync(configPath, '[preferences]\ncommand_isolation = "isolated"\n');
+      const isolated = { kind: 'off', commandIsolation: 'isolated' } as const;
+      const refresh = vi.fn(() =>
+        Promise.resolve({ kind: 'off', commandIsolation: 'standard' } as const),
+      );
+      const test = rig('maintenance', {
+        configPath,
+        permissions: {
+          port: {
+            surface: 'project',
+            load: () => ({ session: [] }),
+            withdraw: () => ({ tone: 'note', text: 'No approval.' }),
+          },
+          confinement: { peek: () => isolated, detect: () => Promise.resolve(isolated), refresh },
+        },
+      });
+      test.host.bindPageRows(() => 5);
+      test.key('', ENTER);
+      const pages = test.lines().length;
+      for (let i = 0; i < pages; i++) test.key('', { pageDown: true });
+      test.key('', ENTER);
+      test.answer();
+      expect(test.stored()?.preferences?.command_isolation).toBeUndefined();
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+      expect(test.lines()).toContain('Restored 1 editable preference.');
+    },
+  );
+
   it('only retries the local check for unreadable project settings', () => {
     const test = projectSettings({ kind: 'unavailable' }, false);
     test.select('project-confinement-retry');
