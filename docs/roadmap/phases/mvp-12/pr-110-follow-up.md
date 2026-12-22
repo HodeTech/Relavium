@@ -7,6 +7,9 @@ C repeats numbers in sections 5.1 and 5.2. Keep the section number for
 those findings and group duplicate reports under the behaviour they
 describe. D identifies its low findings by location.
 
+For the next reviewed revision, see the
+[review of `11bdf42d7`](pr-110-review-2026-12-22.md).
+
 ## Published checks
 
 The [development run](https://github.com/HodeTech/Relavium/actions/runs/50560363280)

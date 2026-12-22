@@ -35,7 +35,9 @@ records what changed and which revision each check covered.
 baseline, changes and review rounds. See the [integrated results](phases/mvp-12/results.md)
 for measured outcomes and remaining acceptance conditions. The
 [PR #110 correction record](phases/mvp-12/pr-110-corrections.md) tracks
-both review reports and the CI failures on `a367c3070`.
+both review reports and the CI failures on `a367c3070`. The
+[22 December follow-up](phases/mvp-12/pr-110-review-2026-12-22.md)
+covers the reviews of `11bdf42d7`, the CI corrections and local checks.
 
 **MVP-9 is complete for the packaged scope** as of [PR #108](https://github.com/HodeTech/Relavium/pull/108)
 under [ADR-0227](../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).

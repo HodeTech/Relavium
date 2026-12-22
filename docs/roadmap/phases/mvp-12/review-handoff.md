@@ -8,14 +8,18 @@ cover `7b851a611`. The first PR head was `a367c3070`. Read the
 with both checkpoints. For the two reports on `09241d059`, use the
 [follow-up dispositions](pr-110-follow-up.md) and the
 [second review checks](implementation-log.md#second-pr-review-and-regression-checks).
-Later changes include code, tests, CI, user guidance and independent
-Managed planning.
+For the two reports and targeted review of `11bdf42d7`, see
+[product dispositions and local checks](pr-110-review-2026-12-22.md).
+Review the command isolation pilot, disconnected Managed examples and
+manual Helsinki test workflow within their separate scopes.
 
 ## Copy into a new review
 
 ```text
 Use the relavium-reviewer agent for an independent, read-only MVP-12 review.
-Stay on development. Record git rev-parse HEAD. Review a2dbd73e6..HEAD
+Stay on development. Record git rev-parse HEAD. Inspect the corrections
+in 11bdf42d7..HEAD and compare the full PR with 24d861616. Review the
+MVP-12 implementation from a2dbd73e6..HEAD
 against docs/roadmap/phases/mvp-12.md and its linked unit plans. Use the
 PR #109 comparison for the baseline. Review b20440331 and a367c3070 and
 their corrections separately from the MVP-12 product verdict. They
