@@ -1,7 +1,7 @@
 # Current state
 
 > Status: Living
-> Last updated: 2026-12-20
+> Last updated: 2026-12-22
 
 - **Related**: [README.md](README.md), [phases/phase-2.6-conversational-authoring.md](phases/phase-2.6-conversational-authoring.md), [phases/mvp-11.md](phases/mvp-11.md), [phases/mvp-5.md](phases/mvp-5.md), [phases/phase-2.5.5-hardening-and-remediation.md](phases/phase-2.5.5-hardening-and-remediation.md), [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md), [deferred-tasks.md](deferred-tasks.md), [../project-structure.md](../project-structure.md), [../tech-stack.md](../tech-stack.md)
 
@@ -18,6 +18,12 @@ still gates staging and vendor test accounts. CLI MVP sequencing and acceptance 
 This page tracks what is active **right now** and the order of the next work. The full phase plan and the global
 milestone spine are in [README.md](README.md). Finished work keeps its record in the phase registers; this page
 links to those records instead of restating them ([History](#history)).
+
+**Command isolation (2026-12-22).** The [implementation record](phases/command-isolation.md)
+tracks the optional private Linux tooling pilot, command preferences,
+workflow requirements, reviews and platform limits on `development`.
+[Standard](../reference/cli/command-permissions.md#command-isolation) remains
+the default. Wider rollout still requires qualification.
 
 **Last merge (2026-12-17).** [PR #109](https://github.com/HodeTech/Relavium/pull/109)
 merged into `main` as `24d861616`. All 16 pre-MVP-12 corrections and the

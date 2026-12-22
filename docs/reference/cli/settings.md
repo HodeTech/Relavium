@@ -372,8 +372,9 @@ Doctor explains why changing Node cannot enable it. Chat remains available.
 **Use Relavium’s Node for confined tests** restores the default even
 when verification fails. Withdraw access independently under **Current
 project confinement**. A chat that observed a grant keeps stopping
-covered commands if the grant is withdrawn. A new chat without a grant
-uses the ordinary Auto policy, which may run commands without isolation.
+covered commands if the grant is withdrawn. In Standard, a new chat
+without a grant uses ordinary Auto policy and may run commands locally.
+Protected and Isolated still require a verified environment for covered tests.
 Reset any project still referencing the downloaded path before choosing
 **Remove downloaded copy**. Removal has its own confirmation. Unknown
 ownership, references and active use block deletion. External installations

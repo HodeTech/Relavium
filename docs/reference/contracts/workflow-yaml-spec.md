@@ -471,7 +471,6 @@ An agent with any isolated node cannot require local MCP startup. See
 [service connections](../shared-core/mcp-integration.md#isolated-command-hosts).
 File tools, remote services and model requests have independent grants.
 
-
 The command allowlist is **independent of the filesystem scope tier** (a workflow can be FS-sandboxed *and* still carry an empty command allowlist). The FS tier itself is set in project config (`fs_scope`), not here — see [config-spec.md](config-spec.md) and [built-in-tools.md](../shared-core/built-in-tools.md#filesystem-permission-tiers).
 
 > **Public workflow-API tightening ([ADR-0029](../../decisions/0029-tool-policy-hardening.md)).** Exact-match `allowedCommands`, deny-all-when-empty `allowedDomains`, the SSRF range-block on `http_request` (and MCP server URLs), and node-`tools:` narrow-only are deliberate **behavior changes**, not additive options — cheap to land now because no authored workflow exists yet. The binding security rules live in [security-review.md](../../standards/security-review.md).

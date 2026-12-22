@@ -1,6 +1,6 @@
 # Command permissions
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-22
 
 `auto` requires the current [risk acceptance](#the-acceptance). Use the [mode matrix](#the-auto-column-after-unit-9)
 and [hard-stop table](#the-hard-stops) for current behavior.
@@ -950,8 +950,11 @@ are cleared. It cannot run a check or test.
 ### Confinement availability
 
 The first [managed macOS Node profiles](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md)
-are available for opt-in. While confinement is unavailable, accepted `auto`
-uses its hard-stop policy unless an eligible current-project call requires confinement. See the
+are available for opt-in. In Standard, while confinement is unavailable,
+accepted `auto` uses its hard-stop policy unless an eligible current-project
+call requires confinement. [Stricter preferences](#command-isolation) can
+also require isolation. In Standard a disabled optional Node profile needs
+no repair. Doctor reports its status without a setup warning. See the
 [general rollout decision](../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md).
 
 `/doctor` and `/permissions` use this closed vocabulary. Home describes readiness for a new

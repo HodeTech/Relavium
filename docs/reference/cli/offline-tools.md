@@ -17,6 +17,19 @@ the call stops. In Protected, other commands outside the profile can still
 run locally with approval. Isolated stops them. The native in-process Node
 test requires its own grant on eligible hosts.
 
+## Host support
+
+| Host | What to check |
+| --- | --- |
+| macOS | The offline profile uses a local Linux engine. The separate native Node profile checks the selected runtime and checkout. A successful Node check grants no access to the engine. |
+| Linux | The offline profile needs a local Linux engine and a trusted socket. Native workspace publication remains subject to [separate qualification](../../decisions/0162-linux-auto-confinement-requires-copy-on-write.md). |
+| WSL | The Linux process can see a different engine and file store from Windows. A Windows installation alone cannot qualify either. |
+| Windows native | No private command profile is available here. Use Standard for ordinary local commands under the existing permission policy. |
+
+For the offline profile the Linux image architecture must match the CLI
+process, arm64 or x64 (amd64). A matching image alone does not establish
+platform qualification. See the [tested configurations](../../roadmap/phases/command-isolation.md#platform-evidence).
+
 ## Prepare a local image
 
 Use a Linux Docker Engine on the same machine with a trusted matching
@@ -147,7 +160,8 @@ this chat host. Open an entry for status, the input fingerprint and timings
 where available. A package transfer and a file publication have their own
 entries. While cancellation settles the entry lists attempted requests.
 Check the latest entry for consumed, expired or discarded packages. The list expires when the host closes. A model change can replace
-the host. For a saved workflow check [tool activity](home.md) in the node detail for a verified private exit. A failed command
+the host. For a saved workflow check [tool activity](home.md#tool-outcomes)
+in the node detail for a verified private exit. A failed command
 can have a known exit and unconfirmed cleanup at the same time.
 
 Quoted changes use JSON escapes and mark continued lines with `cont.`.
