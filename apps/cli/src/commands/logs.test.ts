@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import {
   createClient,
@@ -1256,7 +1259,7 @@ describe('logs --failed and --follow (ADR-0140 §7)', () => {
       expect(err()).toBe('');
     });
 
-    it('reads once more before it says the run row is gone, too', async () => {
+    it('does not print orphaned events from a removed owner during the closing read', async () => {
       await seedRun(db, { slug: 'demo', runId: 'f1', state: 'running' });
       const { io, out, err } = captureIo();
       const now = racingClock(() => {
@@ -1271,9 +1274,47 @@ describe('logs --failed and --follow (ADR-0140 §7)', () => {
           deps(io, false, { sleep: scriptedSleep([]).sleep, now }),
         ),
       ).resolves.toBe(EXIT_CODES.success);
-      expect(out()).toContain('[3] run:completed — completed');
-      expect(err()).toBe('');
+      expect(out()).not.toContain('[3] run:completed');
+      expect(err()).toContain('is no longer in the history');
     });
+
+    it.each([false, true])(
+      'stops before printing retained events after peer removal (json=%s)',
+      async (json) => {
+        const root = mkdtempSync(join(tmpdir(), 'relavium-follow-'));
+        const owner = createClient(join(root, 'history.db'));
+        const follower = createClient(owner.path);
+        try {
+          db = owner.db;
+          runMigrations(db);
+          await seedRun(db, { slug: 'demo', runId: 'f1', state: 'running' });
+          const { io, out, err } = captureIo();
+          const { sleep, waits } = scriptedSleep([
+            async () => {
+              expect(follower.sqlite.inTransaction).toBe(false);
+              await appender('f1', 3)({ ...COMPLETED, outputs: { result: 'withheld-result' } });
+              owner.sqlite.exec("UPDATE runs SET deleted_at = 42 WHERE id = 'f1'");
+            },
+          ]);
+          await logsFollowCommand(
+            { runId: 'f1' },
+            deps(io, json, {
+              sleep,
+              now: () => T0,
+              openDb: () => ({ db: follower.db, close: () => {} }),
+            }),
+          );
+          expect(waits).toHaveLength(1);
+          expect(out()).toContain('run:started');
+          expect(out()).not.toMatch(/run:completed|withheld-result/u);
+          expect(err()).toContain('is no longer in the history');
+        } finally {
+          follower.sqlite.close();
+          owner.sqlite.close();
+          rmSync(root, { recursive: true, force: true });
+        }
+      },
+    );
 
     it('prints a late event that does not close the run, goes on following, and judges the verdict again at its next check', async () => {
       await seedOldRun('f1');

@@ -76,7 +76,7 @@ when evidence is incomplete. Its witness distinguishes that zero from a
 confirmed zero estimate.
 
 Each ordinary phase retains its five-minute outer watchdog. The one complete permanent
-cohort pins 662 cases and 71 joined native children, including Wave 2's two DB readiness
+cohort pins 664 cases and 71 joined native children, including Wave 2's two DB readiness
 controls. The mixed denial and skipped search case in
 `render/tui/session-view-model` adds one case without a native child
 ([ADR-0260](../../docs/decisions/0260-finish-chat-after-a-failed-search.md)).
@@ -115,6 +115,7 @@ confirmed writes after a turn is interrupted.
 MVP-6 adds two collected cases (600 in all); the subsequent PR #105 follow-up adds one more collected case (601 in all); the source-only collection includes
 the shared authoring package. PR #106 adds five cases in `commands/chat` for
 provider selection and restored chat repair. The native-child count remains 71.
+PR #110 adds two `logs --follow` checks for hidden runs, covering both text and JSON output without additional native children.
 Its outer watchdog is calculated from the existing five-minute setup/general
 allowance, 71 existing 20-second native-case bounds and the existing ten-minute DB scale
 bound (38 minutes 40 seconds total). Individual test/readiness

@@ -87,7 +87,7 @@ export function runContinuation(
 
 /** The persisted run row can say paused on the first gate even while
  * siblings execute. Only the aggregate park lists actionable gates. */
-export function shellPark(events: readonly RunEvent[]) {
+export function shellPark(events: readonly RunEvent[], liveLease = false) {
   let advanced = false;
   for (let index = events.length - 1; index >= 0; index--) {
     const event = events[index];
@@ -104,6 +104,18 @@ export function shellPark(events: readonly RunEvent[]) {
         // A parked media sibling may have completed and released work.
         if (advanced)
           return { label: event.gateIds.length ? 'gate open' : 'running', ids: new Set<string>() };
+        if (liveLease && event.gateIds.length) {
+          // Resume rejects any gate decision until the owner releases its lease.
+          // Keep the exact gate set for follow's replay check, but withhold actions.
+          return {
+            label: 'gate open',
+            ids: new Set(event.gateIds),
+            sequence: event.sequenceNumber,
+            wait: event.pendingMediaJobNodeIds?.length
+              ? 'Media work is still in progress. Check status again before deciding.'
+              : 'Another process is still working. Check status again before deciding.',
+          };
+        }
         return { label: 'paused', ids: new Set(event.gateIds), sequence: event.sequenceNumber };
       case 'human_gate:paused':
       case 'budget:paused':

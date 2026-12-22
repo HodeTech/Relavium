@@ -91,10 +91,12 @@ export interface LogsCommandDeps {
  * events that carry a failure and the run's closing event (ADR-0140 §7). Framework-free.
  */
 export function logsCommand(args: LogsCommandArgs, deps: LogsCommandDeps): ExitCode {
-  const { reader, close } = openReader(deps);
+  const { db, reader, close } = openReader(deps);
   try {
-    const run = requireRun(reader, args.runId);
-    const { events, skipped } = reader.loadRunEventLog(args.runId);
+    const { run, events, skipped } = db.transaction(() => ({
+      run: requireRun(reader, args.runId),
+      ...reader.loadRunEventLog(args.runId),
+    }));
 
     // ADR-0074 §5: rows a NEWER binary wrote are dropped from the read. Say so — the count below and the `[seq]`
     // column would otherwise present a short log with a hole in its sequence as a complete one, and
@@ -122,8 +124,8 @@ export function logsCommand(args: LogsCommandArgs, deps: LogsCommandDeps): ExitC
  * gets a terminal event, so a poll that found nothing also asks, at most once per
  * {@link FOLLOW_LIVENESS_INTERVAL_MS} of the injected clock, whether the run still has an owner: the run row gone,
  * or a lease that expired more than a TTL ago, or no lease row on a run that is not younger than a TTL, ends the follow with one
- * stderr note and exit `0` (see {@link followOwnerVerdict}), but only after one more read of the log: the owner
- * commits its closing event and releases its lease in that order, and the lease check can land between the two.
+ * stderr note and exit `0` (see {@link followOwnerVerdict}). A hidden or missing row ends follow immediately.
+ * A visible owner commits its closing event before releasing its lease, so read the log once more after lease loss.
  * If that read returns anything, the verdict is not acted on: the events are printed and the follow goes on, to
  * judge again at its next check. A run with a live lease keeps being followed.
  *
@@ -137,9 +139,9 @@ export async function logsFollowCommand(
   args: LogsCommandArgs,
   deps: LogsCommandDeps,
 ): Promise<ExitCode> {
-  const { reader, close, homeDir } = openReader(deps);
+  const { db, reader, close, homeDir } = openReader(deps);
   try {
-    return await followRun(args, deps, reader, homeDir);
+    return await followRun(args, deps, db, reader, homeDir);
   } finally {
     if (deps.commandLifetime === undefined) close();
   }
@@ -185,12 +187,15 @@ function judgeOwner(
 async function followRun(
   args: LogsCommandArgs,
   deps: LogsCommandDeps,
+  db: Db,
   reader: RunHistoryReader,
   homeDir: string,
 ): Promise<ExitCode> {
-  const run = requireRun(reader, args.runId);
+  const { run, history } = db.transaction(() => ({
+    run: requireRun(reader, args.runId),
+    history: readHistory(reader, args.runId),
+  }));
   const failedOnly = args.failed === true;
-  const history = readHistory(reader, args.runId);
   writeSkippedNote(deps.io, history.skipped);
   const receipt = logSummary(deps, failedOnly);
   receipt?.apply(history.events, history.skipped.length);
@@ -209,9 +214,15 @@ async function followRun(
   };
   let cursor = history.scannedThroughSeq;
   let state = history.events.reduce((previous, event) => observeFollow(previous, event), QUIET_RUN);
-  /** One read after the cursor, printed through the same filter and writer; the events it returned. */
-  const readAndPrintTail = (): readonly RunEvent[] => {
-    const tail = reader.loadRunEventsAfter(args.runId, cursor, MAX_RUN_TAIL_EVENTS);
+  // Removal retains the event rows. Resolve visibility and the page in
+  // one snapshot, then release it before writing or waiting for more.
+  const readAndPrintTail = () => {
+    const tail = db.transaction(() =>
+      reader.loadRunSummariesByIds([run.id]).has(run.id)
+        ? reader.loadRunEventsAfter(run.id, cursor, MAX_RUN_TAIL_EVENTS)
+        : undefined,
+    );
+    if (!tail) return 'gone';
     // The cursor moves over the rows this read skipped too (`scannedThroughSeq`, never the last event's
     // number): parked on the last readable event, a log whose tail a newer binary wrote would be re-read, and
     // its skip note repeated, on every poll.
@@ -224,32 +235,38 @@ async function followRun(
       state = observeFollow(state, event);
       if (!failedOnly || inFailureView(event)) writeFollowed(deps, run.id, event, failedOnly);
     }
-    return tail.events;
+    return tail.events.length ? 'advanced' : 'empty';
   };
   for (;;) {
     const end = followEnd(state);
     if (end === 'gate') {
       const live = !deps.global.json && interactiveReport(deps.io);
       const held = live ? await heldTerminalRunIds(homeDir, deps.readTerminalOutbox) : undefined;
-      writeGateNotice(deps, reader, run.id, state.parkedAtGate, held);
+      if (live && held === undefined)
+        deps.io.writeErr(
+          'Warning: terminal outbox unavailable; held terminal status could not be verified.\n',
+        );
+      writeGateNotice(deps, db, reader, run.id, state.parkedAtGate, held);
     }
     if (end === 'admission') writeAdmissionNotice(deps, run.id);
     if (end !== undefined) return finish();
     // A stopped owner refuses here, before another read, whatever the wait below did.
     deps.commandLifetime?.work.assertAdmitting();
-    if (readAndPrintTail().length > 0) continue;
+    const page = readAndPrintTail();
+    if (page === 'gone') {
+      writeOwnerNote(deps, run.id, 'run-gone');
+      return finish();
+    }
+    if (page === 'advanced') continue;
     // Nothing new, and the run is neither over nor parked at a gate (the top of the loop ended it): ask, but
     // not on every poll, whether anyone is still going to write to it.
     const verdict = judgeOwner(clock, reader, run.id, now());
     if (verdict !== undefined) {
-      // The owner may have committed its closing event and released its lease between the read above and the
-      // lease check, so a verdict alone must not end the follow before that event is shown: read once more,
-      // and print what it returns, first. Whatever it returns, the follow goes on: a closing event, or a gate
-      // park, ends it at the top of the loop as it always does (the note, which would say the run was left
-      // unsettled, is not written), and any other event shows the run was still writing, so the verdict is
-      // judged again at the next check. Only a read that returns nothing ends the follow on the note.
-      if (readAndPrintTail().length > 0) continue;
-      writeOwnerNote(deps, run.id, verdict);
+      // Lease loss may race a visible terminal commit. A missing or hidden
+      // owner always takes precedence over retained rows, even on this read.
+      const closing = verdict === 'run-gone' ? 'gone' : readAndPrintTail();
+      if (closing === 'advanced') continue;
+      writeOwnerNote(deps, run.id, closing === 'gone' ? 'run-gone' : verdict);
       return finish();
     }
     await (deps.sleep ?? hostSleep)(FOLLOW_POLL_INTERVAL_MS, deps.commandLifetime?.work.signal);
@@ -262,7 +279,7 @@ type OwnerVerdict = 'run-gone' | 'no-owner';
 /**
  * Whether a followed run can no longer grow. Two cases: the run row is gone, or nothing owns the run. A run parked
  * on a media job alone keeps its lease while the engine polls the job, so it keeps being followed; a run parked at
- * a gate released its lease, but the loop has already ended on that gate before this runs. `undefined` means the
+ * a gate has already ended follow, even when a media sibling keeps the lease. `undefined` means the
  * follow carries on.
  *
  * The no-owner rule is ADR-0079's (the 2026-11-06 amendment) and ADR-0140 §2's `stalled` rule: the owner renews its
@@ -489,6 +506,7 @@ function writeAdmissionNotice(deps: LogsCommandDeps, runId: string): void {
  */
 function writeGateNotice(
   deps: LogsCommandDeps,
+  db: Db,
   reader: RunHistoryReader,
   runId: string,
   observed: FollowState['parkedAtGate'],
@@ -496,13 +514,26 @@ function writeGateNotice(
 ): void {
   const id = displayRunId(runId);
   const live = !deps.global.json && interactiveReport(deps.io);
-  const snapshot = readPerRunOrDegrade(undefined, () => {
-    const { events, skipped } = reader.loadRunEventLog(runId);
-    return {
-      pending: pendingParkDisplays(events),
-      park: live && !skipped.length ? shellPark(events) : undefined,
-    };
-  }).value;
+  // Reading the outbox yielded. Reconfirm the run and its owner before
+  // using retained gate data or offering any decision flags.
+  const snapshot = db.transaction(() => {
+    const at = (deps.now ?? Date.now)();
+    if (!reader.loadRunSummariesByIds([runId]).has(runId)) return 'gone';
+    return readPerRunOrDegrade(undefined, () => {
+      const { events, skipped } = reader.loadRunEventLog(runId);
+      return {
+        pending: pendingParkDisplays(events),
+        park:
+          live && !skipped.length
+            ? shellPark(events, (reader.loadRunLeases([runId]).get(runId)?.expiresAt ?? 0) > at)
+            : undefined,
+      };
+    }).value;
+  });
+  if (snapshot === 'gone') {
+    writeOwnerNote(deps, runId, 'run-gone');
+    return;
+  }
   const parked = snapshot?.pending;
   // The follow exit is based on the original tail. Only describe choices
   // if another reader would still see the same aggregate and gate set.
@@ -549,10 +580,12 @@ function writeGateNotice(
           `run ${id} is paused at a gate; ${relaviumRunCommand('status', runId)} shows how to answer it.`,
         ]
       : [
-          `run ${id} is paused at a gate:`,
+          snapshot?.park?.wait ? `run ${id} has a pending gate:` : `run ${id} is paused at a gate:`,
           `  ${first.title}`,
           ...first.notes.map((note) => `    ${note}`),
-          ...first.commands.map((command) => `    ${command}`),
+          ...(snapshot?.park?.wait
+            ? [`    ${snapshot.park.wait}`]
+            : first.commands.map((command) => `    ${command}`)),
           ...(rest.length === 0
             ? []
             : [

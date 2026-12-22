@@ -11,7 +11,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { EXIT_CODES } from '../process/exit-codes.js';
 import type { GlobalOptions } from '../process/options.js';
-import { captureIo, forgeRunStatus, parseNdjson, seedRun } from '../test-support.js';
+import {
+  captureIo,
+  forgeRunStatus,
+  parseNdjson,
+  seedRun,
+  seedSnapshotRun,
+} from '../test-support.js';
 import { statusCommand, type StatusCommandDeps } from './status.js';
 
 function globalOptions(json = false): GlobalOptions {
@@ -570,6 +576,65 @@ describe('statusCommand', () => {
     }
   });
 
+  it('keeps gates pending while a media owner holds the run and uses ASCII in the C locale', async () => {
+    const runId = await seedSnapshotRun(db, {
+      runId: 'mixed',
+      slug: 'demo',
+      definitionJson: '{}',
+      events: [
+        { type: 'node:started', nodeId: 'media', nodeType: 'agent' },
+        {
+          type: 'media_job:submitted',
+          nodeId: 'media',
+          jobId: 'job-1',
+          provider: 'openai',
+          model: 'gpt-image-1',
+          modality: 'image',
+          startedAt: '2026-10-11T00:00:00.000Z',
+          deadlineAt: '2026-10-11T00:01:00.000Z',
+        },
+        { type: 'node:started', nodeId: 'g', nodeType: 'human_in_the_loop' },
+        {
+          type: 'human_gate:paused',
+          nodeId: 'g',
+          gateId: 'g1',
+          gateType: 'approval',
+          message: 'ship?',
+        },
+        {
+          type: 'run:paused',
+          gateIds: ['g1'],
+          pendingGateCount: 1,
+          pendingMediaJobNodeIds: ['media'],
+        },
+      ],
+    });
+    for (const live of [true, false]) {
+      client.sqlite
+        .prepare("INSERT OR REPLACE INTO run_leases VALUES (?,'owner',1,?,1,1)")
+        .run(runId, live ? Date.now() + 60_000 : 1);
+      for (const mode of ['status', 'all', 'follow']) {
+        const view = captureIo({ TERM: 'xterm', LC_ALL: 'C' });
+        const context = {
+          ...deps({ ...view.io, stdinIsTty: true, stdoutIsTty: true }),
+          global: { ...globalOptions(), color: true },
+          readTerminalOutbox: () => Promise.resolve([]),
+        };
+        if (mode === 'follow') await logsFollowCommand({ runId }, context);
+        else await statusCommand(context, mode === 'all' ? {} : { runId });
+        expect(view.out()).toContain('pending gate g1');
+        if (live) {
+          expect(view.out()).not.toMatch(/--approve|--reject/u);
+          expect(view.out()).toContain('Media work is still in progress');
+        } else expect(view.out()).toContain('--approve');
+        if (mode !== 'follow') {
+          expect(view.out()).toContain('|| pending gate g1');
+          expect(view.out()).not.toContain('‖');
+        }
+      }
+    }
+  });
+
   it('withholds stale decisions on held, unverifiable or timed-out pauses in both readers', async () => {
     await seedRun(db, {
       slug: 'demo',
@@ -619,6 +684,7 @@ describe('statusCommand', () => {
             : await logsFollowCommand({ ...args, failed: mode === 'failed' }, context);
         expect(code).toBe(0);
         expect(view.out() + view.err()).not.toContain('private outbox detail');
+        if (reason === 'unreadable') expect(view.err()).toContain('terminal outbox unavailable');
         if (reason === 'confirmed') expect(view.out()).toContain('--approve');
         else {
           expect(view.out(), reason + ' ' + mode).not.toMatch(

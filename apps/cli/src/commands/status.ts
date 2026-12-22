@@ -1,10 +1,11 @@
-import { interactiveReport } from '../process/terminal-display.js';
+import { interactiveReport, terminalDisplay } from '../process/terminal-display.js';
 import { shellPark } from '../render/run-result.js';
 import { runWord } from '../render/run-words.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { acquireCommandResource, type CommandLifetime } from '../process/command-lifetime.js';
 import type { RunEvent, RunStatus } from '@relavium/shared';
 
+import { MAX_RUN_LEASE_IDS } from '@relavium/db';
 import type {
   Db,
   NativeCreditSpending,
@@ -131,49 +132,63 @@ export async function statusCommand(
       deps.io.writeErr(
         'Warning: terminal outbox unavailable; held terminal status could not be verified.\n',
       );
-    const runs =
-      args.runId === undefined ? reader.listActiveRuns() : [requireRun(reader, args.runId)];
-    // The all-runs form reads every active run's state events in batches (see gatesOf for the per-run fallback).
-    const batched =
-      args.runId === undefined
-        ? batchedStateEvents(
+    const live = !deps.global.json && interactiveReport(deps.io);
+    // Compare lease expiry at snapshot creation, before replay. A long read
+    // cannot see a subsequent renewal or the owner's terminal event.
+    const statuses = db.transaction(() => {
+      const snapshotTime = Date.now();
+      const runs =
+        args.runId === undefined ? reader.listActiveRuns() : [requireRun(reader, args.runId)];
+      // The all-runs form reads every active run's state events in batches (see gatesOf for the per-run fallback).
+      const ids = runs.map((run) => run.id);
+      const batched = args.runId === undefined ? batchedStateEvents(reader, ids) : undefined;
+      const owned = new Set<string>();
+      if (live) {
+        for (let offset = 0; offset < ids.length; offset += MAX_RUN_LEASE_IDS) {
+          const leases = reader.loadRunLeases(ids.slice(offset, offset + MAX_RUN_LEASE_IDS));
+          for (const [id, lease] of leases) if (lease.expiresAt > snapshotTime) owned.add(id);
+        }
+      }
+      return runs.map((run): ActiveRunStatus => {
+        let steps: readonly StepRecord[] = [];
+        const usage = readPerRunOrDegrade(
+          {
+            totalCostMicrocents: run.totalCostMicrocents,
+            usageCoverage: UNVERIFIED_USAGE,
+            unpricedCalls: 0,
+            nodes: new Map(),
+          },
+          () =>
+            readRunUsageCoverage(reader, run.id, (snapshot) => {
+              steps = snapshot;
+            }),
+        );
+        // A strict read's step amounts and usage fold share one SQLite snapshot. On a damaged log,
+        // retain discoverable step detail with explicitly unverified coverage, never the partial fold.
+        if (usage.degraded) steps = reader.loadStepExecutions(run.id);
+        return {
+          run,
+          usage: usage.value,
+          nativeCredits: readNativeCreditSpending(db, 'run', run.id),
+          usageUnavailable: usage.degraded,
+          terminalHeld: held?.has(run.id) === true && !TERMINAL_STATUSES.has(run.status),
+          steps,
+          // Native authority and companion crash prefixes can leave either active status with pending gates.
+          // Per-run isolation (`readPerRunOrDegrade`): one damaged row in one run must not blank the whole list.
+          // The degradation travels WITH the value (#W15-15) — an empty `pendingGates` on a damaged run would
+          // otherwise read as "this run has no gates" when the truth is "its gates could not be read".
+          // A FINISHED run (`status <runId>`) has nothing pending, whatever its log left open: a run cancelled or
+          // failed while a gate waited never resolves that gate: `gate` / `budget resume` answer it with an exit-0
+          // `nothing to resume`, and `gate list` skips it.
+          ...gatesOf(
             reader,
-            runs.map((run) => run.id),
-          )
-        : undefined;
-    const statuses: ActiveRunStatus[] = runs.map((run) => {
-      let steps: readonly StepRecord[] = [];
-      const usage = readPerRunOrDegrade(
-        {
-          totalCostMicrocents: run.totalCostMicrocents,
-          usageCoverage: UNVERIFIED_USAGE,
-          unpricedCalls: 0,
-          nodes: new Map(),
-        },
-        () =>
-          readRunUsageCoverage(reader, run.id, (snapshot) => {
-            steps = snapshot;
-          }),
-      );
-      // A strict read's step amounts and usage fold share one SQLite snapshot. On a damaged log,
-      // retain discoverable step detail with explicitly unverified coverage, never the partial fold.
-      if (usage.degraded) steps = reader.loadStepExecutions(run.id);
-      return {
-        run,
-        usage: usage.value,
-        nativeCredits: readNativeCreditSpending(db, 'run', run.id),
-        usageUnavailable: usage.degraded,
-        terminalHeld: held?.has(run.id) === true && !TERMINAL_STATUSES.has(run.status),
-        steps,
-        // Native authority and companion crash prefixes can leave either active status with pending gates.
-        // Per-run isolation (`readPerRunOrDegrade`): one damaged row in one run must not blank the whole list.
-        // The degradation travels WITH the value (#W15-15) — an empty `pendingGates` on a damaged run would
-        // otherwise read as "this run has no gates" when the truth is "its gates could not be read".
-        // A FINISHED run (`status <runId>`) has nothing pending, whatever its log left open: a run cancelled or
-        // failed while a gate waited never resolves that gate: `gate` / `budget resume` answer it with an exit-0
-        // `nothing to resume`, and `gate list` skips it.
-        ...gatesOf(reader, run, TERMINAL_STATUSES.has(run.status), batched?.get(run.id)),
-      };
+            run,
+            TERMINAL_STATUSES.has(run.status),
+            batched?.get(run.id),
+            owned.has(run.id),
+          ),
+        };
+      });
     });
 
     if (deps.global.json) {
@@ -185,8 +200,9 @@ export async function statusCommand(
       deps.io.writeOut('No active runs.\n');
       return EXIT_CODES.success;
     }
+    const plain = !deps.global.color || !(deps.global.terminal ?? terminalDisplay(deps.io)).unicode;
     for (const status of statuses) {
-      withGlyphForm(!deps.global.color, () => {
+      withGlyphForm(plain, () => {
         renderRun(deps.io, status, held !== undefined);
       });
     }
@@ -223,6 +239,7 @@ function gatesOf(
   run: RunRecord,
   finished: boolean,
   healthy?: RunStateEventsRead,
+  liveLease = false,
 ): RunGates & { gatesUnavailable: boolean } {
   const read = readPerRunOrDegrade<RunGates>(
     { pendingGates: [], pendingBudgetGates: [], decidedGateNodes: new Set() },
@@ -235,7 +252,11 @@ function gatesOf(
       const pending = finished
         ? { pendingGates: [], pendingBudgetGates: [] }
         : pendingParkDisplays(events);
-      return { ...pending, park: shellPark(events), decidedGateNodes: decidedGateNodes(events) };
+      return {
+        ...pending,
+        park: shellPark(events, liveLease),
+        decidedGateNodes: decidedGateNodes(events),
+      };
     },
   );
   return { ...read.value, gatesUnavailable: !finished && read.degraded };
@@ -408,7 +429,7 @@ function renderSteps(io: CliIo, status: ActiveRunStatus, finished: boolean): voi
   const waiting = new Map(
     [...status.pendingGates, ...status.pendingBudgetGates].map((gate) => [
       gate.nodeId,
-      status.park?.ids.has(gate.gateId) ? 'paused' : 'waiting',
+      !status.park?.wait && status.park?.ids.has(gate.gateId) ? 'paused' : 'waiting',
     ]),
   );
   for (const step of status.steps) {
@@ -446,8 +467,10 @@ function renderPendingGates(io: CliIo, status: ActiveRunStatus): void {
       `  ${glyph('paused')} pending budget gate ${gateId} at ${budgetIdentifier(gate.nodeId)} ${separator} ${budgetPromptLabel(gate.allowance)}\n`,
     );
     for (const detail of budgetPromptDetails(gate.allowance)) io.writeOut(`    ${detail}\n`);
-    if (style === 'describe' && !status.park?.ids.has(gate.gateId)) {
-      io.writeOut('    Pause not confirmed. Check status before deciding.\n');
+    if (style === 'describe' && (status.park?.wait || !status.park?.ids.has(gate.gateId))) {
+      io.writeOut(
+        '    ' + (status.park?.wait ?? 'Pause not confirmed. Check status before deciding.') + '\n',
+      );
       continue;
     }
     for (const hint of budgetResumeHints(status.run.id, gate.gateId, gate.allowance, style))
@@ -467,8 +490,10 @@ function renderPendingGates(io: CliIo, status: ActiveRunStatus): void {
       `  ${glyph('paused')} pending gate ${sanitizeInline(gate.gateId)} (${gate.gateType}) at ${sanitizeInline(gate.nodeId)}${message}\n`,
     );
     // The command that continues it: a resumed run's final summary sends a gate it cannot classify here.
-    if (style === 'describe' && !status.park?.ids.has(gate.gateId)) {
-      io.writeOut('    Pause not confirmed. Check status before deciding.\n');
+    if (style === 'describe' && (status.park?.wait || !status.park?.ids.has(gate.gateId))) {
+      io.writeOut(
+        '    ' + (status.park?.wait ?? 'Pause not confirmed. Check status before deciding.') + '\n',
+      );
       continue;
     }
     for (const hint of humanGateResumeHints(status.run.id, gate.gateId, gate.gateType, style))
