@@ -361,7 +361,13 @@ export async function startMcpClient(
     const connection = connections.get(server.id);
     let admitted = shaped.defs;
     const ambiguous = new Set(reviewed.has(server.id) ? discovery?.ambiguousIds : []);
-    if (ambiguous.size) admitted = admitted.filter((tool) => !ambiguous.has(tool.id));
+    if (ambiguous.size) {
+      admitted = admitted.filter((tool) => !ambiguous.has(tool.id));
+      if (admitted.length < shaped.defs.length) {
+        partialDiscovery = true;
+        skipped.push({ server: server.id, name: 'tools', reason: 'ambiguous tool identifiers' });
+      }
+    }
     if (exactDiscovery(server)) {
       const approvedNames = new Map(
         [...shaped.admitted.entries()]

@@ -84,6 +84,32 @@ describe('startMcpClient', () => {
     }
   });
 
+  it('discloses a reviewed tool hidden by an unselected sibling with the same id', async () => {
+    const connection: McpConnection = {
+      ...fakeConnection([t('note.title'), t('note_title')]),
+      discoveryIdentity: () => ({ protocolVersion: '1', peerVersion: '2', toolListRevision: 0 }),
+      installNetworkToolAdmission: () => true,
+    };
+    const client = await startMcpClient([
+      {
+        id: 'fixture',
+        reviewedNetwork: true,
+        toolsAllowlist: ['note.title'],
+        open: () => Promise.resolve(connection),
+      },
+    ]);
+    try {
+      expect(client.toolDefs).toEqual([]);
+      expect(client.partialDiscovery).toBe(true);
+      expect(client.skipped).toContainEqual({
+        server: 'fixture',
+        name: 'tools',
+        reason: 'ambiguous tool identifiers',
+      });
+    } finally {
+      await client.close();
+    }
+  });
   it('preserves ambiguity evidence and counts for the captured listing and its refresh', async () => {
     const descriptor = [
       t('echo'),
