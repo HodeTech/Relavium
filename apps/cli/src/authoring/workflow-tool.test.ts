@@ -100,6 +100,13 @@ describe('the model-facing workflow author', () => {
     expect(projectReviewPage(doc, REVIEW_START, 78, 80).rows.join('\n')).toContain(
       'YAML 1 schema_version',
     );
+    const multiline = workflowReviewDocument({
+      ...prepared.review,
+      fields: prepared.review.fields.map((field) =>
+        field.name === 'Assumptions' ? { ...field, value: 'one\ntwo' } : field,
+      ),
+    });
+    expect(multiline.lines.find((line) => line.label.startsWith('YAML '))?.label).toBe('YAML 1');
     const content = prepared.review.fields.at(-1)?.value;
     expect(content).not.toContain('source comment');
     request.yaml = 'a different document';

@@ -401,6 +401,7 @@ export function workflowReviewDocument(preview: ToolPreview): ReviewDocument {
     ...(fields.length === 8 ? ['Warnings'] : []),
     'YAML',
   ];
+  const yamlStart = document.lines.findIndex((line) => line.field === fields.length);
   return {
     ...document,
     valid:
@@ -415,7 +416,7 @@ export function workflowReviewDocument(preview: ToolPreview): ReviewDocument {
       if (line.field === 0) return line;
       const label =
         line.field === fields.length
-          ? 'YAML ' + String(index - fields.length + 1)
+          ? 'YAML ' + String(index - yamlStart + 1)
           : (expected[line.field - 1] ?? 'Data');
       return { ...line, label };
     }),
