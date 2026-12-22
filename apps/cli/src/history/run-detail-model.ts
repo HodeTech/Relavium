@@ -645,6 +645,15 @@ function toolActivityRow(entry: ToolActivityEntry): ToolActivityRowView {
       text: NO_RESULT_RECORDED,
     };
   }
+  if (entry.ok && entry.offlineExit !== undefined) {
+    const ok = entry.offlineExit === 0;
+    const text =
+      'Offline exit ' +
+      String(entry.offlineExit) +
+      ' · private loopback only · removed' +
+      (entry.durationMs === undefined ? '' : ' · ' + formatDuration(entry.durationMs));
+    return { toolId, ok, resultRecorded: true, ...duration, outcome: ok ? 'ok' : 'failed', text };
+  }
   if (entry.ok) {
     const text =
       entry.durationMs === undefined

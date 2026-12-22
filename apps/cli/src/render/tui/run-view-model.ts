@@ -412,6 +412,16 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
       };
 
     case 'agent:tool_result': {
+      if (event.offlineExit !== undefined) {
+        const line =
+          glyph(event.offlineExit === 0 ? 'completed' : 'failed') +
+          ' Offline exit ' +
+          String(event.offlineExit) +
+          ' · ' +
+          clip(event.nodeId) +
+          ' · private loopback only · removed';
+        return { ...base, toolLines: pushBounded(base.toolLines, line, MAX_TOOL_LINES) };
+      }
       const role = event.success ? 'completed' : 'failed';
       // The glyph is never alone: its word stands beside it, and the row (cut at the terminal's edge) loses the summary first.
       const mark = `${glyph(role)} ${wordOf(role)}`;

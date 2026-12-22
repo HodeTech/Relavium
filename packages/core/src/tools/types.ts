@@ -542,6 +542,8 @@ export interface ProcessCapability {
   ): Promise<ProcessResult>;
 }
 export interface SpawnOpts {
+  /** Host-only. Report a confirmed private command exit after removal. Never derived from command output. */
+  readonly onOfflineExit?: (exit: number) => void;
   readonly cwd?: string | undefined;
   readonly timeoutMs?: number | undefined;
 }
@@ -1261,6 +1263,7 @@ export interface ToolCallEventData {
   readonly toolInput: Readonly<Record<string, unknown>>;
 }
 export interface ToolResultEventData {
+  readonly offlineExit?: number;
   readonly toolId: ToolId;
   readonly success: boolean;
   /** A truncated, display-only summary string (distinct from the model-facing bounded result). */

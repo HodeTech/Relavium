@@ -372,6 +372,24 @@ describe('reduceRunEvent', () => {
     expect(s.toolLines.at(-1)).toBe(`▸ tool-${MAX_TOOL_LINES + 2}`);
   });
 
+  it('shows the observed private exit before any summary', () => {
+    const state = reduceAll([
+      {
+        type: 'agent:tool_result',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 1,
+        nodeId: 'build',
+        toolId: 'run_command',
+        success: true,
+        offlineExit: 7,
+        outputSummary: 'success',
+      },
+    ]);
+    expect(state.toolLines[0]).toContain('Offline exit 7');
+    expect(state.toolLines[0]).not.toContain('success');
+  });
+
   it('renders a tool_result line with a success marker and a clipped summary', () => {
     const s = reduceAll([
       {

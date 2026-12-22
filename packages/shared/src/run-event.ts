@@ -385,6 +385,8 @@ export const AgentToolResultEventSchema = z.object({
   toolId: nonEmptyString,
   success: z.boolean(),
   outputSummary: z.string(),
+  /** ADR-0269. A confirmed private workflow command exit after job removal. */
+  offlineExit: nonNegativeInt.max(255).optional(),
   /** Only on a managed command the operator needs to inspect, including a late cancellation. */
   managedCommandAttention: z
     .object({
@@ -573,12 +575,22 @@ export const ToolActivityEntrySchema = z
     ok: z.boolean(),
     resultRecorded: z.boolean(),
     durationMs: nonNegativeInt.optional(),
+    offlineExit: nonNegativeInt.max(255).optional(),
   })
   .superRefine((entry, ctx) => {
     // The two states the tracker can never write and the reference rules out (sse-event-schema.md, "A node's tool
     // trace"): an UNPAIRED call has no result, so it has no success and no measured duration. Nothing else is
     // refused — a recorded result may or may not carry a duration (`durationMs` is present only when it was
     // measured), and `ok` is the result's own `success`, true or false.
+    if (
+      entry.offlineExit !== undefined &&
+      (!entry.resultRecorded || !entry.ok || entry.toolId !== 'run_command')
+    )
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['offlineExit'],
+        message: 'An offline exit needs a paired command result.',
+      });
     if (entry.resultRecorded) return;
     if (entry.ok) {
       ctx.addIssue({
@@ -1295,6 +1307,19 @@ function refineApprovalPreview(event: RunEventUnion, ctx: z.RefinementCtx): void
  */
 export const RunEventSchema = RunEventUnionSchema.superRefine((event, ctx) => {
   refineCorrelationKey(event, ctx);
+  if (
+    event.type === 'agent:tool_result' &&
+    event.offlineExit !== undefined &&
+    (!event.runId ||
+      event.toolId !== 'run_command' ||
+      !event.success ||
+      event.managedCommandAttention !== undefined)
+  )
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['offlineExit'],
+      message: 'An offline exit needs a confirmed workflow command result.',
+    });
   if (
     'titlePurpose' in event &&
     event.titlePurpose !== undefined &&

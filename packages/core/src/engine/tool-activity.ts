@@ -62,6 +62,7 @@ interface TrackedCall {
   ok: boolean;
   /** Present only for a paired call whose dispatch was measured. */
   durationMs: number | undefined;
+  offlineExit?: number;
 }
 
 interface NodeActivity {
@@ -106,7 +107,13 @@ export class ToolActivityTracker {
    * the call fell beyond the entry bound) it is ignored. `durationMs` is the turn's measurement of the dispatch,
    * when it made one; absent (or not a finite number) it records no duration.
    */
-  recordResult(nodeId: string, toolId: string, success: boolean, durationMs?: number): void {
+  recordResult(
+    nodeId: string,
+    toolId: string,
+    success: boolean,
+    durationMs?: number,
+    offlineExit?: number,
+  ): void {
     const bounded = boundedToolId(toolId);
     const call = this.#byNode
       .get(nodeId)
@@ -114,6 +121,15 @@ export class ToolActivityTracker {
     if (call === undefined) return;
     call.paired = true;
     call.ok = success;
+    if (
+      success &&
+      toolId === 'run_command' &&
+      offlineExit !== undefined &&
+      Number.isInteger(offlineExit) &&
+      offlineExit >= 0 &&
+      offlineExit <= 255
+    )
+      call.offlineExit = offlineExit;
     // A negative or non-finite reading must not put a negative or NaN number into a durable event whose schema
     // requires a non-negative integer: a negative clamps to 0 (a clock that stepped back), a non-finite is no duration.
     call.durationMs =
@@ -136,6 +152,7 @@ export class ToolActivityTracker {
         toolId: call.toolId,
         ok: call.ok,
         resultRecorded: call.paired,
+        ...(call.offlineExit === undefined ? {} : { offlineExit: call.offlineExit }),
         ...(call.durationMs === undefined ? {} : { durationMs: call.durationMs }),
       }),
     );

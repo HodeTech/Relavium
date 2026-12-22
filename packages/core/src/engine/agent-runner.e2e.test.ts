@@ -9,7 +9,12 @@ import { BUILTIN_TOOLS } from '../tools/builtins.js';
 import { createToolRegistry } from '../tools/registry.js';
 import { markUntrusted } from '../tools/untrusted.js';
 import { WorkflowEngine } from './engine.js';
-import { createAbortController, createInMemoryHost, type TimerKind } from './execution-host.js';
+import {
+  createAbortController,
+  createInMemoryEffectJournalStore,
+  createInMemoryHost,
+  type TimerKind,
+} from './execution-host.js';
 import { createStandardNodeExecutor } from './node-handlers/dispatcher.js';
 import type { RunHandle } from './run-handle.js';
 
@@ -377,6 +382,79 @@ workflow:
       { toolId: 'echo', ok: true, resultRecorded: true, durationMs: 250 },
     ]);
   });
+
+  it.each([0, 7])(
+    'keeps the private exit %i separate from successful tool delivery',
+    async (exitCode) => {
+      const wf = parseWorkflow(`schema_version: '1.0'
+workflow:
+  id: offline-trace
+  tools: {allowedCommands: ['pnpm test'], isolatedSteps: [n]}
+  agents:
+    - {id: a, model: claude-opus-4-8, provider: anthropic, system_prompt: hi, tools: [run_command]}
+  nodes:
+    - {id: n, type: agent, agent_ref: a, prompt_template: go}
+  edges: []
+`);
+      const usage = { kind: 'complete', usage: { inputTokens: 1, outputTokens: 1 } } as const;
+      const registry = createToolRegistry({
+        tools: BUILTIN_TOOLS,
+        host: {
+          process: {
+            spawn: () => Promise.reject(new Error('unexpected ordinary spawn')),
+            spawnIsolated: (_command, _args, _env, opts) => {
+              opts.onOfflineExit?.(exitCode);
+              return Promise.resolve({
+                exitCode,
+                stdout: 'SECRET-RESULT offline exit 33',
+                stderr: '',
+                durationMs: 1,
+              });
+            },
+          },
+        },
+      });
+      const journal = createInMemoryEffectJournalStore();
+      const engine = new WorkflowEngine({
+        effectJournal: journal.for,
+        effectResume: journal.resume,
+        host: createInMemoryHost(),
+        executor: agentExecutor(
+          () =>
+            scriptedProvider([
+              [
+                { type: 'tool_call_start', id: 'c1', name: 'run_command' },
+                {
+                  type: 'tool_call_delta',
+                  id: 'c1',
+                  argsJsonDelta: '{"command":"pnpm","args":["test"]}',
+                },
+                { type: 'tool_call_end', id: 'c1' },
+                { type: 'stop', stopReason: 'tool_use', usage },
+              ],
+              [
+                { type: 'text_delta', text: 'answer' },
+                { type: 'stop', stopReason: 'stop', usage },
+              ],
+            ]),
+          registry,
+          [...BUILTIN_TOOLS],
+        ),
+      });
+      const events = await drain(engine.start({ workflow: wf }));
+      expect(events.find((event) => event.type === 'agent:tool_result')).toMatchObject({
+        success: true,
+        offlineExit: exitCode,
+      });
+      const completed = events.find((event) => event.type === 'node:completed');
+      expect(completed).toMatchObject({
+        toolActivity: [
+          { toolId: 'run_command', ok: true, resultRecorded: true, offlineExit: exitCode },
+        ],
+      });
+      expect(JSON.stringify(completed)).not.toContain('SECRET-RESULT');
+    },
+  );
 
   describe('the three outcomes of a tool call, through the REAL registry (ADR-0140 §4)', () => {
     const TOOL_WORKFLOW = parseWorkflow(

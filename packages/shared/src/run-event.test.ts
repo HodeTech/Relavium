@@ -1161,6 +1161,39 @@ describe('cost:updated and sequenceNumber invariants', () => {
     });
   });
 
+  it('accepts only a confirmed workflow command result for an offline exit', () => {
+    const event = {
+      ...valid['agent:tool_result'],
+      toolId: 'run_command',
+      success: true,
+      offlineExit: 7,
+    };
+    expect(RunEventSchema.parse(event)).toMatchObject({ offlineExit: 7 });
+    for (const invalid of [
+      { toolId: 'echo' },
+      { offlineExit: 256 },
+      { success: false },
+      { offlineExit: '7' },
+      { managedCommandAttention: {} },
+      { sessionId: 's', runId: undefined },
+    ])
+      expect(RunEventSchema.safeParse({ ...event, ...invalid }).success).toBe(false);
+    const entry = { toolId: 'run_command', resultRecorded: true, ok: true, offlineExit: 0 };
+    const base = valid['node:completed'];
+    expect(RunEventSchema.parse({ ...base, toolActivity: [entry] })).toMatchObject({
+      toolActivity: [entry],
+    });
+    for (const invalid of [
+      { resultRecorded: false },
+      { offlineExit: -1 },
+      { offlineExit: 1.5 },
+      { toolId: 'read_file' },
+      { ok: false },
+    ])
+      expect(
+        RunEventSchema.safeParse({ ...base, toolActivity: [{ ...entry, ...invalid }] }).success,
+      ).toBe(false);
+  });
   it('preserves closed offline cleanup evidence through parsing', () => {
     const base = { ...valid['agent:tool_result'], success: false };
     const progress = {

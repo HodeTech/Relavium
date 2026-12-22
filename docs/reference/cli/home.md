@@ -550,6 +550,13 @@ A page of the Runs screen never draws `0`, a blank or a bare dash where it means
 
 ### Tool outcomes
 
+For [offline workflow commands](offline-tools.md) a verified exit appears
+as **Offline exit N** in the live view and in the saved node's tool activity.
+A nonzero code means the program reported a failure even when the tool
+delivered its answer. The job used private loopback only, was removed and
+published no files. Without this marker, tool delivery alone cannot
+establish the command outcome.
+
 The four ways one call of a tool trace ends. `<duration>` stands for the call's measured duration (`12ms`, `1.4s`).
 
 | Words | What it says |

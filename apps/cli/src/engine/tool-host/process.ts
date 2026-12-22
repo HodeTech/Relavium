@@ -665,15 +665,16 @@ export function createNodeProcessCapability(
           !Object.keys(declaredEnv).length
         ) {
           const binding = access([command, ...args]);
-          if (binding)
-            return (
-              await runTools(
-                argv,
-                binding,
-                Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs),
-                signal,
-              )
-            ).result;
+          if (binding) {
+            const { result } = await runTools(
+              argv,
+              binding,
+              Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs),
+              signal,
+            );
+            opts.onOfflineExit?.(result.exitCode);
+            return result;
+          }
         }
         throw new IsolationDeniedError(
           'This command needs isolation or explicit local approval. Review /settings safeguards.',

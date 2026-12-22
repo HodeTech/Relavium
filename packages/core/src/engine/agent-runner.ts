@@ -697,6 +697,7 @@ async function prepareDispatch(
             ...(retainWork === undefined ? {} : { retainWork }),
             nodeId: node.id,
             emit: execution.emit,
+            workflowTrace: true,
             signal: execution.signal,
             registry: deps.registry,
             dispatchContext: makeAgentDispatchContext(execution, node.id, grantedToolIds, deps),

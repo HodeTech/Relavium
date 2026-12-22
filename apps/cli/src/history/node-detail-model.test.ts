@@ -921,6 +921,27 @@ describe('buildNodeDetailModel', () => {
     expect(buildNodeDetailModel({ detail, attempts: [], events: [] }).status).toBe('running');
   });
 
+  it.each([0, 7])('shows offline exit %i when reopening an attempt', (offlineExit) => {
+    const model = buildNodeDetailModel({
+      detail: stepDetail({ attemptNumber: 1 }),
+      attempts: [],
+      events: [
+        started(1, 'x'),
+        completedWithTrace(2, 'x', [
+          { toolId: 'run_command', resultRecorded: true, ok: true, offlineExit },
+        ]),
+      ],
+    });
+    expect(model.toolActivity).toMatchObject({
+      entries: [
+        {
+          text: 'Offline exit ' + String(offlineExit) + ' · private loopback only · removed',
+          outcome: offlineExit ? 'failed' : 'ok',
+        },
+      ],
+    });
+  });
+
   it('shows the tool activity of the terminal that closed the inspected attempt', () => {
     const model = buildNodeDetailModel({ detail: stepDetail(), attempts: [], events: retriedNode });
     expect(model.toolActivity).toMatchObject({

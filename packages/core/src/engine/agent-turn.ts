@@ -414,6 +414,8 @@ export interface AgentTurnParams {
    * trace (ADR-0140 §4). Optional; a hook that throws is ignored — it is observation, and never fails a dispatch.
    */
   readonly onToolStart?: (toolId: string) => void;
+  /** Only the workflow runner has a durable per-node tool trace. */
+  readonly workflowTrace?: true;
   /** Cooperative cancellation — threaded into every seam call (via the request) and tool dispatch. */
   readonly signal: AbortSignalLike;
   /** The shared tool registry (1.T) and the dispatch context for this node (the core adds `signal`). */
@@ -2266,6 +2268,11 @@ async function dispatchToolCalls(
       toolId: outcome.events.result.toolId,
       success: outcome.events.result.success,
       outputSummary: outcome.events.result.outputSummary,
+      ...(params.workflowTrace &&
+      outcome.events.result.offlineExit !== undefined &&
+      !outcome.replayed
+        ? { offlineExit: outcome.events.result.offlineExit }
+        : {}),
       ...(durationMs === undefined ? {} : { durationMs }),
       attemptNumber,
     });

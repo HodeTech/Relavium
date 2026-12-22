@@ -379,6 +379,8 @@ describe('workflow isolation never broadens an allowlist', () => {
       ['test', 'other'].map((nodeId) => host.dispatch(command, ctx({ nodeId, toolPolicy }))),
     );
     expect(a?.output).toMatchObject({ stdout: 'private' });
+    expect(a?.events.result).not.toHaveProperty('offlineExit');
+    expect(b?.events.result).not.toHaveProperty('offlineExit');
     expect(b?.output).toMatchObject({ stdout: 'ordinary' });
     await expect(
       host.dispatch(command, ctx({ toolPolicy: { requireIsolation: true } })),

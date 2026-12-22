@@ -6143,6 +6143,7 @@ class RunExecution {
           event.toolId,
           event.success,
           event.durationMs,
+          event.offlineExit,
         );
         return;
       case 'cost:updated':

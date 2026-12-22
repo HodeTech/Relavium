@@ -698,6 +698,7 @@ async function dispatch(
   throwIfAborted(ctx, undefined);
   const def = workflowVariant(resolveGrantedTool(tools, toolCall, ctx), ctx.adaptive);
   let host = supplied;
+  let offlineExit: number | undefined;
   if (
     def.source === 'builtin' &&
     (def.id === 'run_command' || def.id === 'git_commit') &&
@@ -708,6 +709,40 @@ async function dispatch(
       throw new ToolUnavailableError(def.id, 'isolated process');
     // Bind to this dispatch only. Other nodes may be running concurrently on the same registry.
     host = { ...supplied, process: { spawn: process.spawnIsolated.bind(process) } };
+  }
+  // A live host observation belongs to this dispatch only. Replayed results, mappings
+  // and the program's own output cannot supply it. Leave ordinary hosts unchanged.
+  if (!ctx.approval && isModelCommand(def) && supplied.process?.spawnIsolated && host.process) {
+    const arm = host.process;
+    host = {
+      ...host,
+      process: {
+        spawn: async (command, args, env, opts, signal) => {
+          let observed: number | undefined;
+          const result = await arm.spawn(
+            command,
+            args,
+            env,
+            {
+              ...opts,
+              onOfflineExit: (code) => {
+                observed = code;
+              },
+            },
+            signal,
+          );
+          if (
+            observed !== undefined &&
+            observed === result.exitCode &&
+            Number.isInteger(observed) &&
+            observed >= 0 &&
+            observed <= 255
+          )
+            offlineExit = observed;
+          return result;
+        },
+      },
+    };
   }
   const adaptive =
     ctx.adaptive !== undefined && def.source === 'builtin' && def.id === 'run_workflow';
@@ -1214,7 +1249,12 @@ async function dispatch(
               ? {}
               : sanitizeInput(def, effective, ctx.secretArgKeys, 'display'),
           },
-          result: { toolId: def.id, success: !failedResponse, outputSummary: bounded.summary },
+          result: {
+            toolId: def.id,
+            success: !failedResponse,
+            outputSummary: bounded.summary,
+            ...(offlineExit !== undefined && !failedResponse && !replayHit ? { offlineExit } : {}),
+          },
         },
       };
     } catch (cause) {
