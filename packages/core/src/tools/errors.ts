@@ -348,34 +348,38 @@ export class ToolCommandStoppedError extends ToolDispatchError {
     } = {},
     cause?: unknown,
   ) {
+    const failureMessage = () => {
+      if (kind === 'timed_out')
+        return `the command did not finish within ${String(detail.limitSeconds ?? 0)} s and was stopped`;
+      if (kind === 'unverified') {
+        const offlineFailure = () => {
+          if (detail.offline === 'install-failed')
+            return 'Private install failed. Command not started. Check local engine cleanup.';
+          if (detail.offline === 'not-sent')
+            return 'Offline command not sent. Check the local engine for unfinished cleanup.';
+          if (detail.offline === 'retired')
+            return 'Offline environment removed. Command outcome unverified.';
+          return 'Offline execution and cleanup need verification. Check the local engine.';
+        };
+        if (detail.offline && !detail.managedProgress) return offlineFailure();
+        if (detail.managedProgress === undefined)
+          return 'the command ran under OS confinement and its outcome could not be verified';
+        return [
+          `The confined command exited with code ${String(detail.managedProgress.exitCode)}.`,
+          `Confirmed file writes ${String(detail.managedProgress.confirmedWrites)}.`,
+          ...(detail.managedProgress.publication === 'complete'
+            ? []
+            : ['Workspace publication needs verification.']),
+          ...(detail.managedProgress.cleanup === 'released'
+            ? []
+            : ['Workspace cleanup needs verification.']),
+          ...(detail.managedProgress.pendingWrite ? ['One later write needs verification.'] : []),
+        ].join(' ');
+      }
+      return 'the command could not be started';
+    };
     super(
-      kind === 'timed_out'
-        ? `the command did not finish within ${String(detail.limitSeconds ?? 0)} s and was stopped`
-        : kind === 'unverified'
-          ? detail.offline && !detail.managedProgress
-            ? detail.offline === 'install-failed'
-              ? 'Private install failed. Command not started. Check local engine cleanup.'
-              : detail.offline === 'not-sent'
-                ? 'Offline command not sent. Check the local engine for unfinished cleanup.'
-                : detail.offline === 'retired'
-                  ? 'Offline environment removed. Command outcome unverified.'
-                  : 'Offline execution and cleanup need verification. Check the local engine.'
-            : detail.managedProgress === undefined
-              ? 'the command ran under OS confinement and its outcome could not be verified'
-              : [
-                  `The confined command exited with code ${String(detail.managedProgress.exitCode)}.`,
-                  `Confirmed file writes ${String(detail.managedProgress.confirmedWrites)}.`,
-                  ...(detail.managedProgress.publication === 'complete'
-                    ? []
-                    : ['Workspace publication needs verification.']),
-                  ...(detail.managedProgress.cleanup === 'released'
-                    ? []
-                    : ['Workspace cleanup needs verification.']),
-                  ...(detail.managedProgress.pendingWrite
-                    ? ['One later write needs verification.']
-                    : []),
-                ].join(' ')
-          : 'the command could not be started',
+      failureMessage(),
       toolId,
       cause,
       detail.managed !== true && detail.managedProgress === undefined,
@@ -459,25 +463,25 @@ export class ToolPreparationError extends RelaviumError {
     readonly reason: ToolPreparationReason,
     options?: ErrorOptions,
   ) {
-    super(
-      reason === 'missing_parent'
-        ? 'The folder is missing. To create it with the file, set createDirs to true.'
-        : reason === 'undo_capture_failed'
-          ? 'The operation was not applied: its undo copy could not be kept.'
-          : reason === 'confinement_start_failed'
-            ? 'The command was not run: OS confinement could not start.'
-            : reason === 'confinement_start_cancelled'
-              ? 'The command was cancelled before it ran.'
-              : reason === 'confinement_release_declined'
-                ? 'The command was denied by the user before it ran.'
-                : reason === 'confinement_release_preparation_failed'
-                  ? 'The approved command could not be prepared to run outside OS confinement.'
-                  : reason === 'structural_in_use'
-                    ? 'The filesystem refused the operation because the target is in use or access is restricted.'
-                    : reason === 'structural_unavailable'
-                      ? 'The filesystem does not support this checked operation.'
-                      : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
-      options,
-    );
+    const writeMessage = () => {
+      if (reason === 'missing_parent')
+        return 'The folder is missing. To create it with the file, set createDirs to true.';
+      if (reason === 'undo_capture_failed')
+        return 'The operation was not applied: its undo copy could not be kept.';
+      if (reason === 'confinement_start_failed')
+        return 'The command was not run: OS confinement could not start.';
+      if (reason === 'confinement_start_cancelled')
+        return 'The command was cancelled before it ran.';
+      if (reason === 'confinement_release_declined')
+        return 'The command was denied by the user before it ran.';
+      if (reason === 'confinement_release_preparation_failed')
+        return 'The approved command could not be prepared to run outside OS confinement.';
+      if (reason === 'structural_in_use')
+        return 'The filesystem refused the operation because the target is in use or access is restricted.';
+      if (reason === 'structural_unavailable')
+        return 'The filesystem does not support this checked operation.';
+      return `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`;
+    };
+    super(writeMessage(), options);
   }
 }

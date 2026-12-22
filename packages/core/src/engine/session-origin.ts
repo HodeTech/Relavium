@@ -9,16 +9,23 @@ import {
  * successful status of exactly two JSON bytes is the empty array, which
  * cannot have carried a report. Match by ID even with interleaved calls. */
 function ambiguousWorkerRead(turn: CompletedSessionTurn): boolean {
-  let reads: Map<string, string> | undefined;
-  for (const message of turn.messages) {
-    for (const part of message.content) {
-      if (
-        part.type === 'tool_call' &&
-        (part.name === 'delegation_status' || part.name === 'delegation_control')
-      )
-        (reads ??= new Map()).set(part.id, part.name);
+  const indexWorkerReads = () => {
+    let reads: Map<string, string> | undefined;
+    for (const message of turn.messages) {
+      for (const part of message.content) {
+        if (
+          part.type === 'tool_call' &&
+          (part.name === 'delegation_status' || part.name === 'delegation_control')
+        ) {
+          reads ??= new Map();
+          reads.set(part.id, part.name);
+        }
+      }
     }
-  }
+
+    return reads;
+  };
+  const reads = indexWorkerReads();
   if (!reads) return false;
   for (const message of turn.messages) {
     for (const part of message.content) {

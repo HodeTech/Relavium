@@ -1,8 +1,3 @@
-import {
-  UsageCoverageFold,
-  type UsageInvocation,
-  type WorkflowAttemptEvidence,
-} from '@relavium/shared';
 /**
  * `WorkflowEngine` (1.N) — the run loop that walks a `RunPlan` (1.M), dispatches every vertex whose
  * dependencies are satisfied, and emits the canonical `RunEvent` stream
@@ -34,8 +29,10 @@ import {
  * consulted by nothing — true `wait_first` early-cancel is a future capability, not a wiring the executor
  * already reads (ADR-0091) — see run-plan.md §fan-in.
  */
-
 import {
+  UsageCoverageFold,
+  type UsageInvocation,
+  type WorkflowAttemptEvidence,
   DEFAULT_MAX_MEDIA_DOWNLOAD_BYTES,
   GateDecisionSchema,
   BudgetAllowanceStateSchema,

@@ -300,13 +300,31 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
             error.networkStop === 'search_stopped')
             ? ctx.networkRecipientsCurrent?.() !== false
             : undefined;
-        const summary = network
-          ? currentStop === false
-            ? 'Network access changed. Request not sent.'
-            : error instanceof ToolNetworkOutcomeUnknownError && receipt?.sent !== true
-              ? 'Network outcome unknown.'
-              : (receipt?.summary ?? (networkNotSent ? 'Request not sent.' : undefined))
-          : returnedRefusalSummary(error);
+        const resolveSummary = () => {
+          if (network) {
+            if (currentStop === false) return 'Network access changed. Request not sent.';
+            if (error instanceof ToolNetworkOutcomeUnknownError && receipt?.sent !== true)
+              return 'Network outcome unknown.';
+            return receipt?.summary ?? (networkNotSent ? 'Request not sent.' : undefined);
+          }
+          return returnedRefusalSummary(error);
+        };
+        const summary = resolveSummary();
+        const requestStop = () => {
+          if (
+            networkNotSent &&
+            error instanceof ToolDeniedByUserError &&
+            error.recoverable &&
+            currentStop === true
+          ) {
+            if (error.networkStop === 'search_stopped') return { searchSkipped: true as const };
+            return {
+              networkLimit:
+                error.networkStop === 'page_limit' ? ('page' as const) : ('search' as const),
+            };
+          }
+          return {};
+        };
         observe(ctx, {
           phase: 'completed',
           ...(progress.commandExecution ? { commandExecution: progress.commandExecution } : {}),
@@ -323,17 +341,7 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
               : progress.writeRefusal,
           ),
           ...(networkNotSent ? { networkNotSent: true as const } : {}),
-          ...(networkNotSent &&
-          error instanceof ToolDeniedByUserError &&
-          error.recoverable &&
-          currentStop === true
-            ? error.networkStop === 'search_stopped'
-              ? { searchSkipped: true as const }
-              : {
-                  networkLimit:
-                    error.networkStop === 'page_limit' ? ('page' as const) : ('search' as const),
-                }
-            : {}),
+          ...requestStop(),
           ...(summary === undefined ? {} : { summary }),
         });
         throw error;

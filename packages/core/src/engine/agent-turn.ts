@@ -2133,8 +2133,10 @@ async function dispatchToolCalls(
         // Observe the exact dispatch before history, host callbacks or cancellation can fail.
         if (effectAttempt) {
           const fact = takeWriteOutcome(effectAttempt);
-          if (fact === 'written' || fact === 'uncertain') (usage.toolStop ??= {})[fact] = true;
-          else refusal = fact;
+          if (fact === 'written' || fact === 'uncertain') {
+            usage.toolStop ??= {};
+            usage.toolStop[fact] = true;
+          } else refusal = fact;
         }
       }
     } catch (err) {
@@ -2172,7 +2174,10 @@ async function dispatchToolCalls(
         );
         if (failure.withholdArguments) withheld.add(call);
       } catch (fatal) {
-        if (refusal !== undefined) (usage.toolStop ??= {}).refusal = refusal;
+        if (refusal !== undefined) {
+          usage.toolStop ??= {};
+          usage.toolStop.refusal = refusal;
+        }
         // ADR-0119: a fatal tool failure ends the turn, but the call DID dispatch. Record it before the throw so a
         // retained interrupted turn lists it — `cancelled` ("execution state unknown") for a call in flight when the
         // turn was aborted, `denied` for a fatal refusal, `error` otherwise. Calls the model asked for that never
@@ -2213,7 +2218,8 @@ async function dispatchToolCalls(
         stopped += 1;
         if (previouslyStopped + stopped > STOPPED_CALLS_PER_TURN) {
           usage.response.cause = 'tool_limit';
-          (usage.toolStop ??= {}).limit = 'stopped_commands';
+          usage.toolStop ??= {};
+          usage.toolStop.limit = 'stopped_commands';
           throw new AgentTurnError(
             'tool_failed',
             `agent had more than ${STOPPED_CALLS_PER_TURN} commands stopped in one turn`,
@@ -2568,19 +2574,24 @@ async function dispatchToolUseTurn(
     const stopOnly = dispatched.otherFailures === 0;
     if (!stopOnly || stoppedRounds > STOPPED_ROUNDS_EXEMPT) next += 1;
     if (next > params.limits.maxToolCorrections) {
-      usage.response.stage = 'correction';
-      usage.response.cause = 'correction_limit';
-      usage.toolStop = {
-        ...usage.toolStop,
-        limit: params.limits.maxToolCorrections === 0 ? 'corrections_disabled' : 'correction_limit',
-        ...(dispatched.refusal === undefined ? {} : { refusal: dispatched.refusal }),
+      const failCorrection = (): never => {
+        usage.response.stage = 'correction';
+        usage.response.cause = 'correction_limit';
+        usage.toolStop = {
+          ...usage.toolStop,
+          limit:
+            params.limits.maxToolCorrections === 0 ? 'corrections_disabled' : 'correction_limit',
+          ...(dispatched.refusal === undefined ? {} : { refusal: dispatched.refusal }),
+        };
+        throw exhausted();
       };
-      throw exhausted();
+      failCorrection();
     }
   }
   if (stoppedRounds > STOPPED_ROUNDS_EXEMPT + params.limits.maxToolCorrections) {
     usage.response.cause = 'tool_limit';
-    (usage.toolStop ??= {}).limit = 'stopped_commands';
+    usage.toolStop ??= {};
+    usage.toolStop.limit = 'stopped_commands';
     throw exhausted();
   }
   // Pair by part identity, never by a provider ID that another round can reuse.
@@ -3133,21 +3144,17 @@ async function driveAgentTurn(
           record.error?.code === 'quota_exhausted'));
     if (!usage.localRefusal || record.providerInvoked || record.deliveryUncertain)
       observeAttempt?.(coverageRound, record, officialRefusal);
-    const disposition: UsageDisposition | undefined = !record.providerInvoked
-      ? {
-          kind: 'not_invoked',
-          reason:
-            record.error?.kind === 'cancelled'
-              ? 'cancelled'
-              : usage.withheldNetwork !== undefined || usage.localRefusal !== undefined
-                ? 'admission_refused'
-                : 'credentials',
-        }
-      : officialRefusal
-        ? { kind: 'official_refusal', reason: 'pre_content_refusal' }
-        : evidence.kind !== 'complete'
-          ? { kind: 'incomplete', evidence }
-          : undefined;
+    const resolveDisposition = (): UsageDisposition | undefined => {
+      if (!record.providerInvoked) {
+        if (record.error?.kind === 'cancelled') return { kind: 'not_invoked', reason: 'cancelled' };
+        const refused = usage.withheldNetwork !== undefined || usage.localRefusal !== undefined;
+        return { kind: 'not_invoked', reason: refused ? 'admission_refused' : 'credentials' };
+      }
+      if (officialRefusal) return { kind: 'official_refusal', reason: 'pre_content_refusal' };
+      if (evidence.kind !== 'complete') return { kind: 'incomplete', evidence };
+      return undefined;
+    };
+    const disposition: UsageDisposition | undefined = resolveDisposition();
     // Physical invocation and canonical quantities are observations, not money authority.
     // Keep them and the exact live receipt before a post-provider host callback can throw.
     if (record.providerInvoked) usage.engaged = true;
@@ -3581,16 +3588,19 @@ async function driveAgentTurn(
               settleUnreportedAttemptAdmission();
               const guard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
               if (guard?.ready) await guard.ready();
-              if (
-                guard &&
-                !guard.reserve(
-                  currentRound,
-                  info.provider,
-                  selected.model,
-                  selected.reasoningEffort,
+              const reserveAttempt = () => {
+                if (
+                  guard &&
+                  !guard.reserve(
+                    currentRound,
+                    info.provider,
+                    selected.model,
+                    selected.reasoningEffort,
+                  )
                 )
-              )
-                refuseAdmission(WORKFLOW_UNAVAILABLE);
+                  refuseAdmission(WORKFLOW_UNAVAILABLE);
+              };
+              reserveAttempt();
               if (params.evidence) checkRecipient();
               // The money join can suspend a budgetless turn too. Observe cancellation before returning from
               // that branch, so an aborted wait reaches neither credential resolution nor provider egress.
@@ -3611,32 +3621,34 @@ async function driveAgentTurn(
                 selected.messages === request.messages
                   ? currentRound.inputTokensEstimate
                   : estimateOwnedInput(selected);
-              const nextAdmission = await preEgress({
-                ...info,
-                route: 'text',
-                maxTokensEstimate: params.maxTokensEstimate,
-                inputTokensEstimate,
-                allowanceQuoteContext: {
+              const admitRequest = () =>
+                preEgress({
+                  ...info,
                   route: 'text',
-                  entries,
-                  ...(params.scopedSpendOwner === undefined
-                    ? {}
-                    : { scopedSpendOwner: params.scopedSpendOwner }),
-                  request,
-                  inputTokensEstimate,
                   maxTokensEstimate: params.maxTokensEstimate,
-                  maxToolTurns: params.limits.maxToolTurns,
+                  inputTokensEstimate,
+                  allowanceQuoteContext: {
+                    route: 'text',
+                    entries,
+                    ...(params.scopedSpendOwner === undefined
+                      ? {}
+                      : { scopedSpendOwner: params.scopedSpendOwner }),
+                    request,
+                    inputTokensEstimate,
+                    maxTokensEstimate: params.maxTokensEstimate,
+                    maxToolTurns: params.limits.maxToolTurns,
+                    ...(params.mediaUnitsEstimate === undefined
+                      ? {}
+                      : { mediaUnitsEstimate: params.mediaUnitsEstimate }),
+                  },
+                  ...(request.outputModalities === undefined
+                    ? {}
+                    : { outputModalities: request.outputModalities }),
                   ...(params.mediaUnitsEstimate === undefined
                     ? {}
                     : { mediaUnitsEstimate: params.mediaUnitsEstimate }),
-                },
-                ...(request.outputModalities === undefined
-                  ? {}
-                  : { outputModalities: request.outputModalities }),
-                ...(params.mediaUnitsEstimate === undefined
-                  ? {}
-                  : { mediaUnitsEstimate: params.mediaUnitsEstimate }),
-              });
+                });
+              const nextAdmission = await admitRequest();
               try {
                 throwIfAborted(params.signal);
                 // The governor may wait for commitment durability. Recheck
@@ -3651,16 +3663,19 @@ async function driveAgentTurn(
                 nextAdmission?.release();
                 throw error;
               }
-              slot.acquiring = false;
-              if (nextAdmission !== undefined) slot.admission = nextAdmission;
-              if (slot.settle !== undefined) {
-                const settle = slot.settle;
-                delete slot.settle;
-                settle(slot.admission);
-                slot.settle = settle;
-                delete slot.admission;
-                outstandingAdmissions.delete(slot);
-              } else if (nextAdmission === undefined) outstandingAdmissions.delete(slot);
+              const commitAdmission = () => {
+                slot.acquiring = false;
+                if (nextAdmission !== undefined) slot.admission = nextAdmission;
+                if (slot.settle !== undefined) {
+                  const settle = slot.settle;
+                  delete slot.settle;
+                  settle(slot.admission);
+                  slot.settle = settle;
+                  delete slot.admission;
+                  outstandingAdmissions.delete(slot);
+                } else if (nextAdmission === undefined) outstandingAdmissions.delete(slot);
+              };
+              commitAdmission();
             } catch (error) {
               slot.acquiring = false;
               if (slot.admission === undefined) outstandingAdmissions.delete(slot);

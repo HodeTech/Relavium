@@ -572,62 +572,70 @@ async function prepareDispatch(
   // surface the primary uses. The generative dispatch then consumes only `primary` (plan.entries[0]).
   const primary = plan.entries[0];
   if (deps.resolveMediaSurface?.(primary.model, primary.provider.id) === 'generative') {
-    if (grantedToolIds.size > 0)
-      return failed(
-        'validation',
-        `agent node '${node.id}': a generative primary cannot use tools or fall back to a chat model`,
-        false,
-      );
-    const modality = singleBilledModality(node.output_modalities, node.id);
-    if (!modality.ok) return failed('validation', modality.message, false);
-    if (prompt.text.length === 0)
-      return failed(
-        'validation',
-        `agent node '${node.id}': a media_surface 'generative' model requires a non-empty prompt`,
-        false,
-      );
-    if (primary.provider.generateMedia === undefined)
-      return failed(
-        'internal',
-        `agent node '${node.id}': model '${primary.model}' is media_surface 'generative' but provider '${primary.provider.id}' implements no generateMedia (host-wiring gap)`,
-        false,
-      );
-    // Resolve a known wire default once, before quoting. The request and any parked job retain that value.
-    const duration =
-      modality.modality === 'video'
-        ? (node.duration_seconds ?? primary.provider.defaultVideoDurationSeconds)
-        : node.duration_seconds;
-    if (duration !== undefined && (!Number.isFinite(duration) || duration <= 0))
-      return failed('validation', 'Media duration must be positive and finite.', false);
-    const frozenNode = {
-      ...node,
-      ...(duration === undefined ? {} : { duration_seconds: duration }),
+    const prepareMedia = (): BudgetDispatchPreparationResult => {
+      if (grantedToolIds.size > 0)
+        return failed(
+          'validation',
+          `agent node '${node.id}': a generative primary cannot use tools or fall back to a chat model`,
+          false,
+        );
+      const modality = singleBilledModality(node.output_modalities, node.id);
+      if (!modality.ok) return failed('validation', modality.message, false);
+      if (prompt.text.length === 0)
+        return failed(
+          'validation',
+          `agent node '${node.id}': a media_surface 'generative' model requires a non-empty prompt`,
+          false,
+        );
+      if (primary.provider.generateMedia === undefined)
+        return failed(
+          'internal',
+          `agent node '${node.id}': model '${primary.model}' is media_surface 'generative' but provider '${primary.provider.id}' implements no generateMedia (host-wiring gap)`,
+          false,
+        );
+      // Resolve a known wire default once, before quoting. The request and any parked job retain that value.
+      const duration =
+        modality.modality === 'video'
+          ? (node.duration_seconds ?? primary.provider.defaultVideoDurationSeconds)
+          : node.duration_seconds;
+      if (duration !== undefined && (!Number.isFinite(duration) || duration <= 0))
+        return failed('validation', 'Media duration must be positive and finite.', false);
+      const frozenNode = {
+        ...node,
+        ...(duration === undefined ? {} : { duration_seconds: duration }),
+      };
+      const units = generativeUnits(modality.modality, frozenNode);
+      return {
+        kind: 'prepared',
+        preparation: {
+          quote: (context) =>
+            quoteBudgetAllowance({
+              route: 'generative',
+              entries: [primary],
+              mediaUnitsEstimate: [{ modality: modality.modality, units }],
+              strictCostCap: context.strictCostCap,
+              ...(context.resolvePrice === undefined ? {} : { overlay: context.resolvePrice }),
+            }),
+          execute: (execution) =>
+            executeGenerativeMedia(execution, frozenNode, primary, prompt.text, deps),
+        },
+      };
     };
-    const units = generativeUnits(modality.modality, frozenNode);
-    return {
-      kind: 'prepared',
-      preparation: {
-        quote: (context) =>
-          quoteBudgetAllowance({
-            route: 'generative',
-            entries: [primary],
-            mediaUnitsEstimate: [{ modality: modality.modality, units }],
-            strictCostCap: context.strictCostCap,
-            ...(context.resolvePrice === undefined ? {} : { overlay: context.resolvePrice }),
-          }),
-        execute: (execution) =>
-          executeGenerativeMedia(execution, frozenNode, primary, prompt.text, deps),
-      },
-    };
+    return prepareMedia();
   }
 
-  const messages = assembleMessages(agent, node, prompt.text);
-  for (const exchange of [...(deps.adaptiveAttempt?.history ?? [])].reverse()) {
-    messages.messages.unshift(
-      { role: 'user', content: [{ type: 'text', text: exchange.assignment }] },
-      { role: 'assistant', content: [{ type: 'text', text: exchange.response }] },
-    );
-  }
+  const assembleHistory = () => {
+    const messages = assembleMessages(agent, node, prompt.text);
+    for (const exchange of [...(deps.adaptiveAttempt?.history ?? [])].reverse()) {
+      messages.messages.unshift(
+        { role: 'user', content: [{ type: 'text', text: exchange.assignment }] },
+        { role: 'assistant', content: [{ type: 'text', text: exchange.response }] },
+      );
+    }
+
+    return messages;
+  };
+  const messages = assembleHistory();
   const outputSchema = node.output_schema ?? agent.output_schema;
   // Adaptive jobs require local JSON validation even on adapters without a tool + schema mode.
   const responseFormat = deps.adaptiveAttempt ? undefined : lowerOutputSchema(outputSchema);
@@ -637,26 +645,31 @@ async function prepareDispatch(
   const generation = prepareGenKnobs(agent, node, primary, deps);
   const maxTokensEstimate = ctx.maxTokensEstimate ?? deps.maxTokensEstimate;
   const limits = withAgentTurnLimits(deps.limits ?? DEFAULT_AGENT_TURN_LIMITS, agent.limits);
-  const mediaUnitsEstimate =
-    node.output_modalities === undefined
-      ? undefined
-      : buildMediaUnitsEstimate(node.output_modalities, deps.mediaCostEstimate);
-  const fields = {
-    system: messages.system,
-    messages: messages.messages,
-    ...(llmTools.length === 0 ? {} : { tools: llmTools }),
-    planEntries: plan.entries,
-    ...(responseFormat === undefined ? {} : { responseFormat }),
-    ...generation.fields,
-    ...(plan.entries.length > 1 &&
-    generation.fields.reasoningEffort === undefined &&
-    agent.reasoning_effort !== undefined
-      ? { reasoningEffort: agent.reasoning_effort, withholdPrimaryEffort: true }
-      : {}),
-    ...(maxTokensEstimate === undefined ? {} : { maxTokensEstimate }),
-    ...(node.output_modalities === undefined ? {} : { outputModalities: node.output_modalities }),
-    ...(mediaUnitsEstimate === undefined ? {} : { mediaUnitsEstimate }),
+  const requestFields = () => {
+    const mediaUnitsEstimate =
+      node.output_modalities === undefined
+        ? undefined
+        : buildMediaUnitsEstimate(node.output_modalities, deps.mediaCostEstimate);
+    const fields = {
+      system: messages.system,
+      messages: messages.messages,
+      ...(llmTools.length === 0 ? {} : { tools: llmTools }),
+      planEntries: plan.entries,
+      ...(responseFormat === undefined ? {} : { responseFormat }),
+      ...generation.fields,
+      ...(plan.entries.length > 1 &&
+      generation.fields.reasoningEffort === undefined &&
+      agent.reasoning_effort !== undefined
+        ? { reasoningEffort: agent.reasoning_effort, withholdPrimaryEffort: true }
+        : {}),
+      ...(maxTokensEstimate === undefined ? {} : { maxTokensEstimate }),
+      ...(node.output_modalities === undefined ? {} : { outputModalities: node.output_modalities }),
+      ...(mediaUnitsEstimate === undefined ? {} : { mediaUnitsEstimate }),
+    };
+
+    return { fields, mediaUnitsEstimate };
   };
+  const { fields, mediaUnitsEstimate } = requestFields();
   let first: ReturnType<typeof prepareAgentTurnRequest>;
   try {
     first = prepareAgentTurnRequest({ ...fields, signal: ctx.signal });

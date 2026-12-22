@@ -2627,6 +2627,44 @@ describe('AgentSession — context compaction + trim (ADR-0062)', () => {
     expect(compacted?.type === 'session:compacted' && compacted.reason).toBe('auto-threshold');
   });
 
+  it('does not compact an aborted turn after a previous cleanup failed', async () => {
+    const stops: string[] = [];
+    let failCleanup = false;
+    const { session: s, captured } = compactHarness(
+      [textTurn('a1'), textTurn('a2'), textTurn('UNEXPECTED SUMMARY')],
+      { contextLimit: 10_000 },
+      {
+        emit(event) {
+          if (event.type !== 'session:turn_completed') return;
+          stops.push(event.stopReason);
+          // The second exchange crosses the threshold. Fail after completion
+          // but before its after-turn compaction check can run.
+          failCleanup = stops.length === 2;
+        },
+        liveEvidence: {
+          current: () => undefined,
+          inert: (text) => text,
+          allows: () => false,
+          withheld: () => undefined,
+          select() {
+            if (!failCleanup) return;
+            failCleanup = false;
+            throw new Error('Evidence cleanup failed');
+          },
+        },
+      },
+      AgentSchema.parse({ ...AGENT, max_tokens: 64 }),
+    );
+    s.start();
+    await s.sendMessage('q'.repeat(17_000));
+    await expect(s.sendMessage('r'.repeat(17_000))).rejects.toThrow('Evidence cleanup failed');
+    const turn = s.sendMessage('continue');
+    s.abort();
+    await turn;
+    expect(stops).toEqual(['stop', 'stop', 'aborted']);
+    expect(captured.requests).toHaveLength(2);
+  });
+
   it('defers compaction after the last project reply without a fallback trim', async () => {
     let project = false;
     const {

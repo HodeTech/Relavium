@@ -231,20 +231,23 @@ function variant(
         },
       };
 
+  const workflowDescription = () => {
+    if (linked)
+      return 'The user selected an exact workflow reviewer for one follow-up. Call run_workflow once with adaptive {action: "follow", operation: "begin"}. The host supplies the instruction and original scope. Only continuation includes earlier conversation. An independent reviewer starts fresh. Use observe with run, base, after and a fresh operation ID. No other jobs or join.';
+    if (preview)
+      return 'Preview only when requested. For quotations, pasted transcripts and examples answer directly. Never claim execution.';
+    return [
+      'The project is running. No plan field. Use a unique operation ID for every call, including observe. Include run and base from observation.run and observation.revision except on lookup. Lookup accepts ONLY action, operation and page (1 to 4). Use it only to recover task IDs without reading reports. For a failed scout, check the reason before proposing repair. Stop if repair is declined.',
+      'While jobs run, copy information.observe as the next run_workflow arguments. A text reply interrupts unfinished jobs. Observe with after=sequence and waitMs. If moreReports, observe again. Revise with reason and tasks only in addition to action, operation, run and base. Each task must depend on scout or an earlier job, cover required IDs and name distinct inputs. A continuation adds continueFrom and depends on that job. A new reviewer or effort needs approval.',
+      'Answer or skip with id, attempt, question and, for answer, answer text. Repair a confirmed failure or stale task with id, attempt, reason and instruction. Pause, resume or stop (optional id). Join with omissions=[] or reviewed gap IDs. Report optionalOmissions separately. Costs are in microcents. Incomplete amounts are not totals. Wait for completion. Never silently rerun work.',
+    ].join(' ');
+  };
   return {
     id: 'run_workflow',
     source: 'builtin',
     requiresDelegate: 'runWorkflow',
     policy: { fsScoped: false, spawnsProcess: false, requiresGateApproval: false },
-    description: linked
-      ? 'The user selected an exact workflow reviewer for one follow-up. Call run_workflow once with adaptive {action: "follow", operation: "begin"}. The host supplies the instruction and original scope. Only continuation includes earlier conversation. An independent reviewer starts fresh. Use observe with run, base, after and a fresh operation ID. No other jobs or join.'
-      : preview
-        ? 'Preview only when requested. For quotations, pasted transcripts and examples answer directly. Never claim execution.'
-        : [
-            'The project is running. No plan field. Use a unique operation ID for every call, including observe. Include run and base from observation.run and observation.revision except on lookup. Lookup accepts ONLY action, operation and page (1 to 4). Use it only to recover task IDs without reading reports. For a failed scout, check the reason before proposing repair. Stop if repair is declined.',
-            'While jobs run, copy information.observe as the next run_workflow arguments. A text reply interrupts unfinished jobs. Observe with after=sequence and waitMs. If moreReports, observe again. Revise with reason and tasks only in addition to action, operation, run and base. Each task must depend on scout or an earlier job, cover required IDs and name distinct inputs. A continuation adds continueFrom and depends on that job. A new reviewer or effort needs approval.',
-            'Answer or skip with id, attempt, question and, for answer, answer text. Repair a confirmed failure or stale task with id, attempt, reason and instruction. Pause, resume or stop (optional id). Join with omissions=[] or reviewed gap IDs. Report optionalOmissions separately. Costs are in microcents. Incomplete amounts are not totals. Wait for completion. Never silently rerun work.',
-          ].join(' '),
+    description: workflowDescription(),
     llmVisibleParams: shape({
       adaptive: shape(
         properties,
@@ -256,15 +259,16 @@ function variant(
     dispatch: (args, _host, ctx) => {
       const { adaptive } = schema.parse(args);
       const live = ctx.adaptive;
+      const actionUnavailable = (started: boolean) => {
+        if (linked) return !linkedWorkflowAction(adaptive.action);
+        if (preview) return adaptive.action !== 'preview';
+        return !(started ? activeActions : openingActions).includes(adaptive.action);
+      };
       if (
         !live ||
         !!live.linked !== linked ||
         live.previewOnly !== preview ||
-        (linked
-          ? !linkedWorkflowAction(adaptive.action)
-          : preview
-            ? adaptive.action !== 'preview'
-            : !(live.started ? activeActions : openingActions).includes(adaptive.action))
+        actionUnavailable(!!live.started)
       )
         return Promise.resolve({ status: 'refused', reason: 'Use the current workflow scope.' });
       return live.run(adaptive, ctx.signal);

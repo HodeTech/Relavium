@@ -148,24 +148,29 @@ export function reconstructSessionState(
       return part.instruction + '\n\n[Earlier evidence withheld. Do not assume its contents.]';
     return '[Earlier evidence withheld. Do not assume its contents.]';
   };
-  let compactionSummary: Untrusted<string> | undefined;
-  for (let i = markers.length - 1; i >= 0; i -= 1) {
-    const marker = markers[i];
-    if (!marker || marker.content.length === 0) continue;
-    if (protectedRow(marker)) {
-      // This summary superseded any older preamble. Withholding it must
-      // not silently resurrect the text it replaced.
-      evidenceWithheld = true;
-      break;
+  const latestCompaction = () => {
+    let compactionSummary: Untrusted<string> | undefined;
+    for (let i = markers.length - 1; i >= 0; i -= 1) {
+      const marker = markers[i];
+      if (!marker || marker.content.length === 0) continue;
+      if (protectedRow(marker)) {
+        // This summary superseded any older preamble. Withholding it must
+        // not silently resurrect the text it replaced.
+        evidenceWithheld = true;
+        break;
+      }
+      const summary = textOf(marker.content);
+      if (summary.length > 0) {
+        // Re-marked HERE: this is the reconstruction boundary, and it is the last place the value is a bare
+        // string. Everything downstream carries the brand.
+        compactionSummary = markUntrusted(summary);
+        break;
+      }
     }
-    const summary = textOf(marker.content);
-    if (summary.length > 0) {
-      // Re-marked HERE: this is the reconstruction boundary, and it is the last place the value is a bare
-      // string. Everything downstream carries the brand.
-      compactionSummary = markUntrusted(summary);
-      break;
-    }
-  }
+
+    return compactionSummary;
+  };
+  const compactionSummary = latestCompaction();
   // The ONE projection the host persister also seeds from (`resumableMessageSequences`) — no drift.
   const surviving = resumableSessionMessages(ordered);
   const retained = new Set(surviving);

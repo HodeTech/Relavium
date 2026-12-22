@@ -115,21 +115,20 @@ export function providerFailures(observer: TurnFailureObserver) {
       const reason = providerReason(record);
       if (!reason) return;
       operation ??= Symbol();
+      const deliveryState = () => {
+        if (record.deliveryUncertain) return 'unknown';
+        if (refused) return 'refused';
+        if (record.contentReceived) return 'partial';
+        if (record.providerInvoked) return 'unknown';
+        return 'not_sent';
+      };
       return {
         kind: 'provider',
         operation,
         occurrence: ++occurrence,
         attempt: record.attemptNumber,
         reason,
-        delivery: record.deliveryUncertain
-          ? 'unknown'
-          : refused
-            ? 'refused'
-            : record.contentReceived
-              ? 'partial'
-              : record.providerInvoked
-                ? 'unknown'
-                : 'not_sent',
+        delivery: deliveryState(),
       };
     });
   };
@@ -138,8 +137,12 @@ export function providerFailures(observer: TurnFailureObserver) {
       if (current !== round || received === undefined) return;
       const number = received;
       received = undefined;
-      const reason =
-        stop === 'content_filter' ? 'content_filter' : stop === 'error' ? 'unknown' : 'recovered';
+      const resolveReason = () => {
+        if (stop === 'content_filter') return 'content_filter';
+        if (stop === 'error') return 'unknown';
+        return 'recovered';
+      };
+      const reason = resolveReason();
       if (reason === 'recovered' && operation === undefined) return;
       operation ??= Symbol();
       return {

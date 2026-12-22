@@ -275,6 +275,24 @@ export class AdaptiveRun {
   // owns retry classification and timing. Reserve synthesis, a pending observation
   // and the root reply before spending a branch's last slot.
   readonly #sent = new WeakMap<object, number>();
+  #admitFinalRequest(owner: 'observation' | 'reply', logical: object, now: number): boolean {
+    if (
+      (this.#phase !== 'complete' &&
+        this.#phase !== 'partial' &&
+        !(owner === 'reply' && this.skippedFinal)) ||
+      now >= this.#deadline ||
+      !Number.isFinite(now) ||
+      now !== this.#now ||
+      (owner === 'observation' &&
+        (this.#reply || (this.#observation && this.#observation !== logical))) ||
+      (owner === 'reply' &&
+        (logical === this.#observation || (this.#reply && this.#reply !== logical)))
+    )
+      return false;
+    if (owner === 'observation') this.#observation = logical;
+    else this.#reply = logical;
+    return true;
+  }
   request(
     now: number,
     logical: object,
@@ -282,37 +300,21 @@ export class AdaptiveRun {
   ): boolean {
     const active = this.#tick(now);
     if (owner === 'reply' || owner === 'observation') {
-      if (
-        (this.#phase !== 'complete' &&
-          this.#phase !== 'partial' &&
-          !(owner === 'reply' && this.skippedFinal)) ||
-        now >= this.#deadline ||
-        !Number.isFinite(now) ||
-        now !== this.#now ||
-        (owner === 'observation' &&
-          (this.#reply || (this.#observation && this.#observation !== logical))) ||
-        (owner === 'reply' &&
-          (logical === this.#observation || (this.#reply && this.#reply !== logical)))
-      )
-        return false;
-      if (owner === 'observation') this.#observation = logical;
-      else this.#reply = logical;
+      if (!this.#admitFinalRequest(owner, logical, now)) return false;
     } else if (!active) return false;
     const task = typeof owner === 'string' ? undefined : owner;
     if (task && !this.current(task)) return false;
     const revision = task?.revision ?? Math.max(this.#revision, 1);
     const count = this.#requests.get(revision) ?? 0;
     const sent = this.#sent.get(logical) ?? 0;
-    const reserve =
-      owner === 'reply'
-        ? 0
-        : owner === 'observation'
-          ? 1
-          : task?.assignment.role === 'synthesis'
-            ? 2
-            : task
-              ? 4
-              : 3;
+    const resolveReserve = () => {
+      if (owner === 'reply') return 0;
+      if (owner === 'observation') return 1;
+      if (task?.assignment.role === 'synthesis') return 2;
+      if (task) return 4;
+      return 3;
+    };
+    const reserve = resolveReserve();
     if (
       count + reserve >= cap.perRevision ||
       this.#total + reserve >= cap.requests ||
@@ -413,6 +415,35 @@ export class AdaptiveRun {
   #apply(op: AdaptiveOperation, host: AdaptiveAdmission): Decision {
     if ('run' in op && (op.run !== this.#run || op.base !== this.#revision))
       return refuse('Refresh the run and revision.');
+    if (
+      op.action === 'lookup' ||
+      op.action === 'observe' ||
+      op.action === 'stop' ||
+      op.action === 'pause' ||
+      op.action === 'resume'
+    )
+      return this.#control(op);
+    if (this.#phase === 'paused') return refuse('Resume before changing the plan.');
+    if (
+      this.#revision >= cap.revisions &&
+      op.action !== 'skip' &&
+      !(op.action === 'join' && !this.#plan?.synthesis)
+    )
+      return refuse('Revision limit reached.');
+    if (op.action === 'follow') return this.#follow(op, host);
+    if (op.action === 'preview' || op.action === 'start') return this.#start(op, host);
+    const plan = this.#plan;
+    if (!plan) return refuse('Start with a scout.');
+    if (op.action === 'join') return this.#join(op, plan, host);
+    if (op.action === 'revise') return this.#revise(op, plan, host);
+    const job = this.#jobs.get(op.id);
+    if (!job || job.attempt !== op.attempt) return refuse('Refresh the task and attempt.');
+    if (op.action === 'repair') return this.#repair(op, job, host);
+    return this.#answer(op, job, host);
+  }
+  #control(
+    op: Extract<AdaptiveOperation, { action: 'lookup' | 'observe' | 'stop' | 'pause' | 'resume' }>,
+  ): Decision {
     if (op.action === 'lookup') return this.#plan ? yes : refuse('Start discovery first.');
     if (op.action === 'observe')
       return op.after <= this.#sequence ? yes : refuse('Use the last observed sequence.');
@@ -423,172 +454,196 @@ export class AdaptiveRun {
       }
       return this.cancel(op.id) ? yes : refuse('Task is not pending.');
     }
-    if (op.action === 'pause' || op.action === 'resume')
-      return this.pause(op.action === 'pause')
-        ? yes
-        : refuse('The requested state is already set.');
-    if (this.#phase === 'paused') return refuse('Resume before changing the plan.');
+    return this.pause(op.action === 'pause') ? yes : refuse('The requested state is already set.');
+  }
+  #follow(op: Extract<AdaptiveOperation, { action: 'follow' }>, host: AdaptiveAdmission): Decision {
+    const job = this.#linked;
     if (
-      this.#revision >= cap.revisions &&
-      op.action !== 'skip' &&
-      !(op.action === 'join' && !this.#plan?.synthesis)
+      !job ||
+      this.#plan ||
+      job.dependsOn.length ||
+      job.continueFrom ||
+      job.optional ||
+      !['review', 'verify'].includes(job.role) ||
+      !validInputs(job)
     )
-      return refuse('Revision limit reached.');
-    if (op.action === 'follow') {
-      const job = this.#linked;
-      if (
-        !job ||
-        this.#plan ||
-        job.dependsOn.length ||
-        job.continueFrom ||
-        job.optional ||
-        !['review', 'verify'].includes(job.role) ||
-        !validInputs(job)
-      )
-        return refuse('Select an eligible reviewer in Activity.');
-      const decision = this.#commit(op, [job], host);
-      if (decision.accepted)
-        this.#plan = freeze({
-          goal: job.instruction,
-          required: job.covers.map((id) => ({ id, deliverable: job.instruction })),
-          scout: {
-            instruction: job.instruction,
-            reason: job.reason,
-            tools: job.tools,
-            inputs: job.inputs,
-            choice: job.choice,
-          },
-          reviewers: [job.choice],
-        });
-      return decision;
+      return refuse('Select an eligible reviewer in Activity.');
+    const decision = this.#commit(op, [job], host);
+    if (decision.accepted)
+      this.#plan = freeze({
+        goal: job.instruction,
+        required: job.covers.map((id) => ({ id, deliverable: job.instruction })),
+        scout: {
+          instruction: job.instruction,
+          reason: job.reason,
+          tools: job.tools,
+          inputs: job.inputs,
+          choice: job.choice,
+        },
+        reviewers: [job.choice],
+      });
+    return decision;
+  }
+
+  #start(
+    op: Extract<AdaptiveOperation, { action: 'preview' | 'start' }>,
+    host: AdaptiveAdmission,
+  ): Decision {
+    if (this.#plan) return refuse('Only one start is allowed.');
+    const ids = new Set(op.plan.required.map((item) => item.id));
+    const first = scout(op.plan);
+    if (ids.size !== op.plan.required.length || !validInputs(first))
+      return refuse('Use unique coverage IDs, input IDs and paths with matching read tools.');
+    if (op.action === 'preview')
+      return host.authorize(op, [first]) ? yes : refuse('Review inputs and recipients.');
+    const decision = this.#commit(op, [first], host);
+    if (decision.accepted) this.#plan = op.plan;
+    return decision;
+  }
+
+  #revise(
+    op: Extract<AdaptiveOperation, { action: 'revise' }>,
+    plan: AdaptivePlan,
+    host: AdaptiveAdmission,
+  ): Decision {
+    if (this.#jobs.get('scout')?.state !== 'usable')
+      return refuse('Wait for usable discovery evidence.');
+    if (this.#jobs.has('synthesis')) return refuse('Synthesis has already been admitted.');
+    const ids = new Set<string>();
+    const incoming: AdaptiveAssignment[] = [];
+    const reviewers = [...plan.reviewers];
+    for (const task of op.tasks) {
+      const entry = { ...task, optional: task.optional ?? false };
+      const checked = this.#checkRevision(entry, ids, plan, reviewers, host);
+      if (!checked.accepted) return checked;
+      incoming.push(entry);
     }
-    if (op.action === 'preview' || op.action === 'start') {
-      if (this.#plan) return refuse('Only one start is allowed.');
-      const ids = new Set(op.plan.required.map((item) => item.id));
-      const first = scout(op.plan);
-      if (ids.size !== op.plan.required.length || !validInputs(first))
-        return refuse('Use unique coverage IDs, input IDs and paths with matching read tools.');
-      if (op.action === 'preview')
-        return host.authorize(op, [first]) ? yes : refuse('Review inputs and recipients.');
-      const decision = this.#commit(op, [first], host);
-      if (decision.accepted) this.#plan = op.plan;
-      return decision;
+    if (
+      this.#jobs.size + incoming.filter((task) => !this.#jobs.has(task.id)).length >
+      cap.tasks - (plan.synthesis ? 1 : 0)
+    )
+      return refuse('Keep room for the final result.');
+    const change = this.#commit(op, incoming, host);
+    if (change.accepted && reviewers.length !== plan.reviewers.length)
+      this.#plan = freeze({ ...plan, reviewers });
+    return change;
+  }
+
+  #checkRevision(
+    entry: AdaptiveAssignment,
+    ids: Set<string>,
+    plan: AdaptivePlan,
+    reviewers: WorkerChoice[],
+    host: AdaptiveAdmission,
+  ): Decision {
+    const prior = this.#jobs.get(entry.id);
+    if (
+      entry.id === 'scout' ||
+      entry.id === 'synthesis' ||
+      ids.has(entry.id) ||
+      (prior && (prior.attempt !== 0 || (prior.state !== 'queued' && prior.state !== 'blocked')))
+    )
+      return refuse('Use distinct IDs and edit only pending jobs.');
+    ids.add(entry.id);
+    const work = this.#checkCoverage(entry, plan);
+    if (!work.accepted) return work;
+    if (!reviewers.some((choice) => matches(choice, entry.choice))) {
+      if (!host.reviewedChoices || reviewers.length >= 8)
+        return refuse('Review a compatible recipient and effort first.');
+      reviewers.push(entry.choice);
     }
-    const plan = this.#plan;
-    if (!plan) return refuse('Start with a scout.');
-    if (op.action === 'join') return this.#join(op, plan, host);
-    if (op.action === 'revise') {
-      if (this.#jobs.get('scout')?.state !== 'usable')
-        return refuse('Wait for usable discovery evidence.');
-      if (this.#jobs.has('synthesis')) return refuse('Synthesis has already been admitted.');
-      const ids = new Set<string>();
-      const incoming: AdaptiveAssignment[] = [];
-      const reviewers = [...plan.reviewers];
-      for (const task of op.tasks) {
-        const prior = this.#jobs.get(task.id);
-        if (
-          task.id === 'scout' ||
-          task.id === 'synthesis' ||
-          ids.has(task.id) ||
-          (prior &&
-            (prior.attempt !== 0 || (prior.state !== 'queued' && prior.state !== 'blocked')))
-        )
-          return refuse('Use distinct IDs and edit only pending jobs.');
-        ids.add(task.id);
-        const entry = { ...task, optional: task.optional ?? false };
-        if (!validInputs(entry))
-          return refuse(
-            'Use distinct input IDs and paths within a task. Files need read_file. Directories need a directory tool.',
-          );
-        if (!entry.dependsOn.length)
-          return refuse(
-            'Each task must depend on scout or an earlier job. Include its ID in dependsOn.',
-          );
-        if (entry.covers.some((id) => !plan.required.some((item) => item.id === id)))
-          return refuse(
-            'Use exact IDs from information.requiredIds in covers. File paths belong in inputs.',
-          );
-        if (!entry.optional && !entry.covers.length)
-          return refuse(
-            'Each required task needs at least one ID in covers. Reuse a required ID across tasks when they contribute to the same result. Use project-relative paths from discovery.',
-          );
-        if (
-          [...this.#jobs.values()].some(
-            (other) =>
-              other.assignment.role !== 'scout' &&
-              (['unknown', 'cancelled', 'failed', 'skipped', 'stale', 'question'].includes(
-                other.state,
-              ) ||
-                (other.attempt > 0 && ['queued', 'blocked'].includes(other.state))) &&
-              overlaps(other.assignment, entry),
-          )
-        )
-          return refuse('Resolve the held assignment before proposing overlapping work.');
-        if (!reviewers.some((choice) => matches(choice, task.choice))) {
-          if (!host.reviewedChoices || reviewers.length >= 8)
-            return refuse('Review a compatible recipient and effort first.');
-          reviewers.push(task.choice);
-        }
-        if (
-          prior &&
-          !prior.assignment.optional &&
-          (entry.optional || !prior.assignment.covers.every((id) => entry.covers.includes(id)))
-        )
-          return refuse('Keep required work and coverage.');
-        if (task.continueFrom) {
-          const source = this.#jobs.get(task.continueFrom.id);
-          if (
-            source?.state !== 'usable' ||
-            source.attempt !== task.continueFrom.attempt ||
-            !entry.dependsOn.includes(source.assignment.id) ||
-            !matches(source.assignment.choice, task.choice) ||
-            source.assignment.role !== entry.role ||
-            !contained(source.assignment, entry) ||
-            entry.tools.some((tool) => !source.assignment.tools.includes(tool))
-          )
-            return refuse('Review the exact completed agent and its read permissions.');
-        }
-        incoming.push(entry);
-      }
-      if (
-        this.#jobs.size + incoming.filter((task) => !this.#jobs.has(task.id)).length >
-        cap.tasks - (plan.synthesis ? 1 : 0)
-      )
-        return refuse('Keep room for the final result.');
-      const change = this.#commit(op, incoming, host);
-      if (change.accepted && reviewers.length !== plan.reviewers.length)
-        this.#plan = freeze({ ...plan, reviewers });
-      return change;
-    }
-    const job = this.#jobs.get(op.id);
-    if (!job || job.attempt !== op.attempt) return refuse('Refresh the task and attempt.');
-    if (op.action === 'repair') {
-      // Joining freezes the exact source set. A replacement for this
-      // synthesis would wait forever for a review we can no longer edit.
-      if (
-        job.assignment.role === 'synthesis' &&
-        job.assignment.dependsOn.some((id) => this.#jobs.get(id)?.state !== 'usable')
-      )
-        return refuse(frozenSource);
-      if (
-        (this.#jobs.has('synthesis') && op.id !== 'synthesis') ||
-        !host.reviewedRepair ||
-        !['failed', 'stale'].includes(job.state) ||
-        this.#repaired.has(op.id) ||
-        this.#repaired.size >= cap.repairs
-      )
-        return refuse('This attempt cannot be retried. Check Activity.');
-      const source = job.assignment.continueFrom;
-      if (source && this.#jobs.get(source.id)?.attempt !== source.attempt)
-        return refuse('Earlier reviewer evidence changed. Review the remaining gaps.');
-      const decision = this.#commit(
-        op,
-        [{ ...job.assignment, instruction: op.instruction, reason: op.reason }],
-        host,
+    if (
+      prior &&
+      !prior.assignment.optional &&
+      (entry.optional || !prior.assignment.covers.every((id) => entry.covers.includes(id)))
+    )
+      return refuse('Keep required work and coverage.');
+    return this.#checkContinuation(entry);
+  }
+  #checkCoverage(entry: AdaptiveAssignment, plan: AdaptivePlan): Decision {
+    if (!validInputs(entry))
+      return refuse(
+        'Use distinct input IDs and paths within a task. Files need read_file. Directories need a directory tool.',
       );
-      if (decision.accepted) this.#repaired.add(op.id);
-      return decision;
+    if (!entry.dependsOn.length)
+      return refuse(
+        'Each task must depend on scout or an earlier job. Include its ID in dependsOn.',
+      );
+    if (entry.covers.some((id) => !plan.required.some((item) => item.id === id)))
+      return refuse(
+        'Use exact IDs from information.requiredIds in covers. File paths belong in inputs.',
+      );
+    if (!entry.optional && !entry.covers.length)
+      return refuse(
+        'Each required task needs at least one ID in covers. Reuse a required ID across tasks when they contribute to the same result. Use project-relative paths from discovery.',
+      );
+    if (
+      [...this.#jobs.values()].some(
+        (other) =>
+          other.assignment.role !== 'scout' &&
+          (['unknown', 'cancelled', 'failed', 'skipped', 'stale', 'question'].includes(
+            other.state,
+          ) ||
+            (other.attempt > 0 && ['queued', 'blocked'].includes(other.state))) &&
+          overlaps(other.assignment, entry),
+      )
+    )
+      return refuse('Resolve the held assignment before proposing overlapping work.');
+    return yes;
+  }
+  #checkContinuation(entry: AdaptiveAssignment): Decision {
+    if (entry.continueFrom) {
+      const source = this.#jobs.get(entry.continueFrom.id);
+      if (
+        source?.state !== 'usable' ||
+        source.attempt !== entry.continueFrom.attempt ||
+        !entry.dependsOn.includes(source.assignment.id) ||
+        !matches(source.assignment.choice, entry.choice) ||
+        source.assignment.role !== entry.role ||
+        !contained(source.assignment, entry) ||
+        entry.tools.some((tool) => !source.assignment.tools.includes(tool))
+      )
+        return refuse('Review the exact completed agent and its read permissions.');
     }
+    return yes;
+  }
+  #repair(
+    op: Extract<AdaptiveOperation, { action: 'repair' }>,
+    job: Job,
+    host: AdaptiveAdmission,
+  ): Decision {
+    // Joining freezes the exact source set. A replacement for this
+    // synthesis would wait forever for a review we can no longer edit.
+    if (
+      job.assignment.role === 'synthesis' &&
+      job.assignment.dependsOn.some((id) => this.#jobs.get(id)?.state !== 'usable')
+    )
+      return refuse(frozenSource);
+    if (
+      (this.#jobs.has('synthesis') && op.id !== 'synthesis') ||
+      !host.reviewedRepair ||
+      !['failed', 'stale'].includes(job.state) ||
+      this.#repaired.has(op.id) ||
+      this.#repaired.size >= cap.repairs
+    )
+      return refuse('This attempt cannot be retried. Check Activity.');
+    const source = job.assignment.continueFrom;
+    if (source && this.#jobs.get(source.id)?.attempt !== source.attempt)
+      return refuse('Earlier reviewer evidence changed. Review the remaining gaps.');
+    const decision = this.#commit(
+      op,
+      [{ ...job.assignment, instruction: op.instruction, reason: op.reason }],
+      host,
+    );
+    if (decision.accepted) this.#repaired.add(op.id);
+    return decision;
+  }
+
+  #answer(
+    op: Extract<AdaptiveOperation, { action: 'skip' | 'answer' }>,
+    job: Job,
+    host: AdaptiveAdmission,
+  ): Decision {
     if (job.state !== 'question' || job.question !== op.question)
       return refuse('Question no longer current.');
     if (op.action === 'skip') {
@@ -604,20 +659,9 @@ export class AdaptiveRun {
     return this.#commit(op, [job.assignment], host, op.answer);
   }
 
-  #commit(
-    op: Pending,
-    assignments: readonly AdaptiveAssignment[],
-    host: AdaptiveAdmission,
-    answer?: string,
-  ): Decision {
-    if (
-      (this.#linked || assignments.some((task) => task.role === 'synthesis')) &&
-      this.#ops.size + this.#invalid >= cap.operations - 1
-    )
-      return refuse('Leave one operation for the final observation.');
+  #nextAssignments(op: Pending, assignments: readonly AdaptiveAssignment[], answer?: string) {
     const next = new Map(this.#jobs);
     let changed = false;
-    const continued = new Set<string>();
     for (const task of assignments) {
       const prior = next.get(task.id);
       if (
@@ -631,6 +675,21 @@ export class AdaptiveRun {
       if (answer) job.answer = answer;
       next.set(task.id, job);
     }
+    return { next, changed };
+  }
+  #commit(
+    op: Pending,
+    assignments: readonly AdaptiveAssignment[],
+    host: AdaptiveAdmission,
+    answer?: string,
+  ): Decision {
+    if (
+      (this.#linked || assignments.some((task) => task.role === 'synthesis')) &&
+      this.#ops.size + this.#invalid >= cap.operations - 1
+    )
+      return refuse('Leave one operation for the final observation.');
+    const { next, changed } = this.#nextAssignments(op, assignments, answer);
+    const continued = new Set<string>();
     for (const job of next.values()) {
       const source = reservedSource(job);
       if (source && continued.has(source)) return refuse('Continue from the latest assignment.');
@@ -741,13 +800,15 @@ export class AdaptiveRun {
   pause(paused: boolean) {
     if (this.#phase !== (paused ? 'active' : 'paused')) return false;
     const last = this.#jobs.get(this.#linked?.id ?? 'synthesis');
-    this.#phase = paused
-      ? 'paused'
-      : last?.state === 'usable'
-        ? this.#partial
-          ? 'partial'
-          : 'complete'
-        : 'active';
+    const phaseAfterSettlement = () => {
+      if (paused) return 'paused';
+      if (last?.state === 'usable') {
+        if (this.#partial) return 'partial';
+        return 'complete';
+      }
+      return 'active';
+    };
+    this.#phase = phaseAfterSettlement();
     this.#sequence++;
     return true;
   }
@@ -773,13 +834,41 @@ export class AdaptiveRun {
       this.#sequence++;
       return token;
     }
-    return;
+    return undefined;
   }
 
   current(token: AdaptiveAttempt): boolean {
     return !this.#ending && this.#running.get(token)?.state === 'running';
   }
-
+  #recordEvidence(job: Job, bytes: number) {
+    if (
+      !Number.isSafeInteger(bytes) ||
+      bytes <= 0 ||
+      bytes > cap.perTaskBytes ||
+      bytes + this.#bytes > cap.evidenceBytes
+    ) {
+      job.state = 'failed';
+      job.reason = 'Missing or oversized evidence.';
+    } else {
+      this.#bytes += bytes;
+      job.state = 'usable';
+      if (this.#phase !== 'paused' && (this.#linked || job.assignment.role === 'synthesis'))
+        this.#phase = this.#partial ? 'partial' : 'complete';
+    }
+  }
+  #recordQuestion(job: Job, question: string) {
+    if (
+      job.assignment.role === 'synthesis' ||
+      job.answer ||
+      !/^[a-z][a-z0-9_-]{0,39}$/u.test(question)
+    ) {
+      job.state = 'failed';
+      job.reason = 'Question unavailable.';
+    } else {
+      job.state = 'question';
+      job.question = question;
+    }
+  }
   settle(token: AdaptiveAttempt, result: AdaptiveSettlement, now: number): boolean {
     const job = this.#running.get(token);
     if (!job) return false;
@@ -790,35 +879,9 @@ export class AdaptiveRun {
       job.state = 'unknown';
       job.reason = result.reason;
     } else if (eligible) {
-      if (result.state === 'usable') {
-        const bytes = result.bytes;
-        if (
-          !Number.isSafeInteger(bytes) ||
-          bytes <= 0 ||
-          bytes > cap.perTaskBytes ||
-          bytes + this.#bytes > cap.evidenceBytes
-        ) {
-          job.state = 'failed';
-          job.reason = 'Missing or oversized evidence.';
-        } else {
-          this.#bytes += bytes;
-          job.state = 'usable';
-          if (this.#phase !== 'paused' && (this.#linked || job.assignment.role === 'synthesis'))
-            this.#phase = this.#partial ? 'partial' : 'complete';
-        }
-      } else if (result.state === 'question') {
-        if (
-          job.assignment.role === 'synthesis' ||
-          job.answer ||
-          !/^[a-z][a-z0-9_-]{0,39}$/u.test(result.question)
-        ) {
-          job.state = 'failed';
-          job.reason = 'Question unavailable.';
-        } else {
-          job.state = 'question';
-          job.question = result.question;
-        }
-      } else {
+      if (result.state === 'usable') this.#recordEvidence(job, result.bytes);
+      else if (result.state === 'question') this.#recordQuestion(job, result.question);
+      else {
         job.state = result.state;
         job.reason = result.reason;
       }
@@ -828,6 +891,16 @@ export class AdaptiveRun {
     return eligible && job.state === 'usable';
   }
 
+  #markStale(job: Job, key: string, id: string) {
+    if (!['unknown', 'cancelled', 'skipped'].includes(job.state)) {
+      job.state = job.attempt ? 'stale' : 'blocked';
+      if (this.#linked)
+        job.reason =
+          'Follow-up input changed. Review the current files before starting another assignment.';
+      if (job.assignment.role === 'synthesis' && key !== id) job.reason = frozenSource;
+      delete job.question;
+    }
+  }
   /** Invalidate the transitive closure only. A running attempt keeps
    * its slot until settlement and can never publish over a newer one. */
   invalidate(id: string): boolean {
@@ -836,14 +909,7 @@ export class AdaptiveRun {
     for (const key of stale) {
       const job = this.#jobs.get(key);
       if (!job) continue;
-      if (!['unknown', 'cancelled', 'skipped'].includes(job.state)) {
-        job.state = job.attempt ? 'stale' : 'blocked';
-        if (this.#linked)
-          job.reason =
-            'Follow-up input changed. Review the current files before starting another assignment.';
-        if (job.assignment.role === 'synthesis' && key !== id) job.reason = frozenSource;
-        delete job.question;
-      }
+      this.#markStale(job, key, id);
       for (const dep of this.#jobs.values())
         if (dep.assignment.dependsOn.includes(key)) stale.add(dep.assignment.id);
     }

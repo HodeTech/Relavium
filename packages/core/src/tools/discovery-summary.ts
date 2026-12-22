@@ -49,12 +49,15 @@ function scanCounts(stats: z.infer<typeof scan>['stats'], find: boolean): string
       parts.push('Distinct files in those lines ' + stats.matchingFiles);
     parts.push('Bytes read ' + stats.bytesScanned);
   }
-  if (stats.skippedBinary) parts.push('Binary or invalid UTF-8 ' + stats.skippedBinary);
-  if (stats.skippedOversize) parts.push('Oversize ' + stats.skippedOversize);
-  if (stats.skippedHardLink) parts.push('Hard links skipped ' + stats.skippedHardLink);
-  if (stats.skippedSymlink) parts.push('Symlinks skipped ' + stats.skippedSymlink);
-  if (stats.skippedVanished) parts.push('Vanished ' + stats.skippedVanished);
-  if (stats.unreadable) parts.push('Unreadable ' + stats.unreadable);
+  const appendSkippedCounts = () => {
+    if (stats.skippedBinary) parts.push('Binary or invalid UTF-8 ' + stats.skippedBinary);
+    if (stats.skippedOversize) parts.push('Oversize ' + stats.skippedOversize);
+    if (stats.skippedHardLink) parts.push('Hard links skipped ' + stats.skippedHardLink);
+    if (stats.skippedSymlink) parts.push('Symlinks skipped ' + stats.skippedSymlink);
+    if (stats.skippedVanished) parts.push('Vanished ' + stats.skippedVanished);
+    if (stats.unreadable) parts.push('Unreadable ' + stats.unreadable);
+  };
+  appendSkippedCounts();
   return parts;
 }
 
@@ -72,11 +75,14 @@ export function discoverySummary(
     const { glob, recursive } = filter.parse(args);
     const parts: string[] = [];
     if (list) {
-      const page = listing.parse(result);
-      parts.push(recursive ? 'Recursive listing' : 'One level only');
-      if (page.truncated || page.incomplete) parts.push('Partial listing');
-      if (page.entryLimit !== undefined) parts.push('Entry limit ' + page.entryLimit);
-      parts.push('Entries returned ' + page.entries.length);
+      const appendListing = () => {
+        const page = listing.parse(result);
+        parts.push(recursive ? 'Recursive listing' : 'One level only');
+        if (page.truncated || page.incomplete) parts.push('Partial listing');
+        if (page.entryLimit !== undefined) parts.push('Entry limit ' + page.entryLimit);
+        parts.push('Entries returned ' + page.entries.length);
+      };
+      appendListing();
     } else {
       parts.push(...scanCounts(scan.parse(result).stats, id === 'find_files'));
     }

@@ -32,36 +32,25 @@ import {
   combineTitleExcerpts,
   modelChatName,
   type ChatTitlePurpose,
-} from '@relavium/shared';
-import type {
-  Agent,
-  Memory,
-  AbortSignalLike,
-  AgentApprovalRequestedEvent,
-  ContentPart,
-  ErrorCode,
-  ReasoningEffort,
-  OptionalTurnLimitKey,
-  SessionContext,
-  SessionEvidenceInput,
-  SessionInterruption,
-  SessionEvent,
-  SessionStopReason,
-  SessionToolHistoryEntry,
-  SessionTurnCompletedEvent,
-  SessionCompactionReason,
-  ToolPolicy,
-  EffectCorrelation,
-  EffectDispatchPort,
-} from '@relavium/shared';
-import {
-  canUseExplicitPromptCache,
-  estimateRequestTokens,
-  estimateTextTokens,
-  supportsRequest,
-  chatTitleOutputLimit,
-} from '@relavium/llm';
-import {
+  type Agent,
+  type Memory,
+  type AbortSignalLike,
+  type AgentApprovalRequestedEvent,
+  type ContentPart,
+  type ErrorCode,
+  type ReasoningEffort,
+  type OptionalTurnLimitKey,
+  type SessionContext,
+  type SessionEvidenceInput,
+  type SessionInterruption,
+  type SessionEvent,
+  type SessionStopReason,
+  type SessionToolHistoryEntry,
+  type SessionTurnCompletedEvent,
+  type SessionCompactionReason,
+  type ToolPolicy,
+  type EffectCorrelation,
+  type EffectDispatchPort,
   CHAT_LIMITS,
   DEFAULT_PRIMARY_MAX_ATTEMPTS,
   DEFAULT_COMPACT_THRESHOLD,
@@ -71,6 +60,14 @@ import {
   tighterTurnLimit,
   unwiredEffectJournal,
 } from '@relavium/shared';
+
+import {
+  canUseExplicitPromptCache,
+  estimateRequestTokens,
+  estimateTextTokens,
+  supportsRequest,
+  chatTitleOutputLimit,
+} from '@relavium/llm';
 
 import { WorkflowGraphError, type GraphIssue } from '../errors.js';
 import { collectAgentCeilingIssues, collectTurnLimitIssues } from '../limits.js';
@@ -977,12 +974,6 @@ export class AgentSession {
    * {@link buildTurnMessages}, which puts it in a user-role content part.
    */
   #compactionSummary: Untrusted<string> | undefined;
-  /**
-   * Set only on a CLEAN turn success so `sendMessage` can measure the next construction in its
-   * after-turn auto-compaction check (ADR-0062) AFTER the turn fully settles (status back to idle). Cleared
-   * once consumed. Never set on an error/abort/cancel/cap path — those never auto-compact.
-   */
-  #autoCompactPending = false;
 
   constructor(params: AgentSessionParams, opts?: { readonly admit?: boolean }) {
     // **The session's half of ADR-0086 §6, and it is a CONSTRUCTOR check on purpose.** `relavium agent run`
@@ -1125,8 +1116,12 @@ export class AgentSession {
   get conversationVisibility() {
     const memory = this.#memory;
     const n = this.#completedTurnSpans.length;
-    const visible =
-      memory?.type === 'none' ? 0 : memory?.type === 'window' ? Math.min(memory.window_size, n) : n;
+    const resolveVisible = () => {
+      if (memory?.type === 'none') return 0;
+      if (memory?.type === 'window') return Math.min(memory.window_size, n);
+      return n;
+    };
+    const visible = resolveVisible();
     const summarized =
       !!this.#compactionSummary && memory?.type !== 'none' && memory?.type !== 'window';
     return {
@@ -1421,15 +1416,20 @@ export class AgentSession {
         this.#rollbackPendingUser();
         return;
       }
-      const scope = this.#foreground?.settle();
-      const toolHistory = scope ? structuralHistory(result.toolHistory) : result.toolHistory;
-      if (result.text.length > 0) {
-        this.#messages.push(
-          scope && this.#evidence
-            ? this.#evidence.answer(result.text, scope)
-            : { role: 'assistant', content: [{ type: 'text', text: result.text }] },
-        );
-      }
+      const appendAssistant = () => {
+        const scope = this.#foreground?.settle();
+        const toolHistory = scope ? structuralHistory(result.toolHistory) : result.toolHistory;
+        if (result.text.length > 0) {
+          this.#messages.push(
+            scope && this.#evidence
+              ? this.#evidence.answer(result.text, scope)
+              : { role: 'assistant', content: [{ type: 'text', text: result.text }] },
+          );
+        }
+
+        return toolHistory;
+      };
+      const toolHistory = appendAssistant();
       try {
         this.#emitTurnCompleted(
           result.stopReason,
@@ -1445,66 +1445,36 @@ export class AgentSession {
         lifecycleObserverFailure = { error };
         throw error;
       }
-      const completedStart =
-        this.#pendingUser === undefined ? -1 : this.#messages.indexOf(this.#pendingUser);
-      if (completedStart >= 0) {
-        // ADR-0128: the typed `toolHistory` (structure only, plus an `ask_user` call's question record, ADR-0133) becomes this turn's receipts, and the same retention
-        // rule a restart applies evicts the oldest block if the payload would now exceed its cap. The span is
-        // pushed only AFTER the completion sink accepted the turn, so a rejected turn leaves no receipts.
-        if (this.#source && this.#evidence)
-          this.#messages[completedStart] = this.#evidence.retain(this.#source);
-        this.#completedTurnSpans.push({
-          start: completedStart,
-          end: this.#messages.length,
-          receipts: receiptsFromToolHistory(toolHistory),
-        });
-        this.#completedTurnSpans = retainTurnReceipts(this.#completedTurnSpans);
-      }
-      // ADR-0062: arm the after-turn auto-compaction check for AFTER this turn fully settles (status back to
-      // idle in the `finally`). Set ONLY on this clean-success path — never on an error/abort/cancel/cap exit
-      // (those return before here or from the catch, so a failed turn never triggers compaction).
-      this.#autoCompactPending = true;
+      this.#recordCompletedTurn(toolHistory);
       completedRequestContext = this.#requestContext;
     } catch (err) {
-      // The turn did not complete. Unless it is RETAINED as an interrupted turn (ADR-0119, below), the user message
-      // is rolled back so the transcript holds only COMPLETED exchanges on every such exit, including a
-      // cancel-during-turn or a throwing completion sink after the assistant append: the entire attempted exchange
-      // goes. That also keeps a non-AgentTurnError from orphaning it — a pre-egress `BudgetPauseError` is settled loudly as
-      // `budget_exceeded` by `#settleTurnError` below (a session has no pause/resume gate machinery), and an
-      // unclassified throw is settled and re-raised.
-      //
-      // ADR-0119 narrows "roll back" to the turns that never reached the provider's answer or ended in a way the engine
-      // cannot vouch for: a turn the session accepted, that the provider ACCEPTED (it returned content), and that ended by
-      // the turn-level abort or a classified error is RETAINED instead — its user message stays, with the content-free
-      // structure of the tools it dispatched, and the terminal event carries the `interruption` the persister writes.
-      // Every other exit — including an Esc or a refusal before the first chunk — still rolls back exactly as before,
-      // so the decision to retain lives in `#mayRetain` and the two branches that call it, and nowhere else.
-      if (this.#statusIs('cancelled')) {
-        // cancel-during-turn: session:cancelled is the terminal, and a session-ending cancel keeps today's rollback.
-        this.#rollbackPendingUser();
-        return;
-      }
-      if (this.#abortingTurn) {
-        // EA7 mid-turn abort: the turn core threw on the aborted signal (an AgentTurnError 'cancelled').
-        // Settle as ONE `session:turn_completed{stopReason:'aborted'}` — NO error (user-initiated, not a
-        // failure) — and keep the session alive; the `finally` returns #status to idle. Count the turn
-        // against the hard cap only when a provider engaged + report its real EA2 usage (consistent with
-        // #settleTurnError). It is NOT `cancel()`/`session:cancelled` (which is terminal).
-        const failedAccounting = this.#readFailedTurnAccounting();
-        if (failedAccounting?.engaged === true) this.#turnCount += 1;
-        const abortUsage = failedAccounting?.usage ??
-          this.#lastEngagedUsage ?? { input: 0, output: 0 };
-        // Only a classified turn error is retained as an abort. A raw throw that raced the Esc cannot vouch for its
-        // tool list (ADR-0119 §1), exactly like an unclassified throw outside an abort.
-        if (this.#mayRetain() && isClassifiedTurnError(err)) {
-          this.#completeInterruptedTurn('aborted', abortUsage, undefined, { reason: 'aborted' });
-        } else {
+      const finishFailedTurn = () => {
+        // The turn did not complete. Unless it is RETAINED as an interrupted turn (ADR-0119, below), the user message
+        // is rolled back so the transcript holds only COMPLETED exchanges on every such exit, including a
+        // cancel-during-turn or a throwing completion sink after the assistant append: the entire attempted exchange
+        // goes. That also keeps a non-AgentTurnError from orphaning it — a pre-egress `BudgetPauseError` is settled loudly as
+        // `budget_exceeded` by `#settleTurnError` below (a session has no pause/resume gate machinery), and an
+        // unclassified throw is settled and re-raised.
+        //
+        // ADR-0119 narrows "roll back" to the turns that never reached the provider's answer or ended in a way the engine
+        // cannot vouch for: a turn the session accepted, that the provider ACCEPTED (it returned content), and that ended by
+        // the turn-level abort or a classified error is RETAINED instead — its user message stays, with the content-free
+        // structure of the tools it dispatched, and the terminal event carries the `interruption` the persister writes.
+        // Every other exit — including an Esc or a refusal before the first chunk — still rolls back exactly as before,
+        // so the decision to retain lives in `#mayRetain` and the two branches that call it, and nowhere else.
+        if (this.#statusIs('cancelled')) {
+          // cancel-during-turn: session:cancelled is the terminal, and a session-ending cancel keeps today's rollback.
           this.#rollbackPendingUser();
-          this.#emitTurnCompleted('aborted', abortUsage);
+          return;
         }
-        return;
-      }
-      this.#settleTurnError(err, lifecycleObserverFailure);
+        if (this.#abortingTurn) {
+          this.#finishAbortedTurn(err);
+          return;
+        }
+        this.#settleTurnError(err, lifecycleObserverFailure);
+      };
+      finishFailedTurn();
+      return;
     } finally {
       this.#deps.networkTools?.end();
       this.#failedTurnAccounting = undefined;
@@ -1524,14 +1494,45 @@ export class AgentSession {
       if (this.#statusIs('running')) this.#status = 'idle';
       this.#evidence?.host.select(undefined);
     }
-    // ADR-0062: run the after-turn auto-compaction check AFTER the turn has fully settled (status is now idle).
-    // Only the clean-success path armed `#autoCompactPending`; every non-completing exit returned earlier, so
-    // this line is unreachable on an error/abort/cancel/cap turn. Runs within `sendMessage`, so the host's
-    // "turn running" indicator naturally covers the summarisation moment and the caller awaits it.
-    const pending = this.#autoCompactPending;
-    this.#autoCompactPending = false;
-    if (!pending) return;
+    // ADR-0062. Only a successful turn reaches this point. The session
+    // is idle again, and the caller still waits for compaction to finish.
     await this.#maybeAutoCompact(completedRequestContext);
+  }
+
+  #recordCompletedTurn(toolHistory: readonly SessionToolHistoryEntry[]) {
+    const completedStart =
+      this.#pendingUser === undefined ? -1 : this.#messages.indexOf(this.#pendingUser);
+    if (completedStart >= 0) {
+      // ADR-0128: the typed `toolHistory` (structure only, plus an `ask_user` call's question record, ADR-0133) becomes this turn's receipts, and the same retention
+      // rule a restart applies evicts the oldest block if the payload would now exceed its cap. The span is
+      // pushed only AFTER the completion sink accepted the turn, so a rejected turn leaves no receipts.
+      if (this.#source && this.#evidence)
+        this.#messages[completedStart] = this.#evidence.retain(this.#source);
+      this.#completedTurnSpans.push({
+        start: completedStart,
+        end: this.#messages.length,
+        receipts: receiptsFromToolHistory(toolHistory),
+      });
+      this.#completedTurnSpans = retainTurnReceipts(this.#completedTurnSpans);
+    }
+  }
+  #finishAbortedTurn(err: unknown) {
+    // EA7 mid-turn abort: the turn core threw on the aborted signal (an AgentTurnError 'cancelled').
+    // Settle as ONE `session:turn_completed{stopReason:'aborted'}` — NO error (user-initiated, not a
+    // failure) — and keep the session alive; the `finally` returns #status to idle. Count the turn
+    // against the hard cap only when a provider engaged + report its real EA2 usage (consistent with
+    // #settleTurnError). It is NOT `cancel()`/`session:cancelled` (which is terminal).
+    const failedAccounting = this.#readFailedTurnAccounting();
+    if (failedAccounting?.engaged === true) this.#turnCount += 1;
+    const abortUsage = failedAccounting?.usage ?? this.#lastEngagedUsage ?? { input: 0, output: 0 };
+    // Only a classified turn error is retained as an abort. A raw throw that raced the Esc cannot vouch for its
+    // tool list (ADR-0119 §1), exactly like an unclassified throw outside an abort.
+    if (this.#mayRetain() && isClassifiedTurnError(err)) {
+      this.#completeInterruptedTurn('aborted', abortUsage, undefined, { reason: 'aborted' });
+    } else {
+      this.#rollbackPendingUser();
+      this.#emitTurnCompleted('aborted', abortUsage);
+    }
   }
 
   /**
@@ -1957,51 +1958,58 @@ export class AgentSession {
         stderr: result.stderr,
       };
     } catch (err) {
-      if (err instanceof AgentTurnError) return { kind: 'failed', message: err.message };
-      if (err instanceof ToolCancelledError)
-        return {
-          kind: 'cancelled',
-          ...(err.managedCommandAttention ? { attention: err.managedCommandAttention } : {}),
-        };
-      if (err instanceof ToolCommandStoppedError && err.needsManagedAttention)
-        return {
-          kind: 'failed',
-          message: err.message,
-          attention: {
-            ...(err.offline ? { offline: err.offline } : {}),
-            ...(err.managedProgress ? { progress: err.managedProgress } : {}),
-          },
-        };
-      // An allowlist MISS with no approval regime is a policy denial with `command_not_allowed` — the host shows its fixed
-      // "not allowed here" line (under a regime the miss is a request to the hook instead); any other `tool_denied` (an approval reject / protected path) is a plain
-      // decline. Both messages are secret-free (the error classes never echo the resolved command value).
-      if (err instanceof ToolPolicyError) {
-        return {
-          kind: 'denied',
-          allowlist: err.reason === 'command_not_allowed',
-          message: err.message,
-        };
-      }
-      if (err instanceof ToolDeniedByUserError) {
-        return {
-          kind: 'denied',
-          allowlist: false,
-          ...(err.isolationBlocked ? { isolationBlocked: true } : {}),
-          message: err.message,
-        };
-      }
-      if (err instanceof ToolDispatchError)
-        return {
-          kind: 'failed',
-          message: err.message,
-          ...(err.privateInstallFailed ? { privateInstallFailed: true } : {}),
-        };
-      throw err; // an unexpected non-tool error (a wiring bug) — surface loudly, never swallow
+      return this.#commandFailure(err);
     } finally {
       this.#abort = undefined;
       this.#abortingTurn = false; // an Esc-abort during the command set this marker — clear it (mirrors sendMessage)
       if (this.#status === 'running') this.#status = 'idle'; // a cancel() may have set 'cancelled' — don't revert it
     }
+  }
+
+  #commandFailure(err: unknown): UserCommandOutcome {
+    if (err instanceof AgentTurnError) return { kind: 'failed', message: err.message };
+    if (err instanceof ToolCancelledError)
+      return {
+        kind: 'cancelled',
+        ...(err.managedCommandAttention ? { attention: err.managedCommandAttention } : {}),
+      };
+    if (err instanceof ToolCommandStoppedError && err.needsManagedAttention)
+      return {
+        kind: 'failed',
+        message: err.message,
+        attention: {
+          ...(err.offline ? { offline: err.offline } : {}),
+          ...(err.managedProgress ? { progress: err.managedProgress } : {}),
+        },
+      };
+    return this.#dispatchFailure(err);
+  }
+  #dispatchFailure(err: unknown): UserCommandOutcome {
+    // An allowlist MISS with no approval regime is a policy denial with `command_not_allowed` — the host shows its fixed
+    // "not allowed here" line (under a regime the miss is a request to the hook instead); any other `tool_denied` (an approval reject / protected path) is a plain
+    // decline. Both messages are secret-free (the error classes never echo the resolved command value).
+    if (err instanceof ToolPolicyError) {
+      return {
+        kind: 'denied',
+        allowlist: err.reason === 'command_not_allowed',
+        message: err.message,
+      };
+    }
+    if (err instanceof ToolDeniedByUserError) {
+      return {
+        kind: 'denied',
+        allowlist: false,
+        ...(err.isolationBlocked ? { isolationBlocked: true } : {}),
+        message: err.message,
+      };
+    }
+    if (err instanceof ToolDispatchError)
+      return {
+        kind: 'failed',
+        message: err.message,
+        ...(err.privateInstallFailed ? { privateInstallFailed: true } : {}),
+      };
+    throw err; // an unexpected non-tool error (a wiring bug) — surface loudly, never swallow
   }
 
   /**
@@ -2317,11 +2325,23 @@ export class AgentSession {
         return { kind: 'busy' };
       return undefined;
     };
-    const initial = blocked();
-    if (initial) return initial;
-    if (!current.call(title)) return { kind: 'cancelled' };
-    const afterEligibility = blocked();
-    if (afterEligibility) return afterEligibility;
+    const checkEligibility = () => {
+      const initial = blocked();
+      if (initial) return initial;
+      if (!current.call(title)) return { kind: 'cancelled' as const };
+      const afterEligibility = blocked();
+      if (afterEligibility) return afterEligibility;
+
+      return undefined;
+    };
+    const unavailable = checkEligibility();
+    if (unavailable) return unavailable;
+    const invalidGeneration = () =>
+      captured.reasoningEffort !== undefined ||
+      captured.temperature !== 0 ||
+      !Number.isSafeInteger(captured.maxOutputTokens) ||
+      captured.maxOutputTokens < 1 ||
+      captured.maxOutputTokens > CHAT_TITLE_OUTPUT_TOKENS;
     if (
       !root ||
       this.#deps.scopedParentSessionId !== undefined ||
@@ -2329,11 +2349,7 @@ export class AgentSession {
       root.model !== model ||
       model !== this.#agent.model ||
       !attemptId ||
-      captured.reasoningEffort !== undefined ||
-      captured.temperature !== 0 ||
-      !Number.isSafeInteger(captured.maxOutputTokens) ||
-      captured.maxOutputTokens < 1 ||
-      captured.maxOutputTokens > CHAT_TITLE_OUTPUT_TOKENS ||
+      invalidGeneration() ||
       user.length > CHAT_TITLE_BYTES ||
       combineTitleExcerpts(user.split('\n'), (text) => text) !== user
     )
@@ -3191,28 +3207,30 @@ export class AgentSession {
       this.#foreground = evidence;
       evidence.activate();
     }
+    const adaptiveMode = () => {
+      if (dispatchContext.adaptive?.previewOnly) return 'preview' as const;
+      return dispatchContext.adaptive?.linked ? ('linked' as const) : ('review' as const);
+    };
+    const systemPromptForDispatch = () => {
+      if (dispatchContext.adaptive && llmTools.some((tool) => tool.name === 'run_workflow'))
+        return authoredSystemPrompt({
+          kind: 'project',
+          base: this.#systemPrompt(),
+          mode: adaptiveMode(),
+          discovery: llmTools.some((tool) => tool.name === 'delegation_status'),
+          reads: {
+            file: grantedToolIds.has('read_file'),
+            list: grantedToolIds.has('list_directory'),
+            find: grantedToolIds.has('find_files'),
+            search: grantedToolIds.has('search_files'),
+          },
+          finalRole: dispatchContext.adaptive.finalRole ?? 'optional',
+        });
+      return this.#systemPrompt();
+    };
     return {
       ...(evidence ? { evidence } : {}),
-      system:
-        dispatchContext.adaptive && llmTools.some((tool) => tool.name === 'run_workflow')
-          ? authoredSystemPrompt({
-              kind: 'project',
-              base: this.#systemPrompt(),
-              mode: dispatchContext.adaptive.previewOnly
-                ? 'preview'
-                : dispatchContext.adaptive.linked
-                  ? 'linked'
-                  : 'review',
-              discovery: llmTools.some((tool) => tool.name === 'delegation_status'),
-              reads: {
-                file: grantedToolIds.has('read_file'),
-                list: grantedToolIds.has('list_directory'),
-                find: grantedToolIds.has('find_files'),
-                search: grantedToolIds.has('search_files'),
-              },
-              finalRole: dispatchContext.adaptive.finalRole ?? 'optional',
-            })
-          : this.#systemPrompt(),
+      system: systemPromptForDispatch(),
       messages,
       ...(llmTools.length > 0 ? { tools: llmTools } : {}),
       ...(this.#deps.describeCommand ? { describeCommand: this.#deps.describeCommand } : {}),
