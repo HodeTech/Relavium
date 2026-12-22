@@ -106,8 +106,24 @@ describe('createModelRefreshService', () => {
     const read = vi.spyOn(providerStore, 'get').mockImplementation(() => {
       throw new Error('unreadable');
     });
-    expect(await svc.refreshIfStale()).toBeUndefined();
+    await expect(svc.refreshIfStale()).rejects.toThrow('unreadable');
     expect(read).toHaveBeenCalledOnce();
+  });
+
+  it('still refreshes a stale sibling when an optional freshness read fails', async () => {
+    const resolver = stubResolver({
+      adapters: {
+        openai: stubProvider('openai', () => Promise.resolve([listing('gpt-x', 100)])),
+      },
+      keys: { anthropic: SECRET_KEY, openai: SECRET_KEY },
+    });
+    const { svc, providerStore } = service(resolver, ['anthropic', 'openai']);
+    vi.spyOn(providerStore, 'get').mockImplementationOnce(() => {
+      throw new Error('unreadable');
+    });
+    expect((await svc.refreshIfStale())?.providers).toMatchObject([
+      { provider: 'openai', status: 'refreshed' },
+    ]);
   });
 
   recordingCase('counts an account list failure once', async () => {

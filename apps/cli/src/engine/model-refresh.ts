@@ -747,6 +747,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       throw cause;
     }
     const stale: BuiltInProviderId[] = [];
+    let cacheFailure: { cause: unknown } | undefined;
     for (const id of candidates) {
       deps.assertAdmitting?.();
       // Only a CONNECTED provider can be refreshed — an unconnected one is never "stale" (nothing to fetch).
@@ -790,12 +791,14 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
           stale.push(id);
         }
       } catch (cause) {
-        incident('storage_failed');
-        deps.onHostFailure?.(cause);
-        deps.assertAdmitting?.();
+        // A freshness read is optional. Never treat an unreadable binding
+        // as permission to refresh or fail the owner's active session.
+        if (!cacheFailure) incident('storage_failed');
+        cacheFailure ??= { cause };
       }
     }
     if (stale.length === 0) {
+      if (cacheFailure) throw cacheFailure.cause;
       return undefined;
     }
     return refresh({
