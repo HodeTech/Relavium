@@ -59,7 +59,11 @@ export interface ChatHistoryReview {
   readonly selectedOnly?: true;
   readonly rows: readonly ChatHistoryRow[];
   readonly excluded: { readonly inUse: number; readonly unsettled: number };
-  publish(): { readonly count: number; readonly connectionVerified: boolean };
+  publish(): {
+    readonly count: number;
+    readonly connectionVerified: boolean;
+    readonly claimReleaseUnverified?: true;
+  };
 }
 export interface ChatHistoryOptions {
   readonly cursor?: ChatHistoryCursor;

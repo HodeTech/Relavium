@@ -1972,3 +1972,88 @@ it('seeks the rest of one long owner and the next owner without sharing their ch
       .rows.map((r) => r.id),
   ).toEqual(['unmatched']);
 });
+
+it('checks external run holders in both directions through archive preview, publication and restore', async () => {
+  run('ready');
+  run('retained');
+  session('kept');
+  const holders = new Set(['retained']);
+  const runHeld = vi.fn((id: string) => holders.has(id));
+  const controls = { now: () => now, uuid: randomUUID, heldRuns: () => new Set<string>(), runHeld };
+  const archive = createHistoryArchiveStore(client.db, project, controls);
+  const history = createWorkflowHistoryStore(client.db, project, controls);
+  expect(history.list('move').rows.find((x) => x.id === 'retained')?.blocked).toBe('inUse');
+  runHeld.mockClear();
+  const first = await archive.prepare();
+  expect(first).toMatchObject({ runCount: 1, sessionCount: 1, excluded: 1 });
+  expect(runHeld.mock.calls).toEqual([
+    ['ready', 'preview'],
+    ['retained', 'preview'],
+  ]);
+  holders.clear();
+  expect(() => first.publish()).toThrow(HistoryArchiveError);
+  const second = await archive.prepare();
+  holders.add('retained');
+  expect(() => second.publish()).toThrow(HistoryArchiveError);
+  expect(archive.list()).toEqual([]);
+  const saved = (await archive.prepare()).publish().archive;
+  expect(createRunHistoryReader(client.db).loadRun('retained')).toBeDefined();
+  holders.add('ready');
+  expect(() => archive.restore(saved)).toThrow(HistoryArchiveError);
+  expect(archive.list()).toEqual([saved]);
+  holders.clear();
+  expect(archive.restore(saved).archive).toEqual(saved);
+});
+
+it('restores bounded owner groups together or rolls every group back', async () => {
+  for (let i = 0; i < 201; i++) session('chat-' + String(i));
+  run('one');
+  const archive = maintenance();
+  const saved = (await archive.prepare()).publish().archive;
+  client.sqlite
+    .exec(`CREATE TEMP TRIGGER refuse_restore BEFORE UPDATE OF deleted_at ON agent_sessions
+    WHEN NEW.deleted_at IS NULL AND (SELECT count(*) FROM agent_sessions WHERE deleted_at IS NULL) = 200
+    BEGIN SELECT RAISE(ABORT, 'fixture_restore'); END`);
+  expect(() => archive.restore(saved)).toThrow('fixture_restore');
+  expect(archive.list()).toEqual([saved]);
+  expect(createSessionStore(client.db).listSessions()).toHaveLength(0);
+  expect(createRunHistoryReader(client.db).loadRun('one')).toBeUndefined();
+  client.sqlite.exec('DROP TRIGGER refuse_restore');
+  expect(archive.restore(saved).archive).toEqual(saved);
+  expect(createSessionStore(client.db).listSessions({ limit: 300 })).toHaveLength(201);
+});
+
+it('reserves run claims through selective commit and reports an unverified release without replay', async () => {
+  run('a');
+  run('b');
+  const release = vi.fn((id: string) => {
+    expect(client.sqlite.inTransaction).toBe(false);
+    if (id === 'b') throw new Error('unverified close');
+  });
+  let refuse = true;
+  const history = createWorkflowHistoryStore(client.db, project, {
+    now: () => now,
+    uuid: randomUUID,
+    heldRuns: () => new Set(),
+    reserveRun: (id: string) => {
+      expect(client.sqlite.inTransaction).toBe(true);
+      if (refuse && id === 'a') throw new HistoryArchiveError('changed');
+      return () => release(id);
+    },
+  });
+  const first = await history.prepare('move', 'all');
+  expect(() => first.publish()).toThrow(HistoryArchiveError);
+  expect(history.list('move').rows).toHaveLength(2);
+  expect(release).toHaveBeenCalledWith('b');
+  refuse = false;
+  release.mockClear();
+  const second = await history.prepare('move', 'all');
+  expect(second.publish()).toEqual({
+    count: 2,
+    connectionVerified: false,
+    claimReleaseUnverified: true,
+  });
+  expect(history.list('restore').rows).toHaveLength(2);
+  expect(release.mock.calls).toEqual([['b'], ['a']]);
+  expect(() => second.publish()).toThrow(HistoryArchiveError);
+});

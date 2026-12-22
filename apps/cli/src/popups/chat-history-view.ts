@@ -375,6 +375,7 @@ export function chatReceipt(
   project: string,
   refreshed: boolean,
   kind: HistoryKind,
+  claimReleaseUnverified = false,
 ): PopupContent {
   const copy = HISTORY[kind];
   return {
@@ -384,12 +385,17 @@ export function chatReceipt(
       action === 'move'
         ? 'Moved ' + countOf(kind, count) + ' to ' + copy.deleted + '.'
         : 'Restored ' + countOf(kind, count) + '.',
-      ...(!refreshed
+      ...(claimReleaseUnverified
         ? [
-            'Saved, but local history could not be rechecked.',
-            'Reread history or reopen Relavium. Do not repeat the change.',
+            'Saved, but a history lock may still be held.',
+            'Reopen Relavium. Do not repeat the change.',
           ]
-        : []),
+        : !refreshed
+          ? [
+              'Saved, but local history could not be rechecked.',
+              'Reread history or reopen Relavium. Do not repeat the change.',
+            ]
+          : []),
       copy.impact,
       excluded(review, kind),
       copy.retained,

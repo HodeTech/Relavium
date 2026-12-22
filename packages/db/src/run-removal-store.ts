@@ -245,6 +245,7 @@ export function createWorkflowHistoryStore(
   controls: Pick<HistoryControls, 'uuid' | 'now' | 'acceptTitle'> & {
     heldRuns: () => ReadonlySet<string>;
     runHeld?: HistoryControls['writerHeld'];
+    reserveRun?: HistoryControls['reserveWriter'];
   },
 ) {
   return createHistorySelection(
@@ -255,6 +256,7 @@ export function createWorkflowHistoryStore(
       uuid: controls.uuid,
       ...(controls.acceptTitle ? { acceptTitle: controls.acceptTitle } : {}),
       heldSessions: controls.heldRuns,
+      ...(controls.reserveRun ? { reserveWriter: controls.reserveRun } : {}),
       writerHeld: controls.runHeld ?? (() => false),
     },
     {

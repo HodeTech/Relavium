@@ -156,6 +156,19 @@ export function holdHostedRun(root: string, id: string): () => void {
   return release;
 }
 
+/** Keep sole access through selective publication, where peer readers remain open. */
+export function reserveHostedRun(root: string, id: string): () => void {
+  try {
+    const close = takeWriter(root, id, true, 'run-reservation');
+    if (!close) throw new HistoryArchiveError('changed');
+    return close;
+  } catch (cause) {
+    if (cause instanceof WriterCapacity) throw new HistoryArchiveError('limit', { cause });
+    if (cause instanceof HeldWriter) throw new HistoryArchiveError('changed', { cause });
+    throw new HistoryArchiveError('storage', { cause });
+  }
+}
+
 export function hostedRunHeld(root: string, id: string, phase?: 'preview'): boolean {
   try {
     takeWriter(root, id, false, 'run', phase)?.();
@@ -169,10 +182,13 @@ function takeWriter(
   root: string,
   sessionId: string,
   create: boolean,
-  kind: 'chat' | 'title' | 'run' = 'chat',
+  kind: 'chat' | 'title' | 'run' | 'run-reservation' = 'chat',
   phase?: 'preview',
 ) {
-  const directory = join(root, kind === 'run' ? 'run-holders' : 'session-writers');
+  const directory = join(
+    root,
+    kind === 'run' || kind === 'run-reservation' ? 'run-holders' : 'session-writers',
+  );
   const name = createHash('sha256').update(sessionId, 'utf8').digest('hex');
   const path = join(directory, name + (kind === 'title' ? '.titles.db' : '.db'));
   let close: (() => void) | undefined;
@@ -205,7 +221,14 @@ function takeWriter(
       (uid !== undefined && (file.uid !== BigInt(uid) || (file.mode & 0o077n) !== 0n))
     )
       throw new Error('Private session writer file is unavailable.');
-    const mode = kind === 'run' ? (create ? 'reader' : 'exclusive') : 'writer';
+    const mode =
+      kind === 'run-reservation'
+        ? 'exclusive'
+        : kind === 'run'
+          ? create
+            ? 'reader'
+            : 'exclusive'
+          : 'writer';
     close = acquireHistoryClaim(path, mode, phase);
     const current = lstatSync(path, { bigint: true });
     const currentParent = lstatSync(directory, { bigint: true });
@@ -232,6 +255,16 @@ function takeWriter(
       );
     if (cause instanceof Error && 'code' in cause && cause.code === 'SQLITE_BUSY')
       throw heldSession();
+    // A transient WAL conflict is not proof of a parent host. In particular
+    // it must never admit a title child on the HeldWriter path.
+    if (
+      cause instanceof Error &&
+      'code' in cause &&
+      (cause.code === 'SQLITE_BUSY_RECOVERY' ||
+        cause.code === 'SQLITE_BUSY_SNAPSHOT' ||
+        cause.code === 'SQLITE_LOCKED')
+    )
+      throw new CliError('invalid_invocation', 'Local history is busy. Try again in a moment.');
     throw new CliError(
       'invalid_invocation',
       'Relavium could not confirm exclusive access to this conversation.',

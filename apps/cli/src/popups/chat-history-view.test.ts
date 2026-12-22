@@ -97,6 +97,9 @@ describe('history selections', () => {
     expect(confirm).toContain('Plus 1 summary from the reviewed list.');
     expect(after).toContain('Moved 3 summaries to Deleted summaries.');
     expect(after).toContain('Do not repeat the change.');
+    const uncertain = report(chatReceipt('move', review, 3, 'project', false, 'activity', true));
+    expect(uncertain).toContain('a history lock may still be held');
+    expect(uncertain).toContain('Reopen Relavium. Do not repeat the change.');
     expect(publish).not.toHaveBeenCalled();
   });
 });

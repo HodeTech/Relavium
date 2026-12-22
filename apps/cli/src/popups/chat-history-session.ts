@@ -377,6 +377,7 @@ export function openChatHistory(
             port.projectRoot,
             historyRefreshed(connectionVerified && invalidated.ok && refreshed.ok),
             kind,
+            committed.value.claimReleaseUnverified,
           ),
           [{ key: 'd', verb: 'Open ' + copy.deleted, firstPressOnly: true }, reread],
           false,

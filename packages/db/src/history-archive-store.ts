@@ -24,7 +24,7 @@ import {
   runRemovals,
   runs,
 } from './schema.js';
-import { withSessionMaintenance } from './session-usage-write.js';
+import { maintainArchiveBatch, withSessionMaintenance } from './session-usage-write.js';
 
 export class HistoryArchiveError extends RelaviumError {
   constructor(
@@ -100,11 +100,12 @@ export function publishSelection(
   owners: readonly string[],
   checkRevision: () => void,
   apply: (tx: TxDb, hold: (release: () => void) => void) => number,
-): { count: number; connectionVerified: boolean } {
+): { count: number; connectionVerified: boolean; claimReleaseUnverified?: true } {
   const timeout = publicationTimeout(db);
   let acquired = false;
   let connectionVerified: boolean;
   let count: number;
+  let claimReleaseUnverified = false;
   const claims: (() => void)[] = [];
   try {
     db.$client.pragma('busy_timeout = 0');
@@ -127,10 +128,15 @@ export function publishSelection(
         release();
       } catch {
         connectionVerified = false;
+        claimReleaseUnverified = true;
       }
     }
   }
-  return { count, connectionVerified };
+  return {
+    count,
+    connectionVerified,
+    ...(claimReleaseUnverified ? { claimReleaseUnverified: true } : {}),
+  };
 }
 
 /** Only mixed project archives and their restoration need sole access. */
@@ -310,8 +316,9 @@ export function createHistoryArchiveStore(
     readonly uuid: () => string;
     readonly now: () => number;
     readonly heldRuns: () => ReadonlySet<string>;
+    readonly runHeld?: (id: string, phase?: 'preview') => boolean;
     readonly heldSessions?: () => ReadonlySet<string>;
-    readonly writerHeld?: (sessionId: string) => boolean;
+    readonly writerHeld?: (sessionId: string, phase?: 'preview') => boolean;
   },
 ): HistoryArchiveStore {
   const assertDatabase = () => {
@@ -335,8 +342,12 @@ export function createHistoryArchiveStore(
     isNull(historyArchives.restoredAt),
   );
 
-  const sessionHeld = (held: ReadonlySet<string> | undefined, id: string) =>
-    held?.has(id) === true || deps.writerHeld?.(id) === true;
+  const sessionHeld = (held: ReadonlySet<string> | undefined, id: string, phase?: 'preview') =>
+    held?.has(id) === true || deps.writerHeld?.(id, phase) === true;
+  // A retained host can outlive its engine lease and the Home's last-run slot.
+  // Exclusive WAL access prevents new hosts from opening history during publication.
+  const runHeld = (held: ReadonlySet<string>, id: string, phase?: 'preview') =>
+    held.has(id) || deps.runHeld?.(id, phase) === true;
   function selection(tx: TxDb) {
     const held = deps.heldRuns();
     const heldSessions = deps.heldSessions?.();
@@ -382,7 +393,8 @@ export function createHistoryArchiveStore(
       const batch = candidates.slice(offset, offset + OWNER_BATCH_SIZE);
       const blocked = unsettledSessions(tx, batch);
       for (const id of batch)
-        if (!blocked.has(id)) (sessionHeld(heldSessions, id) ? heldChats : sessions).push(id);
+        if (!blocked.has(id))
+          (sessionHeld(heldSessions, id, 'preview') ? heldChats : sessions).push(id);
     }
     const runCandidates = savedRuns
       .filter(
@@ -390,11 +402,14 @@ export function createHistoryArchiveStore(
       )
       .map(({ id }) => id);
     const pending = unsettledRuns(tx, runCandidates);
-    const workflowRuns = runCandidates.filter((id) => !pending.has(id) && !held.has(id));
+    const workflowRuns: string[] = [];
+    const heldRuns: string[] = [];
+    for (const id of runCandidates)
+      if (!pending.has(id)) (runHeld(held, id, 'preview') ? heldRuns : workflowRuns).push(id);
     return {
       sessions,
       heldChats,
-      heldRuns: runCandidates.filter((id) => !pending.has(id) && held.has(id)),
+      heldRuns,
       workflowRuns,
       // Expiry changes eligibility without writing to SQLite.
       leaseDeadline: savedRuns.reduce(
@@ -453,8 +468,8 @@ export function createHistoryArchiveStore(
             const currentTime = deps.now();
             if (
               currentTime >= plan.leaseDeadline ||
-              runIds.some((id) => held.has(id)) ||
-              plan.heldRuns.some((id) => !held.has(id)) ||
+              runIds.some((id) => runHeld(held, id)) ||
+              plan.heldRuns.some((id) => !runHeld(held, id)) ||
               plan.heldChats.some((id) => !sessionHeld(heldSessions, id)) ||
               sessionIds.some((id) => sessionHeld(heldSessions, id))
             )
@@ -549,12 +564,6 @@ export function createHistoryArchiveStore(
           eq(runs.historyArchiveId, id),
           eq(runs.deletedAt, archive.archivedAt),
         );
-        const sessionIds = db
-          .select({ id: agentSessions.id })
-          .from(agentSessions)
-          .where(sessionScope)
-          .all()
-          .map(({ id: sessionId }) => sessionId);
         const heldChats = deps.heldSessions?.();
         const heldRuns = deps.heldRuns();
         // A prior writer can renew a lease, or the clock can move back
@@ -566,33 +575,58 @@ export function createHistoryArchiveStore(
           .innerJoin(runLeases, eq(runLeases.runId, runs.id))
           .where(and(runScope, gt(runLeases.expiresAt, restoredAt)))
           .get();
-        if (
-          leased !== undefined ||
-          sessionIds.some((session) => sessionHeld(heldChats, session)) ||
-          (heldRuns.size &&
-            db
+        if (leased !== undefined) throw new HistoryArchiveError('changed');
+        return withSessionMaintenance(db, [], (tx) => {
+          // Consume the archive index in bounded groups. Each restored group leaves
+          // the index. Any late conflict rolls back all groups, including usage guards.
+          let restoredChats = 0;
+          let restoredRuns = 0;
+          for (;;) {
+            const ids = tx
+              .select({ id: agentSessions.id })
+              .from(agentSessions)
+              .where(sessionScope)
+              .limit(OWNER_BATCH_SIZE)
+              .all()
+              .map((row) => row.id);
+            if (!ids.length) break;
+            if (ids.some((owner) => sessionHeld(heldChats, owner)))
+              throw new HistoryArchiveError('changed');
+            const changes = maintainArchiveBatch(
+              tx,
+              ids,
+              () =>
+                tx
+                  .update(agentSessions)
+                  .set({ deletedAt: null, historyArchiveId: null })
+                  .where(and(sessionScope, inArray(agentSessions.id, ids)))
+                  .run().changes,
+            );
+            restoredChats += changes;
+            if (changes !== ids.length || restoredChats > archive.sessionCount)
+              throw new HistoryArchiveError('changed');
+          }
+          for (;;) {
+            const ids = tx
               .select({ id: runs.id })
               .from(runs)
               .where(runScope)
+              .limit(OWNER_BATCH_SIZE)
               .all()
-              .some((run) => heldRuns.has(run.id)))
-        )
-          throw new HistoryArchiveError('changed');
-        return withSessionMaintenance(db, sessionIds, (tx) => {
-          const sessions = tx
-            .update(agentSessions)
-            .set({ deletedAt: null, historyArchiveId: null })
-            .where(sessionScope)
-            .run();
-          const restoredRuns = tx
-            .update(runs)
-            .set({ deletedAt: null, historyArchiveId: null })
-            .where(runScope)
-            .run();
-          if (
-            sessions.changes !== archive.sessionCount ||
-            restoredRuns.changes !== archive.runCount
-          )
+              .map((row) => row.id);
+            if (!ids.length) break;
+            if (ids.some((owner) => runHeld(heldRuns, owner)))
+              throw new HistoryArchiveError('changed');
+            const changes = tx
+              .update(runs)
+              .set({ deletedAt: null, historyArchiveId: null })
+              .where(and(runScope, inArray(runs.id, ids)))
+              .run().changes;
+            restoredRuns += changes;
+            if (changes !== ids.length || restoredRuns > archive.runCount)
+              throw new HistoryArchiveError('changed');
+          }
+          if (restoredChats !== archive.sessionCount || restoredRuns !== archive.runCount)
             throw new HistoryArchiveError('changed');
           tx.update(historyArchives).set({ restoredAt }).where(eq(historyArchives.id, id)).run();
           assertDatabase();

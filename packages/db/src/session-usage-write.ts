@@ -49,16 +49,7 @@ export function withSessionUsageWrite<T>(
             if (selection !== maintainSession) throw new SessionUsageError('receipt_invalid');
             admission.beforeMaintenance();
           }
-          // Resolve every protected owner in this transaction. Only archive and
-          // accounting writers may operate without a caller's model revision.
-          const guards =
-            selection === undefined
-              ? []
-              : owners.map((id) => protectSelectionWrite(tx, id, selection));
-          for (const owner of owners) latchEntryTaint(tx, owner);
-          const result = body(tx);
-          for (const owner of owners) acknowledgeFinalRevision(tx, owner);
-          for (const close of guards) close?.();
+          const result = guardOwners(tx, owners, body, selection);
           publishFresh?.(tx);
           return result;
         },
@@ -93,4 +84,26 @@ export function withSessionMaintenance<T>(
     undefined,
     beforeMaintenance ? { beforeMaintenance } : 'ordinary',
   );
+}
+
+function guardOwners<T>(
+  tx: TxDb,
+  owners: readonly string[],
+  body: (tx: TxDb) => T,
+  selection?: number | typeof settleSelectedAttempt | typeof maintainSession,
+): T {
+  // Resolve every protected owner in this transaction. Only archive and
+  // accounting writers may operate without a caller's model revision.
+  const guards =
+    selection === undefined ? [] : owners.map((id) => protectSelectionWrite(tx, id, selection));
+  for (const owner of owners) latchEntryTaint(tx, owner);
+  const result = body(tx);
+  for (const owner of owners) acknowledgeFinalRevision(tx, owner);
+  for (const close of guards) close?.();
+  return result;
+}
+
+/** For one group inside the outer archive transaction. Each owner occurs exactly once. */
+export function maintainArchiveBatch<T>(tx: TxDb, owners: readonly string[], body: () => T): T {
+  return guardOwners(tx, owners, body, maintainSession);
 }

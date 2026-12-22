@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+  holdHostedRun,
+  hostedRunHeld,
+  reserveHostedRun,
   claimTitleWriter,
   claimSessionWriter,
   sessionWriterClaims,
@@ -140,4 +143,32 @@ describe('conversation writer ownership', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+});
+
+it('keeps hosted handoffs and selective publication mutually exclusive', () => {
+  const root = mkdtempSync(join(tmpdir(), 'relavium-run-claims-'));
+  try {
+    expect(hostedRunHeld(root, 'run', 'preview')).toBe(false);
+    expect(existsSync(join(root, 'run-holders'))).toBe(false);
+    const release = reserveHostedRun(root, 'run');
+    try {
+      expect(() => holdHostedRun(root, 'run')).toThrow();
+      holdHostedRun(root, 'other')();
+    } finally {
+      release();
+    }
+    const first = holdHostedRun(root, 'run');
+    const second = holdHostedRun(root, 'run');
+    first();
+    try {
+      expect(hostedRunHeld(root, 'run')).toBe(true);
+      expect(() => reserveHostedRun(root, 'run')).toThrow();
+    } finally {
+      second();
+    }
+    reserveHostedRun(root, 'run')();
+    expect(hostedRunHeld(root, 'run')).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

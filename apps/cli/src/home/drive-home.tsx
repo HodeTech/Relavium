@@ -203,6 +203,7 @@ import {
   sessionWriterClaims,
   sessionWriterHeld,
   hostedRunHeld,
+  reserveHostedRun,
   reserveHistoryWriter,
 } from '../history/session-writer.js';
 import { CliError, toCliError } from '../process/errors.js';
@@ -888,6 +889,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       writerHeld: (id: string, phase?: 'preview') =>
         sessionWriterHeld(globalConfigDir(homeDir), id, phase),
       reserveWriter: (id: string) => reserveHistoryWriter(globalConfigDir(homeDir), id),
+      reserveRun: (id: string) => reserveHostedRun(globalConfigDir(homeDir), id),
       runHeld: (id: string, phase?: 'preview') =>
         hostedRunHeld(globalConfigDir(homeDir), id, phase),
       heldRuns: () => {
