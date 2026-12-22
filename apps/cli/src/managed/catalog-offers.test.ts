@@ -24,6 +24,7 @@ const card = z.strictObject({
   pick: z.enum(['speed', 'everyday', 'complex']).nullable(),
 });
 const inventory = z.strictObject({
+  validUntil: positive,
   release: positive,
   version: positive,
   plan: z.literal('free'),
@@ -40,7 +41,13 @@ function choices(input: unknown, floor: number, at: number) {
   const parsed = inventory.safeParse(input);
   if (!parsed.success) return undefined;
   const data = parsed.data;
-  if (data.version < floor || at < data.checked || at - data.checked >= 300000) return undefined;
+  if (
+    at >= data.validUntil ||
+    data.version < floor ||
+    at < data.checked ||
+    at - data.checked >= 300000
+  )
+    return undefined;
   const picks = data.offers.filter((m) => m.pick !== null);
   if (
     picks.some((m) => m.access !== 'included') ||
@@ -53,11 +60,14 @@ function choices(input: unknown, floor: number, at: number) {
 }
 it('compares account access, safety revisions and choices through a correction and rollback', () => {
   expect(createHash('sha256').update(fixture).digest('hex')).toBe(
-    '7278d0c48ff1aa2d413cdfbee4ff8f2fddea3e1b3483970215cd6f6e24146f7c',
+    '1881fbfe3ca375a679d33c95b93a83bd65461f1650752221904413f8cacc8418',
   );
   expect(rows.map((r) => r.release)).toEqual([1, 1, 2, 3, 3, 3, 4, 5]);
   let floor = 0;
   for (const [i, row] of rows.entries()) {
+    expect(
+      choices({ ...row, validUntil: row.checked + 5 }, floor, row.checked + 5),
+    ).toBeUndefined();
     const view = choices(row, floor, row.checked);
     expect(view?.filter((m) => m.pick).map((m) => m.id)).toEqual(['haiku', 'luna', 'terra']);
     expect(view?.find((m) => m.id === 'luna')?.context).toBe(
