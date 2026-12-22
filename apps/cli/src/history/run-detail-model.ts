@@ -596,6 +596,8 @@ export interface ToolActivityRowView {
   readonly ok: boolean;
   /** A result paired with the call. `false` only for a call the node ended before it was answered. */
   readonly resultRecorded: boolean;
+  /** Verified private job exit. Keep this result visible even when a right column would be dropped. */
+  readonly offlineExit?: number;
   /** Measured by the engine; present only when it was (a refusal and an unpaired call have none). */
   readonly durationMs?: number;
   /**
@@ -648,11 +650,20 @@ function toolActivityRow(entry: ToolActivityEntry): ToolActivityRowView {
   if (entry.ok && entry.offlineExit !== undefined) {
     const ok = entry.offlineExit === 0;
     const text =
-      'Offline exit ' +
+      (ok ? 'completed' : 'failed') +
+      ' (exit ' +
       String(entry.offlineExit) +
-      ' · private loopback only · removed' +
-      (entry.durationMs === undefined ? '' : ' · ' + formatDuration(entry.durationMs));
-    return { toolId, ok, resultRecorded: true, ...duration, outcome: ok ? 'ok' : 'failed', text };
+      ') - offline, private loopback only, removed' +
+      (entry.durationMs === undefined ? '' : ' - ' + formatDuration(entry.durationMs));
+    return {
+      toolId,
+      ok,
+      offlineExit: entry.offlineExit,
+      resultRecorded: true,
+      ...duration,
+      outcome: ok ? 'ok' : 'failed',
+      text,
+    };
   }
   if (entry.ok) {
     const text =

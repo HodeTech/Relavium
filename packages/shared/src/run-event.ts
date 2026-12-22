@@ -563,8 +563,8 @@ export const TOOL_ACTIVITY_UNKNOWN_TOOL_ID = 'unknown_tool';
  *
  * `ok` is therefore the result's `success` and `false` for an unpaired call; only `resultRecorded` says which of the
  * two `false`s it is. The schema REFUSES the two combinations that follow from that and that no writer produces: an
- * unpaired entry with `ok: true`, and an unpaired entry with a `durationMs` (every other combination is a state the
- * tracker writes). The `toolId` is bounded to {@link TOOL_ACTIVITY_TOOL_ID_PATTERN}, so text a model invented
+ * unpaired entry with `ok: true`, and an unpaired entry with a `durationMs`. The optional offline exit additionally
+ * requires a paired, successful run_command result. The `toolId` is bounded to {@link TOOL_ACTIVITY_TOOL_ID_PATTERN}, so text a model invented
  * cannot be stored in it. The lenient-read rule of the header applies: no `.strict()`, so an unknown key is stripped
  * on read and never kept. `resultRecorded` is REQUIRED: the field was added in the same increment that introduced
  * `toolActivity`, before any release wrote an entry without it.

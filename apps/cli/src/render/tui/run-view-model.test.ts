@@ -1,6 +1,7 @@
 import type { RunEvent } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
+import { withGlyphForm } from './glyphs.js';
 import {
   initialRunViewState,
   MAX_PRODUCED_MEDIA,
@@ -372,23 +373,30 @@ describe('reduceRunEvent', () => {
     expect(s.toolLines.at(-1)).toBe(`▸ tool-${MAX_TOOL_LINES + 2}`);
   });
 
-  it('shows the observed private exit before any summary', () => {
-    const state = reduceAll([
-      {
-        type: 'agent:tool_result',
-        runId: RUN,
-        timestamp: TS,
-        sequenceNumber: 1,
-        nodeId: 'build',
-        toolId: 'run_command',
-        success: true,
-        offlineExit: 7,
-        outputSummary: 'success',
-      },
-    ]);
-    expect(state.toolLines[0]).toContain('Offline exit 7');
-    expect(state.toolLines[0]).not.toContain('success');
-  });
+  it.each([true, false])(
+    'shows the observed private exit before any summary (plain=%s)',
+    (plain) => {
+      const state = withGlyphForm(plain, () =>
+        reduceAll([
+          {
+            type: 'agent:tool_result',
+            runId: RUN,
+            timestamp: TS,
+            sequenceNumber: 1,
+            nodeId: 'build',
+            toolId: 'run_command',
+            success: true,
+            offlineExit: 7,
+            outputSummary: 'success',
+          },
+        ]),
+      );
+      expect(state.toolLines[0]).toContain('failed (exit 7)');
+      expect(state.toolLines[0]).toContain('private loopback only, removed');
+      if (plain) expect(state.toolLines[0]).not.toContain('·');
+      expect(state.toolLines[0]).not.toContain('success');
+    },
+  );
 
   it('renders a tool_result line with a success marker and a clipped summary', () => {
     const s = reduceAll([

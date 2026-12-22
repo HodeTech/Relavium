@@ -935,7 +935,11 @@ describe('buildNodeDetailModel', () => {
     expect(model.toolActivity).toMatchObject({
       entries: [
         {
-          text: 'Offline exit ' + String(offlineExit) + ' · private loopback only · removed',
+          text:
+            (offlineExit ? 'failed' : 'completed') +
+            ' (exit ' +
+            String(offlineExit) +
+            ') - offline, private loopback only, removed',
           outcome: offlineExit ? 'failed' : 'ok',
         },
       ],

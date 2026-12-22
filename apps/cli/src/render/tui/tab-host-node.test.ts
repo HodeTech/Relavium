@@ -579,6 +579,55 @@ describe('the node order follows the frozen snapshot', () => {
     },
   );
 
+  it.each([0, 7])(
+    'reads the recorded private exit %i from SQLite on the node page',
+    async (offlineExit) => {
+      const tokensUsed = { input: 1, output: 1 };
+      const runId = await seedSnapshotRun(client.db, {
+        slug: 'ship-it',
+        runId: '11111111-0000-4000-8000-000000000006',
+        definitionJson: FIXTURE_SNAPSHOT,
+        events: [
+          { type: 'node:started', nodeId: 'build', nodeType: 'agent' },
+          {
+            type: 'node:completed',
+            nodeId: 'build',
+            tokensUsed,
+            output: 'ok',
+            durationMs: 10,
+            toolActivity: [
+              { toolId: 'run_command', ok: true, resultRecorded: true, offlineExit, durationMs: 7 },
+            ],
+          },
+          {
+            type: 'run:completed',
+            outputs: {},
+            totalTokensUsed: tokensUsed,
+            totalCostMicrocents: 0,
+            durationMs: 10,
+          },
+        ],
+      });
+      client.sqlite.prepare('UPDATE runs SET project_root = ? WHERE id = ?').run(ROOT, runId);
+      const r = rig();
+      const history = r.context().history;
+      const step = r.press('', ENTER);
+      if (!history || step.kind !== 'open-detail') throw new Error('expected run detail');
+      r.state = withHistoryLoad(step.state, runId, await history.loadDetail(runId));
+      r.moveTo('build');
+      r.press('', ENTER);
+      const node = r.node();
+      if (!node) throw new Error('expected node details');
+      for (const plain of [true, false]) {
+        const lines = withGlyphForm(plain, () => nodeBody(node, usableColumns(80), 100));
+        const row = lines.find((line) => line.text.includes('run_command'))?.text;
+        expect(row).toContain(offlineExit ? 'failed (exit 7)' : 'completed (exit 0)');
+        expect(row).toContain('removed');
+        if (plain) expect(row).not.toContain('·');
+      }
+    },
+  );
+
   it.each([
     { kind: 'missing', count: 'Usage unavailable', settled: false, late: false },
     { kind: 'missing-open', count: 'Usage unavailable', settled: false, late: false },

@@ -413,13 +413,13 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
 
     case 'agent:tool_result': {
       if (event.offlineExit !== undefined) {
-        const line =
-          glyph(event.offlineExit === 0 ? 'completed' : 'failed') +
-          ' Offline exit ' +
-          String(event.offlineExit) +
-          ' · ' +
-          clip(event.nodeId) +
-          ' · private loopback only · removed';
+        const role = event.offlineExit === 0 ? 'completed' : 'failed';
+        const separator = plainFormInForce() ? ' - ' : ' · ';
+        const line = [
+          `${glyph(role)} ${wordOf(role)} (exit ${String(event.offlineExit)})`,
+          'offline, private loopback only, removed',
+          clip(budgetIdentifier(event.nodeId), 40),
+        ].join(separator);
         return { ...base, toolLines: pushBounded(base.toolLines, line, MAX_TOOL_LINES) };
       }
       const role = event.success ? 'completed' : 'failed';

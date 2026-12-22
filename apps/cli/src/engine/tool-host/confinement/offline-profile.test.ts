@@ -165,6 +165,22 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
     await expect(settings().spawn('pnpm', ['test'], {}, {})).rejects.toThrow();
     expect(execute).not.toHaveBeenCalled();
   });
+  it.each([0, 7])(
+    'reports exit %i through the workflow process only after confirmed removal',
+    async (exit) => {
+      await grant();
+      const onOfflineExit = vi.fn();
+      execute
+        .mockResolvedValueOnce({ ...success, exit })
+        .mockRejectedValueOnce(new OfflineUncertain('unconfirmed', exit));
+      const host = settings();
+      const run = () => host.spawnIsolated?.('pnpm', ['test'], {}, { onOfflineExit });
+      await expect(run()).resolves.toMatchObject({ exitCode: exit });
+      expect(onOfflineExit).toHaveBeenCalledWith(exit);
+      await expect(run()).rejects.toMatchObject({ code: 'unverified' });
+      expect(onOfflineExit).toHaveBeenCalledOnce();
+    },
+  );
   it('keeps a failing exit separate from cleanup uncertainty and stops further starts', async () => {
     await grant();
     execute

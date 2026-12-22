@@ -247,7 +247,10 @@ function toolLines(model: NodeDetailModel): readonly NodeLine[] {
     heading,
     { kind: 'text', left: `${INDENT}${trace.text}` },
     ...trace.entries.map(
-      (entry): NodeLine => ({ kind: 'row', left: `${INDENT}${entry.toolId}`, right: entry.text }),
+      (entry): NodeLine =>
+        entry.offlineExit === undefined
+          ? { kind: 'row', left: `${INDENT}${entry.toolId}`, right: entry.text }
+          : { kind: 'row', left: `${INDENT}${entry.toolId}  ${entry.text}` },
     ),
     ...rest,
   ];

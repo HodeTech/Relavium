@@ -365,6 +365,24 @@ describe('ToolRegistry — guardrails run on the EFFECTIVE args (no tool-node by
 });
 
 describe('workflow isolation never broadens an allowlist', () => {
+  it('replays the saved command result without repeating the live observation', async () => {
+    const spawn = vi.fn<NonNullable<ToolHost['process']>['spawn']>(
+      (_command, _args, _env, opts) => {
+        opts.onOfflineExit?.(7);
+        return Promise.resolve({ exitCode: 7, stdout: 'private', stderr: '', durationMs: 1 });
+      },
+    );
+    const host = registry({ process: { spawn, spawnIsolated: spawn } });
+    const command = call('run_command', { command: 'pnpm', args: ['test'] });
+    const context = ctx({ toolPolicy: { allowedCommands: ['pnpm test'], requireIsolation: true } });
+    const first = await host.dispatch(command, context);
+    expect(first.events.result.offlineExit).toBe(7);
+    const replay = await host.dispatch(command, context);
+    expect(replay.replayed).toBe(true);
+    expect(replay.output).toEqual(first.output);
+    expect(replay.events.result).not.toHaveProperty('offlineExit');
+    expect(spawn).toHaveBeenCalledOnce();
+  });
   it('keeps concurrent sibling authority separate', async () => {
     const spawn = vi.fn(async () =>
       Promise.resolve({ exitCode: 0, stdout: 'ordinary', stderr: '', durationMs: 1 }),
