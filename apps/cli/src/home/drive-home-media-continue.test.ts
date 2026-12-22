@@ -153,7 +153,7 @@ async function mountHome(proof: 'bound' | 'absent' | 'wrong' | 'fault' | 'legacy
     json: false,
     color: false,
     cwd: root,
-    configPath: join(tmpdir(), 'no-such-relavium-config.toml'),
+    configPath: join(operatorHome, 'config.toml'),
     verbosity: 'normal',
   };
   let captured: RootAppProps | undefined;

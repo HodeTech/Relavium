@@ -324,7 +324,10 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     get cwd() {
       return cwd;
     },
-    configPath: join(tmpdir(), 'no-such-relavium-config.toml'), // absent ⇒ defaults (loadConfigFile tolerates ENOENT)
+    // Starting chat can persist the mode hint. Each test must start with its own absent config.
+    get configPath() {
+      return join(testHomeDir, 'config.toml');
+    },
     verbosity: 'normal',
   };
 
@@ -2060,7 +2063,11 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     });
     // Nothing remembered and nothing approved: the popup says so, and writes nothing into the Home's notice or the transcript.
     const { content: permissionContent, back } = await permissionReport(props, 'commands');
-    expect(permissionContent.lines).toContain('Confinement · unavailable');
+    // ADR-0266: a fresh session uses Standard. Whether a profile needs a warning depends on the host.
+    expect(permissionContent.lines).toContain('Command isolation');
+    const report = permissionContent.lines.join(' ');
+    expect(report).toContain('Standard ·');
+    expect(report).toContain('Local commands follow normal permissions.');
     expect(permissionContent.lines).toContain('Nothing is approved for this session.');
     await back();
     expect(props.controller.getSnapshot().notice).toBeUndefined();
@@ -4252,6 +4259,9 @@ workflow:
 
   it('in-Home /models reseat: the REAL reseatChat resumes the session under the switched model, carrying the transcript (ADR-0059)', async () => {
     const invocation = createCliInvocation({ exit: vi.fn(), setExitCode: vi.fn() });
+    // The transcript below belongs to a returning user. Do not rely on another chat consuming the first-run hints.
+    const configPath = join(testHomeDir, 'config.toml');
+    writeFileSync(configPath, '[preferences]\ndefault_mode_hint_shown = true\n');
     mkdirSync(join(cwd, '.relavium'), { recursive: true });
     writeFileSync(join(cwd, '.relavium', 'project.toml'), '[defaults]\nmax_tokens_estimate = 17\n');
     const freshEstimates: (number | undefined)[] = [];
@@ -4264,6 +4274,7 @@ workflow:
     let captured: RootAppProps | undefined;
     const { deps } = makeDeps((p) => (captured = p), {
       invocation,
+      global: { ...global, configPath },
       now: () => ++at,
       openSessionStore,
       providers: scriptedResolver([textTurn('sonnet reply'), textTurn('opus reply')]),

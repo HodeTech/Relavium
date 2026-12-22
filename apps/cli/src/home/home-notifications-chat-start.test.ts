@@ -82,7 +82,7 @@ async function mountHome() {
       json: false,
       color: false,
       cwd: root,
-      configPath: join(tmpdir(), 'no-such-relavium-config.toml'),
+      configPath: join(operatorHome, 'config.toml'),
       verbosity: 'normal',
     },
     providers: scriptedResolver([textTurn('hello')]),

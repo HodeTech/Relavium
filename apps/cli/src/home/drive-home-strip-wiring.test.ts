@@ -106,7 +106,7 @@ async function mountHome(seed?: () => Promise<void>, cwd: string = root) {
     json: false,
     color: false,
     cwd,
-    configPath: join(tmpdir(), 'no-such-relavium-config.toml'),
+    configPath: join(operatorHome, 'config.toml'),
     verbosity: 'normal',
   };
   let captured: RootAppProps | undefined;

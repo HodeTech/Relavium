@@ -278,12 +278,38 @@ describe('the lists (the sheet’s content, in a popup)', () => {
     expect(permissionsControls(FULL)).toEqual([WITHDRAW_CONTROL]);
   });
 
+  // Read across line wraps at the popup's width.
+  function wordsOf(state: ConfinementState): string {
+    const content = permissionsContent(EMPTY, 'auto', undefined, state);
+    if (content.kind !== 'report') throw new Error('Expected the permissions report.');
+    return content.lines.join(' ');
+  }
+
+  it('keeps an unselected Node profile optional in Standard and reports required or failed protection (ADR-0266)', () => {
+    const missing = {
+      kind: 'unavailable',
+      reason: 'bubblewrap-missing',
+      commandIsolation: 'standard',
+    } as const;
+    const optional = wordsOf(missing);
+    expect(optional).toContain('Command isolation Standard · Optional Node tests off.');
+    expect(optional).not.toContain('Confinement · unavailable');
+    expect(optional).not.toContain('/doctor');
+
+    const required = wordsOf({ ...missing, currentProjectRequired: true });
+    expect(required).toContain('Eligible Auto commands stop.');
+    for (const warning of [
+      required,
+      wordsOf({ ...missing, nodeRequested: true }),
+      wordsOf({ ...missing, reason: 'workspace-protection' }),
+    ]) {
+      expect(warning).toContain('Standard · Direct Node tests not ready.');
+      expect(warning).toContain('Confinement · unavailable');
+      expect(warning).toContain('/doctor has the details.');
+    }
+  });
+
   it('says what is true of confinement in each state, and never that auto asks about commands: only verify commands are confined, and nothing is asked about it', () => {
-    // a report's lines wrap at the popup's width: read them as one text
-    const wordsOf = (state: ConfinementState): string => {
-      const content = permissionsContent(EMPTY, 'auto', undefined, state);
-      return content.kind === 'report' ? content.lines.join(' ') : '';
-    };
     const active = wordsOf({ kind: 'active', mechanism: 'seatbelt', version: '24H232' });
     expect(active).toContain('Confinement · on · macOS Seatbelt');
     expect(active).toContain(
