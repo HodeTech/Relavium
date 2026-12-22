@@ -5,7 +5,10 @@ entry points directly. Keep these workers independent of provider and model
 schemas. The normal and causal loaders resolve both entries to current source.
 The packaging smoke checks that built media bindings share their identity
 with the root exports. Startup measurements use the same 23 cases and all
-46 child processes. The phase and case deadlines remain unchanged.
+46 child processes. The phase process gets 150 seconds. On hosted
+run 51001707762 a successful phase took about 82 seconds before the next
+phase failed to report near the former 90-second limit. Individual cases
+and hooks still get at most 15 seconds.
 
 The post-publication recovery correction appends two controls to the earlier 99:
 `media-temp-cleanup-winner` and `media-temp-cleanup-absence`. Both require the

@@ -3,8 +3,10 @@
 The 20 December 2026 acceptance run on `fb1663642` covered 83 cases. Its
 59 passes, eight failures, 11 partial results and five blocked cases describe
 that revision. The follow-up on 20–21 December covered the reported paths
-on `development` through `389646b07`. The original evidence remains in
-`docs/roadmap/cli-uat/findings.md`, `report.md` and `run-log.md`.
+on `development` through `389646b07`. See the original
+[findings](../../../analysis/UAT/cli-uat-2026-12-20/findings.md),
+[report](../../../analysis/UAT/cli-uat-2026-12-20/report.md) and
+[run log](../../../analysis/UAT/cli-uat-2026-12-20/run-log.md).
 
 **Release remains on hold.** These changes fix the reported paths within
 the existing [command contracts](../../../reference/cli/commands.md).

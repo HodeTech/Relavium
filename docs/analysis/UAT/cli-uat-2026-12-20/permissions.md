@@ -1,6 +1,6 @@
 # Command and device permission trials
 
-**2026-12-20 · `fb1663642` · macOS arm64 · Node 22.23.1 · tmux 3.7b, 122×34.** Supplemental evidence for [I13](cases.md#i--connections-and-effective-access) and [C08](conversation.md). [Command permissions](../../reference/cli/command-permissions.md#permissions-overview) and [local program approvals](../../reference/cli/mcp-management.md#local-program-approvals) define separate controls.
+**2026-12-20 · `fb1663642` · macOS arm64 · Node 22.23.1 · tmux 3.7b, 122×34.** Supplemental evidence for [I13](cases.md#i--connections-and-effective-access) and [C08](conversation.md). [Command permissions](../../../reference/cli/command-permissions.md#permissions-overview) and [local program approvals](../../../reference/cli/mcp-management.md#local-program-approvals) define separate controls.
 
 | Trial | Status | Direct observations |
 |---|---|---|
@@ -33,13 +33,13 @@ The runner invoked the absolute built `apps/cli/dist/index.js` from isolated pro
 
 In a non-Git project, **Commands and tools** showed unavailable confinement and named the need for a checkout root with its own Git directory. `/doctor` also showed unavailable. Home's permissions overview initially displayed Unverified. **Auto and command isolation** showed both Node tests and current project confinement unavailable. Enter on the Node row explained the same requirement. The Reviewer was Off.
 
-Use disposable operator preferences with `auto_risks_accepted = 6` and `default_mode = "auto"`. Check that a separate chat opens in Auto. Review the risks through [Auto & safeguards](../../reference/cli/settings.md#auto--safeguards). Canceling withdrawal left acceptance intact. In the confirmed run, `d` then unlocked Ctrl+Y removed acceptance, retained the startup preference and reported withdrawal. The open chat switched to Ask on its next turn and required a decision. A restart explained the fallback to Ask.
+Use disposable operator preferences with `auto_risks_accepted = 6` and `default_mode = "auto"`. Check that a separate chat opens in Auto. Review the risks through [Auto & safeguards](../../../reference/cli/settings.md#auto--safeguards). Canceling withdrawal left acceptance intact. In the confirmed run, `d` then unlocked Ctrl+Y removed acceptance, retained the startup preference and reported withdrawal. The open chat switched to Ask on its next turn and required a decision. A restart explained the fallback to Ask.
 
 Repeat on a fresh profile. Submit the turn while in Auto. Hold the scripted provider response until the separate Home process has confirmed withdrawal. Release the response with the same command proposal. The chat switched to Ask **during that turn**, before the command could run. Both withdrawal runs ended with Ctrl+N. Each recorded one C2 process rejection in Ask.
 
 ### Earlier-release cleanup
 
-The [legacy commands](../../reference/cli/command-permissions.md#legacy-grant-cleanup) are for cleanup. The [repository fixture](../../../apps/cli/src/permissions/command-grants.test-support.ts) and a synthetic in-memory keyring supplied three earlier-format records. No current grant was created through this fixture.
+The [legacy commands](../../../reference/cli/command-permissions.md#legacy-grant-cleanup) are for cleanup. The [repository fixture](../../../../apps/cli/src/permissions/command-grants.test-support.ts) and a synthetic in-memory keyring supplied three earlier-format records. No current grant was created through this fixture.
 
 - `permissions list --json` showed two records in A, one for echo and one for git. B had a separate echo record. Human output explained that the entries no longer grant execution. The matching echo request in A still showed a card, which was denied.
 - `permissions revoke 1 --json` removed only A's echo. A retained git, B retained its original echo ID. `permissions revoke --all --json` reported removal. The disposable grant file disappeared and both project lists became empty. The keyring was simulated, so this trial establishes no result for native key deletion.

@@ -73,6 +73,37 @@ async function killAndJoin(child) {
   await ended;
 }
 
+// The compiled private writer must reject a validly framed recording request
+// before the open handshake, including on hosts without the native adapter.
+async function verifyUnopenedWriter(entry, home) {
+  const channel = randomBytes(16).toString('hex');
+  const child = fork(entry, [route], {
+    cwd: home,
+    execArgv: [],
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    env: { RELAVIUM_DIAGNOSTIC_PARENT: String(process.pid), RELAVIUM_DIAGNOSTIC_CHANNEL: channel },
+  });
+  let noise = false;
+  const observed = () => {
+    noise = true;
+  };
+  child.on('message', observed);
+  child.stdout.on('data', observed);
+  child.stderr.on('data', observed);
+  try {
+    const ended = exitWithin(child, 10000);
+    child.send(
+      JSON.stringify({ version: 1, channel, sequence: 1, payload: { kind: 'state' } }),
+      () => {},
+    );
+    assert.deepEqual(await ended, [2, null]);
+    assert.equal(noise, false);
+    assert.ok(!existsSync(join(home, '.relavium', 'diagnose-control')));
+  } finally {
+    await killAndJoin(child);
+  }
+}
+
 async function verifyTitleGuard(entry, home) {
   for (const [channel, code] of [
     ['-'.repeat(36), 2],
@@ -128,6 +159,7 @@ export async function verifyDiagnostics(entry) {
   }
   try {
     await verifyTitleGuard(entry, home);
+    await verifyUnopenedWriter(entry, home);
     support = writer(home, entry);
     const invalid = await cli([route]);
     assert.equal(invalid.code, 2);
@@ -136,13 +168,6 @@ export async function verifyDiagnostics(entry) {
     const args = ['--json', 'run', canary + '.yaml'];
     const before = await cli(args);
     assert.equal(before.code, 2);
-    if (process.platform !== 'darwin' || process.arch !== 'arm64') {
-      const unavailable = await support.request({ kind: 'open', home }, 'failed');
-      assert.equal(unavailable.reason, 'unsupported');
-      assert.deepEqual(await cli(args), before);
-      assert.ok(!existsSync(join(home, '.relavium', 'diagnose-control')));
-      return;
-    }
     const refusal = JSON.parse(before.stderr);
     assert.ok(
       refusal.code === 'invalid_invocation' &&
@@ -150,6 +175,13 @@ export async function verifyDiagnostics(entry) {
         refusal.message.includes('not found'),
       'the command must reach workflow lookup',
     );
+    if (process.platform !== 'darwin' || process.arch !== 'arm64') {
+      const unavailable = await support.request({ kind: 'open', home }, 'failed');
+      assert.equal(unavailable.reason, 'unsupported');
+      assert.deepEqual(await cli(args), before);
+      assert.ok(!existsSync(join(home, '.relavium', 'diagnose-control')));
+      return;
+    }
     await support.request({ kind: 'open', home }, 'ready');
     const { state } = await support.request({ kind: 'state' }, 'view');
     assert.equal(state.active, null);

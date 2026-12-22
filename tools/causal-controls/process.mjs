@@ -3,6 +3,14 @@ import { setTimeout, clearTimeout } from 'node:timers';
 
 export const maxProcessOutputUnits = 8 * 1024 * 1024;
 
+// The temporary-claim cohort opens 46 real Node workers per phase.
+// Keep the separate 15s per-case/hook ceilings and the ordinary runner limit.
+export function phaseDeadlineMs(control) {
+  return control.nativeChild?.program === 'packages/db/src/fixtures/media-temporary-worker.ts'
+    ? 150_000
+    : 90_000;
+}
+
 /** Join the runner's close after bounded output/time enforcement and kill its owned POSIX worker group. */
 export function spawnJoined(command, args, options, timeoutMs = 90000) {
   return new Promise((resolve) => {

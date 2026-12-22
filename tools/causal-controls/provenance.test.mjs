@@ -385,7 +385,7 @@ test('secrets workload corrections retain independent complete-count and reader-
     ].map((id) => [id, ['packages/core/src/tools/bounding.test.ts'], 234]),
     ['url-nested-ambiguity', ['packages/core/src/tools/url-credentials.test.ts'], 45],
     ['url-journal-ambiguity', ['packages/core/src/tools/url-credentials.test.ts'], 45],
-    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 159],
+    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 161],
     ...[
       'diagnostic-joined-before-masking',
       'diagnostic-joined-original-boundary',

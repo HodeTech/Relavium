@@ -14,7 +14,7 @@
 
 **Controlled comparison.** In the same unmodified bundle a test-only preloader initialized the existing native permission adapter before selection. Cold, initialized, cold runs gave **2, 0, 2 for each scope**. The initialized path saved the choice. A subsequent `chat -p reply` reached the right model once. Both paths still refused a disabled provider. Independent terminal approval and a separate binding-policy fixture reproduced the problem. In an isolated Linux arm64 GNU container on Node 22.23.2 the same command returned 0 twice in each scope without preloading. Explicit chat and default chat each made one request, then a disabled provider correctly returned 2.
 
-[Selection](../../../apps/cli/src/commands/model-preferences.ts#L164) reaches [route selection](../../../apps/cli/src/commands/chat-entry-model.ts#L137) and the [registry check](../../../apps/cli/src/providers/approval-registry.ts#L31). On macOS the [native accessor](../../../apps/cli/src/engine/tool-host/fs-native-metadata.ts#L164) requires preparation. Check initialization ordering as in [route pricing](../../../apps/cli/src/commands/models-route-pricing.ts#L125). Retest in new processes without preloading, for both scopes, a changed route, withdrawn consent, disabled provider and unavailable adapter. Keep all permission checks intact.
+[Selection](../../../../apps/cli/src/commands/model-preferences.ts#L164) reaches [route selection](../../../../apps/cli/src/commands/chat-entry-model.ts#L137) and the [registry check](../../../../apps/cli/src/providers/approval-registry.ts#L31). On macOS the [native accessor](../../../../apps/cli/src/engine/tool-host/fs-native-metadata.ts#L164) requires preparation. Check initialization ordering as in [route pricing](../../../../apps/cli/src/commands/models-route-pricing.ts#L125). Retest in new processes without preloading, for both scopes, a changed route, withdrawn consent, disabled provider and unavailable adapter. Keep all permission checks intact.
 
 ## F02 · A repeated approval reports a stopped run while work continues
 
@@ -22,20 +22,20 @@
 
 1. Pause a workflow before a synthetic slow agent. Approve the exact gate in process A. Hold its single streaming request open for six seconds.
 2. While that request is active, repeat the same `gate <run> --gate <gate> --approve --json` in process B. Repeat separately for a budget checkpoint with the same gate and amount.
-3. The [human](../../reference/cli/commands.md#relavium-gate) and [budget](../../reference/cli/commands.md#relavium-budget-resume) contracts call for a resolved decision to return 0 without work. Process B returned 2 with invalid_invocation and warned about a charge before the run stopped. A fresh status query showed running and zero pending gates.
+3. The [human](../../../reference/cli/commands.md#relavium-gate) and [budget](../../../reference/cli/commands.md#relavium-budget-resume) contracts call for a resolved decision to return 0 without work. Process B returned 2 with invalid_invocation and warned about a charge before the run stopped. A fresh status query showed running and zero pending gates.
 4. The owner finished with exit 0 and one receiver request. After settlement the same repeat returned 0. Both families reproduced twice. A separate 8.5-second human-gate trial confirmed the mismatch and verified follow output.
 
-Compare [resume ordering](../../../apps/cli/src/run-core/resume-run.ts#L576) with [the warning](../../../apps/cli/src/providers/route-spend-replay.ts#L107). Distinguish confirmed duplicate decisions from an unresolved send. Retest each family during and after live dispatch, with stale, unknown and next pending IDs and uncertain receipts. Require correct classification and zero repeated effects.
+Compare [resume ordering](../../../../apps/cli/src/run-core/resume-run.ts#L576) with [the warning](../../../../apps/cli/src/providers/route-spend-replay.ts#L107). Distinguish confirmed duplicate decisions from an unresolved send. Retest each family during and after live dispatch, with stale, unknown and next pending IDs and uncertain receipts. Require correct classification and zero repeated effects.
 
 ## F03 · Incomplete sample inputs yield a successful but meaningless result
 
-**Low · W04 · Examples.** Run `relavium run ./hello.relavium.yaml --json` using the [download](../../../site/hello.relavium.yaml#L5). Both fields are optional. With neither supplied, exit 0 reports `Hello, undefined!` and count null. Supplying only one fixes just its own field. A separate profile reproduced all three cases. Ada and 3 return the documented greeting and 6. A copy with both fields required refuses omission with exit 2.
+**Low · W04 · Examples.** Run `relavium run ./hello.relavium.yaml --json` using the [download](../../../../site/hello.relavium.yaml#L5). Both fields are optional. With neither supplied, exit 0 reports `Hello, undefined!` and count null. Supplying only one fixes just its own field. A separate profile reproduced all three cases. Ada and 3 return the documented greeting and 6. A copy with both fields required refuses omission with exit 2.
 
 The engine honors the declaration. Align the example's required flags or defaults across the download, embedded sample, README and both manuals. Recheck missing, blank, zero and normal input, plus the site smoke. Home's form already checks its own values.
 
 ## F04 · Import conflict says “a agent”
 
-**Low · W13 · CLI authoring.** Import a workflow whose ID already belongs to an agent. Even with --force the CLI correctly refuses the cross-kind conflict and preserves the original. The [conflict message](../../../apps/cli/src/authoring/authoring.ts#L500) has the wrong article. Test both directions with and without force after correcting the wording.
+**Low · W13 · CLI authoring.** Import a workflow whose ID already belongs to an agent. Even with --force the CLI correctly refuses the cross-kind conflict and preserves the original. The [conflict message](../../../../apps/cli/src/authoring/authoring.ts#L500) has the wrong article. Test both directions with and without force after correcting the wording.
 
 ## F05 · Revisiting a paused decision repeats the accessibility announcement
 
@@ -45,15 +45,15 @@ The engine honors the declaration. Align the example's required flags or default
 
 **Blocker · R02 · CLI export and verification tooling.** A required engineering gate fails on the unmodified revision. All three corresponding shards subsequently stopped at preflight. The check cannot establish its expected test coverage for the two export paths. This observation alone establishes no incorrect data release.
 
-1. In a clean checkout with frozen dependencies run `pnpm test:acceptance-tools`. Of 1,240 tests, 1,239 passed. The preflight at [provenance.test.mjs](../../../tools/causal-controls/provenance.test.mjs#L273) failed.
+1. In a clean checkout with frozen dependencies run `pnpm test:acceptance-tools`. Of 1,240 tests, 1,239 passed. The preflight at [provenance.test.mjs](../../../../tools/causal-controls/provenance.test.mjs#L273) failed.
 2. Run `node --test --test-name-pattern 'every declared filesystem and secrets anchor' tools/causal-controls/provenance.test.mjs`. The isolated run again failed on export-command-review-notice, export-live-review-notice and export-live-interactive-notice-routing.
-3. The [three controls](../../../tools/secrets-controls/mutations.mjs#L844) still select older single-form output statements. [Command export](../../../apps/cli/src/commands/chat-export.ts#L80) and [live export](../../../apps/cli/src/commands/chat.ts#L3912) now distinguish plain, JSON and interactive output. The user-facing export flow itself succeeded in C03.
+3. The [three controls](../../../../tools/secrets-controls/mutations.mjs#L844) still select older single-form output statements. [Command export](../../../../apps/cli/src/commands/chat-export.ts#L80) and [live export](../../../../apps/cli/src/commands/chat.ts#L3912) now distinguish plain, JSON and interactive output. The user-facing export flow itself succeeded in C03.
 
 Review the tests against the intended format-specific notices. Require exact selection on current sources, green preflight, all existing export behaviour checks and all three check:secrets-mutations shards on the same revision. Do not weaken the comparison or omit a control.
 
 ## F07 · A successful chat turn can consume tokens with no visible answer
 
-**Medium · C23 · Chat and terminal interaction.** A successful text request with an empty reply, no tool calls and known usage silently returns to the prompt. A user can repeat a metered request without knowing why nothing appeared. This is a usability gap against the UAT expectation. The [current reducer](../../../apps/cli/src/render/tui/session-view-model.ts#L968) and [its test](../../../apps/cli/src/render/tui/session-view-model.test.ts#L678) intentionally count the turn and omit an empty successful transcript entry.
+**Medium · C23 · Chat and terminal interaction.** A successful text request with an empty reply, no tool calls and known usage silently returns to the prompt. A user can repeat a metered request without knowing why nothing appeared. This is a usability gap against the UAT expectation. The [current reducer](../../../../apps/cli/src/render/tui/session-view-model.ts#L968) and [its test](../../../../apps/cli/src/render/tui/session-view-model.test.ts#L678) intentionally count the turn and omit an empty successful transcript entry.
 
 - [Local server reproduction](conversation.md#live-completion-without-a-visible-answer) covered standalone and hosted chat with 90 reported tokens.
 - A separate built-in OpenAI adapter with simulated streaming transport reproduced it in Home at 110×32. The same empty success from `chat -p test` returned 0 with a notice that there was no reply text. Home showed one turn and ten tokens with no answer or explanation. A second request with text appeared and the totals became two turns and twenty tokens. Three user submissions made exactly three requests, including the one-shot. No automatic retry occurred.
@@ -68,7 +68,7 @@ Give live users a clear outcome for this case. Retest with a genuine empty succe
 
 **Medium · C16 · Conversational authoring.** From a connected chat open /author, select Validate YAML for review, choose Workflow and enter a single opening brace. Instead of identifying invalid YAML or a missing definition field, the CLI reports an unexpected failure and warns about repeating paid operations.
 
-The [standalone trials](authoring.md) covered malformed input and valid controls. A second implementation of the trial on Home at 116×38 with a simulated OpenAI model saw the same warning. Its receiver count stayed at one, the earlier chat turn. No validation request was sent. Compare [paste validation](../../../apps/cli/src/authoring/flow.ts) and the [general failure message](../../../apps/cli/src/process/cli-error.ts#L49). Retest malformed syntax, missing nodes, wrong kind, allowed lengths, a valid definition and a genuinely unavailable dependency. Show a local correction, preserve work and never echo private input.
+The [standalone trials](authoring.md) covered malformed input and valid controls. A second implementation of the trial on Home at 116×38 with a simulated OpenAI model saw the same warning. Its receiver count stayed at one, the earlier chat turn. No validation request was sent. Compare [paste validation](../../../../apps/cli/src/authoring/flow.ts) and the [general failure message](../../../../apps/cli/src/process/cli-error.ts#L49). Retest malformed syntax, missing nodes, wrong kind, allowed lengths, a valid definition and a genuinely unavailable dependency. Show a local correction, preserve work and never echo private input.
 
 ## F10 · Standalone chat exits with code 13 after draft generation
 

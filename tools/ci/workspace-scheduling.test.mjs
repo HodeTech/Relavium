@@ -20,6 +20,19 @@ const packageJson = JSON.parse(readFileSync(new URL('package.json', root), 'utf8
 const command = packageJson.scripts['ci:workspaces'];
 const workspaceTimeoutMinutes = 75;
 
+test('only CLI static checks receive the larger heap, including on the Node floor', () => {
+  const { scripts } = JSON.parse(readFileSync(new URL('apps/cli/package.json', root), 'utf8'));
+  assert.equal(
+    scripts.lint,
+    'node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js src',
+  );
+  assert.equal(
+    scripts.typecheck,
+    'node --max-old-space-size=4096 node_modules/typescript/bin/tsc -p tsconfig.json --noEmit && tsc -p tsconfig.config.json --noEmit',
+  );
+  assert.doesNotMatch(scripts.test, /max-old-space-size/);
+});
+
 test('actual enforced coverage entry runs the package cases in one file worker and propagates failure', () => {
   const directory = mkdtempSync(join(tmpdir(), 'relavium-coverage-scheduling-'));
   try {
@@ -75,12 +88,13 @@ test('CI runs once per commit: push on main and development plus a manual dispat
   );
 });
 
-for (const [lintCode, testCode, expectedCode, calls] of [
-  [0, 0, 0, ['lint typecheck', 'test --concurrency=1']],
-  [31, 0, 31, ['lint typecheck']],
-  [0, 42, 42, ['lint typecheck', 'test --concurrency=1']],
+for (const [lintCode, typeCode, testCode, expectedCode, calls] of [
+  [0, 0, 0, 0, ['lint', 'typecheck', 'test --concurrency=1']],
+  [31, 0, 0, 31, ['lint']],
+  [0, 32, 0, 32, ['lint', 'typecheck']],
+  [0, 0, 42, 42, ['lint', 'typecheck', 'test --concurrency=1']],
 ]) {
-  test(`actual workspace command preserves order and failure: lint=${lintCode}, test=${testCode}`, () => {
+  test(`actual workspace command preserves order and failure: lint=${lintCode}, types=${typeCode}, test=${testCode}`, () => {
     const directory = mkdtempSync(join(tmpdir(), 'relavium-workspace-scheduling-'));
     try {
       const script = join(directory, 'turbo.cjs');
@@ -93,6 +107,7 @@ const args=process.argv.slice(2);
 if(args.shift()!=='run')process.exit(90);
 appendFileSync(process.env.SCHEDULING_CALLS,JSON.stringify(args.join(' '))+'\\n');
 if(args[0]==='lint')process.exit(${lintCode});
+if(args[0]==='typecheck')process.exit(${typeCode});
 if(args[0]==='test')process.exit(${testCode});
 process.exit(91);
 `,
@@ -133,7 +148,7 @@ test('required and local CI share all workspace tasks and uncached per-invocatio
     readFileSync(new URL('turbo.json', root), 'utf8'),
   );
   assert.equal(turbo.error, undefined);
-  assert.equal(command, 'turbo run lint typecheck && turbo run test --concurrency=1');
+  assert.equal(command, 'turbo run lint && turbo run typecheck && turbo run test --concurrency=1');
   assert.ok(packageJson.scripts.ci.split(' && ').includes('pnpm ci:workspaces'));
   const workflow = parse(readFileSync(new URL('.github/workflows/ci.yml', root), 'utf8'));
   // The workspace job: the required `ci` context only aggregates it (pinned below with the guards).

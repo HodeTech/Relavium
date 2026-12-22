@@ -4,7 +4,7 @@
 
 ## Shell
 
-On development `fb1663642` every [registered path](inventory.md#shell-paths) was invoked with --help in a new process using a temporary home. All 75 usages matched their invoked paths, including chat-list, chat-resume and chat-export. All exited 0 on stdout with zero stderr. Root help and the per-path output included 85 distinct long option spellings out of 87 long source entries. Both staged pricing flags were individually refused with exit 2, as the [current reference](../../reference/cli/commands.md#relavium-models) specifies. Their current equivalents accepted and cleared a synthetic price. R01 covers reachability. The individual W, C and I cases cover effects, conflict and missing value tests at the declared boundaries.
+On development `fb1663642` every [registered path](inventory.md#shell-paths) was invoked with --help in a new process using a temporary home. All 75 usages matched their invoked paths, including chat-list, chat-resume and chat-export. All exited 0 on stdout with zero stderr. Root help and the per-path output included 85 distinct long option spellings out of 87 long source entries. Both staged pricing flags were individually refused with exit 2, as the [current reference](../../../reference/cli/commands.md#relavium-models) specifies. Their current equivalents accepted and cleared a synthetic price. R01 covers reachability. The individual W, C and I cases cover effects, conflict and missing value tests at the declared boundaries.
 
 ## Terminal commands
 

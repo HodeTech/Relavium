@@ -1,6 +1,6 @@
 # Local recording acceptance evidence
 
-**2026-12-20 · `fb1663642` · macOS arm64 · Node 22.23.1 · tmux 3.7b, 122×36.** This supplements [T15](terminal.md) for [I12](cases.md#i--connections-and-effective-access) and the [Q18–19 journeys](../phases/mvp-12/verification.md#repeatable-integration-journeys). The [local recording reference](../../reference/cli/diagnose-mode.md) defines the expected behaviour.
+**2026-12-20 · `fb1663642` · macOS arm64 · Node 22.23.1 · tmux 3.7b, 122×36.** This supplements [T15](terminal.md) for [I12](cases.md#i--connections-and-effective-access) and the [Q18–19 journeys](../../../roadmap/phases/mvp-12/verification.md#repeatable-integration-journeys). The [local recording reference](../../../reference/cli/diagnose-mode.md) defines the expected behaviour.
 
 | Trial | Status | Layer and result | Limits |
 |---|---|---|---|
@@ -40,7 +40,7 @@ All 21 comparisons against the seven controls matched byte for byte and exit for
 
 ### Integrity measurements
 
-Before deliberate removal or truncation, four managed folders had mode 0700. All 141 retained JSONL parts and the report had mode 0600. The 141 parts totaled 4,171,695 bytes. The built [canonical parser](../../../packages/shared/src/diagnostic-incident.ts) accepted all 32,253 rows, comprising 136 invocation refusals and 32,117 runtime warnings. Every part ended with LF, no part had a backwards or repeated order and no staging files remained. The marker check on log and report names and contents found zero matches for the synthetic draft, workflow names, private warning text, URL, query, temporary parent or terminal escape character. No guarded socket or DNS attempt was observed. All four consent files returned to Off.
+Before deliberate removal or truncation, four managed folders had mode 0700. All 141 retained JSONL parts and the report had mode 0600. The 141 parts totaled 4,171,695 bytes. The built [canonical parser](../../../../packages/shared/src/diagnostic-incident.ts) accepted all 32,253 rows, comprising 136 invocation refusals and 32,117 runtime warnings. Every part ended with LF, no part had a backwards or repeated order and no staging files remained. The marker check on log and report names and contents found zero matches for the synthetic draft, workflow names, private warning text, URL, query, temporary parent or terminal escape character. No guarded socket or DNS attempt was observed. All four consent files returned to Off.
 
 ### Separate fatal and chat controls
 
@@ -50,4 +50,4 @@ With that home still recording, open an idle hosted chat through `/author` and E
 
 ## Remaining qualification
 
-This covers the built development target for I12. It does not close the full [Diagnose qualification checklist](../phases/mvp-12/diagnose-mode.md#acceptance-checklist). The trial used real count pressure and 2 MiB rotation. The 20 MiB data limit, report-count cap, actual volume exhaustion, active folder change, clock expiry, hard process loss, failed revocation, all producer families and transient bytes during writes were not independently exercised in this trial. Installed packages, other platforms, physical terminals, assistive technology, participant timing and independent support interpretation remain separate. A passing development run cannot establish production qualification.
+This covers the built development target for I12. It does not close the full [Diagnose qualification checklist](../../../roadmap/phases/mvp-12/diagnose-mode.md#acceptance-checklist). The trial used real count pressure and 2 MiB rotation. The 20 MiB data limit, report-count cap, actual volume exhaustion, active folder change, clock expiry, hard process loss, failed revocation, all producer families and transient bytes during writes were not independently exercised in this trial. Installed packages, other platforms, physical terminals, assistive technology, participant timing and independent support interpretation remain separate. A passing development run cannot establish production qualification.

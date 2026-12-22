@@ -1,10 +1,10 @@
 # CLI user acceptance cases
 
-[Plan and common variants](plan.md) · [Source inventory](inventory.md). Run each numbered row independently except where it explicitly continues a preceding fixture. A vertical sequence in one row is conjunctive. The MVP-A column links back to the [acceptance register](../phases/phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04). A dash denotes standing product behaviour.
+[Plan and common variants](plan.md) · [Source inventory](inventory.md). Run each numbered row independently except where it explicitly continues a preceding fixture. A vertical sequence in one row is conjunctive. The MVP-A column links back to the [acceptance register](../../../roadmap/phases/phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04). A dash denotes standing product behaviour.
 
 ## W · Workflow author and CI operator
 
-Use [workflow YAML](../../reference/contracts/workflow-yaml-spec.md), [node behaviour](../../reference/shared-core/node-types.md), [shell](../../reference/cli/commands.md) and [regression fixtures](../../reference/cli/regression-harness.md).
+Use [workflow YAML](../../../reference/contracts/workflow-yaml-spec.md), [node behaviour](../../../reference/shared-core/node-types.md), [shell](../../../reference/cli/commands.md) and [regression fixtures](../../../reference/cli/regression-harness.md).
 
 | ID | MVP-A | Setup and action | Required observation |
 |---|---|---|---|
@@ -29,7 +29,7 @@ Use [workflow YAML](../../reference/contracts/workflow-yaml-spec.md), [node beha
 
 ## T · Home and terminal operator
 
-Use [Home](../../reference/cli/home.md), [surface language](../../reference/cli/surface-language.md), [accessibility](../../reference/cli/accessibility.md), [settings](../../reference/cli/settings.md) and [chat](../../reference/cli/chat-session.md). Exercise with a real built PTY and use mounted cases for secondary evidence.
+Use [Home](../../../reference/cli/home.md), [surface language](../../../reference/cli/surface-language.md), [accessibility](../../../reference/cli/accessibility.md), [settings](../../../reference/cli/settings.md) and [chat](../../../reference/cli/chat-session.md). Exercise with a real built PTY and use mounted cases for secondary evidence.
 
 | ID | MVP-A | Setup and action | Required observation |
 |---|---|---|---|
@@ -52,7 +52,7 @@ Use [Home](../../reference/cli/home.md), [surface language](../../reference/cli/
 
 ## C · Conversation, tools and teams
 
-Use [session](../../reference/contracts/agent-session-spec.md), [command policy](../../reference/cli/command-permissions.md), [delegation](../../reference/contracts/delegation-io.md), [authoring](../phases/mvp-6.md) and [MVP-12](../phases/mvp-12/verification.md). Use synthetic, counted requests and a local scripted adapter only. Run linked steps in the same project and session.
+Use [session](../../../reference/contracts/agent-session-spec.md), [command policy](../../../reference/cli/command-permissions.md), [delegation](../../../reference/contracts/delegation-io.md), [authoring](../../../roadmap/phases/mvp-6.md) and [MVP-12](../../../roadmap/phases/mvp-12/verification.md). Use synthetic, counted requests and a local scripted adapter only. Run linked steps in the same project and session.
 
 | ID | MVP-A | Setup and action | Required observation |
 |---|---|---|---|
@@ -78,11 +78,11 @@ Use [session](../../reference/contracts/agent-session-spec.md), [command policy]
 | C20 | 42 | Return to same agent and compare fresh review, context expiry and restart | Q26–29 correct reuse, independent check and history boundaries |
 | C21 | 25,38,43 | Find older duplicate names, rename offline, restart, filter, compare exports and restored chat | Q14–15 and Q30–31 stable identity and no model request on local rename |
 | C22 | 43 | Compare automatic title Off and On, delay result, rename manually, settle usage | Q32–33 manual choice wins, selected recipient and accounting accurate |
-| C23 | 31,35 | Compare hosted, standalone and one-shot tool failure, model error, no answer and stop. Check [local capacity](../../decisions/0257-bound-local-chat-requests-and-wait-for-route-capacity.md) on no-charge follow-up after refusal, size ceiling, saturated queue cancellation and withdrawal | Truthful diagnostic, correct exit and no duplicated effect |
+| C23 | 31,35 | Compare hosted, standalone and one-shot tool failure, model error, no answer and stop. Check [local capacity](../../../decisions/0257-bound-local-chat-requests-and-wait-for-route-capacity.md) on no-charge follow-up after refusal, size ceiling, saturated queue cancellation and withdrawal | Truthful diagnostic, correct exit and no duplicated effect |
 
 ## I · Connections and effective access
 
-Follow [providers](../../reference/cli/provider-and-model-management.md), [MCP](../../reference/cli/mcp-management.md), [Web cases](../phases/mvp-7/qualification.md) and [diagnostics](../../reference/cli/diagnose-mode.md). Distinguish offline inspection from active probes.
+Follow [providers](../../../reference/cli/provider-and-model-management.md), [MCP](../../../reference/cli/mcp-management.md), [Web cases](../../../roadmap/phases/mvp-7/qualification.md) and [diagnostics](../../../reference/cli/diagnose-mode.md). Distinguish offline inspection from active probes.
 
 | ID | MVP-A | Setup and action | Required observation |
 |---|---|---|---|

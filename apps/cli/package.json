@@ -40,8 +40,8 @@
   "scripts": {
     "build": "node ../../tools/native-fs/build.mjs && tsup",
     "prepack": "node ../../tools/cli-package/prepack.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.config.json --noEmit",
-    "lint": "eslint src",
+    "typecheck": "node --max-old-space-size=4096 node_modules/typescript/bin/tsc -p tsconfig.json --noEmit && tsc -p tsconfig.config.json --noEmit",
+    "lint": "node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js src",
     "test": "vitest run"
   },
   "dependencies": {

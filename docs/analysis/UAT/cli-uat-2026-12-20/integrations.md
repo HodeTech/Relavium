@@ -2,7 +2,7 @@
 
 - **Date** 2026-12-20
 - **Build** Development `fb1663642`, macOS 27.0.1 arm64, Node 22.23.1
-- **Contract** [I01–I14 and expected results](cases.md#i--connections-and-effective-access) · [Shell commands](../../reference/cli/commands.md)
+- **Contract** [I01–I14 and expected results](cases.md#i--connections-and-effective-access) · [Shell commands](../../../reference/cli/commands.md)
 
 Each command launched the compiled CLI in a separate Node process with a disposable home and no inherited provider credentials. The macOS user directory and keyring were substituted at process startup. The keyring double stored a presence bit for one known fixture and rejected unexpected writes. Only the built-in catalog update used its public service. A [separate Devstral trial](local-model.md) used a real locally installed model. Provider requests stayed on loopback or used recorded responses. The surrounding shell and SQLite were real.
 
@@ -25,13 +25,13 @@ Each command launched the compiled CLI in a separate Node process with a disposa
 
 ## Reproduction details
 
-The local provider fixture follows [the route discovery test](../../../apps/cli/src/commands/provider-route-discovery.test.ts). Use a temporary keyless OpenAI-compatible server with a model named `uat-model`, 65,536 context and 4,096 output tokens, local execution, streaming and tools. Enable discovery. Save a private operator policy outside the project with the exact route and definition returned by `provider explain`, no credential and bind, discover, probe and generate operations. Keep the same policy selected through RELAVIUM_PROVIDER_BINDING_POLICY. Launch each command in a new process.
+The local provider fixture follows [the route discovery test](../../../../apps/cli/src/commands/provider-route-discovery.test.ts). Use a temporary keyless OpenAI-compatible server with a model named `uat-model`, 65,536 context and 4,096 output tokens, local execution, streaming and tools. Enable discovery. Save a private operator policy outside the project with the exact route and definition returned by `provider explain`, no credential and bind, discover, probe and generate operations. Keep the same policy selected through RELAVIUM_PROVIDER_BINDING_POLICY. Launch each command in a new process.
 
 For MCP, supply a disposable stdio server responding to initialize and listing twelve empty-input tools. Count starts and methods separately. Use `mcp add demo --transport stdio --command <node> --arg <fixture> --if-revision absent` in a fresh profile. Use `mcp test demo --json` to obtain the current review digest and repeat with `--allow-mcp-stdio <digest>`. For each subsequent mutation use its own dry run and --if-revision, with --force on remove. Check a second project's list and the program counter between transitions.
 
 ## Adapter replay and provider journeys
 
-An independent `pnpm --dir packages/llm exec vitest run --maxWorkers=2 --minWorkers=1 --reporter=json` replay matched all 3,140 passes and 11 skipped tests. Counts below are overlapping evidence with the workspace gate. The [conformance harness](../../../packages/llm/src/conformance/README.md) and [testing standard](../../standards/testing.md#per-provider-conformance-tests) distinguish recorded exchanges from live service checks.
+An independent `pnpm --dir packages/llm exec vitest run --maxWorkers=2 --minWorkers=1 --reporter=json` replay matched all 3,140 passes and 11 skipped tests. Counts below are overlapping evidence with the workspace gate. The [conformance harness](../../../../packages/llm/src/conformance/README.md) and [testing standard](../../../standards/testing.md#per-provider-conformance-tests) distinguish recorded exchanges from live service checks.
 
 | Shared scenarios | Passed | Skipped and reason |
 |---|---:|---|
@@ -43,7 +43,7 @@ An independent `pnpm --dir packages/llm exec vitest run --maxWorkers=2 --minWork
 
 The installed SDK exchange tests passed 32 cases, usage evidence 62, fallback chain 188, overflow 40, reasoning wire 35, Anthropic caching 8, OpenAI Responses 117 and profiled chat 144. Do not add those figures to the release total. A provider family without an applicable fixture cannot inherit a pass from another provider.
 
-The [16 provider execution journeys](../phases/mvp-9/provider-model-journeys.md#execution-and-recovery-tests) extend I01–I14. Each row below names this run's strongest evidence and what remains. Unmeasured permutations in the linked protocol remain open.
+The [16 provider execution journeys](../../../roadmap/phases/mvp-9/provider-model-journeys.md#execution-and-recovery-tests) extend I01–I14. Each row below names this run's strongest evidence and what remains. Unmeasured permutations in the linked protocol remain open.
 
 | Journey | Controlled evidence | Required follow-up |
 |---|---|---|

@@ -25,6 +25,8 @@ jobs:
         run: |
           echo "::error::Run the test release as cemililik on development."
           exit 1
+      # Keep this manual deployment on its reviewed action set. setup-node disables
+      # automatic caching and the matching artifact pair transfers one release file.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -55,7 +57,7 @@ jobs:
         run: |
           set -euo pipefail
           test -s "$RUNNER_TEMP/test.tar"
-          test "$(stat -c %s "$RUNNER_TEMP/test.tar")" -le 16777216
+          test "$(stat -c %s "$RUNNER_TEMP/test.tar")" -le 8388608
           echo "name=test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "digest=$(sha256sum "$RUNNER_TEMP/test.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

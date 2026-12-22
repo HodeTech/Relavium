@@ -148,7 +148,8 @@ jobs:
           NODE
           echo "RELAVIUM_DB_NATIVE_DIAGNOSTICS=$RELAVIUM_DB_NATIVE_DIAGNOSTICS" >> "$GITHUB_ENV"
 
-      # Match local CI: finish lint/typecheck before one workspace test task at a time.
+      # Keep the two large CLI heaps apart. Each static check gets its own 4 GiB limit.
+      # Finish both before starting one workspace test task at a time.
       # Every file/case and all native races inside each test retain their original bounds.
       - name: Lint, typecheck, test
         run: pnpm ci:workspaces

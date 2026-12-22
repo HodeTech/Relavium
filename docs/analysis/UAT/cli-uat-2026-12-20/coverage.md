@@ -6,7 +6,7 @@ The 83 primary dispositions belong to [workflows](workflows.md), [terminal](term
 
 ## MVP traceability
 
-The first column indexes the [43 additions](../phases/phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04). The case links report results at the tested layer. Any failed, partial or blocked link needs review even where another link succeeded. A dash means that every linked primary scenario passed at its tested layer. Qualification still depends on the untested variants. For example, A36 requires the full Q11 command and MCP comparison.
+The first column indexes the [43 additions](../../../roadmap/phases/phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04). The case links report results at the tested layer. Any failed, partial or blocked link needs review even where another link succeeded. A dash means that every linked primary scenario passed at its tested layer. Qualification still depends on the untested variants. For example, A36 requires the full Q11 command and MCP comparison.
 
 <!-- BEGIN CROSSWALK -->
 
@@ -60,7 +60,7 @@ The first column indexes the [43 additions](../phases/phase-2.6-conversational-a
 
 ## Integration journeys
 
-The [full Q protocol](../phases/mvp-12/verification.md#repeatable-integration-journeys) defines the extra combinations for each journey. This register names observations and the next missing proof, including paths beyond the primary scenario thresholds. A successful component assertion does not establish a linked journey.
+The [full Q protocol](../../../roadmap/phases/mvp-12/verification.md#repeatable-integration-journeys) defines the extra combinations for each journey. This register names observations and the next missing proof, including paths beyond the primary scenario thresholds. A successful component assertion does not establish a linked journey.
 
 | Journey | Current candidate evidence | Remaining integrated verification |
 |---|---|---|
@@ -106,7 +106,7 @@ The [full Q protocol](../phases/mvp-12/verification.md#repeatable-integration-jo
 - **Project review** Controlled origin, planner, scope and receipt tests support Q20–Q25. A full real-recipient review, export and rollback sequence needs a separate qualification. A deterministic scheduler run cannot score natural-language planning.
 - **Later turns** C20 compared continued and independent workers in a single session and restored read-only history. Full Q26–29 across both hosts, reviewer context boundaries and rollback remain open.
 
-The [title controls](../phases/mvp-12/verification.md#title-review-controls) remain distinct. This is the outstanding work for each, even where a lower-level test ran.
+The [title controls](../../../roadmap/phases/mvp-12/verification.md#title-review-controls) remain distinct. This is the outstanding work for each, even where a lower-level test ran.
 
 | Control | Scope still to qualify |
 |---|---|
