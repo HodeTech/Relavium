@@ -475,6 +475,39 @@ describe('durable session effect-turn high-water mark (ADR-0098)', () => {
     expect(createSessionStore(client.db).reserveEffectTurnKey('s1')).toBe(13);
   });
 
+  it('seeds long mixed transcripts and distinct effect scopes in bounded pages', () => {
+    runMigrations(client.db);
+    const store = createSessionStore(client.db);
+    store.createSession(record);
+    store.createSession({ ...record, id: 'legacy' });
+    client.sqlite.exec(`
+      WITH RECURSIVE series(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM series WHERE n<260)
+      INSERT INTO session_messages (id,session_id,sequence_number,role,content,content_parts,created_at)
+      SELECT 'm'||n,'s1',n,'assistant','',
+        CASE n%4 WHEN 0 THEN '[{"type":"text"}]' WHEN 1 THEN '[{"type":"tool_call"}]' END, 1
+      FROM series;
+      WITH RECURSIVE series(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM series WHERE n<260)
+      INSERT INTO run_effects (id,scope,slot,tool_id,tier,state,args_digest,attempt_json,created_at,updated_at)
+      SELECT 'e'||n, 'session:legacy:'||n,0,'read',3,'committed','digest','{}',1,1 FROM series;
+    `);
+    const prepare = vi.spyOn(client.sqlite, 'prepare');
+    try {
+      runMigrations(client.db);
+      const reads = prepare.mock.calls
+        .map(([statement]) => statement)
+        .filter(
+          (statement) =>
+            statement.includes('from "session_messages"') && statement.includes('content_parts'),
+        );
+      expect(reads.length).toBeGreaterThan(1);
+      for (const query of reads) expect(query).toContain('limit ?');
+    } finally {
+      prepare.mockRestore();
+    }
+    expect(key()).toBe(195);
+    expect(store.reserveEffectTurnKey('legacy')).toBe(261);
+  });
+
   it('seeds from all historical terminals, ignoring compaction and tool preambles', () => {
     runMigrations(client.db);
     const store = createSessionStore(client.db);

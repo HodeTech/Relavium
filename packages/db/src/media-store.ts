@@ -357,7 +357,9 @@ export class FilesystemMediaStore implements MediaStore {
     return this.#temporaries.pruneLegacy(options);
   }
 
-  /** Host GC is subject to the same physical root/shard/final identity checks as delivery. */
+  /** Under the owner-controlled root assumption (ADR-0105), GC checks physical root, shard
+   * and file immediately before removal. This is a best-effort identity check. Native rm
+   * operates on a name, so callers must serialize publication and collection for this digest. */
   async delete(handle: string): Promise<void> {
     const digest = digestOf(handle);
     const path = this.#paths.path(digest, false);

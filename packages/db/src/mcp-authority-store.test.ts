@@ -37,6 +37,10 @@ function fixture() {
     ) {
       insert.run(kind, subject, revision, state, JSON.stringify(payload));
     },
+    damagePayload(value: string) {
+      sqlite.pragma('ignore_check_constraints = ON');
+      sqlite.prepare('UPDATE mcp_decisions SET payload = ?').run(value);
+    },
     setIdentity(value: string) {
       sqlite.prepare('UPDATE mcp_identity SET identity = ?').run(value);
     },
@@ -163,3 +167,24 @@ it.each(['', 'x'.repeat(129), null])(
     }
   },
 );
+
+it('refuses damaged decision text without exposing parser fragments', () => {
+  const db = fixture();
+  const schema = { safeParse: () => ({ success: false as const }) };
+  try {
+    db.add('attachment', id(1), guided);
+    db.add('destination', id(2), choice);
+    db.damagePayload('PRIVATE_OPERATOR_TEXT');
+    const unavailable = new McpAuthorityDatabaseError('unavailable');
+    expect(() =>
+      db.read((store) => store.read({ kind: 'attachment', subject: id(1), schema })),
+    ).toThrow(unavailable);
+    expect(() =>
+      db.read((store) => store.operatorRegistrationAttachments('lookup', schema)),
+    ).toThrow(unavailable);
+    expect(() => db.read((store) => store.guidedRegistrationNames())).toThrow(unavailable);
+    expect(() => db.read((store) => store.keyedSearchProjects(binding))).toThrow(unavailable);
+  } finally {
+    db.close();
+  }
+});

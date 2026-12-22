@@ -91,7 +91,8 @@ function readUsage(tx: TxDb, ids: string[]) {
 
 /**
  * Exhaust all live owners in indexed 256-row keyset pages under ONE read snapshot. The visitor is
- * synchronous; rows are not accumulated by the store. Page size bounds working memory, not results.
+ * synchronous and must finish promptly, without blocking I/O or reentrant writes. A slow visitor
+ * pins the WAL snapshot and can defer a privacy checkpoint. Rows are not accumulated by the store. Page size bounds working memory, not results.
  */
 export function visitSessionSummaries(db: Db, visit: SummaryVisitor): void {
   db.transaction((tx) => {

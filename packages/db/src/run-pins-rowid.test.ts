@@ -47,7 +47,7 @@ describe('the row handle of a pin', () => {
   });
 
   afterEach(() => {
-    client.sqlite.close();
+    client?.sqlite.close();
   });
 
   const runPin = (ref: string, at = T0) => ({ kind: 'run' as const, projectRoot: '', ref, at });
@@ -284,8 +284,8 @@ describe('a workflow pin is keyed by the real path of its project root', () => {
   });
 
   afterEach(() => {
-    client.sqlite.close();
-    rmSync(directory, { recursive: true, force: true });
+    client?.sqlite.close();
+    if (directory) rmSync(directory, { recursive: true, force: true });
   });
 
   const workflowPin = (projectRoot: string, ref = 'deploy') => ({

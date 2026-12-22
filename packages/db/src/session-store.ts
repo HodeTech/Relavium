@@ -565,7 +565,8 @@ export interface SessionStore extends ReturnType<typeof createSessionExportStore
    * `SessionDiscoveryBoundaryError`). The Home's true total of this directory's sessions.
    */
   countSessions: (opts: { readonly workingDir: string }) => number;
-  /** Visit all live discovery/accounting summaries in bounded indexed pages under one read snapshot. */
+  /** Visit all live discovery/accounting summaries in bounded indexed pages under one read snapshot.
+   * Keep each callback short and synchronous. Blocking work delays WAL checkpoints. */
   visitSessionSummaries: (visit: SummaryVisitor) => void;
   /**
    * Fold ONE `cost:updated` egress into the session's durable money attribution (ADR-0070).

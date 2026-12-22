@@ -45,9 +45,9 @@ describe('ADR-0243 · guarded session export', () => {
     second = createClient(file);
   });
   afterEach(() => {
-    client.sqlite.close();
-    second.sqlite.close();
-    rmSync(dir, { force: true, recursive: true });
+    client?.sqlite.close();
+    second?.sqlite.close();
+    if (dir) rmSync(dir, { force: true, recursive: true });
   });
   it('survives reopen with no usage, activity or transcript change and rejects a second lock', () => {
     const { store, other, source } = data();

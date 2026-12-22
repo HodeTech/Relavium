@@ -1,3 +1,4 @@
+import { withoutBusyWait } from './connection-settings.js';
 import { checkTitlePublication, type TitleClaim } from './chat-title-accounting.js';
 import type { SessionUsageReceipt } from './session-usage-receipt.js';
 import { sessionProject } from './session-visibility.js';
@@ -149,27 +150,20 @@ function readForWrite(tx: TxDb, id: string, workingDir: string) {
 /** Only the synchronous BEGIN IMMEDIATE for a manual edit may skip waiting.
  * Restore the shared connection before any owner callback, or on failed admission. */
 function tryRename<T>(db: Db, write: (tx: TxDb) => T): T {
-  const client = db.$client;
-  const timeout: unknown = client.pragma('busy_timeout', { simple: true });
-  if (typeof timeout !== 'number' || !Number.isSafeInteger(timeout) || timeout < 0)
-    throw new ChatNameError('unavailable');
-  let restored = false;
-  const restore = () => {
-    client.pragma('busy_timeout = ' + String(timeout));
-    restored = true;
-  };
-  try {
-    client.pragma('busy_timeout = 0');
-    return db.transaction(
-      (tx) => {
-        restore();
-        return write(tx);
-      },
-      { behavior: 'immediate' },
-    );
-  } finally {
-    if (!restored) restore();
-  }
+  return withoutBusyWait(
+    db,
+    () => {
+      throw new ChatNameError('unavailable');
+    },
+    (restore) =>
+      db.transaction(
+        (tx) => {
+          restore();
+          return write(tx);
+        },
+        { behavior: 'immediate' },
+      ),
+  );
 }
 
 function guarded<T>(

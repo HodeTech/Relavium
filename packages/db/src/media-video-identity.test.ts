@@ -5,8 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { ambiguousVideoIdentities } from '../../shared/src/media-identity-vectors.js';
-import { mp4Video, webmVideo } from '../../shared/src/media-test-vectors.js';
+import { ambiguousVideoIdentities, mp4Video, webmVideo } from '@relavium/shared/test-vectors';
 import { FilesystemMediaStore, InMemoryMediaStore } from './media-store.js';
 
 let root: string;

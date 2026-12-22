@@ -593,7 +593,8 @@ export interface RunHistoryReader {
    * result when qualifying those amounts with its visitor's coverage fold. No money is re-folded.
    * An optional step visitor receives the per-node projections under that same transaction, only
    * after strict replay succeeds. Qualify step amounts with this snapshot, never a later standalone
-   * loadStepExecutions read. Both visitors must be synchronous; discard partial results on failure.
+   * loadStepExecutions read. Keep both visitors short and synchronous. Blocking work or reentrant
+   * writes may delay WAL checkpoints. Discard partial results on failure.
    */
   visitRunEventsForReplay: (
     runId: string,

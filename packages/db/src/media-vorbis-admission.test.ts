@@ -9,7 +9,7 @@ import {
   nativeVorbis,
   vorbisContainer,
   vorbisSetup,
-} from '../../shared/src/media-vorbis-vectors.js';
+} from '@relavium/shared/test-vectors';
 import { FilesystemMediaStore, InMemoryMediaStore } from './media-store.js';
 
 let root: string;

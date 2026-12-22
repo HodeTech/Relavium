@@ -2,7 +2,7 @@ import type { CatalogRevocation, SignedCatalogChannel } from '@relavium/shared/s
 import { and, asc, desc, eq, getTableColumns, inArray, isNotNull, lt, lte, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
-import { migrationStamp } from './migration-stamp.js';
+import { migrations, migrationStamp } from './migration-stamp.js';
 import {
   readCatalogPriceAdmission,
   recordCatalogPriceCandidates,
@@ -149,7 +149,11 @@ function readTrustHead(db: Db | TxDb, channel: SignedCatalogChannel, mode?: 'wri
         WHERE name GLOB 'signed_catalog_*' OR name GLOB 'catalog_price_*'
            OR name = 'catalog_retry_windows' LIMIT 1`);
       const latest = migrationStamp(db);
-      if (trace === undefined && typeof latest === 'number' && latest < 1796617124542)
+      if (
+        trace === undefined &&
+        typeof latest === 'number' &&
+        latest < migrations['0037_signed_catalog_installation']
+      )
         return 'legacy' as const;
     }
     const error = new SignedCatalogStateError('unavailable');

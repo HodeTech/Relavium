@@ -11,7 +11,7 @@ import {
 import { eq, getTableColumns, sql } from 'drizzle-orm';
 
 import { createModelSelectionStore, ModelSelectionError } from './model-selection-store.js';
-import { migrationStamp } from './migration-stamp.js';
+import { migrations, migrationStamp } from './migration-stamp.js';
 import type { Db } from './client.js';
 import { modelPickerPreferences, projectChatModelDefaults } from './schema.js';
 
@@ -72,8 +72,13 @@ function projectLayout(db: Db) {
   if (!exists && (latest === 'absent' || latest === 'empty')) return 'absent';
   // 0047 introduced project choices. Only 0047 and 0048 lack the effort field.
   if (typeof latest === 'number') {
-    if (!exists && latest < 1796628934022) return 'absent';
-    if (exists && latest >= 1796628934022 && latest < 1796631142536) return 'legacy';
+    if (!exists && latest < migrations['0047_model_picker_preferences']) return 'absent';
+    if (
+      exists &&
+      latest >= migrations['0047_model_picker_preferences'] &&
+      latest < migrations['0049_project_model_effort']
+    )
+      return 'legacy';
   }
   throw new ModelSelectionError('unavailable');
 }

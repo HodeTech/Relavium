@@ -1,3 +1,4 @@
+import { migrateThrough } from './fixtures/migrate-through.js';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -1489,18 +1490,11 @@ it('backfills only missing Activity project keys and leaves populated rows untou
 });
 
 it('rolls back 0064 together and backfills project paging for existing activity on replay', async () => {
+  client.sqlite.close();
+  client = createClient(join(root, 'through-0063.db'));
+  migrateThrough(client.db, '0063_chat_title_authority_and_usage');
   session('owner');
-  client.sqlite.exec(readFileSync(new URL('./fixtures/rewind-0065.sql', import.meta.url), 'utf8'));
   client.sqlite.exec(`
-   DROP TRIGGER session_activity_shared_retention;
-   DROP TRIGGER session_activity_paging_key;
-   DROP TRIGGER session_activity_identity_guard;
-   DROP TRIGGER session_activity_insert_guard;
-   DROP INDEX idx_session_activity_scope;
-   ALTER TABLE session_activity DROP COLUMN working_dir;
-   DROP TABLE removed_session_activity;
-   DROP TABLE run_removals;
-   DELETE FROM __drizzle_migrations WHERE created_at>=1797690872503;
    CREATE TRIGGER session_activity_shared_retention AFTER INSERT ON session_activity BEGIN SELECT 1; END;
   `);
   legacyWrite('owner', 'original', 1);

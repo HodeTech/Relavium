@@ -379,6 +379,7 @@ export {
   type ChatHistoryOptions,
   type ChatHistoryStore,
 } from './chat-history-store.js';
+export { SessionNameSearchLimitError } from './session-display-name.js';
 export { SessionDiscoveryBoundaryError } from './session-discovery.js';
 export type {
   SessionPage,

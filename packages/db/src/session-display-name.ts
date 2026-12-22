@@ -1,4 +1,4 @@
-import { chatName } from '@relavium/shared';
+import { chatName, RelaviumError } from '@relavium/shared';
 import { sql } from 'drizzle-orm';
 import { agentSessions, sessionNames } from './schema.js';
 
@@ -51,6 +51,18 @@ export interface TitlePolicy {
   readonly withholdRejectedTitle?: true;
 }
 
+// Hidden candidates still consume title validation and a WAL snapshot.
+// Reserve one extra SQL row to distinguish exactly-at-limit exhaustion.
+const MAX_NAME_CANDIDATES = 5_000;
+
+export class SessionNameSearchLimitError extends RelaviumError {
+  readonly code = 'session_name_search_limit';
+  constructor() {
+    super('Too many matching chat names. Try a more specific search.');
+    this.name = 'SessionNameSearchLimitError';
+  }
+}
+
 /** The caller owns a single read snapshot. Filter the literal SQL
  * candidates before counting either a match or the next-page witness.
  * Hidden names can consume several bounded reads without entering the
@@ -66,11 +78,14 @@ export function matchingNamePage<
 ): T[] {
   const visible: T[] = [];
   let after: NameBoundary | undefined;
+  let remaining = MAX_NAME_CANDIDATES;
   for (;;) {
-    const size = after ? Math.max(32, limit + 1) : limit + 1;
+    const size = Math.min(remaining + 1, after ? Math.max(32, limit + 1) : limit + 1);
     const rows = fetch(after, size);
     const includeVisibleRows = () => {
       for (const row of rows) {
+        if (remaining === 0) throw new SessionNameSearchLimitError();
+        remaining--;
         const name = displayName(row);
         if (name === null) return invalid();
         if (policy.acceptTitle?.(name) === false) {

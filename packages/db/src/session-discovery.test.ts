@@ -3,6 +3,7 @@ import type { AgentSessionRecord } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createClient, runMigrations, type DbClient } from './client.js';
 import { createSessionStore, type SessionStore } from './session-store.js';
+import { SessionNameSearchLimitError } from './session-display-name.js';
 import { SessionDiscoveryBoundaryError } from './session-discovery.js';
 
 const timestamp = '2026-11-10T00:00:00.000Z';
@@ -158,6 +159,34 @@ describe('bounded indexed session discovery', () => {
     ]);
     client.sqlite.exec("UPDATE session_names SET value='Invalid' WHERE session_id='p1'");
     expect(() => store.listSessionPage(opts)).toThrow(SessionDiscoveryBoundaryError);
+  });
+
+  it('bounds hidden title candidates without publishing a partial page or cursor', () => {
+    client.sqlite.exec(`
+      WITH RECURSIVE series(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM series WHERE n<5000)
+      INSERT INTO agent_sessions (id,agent_slug,working_dir,created_at,updated_at)
+      SELECT 'private-'||n,'chat','/workspace',1,2 FROM series;
+      INSERT INTO session_names (session_id,seed,source,revision,value,comparison)
+      SELECT id,'fixed','user',1,'Match hidden','Match hidden' FROM agent_sessions;
+    `);
+    let checks = 0;
+    const options = {
+      title: 'Match',
+      limit: 1,
+      withholdRejectedTitle: true as const,
+      acceptTitle: (value: string) => {
+        checks++;
+        return value === 'Match public';
+      },
+    };
+    expect(store.listSessionPage(options)).toEqual({ sessions: [] });
+    expect(checks).toBe(5000);
+    seed('public', '/workspace', 'Match public');
+    checks = 0;
+    expect(() => store.listSessionPage(options)).toThrow(SessionNameSearchLimitError);
+    expect(checks).toBe(5000);
+    expect(client.sqlite.inTransaction).toBe(false);
+    expect(store.listSessionPage({ ...options, title: 'public' }).sessions[0]?.id).toBe('public');
   });
 
   it('checks the host projection before a matching row can authorize paging', () => {

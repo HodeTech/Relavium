@@ -42,7 +42,7 @@ describe('createRunPinStore', () => {
   });
 
   afterEach(() => {
-    client.sqlite.close();
+    client?.sqlite.close();
   });
 
   const runPin = (ref: string, at = T0) => ({ kind: 'run' as const, projectRoot: '', ref, at });
@@ -490,9 +490,9 @@ describe('the pin cap across two connections to one database file', () => {
   });
 
   afterEach(() => {
-    first.sqlite.close();
-    second.sqlite.close();
-    rmSync(directory, { recursive: true, force: true });
+    first?.sqlite.close();
+    second?.sqlite.close();
+    if (directory) rmSync(directory, { recursive: true, force: true });
   });
 
   it('counts the rows the other process wrote, so two processes cannot together pass the cap', () => {
