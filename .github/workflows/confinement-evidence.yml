@@ -164,7 +164,9 @@ jobs:
       - name: Measure first macOS commands and detection in fresh processes
         id: macos-fresh
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.build-cli.outcome == 'success' }}
-        timeout-minutes: 5
+        # Intel can spend over 15 seconds per fresh Vitest process, including
+        # module collection outside the measured interval. Keep all 20 samples.
+        timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 8 || 5 }}
         env:
           RELAVIUM_CONFINEMENT_TIMING: fresh
         run: |
