@@ -97,3 +97,23 @@ it('admits reusable generative agents and enforces intrinsic session ceilings', 
     ),
   ).toThrow(/fallback_chain/);
 });
+
+it('matches MCP grants to a declared namespace, allowlist and supplied runtime registry', () => {
+  const result = buildAuthored({ ...spec, kind: 'agent' });
+  if (result.kind !== 'agent') throw new Error('Expected agent');
+  const agent = {
+    ...result.definition,
+    mcp_servers: [{ ref: 'docs', tools_allowlist: ['read.doc'] }],
+  };
+  for (const tool of ['mcp_', 'mcp_docs_', 'mcp_other_read', 'mcp_docs_delete']) {
+    expect(() => validateAuthoredAgent({ ...agent, tools: [tool] })).toThrow(/not registered/);
+  }
+  const declared = { ...agent, tools: ['mcp_docs_read_doc'] };
+  expect(validateAuthoredAgent(declared)).toEqual([]);
+  expect(() => validateAuthoredAgent(declared, undefined, { knownTools: new Set() })).toThrow(
+    /not registered/,
+  );
+  expect(
+    validateAuthoredAgent(declared, undefined, { knownTools: new Set(declared.tools) }),
+  ).toEqual([]);
+});

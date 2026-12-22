@@ -257,3 +257,17 @@ describe('marked text/data profile', () => {
     expect(() => check(PARALLEL, { ...facts, catalog })).toThrow(/fallback_chain\[0\]/);
   });
 });
+
+it('applies direct-reference policy to both system fields before approving the marked profile', () => {
+  for (const yaml of [
+    AUTHORING_EXAMPLE.replace(
+      'Write a concise summary of the supplied text.',
+      "'{{inputs.text | read_file}}'",
+    ),
+    AUTHORING_EXAMPLE.replace(
+      'agent_ref: writer',
+      "agent_ref: writer, system_prompt_append: '{{inputs.text | read_file}}'",
+    ),
+  ])
+    expect(() => check(yaml)).toThrow(/without filters/);
+});

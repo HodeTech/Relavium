@@ -1,5 +1,7 @@
 import {
-  parseTemplate,
+  collectReferences,
+  templateReferences,
+  type InterpolationReference,
   type AgentDefinition,
   type WorkflowDefinition,
   type WorkflowIssue,
@@ -99,15 +101,13 @@ function checkAgent(agent: AgentDefinition, field: string): void {
     refuse(`${field}.mcp_servers`, 'Generated drafts cannot connect MCP servers.');
 }
 
-function checkTemplate(value: string | undefined, field: string): void {
-  if (value === undefined) return;
-  for (const part of parseTemplate(value)) {
-    if (
-      part.kind === 'reference' &&
-      (part.reference.filters.length > 0 || !['inputs', 'node'].includes(part.reference.kind))
+function checkTemplate(references: readonly InterpolationReference[], field: string): void {
+  if (
+    references.some(
+      ({ filters, kind }) => filters.length > 0 || (kind !== 'inputs' && kind !== 'node'),
     )
-      refuse(field, 'Generated templates must use direct data references, without filters.');
-  }
+  )
+    refuse(field, 'Generated templates must use direct data references, without filters.');
 }
 
 type GeneratedWorkflow = WorkflowDefinition['workflow'];
@@ -129,16 +129,11 @@ function checkNode(node: GeneratedWorkflow['nodes'][number], field: string): voi
   if ('output_schema' in node) checkSchema(node.output_schema, `${field}.output_schema`);
   if (node.type === 'agent') {
     checkTools(node.tools, `${field}.tools`);
-    checkTemplate(node.prompt_template, `${field}.prompt_template`);
     if (node.output_modalities?.some((modality) => modality !== 'text') === true)
       refuse(`${field}.output_modalities`, 'Generated drafts produce text only.');
   }
   if (node.type === 'output' && node.save_to !== undefined)
     refuse(`${field}.save_to`, 'Generated workflows cannot write output files.');
-  if (node.type === 'human_gate') {
-    checkTemplate(node.message_template, `${field}.message_template`);
-    checkTemplate(node.assignee, `${field}.assignee`);
-  }
 }
 
 function checkNodes(workflow: GeneratedWorkflow): void {
@@ -152,6 +147,7 @@ export function validateGeneratedArtifact(
 ): readonly WorkflowIssue[] {
   if (parsed.kind === 'agent') {
     checkAgent(parsed.definition, 'agent');
+    checkTemplate(templateReferences(parsed.definition.system_prompt), 'agent.system_prompt');
     return validateAuthoredAgent(parsed.definition, facts);
   }
   const { workflow } = parsed.definition;
@@ -168,5 +164,8 @@ export function validateGeneratedArtifact(
   if ((workflow.context?.length ?? 0) > 0)
     refuse('workflow.context', 'Use direct data references in node prompts.');
   checkNodes(workflow);
+  // Use the same sites as the DAG builder, including inline agents and appended system text.
+  for (const site of collectReferences(parsed.definition))
+    checkTemplate(site.references, site.location);
   return validateAuthoredWorkflow(parsed.definition, facts);
 }

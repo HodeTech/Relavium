@@ -1,3 +1,4 @@
+import { mcpServerNamespace, namespacedMcpToolId } from '@relavium/shared';
 import {
   BUILTIN_TOOL_IDS,
   WorkflowValidationError,
@@ -142,6 +143,21 @@ export function validateAuthoredWorkflow(
   });
 }
 
+// Offline preflight checks the declaration only. Discovery remains authoritative
+// for availability, collisions and the mapping to the original wire name.
+function declaredMcpTool(agent: AgentDefinition, tool: string): boolean {
+  return (
+    agent.mcp_servers?.some((server) => {
+      const id = server.id ?? mcpServerNamespace(server.ref ?? '');
+      const prefix = `mcp_${id}_`;
+      if (id === '' || !tool.startsWith(prefix) || tool.length === prefix.length) return false;
+      return server.tools_allowlist === undefined
+        ? namespacedMcpToolId(id, tool.slice(prefix.length)) === tool
+        : server.tools_allowlist.some((name) => namespacedMcpToolId(id, name) === tool);
+    }) === true
+  );
+}
+
 /** Validate an admitted standalone agent against the host's known grant set. */
 export function validateAuthoredAgent(
   agent: AgentDefinition,
@@ -165,7 +181,10 @@ export function validateAuthoredAgent(
   const known = options.knownTools ?? new Set<string>(BUILTIN_TOOL_IDS);
   const tools = agent.tools ?? [];
   for (const [index, tool] of tools.entries()) {
-    const unknown = !known.has(tool) && !(agent.mcp_servers?.length && tool.startsWith('mcp_'));
+    const dynamic = tool.startsWith('mcp_') && tool !== 'mcp_call';
+    const unknown = dynamic
+      ? !declaredMcpTool(agent, tool) || (options.knownTools !== undefined && !known.has(tool))
+      : !known.has(tool);
     if (unknown || (options.parentGrants !== undefined && !options.parentGrants.has(tool)))
       throw new WorkflowValidationError([
         {
