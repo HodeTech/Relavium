@@ -42,7 +42,20 @@ export function optionalIsolation(state: ConfinementState): boolean {
   );
 }
 
+// A failed Home preference read has neither a current mode nor an
+// authoritative offline profile. Absence here cannot mean Standard or off.
+function unknownSettings(state: ConfinementState | undefined): boolean {
+  return (
+    state?.kind === 'unavailable' &&
+    state.reason === 'current-project-unverified' &&
+    state.commandIsolation === undefined
+  );
+}
+
+const RECHECK = 'Command settings unavailable. Check project access again in Safeguards.';
+
 export function isolationSummary(state: ConfinementState): string {
+  if (unknownSettings(state)) return RECHECK;
   const mode = state.commandIsolation ?? 'standard';
   const scope =
     state.kind === 'active'
@@ -75,6 +88,7 @@ export function previewIsolation(
   const { tokens, unterminatedQuote } = tokenizeCommandLine(input);
   if (!tokens[0] || unterminatedQuote || /[\p{Cc}\p{Cf}]/u.test(input))
     return ['Enter a single command with complete quotes.'];
+  if (unknownSettings(state)) return [RECHECK, 'No preview available. Nothing ran.'];
   const route = isolationRoute(mode, tokens, offline);
   const major = tokens[0] === 'node' ? inProcessNodeTestMajor(tokens.slice(1)) : undefined;
   const heading = ISOLATION_LABEL[mode] + ' · Preview only';

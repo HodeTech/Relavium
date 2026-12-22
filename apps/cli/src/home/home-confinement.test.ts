@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { isolationSummary, previewIsolation } from '../engine/tool-host/confinement/isolation.js';
 import { offlineProfile } from '../engine/tool-host/confinement/offline-profile.js';
 import type { ConfinementState } from '../engine/tool-host/confinement/state.js';
 import { readDoctorConfinement } from '../popups/doctor-confinement.js';
@@ -163,6 +164,31 @@ describe('Home confinement readiness for new chats', () => {
     expect(await home.nodeSetup?.prepareDownload?.(signal)).toBe('git-missing');
     await home.close();
     expect(await home.nodeSetup?.prepareDownload?.(signal)).toBeUndefined();
+  });
+
+  it('withholds the mode and the local route after a failed settings read until recovery', async () => {
+    const preferences = { commandIsolation: 'protected' as const };
+    const read = vi.fn(() => preferences);
+    const home = homeConfinementReadiness('/project', preferences, read, () =>
+      probe({ ...disabled, ...preferences, offlineTools: 'withdrawn' }),
+    );
+    const preview = () =>
+      previewIsolation('pnpm test', 'protected', home.peek(), home.offline?.state()).join(' ');
+    await home.warm();
+    expect(preview()).toContain('cannot start');
+    read.mockImplementationOnce(() => {
+      throw new Error('changed checkout');
+    });
+    const failed = await home.refresh();
+    expect(isolationSummary(failed)).toContain('settings unavailable');
+    expect(isolationSummary(failed)).not.toContain('Standard');
+    expect(preview()).toContain('Nothing ran');
+    expect(preview()).not.toMatch(/Local approval|Local access|Standard/u);
+    expect(home.offline).toBeUndefined();
+    await home.refresh();
+    expect(preview()).toContain('cannot start');
+    expect(preview()).toContain('Protected');
+    await home.close();
   });
 
   it('withholds an old green result and the setup profile after a failed read', async () => {
