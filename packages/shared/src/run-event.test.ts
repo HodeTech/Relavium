@@ -5,6 +5,7 @@ import {
   AgentToolResultEventSchema,
   CostUpdatedEventSchema,
   CostUsageDispositionEventSchema,
+  CostUsagePendingEventSchema,
   RunOrSessionEventSchema,
   MaskedSecretSchema,
   parseStoredRunEvent,
@@ -847,15 +848,23 @@ describe('cost:updated and sequenceNumber invariants', () => {
   it('requires a non-delegated session invocation for each title receipt', () => {
     const invocation = { producerId: 'p', ordinal: 1, dispatchId: 'd', round: 0, chainAttempt: 1 };
     for (const type of ['cost:usage_pending', 'cost:usage_disposition', 'cost:updated'] as const) {
-      const entry = { ...valid[type], invocation, titlePurpose: 'automatic' };
-      expect(RunEventSchema.safeParse(entry).success).toBe(false);
-      const current = { ...entry, sessionId: 'chat', runId: undefined };
-      expect(RunEventSchema.safeParse(current).success).toBe(true);
-      expect(RunEventSchema.safeParse({ ...current, invocation: undefined }).success).toBe(false);
-      if (type === 'cost:updated')
-        expect(RunEventSchema.safeParse({ ...current, delegated: true }).success).toBe(false);
-      if (type === 'cost:usage_pending')
-        expect(RunEventSchema.safeParse({ ...current, mediaSubmission: true }).success).toBe(false);
+      const standalone = {
+        'cost:usage_pending': CostUsagePendingEventSchema,
+        'cost:usage_disposition': CostUsageDispositionEventSchema,
+        'cost:updated': CostUpdatedEventSchema,
+      }[type];
+      for (const schema of [RunEventSchema, standalone]) {
+        const entry = { ...valid[type], invocation, titlePurpose: 'automatic' };
+        expect(schema.safeParse(entry).success).toBe(false);
+        const current = { ...entry, sessionId: 'chat', runId: undefined };
+        expect(schema.safeParse(current).success).toBe(true);
+        expect(schema.safeParse({ ...current, invocation: undefined }).success).toBe(false);
+        if (type === 'cost:updated')
+          expect(schema.safeParse({ ...current, delegated: true }).success).toBe(false);
+        if (type === 'cost:usage_pending')
+          expect(schema.safeParse({ ...current, mediaSubmission: true }).success).toBe(false);
+        expect(schema.safeParse({ ...current, runId: 'other' }).success).toBe(false);
+      }
     }
   });
   it('enforces pending-receipt authority through direct and combined event boundaries', () => {

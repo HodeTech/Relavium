@@ -485,7 +485,7 @@ export const AgentFilePatchProposedEventSchema = z.object({
   attemptNumber: positiveInt.optional(), // 1-based within-chain attempt — matches cost:updated
 });
 
-export const CostUpdatedEventSchema = z.object({
+const CostUpdatedEventObjectSchema = z.object({
   type: z.literal('cost:updated'),
   titlePurpose: ChatTitlePurposeSchema.optional(),
   delegated: z.literal(true).optional(),
@@ -520,6 +520,7 @@ export const CostUpdatedEventSchema = z.object({
   // meaningless the moment a row folds both priced and unpriced egresses.
   priced: z.boolean().optional(),
 });
+export const CostUpdatedEventSchema = CostUpdatedEventObjectSchema.superRefine(refineTitlePurpose);
 export type CostUpdatedEvent = z.infer<typeof CostUpdatedEventSchema>;
 
 /**
@@ -1070,7 +1071,7 @@ export const CostCoverageStartedEventSchema = UsageCoverageStartedPayloadSchema.
   type: z.literal('cost:coverage_started'),
   ...runBase,
 }).strict();
-export const CostUsagePendingEventSchema = UsagePendingPayloadSchema.extend({
+const CostUsagePendingEventObjectSchema = UsagePendingPayloadSchema.extend({
   type: z.literal('cost:usage_pending'),
   titlePurpose: ChatTitlePurposeSchema.optional(),
   mediaSubmission: z.literal(true).optional(),
@@ -1085,10 +1086,36 @@ const CostUsageDispositionEventObjectSchema = UsageDispositionPayloadSchema.inne
     nodeId: nonEmptyString,
   })
   .strict();
+function refineTitlePurpose(
+  event:
+    | z.infer<typeof CostUpdatedEventObjectSchema>
+    | z.infer<typeof CostUsagePendingEventObjectSchema>
+    | z.infer<typeof CostUsageDispositionEventObjectSchema>,
+  ctx: z.RefinementCtx,
+) {
+  if (
+    event.titlePurpose !== undefined &&
+    (!event.sessionId ||
+      event.runId !== undefined ||
+      !event.invocation ||
+      (event.type === 'cost:usage_pending' && event.mediaSubmission) ||
+      (event.type === 'cost:updated' && event.delegated))
+  )
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['titlePurpose'],
+      message: 'A title requires its own root chat invocation.',
+    });
+}
 export const CostUsageDispositionEventSchema = CostUsageDispositionEventObjectSchema.superRefine(
-  refineUsageDispositionReceipt,
+  (event, ctx) => {
+    refineUsageDispositionReceipt(event, ctx);
+    refineTitlePurpose(event, ctx);
+  },
 );
 export type CostCoverageStartedEvent = z.infer<typeof CostCoverageStartedEventSchema>;
+export const CostUsagePendingEventSchema =
+  CostUsagePendingEventObjectSchema.superRefine(refineTitlePurpose);
 export type CostUsagePendingEvent = z.infer<typeof CostUsagePendingEventSchema>;
 export type CostUsageDispositionEvent = z.infer<typeof CostUsageDispositionEventSchema>;
 
@@ -1105,7 +1132,7 @@ const RunEventUnionSchema = z.discriminatedUnion('type', [
   AgentToolResultEventObjectSchema,
   AgentApprovalRequestedEventSchema,
   AgentFilePatchProposedEventSchema,
-  CostUpdatedEventSchema,
+  CostUpdatedEventObjectSchema,
   NodeCompletedEventSchema,
   NodeFailedEventSchema,
   NodeSkippedEventSchema,
@@ -1124,7 +1151,7 @@ const RunEventUnionSchema = z.discriminatedUnion('type', [
   BudgetEstimateCommittedEventSchema,
   CostAttemptSettledEventSchema,
   CostCoverageStartedEventSchema,
-  CostUsagePendingEventSchema,
+  CostUsagePendingEventObjectSchema,
   CostUsageDispositionEventObjectSchema,
 ]);
 
@@ -1330,19 +1357,7 @@ function refineApprovalPreview(event: RunEventUnion, ctx: z.RefinementCtx): void
 export const RunEventSchema = RunEventUnionSchema.superRefine((event, ctx) => {
   refineCorrelationKey(event, ctx);
   if (event.type === 'agent:tool_result') refineOfflineExit(event, ctx);
-  if (
-    'titlePurpose' in event &&
-    event.titlePurpose !== undefined &&
-    (!event.sessionId ||
-      !event.invocation ||
-      (event.type === 'cost:usage_pending' && event.mediaSubmission) ||
-      (event.type === 'cost:updated' && event.delegated))
-  )
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['titlePurpose'],
-      message: 'A title requires its own root chat invocation.',
-    });
+  if ('titlePurpose' in event) refineTitlePurpose(event, ctx);
   refineHumanGateTimeout(event, ctx);
   refineRunPaused(event, ctx);
   refineMediaJobDeadline(event, ctx);

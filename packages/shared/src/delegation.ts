@@ -151,7 +151,22 @@ export const DelegationGrantSchema = z
       .max(64),
     unknown: z.number().int().nonnegative(),
   })
-  .strict();
+  .strict()
+  .superRefine(({ depth, remainingDepth, granted, omitted }, ctx) => {
+    if (depth + remainingDepth > DELEGATION_MAX_DEPTH)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['remainingDepth'],
+        message: 'Grant exceeds the worker depth limit.',
+      });
+    const names = [...granted, ...omitted.map(({ tool }) => tool)];
+    if (new Set(names).size !== names.length)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['granted'],
+        message: 'Each tool must appear exactly once across the grant and omissions.',
+      });
+  });
 export type DelegationGrant = z.infer<typeof DelegationGrantSchema>;
 
 /** A launch receipt: enough identity to inspect, wait for, steer or cancel the work by id. */

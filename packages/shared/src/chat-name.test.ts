@@ -71,7 +71,7 @@ describe('ADR-0243 · host evidence before framing', () => {
       clipped: false,
     });
   });
-  it('does not merge lookalike identities or turn clipping marks into authored prose', () => {
+  it('clips matching prefixes to the same name and preserves a literal ellipsis', () => {
     const prefix = 'a'.repeat(40);
     expect(compactChatName(prefix + 'Alpha', literal)).toEqual(
       compactChatName(prefix + 'Bravo', literal),

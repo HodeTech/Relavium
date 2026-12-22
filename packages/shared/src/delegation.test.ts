@@ -7,6 +7,8 @@ import {
   DelegatedTaskInputSchema,
   DelegatedTaskOutputSchema,
   DelegationControlSchema,
+  DelegationGrantSchema,
+  DELEGATION_MAX_DEPTH,
   DelegationLaunchSchema,
   DelegationResultSchema,
   DelegationSaveResultSchema,
@@ -93,6 +95,25 @@ describe('the standardized delegation I/O contract', () => {
 });
 
 describe('model discovery and selection', () => {
+  it('refuses conflicting grant receipts and excessive combined depth', () => {
+    const grant = {
+      selection: 'inherited',
+      depth: 1,
+      remainingDepth: DELEGATION_MAX_DEPTH - 1,
+      relay: false,
+      granted: ['read_file'],
+      omitted: [{ tool: 'edit_file', reason: 'excluded' }],
+      unknown: 0,
+    };
+    expect(DelegationGrantSchema.parse(grant)).toEqual(grant);
+    for (const patch of [
+      { depth: 2 },
+      { granted: ['edit_file'] },
+      { granted: ['read_file', 'read_file'] },
+      { omitted: [...grant.omitted, ...grant.omitted] },
+    ])
+      expect(DelegationGrantSchema.safeParse({ ...grant, ...patch }).success).toBe(false);
+  });
   it('accepts bounded requirements and refuses missing or untrusted routing fields', () => {
     const inquiry = {
       purpose: 'worker',
