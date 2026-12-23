@@ -323,3 +323,20 @@ All six trials in two subsequent batches at the same priority retained
 the serial and four concurrent logs. The timeout, withdrawal checks,
 shutdown budget and required number of recordings are unchanged.
 The complete local bootstrap suite passed on Node 22.23.1.
+
+### Nested Seatbelt detection
+
+The [150 ms deadline](../../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md)
+and exact refusal reason still apply. After platform and wrapper checks,
+the [provider](../../../../apps/cli/src/engine/tool-host/confinement/provider.ts)
+tests for a refused profile using a fixed, restricted `/usr/bin/true`
+command from `/`. It verifies process group retirement before continuing.
+An explicit nesting refusal now avoids the scratch directory, listener
+and Node probe. A successful preliminary check grants no access. The full
+behavioural check still governs admission.
+
+Seven concurrent runs of the [nested check](../../../../apps/cli/src/engine/tool-host/confinement/provider.test.ts)
+at background priority on local Apple Silicon took 159–193 ms before the
+change and 77–124 ms afterward. All returned `nested-sandbox`. The
+non-nested candidate test also passed. These local timing samples do
+not qualify an Intel or hosted runner.

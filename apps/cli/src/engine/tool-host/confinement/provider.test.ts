@@ -1844,7 +1844,28 @@ describe('session confinement admission', () => {
       vi.stubEnv('HOME', home);
       vi.stubEnv('PATH', '/usr/bin:/bin');
       vi.stubEnv('TMPDIR', root);
-      provider = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+      const native = createNativeProcessController();
+      const launched: string[] = [];
+      provider = createSessionConfinement(
+        {
+          workspace,
+          home,
+          nativeProcesses: {
+            ...native,
+            reserve: async (kind) => {
+              const owner = await native.reserve(kind);
+              return {
+                ...owner,
+                bindChild: (child) => {
+                  owner.bindChild(child);
+                  if (child instanceof ChildProcess) launched.push(child.spawnfile);
+                },
+              };
+            },
+          },
+        },
+        new Set(['seatbelt']),
+      );
       const started = performance.now();
       const state = await provider.detect();
       const elapsed = performance.now() - started;
@@ -1858,6 +1879,7 @@ describe('session confinement admission', () => {
       if (output !== undefined) await writeFile(output, `${report}\n`, { flag: 'wx' });
       console.info(report);
       expect(state).toEqual({ kind: 'unavailable', reason: 'nested-sandbox' });
+      expect(launched).toEqual(['/usr/bin/sw_vers', '/usr/bin/sandbox-exec']);
       expect(elapsed).toBeLessThanOrEqual(deadlineMs);
     },
   );
