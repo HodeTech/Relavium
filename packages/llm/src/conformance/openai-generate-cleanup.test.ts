@@ -353,3 +353,36 @@ describe('OpenAI-compatible generate cleanup through installed SDK HTTP', () => 
         });
     }
 });
+
+for (const provider of ['openai', 'deepseek'] as const) {
+  it.each([
+    { field: 'total_tokens', value: 999, reason: 'contradictory_fields' },
+    { field: 'completion_tokens_details', value: [], reason: 'invalid_fields' },
+    { field: 'prompt_tokens_details', value: 'bad', reason: 'invalid_fields' },
+  ])(`${provider} generate refuses to price malformed $field`, async ({ field, value, reason }) => {
+    const adapter = createOpenAiAdapter({
+      providerId: provider,
+      fetch: () =>
+        Promise.resolve(
+          Response.json({
+            id: 'receipt',
+            model,
+            object: 'chat.completion',
+            created: 1,
+            choices: [
+              { index: 0, message: { role: 'assistant', content: 'hello' }, finish_reason: 'stop' },
+            ],
+            usage: { ...nativeUsage(provider, false), [field]: value },
+          }),
+        ),
+    });
+    const reply = await adapter.generate(
+      {
+        model,
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      },
+      'offline',
+    );
+    expect(reply.usage).toMatchObject({ kind: 'partial', reason, known: { outputTokens: 6 } });
+  });
+}

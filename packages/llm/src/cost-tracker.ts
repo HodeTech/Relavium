@@ -268,19 +268,21 @@ export function snapshotAccountableUsage(modelId: string, usage: Usage): Usage {
   return Object.freeze(snapshot);
 }
 
+/** Older callers pass a request-side cache flag. The receipt determines the priced buckets. */
 export function cost(
   modelId: string,
   usage: Usage,
   overlay?: PricingOverlay,
-  _cacheWritePossible = false,
-): MediaCost {
-  // Kept for caller compatibility. The receipt, not the request, determines the priced buckets.
-  void _cacheWritePossible;
+  cacheWritePossible?: boolean,
+): MediaCost;
+export function cost(modelId: string, usage: Usage, overlay?: PricingOverlay): MediaCost {
   return costSnapshot(modelId, snapshotAccountableUsage(modelId, usage), overlay);
 }
 
 /** Keep half-up rounding exact when a whole token count times a whole rate exceeds 53 bits. */
 export function roundedTokenCharge(tokens: number, rate: number): number {
+  if (!Number.isFinite(rate) || rate < 0)
+    throw new InvalidTokenEstimateError('unrepresentable_cost');
   const scaled = tokens * rate;
   if (Number.isSafeInteger(scaled) || !Number.isInteger(tokens) || !Number.isSafeInteger(rate)) {
     return Math.round(scaled / TOKENS_PER_MTOK);
@@ -417,8 +419,8 @@ export class CostTracker {
    * defence, but a tracker is also handed to custom hosts and callers, so the invariant is asserted here too,
    * where the arithmetic actually happens. Fail loud: a bad number is a defect, never something to round away.
    */
-  record(modelId: string, usage: Usage, _cacheWritePossible = false): CostUpdate {
-    void _cacheWritePossible;
+  record(modelId: string, usage: Usage, cacheWritePossible?: boolean): CostUpdate;
+  record(modelId: string, usage: Usage): CostUpdate {
     const snapshot = snapshotAccountableUsage(modelId, usage);
     const priced = costSnapshot(modelId, snapshot, this.#overlay);
     return this.#commitCost(snapshot, priced.microcents, priced.unpricedModalities);

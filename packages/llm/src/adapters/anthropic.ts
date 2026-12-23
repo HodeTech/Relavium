@@ -504,7 +504,7 @@ function isToolSchema(schema: Record<string, unknown>): schema is Anthropic.Tool
   const required = schema['required'];
   return (
     schema['type'] === 'object' &&
-    (required == null ||
+    (required === undefined ||
       (Array.isArray(required) && required.every((key) => typeof key === 'string')))
   );
 }
@@ -514,7 +514,8 @@ function toAnthropicTool(toolDef: ToolDef): Anthropic.Tool {
   if (!('input_schema' in wire)) {
     throw new Error('unreachable: the Anthropic wire shape always carries input_schema');
   }
-  const schema = schemaRecord(wire.input_schema, PROVIDER);
+  const root = schemaRecord(wire.input_schema, PROVIDER);
+  const schema = root['type'] === undefined ? { ...root, type: 'object' } : root;
   if (!isToolSchema(schema))
     throw anthropicBadRequest(
       'A tool input schema needs type object and a list of required names when present.',
@@ -929,6 +930,9 @@ async function* streamChunks(
   }
   try {
     for await (const event of sdkStream) {
+      // The installed SDK normally consumes SSE heartbeats itself.
+      const eventType: string = event.type;
+      if (eventType === 'ping') continue;
       if (sawStop && event.type !== 'message_stop') {
         // A second completion or late block cannot replace the first usage or authorize a tool.
         throw new LlmProviderError(

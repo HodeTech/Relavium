@@ -469,3 +469,23 @@ describe('Gemini owns native quantities before transport getters resume', () => 
     });
   }
 });
+
+it('keeps the selected terminal decision when a late footer reports a prompt block', async () => {
+  const result = await invoke('stream', [
+    { candidates: [finalCandidate] },
+    { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: quantities(11) },
+  ]);
+  expectComplete(result, 11);
+  expect(result.chunks.at(-1)).toMatchObject({ type: 'error', error: { retryable: false } });
+});
+it('honors a prompt block on the terminal frame itself', async () => {
+  const result = await invoke('stream', [
+    {
+      candidates: [finalCandidate],
+      promptFeedback: { blockReason: 'SAFETY' },
+      usageMetadata: quantities(11),
+    },
+  ]);
+  expectComplete(result, 11);
+  expect(result.chunks.at(-1)).toMatchObject({ type: 'stop', stopReason: 'content_filter' });
+});

@@ -255,6 +255,19 @@ export function terminalUsageConflicts(
   );
 }
 
+type MediaCounters = NonNullable<KnownUsageQuantities['mediaUnits']>;
+
+function missingMedia(before: MediaCounters, after: MediaCounters) {
+  return before.filter(
+    (prior) =>
+      !after.some((next) => next.modality === prior.modality && next.direction === prior.direction),
+  );
+}
+
+function mergeMedia(before: MediaCounters, after: MediaCounters) {
+  return [...missingMedia(before, after), ...after];
+}
+
 /** Cumulative frames replace reported quantities, but incomplete frames cannot erase earlier observations. */
 export function retainUsageObservation(
   previous: UsageEvidence,
@@ -269,19 +282,8 @@ export function retainUsageObservation(
       : { ...previous.known, costMicrocents: undefined };
   void costMicrocents;
   const known: KnownUsageQuantities = { ...quantities, ...after };
-  const beforeMedia = before.mediaUnits;
-  const afterMedia = after.mediaUnits;
-  if (beforeMedia !== undefined && afterMedia !== undefined) {
-    known.mediaUnits = [
-      ...beforeMedia.filter(
-        (prior) =>
-          !afterMedia.some(
-            (next) => next.modality === prior.modality && next.direction === prior.direction,
-          ),
-      ),
-      ...afterMedia,
-    ];
-  }
+  if (before.mediaUnits && after.mediaUnits)
+    known.mediaUnits = mergeMedia(before.mediaUnits, after.mediaUnits);
   // Do not combine a newly observed subtotal with an older incompatible total (or vice versa).
   if (
     known.reasoningTokens !== undefined &&
@@ -334,11 +336,21 @@ export class NativeStreamUsage {
     }
     // Keep aggregate-only fields even when the corresponding disjoint split
     // is incomplete. They can rule out a later receipt, never establish a price.
-    if (quantities !== undefined) this.#report = { ...this.#report, ...quantities };
-    // A footer can complete missing information but cannot downgrade an agreeing receipt.
+    const omitted = missingMedia(this.#report?.mediaUnits ?? [], quantities?.mediaUnits ?? []);
+    if (quantities !== undefined) {
+      this.#report = {
+        ...this.#report,
+        ...quantities,
+        ...(omitted.length ? { mediaUnits: [...omitted, ...(quantities.mediaUnits ?? [])] } : {}),
+      };
+    }
+    // An audio axis remains applicable across all subsequent usage footers.
+    // A token-only fragment may preserve a token receipt, but must not certify
+    // a media receipt while omitting one of its required axes.
     if (
-      previous?.kind === 'complete' ||
-      (previous?.kind === 'partial' && current.kind === 'missing')
+      omitted.length === 0 &&
+      (previous?.kind === 'complete' ||
+        (previous?.kind === 'partial' && current.kind === 'missing'))
     )
       return;
     this.#confirmed = previous === undefined ? current : retainUsageObservation(previous, current);
@@ -411,7 +423,7 @@ export function chatUsageObservation(
   deepseek: boolean,
   applicable: UsageApplicability,
 ): NativeUsageObservation {
-  const evidence = openAiUsage(raw, deepseek, applicable, true);
+  const evidence = openAiUsage(raw, deepseek, applicable);
   return { evidence, report: terminalOpenAiUsage(evidence, raw, 'chat') };
 }
 
@@ -419,18 +431,15 @@ export function openAiUsage(
   raw: unknown,
   deepseek = false,
   applicable: UsageApplicability = {},
-  validateNativeTotal = false,
 ): UsageEvidence {
   if (raw === undefined || raw === null) return missingUsage();
   const o = new Observation();
   const gross = o.count(field(raw, 'prompt_tokens'));
   const details = field(raw, 'prompt_tokens_details');
   const outputDetails = field(raw, 'completion_tokens_details');
-  if (validateNativeTotal) {
-    o.checkContainer(raw);
-    o.checkContainer(details);
-    o.checkContainer(outputDetails);
-  }
+  o.checkContainer(raw);
+  o.checkContainer(details);
+  o.checkContainer(outputDetails);
   const alias = o.count(field(details, 'cached_tokens'));
   let hit = deepseek ? o.count(field(raw, 'prompt_cache_hit_tokens')) : alias;
   let miss = deepseek ? o.count(field(raw, 'prompt_cache_miss_tokens')) : undefined;
@@ -481,21 +490,20 @@ export function openAiUsage(
       unit: 'count' as const,
     });
   if (media.length > 0) o.known.mediaUnits = media;
-  if (validateNativeTotal)
-    verifyOpenAiTotal(o, {
-      total: o.count(field(raw, 'total_tokens')),
-      gross,
-      cache: hit,
-      regular: miss,
-      output,
-      inputSubset: inputAudio ?? 0,
-      outputSubset: Math.max(reasoning ?? 0, outputAudio ?? 0),
-    });
+  verifyOpenAiTotal(o, {
+    total: o.count(field(raw, 'total_tokens')),
+    gross,
+    cache: hit,
+    regular: miss,
+    output,
+    inputSubset: inputAudio ?? 0,
+    outputSubset: Math.max(reasoning ?? 0, outputAudio ?? 0),
+  });
   return o.finish(
     validSplit &&
       hit !== undefined &&
       miss !== undefined &&
-      (!validateNativeTotal || !applicable.thinking || reasoning !== undefined) &&
+      (!applicable.thinking || reasoning !== undefined) &&
       (!applicable.inputAudio || inputAudio !== undefined) &&
       (!applicable.outputAudio || outputAudio !== undefined) &&
       !applicable.unreportedMedia,

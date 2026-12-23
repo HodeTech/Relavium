@@ -23,6 +23,8 @@ export interface ReplayOptions {
   readonly observeRequest?: (body: unknown) => void;
   /** Keep the last partial response pending until cancellation. */
   readonly pendingUntil?: AbortSignal;
+  /** Observe the replay body's actual lifetime separately from the consumer outcome. */
+  readonly observePending?: (state: 'open' | 'closed' | 'cancelled') => void;
 }
 
 /** The provider-SDK `fetch` shape (matches `@anthropic-ai/sdk`'s `Fetch`, and the OpenAI/Gemini ones). */
@@ -51,17 +53,22 @@ export function replayFetch(recorded: RecordedResponse, options?: ReplayOptions)
   return (_input, init) => replayResponse(recorded, init, options);
 }
 
-function pendingBody(text: string, until: AbortSignal) {
+function pendingBody(text: string, until: AbortSignal, observe: ReplayOptions['observePending']) {
   let close = () => {};
   return new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(new TextEncoder().encode(text));
-      close = () => controller.close();
+      observe?.('open');
+      close = () => {
+        controller.close();
+        observe?.('closed');
+      };
       if (until.aborted) close();
       else until.addEventListener('abort', close, { once: true });
     },
     cancel() {
       until.removeEventListener('abort', close);
+      observe?.('cancelled');
     },
   });
 }
@@ -81,7 +88,7 @@ function replayResponse(
     options?.observeRequest?.(parsed);
   }
   const body = options?.pendingUntil
-    ? pendingBody(recorded.body, options.pendingUntil)
+    ? pendingBody(recorded.body, options.pendingUntil, options.observePending)
     : recorded.body;
   return Promise.resolve(
     new Response(body, {

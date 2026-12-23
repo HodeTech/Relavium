@@ -10,21 +10,25 @@ import {
   type GeminiTransport,
 } from '../adapters/gemini.js';
 import { GEMINI_FIXTURES } from './fixtures/gemini.js';
-import { replayGeminiError, type RecordedResponse } from './replay.js';
+import { replayGeminiError, type RecordedResponse, type ReplayOptions } from './replay.js';
 import { defineConformanceSuite, type MakeReplayAdapter } from './spec.js';
 
 async function* toAsyncIterable(
   items: readonly GeminiResponse[],
-  until?: AbortSignal,
+  options?: ReplayOptions,
 ): AsyncIterable<GeminiResponse> {
   await Promise.resolve(); // a streamed transport is async; this fake yields a recorded sequence
-  for (const item of items) {
-    yield item;
+  const until = options?.pendingUntil;
+  if (until) options.observePending?.('open');
+  try {
+    yield* items;
+    if (until && !until.aborted)
+      await new Promise<void>((resolve) =>
+        until.addEventListener('abort', () => resolve(), { once: true }),
+      );
+  } finally {
+    if (until) options.observePending?.('closed');
   }
-  if (until && !until.aborted)
-    await new Promise<void>((resolve) =>
-      until.addEventListener('abort', () => resolve(), { once: true }),
-    );
 }
 
 // Validate the parsed fixture with a type guard rather than an unsafe `as` (CLAUDE.md): the fold reads
@@ -88,7 +92,7 @@ const makeReplayAdapter: MakeReplayAdapter = (recorded, options) => {
       if (current.status >= 400) return rejection(current);
       const parsed: unknown = JSON.parse(current.body);
       return isGeminiResponseArray(parsed)
-        ? Promise.resolve(toAsyncIterable(parsed, options?.pendingUntil))
+        ? Promise.resolve(toAsyncIterable(parsed, options))
         : Promise.reject(new Error('replay fixture is not a GeminiResponse[] array'));
     },
     generateImages: () => {

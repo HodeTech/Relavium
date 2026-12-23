@@ -868,6 +868,27 @@ describe('AnthropicAdapter — request building + secret safety', () => {
       { status: 200, headers: { 'content-type': 'application/json' } },
     );
 
+  it('supplies the object root for a no-argument tool without mutating its definition', async () => {
+    const parameters = Object.freeze({});
+    let sent: Record<string, unknown> = {};
+    const adapter = createAnthropicAdapter({
+      fetch: (_input, init) => {
+        sent = parseJsonBody(init);
+        return Promise.resolve(okResponse());
+      },
+    });
+    await adapter.generate(
+      {
+        model: 'claude-opus-4-8',
+        maxTokens: 16,
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+        tools: [{ name: 'status', parameters }],
+      },
+      'fixture',
+    );
+    expect(sent['tools']).toMatchObject([{ name: 'status', input_schema: { type: 'object' } }]);
+  });
+
   it('maps tool_call / tool_result content + tool_choice + system onto the Anthropic body', async () => {
     let sent: Record<string, unknown> = {};
     const adapter = createAnthropicAdapter({
@@ -1290,6 +1311,26 @@ describe('AnthropicAdapter — stream edge cases', () => {
     expect(JSON.stringify(chunks)).not.toContain('99');
   });
 
+  it('accepts a heartbeat between final usage and message_stop', async () => {
+    const body =
+      ev('message_start', {
+        type: 'message_start',
+        message: { usage: { input_tokens: 10, output_tokens: 1 } },
+      }) +
+      ev('message_delta', {
+        type: 'message_delta',
+        delta: { stop_reason: 'end_turn' },
+        usage: { output_tokens: 3 },
+      }) +
+      ev('ping', { type: 'ping' }) +
+      ev('message_stop', { type: 'message_stop' }) +
+      '\n';
+    const adapter = createAnthropicAdapter({ fetch: () => Promise.resolve(sse(body)) });
+    expect(await collect(adapter.stream(REQ, 'fixture'))).toMatchObject([
+      { type: 'stop', stopReason: 'stop' },
+    ]);
+  });
+
   it('emits a transport error (not a clean stop) when the stream ends before message_delta', async () => {
     // A stream cut after some content but before the terminal message_delta — must surface as an
     // error, never a successful stop that hides the truncation.
@@ -1689,18 +1730,24 @@ it.each([
   },
 );
 
-it('refuses an incompatible tool schema locally before opening the transport', async () => {
-  const fetch = vi.fn(() => Promise.reject(new Error('unexpected transport')));
-  const provider = createAnthropicAdapter({ fetch });
-  await expect(
-    provider.generate(
-      {
-        model: 'claude-haiku-4-5',
-        messages: [{ role: 'user', content: [{ type: 'text', text: 'test' }] }],
-        tools: [{ name: 'echo', parameters: { type: 'array' } }],
-      },
-      'fixture',
-    ),
-  ).rejects.toMatchObject({ llmError: { kind: 'bad_request' } });
-  expect(fetch).not.toHaveBeenCalled();
-});
+it.each([{ type: 'array' }, { required: [1] }, { type: 'object', required: null }])(
+  'refuses an incompatible tool schema locally before opening the transport (%#)',
+  async (malformed) => {
+    // Mimic a runtime schema received from a host without relying on a type assertion.
+    const parameters = {};
+    Object.assign(parameters, malformed);
+    const fetch = vi.fn(() => Promise.reject(new Error('unexpected transport')));
+    const provider = createAnthropicAdapter({ fetch });
+    await expect(
+      provider.generate(
+        {
+          model: 'claude-haiku-4-5',
+          messages: [{ role: 'user', content: [{ type: 'text', text: 'test' }] }],
+          tools: [{ name: 'echo', parameters }],
+        },
+        'fixture',
+      ),
+    ).rejects.toMatchObject({ llmError: { kind: 'bad_request' } });
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);

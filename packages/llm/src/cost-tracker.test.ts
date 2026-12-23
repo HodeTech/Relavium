@@ -520,3 +520,16 @@ describe('exact token accounting', () => {
     expect(tracker.cumulativeCostMicrocents).toBe(Number.MAX_SAFE_INTEGER);
   });
 });
+
+it('never offsets a negative rate against a positive charge', () => {
+  const rates = {
+    ...PRICED_MEDIA,
+    inputPerMtokMicrocents: -1_000_000,
+    outputPerMtokMicrocents: 2_000_000,
+  };
+  const overlay = new Map([['m', rates]]);
+  const usage = { inputTokens: 1, outputTokens: 2 };
+  const tracker = new CostTracker(overlay);
+  expect(() => tracker.record('m', usage)).toThrow(InvalidTokenEstimateError);
+  expect(() => cost('m', usage, overlay)).toThrow(InvalidTokenEstimateError);
+});

@@ -130,6 +130,57 @@ function expectOutcome(
 
 describe('OpenAI-compatible stream usage ownership through installed SDK HTTP', () => {
   for (const provider of ['openai', 'deepseek'] as const) {
+    it(`${provider}: accepts a single implicit zero choice`, async () => {
+      const result = await run(provider, 'sole-choice', [
+        {
+          ...frame(nativeUsage(provider), true),
+          choices: [{ delta: { content: 'hello' }, finish_reason: 'stop' }],
+        },
+      ]);
+      expectOutcome(result, { kind: 'complete', usage: known });
+      expect(result.chunks[0]).toEqual({ type: 'text_delta', text: 'hello' });
+    });
+
+    it(`${provider}: a changed audio direction cannot hide an earlier confirmed counter`, async () => {
+      const input = { direction: 'input' as const, units: 1 };
+      const output = { direction: 'output' as const, units: 2 };
+      expectOutcome(
+        await run(provider, 'alternating-audio', [
+          frame(nativeUsage(provider, undefined, input), true),
+          { choices: [], usage: nativeUsage(provider, undefined, output) },
+          { choices: [], usage: nativeUsage(provider, undefined, { ...input, units: 3 }) },
+        ]),
+        {
+          kind: 'partial',
+          known: {
+            ...known,
+            mediaUnits: [input, output].map((meter) => ({
+              ...meter,
+              modality: 'audio',
+              unit: 'count',
+            })),
+          },
+          reason: 'contradictory_fields',
+        },
+        true,
+      );
+    });
+
+    it(`${provider}: a terminal footer omitting applicable audio retains units without price`, async () => {
+      const input = { direction: 'input' as const, units: 1 };
+      expectOutcome(
+        await run(provider, 'terminal-audio-omitted', [
+          frame(nativeUsage(provider, undefined, input), true),
+          { choices: [], usage: nativeUsage(provider) },
+        ]),
+        {
+          kind: 'partial',
+          known: { ...known, mediaUnits: [{ ...input, modality: 'audio', unit: 'count' }] },
+          reason: 'missing_fields',
+        },
+      );
+    });
+
     it(`${provider}: a later usage-less finish cannot promote earlier nonfinal counts`, async () => {
       expectOutcome(
         await run(provider, 'nonfinal-then-finish', [

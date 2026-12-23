@@ -23,8 +23,10 @@ dry reference for the types and the normalization rules.
 > not. Provider SDKs stay strictly inside the adapter package.
 
 The [package entry point](../../../packages/llm/src/index.ts) exports the
-[keyless registry](../../../packages/llm/src/providers.ts). It loads adapter
-modules, which load vendor SDKs lazily. The [seam type check](../../../packages/llm/tsconfig.seam.json)
+[keyless registry](../../../packages/llm/src/providers.ts). It imports adapter
+modules statically. OpenAI and Anthropic error types have runtime imports.
+The Anthropic and Gemini clients also use dynamic imports. Importing the
+registry can therefore load SDK code before the first request. The [seam type check](../../../packages/llm/tsconfig.seam.json)
 follows transitive imports and checks that the seam compiles without ambient
 host types.
 
@@ -1517,6 +1519,9 @@ Its streaming quantities remain partial until terminal authority is verified. Th
 promotes the same owned observation, without rereading native counters; a later Gemini terminal
 with no usage cannot promote an earlier nonfinal observation. Observed inline media still
 downgrades complete evidence when its applicable billing axis is absent.
+A Gemini prompt block takes precedence in the first terminal frame. A block
+arriving after a completed response is a protocol error. The adapter preserves
+owned usage and keeps the prior finish reason intact.
 OpenAI/DeepSeek force `include_usage`; this requests a final
 usage frame but cannot prove that it arrives. A native OpenAI/DeepSeek observation acquires final
 authority only when its own frame carries a finish reason or a previously verified finish already

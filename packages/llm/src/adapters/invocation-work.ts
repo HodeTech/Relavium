@@ -494,7 +494,10 @@ export function retiringStream<T>(
   ): Promise<IteratorResult<T, void>> => {
     let retirementFailure: { readonly error: unknown } | undefined;
     try {
-      work?.retire();
+      // A previously observed cancellation remains primary. A standalone
+      // detach failure must still surface after the generator has exited.
+      if (work?.signal.aborted) work.retireAfterOutcome();
+      else work?.retire();
     } catch (error) {
       retirementFailure = { error };
     }

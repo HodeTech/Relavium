@@ -428,12 +428,7 @@ function chatUsage(
     req,
     req.reasoningEffort !== undefined && req.reasoningEffort !== 'off',
   );
-  const usage = openAiUsage(
-    raw,
-    binding.profile.compat.usage_layout === 'deepseek',
-    applicable,
-    true,
-  );
+  const usage = openAiUsage(raw, binding.profile.compat.usage_layout === 'deepseek', applicable);
   guard.assertClean(usage);
   return interruptedUsage(usage, authoritative);
 }

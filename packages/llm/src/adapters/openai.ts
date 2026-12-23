@@ -1304,6 +1304,8 @@ interface OpenAiStreamState {
   sawTerminal: boolean;
   /** True once the provider streamed a refusal (delta.refusal) — the stop normalizes to content_filter. */
   refused: boolean;
+  readonly usage: NativeStreamUsage;
+  applicable: UsageApplicability;
   readonly toolIdByIndex: Map<number, string>;
 }
 
@@ -1319,14 +1321,17 @@ type StreamChoice = OpenAI.ChatCompletionChunk['choices'][number];
 
 /** The stream projects one choice. Only its own finish may confirm usage. */
 function selectedChoice(choices: OpenAI.ChatCompletionChunk['choices'], provider: ProviderId) {
-  if (Array.isArray(choices)) {
-    if (choices.length === 0) return undefined;
-    const choice = choices[0];
-    if (choices.length === 1 && choice?.index === 0) {
-      const finish = choice.finish_reason;
-      if (finish == null || (typeof finish === 'string' && finish.trim().length > 0))
-        return { choice, finish };
-    }
+  if (Array.isArray(choices) && choices.length === 0) return undefined;
+  const choice = Array.isArray(choices) && choices.length === 1 ? choices[0] : undefined;
+  if (choice && typeof choice === 'object' && !Array.isArray(choice)) {
+    // Compatible endpoints may omit the index for their only choice.
+    const index = choice.index;
+    const finish = choice.finish_reason;
+    if (
+      (index === undefined || index === 0) &&
+      (finish == null || (typeof finish === 'string' && finish.trim().length > 0))
+    )
+      return { choice, finish };
   }
   throw new LlmProviderError(
     makeLlmError({
@@ -1382,6 +1387,56 @@ function foldChatChunk(
   return out;
 }
 
+function foldNativeChatChunk(
+  chunk: OpenAI.ChatCompletionChunk,
+  provider: ProviderId,
+  state: OpenAiStreamState,
+): StreamChunk[] {
+  const { usage } = state;
+  // Own counters before content/choice access can fail. Native audio presence remains an
+  // applicable billing axis even when a later cumulative frame omits or repairs its value.
+  const nativeUsage = chunk.usage;
+  let ownedUsage: NativeUsageObservation | undefined;
+  if (nativeUsage) {
+    state.applicable = {
+      ...state.applicable,
+      inputAudio:
+        state.applicable.inputAudio ||
+        nativeFieldPresent(nativeUsage.prompt_tokens_details, 'audio_tokens'),
+      outputAudio:
+        state.applicable.outputAudio ||
+        nativeFieldPresent(nativeUsage.completion_tokens_details, 'audio_tokens'),
+    };
+    usage.requireMedia(state.applicable);
+    ownedUsage = chatUsageObservation(nativeUsage, provider === 'deepseek', state.applicable);
+    usage.observe(ownedUsage, state.sawTerminal);
+  }
+  // Own quantities before malformed choices can interrupt confirmation.
+  const selected = selectedChoice(chunk.choices, provider);
+  if (selected === undefined) return [];
+  const { choice, finish } = selected;
+  if (ownedUsage !== undefined && !state.sawTerminal && finish != null)
+    usage.observe(ownedUsage, true);
+  if (nativeFieldPresent(choice.delta, 'audio')) {
+    state.applicable = { ...state.applicable, outputAudio: true };
+    usage.requireMedia(state.applicable);
+  }
+  // A usage or media footer still supplies billing evidence. Never emit its
+  // contents or let a second finish change whether a tool would execute.
+  if (state.sawTerminal) {
+    if (finish != null || choice.delta.refusal)
+      throw new LlmProviderError(
+        makeLlmError({
+          provider,
+          kind: 'protocol',
+          message: 'The provider sent a second final response.',
+        }),
+      );
+    return [];
+  }
+  return foldChatChunk(choice, finish, state);
+}
+
 /** Fold the OpenAI chat-completion event stream into the canonical `StreamChunk` sequence. `key` is threaded solely
  *  to exact-redact it from an error message (a custom endpoint's opaque key the shape-based scrub can't match). */
 async function* streamChunks(
@@ -1399,11 +1454,12 @@ async function* streamChunks(
     stopReason: 'stop',
     sawTerminal: false,
     refused: false,
+    usage: new NativeStreamUsage(provider),
+    applicable: usageApplicability(req),
     toolIdByIndex: new Map<number, string>(),
   };
-  const usage = new NativeStreamUsage(provider);
+  const { usage } = state;
   let evidence: ReturnType<typeof requestEvidenceFields> = {};
-  let applicable = usageApplicability(req);
   let sdkStream: AsyncIterable<OpenAI.ChatCompletionChunk>;
   try {
     const open = () =>
@@ -1417,7 +1473,7 @@ async function* streamChunks(
             stream_options: { include_usage: true },
           };
           evidence = chatRequestEvidence(req, body);
-          applicable = billingApplicability(req, body);
+          state.applicable = billingApplicability(req, body);
           const requestOptions = buildRequestOptions(working);
           captureTuning(body);
           work?.assertActive();
@@ -1441,50 +1497,7 @@ async function* streamChunks(
   }
   try {
     for await (const chunk of work === undefined ? sdkStream : work.ownIterator(sdkStream)) {
-      // Own counters before content/choice access can fail. Native audio presence remains an
-      // applicable billing axis even when a later cumulative frame omits or repairs its value.
-      const nativeUsage = chunk.usage;
-      let ownedUsage: NativeUsageObservation | undefined;
-      if (nativeUsage) {
-        applicable = {
-          ...applicable,
-          inputAudio:
-            applicable.inputAudio ||
-            nativeFieldPresent(nativeUsage.prompt_tokens_details, 'audio_tokens'),
-          outputAudio:
-            applicable.outputAudio ||
-            nativeFieldPresent(nativeUsage.completion_tokens_details, 'audio_tokens'),
-        };
-        usage.requireMedia(applicable);
-        ownedUsage = chatUsageObservation(nativeUsage, provider === 'deepseek', applicable);
-        usage.observe(ownedUsage, state.sawTerminal);
-      }
-      // Own quantities before malformed choices can interrupt confirmation.
-      const selected = selectedChoice(chunk.choices, provider);
-      if (selected === undefined) continue;
-      const { choice, finish } = selected;
-      if (ownedUsage !== undefined && !state.sawTerminal && finish != null)
-        usage.observe(ownedUsage, true);
-      if (nativeFieldPresent(choice.delta, 'audio')) {
-        applicable = { ...applicable, outputAudio: true };
-        usage.requireMedia(applicable);
-      }
-      // A usage or media footer still supplies billing evidence. Never emit its
-      // contents or let a second finish change whether a tool would execute.
-      if (state.sawTerminal) {
-        if (finish != null || choice.delta.refusal)
-          throw new LlmProviderError(
-            makeLlmError({
-              provider,
-              kind: 'protocol',
-              message: 'The provider sent a second final response.',
-            }),
-          );
-        continue;
-      }
-      for (const out of foldChatChunk(choice, finish, state)) {
-        yield out;
-      }
+      for (const out of foldNativeChatChunk(chunk, provider, state)) yield out;
     }
   } catch (err) {
     yield {

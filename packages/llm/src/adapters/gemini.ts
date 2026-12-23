@@ -1129,6 +1129,14 @@ function foldGeminiResponse(response: GeminiResponse, state: GeminiStreamState):
     state.finishReason = finishReason;
   }
   if (isPromptBlocked(response.promptFeedback)) {
+    if (alreadyFinished)
+      throw new LlmProviderError(
+        makeLlmError({
+          provider: PROVIDER,
+          kind: 'protocol',
+          message: 'The provider sent a prompt block after the final response.',
+        }),
+      );
     confirmGeminiTerminal(state, ownedUsage);
     state.blocked = true;
   }

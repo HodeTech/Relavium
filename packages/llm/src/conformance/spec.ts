@@ -297,8 +297,10 @@ export function defineConformanceSuite(
 
     it('stream: cancellation after the first delta closes this attempt without a second send', async () => {
       const controller = new AbortController();
+      const states: string[] = [];
       const provider = makeReplayAdapter(fixtures.truncatedStream, {
         pendingUntil: controller.signal,
+        observePending: (state) => states.push(state),
       });
       let attempts = 0;
       const chain = new FallbackChain([{ provider, model: TEXT_REQUEST.model, maxAttempts: 2 }], {
@@ -311,13 +313,17 @@ export function defineConformanceSuite(
       const chunks: StreamChunk[] = [];
       for await (const chunk of chain.stream({ ...TEXT_REQUEST, signal: controller.signal })) {
         chunks.push(chunk);
-        if (chunk.type === 'text_delta') controller.abort();
+        if (chunk.type === 'text_delta') {
+          expect(states).toEqual(['open']);
+          controller.abort();
+        }
       }
       expect(chunks).toMatchObject([
         { type: 'text_delta' },
         { type: 'error', error: { kind: 'cancelled' } },
       ]);
       expect(attempts).toBe(1);
+      expect(states).toEqual(['open', expect.stringMatching(/^(closed|cancelled)$/u)]);
     });
 
     it('errors: a provider cannot reflect a planted key in a classified error', async () => {

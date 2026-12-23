@@ -6,7 +6,8 @@
     // the Tauri WebView, the VS Code extension host, and (Phase 2) a Bun worker alike. The
     // adapter and conformance directories are not root files in this program. TypeScript still
     // follows transitive imports, including provider factories, estimators and dispatch helpers.
-    // SDK loading is lazy. ESLint fences vendor imports and the exported seam stays vendor-free.
+    // OpenAI and Anthropic errors load statically. The Anthropic and Gemini clients
+    // load on demand. ESLint fences vendor imports and the exported seam stays vendor-free.
     "noEmit": true,
     "types": []
   },
