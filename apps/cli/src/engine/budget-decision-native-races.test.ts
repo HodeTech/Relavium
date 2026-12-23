@@ -8,6 +8,7 @@ import {
   WorkflowEngine,
   createAgentNodeExecutor,
   createDispatchingNodeExecutor,
+  createManualTimerController,
   parseWorkflow,
   reconstructCheckpointState,
   type BudgetDispatchPreparationResult,
@@ -62,11 +63,8 @@ for (const decision of ['approved', 'rejected'] as const)
       void timeoutPreparation.promise.catch(() => undefined);
       let calls = 0,
         keys = 0,
-        preparations = 0,
-        armed = 0;
-      let timeout: () => void = () => {
-        throw new Error('gate timer missing');
-      };
+        preparations = 0;
+      const gateTimers = createManualTimerController();
       const provider: LlmProvider = {
         id: 'openai',
         customEndpoint: true,
@@ -148,11 +146,7 @@ for (const decision of ['approved', 'rejected'] as const)
         setTimer: (...args: Parameters<typeof nativeHost.setTimer>) => {
           const [ms, fire, kind] = args;
           if (ms > 1000 && ms <= 2000 && (kind ?? 'work') === 'work') {
-            timeout = fire;
-            armed++;
-            return () => {
-              armed--;
-            };
+            return gateTimers.setTimer(ms, fire, kind);
           }
           return nativeHost.setTimer(...args);
         },
@@ -195,7 +189,9 @@ for (const decision of ['approved', 'rejected'] as const)
           gate.allowance.quote.quote.amount.kind !== 'representable'
         )
           throw new Error('actual quote required');
-        timeout();
+        expect(gateTimers.armedCount()).toBe(1);
+        gateTimers.fireTimers();
+        expect(gateTimers.armedCount()).toBe(0);
         await timeoutPreparing.promise;
         const manual = engine.resume(handle.runId, gate.gateId, {
           decision,
@@ -247,7 +243,7 @@ for (const decision of ['approved', 'rejected'] as const)
           ),
         ).toHaveLength(1);
         expect(await createRunLeasePort(nativeStore).read(handle.runId)).toBeUndefined();
-        expect(armed).toBe(0);
+        expect(gateTimers.armedCount()).toBe(0);
       } finally {
         ack.resolve();
         timeoutPreparation.reject(new Error('cleanup'));
