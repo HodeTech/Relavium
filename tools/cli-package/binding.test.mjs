@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -18,6 +28,7 @@ import {
   validatePackageReceipt,
 } from './binding.mjs';
 import { REQUIRED_SMOKE_CASES } from './smoke/cases.mjs';
+import { verifyPackageArtifact } from './package-artifact.mjs';
 
 const source = 'a'.repeat(40);
 const digest = 'b'.repeat(64);
@@ -528,6 +539,92 @@ test('aggregate reads and independently inspects one tarball and four bounded co
   withFilesystem(({ artifact, reports, environment }) =>
     assert.equal(runAggregate([artifact, reports], environment).success, true),
   );
+});
+
+test('shared proof refuses extra custody data, hard links and a mismatched archive identity', () => {
+  withFilesystem(({ root, artifact, pack }) => {
+    assert.deepEqual(verifyPackageArtifact(artifact, expected), pack);
+    const extra = join(artifact, 'release-binding-receipt.json');
+    writeFileSync(extra, '{}');
+    refuses(() => verifyPackageArtifact(artifact, expected));
+    rmSync(extra);
+    const alias = join(root, 'alias.tgz');
+    linkSync(join(artifact, pack.tarball), alias);
+    refuses(() => verifyPackageArtifact(artifact, expected));
+    rmSync(alias);
+    writeFileSync(
+      join(artifact, 'package-test-receipt.json'),
+      JSON.stringify({ ...pack, tarballSha256: digest }),
+    );
+    refuses(() => verifyPackageArtifact(artifact, expected));
+  });
+});
+
+/** @param {ReturnType<typeof filesystemFixture>} fixture @param {string} event @param {string} [workflow] */
+function githubFiles({ root, artifact, reports, environment }, event, workflow = 'Release CLI') {
+  const origin = { ...github(), event, workflow };
+  for (const path of [
+    join(artifact, 'package-test-receipt.json'),
+    ...REQUIRED_CONSUMER_LEGS.map((leg) => join(reports, leg, 'installed-consumer.json')),
+  ]) {
+    const record = JSON.parse(readFileSync(path, 'utf8'));
+    writeFileSync(path, JSON.stringify({ ...record, origin }));
+  }
+  return {
+    ...environment,
+    RELAVIUM_PACKAGE_JOB_RESULTS: JSON.stringify({
+      pack: { result: 'success' },
+      smoke: { result: 'success' },
+    }),
+    GITHUB_ACTIONS: 'true',
+    GITHUB_REPOSITORY: 'HodeTech/Relavium',
+    GITHUB_WORKFLOW: workflow,
+    GITHUB_RUN_ID: '12345',
+    GITHUB_RUN_ATTEMPT: '2',
+    GITHUB_EVENT_NAME: event,
+    GITHUB_OUTPUT: join(root, 'step-output'),
+    GITHUB_STEP_SUMMARY: join(root, 'summary'),
+  };
+}
+
+test('a release aggregate binds approval guidance to the proven bytes and current attempt', () => {
+  withFilesystem((fixture) => {
+    const env = githubFiles(fixture, 'push');
+    const { artifact, reports, pack } = fixture;
+    const args = [artifact, reports];
+    refuses(() => runAggregate(args, { ...env, GITHUB_OUTPUT: '' }));
+    refuses(() => runAggregate(args, { ...env, GITHUB_RUN_ATTEMPT: '1\nchanged=true' }));
+    refuses(() => runAggregate(args, { ...env, RELAVIUM_PACKAGE_JOB_RESULTS: 'null' }));
+    assert.equal(existsSync(env.GITHUB_OUTPUT), false);
+    assert.equal(existsSync(env.GITHUB_STEP_SUMMARY), false);
+    runAggregate(args, env);
+    assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), `digest=${pack.tarballSha256}\n`);
+    const summary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+    assert.ok(
+      summary.includes(
+        `Qualified Web and network MCP v${pack.packageVersion} ${source} ${pack.tarballSha256} attempt 2 evidence <record>`,
+      ),
+    );
+    rmSync(join(reports, 'current-linux'), { recursive: true });
+    refuses(() => runAggregate(args, env));
+    assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), `digest=${pack.tarballSha256}\n`);
+    assert.equal(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), summary);
+  });
+});
+
+test('CI and dispatch omit production approval guidance', () => {
+  withFilesystem((fixture) => {
+    const args = [fixture.artifact, fixture.reports];
+    const ci = githubFiles(fixture, 'push', 'CI');
+    runAggregate(args, ci);
+    assert.equal(existsSync(ci.GITHUB_OUTPUT), false);
+    assert.equal(existsSync(ci.GITHUB_STEP_SUMMARY), false);
+    const manual = githubFiles(fixture, 'workflow_dispatch');
+    runAggregate(args, manual);
+    const summary = readFileSync(manual.GITHUB_STEP_SUMMARY, 'utf8');
+    assert.match(summary, /Dry run only/u);
+    assert.doesNotMatch(summary, /Qualified Web/u);
+  });
 });
 
 test('aggregate rejects modified tarball, oversized input, extra/missing reports and symlink directories', () => {
