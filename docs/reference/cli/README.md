@@ -10,6 +10,8 @@ Part of [reference/](../README.md).
 
 | File | Reference |
 |------|-----------|
+| [accessibility.md](accessibility.md) | Keyboard navigation, screen readers and terminal accessibility |
+| [regression-harness.md](regression-harness.md) | Engine regression scenario and fixture format |
 | [offline-tools.md](offline-tools.md) | Project access, isolated commands, package transfer and output review |
 | [official-fixture.md](official-fixture.md) | Disconnected account catalog fixture, revision handling and withdrawal |
 | [settings.md](settings.md) | Operator preferences, the installed version and environment, recovery copies for preference reset, and reversible project history archives. |

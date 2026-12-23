@@ -1145,7 +1145,9 @@ order. The surface-level resume test exercises subscriber attachment through `--
 
 ### The default chat agent
 
-The built-in default chat agent's tool grant changes. The registered built-in tools go from 17 to 25 in this MVP-5 increment (the current 2.6.O registry is larger; [built-in-tools.md](../shared-core/built-in-tools.md) is the canonical list); the default grant changes as follows.
+The table records the MVP-5 changes to the default chat grant. See the
+[registered catalog](../shared-core/built-in-tools.md) for all built-ins.
+The effective grant can be smaller and depends on the surface and mode.
 
 | Tool | Change | In the effective grant | Unit |
 |---|---|---|---|
@@ -1155,14 +1157,13 @@ The built-in default chat agent's tool grant changes. The registered built-in to
 | `propose_note`, `recall_note` | join | only when the Notes store is available and the surface can ask a person | U4 |
 | `use_skill`, `read_skill_file` | join | only when the skills catalog is not empty | U5 |
 
-After MVP-5 the unconditional default grant is twelve tools (`read_file`, `list_directory`, `git_inspect`, `search_files`, `find_files`,
+At the MVP-5 checkpoint the unconditional default grant included twelve tools (`read_file`, `list_directory`, `git_inspect`, `search_files`, `find_files`,
 `write_file`, `edit_file`, `make_directory`, `move_file`, `delete_file`, `run_command`, `ask_user`) and at most four more are conditional. The
 tools' contracts are in [built-in-tools.md](../shared-core/built-in-tools.md); the approval classes are in
 [command permissions](../cli/command-permissions.md).
 
 ADR-0199 adds `text_perspectives` as a further conditional interactive-only
-capability (17 total declared built-in tools at that increment; see the canonical list in
-[built-in-tools.md](../shared-core/built-in-tools.md)). The host supplies a fresh
+capability. The host supplies a fresh
 literal text-turn admission, verified route and content-free progress port.
 The core requires an active interactive Auto turn, a declared effective grant
 and a one-batch delegate. The delegate is absent from other turns and revoked

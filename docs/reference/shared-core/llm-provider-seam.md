@@ -22,10 +22,16 @@ dry reference for the types and the normalization rules.
 > adapter implementation behind the seam is deliberately reversible; the seam is
 > not. Provider SDKs stay strictly inside the adapter package.
 
-The proposed MVP-9 [protocol profiles](provider-protocol-profiles.md) describe
-the new adapter mappings and qualification fixtures behind this same seam.
+The [package entry point](../../../packages/llm/src/index.ts) exports the
+[keyless registry](../../../packages/llm/src/providers.ts). It loads adapter
+modules, which load vendor SDKs lazily. The [seam type check](../../../packages/llm/tsconfig.seam.json)
+follows transitive imports and checks that the seam compiles without ambient
+host types.
+
+The MVP-9 [protocol profiles](provider-protocol-profiles.md) describe
+the adapter mappings and qualification fixtures behind this same seam.
 The [signed catalog](signed-model-catalog.md) supplies portable metadata and
-route candidates to the proposed [provider resolution flow](provider-and-model-resolution.md).
+route candidates to the [provider resolution flow](provider-and-model-resolution.md).
 
 ## Request data ownership
 
@@ -118,7 +124,12 @@ survives private-context redaction without upstream text.
 
 The interface in `packages/llm/src/types.ts` is deliberately small: a
 normalized request in, either a normalized result or a normalized chunk stream
-out.
+out. The listing summarizes the [implemented declarations](../../../packages/llm/src/types.ts)
+and [cache hint schema](../../../packages/llm/src/request-cache.ts). The adapter
+reports a verified protocol only for an exact official target. Keep the opaque
+attempt binding out of provider requests and history. The host rechecks credentials
+at dispatch without retaining a key in the chain. Before accepting queued input,
+`recipientCurrent` can recheck an existing recipient but cannot establish a new one.
 
 ```ts
 // Normalized request — provider-agnostic
@@ -140,6 +151,7 @@ interface LlmRequest {
   outputModalities?: OutputModality[]; // request media output on the INLINE path (ADR-0031); default ['text']
   signal?: AbortSignalLike;      // cancellation — the structural, platform-free signal contract from @relavium/shared (a real AbortSignal satisfies it); host-injected transport (desktop aborts the Rust llm_stream egress, ADR-0018)
   providerOptions?: Record<string, unknown>; // typed escape hatch (caching, reasoning, etc.)
+  cache?: { enabled: boolean; ttl?: '5m' | '1h' };
   exactOneShot?: true;          // auxiliary generate() only: one native attempt and explicit completion
   preparedOutputCaps?: PreparedOutputCapPlan[]; // ephemeral candidate-specific cap snapshots; factory-created, never serialized
 }
@@ -269,7 +281,11 @@ interface LlmInvocationOptions {
 
 interface LlmProvider {
   readonly id: ProviderId; // validated provider identity
-  readonly customEndpoint?: boolean; // actual adapter-factory identity; absent means official
+  readonly customEndpoint?: boolean;
+  readonly officialProtocol?: ProviderProtocol;
+  readonly attemptBinding?: string;
+  readonly credentialCurrent?: (key: string, lifetime?: object) => boolean;
+  readonly recipientCurrent?: (lifetime: object) => boolean;
   generate(req: LlmRequest, key: string, options?: LlmInvocationOptions): Promise<LlmResult>;
   stream(req: LlmRequest, key: string, options?: LlmInvocationOptions): AsyncIterable<StreamChunk>;
   readonly supports: CapabilityFlags;  // { tools, streaming, parallelToolCalls, vision, promptCache, reasoning, media } — vision is the derived alias of media.input.image (ADR-0031)

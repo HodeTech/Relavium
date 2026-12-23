@@ -1,8 +1,8 @@
 # Desktop Tauri v2 Plugins
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-23
 
-- **Status**: Reference
+- **Status**: Planned desktop design. The [app is a placeholder](../../project-structure.md).
 - **Surface**: Desktop (Tauri v2)
 - **Scope**: Phase 1, local-first. The Tauri v2 plugin set the desktop app depends on and what each enables.
 - **Related**: [keychain-and-secrets.md](keychain-and-secrets.md), [database-schema.md](../shared-core/database-schema.md), [routes-and-screens.md](routes-and-screens.md), [../contracts/ipc-contract.md](../contracts/ipc-contract.md), [../../architecture/desktop-architecture.md](../../architecture/desktop-architecture.md), [decision 0001](../../decisions/0001-tauri-v2-over-electron.md)

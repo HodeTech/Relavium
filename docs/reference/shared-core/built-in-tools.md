@@ -1198,28 +1198,27 @@ Because `@relavium/core` has **zero platform-specific imports**, the engine cann
 
 ## Notes, skills, Git inspection and planned file-structure tools — MVP-5
 
-Units 2, 4 and 5 bring the catalog to **22** built-ins on `development`. The planned structural tools bring it to **25** in Unit 6. The
+MVP-5 introduced the Git inspection, Notes, Skills and structural file tools. The
 decisions are [ADR-0154 (the policy of asking in auto)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md)
 for `git_inspect` and the approval behaviour, [ADR-0153 (Relavium keeps project and global notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md)
 for the note tools, [ADR-0152 (skills are a catalog the model and the user can open)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md)
 for the skill tools and [ADR-0155 (file changes are snapshotted and can be undone)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md)
 for the file-structure tools. The builds are MVP-5 units
 [2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md), [4](../../roadmap/phases/mvp-5/unit-4-notes.md),
-[5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md) and [6](../../roadmap/phases/mvp-5/unit-6-undo.md). The Git, Notes and Skills entries describe their implemented contracts. The structural-tool entries describe the Unit 6 design. This page is the catalog's home: the **registry rows** (id, grant, advertise rule, governance class,
+[5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md) and [6](../../roadmap/phases/mvp-5/unit-6-undo.md). These entries describe the implemented contracts. This page is the catalog's home: the **registry rows** (id, grant, advertise rule, governance class,
 approval per mode), the argument schemas, the bounds and the fixed result texts of the note and skill tools. Their
 behaviour in full (the quote rule, the capture policy and the auto-save content gate, the confinement steps, the active-set
 caps) is owned by the [notes reference](../cli/notes.md) and the [skills reference](../cli/skills.md), which this page does
-not restate; field names are final only when the owning unit's design review has confirmed them *(proposed — OD-T1)*.
+not restate.
 
-The catalog afterwards, in code order (`BUILTIN_TOOL_IDS`, sorted by code unit): `ask_user`, `author_workflow`,
+The registered catalog, in code order (`BUILTIN_TOOL_IDS`, sorted by code unit): `ask_user`, `author_workflow`,
 `delegate_task`, `delegation_control`, `delegation_status`, `delete_file`, `edit_file`, `find_files`, `git_commit`,
 `git_inspect`, `git_status`, `http_request`, `invoke_agent`, `list_agents`, `list_directory`, `list_workflows`, `make_directory`,
 `mcp_call`, `move_file`, `notify`, `propose_note`, `read_clipboard`, `read_file`, `read_media`, `read_skill_file`,
 `recall_note`, `run_command`, `run_workflow`, `save_agent`, `search_files`, `text_perspectives`, `use_skill`,
 `web_search`, `write_file` (34).
 `git_status` stays. The ADR-0128 receipt labels and the `approval_decisions.tool_label` set derive from this list
-automatically, so the eight ids become closed labels with no second list to edit. The pins that count or order the catalog
-change in the same commit (`builtins-identifier-order.test.ts`, `builtins.test.ts`, `registry.test.ts` and
+automatically. When the catalog changes, update tests for the count and order in the same commit (`builtins-identifier-order.test.ts`, `builtins.test.ts`, `registry.test.ts` and
 `builtin-model-schema.test.ts` in `packages/core`, and `default-agent.test.ts` in the CLI).
 
 ### Governance and approval, per tool and mode

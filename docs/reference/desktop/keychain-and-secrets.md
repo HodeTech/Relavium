@@ -1,8 +1,8 @@
 # Desktop Keychain & Secrets
 
-> Last updated: 2026-10-18
+> Last updated: 2026-12-23
 
-- **Status**: Reference
+- **Status**: Shared custody rules and CLI behavior apply today. Desktop integration is [planned](../../project-structure.md).
 - **Surface**: Desktop (Tauri v2)
 - **Scope**: Phase 1, local-first. API-key and passphrase storage. No key ever leaves the machine except in outbound LLM API calls.
 - **Related**: [tauri-plugins.md](tauri-plugins.md), [database-schema.md](../shared-core/database-schema.md), [../../architecture/local-first-and-security.md](../../architecture/local-first-and-security.md), [decision 0006](../../decisions/0006-os-keychain-for-api-keys.md), [../../runbooks/add-a-provider-key.md](../../runbooks/add-a-provider-key.md)

@@ -22,7 +22,7 @@ stateDiagram-v2
     Running --> Running: next ready node
     Running --> AwaitingGate: human_gate reached
     AwaitingGate --> Running: decision received
-    AwaitingGate --> Failed: gate timeout (on_timeout=reject)
+    AwaitingGate --> Failed: gate timeout (timeout_action=reject)
     Running --> Checkpointing: node completed
     Checkpointing --> Running
     Running --> Completed: all nodes done
@@ -137,9 +137,9 @@ itself fail the run). Because the gate state is checkpointed, resolving it is id
 reconnect — re-delivering the same decision does not advance the run twice. **Parallel branches may
 each reach a gate, so multiple gates can be pending at once** — each resolves independently with its
 own timeout (a `run:paused` aggregate reflects that ≥1 gate is pending). A gate may carry a timeout
-with an `on_timeout` policy (`reject` / `approve`; `escalate` is **reserved** in v1.0 — authored in
-YAML as `timeout_action`; see
-[workflow-yaml-spec.md](../reference/contracts/workflow-yaml-spec.md#human_gate-node)), armed as a
+with a `timeout_action` policy. A timeout can reject the gate or approve it when
+no input is required. See the authored rules in
+[workflow-yaml-spec.md](../reference/contracts/workflow-yaml-spec.md#human_gate-node). The engine arms a
 one-shot timer from the injected clock when the gate parks. The two timeout outcomes differ from a
 human decision: `approve` **auto-resolves** the gate as approved (`decidedBy: 'timeout'`, the run
 continues); `reject` **fails** the run with `run_timeout` (the `AwaitingGate → Failed` edge above) —
@@ -170,13 +170,12 @@ The gate event/decision shapes are part of the
 
 ### 5. Checkpoint each node boundary
 
-After every node completes, the engine writes a checkpoint to local SQLite — run
-status, per-node states, completed and pending node IDs, and (for an orchestrator)
-its message history. This is the foundation for resume and retry; see
-[shared-core-engine.md](shared-core-engine.md#checkpoint-and-resume). There is **no separate
-checkpoint table** — the checkpoint is reconstructed (by a `Checkpointer`) from `step_executions`,
-`run_events` (and `messages` for an orchestrator's history), all defined in
-[../reference/shared-core/database-schema.md](../reference/shared-core/database-schema.md).
+The host persists node transitions in SQLite. The
+[checkpointer](shared-core-engine.md#checkpoint-and-resume) reconstructs the
+checkpoint by folding the ordered `run_events` log alone. The
+[database](../reference/shared-core/database-schema.md) also keeps
+`step_executions` and `messages` for trace queries. Neither is an input to
+the fold.
 
 Three run-loop substrate rules make this reliable ([ADR-0036](../decisions/0036-run-loop-substrate-event-bus-and-execution-host.md)):
 a node-boundary / terminal event is **persisted before it is delivered** to consumers, so a crash

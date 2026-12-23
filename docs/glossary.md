@@ -1,7 +1,7 @@
 # Glossary
 
 > Status: draft — to be expanded as reference specs are finalized.
-> Last updated: 2026-12-22
+> Last updated: 2026-12-23
 
 Domain terms used across the Relavium documentation. One canonical definition
 each; concrete specs live in their [reference/](reference/README.md) file, which
@@ -35,6 +35,8 @@ this glossary links to rather than duplicates.
   can be **exported** to a workflow. Spec:
   [reference/contracts/agent-session-spec.md](reference/contracts/agent-session-spec.md);
   decision: [decisions/0024-agent-first-entry-point-agentsession.md](decisions/0024-agent-first-entry-point-agentsession.md).
+- **Chat / chat session** — the user-facing name for an *Agent session*.
+  The CLI calls its interactive interface the [chat REPL](reference/cli/chat-session.md).
 - **Agent mode / Workflow mode** — the two co-equal entry modes every local surface
   offers on the one engine: **agent mode** is an interactive *Agent session* (chat);
   **workflow mode** is authoring/running a *Workflow*. Both share the engine, tools, the
@@ -92,11 +94,13 @@ this glossary links to rather than duplicates.
 - **Opening guard** — what keeps a *popup* from being answered by what was typed before it appeared: a key that arrived before its first measured and flushed frame is dropped and counted as typing, nothing selects for 500 ms after it appears, and an answer needs a key that arrived after it did. `Esc` and `Ctrl+C` are always admitted. It applies to every popup, the first-run setup that opens itself included. See [ADR-0148](decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §3.
 - **Chord step** — a step of a *popup* answered by a Ctrl chord (`Ctrl+Y`) instead of `Enter`, where the answer writes, spends or sends data elsewhere (the doctor's deep check, `/cost --release`, a chat's `/export`). It is guarded like the approval card: an 800 ms dwell counted from the acknowledged frame of the line, a quiet gap, a lockout, a refusal if any non-navigation key was typed since it was armed, and a ten-second window; `Esc`, `Ctrl+C` and any other key disarm it. See [ADR-0148](decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §3 and §8.
 - **Screen filter** — the pure rewrite every untrusted row of the chat passes before it is laid out, so that the layout and the terminal count its width alike: invisible fillers and format characters are dropped, and the classes a terminal draws wider than the layout measures (skin tones, a lone regional indicator, decomposed Thai and Lao) are rewritten. The documents `/copy`, `/edit` and `/scrollback` keep every byte. See [chat-session.md](reference/cli/chat-session.md#what-the-screen-does-with-the-words-of-a-person-and-a-model).
-- **Withdraw** — to take back a permission a person gave: a remembered command (a grant kept for the project) or a session approval. The user-facing verb of the `/permissions` sheet (`d`, then `Enter`); the command that does the same from a script is `relavium permissions revoke`. Withdrawing only ever makes the chat ask **more**. See [command-permissions.md](reference/cli/command-permissions.md).
+- **Withdraw** — end an approval for future calls. Use [Permissions](reference/cli/command-permissions.md#session-approvals)
+  to withdraw a session approval. Other grants and Auto rules still apply.
 - **Remember** — the retired exact-command approval. The legacy store remains available for [cleanup](reference/cli/command-permissions.md#legacy-grant-cleanup).
-- **Session approval** — an exact command the person approved for the rest of one chat (*Allow this session*, `Ctrl+G` then `Enter`). Kept in memory, keyed by the exact argv and never by the tool; it removes the card in every mode that asks, and it is gone when the chat ends. See [command-permissions.md](reference/cli/command-permissions.md#the-command-card).
-- **Write mark** — the record, per project root, of when a chat of this machine last applied a file write there ([ADR-0138](decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md)). A remembered command whose grant is older than the mark is *stale* and asks again in `auto` until *Remember* renews it. See [command-permissions.md](reference/cli/command-permissions.md#the-write-marks).
-- **Continue checkpoint** — the card a chat turn shows after `[chat].checkpoint_tool_turns` tool rounds, asking whether to continue instead of stopping at a fixed ceiling ([ADR-0136](decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md)). Not the engine's *Checkpoint* (saved state at a node boundary). See [chat-session.md](reference/cli/chat-session.md#the-continue-checkpoint--mvp-4-adr-0136).
+- **Session approval** — permission for the current chat, such as an exact
+  command or a verify kind. Check the scope on the [approval card](reference/cli/command-permissions.md#session-approvals).
+- **Write mark** — retired invalidation record for a project's remembered command grants. See [legacy grant cleanup](reference/cli/command-permissions.md#legacy-grant-cleanup) and [ADR-0174](decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md).
+- **Continue checkpoint** — the card a chat turn shows after `[chat].checkpoint_tool_turns` tool rounds, asking whether to continue instead of stopping at a fixed ceiling ([ADR-0136](decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md)). Not the engine's *Checkpoint* (state derived from run events). See [chat-session.md](reference/cli/chat-session.md#the-continue-checkpoint--mvp-4-adr-0136).
 
 ## Node Types (canvas catalog)
 
@@ -132,21 +136,11 @@ which this glossary defers to rather than re-defines.
 
 ## Triggers
 
-How a workflow run is initiated. Full spec in
-[reference/contracts/workflow-yaml-spec.md](reference/contracts/workflow-yaml-spec.md).
-
-- **manual** — started explicitly by a user (canvas Run button, `relavium run`,
-  VS Code right-click). Together with `file_change`, one of the two triggers that
-  fire automatically in Phase 1.
-- **file_change** — fires when files matching a glob change (debounced). Ships in
-  Phase 1.
-- **webhook** — fires on an inbound HTTP request. Declarable in YAML in Phase 1
-  (and honored when the workflow is invoked manually or by a user-run watcher);
-  automatic cloud-hosted firing requires an always-on listener and is *(Phase 2)*.
-- **schedule** — fires on a cron expression. Declarable in YAML in Phase 1 (and
-  honored on manual/watcher invocation); automatic cloud-hosted firing requires a
-  cloud scheduler and is *(Phase 2)*.
-- **mcp_call** — reserved trigger for a future inbound invocation. Relavium does not yet expose workflows as MCP tools.
+A **manual** trigger starts a workflow on an explicit request, such as
+`relavium run`. A **file change** trigger describes matching files for a
+watcher. The [trigger specification](reference/contracts/workflow-yaml-spec.md#triggers)
+distinguishes what the YAML can declare from what the current host starts.
+Cloud scheduling and hosted webhook listeners belong to **Phase 2**.
 
 ## Execution & Runtime
 
@@ -173,8 +167,8 @@ How a workflow run is initiated. Full spec in
   automatically tries the next, e.g. `[claude-sonnet-4-6 ×3, gpt-4o ×2,
   gemini-2.5-pro ×1]`. Spec:
   [reference/contracts/agent-yaml-spec.md](reference/contracts/agent-yaml-spec.md).
-- **Checkpoint** — saved state at a node boundary that allows resuming or
-  *retry-from-node* without re-running already-completed upstream nodes.
+- **Checkpoint** — state reconstructed from ordered run events for
+  [workflow resume](architecture/shared-core-engine.md#checkpoint-and-resume).
 - **Cost (micro-cent)** — costs are tracked as integer **micro-cents**
   (1 micro-cent = 1e-8 USD) to avoid float-rounding error in per-node / per-run
   cost attribution. Canonical home:
@@ -187,13 +181,9 @@ How a workflow run is initiated. Full spec in
   only the LLM stream chunks do. The cross-surface run-event union those events
   belong to is the same one SSE carries in Phase 2. See
   [decisions/0018-desktop-execution-and-rust-egress.md](decisions/0018-desktop-execution-and-rust-egress.md).
-- **Run event (`RunEvent`)** — one item in a run's event stream: the discriminated
-  union (`node:started`, `agent:token`, `agent:tool_call`, `agent:tool_result`,
-  `node:completed`, `node:failed`, `cost:updated`, `human_gate:paused`,
-  `human_gate:resumed`, `run:completed`, `run:failed`) that every surface consumes,
-  each carrying a monotonic `sequenceNumber`. One canonical home:
-  [reference/contracts/sse-event-schema.md](reference/contracts/sse-event-schema.md).
-  Often called an *SSE event* after its Phase-2 cloud transport (below).
+- **Run event (`RunEvent`)** — one item in a workflow's ordered event stream,
+  such as `node:started`, `agent:token` or `run:completed`. Each carries a
+  monotonic `sequenceNumber`. See the [full union](reference/contracts/sse-event-schema.md).
 - **Session event (`SessionEvent`)** — the `session:*`-namespaced counterpart to a *Run
   event* for an *Agent session* (session lifecycle, a conversational turn, a tool
   round-trip), carried on the same bus and **disjoint** from the `run:*` namespace. One
@@ -323,9 +313,9 @@ settings and account observations retain their local authority. See the
   a project's workflows and agents.
 - **`~/.relavium/`** — the global config directory holding cross-project
   preferences (keys live in the OS keychain, not here in plaintext).
-- **Workspace** — a directory opened in the desktop app; the filesystem
-  directory *is* the unit of organization (VS Code-style), enabling trivial git
-  integration. There is no separate "project" concept.
+- **Workspace** — the directory opened in the desktop design.
+- **Project / project root** — the directory that scopes a CLI project's
+  settings, notes and permissions. See the [configuration contract](reference/contracts/config-spec.md).
 - **OS keychain** — where API keys are stored (macOS Keychain / Windows
   Credential Manager / libsecret). Keys are never written in plaintext and never
   sent to the frontend. See

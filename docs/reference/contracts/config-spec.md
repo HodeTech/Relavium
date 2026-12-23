@@ -553,7 +553,7 @@ The selector does not promote the tier: sandboxed remains workspace-only; projec
 
 No config file contains plaintext secrets. Keys resolve at call time from:
 
-- **Desktop** — OS keychain (`tauri-plugin-keychain`), with an optional `secrets.enc` fallback.
+- **Desktop (planned)** — OS keychain. The [encrypted-file fallback](../desktop/keychain-and-secrets.md#encrypted-file-fallback--deferred-past-v10) is deferred past v1.0.
 - **CLI** — OS keychain via `@napi-rs/keyring` (not the archived `keytar`; see [ADR-0019](../../decisions/0019-cli-node-keychain-library.md)).
 - **VS Code** — `vscode.SecretStorage`.
 
@@ -837,9 +837,9 @@ The settings are owned by
 [6](../../roadmap/phases/mvp-5/unit-6-undo.md),
 [8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md),
 [9](../../roadmap/phases/mvp-5/unit-9-reviewer.md)); the decision rows are in [current.md](../../roadmap/current.md).
-`GlobalConfigSchema` accepts the two prompt-cache preferences on `development`. Eligible chat attempts use the
+`GlobalConfigSchema` accepts the two prompt-cache preferences. Eligible chat attempts use the
 five-minute default, and `prompt_cache = "off"` omits the explicit hint. ADR-0150 owns eligibility and accounting.
-Unit 2 adds the global `attention_bell` and `verify_scripts` preferences. The remaining keys land with the units named in the tables. The behaviour a setting
+Unit 2 introduced the global `attention_bell` and `verify_scripts` preferences. The behaviour a setting
 switches is owned by the page named beside it ([instruction files](../cli/instruction-files.md),
 [Notes](../cli/notes.md), [skills](../cli/skills.md), [command permissions](../cli/command-permissions.md),
 [the seam](../shared-core/llm-provider-seam.md); the reviewer's behaviour is ADR-0158's and its unit plan's); this section
@@ -870,8 +870,8 @@ The one exception is a **lower-only** token budget, below.
   exported workflow.
 - **There is no `[chat].verify_scripts` and no `[chat]` key for any setting here.** A repository cannot declare which of
   its own scripts count as verification: a `verify_scripts` under `[chat]` is an unknown key and a strict-config error.
-- **Each key lands with its unit** (the *Unit* column). A build of `development` between two units rejects a key whose
-  unit has not landed, as any strict build rejects an unknown key.
+- **Compatibility.** The *Unit* column traces each key to its [MVP-5 implementation](../../roadmap/phases/mvp-5/implementation-log.md).
+  Older builds reject keys they do not recognize during strict parsing.
 - **Numeric diagnostics** use the shared formatter (the field, the bound and whether it is inclusive, never the rejected
   value). Bounds marked **†** are this page's proposal (`proposed — OD-CFG1`), reconciled with the ADRs and unit plans on
   2026-11-29 (this page is the canon: an ADR or plan that states another bound is corrected to this one), and are confirmed

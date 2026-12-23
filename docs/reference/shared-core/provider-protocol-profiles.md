@@ -1,6 +1,6 @@
 # Provider protocol profiles
 
-- **Status**: Proposed for [MVP-9](../../roadmap/phases/mvp-9.md).
+- **Status**: [MVP-9](../../roadmap/phases/mvp-9.md) protocol reference. Each route and capability requires qualification.
 - **Related**: [Provider definitions and routes](provider-and-model-resolution.md), [LLMProvider seam](llm-provider-seam.md), [stream grammar](../../decisions/0082-the-stream-grammar-is-a-seam-obligation-and-every-attempt-has-a-deadline.md), [continuation tokens](../../decisions/0090-a-continuation-token-rides-the-part-it-belongs-to.md).
 
 This page owns the data profile and protocol qualification. The seam owns

@@ -1,10 +1,10 @@
 # Shared core engine (`packages/core`)
 
-> Last updated: 2026-12-12
+> Last updated: 2026-12-23
 
 ```mermaid
 flowchart LR
-    YAML[".relavium.yaml<br/>workflow file"] --> Parser["WorkflowYAMLParser<br/>(Zod validate)"]
+    YAML[".relavium.yaml<br/>workflow file"] --> Parser["parseWorkflow<br/>(Zod validate)"]
     Parser --> Plan["RunPlan builder<br/>(topological sort)"]
     Plan --> Runner["WorkflowEngine<br/>run loop"]
     Chat["chat turn<br/>(CLI / desktop / VS Code)"] --> Session["AgentSession<br/>(conversational entry)"]
@@ -12,8 +12,8 @@ flowchart LR
     Session --> AR
     AR --> LLM["packages/llm<br/>LLMProvider"]
     AR --> Tools["ToolRegistry"]
-    Runner --> CP["Checkpointer<br/>(SQLite)"]
-    Session --> CP
+    Runner --> CP["Checkpointer<br/>(ordered run events)"]
+    Session --> History["Session store<br/>(messages and session state)"]
     Runner --> Bus["RunEventBus"]
     Session -->|session:* events| Bus
     Bus --> Surfaces["surfaces<br/>(IPC / postMessage / ink)"]
@@ -53,11 +53,9 @@ end-to-end before any UI is added (see
 
 ## What the engine exports
 
-`packages/core` exposes a small, surface-agnostic API surface — summarized here as
-its canonical home. It has **two** entry points: every surface binds either to
-`WorkflowEngine.start` / `resume` / `cancel` (the DAG runner) or to
-`AgentSession.start` / `resume` / `cancel` (the conversational entry point). Both
-drive the *same* substrate — see [Why one engine, shared by all surfaces](#why-one-engine-shared-by-all-surfaces).
+The [public exports](../../packages/core/src/index.ts) define what a host
+can import. The two entry points, `WorkflowEngine` and `AgentSession`, share
+[the same engine](#why-one-engine-shared-by-all-surfaces).
 The artifact contracts it consumes and produces live in
 [../reference/contracts/](../reference/contracts/): the
 [workflow YAML spec](../reference/contracts/workflow-yaml-spec.md), the
@@ -65,22 +63,24 @@ The artifact contracts it consumes and produces live in
 [IPC contract](../reference/contracts/ipc-contract.md), and the
 [AgentSession spec](../reference/contracts/agent-session-spec.md).
 
-- **`WorkflowEngine`** — `start(workflowId, input)` / resume / cancel. Parses the
-  workflow, builds the run plan, executes nodes, and owns checkpointing.
+- **`WorkflowEngine`** — `start` accepts a parsed workflow in `StartInput`.
+  Hosts can resume a live run, restore a checkpoint with `resumeFromCheckpoint`
+  or cancel an active run.
 - **`AgentSession`** — the second, co-equal entry point: `start` / `resume` /
-  `cancel` for a multi-turn conversation. It wraps the same `AgentRunner` and reuses
+  `cancel` for a multi-turn conversation. It shares the agent turn implementation and reuses
   `ToolRegistry`, the `packages/llm` seam, and `RunEventBus` (on a separate
   `session:*` namespace), auto-persisting to `history.db` and resumable from it. Its
   runtime contract — including `SessionMessage` and the one-way export-to-workflow
   scaffold — is canonical in the
   [AgentSession spec](../reference/contracts/agent-session-spec.md) (see also
   [ADR-0024](../decisions/0024-agent-first-entry-point-agentsession.md)).
-- **`WorkflowYAMLParser`** — parses and validates a `.relavium.yaml` file against
+- **`parseWorkflow`** — parses and validates a `.relavium.yaml` file against
   the Zod schema from `packages/shared`. The accepted shape is the
   [workflow YAML spec](../reference/contracts/workflow-yaml-spec.md).
-- **`AgentRunner`** — executes a single agent node: assembles the prompt, calls
-  the provider via `packages/llm`, handles tool calls, and applies retry/fallback.
-- **`ToolRegistry`** — the engine-side registry and dispatcher for built-in and MCP
+- **`createAgentNodeExecutor`** — builds the executor from `AgentRunnerDeps`.
+  The internal agent runner assembles prompts, calls the provider through
+  `packages/llm` and handles tool calls.
+- **`createToolRegistry`** — constructs the `ToolRegistry`, the engine-side registry and dispatcher for built-in and MCP
   tools. (The canonical-tool ↔ provider-wire reshape is the **`ToolNormalizer`**, which
   lives in `packages/llm` behind the seam, not in the engine — see
   [multi-llm-providers.md](multi-llm-providers.md) and
@@ -96,10 +96,10 @@ The artifact contracts it consumes and produces live in
 
 A run begins by turning a declarative workflow file into an executable plan:
 
-1. **Parse + validate.** `WorkflowYAMLParser` loads the file and validates it with
-   the Zod `WorkflowSchema`. Validation failures are surfaced before any LLM call
-   is made — this is also what powers the VS Code language-server diagnostics.
-2. **Build the DAG.** Nodes declare dependencies (`dependsOn` / edges). The
+1. **Parse + validate.** The host passes the source text to
+   `parseWorkflow`, which validates it with the Zod `WorkflowSchema`. Validation failures are surfaced before any LLM call
+   is made.
+2. **Build the DAG.** Edges declare dependencies. The
    builder resolves them into a DAG and computes a topological order
    (Kahn's algorithm). Cycles are a hard error.
 3. **Build the RunPlan.** The plan records, for each node, its inputs (resolved
@@ -329,17 +329,18 @@ the engine treats the orchestrator as just another node type that happens to emi
 
 ## Checkpoint and resume
 
-State is persisted at every node boundary, not just at the end of a run. After
-each node completes, the engine writes a checkpoint capturing run status, per-node
-states, completed/pending node IDs, and (for an orchestrator) its message history.
-This is what enables:
+The engine persists events at node boundaries. Startup recovery first tries
+to save held terminal results. It leaves resumable runs for the host to
+resume and reconciles other interrupted runs under a lease. See the
+[recovery rules](../reference/cli/commands.md#failure-classification-and-remedies).
 
-- **Resume after crash** — on startup the host reconciles in-flight runs from the
-  last checkpoint instead of losing them.
-- **Retry-from-node** — a user can re-run from any node without replaying the
-  whole workflow.
-- **Idempotency** — re-executing a node uses a stable idempotency key derived from
-  the tiered effect contract ([effect-journal.md](../reference/shared-core/effect-journal.md)): a durable journal brackets every effectful dispatch with a `prepare` before the call and a `settle` after it, and a failure past the prepare is never node-retried. Every effect that ships today is tier 3. On resume the gate reads those records and refuses to re-run a node whose prior attempt left one unresolved; a committed row whose result was retained is re-delivered instead of re-executed.
+**Effect journal.** The [effect contract](../reference/shared-core/effect-journal.md)
+places every shipped effectful tool in tier 3, with at most one dispatch
+attempt per effect. The journal records a prepare before dispatch and a
+settlement afterwards. An unresolved effect blocks workflow resume.
+A retained committed result can be delivered again under the workflow replay rules.
+Chat rows retain no result and never replay. A resumed chat discloses uncertainty. No shipped tool
+injects an idempotency key.
 
 In Phase 1 there is **no separate checkpoint table**: the checkpoint is **reconstructed** by a
 `Checkpointer` (`load(runId) → CheckpointState`) by folding the ordered, replayable `run_events` log
@@ -462,7 +463,7 @@ engines — they are two front doors onto **one** substrate:
   resolves tool calls. A workflow agent node and a chat turn run *the same* runner.
 - **`packages/llm` seam** — both entry points reach every model through the one
   `LLMProvider` contract, with the same fallback chain and cost accounting.
-- **`ToolRegistry`** — one registry and dispatcher of built-in and MCP tools, shared
+- **`createToolRegistry`** — constructs the `ToolRegistry`, one registry and dispatcher of built-in and MCP tools, shared
   by both. A tool wired for a workflow node behaves identically when a session calls
   it.
 - **`RunEventBus`** — one typed bus; the DAG runner emits `run:*`/`node:*` and a
