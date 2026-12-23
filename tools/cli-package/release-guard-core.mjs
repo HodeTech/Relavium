@@ -1,5 +1,6 @@
 // ADR-0121. Keep all artifact data outside the credential and HTTP boundaries.
-import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { originFromEnvironment } from './binding.mjs';
 import { boundedFile, directory, verifyPackageArtifact } from './package-artifact.mjs';
@@ -81,14 +82,14 @@ function checkedArtifact(path, env, source) {
   }
 }
 
+// The Ubuntu publishing job uses the npm bundled with setup-node.
 function npmVersion() {
-  return execFileSync('npm', ['--version'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-    env: { PATH: process.env.PATH, HOME: process.env.HOME },
-    timeout: 10000,
-    maxBuffer: 1024,
-  }).trim();
+  const bin = dirname(process.execPath);
+  const npm = resolve(bin, '../lib/node_modules/npm');
+  requireProof(realpathSync(join(bin, 'npm')) === join(npm, 'bin/npm-cli.js'), 'NPM_VERSION');
+  const manifest = JSON.parse(boundedFile(join(npm, 'package.json'), 128 * 1024).toString('utf8'));
+  requireProof(manifest.name === 'npm' && typeof manifest.version === 'string', 'NPM_VERSION');
+  return manifest.version;
 }
 
 function requirePublisher(env, version) {
@@ -100,6 +101,11 @@ function requirePublisher(env, version) {
       env.ACTIONS_ID_TOKEN_REQUEST_URL,
     'TRUSTED_PUBLISHER_REQUIRED',
   );
+  requirePublishingNpm(version);
+}
+
+// Exercise the identical dependency-free check on manual rehearsals, without OIDC.
+export function requirePublishingNpm(version = npmVersion) {
   try {
     const result = /^(\d+)\.(\d+)\.(\d+)$/u.exec(version());
     const [major, minor, patch] = result?.slice(1).map(Number) ?? [];

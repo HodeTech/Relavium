@@ -483,6 +483,13 @@ test('required CI joins packed acceptance and explicitly refuses every result ex
 
 test('release keeps main ancestry, version, real-push publication and npm provenance on the same tarball', () => {
   const jobs = readWorkflow('release').jobs;
+  const admission = jobs['native-admission'].steps;
+  const setup = admission.findIndex((step) => step.uses === actions.node);
+  assert.ok(setup >= 0);
+  assert.deepEqual(admission[setup + 1], {
+    name: 'Check the bundled npm before release builds',
+    run: 'node --input-type=module -e "import { requirePublishingNpm } from \'./tools/cli-package/release-guard-core.mjs\'; requirePublishingNpm();"',
+  });
   assert.equal(jobs.pack.name, packName);
   assert.equal(jobs.pack.steps.find((step) => step.uses === actions.upload).name, uploadName);
   const ancestry = jobs.pack.steps.find(
