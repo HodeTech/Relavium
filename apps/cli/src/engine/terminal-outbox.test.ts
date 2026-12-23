@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { RunEvent } from '@relavium/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   MAX_OUTBOX_BYTES,
@@ -63,6 +63,24 @@ describe('createFileTerminalOutbox', () => {
     expect(held).toHaveLength(1);
     expect(held[0]?.runId).toBe('r1');
     expect(held[0]?.type === 'run:completed' ? held[0].outputs : undefined).toEqual({ answer: 42 });
+  });
+
+  it('ignores an inherited tombstone without reading it', async () => {
+    const outbox = createFileTerminalOutbox(path);
+    const event = terminal('r1');
+    await outbox.put(event);
+    const read = vi.fn(() => 'r1');
+    const marker = Object.defineProperty({}, '__relaviumOutboxRemoved', { get: read });
+    const parse = vi.spyOn(JSON, 'parse').mockReturnValueOnce(Object.setPrototypeOf(event, marker));
+    try {
+      const held = await outbox.list();
+      expect(held).toHaveLength(1);
+      expect(held[0]?.runId).toBe('r1');
+      expect(parse).toHaveBeenCalled();
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
   });
 
   it('is EMPTY-safe — listing a file that does not exist yields nothing, never a throw', async () => {

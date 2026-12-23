@@ -11,7 +11,8 @@ import { previewProviderRoute } from '../providers/route-preview.js';
 import { KeychainUnavailableError } from '../secrets/keychain.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import { readSecretFromStdin } from '../secrets/read-secret.js';
-import { captureIo } from '../test-support.js';
+import * as terminalSecret from '../secrets/terminal-secret.js';
+import { captureIo, OwnedTtyInput, OwnedTtyOutput } from '../test-support.js';
 import type { CommandInput, DispatchContext } from './input.js';
 import { executeLazyCommand } from './lazy-dispatch.js';
 
@@ -385,6 +386,82 @@ describe.skipIf(process.platform === 'win32')('custom provider key custody', () 
       clock.mockRestore();
     }
   });
+
+  it.each(['cancel', 'escape', 'eof', 'close', 'abort', 'confirm'])(
+    'holds custody through an interactive built-in removal: %s',
+    async (action) => {
+      const input = new OwnedTtyInput();
+      const output = new OwnedTtyOutput();
+      const terminal = vi.spyOn(terminalSecret, 'isSameSecretTerminal').mockReturnValue(true);
+      const captured = captureIo({});
+      const invocation = createCliInvocation({ setExitCode: vi.fn(), exit: vi.fn() });
+      const close = vi.fn();
+      stored.set('anthropic:default', firstKey);
+      vi.mocked(createOsKeychainStore).mockReturnValue({
+        get: (ref) => stored.get(ref) ?? null,
+        set: vi.fn(),
+        delete: remove,
+        claimBuiltIn: () => Promise.resolve({ verify: () => true, close }),
+      });
+      try {
+        const pending = executeLazyCommand(
+          'provider.remove-key',
+          { positionals: ['anthropic'], options: {} },
+          {
+            invocation,
+            io: {
+              ...captured.io,
+              stdin: input,
+              nativeStdin: input,
+              nativeStdout: output,
+              stdinIsTty: true,
+              stdoutIsTty: true,
+            },
+            global: {
+              cwd: workspace,
+              json: false,
+              color: false,
+              configPath: undefined,
+              verbosity: 'normal',
+            },
+          },
+        );
+        await vi.waitFor(
+          () => expect(output.frames.join('')).toContain('Remove the stored API key'),
+          { timeout: 3000, interval: 15 },
+        );
+        expect(remove).not.toHaveBeenCalled();
+        expect(close).not.toHaveBeenCalled();
+        if (action !== 'cancel')
+          input.emit('keypress', undefined, { name: 'down', sequence: '\x1b[B' });
+        if (action === 'escape')
+          input.emit('keypress', '\x1b', { name: 'escape', sequence: '\x1b' });
+        else if (action === 'eof') input.push(null);
+        else if (action === 'close') input.destroy();
+        else if (action === 'abort') invocation.finiteExit.signal(2);
+        else input.emit('keypress', '\r', { name: 'return', sequence: '\r' });
+        const exit = await pending;
+        if (action === 'abort') expect(invocation.registry.observations.exitCode()).toBe(130);
+        else expect(exit).toBe(0);
+        expect(close).toHaveBeenCalledOnce();
+        expect(input.isRaw).toBe(false);
+        expect(input.listenerCount('keypress')).toBe(0);
+        expect(output.listenerCount('resize')).toBe(0);
+        expect(output.frames.join('') + captured.out() + captured.err()).not.toContain(firstKey);
+        if (action === 'confirm') {
+          expect(remove).toHaveBeenCalledOnce();
+          expect(stored.has('anthropic:default')).toBe(false);
+        } else {
+          expect(remove).not.toHaveBeenCalled();
+          expect(stored.get('anthropic:default')).toBe(firstKey);
+        }
+      } finally {
+        terminal.mockRestore();
+        input.destroy();
+        output.destroy();
+      }
+    },
+  );
 
   it.each([false, true])(
     'requires explicit removal of a built-in key through the real dispatcher, JSON %s',

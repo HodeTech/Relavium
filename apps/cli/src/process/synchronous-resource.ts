@@ -79,8 +79,9 @@ export function withSynchronousResource<Resource extends { readonly close: () =>
     } catch (cause) {
       // Trusted owned acquisition adapters either return their close capability or classify
       // a cleaned-up refusal. Unknown partial construction never certifies resource retirement.
-      if (isInfrastructureCode(toUserFacing(cause).code)) {
-        invocation.finiteExit.fail('cli_internal');
+      const code = toUserFacing(cause).code;
+      if (isInfrastructureCode(code)) {
+        invocation.finiteExit.fail(code);
       }
       throw cause;
     }

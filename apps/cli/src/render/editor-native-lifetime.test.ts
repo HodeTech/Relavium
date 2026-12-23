@@ -18,6 +18,9 @@ afterEach(() => {
 describe('foreground editor actual native lifetime', () => {
   it('keeps desktop access while removing unrelated secrets from the real editor process', async () => {
     vi.stubEnv('DISPLAY', ':22');
+    vi.stubEnv('SSH_AUTH_SOCK', '/private/socket');
+    vi.stubEnv('SHELL', '/private/shell');
+    vi.stubEnv('OLDPWD', '/private/project');
     vi.stubEnv('RELAVIUM_TEST_API_KEY', 'private');
     vi.stubEnv('OPENAI_API_KEY', 'private');
     vi.stubEnv('SOME_OTHER_TOKEN', 'private');
@@ -25,7 +28,7 @@ describe('foreground editor actual native lifetime', () => {
       process.execPath,
       [
         '-e',
-        "const e=process.env; process.exit(e.DISPLAY === ':22' && !e.OPENAI_API_KEY && !e.RELAVIUM_TEST_API_KEY && !e.SOME_OTHER_TOKEN ? 0 : 1)",
+        "const e=process.env; process.exit(e.DISPLAY === ':22' && !e.SSH_AUTH_SOCK && !e.SHELL && !e.OLDPWD && !e.OPENAI_API_KEY && !e.RELAVIUM_TEST_API_KEY && !e.SOME_OTHER_TOKEN ? 0 : 1)",
       ],
       'synthetic-unused-file',
     );

@@ -6,16 +6,14 @@ import { McpAuthorityDatabaseError } from '@relavium/db';
 import { z } from 'zod';
 
 import { withMcpOperatorClaim } from '../config/write.js';
-import { mcpSecretAccount } from '../secrets/mcp-secret.js';
+import {
+  mcpSecretAccount,
+  MAX_STDIO_SECRET_BYTES,
+  stdioSecretTooLong,
+} from '../secrets/mcp-secret.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { publishMcpAttachmentAnchor, readMcpAttachmentAnchor } from './attachment-anchor.js';
 import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
-
-export const MAX_STDIO_SECRET_BYTES = 8192;
-
-export function stdioSecretTooLong(value: string): boolean {
-  return Buffer.byteLength(value) > MAX_STDIO_SECRET_BYTES;
-}
 
 const payload = z.object({ decisionId: z.string().uuid().optional() }).strict();
 

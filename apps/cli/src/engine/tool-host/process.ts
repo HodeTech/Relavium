@@ -6,7 +6,7 @@ import { isolationRoute } from './confinement/isolation.js';
 import { type ChildProcess, spawn } from 'node:child_process';
 import type { BigIntStats } from 'node:fs';
 import { lstat, realpath, stat } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, relative, resolve, sep, win32 } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 
 import { ToolCommandStoppedError, ToolPreparationError } from '@relavium/core';
@@ -414,7 +414,17 @@ export function createNodeProcessCapability(
         return unavailable(unavailableReason);
       }
       if (!identity.isFile() || !cwdIdentity.isDirectory()) return unavailable(unavailableReason);
-      const argv = [command, ...args];
+      const ownedArgs = [...args];
+      const gitCommit = isGitCommit(command, ownedArgs) || isGitCommit(executable, ownedArgs);
+      if (gitCommit) {
+        try {
+          await checkCommitFiles(ownedArgs, cwd, config);
+        } catch (cause) {
+          if (cause instanceof ProcessDeniedError) return unavailable(cause.message);
+          throw cause;
+        }
+      }
+      const argv = [command, ...ownedArgs];
       const inputs = commandOperands(argv);
       const structural =
         command === 'mkdir' || command === 'mv' || command === 'rm' || command === 'rmdir';
@@ -437,6 +447,7 @@ export function createNodeProcessCapability(
           // A command with no trustworthy workspace facts must ask.
         }
       }
+      if (gitCommit && trustedRoots === undefined) return unavailable(GIT_COMMIT_REFUSAL);
       throwIfAborted(signal);
       const binding =
         route === 'local'
@@ -473,10 +484,10 @@ export function createNodeProcessCapability(
         operands: admitted ? 'admitted' : 'protected',
       });
       const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs);
-      const ownedArgs = [...args];
       const env = { ...minimalBaseEnv(), ...declaredEnv };
       const recheck = async (): Promise<void> => {
         projectRoots(config);
+        if (gitCommit) await checkCommitFiles(ownedArgs, cwd, config);
         if (
           admitted &&
           !(await checkOperandPaths(operandRoot, cwd, inputs, structural, config.fsPolicy))
@@ -666,15 +677,15 @@ export function createNodeProcessCapability(
       assertSafeDeclaredEnv(declaredEnv);
       const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs);
       const cwd = await jailCwd(config.workspaceDir, opts.cwd);
-      const executable =
-        command === 'git' && args[0] === 'commit'
-          ? await checkedGitCommit(args, cwd, config)
-          : await resolveExecutable(command);
+      const ownedArgs = [...args];
+      const launch = isGitCommit(command, ownedArgs)
+        ? await checkedGitCommit(command, ownedArgs, cwd, config)
+        : { executable: await resolveExecutable(command) };
       throwIfAborted(signal);
       return asModelCommand(() =>
         runChild({
-          executable,
-          args: [...args],
+          ...launch,
+          args: ownedArgs,
           env: { ...minimalBaseEnv(), ...declaredEnv },
           cwd,
           timeoutMs,
@@ -699,20 +710,29 @@ function projectRoots(config: NodeProcessCapabilityConfig): readonly string[] {
   }
 }
 
+const GIT_COMMIT_REFUSAL =
+  'Git commit requires explicit, unprotected project files and a trusted Git executable.';
+
+// The global switches can change the checkout or Git's interpretation of paths.
+// Only accept the direct commit form. Do not reinterpret a literal "commit" in
+// the operands of another subcommand as a write.
+function isGitCommit(command: string, args: readonly string[]): boolean {
+  if (!/^git(?:\.exe)?$/iu.test(win32.basename(command))) return false;
+  return args[0] === 'commit' || (args[0]?.startsWith('-') === true && args.includes('commit'));
+}
+
 /** A human gate cannot certify an implicit index or an entire directory.
  * Core admits literal path syntax. Here we also have the live filesystem. */
-async function checkedGitCommit(
+async function checkCommitFiles(
   args: readonly string[],
   cwd: string,
   config: NodeProcessCapabilityConfig,
-): Promise<string> {
-  const denied = () =>
-    new ProcessDeniedError(
-      'Git commit requires explicit, unprotected project files and a trusted Git executable.',
-    );
+): Promise<void> {
+  const denied = () => new ProcessDeniedError(GIT_COMMIT_REFUSAL);
   const paths = args.slice(4);
   const root = await realpath(config.workspaceDir);
   if (
+    args[0] !== 'commit' ||
     args[1] !== '-m' ||
     args[3] !== '--' ||
     !paths.length ||
@@ -736,12 +756,36 @@ async function checkedGitCommit(
       throw denied();
     }
   }
-  const git = await trustedExecutableRoute(await resolveExecutable('git'), [
-    root,
-    ...projectRoots(config),
-  ]);
-  if (!git) throw denied();
-  return git;
+}
+
+async function checkedGitCommit(
+  command: string,
+  args: readonly string[],
+  cwd: string,
+  config: NodeProcessCapabilityConfig,
+) {
+  await checkCommitFiles(args, cwd, config);
+  const selected = await resolveExecutable(command);
+  const verify = async () => {
+    const executable = await trustedExecutableRoute(selected, [cwd, ...projectRoots(config)]);
+    if (!executable) throw new ProcessDeniedError(GIT_COMMIT_REFUSAL);
+    const identity = await stat(executable, { bigint: true }).catch(() => undefined);
+    if (!identity?.isFile()) throw new ProcessDeniedError(GIT_COMMIT_REFUSAL);
+    return { executable, identity };
+  };
+  const checked = await verify();
+  return {
+    executable: checked.executable,
+    recheck: async () => {
+      await checkCommitFiles(args, cwd, config);
+      const current = await verify();
+      if (
+        current.executable !== checked.executable ||
+        !sameExecutable(checked.identity, current.identity)
+      )
+        throw new ProcessDeniedError(GIT_COMMIT_REFUSAL);
+    },
+  };
 }
 
 function pathUnder(root: string, target: string): boolean {

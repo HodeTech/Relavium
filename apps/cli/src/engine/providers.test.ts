@@ -761,10 +761,15 @@ describe('createProviderResolver custom endpoints (2.5.G S9 / ADR-0065 §3–4)'
     expect(resolver.resolveProvider('openai')?.credentialCurrent?.('new')).toBe(false);
   });
 
-  it.each(['openai', 'deepseek'] as const)(
+  it.each(['openai', 'deepseek', 'anthropic', 'gemini'] as const)(
     'fences key reads when the %s API path changes within the same registry row',
     (id) => {
-      const original = row(id, 'https://mock-gateway.example/first');
+      const original = row(
+        id,
+        id === 'anthropic' || id === 'gemini'
+          ? KNOWN_PROVIDERS[id].baseUrl
+          : 'https://mock-gateway.example/first',
+      );
       let current = original;
       const get = vi.fn(() => 'synthetic-test-key');
       const resolver = createProviderResolver(

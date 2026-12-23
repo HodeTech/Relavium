@@ -1,3 +1,4 @@
+import { stdioSecretTooLong, MAX_STDIO_SECRET_BYTES } from '../secrets/mcp-secret.js';
 import { classified, incident } from '../diagnostics/source.js';
 import { realpathSync } from 'node:fs';
 
@@ -16,12 +17,7 @@ import {
   readMcpWithdrawalTarget,
   withdrawMcpNetworkCredential,
 } from '../mcp/network-custody.js';
-import {
-  inspectStdioSecret,
-  writeStdioSecret,
-  stdioSecretTooLong,
-  MAX_STDIO_SECRET_BYTES,
-} from '../mcp/stdio-custody.js';
+import { inspectStdioSecret, writeStdioSecret } from '../mcp/stdio-custody.js';
 import { mcpInteractiveTerminal, reviewMcpDecision } from '../mcp/terminal-review.js';
 import { withCommandLifetime } from '../process/command-lifetime.js';
 import { CliError } from '../process/cli-error.js';

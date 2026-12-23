@@ -61,7 +61,7 @@ import type { ResolvedStdioSpawn } from './mcp-consent.js';
 import type { CliIo } from '../process/io.js';
 import type { RemainingBudget } from '../process/invocation-registry.js';
 import { sanitizeInline } from '../render/sanitize.js';
-import type { McpSecretResolver } from '../secrets/mcp-secret.js';
+import { checkedStdioSecret, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import {
   createNativeProcessController,
   type NativeProcessController,
@@ -1007,7 +1007,9 @@ export function buildChildEnv(
     env[key] =
       resolveSecret === undefined
         ? value
-        : value.replace(SECRET_PLACEHOLDER, (_match, name: string) => resolveSecret(name));
+        : value.replace(SECRET_PLACEHOLDER, (_match, name: string) =>
+            checkedStdioSecret(resolveSecret(name)),
+          );
   }
   return env;
 }

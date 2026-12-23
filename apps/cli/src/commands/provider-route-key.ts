@@ -205,6 +205,39 @@ async function readKey(
   }
 }
 
+// Clack only settles on a keypress or abort. Losing the terminal must release
+// the built-in key claim without accepting a highlighted destructive action.
+async function selectKeyRemoval(
+  input: NodeJS.ReadStream,
+  output: NodeJS.WriteStream,
+  target: string,
+  parent: AbortSignal,
+) {
+  if (input.destroyed || input.readableEnded || parent.aborted) return 'cancel';
+  const lost = new AbortController();
+  const cancel = () => lost.abort();
+  input.once('end', cancel);
+  input.once('close', cancel);
+  try {
+    const signal = AbortSignal.any([parent, lost.signal]);
+    const result = await select({
+      message: `Remove the stored API key for ${target}?`,
+      initialValue: 'cancel',
+      options: [
+        { value: 'cancel', label: 'Cancel' },
+        { value: 'remove', label: 'Remove key' },
+      ],
+      input,
+      output,
+      signal,
+    });
+    return signal.aborted ? 'cancel' : result;
+  } finally {
+    input.off('end', cancel);
+    input.off('close', cancel);
+  }
+}
+
 export async function confirmKeyRemoval(
   ctx: DispatchContext,
   target: string,
@@ -219,18 +252,7 @@ export async function confirmKeyRemoval(
     lifetime.terminalIo,
     work.assertAdmitting,
     work.failure,
-    (signal) =>
-      select({
-        message: `Remove the stored API key for ${target}?`,
-        initialValue: 'cancel',
-        options: [
-          { value: 'cancel', label: 'Cancel' },
-          { value: 'remove', label: 'Remove key' },
-        ],
-        input,
-        output,
-        signal,
-      }),
+    (signal) => selectKeyRemoval(input, output, target, signal),
     work.signal,
   );
   return answer === 'remove' ? 'confirmed' : 'cancelled';

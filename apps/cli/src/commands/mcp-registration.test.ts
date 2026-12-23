@@ -39,6 +39,8 @@ describe.skipIf(process.platform === 'win32')(
       ['https://169.254.169.254/private-path', 'metadata'],
       ['file:///private-path', 'HTTPS'],
       ['https://user:secret@docs.example/private-path', 'credentials'],
+      ['http://user:secret@docs.example/private-path', 'credentials'],
+      ['malformed-private-path', 'valid --url'],
     ])(
       'offers a specific credential-free remedy in a rejected HTTP dry-run for %s',
       async (url, repair) => {
@@ -74,8 +76,54 @@ describe.skipIf(process.platform === 'win32')(
       },
     );
 
-    it.each(['0', '600001', '9999999', '2.5', 'private-timing'])(
-      'explains a refused MCP timeout %s without echoing it',
+    it.each([
+      [
+        { transport: 'stdio', command: process.execPath, bearerSecret: 'private' },
+        '--bearer-secret',
+      ],
+      [
+        { transport: 'http', url: 'https://docs.example', bearerSecret: 'private', arg: ['a'] },
+        '--arg',
+      ],
+      [
+        { transport: 'websocket', url: 'ws://user:secret@localhost:1', allowLocalEndpoint: true },
+        'credentials',
+      ],
+      [
+        { transport: 'websocket', url: 'wss://user:secret@localhost:1', allowLocalEndpoint: true },
+        'credentials',
+      ],
+    ] as const)('identifies only the invalid connection field in %j', async (fields, repair) => {
+      const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-repair-'));
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      const io = captureIo({});
+      try {
+        expect(
+          await executeLazyCommand(
+            'mcp.add',
+            { positionals: ['tools'], options: { ...fields, dryRun: true } },
+            {
+              io: io.io,
+              global: {
+                cwd: home,
+                json: false,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          ),
+        ).toBe(2);
+        expect(io.err()).toContain(repair);
+        expect(io.err()).not.toMatch(/private|user:secret|docs\.example/);
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
+    it.each(['1', '600000', '0', '600001', '9999999', '2.5', 'private-timing'])(
+      'checks both endpoints of the MCP timeout range and rejects invalid values (%s)',
       async (connectTimeoutMs) => {
         const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-timeout-'));
         vi.stubEnv('HOME', home);
@@ -103,6 +151,10 @@ describe.skipIf(process.platform === 'win32')(
                 },
               },
             );
+            if (connectTimeoutMs === '1' || connectTimeoutMs === '600000') {
+              expect(code).toBe(0);
+              continue;
+            }
             expect(code).toBe(2);
             expect(io.err()).toContain('--connect-timeout-ms to a whole number from 1 to 600000');
             expect(io.err()).not.toMatch(/--command|private-timing|docs\.example/u);

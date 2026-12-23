@@ -19,6 +19,21 @@ import { KeychainUnavailableError, type KeychainStore } from './keychain.js';
 /** Resolve a named MCP secret to its value, or throw a typed, secret-free {@link CliError} when none is set. */
 export type McpSecretResolver = (name: string) => string;
 
+export const MAX_STDIO_SECRET_BYTES = 8192;
+
+export function stdioSecretTooLong(value: string): boolean {
+  return Buffer.byteLength(value) > MAX_STDIO_SECRET_BYTES;
+}
+
+export function checkedStdioSecret(value: string): string {
+  if (stdioSecretTooLong(value))
+    throw new CliError(
+      'invalid_invocation',
+      `Use a credential of at most ${MAX_STDIO_SECRET_BYTES} bytes.`,
+    );
+  return value;
+}
+
 /** Valid secret-name charset — a conservative set that maps cleanly to both the keychain account and the env var. */
 const SECRET_NAME = /^[A-Za-z0-9._-]+$/;
 
@@ -66,11 +81,11 @@ export function createMcpSecretResolver(
       } catch (err) {
         if (!(err instanceof KeychainUnavailableError)) throw err;
       }
-      if (fromKeychain !== null && fromKeychain !== '') return fromKeychain;
+      if (fromKeychain !== null && fromKeychain !== '') return checkedStdioSecret(fromKeychain);
     }
     // 2. Env var — the headless / CI fallback (also namespace-scoped to `RELAVIUM_MCP_*`).
     const fromEnv = env[mcpSecretEnvVar(name)];
-    if (fromEnv !== undefined && fromEnv !== '') return fromEnv;
+    if (fromEnv !== undefined && fromEnv !== '') return checkedStdioSecret(fromEnv);
     // 3. Fail-closed — a secret-free error naming both ways to provide it (never the value).
     throw new CliError(
       'invalid_invocation',

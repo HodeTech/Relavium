@@ -5,7 +5,7 @@ import { select } from '@clack/prompts';
 import {
   MCP_CONNECT_TIMEOUT_CEILING_MS,
   McpServerRegistrationSchema,
-  urlHasCredentials,
+  extractEgressAuthority,
   type McpServerRegistration,
 } from '@relavium/shared';
 
@@ -60,26 +60,101 @@ const ENDPOINT_REPAIR = {
   insecure: 'Remote HTTP and SSE servers require an HTTPS URL.',
 } satisfies Record<McpNetworkEndpointError['reason'], string>;
 
-class McpRegistrationInputError extends CliError {
-  constructor(fields: Partial<McpServerRegistration>, issue: 'timeout' | 'url' | 'fields') {
-    const repair = () => {
-      if (issue === 'timeout')
-        return `Set --connect-timeout-ms to a whole number from 1 to ${MCP_CONNECT_TIMEOUT_CEILING_MS}.`;
-      if (!fields.transport) return 'Choose a transport with --transport.';
-      if (fields.transport === 'stdio')
-        return 'Use --command for stdio and remove the network URL and network options.';
-      if (issue === 'url') {
-        if (fields.url && urlHasCredentials(fields.url)) return ENDPOINT_REPAIR.credentials;
-        return fields.transport === 'websocket'
-          ? 'Use a local ws:// or wss:// URL and pass --allow-local-endpoint.'
-          : 'Provide a valid --url. Remote HTTP and SSE servers require HTTPS.';
-      }
-      if (fields.auth !== undefined)
-        return 'For Bearer authentication, use a named secret with a public HTTPS endpoint.';
-      return 'Check the connection fields. Network transports do not use command, arguments or environment variables.';
-    };
-    super('invalid_invocation', repair());
+type InputIssue =
+  | 'timeout'
+  | 'transport'
+  | 'url'
+  | 'command'
+  | 'args'
+  | 'env'
+  | 'auth'
+  | 'allow_local_endpoint'
+  | 'fields';
+
+function registrationIssue(field: unknown): InputIssue {
+  switch (field) {
+    case 'transport':
+    case 'url':
+    case 'command':
+    case 'args':
+    case 'env':
+    case 'auth':
+    case 'allow_local_endpoint':
+      return field;
+    case 'connect_timeout_ms':
+      return 'timeout';
+    default:
+      return 'fields';
   }
+}
+
+// Never forward raw schema text. Some invalid fields contain credentials.
+function registrationRepair(fields: Partial<McpServerRegistration>, issue: InputIssue): string {
+  switch (issue) {
+    case 'timeout':
+      return `Set --connect-timeout-ms to a whole number from 1 to ${MCP_CONNECT_TIMEOUT_CEILING_MS}.`;
+    case 'transport':
+      return 'Choose a transport with --transport.';
+    case 'command':
+      return fields.transport === 'stdio'
+        ? 'Specify a nonempty --command for stdio.'
+        : 'Remove --command. It is only available for stdio.';
+    case 'args':
+      return 'Remove --arg. Arguments are only available for stdio.';
+    case 'env':
+      return fields.transport === 'stdio'
+        ? 'Check the environment names in --env-secret.'
+        : 'Remove --env-secret. Environment variables are only available for stdio.';
+    case 'allow_local_endpoint':
+      return 'Remove --allow-local-endpoint for stdio.';
+    case 'url':
+      if (fields.transport === 'stdio') return 'Remove --url for stdio.';
+      if (fields.url && extractEgressAuthority(fields.url)?.hasCredentials)
+        return 'Remove credentials from the URL.';
+      return fields.transport === 'websocket'
+        ? 'Use a local ws:// or wss:// URL and pass --allow-local-endpoint.'
+        : 'Provide a valid --url. Remote HTTP and SSE servers require HTTPS.';
+    case 'auth':
+      return fields.transport === 'stdio' || fields.transport === 'websocket'
+        ? 'Remove --bearer-secret. Bearer authentication requires HTTP or SSE over public HTTPS.'
+        : 'For Bearer authentication, use a named secret with a public HTTPS endpoint.';
+    case 'fields':
+      return 'Check the MCP registration fields.';
+  }
+}
+
+class McpRegistrationInputError extends CliError {
+  constructor(fields: Partial<McpServerRegistration>, issue: InputIssue) {
+    super('invalid_invocation', registrationRepair(fields, issue));
+  }
+}
+
+function parseConnectionTimeout(fields: Partial<McpServerRegistration>, connectTimeoutMs: string) {
+  if (
+    connectTimeoutMs.length > String(MCP_CONNECT_TIMEOUT_CEILING_MS).length ||
+    !/^[1-9]\d*$/u.test(connectTimeoutMs) ||
+    Number(connectTimeoutMs) > MCP_CONNECT_TIMEOUT_CEILING_MS
+  )
+    throw new McpRegistrationInputError(fields, 'timeout');
+  return Number(connectTimeoutMs);
+}
+
+function registrationEnvironment(
+  fields: Partial<McpServerRegistration>,
+  envSecret: readonly unknown[],
+) {
+  const variables = new Map(Object.entries(fields.env ?? {}));
+  for (const item of envSecret) {
+    if (typeof item !== 'string')
+      throw new CliError('invalid_invocation', 'Use --env-secret VARIABLE=name.');
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)=([A-Za-z0-9._-]+)$/u.exec(item);
+    const variable = match?.[1];
+    const secret = match?.[2];
+    if (variable === undefined || secret === undefined)
+      throw new CliError('invalid_invocation', 'Use --env-secret VARIABLE=name.');
+    variables.set(variable, `{{secrets.${secret}}}`);
+  }
+  return Object.fromEntries(variables);
 }
 
 function connectionCandidate(
@@ -120,37 +195,19 @@ function connectionCandidate(
   }
   if (Array.isArray(arg)) fields.args = arg;
   if (input.options['allowLocalEndpoint'] === true) fields.allow_local_endpoint = true;
-  if (typeof connectTimeoutMs === 'string') {
-    if (
-      connectTimeoutMs.length > String(MCP_CONNECT_TIMEOUT_CEILING_MS).length ||
-      !/^[1-9][0-9]*$/u.test(connectTimeoutMs) ||
-      Number(connectTimeoutMs) > MCP_CONNECT_TIMEOUT_CEILING_MS
-    )
-      throw new McpRegistrationInputError(fields, 'timeout');
-    fields.connect_timeout_ms = Number(connectTimeoutMs);
-  }
+  if (typeof connectTimeoutMs === 'string')
+    fields.connect_timeout_ms = parseConnectionTimeout(fields, connectTimeoutMs);
   if (auth !== undefined)
     throw new CliError('invalid_invocation', 'Use a named MCP secret reference.');
   if (typeof bearerSecret === 'string') fields.auth = { mode: 'bearer', secret: bearerSecret };
-  if (Array.isArray(envSecret)) {
-    const variables = new Map(Object.entries(fields.env ?? {}));
-    for (const item of envSecret) {
-      if (typeof item !== 'string')
-        throw new CliError('invalid_invocation', 'Use --env-secret VARIABLE=name.');
-      const match = /^([A-Za-z_][A-Za-z0-9_]*)=([A-Za-z0-9._-]+)$/u.exec(item);
-      const variable = match?.[1];
-      const secret = match?.[2];
-      if (variable === undefined || secret === undefined)
-        throw new CliError('invalid_invocation', 'Use --env-secret VARIABLE=name.');
-      variables.set(variable, `{{secrets.${secret}}}`);
-    }
-    fields.env = Object.fromEntries(variables);
-  }
+  if (Array.isArray(envSecret)) fields.env = registrationEnvironment(fields, envSecret);
   const parsed = McpServerRegistrationSchema.safeParse(fields);
   if (!parsed.success)
     throw new McpRegistrationInputError(
       fields,
-      parsed.error.issues.some((issue) => issue.path[0] === 'url') ? 'url' : 'fields',
+      parsed.error.issues.some((issue) => issue.path[0] === 'url')
+        ? 'url'
+        : registrationIssue(parsed.error.issues[0]?.path[0]),
     );
   return parsed.data;
 }

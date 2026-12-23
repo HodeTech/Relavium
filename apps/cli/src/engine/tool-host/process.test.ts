@@ -1,3 +1,4 @@
+import { symlinkSync, unlinkSync } from 'node:fs';
 import { access, link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -584,15 +585,89 @@ it.each([
   await expect(proc().spawn('git', args, {}, {})).rejects.toThrow(/unprotected project files/);
 });
 
-it('requires a project checkout and passes a literal file to Git for its own checks', async () => {
-  const file = 'one file.txt';
-  const args = ['commit', '-m', 'fixture', '--', file];
-  await writeFile(join(workspace, file), 'fixture');
-  await expect(proc().spawn('git', args, {}, {})).rejects.toThrow(/unprotected project files/);
-  // A deliberately invalid marker lets Git reject the checkout without ever
-  // finding a real repository, running a hook or creating a commit.
-  await writeFile(join(workspace, '.git'), 'invalid fixture');
-  const result = await proc().spawn('git', args, {}, {});
-  expect(result.exitCode).not.toBe(0);
-  expect(result.stderr).toContain('.git');
+it('requires a project checkout before considering a Git program', async () => {
+  await writeFile(join(workspace, 'one file.txt'), 'fixture');
+  await expect(
+    proc().spawn('git', ['commit', '-m', 'fixture', '--', 'one file.txt'], {}, {}),
+  ).rejects.toThrow(/unprotected project files/);
 });
+
+// A fixture executable outside the checkout makes admission observable without invoking
+// the machine's Git, writing a commit, using its config or relying on translated stderr.
+it.skipIf(process.platform === 'win32')(
+  'rechecks literal project files at Git dispatch across both command routes',
+  async () => {
+    const bin = await realpath(await mkdtemp(join(tmpdir(), 'relavium-exec-')));
+    try {
+      const program = join(bin, 'git');
+      await writeFile(program, '#!/bin/sh\nprintf "%s" "$5"\n', { mode: 0o700 });
+      await symlink(program, join(bin, 'git.exe'));
+      await mkdir(join(workspace, '.git'));
+      await mkdir(join(workspace, 'src'));
+      for (const path of ['one file.txt', 'a*.txt', 'a[1].txt', 'ok.txt', '.env']) {
+        await writeFile(join(workspace, path), 'fixture');
+      }
+      await symlink('ok.txt', join(workspace, 'linked'));
+      await symlink(program, join(workspace, 'git'));
+      vi.stubEnv('PATH', bin);
+      const host = proc();
+      const args = (file: string) => ['commit', '-m', 'fixture', '--', file];
+      const permitted = args('one file.txt');
+      await expect(host.spawn('git', permitted, {}, {})).resolves.toMatchObject({
+        exitCode: 0,
+        stdout: 'one file.txt',
+      });
+      const valid = await host.prepareCommand?.(program, permitted, {}, {});
+      expect(valid?.facts.executableTrusted).toBe(true);
+      await expect(valid?.dispatch()).resolves.toMatchObject({
+        exitCode: 0,
+        stdout: 'one file.txt',
+      });
+      for (const [command, argv] of [
+        ['git', args('a*.txt')],
+        ['git', args('a[1].txt')],
+        ['git', args('linked')],
+        ['git', args('src/../ok.txt')],
+        [program, args('.env')],
+        ['git.exe', args('.env')],
+        ['./git', permitted],
+        ['git', ['-C', '.', ...permitted]],
+        ['git', ['-c', 'color.ui=false', ...permitted]],
+      ] as const) {
+        await expect(host.spawn(command, argv, {}, {})).rejects.toThrow(ProcessDeniedError);
+        const prepared = await host.prepareCommand?.(command, argv, {}, {});
+        await expect(prepared?.dispatch()).rejects.toThrow(ProcessDeniedError);
+      }
+      // Direct launch snapshots the child environment after initial admission.
+      // Swap the target at that boundary without a wall-clock race.
+      const direct = join(workspace, 'direct.txt');
+      await writeFile(direct, 'fixture');
+      const swap = vi.fn(() => {
+        unlinkSync(direct);
+        symlinkSync('ok.txt', direct);
+        return 'ready';
+      });
+      await expect(
+        host.spawn(
+          'git',
+          args('direct.txt'),
+          {
+            get TEST_PHASE() {
+              return swap();
+            },
+          },
+          {},
+        ),
+      ).rejects.toThrow(ProcessDeniedError);
+      expect(swap).toHaveBeenCalledOnce();
+      const stale = await host.prepareCommand?.('git', permitted, {}, {});
+      expect(stale?.facts.executableTrusted).toBe(true);
+      await rm(join(workspace, 'one file.txt'));
+      await symlink('ok.txt', join(workspace, 'one file.txt'));
+      await expect(stale?.dispatch()).rejects.toThrow(ProcessDeniedError);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(bin, { recursive: true, force: true });
+    }
+  },
+);

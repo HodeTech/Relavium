@@ -949,6 +949,12 @@ describe('SSRF floor (resolveServerConfigs network gate, 2.R Step 4c / ADR-0053)
 });
 
 describe('buildChildEnv (secret interpolation, 2.R Step 4)', () => {
+  it('applies the stdio byte ceiling to every injected resolver before interpolation', () => {
+    const env = { TOKEN: 'prefix-{{secrets.gh}}' };
+    const maximum = 'ä'.repeat(4096);
+    expect(buildChildEnv('fs', env, () => maximum)).toEqual({ TOKEN: 'prefix-' + maximum });
+    expect(() => buildChildEnv('fs', env, () => maximum + 'a')).toThrow(/8192 bytes/);
+  });
   it('resolves {{secrets.<name>}} into the child env value via the resolver (whole + embedded)', () => {
     const env = buildChildEnv(
       'fs',
