@@ -4,7 +4,9 @@
 #
 # Each shard keeps `--maxWorkers=1` so the admitted-size and native-concurrency cases retain their
 # unchanged elapsed-time budgets. No test, threshold or case is removed; the four shards together
-# are the complete suite. The Node 22 cache is isolated from Node 24 exactly as in `floor-check`.
+# are the complete suite. Authoring's five files form only three non-empty Vitest slices.
+# Run that whole package once on the first leg and keep empty selections fatal elsewhere.
+# The Node 22 cache is isolated from Node 24 exactly as in `floor-check`.
 name: Node 22 full compatibility
 
 on:
@@ -66,7 +68,10 @@ jobs:
       - name: Full compatibility suite on the exact floor (shard ${{ matrix.shard }}/4)
         run: |
           pnpm turbo run typecheck --force
-          pnpm turbo run test --concurrency=1 --force -- --maxWorkers=1 --shard=${{ matrix.shard }}/4
+          if [ "${{ matrix.shard }}" = 1 ]; then
+            pnpm turbo run test --filter=@relavium/authoring --concurrency=1 --force -- --maxWorkers=1
+          fi
+          pnpm turbo run test --filter='!@relavium/authoring' --concurrency=1 --force -- --maxWorkers=1 --shard=${{ matrix.shard }}/4
           pnpm turbo run build --force
 
   undo-timings:

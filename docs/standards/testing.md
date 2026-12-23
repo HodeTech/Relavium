@@ -193,7 +193,7 @@ formatting, isolation, smoke and causal checks.
 parallel, roughly 45 minutes where `pnpm run ci` takes about 94 on a developer machine. It reads the
 steps from the root `ci` script (so it cannot drift from it), runs the ordinary steps serially and
 stops at the first failure, runs the causal-control families in parallel lanes cut into the same
-shards CI runs, and then the enforced coverage run alone (`--profile fast` makes it one more lane;
+shards CI runs, and then package and Web coverage in order (`--profile fast` runs each in a separate lane,
 `--only <step,step>` re-runs named steps). It adds one step `pnpm run ci` lacks, the workspace
 tests under the CI environment (`CI=true GITHUB_ACTIONS=true`, past the Turbo cache). The
 installed-CLI smoke and the product map controls need every platform's native component and stay
@@ -204,6 +204,12 @@ evidence. The working tree is fingerprinted before and after, so a change made w
 runs fails it; a step that runs longer than `--step-timeout` minutes (120) is stopped, and an
 interrupt stops every running step. It is a local convenience: the required checks in CI decide a
 merge.
+
+**Measurement runs.** Use direct Vitest or force a Turbo run with `--force`
+and fresh report destinations. Cached test results do not restore external
+report files. Platform qualification switches and their report destinations
+belong to the [direct evidence workflow](../../.github/workflows/confinement-evidence.yml).
+Keep them outside the workspace test environment.
 
 **Test isolation is part of that gate** (`pnpm lint:test-isolation`,
 [tools/test-isolation/check.mjs](../../tools/test-isolation/check.mjs)). A root run must

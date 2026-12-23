@@ -103,24 +103,29 @@ test('the CI environment is set on the workspace tests and on coverage, and on n
     const withEnvironment = all
       .filter((step) => Object.keys(step.env).length > 0)
       .map((step) => step.name);
-    assert.deepEqual(new Set(withEnvironment), new Set(['workspace-tests-ci-env', 'coverage']));
+    assert.deepEqual(
+      new Set(withEnvironment),
+      new Set(['workspace-tests-ci-env', 'coverage', 'coverage-web']),
+    );
     for (const step of all) {
       assert.deepEqual(step.env, withEnvironment.includes(step.name) ? CI_ENV : {}, step.name);
     }
   }
 });
 
-test('coverage runs alone after the lanes in safe, and as a lane in fast', () => {
+test('both coverage checks run serially in safe mode and in parallel in fast mode', () => {
   const safe = planGate(ciScript, { profile: 'safe' });
   assert.deepEqual(
     safe.after.map((step) => step.name),
-    ['coverage'],
+    ['coverage', 'coverage-web'],
   );
   assert.ok(!safe.lanes.some((step) => step.name === 'coverage'));
   const fast = planGate(ciScript, { profile: 'fast' });
   assert.deepEqual(fast.after, []);
   assert.ok(fast.lanes.some((step) => step.name === 'coverage'));
-  assert.equal(fast.lanes.length, safe.lanes.length + 1);
+  assert.equal(fast.lanes.length, safe.lanes.length + 2);
+  for (const steps of [safe.after, fast.lanes])
+    assert.deepEqual(steps.find((step) => step.name === 'coverage-web').args, ['coverage:web']);
 });
 
 test('a step the runner cannot classify, or an unknown profile, fails closed', () => {
@@ -416,14 +421,18 @@ test(
   async () => {
     const directory = mkdtempSync(join(tmpdir(), 'relavium-gate-test-'));
     const marker = join(directory, 'grandchild.pid');
+    let ownedPid;
     try {
       const entry = join(directory, 'pnpm.cjs');
       // The step starts a grandchild that outlives it unless the whole group is signalled, and records its pid.
       writeFileSync(
         entry,
-        `const { spawn } = require('node:child_process'); const { writeFileSync } = require('node:fs');
+        `const { spawn } = require('node:child_process'); const { writeFileSync,renameSync } = require('node:fs');
        const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
-       writeFileSync(${JSON.stringify(marker)}, String(child.pid)); setInterval(() => {}, 1000);`,
+       const marker = ${JSON.stringify(marker)};
+       writeFileSync(marker + '.pending', String(child.pid));
+       renameSync(marker + '.pending', marker);
+       setInterval(() => {}, 1000);`,
       );
       const pending = spawnStep({ name: 'tree', args: [], env: {} }, join(directory, 'tree.log'), {
         entry,
@@ -439,6 +448,8 @@ test(
         }
       }
       const grandchild = Number(readFileSync(marker, 'utf8'));
+      assert.ok(Number.isSafeInteger(grandchild) && grandchild > 1);
+      ownedPid = grandchild;
       assert.doesNotThrow(() => process.kill(grandchild, 0));
       terminateAll('SIGTERM');
       const result = await pending;
@@ -452,11 +463,12 @@ test(
           alive = false;
         }
       }
+      if (!alive) ownedPid = undefined;
       assert.equal(alive, false, 'the grandchild survived the stop');
     } finally {
       // Never leave the grandchild behind, whatever failed above.
       try {
-        process.kill(Number(readFileSync(marker, 'utf8')), 'SIGKILL');
+        if (ownedPid !== undefined) process.kill(ownedPid, 'SIGKILL');
       } catch {
         // Gone, or never started.
       }

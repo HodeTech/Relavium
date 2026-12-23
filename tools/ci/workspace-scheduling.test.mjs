@@ -274,7 +274,10 @@ test('the nightly Node 22 workflow keeps the complete suite sharded and cache-is
   );
   assert.deepEqual(fullCommand.run.trim().split('\n'), [
     'pnpm turbo run typecheck --force',
-    'pnpm turbo run test --concurrency=1 --force -- --maxWorkers=1 --shard=${{ matrix.shard }}/4',
+    'if [ "${{ matrix.shard }}" = 1 ]; then',
+    '  pnpm turbo run test --filter=@relavium/authoring --concurrency=1 --force -- --maxWorkers=1',
+    'fi',
+    "pnpm turbo run test --filter='!@relavium/authoring' --concurrency=1 --force -- --maxWorkers=1 --shard=${{ matrix.shard }}/4",
     'pnpm turbo run build --force',
   ]);
   assert.equal(fullCommand['continue-on-error'], undefined);
@@ -284,6 +287,7 @@ test('the per-commit Node 22 slice keeps the runtime-sensitive areas', () => {
   const script = readFileSync(new URL('tools/ci/node-floor-tests.mjs', root), 'utf8');
   for (const file of [
     'src/render/tui/viewport.test.ts',
+    'src/render/tui/terminal-widths.test.ts',
     'src/render/tui/selection.test.ts',
     'src/process/native-process-owner.test.ts',
     'src/engine/tool-host/fs.test.ts',
@@ -981,5 +985,27 @@ test('the real package coverage gate rejects passing tests below each enforced f
       }
   } finally {
     rmSync(directory, { force: true, recursive: true });
+  }
+});
+
+test('each literal Vitest path in the CI cohorts and Web gate exists in its workspace', () => {
+  const { parse } = createRequire(new URL('apps/cli/package.json', root))('yaml');
+  const check = (workspace, command) => {
+    const prefix =
+      workspace === 'relavium' ? 'apps/cli/' : workspace.replace('@relavium/', 'packages/') + '/';
+    for (const [path] of command.matchAll(/\bsrc\/[a-zA-Z0-9_./-]+\.test\.tsx?\b/gu)) {
+      assert.ok(existsSync(new URL(prefix + path, root)), prefix + path);
+    }
+  };
+  check('relavium', packageJson.scripts['coverage:web']);
+  for (const filename of ['ci', 'node-floor-full', 'confinement-evidence']) {
+    const { jobs } = parse(
+      readFileSync(new URL('.github/workflows/' + filename + '.yml', root), 'utf8'),
+    );
+    for (const job of Object.values(jobs))
+      for (const step of job.steps ?? []) {
+        const workspace = /--filter (\S+) exec vitest run/u.exec(step.run)?.[1];
+        if (workspace) check(workspace, step.run);
+      }
   }
 });

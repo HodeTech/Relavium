@@ -12,7 +12,7 @@
 //   2. the causal-control families in parallel lanes, cut into the SAME shards CI runs (`--shard i/n`, round-robin, every
 //      control in exactly one shard): each lane is its own single-worker process on an isolated copy, so the lanes only READ
 //      the repository;
-//   3. the enforced coverage run, alone (`safe`, default: it is the step most sensitive to load) or as one more lane
+//   3. the package and Web coverage runs, serially (`safe`, default) or as independent lanes
 //      (`fast`).
 // What it does not run: `smoke:cli-package` and `check:map-controls` need every platform's native component and are CI's
 // (`--with-ci-owned` runs them anyway). Nothing is weakened: every control, phase and case runs as in `pnpm run ci`.
@@ -123,10 +123,13 @@ export function planGate(ciScript, { profile = 'safe', includeCiOwned = false } 
     args: ['exec', 'turbo', 'run', 'test', '--concurrency=1', '--force'],
     env: CI_ENV,
   });
-  const coverage = { name: 'coverage', args: ['coverage:enforced'], env: CI_ENV };
+  const coverage = [
+    { name: 'coverage', args: ['coverage:enforced'], env: CI_ENV },
+    { name: 'coverage-web', args: ['coverage:web'], env: CI_ENV },
+  ];
   return profile === 'fast'
-    ? { serial, lanes: [...lanes, coverage], after: [], skipped }
-    : { serial, lanes, after: [coverage], skipped };
+    ? { serial, lanes: [...lanes, ...coverage], after: [], skipped }
+    : { serial, lanes, after: coverage, skipped };
 }
 
 /** The plan restricted to the named steps (to re-run one that failed); a name that is no step throws, and the order is kept. */

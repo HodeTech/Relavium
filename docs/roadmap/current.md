@@ -1132,7 +1132,7 @@ places, each deliberate:
 > `development` merged into `main` by merge commit leaves a stale local `main` behind after every PR, silently
 > and without conflict. Run `git fetch` first.
 
-- The gate is `pnpm run ci` plus `pnpm coverage:enforced`; `development` is pushed after each accepted increment
+- The gate includes `pnpm run ci`, `pnpm coverage:enforced` and `pnpm coverage:web`; `development` is pushed after each accepted increment
   and its push CI is observed.
 - The merge policy for `main` requires a PR and passing `lint · typecheck · test`, coverage and Windows checks.
   On 2026-12-05, GitHub reported `main` as unprotected and returned no effective branch rules.
