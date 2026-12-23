@@ -501,6 +501,14 @@ describe('durable session effect-turn high-water mark (ADR-0098)', () => {
         );
       expect(reads.length).toBeGreaterThan(1);
       for (const query of reads) expect(query).toContain('limit ?');
+      const scopes = prepare.mock.calls
+        .map(([statement]) => statement)
+        .filter(
+          (statement) =>
+            statement.includes('select distinct') && statement.includes('from "run_effects"'),
+        );
+      expect(scopes.length).toBeGreaterThan(1);
+      for (const query of scopes) expect(query).toContain('limit ?');
     } finally {
       prepare.mockRestore();
     }

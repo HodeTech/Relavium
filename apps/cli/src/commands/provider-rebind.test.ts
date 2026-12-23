@@ -1,9 +1,8 @@
+import { installProviderPredecessor } from './provider-predecessor.test-support.js';
 import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
-import { readFileSync } from 'node:fs';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createClient } from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { readProviderDefinition } from '../providers/definition-file.js';
@@ -154,36 +153,7 @@ describe.skipIf(process.platform === 'win32')('provider rebind', () => {
 
   it('requires the current identity migration before approving an older registry', async () => {
     await run('provider.import', 'provider.toml');
-    const db = createClient(join(home, '.relavium', 'history.db'));
-    try {
-      db.sqlite.exec('DROP TABLE operator_provider_lifecycle');
-      db.sqlite.exec('DROP TABLE project_chat_model_defaults');
-      db.sqlite.exec('DROP TABLE model_picker_preferences');
-      db.sqlite.exec('DROP TABLE signed_catalog_withdrawals');
-      db.sqlite.exec('DROP TABLE catalog_retry_windows');
-      db.sqlite.exec('DROP TABLE route_unpriced_grants');
-      db.sqlite.exec('DROP TABLE catalog_price_history');
-      db.sqlite.exec('DROP TABLE catalog_price_admissions');
-      db.sqlite.exec('DROP TABLE route_price_overrides');
-      db.sqlite.exec('DROP TABLE route_spend_attempts');
-      db.sqlite.exec('DROP TABLE signed_catalog_heads');
-      db.sqlite.exec('DROP TABLE signed_catalog_provider_ids');
-      db.sqlite.exec('DROP TABLE signed_catalog_receipts');
-      db.sqlite.exec('DROP TABLE signed_catalog_key_sets');
-      db.sqlite.exec('DROP TABLE provider_model_observations');
-      db.sqlite.exec('DROP TABLE provider_discovery_refreshes');
-      db.sqlite.exec('DROP TABLE operator_provider_identities');
-      db.sqlite.exec('ALTER TABLE provider_definition_drafts DROP COLUMN catalog_managed');
-      db.sqlite.exec(
-        readFileSync(
-          new URL('../../../../tools/test-support/rewind-selection-migration.sql', import.meta.url),
-          'utf8',
-        ),
-      );
-      db.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796606916883');
-    } finally {
-      db.sqlite.close();
-    }
+    installProviderPredecessor(join(home, '.relavium'), '0034_scope_provider_key_custody');
     const file = join(home, 'binding.toml');
     savePolicy(file, policy('local'));
     const invoke = () =>

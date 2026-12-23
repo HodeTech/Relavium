@@ -1301,7 +1301,10 @@ the bounded page and lookahead before returning a filtered result.
 In Resume and Chat history, skip valid names withheld by current
 display policy. Count visible matches only, including the lookahead.
 If a literal match is withheld, continue from the last candidate
-inside the same read snapshot, in batches of at most 101. External
+inside the same read snapshot, in batches of at most 101. Validate up to
+5,000 name candidates per call, including withheld matches. If another
+candidate is needed, throw `SessionNameSearchLimitError` and return no
+partial page. The user can narrow the filter. External
 cursors identify visible rows only. Reject damaged matching metadata.
 Limit defaults to 20 and is bounded to 1–100; the picker requests six.
 Ordering is `(updated_at DESC, id DESC)`, using bounded forward/backward keyset

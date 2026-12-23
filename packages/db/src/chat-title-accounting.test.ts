@@ -1,4 +1,4 @@
-import { migrateThrough } from './fixtures/migrate-through.js';
+import { migrateThrough } from '../test-support/migrate-through.js';
 import { mkdtempSync, rmSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';

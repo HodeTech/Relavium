@@ -91,8 +91,18 @@ describe('runMigrations — the two-process race (#99)', () => {
         for (let round = 0; round < 6; round += 1) {
           const dbPath = join(dir, `round-${String(round)}.db`);
           const [first, second] = await race(dbPath, 'open');
+          expect(first.code, first.err).toBe(0);
+          expect(second.code, second.err).toBe(0);
           expect(first.out, `round ${String(round)} first: ${first.err}`).toBe('READY\nOK');
           expect(second.out, `round ${String(round)} second: ${second.err}`).toBe('READY\nOK');
+          const opened = new Database(dbPath, { readonly: true, fileMustExist: true });
+          try {
+            expect(
+              opened.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all(),
+            ).toEqual([]);
+          } finally {
+            opened.close();
+          }
         }
       } finally {
         rmSync(dir, { recursive: true, force: true });

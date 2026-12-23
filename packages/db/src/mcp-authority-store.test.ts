@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { McpAuthorityDatabaseError, withMcpAuthorityDatabase } from './mcp-authority-store.js';
 
@@ -188,3 +188,34 @@ it('refuses damaged decision text without exposing parser fragments', () => {
     db.close();
   }
 });
+
+it.each(['SQLITE_BUSY', 'SQLITE_LOCKED', 'SQLITE_IOERR'])(
+  'preserves a native projection failure (%s)',
+  (code) => {
+    const db = fixture();
+    const cause = new Database.SqliteError('projection unavailable', code);
+    try {
+      db.read((store) => {
+        const prepare = vi.spyOn(Database.prototype, 'prepare').mockImplementationOnce(() => {
+          throw cause;
+        });
+        try {
+          let failure: unknown;
+          try {
+            store.guidedRegistrationNames();
+          } catch (error) {
+            failure = error;
+          }
+          expect(failure).toBe(cause);
+          expect(prepare).toHaveBeenCalledWith(
+            expect.stringContaining('SELECT DISTINCT json_extract'),
+          );
+        } finally {
+          prepare.mockRestore();
+        }
+      });
+    } finally {
+      db.close();
+    }
+  },
+);

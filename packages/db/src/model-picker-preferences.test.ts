@@ -1,5 +1,8 @@
 import { expect, it } from 'vitest';
 
+import { migrateThrough } from '../test-support/migrate-through.js';
+import { migrations } from './migration-stamp.js';
+
 import { createModelSelectionStore, ModelSelectionError } from './model-selection-store.js';
 import { createClient, runMigrations } from './client.js';
 import { createModelPickerPreferenceStore } from './model-picker-preferences.js';
@@ -20,12 +23,20 @@ it('distinguishes earlier project schemas from loss of a migrated default or eff
     expect(store.setProject(key, choice)).toBe(true);
     sqlite.exec('ALTER TABLE project_chat_model_defaults DROP COLUMN reasoning_effort');
     expect(() => store.readProject(key)).toThrow(ModelSelectionError);
-    sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796631142536');
+    expect(
+      sqlite
+        .prepare('DELETE FROM __drizzle_migrations WHERE created_at >= ?')
+        .run(migrations['0049_project_model_effort']).changes,
+    ).toBeGreaterThan(0);
     // Truncating the journal cannot turn a post-0049 layout into a legacy one.
     expect(() => store.readProject(key)).toThrow(ModelSelectionError);
     sqlite.exec('DROP TABLE project_chat_model_defaults');
     expect(() => store.readProject(key)).toThrow(ModelSelectionError);
-    sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796628934022');
+    expect(
+      sqlite
+        .prepare('DELETE FROM __drizzle_migrations WHERE created_at >= ?')
+        .run(migrations['0047_model_picker_preferences']).changes,
+    ).toBeGreaterThan(0);
     expect(() => store.readProject(key)).toThrow(ModelSelectionError);
     sqlite.exec('DROP TABLE __drizzle_migrations');
     expect(() => store.readProject(key)).toThrow(ModelSelectionError);
@@ -38,10 +49,12 @@ it('still reads a genuine pre-effort project layout', () => {
   const client = createClient();
   try {
     const key = 'a'.repeat(64);
-    client.sqlite.exec(`CREATE TABLE __drizzle_migrations(created_at INTEGER);
-      INSERT INTO __drizzle_migrations VALUES (1796628934022);
-      CREATE TABLE project_chat_model_defaults (project_key TEXT PRIMARY KEY, provider TEXT, model TEXT, route TEXT, route_key TEXT);
-      INSERT INTO project_chat_model_defaults VALUES ('${key}', 'openai', 'gpt-5', NULL, NULL);`);
+    migrateThrough(client.db, '0047_model_picker_preferences');
+    client.sqlite
+      .prepare(
+        "INSERT INTO project_chat_model_defaults (project_key,provider,model) VALUES (?, 'openai', 'gpt-5')",
+      )
+      .run(key);
     expect(createModelPickerPreferenceStore(client.db).readProject(key)).toEqual({
       provider: 'openai',
       model: 'gpt-5',
@@ -162,7 +175,7 @@ it('rejects malformed saved choices as typed model selection failures', () => {
 
 it.each([
   'ALTER TABLE __drizzle_migrations DROP COLUMN created_at',
-  'UPDATE __drizzle_migrations SET created_at=NULL WHERE created_at >= 1796631142536',
+  `UPDATE __drizzle_migrations SET created_at=NULL WHERE created_at >= ${String(migrations['0049_project_model_effort'])}`,
 ])('rejects damaged migration evidence before reading a legacy project (%s)', (damage) => {
   const { db, sqlite } = createClient();
   try {

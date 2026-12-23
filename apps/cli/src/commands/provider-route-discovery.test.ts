@@ -1,3 +1,4 @@
+import { installProviderPredecessor } from './provider-predecessor.test-support.js';
 import { randomUUID } from 'node:crypto';
 import { resolveReviewerSettings } from '@relavium/shared';
 import { createReviewerControl } from '../chat/reviewer-control.js';
@@ -341,38 +342,7 @@ allow_operations = ["bind", "discover"]
         result: { reason: 'policy_required' },
       });
       expect(seen).toHaveLength(0);
-      const previous = openExistingRegistryWriter(join(directory, 'history.db'));
-      try {
-        previous.sqlite.exec('DROP TABLE operator_provider_lifecycle');
-        previous.sqlite.exec('DROP TABLE project_chat_model_defaults');
-        previous.sqlite.exec('DROP TABLE model_picker_preferences');
-        previous.sqlite.exec('DROP TABLE signed_catalog_withdrawals');
-        previous.sqlite.exec('DROP TABLE catalog_retry_windows');
-        previous.sqlite.exec('DROP TABLE route_unpriced_grants');
-        previous.sqlite.exec('DROP TABLE catalog_price_history');
-        previous.sqlite.exec('DROP TABLE catalog_price_admissions');
-        previous.sqlite.exec('DROP TABLE route_price_overrides');
-        previous.sqlite.exec('DROP TABLE route_spend_attempts');
-        previous.sqlite.exec('DROP TABLE signed_catalog_heads');
-        previous.sqlite.exec('DROP TABLE signed_catalog_provider_ids');
-        previous.sqlite.exec('DROP TABLE signed_catalog_receipts');
-        previous.sqlite.exec('DROP TABLE signed_catalog_key_sets');
-        previous.sqlite.exec('DROP TABLE provider_model_observations');
-        previous.sqlite.exec('DROP TABLE provider_discovery_refreshes');
-        previous.sqlite.exec('ALTER TABLE provider_definition_drafts DROP COLUMN catalog_managed');
-        previous.sqlite.exec(
-          readFileSync(
-            new URL(
-              '../../../../tools/test-support/rewind-selection-migration.sql',
-              import.meta.url,
-            ),
-            'utf8',
-          ),
-        );
-        previous.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796612496976');
-      } finally {
-        previous.sqlite.close();
-      }
+      installProviderPredecessor(directory, '0035_register_operator_provider_identity');
       expect(await run('provider.refresh', provider, options)).toMatchObject({
         code: 1,
         result: { reason: 'cache_unavailable' },

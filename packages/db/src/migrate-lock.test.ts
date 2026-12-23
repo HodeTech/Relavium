@@ -105,7 +105,20 @@ describe('withMigrationLock (ADR-0073)', () => {
     expect(withMigrationLock(dbPath, () => 'ok')).toBe('ok');
   });
 
-  it('does not migrate unlocked when a live holder outlasts the wait budget', () => {
+  it('sets the ten-second busy timeout before entering a migration by default', () => {
+    const lock = new Database(lockPath);
+    withMigrationLock(
+      dbPath,
+      () => {
+        expect(lock.pragma('busy_timeout', { simple: true })).toBe(10_000);
+        expect(lock.inTransaction).toBe(true);
+      },
+      { openLock: () => lock },
+    );
+    expect(lock.open).toBe(false);
+  });
+
+  it.each([0, 50])('does not migrate unlocked when a live holder outlasts %i ms', (timeoutMs) => {
     const holder = new Database(lockPath);
     let attempts = 0;
     const run = () => ++attempts;
@@ -113,7 +126,7 @@ describe('withMigrationLock (ADR-0073)', () => {
       holder.exec('BEGIN EXCLUSIVE');
       // Same SQLITE_BUSY as a migration outlasting the normal 10s deadline.
       try {
-        withMigrationLock(dbPath, run, { timeoutMs: 0 });
+        withMigrationLock(dbPath, run, { timeoutMs });
         expect.unreachable('Contended migration should have been refused.');
       } catch (cause) {
         expect(cause).toMatchObject({ code: 'SQLITE_BUSY' });

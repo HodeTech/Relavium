@@ -1,3 +1,4 @@
+import { withRestoration } from './connection-settings.js';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -284,8 +285,12 @@ describe('a workflow pin is keyed by the real path of its project root', () => {
   });
 
   afterEach(() => {
-    client?.sqlite.close();
-    if (directory) rmSync(directory, { recursive: true, force: true });
+    withRestoration(
+      () => client?.sqlite.close(),
+      () => {
+        if (directory) rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
+      },
+    );
   });
 
   const workflowPin = (projectRoot: string, ref = 'deploy') => ({

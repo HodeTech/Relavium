@@ -3,12 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
-import type { Db } from '../client.js';
 
-const source = fileURLToPath(new URL('../../drizzle', import.meta.url));
+const source = fileURLToPath(new URL('../drizzle', import.meta.url));
 
 /** Exercise the real predecessor journal. Undoing later DDL by hand silently omits new guards. */
-export function migrateThrough(db: Db, lastTag: string): void {
+export function migrateThrough(db: Parameters<typeof migrate>[0], lastTag: string): void {
   const journal: unknown = JSON.parse(readFileSync(join(source, 'meta/_journal.json'), 'utf8'));
   if (
     typeof journal !== 'object' ||

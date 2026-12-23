@@ -1,3 +1,4 @@
+import { withRestoration } from './connection-settings.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,9 +46,13 @@ describe('ADR-0243 · guarded session export', () => {
     second = createClient(file);
   });
   afterEach(() => {
-    client?.sqlite.close();
-    second?.sqlite.close();
-    if (dir) rmSync(dir, { force: true, recursive: true });
+    withRestoration(
+      () => client?.sqlite.close(),
+      () => second?.sqlite.close(),
+      () => {
+        if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+      },
+    );
   });
   it('survives reopen with no usage, activity or transcript change and rejects a second lock', () => {
     const { store, other, source } = data();

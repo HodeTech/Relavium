@@ -1,5 +1,5 @@
 // A child process for the ADR-0073 / #99 two-process migration race (migrate-lock.e2e.test.ts). It opens a
-// FRESH, UNMIGRATED `history.db` via the BUILT `@relavium/db` and runs `runMigrations` against it. Two of these
+// FRESH, UNMIGRATED `history.db` via the BUILT `@relavium/db`. Only the migrate barrier runs migrations. Two children
 // starting together exercise the real cross-process race a single Node process cannot reproduce: drizzle's
 // migrator decides what to apply in a `SELECT` outside its own transaction, so without the lock both children
 // conclude the full set is pending, one commits, and the other dies on a duplicate `CREATE TABLE`.
@@ -26,10 +26,11 @@ try {
   const { createClient, runMigrations } = await import(distPath);
   if (barrier === 'open') await waitForBoth();
   client = createClient(dbPath);
-  if (barrier === 'migrate') await waitForBoth();
-  // The whole point: `dbPath` is what engages the cross-process lock. Omitting it here would make the test
-  // pass for the wrong reason on a fast machine and fail intermittently on a slow one.
-  runMigrations(client.db, { dbPath: client.path });
+  if (barrier === 'migrate') {
+    await waitForBoth();
+    // The path engages the cross-process lock. The open-only race runs no migrations.
+    runMigrations(client.db, { dbPath: client.path });
+  }
   process.stdout.write('OK');
 } finally {
   client?.sqlite.close();

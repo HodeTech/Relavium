@@ -7,6 +7,7 @@ import { createClient } from './client.js';
 import { migrations } from './migration-stamp.js';
 
 it('pins every predecessor cutoff to its immutable journal identity', () => {
+  expect(Object.isFrozen(migrations)).toBe(true);
   for (const [tag, when] of Object.entries(migrations)) {
     expect(journal.entries.filter((entry) => entry.tag === tag)).toEqual([
       expect.objectContaining({ when }),

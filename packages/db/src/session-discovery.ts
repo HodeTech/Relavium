@@ -22,7 +22,8 @@ export interface SessionPageOptions extends TitlePolicy {
    * required); an empty or non-string one is refused (`SessionDiscoveryBoundaryError`).
    */
   readonly workingDir?: string;
-  /** Literal title substring; SQL wildcards in the input remain literal. */
+  /** Literal title substring. Filters that scan too many candidate names throw
+   * SessionNameSearchLimitError without returning a partial page. */
   readonly title?: string;
   readonly cursor?: SessionPageCursor;
   readonly direction?: 'forward' | 'backward';
@@ -82,7 +83,9 @@ const IdentitySchema = AgentSessionSchema.pick({
   updatedAt: true,
 });
 
-/** Indexed keyset pages. No transcript, snapshot, usage history or full JS session list is loaded. */
+/** Indexed keyset pages. No transcript, snapshot, usage history or full JS session list is loaded.
+ * @throws SessionNameSearchLimitError when a title filter exceeds the candidate budget.
+ * @throws SessionDiscoveryBoundaryError for an invalid page boundary. */
 export function listSessionPage(db: Db, options: SessionPageOptions = {}): SessionPage {
   const limit = options.limit ?? 20;
   const backward = options.direction === 'backward';

@@ -1,4 +1,4 @@
-import { migrateThrough } from './fixtures/migrate-through.js';
+import { migrateThrough } from '../test-support/migrate-through.js';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';

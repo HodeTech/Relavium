@@ -166,6 +166,18 @@ function legacyOwners(on: Executor, rows: readonly { id: string }[]) {
   `);
 }
 
+function seedLegacyOwners(tx: Executor, rows: readonly { id: string }[]): void {
+  for (const { id } of legacyOwners(tx, rows)) {
+    try {
+      seedLegacyKey(tx, id);
+    } catch (error) {
+      if (!(error instanceof SessionEffectTurnError) || error.code !== 'history_invalid')
+        throw error;
+      // Keep corrupt evidence intact. Allocation and sweep still refuse that session.
+    }
+  }
+}
+
 /** Open-time backfill precedes journal cleanup; a later sweep cannot lower the issued high-water mark. */
 export function initializeSessionEffectTurnKeys(db: Db): void {
   withBusyRetry(() =>
@@ -193,15 +205,7 @@ export function initializeSessionEffectTurnKeys(db: Db): void {
           if (typeof last.id !== 'string' || after === last.id)
             throw new SessionEffectTurnError('history_invalid');
           after = last.id;
-          for (const { id } of legacyOwners(tx, rows)) {
-            try {
-              seedLegacyKey(tx, id);
-            } catch (error) {
-              if (!(error instanceof SessionEffectTurnError) || error.code !== 'history_invalid')
-                throw error;
-              // Keep corrupt evidence intact. Allocation and sweep still refuse that session.
-            }
-          }
+          seedLegacyOwners(tx, rows);
           if (rows.length < batch) return;
         }
       },

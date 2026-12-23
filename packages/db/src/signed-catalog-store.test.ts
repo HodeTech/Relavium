@@ -1,3 +1,4 @@
+import { migrations } from './migration-stamp.js';
 import { RoutePriceRecordSchema } from '@relavium/shared/route-price';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createClient, runMigrations, type DbClient } from './client.js';
@@ -341,7 +342,11 @@ it('distinguishes a pre-catalog history from damaged or partially removed trust 
   const store = createSignedCatalogStore(client.db);
   client.sqlite.exec('DROP TABLE signed_catalog_heads');
   expect(() => store.head(channel)).toThrow(SignedCatalogStateError);
-  client.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796617124542');
+  expect(
+    client.sqlite
+      .prepare('DELETE FROM __drizzle_migrations WHERE created_at >= ?')
+      .run(migrations['0037_signed_catalog_installation']).changes,
+  ).toBeGreaterThan(0);
   expect(() => store.snapshot(channel)).toThrow(SignedCatalogStateError);
   for (const name of ['withdrawals', 'provider_ids', 'receipts', 'key_sets'])
     client.sqlite.exec('DROP TABLE signed_catalog_' + name);
