@@ -18,7 +18,7 @@ function fixture() {
     fail?: 'changed' | 'quota' | 'uncertain' | 'unavailable';
     withdrawn?: boolean;
     offline?: boolean;
-    external?: Binding;
+    external?: Binding | null;
     hold?: Promise<void>;
     holdPoll?: Promise<void>;
   } = {};
@@ -41,8 +41,8 @@ function fixture() {
             return {
               kind: 'view',
               state: {
-                active: controls.external ?? active,
-                settings: { folder: '/private', interval: 10, minutes: 30, days: 7 },
+                active: controls.external === undefined ? active : controls.external,
+                settings: { folder: '/private', interval: 10, minutes: null, days: 7 },
                 revision: 'a'.repeat(64),
                 places: [],
               },
@@ -152,8 +152,10 @@ describe('per-invocation admission and drain', () => {
     expect(f.rows().map((row) => row?.site)).toEqual(['invocation_refused']);
   });
   it('still polls immediately after the operator starts a recording in Settings', async () => {
+    f.controls.external = null;
     const state = await f.controller.request({ kind: 'state' });
     if (state.kind !== 'view') throw new Error('no view');
+    expect(state.state.active).toBeNull();
     const review = await f.controller.request({
       kind: 'prepare',
       change: 'start',
@@ -161,8 +163,11 @@ describe('per-invocation admission and drain', () => {
       settings: state.state.settings,
     });
     if (review.kind !== 'review') throw new Error('no review');
+    expect(f.sent.map((request) => request.kind)).toEqual(['state', 'prepare']);
+    f.controls.external = f.active;
     await f.controller.request({ kind: 'confirm', ticket: review.ticket });
-    expect(f.sent.at(-1)?.kind).toBe('poll');
+    expect(f.controller.status()).toBe('Diagnostics on');
+    expect(f.sent.at(-1)).toEqual({ kind: 'poll', generation: f.active.generation });
   });
   it('refuses new intake after connection loss until the same generation is verified', async () => {
     await f.join();

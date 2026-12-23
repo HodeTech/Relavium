@@ -309,9 +309,9 @@ found the serial log and none of the four concurrent logs. All five
 commands produced the expected output. The runner did not report the
 internal writer timings.
 
-On macOS arm64 with Node 24.24.0 the same check passed in 12 isolated
-trials. Running three copies of the recording scenario in parallel at
-background priority reproduced the missing logs in all three. Local
+On macOS arm64 with Node 24.24.0 the recording count and identity checks
+passed in 12 isolated trials. Three concurrent copies at background priority
+reproduced the missing logs in all three trials. Local
 timings showed successful joins followed by initial polls whose replies
 the parent did not process before the timeout during command loading.
 
@@ -322,3 +322,4 @@ hold the reply across command admission and cover Settings activation.
 All six trials in two subsequent batches at the same priority retained
 the serial and four concurrent logs. The timeout, withdrawal checks,
 shutdown budget and required number of recordings are unchanged.
+The complete local bootstrap suite passed on Node 22.23.1.
