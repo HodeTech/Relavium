@@ -70,3 +70,19 @@ and no matches.
 Keep the existing charge. One long ASCII line can still occupy a synchronous
 pass up to the per-file limit. Work units bound the algorithm per call.
 Wall time, total memory and concurrent calls require separate measurement.
+
+### First runtime review
+
+Three reviewers checked the first nine commits through `c8eadaff3`.
+Regression checks now cover timer cleanup during startup and lease retirement,
+a missing local terminal after a buffered pause, a failed outbox read,
+split graphemes and real protected file targets in a checkout fixture.
+Project MCP allowlists once per validation. A migration refusal now gives
+the operator a reason to wait for other instances. See the
+[run tests](../../../../packages/core/src/engine/engine-event-consumption.test.ts)
+and the [shell dispositions](../../../reference/cli/commands.md#failure-classification-and-remedies).
+
+OpenAI Chat Completions, DeepSeek and Gemini retain the first confirmed
+quantities as partial evidence when a later terminal observation conflicts.
+See [OpenAI stream ownership](../../../../packages/llm/src/conformance/openai-stream-usage-ownership.test.ts)
+and [Gemini usage ownership](../../../../packages/llm/src/conformance/gemini-usage-ownership.test.ts).
