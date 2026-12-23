@@ -912,6 +912,19 @@ describe('session-view-model', () => {
     },
   );
 
+  it.each(['👩‍💻', '🇹🇷', '👋🏽'])('elides the entire clipped grapheme %s', (prefix) => {
+    const e = events();
+    const suffix = 'x'.repeat(MAX_LIVE_TOKEN_CHARS - 2);
+    const state = reduceAll([
+      e.started(),
+      e.turnStarted(),
+      e.reasoning(prefix + suffix),
+      e.token(prefix + suffix),
+    ]);
+    expect(state.liveTokens).toBe(suffix);
+    expect(state.liveReasoning).toBe(suffix);
+  });
+
   it('bounds the live token buffer to the trailing MAX_LIVE_TOKEN_CHARS', () => {
     const e = events();
     const big = 'x'.repeat(MAX_LIVE_TOKEN_CHARS + 500);

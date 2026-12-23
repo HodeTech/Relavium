@@ -580,6 +580,8 @@ function pushBounded<T>(arr: readonly T[], item: T, max: number): T[] {
   return next.length > max ? next.slice(next.length - max) : next;
 }
 
+const liveGraphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 /**
  * Append streamed text to a bounded live buffer, keeping only the trailing `max` chars and reporting whether the
  * head was elided — so the render can show a VISIBLE elision marker instead of the old silent head-drop (2.5.H).
@@ -593,7 +595,12 @@ function appendBounded(
   const next = buffer + text;
   if (next.length <= max) return { text: next, truncated: false };
   let start = next.length - max;
-  if ((next.codePointAt(start - 1) ?? 0) > 0xffff) start++;
+  // Two adjacent printable ASCII characters always have a boundary. A
+  // non-ASCII neighbour may join the suffix to a discarded cluster.
+  if (!/^[ -~]{2}$/u.test(next.slice(start - 1, start + 1))) {
+    const cluster = liveGraphemes.segment(next).containing(start);
+    if (cluster && cluster.index < start) start = cluster.index + cluster.segment.length;
+  }
   return { text: dropOrphanPrefix(next.slice(start)), truncated: true };
 }
 

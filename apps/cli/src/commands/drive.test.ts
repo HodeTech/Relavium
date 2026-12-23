@@ -199,6 +199,30 @@ workflow:
       }
     },
   );
+  it('replaces a stale pause with a missing-terminal notice after a publication fault', async () => {
+    const { engine, handle } = await startGatedRun();
+    const { renderer } = recordingRenderer();
+    const { io, err } = captureIo();
+    const lifetime = new WorkflowLifetime(
+      invocationFixture().invocation,
+      io,
+      () => () => undefined,
+    );
+    const uncertain = vi.spyOn(handle, 'durability').mockReturnValue('uncertain');
+    const error = vi.spyOn(handle, 'terminalError').mockReturnValue('internal');
+    try {
+      expect(await driveRun({ lifetime, engine, handle, makeRenderer: () => renderer, io })).toBe(
+        'paused',
+      );
+      expect(renderer.finalize).toHaveBeenCalledWith('missing-terminal');
+      expect(err()).toContain('Check the run log');
+    } finally {
+      error.mockRestore();
+      uncertain.mockRestore();
+      await lifetime.finish();
+    }
+  });
+
   it('resolves a gate inline (approve) — suspends the TUI, prompts, resumes the engine, drives to completion', async () => {
     const { engine, handle } = await startGatedRun();
     const { renderer, events } = recordingRenderer();

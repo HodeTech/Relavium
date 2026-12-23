@@ -575,7 +575,11 @@ it.each([
   'missing',
 ])('refuses an unchecked Git commit target %s before launch', async (target) => {
   await mkdir(join(workspace, 'src'));
-  await writeFile(join(workspace, '.env'), 'fixture');
+  // Keep all protected targets real and the checkout marker present so
+  // neither missing files nor the checkout check can mask a missed refusal.
+  for (const dir of ['.git', '.relavium']) await mkdir(join(workspace, dir));
+  for (const file of ['.env', '.git/config', '.relavium/settings'])
+    await writeFile(join(workspace, file), 'fixture');
   const args = ['commit', '-m', 'fixture', '--', ...(target ? [target] : [])];
   await expect(proc().spawn('git', args, {}, {})).rejects.toThrow(/unprotected project files/);
 });

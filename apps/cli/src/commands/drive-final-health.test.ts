@@ -26,6 +26,36 @@ recordingCase('records distinct final obligations even when the highest exit win
     },
   );
 });
+recordingCase('does not report a missing local terminal as an ownership change', async () => {
+  const { io, err, out } = captureIo();
+  const departure = {
+    kind: 'closed',
+    moneyDurability: 'durable',
+    effectNeedsAttention: false,
+  } satisfies RunDeparture;
+  await verifyRecording(['terminal_uncertain'], () =>
+    reportDepartureHealth(io, true, departure, 'uncertain', 'paused', 'internal'),
+  );
+  expect(out()).toBe('');
+  expect(JSON.parse(err())).toMatchObject({
+    code: 'terminal_uncertain',
+    terminalDurability: 'none',
+  });
+  expect(err()).toContain('Check the run log');
+  expect(
+    outcomeToExitCode(undefined, 'uncertain', 'internal', {
+      ...departure,
+      moneyDurability: 'uncertain',
+    }),
+  ).toBe(8);
+  expect(
+    outcomeToExitCode('paused', 'uncertain', 'internal', {
+      ...departure,
+      effectNeedsAttention: true,
+    }),
+  ).toBe(7);
+});
+
 for (const json of [false, true]) {
   for (const observed of ['paused', 'completed', undefined] satisfies (RunOutcome | undefined)[]) {
     it(`reports combined receipt obligations from the actual primary terminal (${String(observed)}, json=${json})`, () => {

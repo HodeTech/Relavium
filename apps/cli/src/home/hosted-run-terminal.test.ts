@@ -152,6 +152,17 @@ describe('the disposition of a departed hosted leg', () => {
     expect(card).toMatchObject({ disposition: 'taken_over', safety: 6 });
   });
 
+  it.each(['paused', undefined] as const)(
+    'distinguishes local publication failure after %s',
+    (outcome) => {
+      const card = describeHostedRunTerminal(
+        leg({ leg: 'resume', outcome, durability: 'uncertain', terminalError: 'internal' }),
+      );
+      expect(card).toMatchObject({ disposition: 'uncertain', safety: undefined });
+      expect(card.headline).toContain('without a confirmed result');
+    },
+  );
+
   it('settled: a resume leg whose stream closed with no event found the run already settled', () => {
     const card = describeHostedRunTerminal(leg({ leg: 'resume', outcome: undefined }));
     expect(card).toMatchObject({ disposition: 'settled', safety: undefined });

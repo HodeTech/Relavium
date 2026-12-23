@@ -111,7 +111,7 @@ export async function finishLeg(input: FinishLegInput): Promise<ExitCode> {
   );
 
   if (leg === 'resume') {
-    // An uncertain NONTERMINAL outcome is fenced, including a buffered stale pause. A delivered
+    // Unless local publication failed, a nonterminal uncertain outcome is fenced. A delivered
     // terminal with uncertainty instead belongs to the outbox/exit-5 path. A durable later
     // pause still exits 3. Neither durability nor the outcome alone makes these distinctions.
     if (exitCode === EXIT_CODES.runOwnedElsewhere) {

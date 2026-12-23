@@ -583,7 +583,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
         const resolveNotice = () => {
           if (finalDurability === 'uncertain') {
             if (isTerminalOutcome(outcome)) return 'unconfirmed';
-            return 'taken-over';
+            return finalTerminalError === 'internal' ? 'missing-terminal' : 'taken-over';
           }
           return undefined;
         };
@@ -815,8 +815,8 @@ export function outcomeToExitCode(
   durability?: RunDurability,
   /**
    * The `ErrorCode` on the run's terminal, when it failed
-   * ([effect-journal.md](../../../../docs/reference/shared-core/effect-journal.md) §8). Read for exactly one
-   * code today: `effect_needs_attention`, whose remedy is unlike every other failure's — do NOT retry, go
+   * ([effect-journal.md](../../../../docs/reference/shared-core/effect-journal.md) §8). Also marks a missing terminal after
+   * local publication failure. For `effect_needs_attention`, do NOT retry, go
    * look at the target, then resolve the row.
    *
    * Read from the TERMINAL rather than from `durability()`, deliberately. The disposition means one thing
@@ -832,7 +832,11 @@ export function outcomeToExitCode(
   if (departure?.effectNeedsAttention || terminalErrorCode === 'effect_needs_attention')
     return EXIT_CODES.effectNeedsAttention;
   if (durability === 'uncertain') {
-    // **No TERMINAL + `uncertain` is a FENCED run, not an unwritten terminal** (ADR-0079 §5 vs ADR-0078 §5).
+    // A host unable to publish even a local terminal marks the abnormal unwind.
+    // Nothing establishes a takeover or a pending outbox retry in that case.
+    if (!isTerminalOutcome(outcome) && terminalErrorCode === 'internal')
+      return EXIT_CODES.workflowFailed;
+    // Otherwise a nonterminal uncertain run is fenced (ADR-0079 §5 vs ADR-0078 §5).
     // The two share the disposition and need opposite advice. A fenced loser deliberately writes nothing to
     // the outbox — the run belongs to another process and is being recorded by it right now — so exit 5's
     // documented remedy ("held in the outbox and retried on the next start") is false for it, and a script
@@ -878,8 +882,10 @@ export function reportDepartureHealth(
     incident('receipt_uncertain', { stage: 'settlement' });
   if (effectNeedsAttention)
     incident('effect_uncertain', { stage: 'settlement', delivery: 'unknown' });
+  const missingTerminal =
+    durability === 'uncertain' && !isTerminalOutcome(outcome) && terminalErrorCode === 'internal';
   if (durability === 'uncertain')
-    incident(isTerminalOutcome(outcome) ? 'terminal_uncertain' : 'run_fenced', {
+    incident(isTerminalOutcome(outcome) || missingTerminal ? 'terminal_uncertain' : 'run_fenced', {
       stage: 'settlement',
     });
   const code =
@@ -887,7 +893,9 @@ export function reportDepartureHealth(
       ? 'money_durability_uncertain'
       : exitCode === EXIT_CODES.effectNeedsAttention
         ? 'effect_needs_attention'
-        : undefined;
+        : missingTerminal
+          ? 'terminal_uncertain'
+          : undefined;
   if (code === undefined) return;
   const terminalDurability =
     isTerminalOutcome(outcome) && durability !== 'pending' ? durability : 'none';
@@ -896,7 +904,9 @@ export function reportDepartureHealth(
     code === 'money_durability_uncertain'
       ? 'Required money receipts could not be confirmed. Do not repeat paid work; check provider billing and the run log.' +
         (effectNeedsAttention ? ` ${effectAdvice}` : '')
-      : `An external effect needs attention. ${effectAdvice}`;
+      : code === 'terminal_uncertain'
+        ? 'The run ended without a confirmed result. Check the run log and any external changes before retrying.'
+        : `An external effect needs attention. ${effectAdvice}`;
   io.writeErr(
     json
       ? stringifyJsonLine({

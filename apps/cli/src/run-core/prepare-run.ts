@@ -791,7 +791,7 @@ export async function prepareRun(
   // gate, a run younger than one lease TTL and a run whose lease is live — another process is executing it. Best-effort — a run that cannot start because an unrelated run could not be repaired
   // would be the wrong trade.
   await tryReconcile(
-    () => engine.reconcile(),
+    (onOutboxUnavailable) => engine.reconcile(onOutboxUnavailable),
     lifetime.notification((text: string) => deps.io.writeErr('warning: ' + text + '\n')),
   );
   let started = false;

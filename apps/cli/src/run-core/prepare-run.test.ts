@@ -53,7 +53,7 @@ import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.j
 import { buildEngine } from '../engine/build-engine.js';
 import type { ResolvedStdioSpawn } from '../engine/mcp-consent.js';
 import { createProviderResolver, type ProviderResolver } from '../engine/providers.js';
-import type { OpenedHistory } from '../history/open.js';
+import { type OpenedHistory, terminalOutboxPath } from '../history/open.js';
 import {
   approveMcpNetworkDestination,
   inspectMcpNetworkCredential,
@@ -281,12 +281,13 @@ it('preserves the lifetime stop during history acquisition', async () => {
   }
 });
 
-recordingCase(
-  'reports a failed repair once and continues both the start and the resume',
-  async () => {
-    const providers = scriptedResolver([textTurn('done')]);
-    const request = {
-      workflow: writeWorkflow(`schema_version: '1.0'
+for (const fault of ['rejected repair', 'unreadable outbox']) {
+  recordingCase(
+    `reports each ${fault} once and continues both the start and the resume`,
+    async () => {
+      const providers = scriptedResolver([textTurn('done')]);
+      const request = {
+        workflow: writeWorkflow(`schema_version: '1.0'
 workflow:
   id: test-reconcile
   nodes:
@@ -295,47 +296,54 @@ workflow:
   edges:
     - { from: ask, to: done }
 `),
-      rawInputs: {},
-    };
-    vi.spyOn(WorkflowEngine.prototype, 'reconcile').mockImplementation(() =>
-      Promise.reject(new Error('PRIVATE_fault detail')),
-    );
-    const expectWarning = (host: ReturnType<typeof rig>) => {
-      expect(host.out()).toBe('');
-      expect(host.err().match(/previous runs/gu)).toHaveLength(1);
-      expect(host.err()).not.toContain('PRIVATE_fault detail');
-    };
-    await verifyRecording(['cleanup_failed', 'cleanup_failed'], async () => {
-      const launch = rig(providers);
-      let runId: string | undefined;
-      try {
-        const handle = (await launch.prepare(request)).start();
-        for await (const event of handle.events)
-          if (event.type === 'run:paused') {
-            runId = handle.runId;
-            break;
-          }
-        expectWarning(launch);
-      } finally {
-        await launch.cleanup();
+        rawInputs: {},
+      };
+      if (fault === 'rejected repair') {
+        vi.spyOn(WorkflowEngine.prototype, 'reconcile').mockImplementation(() =>
+          Promise.reject(new Error('PRIVATE_fault detail')),
+        );
+      } else {
+        // The test's injected launch store and the resume store have separate outbox paths.
+        mkdirSync(join(root, 'outbox.ndjson'));
+        mkdirSync(terminalOutboxPath(root), { recursive: true });
       }
-      if (!runId) throw new Error('Expected parked run.');
-      const resume = rig(providers);
-      try {
-        const leg = await resume.resume({
-          runId,
-          kind: 'human',
-          decision: { decision: 'approved', decidedBy: 'fixture' },
-        });
-        expect(leg.kind).toBe('resumed');
-        if (leg.kind === 'resumed') await drain(leg.handle);
-        expectWarning(resume);
-      } finally {
-        await resume.cleanup();
-      }
-    });
-  },
-);
+      const expectWarning = (host: ReturnType<typeof rig>) => {
+        expect(host.out()).toBe('');
+        expect(host.err().match(/previous runs/gu)).toHaveLength(1);
+        expect(host.err()).not.toContain('PRIVATE_fault detail');
+      };
+      await verifyRecording(['cleanup_failed', 'cleanup_failed'], async () => {
+        const launch = rig(providers);
+        let runId: string | undefined;
+        try {
+          const handle = (await launch.prepare(request)).start();
+          for await (const event of handle.events)
+            if (event.type === 'run:paused') {
+              runId = handle.runId;
+              break;
+            }
+          expectWarning(launch);
+        } finally {
+          await launch.cleanup();
+        }
+        if (!runId) throw new Error('Expected parked run.');
+        const resume = rig(providers);
+        try {
+          const leg = await resume.resume({
+            runId,
+            kind: 'human',
+            decision: { decision: 'approved', decidedBy: 'fixture' },
+          });
+          expect(leg.kind).toBe('resumed');
+          if (leg.kind === 'resumed') await drain(leg.handle);
+          expectWarning(resume);
+        } finally {
+          await resume.cleanup();
+        }
+      });
+    },
+  );
+}
 
 it('rechecks operator isolation at workflow start and before reconnecting a paused run', async () => {
   const configPath = join(root, 'isolated.toml');

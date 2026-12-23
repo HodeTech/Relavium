@@ -324,6 +324,9 @@ describe('owned storage origin (ADR-0110 Step 8a)', () => {
         message: CLI_ERROR_POLICY.storage_unavailable.fixedMessage,
         exitCode: EXIT_CODES.workflowFailed,
       });
+      expect(toUserFacing(failure).message).toContain(
+        'Wait for other instances to finish updating history',
+      );
       expect(JSON.stringify(toUserFacing(failure))).not.toContain('PRIVATE_');
     } finally {
       rmSync(dir, { recursive: true, force: true });

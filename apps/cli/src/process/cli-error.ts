@@ -74,7 +74,7 @@ export const CLI_ERROR_POLICY: Readonly<Record<CliErrorCode, CliErrorPolicy>> = 
     origin: 'storage',
     exitCode: EXIT_CODES.workflowFailed,
     fixedMessage:
-      'Local storage is unavailable. Check permissions and free space. Inspect existing work before repeating paid or effectful operations.',
+      'Local storage is unavailable. Wait for other instances to finish updating history. Check permissions and free space. Inspect existing work before repeating paid or effectful operations.',
   }),
   config_write_refused: Object.freeze({
     origin: 'invocation',

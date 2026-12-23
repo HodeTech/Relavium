@@ -1,7 +1,7 @@
 import type { RunDeparture } from '@relavium/core';
 import type { ErrorCode, RunDurability } from '@relavium/shared';
 
-import { outcomeToExitCode, type RunOutcome } from '../commands/drive.js';
+import { isTerminalOutcome, outcomeToExitCode, type RunOutcome } from '../commands/drive.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import type { WorkflowSafetyExit } from '../process/exit-observations.js';
 import { displayRunId, relaviumRunCommand } from '../render/run-command-text.js';
@@ -13,7 +13,7 @@ import { READ_RUN_IN_HOME, type LegKind } from '../run-core/finish-leg.js';
  * outcome is view state).
  *
  * - `completed`, `failed`, `cancelled`, `paused`: the four ordinary outcomes.
- * - `uncertain`: the run's record or an external consequence cannot be confirmed (exit 8, 7 or 5 in the shell).
+ * - `uncertain`: the run's record or an external consequence cannot be confirmed (exit 8, 7, 5 or an abnormal unwind in the shell).
  * - `taken_over`: another process owns the run now; this host stopped without claiming an outcome (exit 6).
  * - `settled`: a resume leg found the run already settled by another process, so there was nothing to resume.
  */
@@ -175,6 +175,20 @@ export function describeHostedRunTerminal(input: HostedRunTerminalInput): Hosted
         ? card('settled', undefined, `Run ${id} was already settled; nothing to resume.`, NO_REMEDY)
         : card('completed', undefined, `Run ${id} completed.`, NO_REMEDY);
     case EXIT_CODES.workflowFailed:
+      if (
+        input.durability === 'uncertain' &&
+        !isTerminalOutcome(input.outcome) &&
+        input.terminalError === 'internal'
+      )
+        return card(
+          'uncertain',
+          undefined,
+          `Run ${id} ended without a confirmed result.`,
+          readingRemedies(
+            input.runId,
+            (readRun) => `Read ${readRun} and check any external changes before retrying.`,
+          ),
+        );
       if (input.outcome === 'cancelled')
         return card(
           'cancelled',

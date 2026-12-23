@@ -26,13 +26,8 @@ import { minimalBaseEnv } from '../../process/minimal-base-env.js';
 import { findOnPath } from '../find-on-path.js';
 import { commandOperands, inProcessNodeTestMajor } from '../../chat/command-classifier.js';
 import { trustedExecutableRoute, windowsExecutablePath } from './executable-route.js';
-import { isProtectedPath, isSensitiveReadPath } from './fs.js';
-import {
-  assertFsPolicyPath,
-  fsPolicyFloorPaths,
-  fsPolicyScopeRoots,
-  type FsPathPolicy,
-} from './fs-policy.js';
+import { isProtectedPolicyPath } from './fs.js';
+import { assertFsPolicyPath, fsPolicyScopeRoots, type FsPathPolicy } from './fs-policy.js';
 import { containingCheckout } from './git-checkout.js';
 import type {
   ConfinedLaunch,
@@ -296,17 +291,7 @@ export function createNodeProcessCapability(
     prepareCommand: async (command, args, declaredEnv, opts, signal) => {
       throwIfAborted(signal);
       assertSafeDeclaredEnv(declaredEnv);
-      const scopeRoots = (): readonly string[] => {
-        if (config.fsPolicy === undefined) return [];
-        try {
-          return fsPolicyScopeRoots(config.fsPolicy, config.workspaceDir, 'project');
-        } catch {
-          throw new ProcessDeniedError(
-            'the working directory is unavailable under the admitted file policy',
-          );
-        }
-      };
-      const roots = scopeRoots();
+      const roots = projectRoots(config);
       const cwd = await jailCwd(config.workspaceDir, opts.cwd);
       const workspace = await realpath(config.workspaceDir);
       const route = routeFor([command, ...args]);
@@ -491,7 +476,7 @@ export function createNodeProcessCapability(
       const ownedArgs = [...args];
       const env = { ...minimalBaseEnv(), ...declaredEnv };
       const recheck = async (): Promise<void> => {
-        scopeRoots();
+        projectRoots(config);
         if (
           admitted &&
           !(await checkOperandPaths(operandRoot, cwd, inputs, structural, config.fsPolicy))
@@ -703,6 +688,17 @@ export function createNodeProcessCapability(
   };
 }
 
+function projectRoots(config: NodeProcessCapabilityConfig): readonly string[] {
+  if (config.fsPolicy === undefined) return [];
+  try {
+    return fsPolicyScopeRoots(config.fsPolicy, config.workspaceDir, 'project');
+  } catch {
+    throw new ProcessDeniedError(
+      'the working directory is unavailable under the admitted file policy',
+    );
+  }
+}
+
 /** A human gate cannot certify an implicit index or an entire directory.
  * Core admits literal path syntax. Here we also have the live filesystem. */
 async function checkedGitCommit(
@@ -723,7 +719,7 @@ async function checkedGitCommit(
     paths.length > 32 ||
     cwd !== root ||
     !(await checkOperandPaths(root, cwd, paths, true, config.fsPolicy)) ||
-    (await containingCheckout(root)) !== root
+    (await containingCheckout(root).catch(() => undefined)) !== root
   )
     throw denied();
   for (const file of paths) {
@@ -740,7 +736,10 @@ async function checkedGitCommit(
       throw denied();
     }
   }
-  const git = await trustedExecutableRoute(await resolveExecutable('git'), [root]);
+  const git = await trustedExecutableRoute(await resolveExecutable('git'), [
+    root,
+    ...projectRoots(config),
+  ]);
   if (!git) throw denied();
   return git;
 }
@@ -757,10 +756,7 @@ async function checkOperandPaths(
   keepBelowCwd: boolean,
   policy: FsPathPolicy | undefined,
 ): Promise<boolean> {
-  const protectedPath = (path: string) =>
-    (policy === undefined ? [path] : fsPolicyFloorPaths(policy, path)).some(
-      (view) => isProtectedPath(view) || isSensitiveReadPath(view),
-    );
+  const protectedPath = (path: string) => isProtectedPolicyPath(path, policy);
   return (
     await Promise.all(
       operands.map(async (operand) => {
