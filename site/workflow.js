@@ -2,8 +2,8 @@
 // natural-language prompts change. This page never calls a model or MCP tool.
 // Initialize before resolving models. Translation still works when the
 // example fails to load, and no incomplete team is exposed to the page.
-/** @type {typeof models} */
-const releaseTeam = [];
+/** @type {Readonly<typeof models> | undefined} */
+let releaseTeam;
 const models = [
   {
     label: 'Claude Sonnet 5.5',
@@ -580,10 +580,9 @@ function buildWorkflow(index, team, language) {
   ].join('\n');
 }
 
-releaseTeam.push(
-  ...releaseModels.map((id) => {
-    const model = models.find((entry) => entry.id === id);
-    if (!model) throw new Error('Unknown model in the release example');
-    return model;
-  }),
-);
+releaseTeam = releaseModels.map((id) => {
+  const model = models.find((entry) => entry.id === id);
+  if (!model) throw new Error('Unknown model in the release example');
+  return model;
+});
+Object.freeze(releaseTeam);

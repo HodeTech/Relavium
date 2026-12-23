@@ -540,9 +540,8 @@ async function run({ send, wait, errors }, directory, url) {
         /^Error: Unknown model in the release example/,
       );
       errors.length = 0;
-    } else {
-      assert.equal(await evaluate('typeof releaseTeam'), 'undefined');
     }
+    assert.equal(await evaluate('typeof releaseTeam'), 'undefined');
     assert.ok(await evaluate("document.documentElement.classList.contains('language-ready')"));
     assert.equal(
       await evaluate("document.querySelector('[data-i18n=local]').textContent"),

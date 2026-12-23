@@ -942,7 +942,7 @@ function setupExample() {
     inspect(!!sample);
     stops.forEach((stop, i) => stop.setAttribute('aria-pressed', String(i === index)));
     story.classList.toggle('reading', !!sample);
-    const selected = releaseTeam[index];
+    const selected = releaseTeam?.[index];
     const label = selected?.provider === 'ollama' ? demo.localRoute : selected?.label;
     const provider = selected ? selected.providerLabel + ' · ' + label : '';
     route.textContent = sample
