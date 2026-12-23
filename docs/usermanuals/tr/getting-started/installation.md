@@ -2,6 +2,10 @@
 
 npm ile birlikte [Node.js](https://nodejs.org/) 22 veya daha yeni bir sürüm kullanın. Terminali kendi kullanıcı hesabınızla açın. Aksi belirtilmedikçe kabuk örnekleri Bash veya Zsh içindir.
 
+**0.1.x sürümünden mi geçiyorsunuz?** Önce bu hesaptaki tüm çalıştırmaları bitirin veya iptal edin ve eski CLI’ı kapatın. Ardından `~/.relavium` dizinini yalnızca sizin erişebildiğiniz bir yere yedekleyin. 0.2.0 sürümünde Home’u açmak, eski sürümde hâlâ çalışan bir iş akışını çökmüş olarak işaretleyebilir. İlk veritabanı erişiminde geçmiş güncellenir. Geri dönmeniz gerekirse ilk yedeği kullanın.
+
+`relavium --version` ile sürümü kontrol edin. Bu kılavuz 0.2.0 sürümünü anlatır. 0.1.1 görüyorsanız yayından önce Home’u denemek için [kaynaktan derleyin](source.md). Aşağıdaki iki kurulum da [npm’de yayımlanan paketi](https://www.npmjs.com/package/relavium) kullanır.
+
 ## npm ile kurun
 
 ```bash
@@ -11,8 +15,6 @@ npm install -g relavium
 relavium --version
 relavium --help
 ```
-
-İki kurulum yöntemi de [npm'de yayımlanan paketi](https://www.npmjs.com/package/relavium) kullanır. Bu kılavuz güncel geliştirme sürümünü anlatır. Bir sonraki yayına kadar bazı komutlar yalnızca [kaynaktan derlediğiniz sürümde](source.md) bulunur. Hangi arayüzü kullandığınızı anlamak için yardımda `models` ve `mcp` komutlarını arayın.
 
 ## Bash ile kurun
 
@@ -32,7 +34,7 @@ cd relavium-lab
 relavium
 ```
 
-Mevcut projelerin dışında yeni bir klasör kullanın. Geliştirme sürümü etkileşimli terminalde [Home](home.md) ekranını açar. Kabuk komutu yazmadan önce `/exit` ile çıkın. [Örnek](first-run.md) motoru sınar. Geçmişi de sınamak için kaydettiğiniz bir iş akışını çalıştırın.
+Mevcut projelerin dışında yeni bir klasör kullanın. 0.2.0 sürümü etkileşimli terminalde [Home](home.md) ekranını açar. Kabuk komutu yazmadan önce `/exit` ile çıkın. [Örnek](first-run.md) motoru sınar. Geçmişi de sınamak için kaydettiğiniz bir iş akışını çalıştırın.
 
 ## Güncelleyin veya kaldırın
 

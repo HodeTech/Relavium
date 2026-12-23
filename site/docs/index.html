@@ -130,13 +130,14 @@
 <div class="adjacent"><a href="#installation"><small>Next →</small>Install the CLI</a></div></article>
 <article id="installation" data-page="installation" data-source="en/getting-started/installation.md"><div class="chapter">Getting started</div><h1 tabindex="-1">Install the CLI</h1>
 <p>Use <a href="https://nodejs.org/">Node.js</a> 22 or newer with npm. Install from a terminal under your usual user account. Shell examples use Bash or Zsh unless stated otherwise.</p>
+<p><strong>Upgrading from 0.1.x?</strong> Finish or cancel all runs and close the old CLI on this account first. Back up the closed <code>~/.relavium</code> directory privately. Opening Home in 0.2.0 can mark a still-running older workflow as crashed. History upgrades on first database access. Keep the original backup if you need to go back.</p>
+<p>Check <code>relavium --version</code>. This guide describes 0.2.0. If you see 0.1.1, use <a href="#source">a source build</a> to try Home before the release. Both installation methods below use the <a href="https://www.npmjs.com/package/relavium">published npm package</a>.</p>
 <h2 data-anchor="install-with-npm" tabindex="-1">Install with npm</h2>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>node --version
 npm --version
 npm install -g relavium
 relavium --version
 relavium --help</code></pre></div>
-<p>Both installation methods use the <a href="https://www.npmjs.com/package/relavium">published npm package</a>. This guide follows development. Until the next release, some commands are available only in a <a href="#source">source build</a>. Look for <code>models</code> and <code>mcp</code> in help to check which interface you have.</p>
 <h2 data-anchor="install-with-bash" tabindex="-1">Install with Bash</h2>
 <p>If you have Bash and curl, you can use the website installer instead. The pipeline executes downloaded code. <a href="/install.sh">Review the script</a> before using it. It checks Node.js and npm and runs the same global installation. It never installs Node.js or asks for administrator access.</p>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>curl -fsSL https://relavium.ai/install.sh | bash</code></pre></div>
@@ -145,7 +146,7 @@ relavium --help</code></pre></div>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>mkdir relavium-lab
 cd relavium-lab
 relavium</code></pre></div>
-<p>Use a new folder outside an existing project. The development CLI opens <a href="#home">Home</a> in an interactive terminal. Exit with <code>/exit</code> before typing a shell command. The <a href="#first-run">sample</a> checks the engine. Run a saved example to check history too.</p>
+<p>Use a new folder outside an existing project. Version 0.2.0 opens <a href="#home">Home</a> in an interactive terminal. Exit with <code>/exit</code> before typing a shell command. The <a href="#first-run">sample</a> checks the engine. Run a saved example to check history too.</p>
 <h2 data-anchor="update-or-uninstall" tabindex="-1">Update or uninstall</h2>
 <p>Run <code>npm install -g relavium</code> again to install the current package. Check <code>relavium --version</code> and <code>relavium --help</code>. To uninstall the global package, run <code>npm uninstall -g relavium</code>. Manage your <a href="#privacy">keys, project files and history</a> separately.</p>
 <div class="adjacent"><a href="#welcome"><small>← Previous</small>Meet Relavium</a><a href="#first-run"><small>Next →</small>Your first workflow</a></div></article>
@@ -871,13 +872,14 @@ relavium logs RUN_ID --failed</code></pre></div>
 <div class="adjacent"><a href="#installation"><small>Sonraki →</small>CLI kurulumu</a></div></article>
 <article id="tr-installation" data-page="installation" data-source="tr/getting-started/installation.md"><div class="chapter">Başlarken</div><h1 tabindex="-1">CLI kurulumu</h1>
 <p>npm ile birlikte <a href="https://nodejs.org/">Node.js</a> 22 veya daha yeni bir sürüm kullanın. Terminali kendi kullanıcı hesabınızla açın. Aksi belirtilmedikçe kabuk örnekleri Bash veya Zsh içindir.</p>
+<p><strong>0.1.x sürümünden mi geçiyorsunuz?</strong> Önce bu hesaptaki tüm çalıştırmaları bitirin veya iptal edin ve eski CLI’ı kapatın. Ardından <code>~/.relavium</code> dizinini yalnızca sizin erişebildiğiniz bir yere yedekleyin. 0.2.0 sürümünde Home’u açmak, eski sürümde hâlâ çalışan bir iş akışını çökmüş olarak işaretleyebilir. İlk veritabanı erişiminde geçmiş güncellenir. Geri dönmeniz gerekirse ilk yedeği kullanın.</p>
+<p><code>relavium --version</code> ile sürümü kontrol edin. Bu kılavuz 0.2.0 sürümünü anlatır. 0.1.1 görüyorsanız yayından önce Home’u denemek için <a href="#source">kaynaktan derleyin</a>. Aşağıdaki iki kurulum da <a href="https://www.npmjs.com/package/relavium">npm’de yayımlanan paketi</a> kullanır.</p>
 <h2 data-anchor="install-with-npm" tabindex="-1">npm ile kurun</h2>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>node --version
 npm --version
 npm install -g relavium
 relavium --version
 relavium --help</code></pre></div>
-<p>İki kurulum yöntemi de <a href="https://www.npmjs.com/package/relavium">npm&#x27;de yayımlanan paketi</a> kullanır. Bu kılavuz güncel geliştirme sürümünü anlatır. Bir sonraki yayına kadar bazı komutlar yalnızca <a href="#source">kaynaktan derlediğiniz sürümde</a> bulunur. Hangi arayüzü kullandığınızı anlamak için yardımda <code>models</code> ve <code>mcp</code> komutlarını arayın.</p>
 <h2 data-anchor="install-with-bash" tabindex="-1">Bash ile kurun</h2>
 <p>Bash ve curl varsa sitenin kurulum betiğini de kullanabilirsiniz. Aşağıdaki komut indirdiği kodu çalıştırır. Kullanmadan önce <a href="/install.sh">betiği inceleyin</a>. Betik Node.js ve npm&#x27;i kontrol eder ve aynı genel kurulumu yapar. Node.js kurmaz ve yönetici yetkisi istemez.</p>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>curl -fsSL https://relavium.ai/install.sh | bash</code></pre></div>
@@ -886,7 +888,7 @@ relavium --help</code></pre></div>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>mkdir relavium-lab
 cd relavium-lab
 relavium</code></pre></div>
-<p>Mevcut projelerin dışında yeni bir klasör kullanın. Geliştirme sürümü etkileşimli terminalde <a href="#home">Home</a> ekranını açar. Kabuk komutu yazmadan önce <code>/exit</code> ile çıkın. <a href="#first-run">Örnek</a> motoru sınar. Geçmişi de sınamak için kaydettiğiniz bir iş akışını çalıştırın.</p>
+<p>Mevcut projelerin dışında yeni bir klasör kullanın. 0.2.0 sürümü etkileşimli terminalde <a href="#home">Home</a> ekranını açar. Kabuk komutu yazmadan önce <code>/exit</code> ile çıkın. <a href="#first-run">Örnek</a> motoru sınar. Geçmişi de sınamak için kaydettiğiniz bir iş akışını çalıştırın.</p>
 <h2 data-anchor="update-or-uninstall" tabindex="-1">Güncelleyin veya kaldırın</h2>
 <p>Güncel paketi kurmak için <code>npm install -g relavium</code> komutunu tekrarlayın. <code>relavium --version</code> ve <code>relavium --help</code> çıktılarını inceleyin. Genel paketi kaldırmak için <code>npm uninstall -g relavium</code> çalıştırın. <a href="#privacy">Anahtarları, proje dosyalarını ve geçmişi</a> ayrıca yönetin.</p>
 <div class="adjacent"><a href="#welcome"><small>← Önceki</small>Relavium ile tanışın</a><a href="#first-run"><small>Sonraki →</small>İlk iş akışınız</a></div></article>

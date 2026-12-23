@@ -31,16 +31,39 @@ It makes no model calls and publishes nothing.
 
 ## Get started
 
-Install the [CLI from npm](https://www.npmjs.com/package/relavium) with **Node.js 22+**.
+**Check your version first.** This guide covers **0.2.0**. If the
+[npm package](https://www.npmjs.com/package/relavium) still reports **0.1.1**,
+[build from source](#build-from-source) to try the candidate with interactive Home.
+Both versions can run the file example below.
+
+**Upgrading from 0.1.x?** Finish or cancel running workflows, close the older CLI
+and privately back up your operator directory (normally `~/.relavium`).
+The new CLI can mark an older process's active run as crashed.
+Review the [upgrade notes](apps/cli/CHANGELOG.md#before-upgrading-from-01x).
+The minimum Node.js version rises from 20.12 to **22** for the installed CLI.
+
+To install the published version, run these commands in your shell.
 
 ```bash
+node --version
 npm install -g relavium
+relavium --version
 ```
 
 ### Run without an API key
 
-Save [hello.relavium.yaml](site/hello.relavium.yaml) in an empty folder. This example
-greets someone by name and doubles a number, entirely on your machine.
+**In Home (0.2.0)**, run `relavium` in an interactive terminal at least
+80 columns wide and 24 rows high. In first-time setup,
+choose [Try a sample workflow](docs/reference/cli/home.md#try-a-sample-workflow).
+Review Ada and 3. Once **Run sample** is ready, press `Ctrl+Y`.
+Look for `Hello, Ada!` and `Count = 6`. Choose **Change inputs** and try 5
+for a count of 10.
+The sample uses no network and saves no run. Choose **Back to Home** when done.
+Use `/exit` on Home to return to your shell.
+
+**From the shell (both versions)**, save [hello.relavium.yaml](site/hello.relavium.yaml)
+in an empty folder. Running the file performs the same calculation and saves a run
+you can inspect later.
 
 <details>
 <summary>View and copy the YAML</summary>
@@ -77,46 +100,55 @@ relavium run ./hello.relavium.yaml \
 ```
 
 The last JSON event should contain `"greeting":"Hello, Ada!"` and `"count":6`.
-To inspect each step, copy the `runId` from that event and use it in
-`relavium logs <runId>`.
+To inspect each step, replace `RUN_ID` in `relavium logs RUN_ID` with the full
+`runId` from that event.
 
 ### Start a conversation
 
-For a first chat with Anthropic, set `ANTHROPIC_API_KEY` in your shell. The CLI reads the
-key from standard input and stores it in your OS keychain. Your provider may charge for
-model calls.
+In **0.2.0**, open `relavium` in a practice folder. Use
+`relavium --no-alt-screen` for [screen readers or terminal scrollback](docs/reference/cli/accessibility.md).
+On Home, open `/providers` to [connect a provider](docs/runbooks/add-a-provider.md).
+Review the destination and account before entering a key in the masked field.
+Choose a model with `/models`, then type your message on Home. Your provider can
+charge for requests.
+
+<details>
+<summary>Using 0.1.1?</summary>
+
+For a fresh Anthropic connection, have your secret manager supply
+`ANTHROPIC_API_KEY` in Bash or Zsh and turn off shell tracing. The CLI reads the
+key from standard input and stores it in your OS keychain. Provider charges can apply.
 
 ```bash
 relavium provider add anthropic
-printf '%s\n' "$ANTHROPIC_API_KEY" |
-  relavium provider set-key anthropic
+printf '%s\n' "$ANTHROPIC_API_KEY" | relavium provider set-key anthropic
 relavium chat
 ```
 
-In a development build, use `relavium chat --no-alt-screen` for screen readers or native terminal scrollback. Version 0.1.1 predates that flag.
-The [inline view](docs/reference/cli/accessibility.md) keeps progress markers still
-and announces each new question once.
+</details>
 
 Try giving the agent the same job as the team above.
 
 > Draft a release note from these changes. We added CSV export and made column filters
 > survive a refresh. Check every claim against those two facts.
 
-After leaving chat, list saved sessions and copy the full session ID.
-Use the commands for your installed version.
+In 0.2.0, `/details` shows tool calls and `/cost` shows recorded usage.
+Type `/export` in chat to create a starter `.relavium.yaml` file.
+**The export can include your conversation.** Review it for private content,
+replace one-off details with inputs and check the agent references before
+committing the file.
 
-| Action | Published 0.1.1 | Development build |
+Leave chat with `/exit`. On Home, use `/resume` to find it again or `/exit`
+to return to the shell. In the shell, list saved sessions and substitute the
+full ID for `SESSION_ID`.
+
+| Action | 0.2.0 | 0.1.1 |
 |---|---|---|
-| List | `relavium chat-list` | `relavium chat list` |
-| Continue | `relavium chat-resume <sessionId>` | `relavium chat resume <sessionId>` |
-| Export | `relavium chat-export <sessionId>` | `relavium chat export <sessionId>` |
+| List | `relavium chat list` | `relavium chat-list` |
+| Continue | `relavium chat resume SESSION_ID` | `relavium chat-resume SESSION_ID` |
+| Export | `relavium chat export SESSION_ID` | `relavium chat-export SESSION_ID` |
 
-The development build also has `/help` inside the current chat.
-
-Type `/export` in chat to create a starter `.relavium.yaml` file. **The export includes
-your conversation.** Review it for private content, replace one-off details with inputs,
-and check the agent references before committing the file.
-
+[Chat tutorial](docs/tutorials/cli/start-a-chat-session.md) ·
 [CLI reference](docs/reference/cli/commands.md) ·
 [Workflow YAML](docs/reference/contracts/workflow-yaml-spec.md) ·
 [Run in CI](docs/tutorials/cli/run-a-workflow-in-ci.md)
@@ -136,8 +168,8 @@ permissions. Its contents are unencrypted and can include prompts and tool resul
 
 | Release | What you can use |
 | --- | --- |
-| [npm · 0.1.1](apps/cli/CHANGELOG.md) | Resumable chat, workflow export, MCP tools, parallel agents, retries, checkpoints and human approvals. |
-| [Source build](docs/roadmap/current.md) | Preview 0.2.0 with the interactive [Home](docs/reference/cli/home.md), model selection, [local model setup](docs/reference/cli/provider-and-model-management.md#local-server-wizard) and workflow authoring in chat. |
+| [0.2.0 candidate](docs/roadmap/current.md) | Interactive [Home](docs/reference/cli/home.md), model selection, [local model setup](docs/reference/cli/provider-and-model-management.md#local-server-wizard), approval cards for edits and workflow authoring in chat. |
+| [0.1.1](apps/cli/CHANGELOG.md) | Resumable chat, workflow export, MCP tools, parallel agents, retries, checkpoints and human approvals. |
 | [Planned](docs/roadmap/) | Desktop, VS Code, cloud execution and managed model access. |
 
 ## Build from source
@@ -151,15 +183,13 @@ pnpm turbo run build --filter=relavium
 node apps/cli/dist/index.js
 ```
 
-On a first launch of the development build, choose
-[Try a sample workflow](docs/reference/cli/home.md#try-a-sample-workflow).
-Review the inputs and press `Ctrl+Y` when **Run sample** is ready. Look for
-`Hello, Ada!` and `6`. This uses the same example as the file above, without
-a key or a saved run. From sample review, `Esc` returns to the list.
-Release the key, wait for `(wait)` to disappear and press `Esc` again
-on the setup list to explore Home.
-Use `/providers` to connect later, or `/resume` then Tab to find conversations
-in other folders.
+Try the [sample](#run-without-an-api-key). To skip setup from sample review,
+press `Esc` to return to the list, release the key, wait for `(wait)` to clear
+and press `Esc` again. Reopen setup later with `/providers`.
+
+In shell commands above, replace `relavium` with `node apps/cli/dist/index.js`
+at the repository root. To run the build in another directory, use the
+[Bash, Zsh or PowerShell shortcut](docs/usermanuals/en/getting-started/source.md#use-the-same-commands-as-the-guide).
 
 The [CLI](apps/cli/) runs chat sessions and workflows through one
 [TypeScript engine](packages/core/). It uses [shared schemas](packages/shared/),
