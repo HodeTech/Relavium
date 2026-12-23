@@ -341,6 +341,30 @@ describe('OpenAI-compatible stream usage ownership through installed SDK HTTP', 
       });
     }
 
+    const audioDelta = { audio: { id: 'audio-id' } };
+    for (const [issue, choices] of [
+      ['index', [{ index: 1, delta: audioDelta }]],
+      [
+        'multiple',
+        [
+          { index: 0, delta: {} },
+          { index: 1, delta: audioDelta },
+        ],
+      ],
+      ['empty-finish', [{ index: 0, delta: audioDelta, finish_reason: '' }]],
+    ] as const) {
+      it(`${provider}: late audio withdraws pricing before rejecting ${issue}`, async () => {
+        expectOutcome(
+          await run(provider, 'late-audio-' + issue, [
+            frame(nativeUsage(provider), true),
+            { ...frame(undefined, false), choices },
+          ]),
+          { kind: 'partial', known, reason: 'missing_fields' },
+          true,
+        );
+      });
+    }
+
     it(`${provider}: truncation retains exact nonfinal quantities without pricing them`, async () => {
       expectOutcome(
         await run(provider, 'truncated-nonfinal', [frame(nativeUsage(provider), false)]),

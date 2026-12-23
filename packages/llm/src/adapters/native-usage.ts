@@ -371,6 +371,19 @@ export function nativeFieldPresent(value: unknown, key: string): boolean {
   return descriptor !== undefined && (!('value' in descriptor) || descriptor.value != null);
 }
 
+/** A malformed chat footer may still reveal output audio. Check the decoded
+ * data without selecting a candidate or invoking content getters. */
+export function hasChatAudio(choices: unknown): boolean {
+  return (
+    Array.isArray(choices) &&
+    choices.some(
+      (choice: unknown) =>
+        nativeFieldPresent(field(choice, 'delta'), 'audio') ||
+        nativeFieldPresent(field(choice, 'message'), 'audio'),
+    )
+  );
+}
+
 /** Newly observed media can invalidate completeness after the last native usage frame. */
 export function requireMediaUsage(
   evidence: UsageEvidence,

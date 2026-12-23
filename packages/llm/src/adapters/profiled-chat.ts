@@ -21,6 +21,7 @@ import {
   interruptedUsage,
   missingUsage,
   nativeFieldPresent,
+  hasChatAudio,
   NativeStreamUsage,
   type UsageApplicability,
   openAiUsage,
@@ -414,6 +415,7 @@ class ChatFold {
 }
 
 const usageFrame = z.object({ usage: z.unknown() });
+const rejectedFrame = usageFrame.extend({ choices: z.unknown() });
 
 function chatApplicability(req: LlmRequest): UsageApplicability {
   // Off can have several qualified wire spellings (e.g. no_think).
@@ -682,22 +684,53 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
               }
               reports.push(report);
               const previous = observations.evidence;
-              // Malformed counters do not establish a competing receipt or
-              // a new billing axis on an already verified profile response.
-              if (
-                previous.kind === 'complete' &&
-                candidate.kind !== 'complete' &&
-                (candidate.reason === 'invalid_fields' ||
-                  candidate.reason === 'contradictory_fields')
-              )
-                return;
               observations.requireMedia(applicable);
               try {
+                // A malformed footer cannot replace verified counters, but
+                // it can reveal a previously unreported media axis.
+                if (
+                  previous.kind === 'complete' &&
+                  candidate.kind !== 'complete' &&
+                  (candidate.reason === 'invalid_fields' ||
+                    candidate.reason === 'contradictory_fields')
+                )
+                  return;
                 observations.observe({ evidence: candidate, report: report ?? {} }, true);
               } finally {
                 // Publish a contradiction before any queued text can reach the consumer.
                 usage = observations.evidence;
                 if (previous !== usage) observeReceipt?.(usage);
+              }
+            };
+            // Rejected frames cannot authorize a receipt. They can still
+            // disclose a missing media axis, including on a malformed choice.
+            const checkRejectedMedia = (wire: unknown) => {
+              if (usage.kind !== 'complete') return;
+              const frame = rejectedFrame.safeParse(wire);
+              if (!frame.success) return;
+              applicable = withReportedAudio(applicable, frame.data.usage);
+              if (hasChatAudio(frame.data.choices))
+                applicable = { ...applicable, outputAudio: true };
+              observations.requireMedia(applicable);
+              if (usage !== observations.evidence) {
+                usage = observations.evidence;
+                observeReceipt?.(usage);
+              }
+            };
+            const readFrame = (wire: unknown) => {
+              const observed = usageFrame.safeParse(wire);
+              if (reports.length === 0 && observed.success && observed.data.usage != null) {
+                const evidence = readUsage(observed.data.usage, false);
+                observations.observe({ evidence, report: undefined }, false);
+                usage = observations.evidence;
+              }
+              try {
+                const reply = completion(wire, binding);
+                fold.expectResponse(reply.id);
+                return reply;
+              } catch (error) {
+                checkRejectedMedia(wire);
+                throw error;
               }
             };
             let sawDone = false;
@@ -729,14 +762,7 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
                   return;
                 }
                 const wire = decodeRouteJson(data, binding.id);
-                const observed = usageFrame.safeParse(wire);
-                if (reports.length === 0 && observed.success && observed.data.usage != null) {
-                  const evidence = readUsage(observed.data.usage, false);
-                  observations.observe({ evidence, report: undefined }, false);
-                  usage = observations.evidence;
-                }
-                const reply = completion(wire, binding);
-                fold.expectResponse(reply.id);
+                const reply = readFrame(wire);
                 const choice = reply.choices[0];
                 if (
                   checkTailOnly ||
@@ -753,6 +779,7 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
                         choice.message === undefined))
                   )
                     recordTerminalUsage(reply.usage, false);
+                  checkRejectedMedia(wire);
                   if (checkTailOnly) return;
                   throw routeCallError(
                     binding.id,

@@ -167,6 +167,23 @@ describe('Gemini owns native quantities before transport getters resume', () => 
     },
   );
 
+  const media = { content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'YQ==' } }] } };
+  for (const [issue, candidates] of [
+    ['index', [{ ...media, index: 1 }]],
+    ['multiple', [finalCandidate, media]],
+    ['empty finish', [{ ...media, finishReason: '' }]],
+  ] as const) {
+    it(`withdraws pricing before rejecting late inline media with ${issue}`, async () => {
+      const call = await invoke('stream', [
+        { usageMetadata: quantities(11), candidates: [finalCandidate] },
+        { candidates: [...candidates] },
+      ]);
+      expectFailure(call, 'stream');
+      expectPartial(call, 11);
+      expect(call.records[0]?.usage).toMatchObject({ reason: 'missing_fields' });
+    });
+  }
+
   it('a block on the same frame as the finish owns that frame once', async () => {
     const call = await invoke('stream', [
       {

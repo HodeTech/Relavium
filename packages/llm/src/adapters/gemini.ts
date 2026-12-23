@@ -1058,9 +1058,11 @@ function foldGeminiPart(part: GeminiPart, state: GeminiStreamState): StreamChunk
 
 function hasInlineMedia(candidates: GeminiResponse['candidates']): boolean {
   return (
-    candidates?.some((candidate) =>
-      candidate.content?.parts?.some((part) => nativeFieldPresent(part, 'inlineData')),
-    ) === true
+    Array.isArray(candidates) &&
+    candidates.some((candidate) => {
+      const parts = candidate?.content?.parts;
+      return Array.isArray(parts) && parts.some((part) => nativeFieldPresent(part, 'inlineData'));
+    })
   );
 }
 
@@ -1122,13 +1124,14 @@ function foldGeminiResponse(response: GeminiResponse, state: GeminiStreamState):
       : geminiUsageObservation(nativeUsage, state.applicability);
   if (ownedUsage !== undefined) state.usage.observe(ownedUsage, state.sawTerminal);
   const candidates = response.candidates;
+  const alreadyFinished = state.sawTerminal;
+  // A rejected footer can reveal a missing billing axis. On the first
+  // terminal, own the finish before a content getter can fail instead.
+  if (alreadyFinished) observeGeminiMedia(state, candidates);
   const selected = selectedCandidate(candidates);
   const candidate = selected?.candidate;
-  const alreadyFinished = state.sawTerminal;
   const finishReason = selected?.finishReason;
   if (alreadyFinished) {
-    // A rejected footer still supplies evidence about billable media.
-    observeGeminiMedia(state, candidates);
     if (finishReason !== undefined || isPromptBlocked(response.promptFeedback))
       throw new LlmProviderError(
         makeLlmError({

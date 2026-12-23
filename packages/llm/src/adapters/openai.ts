@@ -7,6 +7,7 @@ import {
   NativeStreamUsage,
   usageApplicability,
   nativeFieldPresent,
+  hasChatAudio,
   requireMediaUsage,
   type UsageApplicability,
 } from './native-usage.js';
@@ -1387,6 +1388,11 @@ function foldChatChunk(
   return out;
 }
 
+function observeChatAudio(state: OpenAiStreamState): void {
+  state.applicable = { ...state.applicable, outputAudio: true };
+  state.usage.requireMedia(state.applicable);
+}
+
 function foldNativeChatChunk(
   chunk: OpenAI.ChatCompletionChunk,
   provider: ProviderId,
@@ -1411,16 +1417,16 @@ function foldNativeChatChunk(
     ownedUsage = chatUsageObservation(nativeUsage, provider === 'deepseek', state.applicable);
     usage.observe(ownedUsage, state.sawTerminal);
   }
-  // Own quantities before malformed choices can interrupt confirmation.
-  const selected = selectedChoice(chunk.choices, provider);
+  // Once a receipt is confirmed even a rejected choice can make its
+  // token-only totals insufficient. Preserve first-finish ordering below.
+  const choices = chunk.choices;
+  if (state.sawTerminal && hasChatAudio(choices)) observeChatAudio(state);
+  const selected = selectedChoice(choices, provider);
   if (selected === undefined) return [];
   const { choice, finish } = selected;
   if (ownedUsage !== undefined && !state.sawTerminal && finish != null)
     usage.observe(ownedUsage, true);
-  if (nativeFieldPresent(choice.delta, 'audio')) {
-    state.applicable = { ...state.applicable, outputAudio: true };
-    usage.requireMedia(state.applicable);
-  }
+  if (!state.sawTerminal && nativeFieldPresent(choice.delta, 'audio')) observeChatAudio(state);
   // A usage or media footer still supplies billing evidence. Never emit its
   // contents or let a second finish change whether a tool would execute.
   if (state.sawTerminal) {

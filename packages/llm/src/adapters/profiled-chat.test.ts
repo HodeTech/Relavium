@@ -1422,6 +1422,101 @@ describe('portable Chat Completions wire', () => {
     },
   );
 
+  const trusted = {
+    prompt_tokens: 11,
+    prompt_tokens_details: { cached_tokens: 0 },
+    completion_tokens: 4,
+  };
+  const audioDelta = { audio: { id: 'audio-id' } };
+  const audioFooter = (input: boolean, units: unknown) => ({
+    ...event({}),
+    choices: [],
+    usage: {
+      ...trusted,
+      ...(input
+        ? { prompt_tokens_details: { cached_tokens: 0, audio_tokens: units } }
+        : { completion_tokens_details: { audio_tokens: units } }),
+    },
+  });
+  for (const [issue, tail, outcome] of [
+    ['content', event(audioDelta), 'error'],
+    ['index', { ...event({}), choices: [{ index: 1, delta: audioDelta }] }, 'error'],
+    [
+      'multiple',
+      {
+        ...event({}),
+        choices: [
+          { index: 0, delta: {} },
+          { index: 1, delta: audioDelta },
+        ],
+      },
+      'error',
+    ],
+    [
+      'rejected input counter',
+      { ...audioFooter(true, 2), choices: [{ index: 1, delta: {} }] },
+      'error',
+    ],
+    [
+      'rejected output counter',
+      { ...audioFooter(false, 2), choices: [{ index: 0, delta: {} }] },
+      'error',
+    ],
+    [
+      'repeated finish',
+      {
+        ...event({}, 'stop'),
+        usage: {
+          prompt_tokens_details: { audio_tokens: 9 },
+          completion_tokens: 2,
+          total_tokens: 10,
+        },
+      },
+      'error',
+    ],
+    ['negative input', audioFooter(true, -1), 'stop'],
+    ['negative output', audioFooter(false, -1), 'stop'],
+    ['invalid input', audioFooter(true, 'bad'), 'stop'],
+    ['invalid output', audioFooter(false, false), 'stop'],
+  ] as const) {
+    it(`withdraws the receipt before publishing late profile audio with ${issue}`, async () => {
+      const frames = [{ ...event({ content: 'pong' }, 'stop'), usage: trusted }, tail];
+      const provider = adapter(() => Promise.resolve(events(frames)));
+      const observe = vi.fn();
+      const options = withChatDispatchObserver(
+        { retainWork: (factory) => factory() },
+        undefined,
+        undefined,
+        observe,
+      );
+      const partial = {
+        kind: 'partial',
+        known: { inputTokens: 11, outputTokens: 4, cacheReadTokens: 0 },
+      };
+      const seen: StreamChunk[] = [];
+      for await (const chunk of provider.stream(request, '', options)) {
+        seen.push(chunk);
+        expect(observe.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining(partial));
+      }
+      expect(seen.at(-1)?.type).toBe(outcome);
+      expect(observe.mock.calls).toMatchObject([[{ kind: 'complete' }], [partial]]);
+      const attempts: unknown[] = [];
+      const record = vi.fn(() => {
+        throw new Error('Partial media must not be priced');
+      });
+      const chain = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
+        keyFor: () => '',
+        sleep: () => Promise.resolve(),
+        onAttempt: (attempt) => attempts.push(attempt),
+        costTracker: { record },
+      });
+      const result = await collect(chain.stream(request));
+      expect(result.at(-1)?.type).toBe(outcome);
+      expect(attempts).toMatchObject([{ usage: partial }]);
+      expect(record).not.toHaveBeenCalled();
+    });
+  }
+
   it('keeps earlier audio uncertain when a token-only finish omits it', async () => {
     const frames = [
       { ...event({ content: 'pong' }), usage: audioInput(2) },
@@ -1479,7 +1574,6 @@ describe('portable Chat Completions wire', () => {
       { prompt_tokens_details: { cached_tokens: 5 }, completion_tokens: 4, total_tokens: 8 },
       { completion_tokens_details: { reasoning_tokens: 7 }, total_tokens: 6 },
       { prompt_tokens: 8, completion_tokens_details: { reasoning_tokens: 7 }, total_tokens: 14 },
-      { prompt_tokens_details: { audio_tokens: 9 }, completion_tokens: 2, total_tokens: 10 },
       { completion_tokens: 10 },
     ]) {
       const replay = { ...terminal, usage: trailingUsage };
@@ -1534,7 +1628,7 @@ describe('portable Chat Completions wire', () => {
     });
   });
 
-  it('checks native cache partitions even when the provider omits gross input', async () => {
+  it('keeps trusted cache partitions but withdraws pricing when impossible audio first appears', async () => {
     const terminal = {
       ...event({ content: 'pong' }, 'stop'),
       usage: {
@@ -1557,7 +1651,11 @@ describe('portable Chat Completions wire', () => {
     const provider = adapter(() => Promise.resolve(events([terminal, footer])), 'deepseek');
     expect((await collect(provider.stream(request, ''))).at(-1)).toMatchObject({
       type: 'stop',
-      usage: { kind: 'complete', usage: { inputTokens: 13, cacheReadTokens: 3, outputTokens: 4 } },
+      usage: {
+        kind: 'partial',
+        reason: 'missing_fields',
+        known: { inputTokens: 13, cacheReadTokens: 3, outputTokens: 4 },
+      },
     });
   });
 
