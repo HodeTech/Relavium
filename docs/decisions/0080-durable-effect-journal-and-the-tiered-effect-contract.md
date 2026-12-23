@@ -328,6 +328,9 @@ completed tool loop rather than fail it.
 - **Five ADRs are amended.** None is reversed, so all four are dated in-place amendments per the documentation
   standard, and the sentences being corrected are quoted rather than silently rewritten.
 
+> Amended 2026-12-23: “All four” in the consequences refers to all five dated amendments
+> listed above, covering [ADR-0027](0027-expression-sandbox.md), [ADR-0037](0037-engine-tool-execution-boundary.md), [ADR-0040](0040-node-retry-budget-above-the-chain.md), [ADR-0041](0041-external-action-governance-seam.md), [ADR-0077](0077-realized-cost-ledger-uses-the-conservative-commitment-barrier.md).
+
 ### Session privacy and disclosure refinement — 2026-10-02
 
 [ADR-0098](0098-a-session-effect-row-holds-no-result-and-never-replays.md) now governs session correlations:

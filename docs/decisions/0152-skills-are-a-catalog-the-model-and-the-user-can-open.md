@@ -13,6 +13,10 @@
 > The interactive slash picker can present skills and invoke the existing skill flow. Known
 > project skill directories can supply reviewed copies for `.agents/skills`.
 
+> Amended 2026-12-23: [ADR-0205](0205-relavium-ships-a-product-owned-built-in-skill-library.md) adds an immutable skill library bundled with the CLI.
+> Built-ins have a distinct source and follow the skill enablement and data-only rules.
+> The original scan describes file-backed skills. See the [current skill sources](../reference/cli/skills.md).
+
 ## Context
 
 **The problem.** A project accumulates know-how that is too long and too specific for an always-loaded instruction file: how to cut a release, how to add a migration, how to review a change in this codebase. An instruction file pays for all of it on every request (an evaluation of repository-level context files, 2602.11988, found they do not generally improve task success and raise inference cost by over 20% on average; across 247,694 instruction lifetimes in 1,867 repositories, 2608.11095, agent instruction files grew nearly monotonically, more than tripling over their lifetime, +226%). The alternative a person reaches for is a **skill**: a folder holding a `SKILL.md` and, optionally, reference files and scripts, listed to the model by name and description only, and opened when the task calls for it (progressive disclosure). Both studies are *published, not reproduced by Relavium; read from the abstract and figure captions*; Relavium measures its own. Here they explain why the catalog is small and the body is lazy, not that skills improve results.
@@ -24,6 +28,10 @@
 **Constraints.** The engine has no platform imports (discovery, the ledger and the reader are `apps/cli`); the palette is static and alias-free, so a dynamic list of skills must never enter it; authority never widens by file content (S8), so a skill cannot grant a tool, a mode or a command; repository text never enters `history.db`, `agent_snapshot` or the export (S6), so a skill's body cannot be stored in the message that invoked it.
 
 ## Decision
+
+> Amended 2026-12-23: The file locations, manifest grammar, active set, rules and includes
+> below describe the design as accepted. Use the [Skills contract](../reference/cli/skills.md)
+> for current behavior, including the [scan bounds](../reference/cli/skills.md#16-bounds-at-a-glance).
 
 **We will list the skills a project and the operator have as a small catalog in the context region, let the model and the user open one on demand, keep the opened set as content-free facts that are re-projected each request, run no script except through an ordinary command card, and put project skills and scoped rules behind the same content-hash consent as instruction files.**
 

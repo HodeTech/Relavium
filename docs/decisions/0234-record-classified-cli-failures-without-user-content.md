@@ -4,6 +4,9 @@
 - **Date**: 2026-12-16
 - **Related**: [Engine boundary](../standards/architectural-principles.md#1-engine-first), [secret handling](../standards/architectural-principles.md#6-secrets-never-touch-disk-or-the-frontend), [ADR-0049](0049-cli-machine-output-contract.md), [ADR-0211](0211-send-once-and-recover-by-operation-outcome.md), [ADR-0235](0235-keep-diagnostic-recordings-under-local-operator-control.md)
 
+> Amended 2026-12-23: The proposal wording below records the accepted decision on
+> classified CLI failures. See the [diagnostic recording contract](../reference/cli/diagnose-mode.md).
+
 ## Context
 
 [MVP-12 unit 10.6](../roadmap/phases/mvp-12/diagnose-mode.md) needs to explain a failed attempt even when a retry succeeds, a child fails under a successful parent or a cleanup warning is suppressed. The [source inventory](../analysis/diagnose-mode-2026-12-16.md#source-inventory-and-implementation-owners) shows where the CLI can observe these outcomes. Exceptions, event bodies and terminal output can contain credentials, user text and identifiers. Passing them to a recorder would expose that material before a later filter ran.

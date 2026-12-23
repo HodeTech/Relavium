@@ -4,6 +4,10 @@
 - **Date**: 2026-12-14
 - **Related**: [Local-first](../standards/architectural-principles.md#3-local-first-by-default), [ADR-0145](0145-the-cli-has-one-surface-language.md), [ADR-0146](0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md), [ADR-0147](0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md), [ADR-0148](0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md), [ADR-0172](0172-settings-edits-operator-preferences-one-row-at-a-time.md), [MVP-12](../roadmap/phases/mvp-12.md)
 
+> Amended 2026-12-23: [ADR-0144](0144-fenced-code-is-highlighted-by-an-in-house-lexical-scanner.md) applies these roles to unrecognized
+> code fences and short inline code. [ADR-0146](0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md) applies the
+> reading grid and emphasis to Home and chat.
+
 ## Context
 
 The [Home and chat review](../roadmap/phases/mvp-12/transcript.md) found a 74-cell budget beside a 68-cell prompt at 80 columns. A long bold user message and coloured draft compete with the answer, while dim keys and status words can disappear. The operator prefers restful pastels. Terminals vary in background, colour depth and support for emphasis.

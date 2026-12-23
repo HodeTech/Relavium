@@ -2,7 +2,11 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-22
+- **Amends**: [ADR-0029](0029-tool-policy-hardening.md), [ADR-0084](0084-consent-before-a-local-mcp-spawn.md), [ADR-0267](0267-run-project-tools-in-a-disposable-offline-linux-environment.md)
 - **Related**: [Local MCP consent](0084-consent-before-a-local-mcp-spawn.md), [Workflow grants](0029-tool-policy-hardening.md), [command isolation](0266-separate-command-isolation-from-approval.md), [offline tools](0267-run-project-tools-in-a-disposable-offline-linux-environment.md)
+
+> Amended 2026-12-23: The amendment list above records the workflow, local program
+> and offline transfer decisions refined by this scope.
 
 ## Context
 
