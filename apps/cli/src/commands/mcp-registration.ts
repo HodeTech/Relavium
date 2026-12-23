@@ -3,6 +3,7 @@ import { shellDetails, shellTableLine } from '../render/shell-table.js';
 import { interactiveReport } from '../process/terminal-display.js';
 import { select } from '@clack/prompts';
 import {
+  MCP_CONNECT_TIMEOUT_CEILING_MS,
   McpServerRegistrationSchema,
   urlHasCredentials,
   type McpServerRegistration,
@@ -60,12 +61,14 @@ const ENDPOINT_REPAIR = {
 } satisfies Record<McpNetworkEndpointError['reason'], string>;
 
 class McpRegistrationInputError extends CliError {
-  constructor(fields: Partial<McpServerRegistration>, invalidUrl: boolean) {
+  constructor(fields: Partial<McpServerRegistration>, issue: 'timeout' | 'url' | 'fields') {
     const repair = () => {
+      if (issue === 'timeout')
+        return `Set --connect-timeout-ms to a whole number from 1 to ${MCP_CONNECT_TIMEOUT_CEILING_MS}.`;
       if (!fields.transport) return 'Choose a transport with --transport.';
       if (fields.transport === 'stdio')
         return 'Use --command for stdio and remove the network URL and network options.';
-      if (invalidUrl) {
+      if (issue === 'url') {
         if (fields.url && urlHasCredentials(fields.url)) return ENDPOINT_REPAIR.credentials;
         return fields.transport === 'websocket'
           ? 'Use a local ws:// or wss:// URL and pass --allow-local-endpoint.'
@@ -118,8 +121,12 @@ function connectionCandidate(
   if (Array.isArray(arg)) fields.args = arg;
   if (input.options['allowLocalEndpoint'] === true) fields.allow_local_endpoint = true;
   if (typeof connectTimeoutMs === 'string') {
-    if (!/^[1-9][0-9]{0,6}$/u.test(connectTimeoutMs))
-      throw new CliError('invalid_invocation', 'Provide a connection deadline in milliseconds.');
+    if (
+      connectTimeoutMs.length > String(MCP_CONNECT_TIMEOUT_CEILING_MS).length ||
+      !/^[1-9][0-9]*$/u.test(connectTimeoutMs) ||
+      Number(connectTimeoutMs) > MCP_CONNECT_TIMEOUT_CEILING_MS
+    )
+      throw new McpRegistrationInputError(fields, 'timeout');
     fields.connect_timeout_ms = Number(connectTimeoutMs);
   }
   if (auth !== undefined)
@@ -143,7 +150,7 @@ function connectionCandidate(
   if (!parsed.success)
     throw new McpRegistrationInputError(
       fields,
-      parsed.error.issues.some((issue) => issue.path[0] === 'url'),
+      parsed.error.issues.some((issue) => issue.path[0] === 'url') ? 'url' : 'fields',
     );
   return parsed.data;
 }

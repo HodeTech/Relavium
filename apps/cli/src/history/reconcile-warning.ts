@@ -2,15 +2,15 @@ import { classified, incident } from '../diagnostics/source.js';
 
 /** Repair is best effort on all surfaces. The host owns where warnings go, including a closed output sink. */
 export async function tryReconcile(
-  repair: (onOutboxUnavailable: () => void) => Promise<unknown>,
+  repair: (onRecoveryIncomplete: () => void) => Promise<unknown>,
   warn?: (text: string) => void,
 ): Promise<void> {
-  let outboxUnavailable = false;
+  let incomplete = false;
   try {
     await repair(() => {
-      outboxUnavailable = true;
+      incomplete = true;
     });
-    if (!outboxUnavailable) return;
+    if (!incomplete) return;
     incident('cleanup_failed', { stage: 'cleanup' });
   } catch (cause) {
     classified('cleanup_failed', cause, { stage: 'cleanup' });

@@ -503,7 +503,7 @@ export async function resumeRun(
   // on a gated run. The run this command resumes is parked at its gate, so `reconcile()` leaves it alone.
   lifetime.checkpoint();
   await tryReconcile(
-    (onOutboxUnavailable) => engine.reconcile(onOutboxUnavailable),
+    (onRecoveryIncomplete) => engine.reconcile(onRecoveryIncomplete),
     lifetime.notification((text: string) => deps.io.writeErr('warning: ' + text + '\n')),
   );
   lifetime.checkpoint();

@@ -54,7 +54,7 @@ export function reconcileInterruptedRuns(
   terminalOutboxPath: string,
   warn?: (text: string) => void,
 ): Promise<void> {
-  return tryReconcile(async (onOutboxUnavailable) => {
+  return tryReconcile(async (onRecoveryIncomplete) => {
     const store = createRunHistoryStore(db, {
       uuid: () => randomUUID(),
       now: () => Date.now(),
@@ -71,7 +71,7 @@ export function reconcileInterruptedRuns(
       createEffectJournalStore(db, { uuid: () => randomUUID(), now: () => Date.now() }),
     );
     await new WorkflowEngine({ host, executor: RECONCILE_ONLY_EXECUTOR, effectResume }).reconcile(
-      onOutboxUnavailable,
+      onRecoveryIncomplete,
     );
   }, warn);
 }

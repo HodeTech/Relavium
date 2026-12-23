@@ -74,6 +74,46 @@ describe.skipIf(process.platform === 'win32')(
       },
     );
 
+    it.each(['0', '600001', '9999999', '2.5', 'private-timing'])(
+      'explains a refused MCP timeout %s without echoing it',
+      async (connectTimeoutMs) => {
+        const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-timeout-'));
+        vi.stubEnv('HOME', home);
+        vi.stubEnv('USERPROFILE', home);
+        try {
+          for (const connection of [
+            { transport: 'stdio', command: process.execPath },
+            { transport: 'http', url: 'https://docs.example/mcp' },
+          ]) {
+            const io = captureIo({});
+            const code = await executeLazyCommand(
+              'mcp.add',
+              {
+                positionals: ['tools'],
+                options: { ...connection, connectTimeoutMs, dryRun: true },
+              },
+              {
+                io: io.io,
+                global: {
+                  cwd: home,
+                  json: false,
+                  color: false,
+                  configPath: undefined,
+                  verbosity: 'normal',
+                },
+              },
+            );
+            expect(code).toBe(2);
+            expect(io.err()).toContain('--connect-timeout-ms to a whole number from 1 to 600000');
+            expect(io.err()).not.toMatch(/--command|private-timing|docs\.example/u);
+          }
+        } finally {
+          vi.unstubAllEnvs();
+          rmSync(home, { recursive: true, force: true });
+        }
+      },
+    );
+
     it('exclusively creates the operator config with a preview, then refuses stale and authored writes', async () => {
       const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-registration-'));
       const cwd = join(home, 'project');
