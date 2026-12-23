@@ -3,7 +3,7 @@
 > **CLI publication is blocked.** The package verification workflow is available.
 > Desktop and VS Code releases are planned.
 
-This runbook will describe how to cut a release for each Phase-1 Relavium surface. The
+This runbook covers the Phase-1 release channels. The
 three surfaces ship through three different channels, but they all build on the same
 engine packages, so a release always starts from a green engine build (see
 [architectural-principles.md](../standards/architectural-principles.md) §1 and
@@ -26,11 +26,11 @@ For the package layout referenced below, see
 
 ## Pre-release gate (all surfaces)
 
-To be expanded. The intended shape:
+Before preparing the artifact, verify these conditions.
 
 1. Engine packages (`packages/shared`, `packages/llm`, `packages/core`) build and pass
    tests.
-2. Versions bumped consistently across the workspace; changelog updated.
+2. The shipping surface has the intended version and changelog.
 3. `pnpm build` succeeds for the target surface and its dependencies via Turborepo.
 
 ## Desktop (`.dmg`)
@@ -41,71 +41,110 @@ artifacts referenced in the day-one DX.
 
 ## CLI (npm)
 
-The CLI publishes to public npm as **`relavium`** (`npm install -g relavium`). The artifact is an
-**engine-inlined ESM bundle** — `tsup` inlines only the proprietary `@relavium/*` engine and externalizes
-every third-party dependency, which install normally (prebuilt native addons included). The full rationale
-and the bundle boundary are [ADR-0051](../decisions/0051-cli-distribution-thin-bundle-private-engine.md).
-
-See the [CLI release workflow](../../.github/workflows/release.yml) for the executable checks.
-
-> **Publication is refused — interim, 2026-10-22 (Wave 3 Step 9a.1).** The `publish` job first runs
-> a fail-closed guard that refuses every artifact: only a verified release candidate (exact tarball,
-> original ciphertext and release binding receipt) may publish, and none can exist until Wave 3 Step
-> 9d's custody graph and Wave 4b's production recipient do. The current tag admission
-> gate additionally rejects a `v*` push while ADR-0121 remains Proposed, **before
-> native build, packaging or cross-OS smoke**. Such a rejected tag produces no
-> corresponding native/package smoke evidence. Manual `workflow_dispatch` may
-> exercise the build/test path but cannot publish. The independent publication
-> guard still refuses npm publication, including v0.1.x patches (the
-> [Interim release guard ruling](../roadmap/phases/phase-2.5.5-hardening-and-remediation.md#wave-3-steps-919-preflight-review-and-maintainer-rulings--2026-10-19)
-> of 2026-10-19). Accepting the release ADR requires a separate maintainer decision.
-> The steps below describe the pre-custody flow; Step 9d replaces them with the
-> [custody graph](../reference/cli/packaging.md#archive-retry-and-publication).
+Use [Release CLI](../../.github/workflows/release.yml) for `relavium`.
+[ADR-0121](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
+allows a limited pre-1.0 release. Keep publication on hold while any
+[MVP-10 evidence](../roadmap/phases/mvp-10.md#release-evidence) is missing.
 
 ### What the build produces
 
-- `apps/cli/dist/index.js` — the single ESM bin (shebang, minified, **no** source map: a map would ship the
-  inlined engine's TypeScript, [ADR-0051](../decisions/0051-cli-distribution-thin-bundle-private-engine.md)).
-- `apps/cli/drizzle/` — `@relavium/db`'s migration set, copied beside the bundle by the `tsup` build because
-  the inlined db code resolves migrations relative to the bundle (`new URL('../drizzle', import.meta.url)`).
-- The published `package.json` declares the third-party runtime closure only; `@relavium/*` are
-  `devDependencies` (build-time inputs, inlined — never published). `tools/bundle-closure/check.mjs` fails the
-  build if that closure and the declared `dependencies` ever drift.
-
-### Release steps
-
-1. **Verify without publishing.** Run `workflow_dispatch` for the candidate revision.
-   A `v*` tag push is a release request. Do not tag a candidate while
-   [ADR-0121](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
-   remains Proposed.
-2. **Check job results in order.**
-   - `native-admission` checks reachability from `main`, tag/version agreement when applicable
-     and the release policy. Manual runs may use `allow_off_main` for branches and tags
-     outside the `v*` release namespace. They never publish.
-   - `native-fs-assets` waits for admission and builds the native components.
-   - `pack` needs both jobs. It builds the CLI, checks the runtime dependency closure and uses
-     `pnpm pack` to resolve `catalog:` and `workspace:` versions in the tarball.
-   - `smoke` installs that package on Linux, macOS and Windows, including a separate minimum
-     Node version job on Linux.
-   - `packed-cli` runs even after failures. It checks both `pack` and `smoke` outcomes and
-     matches every required installation receipt to the package.
-   - `publish` needs a successful `packed-cli` and a `v*` tag push. The protected `release`
-     environment and the separate artifact guard still apply. A green package check alone
-     cannot publish to npm.
+The [public package](../reference/cli/packaging.md) ships the executable
+`dist/index.js`, lazy runtime chunks, native adapter profiles, migrations,
+public manifest and documentation. Third-party runtime packages install
+separately. The producer verifies the maps and discards them. No original
+TypeScript map archive is available for these releases.
 
 ### Maintainer obligations (not in code)
 
-- Before enabling publication, resolve MVP-A23 under D59. Choose protected environment
-  credentials or trusted publishing as specified in the
-  [release plan](../roadmap/phases/phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04).
-  Keep repository-wide publication credentials out of the workflow.
+Before requesting a release, record who verified each item and when.
+Keep credentials and private evidence outside the repository.
+
+1. Verify the `main` review and CI rules, protection of the workflow,
+   and the active `v*` ruleset limiting creation, update, deletion and
+   bypass rights to authorized maintainers. Freeze changes while publishing.
+   A workflow modified on an untrusted tag cannot protect itself.
+2. Create the GitHub `release` environment **before** the first tag.
+   Allow only the selected **tag** pattern `v*`. Require a named
+   maintainer as an individual reviewer. Disable administrator bypass
+   and prevent self-review when a second maintainer is available. Verify
+   the [deployment policy](https://docs.github.com/en/rest/deployments/branch-policies)
+   and [environment](https://docs.github.com/en/rest/deployments/environments)
+   settings. An automatically created environment or team-only review
+   cannot satisfy admission.
+3. Check package owner access and 2FA. Configure
+   [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
+   for `relavium` with GitHub Actions, owner `HodeTech`, repository
+   `Relavium`, workflow `release.yml`, environment `release` and direct
+   publish permission. Use a GitHub-hosted runner, Node 24 from `.nvmrc`
+   and npm ≥11.5.1. Verify the binding in npm. Disable token publishing,
+   revoke the old credential and delete the repository `NPM_TOKEN`.
+   Check for inherited credentials. Never introduce a fallback token.
+   If trust cannot be established, stop and revisit the release decision.
+4. Verify the upgrade and first-use evidence, a real Windows terminal,
+   a manual three-provider trial and the
+   [production exit checklist](../roadmap/phases/mvp-7/qualification.md#exit-checklist).
+   Review the [changelog](../../apps/cli/CHANGELOG.md) against the
+   candidate. Confirm the version is unused on npm. Do not tag until the
+   remaining evidence can be checked against the final artifact within
+   the seven-day retention window.
+
+### Release steps
+
+1. Rehearse with `workflow_dispatch`. An explicit `allow_off_main`
+   permits a development branch rehearsal. A dispatch never publishes.
+   Check all eight native profiles, the single pack, Linux, macOS,
+   Windows and Linux with Node 22.0.0, then the aggregate summary.
+   Dispatch artifacts cannot be used for a release.
+2. After maintainer review and merge, check successful **push** CI for
+   the exact `main` commit, including the required aggregate. Verify
+   version, clean source, tag protections and the independent security
+   review. Only an authorized maintainer may create the new matching
+   stable tag, for example `v0.2.0`. Never move or reuse a tag.
+3. In the tag run check the same jobs. Download the original artifact,
+   independently compute SHA-256 of its `.tgz`, and compare with the
+   summary and receipt. Complete the production checks for **these bytes**.
+   If a prerequisite failed, reject the deployment and investigate.
+4. For approval copy the line from the aggregate summary. Substitute a
+   non-sensitive record ID of 1–80 ASCII letters, digits, dots, underscores
+   or hyphens beginning with a letter or digit. Keep the exact capitalization
+   and single spaces. Check the current attempt number on a retry.
+
+   ```text
+   Qualified Web and network MCP <tag> <commit> <sha256> attempt <number> evidence <record>
+   ```
+
+   A named reviewer must enter this in the GitHub `release` deployment
+   review. The [review history](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run)
+   records the attestation publicly. Do not paste credentials, reports
+   or customer information. If evidence is incomplete, leave it unapproved.
+5. Inspect [admission](../reference/cli/packaging.md#pre-10-admission)
+   and the npm result. The release job publishes the checked file once,
+   with scripts disabled and provenance enabled.
 
 ### Post-publish verification & rollback
 
-- Verify: `npm install -g relavium@<version>` on a clean machine → `relavium --help` + a fixture
-  `run … --json`. (The cross-OS smoke matrix is the gate; this is a final manual sanity check.)
-- Rollback: npm disallows un-publishing a version that others may depend on after 72h. Prefer **`npm deprecate
-  relavium@<bad> "use <good>"`** and publish a fixed patch; reserve `npm unpublish` for a same-day mistake.
+- **Before publication**, retry failed downstream jobs only within the
+  same run and retention period. Recheck the original digest. Obtain
+  approval for the current attempt. A runner failure before any pack can
+  be retried. If the original upload is lost or uncertain, stop. Never
+  rebuild an uploaded tarball, replace it manually or rerun all jobs.
+- **After a timeout, partial failure or unknown result**, stop. Reconcile
+  the registry version, downloaded bytes, integrity, provenance and
+  distribution tag with the original candidate. A 404 alone cannot resolve
+  an ambiguous result. Retry only after confirming nothing was published.
+  For a matching published version, finish verification without another
+  publish. For a discrepancy, preserve evidence and escalate to maintainers.
+- **After success**, verify npm provenance links to this repository, workflow
+  and commit, and verify the registry tarball SHA-256 against the aggregate.
+  On clean machines install the exact version. Verify `relavium --version`,
+  `--help`, the keyless sample, history readback and chat. Record results
+  and links in [MVP-10](../roadmap/phases/mvp-10.md), date the changelog
+  and update the installation pages and roadmap.
+- **If a regression ships**, notify users, deprecate the affected version
+  through an authorized maintainer and prepare a new patch. Follow the
+  [backup instructions](../../apps/cli/CHANGELOG.md#unreleased) for old data.
+  Never open a migrated home with an older writer.
+
 
 ## VS Code extension (Marketplace)
 
