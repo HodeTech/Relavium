@@ -289,11 +289,11 @@ async function checkProvider(db: Db, cwd: string, keys: Map<string, string>, can
     status: 'usable',
     source: { kind: 'keychain' },
   });
-  expect(resolver.keyFor('anthropic') === canary).toBe(true);
+  expect(resolver.keyFor('anthropic')).toBe(canary);
   keys.delete(account);
   expect(resolver.availability?.('anthropic')?.status).toBe('missing');
   keys.set(account, canary);
-  expect(resolver.keyFor('anthropic') === canary).toBe(true);
+  expect(resolver.keyFor('anthropic')).toBe(canary);
   const output = captureIo();
   const code = await runProviderCommand(
     { action: 'list' },
