@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { RunEventSchema, type RunEvent } from '@relavium/shared';
 import { parseWorkflow } from '../parser.js';
 import { WorkflowEngine, type ResumeFromCheckpointInput } from './engine.js';
@@ -69,6 +69,42 @@ it.each([0, -1, NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1])(
           eventBufferCapacity,
         }),
     ).toThrow(/positive safe integer/u);
+  },
+);
+
+it.each(['work', 'liveness', 'startup'] as const)(
+  'joins the run and releases the lease when %s disarm throws',
+  async (fault) => {
+    const host = createInMemoryHost();
+    let thrown = 0;
+    if (fault === 'startup')
+      vi.spyOn(host.store, 'persistEvent').mockRejectedValueOnce(
+        new Error('private storage fault'),
+      );
+    const handle = new WorkflowEngine({
+      host: {
+        ...host,
+        setTimer: (ms, fire, kind) => {
+          const off = host.setTimer(ms, fire, kind);
+          return () => {
+            off();
+            if (kind === (fault === 'liveness' ? 'liveness' : 'work')) {
+              thrown++;
+              throw new Error('private timer fault');
+            }
+          };
+        },
+      },
+      executor: { execute: () => Promise.resolve({ kind: 'completed', output: 'ok' }) },
+    }).start({ workflow: { ...workflow, workflow: { ...workflow.workflow, timeout_ms: 50000 } } });
+    const events = await drain(handle);
+    expect(handle.durability()).not.toBe('pending');
+    expect(events.at(-1)?.type).toBe(fault === 'liveness' ? 'run:completed' : 'run:failed');
+    expect(JSON.stringify(events)).not.toContain('private timer');
+    expect((await handle.depart()).kind).toBe('closed');
+    expect(thrown).toBeGreaterThan(0);
+    expect(await host.runLeases.read(handle.runId)).toBeUndefined();
+    expect(host.armedCount()).toBe(0);
   },
 );
 

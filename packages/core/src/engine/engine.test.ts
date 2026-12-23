@@ -7477,18 +7477,24 @@ describe('WorkflowEngine — internal failures and handle-side controls', () => 
   it('repairs nothing when the outbox cannot be read, since any run might hold a terminal there', async () => {
     const store = new InMemoryRunStore();
     await seedStarted(store, 'unknown-1');
+    await seedStarted(store, 'unknown-2');
     const base = createInMemoryHost({ store });
+    const unavailable = vi.fn();
+    const list = vi.fn(() => Promise.reject(new Error('unreadable')));
     const host: ExecutionHost = {
       ...base,
       terminalOutbox: {
         ...base.terminalOutbox,
-        list: () => Promise.reject(new Error('unreadable')),
+        list,
       },
     };
-    expect(await new WorkflowEngine({ host, executor: new StubExecutor() }).reconcile()).toEqual(
-      [],
-    );
+    const engine = new WorkflowEngine({ host, executor: new StubExecutor() });
+    expect(await engine.reconcile(unavailable)).toEqual([]);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(unavailable).toHaveBeenCalledExactlyOnceWith();
     expect(store.eventsFor('unknown-1').map((e) => e.type)).toEqual(['run:started']);
+    expect(store.eventsFor('unknown-2').map((e) => e.type)).toEqual(['run:started']);
+    expect(await engine.reconcile()).toEqual([]);
   });
 
   it('leaves a run that started less than one lease TTL ago alone, and settles it once it is older', async () => {
@@ -7745,6 +7751,7 @@ describe('WorkflowEngine — internal failures and handle-side controls', () => 
   it('repairs nothing when the outbox cannot be read again under its claim', async () => {
     const store = new InMemoryRunStore();
     await seedStarted(store, 'reread-1');
+    await seedStarted(store, 'reread-2');
     const base = createInMemoryHost({ store });
     let reads = 0;
     const host: ExecutionHost = {
@@ -7757,11 +7764,15 @@ describe('WorkflowEngine — internal failures and handle-side controls', () => 
         },
       },
     };
-    expect(await new WorkflowEngine({ host, executor: new StubExecutor() }).reconcile()).toEqual(
-      [],
-    );
-    expect(reads).toBe(2);
+    const unavailable = vi.fn();
+    const engine = new WorkflowEngine({ host, executor: new StubExecutor() });
+    expect(await engine.reconcile(unavailable)).toEqual([]);
+    expect(reads).toBe(3);
+    expect(unavailable).toHaveBeenCalledExactlyOnceWith();
     expect(store.eventsFor('reread-1').map((e) => e.type)).toEqual(['run:started']);
+    expect(store.eventsFor('reread-2').map((e) => e.type)).toEqual(['run:started']);
+    expect(await host.runLeases.read('reread-1')).toBeUndefined();
+    expect(await host.runLeases.read('reread-2')).toBeUndefined();
   });
 
   it('drainTerminalOutbox also reads the outbox before listing the open runs', async () => {

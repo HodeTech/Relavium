@@ -128,7 +128,12 @@ import type {
 } from './checkpoint.js';
 import { CHECKPOINT_SCHEMA_VERSION } from './checkpoint.js';
 import { MoneyDurability, isLedgerDurabilityError } from './money-durability.js';
-import type { AbortControllerLike, ExecutionHost, InterruptedRun } from './execution-host.js';
+import type {
+  AbortControllerLike,
+  ExecutionHost,
+  InterruptedRun,
+  TimerKind,
+} from './execution-host.js';
 import type {
   GateRequest,
   MediaJobSubmission,
@@ -1537,7 +1542,7 @@ class RunExecution {
       () => {
         this.#runTimerActor(() => this.#onRunTimeout(timeoutMs));
       },
-      (ms, fire) => this.#host.setTimer(ms, fire, 'work'),
+      (ms, fire) => this.#armHostTimer(ms, fire, 'work'),
     );
     // A host timer factory can reenter cancellation before returning its cleanup receipt. The
     // terminal sweep cannot see that receipt yet, so dispose it here instead of installing it late.
@@ -1557,7 +1562,7 @@ class RunExecution {
     if (this.#graceDisarm !== undefined || this.#settled || this.#checkpoint !== undefined) {
       return;
     }
-    this.#graceDisarm = this.#host.setTimer(
+    this.#graceDisarm = this.#armHostTimer(
       GRACE_WINDOW_MS,
       () => {
         // Nothing may float out of a timer callback (the same rule `#step`'s `#dispatch` call site follows).
@@ -1621,7 +1626,7 @@ class RunExecution {
       () => {
         this.#runTimerActor(() => this.#onGateTimeout(gate.gateId, gate.nodeId, action));
       },
-      (ms, fire) => this.#host.setTimer(ms, fire, 'work'),
+      (ms, fire) => this.#armHostTimer(ms, fire, 'work'),
     );
     this.#gateTimers.set(gate.gateId, disarm);
   }
@@ -3478,7 +3483,7 @@ class RunExecution {
           this.#runTimerActor(() => this.#onNodeDeadline(vertex, timeoutMs));
         },
         // A backstop over work already in flight — never something the run is parked ON.
-        (ms, fire) => this.#host.setTimer(ms, fire, 'deadline'),
+        (ms, fire) => this.#armHostTimer(ms, fire, 'deadline'),
       ),
     );
   }
@@ -4230,7 +4235,7 @@ class RunExecution {
         cleanup();
         resolve(false);
       };
-      const disarm = this.#host.setTimer(ms, () => {
+      const disarm = this.#armHostTimer(ms, () => {
         cleanup();
         resolve(true);
       });
@@ -4645,7 +4650,7 @@ class RunExecution {
       return;
     }
     this.#disarmMediaTimer(nodeId);
-    const disarm = this.#host.setTimer(job.backoffMs, () => {
+    const disarm = this.#armHostTimer(job.backoffMs, () => {
       if (!this.#quiescing) this.#runTimerActor(() => this.#pollMediaJob(nodeId));
     });
     // Timer installation can synchronously re-enter cancellation or clear this job. Its handle did not
@@ -4919,6 +4924,7 @@ class RunExecution {
     return openDeadline(
       boundMs,
       this.#host.newAbortController,
+      // The poll owns its cleanup outcome and must distinguish it from a provider failure.
       (ms, fire) => this.#host.setTimer(ms, fire, 'deadline'),
       this.#abort.signal,
     );
@@ -5258,7 +5264,7 @@ class RunExecution {
     // fires to drive a run forward (a drive-to-quiescence loop would never terminate) nor the set that
     // answers "is this run waiting on something", and it must not be what holds a CLI process open. See
     // {@link TimerKind}.
-    this.#heartbeatDisarm = this.#host.setTimer(
+    this.#heartbeatDisarm = this.#armHostTimer(
       RUN_LEASE_HEARTBEAT_MS,
       () => {
         if (this.#retiringHost || this.#ownership !== 'held' || this.#fence !== fence) return;
@@ -5363,9 +5369,43 @@ class RunExecution {
     return false;
   }
 
+  /** Retire the callback locally before asking the host to release its timer.
+   * A failed disarm must not interrupt a settlement sweep or prevent lease release.
+   * Preserve a prior failure, cancellation or already-published terminal. */
+  #armHostTimer(ms: number, fire: () => void, kind?: TimerKind): () => void {
+    let active = true;
+    const disarm = this.#host.setTimer(
+      ms,
+      () => {
+        if (!active) return;
+        active = false;
+        fire();
+      },
+      kind,
+    );
+    return () => {
+      if (!active) return;
+      active = false;
+      try {
+        disarm();
+      } catch {
+        if (!this.#retiringHost && !this.#cancelling && this.#terminalDurability === 'pending') {
+          this.#failure ??= {
+            error: {
+              code: 'internal',
+              message: 'a host timer could not be retired',
+              retryable: false,
+            },
+          };
+        }
+      }
+    };
+  }
+
   #stopHeartbeat(): void {
-    this.#heartbeatDisarm?.();
+    const disarm = this.#heartbeatDisarm;
     this.#heartbeatDisarm = undefined;
+    disarm?.();
   }
 
   async #settle(type: 'run:completed' | 'run:failed' | 'run:cancelled'): Promise<void> {
@@ -5791,7 +5831,7 @@ class RunExecution {
           } else this.#armQuiescingMediaDeadline(id, job);
         });
       },
-      (ms, fire) => this.#host.setTimer(ms, fire, 'deadline'),
+      (ms, fire) => this.#armHostTimer(ms, fire, 'deadline'),
     );
     if (!this.#quiescing || this.#retiringHost || this.#pendingMediaJobs.get(id) !== job) disarm();
     else this.#quiescingMediaDeadlines.set(id, disarm);
@@ -7639,8 +7679,10 @@ export class WorkflowEngine {
    * live one, or the lease port failed), a run whose held terminal this pass could not write or whose outbox
    * entry appeared before the repair (or the outbox could not be read again), and every run while the outbox
    * exists but cannot be read — so in those cases a crashed run can linger until a later start.
+   * Report an unreadable outbox once per pass after releasing the claims. A held terminal or
+   * a live lease alone is ordinary contention and does not trigger this notice.
    */
-  async reconcile(): Promise<readonly RunEvent[]> {
+  async reconcile(onOutboxUnavailable?: () => void): Promise<readonly RunEvent[]> {
     // **Drain the outbox FIRST (ADR-0078 §4).** A crashed process leaves its terminal here, and draining first
     // lands it in this pass, before the repair loop looks at that run. What keeps the repair off a run whose
     // terminal is held is the look at the outbox again under the repair's claim (below): without it a repair
@@ -7655,6 +7697,7 @@ export class WorkflowEngine {
     const outbox = await this.#readOutbox();
     const interrupted = await this.#host.store.listInterruptedRuns();
     const drained = await this.#drainTerminalOutbox(interrupted, outbox);
+    let outboxUnavailable = outbox === undefined;
     const reconciled: RunEvent[] = [...drained.written];
     for (const run of interrupted) {
       // **A run whose held terminal this pass could not write is left for the next start.** Draining first only
@@ -7691,7 +7734,12 @@ export class WorkflowEngine {
         // its terminal there: the owner was still holding its lease, writing a terminal the store then refused.
         // The owner puts before it releases its lease, so with the claim taken any such entry is visible now —
         // and repairing past it would relabel a completed run failed and let the next drain drop its outputs.
-        if (await this.#outboxMayHold(run.runId)) continue;
+        const held = await this.#readOutbox();
+        if (held === undefined) {
+          outboxUnavailable = true;
+          continue;
+        }
+        if (held.some((event) => event.runId === run.runId)) continue;
         const event = RunEventSchema.parse({
           type: 'run:failed',
           runId: run.runId,
@@ -7731,6 +7779,7 @@ export class WorkflowEngine {
         await this.#releaseReconcileClaim(run.runId, fence);
       }
     }
+    if (outboxUnavailable) onOutboxUnavailable?.();
     return reconciled;
   }
 
@@ -7877,12 +7926,6 @@ export class WorkflowEngine {
     } catch {
       return undefined;
     }
-  }
-
-  /** Whether the outbox holds a terminal for `runId` now — `true` when it cannot be read, since nothing then proves it does not. */
-  async #outboxMayHold(runId: string): Promise<boolean> {
-    const held = await this.#readOutbox();
-    return held === undefined || held.some((event) => event.runId === runId);
   }
 
   /**
