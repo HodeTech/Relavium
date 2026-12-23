@@ -117,6 +117,13 @@ included a separate security assessment under [D64](../current.md#next-work--the
   Enforced package coverage recorded 94.76% lines and 91.56% branches.
   The separate Web gate reported 1,007 passes, one skip, 92.44% lines
   and 85.73% branches. These percentages apply to the respective suites.
+- One repeat exposed an intermittent Home `/activity` test failure. The
+  [two host journeys](../../../apps/cli/src/render/tui/home-flow-popups-hosts.test.tsx)
+  used visible text as a signal to send Up. They now wait for the host's
+  acknowledgement of the open frame. A single Up must still close the
+  popup. Six repetitions of all four variants, 68 related tests and the
+  full workspace rerun passed. Both focused reviews confirmed the product
+  input guard and timeout are unchanged.
 - The acceptance tooling suite passed 1,295 tests. A focused set of 199
   tests passed after the second review. Test isolation, migration sync,
   catalog export, media packaging, overflow capture, budget replay and
