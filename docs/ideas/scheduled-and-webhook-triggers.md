@@ -57,10 +57,9 @@ deliberately does not ship.
 - **Webhook** — an ultra-low-latency edge endpoint (e.g. `POST /webhooks/:workflowId`)
   authenticates the caller, maps the payload to the workflow's declared `inputs`, and
   enqueues a run. The endpoint only enqueues; it never runs the workflow inline.
-- **YAML shape** — both would extend the existing `trigger` field (which already
-  enumerates `manual`, `file_change`, and reserves `schedule` / `webhook`). The canonical
-  schema is in [workflow-yaml-spec.md](../reference/contracts/workflow-yaml-spec.md); any
-  real implementation updates that one home, not this note.
+- **YAML shape** — the [trigger reference](../reference/contracts/workflow-yaml-spec.md#triggers)
+  distinguishes accepted syntax from available dispatch. Accepting a trigger in YAML
+  does not install a scheduler or expose a webhook endpoint.
 - **Execution-model candidate (the part that needs an ADR).** Whatever hosts the
   scheduler, the *execution model* should be: **durable and run-id'd** — schedule state
   lives in the database keyed to real run records

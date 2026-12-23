@@ -129,7 +129,7 @@ checked alongside the amended pages.
 
 | Topic | English | Turkish | Website |
 |---|---|---|---|
-| Build a reusable agent | [EN](../../../usermanuals/en/agents/agents.md) | [TR](../../../usermanuals/tr/agents/agents.md) | [Topic](../../../../site/docs/index.html#agents) |
+| Build a reusable agent | [EN](../../../usermanuals/en/agents/build-an-agent.md) | [TR](../../../usermanuals/tr/agents/build-an-agent.md) | [Topic](../../../../site/docs/index.html#build-an-agent) |
 | Turn a chat into a workflow | [EN](../../../usermanuals/en/agents/authoring.md) | [TR](../../../usermanuals/tr/agents/authoring.md) | [Topic](../../../../site/docs/index.html#authoring) |
 | Delegate work to agents | [EN](../../../usermanuals/en/agents/delegation.md) | [TR](../../../usermanuals/tr/agents/delegation.md) | [Topic](../../../../site/docs/index.html#delegation) |
 | Start a conversation | [EN](../../../usermanuals/en/chat/chat.md) | [TR](../../../usermanuals/tr/chat/chat.md) | [Topic](../../../../site/docs/index.html#chat) |

@@ -1,6 +1,17 @@
 # MVP-5 implementation log
 
-> Last updated: 2026-12-01
+> Last updated: 2026-12-23
+
+## PR #104 merge checkpoint (2026-12-05)
+
+[PR #104](https://github.com/HodeTech/Relavium/pull/104) merged
+`development` at `897f2c7c4` into `main` as `670c23869`, after MVP-11
+at `79479a62f`. It delivered the [MVP-5 units](README.md), including
+operator settings. The [close-out checks](#mvp-5-close-out-checks)
+and the [review follow-up](#pr-104-review-follow-up) record the local
+evidence. The merge does not qualify additional platforms for automatic
+confinement. See the [activation evidence](#u8-activation-evidence) and
+the later [command isolation record](../command-isolation.md).
 
 ## U1 design acceptance
 
