@@ -385,6 +385,7 @@ describe('ADR-0079 §4/§5 — a parked process cannot speak for a run it gave u
   /** Park a run at its gate, draining on a background promise so the execution stays alive to cancel. */
   async function parked(host: ReturnType<typeof createInMemoryHost>): Promise<{
     engine: WorkflowEngine;
+    handle: RunHandle;
     runId: string;
     drained: Promise<void>;
   }> {
@@ -403,7 +404,7 @@ describe('ADR-0079 §4/§5 — a parked process cannot speak for a run it gave u
       for await (const event of handle.events) if (event.type === 'run:paused') reached();
     })();
     await atPause;
-    return { engine, runId: handle.runId, drained };
+    return { engine, handle, runId: handle.runId, drained };
   }
 
   it('a cancel writes NO terminal once another process holds the lease', async () => {
@@ -446,6 +447,43 @@ describe('ADR-0079 §4/§5 — a parked process cannot speak for a run it gave u
 
     expect(store.eventsFor(runId).map((event) => event.type)).toContain('run:cancelled');
   });
+
+  it.each(['cancel', 'resume'] as const)(
+    'keeps a reclaimed fence for settlement when the %s heartbeat cannot arm',
+    async (action) => {
+      const store = new InMemoryRunStore();
+      const leases = createInMemoryRunLeases();
+      const host = createInMemoryHost({ store, runLeases: leases });
+      let arms = 0;
+      const { engine, handle, runId, drained } = await parked({
+        ...host,
+        setTimer: (ms, fire, kind) => {
+          if (kind === 'liveness') {
+            arms++;
+            if (arms === 2) throw new Error('private timer failure');
+          }
+          return host.setTimer(ms, fire, kind);
+        },
+      });
+      await until(() => leases.peek(runId) === undefined, 'gate park released its initial claim');
+      const gate = store.eventsFor(runId).find((event) => event.type === 'human_gate:paused');
+      if (!gate) throw new Error('Missing gate');
+      if (action === 'cancel') engine.cancel(runId);
+      else await engine.resume(runId, gate.gateId, { decision: 'approved', decidedBy: 'test' });
+      await drained;
+      expect((await handle.depart()).kind).toBe('closed');
+      expect(arms).toBe(2);
+      expect(leases.peek(runId)).toBeUndefined();
+      expect(host.livenessCount()).toBe(0);
+      expect(handle.durability()).toBe('durable');
+      const events = store.eventsFor(runId);
+      expect(events.some((event) => event.type === 'human_gate:resumed')).toBe(false);
+      const terminal = events.at(-1);
+      if (action === 'cancel') expect(terminal?.type).toBe('run:cancelled');
+      else expect(terminal).toMatchObject({ type: 'run:failed', error: { code: 'internal' } });
+      expect(JSON.stringify(events)).not.toContain('private timer failure');
+    },
+  );
 
   it('retains the exact fence for synchronous inline resume, then releases on acknowledged departure', async () => {
     const store = new InMemoryRunStore();

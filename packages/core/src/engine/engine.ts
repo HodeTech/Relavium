@@ -1459,7 +1459,7 @@ class RunExecution {
       // `UNIQUE(run_id, seq)` as the fallback behind that refusal. If our terminal commits before the
       // reconciler's, the reconciler's guarded write is the one refused, and ours stands. One terminal either
       // way, never two.
-      if (!(await this.#acquireLease())) {
+      if (!(await this.#acquireLease('start'))) {
         // Name it. Without a `#failure` this settles on the generic default — `internal: "the run failed"` —
         // so a user whose `history.db` is locked, unmigrated or read-only saw every `relavium run` die with a
         // message pointing at nothing. The comment above names the other cause, a reconcile that claimed the
@@ -2521,7 +2521,7 @@ class RunExecution {
     // generation under the engine's own in-flight claim — the hazard `resumeFromCheckpoint`'s comment names
     // as the subtlest way to get this wrong. `#emitDurable` is the guarantee; this is the early, cheap check,
     // kept because `resume()` mutates gate state before its first write.
-    if (this.#ownership === 'parked' && !(await this.#reclaim())) return;
+    if (this.#ownership === 'parked' && !(await this.#reclaim('resume'))) return;
 
     // Keep the claimed gate pending through media preparation, then remove it and mark its vertex
     // completed synchronously before the decision append. A concurrent idle pass must never see a
@@ -2725,7 +2725,7 @@ class RunExecution {
     this.#resumePreparation = undefined;
     this.#disarmTimer(gateId);
     try {
-      if (this.#ownership === 'parked' && !(await this.#reclaim())) return;
+      if (this.#ownership === 'parked' && !(await this.#reclaim('resume'))) return;
       const authorization = BudgetAuthorizationStateSchema.parse({
         state: 'decided',
         allowance: gate.allowance ?? { kind: 'legacy_no_allowance' },
@@ -5228,7 +5228,7 @@ class RunExecution {
   }
 
   /**
-   * Acquire this run's lease and start its heartbeat (ADR-0079 §3, §6).
+   * Acquire this run's lease (ADR-0079 §3, §6).
    *
    * For a FRESH run no other run can own the `runId` — it came from `ids.newId()` moments ago — so a refusal
    * here means either that a reconcile in another process claimed the run between its `run:started` and this
@@ -5237,20 +5237,19 @@ class RunExecution {
    * unowned: an unfenced run is exactly what CR-11 exists to prevent, and silently continuing would make the
    * guarantee optional in practice.
    *
-   * A RESUMED run already holds a fence, acquired before the checkpoint was read, and passes it in.
+   * A parked run must record the reclaimed head before trying to arm its heartbeat.
+   * A checkpoint resume already holds a fence and calls adoptLease directly.
    */
-  async #acquireLease(existing?: RunFence): Promise<boolean> {
-    if (existing !== undefined) {
-      this.#fence = existing;
-      this.#ownership = 'held';
-      this.#startHeartbeat();
-      return true;
-    }
+  async #acquireLease(phase: 'start' | 'reclaim'): Promise<boolean> {
     const fence = await this.#host.runLeases.acquire(this.runId, this.#ownerId, RUN_LEASE_TTL_MS);
     if (fence === undefined) return false;
-    this.#fence = fence;
-    this.#ownership = 'held';
-    this.#startHeartbeat();
+    if (phase === 'reclaim') {
+      // Guard the next append before exposing this claim as held. An earlier
+      // unacknowledged write may have moved the last asked sequence beyond
+      // the last head we actually observed at the park.
+      this.#reclaimedHead ??= this.#lastAskedSequenceNumber;
+    }
+    this.adoptLease(fence, phase === 'start');
     return true;
   }
 
@@ -5315,11 +5314,18 @@ class RunExecution {
       this.#loseOwnership();
       return;
     }
-    // A failed arm, unlike a transient write miss, leaves no future lease check.
+    this.#tryStartHeartbeat(); // re-arm; one-shot timers only (ADR-0036 Decision 5)
+  }
+
+  /** A failed arm leaves no future lease check. Stop dispatch but retain the exact
+   * fence for guarded settlement and subsequent host retirement. */
+  #tryStartHeartbeat(): boolean {
     try {
-      this.#startHeartbeat(); // re-arm; one-shot timers only (ADR-0036 Decision 5)
+      this.#startHeartbeat();
+      return true;
     } catch (error) {
       this.#timerActorFailed(error);
+      return false;
     }
   }
 
@@ -5354,7 +5360,7 @@ class RunExecution {
       case 'unclaimed':
         return true;
       case 'parked':
-        return await this.#reclaim();
+        return await this.#reclaim('write');
       case 'lost':
       case 'done':
         return false;
@@ -5370,22 +5376,20 @@ class RunExecution {
    * run. A parked run definitely had a row and deleted it, so a claim it cannot prove is a claim it does not
    * have.
    */
-  async #reclaim(): Promise<boolean> {
-    let acquired = false;
+  async #reclaim(purpose: 'resume' | 'write'): Promise<boolean> {
+    let acquired: boolean;
     try {
-      acquired = await this.#acquireLease();
+      acquired = await this.#acquireLease('reclaim');
     } catch {
       acquired = false;
     }
-    if (acquired) {
-      // The re-take is unproven until a write under it lands — see {@link #reclaimedHead}. `??=` keeps the
-      // head of an EARLIER re-take that no acknowledged write has proven yet: that is still the last head this
-      // process recorded at an earlier park, while "last asked" may have moved past it on a failed ask.
-      this.#reclaimedHead ??= this.#lastAskedSequenceNumber;
-      return true;
+    if (!acquired) {
+      this.#loseOwnership();
+      return false;
     }
-    this.#loseOwnership();
-    return false;
+    // A failed heartbeat arm must not resume work. An already admitted append
+    // (including cancellation) still owns this claim and its guarded log head.
+    return this.#tryStartHeartbeat() || purpose === 'write';
   }
 
   /** Retire the callback locally before asking the host to release its timer.
