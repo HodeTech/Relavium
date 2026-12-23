@@ -232,6 +232,7 @@ pnpm turbo run build --filter=relavium
 node apps/cli/dist/index.js --help</code></pre></div>
 <p>Expect <code>models</code> and <code>mcp</code> in help. After updating the checkout, repeat the dependency installation and build.</p>
 <h2 data-anchor="use-the-same-commands-as-the-guide" tabindex="-1">Use the same commands as the guide</h2>
+<p><strong>Upgrading from 0.1.x?</strong> Finish running workflows, close all CLI windows and <a href="#installation">back up your data</a> before starting the new build.</p>
 <p>Create <code>relavium-lab</code> next to the repository if needed. From the repository root, define a temporary shortcut for this shell. In Bash or Zsh use the following.</p>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>export RELAVIUM_CLI=&quot;$PWD/apps/cli/dist/index.js&quot;
 relavium() { node &quot;$RELAVIUM_CLI&quot; &quot;$@&quot;; }
@@ -974,6 +975,7 @@ pnpm turbo run build --filter=relavium
 node apps/cli/dist/index.js --help</code></pre></div>
 <p>Yardımda <code>models</code> ve <code>mcp</code> komutlarını görmelisiniz. Kaynak kodu güncellediğinizde bağımlılık kurulumunu ve derlemeyi tekrarlayın.</p>
 <h2 data-anchor="use-the-same-commands-as-the-guide" tabindex="-1">Kılavuzdaki komutları kullanın</h2>
+<p><strong>0.1.x sürümünden mi geçiyorsunuz?</strong> Yeni derlemeyi başlatmadan önce çalışan iş akışlarını bitirin, tüm CLI pencerelerini kapatın ve <a href="#installation">verilerinizi yedekleyin</a>.</p>
 <p>Gerekirse deponun yanında <code>relavium-lab</code> klasörünü oluşturun. Depo kökünden, açık olan kabuk için geçici bir kısayol tanımlayın. Bash veya Zsh kullanıyorsanız şu komutları çalıştırın.</p>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>export RELAVIUM_CLI=&quot;$PWD/apps/cli/dist/index.js&quot;
 relavium() { node &quot;$RELAVIUM_CLI&quot; &quot;$@&quot;; }

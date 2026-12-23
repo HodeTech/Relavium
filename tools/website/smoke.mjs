@@ -217,13 +217,18 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
     check(document.documentElement.lang === (code === 'zh' ? 'zh-Hans' : code), 'wrong language');
     check(document.documentElement.dir === (code === 'ar' ? 'rtl' : 'ltr'), 'wrong direction');
     check(localStorage.getItem('relavium.site.language') === code, 'selection not saved');
-    const upgrade = new URL(find('[data-i18n="beforeUpgrade"]').href);
-    check(
-      upgrade.pathname === '/docs' &&
-        upgrade.hash === '#installation' &&
-        upgrade.searchParams.get('lang') === code,
-      code + ' upgrade guidance missing',
-    );
+    for (const area of ['.hero', '.quickstart']) {
+      const link = find(area + ' [data-i18n="beforeUpgrade"]');
+      const upgrade = new URL(link.href);
+      check(
+        link.getClientRects().length > 0 &&
+          link.textContent.includes('0.1.x') &&
+          upgrade.pathname === '/docs' &&
+          upgrade.hash === '#installation' &&
+          upgrade.searchParams.get('lang') === code,
+        code + ' upgrade guidance missing in ' + area,
+      );
+    }
     const firstRun = find('[data-i18n="startHome"]').textContent;
     check(
       ['relavium --version', '0.1.1', '0.2.0', 'Try a sample workflow'].every((part) =>
