@@ -1,6 +1,6 @@
 # MVP-10 — Prepare and release the CLI
 
-> Status: In progress on `development` · 2026-12-23
+> Status: Implementation ready for review on `development` · 2026-12-23
 >
 > Publication is blocked pending the evidence below. The package version
 > identifies a candidate until npm and its provenance have been verified.
@@ -37,12 +37,13 @@ checkpoint before tagging. Do not use a prerelease to rehearse publication.
 
 | Requirement | Evidence or outstanding work |
 | --- | --- |
-| Local upgrade | The [earlier readback](../../analysis/UAT/cli-uat-2026-12-20/release.md#upgrade-and-readback) covered a previous migration head. Repeat on the candidate and rehearse rollback with a private copy. |
+| Local upgrade | The [earlier readback](../../analysis/UAT/cli-uat-2026-12-20/release.md#upgrade-and-readback) and [candidate rehearsal](#upgrade-and-first-use-checks) cover different migration heads. The installed credential store and other host trials remain open. |
 | Platforms and users | Record [terminal and participant evidence](../deferred-tasks.md#terminal-qualification), including a real Windows Home and chat, legacy console, popup, held-key and assistive technology trials. See also [MVP-12 qualification](mvp-12/results.md#qualification-and-rollback). Headless Windows checks prove a different path. |
 | Live models | Run a manual three-provider turn with authorized accounts. Keep [provider conformance](../deferred-tasks.md#provider-conformance) separate. |
 | Production Web and network MCP | [Qualification](mvp-7/results.md#what-remains-to-qualify) remains open. Include both language scores, service and billing review, real credential stores, withdrawal, cancellation, operator trials and installed performance. |
 | Protected delivery | Verify release environment review and tag policy, npm publisher trust, 2FA, provenance and retirement of repository credentials. Verify the current [branch rules](../deferred-tasks.md#watch-list) and installer status. |
-| Final checkpoint | Record exact main SHA, CI, tag, native profiles, four installed receipts, tarball digest, human review, registry integrity, provenance and post-install checks. Leave M3.5 and the 2.6.F release clause of M2.6-1 open until release. |
+| Before approval | Record exact main SHA, push CI, protected tag, native profiles, four installed receipts, tarball digest, production evidence and human review. |
+| After publication | Verify registry bytes, publisher binding, provenance and post-install checks. Leave M3.5 and the 2.6.F release clause of M2.6-1 open until verified. |
 
 Keep account details, credentials, chat text and private evidence out of
 this record. Record the tested source, package digest, platform, outcome
@@ -78,3 +79,81 @@ On 2026-12-23, macOS arm64 with Node 22.23.1 and pnpm 9.12.3:
   including six languages, eighteen templates, keyboard and mobile
   navigation, approval, refusal, search and download. These checks exercised
   local pages. They do not qualify the installer lifecycle policy.
+
+## Review and admission checks
+
+Two rounds used fresh reviewers for each increment. The release reviews
+included a separate security assessment under [D64](../current.md#next-work--the-cli-mvp).
+
+- First-use round one corrected the version distinction at the install
+  command, the installed changelog link and the old history fixture. The
+  fixture now reflects the original output step, all three step costs
+  and the normal closed session with no title. Round two exposed the
+  missing warning beside the first copy button and source builds. It also
+  identified the former count defaults and out-of-range repository
+  settings. The [migration instructions](../../../apps/cli/CHANGELOG.md#unreleased)
+  now cover both. A fresh cumulative check confirmed the corrections.
+- Release round one found incomplete proof of a prior pack and inherited
+  npm settings. Admission checks the earlier job identity and requires
+  evidence that upload was skipped. The isolated shell rechecks the digest
+  before invoking npm. A shell test substitutes a local probe, verifies the
+  cleared settings and rejects changed bytes. The guard tests also check
+  the directory that was verified, the output file and sparse module loading.
+  The [runbook](../../runbooks/release-a-surface.md#release-steps)
+  distinguishes artifact retention from the initial npm trust deadline.
+  The package changelog has a neutral version heading until the repository
+  can record a real tag and publication date.
+- Release round two confirmed the earlier corrections. The independent
+  security sitting found no remaining blocker, high or medium issue in
+  the reviewed implementation. The operator and pipeline reviews led to
+  rejection of a preset npm identity, a correction to the compiler order
+  and a clearer timeline for setting up the publisher. The focused checks
+  passed again. This review gives no authority to publish.
+
+### Local checks on 2026-12-23
+
+- Workspace lint and typecheck, tests and build passed. The suite reported
+  53,462 passed and 105 skipped. The CLI accounted for 38,871 passes.
+  Enforced package coverage recorded 94.76% lines and 91.56% branches.
+  The separate Web gate reported 1,007 passes, one skip, 92.44% lines
+  and 85.73% branches. These percentages apply to the respective suites.
+- The acceptance tooling suite passed 1,295 tests. A focused set of 199
+  tests passed after the second review. Test isolation, migration sync,
+  catalog export, media packaging, overflow capture, budget replay and
+  the offline reviewer evaluation also passed. No live model was called.
+- The compiled CLI passed 177 bootstrap controls, workflow execution,
+  MCP cleanup and budget recovery. The package boundary check reported
+  253 outputs and 18 external dependencies. Both edited workflows passed
+  `actionlint`. The tool suite checks local scripts and synthetic GitHub
+  and registry responses. It cannot validate a live publishing credential.
+- With tmux 3.7b, all 37 [glyph probes](mvp-11/spike/README.md)
+  matched. Both full-screen prototype sizes passed 15/15 checks each.
+  The original inline prototype passed 12/14. Its deliberately oversize
+  27-row region in 24 rows lost earlier output. The threshold probe
+  reproduced the [ADR-0148 limit](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
+  at 24 rows. In the actual CLI, `/doctor` survived 80×24 → 110×30 →
+  76×21 → 80×24 in both modes, showing the size notice at 76×21.
+  With `--no-alt-screen`, three more open/close cycles and exit retained
+  prior shell output and left no stale popup.
+- Local package production stopped at the incomplete native inventory.
+  The development host has only its own adapter. As a compatibility check,
+  the shared verifier accepted the archive and 403-file inventory from
+  the [preceding main build](https://github.com/HodeTech/Relavium/actions/runs/51365785675)
+  at `d262dda0f`. The publish guard independently rejected it outside a
+  protected tag run. This old CI artifact provides no candidate release
+  evidence.
+
+
+## Release decision
+
+Hold the tag. On 2026-12-23 GitHub reported an active `v*` tag ruleset,
+an unprotected `main` and no configured `release` environment. Recheck
+the effective rules and the [operator prerequisites](../../runbooks/release-a-surface.md#cli-npm)
+before requesting publication. The registry served `0.1.1` and a direct
+lookup of `0.2.0` returned 404. No credential change, publisher setup,
+tag creation or registry write was part of these checks.
+
+Record PR checks against their own head. The next steps are maintainer
+review, closure of the outstanding platform and production gates,
+verification of the final main push, then a separately authorized tag
+and [publication procedure](../../runbooks/release-a-surface.md#release-steps).

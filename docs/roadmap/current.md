@@ -33,8 +33,10 @@ the default. Wider rollout still requires qualification.
 **Release preparation (2026-12-23).** [MVP-10](phases/mvp-10.md) starts
 from the [PR #111](https://github.com/HodeTech/Relavium/pull/111) merge
 (`d262dda0f`) after [PR #110](https://github.com/HodeTech/Relavium/pull/110)
-(`2d32609d4`). npm still serves 0.1.1. The release record separates
-engineering work from production qualification and publication.
+(`2d32609d4`). npm still serves 0.1.1. The [review record](phases/mvp-10.md#review-and-admission-checks)
+covers the local upgrade, two review rounds per increment and the dedicated
+publication security review. The [production checks](phases/mvp-10.md#release-evidence)
+and actual publication remain open.
 
 **Previous checkpoint (2026-12-17).** [PR #109](https://github.com/HodeTech/Relavium/pull/109)
 merged into `main` as `24d861616`. All 16 pre-MVP-12 corrections and the
@@ -828,7 +830,7 @@ defaults (M8) and the separate PR #100 review.
 
 **Owed before v0.2.0 (recorded rulings).** The [upgrade note](deferred-tasks.md#release-notes)
 covers the risk of a newer reconcile settling an active 0.1.x run (MVP-1 1b, liveness-1).
-The [release ADR](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md) was accepted on 2026-12-23. Its temporary package-test exception ends at 1.0 or earlier delivery of the Step 9c/9d custody path. Release still requires the security sitting (ADR-0115, ADR-0117, ADR-0118, ADR-0119 and ADR-0136 are accepted). ADR-0116/0120 are accepted; MVP-3
+The [release ADR](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md) was accepted on 2026-12-23. Its temporary package-test exception ends at 1.0 or earlier delivery of the Step 9c/9d custody path. The [security review](phases/mvp-10.md#review-and-admission-checks) covers the implementation. Live publication evidence remains open. ADR-0115, ADR-0117, ADR-0118, ADR-0119 and ADR-0136 are accepted. ADR-0116/0120 are accepted; MVP-3
 keeps their pre-build design and post-implementation security gates. All open
 obligations are in [deferred-tasks.md](deferred-tasks.md). MVP-11 adds four ADRs of its own (the surface language, the Home's presentation, the sheet frame with the wait clock, and the popup, written after its spike), each accepted before its implementation.
 
