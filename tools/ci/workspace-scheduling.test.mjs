@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { resolveGit } from './tool-entry.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
@@ -281,6 +282,37 @@ test('the nightly Node 22 workflow keeps the complete suite sharded and cache-is
     'pnpm turbo run build --force',
   ]);
   assert.equal(fullCommand['continue-on-error'], undefined);
+});
+
+test('every sharded workspace has enough files for four nonempty Vitest slices', () => {
+  const files = execFileSync(resolveGit(), ['ls-files', '-z', '--', 'packages', 'apps'], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 8 * 1024 * 1024,
+  }).split('\0');
+  const single = new Set(['@relavium/authoring']);
+  const workflow = readFileSync(new URL('.github/workflows/node-floor-full.yml', root), 'utf8');
+  for (const path of files.filter((file) =>
+    /^(?:apps|packages)\/[^/]+\/package\.json$/u.test(file),
+  )) {
+    const { name, scripts } = JSON.parse(readFileSync(new URL(path, root), 'utf8'));
+    if (!scripts?.test?.includes('vitest')) continue;
+    const directory = path.slice(0, -'package.json'.length);
+    const count = files.filter(
+      (file) => file.startsWith(directory) && /\.test\.tsx?$/u.test(file),
+    ).length;
+    assert.ok(count > 0, 'Missing tests for ' + name);
+    if (single.has(name)) {
+      assert.ok(workflow.includes('--filter=' + name + ' '));
+      assert.ok(workflow.includes("--filter='!" + name + "'"));
+      continue;
+    }
+    // Vitest takes ceil(N/4) consecutive files per slice.
+    assert.ok(
+      count > 3 * Math.ceil(count / 4),
+      name + ' needs an unsharded run in node-floor-full.yml',
+    );
+  }
 });
 
 test('the per-commit Node 22 slice keeps the runtime-sensitive areas', () => {
@@ -879,7 +911,7 @@ test('platform, web and Undo cohorts are scheduled against existing sources', ()
   assert.match(runs('coverage'), /pnpm coverage:web/u);
   // Direct single-platform selectors must have a matching CLI cohort. Compound
   // conditions with evidence flags belong to the separate qualification jobs.
-  const inventory = execFileSync('git', ['ls-files', '-z', '--', 'apps/cli/src'], {
+  const inventory = execFileSync(resolveGit(), ['ls-files', '-z', '--', 'apps/cli/src'], {
     cwd: root,
     encoding: 'utf8',
     maxBuffer: 8 * 1024 * 1024,

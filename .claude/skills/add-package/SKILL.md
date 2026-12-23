@@ -108,6 +108,11 @@ Create a new `packages/<x>` or `apps/<x>` workspace that is born consistent with
 8. **Add the test skeleton.** A colocated `*.test.ts` with at least one real assertion (not a placeholder), so the package is in the coverage baseline from commit one. Engine-adjacent packages target the high `core`/`llm` bar (testing.md §Coverage); surfaces get smoke + critical-journey coverage.
 9. **Register it with the workspace and Turborepo.**
    - Confirm the glob in `pnpm-workspace.yaml` already covers `packages/*` / `apps/*` (it does — no edit needed unless you used a non-standard path).
+   - Check the [nightly Node floor](../../../.github/workflows/node-floor-full.yml).
+     A small suite can leave Vitest's fourth shard empty. In that case run it
+     once on the first leg like authoring and exclude it from the sharded command.
+     Keep empty selections fatal. Update the [schedule test](../../../tools/ci/workspace-scheduling.test.mjs)
+     and check all four selections before committing.
    - The root `build` already depends on `^build`. Check the task graph before adding package-specific settings.
    ```bash
    pnpm install   # links the new workspace and resolves workspace:* deps
@@ -129,7 +134,7 @@ Create a new `packages/<x>` or `apps/<x>` workspace that is born consistent with
 - [ ] `tsconfig.json` extends the strict base and does not loosen any strict flag; no `any`.
 - [ ] If imported by `packages/core`: zero platform-specific imports (no `node:*`, fs, DOM, Tauri, vendor SDK) and it's in the import-boundary zone.
 - [ ] ESLint + Vitest wired to the shared root config; `src/index.ts` is a curated named-export surface (no `export *`).
-- [ ] At least one real test asserts behavior; the package is in the coverage baseline.
+- [ ] At least one real test asserts behavior. The nightly workflow runs the package without empty shards.
 - [ ] `pnpm turbo run lint typecheck test build` is green across the workspace.
 - [ ] Phase-2 packages are marked Phase 2 and not pulled into the Phase-1 build/release.
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { resolveGit } from './tool-entry.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
@@ -91,7 +92,7 @@ function anchors(source) {
 }
 
 function inventory() {
-  const files = execFileSync('git', ['ls-files', '-z'], {
+  const files = execFileSync(resolveGit(), ['ls-files', '-z'], {
     cwd: root,
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
