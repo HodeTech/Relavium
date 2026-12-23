@@ -102,7 +102,10 @@ const pageText = {
     status: 'CLI kullanıma hazır · Masaüstü uygulaması planlanıyor',
     install: 'Relavium’u kurun',
     copyRun: 'Örneği çalıştırma komutunu kopyala',
-    startHome: '0.2.0 sürümünde {0} yazıp ilk kurulumda {1} seçin. {2}',
+    beforeUpgrade:
+      '0.1.x sürümünden mi geçiyorsunuz? Önce çalışan iş akışlarını bitirin ve yedek alın.',
+    startHome:
+      '{0} ile sürümü kontrol edin. 0.1.1 için aşağıdaki dosyayı kullanın. 0.2.0 için {1} yazıp ilk kurulumda {2} seçin. {3}',
     firstRunGuide: 'İlk iş akışınızı çalıştırın',
     downloadRun: '{0} dosyasını indirin ve komutu aynı klasörde çalıştırın',
     lookFor: 'Son JSON olayında {0} mesajını ve sayaç değeri olarak {1} görmelisiniz.',
@@ -197,7 +200,10 @@ const pageText = {
     status: 'CLI verfügbar · Desktop-App geplant',
     install: 'Relavium installieren',
     copyRun: 'Beispielbefehl kopieren',
-    startHome: 'Geben Sie in Version 0.2.0 {0} ein und wählen Sie bei der Einrichtung {1}. {2}',
+    beforeUpgrade:
+      'Upgrade von 0.1.x? Beenden Sie laufende Workflows und erstellen Sie zuerst eine Sicherung.',
+    startHome:
+      'Prüfen Sie die Version mit {0}. Verwenden Sie für 0.1.1 die Datei unten. Geben Sie für 0.2.0 {1} ein und wählen Sie bei der Einrichtung {2}. {3}',
     firstRunGuide: 'Ersten Workflow ausführen',
     downloadRun: 'Laden Sie {0} herunter und führen Sie den Befehl im selben Ordner aus',
     lookFor: 'Das letzte JSON-Ereignis sollte die Begrüßung {0} und den Zählerstand {1} enthalten.',
@@ -290,8 +296,10 @@ const pageText = {
     status: 'CLI disponible · Application de bureau prévue',
     install: 'Installer Relavium',
     copyRun: 'Copier la commande d’exécution de l’exemple',
+    beforeUpgrade:
+      'Vous utilisez la version 0.1.x ? Terminez les workflows en cours et faites une sauvegarde avant la mise à jour.',
     startHome:
-      'Dans la version 0.2.0, saisissez {0} et choisissez {1} lors de la configuration. {2}',
+      'Vérifiez la version avec {0}. Pour 0.1.1, utilisez le fichier ci-dessous. Pour 0.2.0, saisissez {1} et choisissez {2} lors de la configuration. {3}',
     firstRunGuide: 'Lancer votre premier workflow',
     downloadRun: 'Téléchargez {0} et lancez la commande dans le même dossier',
     lookFor: 'Le dernier événement JSON doit contenir le message {0} et un compteur égal à {1}.',
@@ -384,7 +392,10 @@ const pageText = {
     status: 'واجهة سطر الأوامر متاحة · تطبيق الحاسوب مخطط له',
     install: 'ثبّت Relavium',
     copyRun: 'انسخ أمر تشغيل المثال',
-    startHome: 'في الإصدار 0.2.0، اكتب {0} ثم اختر {1} أثناء الإعداد. {2}',
+    beforeUpgrade:
+      'هل تحدّث من الإصدار 0.1.x؟ أنهِ مهام سير العمل الجارية واحفظ نسخة احتياطية أولًا.',
+    startHome:
+      'تحقق من الإصدار باستخدام {0}. للإصدار 0.1.1 استخدم الملف أدناه. للإصدار 0.2.0 اكتب {1} ثم اختر {2} أثناء الإعداد. {3}',
     firstRunGuide: 'شغّل سير العمل الأول',
     downloadRun: 'نزّل ملف {0} ونفّذ الأمر من المجلد نفسه',
     lookFor: 'ابحث في آخر حدث بصيغة JSON عن الرسالة {0} والقيمة {1} للعدّاد.',
@@ -475,7 +486,9 @@ const pageText = {
     status: 'CLI 现已可用 · 桌面应用已在计划中',
     install: '安装 Relavium',
     copyRun: '复制示例运行命令',
-    startHome: '在 0.2.0 版本中，运行 {0}，然后在初始设置中选择 {1}。{2}',
+    beforeUpgrade: '从 0.1.x 升级？请先结束正在运行的工作流并备份。',
+    startHome:
+      '运行 {0} 查看版本。0.1.1 请使用下方文件。0.2.0 请运行 {1}，然后在初始设置中选择 {2}。{3}',
     firstRunGuide: '运行第一个工作流',
     downloadRun: '下载 {0}，在文件所在的目录中运行以下命令',
     lookFor: '请在最后一条 JSON 事件中查找问候语 {0} 和计数值 {1}。',

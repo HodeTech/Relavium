@@ -217,6 +217,20 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
     check(document.documentElement.lang === (code === 'zh' ? 'zh-Hans' : code), 'wrong language');
     check(document.documentElement.dir === (code === 'ar' ? 'rtl' : 'ltr'), 'wrong direction');
     check(localStorage.getItem('relavium.site.language') === code, 'selection not saved');
+    const upgrade = new URL(find('[data-i18n="beforeUpgrade"]').href);
+    check(
+      upgrade.pathname === '/docs' &&
+        upgrade.hash === '#installation' &&
+        upgrade.searchParams.get('lang') === code,
+      code + ' upgrade guidance missing',
+    );
+    const firstRun = find('[data-i18n="startHome"]').textContent;
+    check(
+      ['relavium --version', '0.1.1', '0.2.0', 'Try a sample workflow'].every((part) =>
+        firstRun.includes(part),
+      ),
+      code + ' first run does not distinguish the two CLIs',
+    );
     const docs = new URL(find('nav [data-i18n="docs"]').href);
     check(
       docs.pathname === '/docs' && docs.searchParams.get('lang') === code,
