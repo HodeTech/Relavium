@@ -235,7 +235,7 @@ export class DiagnosticController {
     this.#poll.unref();
     this.#schedule(s);
     this.#notify();
-    void this.#check(s);
+    return this.#check(s);
   }
   #deactivate(s: Running, issue?: Issue) {
     if (this.#session !== s) return;
@@ -588,7 +588,9 @@ export class DiagnosticController {
   }
   async join(candidate: string) {
     const result = await this.#send({ kind: 'join', candidate });
-    if (result.kind === 'active') this.#activate(result.active);
+    // Synchronous command loading can keep an otherwise ready IPC reply
+    // behind its timeout. Finish the bounded first poll before dispatch.
+    if (result.kind === 'active') await this.#activate(result.active);
     else {
       if (result.kind === 'failed' && result.reason !== 'expired' && result.reason !== 'withdrawn')
         this.#last.paused = result.reason;
@@ -623,7 +625,7 @@ export class DiagnosticController {
           previous?.generation === current.active.generation &&
           (switching || this.#session === current)))
     )
-      this.#activate(answer.state.active);
+      void this.#activate(answer.state.active);
   }
   #switchFailed(current: Running, answer: Answer) {
     // A sealed recording cannot be reopened. Only a fresh view of the
@@ -646,7 +648,7 @@ export class DiagnosticController {
       const resume = this.#resumeGeneration;
       this.#resumeGeneration = undefined;
       if (!participant && result.state.active && resume === result.state.active.generation) {
-        this.#activate(result.state.active);
+        void this.#activate(result.state.active);
         // The old recording was already sealed. Coverage between the
         // failed edit and this fresh authority check was not continuous.
         if (this.#session) this.#session.queue.lost.interrupted = true;

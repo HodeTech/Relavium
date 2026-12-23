@@ -300,3 +300,25 @@ checks address findings reproduced in those rounds.
   argument witness supplies its own executable fixture. New documentation
   collections require an index and the ADR checker accepts every lifecycle
   state in the documentation standard.
+
+### Concurrent diagnostic recording on macOS
+
+The [compiled check](../../../../tools/cli-bootstrap/diagnostics.mjs) on
+[the first follow-up run](https://github.com/HodeTech/Relavium/actions/runs/51310416713/job/158513381849)
+found the serial log and none of the four concurrent logs. All five
+commands produced the expected output. The runner did not report the
+internal writer timings.
+
+On macOS arm64 with Node 24.24.0 the same check passed in 12 isolated
+trials. Running three copies of the recording scenario in parallel at
+background priority reproduced the missing logs in all three. Local
+timings showed successful joins followed by initial polls whose replies
+the parent did not process before the timeout during command loading.
+
+The [controller](../../../../apps/cli/src/diagnostics/controller.ts) now
+awaits that first bounded check before dispatch. Settings still starts
+its check immediately. The [regression tests](../../../../apps/cli/src/diagnostics/controller.test.ts)
+hold the reply across command admission and cover Settings activation.
+All six trials in two subsequent batches at the same priority retained
+the serial and four concurrent logs. The timeout, withdrawal checks,
+shutdown budget and required number of recordings are unchanged.
