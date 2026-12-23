@@ -31,7 +31,7 @@ export function permitsMcpNetworkBearer(
 
 /** The LLM tool-name charset (Anthropic/OpenAI) — the namespaced id must match this exactly. */
 const LLM_TOOL_NAME = /^[a-zA-Z0-9_-]+$/;
-const MAX_TOOL_NAME_LENGTH = 128;
+export const MAX_MCP_TOOL_ID_LENGTH = 128;
 
 /**
  * The LLM-visible namespaced id `mcp_{server}_{tool}` — the tool name's non-charset bytes are mapped to `_`
@@ -39,9 +39,9 @@ const MAX_TOOL_NAME_LENGTH = 128;
  * valid LLM tool id (e.g. an unsafe `serverId`, or an over-length id) so the caller drops the tool.
  */
 export function namespacedMcpToolId(serverId: string, toolName: string): string | undefined {
-  if (toolName.length > MAX_TOOL_NAME_LENGTH) return undefined;
+  if (toolName.length > MAX_MCP_TOOL_ID_LENGTH) return undefined;
   const id = `mcp_${serverId}_${toolName.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-  if (id.length > MAX_TOOL_NAME_LENGTH || !LLM_TOOL_NAME.test(id)) {
+  if (id.length > MAX_MCP_TOOL_ID_LENGTH || !LLM_TOOL_NAME.test(id)) {
     return undefined;
   }
   return id;
