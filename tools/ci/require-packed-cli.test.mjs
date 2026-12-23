@@ -600,7 +600,7 @@ function checkPublication(workflow) {
   for (const [id, other] of Object.entries(workflow.jobs)) {
     if (id !== 'publish') assert.equal(other.permissions?.['id-token'], undefined);
   }
-  assert.doesNotMatch(JSON.stringify(workflow), /NODE_AUTH_TOKEN|NPM_TOKEN/);
+  assert.doesNotMatch(JSON.stringify(workflow), /NODE_AUTH_TOKEN|NPM_TOKEN|NPM_ID_TOKEN/);
   return paths;
 }
 

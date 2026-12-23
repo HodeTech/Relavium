@@ -95,6 +95,7 @@ function requirePublisher(env, version) {
   requireProof(
     !env.NODE_AUTH_TOKEN &&
       !env.NPM_TOKEN &&
+      !env.NPM_ID_TOKEN &&
       env.ACTIONS_ID_TOKEN_REQUEST_TOKEN &&
       env.ACTIONS_ID_TOKEN_REQUEST_URL,
     'TRUSTED_PUBLISHER_REQUIRED',

@@ -441,6 +441,7 @@ for (const [code, values] of Object.entries({
   TRUSTED_PUBLISHER_REQUIRED: {
     NODE_AUTH_TOKEN: 'fallback',
     NPM_TOKEN: 'fallback',
+    NPM_ID_TOKEN: 'another-identity',
     ACTIONS_ID_TOKEN_REQUEST_TOKEN: undefined,
   },
   GITHUB_UNAVAILABLE: { GITHUB_TOKEN: '' },

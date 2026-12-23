@@ -1,7 +1,7 @@
 # ADR-0121. A manual dispatch is build-only. A new protected tag must pass
 # ancestry and version checks, native builds, one pack and four installations.
 # Publish rechecks the archive, GitHub evidence and package-specific review.
-# Configure npm trusted publishing and the release environment before tagging.
+# Protect the environment before tagging. Check npm trust before approving.
 # See docs/runbooks/release-a-surface.md for prerequisites and retry limits.
 name: Release CLI
 
