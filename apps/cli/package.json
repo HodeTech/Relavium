@@ -1,6 +1,6 @@
 {
   "name": "relavium",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "The local-first Relavium CLI — run multi-model AI agent sessions and git-committable workflows from your terminal.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",

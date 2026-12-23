@@ -1,6 +1,6 @@
 # CLI Command Reference (`relavium`)
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-23
 
 - **Status**: Reference (partial — surface defined, exact flags to be finalized as the CLI is built)
 - **Surface**: CLI (`relavium`)
@@ -11,8 +11,8 @@ The `relavium` CLI is the terminal surface of the platform and the fastest way t
 
 ## Install & distribution
 
-- **Package**: published to npm as `relavium`, installed globally. The artifact is an **engine-inlined ESM bundle** — the proprietary `@relavium/*` engine is bundled in; every third-party dependency (including the prebuilt native addons) installs normally ([ADR-0051](../../decisions/0051-cli-distribution-thin-bundle-private-engine.md)). A global install needs no compiler toolchain.
-- **Build**: TypeScript bundled with `tsup` to one executable ESM entry and finite lazy chunks. Wave 3 Steps 7–8, including actual same-tarball Linux/macOS/Windows and minimum Node 22 consumers, are independently accepted on `development`; Step 9 maps, release custody and later whole-wave gates remain staged in the [packaging contract](packaging.md). The published release retains its historical single bundle; see [release-a-surface.md](../../runbooks/release-a-surface.md).
+- **Install** the published `relavium` package from npm. Check `relavium --version` before following this reference. For 0.2.0, use Node.js 22 or newer. If no matching prebuilt SQLite binding exists, the install may need a native build toolchain. Read the [upgrade notes](../../../apps/cli/CHANGELOG.md) before opening an existing home.
+- **Build** the CLI as an executable ESM entry and lazy chunks with the private engine inlined. Public dependencies install separately. Version 0.1.1 used a single bundle. See [packaging](packaging.md) and the [release runbook](../../runbooks/release-a-surface.md).
 - **Stack**: `commander.js` for argument parsing, `ink` (React for terminals) for the interactive TUI, `@clack/prompts` for shell scaffolding/gate prompts; native Ink fields for Home/TTY-chat provider setup.
 - **API keys**: stored in the OS keychain via `@napi-rs/keyring` (macOS Keychain / Windows Credential Manager / Linux libsecret) — never plaintext, and never the archived `keytar` (see [ADR-0019](../../decisions/0019-cli-node-keychain-library.md) and [add-a-provider-key.md](../../runbooks/add-a-provider-key.md)).
 - **Workflow discovery**: reads workflows from the `.relavium/` directory in the project root, or from an explicit path argument.

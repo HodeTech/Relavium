@@ -1,4 +1,5 @@
-/** ADR-0125 early build admission. Publication still requires the unchanged release-custody guard. */
+/** ADR-0125 early build admission. Publication requires independent ADR-0121 proof. */
+import { isReleaseRef } from './release-policy.mjs';
 import { isMainModule } from '../ci/tool-entry.mjs';
 import { readFileSync } from 'node:fs';
 export function requireNativeReleasePolicy(text, { eventName, ref }) {
@@ -9,7 +10,7 @@ export function requireNativeReleasePolicy(text, { eventName, ref }) {
   )
     throw new Error('NATIVE_FS_RELEASE_EVENT');
   if (eventName === 'push') {
-    if (!ref.startsWith('refs/tags/v')) throw new Error('NATIVE_FS_RELEASE_EVENT');
+    if (!isReleaseRef(ref)) throw new Error('NATIVE_FS_RELEASE_EVENT');
     const statuses = [...text.matchAll(/^- \*\*Status\*\*: ([A-Za-z]+)$/gmu)];
     if (statuses.length !== 1 || statuses[0][1] !== 'Accepted')
       throw new Error('NATIVE_FS_RELEASE_POLICY_NOT_ACCEPTED');

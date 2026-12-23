@@ -314,12 +314,12 @@ function checkRelease(value) {
   const guard = publish.steps.findIndex(
     (step) => step.run === 'node tools/cli-package/release-guard.mjs ./artifact',
   );
-  const mutation = publish.steps.findIndex((step) => step.run?.startsWith('npm publish '));
+  const mutation = publish.steps.findIndex((step) => /^npm publish /mu.test(step.run ?? ''));
   assert.ok(guard >= 0 && mutation > guard);
   assert.equal(publish.steps[guard].if, undefined);
 }
 
-test('release native builds follow early existing source/tag admission and policy guard, with pack rechecks and unchanged publication guard', () => {
+test('release native builds follow early existing source/tag admission and policy guard, with pack rechecks and independent publication guard', () => {
   checkRelease(parse(read('.github/workflows/release.yml')));
 });
 
@@ -383,6 +383,19 @@ test('early native release policy rejects every pushed tag until ADR-0121 is acc
   assert.doesNotThrow(() =>
     requireNativeReleasePolicy(accepted, { eventName: 'push', ref: 'refs/tags/v0.2.0' }),
   );
+  for (const tag of [
+    'v1.0.0',
+    'v0.2.0-beta',
+    'v0.2.0+ci',
+    'v0.02.0',
+    'v0.2.00',
+    'v0.2',
+    'v0.2.1/other',
+  ]) {
+    assert.throws(() =>
+      requireNativeReleasePolicy(accepted, { eventName: 'push', ref: 'refs/tags/' + tag }),
+    );
+  }
   for (const ref of ['refs/heads/development', 'refs/tags/v0.2.0'])
     assert.doesNotThrow(() =>
       requireNativeReleasePolicy(proposed, { eventName: 'workflow_dispatch', ref }),

@@ -80,14 +80,18 @@ the site deployment and the [open installer finding](docs/roadmap/deferred-tasks
 fixes into `main` on 2026-12-17 (`24d861616`). Read the
 [merge checkpoint](docs/roadmap/deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
 before changing workflow execution, MCP discovery or URL masking.
-[MVP-12](docs/roadmap/phases/mvp-12.md) is in qualification on `development`
+[MVP-12](docs/roadmap/phases/mvp-12.md) is on `main` with qualification open
 under D106. Read the [implementation record](docs/roadmap/phases/mvp-12/implementation-log.md)
 and [integrated results](docs/roadmap/phases/mvp-12/results.md) before changing these paths.
 See the [command isolation record](docs/roadmap/phases/command-isolation.md)
 for the implementation on `development` and outstanding platform checks.
-Web production checks continue in parallel. MVP-10 follows acceptance.
+[MVP-10](docs/roadmap/phases/mvp-10.md) release preparation follows
+[PR #111](https://github.com/HodeTech/Relavium/pull/111). Web production checks remain open.
 
-The interim release guard blocks npm publication until the pre-1.0 release ADR (D59) is Accepted. The acceptance bar is tiered (D64), with security-touching increments keeping a full review round and
+[ADR-0121](docs/decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
+governs pre-1.0 publication. Production qualification, dedicated security
+review and protected release approval remain mandatory.
+The acceptance bar is tiered (D64), with security-touching increments keeping a full review round and
 a separate security sitting. CLAUDE.md carries the full summary.
 
 See [docs/roadmap/current.md](docs/roadmap/current.md) for live status.

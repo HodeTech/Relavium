@@ -102,7 +102,10 @@ const pageText = {
     status: 'CLI kullanıma hazır · Masaüstü uygulaması planlanıyor',
     install: 'Relavium’u kurun',
     copyRun: 'Örneği çalıştırma komutunu kopyala',
-    startHome: 'Geliştirme sürümünde {0} yazıp Home’da {1} seçin. {2}',
+    beforeUpgrade:
+      '0.1.x sürümünden mi geçiyorsunuz? Önce çalışan iş akışlarını bitirin ve yedek alın.',
+    startHome:
+      '{0} ile sürümü kontrol edin. 0.1.1 için aşağıdaki dosyayı kullanın. 0.2.0 için {1} yazın. Kurulum açılırsa {2} ile devam edin. Doğrudan Home açılırsa {3} yazın. Geçerli iş akışı yoksa {4} tuşuna basın. Varsa aşağıdaki dosyayı yeni bir terminalde çalıştırın. {5}',
     firstRunGuide: 'İlk iş akışınızı çalıştırın',
     downloadRun: '{0} dosyasını indirin ve komutu aynı klasörde çalıştırın',
     lookFor: 'Son JSON olayında {0} mesajını ve sayaç değeri olarak {1} görmelisiniz.',
@@ -197,8 +200,10 @@ const pageText = {
     status: 'CLI verfügbar · Desktop-App geplant',
     install: 'Relavium installieren',
     copyRun: 'Beispielbefehl kopieren',
+    beforeUpgrade:
+      'Upgrade von 0.1.x? Beenden Sie laufende Workflows und erstellen Sie zuerst eine Sicherung.',
     startHome:
-      'In der Entwicklungsversion geben Sie {0} ein und wählen auf dem Startbildschirm {1}. {2}',
+      'Prüfen Sie die Version mit {0}. Verwenden Sie für 0.1.1 die Datei unten. Geben Sie für 0.2.0 {1} ein. Wenn sich die Einrichtung öffnet, wählen Sie {2}. Sehen Sie bereits Home? Öffnen Sie {3}. Wenn es keine gültigen Workflows gibt, drücken Sie {4}. Andernfalls führen Sie die Datei unten in einem neuen Terminal aus. {5}',
     firstRunGuide: 'Ersten Workflow ausführen',
     downloadRun: 'Laden Sie {0} herunter und führen Sie den Befehl im selben Ordner aus',
     lookFor: 'Das letzte JSON-Ereignis sollte die Begrüßung {0} und den Zählerstand {1} enthalten.',
@@ -291,8 +296,10 @@ const pageText = {
     status: 'CLI disponible · Application de bureau prévue',
     install: 'Installer Relavium',
     copyRun: 'Copier la commande d’exécution de l’exemple',
+    beforeUpgrade:
+      'Vous utilisez la version 0.1.x ? Terminez les workflows en cours et faites une sauvegarde avant la mise à jour.',
     startHome:
-      'Dans la version de développement, saisissez {0} et choisissez {1} sur l’écran d’accueil. {2}',
+      'Vérifiez la version avec {0}. Pour 0.1.1, utilisez le fichier ci-dessous. Pour 0.2.0, lancez {1}. Si la configuration s’ouvre, choisissez {2}. Vous êtes déjà sur Home ? Ouvrez {3}. Si aucun workflow n’est valide, appuyez sur {4}. Sinon, exécutez le fichier ci-dessous dans un nouveau terminal. {5}',
     firstRunGuide: 'Lancer votre premier workflow',
     downloadRun: 'Téléchargez {0} et lancez la commande dans le même dossier',
     lookFor: 'Le dernier événement JSON doit contenir le message {0} et un compteur égal à {1}.',
@@ -385,7 +392,10 @@ const pageText = {
     status: 'واجهة سطر الأوامر متاحة · تطبيق الحاسوب مخطط له',
     install: 'ثبّت Relavium',
     copyRun: 'انسخ أمر تشغيل المثال',
-    startHome: 'في إصدار التطوير، اكتب {0} ثم اختر {1} من الشاشة الرئيسية. {2}',
+    beforeUpgrade:
+      'هل تحدّث من الإصدار 0.1.x؟ أنهِ مهام سير العمل الجارية واحفظ نسخة احتياطية أولًا.',
+    startHome:
+      'تحقق من الإصدار باستخدام {0}. للإصدار 0.1.1 استخدم الملف أدناه. للإصدار 0.2.0 شغّل {1}. إذا ظهرت شاشة الإعداد، فاختر {2}. إذا كنت في شاشة Home، فافتح {3}. إذا لم تجد أي سير عمل صالح، فاضغط على {4}. وإلا فشغّل الملف أدناه في نافذة طرفية جديدة. {5}',
     firstRunGuide: 'شغّل سير العمل الأول',
     downloadRun: 'نزّل ملف {0} ونفّذ الأمر من المجلد نفسه',
     lookFor: 'ابحث في آخر حدث بصيغة JSON عن الرسالة {0} والقيمة {1} للعدّاد.',
@@ -476,7 +486,9 @@ const pageText = {
     status: 'CLI 现已可用 · 桌面应用已在计划中',
     install: '安装 Relavium',
     copyRun: '复制示例运行命令',
-    startHome: '在开发版本中，运行 {0}，然后在主界面选择 {1}。{2}',
+    beforeUpgrade: '从 0.1.x 升级？请先结束正在运行的工作流并备份。',
+    startHome:
+      '运行 {0} 查看版本。0.1.1 请使用下方文件。0.2.0 请运行 {1}。如果出现设置界面，请选择 {2}。如果已在 Home 界面，请打开 {3}。没有有效的工作流时，按 {4} 键。已有有效的工作流时，请在新终端中运行下方文件。{5}',
     firstRunGuide: '运行第一个工作流',
     downloadRun: '下载 {0}，在文件所在的目录中运行以下命令',
     lookFor: '请在最后一条 JSON 事件中查找问候语 {0} 和计数值 {1}。',

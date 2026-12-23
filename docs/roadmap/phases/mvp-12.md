@@ -1,6 +1,6 @@
 # MVP-12 — A readable CLI that keeps work in view
 
-> In qualification on `development` · [Review handoff](mvp-12/review-handoff.md) · [Integrated results](mvp-12/results.md) · [Implementation record](mvp-12/implementation-log.md) · [General review corrections](mvp-12/general-review-corrections.md) · Reviewed 2026-12-16 · Scope extended 2026-12-17 · Phase 2.6 · M3.5 · [Live order](../current.md#next-work--the-cli-mvp) · [Unit guide](mvp-12/README.md) · [Evidence and acceptance](mvp-12/verification.md)
+> Merged through PR #110 and PR #111 with [qualification open](mvp-10.md#release-evidence) on 2026-12-23 · [Review handoff](mvp-12/review-handoff.md) · [Integrated results](mvp-12/results.md) · [Implementation record](mvp-12/implementation-log.md) · [General review corrections](mvp-12/general-review-corrections.md) · Reviewed 2026-12-16 · Scope extended 2026-12-17 · Phase 2.6 · M3.5 · [Live order](../current.md#next-work--the-cli-mvp) · [Unit guide](mvp-12/README.md) · [Evidence and acceptance](mvp-12/verification.md)
 
 A developer asks nine workers to review a change. The chat shows **one launch line**. One worker has a question. The developer opens Activity, follows the branch to that worker, reads the assignment and checks which model actually ran. After the answers arrive, a report cannot be written. The developer can tell what was saved, what the next message can use and how to finish without repeating earlier work.
 

@@ -28,8 +28,8 @@ fresh owner-only candidate tree (owner-only where POSIX modes are observable; on
 inherits the temporary directory's ACL, which is not verified), refusing if the original checkout's commit, status or set of
 files Git is told not to check changes during the copy (such a skip-worktree or assume-unchanged
 file makes the source `dirty`), and installs the locked closure there offline, frozen and
-without lifecycle scripts from the existing store. In that tree it emits the five
-inlined dependency packages in order with the installed compiler, upstream maps and no
+without lifecycle scripts from the existing store. In that tree it emits the inlined
+dependencies in [compiler order](finalize.mjs) with the installed compiler, upstream maps and no
 build cache. Prepack (`prepack.mjs`) performs the sole final CLI build in candidate
 mode and runs the finalizer (`finalize.mjs`), which validates every consumed upstream map and every
 final map, removes only the exact map-link trailers and stages maps, metafile and its hash
@@ -96,20 +96,14 @@ with nothing calling it yet, the release binding receipt v1 with its validator a
 receipt once after re-reading the ciphertext (`release-custody.mjs`), and the production recipient loader
 (`release-recipient.mjs`), which refuses in Wave 3 because no recipient is committed. No private map,
 metafile, manifest or per-source inventory enters the public artifact. The release workflow's
-`release-guard.mjs` refuses every artifact until verified release custody exists: it
-sets its exit code to 1 before it evaluates its rule (`release-guard-core.mjs`), so a rule
-that returns, throws or cannot load still refuses, and no way of invoking it can skip the
-refusal.
-
-Package tests exercise the ordinary development profiles under
-[ADR-0224](../../docs/decisions/0224-review-built-in-web-requests-at-use.md).
-The [guard tests](release-guard.test.mjs) pin the development inventory.
-Even a successful custody check still leaves publication blocked with
-`NETWORK_PROFILES_UNQUALIFIED`. Before removing that refusal, verify
-[production qualification](../../docs/roadmap/phases/mvp-7/qualification.md#exit-checklist)
-for the exact profiles in the release artifact or exclude unqualified
-profiles from the release build. A matching development pin confers no
-production authority.
+[pre-1.0 guard](release-guard.mjs) starts with exit code 1 and admits
+only the original tag artifact after the four installed checks.
+[Admission](../../docs/reference/cli/packaging.md#pre-10-admission) binds
+the verified bytes to the main CI run and to a named maintainer's
+production review. The [guard tests](release-guard.test.mjs) pin the
+development Web inventory. The development pin cannot qualify a release.
+Follow the [release runbook](../../docs/runbooks/release-a-surface.md#release-steps)
+for the required evidence, retries and npm trusted publishing.
 
 The consumer verifies the chosen bytes before installation, installs a copy outside
 the workspace, and compares every installed public file with the archive receipt.

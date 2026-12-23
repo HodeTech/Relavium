@@ -2019,7 +2019,13 @@ html:not(.copy-ready) .command {
 .quickstart .home-start {
   margin-block: 18px;
 }
-.quickstart .home-start a {
+.hero .home-start {
+  margin-top: 12px;
+  max-width: 48ch;
+  font-size: 0.9rem;
+  color: var(--green);
+}
+.home-start a {
   display: block;
   font-weight: 620;
   text-decoration: underline;

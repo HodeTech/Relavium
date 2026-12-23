@@ -1,135 +1,112 @@
-# Start a Chat Session (CLI)
+# Start a chat session
 
-> These steps use the [development build](../../runbooks/local-dev-setup.md#3-run-a-surface).
-> The published CLI 0.1.1 lacks `/models` and `--allow-fs-root`. See step 6 for its resume commands.
-
-This is the **fastest** way into Relavium: open a conversation with an agent, watch it use
-tools on your machine, and get useful work done — **no YAML up front**. It is the
-agent-first entry point of the product arc: *start as an agent, ship the workflow, own
-every run.* Later you can export the conversation to a committed workflow, but here you
-just talk.
-
-`relavium chat` sits beside `relavium run` on the **same** `@relavium/core` engine: `run`
-drives a workflow DAG, `chat` drives an [agent session](../../reference/contracts/agent-session-spec.md).
-This walkthrough teaches the chat REPL by using it end-to-end. For the exact command
-surface, flags, and exit codes, see the canonical
-[chat-session reference](../../reference/cli/chat-session.md) — this tutorial links to it
-rather than restating it.
-
-## What you will accomplish
-
-- Launch an interactive agent session with `relavium chat`.
-- Pick the agent the session runs as.
-- Hold a multi-turn conversation, with each turn persisted automatically.
-- Watch the agent call a built-in tool and see the result stream back.
-- Understand the filesystem scope the agent is confined to.
-- End the session cleanly — and know it is resumable.
+Use a short text file to check that an agent read the right source,
+review a proposed edit, then leave and resume the conversation.
+You can start with the built-in agent and no workflow YAML.
 
 ## Prerequisites
 
-- Build the CLI from this checkout. The examples use `relavium` for
-  `node apps/cli/dist/index.js` from the repository root.
-- At least one LLM provider key in the OS keychain — see
-  [add-a-provider-key.md](../../runbooks/add-a-provider-key.md). The key is read from the
-  keychain exactly as for `relavium run`; it never appears in a session row, a message, or
-  an event payload.
-- *(optional)* An `.agent.yaml` if you want to bind a specific agent. With none, the
-  chat-mode default agent/model from project config applies — the `[chat]` defaults live in
-  [config-spec.md](../../reference/contracts/config-spec.md).
+- Run `relavium --version` in your shell. This walkthrough uses **0.2.0**
+  and **Node.js 22 or newer**. If you see **0.1.1**, see the
+  [upgrade steps](../../../apps/cli/CHANGELOG.md#before-upgrading-from-01x)
+  before opening a [source build](../../usermanuals/en/getting-started/source.md).
+  The older version has standalone `relavium chat` and uses `chat-list`
+  and `chat-resume` to return to a conversation.
+- Use a new practice folder outside an existing project. Save the following
+  two lines there as `changes.txt`. Keep private material out of the folder.
+  The provider receives your messages and may receive file contents and
+  project context. Requests can cost money.
 
-You do **not** need a `.relavium.yaml` workflow to start a chat — that is the point.
+```text
+We added CSV export.
+Column filters survive a refresh.
+```
 
-## Steps
+## Open Home and choose a model
 
-1. **Launch the session.** With a TTY attached, `relavium chat` opens an `ink`-rendered
-   interactive REPL. The session is **auto-persisted and resumable** from the moment it
-   starts — there is no separate save step:
+From your practice folder, run the following in an interactive terminal
+at least 80 columns wide and 24 rows high.
 
-   ```bash
-   relavium chat
-   ```
+```bash
+relavium
+```
 
-2. **Pick an agent.** A session binds **one agent for its whole lifetime** (there is no
-   mid-session *agent* switching). The **model** can be changed mid-chat with `/models` — a
-   host-side **reseat** (see
-   [chat-session.md](../../reference/cli/chat-session.md#model-reseat-models)). Name the agent
-   at launch — a path or a `.relavium/` id:
+For screen readers or terminal scrollback, use
+[`relavium --no-alt-screen`](../../reference/cli/accessibility.md).
+In first-time setup, **Try a sample workflow** lets you
+[check the engine without a key](../../usermanuals/en/getting-started/first-run.md).
 
-   ```bash
-   relavium chat --agent ./agents/coder.agent.yaml
-   relavium chat --agent code-reviewer            # resolved inside .relavium/
-   ```
+To chat, [connect a provider](../../runbooks/add-a-provider.md) during
+setup or open `/providers` on Home. Check the destination and account
+before entering a key in the masked field. Choose a model that supports
+tools in `/models`. Confirm the folder and model before you send a message.
 
-   The model and its fallback chain come from that agent — the same fallback chain a
-   workflow `agent` node uses.
+## Read a file and verify the evidence
 
-3. **Have a multi-turn conversation.** Type a message; the assistant turn streams back
-   (tokens live), then the prompt returns for your next turn. Each prompt is one user
-   turn, appended **append-only** and persisted before the next turn begins:
+1. On Home check that the starting mode is **Ask** or **Plan**. To
+   block edits and commands for new chats, choose **Plan** in `/mode`.
+   This changes your startup preference after confirmation. Type the
+   following on Home and press Enter.
 
-   ```text
-   › what does this repo's build script do?
-   › now add a --watch flag and explain the change
-   ```
+   > Read changes.txt with the file tool. Draft one sentence for the release
+   > notes. Use only the two facts in that file. Do not search the web.
 
-4. **Watch the agent use a tool.** When the agent needs to act on your machine — read a
-   file, run a command you approve — it issues a tool call and the result streams back
-   inline. Chat uses the **same** built-in `ToolRegistry` as a workflow agent (the same
-   tools, the same result shapes), catalogued in
-   [built-in-tools.md](../../reference/shared-core/built-in-tools.md):
+2. Look for a completed `read_file` call for `changes.txt`. Open `/details`
+   to inspect the call, then press Esc to return. If there is no successful
+   read, check the filename, working folder and model's tool support before
+   trusting the answer.
+3. Follow up with **Does the file say that exports are faster?** The
+   two lines say nothing about speed. Check the answer against the file.
 
-   ```text
-   › summarize ./README.md
-   read_file ✓ completed → ./README.md
-   The README describes …
-   ```
+## Review a change
 
-5. **Check the filesystem scope.** The default `sandboxed` scope keeps the
-   chat in the workspace. To include another directory, set `fs_scope = "project"`
-   under `[chat]` and grant the directory at launch with `--allow-fs-root`.
-   In chat, `full` is limited to the same [project scope](../../reference/shared-core/built-in-tools.md#filesystem-permission-tiers).
-   The project or workspace can select a subset of those grants with
-   [`extra_roots`](../../reference/contracts/config-spec.md#chat-filesystem-root-selectors).
-   A selector cannot grant access by itself. An empty list selects none.
+In chat, choose **Ask** in `/mode` with Enter. This affects the current
+chat only. Check `/permissions` for any active grants. Send this request.
 
-   Command approval depends on the mode and the operation. In interactive
-   chat a command outside the allowlist can prompt you. Auto can handle
-   eligible requests under its own policy. Inspect `/permissions` before
-   continuing. See [command approval](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md)
-   and [command isolation](../../decisions/0266-separate-command-isolation-from-approval.md).
+> Edit changes.txt. Replace “We added CSV export.” with “You can export
+> to CSV.” Keep the second line exactly as it is. Use the file editor.
 
-6. **End the session.** Type `/exit` to close the REPL cleanly. The process exits with the
-   distinct **chat-session-ended** code `4`, so a wrapper script can tell "the user quit
-   the chat" apart from a successful workflow run (`0`) or a hard failure (`1`):
+Read the proposed path and diff. Use `v` when offered to inspect a long
+change and Esc to step back. Deny an unexpected request with `Ctrl+N`.
+If the change is correct and you want to apply it, wait for the approval
+card to unlock and press `Ctrl+Y`. Check both lines on disk afterward.
+Use `/cost` to see recorded usage and estimated charges.
 
-   ```text
-   › /exit
-   ```
+The default file tools work within the workspace. To include another
+directory, use the `project` file scope and grant an absolute path at
+launch with `--allow-fs-root`. Project configuration can
+[narrow the grant](../../reference/contracts/config-spec.md#chat-filesystem-root-selectors).
+A command can have wider access than a file tool. Review its destination
+and [isolation status](../../reference/cli/command-permissions.md) separately.
 
-   On version 0.1.1, run `relavium chat-list`, copy your saved session
-   ID and use `relavium chat-resume <sessionId>`. In a development
-   build, use `relavium chat list` and `relavium chat resume <sessionId>`.
-   See the [chat-session reference](../../reference/cli/chat-session.md).
+## Return to your conversation
 
-## What just happened
+1. At an idle chat prompt, enter `/exit` to return to Home.
+2. Open `/resume`. Select the conversation from this folder and press
+   Enter. Check the restored messages and connection.
+3. If you want to keep a workflow draft, use
+   [`/export`](../../reference/cli/chat-session.md#export-to-workflow)
+   in chat. The export can include your conversation. Check the destination
+   first and review the file before committing or sharing it.
+4. Use `/exit` in chat and then on Home to return to the shell.
 
-`relavium chat` opened an [agent session](../../reference/contracts/agent-session-spec.md)
-on the [same engine](../../architecture/shared-core-engine.md) that runs workflows.
-The agent used the tools allowed for this session. Each turn kept the
-workspace and approval rules in force.
+Relavium keeps retained conversation history in a local, unencrypted
+[database](../../decisions/0050-cli-history-db-at-rest-posture.md).
+Leaving chat keeps the saved history.
 
-Relavium saves retained conversation history locally in `history.db`.
-The database is [unencrypted at rest](../../decisions/0050-cli-history-db-at-rest-posture.md).
-Keep sensitive text out of prompts and review any export before sharing it.
-Provider keys stored through Relavium stay in the OS keychain.
+## Use standalone chat from the shell
 
-## Next steps
+Run `relavium chat` to start a standalone conversation. To pick your own
+agent at launch, pass its file path or project ID with `--agent`.
+In standalone chat, `/exit` returns to the shell with exit code `4`.
 
-- Turn this conversation into a committed, reviewable workflow scaffold — export it to a
-  `.relavium.yaml` (linear agent-node chain + transcript metadata), reviewed before commit
-  (see [ADR-0026](../../decisions/0026-session-export-to-workflow.md) and the
-  [chat-session reference](../../reference/cli/chat-session.md#export-to-workflow)).
-- See the full chat command surface and flags:
-  [chat-session reference](../../reference/cli/chat-session.md).
-- Preview the planned desktop experience in [Build your first workflow (desktop)](../desktop/build-your-first-workflow.md).
-- Run a committed workflow headless in CI: [Run a workflow in CI (CLI)](run-a-workflow-in-ci.md).
+Use `relavium chat resume` to open the interactive picker. To select
+a specific chat, replace `SESSION_ID` with its full ID from the list.
+
+```bash
+relavium chat list
+relavium chat resume SESSION_ID
+```
+
+See the [chat reference](../../reference/cli/chat-session.md) for more
+options, or [run a saved workflow in CI](run-a-workflow-in-ci.md).

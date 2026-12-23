@@ -2,6 +2,10 @@
 
 Use [Node.js](https://nodejs.org/) 22 or newer with npm. Install from a terminal under your usual user account. Shell examples use Bash or Zsh unless stated otherwise.
 
+**Upgrading from 0.1.x?** Finish or cancel all runs and close the old CLI on this account first. Back up the closed `~/.relavium` directory privately. Opening Home in 0.2.0 can mark a still-running older workflow as crashed. History upgrades on first database access. Keep the original backup if you need to go back.
+
+Check `relavium --version`. This guide describes 0.2.0. If you see 0.1.1, use [a source build](source.md) to try Home before the release. Both installation methods below use the [published npm package](https://www.npmjs.com/package/relavium).
+
 ## Install with npm
 
 ```bash
@@ -11,8 +15,6 @@ npm install -g relavium
 relavium --version
 relavium --help
 ```
-
-Both installation methods use the [published npm package](https://www.npmjs.com/package/relavium). This guide follows development. Until the next release, some commands are available only in a [source build](source.md). Look for `models` and `mcp` in help to check which interface you have.
 
 ## Install with Bash
 
@@ -32,7 +34,7 @@ cd relavium-lab
 relavium
 ```
 
-Use a new folder outside an existing project. The development CLI opens [Home](home.md) in an interactive terminal. Exit with `/exit` before typing a shell command. The [sample](first-run.md) checks the engine. Run a saved example to check history too.
+Use a new folder outside an existing project. Version 0.2.0 opens [Home](home.md) in an interactive terminal. Exit with `/exit` before typing a shell command. The [sample](first-run.md) checks the engine. Run a saved example to check history too.
 
 ## Update or uninstall
 

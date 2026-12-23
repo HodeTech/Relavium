@@ -249,8 +249,8 @@ No intermediate local result closes Step 9 or certifies a release.
    Actions build caches and later broad capture; force alone is insufficient.
    In the owned fresh checkout, clean dependency dist/incremental files, then run
    installed tsc with `--sourceMap true --inlineSources false --incremental false`
-   against each existing tsconfig.build.json in order shared → llm → core → db →
-   mcp. For example `pnpm --dir packages/shared exec tsc -p tsconfig.build.json
+   against each existing tsconfig.build.json in [compiler order](../../../tools/cli-package/finalize.mjs)
+   shared → llm → core → authoring → db → mcp. For example `pnpm --dir packages/shared exec tsc -p tsconfig.build.json
    --sourceMap true --inlineSources false --incremental false`, then the remaining
    packages in that order. This bypasses Turbo cache entirely; do not alter ordinary
    map-free scripts/config defaults or install a different compiler/bundler.
@@ -423,26 +423,48 @@ which is not verified, as the graph checks above claim no unobservable POSIX mod
 private map manifest and actual packed CLI and engine symbolication are Step 9a.2a (below);
 `check:map-controls` and the `package_test` receipt flip are Step 9a.2b;
 recipient custody, the release state controller and the workflow graph are Steps 9b–9d.
-Until those and Wave 4b's production recipient exist, the release workflow's publish job
-refuses every artifact (the [Interim release guard ruling](../../roadmap/phases/phase-2.5.5-hardening-and-remediation.md#wave-3-steps-919-preflight-review-and-maintainer-rulings--2026-10-19) of 2026-10-19).
 
-> Amended 2026-11-04: decision D59 (release path B, in the
-> [MVP priority reset](../../roadmap/phases/phase-2.5.5-hardening-and-remediation.md#mvp-priority-reset--2026-11-04))
-> replaces "until those exist" with a pre-1.0 release ADR that publishes the smoke-verified package-test
-> tarball, with a sunset at 1.0 or when Steps 9c/9d land. That ADR must explicitly override
-> [ADR-0111](../../decisions/0111-cli-meta-operations-use-a-lazy-packaged-runtime.md)'s "missing custody cannot
-> downgrade to test mode". The guard stays in force until the ADR is Accepted and its guard change passes a
-> security sitting. The publish job names the `release` deployment environment. That environment does not exist
-> yet: until MVP-A23 creates it with a `v*`-tag deployment policy and a required reviewer and moves `NPM_TOKEN` into it
-> (or adopts npm trusted publishing), the token is a repository secret, GitHub creates an unprotected `release`
-> environment on the first run that names it, and only the guard, the `v*` tag ruleset and branch protection stand
-> before a publish.
+### Pre-1.0 admission
 
+[ADR-0121](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
+supersedes the interim refusal for a trusted tag's own `package_test`
+tarball. The exception ends at 1.0 or when Step 9d replaces this path,
+whichever comes first. Pre-1.0 releases have no archived maps. Rebuilding
+the tag for symbolication is best effort. The full custody contract below
+still governs the later path.
+
+The [entry point](../../../tools/cli-package/release-guard.mjs) defaults
+to failure. Only a positive result from the
+[admission check](../../../tools/cli-package/release-guard-core.mjs)
+writes a single relative tarball path to `GITHUB_OUTPUT`. The job installs
+no project dependencies and executes no artifact code. The publisher uses
+only this path with scripts disabled, OIDC and provenance. It clears
+inherited npm configuration, uses a fresh home and working directory
+with separate empty user and global settings, and rechecks SHA-256
+immediately before calling npm.
+
+| Required proof | Refusal |
+| --- | --- |
+| A new protected, unforced `refs/tags/v0.MINOR.PATCH` push in `HodeTech/Relavium` (repository ID `1258511665`), `Release CLI`, job `publish`. Numeric components are canonical decimal with up to 15 digits. Dispatch, deletion, prerelease, metadata and 1.0 or later refuse. | `TAG_PUSH_REQUIRED` |
+| The tag workflow at `.github/workflows/release.yml` and the source admitted before native builds match the event SHA. Pack separately checks its checkout, ancestry and source version. | `SOURCE_MISMATCH` |
+| Exactly one regular `package-test-receipt.json` and its named tarball. A binding receipt belongs exclusively to the custody path. | `ARTIFACT_UNREADABLE`, `RELEASE_CANDIDATE_REQUIRED`, `RELEASE_CUSTODY_UNAVAILABLE` |
+| The [shared verifier](../../../tools/cli-package/package-artifact.mjs) repeats the bounded directory, inventory and archive checks. It verifies the manifest, version, public files, no maps or JS map links, producer runtime and clean GitHub origin. The tag version, artifact name with run ID and producer attempt, and SHA-256 from the successful four-consumer aggregate must match. | `ARTIFACT_MISMATCH` |
+| Every earlier attempt before pack shows exactly one matching pack job. It was skipped without steps or stopped with a single explicitly skipped upload. A downstream retry may reuse the original bytes. | `PACK_HISTORY` |
+| The `release` environment has required reviewers and only the custom `v*` tag policy. A configured individual reviewer approved that environment for this run with the [exact qualification comment](../../runbooks/release-a-surface.md#release-steps). The record identifies reviewed Web and network MCP production evidence for the tag, commit, digest and current attempt. | `RELEASE_ENVIRONMENT`, `NETWORK_PROFILES_UNQUALIFIED` |
+| npm trusted publishing is available to the job, with no token fallback, npm ≥11.5.1 and a registry lookup that returns 404 for this version. The check cannot establish external npm settings or settle an ambiguous publish. | `TRUSTED_PUBLISHER_REQUIRED`, `NPM_VERSION`, `CHECK_REGISTRY` |
+| Exactly one completed successful `main` push run of `ci.yml` for this SHA and repository. Its check suite has exactly one latest GitHub Actions `lint · typecheck · test` job with that run URL, SHA and a completed success. | `MAIN_CI_REQUIRED`, `CI_CHECK_REQUIRED` |
+| A fresh comparison places the commit on `main` and the live tag points to the commit directly or through one matching annotation. | `MAIN_ANCESTRY`, `TAG_CHANGED` |
+
+[Remote reads](../../../tools/cli-package/release-evidence.mjs) reject
+redirects and time out after 15 seconds per request. Only the fixed GitHub
+API receives the job token. Responses over 4 MiB or unavailable evidence
+refuse with `GITHUB_UNAVAILABLE`. Invocation and internal failures return
+`USAGE` or `GUARD_FAILURE` without printing payloads. GitHub observations
+cannot lock a ref across npm publication. Protect tag and workflow changes
+independently. The reviewer must inspect the underlying evidence.
 [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
-enables the Web and network MCP profiles for development validation.
-The [publication guard](../../../tools/cli-package/README.md) independently
-refuses `NETWORK_PROFILES_UNQUALIFIED` if the custody check returns successfully.
-Changing D59 alone cannot qualify those profiles for release.
+development validation alone grants no production approval.
+
 
 ### Private manifest and symbolication implementation boundary — Step 9a.2a
 
@@ -585,8 +607,8 @@ package-test producer, adds the product map controls and only then flips the rec
   run at all; a local dirty production writes
   `package_test` too. Steps 9c and 9d must therefore never read the mode as proof. `release.yml` runs
   no map controls of its own and its pack job keeps its `pnpm` dependency cache (public registry
-  packages only) until Step 9d rebuilds that graph, and the interim guard refuses every
-  release-workflow artifact.
+  packages only) until Step 9d rebuilds that graph, and [pre-1.0 admission](#pre-10-admission)
+  requires successful CI at the exact commit.
 
 The runner keeps private maps and manifests longer than the producer does, always inside the
 producer's owner-only root; a runner killed outright can leave that root behind, the producer's
@@ -727,8 +749,7 @@ and the separation of synthetic and production scope
 ([decisions](../../roadmap/phases/phase-2.5.5-hardening-and-remediation.md#wave-3-step-9b2-preflight-decisions--2026-10-25)).
 It is release tooling with synthetic controls only, in new modules: no Step 9b.1 module changes and
 nothing outside its tests calls it. Step 9d wires it into the originating job, binds the receipt's
-origin and map-check claims to the trusted run, and replaces the interim release guard, which still
-refuses every artifact. Its review and acceptance are recorded in the
+origin and map-check claims to the trusted run, and replaces pre-1.0 admission. Its review and acceptance are recorded in the
 [Wave 3 register](../../roadmap/phases/phase-2.5.5-hardening-and-remediation.md#proposed-implementation-increments).
 
 - **The production recipient.** `release-recipient.mjs` loads it from one committed directory,
@@ -766,7 +787,7 @@ refuses every artifact. Its review and acceptance are recorded in the
   and encrypts its own copy of the container, so neither can change midway; `encryptOnce` then runs
   unchanged, on that copy and the caller's destination.
 - **The release binding receipt v1.** The public `release-binding-receipt.json` beside the ciphertext,
-  the name the interim guard already keys on:
+  the name the publish guard rejects.
 
   | Field | Content | Checked here | Trust Step 9d adds |
   | --- | --- | --- | --- |
@@ -833,7 +854,7 @@ refuses every artifact. Its review and acceptance are recorded in the
   - the receipt module's import closure, read from every `from` or `import` specifier whatever the
     spacing, holds only its own files and listed Node builtins, with no package, process module or
     `require`-like call, and every dynamic import takes exactly one string literal;
-  - the interim guard still refuses a complete, valid synthetic candidate;
+  - pre-1.0 admission refuses a complete, valid synthetic candidate;
   - until Step 9d no product path or workflow names a release module, and until Wave 4b no recipient
     directory is committed.
 
@@ -848,7 +869,7 @@ digest and size; the public file inventory and package metadata; the originating
 identity and the producer toolchain) with platform consumers. It needs no production recipient. GPG fixture
 controls remain separate and use synthetic map payloads only.
 
-A package-test artifact is never promoted to a release candidate after private
+After the [pre-1.0 exception](#pre-10-admission) ends, a package-test artifact is never promoted to a release candidate after private
 maps are discarded. A trusted-tag release makes its own fresh candidate once,
 then obeys no-rebuild/no-re-encryption retry rules. This is a distinct release
 build identity, not a replacement for an existing same-version release candidate.
@@ -867,6 +888,8 @@ fresh symbolication. Missing original map-check evidence refuses; self-declared
 receipt fields alone do not prove it.
 
 ## Archive, retry and publication
+
+The following custody graph applies after [pre-1.0 admission](#pre-10-admission) ends.
 
 Top-level workflow permissions are `{}`; each job lists its minimum capabilities.
 Release jobs require real pushed `v*` tag, package-version equality and main ancestry.

@@ -132,12 +132,13 @@ the site deployment and the [open installer finding](docs/roadmap/deferred-tasks
 fixes into `main` on 2026-12-17 (`24d861616`). Read the
 [merge checkpoint](docs/roadmap/deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
 before changing workflow execution, MCP discovery or URL masking.
-[MVP-12](docs/roadmap/phases/mvp-12.md) is in qualification on `development`
+[MVP-12](docs/roadmap/phases/mvp-12.md) is on `main` with qualification open
 under D106. Read the [implementation record](docs/roadmap/phases/mvp-12/implementation-log.md)
 and [integrated results](docs/roadmap/phases/mvp-12/results.md) before changing these paths.
 See the [command isolation record](docs/roadmap/phases/command-isolation.md)
 for the implementation on `development` and outstanding platform checks.
-Web production checks continue in parallel. MVP-10 follows acceptance.
+[MVP-10](docs/roadmap/phases/mvp-10.md) release preparation follows
+[PR #111](https://github.com/HodeTech/Relavium/pull/111). Web production checks remain open.
 On 2026-12-05 the first **2.6.N / 2.6.O delegation increment** landed: independent, read-only child
 `AgentSession`s (`invoke_agent` for a catalog agent, `delegate_task` for a structured ephemeral
 specialist), the standardized [delegation I/O contract](docs/reference/contracts/delegation-io.md),
@@ -159,8 +160,10 @@ Child approvals, write/exec/egress workers, durable lineage/recovery, strict sha
 roll-up, unconfirmed effectful generated execution and the `subworkflow` node / `schema_version` 1.1 remain owed
 in 2.6.N/O/P.
 
-Two rules shape every MVP increment. Step 9a.1's interim release guard (on `main` since PR #96) refuses any npm
-publication until the superseding pre-1.0 release ADR (D59) is Accepted. The acceptance bar is tiered (D64):
+Two rules shape every MVP increment. [ADR-0121](docs/decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
+governs pre-1.0 publication. Production qualification, dedicated security
+review and protected release approval remain mandatory.
+The acceptance bar is tiered (D64):
 an increment touching an approval or consent path, egress, keys or secrets, filesystem writes, a new terminal
 sink for untrusted content, the lease or resume paths, or release keeps a rigor pass, one NEW complete
 cumulative round with no blocker, high or medium finding, and a separate security sitting; other UX,
