@@ -23,7 +23,7 @@ import {
   scriptedModel,
   staleEntries,
 } from './lib.mjs';
-import { entryOf, replaceList } from './promote.mjs';
+import { entryOf, promotionSource, replaceList } from './promote.mjs';
 import { reportLines } from './report.mjs';
 import { promotionBlockers, rowCounts, scoreRun, zeroCountBound } from './score.mjs';
 
@@ -421,6 +421,15 @@ test('promotion needs one live list and preserves surrounding source', () => {
   assert.ok(source.startsWith(doc));
   assert.ok(source.endsWith('];\n'));
   assert.equal(replaceList(source, entry), source);
+});
+
+test('replaying a formatted promotion does not change the checked source', async () => {
+  const entry = entryOf(asReal(await run('label')));
+  const marker = 'export const REVIEWER_CHECKED: readonly ReviewerCheckedEntry[] = [];';
+  const first = await promotionSource(marker, entry);
+  assert.equal(await promotionSource(first, entry), first);
+  const second = await promotionSource(first, { ...entry, model: 'second' });
+  assert.equal(await promotionSource(second, entry), second);
 });
 
 test('consecutive promotions keep live rows and comments without rebuilding shared', () => {

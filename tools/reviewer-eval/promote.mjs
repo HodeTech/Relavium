@@ -10,6 +10,8 @@
  */
 import { isMainModule } from '../ci/tool-entry.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { format, resolveConfig } from 'prettier';
 import ts from 'typescript';
 
 import { harnessHash, loadCorpus, promptHash } from './lib.mjs';
@@ -107,6 +109,14 @@ export function replaceList(source, entry) {
   return source.slice(0, start) + '\n' + literal + ',\n' + source.slice(start);
 }
 
+// Compare the checked-in representation. Replaying the same evidence after
+// formatting should leave the file and its timestamps alone.
+export async function promotionSource(source, entry) {
+  const updated = replaceList(source, entry);
+  const filepath = fileURLToPath(TARGET);
+  return format(updated, { ...(await resolveConfig(filepath)), filepath });
+}
+
 if (isMainModule(import.meta.url)) {
   const [file, flag] = process.argv.slice(2);
   if (file === undefined) {
@@ -138,10 +148,16 @@ if (isMainModule(import.meta.url)) {
   const source = readFileSync(TARGET, 'utf8');
   let next;
   try {
-    next = replaceList(source, entry);
+    next = await promotionSource(source, entry);
   } catch (error) {
     if (error.message !== MISSING_LIST) throw error;
     console.error(MISSING_LIST);
+    process.exit(1);
+  }
+  if (readFileSync(TARGET, 'utf8') !== source) {
+    console.error(
+      'The checked list changed during promotion. No changes written. Retry with the current list.',
+    );
     process.exit(1);
   }
   if (next === source) {
@@ -149,7 +165,5 @@ if (isMainModule(import.meta.url)) {
     process.exit(0);
   }
   writeFileSync(TARGET, next);
-  console.log(
-    'written · run prettier on packages/shared/src/reviewer-checked.ts, then rebuild shared',
-  );
+  console.log('written · rebuild shared to pick up the new reviewer entry');
 }
