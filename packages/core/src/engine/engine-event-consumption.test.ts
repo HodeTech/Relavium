@@ -72,6 +72,83 @@ it.each([0, -1, NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1])(
   },
 );
 
+it('expires grace when the timer cannot arm, retaining the raw executor until it joins', async () => {
+  const host = createInMemoryHost();
+  const started = deferred<void>();
+  const work = deferred<{ kind: 'completed'; output: string }>();
+  const handle = new WorkflowEngine({
+    host: {
+      ...host,
+      setTimer: (ms, fire, kind) => {
+        if (kind === 'deadline') throw new Error('private timer');
+        return host.setTimer(ms, fire, kind);
+      },
+    },
+    executor: {
+      execute: () => {
+        started.resolve();
+        return work.promise;
+      },
+    },
+  }).start({ workflow });
+  const events = drain(handle);
+  await started.promise;
+  try {
+    handle.cancel();
+    expect((await events).at(-1)?.type).toBe('run:cancelled');
+    expect(await host.runLeases.read(handle.runId)).toBeDefined();
+  } finally {
+    work.resolve({ kind: 'completed', output: 'late' });
+  }
+  expect((await handle.depart()).kind).toBe('closed');
+  expect(await host.runLeases.read(handle.runId)).toBeUndefined();
+  expect(host.armedCount()).toBe(0);
+});
+
+it.each(['listener', 'controller', 'cancel'] as const)(
+  'retires the run when abort fails at the %s boundary',
+  async (fault) => {
+    const host = createInMemoryHost();
+    const notified = vi.fn();
+    const started = deferred<void>();
+    const engine = new WorkflowEngine({
+      host: {
+        ...host,
+        newAbortController: () => {
+          const controller = host.newAbortController();
+          if (fault !== 'controller') return controller;
+          return {
+            signal: controller.signal,
+            abort: () => {
+              throw new Error('private controller');
+            },
+          };
+        },
+      },
+      executor: {
+        execute: (ctx) => {
+          ctx.signal.addEventListener('abort', () => {
+            throw new Error('private listener');
+          });
+          ctx.signal.addEventListener('abort', notified);
+          started.resolve();
+          return Promise.resolve({ kind: 'completed', output: 'ok' });
+        },
+      },
+    });
+    const handle = engine.start({ workflow });
+    await started.promise;
+    if (fault === 'cancel') engine.cancel(handle.runId);
+    const events = await drain(handle);
+    expect(events.at(-1)?.type).toBe(fault === 'cancel' ? 'run:cancelled' : 'run:failed');
+    expect(JSON.stringify(events)).not.toContain('private');
+    if (fault !== 'controller') expect(notified).toHaveBeenCalledOnce();
+    expect((await handle.depart()).kind).toBe('closed');
+    expect(await host.runLeases.read(handle.runId)).toBeUndefined();
+    expect(host.armedCount()).toBe(0);
+  },
+);
+
 it.each(['work', 'liveness', 'startup'] as const)(
   'joins the run and releases the lease when %s disarm throws',
   async (fault) => {

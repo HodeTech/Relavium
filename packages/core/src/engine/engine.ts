@@ -63,6 +63,7 @@ import {
   RUN_LEASE_HEARTBEAT_MS,
   RUN_LEASE_TTL_MS,
   isAppendConflictError,
+  RunAlreadyTerminalError,
   isLeaseFencedError,
   type Retry,
   type RunDurability,
@@ -170,6 +171,14 @@ import {
   type EventConsumption,
   type EventStreamDeliveryState,
 } from './event-stream.js';
+
+function expectedReconcileRace(error: unknown): boolean {
+  return (
+    isLeaseFencedError(error) ||
+    isAppendConflictError(error) ||
+    error instanceof RunAlreadyTerminalError
+  );
+}
 
 /** A vertex's live status in one run. `paused` (at a gate) and `running` are not yet *settled*. */
 type VertexStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped' | 'paused';
@@ -1264,7 +1273,7 @@ class RunExecution {
     // **ADR-0085 §3 — one grace window, armed off the abort signal itself.** Registered here,
     // UNCONDITIONALLY, and both of those words are the decision. Here, because the listener above solved
     // this exact class once already and its comment says why: "registered ONCE here, so no future abort site
-    // can forget it" — there are eleven `#abort.abort()` sites and a per-site arm is a per-site omission
+    // can forget it" — there are multiple `#abortRun()` sites and a per-site arm is a per-site omission
     // waiting to happen. Unconditionally, because that sibling sits inside `plan.budget !== undefined` and
     // therefore never protects an unbudgeted run; this one bounds the CLASS, including causes nobody has
     // enumerated yet.
@@ -1562,33 +1571,37 @@ class RunExecution {
     if (this.#graceDisarm !== undefined || this.#settled || this.#checkpoint !== undefined) {
       return;
     }
-    this.#graceDisarm = this.#armHostTimer(
-      GRACE_WINDOW_MS,
-      () => {
-        // Nothing may float out of a timer callback (the same rule `#step`'s `#dispatch` call site follows).
-        // `#onGraceElapsed` is the last thing standing between a hung executor and a run with no terminal,
-        // so it must not itself become the reason there is none: an unhandled rejection here is fatal under
-        // Node's default `--unhandled-rejections=throw`, and it would kill the process mid-run rather than
-        // settle it.
-        this.#runTimerActor(() =>
-          this.#onGraceElapsed().catch(() => {
-            if (!this.#settled && this.#failure === undefined && !this.#cancelling) {
-              this.#failure = {
-                error: {
-                  code: 'internal',
-                  message: 'the grace-window backstop failed while abandoning the run',
-                  retryable: false,
-                },
-              };
-            }
-            this.#schedule();
-          }),
-        );
-      },
-      // A backstop over work already in flight, not something the run is parked ON — the same role
-      // `CR-21b`/`CR-21c` gave the media bounds, and the reason `TimerKind` has a third member at all.
-      'deadline',
-    );
+    let fired = false;
+    const expire = () => {
+      if (fired) return;
+      fired = true;
+      // Nothing may float out of a timer callback (the same rule `#step`'s `#dispatch` call site follows).
+      // `#onGraceElapsed` is the last thing standing between a hung executor and a run with no terminal,
+      // so it must not itself become the reason there is none: an unhandled rejection here is fatal under
+      // Node's default `--unhandled-rejections=throw`, and it would kill the process mid-run rather than
+      // settle it.
+      this.#runTimerActor(() =>
+        this.#onGraceElapsed().catch(() => {
+          if (!this.#settled && this.#failure === undefined && !this.#cancelling) {
+            this.#failure = {
+              error: {
+                code: 'internal',
+                message: 'the grace-window backstop failed while abandoning the run',
+                retryable: false,
+              },
+            };
+          }
+          this.#schedule();
+        }),
+      );
+    };
+    try {
+      this.#graceDisarm = this.#armHostTimer(GRACE_WINDOW_MS, expire, 'deadline');
+    } catch {
+      // A broken host timer cannot extend the grace period indefinitely. Retire
+      // the dispatch locally, retaining the raw work barrier for host departure.
+      expire();
+    }
   }
 
   /**
@@ -1732,7 +1745,7 @@ class RunExecution {
         retryable: false,
       },
     };
-    this.#abort.abort();
+    this.#abortRun();
     // The marked starter may time out while its first append or the owned
     // admission barrier is pending. Only terminal reconciliation is legal
     // until that barrier is durable.
@@ -2065,7 +2078,7 @@ class RunExecution {
           retryable: false,
         },
       };
-      this.#abort.abort();
+      this.#abortRun();
     }
     const admitted =
       this.#failure === undefined && !this.#cancelling && !this.#abort.signal.aborted;
@@ -2332,7 +2345,7 @@ class RunExecution {
     // ordinary terminal heartbeats until receipts finish, so abandonment must close that admission too.
     this.#retiringHost = true;
     this.#disarmPausedTimers(); // includes partially restored node deadlines and quiescing media timers
-    this.#abort.abort();
+    this.#abortRun();
     this.#checkpoint = undefined;
     this.#clearBudgetDispatchState();
     // ADR-0074 §3: release every unknown-basis HOLD before dropping the jobs. A `checkPreEgress` awaiting a job
@@ -2356,7 +2369,7 @@ class RunExecution {
   /** Latch cancellation during passive admission, without scheduling before an owned execution exists. */
   cancelResumePreparation(): void {
     this.#cancelling = true;
-    this.#abort.abort();
+    this.#abortRun();
   }
 
   requestCancel(): void {
@@ -2375,7 +2388,7 @@ class RunExecution {
       return; // idempotent — cancelling already in progress
     }
     this.#cancelling = true;
-    this.#abort.abort();
+    this.#abortRun();
     this.#schedule();
   }
 
@@ -2606,7 +2619,7 @@ class RunExecution {
     }
     if (this.#failure === undefined && !this.#cancelling) {
       this.#failure = { nodeId, error };
-      this.#abort.abort();
+      this.#abortRun();
     }
   }
 
@@ -2864,7 +2877,7 @@ class RunExecution {
         },
       };
       failed = true;
-      this.#abort.abort();
+      this.#abortRun();
     } finally {
       this.#scheduling = false;
       if (failed) this.#schedule();
@@ -2935,7 +2948,7 @@ class RunExecution {
           retryable: false,
         },
       };
-      this.#abort.abort();
+      this.#abortRun();
       // **Re-enter the loop, or the terminal waits on the grace deadline.** With nothing running, returning
       // here leaves `#step` with no reason to be called again — the abort alone does not schedule one — so
       // the run would sit until the grace window elapsed before `#handleIdle` could publish `run:failed`.
@@ -3245,7 +3258,7 @@ class RunExecution {
   #failEnteredDispatchAdmission(vertexId: string): NodeFailure {
     const error = this.#dispatchAdmissionFailure();
     this.#failure ??= { nodeId: vertexId, error };
-    this.#abort.abort();
+    this.#abortRun();
     this.#schedule();
     return error;
   }
@@ -3274,7 +3287,7 @@ class RunExecution {
       retryable: false,
     };
     this.#failure ??= { nodeId: vertex.id, error };
-    this.#abort.abort();
+    this.#abortRun();
     this.#schedule();
     return error;
   }
@@ -3291,7 +3304,7 @@ class RunExecution {
         this.#dispatchHoldWork = undefined;
         this.#publishingDispatchHold = false;
         this.#failure ??= { error: this.#dispatchAdmissionFailure() };
-        this.#abort.abort();
+        this.#abortRun();
         this.#schedule();
       },
     );
@@ -3324,7 +3337,7 @@ class RunExecution {
       [...blocked.nodes.values()].some((node) => !this.#hasBlockedAttemptBasis(node))
     ) {
       this.#failure = { error: this.#dispatchAdmissionFailure() };
-      this.#abort.abort();
+      this.#abortRun();
       return;
     }
     // Seal fresh timer/cancel/admission paths before the asynchronous barrier.
@@ -3352,7 +3365,7 @@ class RunExecution {
     } else {
       this.#pauseEpisode = false;
       this.#failure ??= { error: this.#dispatchAdmissionFailure() };
-      this.#abort.abort();
+      this.#abortRun();
     }
   }
 
@@ -4433,7 +4446,7 @@ class RunExecution {
     // unresolved submission and any other accepted jobs remain protected.
     if (this.#failure === undefined && !this.#cancelling && !this.#recoveryJobs?.has(vertex.id)) {
       this.#failure = { nodeId: vertex.id, error };
-      this.#abort.abort(); // cooperatively cancel sibling branches
+      this.#abortRun(); // cooperatively cancel sibling branches
     }
     await this.#emitDurable({
       type: 'node:failed',
@@ -5172,7 +5185,7 @@ class RunExecution {
     }
     if (!this.#settled && this.#failure === undefined && !this.#cancelling) {
       this.#failure = { nodeId, error: { code: 'internal', message, retryable: false } };
-      this.#abort.abort();
+      this.#abortRun();
     }
   }
 
@@ -5402,6 +5415,27 @@ class RunExecution {
     };
   }
 
+  /** A throwing host controller or abort subscriber cannot abandon a latched
+   * terminal. Preserve the original outcome on cancellation or a prior failure. */
+  #abortRun(): void {
+    try {
+      this.#abort.abort();
+    } catch {
+      if (!this.#cancelling) {
+        this.#failure ??= {
+          error: {
+            code: 'internal',
+            message: 'run cancellation could not reach every listener',
+            retryable: false,
+          },
+        };
+      }
+      // A host may throw before notifying the normal grace-window listener.
+      // This is idempotent and does nothing once the run has settled.
+      if (this.#graceDisarm === undefined && !this.#settled) this.#armGraceWindow();
+    }
+  }
+
   #stopHeartbeat(): void {
     const disarm = this.#heartbeatDisarm;
     this.#heartbeatDisarm = undefined;
@@ -5421,10 +5455,10 @@ class RunExecution {
       this.#settleFenced();
       return;
     }
-    this.#abort.abort(); // make sure any straggler executor sees cancellation
+    this.#abortRun(); // make sure any straggler executor sees cancellation
     if (this.#checkpoint !== undefined) this.#activateCheckpoint();
     // The run is closing — no gate or media-poll timer may fire afterwards (1.Q / ADR-0045 §4). Disarm each,
-    // then clear in one shot. The #abort.abort() above also aborts any in-flight pollMediaJob (the signal is
+    // then clear in one shot. The #abortRun() above also aborts any in-flight pollMediaJob (the signal is
     // threaded into the executor poll), so a cancelled job's open provider request is dropped, not just its
     // next schedule.
     for (const disarm of this.#gateTimers.values()) {
@@ -5601,7 +5635,7 @@ class RunExecution {
     this.#checkpoint = undefined;
     this.#clearBudgetDispatchState();
     this.#stopHeartbeat();
-    this.#abort.abort();
+    this.#abortRun();
     // ADR-0085 §8.12 requires the grace window disarmed on a FENCED settle as well as a normal one, and it
     // was not: `#settle` reaches its fenced branch and returns BEFORE its own `#disarmGraceWindow()`. The
     // cost is concrete rather than theoretical — the CLI deliberately does not `unref` a `deadline` timer,
@@ -5672,7 +5706,7 @@ class RunExecution {
             retryable: false,
           },
         };
-        this.#abort.abort();
+        this.#abortRun();
         this.#schedule();
       });
   }
@@ -6290,7 +6324,7 @@ class RunExecution {
         retryable: false,
       },
     };
-    this.#abort.abort();
+    this.#abortRun();
   }
 
   #emitDurable(
@@ -6554,7 +6588,7 @@ class RunExecution {
               retryable: false,
             },
           };
-          this.#abort.abort();
+          this.#abortRun();
           // Re-enter the scheduler so the run actually settles. Most callers re-schedule after
           // #emitDurable (begin/resume) or via #onOutcome's unconditional #schedule, but #emitPausedOnce
           // (the run:paused path) returns straight to #step's bare `return` — without this, a gate-pause
@@ -7679,10 +7713,10 @@ export class WorkflowEngine {
    * live one, or the lease port failed), a run whose held terminal this pass could not write or whose outbox
    * entry appeared before the repair (or the outbox could not be read again), and every run while the outbox
    * exists but cannot be read — so in those cases a crashed run can linger until a later start.
-   * Report an unreadable outbox once per pass after releasing the claims. A held terminal or
+   * Report unexpected outbox, lease or repair faults once after releasing the claims. A held terminal or
    * a live lease alone is ordinary contention and does not trigger this notice.
    */
-  async reconcile(onOutboxUnavailable?: () => void): Promise<readonly RunEvent[]> {
+  async reconcile(onRecoveryIncomplete?: () => void): Promise<readonly RunEvent[]> {
     // **Drain the outbox FIRST (ADR-0078 §4).** A crashed process leaves its terminal here, and draining first
     // lands it in this pass, before the repair loop looks at that run. What keeps the repair off a run whose
     // terminal is held is the look at the outbox again under the repair's claim (below): without it a repair
@@ -7696,8 +7730,11 @@ export class WorkflowEngine {
     // had its terminal refused between the two reads lose that terminal as "already landed".
     const outbox = await this.#readOutbox();
     const interrupted = await this.#host.store.listInterruptedRuns();
-    const drained = await this.#drainTerminalOutbox(interrupted, outbox);
-    let outboxUnavailable = outbox === undefined;
+    let incomplete = outbox === undefined;
+    const noteFailure = () => {
+      incomplete = true;
+    };
+    const drained = await this.#drainTerminalOutbox(interrupted, outbox, noteFailure);
     const reconciled: RunEvent[] = [...drained.written];
     for (const run of interrupted) {
       // **A run whose held terminal this pass could not write is left for the next start.** Draining first only
@@ -7727,7 +7764,7 @@ export class WorkflowEngine {
       // An EXPIRED lease is taken over rather than ignored, and the takeover is what makes this safe: the
       // acquire bumps the generation, so if the dead owner ever wakes, its every write is fenced. Reconciling
       // under the old generation would leave a zombie able to append past the terminal written here.
-      const fence = await this.#claimForReconcile(run.runId);
+      const fence = await this.#claimForReconcile(run.runId, noteFailure);
       if (fence === undefined) continue;
       try {
         // **Look at the outbox again, under the claim.** The read above may predate this run's owner putting
@@ -7736,7 +7773,7 @@ export class WorkflowEngine {
         // and repairing past it would relabel a completed run failed and let the next drain drop its outputs.
         const held = await this.#readOutbox();
         if (held === undefined) {
-          outboxUnavailable = true;
+          incomplete = true;
           continue;
         }
         if (held.some((event) => event.runId === run.runId)) continue;
@@ -7769,7 +7806,8 @@ export class WorkflowEngine {
         // sweep — a retention failure must never abandon reconciliation (mirrors RunExecution's
         // #bestEffortMediaRef; reclaimRun on a run with no rows is a harmless no-op).
         await this.#bestEffortReclaim(run.runId);
-      } catch {
+      } catch (error) {
+        if (!expectedReconcileRace(error)) noteFailure();
         // A store fault reconciling one run must not abandon the rest: skip it (it stays interrupted
         // and is retried on the next reconcile). Reconciliation is best-effort and idempotent.
       } finally {
@@ -7779,7 +7817,7 @@ export class WorkflowEngine {
         await this.#releaseReconcileClaim(run.runId, fence);
       }
     }
-    if (outboxUnavailable) onOutboxUnavailable?.();
+    if (incomplete) onRecoveryIncomplete?.();
     return reconciled;
   }
 
@@ -7838,7 +7876,7 @@ export class WorkflowEngine {
     }
   }
 
-  async #claimForReconcile(runId: string): Promise<RunFence | undefined> {
+  async #claimForReconcile(runId: string, noteFailure?: () => void): Promise<RunFence | undefined> {
     // **Never claim a run THIS engine is executing.** `acquire`'s refusal rule is "a different owner holding
     // a live lease", so for our OWN runs it is not a refusal at all — it is a renewal that bumps the
     // generation, which would fence our live execution out at its next write and then delete its row in the
@@ -7848,6 +7886,7 @@ export class WorkflowEngine {
     try {
       return await this.#host.runLeases.acquire(runId, this.#ownerId, RUN_LEASE_TTL_MS);
     } catch {
+      noteFailure?.();
       // A lease port that cannot be reached is not licence to reconcile blind — the whole point is to avoid
       // terminating somebody else's run, and an unreachable lease means we cannot tell. Fail closed.
       return undefined;
@@ -7995,6 +8034,7 @@ export class WorkflowEngine {
   async #drainTerminalOutbox(
     interrupted: readonly InterruptedRun[],
     held: readonly RunEvent[] | undefined,
+    noteFailure?: () => void,
   ): Promise<{
     readonly written: readonly RunEvent[];
     readonly holds: (runId: string) => boolean;
@@ -8022,7 +8062,7 @@ export class WorkflowEngine {
       // built from ITS view of the run. If a live owner has since resumed that run — a gate resume, say —
       // writing this would durably contradict the run it is finishing right now. Left in the outbox and
       // re-evaluated on the next start, when it will almost always be dropped as already-terminal.
-      const fence = await this.#claimForReconcile(runId);
+      const fence = await this.#claimForReconcile(runId, noteFailure);
       if (fence === undefined) {
         stillHeld.add(runId);
         continue;
@@ -8038,7 +8078,8 @@ export class WorkflowEngine {
         // this the run's media references survive forever and its partial media is never GC-eligible.
         await this.#bestEffortReclaim(runId);
         written.push(event);
-      } catch {
+      } catch (error) {
+        if (!expectedReconcileRace(error)) noteFailure?.();
         // Still unwritable, or another process moved the log first. The entry stays for the next start; the
         // run keeps reporting `uncertain`, and `reconcile()` leaves it unrepaired.
         stillHeld.add(runId);

@@ -7383,7 +7383,13 @@ describe('WorkflowEngine — internal failures and handle-side controls', () => 
         readWorkflowSnapshot: (runId: string) => store.readWorkflowSnapshot(runId),
       },
     };
-    const reconciled = await new WorkflowEngine({ host, executor: new StubExecutor() }).reconcile();
+    let warnings = 0;
+    const reconciled = await new WorkflowEngine({ host, executor: new StubExecutor() }).reconcile(
+      () => {
+        warnings++;
+      },
+    );
+    expect(warnings).toBe(1);
     // crash-a's write failed and is skipped; crash-b still reconciled — one fault doesn't abandon the rest.
     expect(reconciled.map((e) => e.runId)).toEqual(['crash-b']);
   });
@@ -7420,7 +7426,13 @@ describe('WorkflowEngine — internal failures and handle-side controls', () => 
     });
     const engine = new WorkflowEngine({ host, executor: new StubExecutor() });
 
-    expect(await engine.reconcile()).toEqual([]);
+    let failures = 0;
+    expect(
+      await engine.reconcile(() => {
+        failures++;
+      }),
+    ).toEqual([]);
+    expect(failures).toBe(1);
     expect(store.eventsFor('held-1').map((e) => e.type)).toEqual(['run:started']);
     expect((await host.terminalOutbox.list()).map((e) => e.type)).toEqual(['run:completed']);
 
@@ -7462,7 +7474,13 @@ describe('WorkflowEngine — internal failures and handle-side controls', () => 
     });
     const engine = new WorkflowEngine({ host, executor: new StubExecutor() });
 
-    expect(await engine.reconcile()).toEqual([]);
+    let failures = 0;
+    expect(
+      await engine.reconcile(() => {
+        failures++;
+      }),
+    ).toEqual([]);
+    expect(failures).toBe(1);
     expect(acquires).toBe(1);
     expect(store.eventsFor('declined-1').map((e) => e.type)).toEqual(['run:started']);
     expect((await host.terminalOutbox.list()).map((e) => e.type)).toEqual(['run:completed']);

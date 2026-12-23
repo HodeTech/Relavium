@@ -91,7 +91,7 @@ export function createAbortController(): AbortControllerLike {
       return aborted;
     },
     addEventListener: (_type, listener) => {
-      listeners.add(listener);
+      if (!aborted) listeners.add(listener);
     },
     removeEventListener: (_type, listener) => {
       listeners.delete(listener);
@@ -104,10 +104,18 @@ export function createAbortController(): AbortControllerLike {
         return;
       }
       aborted = true;
+      // Deliver to every remaining subscriber even if another listener failed.
+      // Delay the fault until cleanup so no listener or raw exception is retained.
+      let failed = false;
       for (const listener of listeners) {
-        listener();
+        listeners.delete(listener);
+        try {
+          listener();
+        } catch {
+          failed = true;
+        }
       }
-      listeners.clear();
+      if (failed) throw new Error('an abort listener failed');
     },
   };
 }
