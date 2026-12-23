@@ -108,6 +108,11 @@ it('matches MCP grants to a declared namespace, allowlist and supplied runtime r
   for (const tool of ['mcp_', 'mcp_docs_', 'mcp_other_read', 'mcp_docs_delete']) {
     expect(() => validateAuthoredAgent({ ...agent, tools: [tool] })).toThrow(/not registered/);
   }
+  const open = { ...agent, mcp_servers: [{ id: 'my_docs', ref: 'docs' }] };
+  expect(validateAuthoredAgent({ ...open, tools: ['mcp_my_docs_read_doc'] })).toEqual([]);
+  for (const tool of ['mcp_my_docs_', 'mcp_my_docs_' + 'a'.repeat(117)]) {
+    expect(() => validateAuthoredAgent({ ...open, tools: [tool] })).toThrow(/not registered/);
+  }
   const declared = { ...agent, tools: ['mcp_docs_read_doc'] };
   expect(validateAuthoredAgent(declared)).toEqual([]);
   expect(() => validateAuthoredAgent(declared, undefined, { knownTools: new Set() })).toThrow(

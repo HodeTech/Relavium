@@ -1,4 +1,4 @@
-import { mcpServerNamespace, namespacedMcpToolId } from '@relavium/shared';
+import { MAX_MCP_TOOL_ID_LENGTH, mcpServerNamespace, namespacedMcpToolId } from '@relavium/shared';
 import {
   BUILTIN_TOOL_IDS,
   WorkflowValidationError,
@@ -145,17 +145,35 @@ export function validateAuthoredWorkflow(
 
 // Offline preflight checks the declaration only. Discovery remains authoritative
 // for availability, collisions and the mapping to the original wire name.
-function declaredMcpTool(agent: AgentDefinition, tool: string): boolean {
-  return (
-    agent.mcp_servers?.some((server) => {
-      const id = server.id ?? mcpServerNamespace(server.ref ?? '');
-      const prefix = `mcp_${id}_`;
-      if (id === '' || !tool.startsWith(prefix) || tool.length === prefix.length) return false;
-      return server.tools_allowlist === undefined
-        ? namespacedMcpToolId(id, tool.slice(prefix.length)) === tool
-        : server.tools_allowlist.some((name) => namespacedMcpToolId(id, name) === tool);
-    }) === true
-  );
+function declaredMcpTools(agent: AgentDefinition): (tool: string) => boolean {
+  const allowed = new Set<string>();
+  const unrestricted = new Set<string>();
+  for (const server of agent.mcp_servers ?? []) {
+    const id = server.id ?? mcpServerNamespace(server.ref ?? '');
+    if (id === '') continue;
+    if (server.tools_allowlist === undefined) {
+      unrestricted.add(id);
+      continue;
+    }
+    for (const name of server.tools_allowlist) {
+      const tool = namespacedMcpToolId(id, name);
+      if (tool !== undefined && name.length > 0) allowed.add(tool);
+    }
+  }
+  return (tool) => {
+    if (allowed.has(tool)) return true;
+    if (unrestricted.size === 0 || tool.length > MAX_MCP_TOOL_ID_LENGTH) return false;
+    // Both the server id and the projected wire name can contain underscores.
+    for (
+      let i = tool.indexOf('_', 4);
+      i >= 0 && i < tool.length - 1;
+      i = tool.indexOf('_', i + 1)
+    ) {
+      const id = tool.slice(4, i);
+      if (unrestricted.has(id) && namespacedMcpToolId(id, tool.slice(i + 1)) === tool) return true;
+    }
+    return false;
+  };
 }
 
 /** Validate an admitted standalone agent against the host's known grant set. */
@@ -180,10 +198,11 @@ export function validateAuthoredAgent(
   if (ceilingIssues.length > 0) throw new WorkflowValidationError(ceilingIssues);
   const known = options.knownTools ?? new Set<string>(BUILTIN_TOOL_IDS);
   const tools = agent.tools ?? [];
+  const declared = declaredMcpTools(agent);
   for (const [index, tool] of tools.entries()) {
     const dynamic = tool.startsWith('mcp_') && tool !== 'mcp_call';
     const unknown = dynamic
-      ? !declaredMcpTool(agent, tool) || (options.knownTools !== undefined && !known.has(tool))
+      ? !declared(tool) || (options.knownTools !== undefined && !known.has(tool))
       : !known.has(tool);
     if (unknown || (options.parentGrants !== undefined && !options.parentGrants.has(tool)))
       throw new WorkflowValidationError([
