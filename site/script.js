@@ -57,6 +57,7 @@ const pageText = {
     try: 'İş akışını dene',
     labKicker: 'İş akışı deneme alanı',
     labTitle: 'Ekibiniz işe başlasın.',
+    runInTerminal: 'Terminalinizde bir iş akışı çalıştırın',
     labSubtitle: 'Bir görev belirleyin ve her ajan için bir model seçin. Son karar sizin.',
     tasks: 'Örnek görev',
     task1: 'Sürüm notları',
@@ -150,6 +151,7 @@ const pageText = {
     try: 'Workflow testen',
     labKicker: 'Workflow ausprobieren',
     labTitle: 'Ihr Team am Werk.',
+    runInTerminal: 'Einen Workflow im Terminal ausführen',
     labSubtitle:
       'Wählen Sie eine Aufgabe und für jeden Agenten ein Modell. Die letzte Entscheidung liegt bei Ihnen.',
     tasks: 'Beispielaufgabe',
@@ -244,6 +246,7 @@ const pageText = {
     try: 'Tester le workflow',
     labKicker: 'Démo interactive',
     labTitle: 'À vous de diriger l’équipe.',
+    runInTerminal: 'Exécuter un workflow dans votre terminal',
     labSubtitle: 'Choisissez une tâche et un modèle pour chaque agent. Vous avez le dernier mot.',
     tasks: 'Exemple de tâche',
     task1: 'Notes de version',
@@ -337,6 +340,7 @@ const pageText = {
     try: 'جرّب سير العمل',
     labKicker: 'تجربة سير العمل',
     labTitle: 'أعطِ فريقك مهمة.',
+    runInTerminal: 'شغّل سير عمل في الطرفية',
     labSubtitle: 'اختر مهمة وحدّد نموذجًا لكل وكيل. القرار الأخير لك.',
     tasks: 'مهمة تجريبية',
     task1: 'ملاحظات الإصدار',
@@ -428,6 +432,7 @@ const pageText = {
     try: '试用工作流',
     labKicker: '工作流体验',
     labTitle: '让智能体协作起来。',
+    runInTerminal: '在终端中运行工作流',
     labSubtitle: '选择一项任务，为每个智能体指定模型。最后由你来决定是否通过。',
     tasks: '示例任务',
     task1: '版本说明',
@@ -968,6 +973,7 @@ function setupExample() {
   });
   document.addEventListener('languagechange', () => show(index));
   show(-1);
+  for (const stop of stops) stop.disabled = false;
 }
 
 function setupPlayground() {

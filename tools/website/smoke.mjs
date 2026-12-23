@@ -165,6 +165,8 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
     return;
   }
   check(find('#motion').hidden, 'reduced motion');
+  check(!find('.playground-fallback').getClientRects().length, 'duplicate terminal prompt');
+  check(all('.trail .stop:enabled').length === releaseTeam.length, 'inactive demo steps');
   const examples = [];
   for (const code of ['en', 'tr', 'de', 'fr', 'ar', 'zh']) {
     choose('#language', code);
@@ -502,6 +504,15 @@ async function run({ send, wait, errors }, directory, url) {
   assert.equal(await evaluate("document.querySelector('[data-i18n=local]').textContent"), 'Yerel');
   assert.ok(
     await evaluate("document.querySelector('[data-label=step1]').title.startsWith('Step 1')"),
+  );
+  assert.ok(
+    await evaluate(`!document.querySelector('.trail .stop:enabled') &&
+    !document.querySelector('[data-i18n=labSubtitle]').getClientRects().length &&
+    document.querySelector('.playground-fallback a[href="#install"]').getClientRects().length > 0`),
+  );
+  assert.equal(
+    await evaluate("document.querySelector('.playground-fallback a').textContent"),
+    'Terminalinizde bir iş akışı çalıştırın',
   );
   await page('Emulation.setScriptExecutionDisabled', { value: true });
   const withoutScripts = wait('Page.loadEventFired');
