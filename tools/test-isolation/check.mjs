@@ -268,7 +268,15 @@ function collectedFiles(cwd = repoRoot) {
     cwd,
     encoding: 'utf8',
     shell: false,
+    timeout: 120_000,
+    killSignal: 'SIGKILL',
+    maxBuffer: 16 * 1024 * 1024,
   });
+  if (result.error?.code === 'ETIMEDOUT')
+    throw new Error('Vitest collection timed out after 120 seconds.');
+  if (result.error?.code === 'ENOBUFS')
+    throw new Error('Vitest collection exceeded the 16 MiB output limit.');
+  if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error(`\`vitest list\` failed (exit ${result.status}):\n${result.stderr ?? ''}`);
   }

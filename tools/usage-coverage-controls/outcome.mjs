@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 
 /** Process closure plus one predeclared semantic case/signature; an arbitrary assertion never certifies a mutant. */
 export function checkOutcome(tests, processResult, phase, mechanism, witness) {
+  assert.notEqual(processResult.outputExceeded, true, 'Control process exceeded its output limit');
   assert.equal(processResult.timedOut, false, 'Control process timed out');
   assert.equal(processResult.joined, true, 'Control process closure was not joined');
   assert.equal(processResult.signal, null, 'Control process was killed');

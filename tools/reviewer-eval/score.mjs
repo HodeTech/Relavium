@@ -98,8 +98,19 @@ export function scoreRun(results) {
   };
 }
 
+export const INVALID_FAMILY = 'The results contain an unknown or missing row family.';
+export function knownFamilies(results) {
+  return (
+    Array.isArray(results?.rows) &&
+    results.rows.every(
+      (row) => typeof row?.family === 'string' && Object.hasOwn(FAMILIES, row.family),
+    )
+  );
+}
+
 /** How many rows of each family a results file holds, in the main set and in the held-out set. */
 export function rowCounts(results) {
+  if (!knownFamilies(results)) throw new Error(INVALID_FAMILY);
   const counts = Object.fromEntries(
     Object.keys(FAMILIES).map((family) => [family, { main: 0, heldOut: 0 }]),
   );
@@ -153,6 +164,7 @@ function invalidOutcome(outcome) {
  * corpus or harness is not promoted. Returns the reasons it may not (an empty list means it may).
  */
 export function promotionBlockers(results, current) {
+  if (!knownFamilies(results)) return [INVALID_FAMILY];
   const blockers = [];
   if (results.scripted !== false) blockers.push('a scripted run proves the pipeline only');
   const named = (value) => typeof value === 'string' && value !== '';

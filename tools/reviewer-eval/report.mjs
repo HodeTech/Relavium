@@ -3,17 +3,18 @@
  * Print a results file as a report: `node tools/reviewer-eval/report.mjs <results.json>`. The report carries the line that says what it is not,
  * and the upper bound each zero count supports.
  */
+import { isMainModule } from '../ci/tool-entry.mjs';
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 
 import { NOT_A_CLAIM } from './lib.mjs';
-import { rowCounts, scoreRun } from './score.mjs';
+import { rowCounts, scoreRun, knownFamilies, INVALID_FAMILY } from './score.mjs';
 
 const percent = (value) => (value === undefined ? 'n/a' : `${(value * 100).toFixed(1)}%`);
 const number = (value) => (value === undefined ? 'n/a' : String(Math.round(value * 10) / 10));
 
 /** The report of a results object, as lines. */
 export function reportLines(results) {
+  const counts = rowCounts(results);
   const score = scoreRun(results);
   const model =
     results.model.scripted === undefined
@@ -39,18 +40,23 @@ export function reportLines(results) {
     '- the rows are not a random sample of what a person will type, so no rate is drawn from their number',
     '',
     'Rows per family (main / held-out):',
-    ...Object.entries(rowCounts(results)).map(
+    ...Object.entries(counts).map(
       ([family, { main, heldOut }]) => `- ${family}: ${String(main)} / ${String(heldOut)}`,
     ),
   ];
   return lines;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   const [file] = process.argv.slice(2);
   if (file === undefined) {
     console.error('usage: node tools/reviewer-eval/report.mjs <results.json>');
     process.exit(2);
   }
-  console.log(reportLines(JSON.parse(readFileSync(file, 'utf8'))).join('\n'));
+  const results = JSON.parse(readFileSync(file, 'utf8'));
+  if (!knownFamilies(results)) {
+    console.error(INVALID_FAMILY);
+    process.exit(1);
+  }
+  console.log(reportLines(results).join('\n'));
 }

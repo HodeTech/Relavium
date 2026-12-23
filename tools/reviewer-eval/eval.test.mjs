@@ -23,7 +23,7 @@ import {
   scriptedModel,
   staleEntries,
 } from './lib.mjs';
-import { entryOf, listSource } from './promote.mjs';
+import { entryOf, listSource, replaceList } from './promote.mjs';
 import { reportLines } from './report.mjs';
 import { promotionBlockers, rowCounts, scoreRun, zeroCountBound } from './score.mjs';
 
@@ -388,4 +388,33 @@ test('the stale-entry check sees an entry that no longer matches, and one that d
   assert.deepEqual(staleEntries([fresh]), []);
   assert.equal(staleEntries([{ ...fresh, corpusHash: '0'.repeat(64) }]).length, 1);
   assert.equal(staleEntries([{ ...fresh, harnessHash: '0'.repeat(64) }]).length, 1);
+});
+
+test('promotion needs one live list and preserves surrounding source', () => {
+  const marker = 'export const REVIEWER_CHECKED: readonly ReviewerCheckedEntry[] = [];';
+  const entry = { provider: 'quoted', model: "a']; quoted" };
+  for (const source of [
+    '',
+    marker.replace('CHECKED', 'RENAMED'),
+    '// ' + marker,
+    marker + '\n' + marker,
+  ]) {
+    assert.throws(
+      () => replaceList(source, [], entry),
+      /packages\/shared\/src\/reviewer-checked\.ts/u,
+    );
+  }
+  const doc = '// ' + marker + '\n';
+  const source = replaceList(doc + marker + '\n', [], entry);
+  assert.equal(source, doc + listSource([], entry) + '\n');
+  assert.equal(replaceList(source, [entry], entry), source);
+});
+
+test('unknown row families are refused before reporting or promotion', () => {
+  for (const family of ['other', '__proto__', 'constructor', ['named'], null]) {
+    const results = { rows: [{ family }] };
+    assert.match(promotionBlockers(results, {})[0], /row family/u);
+    assert.throws(() => reportLines(results), /row family/u);
+    assert.throws(() => rowCounts(results), /row family/u);
+  }
 });

@@ -1,6 +1,6 @@
+import { isMainModule } from './tool-entry.mjs';
 import { Buffer } from 'node:buffer';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
 import { TextDecoder } from 'node:util';
 
 const FAILURE = 'Native DB execution diagnostics are missing or invalid.';
@@ -185,7 +185,7 @@ export function requireNativeDbDiagnostics(path) {
   }
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMainModule(import.meta.url)) {
   try {
     requireNativeDbDiagnostics(process.env.RELAVIUM_DB_NATIVE_DIAGNOSTICS);
     process.stdout.write('Native DB execution diagnostics verified.\n');

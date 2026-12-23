@@ -1,4 +1,5 @@
 /** Fixed-purpose Node-API lifecycle fixtures. Only fresh owned temporary files are mutated. */
+import { isMainModule } from '../ci/tool-entry.mjs';
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { spawn, spawnSync } from 'node:child_process';
@@ -22,7 +23,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { clearTimeout, setTimeout, setInterval } from 'node:timers';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { NODE_LIFECYCLE_CASES } from './profile-catalog.mjs';
 const require = createRequire(import.meta.url);
 const MASK = process.platform === 'win32' ? undefined : process.umask();
@@ -490,7 +491,7 @@ export async function runLifecycle(binary) {
   assert.deepEqual(cases, NODE_LIFECYCLE_CASES);
   return { version: 1, cases, requiresCreationMaskProbe: addon.requiresCreationMaskProbe() };
 }
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMainModule(import.meta.url)) {
   try {
     if (process.argv[2] === '--orphan' && process.argv.length === 6)
       await orphanChild(process.argv[3], process.argv[4], process.argv[5]);

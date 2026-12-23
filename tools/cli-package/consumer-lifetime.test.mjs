@@ -31,8 +31,12 @@ async function fixture(
   t,
   { wrongPid = false, exitCode = 0, nativeFailure = false, diagnosticSinkFailure = false } = {},
 ) {
-  const root = mkdtempSync(join(tmpdir(), 'relavium-consumer-lifetime-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const tools = mkdtempSync(join(tmpdir(), 'relavium-consumer-lifetime-'));
+  t.after(() => rmSync(tools, { recursive: true, force: true }));
+  const root = join(tools, 'cli-package');
+  mkdirSync(root);
+  mkdirSync(join(tools, 'ci'));
+  copyFileSync(new URL('../ci/code-unit.mjs', import.meta.url), join(tools, 'ci/code-unit.mjs'));
   const smoke = join(root, 'smoke'),
     installation = join(root, 'installation'),
     support = join(root, 'support');

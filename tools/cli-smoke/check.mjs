@@ -16,10 +16,11 @@
 // `$HOME` on POSIX and `%USERPROFILE%` on Windows, so pointing both at a throwaway directory is the one
 // lever that isolates it. Setting `cwd` would NOT: the path is home-relative, not cwd-relative.
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
+import { stopHost } from './host-exit.mjs';
 import { assertBudgetResumeBinary } from './budget-check.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -99,7 +100,9 @@ try {
  * before the fix — host exit 143, child alive at `ppid 1` — and 0 orphans in four runs after it.
  */
 async function assertNoMcpOrphanOnSignal(home) {
-  const fixture = join(repoRoot, 'packages/mcp/test-fixtures/silent-mcp-server.mjs');
+  // Match only this run's fixture even if another checkout is smoking concurrently.
+  const fixture = join(home, 'silent-mcp-server.mjs');
+  copyFileSync(join(repoRoot, 'packages/mcp/test-fixtures/silent-mcp-server.mjs'), fixture);
   const agentPath = join(home, 'orphan-probe.agent.yaml');
   // The fixture spawns and never completes `initialize`, so the connect stays open for the whole window.
   writeFileSync(
@@ -122,13 +125,21 @@ async function assertNoMcpOrphanOnSignal(home) {
   // **`/bin/ps`, not `ps`.** Resolving the name through `PATH` lets whatever is first on it decide what this
   // check reads the process table with — and a check whose whole job is to prove a hostile-boundary guarantee
   // should not itself depend on a mutable lookup. `/bin/ps` is a fixed location on macOS and Linux alike.
-  const survivors = () =>
-    spawnSync('/bin/ps', ['-A', '-o', 'pid=,args='], { encoding: 'utf8' })
-      .stdout.split('\n')
-      .filter((line) => line.includes('silent-mcp-server.mjs'))
+  const survivors = () => {
+    const table = spawnSync('/bin/ps', ['-A', '-ww', '-o', 'pid=,args='], {
+      encoding: 'utf8',
+      timeout: 5000,
+      killSignal: 'SIGKILL',
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    if (table.error || table.status !== 0)
+      throw new Error('Cannot verify MCP child processes.', { cause: table.error });
+    return table.stdout
+      .split('\n')
+      .filter((line) => line.includes(fixture))
       .map((line) => Number.parseInt(line.trim().split(/\s+/)[0] ?? '', 10))
       .filter((pid) => Number.isInteger(pid));
-
+  };
   const before = new Set(survivors());
   // A synthetic key, so the session's key pre-flight (MVP-A4) passes and the run reaches the MCP consent gate
   // and the connect this check is about. It never reaches a provider: the first call is refused at consent, and
@@ -164,19 +175,29 @@ async function assertNoMcpOrphanOnSignal(home) {
       env,
     },
   );
+  let hostError;
+  host.once('error', (error) => {
+    hostError = error;
+  });
+  host.stdin.once('error', (error) => {
+    hostError = error;
+  });
   host.stdin.end('hi\n');
-
-  const exited = new Promise((resolve) => host.once('exit', resolve));
-  // Long enough for the SDK to spawn the child inside `transport.start()`; the assertion below fails loudly
-  // rather than silently passing if it did not, so a scenario that proves nothing cannot go green.
-  await waitFor(() => survivors().some((pid) => !before.has(pid)), 20_000);
-  const spawned = survivors().filter((pid) => !before.has(pid));
-  if (spawned.length === 0) {
-    console.error('✗ MCP orphan check: no child was spawned — the scenario proved nothing.');
-    process.exit(1);
+  let spawned = false;
+  let shutdown;
+  try {
+    await waitFor(
+      () =>
+        hostError ||
+        host.exitCode !== null ||
+        host.signalCode !== null ||
+        survivors().some((pid) => !before.has(pid)),
+      20_000,
+    );
+    spawned = survivors().some((pid) => !before.has(pid));
+  } finally {
+    if (host.pid !== undefined) shutdown = await stopHost(host);
   }
-  host.kill('SIGTERM');
-  await exited;
   // The SDK's close ladder against a signal-trapping child runs ~4 s; the guard exits before it finishes, so
   // what must reap the child here is the synchronous exit net. Budgeted past both.
   const left = (await waitFor(() => survivors().every((pid) => before.has(pid)), 15_000))
@@ -190,11 +211,13 @@ async function assertNoMcpOrphanOnSignal(home) {
         // best-effort cleanup of the orphan this check just proved exists
       }
     }
-    console.error(
-      `✗ MCP orphan check: ${left.length} child process(es) survived a signalled \`agent run\` (ppid 1).`,
+    throw new Error(
+      `MCP orphan check failed. ${left.length} child process(es) survived. ${shutdown ?? ''}`,
     );
-    process.exit(1);
   }
+  if (hostError) throw hostError;
+  if (shutdown) throw new Error(shutdown);
+  if (!spawned) throw new Error('MCP orphan check failed. No child was spawned.');
 }
 
 /** Poll until `predicate` holds or the budget runs out; returns whether it held. */

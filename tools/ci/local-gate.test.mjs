@@ -588,10 +588,9 @@ function runCommand(ciScript, args) {
   try {
     const root = join(base, 'repo');
     mkdirSync(join(root, 'tools', 'ci'), { recursive: true });
-    copyFileSync(
-      new URL('./local-gate.mjs', import.meta.url),
-      join(root, 'tools', 'ci', 'local-gate.mjs'),
-    );
+    for (const name of ['local-gate.mjs', 'tool-entry.mjs']) {
+      copyFileSync(new URL('./' + name, import.meta.url), join(root, 'tools', 'ci', name));
+    }
     writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { ci: ciScript } }));
     const git = (...gitArgs) =>
       spawnSync(
@@ -692,4 +691,27 @@ test('the load is logged while the lanes run, so a machine stall can be told fro
     lines.some((line) => /^· load \d+\.\d$/u.test(line)),
     lines.join(' | '),
   );
+});
+
+test('a gate reached through a linked checkout still runs its checks', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'relavium-link-gate-'));
+  try {
+    const link = join(temp, 'linked repo');
+    symlinkSync(import.meta.dirname, link, process.platform === 'win32' ? 'junction' : 'dir');
+    for (const flags of [[], ['--preserve-symlinks-main']]) {
+      const result = spawnSync(
+        process.execPath,
+        [...flags, join(link, 'require-w8-acceptance.mjs')],
+        {
+          encoding: 'utf8',
+          timeout: 10_000,
+          env: { ...process.env, RELAVIUM_W8_JOB_RESULTS: 'null' },
+        },
+      );
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /W8_ACCEPTANCE_RESULTS_MISSING/u);
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });

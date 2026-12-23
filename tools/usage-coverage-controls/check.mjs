@@ -1,4 +1,5 @@
 /** ADR-0104 causal controls: isolated physical sources, whole inventories, exact restoration. */
+import { captureOutput } from '../ci/bounded-io.mjs';
 import assert from 'node:assert/strict';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { spawn } from 'node:child_process';
@@ -89,9 +90,7 @@ function spawnJoined(command, args, options, path, timeoutMs = ordinaryPhaseTime
       detached: ownedProcessGroup,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    let stdout = '',
-      stderr = '',
-      spawnError,
+    let spawnError,
       timedOut = false;
     const killOwned = () => {
       if (ownedProcessGroup && child.pid !== undefined) {
@@ -111,15 +110,11 @@ function spawnJoined(command, args, options, path, timeoutMs = ordinaryPhaseTime
     child.once('error', (error) => {
       spawnError = { name: error.name, message: error.message };
     });
-    child.stdout.setEncoding('utf8').on('data', (text) => {
-      stdout += text;
-    });
-    child.stderr.setEncoding('utf8').on('data', (text) => {
-      stderr += text;
-    });
+    const output = captureOutput(child, killOwned);
     child.once('close', (code, signal) => {
       clearTimeout(timer);
       killOwned();
+      const { stdout, stderr, outputExceeded } = output();
       writeFileSync(`${path}.stdout.log`, stdout);
       writeFileSync(`${path}.stderr.log`, stderr);
       const result = {
@@ -130,6 +125,7 @@ function spawnJoined(command, args, options, path, timeoutMs = ordinaryPhaseTime
         code,
         signal,
         spawnError,
+        outputExceeded,
         timedOut,
         timeoutMs,
         ownedProcessGroup,
@@ -417,6 +413,7 @@ async function runPhase(mechanism, graph, phase, nativeCapture) {
       replay.processes.every(
         (child) =>
           child.workerClosed === true &&
+          child.outputExceeded !== true &&
           child.timedOut !== true &&
           child.spawnFailed !== true &&
           child.signal === null,

@@ -5,6 +5,7 @@
  * exact esbuild behind the installed tsup bundles it with splitting and minify, as the CLI build does.
  * The maps are staged with repository-relative sources and recorded as the finalizer records them.
  */
+import { resolveGit } from '../ci/tool-entry.mjs';
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
@@ -235,7 +236,7 @@ export const TREE = 'b'.repeat(40);
 export const COMMIT = 'c'.repeat(40);
 /** Git as the manifest asks it: the commit's tree. */
 export const git = async (command, args) => {
-  assert.equal(command, 'git');
+  assert.equal(command, resolveGit());
   assert.deepEqual(args, ['--no-replace-objects', 'rev-parse', '--verify', `${COMMIT}^{tree}`]);
   return { stdout: `${TREE}\n`, stderr: '' };
 };

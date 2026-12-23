@@ -1,4 +1,5 @@
 /** Own-run immutable artifact locators; native bytes/profile/source checks supply admission. */
+import { isMainModule } from '../ci/tool-entry.mjs';
 import { lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -123,7 +124,7 @@ export function selectNativeArtifacts({
   return targets.map((target) => ({ target, ...selected.get(target) }));
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   const repository = fileURLToPath(new URL('../..', import.meta.url));
   const [command, path, target] = process.argv.slice(2);
   if (command === 'stage' && path !== undefined && target === undefined)

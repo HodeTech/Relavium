@@ -33,6 +33,8 @@ const COPIED = Object.freeze([
   'cli-package/check.mjs',
   'cli-package/candidate.mjs',
   'cli-package/consumer-lifetime.mjs',
+  'ci/code-unit.mjs',
+  'ci/tool-entry.mjs',
   'cli-package/files.mjs',
   'cli-package/finalize.mjs',
   'cli-package/source-map.mjs',

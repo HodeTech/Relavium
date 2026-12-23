@@ -715,7 +715,7 @@ test('all twelve native consumers keep own-run separated downloads and validate 
 // Exercise the same browser-free production graph as the native image. Keep
 // each explicit source mapping bound to the workspace's public export.
 test('the lower host bundles all workspace imports from the declared source paths', async () => {
-  const file = 'tools/native-fs/lower-host-run.mjs';
+  const file = 'tools/native-fs/host-bundle.mjs';
   const ast = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const sources = new Map();
   function collect(node) {
@@ -744,31 +744,43 @@ test('the lower host bundles all workspace imports from the declared source path
   }
   collect(ast);
   assert.ok(sources.size > 0);
-  const rootRequire = createRequire(import.meta.url);
-  const esbuild = rootRequire(
-    rootRequire.resolve('esbuild', { paths: [rootRequire.resolve('vitest/package.json')] }),
-  );
-  const result = await esbuild.build({
-    absWorkingDir: fileURLToPath(new URL('../../', import.meta.url)),
-    entryPoints: ['apps/cli/src/engine/tool-host/lower-host-fixture.ts'],
-    write: false,
-    bundle: true,
-    metafile: true,
-    platform: 'node',
-    target: 'node22',
-    format: 'esm',
-    external: ['../../../native/fs-metadata/runtime/loader.cjs'],
-    plugins: [
-      {
-        name: 'checked-workspace-source',
-        setup(build) {
-          build.onResolve({ filter: /^@relavium\// }, ({ path }) => {
-            assert.ok(sources.has(path), 'Missing lower-host source mapping for ' + path);
-            return { path: sources.get(path) };
-          });
-        },
-      },
-    ],
-  });
+  const { buildHost } = await import('./host-bundle.mjs');
+  const result = await buildHost('apps/cli/src/engine/tool-host/lower-host-fixture.ts');
   assert.ok(Object.hasOwn(result.metafile.inputs, 'packages/core/src/tools/registry.ts'));
+});
+
+test('native probes preserve uncertain containers and join owned names before removal', async () => {
+  const { creationUncertain, removeOwned } = await import('./docker.mjs');
+  const noDocker = () => assert.fail('unexpected daemon access');
+  assert.equal(creationUncertain({ error: { code: 'ENOENT' } }, 'test', noDocker), false);
+  assert.equal(creationUncertain({ error: { code: 'ETIMEDOUT' } }, 'test', noDocker), true);
+  for (const [status, stdout, uncertain] of [
+    [0, '', false],
+    [0, 'id', true],
+    [1, '', true],
+  ]) {
+    assert.equal(
+      creationUncertain({ status: 1 }, 'test', (args) => {
+        assert.equal(args.at(-1), 'name=^/test$');
+        return { status, stdout };
+      }),
+      uncertain,
+    );
+  }
+  const calls = [];
+  assert.equal(
+    removeOwned('test', (args) => {
+      calls.push(args[0]);
+      return { status: 0, stdout: 'true' };
+    }),
+    undefined,
+  );
+  assert.deepEqual(calls, ['inspect', 'kill', 'wait', 'rm']);
+  assert.equal(
+    removeOwned('test', (args) => {
+      assert.equal(args[0], 'inspect');
+      return { status: 1 };
+    }),
+    'INSPECT',
+  );
 });

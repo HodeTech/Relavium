@@ -1,5 +1,5 @@
+import { isMainModule } from './tool-entry.mjs';
 import assert from 'node:assert/strict';
-import { pathToFileURL } from 'node:url';
 
 export function requireW8Acceptance(needs) {
   assert.ok(
@@ -14,6 +14,6 @@ export function requireW8Acceptance(needs) {
     );
   }
 }
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMainModule(import.meta.url)) {
   requireW8Acceptance(JSON.parse(process.env.RELAVIUM_W8_JOB_RESULTS ?? 'null'));
 }

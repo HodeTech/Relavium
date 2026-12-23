@@ -5,6 +5,7 @@ import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMainModule } from '../ci/tool-entry.mjs';
 import { setTimeout, clearTimeout } from 'node:timers';
 import { runReplayStage } from './worker-stage.mjs';
 import { allocateEvidence, finishEvidence } from './evidence-retention.mjs';
@@ -62,7 +63,7 @@ async function diagnosticChild() {
   process.send({ state: 'retained', mode: primaryMode }, () => process.disconnect());
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '--diagnostic-child')
+if (isMainModule(import.meta.url) && process.argv[2] === '--diagnostic-child')
   diagnosticChild().catch(() => {
     process.exitCode = 1;
     if (process.connected) process.disconnect();

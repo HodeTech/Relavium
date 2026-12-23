@@ -9,6 +9,7 @@
  * Options: `--trials N` (default 5), `--out FILE` (default `results/<model>-<promptVersion>.json`). A real run sends the corpus's synthetic commands
  * and typed words, never a real person's, to the one provider you name; it costs a few thousand tokens per hundred calls.
  */
+import { isMainModule } from '../ci/tool-entry.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -132,7 +133,7 @@ export async function modelFromSpec(spec) {
   );
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   const args = process.argv.slice(2);
   try {
     const model = await modelFromSpec(option(args, '--model'));

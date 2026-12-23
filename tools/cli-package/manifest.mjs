@@ -6,6 +6,7 @@
  * tarball digest. It holds no host path, credential or source content, and it is removed with the
  * staging; Step 9b carries it into ciphertext.
  */
+import { resolveGit } from '../ci/tool-entry.mjs';
 import { Buffer } from 'node:buffer';
 import { readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -279,11 +280,15 @@ export async function sealPrivateManifest({
   let tree;
   try {
     tree = (
-      await run('git', ['--no-replace-objects', 'rev-parse', '--verify', `${source}^{tree}`], {
-        cwd: checkout,
-        env: isolatedGitEnvironment(),
-        timeoutMs: 60_000,
-      })
+      await run(
+        resolveGit(),
+        ['--no-replace-objects', 'rev-parse', '--verify', `${source}^{tree}`],
+        {
+          cwd: checkout,
+          env: isolatedGitEnvironment(),
+          timeoutMs: 60_000,
+        },
+      )
     ).stdout.trim();
   } catch {
     refuse('SOURCE_TREE');

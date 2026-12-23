@@ -1,7 +1,7 @@
 /** Contributor-only source-bound APFS benchmark. Run before/after the correction. */
 import { Buffer } from 'node:buffer';
 import { createHash, randomBytes } from 'node:crypto';
-import { createRequire } from 'node:module';
+import { buildHost } from './host-bundle.mjs';
 import { readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -18,10 +18,6 @@ const assets = inspectNativeAssets(resolve('apps/cli', NATIVE_DIRECTORY), { bind
 const target = hostTarget();
 if (!assets.manifest.assets.some((asset) => asset.target === target))
   throw new Error('MACOS_BENCHMARK_ASSET');
-const require = createRequire(import.meta.url);
-const esbuild = require(
-  require.resolve('esbuild', { paths: [require.resolve('vitest/package.json')] }),
-);
 const outfile = resolve(
   `apps/cli/src/engine/tool-host/.adr127-benchmark-${randomBytes(12).toString('hex')}.mjs`,
 );
@@ -31,46 +27,7 @@ function compareSourceNames(left, right) {
   return Buffer.compare(Buffer.from(left), Buffer.from(right));
 }
 try {
-  const result = await esbuild.build({
-    entryPoints: ['apps/cli/src/engine/tool-host/macos-write-benchmark.ts'],
-    outfile,
-    bundle: true,
-    platform: 'node',
-    target: 'node22',
-    format: 'esm',
-    metafile: true,
-    external: ['../../../native/fs-metadata/runtime/loader.cjs'],
-    plugins: [
-      {
-        name: 'workspace-source',
-        setup(build) {
-          const sources = {
-            '@relavium/authoring': 'packages/authoring/src/index.ts',
-            '@relavium/core': 'packages/core/src/index.ts',
-            '@relavium/core/tool-dispatch-error': 'packages/core/src/tools/dispatch-error.ts',
-            '@relavium/shared': 'packages/shared/src/index.ts',
-            '@relavium/shared/fs-root-limits': 'packages/shared/src/fs-root-limits.ts',
-            '@relavium/shared/fs-path-component': 'packages/shared/src/fs-path-component.ts',
-            '@relavium/shared/relavium-error': 'packages/shared/src/relavium-error.ts',
-            '@relavium/shared/provider-definition': 'packages/shared/src/provider-definition.ts',
-            '@relavium/shared/terminal-safe': 'packages/shared/src/terminal-safe.ts',
-            '@relavium/shared/url-credential-ranges':
-              'packages/shared/src/url-credential-ranges.ts',
-            '@relavium/llm': 'packages/llm/src/index.ts',
-            '@relavium/llm/adapters': 'packages/llm/src/adapters/index.ts',
-            '@relavium/llm/scrub-secrets': 'packages/llm/src/scrub-secrets.ts',
-          };
-          build.onResolve({ filter: /^@relavium\// }, (args) => {
-            if (!sources[args.path]) throw new Error(`unmapped workspace input ${args.path}`);
-            return { path: resolve(sources[args.path]) };
-          });
-        },
-      },
-    ],
-    banner: {
-      js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
-    },
-  });
+  const result = await buildHost('apps/cli/src/engine/tool-host/macos-write-benchmark.ts', outfile);
   const inputs = Object.keys(result.metafile.inputs).sort(compareSourceNames);
   function digest() {
     const hash = createHash('sha256');

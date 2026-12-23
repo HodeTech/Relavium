@@ -1,4 +1,5 @@
 /** Bound completed replay evidence; unexpected retirement claims are preserved for inspection. */
+import { byCodeUnit } from '../ci/code-unit.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
@@ -46,10 +47,7 @@ function completedRecord(path, repository) {
   const completion = readRecord(join(path, 'completion.json'));
   assert.ok(['success', 'failure'].includes(completion.state));
   assert.ok(Number.isSafeInteger(completion.completedAt) && completion.completedAt >= 0);
-  assert.deepEqual(
-    Object.keys(completion).sort((a, b) => a.localeCompare(b)),
-    ['completedAt', 'state'],
-  );
+  assert.deepEqual(Object.keys(completion).sort(byCodeUnit), ['completedAt', 'state']);
   assert.deepEqual(directory(path), identity);
   return { identity, ownership, completion };
 }
@@ -120,7 +118,7 @@ export function finishEvidence(allocation, state) {
       // No completion means active/interrupted; malformed, foreign and redirected paths are not owned.
     }
   }
-  completed.sort((a, b) => b.time - a.time || b.path.localeCompare(a.path));
+  completed.sort((a, b) => b.time - a.time || byCodeUnit(b.path, a.path));
   const others = completed.filter((entry) => entry.path !== allocation.owned);
   for (const entry of others.slice(2)) retireEvidence(entry, allocation);
 }

@@ -35,6 +35,8 @@ function fixture({ buildExit = 0, tsup: installed = true, finalizer } = {}) {
     'native-fs/catalog.mjs',
     'cli-package/finalize.mjs',
     'cli-package/source-map.mjs',
+    'ci/code-unit.mjs',
+    'ci/tool-entry.mjs',
     'cli-package/files.mjs',
     'cli-package/paths.mjs',
     'bundle-closure/closure.mjs',

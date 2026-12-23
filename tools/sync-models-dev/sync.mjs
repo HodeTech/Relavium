@@ -20,6 +20,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+import { SOURCE_URL, fetchUpstreamBody } from './fetch.mjs';
+import { byCodeUnit } from '../ci/code-unit.mjs';
 import { format, resolveConfig } from 'prettier';
 
 import { diffCatalog } from '../../packages/llm/dist/catalog/snapshot-guard.js';
@@ -28,8 +30,6 @@ import {
   normalizeCatalog,
 } from '../../packages/llm/dist/catalog/models-dev-schema.js';
 
-const SOURCE_URL = 'https://models.dev/api.json';
-const FETCH_TIMEOUT_MS = 30_000;
 const SNAPSHOT = fileURLToPath(
   new URL('../../packages/llm/src/catalog/snapshot.ts', import.meta.url),
 );
@@ -58,19 +58,6 @@ async function committedSnapshot() {
   } catch {
     return {}; // First run: no baseline exists, so nothing can have "changed".
   }
-}
-
-/**
- * A DELIBERATELY locale-independent id comparator. The generated snapshot is byte-compared by CI (`--check`) and
- * feeds a SHA, so its row order must be identical on every machine. `String.prototype.localeCompare` is the
- * opposite of what that needs — it is locale-sensitive (under `tr_TR`, `I`/`i` collate differently than under
- * `en_US`), so a dev and CI would sort the same ids differently and the guard would go red with nothing changed.
- * Bare `<`/`>` compare by UTF-16 code unit: deterministic, locale-free, and exact for ASCII model ids.
- */
-function byCodeUnit(a, b) {
-  if (a < b) return -1;
-  if (a > b) return 1;
-  return 0;
 }
 
 /**
@@ -176,53 +163,6 @@ function enforceMoneyGuards({ dropped, moved, vanished, added }) {
     // Additive and safe: pricing a model can only ever INCREASE what the cap covers.
     process.stdout.write(`sync-models-dev: ${added.length} new model(s): ${added.join(', ')}\n`);
   }
-}
-
-/** The upstream body cap, mirroring the runtime refresh's (catalog-refresh.ts): a build tool must not OOM — or
- *  write a nonsense catalog — on a misbehaving or hostile host. */
-const MAX_BODY_BYTES = 16 * 1024 * 1024;
-
-/**
- * Fetch models.dev and return its raw body, BOUNDED. Every failure mode (transport, status, size) throws a usable
- * error rather than a shrug. Extracted from {@link main} so the sync's orchestration stays flat.
- */
-async function fetchUpstreamBody() {
-  let response;
-  try {
-    // `redirect: 'error'` — a redirect off models.dev is an ERROR, not a hop (ADR-0071 §8): the destination is a
-    // compile-time constant, and a 30x that quietly moved it elsewhere would be the one way this fixed-host path
-    // could turn into an attacker-chosen one. A timeout, because a hung sync in CI is a silent one.
-    response = await fetch(SOURCE_URL, {
-      redirect: 'error',
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-  } catch (error) {
-    // Node's fetch reports every transport failure as the bare string "fetch failed" and hides the real reason in
-    // `cause`. Surfacing it is the difference between a usable error and a shrug.
-    const cause =
-      error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : '';
-    const what = error instanceof Error ? error.message : String(error);
-    throw new Error(`sync-models-dev: could not fetch ${SOURCE_URL} — ${what}${cause}`);
-  }
-  if (!response.ok) {
-    throw new Error(
-      `sync-models-dev: ${SOURCE_URL} returned ${response.status} ${response.statusText}`,
-    );
-  }
-  // Pre-check the DECLARED length, then the actual — a host can lie about the former, so both are checked.
-  const declared = Number(response.headers.get('content-length') ?? '0');
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
-    throw new Error(
-      `sync-models-dev: ${SOURCE_URL} declares ${declared} bytes, over the ${MAX_BODY_BYTES}-byte cap — refusing`,
-    );
-  }
-  const body = await response.text();
-  if (body.length > MAX_BODY_BYTES) {
-    throw new Error(
-      `sync-models-dev: ${SOURCE_URL} returned ${body.length} bytes, over the ${MAX_BODY_BYTES}-byte cap — refusing`,
-    );
-  }
-  return body;
 }
 
 async function main() {

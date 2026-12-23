@@ -1,4 +1,5 @@
 /** Bounded metadata-only evidence with primary-failure-preserving cleanup. */
+import { byCodeUnit } from '../ci/code-unit.mjs';
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import {
@@ -339,7 +340,7 @@ export function exportMetadata({ directory, scratch, repository, evidenceKind, s
     }
     for (const [kind, files] of groups) {
       if (files.length === 0) continue;
-      files.sort((a, b) => a.name.localeCompare(b.name));
+      files.sort((a, b) => byCodeUnit(a.name, b.name));
       let offset = 0;
       const retained = join(rel, `${kind}-evaluations.jsonl.gz`);
       for (const file of files) {
@@ -421,7 +422,7 @@ export function exportMetadata({ directory, scratch, repository, evidenceKind, s
   }
   collect(scratch);
   if (manifests.length > 0) {
-    manifests.sort((a, b) => a.source.localeCompare(b.source));
+    manifests.sort((a, b) => byCodeUnit(a.source, b.source));
     let offset = 0;
     const sourceSegments = manifests.map(({ source, content }) => {
       const segment = { source, offset, bytes: content.length, sha256: digest(content) };

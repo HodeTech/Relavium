@@ -1,4 +1,5 @@
 /** Small shared provenance authority; family names and owned roots remain finite. */
+import { byCodeUnit } from '../ci/code-unit.mjs';
 import assert from 'node:assert/strict';
 import {
   lstatSync,
@@ -74,7 +75,7 @@ export function ownedTools(repository, roots) {
     roots.every((root) => files.some((file) => file.path.startsWith(root + '/'))),
     'Missing owned tool root',
   );
-  return files.sort((a, b) => a.path.localeCompare(b.path));
+  return files.sort((a, b) => byCodeUnit(a.path, b.path));
 }
 export function captureOwnedTools(repository, graph, roots) {
   const files = ownedTools(repository, roots);

@@ -1,7 +1,8 @@
 /** Reject a native leg accidentally running/emitting the wrong architecture. */
+import { isMainModule } from '../ci/tool-entry.mjs';
 import { Buffer } from 'node:buffer';
 import { fileURLToPath } from 'node:url';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { inspectNativeAssets, nativeSourceBinding } from './assets.mjs';
 import { validateProfileEvidence } from './profile.mjs';
 import { NATIVE_DIRECTORY, NATIVE_TARGETS } from './catalog.mjs';
@@ -40,7 +41,7 @@ export function checkNativeTarget(
   }
   return checked;
 }
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   const target = process.env.RELAVIUM_EXPECTED_NATIVE_TARGET;
   checkNativeTarget(fileURLToPath(new URL('../..', import.meta.url)), target);
   console.log(

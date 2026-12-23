@@ -1,4 +1,5 @@
 /** Physical byte capture and the shared Node/Vite source boundary for ADR-0104 controls. */
+import { byCodeUnit } from '../ci/code-unit.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -220,8 +221,8 @@ export function captureDependencies(repository) {
     }
   }
   return {
-    packages: [...roots.values()].sort((a, b) => a.root.localeCompare(b.root)),
-    files: pins.sort((a, b) => a.path.localeCompare(b.path)),
+    packages: [...roots.values()].sort((a, b) => byCodeUnit(a.root, b.root)),
+    files: pins.sort((a, b) => byCodeUnit(a.path, b.path)),
   };
 }
 export function linkDependencies(repository, graph) {

@@ -1,3 +1,5 @@
+import { isolatedGitEnvironment } from './process.mjs';
+import { isMainModule, resolveGit } from '../ci/tool-entry.mjs';
 import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import {
@@ -10,7 +12,7 @@ import {
   readSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { ARCHIVE_LIMITS, inspectPackageArchive } from './archive.mjs';
 import {
   aggregateConsumers,
@@ -55,8 +57,9 @@ export function runAggregate(args, environment) {
   const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const source =
     environment.RELAVIUM_PACKAGE_SOURCE_SHA ??
-    execFileSync('git', ['--no-replace-objects', 'rev-parse', 'HEAD'], {
+    execFileSync(resolveGit(), ['--no-replace-objects', 'rev-parse', 'HEAD'], {
       cwd: repository,
+      env: isolatedGitEnvironment(),
       encoding: 'utf8',
       timeout: 10000,
       maxBuffer: 4096,
@@ -109,7 +112,7 @@ export function runAggregate(args, environment) {
   return aggregateConsumers(receipt, reports, expected);
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (isMainModule(import.meta.url)) {
   try {
     console.log(JSON.stringify(runAggregate(process.argv.slice(2), process.env)));
   } catch (error) {

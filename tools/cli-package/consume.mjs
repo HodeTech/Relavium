@@ -1,4 +1,5 @@
 /** Install the chosen public bytes outside the checkout; never builds or repacks product code. */
+import { resolveGit } from '../ci/tool-entry.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import {
@@ -46,7 +47,7 @@ const origin = originFromEnvironment(process.env);
 const source =
   process.env.RELAVIUM_PACKAGE_SOURCE_SHA ??
   (
-    await runCommand('git', ['--no-replace-objects', 'rev-parse', 'HEAD'], {
+    await runCommand(resolveGit(), ['--no-replace-objects', 'rev-parse', 'HEAD'], {
       cwd: repository,
       env: isolatedGitEnvironment(),
     })
