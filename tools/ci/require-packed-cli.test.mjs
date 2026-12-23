@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  writeFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+
+import { packName, uploadName } from '../cli-package/release-evidence.mjs';
 
 const root = new URL('../../', import.meta.url);
 const require = createRequire(new URL('apps/cli/package.json', root));
@@ -24,6 +35,23 @@ const actions = {
   upload: 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
   download: 'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093',
 };
+
+const publicationCommand = [
+  'set -euo pipefail',
+  'package="$GITHUB_WORKSPACE/${TARBALL:?missing admitted package}"',
+  'shopt -s nocasematch',
+  'while IFS= read -r key; do',
+  '  if [[ "$key" == npm_config_* ]]; then unset "$key"; fi',
+  'done < <(compgen -e)',
+  'shopt -u nocasematch',
+  'home="$(mktemp -d "$RUNNER_TEMP/npm-publish.XXXXXXXX")"',
+  'export HOME="$home"',
+  'cd "$home"',
+  'actual="$(sha256sum < "$package")"',
+  'test "${actual%% *}" = "$RELEASE_DIGEST"',
+  'npm publish "$package" --userconfig="$home/user.npmrc" --globalconfig="$home/global.npmrc" --ignore-scripts --provenance --access public --registry=https://registry.npmjs.org',
+  '',
+].join('\n');
 
 function readWorkflow(name) {
   return parse(readFileSync(new URL(`.github/workflows/${name}.yml`, root), 'utf8'));
@@ -455,6 +483,8 @@ test('required CI joins packed acceptance and explicitly refuses every result ex
 
 test('release keeps main ancestry, version, real-push publication and npm provenance on the same tarball', () => {
   const jobs = readWorkflow('release').jobs;
+  assert.equal(jobs.pack.name, packName);
+  assert.equal(jobs.pack.steps.find((step) => step.uses === actions.upload).name, uploadName);
   const ancestry = jobs.pack.steps.find(
     (step) => step.name === 'Release ref is reachable from `main`',
   );
@@ -485,10 +515,7 @@ test('release keeps main ancestry, version, real-push publication and npm proven
   );
   assert.deepEqual(
     jobs.publish.steps.filter((step) => step.run).map((step) => step.run),
-    [
-      'node tools/cli-package/release-guard.mjs ./artifact',
-      'npm publish "${TARBALL:?missing admitted package}" --ignore-scripts --provenance --access public --registry=https://registry.npmjs.org',
-    ],
+    ['node tools/cli-package/release-guard.mjs ./artifact', publicationCommand],
   );
 });
 
@@ -563,8 +590,11 @@ function checkPublication(workflow) {
     {
       name: 'Publish',
       shell: 'bash',
-      env: { TARBALL: '${{ steps.admission.outputs.tarball }}' },
-      run: 'npm publish "${TARBALL:?missing admitted package}" --ignore-scripts --provenance --access public --registry=https://registry.npmjs.org',
+      env: {
+        TARBALL: '${{ steps.admission.outputs.tarball }}',
+        RELEASE_DIGEST: '${{ needs.packed-cli.outputs.digest }}',
+      },
+      run: publicationCommand,
     },
   ]);
   for (const [id, other] of Object.entries(workflow.jobs)) {
@@ -573,6 +603,60 @@ function checkPublication(workflow) {
   assert.doesNotMatch(JSON.stringify(workflow), /NODE_AUTH_TOKEN|NPM_TOKEN/);
   return paths;
 }
+
+test(
+  'the publish shell isolates npm settings and rechecks the admitted bytes',
+  { skip: process.platform === 'win32' },
+  () => {
+    const rootDir = mkdtempSync(join(tmpdir(), 'release shell-'));
+    try {
+      const bytes = 'fixture only';
+      const name = 'artifact/relavium-0.2.0.tgz';
+      mkdirSync(join(rootDir, 'artifact'));
+      writeFileSync(join(rootDir, name), bytes);
+      const digest = createHash('sha256').update(bytes).digest('hex');
+      const shell = readWorkflow('release').jobs.publish.steps.at(-1).run;
+      assert.equal(shell, publicationCommand);
+      // Replace the command before starting Bash. No invocation of npm is possible here.
+      const probe =
+        `
+      verify_args() {
+        [[ "$1" == publish && "$2" == "$GITHUB_WORKSPACE/$TARBALL" ]]
+        [[ "$PWD" == "$HOME" && "$PWD" != "$GITHUB_WORKSPACE" ]]
+        [[ -z "\${Npm_Config_userconfig+x}" && -z "\${npm_config_registry+x}" ]]
+        [[ "$3" == "--userconfig=$HOME/user.npmrc" && "$4" == "--globalconfig=$HOME/global.npmrc" ]]
+        [[ ! -e "$HOME/user.npmrc" && ! -e "$HOME/global.npmrc" ]]
+        echo checked
+      }
+    ` + shell.replace('npm publish ', 'verify_args publish ');
+      assert.doesNotMatch(probe, /npm publish/u);
+      function tryPublish(hash) {
+        return spawnSync('/bin/bash', ['-c', probe], {
+          cwd: rootDir,
+          encoding: 'utf8',
+          timeout: 10000,
+          env: {
+            PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+            TARBALL: name,
+            GITHUB_WORKSPACE: rootDir,
+            RUNNER_TEMP: rootDir,
+            RELEASE_DIGEST: hash,
+            Npm_Config_userconfig: '/unused',
+            npm_config_registry: 'unused',
+          },
+        });
+      }
+      const result = tryPublish(digest);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, 'checked\n');
+      const changed = tryPublish('0'.repeat(64));
+      assert.notEqual(changed.status, 0);
+      assert.equal(changed.stdout, '');
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  },
+);
 
 test('the sparse publisher loads its entire verifier without installing workspace code', () => {
   const paths = checkPublication(readWorkflow('release'));

@@ -314,7 +314,7 @@ function checkRelease(value) {
   const guard = publish.steps.findIndex(
     (step) => step.run === 'node tools/cli-package/release-guard.mjs ./artifact',
   );
-  const mutation = publish.steps.findIndex((step) => step.run?.startsWith('npm publish '));
+  const mutation = publish.steps.findIndex((step) => /^npm publish /mu.test(step.run ?? ''));
   assert.ok(guard >= 0 && mutation > guard);
   assert.equal(publish.steps[guard].if, undefined);
 }

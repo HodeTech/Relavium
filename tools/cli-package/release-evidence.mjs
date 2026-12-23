@@ -4,7 +4,8 @@ import { TextDecoder } from 'node:util';
 import { repository, repositoryId, requireProof, ReleaseGuardError } from './release-policy.mjs';
 
 const checkName = 'lint · typecheck · test';
-const packName = 'build + pack the tarball';
+export const packName = 'build + pack the tarball';
+export const uploadName = 'Upload the public tarball and package-test receipt';
 const positiveId = (value) => Number.isSafeInteger(value) && value > 0;
 
 async function boundedJson(response) {
@@ -105,30 +106,40 @@ async function checkRef(read, { tag, source }) {
   requireProof(target?.type === 'commit' && target.sha === source, 'TAG_CHANGED');
 }
 
-// A runner outage before pack can be retried. A prior upload cannot be replaced by a repack.
-async function checkFirstPack(read, { runId, packAttempt }) {
+function proveNoPriorUpload(pack) {
+  requireProof(Array.isArray(pack.steps), 'PACK_HISTORY');
+  if (pack.conclusion === 'skipped' && pack.steps.length === 0) return;
+  const uploads = pack.steps.filter((step) => step?.name === uploadName);
+  requireProof(
+    ['skipped', 'cancelled', 'failure'].includes(pack.conclusion) &&
+      uploads.length === 1 &&
+      uploads[0].status === 'completed' &&
+      uploads[0].conclusion === 'skipped',
+    'PACK_HISTORY',
+  );
+}
+
+// Prior attempts include skipped jobs. A runner outage before pack can be retried.
+// Missing jobs, partial step history or an uncertain upload cannot authorize a repack.
+async function checkFirstPack(read, { runId, packAttempt, source }) {
   for (let attempt = 1; attempt < Number(packAttempt); attempt++) {
     const result = await read(`actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`);
     requireProof(
-      Array.isArray(result?.jobs) &&
-        result.jobs.length > 0 &&
-        result.total_count === result.jobs.length,
+      Array.isArray(result?.jobs) && result.total_count === result.jobs.length,
       'PACK_HISTORY',
     );
-    for (const job of result.jobs) {
-      requireProof(typeof job?.name === 'string' && job.status === 'completed', 'PACK_HISTORY');
-      if (job.name !== packName) continue;
-      requireProof(
-        ['skipped', 'cancelled', 'failure'].includes(job.conclusion) &&
-          Array.isArray(job.steps) &&
-          !job.steps.some(
-            (step) =>
-              step.name === 'Upload the public tarball and package-test receipt' &&
-              step.conclusion !== 'skipped',
-          ),
-        'PACK_HISTORY',
-      );
-    }
+    const packs = result.jobs.filter((job) => job?.name === packName);
+    const [pack] = packs;
+    requireProof(
+      packs.length === 1 &&
+        pack.status === 'completed' &&
+        positiveId(pack.run_id) &&
+        String(pack.run_id) === runId &&
+        pack.run_attempt === attempt &&
+        pack.head_sha === source,
+      'PACK_HISTORY',
+    );
+    proveNoPriorUpload(pack);
   }
 }
 

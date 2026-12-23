@@ -12,6 +12,7 @@ try {
     if (result?.qualified !== true) throw new ReleaseGuardError('NETWORK_PROFILES_UNQUALIFIED');
     if (typeof result.tarball !== 'string' || !/^relavium-0\.\d+\.\d+\.tgz$/u.test(result.tarball))
       throw new ReleaseGuardError('ARTIFACT_MISMATCH');
+    if (resolve(process.argv[2]) !== resolve('./artifact')) throw new ReleaseGuardError('USAGE');
     appendFileSync(process.env.GITHUB_OUTPUT, `tarball=./artifact/${result.tarball}\n`);
     process.exitCode = 0;
   } catch (error) {

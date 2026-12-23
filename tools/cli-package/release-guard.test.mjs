@@ -312,7 +312,15 @@ function fixture({
     [priorJobs]: {
       total_count: 1,
       jobs: [
-        { name: 'build + pack the tarball', status: 'completed', conclusion: 'skipped', steps: [] },
+        {
+          name: 'build + pack the tarball',
+          run_id: 17,
+          run_attempt: 1,
+          head_sha: source,
+          status: 'completed',
+          conclusion: 'skipped',
+          steps: [],
+        },
       ],
     },
   };
@@ -370,6 +378,33 @@ test('a retry can recover a skipped build but cannot replace an earlier package'
   const sample = fixture({ attempt: '2', packAttempt: '2' });
   assert.equal((await admit(sample)).qualified, true);
   const pack = sample.bodies[priorJobs].jobs[0];
+  const previous = { ...pack };
+  const skippedUpload = {
+    name: 'Upload the public tarball and package-test receipt',
+    status: 'completed',
+    conclusion: 'skipped',
+  };
+  for (const change of [
+    { name: 'another job' },
+    { run_attempt: 2 },
+    { run_id: 18 },
+    { head_sha: 'b'.repeat(40) },
+    { conclusion: 'failure' },
+    { conclusion: 'cancelled', steps: undefined },
+    { conclusion: 'failure', steps: [skippedUpload, skippedUpload] },
+    { conclusion: 'cancelled', steps: [{ ...skippedUpload, status: 'in_progress' }] },
+    { steps: [{ ...skippedUpload, conclusion: 'success' }] },
+  ]) {
+    Object.assign(pack, previous, change);
+    await refused(sample, 'PACK_HISTORY');
+  }
+  Object.assign(pack, previous, { conclusion: 'failure', steps: [skippedUpload] });
+  assert.equal((await admit(sample)).qualified, true);
+  sample.bodies[priorJobs].jobs.push(previous);
+  sample.bodies[priorJobs].total_count = 2;
+  await refused(sample, 'PACK_HISTORY');
+  sample.bodies[priorJobs].jobs.pop();
+  sample.bodies[priorJobs].total_count = 1;
   pack.conclusion = 'success';
   await refused(sample, 'PACK_HISTORY');
   pack.conclusion = 'failure';
@@ -515,4 +550,29 @@ test('unavailable, oversized or ambiguous responses never authorize publication'
       'CHECK_REGISTRY',
     );
   }
+});
+
+test('the entry writes one checked path only for a successful verification in the publish directory', () => {
+  const cwd = join(scratch, 'positive-entry');
+  mkdirSync(cwd);
+  copyFileSync(guard, join(cwd, 'release-guard.mjs'));
+  writeFileSync(
+    join(cwd, 'release-guard-core.mjs'),
+    'export class ReleaseGuardError extends Error {constructor(code){super(code);this.code=code}}\n' +
+      "export async function requireReleaseCandidate(){return {qualified:true,tarball:'relavium-0.2.0.tgz'}}\n",
+  );
+  const output = join(cwd, 'output.txt');
+  function run(path, file = output) {
+    return spawnSync(process.execPath, ['release-guard.mjs', path], {
+      cwd,
+      encoding: 'utf8',
+      timeout: 10000,
+      env: { ...process.env, GITHUB_OUTPUT: file },
+    });
+  }
+  assert.equal(run('./other').status, 1);
+  assert.equal(run('./artifact', cwd).status, 1);
+  const result = run('./artifact');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(output, 'utf8'), 'tarball=./artifact/relavium-0.2.0.tgz\n');
 });

@@ -320,4 +320,18 @@ jobs:
         shell: bash
         env:
           TARBALL: ${{ steps.admission.outputs.tarball }}
-        run: npm publish "${TARBALL:?missing admitted package}" --ignore-scripts --provenance --access public --registry=https://registry.npmjs.org
+          RELEASE_DIGEST: ${{ needs.packed-cli.outputs.digest }}
+        run: |
+          set -euo pipefail
+          package="$GITHUB_WORKSPACE/${TARBALL:?missing admitted package}"
+          shopt -s nocasematch
+          while IFS= read -r key; do
+            if [[ "$key" == npm_config_* ]]; then unset "$key"; fi
+          done < <(compgen -e)
+          shopt -u nocasematch
+          home="$(mktemp -d "$RUNNER_TEMP/npm-publish.XXXXXXXX")"
+          export HOME="$home"
+          cd "$home"
+          actual="$(sha256sum < "$package")"
+          test "${actual%% *}" = "$RELEASE_DIGEST"
+          npm publish "$package" --userconfig="$home/user.npmrc" --globalconfig="$home/global.npmrc" --ignore-scripts --provenance --access public --registry=https://registry.npmjs.org
