@@ -103,6 +103,10 @@ for (const [label, image, binary, unsafeScript, admitted] of [
   test(`namespace argument admission: ${label}`, () => {
     const scratch = mkdtempSync(join(tmpdir(), 'relavium-namespace-arguments-'));
     try {
+      // Exercise resolution without relying on a Docker installation. The
+      // witness below intercepts the launch before the placeholder runs.
+      const program = join(scratch, process.platform === 'win32' ? 'docker.exe' : 'docker');
+      writeFileSync(program, '', { mode: 0o700 });
       const preload = join(scratch, 'process-witness.cjs');
       writeFileSync(
         preload,
@@ -111,7 +115,8 @@ const modules = require('node:module');
 process.getuid = () => 10001;
 process.getgid = () => 10001;
 process.argv[3] = ${JSON.stringify(binary)};
-child.spawnSync = () => {
+child.spawnSync = (file) => {
+  if (file !== require('node:fs').realpathSync(${JSON.stringify(program)})) throw new Error('UNEXPECTED_PROGRAM');
   process.stdout.write('docker-reached\\n');
   throw new Error('DOCKER_ARGUMENT_WITNESS');
 };
@@ -129,7 +134,13 @@ modules.syncBuiltinESMExports();
       const result = spawnSync(
         process.execPath,
         ['--require', preload, script, image, '/unused-by-preload.node'],
-        { encoding: 'utf8', timeout: 10000, maxBuffer: 16384, shell: false },
+        {
+          env: { ...process.env, PATH: scratch },
+          encoding: 'utf8',
+          timeout: 10000,
+          maxBuffer: 16384,
+          shell: false,
+        },
       );
       assert.equal(result.error, undefined);
       assert.equal(result.signal, null);

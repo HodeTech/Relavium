@@ -175,7 +175,7 @@ test('indexes link their documents and track decision dates and lifecycle states
     if (
       !title?.includes('(' + file + ')') ||
       !state ||
-      !['Accepted', 'Proposed', 'Withdrawn', 'Superseded'].includes(state) ||
+      !['Accepted', 'Proposed', 'Withdrawn', 'Deprecated', 'Superseded'].includes(state) ||
       !new RegExp('^' + state + '\\b', 'u').test(status) ||
       date !== issued
     )
