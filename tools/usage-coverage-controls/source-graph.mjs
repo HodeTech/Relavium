@@ -222,7 +222,7 @@ export function captureDependencies(repository) {
   }
   return {
     packages: [...roots.values()].sort((a, b) => byCodeUnit(a.root, b.root)),
-    files: pins.sort((a, b) => byCodeUnit(a.path, b.path)),
+    files: pins.toSorted((a, b) => byCodeUnit(a.path, b.path)),
   };
 }
 export function linkDependencies(repository, graph) {

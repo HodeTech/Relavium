@@ -57,13 +57,17 @@ export function runAggregate(args, environment) {
   const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const source =
     environment.RELAVIUM_PACKAGE_SOURCE_SHA ??
-    execFileSync(resolveGit(), ['--no-replace-objects', 'rev-parse', 'HEAD'], {
-      cwd: repository,
-      env: isolatedGitEnvironment(),
-      encoding: 'utf8',
-      timeout: 10000,
-      maxBuffer: 4096,
-    }).trim();
+    execFileSync(
+      resolveGit(process.env, repository),
+      ['--no-replace-objects', 'rev-parse', 'HEAD'],
+      {
+        cwd: repository,
+        env: isolatedGitEnvironment(),
+        encoding: 'utf8',
+        timeout: 10000,
+        maxBuffer: 4096,
+      },
+    ).trim();
   const runtime = boundedFile(join(repository, '.nvmrc'), 20).toString('utf8').trim();
   if (!/^\d+$/u.test(runtime)) throw new PackageBindingError('RUNTIME');
   const expected = {

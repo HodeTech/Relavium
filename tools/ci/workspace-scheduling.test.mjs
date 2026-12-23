@@ -149,6 +149,8 @@ test('required and local CI share all workspace tasks and uncached per-invocatio
     readFileSync(new URL('turbo.json', root), 'utf8'),
   );
   assert.equal(turbo.error, undefined);
+  for (const name of ['BASELINE', 'LONG_HISTORY', 'CONTEXT', 'BOUND_TEXT'])
+    assert.ok(turbo.config.tasks.test.env.includes('RELAVIUM_' + name + '_REPORT'), name);
   assert.equal(command, 'turbo run lint && turbo run typecheck && turbo run test --concurrency=1');
   assert.ok(packageJson.scripts.ci.split(' && ').includes('pnpm ci:workspaces'));
   const workflow = parse(readFileSync(new URL('.github/workflows/ci.yml', root), 'utf8'));
@@ -899,6 +901,82 @@ test('only Linux workspace Turbo steps receive remote cache credentials', () => 
   }
 });
 
+// Find platform gates in calls and local predicate aliases. Explicit opt-in
+// evidence runs live in their own workflows. Tests also run on Linux when a
+// gate accepts either Linux or macOS.
+function platformSelectors(source) {
+  const platforms = new Set();
+  if (!source.includes('process.platform')) return platforms;
+  const ts = createRequire(new URL('apps/cli/package.json', root))('typescript');
+  const doc = ts.createSourceFile('case.tsx', source, ts.ScriptTarget.Latest, true);
+  const variables = new Map();
+  function predicate(node, skip, seen = new Set()) {
+    if (!node || seen.has(node) || node.getText(doc).includes('process.env')) return;
+    seen.add(node);
+    if (ts.isParenthesizedExpression(node)) return predicate(node.expression, skip, seen);
+    if (ts.isIdentifier(node)) return predicate(variables.get(node.text), skip, seen);
+    if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken)
+      return predicate(node.operand, !skip, seen);
+    if (!ts.isBinaryExpression(node)) return;
+    const op = node.operatorToken.getText(doc);
+    if (op === (skip ? '||' : '&&')) {
+      predicate(node.left, skip, seen);
+      predicate(node.right, skip, seen);
+    }
+    if (op !== (skip ? '!==' : '===')) return;
+    for (const [subject, value] of [
+      [node.left, node.right],
+      [node.right, node.left],
+    ]) {
+      if (
+        subject.getText(doc) === 'process.platform' &&
+        ts.isStringLiteral(value) &&
+        ['darwin', 'win32'].includes(value.text)
+      )
+        platforms.add(value.text);
+    }
+  }
+  function visit(node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name))
+      variables.set(node.name.text, node.initializer);
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const name = node.expression.name.text;
+      const arg = node.arguments[0];
+      if (name === 'runIf' || name === 'skipIf') {
+        const clause = arg?.getText(doc) ?? '';
+        if (!/process\.env|timingMode|fixture === undefined/u.test(clause))
+          predicate(arg, name === 'skipIf');
+      }
+      if (name === 'each' && arg && ts.isConditionalExpression(arg)) {
+        for (const [branch, skip] of [
+          [arg.whenFalse, false],
+          [arg.whenTrue, true],
+        ]) {
+          if (ts.isArrayLiteralExpression(branch) && !branch.elements.length)
+            predicate(arg.condition, skip);
+        }
+      }
+    }
+    if (ts.isConditionalExpression(node)) {
+      if (node.whenFalse.getText(doc) === 'it.skip') predicate(node.condition, false);
+      if (node.whenTrue.getText(doc) === 'it.skip') predicate(node.condition, true);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(doc);
+  return platforms;
+}
+
+test('platform scheduling follows compound predicates, aliases and conditional tables', () => {
+  for (const source of [
+    "it.skipIf(process.platform !== 'win32' || !available)('sample', run)",
+    "const windows=process.platform==='win32'; it.runIf(windows && ready)('sample',run)",
+    "const host=process.platform==='win32'?it:it.skip",
+    "it.each(process.platform==='win32' ? [[1]] : [])('sample',run)",
+  ])
+    assert.deepEqual([...platformSelectors(source)], ['win32']);
+});
+
 test('platform, web and Undo cohorts are scheduled against existing sources', () => {
   const { parse } = createRequire(new URL('apps/cli/package.json', root))('yaml');
   const { jobs } = parse(readFileSync(new URL('.github/workflows/ci.yml', root), 'utf8'));
@@ -909,8 +987,23 @@ test('platform, web and Undo cohorts are scheduled against existing sources', ()
   assert.ok(floor.on.schedule.length && Object.hasOwn(floor.on, 'workflow_dispatch'));
   const runs = (job) => jobs[job].steps.map((step) => step.run).join('\n');
   assert.match(runs('coverage'), /pnpm coverage:web/u);
-  // Direct single-platform selectors must have a matching CLI cohort. Compound
-  // conditions with evidence flags belong to the separate qualification jobs.
+  const timingJob = floor.jobs['undo-timings'];
+  assert.deepEqual(timingJob.env, { TURBO_TEAM: '', TURBO_TOKEN: '' });
+  assert.ok(timingJob.steps.some(({ run }) => run === 'pnpm turbo run build --force'));
+  const web = packageJson.scripts['coverage:web'].split(/\s+/u);
+  for (const required of [
+    'src/web/',
+    'src/mcp/',
+    'src/commands/mcp-registration.test.ts',
+    'src/popups/mcp-registration-editor.test.ts',
+    'src/popups/mcp-tool-browser.test.ts',
+    '--coverage.thresholds.lines=88',
+    '--coverage.thresholds.branches=82',
+  ]) {
+    assert.ok(web.includes(required), required);
+    if (required.startsWith('src/'))
+      assert.ok(existsSync(new URL('apps/cli/' + required, root)), required);
+  }
   const inventory = execFileSync(resolveGit(), ['ls-files', '-z', '--', 'apps/cli/src'], {
     cwd: root,
     encoding: 'utf8',
@@ -925,9 +1018,7 @@ test('platform, web and Undo cohorts are scheduled against existing sources', ()
   };
   for (const path of inventory) {
     const source = readFileSync(new URL(path, root), 'utf8');
-    for (const [, platform] of source.matchAll(
-      /\.(?:runIf\(\s*process\.platform\s*===|skipIf\(\s*process\.platform\s*!==)\s*['"](darwin|win32)['"]\s*,?\s*\)/gu,
-    )) {
+    for (const platform of platformSelectors(source)) {
       assert.ok(cohorts[platform].has(path.slice('apps/cli/'.length)), platform + ' needs ' + path);
     }
   }

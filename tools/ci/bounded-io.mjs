@@ -19,7 +19,7 @@ export function captureOutput(child, terminate, limit = 8 * 1024 * 1024) {
   function capture(stream) {
     let bytes;
     let used = 0;
-    stream.on('data', (chunk) => {
+    function onData(chunk) {
       bytes ??= Buffer.alloc(limit);
       const count = Math.min(limit - used, chunk.byteLength);
       bytes.set(chunk.subarray(0, count), used);
@@ -28,7 +28,9 @@ export function captureOutput(child, terminate, limit = 8 * 1024 * 1024) {
         outputExceeded = true;
         terminate();
       }
-    });
+    }
+    stream.on('data', onData);
+    stream.once('close', () => stream.off('data', onData));
     return () => bytes?.subarray(0, used) ?? Buffer.alloc(0);
   }
   const stdout = capture(child.stdout);

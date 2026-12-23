@@ -124,7 +124,8 @@ if (mode === '--producer') {
       // Node's consumer worker threads can otherwise reuse a small producer PID.
       'i=0; while [ "$i" -lt 128 ]; do sh -c ":"; i=$((i+1)); done; node /native-stage-probe.mjs --producer & wait',
     ]);
-    producer = spawn('docker', ['start', '--attach', producerName], {
+    const { resolveDocker } = await import('../ci/tool-entry.mjs');
+    producer = spawn(resolveDocker(), ['start', '--attach', producerName], {
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
     });

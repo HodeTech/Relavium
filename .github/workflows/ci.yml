@@ -861,6 +861,7 @@ jobs:
           src/config/recovery-macos.test.ts
           src/engine/tool-host/fs-structural.test.ts
           src/engine/tool-host/confinement/provider.test.ts
+          src/engine/tool-host/confinement/provider-node-setup.test.ts
           src/undo/journal.test.ts
       - name: Compiled private recording and title bootstrap
         if: ${{ !cancelled() && steps.macos-build.outcome == 'success' }}

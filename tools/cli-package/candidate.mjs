@@ -107,10 +107,14 @@ export async function globalExcludesFile({ repository, environment, run = runCom
   let configured;
   try {
     configured = (
-      await run(resolveGit(), ['config', '--path', '--get', 'core.excludesFile'], {
-        cwd: repository,
-        env,
-      })
+      await run(
+        resolveGit(process.env, repository),
+        ['config', '--path', '--get', 'core.excludesFile'],
+        {
+          cwd: repository,
+          env,
+        },
+      )
     ).stdout.trim();
   } catch (error) {
     // Git exits 1 when the setting is absent; anything else is a refusal.
@@ -179,18 +183,22 @@ function uncheckedPaths(output) {
 export async function sourceIdentity(repository, run = runCommand, excludes = undefined) {
   const options = { cwd: repository, env: isolatedGitEnvironment() };
   const source = (
-    await run(resolveGit(), ['--no-replace-objects', 'rev-parse', 'HEAD'], options)
+    await run(
+      resolveGit(process.env, repository),
+      ['--no-replace-objects', 'rev-parse', 'HEAD'],
+      options,
+    )
   ).stdout.trim();
   assert.match(source, /^[0-9a-f]{40}$/u, 'PACKED_CLI_SOURCE_IDENTITY');
   const status = (
     await run(
-      resolveGit(),
+      resolveGit(process.env, repository),
       [...readArguments(excludes), 'status', '--porcelain=v1', '-z', '--untracked-files=all'],
       options,
     )
   ).stdout;
   const unchecked = uncheckedPaths(
-    (await run(resolveGit(), ['ls-files', '-v', '-z'], options)).stdout,
+    (await run(resolveGit(process.env, repository), ['ls-files', '-v', '-z'], options)).stdout,
   );
   return { source, status, unchecked, dirty: status !== '' || unchecked.length > 0 };
 }
@@ -213,7 +221,7 @@ export async function candidateFiles(
   const listed = gitPaths(
     (
       await run(
-        resolveGit(),
+        resolveGit(process.env, repository),
         [
           ...readArguments(excludes),
           'ls-files',
@@ -232,7 +240,10 @@ export async function candidateFiles(
     'PACKED_CLI_CANDIDATE_NESTED_REPOSITORY',
   );
   const deleted = new Set(
-    gitPaths((await run(resolveGit(), ['ls-files', '-z', '--deleted'], options)).stdout),
+    gitPaths(
+      (await run(resolveGit(process.env, repository), ['ls-files', '-z', '--deleted'], options))
+        .stdout,
+    ),
   );
   const files = [...new Set(listed)].filter((path) => !deleted.has(path)).sort(byCodeUnit);
   assert.ok(files.length > 0 && files.length <= limits.files, 'PACKED_CLI_CANDIDATE_FILES');
@@ -342,7 +353,7 @@ export async function copyMatchesCommit({
   assert.ok(isAbsolute(repository) && isAbsolute(candidate), 'PACKED_CLI_CANDIDATE_ROOT');
   const git = async (args) =>
     (
-      await run(resolveGit(), ['--no-replace-objects', ...args], {
+      await run(resolveGit(process.env, repository), ['--no-replace-objects', ...args], {
         cwd: repository,
         env: isolatedGitEnvironment(),
       })

@@ -201,7 +201,7 @@ export async function readSourceRevision({
         : Buffer.from(
             (
               await run(
-                resolveGit(),
+                resolveGit(process.env, checkout),
                 ['--no-replace-objects', 'cat-file', 'blob', `${manifest.source.commit}:${path}`],
                 { cwd: checkout, env: isolatedGitEnvironment(), timeoutMs: 60_000 },
               )

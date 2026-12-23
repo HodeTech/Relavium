@@ -79,6 +79,9 @@ jobs:
     name: Undo and restore timing budgets
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      TURBO_TEAM: ''
+      TURBO_TOKEN: ''
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -106,7 +109,7 @@ jobs:
         # the install to arbitrary scripts.
         run: pnpm -r rebuild better-sqlite3 esbuild
       - name: Build host dependencies
-        run: pnpm turbo run build
+        run: pnpm turbo run build --force
       - name: Measure undo on an isolated runner
         env:
           RELAVIUM_UNDO_TIMINGS: '1'

@@ -1,8 +1,9 @@
 /** Host-side probes share the same bounded invocation and ownership cleanup. */
+import { resolveDocker } from '../ci/tool-entry.mjs';
 import { spawnSync } from 'node:child_process';
 
 export function docker(args, timeout = 10_000) {
-  return spawnSync('docker', args, {
+  return spawnSync(resolveDocker(), args, {
     encoding: 'utf8',
     timeout,
     killSignal: 'SIGKILL',
@@ -25,9 +26,14 @@ export function creationUncertain(result, name, run = docker) {
 
 // Only call this for a successful, uniquely named create initiated by the current run.
 export function removeOwned(name, run = docker) {
-  const state = run(['inspect', '--format', '{{.State.Running}}', name]);
+  const inspect = () => run(['inspect', '--format', '{{.State.Running}}', name]);
+  const state = inspect();
   if (!success(state) || !['true', 'false'].includes(state.stdout.trim())) return 'INSPECT';
-  if (state.stdout.trim() === 'true' && !success(run(['kill', name]))) return 'KILL_CLEANUP';
+  if (state.stdout.trim() === 'true' && !success(run(['kill', name]))) {
+    // A natural exit can race kill. Only a confirmed stop permits joining.
+    const after = inspect();
+    if (!success(after) || after.stdout.trim() !== 'false') return 'KILL_CLEANUP';
+  }
   if (!success(run(['wait', name])) || !success(run(['rm', name]))) return 'JOIN_CLEANUP';
   return undefined;
 }

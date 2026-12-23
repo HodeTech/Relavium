@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -495,8 +496,8 @@ test('git is taken from the PATH, never from inside the repository, a relative e
     const outside = join(base, 'outside');
     const later = join(base, 'later');
     const inRepository = fakeGit(join(repository, 'node_modules', '.bin'));
-    const outsideGit = fakeGit(outside);
-    const laterGit = fakeGit(later);
+    const outsideGit = realpathSync(fakeGit(outside));
+    const laterGit = realpathSync(fakeGit(later));
     const path = (...entries) => ({ PATH: entries.join(delimiter) });
     // pnpm puts the repository's `.bin` first: the git beside it is skipped, the first one outside is taken.
     assert.equal(
@@ -531,6 +532,11 @@ test('git is taken from the PATH, never from inside the repository, a relative e
     assert.throws(() => resolveGit({}, repository), /not found on the PATH outside/u);
     assert.ok(inRepository);
     if (process.platform !== 'win32') {
+      // A checkout entry stays excluded even if its final link points out.
+      const local = join(repository, 'linked');
+      mkdirSync(local);
+      symlinkSync(outsideGit, join(local, gitName));
+      assert.equal(resolveGit(path(local, later), repository), laterGit);
       // A directory outside the repository whose `git` is a link into it is the repository's binary.
       const linked = join(base, 'linked');
       mkdirSync(linked);

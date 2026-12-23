@@ -299,7 +299,7 @@ function checkRelease(value) {
     pack.steps[source].env.ADMITTED_SOURCE,
     '${{ needs.native-admission.outputs.source }}',
   );
-  assert.match(pack.steps[source].run, /execFileSync\('git', \['rev-parse', 'HEAD'\]/u);
+  assert.match(pack.steps[source].run, /execFileSync\(resolveGit\(\), \['rev-parse', 'HEAD'\]/u);
   assert.match(
     pack.steps[source].run,
     /assert.equal\(process.env.ADMITTED_SOURCE, process.env.GITHUB_SHA\)/u,
@@ -782,5 +782,53 @@ test('native probes preserve uncertain containers and join owned names before re
       return { status: 1 };
     }),
     'INSPECT',
+  );
+});
+
+test('container shutdown only joins a known stop after a failed kill', async () => {
+  const { creationUncertain, removeOwned } = await import('./docker.mjs');
+  const stopped = { status: 0, stdout: 'false' };
+  const live = { status: 0, stdout: 'true' };
+  const refused = { status: 1 };
+  for (const result of [{ status: null }, { status: 0, signal: 'SIGTERM' }]) {
+    assert.equal(
+      creationUncertain(result, 'ours', () => assert.fail()),
+      true,
+    );
+  }
+  for (const [results, verbs, reason] of [
+    [[stopped, stopped, stopped], 'inspect wait rm', undefined],
+    [[live, refused, stopped, stopped, stopped], 'inspect kill inspect wait rm', undefined],
+    [[live, refused, live], 'inspect kill inspect', 'KILL_CLEANUP'],
+    [[live, refused, refused], 'inspect kill inspect', 'KILL_CLEANUP'],
+    [[stopped, refused], 'inspect wait', 'JOIN_CLEANUP'],
+    [[stopped, stopped, refused], 'inspect wait rm', 'JOIN_CLEANUP'],
+  ]) {
+    const calls = [];
+    assert.equal(
+      removeOwned('ours', (args) => {
+        assert.equal(args.at(-1), 'ours');
+        calls.push(args[0]);
+        return results.shift();
+      }),
+      reason,
+    );
+    assert.equal(calls.join(' '), verbs);
+  }
+});
+
+test('source bundle paths are independent of the launching directory', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { tmpdir } = await import('node:os');
+  const url = new URL('./host-bundle.mjs', import.meta.url);
+  execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import {buildHost} from ${JSON.stringify(url.href)};
+     await buildHost('apps/cli/src/engine/tool-host/lower-host-fixture.ts');`,
+    ],
+    { cwd: tmpdir(), timeout: 30000 },
   );
 });

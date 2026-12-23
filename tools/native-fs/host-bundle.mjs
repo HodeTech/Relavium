@@ -1,6 +1,8 @@
 /** The two native source probes must exercise the same implementations, without stale workspace dist. */
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const root = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(import.meta.url);
 const esbuild = require(
   require.resolve('esbuild', { paths: [require.resolve('vitest/package.json')] }),
@@ -8,6 +10,7 @@ const esbuild = require(
 
 export function buildHost(entry, outfile) {
   return esbuild.build({
+    absWorkingDir: root,
     entryPoints: [entry],
     outfile,
     write: outfile !== undefined,
@@ -40,7 +43,7 @@ export function buildHost(entry, outfile) {
           build.onResolve({ filter: /^@relavium\// }, (args) => {
             const source = sources[args.path];
             if (source === undefined) throw new Error(`Unmapped workspace input: ${args.path}`);
-            return { path: resolve(source) };
+            return { path: resolve(root, source) };
           });
         },
       },

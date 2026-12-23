@@ -281,7 +281,7 @@ export async function sealPrivateManifest({
   try {
     tree = (
       await run(
-        resolveGit(),
+        resolveGit(process.env, checkout),
         ['--no-replace-objects', 'rev-parse', '--verify', `${source}^{tree}`],
         {
           cwd: checkout,

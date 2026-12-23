@@ -158,7 +158,7 @@ jobs:
         env:
           ADMITTED_SOURCE: ${{ needs.native-admission.outputs.source }}
         run: |
-          node --input-type=module -e "import assert from 'node:assert/strict'; import { execFileSync } from 'node:child_process'; assert.match(process.env.ADMITTED_SOURCE ?? '', /^[0-9a-f]{40}$/u); assert.equal(process.env.ADMITTED_SOURCE, process.env.GITHUB_SHA); assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), process.env.GITHUB_SHA);"
+          node --input-type=module -e "import assert from 'node:assert/strict'; import { execFileSync } from 'node:child_process'; import { resolveGit } from './tools/ci/tool-entry.mjs'; assert.match(process.env.ADMITTED_SOURCE ?? '', /^[0-9a-f]{40}$/u); assert.equal(process.env.ADMITTED_SOURCE, process.env.GITHUB_SHA); assert.equal(execFileSync(resolveGit(), ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), process.env.GITHUB_SHA);"
       - name: Recheck accepted release policy before packing
         run: node tools/cli-package/native-release-admission.mjs
       - name: Set up pnpm

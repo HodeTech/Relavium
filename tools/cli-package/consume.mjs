@@ -47,10 +47,14 @@ const origin = originFromEnvironment(process.env);
 const source =
   process.env.RELAVIUM_PACKAGE_SOURCE_SHA ??
   (
-    await runCommand(resolveGit(), ['--no-replace-objects', 'rev-parse', 'HEAD'], {
-      cwd: repository,
-      env: isolatedGitEnvironment(),
-    })
+    await runCommand(
+      resolveGit(process.env, repository),
+      ['--no-replace-objects', 'rev-parse', 'HEAD'],
+      {
+        cwd: repository,
+        env: isolatedGitEnvironment(),
+      },
+    )
   ).stdout.trim();
 const nodeMajor = Number(readFileSync(join(repository, '.nvmrc'), 'utf8').trim());
 const expected = { source, origin, nodeMajor, allowLocal: origin.kind === 'local' };

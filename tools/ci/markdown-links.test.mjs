@@ -30,6 +30,9 @@ test('the offline Node setup walkthrough only authorizes its own embedded styles
 // case-insensitive developer machine. Never open a link destination.
 function missing(file, source, paths, sections = new Map()) {
   const failures = [];
+  const definitions = new Set();
+  const references = [];
+  const labelKey = (label) => label.trim().replace(/\s+/gu, ' ').toLowerCase();
   let fence;
   for (const [index, line] of source.split('\n').entries()) {
     const marker = /^ {0,3}(`{3,}|~{3,})/u.exec(line)?.[1];
@@ -42,10 +45,25 @@ function missing(file, source, paths, sections = new Map()) {
       continue;
     }
     const prose = line.replace(/(`+).+?\1/gu, '');
+    const definition = /^ {0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|(\S+))/u.exec(prose);
+    const destinations = [];
+    if (definition) {
+      definitions.add(labelKey(definition[1]));
+      destinations.push(definition[2] ?? definition[3]);
+    }
+    for (const match of prose.matchAll(/\[([^\]\n]+)\]\[([^\]\n]*)\]/gu))
+      references.push([labelKey(match[2] || match[1]), index + 1]);
     for (const match of prose.matchAll(
       /\]\(\s*(?:<([^>]+)>|([^\s()]+(?:\([^()]*\)[^\s()]*)*))(?:\s+["'][^"']*["'])?\s*\)/gu,
-    )) {
-      const href = match[1] ?? match[2];
+    ))
+      destinations.push(match[1] ?? match[2]);
+    for (const tag of prose.matchAll(/<(?:a|img|source|video|audio)\s[^>]*>/giu)) {
+      for (const attr of tag[0].matchAll(
+        /\s(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/giu,
+      ))
+        destinations.push(attr[1] ?? attr[2] ?? attr[3]);
+    }
+    for (const href of destinations) {
       if (/^(?:[a-z][a-z\d+.-]*:|\/|\?)/iu.test(href)) continue;
       const path = decodeURIComponent(href.split(/[?#]/u, 1)[0]);
       const target = path ? normalize(join(dirname(file), path)).replace(/\/$/u, '') : file;
@@ -55,6 +73,8 @@ function missing(file, source, paths, sections = new Map()) {
         failures.push(file + ':' + (index + 1) + ' -> ' + href);
     }
   }
+  for (const [name, line] of references)
+    if (!definitions.has(name)) failures.push(file + ':' + line + ' -> [' + name + ']');
   return failures;
 }
 
@@ -124,19 +144,17 @@ test('relative Markdown links resolve from their own directory, including images
 test('indexes link their documents and track decision dates and lifecycle states', () => {
   const { pages } = inventory();
   const failures = [];
-  for (const folder of [
-    'architecture',
-    'analysis',
-    'reference/cli',
-    'reference/contracts',
-    'reference/shared-core',
-    'roadmap/phases',
-  ]) {
-    const prefix = 'docs/' + folder + '/';
-    const index = pages.get(prefix + 'README.md');
+  for (const [name, index] of pages) {
+    if (
+      !/^docs\/(?:architecture|analysis|reference|roadmap\/phases)\/(?:.*\/)?README\.md$/u.test(
+        name,
+      )
+    )
+      continue;
+    const folder = dirname(name);
     for (const path of pages.keys()) {
-      if (dirname(path) !== 'docs/' + folder || path.endsWith('/README.md')) continue;
-      if (!index.includes('(' + path.slice(prefix.length))) failures.push(path);
+      if (dirname(path) !== folder || name === path) continue;
+      if (!index.includes('(' + path.slice(folder.length + 1))) failures.push(path);
     }
   }
   const decisions = pages
@@ -157,7 +175,8 @@ test('indexes link their documents and track decision dates and lifecycle states
     if (
       !title?.includes('(' + file + ')') ||
       !state ||
-      !status.startsWith(state) ||
+      !['Accepted', 'Proposed', 'Withdrawn', 'Superseded'].includes(state) ||
+      !new RegExp('^' + state + '\\b', 'u').test(status) ||
       date !== issued
     )
       failures.push(path);
@@ -195,4 +214,29 @@ test('catch moved paths and wrong case without treating examples as links', () =
     'docs/page.md:2 -> ../a.png',
     'docs/page.md:6 -> ../A.md',
   ]);
+});
+
+test('track reference definitions, use sites and local HTML attributes', () => {
+  const source = [
+    '[manual][Page name] and [Other][] and [broken][Missing]',
+    '[Page  name]: <guide.md#lost>',
+    '[Other]: ../moved.md',
+    '<a href="guide.md#ok"><img alt="sample" src="gone.png"></a>',
+    '<source src=missing.mp4>',
+  ];
+  assert.deepEqual(
+    missing(
+      'docs/a.md',
+      source.join('\n'),
+      new Set(['docs/guide.md']),
+      new Map([['docs/guide.md', new Set(['ok'])]]),
+    ),
+    [
+      'docs/a.md:2 -> guide.md#lost',
+      'docs/a.md:3 -> ../moved.md',
+      'docs/a.md:4 -> gone.png',
+      'docs/a.md:5 -> missing.mp4',
+      'docs/a.md:1 -> [missing]',
+    ],
+  );
 });
