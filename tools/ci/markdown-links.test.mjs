@@ -27,7 +27,7 @@ test('the offline Node setup walkthrough only authorizes its own embedded styles
 
 // Compare paths against the Git inventory, including case, even on a
 // case-insensitive developer machine. Never open a link destination.
-function missing(file, source, paths) {
+function missing(file, source, paths, sections = new Map()) {
   const failures = [];
   let fence;
   for (const [index, line] of source.split('\n').entries()) {
@@ -45,16 +45,52 @@ function missing(file, source, paths) {
       /\]\(\s*(?:<([^>]+)>|([^\s()]+(?:\([^()]*\)[^\s()]*)*))(?:\s+["'][^"']*["'])?\s*\)/gu,
     )) {
       const href = match[1] ?? match[2];
-      if (/^(?:[a-z][a-z\d+.-]*:|\/|#|\?)/iu.test(href)) continue;
+      if (/^(?:[a-z][a-z\d+.-]*:|\/|\?)/iu.test(href)) continue;
       const path = decodeURIComponent(href.split(/[?#]/u, 1)[0]);
-      const target = normalize(join(dirname(file), path)).replace(/\/$/u, '');
-      if (!paths.has(target)) failures.push(file + ':' + (index + 1) + ' -> ' + href);
+      const target = path ? normalize(join(dirname(file), path)).replace(/\/$/u, '') : file;
+      const fragment = decodeURIComponent(href.split('#')[1] ?? '');
+      const headings = sections.get(target);
+      if ((path && !paths.has(target)) || (fragment && headings && !headings.has(fragment)))
+        failures.push(file + ':' + (index + 1) + ' -> ' + href);
     }
   }
   return failures;
 }
 
-test('relative Markdown links resolve from their own directory, including images', () => {
+// Extract fragments only from tracked regular Markdown. Never follow arbitrary
+// link destinations or turn a document path into a filesystem lookup.
+function anchors(source) {
+  const ids = new Set();
+  let fence;
+  for (const line of source.split('\n')) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/u.exec(line)?.[1];
+    if (fence) {
+      if (marker?.startsWith(fence) && line.trim() === marker) fence = undefined;
+      continue;
+    }
+    if (marker) {
+      fence = marker;
+      continue;
+    }
+    for (const match of line.matchAll(/<a\s+(?:id|name)=["']([^"']+)["']/giu)) ids.add(match[1]);
+    const heading = /^ {0,3}#{1,6}\s+(.+)/u.exec(line)?.[1];
+    if (!heading) continue;
+    const base = heading
+      .trim()
+      .replace(/\s+#+$/u, '')
+      .replace(/<[^>]*>/gu, '')
+      .replace(/\[([^\]]+)\]\([^)]+\)/gu, '$1')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '')
+      .replaceAll(' ', '-');
+    let slug = base;
+    for (let duplicate = 1; ids.has(slug); duplicate++) slug = base + '-' + duplicate;
+    ids.add(slug);
+  }
+  return ids;
+}
+
+function inventory() {
   const files = execFileSync('git', ['ls-files', '-z'], {
     cwd: root,
     encoding: 'utf8',
@@ -63,26 +99,84 @@ test('relative Markdown links resolve from their own directory, including images
     .split('\0')
     .filter(Boolean);
   const paths = new Set(files);
-  for (const file of files)
+  const pages = new Map();
+  for (const file of files) {
     for (let parent = dirname(file); !paths.has(parent); parent = dirname(parent))
       paths.add(parent);
-  const failures = files
-    .filter((file) => file.endsWith('.md') && file !== 'docs/standards/adr-template.md')
-    .flatMap((file) => {
-      const local = resolve(fileURLToPath(root), file);
-      assert.ok(lstatSync(local).isFile(), 'Expected a regular Markdown file: ' + file);
-      return missing(file, readFileSync(local, 'utf8'), paths);
-    });
-  // The dated July 2026 note in ADR-0066 preserves two paths from the
-  // old TUI. Keep only those historical links exempt, never a whole ADR.
+    if (!file.endsWith('.md') || file === 'docs/standards/adr-template.md') continue;
+    const local = resolve(fileURLToPath(root), file);
+    assert.ok(lstatSync(local).isFile(), 'Expected a regular Markdown file: ' + file);
+    pages.set(file, readFileSync(local, 'utf8'));
+  }
+  return { paths, pages };
+}
+
+test('relative Markdown links resolve from their own directory, including images and fragments', () => {
+  const { pages, paths } = inventory();
+  const sections = new Map([...pages].map(([file, source]) => [file, anchors(source)]));
   assert.deepEqual(
-    failures.filter(
-      (row) =>
-        !/^docs\/decisions\/0066-normalized-reasoning-effort-control\.md:\d+ -> \.\.\/\.\.\/apps\/cli\/src\/render\/tui\/effort-(?:picker\.ts|tier-list\.tsx)$/u.test(
-          row,
-        ),
-    ),
+    [...pages].flatMap(([file, source]) => missing(file, source, paths, sections)),
     [],
+  );
+});
+
+test('indexes link their documents and track decision dates and lifecycle states', () => {
+  const { pages } = inventory();
+  const failures = [];
+  for (const folder of [
+    'architecture',
+    'analysis',
+    'reference/cli',
+    'reference/contracts',
+    'reference/shared-core',
+    'roadmap/phases',
+  ]) {
+    const prefix = 'docs/' + folder + '/';
+    const index = pages.get(prefix + 'README.md');
+    for (const path of pages.keys()) {
+      if (dirname(path) !== 'docs/' + folder || path.endsWith('/README.md')) continue;
+      if (!index.includes('(' + path.slice(prefix.length))) failures.push(path);
+    }
+  }
+  const decisions = pages
+    .get('docs/decisions/README.md')
+    .replaceAll(/<a id="adr-\d{4}"><\/a>/gu, '');
+  const rows = [
+    ...decisions.matchAll(/^\| (\d{4}) \| (.+) \| ([^|]+) \| (\d{4}-\d\d-\d\d) \|\s*$/gmu),
+  ];
+  const documents = [...pages.keys()].filter((file) => /^docs\/decisions\/\d{4}-/u.test(file));
+  assert.equal(rows.length, documents.length);
+  assert.equal(new Set(rows.map((row) => row[1])).size, documents.length);
+  for (const path of documents) {
+    const file = path.slice('docs/decisions/'.length);
+    const [, , title, status, date] = rows.find((row) => row[1] === file.slice(0, 4)) ?? [];
+    const source = pages.get(path);
+    const state = /\*\*Status:?\*\*:?\s*([A-Za-z]+)/u.exec(source)?.[1];
+    const issued = /\*\*Date:?\*\*:?\s*(\d{4}-\d\d-\d\d)/u.exec(source)?.[1];
+    if (
+      !title?.includes('(' + file + ')') ||
+      !state ||
+      !status.startsWith(state) ||
+      date !== issued
+    )
+      failures.push(path);
+  }
+  assert.deepEqual(failures, []);
+});
+
+test('resolve explicit aliases, repeated headings and local fragments without parsing fenced examples', () => {
+  const source = ['# One `Two`', '# One Two', '<a id="old"></a>', '~~~', '# Missing', '~~~'].join(
+    '\n',
+  );
+  const sections = new Map([['a.md', anchors(source)]]);
+  assert.deepEqual(
+    missing(
+      'a.md',
+      '[old](#old) [duplicate](#one-two-1) [bad](#missing)',
+      new Set(['a.md']),
+      sections,
+    ),
+    ['a.md:1 -> #missing'],
   );
 });
 
