@@ -1,3 +1,4 @@
+import { resolveGit } from '../ci/tool-entry.mjs';
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
@@ -93,7 +94,9 @@ test('source identity records the exact commit and the complete porcelain status
     unchecked: [],
     dirty: false,
   });
-  assert.ok(clean.calls.every((call) => call.command === 'git' && call.cwd === '/repository'));
+  assert.ok(
+    clean.calls.every((call) => call.command === resolveGit() && call.cwd === '/repository'),
+  );
   // The original checkout is queried with an isolated environment without any home, global or
   // system configuration, never the caller's.
   assert.ok(

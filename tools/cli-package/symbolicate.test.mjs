@@ -1,3 +1,4 @@
+import { resolveGit } from '../ci/tool-entry.mjs';
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
@@ -544,7 +545,7 @@ test('a clean candidate reads the recorded commit from the checkout, never HEAD 
   // The run port reaches the capture and each Git read, one per anchor source.
   const commands = [];
   const run = (command, args, options) => {
-    commands.push(command === 'git' ? args.slice(0, 3).join(' ') : command);
+    commands.push(command === resolveGit() ? args.slice(0, 3).join(' ') : command);
     return runCommand(command, args, options);
   };
   assert.deepEqual(await symbolicate(fixture, { checkout, run }), { anchors: ANCHORS.length });
@@ -588,7 +589,7 @@ test('the source revision is read without configuration and refuses with its fix
     calls.map(({ command, args, options }) => [command, args, options.cwd, options.env]),
     [
       [
-        'git',
+        resolveGit(),
         ['--no-replace-objects', 'cat-file', 'blob', `${COMMIT}:${path}`],
         scratch,
         isolatedGitEnvironment(),

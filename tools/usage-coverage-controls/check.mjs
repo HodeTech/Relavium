@@ -37,7 +37,7 @@ import {
   verifyCausalNativeInputs,
 } from '../native-fs/causal-assets.mjs';
 import { causalWitnesses } from './causal-witnesses.mjs';
-import { checkOutcome } from './outcome.mjs';
+import { checkOutcome, checkProcess } from './outcome.mjs';
 import {
   assertNativeReadiness,
   assertPermanentWorkload,
@@ -362,6 +362,7 @@ async function runPhase(mechanism, graph, phase, nativeCapture) {
       },
       join(output, 'command'),
     );
+    checkProcess(processResult);
     const replay = JSON.parse(readFileSync(join(output, 'replay/result.json'), 'utf8'));
     assert.equal(replay.completed, true, 'Frozen driver did not complete its semantic cohort');
     assert.equal(replay.status, phase === 'mutated' ? 'semantic-failure' : 'passed');
@@ -447,6 +448,7 @@ async function runPhase(mechanism, graph, phase, nativeCapture) {
         ? permanentPhaseTimeoutMs
         : ordinaryPhaseTimeoutMs,
     );
+    checkProcess(processResult);
     assert.ok(existsSync(report), `No complete Vitest report; inspect ${output}`);
     const data = JSON.parse(readFileSync(report, 'utf8'));
     const tests = inventory(data, graph);

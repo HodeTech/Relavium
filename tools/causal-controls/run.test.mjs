@@ -411,7 +411,7 @@ test('a stale later anchor stops every selected control before any fixed phase',
 
 test(
   'physical phases refuse effective case and configured hook overrides above fifteen seconds',
-  { timeout: 90000 },
+  { timeout: 150000 },
   async () => {
     const directory = realpathSync(mkdtempSync(join(tmpdir(), 'causal-timeout-phase-')));
     const before = sourceState(repository);
@@ -446,7 +446,9 @@ test(
               RELAVIUM_CAUSAL_TIMEOUT_FIXTURE: mode,
             },
           },
-          30000,
+          // Includes copying the full tree and project startup. The child still
+          // rejects case and hook budgets over 15 s, verified below.
+          60000,
         );
         assert.equal(child.joined, true);
         assert.equal(child.timedOut, false);
