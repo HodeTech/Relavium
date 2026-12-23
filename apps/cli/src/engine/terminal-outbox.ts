@@ -12,7 +12,7 @@
  * LAST line for a run winning. Append rather than rewrite because the process writing here has already
  * demonstrated that a write failed; a rewrite that dies mid-truncate loses every other run's entry too. The
  * file is small by construction (one line per run whose terminal could not be written, which is meant to be
- * approximately never) and is compacted on `remove`, when the process is by definition healthy again.
+ * approximately never). A removal appends a tombstone so a concurrent write cannot be lost to a rewrite.
  *
  * **`0600`, like `history.db`.** A terminal payload carries `run:completed.outputs`, which may contain
  * sensitive user/tool content. Masking structured secret inputs is not universal output redaction.
@@ -22,11 +22,11 @@
  * **Nothing here throws for a caller that cannot recover.** The engine calls `put` from inside its terminal
  * path, having already failed one write; a throw would break exactly-one-terminal on the way out of the code
  * that exists to protect it. `put` reports failure by leaving the entry unwritten — the run already reports
- * `uncertain`, which is the honest floor ADR-0078 §4's Consequences records. `list` alone rejects, on a file it
- * cannot read: its callers (the engine's drain, `status`) catch that, and an empty answer would be a lie.
+ * `uncertain`, which is the honest floor ADR-0078 §4's Consequences records. Recovery can report an
+ * incomplete pass. Both `list` and `remove` reject with fixed messages when the operation fails.
  */
 
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { RunEventSchema, type RunEvent, type TerminalOutbox } from '@relavium/shared';
@@ -146,8 +146,8 @@ export function createFileTerminalOutbox(path: string): TerminalOutbox {
    * primitive against any file the CLI can write. The first guard was an `lstat` before the two path-based calls
    * ([ADR-0084](../../../../docs/decisions/0084-consent-before-a-local-mcp-spawn.md) §5, added with the identical guard on the MCP
    * consent store); a link put there AFTER the `lstat` was still followed. The open is now `O_NOFOLLOW`, the regular-file check is
-   * the descriptor's, and the write and the `0600` mode go to that same descriptor ({@link appendToOwnerOnlyFile}). A refusal is as
-   * silent as every other failure here: nothing was written, and the run reports `uncertain`.
+   * the descriptor's, and the write and the `0600` mode go to that same descriptor ({@link appendToOwnerOnlyFile}).
+   * Each caller handles a refusal according to its recovery contract.
    */
   const append = (text: string): void => {
     appendToOwnerOnlyFile(path, text, FILE_MODE);
@@ -181,7 +181,9 @@ export function createFileTerminalOutbox(path: string): TerminalOutbox {
     },
     remove: (runId) => {
       try {
-        if (!existsSync(path)) return Promise.resolve();
+        // An absent entry needs no cleanup. Keep lookup failures and dangling links
+        // distinguishable from absence, and leave write authority to the descriptor.
+        if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return Promise.resolve();
         // **A TOMBSTONE, not a rewrite — and the rewrite it replaces was a real data-loss race.** Reproduced
         // against this file: a concurrent `relavium` process appending a `put()` inside another process's
         // truncate-then-write window had its terminal SILENTLY DESTROYED, with no error on either side. That
@@ -195,8 +197,9 @@ export function createFileTerminalOutbox(path: string): TerminalOutbox {
         // entry exists only for a run whose terminal write failed, which is meant to be approximately never.
         append(`\n${stringifyJsonLine({ [TOMBSTONE_KEY]: runId })}\n`); // never through a link (ADR-0084 §5)
       } catch {
-        // A stale entry is retried next start and dropped when its run is found already terminal — an
-        // orphan costs one read, never a wrong terminal.
+        // The engine keeps a durable terminal and can report incomplete cleanup.
+        // A later drain retries the removal without replaying the terminal.
+        return Promise.reject(new Error('the terminal outbox removal could not be recorded'));
       }
       return Promise.resolve();
     },

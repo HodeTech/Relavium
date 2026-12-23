@@ -5,6 +5,7 @@ import { select } from '@clack/prompts';
 import {
   MCP_CONNECT_TIMEOUT_CEILING_MS,
   McpServerRegistrationSchema,
+  permitsMcpNetworkBearer,
   type McpServerRegistration,
 } from '@relavium/shared';
 
@@ -166,6 +167,22 @@ const CLEARABLE = [
   ['connect-timeout', 'connect_timeout_ms', 'connectTimeoutMs'],
 ] as const;
 
+// A changed destination can invalidate an otherwise valid saved credential.
+// Point at the conflicting endpoint setting before proposing any field removal.
+function bearerEndpointRepair(
+  fields: Partial<McpServerRegistration>,
+  options: CommandInput['options'],
+): string | undefined {
+  const { transport, url, auth, allow_local_endpoint: local } = fields;
+  if (!auth || (transport !== 'http' && transport !== 'sse')) return undefined;
+  if (!permitsMcpNetworkBearer(transport, url, false))
+    return 'Use a public HTTPS --url for Bearer authentication.';
+  if (local !== true) return undefined;
+  return options['allowLocalEndpoint'] === true
+    ? 'Remove --allow-local-endpoint to use Bearer authentication.'
+    : 'Use --clear local-endpoint to enable Bearer authentication on this public HTTPS endpoint.';
+}
+
 function validateRegistration(
   fields: Partial<McpServerRegistration>,
   options: CommandInput['options'],
@@ -180,6 +197,12 @@ function validateRegistration(
   )
     throw new McpRegistrationInputError('Remove credentials from the URL.');
   const invalid = new Set(issues.map((issue) => issue.path[0]));
+  if (invalid.has('url') && fields.transport !== 'stdio')
+    throw new McpRegistrationInputError(registrationRepair(fields, 'url'));
+  if (invalid.has('auth')) {
+    const repair = bearerEndpointRepair(fields, options);
+    if (repair) throw new McpRegistrationInputError(repair);
+  }
   const inherited = CLEARABLE.filter(
     ([, field, option]) =>
       invalid.has(field) && fields[field] !== undefined && options[option] === undefined,

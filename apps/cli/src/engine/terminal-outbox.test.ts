@@ -17,6 +17,12 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import {
+  createInMemoryHost,
+  InMemoryRunStore,
+  WorkflowEngine,
+  type NodeOutcome,
+} from '@relavium/core';
 import type { RunEvent } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -44,6 +50,7 @@ const terminal = (runId: string, seq = 9, outputs: Record<string, unknown> = {})
 });
 
 describe('createFileTerminalOutbox', () => {
+  const removalFailure = /^the terminal outbox removal could not be recorded$/u;
   let dir: string;
   let path: string;
 
@@ -192,7 +199,7 @@ describe('createFileTerminalOutbox', () => {
     await expect(outbox.remove('r1')).resolves.toBeUndefined();
   });
 
-  it('never throws when the file is unreadable, and its list says so rather than reading as empty', async () => {
+  it('reports failed reads and removals while keeping the terminal write nonthrowing', async () => {
     const outbox = createFileTerminalOutbox(path);
     await outbox.put(terminal('r1'));
     // A directory where a file is expected is the portable way to make a read fail (chmod 000 is a no-op
@@ -203,7 +210,7 @@ describe('createFileTerminalOutbox', () => {
     // run whose held terminal it could not see. The rejection is fixed text — the path stays out of it.
     await expect(outbox.list()).rejects.toThrow(/^the terminal outbox could not be read$/u);
     await expect(outbox.put(terminal('r2'))).resolves.toBeUndefined();
-    await expect(outbox.remove('r1')).resolves.toBeUndefined();
+    await expect(outbox.remove('r1')).rejects.toThrow(removalFailure);
   });
 
   it('refuses to write THROUGH a symlink — the guard added with the consent store (ADR-0084 §5)', async () => {
@@ -219,9 +226,51 @@ describe('createFileTerminalOutbox', () => {
     // A refusal, not a crash: `put` runs on a path where I/O has ALREADY failed once, so throwing here
     // would replace a delivered terminal event with an unhandled rejection.
     await expect(outbox.put(terminal('r1'))).resolves.toBeUndefined();
+    await expect(outbox.remove('r1')).rejects.toThrow(removalFailure);
     expect(readFileSync(target, 'utf8')).toBe('untouched');
+    rmSync(target);
+    await expect(outbox.remove('r1')).rejects.toThrow(removalFailure);
     // The read refuses the link too (it used to follow it): "could not look", never an empty answer and never the target's text.
     await expect(outbox.list()).rejects.toThrow(/^the terminal outbox could not be read$/u);
+  });
+
+  it('signals an incomplete outbox removal once, then retries without duplicating the durable terminal', async () => {
+    const outbox = createFileTerminalOutbox(path);
+    const event = terminal('r1', 1);
+    await outbox.put(event);
+    // The descriptor permits a read through a regular hard link but refuses any append.
+    const alias = join(dir, 'alias.ndjson');
+    linkSync(path, alias);
+    expect(await outbox.list()).toEqual([event]);
+    const store = new InMemoryRunStore();
+    await store.persistEvent({
+      type: 'run:started',
+      runId: 'r1',
+      timestamp: TS,
+      sequenceNumber: 0,
+      workflowId: await store.resolveWorkflowId('outbox-test'),
+      inputs: {},
+      executionMode: 'local',
+    });
+    const host = createInMemoryHost({ store, terminalOutbox: outbox });
+    const execute = vi.fn(
+      (): Promise<NodeOutcome> => Promise.resolve({ kind: 'completed', output: '' }),
+    );
+    const engine = new WorkflowEngine({ host, executor: { execute } });
+    const incomplete = vi.fn();
+    expect(await engine.reconcile(incomplete)).toEqual([event]);
+    expect(incomplete).toHaveBeenCalledExactlyOnceWith();
+    expect(await outbox.list()).toEqual([event]);
+    expect(await host.runLeases.read('r1')).toBeUndefined();
+    rmSync(alias);
+    expect(await engine.reconcile(incomplete)).toEqual([]);
+    expect(incomplete).toHaveBeenCalledOnce();
+    expect(await outbox.list()).toEqual([]);
+    expect(store.eventsFor('r1').map((entry) => entry.type)).toEqual([
+      'run:started',
+      'run:completed',
+    ]);
+    expect(execute).not.toHaveBeenCalled();
   });
 
   describe('the read refuses what the write refuses (review M-E2)', () => {
@@ -250,7 +299,7 @@ describe('createFileTerminalOutbox', () => {
         linkSync(victim, path);
         const outbox = createFileTerminalOutbox(path);
         await expect(outbox.put(terminal('r1'))).resolves.toBeUndefined();
-        await expect(outbox.remove('r1')).resolves.toBeUndefined();
+        await expect(outbox.remove('r1')).rejects.toThrow(removalFailure);
         expect(readFileSync(victim, 'utf8')).toBe('untouched');
         expect(statSync(victim).mode & 0o777).toBe(0o644);
       },
@@ -265,7 +314,7 @@ describe('createFileTerminalOutbox', () => {
         const outbox = createFileTerminalOutbox(path);
         await expect(outbox.list()).rejects.toThrow(unreadable);
         await expect(outbox.put(terminal('r1'))).resolves.toBeUndefined();
-        await expect(outbox.remove('r1')).resolves.toBeUndefined();
+        await expect(outbox.remove('r1')).rejects.toThrow(removalFailure);
         expect(statSync(path).isFIFO()).toBe(true); // still a FIFO, and nothing was written into it
       } finally {
         closeSync(writer);

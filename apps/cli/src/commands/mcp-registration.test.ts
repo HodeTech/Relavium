@@ -136,21 +136,42 @@ describe.skipIf(process.platform === 'win32')(
           envSecret: ['SERVICE_KEY=sample'],
         },
         { transport: 'http', url: 'https://docs.example/mcp' },
-        ['command', 'args', 'env'],
+        { clear: ['command', 'args', 'env'] },
+        '--clear command --clear args --clear env',
       ],
       [
         { transport: 'http', url: 'https://docs.example/mcp', bearerSecret: 'sample' },
         { transport: 'stdio', command: '/bin/echo' },
-        ['url', 'auth'],
+        { clear: ['url', 'auth'] },
+        '--clear url --clear auth',
       ],
       [
         { transport: 'websocket', url: 'ws://localhost:1234/mcp', allowLocalEndpoint: true },
         { transport: 'stdio', command: '/bin/echo' },
-        ['url', 'local-endpoint'],
+        { clear: ['url', 'local-endpoint'] },
+        '--clear url --clear local-endpoint',
+      ],
+      [
+        { transport: 'http', url: 'https://docs.example/mcp', bearerSecret: 'sample' },
+        { url: 'malformed' },
+        { url: 'https://docs.example/updated' },
+        'valid --url',
+      ],
+      [
+        { transport: 'http', url: 'https://docs.example/mcp', bearerSecret: 'sample' },
+        { url: 'http://docs.example/mcp' },
+        { url: 'https://docs.example/updated' },
+        'public HTTPS --url',
+      ],
+      [
+        { transport: 'http', url: 'http://localhost/mcp', allowLocalEndpoint: true },
+        { url: 'https://docs.example/mcp', bearerSecret: 'sample' },
+        { clear: ['local-endpoint'] },
+        '--clear local-endpoint',
       ],
     ] as const)(
-      'offers working --clear flags when editing a saved %j registration',
-      async (saved, replacement, clear) => {
+      'offers the relevant repair when editing a saved %j registration to %j',
+      async (saved, replacement, repair, advice) => {
         const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-clear-'));
         vi.stubEnv('HOME', home);
         vi.stubEnv('USERPROFILE', home);
@@ -177,11 +198,13 @@ describe.skipIf(process.platform === 'win32')(
           const before = readFileSync(globalConfigPath(home), 'utf8');
           const refusal = await run('edit', { ...replacement, dryRun: true });
           expect(refusal.code).toBe(2);
-          expect(refusal.err).toContain(clear.map((name) => '--clear ' + name).join(' '));
+          expect(refusal.err).toContain(advice);
+          if ('url' in repair)
+            expect(refusal.err).not.toMatch(/--clear|--bearer-secret|named secret/);
           expect(refusal.err).not.toMatch(/Remove --|docs\.example|sample|localhost/);
-          expect(
-            await run('edit', { ...replacement, clear: [...clear], dryRun: true }),
-          ).toMatchObject({ code: 0 });
+          expect(await run('edit', { ...replacement, ...repair, dryRun: true })).toMatchObject({
+            code: 0,
+          });
           expect(readFileSync(globalConfigPath(home), 'utf8')).toBe(before);
         } finally {
           vi.unstubAllEnvs();
