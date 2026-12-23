@@ -206,20 +206,15 @@ test('installed Vitest collection matches the permanent and secrets inventories'
       counts.set(file, (counts.get(file) ?? 0) + 1);
     }
     assert.deepEqual([...counts.keys()].sort(), files.sort(), 'Collected file inventory drift');
-    const total = (paths) => paths.reduce((n, file) => n + counts.get(file), 0);
-    assert.equal(
-      total(permanentFiles),
-      permanentWorkload.cases,
-      'Permanent collected case inventory drift',
-    );
     // Report all stale cohorts together, including files used by several controls.
     const drift = new Set();
+    const checkCount = (label, paths, expected) => {
+      const actual = paths.reduce((n, file) => n + counts.get(file), 0);
+      if (actual !== expected) drift.add(`${label} expected ${expected}, collected ${actual}`);
+    };
+    checkCount('Permanent usage suite', permanentFiles, permanentWorkload.cases);
     for (const control of secretControls) {
-      const actual = total(control.files);
-      if (actual !== control.expectedTests)
-        drift.add(
-          `${control.files.join(', ')} expected ${control.expectedTests}, collected ${actual}`,
-        );
+      checkCount(control.files.join(', '), control.files, control.expectedTests);
     }
     assert.equal(drift.size, 0, [...drift].join('\n'));
   } finally {
