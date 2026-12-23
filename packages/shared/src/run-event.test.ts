@@ -1774,6 +1774,20 @@ describe('run:started.inputs — the admission record, and what it must survive'
     expect(({} as Record<string, unknown>)['p']).toBeUndefined();
   });
 
+  it('refuses symbol properties before copying an opaque input map', () => {
+    for (const field of [
+      { value: 'private' },
+      {
+        get: () => {
+          throw new Error('unexpected access');
+        },
+      },
+    ]) {
+      const inputs = Object.defineProperty({}, Symbol('key'), { enumerable: true, ...field });
+      expect(RunEventSchema.safeParse(started(inputs)).success).toBe(false);
+    }
+  });
+
   it('requires a plain record and accepts a null prototype', () => {
     class Instance {
       field = 1;
