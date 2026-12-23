@@ -32,6 +32,7 @@ export const aliases = Object.freeze({
   '@relavium/shared/route-spend-basis': 'packages/shared/src/route-spend-basis.ts',
   '@relavium/shared/signed-catalog': 'packages/shared/src/signed-catalog.ts',
   '@relavium/shared/terminal-safe': 'packages/shared/src/terminal-safe.ts',
+  '@relavium/shared/test-vectors': 'packages/shared/src/test-vectors.ts',
   '@relavium/shared/url-credential-ranges': 'packages/shared/src/url-credential-ranges.ts',
   '@relavium/llm': 'packages/llm/src/index.ts',
   '@relavium/llm/adapters': 'packages/llm/src/adapters/index.ts',
