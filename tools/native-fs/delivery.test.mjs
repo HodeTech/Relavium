@@ -821,16 +821,20 @@ test('source bundle paths are independent of the launching directory', async () 
   const { execFileSync } = await import('node:child_process');
   const { tmpdir } = await import('node:os');
   const url = new URL('./host-bundle.mjs', import.meta.url);
-  execFileSync(
+  const output = execFileSync(
     process.execPath,
     [
       '--input-type=module',
       '-e',
       `import {buildHost} from ${JSON.stringify(url.href)};
-     await buildHost('apps/cli/src/engine/tool-host/lower-host-fixture.ts');`,
+     const bundle = await buildHost('apps/cli/src/engine/tool-host/lower-host-fixture.ts');
+     process.stdout.write(JSON.stringify(Object.keys(bundle.metafile.inputs)));`,
     ],
-    { cwd: tmpdir(), timeout: 30000 },
+    { cwd: tmpdir(), encoding: 'utf8', timeout: 30000 },
   );
+  const inputs = JSON.parse(output);
+  assert.ok(inputs.includes('apps/cli/src/engine/tool-host/fs.ts'));
+  assert.ok(inputs.includes('packages/core/src/tools/registry.ts'));
 });
 
 test('native runners refuse a different working directory before reading or writing assets', async () => {
