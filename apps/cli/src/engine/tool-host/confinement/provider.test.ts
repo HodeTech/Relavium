@@ -1846,6 +1846,7 @@ describe('session confinement admission', () => {
       vi.stubEnv('TMPDIR', root);
       const native = createNativeProcessController();
       const launched: string[] = [];
+      let preflightRetired = false;
       provider = createSessionConfinement(
         {
           workspace,
@@ -1854,11 +1855,21 @@ describe('session confinement admission', () => {
             ...native,
             reserve: async (kind) => {
               const owner = await native.reserve(kind);
+              let preflight = false;
               return {
                 ...owner,
                 bindChild: (child) => {
                   owner.bindChild(child);
-                  if (child instanceof ChildProcess) launched.push(child.spawnfile);
+                  if (!(child instanceof ChildProcess)) return;
+                  launched.push(child.spawnfile);
+                  preflight =
+                    child.spawnfile === '/usr/bin/sandbox-exec' &&
+                    child.spawnargs.at(-1) === '/usr/bin/true';
+                },
+                groupIsAbsent: () => {
+                  const absent = owner.groupIsAbsent?.() === true;
+                  if (preflight) preflightRetired = absent;
+                  return absent;
                 },
               };
             },
@@ -1880,6 +1891,7 @@ describe('session confinement admission', () => {
       console.info(report);
       expect(state).toEqual({ kind: 'unavailable', reason: 'nested-sandbox' });
       expect(launched).toEqual(['/usr/bin/sw_vers', '/usr/bin/sandbox-exec']);
+      expect(preflightRetired).toBe(true);
       expect(elapsed).toBeLessThanOrEqual(deadlineMs);
     },
   );
