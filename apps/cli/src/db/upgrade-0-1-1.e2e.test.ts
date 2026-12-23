@@ -88,7 +88,7 @@ const events = [
   ]),
   {
     type: 'run:completed',
-    outputs,
+    outputs: { out: outputs },
     totalTokensUsed: { input: 0, output: 0 },
     totalCostMicrocents: 0,
     durationMs: 0,
@@ -141,9 +141,9 @@ function seed(path: string, cwd: string) {
       .run(account, now, now);
     sqlite
       .prepare(
-        `INSERT INTO agent_sessions (id, agent_slug, agent_snapshot, working_dir, context_json, title,
+        `INSERT INTO agent_sessions (id, agent_slug, agent_snapshot, working_dir, context_json, status,
         total_input_tokens, total_output_tokens, total_cost_microcents, created_at, updated_at)
-      VALUES ('chat', 'relavium-chat', ?, ?, ?, 'Say hello', 12, 3, 42, ?, ?)`,
+      VALUES ('chat', 'relavium-chat', ?, ?, ?, 'ended', 12, 3, 42, ?, ?)`,
       )
       .run(
         JSON.stringify(agent),
@@ -180,12 +180,30 @@ function seed(path: string, cwd: string) {
         cwd,
         definition,
         JSON.stringify(inputs),
-        JSON.stringify(outputs),
+        JSON.stringify({ out: outputs }),
         now,
         now,
         now,
         now,
       );
+    const step = sqlite.prepare(`INSERT INTO step_executions
+      (id, run_id, node_id, node_type, status, output_json, started_at, completed_at, duration_ms, created_at, updated_at)
+      VALUES (?, 'run', ?, ?, 'completed', ?, ?, ?, 0, ?, ?)`);
+    const cost = sqlite.prepare(`INSERT INTO run_costs (id, run_id, node_id, created_at)
+      VALUES (?, 'run', ?, ?)`);
+    for (const { id, type } of nodes) {
+      step.run(
+        'step-' + id,
+        id,
+        type,
+        JSON.stringify(type === 'input' ? inputs : outputs),
+        now,
+        now,
+        now,
+        now,
+      );
+      cost.run('cost-' + id, id, now);
+    }
     const record =
       sqlite.prepare(`INSERT INTO run_events (id, run_id, seq, event_type, node_id, payload_json, ts)
       VALUES (?, 'run', ?, ?, ?, ?, ?)`);
@@ -212,18 +230,20 @@ function checkHistory(db: Db, cwd: string) {
   expect(chat?.session).toMatchObject({
     id: 'chat',
     agentSlug: 'relavium-chat',
+    status: 'ended',
     agentSnapshot: agent,
     context: { workingDir: cwd, fsScopeTier: 'sandboxed' },
     totalInputTokens: 12,
     totalOutputTokens: 3,
     totalCostMicrocents: 42,
   });
+  expect(chat?.session.title).toBeUndefined();
   expect(chat?.messages).toEqual(messages);
   expect(sessions.loadSessionCosts('chat')).toMatchObject([{ isLegacy: true, costMicrocents: 42 }]);
   expect(createChatNameStore(db).read('chat', cwd)).toMatchObject({
     seed: 'legacy',
     source: 'none',
-    hidden: true,
+    hidden: false,
   });
   expect(sessions.listSessions().map(({ id, title }) => ({ id, title }))).toEqual([
     { id: 'chat', title: undefined },
@@ -235,6 +255,15 @@ function checkHistory(db: Db, cwd: string) {
     workflowDefinitionSnapshot: definition,
     inputJson: JSON.stringify(inputs),
   });
+  expect(history.loadRunDetail('run')?.outputJson).toBe(JSON.stringify({ out: outputs }));
+  expect(history.loadStepExecutions('run')).toMatchObject(
+    nodes.map(({ id, type }) => ({ nodeId: id, nodeType: type, status: 'completed' })),
+  );
+  expect(
+    db.$client
+      .prepare("SELECT node_id, cost_microcents FROM run_costs WHERE run_id = 'run' ORDER BY rowid")
+      .all(),
+  ).toEqual(nodes.map(({ id }) => ({ node_id: id, cost_microcents: 0 })));
   expect(history.loadRunEventLogForReplay('run')).toEqual(events);
 }
 
