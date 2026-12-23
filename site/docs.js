@@ -27,6 +27,7 @@ function setupManual() {
   // enabled, prevent native fragment scrolling from skipping the language notice.
   for (const article of document.querySelectorAll('article[data-page]'))
     article.removeAttribute('id');
+  document.getElementById('agents')?.remove();
   let turkish = false;
   /** @type {HTMLHeadingElement[]} */
   let sections = [];

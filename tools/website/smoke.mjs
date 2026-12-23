@@ -60,6 +60,11 @@ for (const path of readdirSync('site', { recursive: true, withFileTypes: true })
   const name = join(path.parentPath, path.name);
   site.set(name.slice('site'.length), readFileSync(name));
 }
+// Separate page fixture for independent translation when the example data is unavailable.
+site.set(
+  '/no-workflow.html',
+  Buffer.from(read('site/index.html').replace('<script src="workflow.js" defer></script>', '')),
+);
 const server = createServer((req, res) => {
   const { pathname } = new URL(req.url, 'http://127.0.0.1');
   const key = ['/docs', '/docs/'].includes(pathname)
@@ -167,11 +172,13 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
     check(steps.length === releaseTeam.length, 'release model count');
     steps.forEach((button, index) => {
       const model = releaseTeam[index];
-      check(button.title.includes(model.label), code + ' model label ' + index);
       check(
-        button.querySelector('strong').textContent.trim().startsWith(model.label.split(' ')[0]),
-        code + ' model fallback ' + index,
+        button.title.includes(model.label) && button.title.includes(model.providerLabel),
+        code + ' model label ' + index,
       );
+      const name = button.querySelector('strong').firstChild.textContent.trim();
+      const visible = model.provider === 'ollama' ? model.label.split(' ')[0] : model.label;
+      check(name === visible, code + ' model fallback ' + index);
       button.click();
       check(
         find('#sample-model').textContent.includes(model.providerLabel),
@@ -484,11 +491,28 @@ async function run({ send, wait, errors }, directory, url) {
     await loadedGuide;
     await evaluate('(' + exerciseDiagnostics + ')(window,' + JSON.stringify(lang) + ')');
   }
+  const fallback = wait('Page.loadEventFired');
+  await page('Page.navigate', { url: url + '/no-workflow.html?lang=tr' });
+  await fallback;
+  assert.ok(
+    await evaluate(
+      "typeof releaseTeam === 'undefined' && document.documentElement.classList.contains('language-ready')",
+    ),
+  );
+  assert.equal(await evaluate("document.querySelector('[data-i18n=local]').textContent"), 'Yerel');
+  assert.ok(
+    await evaluate("document.querySelector('[data-label=step1]').title.startsWith('Step 1')"),
+  );
   await page('Emulation.setScriptExecutionDisabled', { value: true });
   const withoutScripts = wait('Page.loadEventFired');
   await page('Page.navigate', { url: url + '/docs?lang=en#diagnose-mode' });
   await withoutScripts;
   const { root } = await page('DOM.getDocument');
+  const legacy = await page('DOM.querySelector', {
+    nodeId: root.nodeId,
+    selector: 'article#build-an-agent #agents',
+  });
+  assert.ok(legacy.nodeId > 0);
   const { nodeId } = await page('DOM.querySelector', {
     nodeId: root.nodeId,
     selector: '.edition[lang="en"] article#diagnose-mode blockquote',

@@ -178,8 +178,9 @@ def edition(language, book, english):
             if 0 <= i < len(ordered):
                 target = ordered[i]
                 links.append(f'<a href="#{target}"><small>{caption}</small>{escape(book[target][1])}</a>')
+        alias = '<span id="agents"></span>' if not tr and slug == "build-an-agent" else ""
         stories.append(f'<article id="{"tr-" if tr else ""}{slug}" data-page="{slug}" data-source="{path.relative_to(GUIDE)}">'
-                       f'<div class="chapter">{escape(group)}</div><h1 tabindex="-1">{escape(title)}</h1>\n'
+                       f'{alias}<div class="chapter">{escape(group)}</div><h1 tabindex="-1">{escape(title)}</h1>\n'
                        f'{content}\n<div class="adjacent">{"".join(links)}</div></article>')
     label = "Konular" if tr else "Topics"
     return (f'<div class="edition" lang="{language}" dir="ltr"{" hidden" if tr else ""}>'
