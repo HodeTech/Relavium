@@ -101,3 +101,35 @@ candidate can confirm a final receipt. Keep the separate [mutation
 inventory](../../../../tools/usage-coverage-controls/README.md) exact with
 671 cases and 71 native children. The seven additions cover six Unicode
 boundaries and a usage fold before its coverage basis.
+
+## Tooling, CI and documentation
+
+| IDs | Decision and regression evidence |
+| --- | --- |
+| R18–R22, R60, R73 | Keep remote cache access on three Linux workspace steps. Hash the shared test setup and opt-in measurement switches. Keep the isolated usage runner's source overrides out of package CI so it exercises built DB code. Exclude output and private state from format inputs. Dry-run inspection retained CLI and shared sources. Pin Ink and keyring to the versions already resolved. Typecheck ESLint configuration and use the repository Node release for website CI. The [scheduling tests](../../../../tools/ci/workspace-scheduling.test.mjs) run real empty and below-floor Vitest fixtures. |
+| R23, R48–R50 | Check promotion syntax and family ownership before writing or reporting. Limit worker streams and record incomplete outcomes. Resolve tool entrypoints through the physical path. Bound CLI shutdown, DB regeneration and test discovery. Share native build, Docker and comparison helpers. See [reviewer fixtures](../../../../tools/reviewer-eval/eval.test.mjs) and [bounded input checks](../../../../tools/ci/bounded-io.test.mjs). |
+| R24–R30, R55–R59 | Align [architecture](../../../architecture/README.md), [reference](../../../reference/README.md), [reviews](../../../standards/security-review.md), roadmap milestones, tutorials, skills and provider setup with the shipped CLI. Separate planned features from qualification evidence. Keep both manual editions in sync and resolve old agent links. Check [ADR lifecycle and dates](../../../decisions/README.md), documentation indexes, paths and fragments in [CI](../../../../tools/ci/markdown-links.test.mjs). |
+| R51, R52 | Run the CLI Web and MCP thresholds separately from package coverage. Require named platform suites on their respective hosts. Exercise all five opt-in Undo measurements in the [nightly and manual workflow](../../../../.github/workflows/node-floor-full.yml). The [native budget race](../../../../apps/cli/src/engine/budget-decision-native-races.test.ts) uses the engine's manual clock to consume one-shot timers even before acknowledgement. |
+| R53, R54 | Adopt the [evidence maintenance procedure](../../../runbooks/maintain-review-evidence.md). Check indexes and duplicate groups without deleting historical evidence. Preserve original artifacts until verified restoration and retention decisions allow disposal. Remove dependencies on ignored files from public guidance. |
+| R74 | Derive model labels and routes from the selected configuration. Bound catalog and qualification input. Use the release commit for manual source links. Revalidate scripts and documents, cache public artwork for one hour, clean stale owned uploads under the lock and support bundling outside the checkout. Keep unused station artwork under [assets](../../../../assets/website/) outside the 8 MiB archive. See the [deployment runbook](../../../runbooks/deploy-website-to-hetzner.md) and [packaging tests](../../../../tools/website/test-packaging.py). |
+
+### Verification decisions
+
+- The challenged sixteen fragments resolve through existing HTML aliases.
+  The ADR-0213 discovery link resolves too. The old ADR-0066 filenames
+  remain as historical text beside a working link. The index checks cover
+  270 decisions. Date and status are compared with each original record.
+- The CLI popup tests wait for the desired state, then observe the
+  [input settle period](../../../../apps/cli/src/home/provider-popup.test-support.ts)
+  before pressing Enter. A visible prompt alone does not admit a decision.
+  Keep the real child shutdown window and the long-input performance checks
+  that distinguish a regression from an ordinary result.
+- Keep the [established coverage scope](../../../standards/testing.md#coverage-expectations).
+  The package run reports shared, DB and core even when the required floors
+  apply only to LLM and MCP. The Web job measures a defined CLI subset.
+- The native loader checks the build evidence's Node version. The reported
+  restriction on the operator's Node 23 process did not follow from that
+  code. The builder policy remains intact. No Node 23 qualification is claimed.
+- The receiver's service policy already protects system configuration on
+  supported hosts. Keep TLS policy scoped to hosts with confirmed coverage.
+  Deployment and qualification on remote machines are separate operations.
