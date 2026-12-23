@@ -1403,6 +1403,7 @@ describe('portable Chat Completions wire', () => {
       const attempts: unknown[] = [];
       const chain = new FallbackChain([{ provider: adapter(send), model, maxAttempts: 2 }], {
         keyFor: () => '',
+        sleep: () => Promise.resolve(),
         onAttempt: (record) => attempts.push(record),
       });
       const result = await collect(chain.stream(request));
