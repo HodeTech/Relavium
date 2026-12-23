@@ -181,6 +181,9 @@ export function validateAuthoredAgent(
   agent: AgentDefinition,
   facts: AuthoringFacts = defaultAuthoringFacts,
   options: {
+    /** Optional live inventory from a host that already performed discovery. Offline
+     * preflight and generated drafts check declarations only. The runtime still
+     * requires the tool to be present when it resolves the selected server. */
     readonly knownTools?: ReadonlySet<string>;
     readonly parentGrants?: ReadonlySet<string>;
   } = {},

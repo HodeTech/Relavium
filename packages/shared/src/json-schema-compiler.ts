@@ -778,8 +778,11 @@ function withCodePointLength(
 ): z.ZodTypeAny {
   return schema.superRefine((value: string, ctx: z.RefinementCtx) => {
     let length = 0;
-    for (let offset = 0; offset < value.length; length += 1)
+    let offset = 0;
+    while (offset < value.length) {
       offset += (value.codePointAt(offset) ?? 0) > 0xffff ? 2 : 1;
+      length++;
+    }
     if (min !== undefined && length < min) {
       ctx.addIssue({
         code: z.ZodIssueCode.too_small,

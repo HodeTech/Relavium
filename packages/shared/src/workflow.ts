@@ -8,6 +8,7 @@ import {
   nonEmptyString,
   nonNegativeInt,
   positiveInt,
+  preservingUnknownRecord,
 } from './common.js';
 import { ON_EXCEED_ACTIONS, SCHEMA_VERSION } from './constants.js';
 import { AgentSchema, AgentSnapshotSchema } from './agent.js';
@@ -663,7 +664,7 @@ export const WorkflowSpecSchema = z
     tags: z.array(z.string()).optional(),
     // Free-form provenance map — a real schema field, so it survives parse → serialize
     // round-trips (unlike YAML comments). Carries an exported session's transcript (ADR-0026).
-    metadata: z.record(z.string(), z.unknown()).optional(),
+    metadata: preservingUnknownRecord.optional(),
     trigger: TriggerSchema.optional(),
     inputs: z.array(WorkflowInputSchema).optional(),
     context: z.array(ContextEntrySchema).optional(),

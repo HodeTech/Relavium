@@ -15,7 +15,13 @@ import {
   AllowanceQuoteResultSchema,
   BudgetMicrocentsSchema,
 } from './budget-authorization.js';
-import { nonEmptyString, nonNegativeInt, positiveInt, preservingUnknownRecord } from './common.js';
+import {
+  nonEmptyString,
+  nonNegativeInt,
+  positiveInt,
+  preservingStringRecord,
+  preservingUnknownRecord,
+} from './common.js';
 import {
   ENGINE_NODE_TYPES,
   ERROR_CODES,
@@ -262,7 +268,7 @@ export const SessionContextSchema = z.object({
     .max(MAX_MODEL_FALLBACKS)
     .optional(),
   // Legacy durable contexts remain readable; new invocation data is transient (ADR-0060).
-  variables: z.record(z.string(), z.string()).optional(),
+  variables: preservingStringRecord.optional(),
 });
 export type SessionContext = z.infer<typeof SessionContextSchema>;
 

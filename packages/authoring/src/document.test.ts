@@ -1,3 +1,4 @@
+import { AgentSchema } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 import { buildAuthored, detectAndParse, serializeAuthored, AuthoringError } from './document.js';
 import { validateAuthoredAgent, validateAuthoredWorkflow } from './validation.js';
@@ -108,7 +109,7 @@ it('matches MCP grants to a declared namespace, allowlist and supplied runtime r
   for (const tool of ['mcp_', 'mcp_docs_', 'mcp_other_read', 'mcp_docs_delete']) {
     expect(() => validateAuthoredAgent({ ...agent, tools: [tool] })).toThrow(/not registered/);
   }
-  const open = { ...agent, mcp_servers: [{ id: 'my_docs', ref: 'docs' }] };
+  const open = AgentSchema.parse({ ...agent, mcp_servers: [{ ref: 'my.docs' }] });
   expect(validateAuthoredAgent({ ...open, tools: ['mcp_my_docs_read_doc'] })).toEqual([]);
   for (const tool of ['mcp_my_docs_', 'mcp_my_docs_' + 'a'.repeat(117)]) {
     expect(() => validateAuthoredAgent({ ...open, tools: [tool] })).toThrow(/not registered/);
