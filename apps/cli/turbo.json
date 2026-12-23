@@ -8,6 +8,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tools/native-fs/**",
+        "$TURBO_ROOT$/tools/ci/tool-entry.mjs",
+        "$TURBO_ROOT$/tools/ci/code-unit.mjs",
         "$TURBO_ROOT$/tools/cli-package/files.mjs",
         "$TURBO_ROOT$/.github/workflows/native-fs.yml"
       ],
@@ -15,7 +17,16 @@
     },
     "test": {
       "dependsOn": ["^build", "build"],
-      "env": ["RELAVIUM_CATALOG_REHEARSAL"],
+      "env": [
+        "RELAVIUM_CATALOG_REHEARSAL",
+        "RELAVIUM_CONFINEMENT_LAUNCHERS_REPORT",
+        "RELAVIUM_CONFINEMENT_NESTED_REPORT",
+        "RELAVIUM_CONFINEMENT_TIMING_REPORT",
+        "RELAVIUM_CONFINEMENT_WORKLOADS_REPORT",
+        "RELAVIUM_CONTEXT_HOST_REPORT",
+        "RELAVIUM_DEFAULT_CHAT_REPORT",
+        "RELAVIUM_UNDO_TIMINGS"
+      ],
       "cache": false,
       "outputs": []
     }

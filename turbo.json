@@ -4,9 +4,11 @@
   "globalDependencies": [
     "tsconfig.base.json",
     "eslint.config.mjs",
+    "eslint-config-prettier.d.ts",
     ".prettierrc.json",
     ".prettierignore",
     "vitest.config.ts",
+    "tools/test-isolation/cli-home.mjs",
     ".npmrc",
     ".nvmrc",
     "pnpm-workspace.yaml"
@@ -31,9 +33,16 @@
       "outputs": []
     },
     "test": {
+      "env": [
+        "RELAVIUM_BASELINE_REPORT",
+        "RELAVIUM_LONG_HISTORY_REPORT",
+        "RELAVIUM_CONTEXT_REPORT",
+        "RELAVIUM_BOUND_TEXT_REPORT"
+      ],
       "dependsOn": ["^build"],
       "outputs": []
     },
+    // `relavium#build` compiles the Rust adapter for this platform. Never restore its binary on a different host.
     // `relavium#test` is `cache: false` in apps/cli/turbo.json: `native/fs-metadata/runtime/**` is git-ignored and not a
     // task input, so a replayed pass could be reported as tests that ran against a native build it never saw.
 
@@ -51,8 +60,10 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tools/fs-policy-controls/fixtures/media-source-loader.mjs",
         "$TURBO_ROOT$/tools/usage-coverage-controls/source-graph.mjs",
+        "$TURBO_ROOT$/tools/ci/code-unit.mjs",
         "$TURBO_ROOT$/tools/budget-replay-compat/system-tools.mjs"
       ],
+      // Isolated source-entry overrides stay outside Turbo. Package CI always runs the built DB code.
       // Only this test task receives diagnostic output. CI uses a unique run/attempt path;
       // hashing it guarantees fresh native execution rather than replaying a cached pass.
       "env": ["RELAVIUM_DB_NATIVE_DIAGNOSTICS"],
@@ -60,9 +71,18 @@
     },
     "//#format:check": {
       "inputs": [
-        "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json,yaml,yml}",
-        ".prettierrc.json",
-        ".prettierignore"
+        "$TURBO_DEFAULT$",
+        "!**/.turbo/**",
+        "!**/node_modules/**",
+        "!**/dist/**",
+        "!**/coverage/**",
+        "!**/drizzle/**",
+        "!**/.relavium/**",
+        "!**/*.md",
+        "!docs/**",
+        "!.claude/**",
+        "!pnpm-lock.yaml",
+        "!site/docs/index.html"
       ],
       "outputs": []
     }

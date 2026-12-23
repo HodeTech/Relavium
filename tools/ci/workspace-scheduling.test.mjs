@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -170,6 +170,7 @@ test('required and local CI share all workspace tasks and uncached per-invocatio
     '$TURBO_DEFAULT$',
     '$TURBO_ROOT$/tools/fs-policy-controls/fixtures/media-source-loader.mjs',
     '$TURBO_ROOT$/tools/usage-coverage-controls/source-graph.mjs',
+    '$TURBO_ROOT$/tools/ci/code-unit.mjs',
     '$TURBO_ROOT$/tools/budget-replay-compat/system-tools.mjs',
   ])
     assert.ok(turbo.config.tasks['@relavium/db#test'].inputs.includes(input), input);
@@ -842,3 +843,143 @@ for (const [name, mutate] of [
     assert.throws(() => checkWorkspaceSteps(workflow), assert.AssertionError);
   });
 }
+
+test('only Linux workspace Turbo steps receive remote cache credentials', () => {
+  const { parse } = createRequire(new URL('apps/cli/package.json', root))('yaml');
+  const source = readFileSync(new URL('.github/workflows/ci.yml', root), 'utf8');
+  const { jobs } = parse(source);
+  for (const key of ['TURBO_TOKEN', 'TURBO_TEAM']) {
+    const secret = 'secrets.' + key;
+    const runs = jobs['ci-work'].steps
+      .filter((step) => step.env?.[key]?.includes(secret))
+      .map((step) => step.run);
+    assert.equal(source.split(secret).length - 1, runs.length);
+    assert.deepEqual(runs, [
+      'pnpm ci:workspaces',
+      'pnpm turbo run build',
+      'pnpm turbo run format:check',
+    ]);
+    assert.equal(jobs['ci-work']['runs-on'], 'ubuntu-latest');
+  }
+});
+
+test('platform, web and Undo cohorts are scheduled against existing sources', () => {
+  const { parse } = createRequire(new URL('apps/cli/package.json', root))('yaml');
+  const { jobs } = parse(readFileSync(new URL('.github/workflows/ci.yml', root), 'utf8'));
+  const floor = parse(readFileSync(new URL('.github/workflows/node-floor-full.yml', root), 'utf8'));
+  const timing = floor.jobs['undo-timings'].steps.find(
+    (step) => step.env?.RELAVIUM_UNDO_TIMINGS === '1',
+  );
+  assert.ok(floor.on.schedule.length && Object.hasOwn(floor.on, 'workflow_dispatch'));
+  const runs = (job) => jobs[job].steps.map((step) => step.run).join('\n');
+  assert.match(runs('coverage'), /pnpm coverage:web/u);
+  // Direct single-platform selectors must have a matching CLI cohort. Compound
+  // conditions with evidence flags belong to the separate qualification jobs.
+  const inventory = execFileSync('git', ['ls-files', '-z', '--', 'apps/cli/src'], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 8 * 1024 * 1024,
+  })
+    .split('\0')
+    .filter((path) => /\.test\.tsx?$/u.test(path));
+  assert.ok(inventory.length > 0);
+  const cohorts = {
+    win32: new Set(runs('windows-concurrency').split(/\s+/u)),
+    darwin: new Set(runs('macos-native-metadata').split(/\s+/u)),
+  };
+  for (const path of inventory) {
+    const source = readFileSync(new URL(path, root), 'utf8');
+    for (const [, platform] of source.matchAll(
+      /\.(?:runIf\(\s*process\.platform\s*===|skipIf\(\s*process\.platform\s*!==)\s*['"](darwin|win32)['"]\s*,?\s*\)/gu,
+    )) {
+      assert.ok(cohorts[platform].has(path.slice('apps/cli/'.length)), platform + ' needs ' + path);
+    }
+  }
+  const undo = ['src/engine/tool-host/fs-structural.test.ts', 'src/undo/journal.test.ts'];
+  for (const [command, paths] of [
+    [
+      runs('windows-concurrency'),
+      ['src/home/import-port-guards.test.ts', 'src/engine/tool-host/fs-report-parent.test.ts'],
+    ],
+    [runs('macos-native-metadata'), undo],
+    [timing.run, undo],
+  ]) {
+    for (const path of paths) {
+      assert.ok(command.split(/\s+/u).includes(path), path);
+      assert.ok(existsSync(new URL('apps/cli/' + path, root)), path);
+    }
+  }
+});
+
+test('the real package coverage gate rejects passing tests below each enforced floor and empty selections', () => {
+  // Vitest resolves its installed coverage provider from the fixture directory.
+  const scratch = fileURLToPath(new URL('node_modules/.cache/', root));
+  mkdirSync(scratch, { recursive: true });
+  const directory = mkdtempSync(join(scratch, 'relavium-coverage-floor-'));
+  try {
+    const run = (...flags) =>
+      spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(new URL('node_modules/vitest/vitest.mjs', root)),
+          'run',
+          '--config',
+          'probe.config.mjs',
+          '--maxWorkers=1',
+          '--minWorkers=1',
+          ...flags,
+        ],
+        {
+          cwd: directory,
+          encoding: 'utf8',
+          env: { ...process.env, RELAVIUM_COVERAGE_ENFORCED_ONLY: '1', NO_COLOR: '1' },
+          timeout: 60000,
+        },
+      );
+    const configUrl = new URL('vitest.config.ts', root);
+    writeFileSync(
+      join(directory, 'probe.config.mjs'),
+      `
+      import config from ${JSON.stringify(configUrl.href)};
+      const {coverage,passWithNoTests} = config.test;
+      export default {test:{globals:true,passWithNoTests,coverage:{...coverage,reporter:['text']}}};
+    `,
+    );
+    const empty = run('removed-file.test.ts');
+    assert.match(empty.stdout + empty.stderr, /No test files found/u);
+    assert.equal(empty.status, 1);
+    const cases = [];
+    for (const name of ['llm', 'mcp']) {
+      const source = 'packages/' + name + '/src';
+      mkdirSync(join(directory, source), { recursive: true });
+      writeFileSync(
+        join(directory, source, 'sample.ts'),
+        'export function optional(flag:boolean) {\n if (flag) {\n return 42;\n }\n return 0;\n}\n',
+      );
+      cases.push(
+        `import {optional as ${name}} from './${source}/sample.ts'; test('${name}',()=>expect(${name}(false)).toBe(0));`,
+      );
+    }
+    writeFileSync(join(directory, 'passing.test.ts'), cases.join('\n'));
+    const below = run('--coverage');
+    const output = below.stdout + below.stderr;
+    assert.match(output, /2 passed/u);
+    assert.equal(below.status, 1);
+    for (const name of ['llm', 'mcp'])
+      for (const metric of ['lines', 'branches']) {
+        assert.ok(
+          output
+            .split('\n')
+            .some(
+              (line) =>
+                line.includes(metric) &&
+                line.includes('90%') &&
+                line.includes('packages/' + name + '/'),
+            ),
+          output,
+        );
+      }
+  } finally {
+    rmSync(directory, { force: true, recursive: true });
+  }
+});

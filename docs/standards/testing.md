@@ -103,16 +103,10 @@ canonical enum, and surfaces errors as a classified `LlmError` (see
 for the in-house abstraction: it converts provider drift from a production incident into a
 red CI run.
 
-It runs in two modes:
-
-- **On every PR — recorded fixtures.** The suite replays committed request/response
-  fixtures (including streamed SSE transcripts) so PR CI is fast, deterministic, offline,
-  and uses no API keys or quota. Fixtures are checked in and reviewed like code; a
-  fixture must be regenerated, not hand-edited, when a provider's wire format changes.
-- **Nightly — live APIs.** The same suite runs against the real Anthropic, OpenAI, Google,
-  and DeepSeek endpoints on a schedule, using keys from CI secrets (never committed, never
-  logged). A nightly failure is the early-warning signal that a provider changed its
-  contract under us. New model ids and pricing-table entries are validated here.
+The offline suite runs on every PR. Use synthetic cases and committed fixtures
+as described below. Regenerate recorded exchanges when the wire format changes.
+A nightly suite against live providers is a target. It requires approved
+credentials and separate cost controls. It is absent from current CI.
 
 **Implementation qualification — 2026-10-10:** the ordinary shared response suites use
 hand-authored synthetic seeds; Gemini's older suite uses a transport double. W8 adds a
@@ -138,7 +132,7 @@ records staged review and acceptance rather than inferring closure from test cou
 
 ## End-to-end tests — Playwright
 
-The desktop app (`apps/desktop`, Tauri v2) has Playwright e2e coverage for the critical
+The planned desktop app (`apps/desktop`, Tauri v2) will need Playwright coverage for the critical
 user journeys: create/import a workflow, configure an agent and provider key, run a
 workflow and watch the live run-event stream render, hit and resolve a human gate, and
 read run history and cost. E2e tests drive the real app, not mocked stores. They cover
@@ -161,13 +155,20 @@ journeys, not exhaustive logic — exhaustive logic belongs in engine unit tests
     Stating this here rather than only in `ci.yml` is the point: the standard previously claimed an
     enforcement the pipeline did not perform.
   - **What the enforced run executes:** only the `packages/` tests (`pnpm coverage:enforced` passes
-    `--dir packages`), so `apps/**` tests do not run in the coverage job at all; they run uninstrumented in
+    `--dir packages`), so app tests cannot inflate the package percentages. The same job runs
+    `pnpm coverage:web` separately for CLI Web and MCP. The full app suite runs uninstrumented in
     the workspace tests. `coverage.exclude` removes `apps/**` *source files* from the report, but it does not
     stop an app test that imports `@relavium/llm` or `@relavium/mcp` from covering lines of those packages,
     so the exclude alone does not show that dropping the app tests leaves the package figures unchanged. They
     were unchanged for this tree because they were measured: on 2026-11-18 the 407 package files gave the
     same line and branch figures for `llm`, `mcp`, `core` and `db` as the full 917-file run of the same tree
     (to two decimals), in 4 min 44 s instead of 29 to 45+ minutes. Re-measure before widening it.
+- A root run with no matching files fails. A targeted lane must also verify its inventory
+  when a missing path could be masked by another match.
+- [Node compatibility](../decisions/0206-node-22-compatibility-is-verified-in-two-tiers.md)
+  runs a per-commit slice and a full scheduled and on-demand suite. The
+  [same workflow](../../.github/workflows/node-floor-full.yml) measures Undo separately
+  on the repository Node version, with one worker and `RELAVIUM_UNDO_TIMINGS=1`.
 - Every bug fix lands with a regression test that fails before the fix.
 - Surfaces (`apps/*`, `packages/ui`): smoke + critical-journey coverage; deep logic is
   pushed down into the engine and tested there.
@@ -175,8 +176,8 @@ journeys, not exhaustive logic — exhaustive logic belongs in engine unit tests
 ## CI gate
 
 PRs must pass: typecheck, lint ([code-style-typescript.md](code-style-typescript.md)), all
-unit tests, and the fixture-mode conformance suite. The live conformance suite and the
-desktop e2e suite run nightly and on release branches. A red required check blocks merge.
+unit tests, and the fixture-mode conformance suite. Live conformance and desktop
+end-to-end jobs remain planned. A red required check blocks merge.
 
 `pnpm ci:workspaces` is the common local/required-CI workspace gate. It completes
 lint and typecheck before running all workspace test tasks with one Turbo task at

@@ -68,3 +68,43 @@ jobs:
           pnpm turbo run typecheck --force
           pnpm turbo run test --concurrency=1 --force -- --maxWorkers=1 --shard=${{ matrix.shard }}/4
           pnpm turbo run build --force
+
+  undo-timings:
+    needs: native-fs-assets
+    name: Undo and restore timing budgets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Download the verified current-host native component for source tests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: native-fs-${{ github.run_id }}-*
+          path: ${{ runner.temp }}/native-fs-assets
+          merge-multiple: false
+      - name: Select the newest verified own-run native component
+        run: node tools/native-fs/artifact.mjs select '${{ runner.temp }}/native-fs-assets' x86_64-unknown-linux-gnu
+      - name: Install (frozen lockfile, no lifecycle scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Rebuild the two allowlisted native packages
+        # `pnpm.onlyBuiltDependencies` permits only better-sqlite3 and esbuild. The install above skips
+        # every lifecycle script; this explicit recursive rebuild runs exactly those two in the workspace
+        # projects that depend on them, so the prebuild and the esbuild binary are present without opening
+        # the install to arbitrary scripts.
+        run: pnpm -r rebuild better-sqlite3 esbuild
+      - name: Build host dependencies
+        run: pnpm turbo run build
+      - name: Measure undo on an isolated runner
+        env:
+          RELAVIUM_UNDO_TIMINGS: '1'
+        run: >-
+          pnpm --filter relavium exec vitest run --no-file-parallelism --maxWorkers=1
+          src/undo/journal.test.ts src/engine/tool-host/fs-structural.test.ts
