@@ -1,12 +1,13 @@
 /** Contributor-only source-bound APFS benchmark. Run before/after the correction. */
 import { Buffer } from 'node:buffer';
 import { createHash, randomBytes } from 'node:crypto';
-import { buildHost } from './host-bundle.mjs';
+import { buildHost, requireHostCheckout } from './host-bundle.mjs';
 import { readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { inspectNativeAssets, nativeSourceBinding } from './assets.mjs';
 import { hostTarget, NATIVE_DIRECTORY } from './catalog.mjs';
+requireHostCheckout();
 if (
   process.platform !== 'darwin' ||
   !['baseline', 'corrected'].includes(process.argv[2]) ||

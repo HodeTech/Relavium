@@ -1,10 +1,11 @@
 /** Bundle the production TypeScript closure afresh, then exercise it in the native image. */
 import { createHash, randomBytes } from 'node:crypto';
-import { buildHost } from './host-bundle.mjs';
+import { buildHost, requireHostCheckout } from './host-bundle.mjs';
 import { readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { creationUncertain, docker, removeOwned, success } from './docker.mjs';
 
+requireHostCheckout();
 const tag = process.argv[2];
 if (typeof tag !== 'string' || !/^relavium-native-[a-z0-9-]+$/u.test(tag))
   throw new Error('Invalid native image tag');

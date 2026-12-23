@@ -141,22 +141,33 @@ test('relative Markdown links resolve from their own directory, including images
   );
 });
 
+function missingIndexEntries(pages) {
+  const failures = new Set();
+  for (const path of pages.keys()) {
+    if (!/^docs\/(?:architecture|analysis|reference|roadmap\/phases)\//u.test(path)) continue;
+    const folder = dirname(path);
+    const name = join(folder, 'README.md');
+    if (path === name) continue;
+    const index = pages.get(name);
+    if (index === undefined) failures.add(name);
+    else if (!index.includes('(' + path.slice(folder.length + 1))) failures.add(path);
+  }
+  return [...failures];
+}
+
+test('new collections need an index before their entries can be checked', () => {
+  const folder = 'docs/roadmap/phases/new-unit/';
+  const pages = new Map([[folder + 'plan.md', '# Plan']]);
+  assert.deepEqual(missingIndexEntries(pages), [folder + 'README.md']);
+  pages.set(folder + 'README.md', '# Unit');
+  assert.deepEqual(missingIndexEntries(pages), [folder + 'plan.md']);
+  pages.set(folder + 'README.md', '[Plan](plan.md)');
+  assert.deepEqual(missingIndexEntries(pages), []);
+});
+
 test('indexes link their documents and track decision dates and lifecycle states', () => {
   const { pages } = inventory();
-  const failures = [];
-  for (const [name, index] of pages) {
-    if (
-      !/^docs\/(?:architecture|analysis|reference|roadmap\/phases)\/(?:.*\/)?README\.md$/u.test(
-        name,
-      )
-    )
-      continue;
-    const folder = dirname(name);
-    for (const path of pages.keys()) {
-      if (dirname(path) !== folder || name === path) continue;
-      if (!index.includes('(' + path.slice(folder.length + 1))) failures.push(path);
-    }
-  }
+  const failures = missingIndexEntries(pages);
   const decisions = pages
     .get('docs/decisions/README.md')
     .replaceAll(/<a id="adr-\d{4}"><\/a>/gu, '');

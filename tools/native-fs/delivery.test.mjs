@@ -832,3 +832,18 @@ test('source bundle paths are independent of the launching directory', async () 
     { cwd: tmpdir(), timeout: 30000 },
   );
 });
+
+test('native runners refuse a different working directory before reading or writing assets', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { tmpdir } = await import('node:os');
+  for (const name of ['lower-host-run.mjs', 'macos-write-benchmark.mjs']) {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL(name, import.meta.url))], {
+      cwd: tmpdir(),
+      timeout: 30000,
+      encoding: 'utf8',
+      shell: false,
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /NATIVE_HOST_CHECKOUT_MISMATCH/u);
+  }
+});

@@ -1,4 +1,5 @@
 /** The two native source probes must exercise the same implementations, without stale workspace dist. */
+import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +8,12 @@ const require = createRequire(import.meta.url);
 const esbuild = require(
   require.resolve('esbuild', { paths: [require.resolve('vitest/package.json')] }),
 );
+
+// The runners hash relative inputs, create temporary bundles and bind the
+// checkout to the child. Those paths must describe this exact source tree.
+export function requireHostCheckout() {
+  if (realpathSync('.') !== realpathSync(root)) throw new Error('NATIVE_HOST_CHECKOUT_MISMATCH');
+}
 
 export function buildHost(entry, outfile) {
   return esbuild.build({
