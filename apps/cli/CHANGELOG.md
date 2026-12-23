@@ -11,7 +11,7 @@ publication guard are documented in
 
 <a id="unreleased"></a>
 
-## [0.2.0] — pending publication
+## 0.2.0
 
 ### Before upgrading from 0.1.x
 
@@ -498,6 +498,5 @@ The first published CLI — the engine-proving spine and the run/read surface.
 - The engine regression harness adopted as the CI gate (2.K), and packaging + cross-OS install
   verification — the `tsup` engine-inlined ESM bundle published as `npm i -g relavium` (2.L).
 
-[0.2.0]: https://github.com/HodeTech/Relavium/compare/v0.1.1...development
 [0.1.1]: https://github.com/HodeTech/Relavium/releases/tag/v0.1.1
 [0.1.0]: https://github.com/HodeTech/Relavium/releases/tag/v0.1.0
