@@ -48,6 +48,10 @@ before collecting run logs. Workflow inputs and outputs can contain private data
 
 ## Adapt the check to your workflow
 
+> The recovery commands below use the development build. In the published
+> CLI 0.1.1, `status` takes no run ID and `gate` lacks `--secret-stdin`.
+> Use the development build for resuming runs with secret inputs.
+
 - **Models.** Supply only the credentials needed by the reviewed workflow.
   For example, bind a protected CI secret to `RELAVIUM_ANTHROPIC_API_KEY`
   on the trusted run step when its agent requires that provider. Keep keys

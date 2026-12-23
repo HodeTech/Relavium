@@ -103,7 +103,7 @@ Create a new `packages/<x>` or `apps/<x>` workspace that is born consistent with
      "exclude": ["src/**/*.test.ts", "src/**/*.spec.ts"]
    }
    ```
-6. **Verify shared tooling.** The workspace owns `eslint.config.mjs` and `vitest.config.ts`. Follow [shared](../../../packages/shared/package.json) for package scripts and check that the root run collects your tests. For an engine dependency, include production files in the platform import restrictions and add a [source-only purity check](../../../packages/shared/tsconfig.purity.json) to `typecheck`. Test imports can bring ambient Node types into the full program even with `types: []`.
+6. **Verify shared tooling.** The repository root owns `eslint.config.mjs` and `vitest.config.ts`. Packages inherit both. Do not add package-local copies. Follow [shared](../../../packages/shared/package.json) for package scripts and check that the root run collects your tests. For an engine dependency, include production files in the platform import restrictions and add a [source-only purity check](../../../packages/shared/tsconfig.purity.json) to `typecheck`. Test imports can bring ambient Node types into the full program even with `types: []`.
 7. **Curate `src/index.ts`.** Export the public surface explicitly — named exports only, **never `export *`** of internals (code-style §Code shape). The index is the package's contract; everything not exported here is private.
 8. **Add the test skeleton.** A colocated `*.test.ts` with at least one real assertion (not a placeholder), so the package is in the coverage baseline from commit one. Engine-adjacent packages target the high `core`/`llm` bar (testing.md §Coverage); surfaces get smoke + critical-journey coverage.
 9. **Register it with the workspace and Turborepo.**
@@ -129,7 +129,7 @@ Create a new `packages/<x>` or `apps/<x>` workspace that is born consistent with
 - The workspace linked by `pnpm install` and picked up by `pnpm turbo run …` in correct dependency order.
 
 ## Done criteria
-- [ ] Package name is `@relavium/<slug>` (packages) or the canonical app name from `docs/project-structure.md` (apps); `private: true`.
+- [ ] Package name is `@relavium/<slug>` (packages) or the approved app manifest name (the [CLI](../../../apps/cli/package.json) uses `relavium`); `private: true`.
 - [ ] Internal deps use `workspace:*`; the dependency direction is downstream-only — `pnpm turbo run build` proves no cycle.
 - [ ] `tsconfig.json` extends the strict base and does not loosen any strict flag; no `any`.
 - [ ] If imported by `packages/core`: zero platform-specific imports (no `node:*`, fs, DOM, Tauri, vendor SDK) and it's in the import-boundary zone.

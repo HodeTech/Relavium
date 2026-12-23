@@ -1,4 +1,4 @@
-# General review corrections for PR #110
+# General review corrections for PR #111
 
 The review used the development tree at `c05c119ab` as its correction
 baseline on 23 December 2026. The rows below group related observations
@@ -11,18 +11,18 @@ tests. The original private reports stay outside the published tree.
 | --- | --- |
 | R01, R11 | Check all generated template sites with the engine's reference collector, including agent system prompts. Test grant, route, size and serialization boundaries in [reviewed drafts](../../../../packages/authoring/src/reviewed-draft.test.ts). Check dynamic MCP grants against the namespace, allowlist and available host inventory. Preserve hand-written authoring and the built-in `mcp_call`. |
 | R02, R03 | Keep opaque JSON keys through durable events and vendor data, reject ambiguous snapshot identifiers, and share bounded canonical encoding for schema comparisons. See [run events](../../../../packages/shared/src/run-event.test.ts) and [canonical values](../../../../packages/shared/src/canonical.ts). |
-| R04, R05, R36, R37 | Count normalized fan-out once, keeping the raw limit. Refuse invalid stream capacities and unmeasurable ordinary events. Repeated clock failure ends local iteration with an uncertain outcome. Retain invocation attribution and positive acknowledgement for host retirement. See [delivery tests](../../../../packages/core/src/engine/engine-event-consumption.test.ts). |
+| R04, R05, R36, R37 | Count [normalized fan-out](../../../../packages/core/src/limits.test.ts) once, keeping the raw limit. Refuse invalid stream capacities and [unmeasurable ordinary events](../../../../packages/core/src/engine/size-bounds.test.ts). Repeated clock failure ends local iteration with an uncertain outcome. The [delivery tests](../../../../packages/core/src/engine/engine-event-consumption.test.ts) cover the local stream. Host retirement still requires attribution and positive acknowledgement under the existing [host work contract](../../../../packages/core/src/engine/host-work-registry.test.ts). |
 | R06, R17 | Exercise interleaved Responses replay, malformed layouts and streamed adapter endings. Keep late usage evidence without letting a later frame change the answer or selected tool. See [provider tests](../../../../packages/llm/src/adapters/openai-responses.test.ts). |
 | R07, R08 | The observed catalog axis is `context`. A `tokens` discriminator would discard valid prices. Exclude unsupported axes, guard the output cap and retain context size as metadata. Round whole charges exactly and keep unsafe costs unpriced with the estimate reserved once. See [snapshot checks](../../../../packages/llm/src/catalog/snapshot-guard.test.ts) and [allowance tests](../../../../packages/core/src/engine/agent-runner-allowance-settlement.test.ts). |
 | R09 | Preserve the [protocol limits](../../../reference/shared-core/provider-protocol-profiles.md). An explicit operator ceiling also applies to Responses streams. Test both an omitted limit and an explicit 8 MiB in [route transport](../../../../apps/cli/src/providers/route-transport.test.ts). |
-| R10, R13 | Stop an overbroad name lookup with guidance to narrow the filter. Limit each backfill batch. Keep a failed reconciliation visible in Home and on stderr without losing machine output or revealing raw exceptions. See [run startup](../../../../apps/cli/src/run-core/prepare-run.test.ts). |
+| R10, R13 | Stop an overbroad name lookup with guidance to narrow the filter. Limit each [backfill batch](../../../../packages/db/src/session-effect-turns.test.ts). Keep a failed reconciliation visible in [Home](../../../../apps/cli/src/home/drive-home.test.ts) and on stderr without losing machine output or revealing raw exceptions. See [run startup](../../../../apps/cli/src/run-core/prepare-run.test.ts). |
 | R12, R43, R46, R66 | Built-in account removal now enforces the documented confirmation even at the command boundary. Explain non-interactive flags, reject repeated path overrides, check working directories at execution and refuse saved unsupported endpoints. Re-adding the built-in account repairs the route. See [provider commands](../../../../apps/cli/src/commands/provider.test.ts) and [CLI contract](../../../reference/cli/commands.md). |
 | R14–R16, R39–R41, R69, R70 | Clip while scanning, unify native prompt measurement and rendering, preserve Unicode boundaries, dismiss selection state with its popup and withhold invalid times. The landing already recomputed its editor window after measuring the notice. Pin that behavior and test [prompt wrapping](../../../../apps/cli/src/popups/wrap-estimate.test.ts). |
 | R31–R33, R47 | See the [resource review](#literal-search-resource-review). Keep the Git approval requirement and require explicit literal project files at the CLI. Model commands still use preparation. Share a minimal child environment and omit unused clipboard pipes. See [process checks](../../../../apps/cli/src/engine/tool-host/process.test.ts). |
-| R34, R35 | Keep primary and cleanup failures distinguishable, preserve billed receipts and await actual host retirement. Refuse a busy migration under [ADR-0270](../../../decisions/0270-refuse-contended-migration-after-timeout.md). A real second connection stopped with SQLite busy after 10.3 s, with zero tables migrated. The retry applied all 67 migrations after release. |
+| R34, R35 | Keep primary and cleanup failures distinguishable, preserve billed receipts and await actual host retirement. Refuse a busy migration under [ADR-0270](../../../decisions/0270-refuse-contended-migration-after-timeout.md). In a manual timing check a second connection stopped with SQLite busy after 10.3 s, with zero tables migrated. The retry applied all 67 migrations after release. |
 | R38, R45 | Find fitting compaction boundaries by growth and refinement. Admit dependent instruction files only after their parent receives capacity. Distinguish skipped children from budget omissions in the [instruction footer](../../../reference/cli/instruction-files.md#10-budget-and-loud-truncation). |
-| R42, R44, R67 | Give domain, endpoint, symlink and local-consent failures typed, specific recovery. Check registration URLs before reading fields. Bound stdio credentials, recheck retired network custody and enforce [MCP result limits](../../../reference/shared-core/mcp-integration.md#discovery-and-result-ingress-bounds) including empty parts. |
-| R50, R51, R75 | Share skill limits, history batch constants, exit codes, connection restoration and migration cutoffs. Test [journal parity](../../../../packages/db/src/migration-stamp.test.ts), genuine predecessor schemas, [two-process startup](../../../../packages/db/src/migrate-lock.e2e.test.ts), origin, quoting, parser depth, catalog digest, model kinds, credential masking, provider conformance and draft bounds. Migration 0066 was already implemented. No migration bytes changed. |
+| R42, R44, R67 | Give domain, endpoint, symlink and local-consent failures typed, specific recovery. Check registration URLs before reading fields. Bound stdio credentials, [recheck retired network custody](../../../../apps/cli/src/mcp/network-custody.test.ts) and enforce [MCP result limits](../../../reference/shared-core/mcp-integration.md#discovery-and-result-ingress-bounds) including empty parts. |
+| R50, R51, R75 | Share skill limits, history batch constants, exit codes, connection restoration and migration cutoffs. Test [journal parity](../../../../packages/db/src/migration-stamp.test.ts), genuine predecessor schemas, [two-process startup](../../../../packages/db/src/migrate-lock.e2e.test.ts), origin, quoting, parser depth, catalog digest, model kinds, credential masking, provider conformance and draft bounds. Migration 0066 was already implemented. The published [migration files](../../../../packages/db/drizzle/) are unchanged. Predecessor tests now apply a [journal prefix](../../../../packages/db/test-support/migrate-through.ts) in place of reverse SQL fixtures. |
 | R61–R65, R68 | Name the reviewer exports, remove unused retention and delegation paths, keep public compatibility arguments and the documented adapter composition boundary. Extract shared leaves for rendering and macOS identity. Expose media fixtures via `@relavium/shared/test-vectors`. Replace unchecked projections with typed construction. |
 | R71, R72 | Keep the original stop marker and distinguish partial run attempts. Test complete counts beyond the displayed tools, mandate identity, summary reduction and receipt disagreement. Keep the exercised name-edit branch and existing YAML selection. Fix display helpers and remove stale comments. |
 
@@ -202,7 +202,7 @@ covers both states.
   without positive retirement keeps the database open, including on
   unexpected close rejection.
 
-## Local verification
+## Local verification before the PR review
 
 The workspace run covered the runtime changes on macOS arm64 with
 Node 22.23.1. The final integration corrections through `5fbedb4b0`
@@ -233,3 +233,44 @@ The [package check](../../../../tools/native-fs/assets.mjs) requires the
 complete release inventory from the same sources. The [local gate](../../../../tools/ci/local-gate.mjs)
 assigns those two checks to CI. No hosted checks, publication or deployment
 are claimed for these commits.
+
+## PR #111 review follow-up
+
+The two follow-up reviews examined `bdfb0346a`. The preceding counts describe
+the earlier run. Tests added for existing behavior provide coverage. The
+failure cases below identify the behavior that changed.
+
+- The [provider tests](../../../../packages/llm/src/adapters/) cover direct
+  and streamed totals, cumulative media usage and conflicting receipts.
+  The adapters retain billable evidence on protocol and cleanup failures.
+  The [provider contract](../../../reference/shared-core/llm-provider-seam.md)
+  records the decision on late Gemini blocks.
+- [Engine recovery](../../../../packages/core/src/engine/engine.ts) reports
+  incomplete cleanup once, keeps the first failure and avoids handling
+  an already drained outbox record twice. A heartbeat that cannot rearm
+  stops the run. The [migration lock tests](../../../../packages/db/src/migrate-lock.test.ts)
+  exercise a short wait and check the default timeout separately.
+- [MCP credential tests](../../../../apps/cli/src/mcp/network-custody.test.ts)
+  vary the stored decision, revision and account set before retirement.
+  Stdio secrets have the same byte bound on entry and retrieval.
+  Closing the confirmation stream cancels provider key removal.
+  [Git commits](../../../reference/shared-core/built-in-tools.md) require
+  explicit files and a final check before spawn. The prompt editor keeps
+  its limited desktop environment.
+- [Prompt layout](../../../../apps/cli/src/render/tui/home-native-rows.test.ts)
+  accounts for page controls, the wait marker and wide input. The context
+  report distinguishes skipped parents from the token budget. Incomplete
+  runs tell the operator to check external changes before retrying.
+- [Tool resolution](../../../../tools/ci/tool-entry.mjs) excludes the running
+  and target checkouts. The [native tests](../../../../tools/native-fs/delivery.test.mjs)
+  cover Docker cleanup races. Scheduling checks cover the platform suites,
+  Web thresholds and the isolated Undo timing build.
+- The [website tests](../../../../tools/website/test-receiver.py) cover
+  cleanup during publication and rollback. Static errors require
+  revalidation. Manuals and model snapshots publish by atomic replacement.
+  The browser checks cover the translated fallback and revision links.
+
+The initial 40 commits remain intact. The `U10` reference in `e7ee447cc`
+groups R11 tool references and the MCP result limits in R42, R44 and R67.
+The earlier long commit bodies remain in published history. New messages
+use the [commit style](../../../standards/commit-style.md).

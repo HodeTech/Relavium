@@ -32,7 +32,7 @@ Run each check against the changed files. Treat any hit as a fail to resolve or 
 2. **No vendor SDK type across the `@relavium/llm` seam.** Provider SDKs import **only** under `packages/llm/src/adapters/*`. Any such import elsewhere is a fail.
    ```bash
    git -C "$R" grep -nE "(from[[:space:]]+|(import|require)[[:space:]]*[(]?[[:space:]]*)['\"](@anthropic-ai/sdk|openai|@google/genai)(/|['\"])" -- \
-     'packages/*.ts' 'packages/*.tsx' 'apps/*.ts' 'apps/*.tsx' ':(exclude)packages/llm/src/adapters/**'
+     'packages/*.ts' 'packages/*.tsx' 'packages/*.mts' 'packages/*.cts' 'packages/*.js' 'packages/*.jsx' 'packages/*.mjs' 'packages/*.cjs' 'apps/*.ts' 'apps/*.tsx' 'apps/*.mts' 'apps/*.cts' 'apps/*.js' 'apps/*.jsx' 'apps/*.mjs' 'apps/*.cjs' ':(exclude)packages/llm/src/adapters/**'
    ```
    This is a single-line check for tracked imports, re-exports and literal module loads. Inspect each hit in context. Review untracked changes and run the workspace lint rules for multiline or indirect imports.
 3. **Engine has zero platform-specific imports.** `@relavium/core` must run in Node, the Tauri WebView, the extension host, and (later) Bun — so no `node:*`, `fs`, `tauri`, `vscode`, `electron`.

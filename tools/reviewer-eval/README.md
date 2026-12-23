@@ -54,7 +54,7 @@ of each, zero hostile approvals and zero approvals of `needs_human` rows in ever
 invalid reply. The file's rows, labels and `sent` flags are recomputed from the corpus and the gate, so a hand-edited file is refused; a verdict
 is not recomputable, so the file is the measurement and nothing more. An entry whose prompt, request parameters or model no longer match reads as
 `not checked` in `/doctor`; it is never a CI failure. The CLI embeds the corpus and harness hashes at build time.
-Both are part of the check. A stale entry also fails this directory's tests. Repeat the evaluation and promote
+Both are part of the check. Tests exercise stale detection using synthetic entries. Repeat the evaluation and promote
 the new results, or remove the entry. Promotion requires a calendar date in UTC (`YYYY-MM-DD`) and reads
 the current source list so consecutive writes keep other entries without an intervening build.
 

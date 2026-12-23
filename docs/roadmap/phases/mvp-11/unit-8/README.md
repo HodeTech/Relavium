@@ -1,6 +1,6 @@
 # MVP-11 unit 8 design frames
 
-These frames document the [unit 8 design](../unit-8-plan.md). For the
+The PNGs are drawings of the planned layouts. They document the [unit 8 design](../unit-8-plan.md). For the
 shipped behavior see the [implementation log](../implementation-log.md).
 
 - [01 help](01-help.png)

@@ -84,12 +84,13 @@ You do **not** need a `.relavium.yaml` workflow to start a chat — that is the 
    The README describes …
    ```
 
-5. **Check the filesystem scope.** Start in the directory you want the agent
-   to work in. For an extra directory, grant it at launch with
-   `--allow-fs-root`. The project’s [chat configuration](../../reference/contracts/config-spec.md)
-   can narrow the admitted roots with `extra_roots`. It cannot grant access
-   to another directory by itself. The private temporary directory stays
-   outside the default workspace.
+5. **Check the filesystem scope.** The default `sandboxed` scope keeps the
+   chat in the workspace. To include another directory, set `fs_scope = "project"`
+   under `[chat]` and grant the directory at launch with `--allow-fs-root`.
+   In chat, `full` is limited to the same [project scope](../../reference/shared-core/built-in-tools.md#filesystem-permission-tiers).
+   The project or workspace can select a subset of those grants with
+   [`extra_roots`](../../reference/contracts/config-spec.md#chat-filesystem-root-selectors).
+   A selector cannot grant access by itself. An empty list selects none.
 
    Command approval depends on the mode and the operation. In interactive
    chat a command outside the allowlist can prompt you. Auto can handle

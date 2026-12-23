@@ -9,9 +9,10 @@ flowchart LR
     Plan --> Runner["WorkflowEngine<br/>run loop"]
     Chat["chat turn<br/>(CLI / desktop / VS Code)"] --> Session["AgentSession<br/>(conversational entry)"]
     Runner --> AR["AgentRunner<br/>(per node)"]
-    Session --> AR
-    AR --> LLM["packages/llm<br/>LLMProvider"]
-    AR --> Tools["ToolRegistry"]
+    AR --> Turn["runAgentTurn"]
+    Session --> Turn
+    Turn --> LLM["packages/llm<br/>LLMProvider"]
+    Turn --> Tools["ToolRegistry"]
     Runner --> CP["Checkpointer<br/>(ordered run events)"]
     Session --> History["Session store<br/>(messages and session state)"]
     Runner --> Bus["RunEventBus"]

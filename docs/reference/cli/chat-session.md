@@ -572,6 +572,10 @@ falls outside these limits, use `/scrollback` to read the current view.
 The short command `/edit` uses `$VISUAL` first and then `$EDITOR`.
 With neither set, it opens the same reader. A configured editor receives a
 temporary copy. Changes to it have no effect on the conversation.
+The editor receives an [allowlisted environment](../../../apps/cli/src/process/minimal-base-env.ts)
+for terminal, display and editor integration. The CLI omits provider
+credentials, the SSH agent socket, shell selection and directory history.
+Choose an editor that can open a file independently of those variables.
 Relavium waits for direct VS Code launches. For other graphical editors,
 configure a launcher that waits for the document to close. The temporary
 file is removed when the launcher exits. See [ADR-0262](../../decisions/0262-browse-the-current-chat-without-an-external-editor.md).

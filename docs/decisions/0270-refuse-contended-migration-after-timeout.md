@@ -2,7 +2,8 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-23
-- **Related**: [ADR-0073](0073-history-db-migration-lock.md) (amends the acquisition timeout), [database concurrency](../reference/shared-core/database-schema.md#concurrency--transaction-behavior), [architectural principles](../standards/architectural-principles.md)
+- **Amends**: [ADR-0073](0073-history-db-migration-lock.md) (lock acquisition timeout)
+- **Related**: [database concurrency](../reference/shared-core/database-schema.md#concurrency--transaction-behavior), [architectural principles](../standards/architectural-principles.md)
 
 ## Context
 

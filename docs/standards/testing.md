@@ -105,8 +105,11 @@ red CI run.
 
 The offline suite runs on every PR. Use synthetic cases and committed fixtures
 as described below. Regenerate recorded exchanges when the wire format changes.
-A nightly suite against live providers is a target. It requires approved
-credentials and separate cost controls. It is absent from current CI.
+The [models catalog workflow](../../.github/workflows/models-catalog.yml)
+runs live effort conformance daily at 07:00 UTC and on manual dispatch.
+The weekly catalog schedule skips that job. Live cases require the
+corresponding provider credentials and may incur charges. Keep the model
+selection and request limits in the conformance suite under review.
 
 **Implementation qualification — 2026-10-10:** the ordinary shared response suites use
 hand-authored synthetic seeds; Gemini's older suite uses a transport double. W8 adds a
@@ -176,8 +179,8 @@ journeys, not exhaustive logic — exhaustive logic belongs in engine unit tests
 ## CI gate
 
 PRs must pass: typecheck, lint ([code-style-typescript.md](code-style-typescript.md)), all
-unit tests, and the fixture-mode conformance suite. Live conformance and desktop
-end-to-end jobs remain planned. A red required check blocks merge.
+unit tests, and the fixture-mode conformance suite. Live effort checks run separately from the PR gate.
+Desktop end-to-end jobs remain planned. A red required check blocks merge.
 
 `pnpm ci:workspaces` is the common local/required-CI workspace gate. It completes
 lint and typecheck before running all workspace test tasks with one Turbo task at
