@@ -39,8 +39,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
-      - name: Check the bundled npm before release builds
-        run: node --input-type=module -e "import { requirePublishingNpm } from './tools/cli-package/release-guard-core.mjs'; requirePublishingNpm();"
       # The ref being released must already be on `main`. Without this, any commit on any branch could be
       # tagged `v*` and walk the whole pack → smoke → publish chain; the only other gate was that the tag
       # string matched package.json. Asserted here in `pack` so `smoke` and `publish` inherit it via `needs`.
@@ -71,6 +69,8 @@ jobs:
           test "$TAG" = "$PKG" || { echo "::error::release tag v$TAG != apps/cli/package.json version $PKG"; exit 1; }
       - name: Require accepted release policy before native release builds
         run: node tools/cli-package/native-release-admission.mjs
+      - name: Check the bundled npm before release builds
+        run: node --input-type=module -e "import { requirePublishingNpm } from './tools/cli-package/release-guard-core.mjs'; requirePublishingNpm();"
 
   native-fs-assets:
     needs: native-admission

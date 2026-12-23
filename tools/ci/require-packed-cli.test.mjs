@@ -485,11 +485,20 @@ test('release keeps main ancestry, version, real-push publication and npm proven
   const jobs = readWorkflow('release').jobs;
   const admission = jobs['native-admission'].steps;
   const setup = admission.findIndex((step) => step.uses === actions.node);
-  assert.ok(setup >= 0);
-  assert.deepEqual(admission[setup + 1], {
-    name: 'Check the bundled npm before release builds',
-    run: 'node --input-type=module -e "import { requirePublishingNpm } from \'./tools/cli-package/release-guard-core.mjs\'; requirePublishingNpm();"',
-  });
+  const reachability = admission.findIndex(
+    (step) => step.name === 'Release ref is reachable from `main`',
+  );
+  const match = admission.findIndex((step) => step.name === 'Tag matches the CLI package version');
+  const policy = admission.findIndex(
+    (step) => step.run === 'node tools/cli-package/native-release-admission.mjs',
+  );
+  assert.ok(setup >= 0 && setup < reachability && reachability < match && match < policy);
+  assert.deepEqual(admission.slice(policy + 1), [
+    {
+      name: 'Check the bundled npm before release builds',
+      run: 'node --input-type=module -e "import { requirePublishingNpm } from \'./tools/cli-package/release-guard-core.mjs\'; requirePublishingNpm();"',
+    },
+  ]);
   assert.equal(jobs.pack.name, packName);
   assert.equal(jobs.pack.steps.find((step) => step.uses === actions.upload).name, uploadName);
   const ancestry = jobs.pack.steps.find(
