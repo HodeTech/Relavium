@@ -8,7 +8,7 @@ Araç destekleyen bir modelle etkileşimli sohbet açın. Önce `/settings deleg
 
 > Bu notu iki ayrı kişiye kontrol ettirmek için delegate_task kullan. Bilinenler CSV dışa aktarma ve filtrelerin korunması. Taslak “Dışa aktarma hızlandı.” Uzmanlardan biri dayanaksız iddiaları, diğeri eksikleri bulsun. İki raporu da bekle.
 
-Ana model hangi araçları kullanacağına karar verir. Katalog kimliğiyle bir proje ajanını çağırabilir veya geçici bir uzman tanımlayabilir. Tekrar kullanacağınız rol için [proje ajanı oluşturun](agents.md). Mesajda görevin paylaştırıldığının yazması alt ajanların gerçekten çalıştığını kanıtlamaz.
+Ana model hangi araçları kullanacağına karar verir. Katalog kimliğiyle bir proje ajanını çağırabilir veya geçici bir uzman tanımlayabilir. Tekrar kullanacağınız rol için [proje ajanı oluşturun](build-an-agent.md). Mesajda görevin paylaştırıldığının yazması alt ajanların gerçekten çalıştığını kanıtlamaz.
 
 ## Çalışmayı doğrulayın
 

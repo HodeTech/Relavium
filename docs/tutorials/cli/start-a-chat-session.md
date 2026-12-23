@@ -79,7 +79,7 @@ You do **not** need a `.relavium.yaml` workflow to start a chat — that is the 
 
    ```text
    › summarize ./README.md
-   [tool] read_file ./README.md → 4.1 KB
+   read_file ✓ completed → ./README.md
    The README describes …
    ```
 

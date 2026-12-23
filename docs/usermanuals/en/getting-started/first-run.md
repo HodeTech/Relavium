@@ -6,7 +6,7 @@ Try a calculation on this device without a model, API key or MCP server. You can
 
 1. Type `relavium` in the [practice folder](installation.md). Choose **Try a sample workflow** during setup. With no active connection, you can also find it in `/providers`. If `/workflows` has no valid workflow, press `s` there.
 2. Review `who` and `times`. With Ada and 3, wait for the prompt to unlock, then press Ctrl+Y. Look for `Hello, Ada!` and a count of 6. Choose **Change inputs** and try 5 for a count of 10.
-3. Return to Home. Esc or Ctrl+N cancels the sample review. The sample uses no network, creates no project file, chat or run record and leaves setup unchanged.
+3. Choose **Back to Home** on the results screen or press Esc to go back. Before the sample starts, Esc or Ctrl+N cancels the confirmation. The sample uses no network, creates no project file, chat or run record and leaves setup unchanged.
 
 ## Save a workflow to check history
 

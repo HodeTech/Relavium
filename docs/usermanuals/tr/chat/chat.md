@@ -8,7 +8,7 @@ Aşağıdaki mesajı deneyin. Mesaj hem dayanağı hem izin verilen işlemleri h
 
 > İki cümlelik bir sürüm notu yaz. CSV dışa aktarımı ekledik ve artık sayfa yenilendiğinde filtreler korunuyor. Yalnızca bu iki bilgiyi kullan. Dosya açma ve komut çalıştırma.
 
-İki değişikliğin de yer aldığını doğrulayın. Yanıtta dışa aktarmanın hızlandığı yazıyorsa bunu hangi bilginin desteklediğini sorun ve metni düzelttirin. Farklı yöntemleri daha sonra karşılaştırmak için [tekrar kullanılabilir bir ajan](../agents/agents.md) oluşturun.
+İki değişikliğin de yer aldığını doğrulayın. Yanıtta dışa aktarmanın hızlandığı yazıyorsa bunu hangi bilginin desteklediğini sorun ve metni düzelttirin. Farklı yöntemleri daha sonra karşılaştırmak için [tekrar kullanılabilir bir ajan](../agents/build-an-agent.md) oluşturun.
 
 ## Dosyayla çalışın
 

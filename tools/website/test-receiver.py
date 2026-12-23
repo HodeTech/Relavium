@@ -240,6 +240,20 @@ class Receiver(unittest.TestCase):
             self.invoke(None, "rollback", oldest.name)
             self.assertEqual(self.root / self.current.readlink(), oldest)
 
+    def test_removes_only_stale_owned_incoming_directories(self):
+        old = self.root / ".incoming-abc1_234"
+        fresh = self.root / ".incoming-fresh123"
+        other = self.root / ".incoming-not-a-stage"
+        alias = self.root / ".incoming-12345678"
+        for folder in [old, fresh, other]:
+            folder.mkdir(mode=0o700)
+        alias.symlink_to(other)
+        for folder in [old, other]:
+            os.utime(folder, (1, 1))
+        deploy.prune_incoming(self.root, 86402)
+        self.assertFalse(old.exists())
+        self.assertTrue(fresh.is_dir() and other.is_dir() and alias.is_symlink())
+
     def test_prune_protects_both_pointers_and_ignores_other_paths(self):
         paths = [self.releases / f"{n:064x}" for n in range(8)]
         for n, path in enumerate(paths):

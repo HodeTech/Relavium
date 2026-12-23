@@ -6,7 +6,7 @@ Model, API anahtarı veya MCP sunucusu olmadan bu cihazda bir hesaplama deneyin.
 
 1. [Deneme klasöründe](installation.md) `relavium` yazın. Kurulumda **Try a sample workflow** seçin. Etkin bağlantı yoksa bu seçeneğe `/providers` üzerinden de ulaşabilirsiniz. `/workflows` içinde geçerli bir iş akışı yoksa orada `s` tuşuna basın.
 2. `who` ve `times` alanlarını kontrol edin. Ada ve 3 için onay kilidi kalkınca Ctrl+Y tuşlarına basın. Sonuçta `Hello, Ada!` ve 6 değerini arayın. **Change inputs** ile sayıyı 5 yapın. Sonuç 10 olmalı.
-3. Home’a dönün. Örneğin inceleme ekranında Esc veya Ctrl+N ile vazgeçebilirsiniz. Örnek ağ kullanmaz, proje dosyası, sohbet ya da çalıştırma kaydı oluşturmaz. Kurulum tercihleri değişmez.
+3. Sonuç ekranında **Back to Home** seçin veya Esc ile geri dönün. Örneği çalıştırmadan önce onay ekranında Esc ya da Ctrl+N ile vazgeçebilirsiniz. Örnek ağ kullanmaz, proje dosyası, sohbet ya da çalıştırma kaydı oluşturmaz. Kurulum tercihleri değişmez.
 
 ## Geçmişi sınamak için iş akışı kaydedin
 

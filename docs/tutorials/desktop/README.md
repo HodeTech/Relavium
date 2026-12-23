@@ -1,10 +1,10 @@
-# Tutorials — Desktop
+# Desktop design sketch
 
-Learning-oriented walkthroughs for the Tauri desktop app. Start here if you are
-new to Relavium and want to go from install to a running workflow.
+The desktop app is planned and unavailable in this build.
+[Start a chat session in the CLI](../cli/start-a-chat-session.md) to try Relavium now.
 
-Part of [tutorials/](../README.md).
+| Proposed walkthrough | Goal |
+|----------------------|------|
+| [build-your-first-workflow.md](build-your-first-workflow.md) | Connect a provider, create an agent and run a workflow on the canvas. |
 
-| Tutorial | You will learn to |
-|----------|-------------------|
-| [build-your-first-workflow.md](build-your-first-workflow.md) | Connect a provider key, create an agent, design a workflow on the canvas, and run it with live streaming. |
+[All tutorials](../README.md)

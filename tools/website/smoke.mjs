@@ -1,5 +1,6 @@
 // Run with an installed Chrome and a built @relavium/core. All site requests stay on loopback.
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
@@ -26,7 +27,7 @@ function manualExample(path, index = 0) {
   const source = read('docs/usermanuals/en/' + path + '.md');
   return [...source.matchAll(/\x60{3}yaml\n([\s\S]*?)\x60{3}/g)][index][1];
 }
-assert.equal(parseAgent(manualExample('agents/agents')).id, 'editor');
+assert.equal(parseAgent(manualExample('agents/build-an-agent')).id, 'editor');
 assert.deepEqual(parseWorkflow(manualExample('getting-started/first-run')), hello);
 for (const [topic, id, order, index] of [
   ['workflows', 'release-note', ['start', 'draft', 'check', 'out']],
@@ -50,6 +51,8 @@ const types = {
   '.woff2': 'font/woff2',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
+  '.yaml': 'application/yaml',
+  '.sh': 'text/plain; charset=utf-8',
 };
 const site = new Map();
 for (const path of readdirSync('site', { recursive: true, withFileTypes: true })) {
@@ -96,8 +99,12 @@ function connect(chrome) {
       events.emit(id ? String(id) : method, message);
     }
   });
-  const signal = AbortSignal.timeout(45000);
-  const wait = (event) => once(events, event, { signal });
+  const wait = (event) => {
+    const pending = once(events, event, { signal: AbortSignal.timeout(45_000) });
+    // A navigation may fail before its listener is awaited. Keep the original rejection for its caller.
+    pending.catch(() => {});
+    return pending;
+  };
   async function send(method, params = {}, sessionId) {
     const id = ++serial;
     const result = wait(String(id));
@@ -111,7 +118,7 @@ function connect(chrome) {
 
 // This function runs in the unmodified document. Check every locale and default scenario,
 // including nested inline links and the human gate. Download one real file below.
-function exercise({ document, Event, localStorage }, pageText) {
+function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
   function check(ok, message) {
     if (!ok) throw Error(message);
   }
@@ -156,6 +163,22 @@ function exercise({ document, Event, localStorage }, pageText) {
   const examples = [];
   for (const code of ['en', 'tr', 'de', 'fr', 'ar', 'zh']) {
     choose('#language', code);
+    const steps = all('.trail .stop');
+    check(steps.length === releaseTeam.length, 'release model count');
+    steps.forEach((button, index) => {
+      const model = releaseTeam[index];
+      check(button.title.includes(model.label), code + ' model label ' + index);
+      check(
+        button.querySelector('strong').textContent.trim().startsWith(model.label.split(' ')[0]),
+        code + ' model fallback ' + index,
+      );
+      button.click();
+      check(
+        find('#sample-model').textContent.includes(model.providerLabel),
+        code + ' provider route ' + index,
+      );
+      button.click();
+    });
     check(document.documentElement.lang === (code === 'zh' ? 'zh-Hans' : code), 'wrong language');
     check(document.documentElement.dir === (code === 'ar' ? 'rtl' : 'ltr'), 'wrong direction');
     check(localStorage.getItem('relavium.site.language') === code, 'selection not saved');
@@ -241,7 +264,7 @@ function exerciseManual({ document, Event, localStorage, scrollY }) {
   const topics = find('#topics-toggle');
   topics.click();
   check(topics.getAttribute('aria-expanded') === 'true', 'mobile topics');
-  find('.edition[lang="tr"] .topics a[href="#agents"]').click();
+  find('.edition[lang="tr"] .topics a[href="#build-an-agent"]').click();
   check(topics.getAttribute('aria-expanded') === 'false', 'mobile topics did not close');
 }
 
@@ -363,6 +386,19 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
 }
 
 async function run({ send, wait, errors }, directory, url) {
+  for (const name of ['hello.relavium.yaml', 'install.sh']) {
+    const response = await fetch(new URL('/' + name, url), {
+      signal: AbortSignal.timeout(10_000),
+      redirect: 'error',
+    });
+    assert.equal(response.status, 200, name);
+    assert.equal(response.headers.get('content-type'), types[extname(name)], name);
+    assert.deepEqual(
+      Buffer.from(await response.arrayBuffer()),
+      readFileSync(join('site', name)),
+      name,
+    );
+  }
   await send('Browser.setDownloadBehavior', {
     behavior: 'allow',
     downloadPath: directory,
@@ -392,11 +428,11 @@ async function run({ send, wait, errors }, directory, url) {
   await loaded;
   assert.equal(await evaluate('document.body.className'), 'not-found');
   const recovered = wait('Page.loadEventFired');
-  const script = '(' + exercise + ')(window,pageText)';
-  await evaluate(script);
+  const script = '(' + exercise + ')';
+  await evaluate(script + '(window,pageText,[])');
   await recovered;
   assert.equal(await evaluate('location.pathname'), '/');
-  const examples = await evaluate(script);
+  const examples = await evaluate(script + '(window,pageText,releaseTeam)');
   assert.equal(examples.length, 18);
   const names = ['release-notes', 'research-brief', 'support-reply'];
   for (const [i, [file, yaml]] of examples.entries()) {
@@ -421,16 +457,25 @@ async function run({ send, wait, errors }, directory, url) {
     deviceScaleFactor: 1,
     mobile: true,
   });
+  const legacyGuide = wait('Page.loadEventFired');
+  await page('Page.navigate', { url: url + '/docs?lang=tr#agents' });
+  await legacyGuide;
+  assert.equal(
+    await evaluate(
+      "document.querySelector('.edition:not([hidden]) article:not([hidden])').dataset.page",
+    ),
+    'build-an-agent',
+  );
   const docsLoaded = wait('Page.loadEventFired');
   await page('Page.navigate', { url: url + '/docs?lang=ar#first-run' });
   await docsLoaded;
   await evaluate('(' + exerciseManual + ')(window)');
-  assert.equal(await evaluate('location.hash'), '#agents');
+  assert.equal(await evaluate('location.hash'), '#build-an-agent');
   assert.equal(
     await evaluate(
       'document.querySelector(".edition[lang=tr] article:not([hidden])").dataset.page',
     ),
-    'agents',
+    'build-an-agent',
   );
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
   for (const lang of ['en', 'tr']) {

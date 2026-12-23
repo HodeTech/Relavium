@@ -1,12 +1,12 @@
 # Relavium ile tanışın
 
-Terminalde `relavium` yazıp [ana ekrandan](home.md) sohbet başlatabilir, bir ajana belirli bir görev verebilir veya YAML dosyasındaki iş akışını farklı girdilerle tekrar çalıştırabilirsiniz. İş akışı motoru bilgisayarınızda çalışır. İlk örnek için hesap ya da API anahtarı gerekmez.
+Terminalde `relavium` yazıp [Home’dan](home.md) sohbet başlatabilir, bir ajana belirli bir görev verebilir veya YAML dosyasındaki iş akışını farklı girdilerle tekrar çalıştırabilirsiniz. İş akışı motoru bilgisayarınızda çalışır. İlk örnek için hesap ya da API anahtarı gerekmez.
 
 ## Ne yapmak istiyorsunuz?
 
 - [İlk iş akışınızı çalıştırın](first-run.md) — Model veya API anahtarı olmadan Home’daki hazır örneği deneyin.
 - [Sohbet başlatın](../chat/chat.md) — Bir sağlayıcı bağlayıp doğrulanabilir iki bilgiden sürüm notu yazdırın.
-- [Ajan oluşturun](../agents/agents.md) — Tekrar kullanacağınız bir editöre görev verin ve kayıtlı yanıtla test edin.
+- [Ajan oluşturun](../agents/build-an-agent.md) — Tekrar kullanacağınız bir editöre görev verin ve kayıtlı yanıtla test edin.
 - [Onay için duraklatın](../workflows/approvals.md) — İş akışına bir insan kararı ekleyin ve Home’dan devam edin.
 
 ## Başlamadan önce
