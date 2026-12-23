@@ -1,6 +1,6 @@
 # Deferred tasks — planned work
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-23
 
 [PR #109](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
 put all 16 [B and C fixes](deferred-tasks-history.md#before-mvp-12--b-and-c)
@@ -9,11 +9,11 @@ with Web qualification in parallel and MVP-10 owning the release.
 
 ## How to read the register
 
-| State | Where to record it | Entries on 2026-12-19 |
+| State | Where to record it | Entries on 2026-12-23 |
 |---|---|---:|
-| `[ ]` Planned | This file. Keep phase work and release checks distinct. | 13 |
+| `[ ]` Planned | This file. Keep phase work and release checks distinct. | 10 |
 | `[~]` Parked | [Unscheduled work and later phases](deferred-tasks-parked.md). Keep any trigger, severity and owner with the finding. | 638 |
-| `[x]` Closed | [History](deferred-tasks-history.md). Record the fix, superseding decision or reason for declining. | 133 in the [sweep](deferred-tasks-history.md#sweep-of-2026-12-16), 16 in [B and C](deferred-tasks-history.md#before-mvp-12--b-and-c) and 9 in [MVP-12](deferred-tasks-history.md#mvp-12-interactive-checks) |
+| `[x]` Closed | [History](deferred-tasks-history.md). Record the fix, superseding decision or reason for declining. | 133 in the [sweep](deferred-tasks-history.md#sweep-of-2026-12-16), 16 in [B and C](deferred-tasks-history.md#before-mvp-12--b-and-c), 9 in [MVP-12](deferred-tasks-history.md#mvp-12-interactive-checks) and 3 [release notes](deferred-tasks-history.md#mvp-10-release-notes) |
 
 Move the entry when its state changes. Keep the unresolved part of a mixed finding
 visible. The [earlier review links](#earlier-review-links) lead to the original
@@ -23,12 +23,11 @@ the layout at the time of the review.
 ## Watch list
 
 - Confirm that the [intended CI requirements](../../.github/workflows/ci.yml)
-  apply to `main`. On 2026-12-22 the GitHub branch response still showed
-  `protected: false`. The rules endpoint returned HTTP 403 for the current
-  plan. Require successful checks on the exact candidate before merging. The [PR #109 checkpoint](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
+  apply to `main`. On 2026-12-23 the GitHub branch response still showed
+  `protected: false`. An active tag ruleset covered `v*`. Require successful checks on the exact candidate before merging. The [PR #109 checkpoint](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
   links to the separate final-head and merge checks.
 - Before v0.2.0, track [terminal checks](#terminal-qualification) and [upgrade notes](#release-notes).
-  [D59 and the proposed release ADR](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
+  [D59 and the accepted release ADR](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
   still govern publication.
 - [Installer risk](#website-installer-lifecycle-scripts) was accepted for the
   current site publication only.
@@ -120,7 +119,7 @@ Keep each qualification separate. Passing one profile does not qualify the other
 
 ## MVP-10 · v0.2.0
 
-Collect terminal evidence and update the release notes before publishing.
+Collect terminal evidence before publishing. See [release preparation](phases/mvp-10.md).
 
 ### Terminal qualification
 
@@ -150,24 +149,8 @@ Collect terminal evidence and update the release notes before publishing.
 
 ### Release notes
 
-- [ ] **Complete the [CLI changelog](../../apps/cli/CHANGELOG.md) for v0.2.0.**
-  Reconcile the existing Unreleased section with the merged MVP-3, MVP-4
-  and MVP-8 changes and subsequent work on `main`.
-  Include the two user-facing changes below. *(MVP-11 close-out, D59)*
-
-- [ ] **Tell users to finish or cancel 0.1.x runs before upgrading.**
-  `relavium@0.1.1` takes no run lease. When a newer version reconciles
-  the same operator home, `run`, `gate`, `budget resume` or opening Home can
-  settle the older run as crashed. The one-minute grace period in [ADR-0079](../decisions/0079-cross-process-run-ownership-lease-and-fencing-token.md) §3
-  leaves longer runs exposed. See [active downgrade execution](../reference/shared-core/database-schema.md).
-  *(MVP-1 1b, liveness-1, low, release note required)*
-
-- [ ] **Explain the preflight exit change (E8, MVP-A23).** Unsupported grants
-  can now cause `relavium run` to refuse a workflow before execution with
-  exit `2`, where earlier versions could fail at first use with exit `1` or
-  complete without calling the tool. Verify `http_request`, `web_search`,
-  `read_clipboard` and `notify` against the release profiles before listing
-  examples in the changelog. *(PR #97, low)*
+The [three notes](deferred-tasks-history.md#mvp-10-release-notes) are in
+the CLI changelog. Reconcile the final tag and publication date at release.
 
 ## Earlier review links
 

@@ -1,11 +1,25 @@
 # Deferred tasks — closed record
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-23
 
 Use [planned work](deferred-tasks.md) and [parked findings](deferred-tasks-parked.md)
 for outstanding work. This record preserves fixes, decisions and their evidence.
 Earlier descriptions reflect the review date. The dated disposition governs each
 entry, including older plain `DONE` and `DECLINED` bullets.
+
+## MVP-10 release notes
+
+On 2026-12-23 the [0.2.0 changelog](../../apps/cli/CHANGELOG.md#unreleased)
+closed three documentation items for [MVP-10](phases/mvp-10.md).
+
+- The highlights include editing and approvals, the Home workflow browser,
+  command isolation and the subsequent chat, model and recovery changes.
+- The upgrade steps warn that a newer process can settle a live 0.1.x run
+  after the [lease grace period](../decisions/0079-cross-process-run-ownership-lease-and-fencing-token.md).
+- The [preflight test](../../apps/cli/src/commands/run.test.ts) exercises all
+  four unsupported workflow grants. The compiled CLI returned exit 2 for
+  each in a temporary home. Earlier releases could fail at first use or
+  finish without calling the tool.
 
 ## MVP-12 interactive checks
 
