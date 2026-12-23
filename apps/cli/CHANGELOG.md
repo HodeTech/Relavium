@@ -36,6 +36,15 @@ publication guard are documented in
    the agent would never use the tool. Previously a run could finish or
    fail at first use with exit code 1. Remove unsupported grants from the
    workflow. Interactive chat has its own permissions.
+5. **Review chat limits before starting a chat.** The default limits of
+   50 user turns per session and 16 tool rounds per task are now off.
+   To keep those counts, set `max_turns = 50` and `max_tool_turns = 16`
+   under `[preferences]` in `~/.relavium/config.toml`. Check `[chat]` in
+   `.relavium/workspace.toml` and `.relavium/project.toml` too. A former
+   `max_turns` above 1,000 now prevents configuration from loading. Choose
+   a value from 1 to 1,000 or remove the setting to inherit the limit.
+   Repository values must respect any
+   [operator limits](../../docs/reference/contracts/config-spec.md#chat-limits).
 
 ### Highlights
 
