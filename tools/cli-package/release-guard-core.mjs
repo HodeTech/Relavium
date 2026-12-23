@@ -1,45 +1,126 @@
-/**
- * Interim fail-closed publication guard (Wave 3 Step 9a.1, the Interim release guard ruling of 2026-10-19).
- *
- * npm publication requires a release candidate: the exact tarball, its original ciphertext and a
- * release binding receipt verified against the release custody contract
- * (docs/reference/cli/packaging.md). Wave 3 Step 9d implements that custody graph and Wave 4b
- * supplies the production recipient; until both exist no artifact can be a release candidate, so
- * this guard refuses every artifact. A package-test artifact is never promoted to a release.
- *
- * It depends on Node built-ins only (the publish job checks out nothing else) and reads directory
- * entry names only — never artifact contents. `release-guard.mjs` is the publish job's entry point.
- */
-import { readdirSync } from 'node:fs';
+// ADR-0121. Keep all artifact data outside the credential and HTTP boundaries.
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { originFromEnvironment } from './binding.mjs';
+import { boundedFile, directory, verifyPackageArtifact } from './package-artifact.mjs';
+import { verifyReleaseEvidence } from './release-evidence.mjs';
+import {
+  isReleaseRef,
+  repository,
+  repositoryId,
+  ReleaseGuardError,
+  requireProof,
+} from './release-policy.mjs';
 
-export class ReleaseGuardError extends Error {
-  /** @param {string} code */
-  constructor(code) {
-    super(`CLI publication refused: ${code}`);
-    this.name = 'ReleaseGuardError';
-    this.code = code;
-  }
-}
+export { ReleaseGuardError };
 
-/**
- * @param {string} directory the downloaded artifact directory
- * @returns {never} until Step 9d's release custody validator replaces this interim guard
- * @throws {ReleaseGuardError} for every artifact
- */
-export function requireReleaseCandidate(directory) {
+function requireArtifactShape(path) {
   let names;
   try {
-    names = readdirSync(directory);
+    names = directory(path);
   } catch {
     throw new ReleaseGuardError('ARTIFACT_UNREADABLE');
   }
-  if (!names.includes('release-binding-receipt.json')) {
-    throw new ReleaseGuardError(
-      names.includes('package-test-receipt.json')
-        ? 'PACKAGE_TEST_ARTIFACT'
-        : 'RELEASE_CANDIDATE_REQUIRED',
+  requireProof(!names.includes('release-binding-receipt.json'), 'RELEASE_CUSTODY_UNAVAILABLE');
+  requireProof(names.includes('package-test-receipt.json'), 'RELEASE_CANDIDATE_REQUIRED');
+}
+
+function requireTagPush(env) {
+  requireProof(
+    env.GITHUB_ACTIONS === 'true' &&
+      env.GITHUB_REPOSITORY === repository &&
+      env.GITHUB_REPOSITORY_ID === String(repositoryId) &&
+      env.GITHUB_WORKFLOW === 'Release CLI' &&
+      env.GITHUB_JOB === 'publish' &&
+      env.GITHUB_EVENT_NAME === 'push' &&
+      env.GITHUB_REF_TYPE === 'tag' &&
+      env.GITHUB_REF_PROTECTED === 'true' &&
+      env.RELEASE_CREATED === 'true' &&
+      env.RELEASE_DELETED === 'false' &&
+      env.RELEASE_FORCED === 'false' &&
+      isReleaseRef(env.GITHUB_REF),
+    'TAG_PUSH_REQUIRED',
+  );
+  const source = env.GITHUB_SHA;
+  requireProof(
+    typeof source === 'string' &&
+      /^[0-9a-f]{40}$/u.test(source) &&
+      env.GITHUB_WORKFLOW_REF === `${repository}/.github/workflows/release.yml@${env.GITHUB_REF}` &&
+      env.GITHUB_WORKFLOW_SHA === source &&
+      env.ADMITTED_SOURCE === source,
+    'SOURCE_MISMATCH',
+  );
+  return source;
+}
+
+function checkedArtifact(path, env, source) {
+  try {
+    const origin = originFromEnvironment(env);
+    const pin = fileURLToPath(new URL('../../.nvmrc', import.meta.url));
+    const nodeMajor = Number(boundedFile(pin, 20).toString('utf8').trim());
+    const receipt = verifyPackageArtifact(path, { source, origin, nodeMajor });
+    requireProof(
+      receipt.origin.kind === 'github' &&
+        env.RELEASE_ARTIFACT ===
+          `relavium-tarball-${receipt.origin.runId}-${receipt.origin.runAttempt}` &&
+        receipt.tarballSha256 === env.RELEASE_DIGEST &&
+        env.GITHUB_REF === `refs/tags/v${receipt.packageVersion}`,
+      'ARTIFACT_MISMATCH',
     );
+    return {
+      tag: `v${receipt.packageVersion}`,
+      source,
+      runId: receipt.origin.runId,
+      packAttempt: receipt.origin.runAttempt,
+      attempt: env.GITHUB_RUN_ATTEMPT,
+      digest: receipt.tarballSha256,
+      tarball: receipt.tarball,
+    };
+  } catch {
+    throw new ReleaseGuardError('ARTIFACT_MISMATCH');
   }
-  // No release binding receipt is trusted before the Step 9d custody validator exists.
-  throw new ReleaseGuardError('RELEASE_CUSTODY_UNAVAILABLE');
+}
+
+function npmVersion() {
+  return execFileSync('npm', ['--version'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    env: { PATH: process.env.PATH, HOME: process.env.HOME },
+    timeout: 10000,
+    maxBuffer: 1024,
+  }).trim();
+}
+
+function requirePublisher(env, version) {
+  requireProof(
+    !env.NODE_AUTH_TOKEN &&
+      !env.NPM_TOKEN &&
+      env.ACTIONS_ID_TOKEN_REQUEST_TOKEN &&
+      env.ACTIONS_ID_TOKEN_REQUEST_URL,
+    'TRUSTED_PUBLISHER_REQUIRED',
+  );
+  try {
+    const result = /^(\d+)\.(\d+)\.(\d+)$/u.exec(version());
+    const [major, minor, patch] = result?.slice(1).map(Number) ?? [];
+    requireProof(
+      major > 11 || (major === 11 && (minor > 5 || (minor === 5 && patch >= 1))),
+      'NPM_VERSION',
+    );
+  } catch {
+    throw new ReleaseGuardError('NPM_VERSION');
+  }
+}
+
+// Synchronous local checks also protect callers that only validate the directory.
+export function requireReleaseCandidate(
+  path,
+  env = process.env,
+  request = globalThis.fetch,
+  version = npmVersion,
+) {
+  requireArtifactShape(path);
+  const source = requireTagPush(env);
+  const candidate = checkedArtifact(path, env, source);
+  requirePublisher(env, version);
+  return verifyReleaseEvidence(candidate, env.GITHUB_TOKEN, request);
 }

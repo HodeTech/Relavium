@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 const root = new URL('../../', import.meta.url);
@@ -93,14 +96,17 @@ function checkConsumer(job, packId) {
 function checkAggregate(job, packId, consumerId) {
   requiredJob(job, true);
   assert.deepEqual(job.needs, [packId, consumerId]);
+  const release = packId === 'pack';
   assert.deepEqual(job.outputs, {
     'artifact-name': '${{ needs.' + packId + '.outputs.artifact-name }}',
+    ...(release ? { digest: '${{ steps.verified.outputs.digest }}' } : {}),
   });
   assert.deepEqual(
     job.steps.filter((step) => step.run).map((step) => step.run),
     packId === 'pack-cli' ? [outcomesCommand, aggregateCommand] : [aggregateCommand],
   );
   const validator = job.steps.find((step) => step.run === aggregateCommand);
+  if (release) assert.equal(validator.id, 'verified');
   assert.deepEqual(validator.env, {
     RELAVIUM_PACKAGE_JOB_RESULTS: '${{ toJSON(needs) }}',
     RELAVIUM_PACKAGE_SOURCE_SHA: '${{ github.sha }}',
@@ -462,12 +468,17 @@ test('release keeps main ancestry, version, real-push publication and npm proven
   );
   assert.equal(version.if, "startsWith(github.ref, 'refs/tags/v')");
   assert.match(version.run, /test "\$TAG" = "\$PKG"/);
-  assert.equal(jobs.publish.needs, 'packed-cli');
+  assert.deepEqual(jobs.publish.needs, ['native-admission', 'packed-cli']);
   assert.equal(
     jobs.publish.if,
     "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}",
   );
-  assert.deepEqual(jobs.publish.permissions, { contents: 'read', 'id-token': 'write' });
+  assert.deepEqual(jobs.publish.permissions, {
+    contents: 'read',
+    actions: 'read',
+    checks: 'read',
+    'id-token': 'write',
+  });
   assert.equal(
     jobs.publish.steps.find((step) => step.uses === actions.download).with.name,
     '${{ needs.packed-cli.outputs.artifact-name }}',
@@ -476,33 +487,36 @@ test('release keeps main ancestry, version, real-push publication and npm proven
     jobs.publish.steps.filter((step) => step.run).map((step) => step.run),
     [
       'node tools/cli-package/release-guard.mjs ./artifact',
-      'npm publish ./artifact/*.tgz --provenance --access public',
+      'npm publish "${TARBALL:?missing admitted package}" --ignore-scripts --provenance --access public --registry=https://registry.npmjs.org',
     ],
   );
 });
 
-test('release publication is refused fail-closed until a verified release candidate exists', () => {
-  const workflow = readWorkflow('release');
-  const steps = workflow.jobs.publish.steps;
-  const checkout = steps.find((step) => step.uses === actions.checkout);
-  assert.deepEqual(checkout.with, {
-    'persist-credentials': false,
-    'sparse-checkout':
-      '.nvmrc\ntools/cli-package/release-guard.mjs\ntools/cli-package/release-guard-core.mjs\n',
-    'sparse-checkout-cone-mode': false,
+function checkPublication(workflow) {
+  const job = workflow.jobs.publish;
+  const paths = [
+    '.nvmrc',
+    'tools/cli-package/release-guard.mjs',
+    'tools/cli-package/release-guard-core.mjs',
+    'tools/cli-package/release-policy.mjs',
+    'tools/cli-package/release-evidence.mjs',
+    'tools/cli-package/package-artifact.mjs',
+    'tools/cli-package/archive.mjs',
+    'tools/cli-package/binding.mjs',
+    'tools/cli-package/ustar.mjs',
+    'tools/cli-package/smoke/cases.mjs',
+    'tools/cli-bootstrap/inventory.mjs',
+    'tools/native-fs/catalog.mjs',
+  ];
+  assert.deepEqual(Object.keys(workflow).sort(), ['concurrency', 'jobs', 'name', 'on']);
+  assert.equal(workflow.name, 'Release CLI');
+  assert.deepEqual(workflow.concurrency, {
+    group: 'release-${{ github.event_name }}-${{ github.ref }}',
+    'cancel-in-progress': false,
   });
-  const guard = steps.find(
-    (step) => step.name === 'Refuse anything but a verified release candidate',
-  );
-  const publish = steps.find((step) => step.name === 'Publish');
-  assert.equal(guard.run, 'node tools/cli-package/release-guard.mjs ./artifact');
-  // An unconditional, non-advisory guard runs after the download and before any publish, under the
-  // runner's default shell and directory: no condition, shell, environment or defaults at the step,
-  // job or workflow level, and no earlier `run` step that could write the job's environment.
-  assert.deepEqual(Object.keys(guard).sort(), ['name', 'run']);
-  // The deployment environment scopes the npm token and its reviewer; it writes no job environment.
-  assert.equal(workflow.jobs.publish.environment, 'release');
-  assert.deepEqual(Object.keys(workflow.jobs.publish).sort(), [
+  assert.equal(job.environment, 'release');
+  assert.equal(job['runs-on'], 'ubuntu-latest');
+  assert.deepEqual(Object.keys(job).sort(), [
     'environment',
     'if',
     'name',
@@ -512,13 +526,94 @@ test('release publication is refused fail-closed until a verified release candid
     'steps',
     'timeout-minutes',
   ]);
-  assert.deepEqual(Object.keys(workflow).sort(), ['concurrency', 'jobs', 'name', 'on']);
-  assert.ok(steps.slice(0, steps.indexOf(guard)).every((step) => step.run === undefined));
-  assert.ok(
-    steps.indexOf(steps.find((step) => step.uses === actions.download)) < steps.indexOf(guard),
-  );
-  assert.equal(steps.indexOf(guard) + 1, steps.indexOf(publish));
-  assert.equal(publish.if, undefined);
+  // No inherited defaults, auxiliary run steps, conditional guards or long-lived npm credentials.
+  assert.deepEqual(job.steps, [
+    {
+      uses: actions.checkout,
+      with: {
+        'persist-credentials': false,
+        'sparse-checkout': paths.join('\n') + '\n',
+        'sparse-checkout-cone-mode': false,
+      },
+    },
+    {
+      name: 'Set up Node for trusted publishing',
+      uses: actions.node,
+      with: { 'node-version-file': '.nvmrc' },
+    },
+    {
+      name: 'Download the smoked tarball',
+      uses: actions.download,
+      with: { name: '${{ needs.packed-cli.outputs.artifact-name }}', path: 'artifact' },
+    },
+    {
+      name: 'Refuse anything but a verified release candidate',
+      id: 'admission',
+      env: {
+        GITHUB_TOKEN: '${{ github.token }}',
+        ADMITTED_SOURCE: '${{ needs.native-admission.outputs.source }}',
+        RELEASE_ARTIFACT: '${{ needs.packed-cli.outputs.artifact-name }}',
+        RELEASE_DIGEST: '${{ needs.packed-cli.outputs.digest }}',
+        RELEASE_CREATED: '${{ github.event.created }}',
+        RELEASE_DELETED: '${{ github.event.deleted }}',
+        RELEASE_FORCED: '${{ github.event.forced }}',
+      },
+      run: 'node tools/cli-package/release-guard.mjs ./artifact',
+    },
+    {
+      name: 'Publish',
+      shell: 'bash',
+      env: { TARBALL: '${{ steps.admission.outputs.tarball }}' },
+      run: 'npm publish "${TARBALL:?missing admitted package}" --ignore-scripts --provenance --access public --registry=https://registry.npmjs.org',
+    },
+  ]);
+  for (const [id, other] of Object.entries(workflow.jobs)) {
+    if (id !== 'publish') assert.equal(other.permissions?.['id-token'], undefined);
+  }
+  assert.doesNotMatch(JSON.stringify(workflow), /NODE_AUTH_TOKEN|NPM_TOKEN/);
+  return paths;
+}
+
+test('the sparse publisher loads its entire verifier without installing workspace code', () => {
+  const paths = checkPublication(readWorkflow('release'));
+  const checkout = mkdtempSync(join(tmpdir(), 'release-checkout-'));
+  try {
+    for (const path of paths) {
+      const destination = join(checkout, path);
+      mkdirSync(dirname(destination), { recursive: true });
+      copyFileSync(new URL(path, root), destination);
+    }
+    const result = spawnSync(
+      process.execPath,
+      ['tools/cli-package/release-guard.mjs', './absent'],
+      {
+        cwd: checkout,
+        encoding: 'utf8',
+        timeout: 10000,
+      },
+    );
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr, '::error::CLI publication refused: ARTIFACT_UNREADABLE\n');
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test('release can publish only the admitted file using protected OIDC and provenance', () => {
+  checkPublication(readWorkflow('release'));
+  for (const mutate of [
+    (job) => (job.steps[3].if = 'false'),
+    (job) => (job.steps[3]['continue-on-error'] = true),
+    (job) => (job.steps[3].env.RELEASE_DIGEST = 'other'),
+    (job) => (job.steps[4].env.NODE_AUTH_TOKEN = 'long-lived'),
+    (job) => (job.steps[4].env.TARBALL = './other.tgz'),
+    (job) => job.steps.reverse(),
+    (job) => (job.environment = 'testing'),
+  ]) {
+    const workflow = readWorkflow('release');
+    mutate(workflow.jobs.publish);
+    assert.throws(() => checkPublication(workflow), assert.AssertionError);
+  }
 });
 
 for (const [label, alter] of [
