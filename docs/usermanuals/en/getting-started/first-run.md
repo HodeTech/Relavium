@@ -4,7 +4,7 @@ Try a calculation on this device without a model, API key or MCP server. You can
 
 ## Start in Home without writing YAML
 
-1. Type `relavium` in the [practice folder](installation.md). Choose **Try a sample workflow** during setup. With no active connection, you can also find it in `/providers`. If `/workflows` has no valid workflow, press `s` there.
+1. Type `relavium` in the [practice folder](installation.md). If setup opens, choose **Try a sample workflow**. If you land on Home, open `/workflows`. Press `s` if there are no valid workflows. If you already have a valid workflow, run the file example below in a new terminal instead. With no active connection, the sample is also available in `/providers`.
 2. Review `who` and `times`. With Ada and 3, wait for the prompt to unlock, then press Ctrl+Y. Look for `Hello, Ada!` and a count of 6. Choose **Change inputs** and try 5 for a count of 10.
 3. Choose **Back to Home** on the results screen or press Esc to go back. Before the sample starts, Esc or Ctrl+N cancels the confirmation. The sample uses no network, creates no project file, chat or run record and leaves setup unchanged.
 

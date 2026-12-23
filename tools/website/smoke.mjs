@@ -178,12 +178,15 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
         code + ' upgrade guidance missing in ' + area,
       );
     }
-    const firstRun = find('[data-i18n="startHome"]').textContent;
+    const firstRun = find('[data-i18n="startHome"]');
     check(
-      ['relavium --version', '0.1.1', '0.2.0', 'Try a sample workflow'].every((part) =>
-        firstRun.includes(part),
-      ),
+      ['0.1.1', '0.2.0', 'Home'].every((part) => firstRun.textContent.includes(part)),
       code + ' first run does not distinguish the two CLIs',
+    );
+    check(
+      [...firstRun.querySelectorAll('code[dir="ltr"]')].map((el) => el.textContent).join('|') ===
+        'relavium --version|relavium|Try a sample workflow|/workflows|s',
+      code + ' first run must include setup and the Home shortcut',
     );
     const docs = new URL(find('nav [data-i18n="docs"]').href);
     check(

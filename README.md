@@ -53,9 +53,12 @@ relavium --version
 ### Run without an API key
 
 **In Home (0.2.0)**, run `relavium` in an interactive terminal at least
-80 columns wide and 24 rows high. In first-time setup,
-choose [Try a sample workflow](docs/reference/cli/home.md#try-a-sample-workflow).
-Review Ada and 3. Once **Run sample** is ready, press `Ctrl+Y`.
+80 columns wide and 24 rows high. If setup opens, choose
+[Try a sample workflow](docs/reference/cli/home.md#try-a-sample-workflow).
+If you land on Home, open `/workflows`. Press `s` if the project has no
+valid workflows. Otherwise, run the shell example below in a new terminal.
+
+In the sample, review Ada and 3. Once **Run sample** is ready, press `Ctrl+Y`.
 Look for `Hello, Ada!` and `Count = 6`. Choose **Change inputs** and try 5
 for a count of 10.
 The sample uses no network and saves no run. Choose **Back to Home** when done.

@@ -41,8 +41,10 @@ wide and 24 rows high.
 relavium
 ```
 
-1. In **Get started**, choose **Try a sample workflow**. If you are already
-   on Home and have no valid workflows, open `/workflows` and press `s`.
+1. If **Get started** opens, choose **Try a sample workflow**. If you land
+   on Home, open `/workflows`. Press `s` if there are no valid workflows.
+   Otherwise, open a new terminal for the
+   [shell example](#run-a-workflow-from-the-shell).
 2. Review `Ada` and `3`. Wait for **Run sample** to unlock and press
    `Ctrl+Y`. Look for `Hello, Ada!` and `Count = 6`.
 3. Choose **Change inputs** and try 5. The count should be 10.
