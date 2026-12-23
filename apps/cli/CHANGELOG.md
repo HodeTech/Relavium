@@ -5,18 +5,54 @@ All notable changes to the `relavium` CLI are documented here. The format follow
 publication guard are documented in
 [release-a-surface.md](../../docs/runbooks/release-a-surface.md).
 
-## [Unreleased]
+<a id="unreleased"></a>
 
-The published version remains `0.1.1`. The Home and editing work, [MVP-5](../../docs/roadmap/phases/mvp-5/implementation-log.md),
-[MVP-6](../../docs/roadmap/phases/mvp-6/implementation-log.md) and the
-[MVP-9 foundation](../../docs/roadmap/phases/mvp-9/implementation-log.md) are on `main`
-through PR #106. [PR #107](../../docs/roadmap/phases/mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
-added Web search, page reads and built-in network MCP on `main` for
-maintainer validation. [Production qualification](../../docs/roadmap/phases/mvp-7/results.md#what-remains-to-qualify) remains open.
-D59 still blocks publication.
+## [0.2.0] — pending publication
+
+### Before upgrading from 0.1.x
+
+1. **Finish or cancel every 0.1.x run and close all CLI windows.**
+   An active older run has no ownership lease. After the one-minute grace
+   period, opening Home or using `run`, `gate` or `budget resume` in the
+   new CLI can mark that run as crashed even while it is still working.
+2. Back up the closed operator directory (normally `~/.relavium`) privately.
+   History can contain prompts and tool results. Keep access to your OS
+   keychain. The backup does not contain the keys. The first database open
+   migrates existing history in place. If you must return to the old version,
+   stop the new CLI and restore the old backup separately. Keep the upgraded
+   copy to preserve newer work.
+3. **Node.js 22 or newer is required.** The previous minimum was 20.12.
+   Check `node --version` before installing and `relavium --version` after.
+   Run `relavium chat list` and `relavium provider list` to check your data.
+   To continue a conversation, use `relavium chat resume <sessionId>`.
+   Use `relavium chat export` in place of `relavium chat-export`.
+4. Check scripted workflows before the next scheduled run. A grant of
+   `http_request`, `web_search`, `read_clipboard` or `notify` on an agent can
+   now stop `relavium run` **before execution with exit code 2**, even if
+   the agent would never use the tool. Previously a run could finish or
+   fail at first use with exit code 1. Remove unsupported grants from the
+   workflow. Interactive chat has its own permissions.
+
+### Highlights
+
+- Start with a keyless sample in Home. Use `/providers` to connect, `/models`
+  to select a model, `/resume` to continue a chat and `/workflows` to inspect
+  a run, review a waiting decision or start another run.
+- Review file edits as diffs, inspect tool details, interrupt a turn and
+  resume the conversation. Check `/mode` and `/permissions` before letting
+  an agent act. A command approval and its operating system isolation are
+  separate decisions. `/doctor` reports which safeguards are available.
+- Name a chat, follow delegated work in `/activity` and see token and cost
+  estimates in `/cost`. Unknown prices remain unknown. Interrupted operations
+  can have external effects. Check them before retrying.
+- Built-in Web search, page reads and network MCP have separate
+  [production checks](../../docs/roadmap/phases/mvp-7/results.md#what-remains-to-qualify).
 
 ### Added
 
+- Use `/edit --here` to browse the current chat without leaving the terminal.
+  Check the active workspace instructions in `/context` and inspect
+  the latest request separately from the session totals in `/cost`.
 - In full-screen chat, read earlier messages behind a pending approval,
   question or checkpoint. Decision keys and their actions remain readable
   while locked. A write with a missing folder can be corrected by a new
@@ -197,11 +233,10 @@ D59 still blocks publication.
   if a public destination is ambiguous or a previously saved digest differs.
   Percent-encode delimiters in credentials.
 
-### MVP-5 (project context, verification and chat controls)
+### Project context, verification and chat controls
 
 - Chat requests carry a labelled context region. `/context` shows its sources
-  and budgets, and `/cost` reports prompt-cache tokens when the provider supplies
-  usage. Repository instruction files use content-hash approval. Headless chat
+  and budgets. Repository instruction files use content-hash approval. Headless chat
   requires exact approval unless instructions are trusted for that invocation.
 - `/skills` opens the skill catalog and scoped rules. `/notes` manages project
   and global notes and their inbox. `/undo` restores eligible file-tool changes
@@ -221,13 +256,10 @@ D59 still blocks publication.
   `/settings` changes its mode and model. `/permissions` and `/doctor` show its
   status and report OS confinement availability.
 
-### MVP-11 (one surface language)
+### Home and chat
 
-The Home, the chat and the cards, pickers and reports inside them now share one palette
-order, one key-hint grammar, one glyph set and one surface per kind of interaction. No
-`--json` stream or NDJSON event changes. The human-text changes on scripted paths are
-listed under Changed, and `relavium run` has one new refusal (exit code 2) listed under
-Security; the maintainer is to confirm that refusal.
+Home and chat now share a command palette, keyboard hints and popups.
+Check the workspace restriction under Security before running scripts.
 
 #### Added
 
@@ -278,19 +310,12 @@ Security; the maintainer is to confirm that refusal.
 - `/agents` popup: list and detail; `[c]` starts a chat bound to that agent.
 - A read-only card names why a stored run cannot be read.
 - `@` file picking on the Home prompt.
-- First run as a `Connect a provider` popup (Provider, Key, Done) over the Home, opened as
-  soon as the Home has drawn (the popup is the second frame, not the very first). It says where the key is stored and where it is sent before you paste it, offers
-  `Retry the check` first on a network failure, and never pre-selects `Save it anyway`.
+- The first-run popup offers a sample workflow without a key. To use a
+  provider, review the destination and key storage before connecting.
 - A message typed before a key exists is kept in the prompt and not sent. A draft that
   looks like an API key is never kept or recorded.
 - `Esc` on the first-run popup skips; the skip is remembered
   (`[preferences].first_run_setup_skipped`) when no config file exists yet.
-- One starter model per provider (Anthropic `claude-haiku-5-5`, OpenAI `gpt-5.4-mini`,
-  Gemini `gemini-2.5-flash`, DeepSeek `deepseek-v4-flash`) for the first-run default and
-  the key check.
-- The chat has a header (wordmark and session title), one status line
-  (`provider · model · mode · effort · turns · cost · ctx`) and a hint that names the way
-  back to the Home.
 - The chat draws on the Home's grid: a margin that belongs to the host and a content
   column (68 columns at 80). `›` in the margin marks your turn, a tool call is one row
   with `▸`, a wrapped line hangs under its text, and one blank row precedes each of your
@@ -305,11 +330,8 @@ Security; the maintainer is to confirm that refusal.
 
 #### Changed
 
-- The zero-config chat model is the provider's starter model (`claude-haiku-5-5` for
-  Anthropic); it was `claude-sonnet-4-6`.
-- The model catalog snapshot was regenerated: 27 models added, 23 retired ones removed, 9
-  prices moved. A configured model that left the catalog is not an error; it runs with an
-  unknown price.
+- Check the selected model and current prices in `/models`. A configured
+  model outside the catalog can run with an unknown price.
 - Status and gate text: `⏸` is `‖`, and the Home's running row uses `◐` where it used `▶`.
   Amounts read `Budget allowance: $0.0420` (was `Frozen allowance: N microcents`), and
   prices read `$3 per M`.
@@ -320,12 +342,12 @@ Security; the maintainer is to confirm that refusal.
   used to appear only while the Home was empty.
 - The Home lists this directory's sessions and runs only; `/resume`, `/workflows` and the
   Runs screen (`[a] all`) reach the rest.
-- A chord card (`Ctrl+Y`) ignores a key held down for the first two seconds after it
-  appears.
+- A confirmation ignores held keys. Wait until the lock indicator clears
+  before pressing `Ctrl+Y`.
 - The screen draws a few kinds of ordinary text differently so it can never be wider than
   the layout counted: skin tones are not drawn, nine text-default emoji gain a variation
   selector, Thai and Lao are drawn decomposed, and `›`, `▸`, `⇄` in a reply show as a
-  space. `/copy`, `/edit`, `/scrollback` and the session file keep every byte.
+  space. Use the transcript controls to inspect the underlying text.
 - The text column is narrower: 68 columns at 80.
 - Human text on scripted paths (none of it is a `--json` or NDJSON field): `models pricing`
   and `models pricing set` echo `$3 per M`, `$0.04 per image`, `$0.001 per second`; `status`
@@ -340,8 +362,7 @@ Security; the maintainer is to confirm that refusal.
   `µ¢`; the one-shot `agent run` note on a terminal stdin writes its keys in the bracket
   grammar (`finish with [Ctrl+D] ([Ctrl+Z], [Enter] on Windows)`); `/help` and the
   unknown-slash hint in plain, `--json` and one-shot chats follow the new palette order.
-- The chat's status line drops `turns` at 80 and 81 columns (the line is fitted to the
-  content column's width), and its hint likewise.
+- The chat status line and hints adapt to the available width.
 - `history.db` gains an additive migration (record columns on `session_messages`); an older
   `relavium` reads a record as an inert system row. A config that contains
   `first_run_setup_skipped` is rejected by `relavium@0.1.1`.
@@ -389,14 +410,14 @@ Security; the maintainer is to confirm that refusal.
 - The approval card writes width-risk characters as `<U+XXXX>`, and the question card
   escapes labels that would draw alike.
 - A gate's message in `status`, `gate list` and the interactive prompt is redacted the way
-  the Home's card redacts it; the `--json` output is unchanged.
+  the Home's card redacts it. The `--json` output is unchanged.
 - Text delivered in one chunk with its return (`xyz⏎`, a paste that ends in a return) no
   longer answers a guarded option; a paste counts as typing for the approval guards, and a
   question's settle time runs from the frame that reached the screen.
 - `--cwd` is made absolute and "this directory" uses the canonical path. `relavium run`
   now refuses a workspace at or inside `<repo>/.relavium` and a credential-store alias, as
   chat does: a new refusal on a scripted path (an `invalid_invocation` fault, exit code 2)
-  for a run that was accepted before. The maintainer is to confirm it.
+  for a run that was accepted before.
 
 ## [0.1.1] — 2026-06-28
 
@@ -464,6 +485,6 @@ The first published CLI — the engine-proving spine and the run/read surface.
 - The engine regression harness adopted as the CI gate (2.K), and packaging + cross-OS install
   verification — the `tsup` engine-inlined ESM bundle published as `npm i -g relavium` (2.L).
 
-[Unreleased]: https://github.com/HodeTech/Relavium/compare/v0.1.1...development
+[0.2.0]: https://github.com/HodeTech/Relavium/compare/v0.1.1...development
 [0.1.1]: https://github.com/HodeTech/Relavium/releases/tag/v0.1.1
 [0.1.0]: https://github.com/HodeTech/Relavium/releases/tag/v0.1.0
