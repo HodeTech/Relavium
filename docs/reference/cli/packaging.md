@@ -249,8 +249,8 @@ No intermediate local result closes Step 9 or certifies a release.
    Actions build caches and later broad capture; force alone is insufficient.
    In the owned fresh checkout, clean dependency dist/incremental files, then run
    installed tsc with `--sourceMap true --inlineSources false --incremental false`
-   against each existing tsconfig.build.json in order shared → llm → core → db →
-   mcp. For example `pnpm --dir packages/shared exec tsc -p tsconfig.build.json
+   against each existing tsconfig.build.json in [compiler order](../../../tools/cli-package/finalize.mjs)
+   shared → llm → core → authoring → db → mcp. For example `pnpm --dir packages/shared exec tsc -p tsconfig.build.json
    --sourceMap true --inlineSources false --incremental false`, then the remaining
    packages in that order. This bypasses Turbo cache entirely; do not alter ordinary
    map-free scripts/config defaults or install a different compiler/bundler.

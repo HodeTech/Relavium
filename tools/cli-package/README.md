@@ -28,8 +28,8 @@ fresh owner-only candidate tree (owner-only where POSIX modes are observable; on
 inherits the temporary directory's ACL, which is not verified), refusing if the original checkout's commit, status or set of
 files Git is told not to check changes during the copy (such a skip-worktree or assume-unchanged
 file makes the source `dirty`), and installs the locked closure there offline, frozen and
-without lifecycle scripts from the existing store. In that tree it emits the five
-inlined dependency packages in order with the installed compiler, upstream maps and no
+without lifecycle scripts from the existing store. In that tree it emits the inlined
+dependencies in [compiler order](finalize.mjs) with the installed compiler, upstream maps and no
 build cache. Prepack (`prepack.mjs`) performs the sole final CLI build in candidate
 mode and runs the finalizer (`finalize.mjs`), which validates every consumed upstream map and every
 final map, removes only the exact map-link trailers and stages maps, metafile and its hash
