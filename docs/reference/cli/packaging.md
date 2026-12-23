@@ -438,7 +438,10 @@ to failure. Only a positive result from the
 [admission check](../../../tools/cli-package/release-guard-core.mjs)
 writes a single relative tarball path to `GITHUB_OUTPUT`. The job installs
 no project dependencies and executes no artifact code. The publisher uses
-only this path with scripts disabled, OIDC and provenance.
+only this path with scripts disabled, OIDC and provenance. It clears
+inherited npm configuration, uses a fresh home and working directory
+with separate empty user and global settings, and rechecks SHA-256
+immediately before calling npm.
 
 | Required proof | Refusal |
 | --- | --- |
@@ -446,7 +449,7 @@ only this path with scripts disabled, OIDC and provenance.
 | The tag workflow at `.github/workflows/release.yml` and the source admitted before native builds match the event SHA. Pack separately checks its checkout, ancestry and source version. | `SOURCE_MISMATCH` |
 | Exactly one regular `package-test-receipt.json` and its named tarball. A binding receipt belongs exclusively to the custody path. | `ARTIFACT_UNREADABLE`, `RELEASE_CANDIDATE_REQUIRED`, `RELEASE_CUSTODY_UNAVAILABLE` |
 | The [shared verifier](../../../tools/cli-package/package-artifact.mjs) repeats the bounded directory, inventory and archive checks. It verifies the manifest, version, public files, no maps or JS map links, producer runtime and clean GitHub origin. The tag version, artifact name with run ID and producer attempt, and SHA-256 from the successful four-consumer aggregate must match. | `ARTIFACT_MISMATCH` |
-| Earlier attempts in this run, if any before pack, show no successful pack or possibly completed upload. A downstream retry may reuse the original bytes. | `PACK_HISTORY` |
+| Every earlier attempt before pack shows exactly one matching pack job. It was skipped without steps or stopped with a single explicitly skipped upload. A downstream retry may reuse the original bytes. | `PACK_HISTORY` |
 | The `release` environment has required reviewers and only the custom `v*` tag policy. A configured individual reviewer approved that environment for this run with the [exact qualification comment](../../runbooks/release-a-surface.md#release-steps). The record identifies reviewed Web and network MCP production evidence for the tag, commit, digest and current attempt. | `RELEASE_ENVIRONMENT`, `NETWORK_PROFILES_UNQUALIFIED` |
 | npm trusted publishing is available to the job, with no token fallback, npm ≥11.5.1 and a registry lookup that returns 404 for this version. The check cannot establish external npm settings or settle an ambiguous publish. | `TRUSTED_PUBLISHER_REQUIRED`, `NPM_VERSION`, `CHECK_REGISTRY` |
 | Exactly one completed successful `main` push run of `ci.yml` for this SHA and repository. Its check suite has exactly one latest GitHub Actions `lint · typecheck · test` job with that run URL, SHA and a completed success. | `MAIN_CI_REQUIRED`, `CI_CHECK_REQUIRED` |

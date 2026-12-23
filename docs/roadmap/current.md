@@ -814,7 +814,7 @@ remains open and adds ADR-0195 admission/recovery as a prerequisite to ADR-0194 
 0a/0b and producer-specific gates before the first reviewed private/generated tool-free text/data workflow;
 0c (remaining profiles and producers, including media) remains owed independently. No marked production
 launch or general follow-up close-out is qualified yet.
-**Remaining order under D106 · [MVP-12](phases/mvp-12.md) with Web production checks in parallel → MVP-10.**
+**D106 · [MVP-12](phases/mvp-12.md) is on main. [MVP-10](phases/mvp-10.md) and production qualification are in progress.**
 The [MVP-9 foundation](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 landed ahead of Web. D105 records how enabled tools behave in Auto.
 [ADR-0217](../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
@@ -1141,11 +1141,12 @@ places, each deliberate:
 - The gate includes `pnpm run ci`, `pnpm coverage:enforced` and `pnpm coverage:web`; `development` is pushed after each accepted increment
   and its push CI is observed.
 - The merge policy for `main` requires a PR and passing `lint · typecheck · test`, coverage and Windows checks.
-  On 2026-12-05, GitHub reported `main` as unprotected and returned no effective branch rules.
-  Repository-side enforcement needs restoring. `release.yml` asserts its ref is reachable from `main`, and its publish
-  job names the `release` deployment environment; MVP-A23 either gives it `NPM_TOKEN` under a protection policy or
-  replaces the token with npm trusted publishing, chosen in the D59 release ADR (until then the token is a
-  repository secret).
+  On 2026-12-23 GitHub still reported `main` as unprotected.
+  Repository-side enforcement needs restoring. `release.yml` checks main ancestry.
+  [ADR-0121](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
+  requires npm trusted publishing through the protected `release` environment.
+  Follow the [runbook](../runbooks/release-a-surface.md#cli-npm) to verify the live
+  settings, retire the old credential and check the first successful publication.
 
 ## History
 

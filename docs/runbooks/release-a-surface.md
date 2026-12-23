@@ -43,8 +43,10 @@ artifacts referenced in the day-one DX.
 
 Use [Release CLI](../../.github/workflows/release.yml) for `relavium`.
 [ADR-0121](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
-allows a limited pre-1.0 release. Keep publication on hold while any
-[MVP-10 evidence](../roadmap/phases/mvp-10.md#release-evidence) is missing.
+allows a limited pre-1.0 release. Complete the
+[MVP-10 prerequisites](../roadmap/phases/mvp-10.md#release-evidence)
+before approving publication. Registry verification and post-install trials
+follow publication and are required to close the milestone.
 
 ### What the build produces
 
@@ -71,15 +73,15 @@ Keep credentials and private evidence outside the repository.
    and [environment](https://docs.github.com/en/rest/deployments/environments)
    settings. An automatically created environment or team-only review
    cannot satisfy admission.
-3. Check package owner access and 2FA. Configure
-   [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
-   for `relavium` with GitHub Actions, owner `HodeTech`, repository
-   `Relavium`, workflow `release.yml`, environment `release` and direct
-   publish permission. Use a GitHub-hosted runner, Node 24 from `.nvmrc`
-   and npm ≥11.5.1. Verify the binding in npm. Disable token publishing,
-   revoke the old credential and delete the repository `NPM_TOKEN`.
-   Check for inherited credentials. Never introduce a fallback token.
-   If trust cannot be established, stop and revisit the release decision.
+3. Check npm package owner access and 2FA. Audit **all** trusted
+   publishers for `relavium`. Resolve any unexpected publishing authority
+   before continuing. Prepare a single
+   [npm trusted publisher](https://docs.npmjs.com/trusted-publishers/)
+   with GitHub Actions, owner `HodeTech`, repository `Relavium`, workflow
+   `release.yml`, environment `release` and direct publish permission.
+   Leave separate distribution tag management disabled. Use a GitHub-hosted
+   runner, Node 24 from `.nvmrc` and npm ≥11.5.1. Schedule creation of a
+   new connection for the approval step below.
 4. Verify the upgrade and first-use evidence, a real Windows terminal,
    a manual three-provider trial and the
    [production exit checklist](../roadmap/phases/mvp-7/qualification.md#exit-checklist).
@@ -104,7 +106,18 @@ Keep credentials and private evidence outside the repository.
    independently compute SHA-256 of its `.tgz`, and compare with the
    summary and receipt. Complete the production checks for **these bytes**.
    If a prerequisite failed, reject the deployment and investigate.
-4. For approval copy the line from the aggregate summary. Substitute a
+4. After the longer trials, create the publisher if needed. Recheck
+   the exact settings in npm, disable token publishing, revoke the old
+   credential and delete the repository `NPM_TOKEN`. Check for inherited
+   credentials. No token fallback is allowed. If trust cannot be
+   established, stop and revisit the release decision.
+
+   [npm requires the first successful publication within two days](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry)
+   of creating the connection. That first success binds the immutable
+   repository identity. A settings review alone cannot prove this binding.
+   This deadline is independent of GitHub's seven-day artifact retention.
+
+5. For approval copy the line from the aggregate summary. Substitute a
    non-sensitive record ID of 1–80 ASCII letters, digits, dots, underscores
    or hyphens beginning with a letter or digit. Keep the exact capitalization
    and single spaces. Check the current attempt number on a retry.
@@ -117,7 +130,7 @@ Keep credentials and private evidence outside the repository.
    review. The [review history](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run)
    records the attestation publicly. Do not paste credentials, reports
    or customer information. If evidence is incomplete, leave it unapproved.
-5. Inspect [admission](../reference/cli/packaging.md#pre-10-admission)
+6. Inspect [admission](../reference/cli/packaging.md#pre-10-admission)
    and the npm result. The release job publishes the checked file once,
    with scripts disabled and provenance enabled.
 
@@ -134,11 +147,16 @@ Keep credentials and private evidence outside the repository.
   an ambiguous result. Retry only after confirming nothing was published.
   For a matching published version, finish verification without another
   publish. For a discrepancy, preserve evidence and escalate to maintainers.
-- **After success**, verify npm provenance links to this repository, workflow
+- **If the npm connection expired**, first reconcile any uncertain result.
+  An authorized owner must delete the expired connection and recreate it
+  with the same restrictions. Recheck all prerequisites and use only the
+  original verified artifact. If it too has expired, stop.
+- **After success**, check the validated repository binding in npm.
+  Verify npm provenance links to this repository, workflow
   and commit, and verify the registry tarball SHA-256 against the aggregate.
   On clean machines install the exact version. Verify `relavium --version`,
   `--help`, the keyless sample, history readback and chat. Record results
-  and links in [MVP-10](../roadmap/phases/mvp-10.md), date the changelog
+  and links in [MVP-10](../roadmap/phases/mvp-10.md), date the changelog, link the final tag comparison
   and update the installation pages and roadmap.
 - **If a regression ships**, notify users, deprecate the affected version
   through an authorized maintainer and prepare a new patch. Follow the
