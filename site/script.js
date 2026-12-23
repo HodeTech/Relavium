@@ -943,11 +943,8 @@ function setupExample() {
     stops.forEach((stop, i) => stop.setAttribute('aria-pressed', String(i === index)));
     story.classList.toggle('reading', !!sample);
     const selected = releaseTeam[index];
-    const provider = selected
-      ? selected.providerLabel +
-        ' · ' +
-        (selected.provider === 'ollama' ? demo.localRoute : selected.label)
-      : '';
+    const label = selected?.provider === 'ollama' ? demo.localRoute : selected?.label;
+    const provider = selected ? selected.providerLabel + ' · ' + label : '';
     route.textContent = sample
       ? words.example + ' ' + identifier(index + 1 + '/3') + ' · ' + identifier(provider)
       : '';
@@ -1177,7 +1174,7 @@ if (document.body.classList.contains('manual')) {
 } else if (!document.body.classList.contains('not-found')) {
   enhance(setupNavigation, 'navigation-ready');
   enhance(setupCopy, 'copy-ready');
-  if (typeof releaseTeam !== 'undefined') {
+  if (typeof releaseTeam !== 'undefined' && releaseTeam.length > 0) {
     enhance(setupExample, 'example-ready');
     enhance(setupPlayground, 'playground-ready');
   }

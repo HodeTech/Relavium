@@ -65,6 +65,29 @@ site.set(
   '/no-workflow.html',
   Buffer.from(read('site/index.html').replace('<script src="workflow.js" defer></script>', '')),
 );
+site.set(
+  '/broken-workflow.html',
+  Buffer.from(read('site/index.html').replace('src="workflow.js"', 'src="broken-workflow.js"')),
+);
+site.set(
+  '/broken-workflow.js',
+  Buffer.from(
+    read('site/workflow.js').replace(
+      'const releaseModels = [',
+      "const releaseModels = ['fixture-unknown', ",
+    ),
+  ),
+);
+const revision = '0123456789'.repeat(4);
+site.set(
+  '/release-manual.html',
+  Buffer.from(
+    read('site/docs/index.html').replace(
+      /<html lang="en"(?: data-revision="[a-f0-9]{40}")?>/,
+      `<html lang="en" data-revision="${revision}">`,
+    ),
+  ),
+);
 const server = createServer((req, res) => {
   const { pathname } = new URL(req.url, 'http://127.0.0.1');
   const key = ['/docs', '/docs/'].includes(pathname)
@@ -142,22 +165,25 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
     String(slotsFor('{7}{10}{8}{3}{0}{1}{6}{9}{2}{4}{5}')) === '0,1,2,3,4,5,6,7,8,9,10',
     'translation slot ordering',
   );
-  const ids = all('[id]').map((el) => el.id);
-  check(ids.length === new Set(ids).size, 'duplicate id');
-  for (const link of all('[href^="#"]'))
-    check(ids.includes(link.getAttribute('href').slice(1)), 'missing anchor');
-  for (const node of all('[data-i18n],[data-label]')) {
-    const key = node.dataset.i18n ?? node.dataset.label;
-    for (const [lang, text] of Object.entries(pageText)) {
-      check(text[key], lang + ' missing ' + key);
-      if (node.dataset.label) continue;
-      const slots = slotsFor(text[key]);
-      check(
-        String(slots) === String([...node.children].map((_, i) => i)),
-        lang + ' slots in ' + key,
-      );
+  function checkTranslations() {
+    const ids = all('[id]').map((el) => el.id);
+    check(ids.length === new Set(ids).size, 'duplicate id');
+    for (const link of all('[href^="#"]'))
+      check(ids.includes(link.getAttribute('href').slice(1)), 'missing anchor');
+    for (const node of all('[data-i18n],[data-label]')) {
+      const key = node.dataset.i18n ?? node.dataset.label;
+      for (const [lang, text] of Object.entries(pageText)) {
+        check(text[key], lang + ' missing ' + key);
+        if (node.dataset.label) continue;
+        const slots = slotsFor(text[key]);
+        check(
+          String(slots) === String([...node.children].map((_, i) => i)),
+          lang + ' slots in ' + key,
+        );
+      }
     }
   }
+  checkTranslations();
   check(document.documentElement.lang === 'tr', 'shared language lost');
   if (find('.recovery')) {
     check(!localStorage.getItem('relavium.site.language'), 'shared link wrote storage');
@@ -227,7 +253,7 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
   return examples;
 }
 
-function exerciseManual({ document, Event, localStorage, scrollY }) {
+function exerciseManual({ document, Event, localStorage, scrollY }, revision) {
   function check(ok, message) {
     if (!ok) throw Error(message);
   }
@@ -249,7 +275,8 @@ function exerciseManual({ document, Event, localStorage, scrollY }) {
     check(book.querySelectorAll('article:not([hidden])').length === 1, 'manual visibility');
     check(book.querySelector('article:not([hidden])').dataset.page === 'first-run', 'topic lost');
     check(
-      find('#source-link').href.endsWith('/' + locale + '/getting-started/first-run.md'),
+      find('#source-link').href ===
+        `https://github.com/HodeTech/Relavium/blob/${revision}/docs/usermanuals/${locale}/getting-started/first-run.md`,
       'source',
     );
     check(new URL(find('.brand').href).searchParams.get('lang') === lang, 'return language lost');
@@ -381,7 +408,14 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
       const inputGuide = steps.nextElementSibling.innerText;
       check(inputGuide.includes('PgUp') && inputGuide.includes('PgDn'), 'page through input gates');
     }
-    check(find('#source-link').href.endsWith('/' + slug + '.md'), 'source at ' + slug);
+    check(
+      find('#source-link').href ===
+        'https://github.com/HodeTech/Relavium/blob/' +
+          (document.documentElement.dataset.revision ?? 'main') +
+          '/docs/usermanuals/' +
+          article.dataset.source,
+      'source at ' + slug,
+    );
     verifyLanguageSwitch(slug);
     document.dispatchEvent(
       new KeyboardEvent('keydown', { ctrlKey: true, key: 'k', bubbles: true }),
@@ -476,9 +510,9 @@ async function run({ send, wait, errors }, directory, url) {
     'build-an-agent',
   );
   const docsLoaded = wait('Page.loadEventFired');
-  await page('Page.navigate', { url: url + '/docs?lang=ar#first-run' });
+  await page('Page.navigate', { url: url + '/release-manual.html?lang=ar#first-run' });
   await docsLoaded;
-  await evaluate('(' + exerciseManual + ')(window)');
+  await evaluate('(' + exerciseManual + ')(window,' + JSON.stringify(revision) + ')');
   assert.equal(await evaluate('location.hash'), '#build-an-agent');
   assert.equal(
     await evaluate(
@@ -493,27 +527,40 @@ async function run({ send, wait, errors }, directory, url) {
     await loadedGuide;
     await evaluate('(' + exerciseDiagnostics + ')(window,' + JSON.stringify(lang) + ')');
   }
-  const fallback = wait('Page.loadEventFired');
-  await page('Page.navigate', { url: url + '/no-workflow.html?lang=tr' });
-  await fallback;
-  assert.ok(
-    await evaluate(
-      "typeof releaseTeam === 'undefined' && document.documentElement.classList.contains('language-ready')",
-    ),
-  );
-  assert.equal(await evaluate("document.querySelector('[data-i18n=local]').textContent"), 'Yerel');
-  assert.ok(
-    await evaluate("document.querySelector('[data-label=step1]').title.startsWith('Step 1')"),
-  );
-  assert.ok(
-    await evaluate(`!document.querySelector('.trail .stop:enabled') &&
+  for (const fixture of ['no-workflow', 'broken-workflow']) {
+    const fallback = wait('Page.loadEventFired');
+    await page('Page.navigate', { url: url + '/' + fixture + '.html?lang=tr' });
+    await fallback;
+    if (fixture === 'broken-workflow') {
+      // Consume only the injected data error. Any subsequent startup or
+      // translation error must still fail this smoke.
+      assert.equal(errors.length, 1);
+      assert.match(
+        errors[0].exceptionDetails.exception.description,
+        /^Error: Unknown model in the release example/,
+      );
+      errors.length = 0;
+    } else {
+      assert.equal(await evaluate('typeof releaseTeam'), 'undefined');
+    }
+    assert.ok(await evaluate("document.documentElement.classList.contains('language-ready')"));
+    assert.equal(
+      await evaluate("document.querySelector('[data-i18n=local]').textContent"),
+      'Yerel',
+    );
+    assert.ok(
+      await evaluate("document.querySelector('[data-label=step1]').title.startsWith('Step 1')"),
+    );
+    assert.ok(
+      await evaluate(`!document.querySelector('.trail .stop:enabled') &&
     !document.querySelector('[data-i18n=labSubtitle]').getClientRects().length &&
     document.querySelector('.playground-fallback a[href="#install"]').getClientRects().length > 0`),
-  );
-  assert.equal(
-    await evaluate("document.querySelector('.playground-fallback a').textContent"),
-    'Terminalinizde bir iş akışı çalıştırın',
-  );
+    );
+    assert.equal(
+      await evaluate("document.querySelector('.playground-fallback a').textContent"),
+      'Terminalinizde bir iş akışı çalıştırın',
+    );
+  }
   await page('Emulation.setScriptExecutionDisabled', { value: true });
   const withoutScripts = wait('Page.loadEventFired');
   await page('Page.navigate', { url: url + '/docs?lang=en#diagnose-mode' });

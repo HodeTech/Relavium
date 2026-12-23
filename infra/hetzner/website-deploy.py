@@ -24,7 +24,7 @@ MAX_FILES = 128
 RELEASE = re.compile(r"[0-9a-f]{64}")
 ROOT_FILES = {"index.html", "404.html", "styles.css", "script.js", "workflow.js", "hello.relavium.yaml",
               "docs/index.html", "docs.css", "docs.js", "install.sh"}
-ASSET = re.compile(r"assets/[a-z0-9][a-z0-9-]*\.(?:avif|gif|ico|jpe?g|png|svg|txt|webp|woff2)")
+ASSET = re.compile(r"assets/[a-z0-9][a-z0-9-]*[.](avif|gif|ico|jpe?g|png|svg|txt|webp|woff2)")
 CANONICAL = "https://relavium.ai/"
 PREVIEW_SECONDS = 60
 
@@ -307,7 +307,7 @@ def main():
             raise ValueError("Invalid website release digest")
         with (ROOT / ".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            with tempfile.TemporaryDirectory(dir=ROOT) as scratch:
+            with tempfile.TemporaryDirectory(dir=ROOT, prefix=".incoming-") as scratch:
                 activate(ROOT, release, Path(scratch))
         print(f"Restored website release {release}")
     else:

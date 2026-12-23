@@ -17,10 +17,11 @@
  * `--accept-price-changes` to take them, deliberately, in a reviewable diff.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { SOURCE_URL, fetchUpstreamBody } from './fetch.mjs';
+import { writeSnapshot } from './write-snapshot.mjs';
 import { byCodeUnit } from '../ci/code-unit.mjs';
 import { format, resolveConfig } from 'prettier';
 
@@ -216,7 +217,7 @@ async function main() {
     return;
   }
 
-  writeFileSync(SNAPSHOT, rendered);
+  if (rendered !== current) writeSnapshot(SNAPSHOT, rendered);
   const verb = rendered === current ? 'unchanged' : 'UPDATED';
   process.stdout.write(
     `sync-models-dev: ${verb} — ${count} models across ${new Set(Object.values(catalog).map((m) => m.provider)).size} providers\n` +

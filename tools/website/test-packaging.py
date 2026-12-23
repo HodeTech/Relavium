@@ -9,8 +9,10 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -58,6 +60,10 @@ class WebsitePackaging(unittest.TestCase):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 manual.main(["--revision", "main"], target)
             self.assertEqual(target.read_text(encoding="utf-8"), contents)
+            with patch.object(Path, "replace", side_effect=OSError("no space")), self.assertRaises(OSError):
+                manual.main([], target)
+            self.assertEqual(target.read_text(encoding="utf-8"), contents)
+            self.assertEqual(list(target.parent.iterdir()), [target])
 
     def test_tracked_icons(self):
         self.check_icons(ROOT)
@@ -77,7 +83,11 @@ class WebsitePackaging(unittest.TestCase):
             result = subprocess.run([sys.executable, ROOT / BUNDLE[1], "bundle"], cwd=directory,
                                     capture_output=True, timeout=45, check=True)
             self.assertTrue(result.stdout)
-            self.assertIn(b"docs/index.html", result.stdout)
+            with tarfile.open(fileobj=io.BytesIO(result.stdout), mode="r:") as archive:
+                names = archive.getnames()
+            self.assertIn("docs/index.html", names)
+            stations = [name for name in names if name.startswith("assets/station")]
+            self.assertEqual(stations, ["assets/station.jpg"])
 
     def test_rejects_a_terminal(self):
         master, slave = os.openpty()

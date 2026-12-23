@@ -4,6 +4,7 @@ import argparse
 from html import escape
 from pathlib import Path
 import re
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 GUIDE = ROOT / "docs/usermanuals"
@@ -218,7 +219,10 @@ def main(argv=None, output=OUTPUT):
             raise SystemExit("Regenerate the guide with python3 tools/website/build-docs.py")
     else:
         output.parent.mkdir(exist_ok=True)
-        output.write_bytes(data)
+        with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
+            staged = Path(scratch) / output.name
+            staged.write_bytes(data)
+            staged.replace(output)
     print(f"Manuals verified ({len(data)} bytes)")
 
 
