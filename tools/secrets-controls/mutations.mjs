@@ -336,7 +336,7 @@ const withoutCoreOriginalBoundary = coreOriginalBoundary
   )
   .replace("    if (boundary?.test(text[originalStart - 1] ?? '')) return;", '');
 /** The complete core projection test file every core projection control runs. */
-const CORE_PROJECTION_CASES = 234;
+const CORE_PROJECTION_CASES = 235;
 function coreProjectionControl(id, before, after, targets, marker = coreProjectionMarker) {
   return control(
     id,
@@ -658,7 +658,7 @@ export const mutations = [
     "    secretInputsStdin: boolFlag(input.options['secretInputsStdin']),",
     '    secretInputsStdin: false,',
     ['apps/cli/src/commands/dispatch.test.ts'],
-    32,
+    33,
     'run: required workflow + repeatable input (empty list when absent)',
     'SECRETS_CAUSAL_RUN_DISPATCH_FORWARDING',
   ),
@@ -757,7 +757,7 @@ export const mutations = [
       });`,
     '      command.exitOverride();',
     ['apps/cli/src/run.test.ts'],
-    48,
+    50,
     'SECRETS_CAUSAL_RUN_COMMANDER_OPACITY: human keeps parser values opaque',
     'SECRETS_CAUSAL_RUN_COMMANDER_OPACITY',
     ['human verbose', 'JSON', 'JSON verbose'].map((mode) => ({
