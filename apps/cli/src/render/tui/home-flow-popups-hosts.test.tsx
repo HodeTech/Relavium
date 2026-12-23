@@ -27,7 +27,11 @@ import { runExportCard, type ExportPort } from './export-card.js';
 import { bracketed } from './harness-util.js';
 import { runImportCard, type ImportPort } from './import-card.js';
 import { runPricingCard, type PricingPort } from './pricing-card.js';
-import { mountHostedChat, mountStandaloneChat } from './surface-matrix/chat-host.js';
+import {
+  type ChatMount,
+  mountHostedChat,
+  mountStandaloneChat,
+} from './surface-matrix/chat-host.js';
 import { KEYS, mountHome, type HomeMount } from './surface-matrix/home-host.js';
 import type { Variant } from './surface-matrix/variants.js';
 import { APPROVAL_LOCKOUT_MS } from './tool-review-model.js';
@@ -496,6 +500,37 @@ describe.each(VARIANTS)('/export in a chat, $renderer at 80×24', (variant) => {
   );
 });
 
+/** The terminal can show the list before the host has acknowledged its exact frame.
+ * Observe the real acknowledgement before sending the single Up that returns to chat.
+ */
+async function checkWorkSheetReturn(m: ChatMount): Promise<void> {
+  const shown = vi.spyOn(m.popups, 'shown');
+  try {
+    await m.settle();
+    m.key(KEYS.down);
+    await vi.waitFor(
+      () => {
+        const snapshot = m.popups.getSnapshot();
+        expect(snapshot.open).toBe(true);
+        expect(shown.mock.lastCall?.[0]).toBe(snapshot);
+        expect(m.text()).toContain('inline-review');
+        expect(m.text()).toContain('Workflows 1');
+        expect(m.text()).toContain('Agents 0');
+      },
+      { timeout: 5000 },
+    );
+    m.key(KEYS.up);
+    await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false), { timeout: 5000 });
+    m.key(KEYS.up);
+    await m.settle();
+    expect(m.submitted).toEqual([]);
+    expect(m.popups.getSnapshot().open).toBe(false);
+    expect(m.text()).not.toContain('No background work');
+  } finally {
+    shown.mockRestore();
+  }
+}
+
 describe.each(VARIANTS)('/activity in the standalone chat, $renderer at 80×24', (variant) => {
   it(
     'opens the same work sheet with Down on an empty composer',
@@ -523,23 +558,7 @@ describe.each(VARIANTS)('/activity in the standalone chat, $renderer at 80×24',
         },
       });
       try {
-        await m.settle();
-        m.key(KEYS.down);
-        await vi.waitFor(
-          () => {
-            expect(m.text()).toContain('inline-review');
-            expect(m.text()).toContain('Workflows 1');
-          },
-          { timeout: 5000 },
-        );
-        expect(m.text()).toContain('inline-review');
-        expect(m.text()).toContain('Agents 0');
-        m.key(KEYS.up);
-        await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false), { timeout: 5000 });
-        m.key(KEYS.up);
-        await m.settle();
-        expect(m.submitted).toEqual([]);
-        expect(m.popups.getSnapshot().open).toBe(false);
+        await checkWorkSheetReturn(m);
       } finally {
         m.unmount();
       }
@@ -575,24 +594,7 @@ describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (vari
         },
       });
       try {
-        await m.settle();
-        m.key(KEYS.down);
-        await vi.waitFor(
-          () => {
-            expect(m.text()).toContain('inline-review');
-            expect(m.text()).toContain('Workflows 1');
-          },
-          { timeout: 5000 },
-        );
-        expect(m.text()).toContain('inline-review');
-        expect(m.text()).toContain('Agents 0');
-        m.key(KEYS.up);
-        await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false), { timeout: 5000 });
-        m.key(KEYS.up);
-        await m.settle();
-        expect(m.submitted).toEqual([]);
-        expect(m.popups.getSnapshot().open).toBe(false);
-        expect(m.text()).not.toContain('No background work');
+        await checkWorkSheetReturn(m);
       } finally {
         m.unmount();
       }
