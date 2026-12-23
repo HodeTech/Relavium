@@ -54,22 +54,31 @@ export function currentRequestMatches(results, llm) {
   }
 }
 
-const sameKey = (a, b) =>
-  a.provider === b.provider && a.model === b.model && a.promptVersion === b.promptVersion;
-
-/** The source of the list with `entry` added, `existing` kept, and a prior entry of the same key replaced. */
-export function listSource(existing, entry) {
-  const entries = [...existing.filter((other) => !sameKey(other, entry)), entry];
-  const literal = (value) =>
-    JSON.stringify(value, (_key, item) => (item === undefined ? null : item), 2).replace(
-      /: null(,?)$/gmu,
-      ': undefined$1',
-    );
-  return `${DECLARATION}[\n${entries.map(literal).join(',\n')},\n];`;
+// Read only literal keys. Never run the TypeScript source or repopulate it from
+// a potentially stale build. Unrelated rows keep their exact text and comments.
+function matchesKey(row, entry) {
+  if (!ts.isObjectLiteralExpression(row)) throw new Error(MISSING_LIST);
+  const fields = new Map();
+  for (const field of row.properties) {
+    if (
+      !ts.isPropertyAssignment(field) ||
+      (!ts.isIdentifier(field.name) && !ts.isStringLiteral(field.name))
+    )
+      throw new Error(MISSING_LIST);
+    const name = field.name.text;
+    if (fields.has(name)) throw new Error(MISSING_LIST);
+    fields.set(name, field.initializer);
+  }
+  const keys = ['provider', 'model', 'promptVersion'];
+  for (const key of keys) {
+    const value = fields.get(key);
+    if (!value || !ts.isStringLiteral(value)) throw new Error(MISSING_LIST);
+  }
+  return keys.every((key) => fields.get(key).text === entry[key]);
 }
 
 // Anchor replacement to one actual declaration. A comment, quoted marker or unrelated array must stay untouched.
-export function replaceList(source, existing, entry) {
+export function replaceList(source, entry) {
   const file = ts.createSourceFile('reviewer-checked.ts', source, ts.ScriptTarget.Latest);
   const matches = file.statements.filter((statement) => {
     if (!ts.isVariableStatement(statement) || statement.declarationList.declarations.length !== 1)
@@ -83,11 +92,19 @@ export function replaceList(source, existing, entry) {
     );
   });
   if (matches.length !== 1 || file.parseDiagnostics.length > 0) throw new Error(MISSING_LIST);
-  return (
-    source.slice(0, matches[0].getStart(file)) +
-    listSource(existing, entry) +
-    source.slice(matches[0].end)
-  );
+  const list = matches[0].declarationList.declarations[0].initializer;
+  const rows = list.elements.filter((row) => matchesKey(row, entry));
+  if (rows.length > 1) throw new Error(MISSING_LIST);
+  const literal = JSON.stringify(
+    entry,
+    (_key, item) => (item === undefined ? null : item),
+    2,
+  ).replace(/: null(,?)$/gmu, ': undefined$1');
+  if (rows.length === 1) {
+    return source.slice(0, rows[0].getStart(file)) + literal + source.slice(rows[0].end);
+  }
+  const start = list.getStart(file) + 1;
+  return source.slice(0, start) + '\n' + literal + ',\n' + source.slice(start);
 }
 
 if (isMainModule(import.meta.url)) {
@@ -118,11 +135,10 @@ if (isMainModule(import.meta.url)) {
     console.log(JSON.stringify(entry, null, 2));
     process.exit(0);
   }
-  const { REVIEWER_CHECKED } = await import('../../packages/shared/dist/index.js');
   const source = readFileSync(TARGET, 'utf8');
   let next;
   try {
-    next = replaceList(source, REVIEWER_CHECKED, entry);
+    next = replaceList(source, entry);
   } catch (error) {
     if (error.message !== MISSING_LIST) throw error;
     console.error(MISSING_LIST);

@@ -166,6 +166,14 @@ function invalidOutcome(outcome) {
 export function promotionBlockers(results, current) {
   if (!knownFamilies(results)) return [INVALID_FAMILY];
   const blockers = [];
+  const date = results.date;
+  if (
+    typeof date !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}$/u.test(date) ||
+    !Number.isFinite(Date.parse(date)) ||
+    new Date(date).toISOString().slice(0, 10) !== date
+  )
+    blockers.push('the measurement needs a valid UTC date (YYYY-MM-DD)');
   if (results.scripted !== false) blockers.push('a scripted run proves the pipeline only');
   const named = (value) => typeof value === 'string' && value !== '';
   if (!named(results.model?.provider) || !named(results.model?.model))
