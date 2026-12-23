@@ -10,6 +10,11 @@
 > decision (engine-inlined, third-party-externalized) is unchanged; only the runtime-floor numbers below are
 > superseded by ADR-0067.
 
+> Amended 2026-12-23 under [ADR-0121](0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
+> The CLI still uses pnpm to pack the externalized dependencies.
+> The release job uses npm trusted publishing to send the verified
+> tarball without rebuilding it. The runtime floor stays unchanged.
+
 ## Context
 
 Workstream 2.L publishes the CLI to public npm as `relavium` so that `npm i -g relavium`

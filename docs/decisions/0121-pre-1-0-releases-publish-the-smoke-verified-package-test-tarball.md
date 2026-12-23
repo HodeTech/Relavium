@@ -1,8 +1,19 @@
 # ADR-0121: Pre-1.0 releases publish the smoke-verified package-test tarball
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-11-05
 - **Related**: [ADR-0051](0051-cli-distribution-thin-bundle-private-engine.md), [ADR-0067](0067-node-supported-floor-22-reaffirm-better-sqlite3.md), [ADR-0111](0111-cli-meta-operations-use-a-lazy-packaged-runtime.md) (partially superseded for pre-1.0 versions), [D59, D70](../roadmap/current.md#wave-gating-decisions), [MVP-10, MVP-A23](../roadmap/phases/phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04), [release runbook](../runbooks/release-a-surface.md)
+
+> Accepted 2026-12-23 for MVP-10 under the delegated D59 decision.
+> The context below records the proposal baseline. Admission requires a
+> successful main push of the tagged commit, its CI aggregate and the
+> exact package approved for production. Retry only with the original
+> verified tarball. Stop on an unknown registry outcome and reconcile
+> the published bytes before any further action.
+> [ADR-0224](0224-review-built-in-web-requests-at-use.md)
+> still requires separate Web and network MCP qualification. Neither
+> accepting this decision nor a successful dry run authorizes a release.
+> The [runbook](../runbooks/release-a-surface.md) tracks maintainer actions.
 
 ## Context
 

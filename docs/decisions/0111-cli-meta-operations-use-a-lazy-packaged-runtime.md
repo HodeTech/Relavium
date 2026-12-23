@@ -4,6 +4,12 @@
 - **Date**: 2026-10-15
 - **Related**: [ADR-0047](0047-cli-framework-commander-ink-clack.md), [ADR-0051](0051-cli-distribution-thin-bundle-private-engine.md) (single-output constraint partially replaced), [ADR-0105](0105-filesystem-roots-are-invocation-grants-not-project-authority.md), [ADR-0056](0056-cli-in-app-slash-command-system-and-manifest.md), [ADR-0067](0067-node-supported-floor-22-reaffirm-better-sqlite3.md), [ADR-0071](0071-models-dev-as-the-model-metadata-source.md), [ADR-0072](0072-model-metadata-in-the-db-behind-a-generated-offline-floor.md), [ADR-0103](0103-a-paused-run-hands-off-its-local-producers-before-its-host-closes.md), [ADR-0109](0109-native-media-close-ownership-is-explicit-iterator-provenance.md), [ADR-0110](0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md), [Wave 3](../roadmap/current.md#wave-3--clear-the-ground)
 
+> Amended 2026-12-23 under [ADR-0121](0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
+> For stable versions below 1.0, the release job may promote the
+> smoke-verified package-test tarball without encrypted map custody.
+> This exception ends at 1.0 or the earlier delivery of the Step 9c/9d
+> custody path. All other build, runtime and map checks remain in force.
+
 ## Context
 
 At baseline `702cdc9c`, program → specs → dispatch imports native/DB/provider/TUI
