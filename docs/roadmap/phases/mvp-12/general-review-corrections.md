@@ -86,3 +86,18 @@ OpenAI Chat Completions, DeepSeek and Gemini retain the first confirmed
 quantities as partial evidence when a later terminal observation conflicts.
 See [OpenAI stream ownership](../../../../packages/llm/src/conformance/openai-stream-usage-ownership.test.ts)
 and [Gemini usage ownership](../../../../packages/llm/src/conformance/gemini-usage-ownership.test.ts).
+
+### Second runtime review
+
+A fresh review by three agents through `d987f003d` reproduced a stalled end
+when an abort subscriber failed. Notify the remaining subscribers, preserve
+the primary failure and expire grace if a host cannot arm its timer. A
+late executor still owns its lease until it joins. Reconciliation warns
+once about unavailable lease storage and failed writes while leaving ordinary
+contention quiet. Test both transports' [timeout guidance](../../../../apps/cli/src/commands/mcp-registration.test.ts).
+
+Compare aggregate usage as well as individual counters. Only the selected
+candidate can confirm a final receipt. Keep the separate [mutation
+inventory](../../../../tools/usage-coverage-controls/README.md) exact with
+671 cases and 71 native children. The seven additions cover six Unicode
+boundaries and a usage fold before its coverage basis.
