@@ -1509,6 +1509,14 @@ promote an earlier nonfinal cumulative count; those retained quantities stay par
 The same rule applies to OpenAI-compatible custom endpoints. Anthropic's final authority requires both a non-null
 native stop reason and that frame's validated `output_tokens`, captured through the same single
 read that retains the quantity. A stop reason alone cannot promote an earlier output count.
+
+OpenAI Chat Completions, DeepSeek and Gemini can report final quantities
+in a separate footer. A consistent footer can complete missing usage. When
+two terminal observations disagree on a known counter, preserve the first
+known quantities as partial evidence with `contradictory_fields`. Withhold
+the price. This rule does not compare provisional cumulative counters to
+the final receipt.
+
 Gemini recognizes a current-frame
 prompt block as terminal authority before interpreting that frame's usage, just as it recognizes
 a candidate finish reason. Fully explicit applicable counts remain complete on a blocked response;

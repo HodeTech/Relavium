@@ -2,12 +2,10 @@ import { requestEvidenceFields } from './request-evidence.js';
 import { discoveryFetch } from './inventory-page.js';
 import {
   openAiUsage,
-  missingUsage,
-  interruptedUsage,
+  NativeStreamUsage,
   usageApplicability,
   nativeFieldPresent,
   requireMediaUsage,
-  retainUsageObservation,
   type UsageApplicability,
 } from './native-usage.js';
 import OpenAI, {
@@ -1379,8 +1377,7 @@ async function* streamChunks(
     refused: false,
     toolIdByIndex: new Map<number, string>(),
   };
-  let usage: UsageEvidence = missingUsage();
-  let authoritativeUsage = false;
+  const usage = new NativeStreamUsage(provider);
   let evidence: ReturnType<typeof requestEvidenceFields> = {};
   let applicable = usageApplicability(req);
   let sdkStream: AsyncIterable<OpenAI.ChatCompletionChunk>;
@@ -1433,19 +1430,16 @@ async function* streamChunks(
             applicable.outputAudio ||
             nativeFieldPresent(nativeUsage.completion_tokens_details, 'audio_tokens'),
         };
-        usage = retainUsageObservation(
-          usage,
-          mapUsage(nativeUsage, provider === 'deepseek', applicable),
-        );
-        // A newly owned observation is nonfinal until current or prior terminal metadata proves
-        // authority. Keep that distinction if malformed choices throw during verification.
-        authoritativeUsage = state.sawTerminal;
-        if (!authoritativeUsage)
-          authoritativeUsage = chunk.choices.some((choice) => choice.finish_reason != null);
+        usage.requireMedia(applicable);
+        const ownedUsage = mapUsage(nativeUsage, provider === 'deepseek', applicable);
+        usage.observe(ownedUsage, state.sawTerminal);
+        // Own the quantities before malformed choices can interrupt confirmation.
+        if (!state.sawTerminal && chunk.choices.some((choice) => choice.finish_reason != null))
+          usage.observe(ownedUsage, true);
       }
       if (chunk.choices.some((choice) => nativeFieldPresent(choice.delta, 'audio'))) {
         applicable = { ...applicable, outputAudio: true };
-        usage = requireMediaUsage(usage, applicable);
+        usage.requireMedia(applicable);
       }
       // A usage or media footer still supplies billing evidence. Never emit its
       // contents or let a second finish change whether a tool would execute.
@@ -1469,7 +1463,7 @@ async function* streamChunks(
       type: 'error',
       error: {
         ...openaiErrorToLlmError(err, provider, key),
-        usage: interruptedUsage(usage, authoritativeUsage),
+        usage: usage.evidence,
       },
     };
     return;
@@ -1485,12 +1479,12 @@ async function* streamChunks(
           kind: 'transport',
           message: 'stream ended before a terminal finish_reason (truncated response)',
         }),
-        usage: interruptedUsage(usage, authoritativeUsage),
+        usage: usage.evidence,
       },
     };
     return;
   }
-  const finalUsage = interruptedUsage(usage, authoritativeUsage);
+  const finalUsage = usage.evidence;
   try {
     work?.finishSuccess(provider, finalUsage);
   } catch (error) {

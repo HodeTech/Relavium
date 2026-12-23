@@ -5,7 +5,8 @@ import {
   type UsageEvidence,
   type UsageEvidenceReason,
 } from '@relavium/shared';
-import type { LlmRequest } from '../types.js';
+import type { LlmRequest, ProviderId } from '../types.js';
+import { LlmProviderError, makeLlmError } from '../llm-error.js';
 
 function field(value: unknown, key: string): unknown {
   if (typeof value !== 'object' || value === null) return undefined;
@@ -282,6 +283,62 @@ export function retainUsageObservation(
     else delete known.reasoningTokens;
   }
   return ownUsageEvidence({ kind: 'partial', known, reason: current.reason });
+}
+
+function confirmedQuantities(evidence: UsageEvidence): KnownUsageQuantities | undefined {
+  if (evidence.kind === 'complete') return evidence.usage;
+  return evidence.kind === 'partial' ? evidence.known : undefined;
+}
+
+/** Only counters on a verified terminal or its footer can compete with another receipt.
+ * A cumulative field retained for diagnostics must never acquire authority by accident. */
+export class NativeStreamUsage {
+  readonly #provider: ProviderId;
+  #evidence = missingUsage();
+  #confirmed: UsageEvidence | undefined;
+
+  constructor(provider: ProviderId) {
+    this.#provider = provider;
+  }
+
+  get evidence(): UsageEvidence {
+    return this.#evidence;
+  }
+
+  observe(current: UsageEvidence, final: boolean): void {
+    if (!final) {
+      this.#evidence = retainUsageObservation(this.#evidence, interruptedUsage(current, false));
+      return;
+    }
+    const previous = this.#confirmed;
+    if (
+      previous !== undefined &&
+      terminalUsageConflicts(confirmedQuantities(previous), confirmedQuantities(current))
+    ) {
+      this.#evidence = contradictoryTerminalUsage(previous);
+      throw new LlmProviderError(
+        makeLlmError({
+          provider: this.#provider,
+          kind: 'protocol',
+          message: 'The provider changed final token usage.',
+        }),
+      );
+    }
+    // A footer can complete missing information but cannot downgrade an agreeing receipt.
+    if (
+      previous?.kind === 'complete' ||
+      (previous?.kind === 'partial' && current.kind === 'missing')
+    )
+      return;
+    this.#confirmed = previous === undefined ? current : retainUsageObservation(previous, current);
+    this.#evidence = retainUsageObservation(this.#evidence, current);
+  }
+
+  requireMedia(applicable: UsageApplicability): void {
+    this.#evidence = requireMediaUsage(this.#evidence, applicable);
+    if (this.#confirmed !== undefined)
+      this.#confirmed = requireMediaUsage(this.#confirmed, applicable);
+  }
 }
 
 /** Native media presence is accounting evidence even when content projection ignores the field. */

@@ -3,9 +3,7 @@ import {
   geminiUsage,
   nativeFieldPresent,
   requireMediaUsage,
-  retainUsageObservation,
-  interruptedUsage,
-  missingUsage,
+  NativeStreamUsage,
   usageApplicability,
   type UsageApplicability,
 } from './native-usage.js';
@@ -989,7 +987,7 @@ interface GeminiStreamState {
   /** The prompt was blocked (content_filter), not a normal completion. */
   blocked: boolean;
   finishReason: string | undefined;
-  usage: UsageEvidence;
+  readonly usage: NativeStreamUsage;
   applicability: UsageApplicability;
   readonly ids: GeminiToolCallIds;
 }
@@ -1063,6 +1061,16 @@ function hasInlineMedia(candidates: GeminiResponse['candidates']): boolean {
   );
 }
 
+/** A prompt block may arrive with the finish or later. Confirm that frame's counters exactly once. */
+function confirmGeminiTerminal(
+  state: GeminiStreamState,
+  ownedUsage: UsageEvidence | undefined,
+): void {
+  if (state.sawTerminal) return;
+  if (ownedUsage !== undefined) state.usage.observe(ownedUsage, true);
+  state.sawTerminal = true;
+}
+
 /** Fold one streamed Gemini response into chunks, updating the terminal/usage tracking on `state`. */
 function foldGeminiResponse(response: GeminiResponse, state: GeminiStreamState): StreamChunk[] {
   const out: StreamChunk[] = [];
@@ -1071,16 +1079,12 @@ function foldGeminiResponse(response: GeminiResponse, state: GeminiStreamState):
   const nativeUsage = response.usageMetadata;
   const ownedUsage =
     nativeUsage === undefined ? undefined : mapUsage(nativeUsage, state.applicability);
-  if (ownedUsage !== undefined) {
-    state.usage = retainUsageObservation(
-      state.usage,
-      interruptedUsage(ownedUsage, state.sawTerminal),
-    );
-  }
+  if (ownedUsage !== undefined) state.usage.observe(ownedUsage, state.sawTerminal);
   const candidates = response.candidates;
   const candidate = candidates?.[0];
   const alreadyFinished = state.sawTerminal;
-  if (alreadyFinished && candidate?.finishReason !== undefined)
+  const finishReason = candidate?.finishReason;
+  if (alreadyFinished && finishReason !== undefined)
     throw new LlmProviderError(
       makeLlmError({
         provider: PROVIDER,
@@ -1088,20 +1092,17 @@ function foldGeminiResponse(response: GeminiResponse, state: GeminiStreamState):
         message: 'The provider sent a candidate after the final response.',
       }),
     );
-  const finishReason = candidate?.finishReason;
   if (finishReason !== undefined) {
+    confirmGeminiTerminal(state, ownedUsage);
     state.finishReason = finishReason;
-    state.sawTerminal = true;
-    if (ownedUsage !== undefined) state.usage = retainUsageObservation(state.usage, ownedUsage);
   }
   if (isPromptBlocked(response.promptFeedback)) {
+    confirmGeminiTerminal(state, ownedUsage);
     state.blocked = true;
-    state.sawTerminal = true;
-    if (ownedUsage !== undefined) state.usage = retainUsageObservation(state.usage, ownedUsage);
   }
   if (hasInlineMedia(candidates)) {
     state.applicability = { ...state.applicability, unreportedMedia: true };
-    state.usage = requireMediaUsage(state.usage, state.applicability);
+    state.usage.requireMedia(state.applicability);
   }
   if (alreadyFinished) return out;
   for (const part of candidate?.content?.parts ?? []) {
@@ -1134,7 +1135,7 @@ async function* streamChunks(
     sawTerminal: false,
     blocked: false,
     finishReason: undefined,
-    usage: missingUsage(),
+    usage: new NativeStreamUsage(PROVIDER),
     applicability,
     ids: new GeminiToolCallIds(),
   };
@@ -1158,7 +1159,7 @@ async function* streamChunks(
       yield* foldGeminiResponse(response, state);
     }
   } catch (err) {
-    yield { type: 'error', error: { ...geminiErrorToLlmError(err), usage: state.usage } };
+    yield { type: 'error', error: { ...geminiErrorToLlmError(err), usage: state.usage.evidence } };
     return;
   }
   const tail: StreamChunk[] = [];
@@ -1174,7 +1175,7 @@ async function* streamChunks(
           kind: 'transport',
           message: 'stream ended before a finishReason (truncated response)',
         }),
-        usage: state.usage,
+        usage: state.usage.evidence,
       },
     };
     return;
@@ -1182,7 +1183,7 @@ async function* streamChunks(
   const stopReason: StopReason = state.blocked
     ? 'content_filter'
     : mapStopReason(state.finishReason, state.hasToolCalls);
-  yield { type: 'stop', stopReason, ...evidence, usage: state.usage };
+  yield { type: 'stop', stopReason, ...evidence, usage: state.usage.evidence };
 }
 
 // --- Generative media (Imagen, sync) ---------------------------------------------------------

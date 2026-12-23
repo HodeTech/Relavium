@@ -150,6 +150,84 @@ describe('OpenAI-compatible stream usage ownership through installed SDK HTTP', 
       );
     });
 
+    for (const duplicateFinish of [false, true]) {
+      it(`${provider}: a conflicting ${duplicateFinish ? 'finish' : 'footer'} cannot replace terminal amounts`, async () => {
+        const conflicting = nativeUsage(provider, { input: 1, output: 1 });
+        const call = await run(provider, 'conflict', [
+          frame(nativeUsage(provider), true),
+          duplicateFinish ? frame(conflicting, true) : { choices: [], usage: conflicting },
+        ]);
+        expectOutcome(call, { kind: 'partial', known, reason: 'contradictory_fields' }, true);
+        expect(call.chunks.at(-1)).toMatchObject({
+          type: 'error',
+          error: { kind: 'unknown', code: 'outcome_unknown', retryable: false },
+        });
+      });
+    }
+
+    it(`${provider}: an identical or incomplete footer preserves the settled counters`, async () => {
+      expectOutcome(
+        await run(provider, 'agreeing-footers', [
+          frame(nativeUsage(provider), true),
+          { choices: [], usage: nativeUsage(provider) },
+          { choices: [], usage: { completion_tokens: 4 } },
+        ]),
+        { kind: 'complete', usage: known },
+      );
+    });
+
+    it(`${provider}: only verified final quantities compete with a later receipt`, async () => {
+      expectOutcome(
+        await run(provider, 'final-after-partial', [
+          frame(nativeUsage(provider, { input: 1, output: 1 }), false),
+          frame({ completion_tokens: 4 }, true),
+          { choices: [], usage: nativeUsage(provider) },
+        ]),
+        { kind: 'complete', usage: known },
+      );
+    });
+
+    it(`${provider}: a partial terminal observation protects its own counters`, async () => {
+      expectOutcome(
+        await run(provider, 'partial-conflict', [
+          frame({ completion_tokens: 9 }, true),
+          { choices: [], usage: nativeUsage(provider) },
+        ]),
+        { kind: 'partial', known: { outputTokens: 9 }, reason: 'contradictory_fields' },
+        true,
+      );
+    });
+
+    it(`${provider}: explicit zero media units conflict with a changed receipt`, async () => {
+      const audio = { direction: 'input' as const, units: 0 };
+      expectOutcome(
+        await run(provider, 'media-conflict', [
+          frame(nativeUsage(provider, undefined, audio), true),
+          { choices: [], usage: nativeUsage(provider, undefined, { ...audio, units: 1 }) },
+        ]),
+        {
+          kind: 'partial',
+          known: { ...known, mediaUnits: [{ ...audio, modality: 'audio', unit: 'count' }] },
+          reason: 'contradictory_fields',
+        },
+        true,
+      );
+    });
+
+    it(`${provider}: a footer may supply a newly applicable media axis without revising token counts`, async () => {
+      const audio = { direction: 'output' as const, units: 2 };
+      expectOutcome(
+        await run(provider, 'media-usage-footer', [
+          frame(nativeUsage(provider), true),
+          { choices: [], usage: nativeUsage(provider, undefined, audio) },
+        ]),
+        {
+          kind: 'complete',
+          usage: { ...known, mediaUnits: [{ ...audio, modality: 'audio', unit: 'count' }] },
+        },
+      );
+    });
+
     it(`${provider}: truncation retains exact nonfinal quantities without pricing them`, async () => {
       expectOutcome(
         await run(provider, 'truncated-nonfinal', [frame(nativeUsage(provider), false)]),

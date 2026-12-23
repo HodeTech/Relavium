@@ -96,6 +96,80 @@ function expectFailure(call: Awaited<ReturnType<typeof invoke>>, mode: Mode) {
 }
 
 describe('Gemini owns native quantities before transport getters resume', () => {
+  it.each([false, true])(
+    'rejects conflicting final counts without pricing (duplicate finish %s)',
+    async (duplicateFinish) => {
+      let reads = 0;
+      const call = await invoke('stream', [
+        { usageMetadata: quantities(11), candidates: [finalCandidate] },
+        {
+          get usageMetadata() {
+            if (++reads > 1) throw new Error('Repeated footer read');
+            return quantities(0);
+          },
+          candidates: duplicateFinish ? [finalCandidate] : [],
+        },
+      ]);
+      expect(reads).toBe(1);
+      expectFailure(call, 'stream');
+      expectPartial(call, 11);
+      expect(call.chunks.at(-1)).toMatchObject({
+        type: 'error',
+        error: {
+          kind: 'unknown',
+          code: 'outcome_unknown',
+          retryable: false,
+          usage: { reason: 'contradictory_fields' },
+        },
+      });
+    },
+  );
+
+  it('prices the first authoritative footer once despite identical or incomplete repeats', async () => {
+    const call = await invoke('stream', [
+      { usageMetadata: quantities(0) },
+      { candidates: [finalCandidate] },
+      { usageMetadata: quantities(11) },
+      { usageMetadata: quantities(11) },
+      { usageMetadata: { thoughtsTokenCount: 0 } },
+    ]);
+    expectSuccess(call, 'stream');
+    expectComplete(call, 11);
+  });
+
+  it('a late safety block cannot replace confirmed usage with conflicting counts', async () => {
+    const call = await invoke('stream', [
+      { usageMetadata: quantities(11), candidates: [finalCandidate] },
+      { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: quantities(0) },
+    ]);
+    expectFailure(call, 'stream');
+    expectPartial(call, 11);
+    expect(call.records[0]?.usage).toMatchObject({ reason: 'contradictory_fields' });
+  });
+
+  it('a block on the same frame as the finish owns that frame once', async () => {
+    const call = await invoke('stream', [
+      {
+        usageMetadata: quantities(11),
+        candidates: [finalCandidate],
+        promptFeedback: { blockReason: 'SAFETY' },
+      },
+    ]);
+    expectSuccess(call, 'stream');
+    expectComplete(call, 11);
+    expect(call.chunks.at(-1)).toMatchObject({ stopReason: 'content_filter' });
+  });
+
+  it('checks usage from a prompt block against the next footer', async () => {
+    const call = await invoke('stream', [
+      { usageMetadata: quantities(11), promptFeedback: { blockReason: 'SAFETY' } },
+      { usageMetadata: quantities(0) },
+    ]);
+    expectFailure(call, 'stream');
+    expectPartial(call, 11);
+    expect(call.records[0]?.usage).toMatchObject({ reason: 'contradictory_fields' });
+  });
+
   for (const input of [0, 11]) {
     for (const mode of ['generate', 'stream'] as const) {
       it(`${mode}/${input}: reads native usage once`, async () => {
