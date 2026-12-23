@@ -129,6 +129,7 @@ import type {
 } from './checkpoint.js';
 import { CHECKPOINT_SCHEMA_VERSION } from './checkpoint.js';
 import { MoneyDurability, isLedgerDurabilityError } from './money-durability.js';
+import { abortListenerFailed } from './execution-host.js';
 import type {
   AbortControllerLike,
   ExecutionHost,
@@ -5314,7 +5315,12 @@ class RunExecution {
       this.#loseOwnership();
       return;
     }
-    this.#startHeartbeat(); // re-arm; one-shot timers only (ADR-0036 Decision 5)
+    // A failed arm, unlike a transient write miss, leaves no future lease check.
+    try {
+      this.#startHeartbeat(); // re-arm; one-shot timers only (ADR-0036 Decision 5)
+    } catch (error) {
+      this.#timerActorFailed(error);
+    }
   }
 
   /**
@@ -5402,6 +5408,11 @@ class RunExecution {
       try {
         disarm();
       } catch {
+        // Local retirement already prevents a late fire. Parking the heartbeat and
+        // detaching paused timers own no terminal: a failure latch here would
+        // disqualify this pause forever without a running actor to settle it.
+        if (!this.#settled && this.#pauseEpisode && (kind === 'liveness' || this.#quiescing))
+          return;
         if (!this.#retiringHost && !this.#cancelling && this.#terminalDurability === 'pending') {
           this.#failure ??= {
             error: {
@@ -5418,9 +5429,14 @@ class RunExecution {
   /** A throwing host controller or abort subscriber cannot abandon a latched
    * terminal. Preserve the original outcome on cancellation or a prior failure. */
   #abortRun(): void {
+    let failed: boolean;
     try {
       this.#abort.abort();
+      failed = abortListenerFailed(this.#abort.signal);
     } catch {
+      failed = true;
+    }
+    if (failed) {
       if (!this.#cancelling) {
         this.#failure ??= {
           error: {
@@ -5696,19 +5712,21 @@ class RunExecution {
         if (this.#retiringHost) return Promise.resolve();
         return operation();
       })
-      .catch((error: unknown) => {
-        this.#effectHealth.observeFailure(error);
-        if (this.#settled || this.#retiringHost) return;
-        this.#failure ??= {
-          error: {
-            code: 'internal',
-            message: 'a run-owned timer operation failed',
-            retryable: false,
-          },
-        };
-        this.#abortRun();
-        this.#schedule();
-      });
+      .catch((error: unknown) => this.#timerActorFailed(error));
+  }
+
+  #timerActorFailed(error: unknown): void {
+    this.#effectHealth.observeFailure(error);
+    if (this.#settled || this.#retiringHost) return;
+    this.#failure ??= {
+      error: {
+        code: 'internal',
+        message: 'a run-owned timer operation failed',
+        retryable: false,
+      },
+    };
+    this.#abortRun();
+    this.#schedule();
   }
 
   #beginParkAfterReceipts(): void {
@@ -7742,7 +7760,7 @@ export class WorkflowEngine {
       // `run:failed` past the held `run:completed`, and the next drain would drop that entry as already-terminal
       // — the completed run relabelled failed and its outputs gone, which is exactly what the outbox exists to
       // prevent (ADR-0078 §4). It keeps reporting `uncertain` until a drain can write what it holds.
-      if (drained.holds(run.runId)) continue;
+      if (drained.handled(run.runId)) continue;
       if (run.resumable) {
         // A run parked at a gate is intentionally left for the checkpoint/resume path (1.R):
         // rehydrating its full RunExecution from the persisted step_executions + run_events is the
@@ -7756,69 +7774,78 @@ export class WorkflowEngine {
       // started a moment ago in another process; and a run started by a version that takes no lease at all
       // looks the same. Past one TTL, a run with no live lease is treated as crashed, as before.
       if (this.#startedWithinLeaseTtl(run)) continue;
-      // **Never terminate a run another process is working on (ADR-0079 §7).** `reconcile()` writes a
-      // terminal for every non-resumable interrupted run, and it runs from a process that may not own any of
-      // them. A run holding a LIVE lease is mid-execution somewhere else — leaving it interrupted is correct,
-      // because whoever owns it will settle it.
-      //
-      // An EXPIRED lease is taken over rather than ignored, and the takeover is what makes this safe: the
-      // acquire bumps the generation, so if the dead owner ever wakes, its every write is fenced. Reconciling
-      // under the old generation would leave a zombie able to append past the terminal written here.
-      const fence = await this.#claimForReconcile(run.runId, noteFailure);
-      if (fence === undefined) continue;
-      try {
-        // **Look at the outbox again, under the claim.** The read above may predate this run's owner putting
-        // its terminal there: the owner was still holding its lease, writing a terminal the store then refused.
-        // The owner puts before it releases its lease, so with the claim taken any such entry is visible now —
-        // and repairing past it would relabel a completed run failed and let the next drain drop its outputs.
-        const held = await this.#readOutbox();
-        if (held === undefined) {
-          incomplete = true;
-          continue;
-        }
-        if (held.some((event) => event.runId === run.runId)) continue;
-        const event = RunEventSchema.parse({
-          type: 'run:failed',
-          runId: run.runId,
-          timestamp: this.#host.clock.now(),
-          sequenceNumber: run.lastSequenceNumber + 1,
-          error: {
-            ...(await this.#reconciledFailure(run)),
-            retryable: false,
-            correlationId: this.#host.ids.newId(), // matches the #settle / node:failed live-failure paths
-          },
-          partialOutputs: {},
-        });
-        // **`reconcile()` is a SECOND durable write path** — it bypasses `#emitDurable` entirely, so every
-        // property established at that choke point has to be re-established here or it holds for one of two
-        // writers (ADR-0078 §3). It passes the guard with the belief it actually has: `listInterruptedRuns`
-        // read `lastSequenceNumber` from the durable rows, so a run another process has since advanced —
-        // or settled — makes this append fail closed instead of appending a second terminal past it.
-        await this.#host.store.persistEvent(event, {
-          expectedLastSequenceNumber: run.lastSequenceNumber,
-          fence,
-        });
-        reconciled.push(event);
-        // Reclaim the crashed run's media references at this terminal (1.AF/D11, ADR-0042 §4): a
-        // non-resumable run never ran its in-process #reclaimRunMedia (the process died), and reconcile()
-        // bypasses #emitDurable, so without this the run's `run`-kind refs survive forever and the partial
-        // media is never GC-eligible (refcount stuck > 0). Best-effort + idempotent like the in-process
-        // sweep — a retention failure must never abandon reconciliation (mirrors RunExecution's
-        // #bestEffortMediaRef; reclaimRun on a run with no rows is a harmless no-op).
-        await this.#bestEffortReclaim(run.runId);
-      } catch (error) {
-        if (!expectedReconcileRace(error)) noteFailure();
-        // A store fault reconciling one run must not abandon the rest: skip it (it stays interrupted
-        // and is retried on the next reconcile). Reconciliation is best-effort and idempotent.
-      } finally {
-        // Give the takeover claim back either way. The run is settled (nothing left to own) or the write
-        // failed (the next reconcile re-claims, bumping the generation again) — holding it would only block
-        // the retry for a TTL. The generation still only moves forward, so nothing is un-fenced by this.
-        await this.#releaseReconcileClaim(run.runId, fence);
-      }
+      const repaired = await this.#repairInterrupted(run, noteFailure);
+      if (repaired !== undefined) reconciled.push(repaired);
     }
     if (incomplete) onRecoveryIncomplete?.();
     return reconciled;
+  }
+
+  async #repairInterrupted(
+    run: InterruptedRun,
+    noteFailure: () => void,
+  ): Promise<RunEvent | undefined> {
+    // **Never terminate a run another process is working on (ADR-0079 §7).** `reconcile()` writes a
+    // terminal for every non-resumable interrupted run, and it runs from a process that may not own any of
+    // them. A run holding a LIVE lease is mid-execution somewhere else — leaving it interrupted is correct,
+    // because whoever owns it will settle it.
+    //
+    // An EXPIRED lease is taken over rather than ignored, and the takeover is what makes this safe: the
+    // acquire bumps the generation, so if the dead owner ever wakes, its every write is fenced. Reconciling
+    // under the old generation would leave a zombie able to append past the terminal written here.
+    const fence = await this.#claimForReconcile(run.runId, noteFailure);
+    if (fence === undefined) return undefined;
+    try {
+      // **Look at the outbox again, under the claim.** The read above may predate this run's owner putting
+      // its terminal there: the owner was still holding its lease, writing a terminal the store then refused.
+      // The owner puts before it releases its lease, so with the claim taken any such entry is visible now —
+      // and repairing past it would relabel a completed run failed and let the next drain drop its outputs.
+      const held = await this.#readOutbox();
+      if (held === undefined) {
+        noteFailure();
+        return undefined;
+      }
+      if (held.some((event) => event.runId === run.runId)) return undefined;
+      const event = RunEventSchema.parse({
+        type: 'run:failed',
+        runId: run.runId,
+        timestamp: this.#host.clock.now(),
+        sequenceNumber: run.lastSequenceNumber + 1,
+        error: {
+          ...(await this.#reconciledFailure(run)),
+          retryable: false,
+          correlationId: this.#host.ids.newId(), // matches the #settle / node:failed live-failure paths
+        },
+        partialOutputs: {},
+      });
+      // **`reconcile()` is a SECOND durable write path** — it bypasses `#emitDurable` entirely, so every
+      // property established at that choke point has to be re-established here or it holds for one of two
+      // writers (ADR-0078 §3). It passes the guard with the belief it actually has: `listInterruptedRuns`
+      // read `lastSequenceNumber` from the durable rows, so a run another process has since advanced —
+      // or settled — makes this append fail closed instead of appending a second terminal past it.
+      await this.#host.store.persistEvent(event, {
+        expectedLastSequenceNumber: run.lastSequenceNumber,
+        fence,
+      });
+      // Reclaim the crashed run's media references at this terminal (1.AF/D11, ADR-0042 §4): a
+      // non-resumable run never ran its in-process #reclaimRunMedia (the process died), and reconcile()
+      // bypasses #emitDurable, so without this the run's `run`-kind refs survive forever and the partial
+      // media is never GC-eligible (refcount stuck > 0). Best-effort + idempotent like the in-process
+      // sweep — a retention failure must never abandon reconciliation (mirrors RunExecution's
+      // #bestEffortMediaRef; reclaimRun on a run with no rows is a harmless no-op).
+      await this.#bestEffortReclaim(run.runId);
+      return event;
+    } catch (error) {
+      if (!expectedReconcileRace(error)) noteFailure();
+      // A store fault reconciling one run must not abandon the rest: skip it (it stays interrupted
+      // and is retried on the next reconcile). Reconciliation is best-effort and idempotent.
+      return undefined;
+    } finally {
+      // Give the takeover claim back either way. The run is settled (nothing left to own) or the write
+      // failed (the next reconcile re-claims, bumping the generation again) — holding it would only block
+      // the retry for a TTL. The generation still only moves forward, so nothing is un-fenced by this.
+      await this.#releaseReconcileClaim(run.runId, fence, noteFailure);
+    }
   }
 
   /**
@@ -7918,11 +7945,16 @@ export class WorkflowEngine {
   }
 
   /** Release the exact claim without replacing the primary outcome on cleanup faults. */
-  async #releaseReconcileClaim(runId: string, fence: RunFence): Promise<void> {
+  async #releaseReconcileClaim(
+    runId: string,
+    fence: RunFence,
+    noteFailure?: () => void,
+  ): Promise<void> {
     try {
       await this.#host.runLeases.release(runId, fence);
     } catch {
       // Preserve the primary refusal/no-op/reconcile result; this exact claim expires on its TTL.
+      noteFailure?.();
     }
   }
 
@@ -8025,9 +8057,9 @@ export class WorkflowEngine {
   }
 
   /**
-   * Write every held terminal it can, and say which runs still hold one: `written` are the terminals that landed,
-   * `holds(runId)` is true for a run whose held terminal stayed in the outbox this pass (its claim was declined or
-   * its write failed). An outbox that could not be read (`held` is `undefined`) holds every run, because nothing
+   * Write every held terminal it can. `written` are the terminals that landed. `handled(runId)` keeps
+   * repair off every entry, including a failed write or a declined claim. A failed outbox read
+   * (`held` is `undefined`) keeps repair off every run, because nothing
    * can then prove a run has no terminal waiting — {@link reconcile} repairs none of them rather than risk
    * relabelling a completed run. `held` must be read before `interrupted` is listed (see {@link reconcile}).
    */
@@ -8037,24 +8069,27 @@ export class WorkflowEngine {
     noteFailure?: () => void,
   ): Promise<{
     readonly written: readonly RunEvent[];
-    readonly holds: (runId: string) => boolean;
+    readonly handled: (runId: string) => boolean;
   }> {
-    if (held === undefined) return { written: [], holds: () => true };
+    if (held === undefined) return { written: [], handled: () => true };
     // `listInterruptedRuns` is the port's own answer to "does this run still lack a terminal" — a run that
     // has one is not in it. Using it rather than adding a read method keeps the drain inside the three
     // methods `RunStore` already declares, which is what lets a Phase-2 cloud store implement this at all.
     const stillOpen = new Map(interrupted.map((r) => [r.runId, r]));
     const written: RunEvent[] = [];
-    const stillHeld = new Set<string>();
+    const handled = new Set<string>();
     for (const event of held) {
       const runId = event.runId;
       if (runId === undefined) continue;
+      // The interrupted snapshot predates this drain. Never repair a run whose
+      // terminal was just written, even after its outbox entry was removed.
+      handled.add(runId);
       const open = stillOpen.get(runId);
       if (open === undefined) {
         // Either the terminal DID land and only its acknowledgement was lost, or the run has no durable
         // `run:started` at all. Both mean appending would make things worse — a second terminal in the first
         // case, a headless log in the second — so the entry is dropped, never replayed.
-        await this.#forgetOutbox(runId);
+        await this.#forgetOutbox(runId, noteFailure);
         continue;
       }
       // **A run another process is actively running must not receive a DEAD process's terminal.** The same
@@ -8063,16 +8098,13 @@ export class WorkflowEngine {
       // writing this would durably contradict the run it is finishing right now. Left in the outbox and
       // re-evaluated on the next start, when it will almost always be dropped as already-terminal.
       const fence = await this.#claimForReconcile(runId, noteFailure);
-      if (fence === undefined) {
-        stillHeld.add(runId);
-        continue;
-      }
+      if (fence === undefined) continue;
       try {
         await this.#host.store.persistEvent(event, {
           expectedLastSequenceNumber: open.lastSequenceNumber,
           fence,
         });
-        await this.#forgetOutbox(runId);
+        await this.#forgetOutbox(runId, noteFailure);
         // The D11 terminal sweep, exactly as `reconcile()`'s own repair arm does it (ADR-0042 §4). The
         // crashed process never ran its in-process reclaim — that is why the terminal is here — so without
         // this the run's media references survive forever and its partial media is never GC-eligible.
@@ -8082,20 +8114,20 @@ export class WorkflowEngine {
         if (!expectedReconcileRace(error)) noteFailure?.();
         // Still unwritable, or another process moved the log first. The entry stays for the next start; the
         // run keeps reporting `uncertain`, and `reconcile()` leaves it unrepaired.
-        stillHeld.add(runId);
       } finally {
-        await this.#releaseReconcileClaim(runId, fence);
+        await this.#releaseReconcileClaim(runId, fence, noteFailure);
       }
     }
-    return { written, holds: (runId) => stillHeld.has(runId) };
+    return { written, handled: (runId) => handled.has(runId) };
   }
 
   /** Drop an outbox entry, swallowing a failure — a stale entry costs one read next start, never a wrong terminal. */
-  async #forgetOutbox(runId: string): Promise<void> {
+  async #forgetOutbox(runId: string, noteFailure?: () => void): Promise<void> {
     try {
       await this.#host.terminalOutbox.remove(runId);
     } catch {
-      // Nothing to do; the next drain re-evaluates it against the log and drops it again.
+      // The next drain re-evaluates it against the log and drops it again.
+      noteFailure?.();
     }
   }
 

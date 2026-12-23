@@ -703,6 +703,30 @@ describe('measured compaction prefixes', () => {
   );
   const summary = markUntrusted('previous');
   const measure = (message: LlmMessage) => JSON.stringify(message).length;
+  it('bounds the first failed probe after a prefix of small messages', () => {
+    const huge = 'x'.repeat(65536);
+    const later: LlmMessage = { role: 'user', content: [{ type: 'text', text: huge }] };
+    const prefix = messages.slice(0, 64);
+    const sizes: number[] = [];
+    const chunk = prepareCompactionChunk(
+      [...prefix, ...Array.from({ length: 64 }, () => later)],
+      0,
+      summary,
+      (message) => {
+        const size = measure(message);
+        sizes.push(size);
+        return {
+          inputTokensEstimate: size,
+          request: { model: 'offline', messages: [message] },
+          attemptableEntries: [],
+        };
+      },
+      (prepared) => prepared.inputTokensEstimate < huge.length,
+    );
+    expect(chunk.end).toBe(prefix.length);
+    expect(Math.max(...sizes)).toBeLessThan(huge.length * 2);
+  });
+
   it.each([2, 3, 27, 28, 29, 32, 560, 1024, 1025])(
     'finds the exact fitting end at %i without preparing every prefix',
     (end) => {

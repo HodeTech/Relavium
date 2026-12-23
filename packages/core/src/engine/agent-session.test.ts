@@ -335,7 +335,7 @@ describe('git_commit requires a gate that chat cannot supply (#308)', () => {
           {
             type: 'tool_call_delta',
             id: 'commit-call',
-            argsJsonDelta: '{"message":"reviewed changes"}',
+            argsJsonDelta: '{"message":"reviewed changes","files":["src/a.ts"]}',
           },
           { type: 'tool_call_end', id: 'commit-call' },
           {

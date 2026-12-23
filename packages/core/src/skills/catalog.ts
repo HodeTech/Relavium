@@ -18,11 +18,8 @@ export interface SkillCatalog {
 }
 
 export function skillCatalogBudget(window: number | undefined, override: number): number {
-  if (
-    override !== 0 &&
-    OperatorSkillsSchema.shape.catalog_tokens.unwrap().safeParse(override).success
-  )
-    return override;
+  const preference = OperatorSkillsSchema.safeParse({ catalog_tokens: override });
+  if (preference.success && preference.data.catalog_tokens) return preference.data.catalog_tokens;
   if (window === undefined || !Number.isFinite(window)) return 500;
   return Math.min(3_000, Math.max(500, Math.floor(window / 100)));
 }

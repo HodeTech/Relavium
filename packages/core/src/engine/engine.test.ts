@@ -7394,6 +7394,66 @@ describe('WorkflowEngine — internal failures and handle-side controls', () => 
     expect(reconciled.map((e) => e.runId)).toEqual(['crash-b']);
   });
 
+  it.each([
+    'none',
+    'release repair',
+    'release drain',
+    'remove held',
+    'remove stale',
+    'multiple',
+  ] as const)('reports incomplete recovery only after all cleanup attempts (%s)', async (fault) => {
+    const store = new InMemoryRunStore();
+    for (const id of ['repair', 'held', 'live']) await seedStarted(store, id);
+    const base = createInMemoryHost({ store });
+    await base.runLeases.acquire('live', 'other', 60000);
+    const order: string[] = [];
+    const host: ExecutionHost = {
+      ...base,
+      runLeases: {
+        ...base.runLeases,
+        release: async (id, fence) => {
+          await base.runLeases.release(id, fence);
+          order.push('release ' + id);
+          if (
+            fault === 'multiple' ||
+            (fault === 'release drain' && id === 'held') ||
+            (fault === 'release repair' && id === 'repair')
+          )
+            throw new Error('private release');
+        },
+      },
+      terminalOutbox: {
+        ...base.terminalOutbox,
+        remove: async (id) => {
+          if (fault === 'multiple' || fault === 'remove ' + id) throw new Error('private remove');
+          await base.terminalOutbox.remove(id);
+        },
+      },
+    };
+    for (const runId of ['held', 'stale'])
+      await host.terminalOutbox.put({
+        type: 'run:completed',
+        runId,
+        timestamp: host.clock.now(),
+        sequenceNumber: 1,
+        outputs: { answer: 42 },
+        totalTokensUsed: { input: 0, output: 0 },
+        totalCostMicrocents: 0,
+        durationMs: 1,
+      });
+    const engine = new WorkflowEngine({ host, executor: new StubExecutor() });
+    const repaired = await engine.reconcile(() => {
+      order.push('notice');
+    });
+    expect(repaired.map((event) => event.runId)).toEqual(['held', 'repair']);
+    expect(order).toEqual([
+      'release held',
+      'release repair',
+      ...(fault === 'none' ? [] : ['notice']),
+    ]);
+    expect(store.eventsFor('live').map((e) => e.type)).toEqual(['run:started']);
+  });
+
   it('never relabels a run failed while its held terminal is still unwritten, and lands it on a later start (ADR-0078 §4)', async () => {
     // The crashed process held `run:completed` in the outbox because the store refused it (a full disk, say). If
     // the store still refuses the large terminal on the next start but takes the small repair, a reconcile that

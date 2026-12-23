@@ -112,7 +112,11 @@ const CASES: readonly ToolCase[] = [
 
 describe('built-in catalog', () => {
   it.each([
-    { id: 'git_commit', valid: { message: 'commit' }, empty: { message: '' } },
+    {
+      id: 'git_commit',
+      valid: { message: 'commit', files: ['a.ts'] },
+      empty: { message: '', files: ['a.ts'] },
+    },
     {
       id: 'git_commit',
       valid: { message: 'commit', files: ['a.ts'] },
@@ -722,13 +726,10 @@ describe('built-in git tool hardening', () => {
     );
   });
 
-  it('git_commit with no files still terminates options with `--` (TG-6)', async () => {
-    const spawn = vi.fn(() =>
-      Promise.resolve({ exitCode: 0, stdout: '', stderr: '', durationMs: 1 }),
-    );
+  it('git_commit requires an explicit, nonempty list of files before dispatch', () => {
     const target = tool('git_commit');
-    await target.dispatch(target.parseArgs({ message: 'm' }), { process: { spawn } }, ctx);
-    expect(spawn).toHaveBeenCalledWith('git', ['commit', '-m', 'm', '--'], {}, {}, undefined);
+    expect(() => target.parseArgs({ message: 'm' })).toThrow();
+    expect(() => target.parseArgs({ message: 'm', files: [] })).toThrow();
   });
 });
 

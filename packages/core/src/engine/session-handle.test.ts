@@ -5,6 +5,7 @@ import {
 } from '@relavium/shared';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
+import { BoundedEventStream } from './event-stream.js';
 import { RunLoopInvariantError } from './invariant-error.js';
 import { RunEventBus, type RunEventDraft, type SessionEventDraft } from './event-bus.js';
 import {
@@ -17,6 +18,21 @@ function bus(): RunEventBus {
   let tick = Date.parse('2026-06-13T00:00:00.000Z');
   return new RunEventBus({ now: () => new Date(tick++).toISOString() });
 }
+
+it('accepts a single buffered event in direct stream and session handle construction', () => {
+  expect(new BoundedEventStream(1).highWaterMark).toBe(1);
+  expect(createSessionHandle(bus(), 'sess-1', () => undefined, 1).highWaterMark).toBe(1);
+});
+
+it.each([0, -1, NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+  'rejects invalid capacity %s at direct stream and session handle construction',
+  (capacity) => {
+    expect(() => new BoundedEventStream(capacity)).toThrow(/positive safe integer/u);
+    expect(() => createSessionHandle(bus(), 'sess-1', () => undefined, capacity)).toThrow(
+      /positive safe integer/u,
+    );
+  },
+);
 
 const CTX = SessionContextSchema.parse({ workingDir: '/workspace/s', fsScopeTier: 'sandboxed' });
 

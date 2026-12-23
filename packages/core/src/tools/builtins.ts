@@ -991,7 +991,7 @@ const gitRevisionOrRange = z
   .string()
   .max(203)
   .refine(isGitRevisionOrRange, 'must name a revision or range');
-const gitPaths = z
+const literalGitFiles = z
   .array(
     utf8String(4096, 1).refine(
       (path) =>
@@ -1001,8 +1001,8 @@ const gitPaths = z
     ),
   )
   .min(1)
-  .max(32)
-  .optional();
+  .max(32);
+const gitPaths = literalGitFiles.optional();
 
 const gitInspectArgs = z
   .discriminatedUnion('op', [
@@ -1142,7 +1142,7 @@ const gitCommitTool = defineBuiltin({
     .object({
       message: utf8String(COMMIT_MESSAGE_MAX_BYTES, 1),
       // The separator stops options, but Git would still expand pathspec magic.
-      files: gitPaths.refine((files) => !files?.some((file) => file.startsWith('-')), {
+      files: literalGitFiles.refine((files) => !files.some((file) => file.startsWith('-')), {
         message: 'a path must not start with "-"',
       }),
     })
@@ -1158,7 +1158,7 @@ const gitCommitTool = defineBuiltin({
       },
       files: {
         type: 'array',
-        description: 'Optional literal file paths relative to the workspace.',
+        description: 'One to 32 literal file paths relative to the workspace.',
         minItems: 1,
         maxItems: 32,
         items: {
@@ -1170,7 +1170,7 @@ const gitCommitTool = defineBuiltin({
         },
       },
     },
-    required: ['message'],
+    required: ['message', 'files'],
     additionalProperties: false,
   },
   policy: { fsScoped: false, spawnsProcess: true, requiresGateApproval: true },
@@ -1181,7 +1181,7 @@ const gitCommitTool = defineBuiltin({
     // `--` terminates option parsing so every `files` entry is an operand (pathspec), never an option.
     requireProcess(host, 'git_commit').spawn(
       'git',
-      ['commit', '-m', args.message, '--', ...(args.files ?? [])],
+      ['commit', '-m', args.message, '--', ...args.files],
       {},
       {},
       ctx.signal,

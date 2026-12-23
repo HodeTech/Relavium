@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { RunEventSchema, type RunEvent } from '@relavium/shared';
 import { parseWorkflow } from '../parser.js';
 import { WorkflowEngine, type ResumeFromCheckpointInput } from './engine.js';
-import { createInMemoryHost } from './execution-host.js';
+import { createAbortController, createInMemoryHost } from './execution-host.js';
 import type { EventConsumption } from './event-stream.js';
 import type { RunHandle } from './run-handle.js';
 
@@ -71,6 +71,138 @@ it.each([0, -1, NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1])(
     ).toThrow(/positive safe integer/u);
   },
 );
+
+it('delivers abort exactly once without leaking listener failures to the caller', () => {
+  const controller = createAbortController();
+  const notified = vi.fn();
+  controller.signal.addEventListener('abort', () => {
+    throw new Error('private listener');
+  });
+  controller.signal.addEventListener('abort', notified);
+  controller.abort();
+  controller.abort();
+  expect(controller.signal.aborted).toBe(true);
+  expect(notified).toHaveBeenCalledOnce();
+});
+
+it('stops dispatch on heartbeat re-arm failure and joins the active executor', async () => {
+  const host = createInMemoryHost();
+  const started = deferred<void>();
+  const work = deferred<{ kind: 'completed'; output: string }>();
+  const aborted = vi.fn();
+  const beats = vi.spyOn(host.runLeases, 'heartbeat');
+  let first: (() => void) | undefined;
+  const handle = new WorkflowEngine({
+    host: {
+      ...host,
+      setTimer: (ms, fire, kind) => {
+        if (kind === 'liveness') {
+          if (first !== undefined) throw new Error('private timer');
+          first = fire;
+        }
+        return host.setTimer(ms, fire, kind);
+      },
+    },
+    executor: {
+      execute: (ctx) => {
+        ctx.signal.addEventListener('abort', aborted);
+        started.resolve();
+        return work.promise;
+      },
+    },
+  }).start({ workflow });
+  const events = drain(handle);
+  await started.promise;
+  try {
+    host.fireLiveness();
+    first?.(); // A queued duplicate delivery cannot enter a second beat.
+    await turns();
+    expect(beats).toHaveBeenCalledOnce();
+    expect(aborted).toHaveBeenCalledOnce();
+    expect(await host.runLeases.read(handle.runId)).toBeDefined();
+  } finally {
+    work.resolve({ kind: 'completed', output: 'late' });
+  }
+  expect((await events).at(-1)).toMatchObject({ type: 'run:failed', error: { code: 'internal' } });
+  expect(JSON.stringify(await events)).not.toContain('private timer');
+  expect((await handle.depart()).kind).toBe('closed');
+  expect(await host.runLeases.read(handle.runId)).toBeUndefined();
+  expect(host.armedCount()).toBe(0);
+});
+
+it.each(['liveness', 'work'] as const)(
+  'detaches a paused run even when %s disarm fails and fires late',
+  async (fault) => {
+    const host = createInMemoryHost();
+    const late: (() => void)[] = [];
+    const paused = deferred<void>();
+    const handle = new WorkflowEngine({
+      host: {
+        ...host,
+        setTimer: (ms, fire, kind) => {
+          const off = host.setTimer(ms, fire, kind);
+          return () => {
+            off();
+            if (kind === fault) {
+              late.push(fire);
+              throw new Error('private timer');
+            }
+          };
+        },
+      },
+      executor: {
+        execute: () =>
+          Promise.resolve({ kind: 'paused', gate: { gateType: 'approval', message: 'approve?' } }),
+      },
+    }).start({ workflow: { ...workflow, workflow: { ...workflow.workflow, timeout_ms: 50000 } } });
+    handle.subscribe((event) => {
+      if (event.type === 'run:paused') paused.resolve();
+    });
+    const events = drain(handle);
+    await paused.promise;
+    await turns();
+    expect((await handle.depart()).kind).toBe('detached');
+    expect(late.length).toBeGreaterThan(0);
+    for (const fire of late) fire();
+    await turns();
+    expect((await events).at(-1)?.type).toBe('run:paused');
+    expect(await host.runLeases.read(handle.runId)).toBeUndefined();
+    expect(host.armedCount()).toBe(0);
+  },
+);
+
+it('closes once without publishing an unmeasurable start event', async () => {
+  const host = createInMemoryHost();
+  const encode = JSON.stringify;
+  const encoder = vi
+    .spyOn(JSON, 'stringify')
+    .mockImplementation((value: unknown, replacer, space) => {
+      if (
+        typeof value === 'object' &&
+        value !== null &&
+        'type' in value &&
+        value.type === 'run:started'
+      ) {
+        throw new TypeError('private encoding fault');
+      }
+      return encode(value, replacer, space);
+    });
+  try {
+    const handle = new WorkflowEngine({
+      host,
+      executor: { execute: () => Promise.resolve({ kind: 'completed', output: 'ok' }) },
+    }).start({ workflow });
+    const events = await drain(handle);
+    expect(events).toHaveLength(1);
+    const [failure] = events;
+    expect(failure?.type).toBe('run:failed');
+    if (failure?.type === 'run:failed') expect(failure.error.message).toContain('not serialisable');
+    expect((await handle.depart()).kind).toBe('closed');
+    expect(await host.runLeases.read(handle.runId)).toBeUndefined();
+  } finally {
+    encoder.mockRestore();
+  }
+});
 
 it('expires grace when the timer cannot arm, retaining the raw executor until it joins', async () => {
   const host = createInMemoryHost();
