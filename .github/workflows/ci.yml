@@ -741,7 +741,7 @@ jobs:
         run: pnpm --filter @relavium/db test
       - name: Provider custody and MCP authority on Windows
         if: ${{ !cancelled() && steps.windows-build.outcome == 'success' }}
-        run: pnpm --filter relavium exec vitest run --no-file-parallelism --maxWorkers=1 src/providers/provider-platform.test.ts src/mcp/consent-prompt.test.ts src/popups/mcp-registration-editor.test.ts src/chat/rename.test.ts
+        run: pnpm --filter relavium exec vitest run --no-file-parallelism --maxWorkers=1 src/providers/provider-platform.test.ts src/mcp/consent-prompt.test.ts src/popups/mcp-registration-editor.test.ts src/chat/rename.test.ts src/db/upgrade-0-1-1.e2e.test.ts
       - name: Import paths, workflow references and Windows process support
         if: ${{ !cancelled() && steps.windows-build.outcome == 'success' }}
         run: >-
@@ -859,6 +859,7 @@ jobs:
           pnpm --filter relavium exec vitest run
           src/engine/tool-host/fs-macos-metadata.test.ts
           src/config/recovery-macos.test.ts
+          src/db/upgrade-0-1-1.e2e.test.ts
           src/engine/tool-host/fs-structural.test.ts
           src/engine/tool-host/confinement/provider.test.ts
           src/engine/tool-host/confinement/provider-node-setup.test.ts
