@@ -274,3 +274,29 @@ The initial 40 commits remain intact. The `U10` reference in `e7ee447cc`
 groups R11 tool references and the MCP result limits in R42, R44 and R67.
 The earlier long commit bodies remain in published history. New messages
 use the [commit style](../../../standards/commit-style.md).
+
+### Two review rounds on the follow-up
+
+Three reviewers examined the initial changes through `b5b53bc26`. Three
+fresh reviewers checked the corrections through `f0527652f`. The following
+checks address findings reproduced in those rounds.
+
+- [Parked run tests](../../../../packages/core/src/engine/run-lease.test.ts)
+  verify that failed timer setup after reacquisition still retires the
+  lease. The [file-backed outbox](../../../../apps/cli/src/engine/terminal-outbox.test.ts)
+  now reports failed removal and retries without duplicating a terminal.
+- [Gemini](../../../../packages/llm/src/conformance/gemini-usage-ownership.test.ts),
+  [OpenAI](../../../../packages/llm/src/conformance/openai-stream-usage-ownership.test.ts)
+  and [profiled chat](../../../../packages/llm/src/adapters/profiled-chat.test.ts)
+  cover late media on rejected frames. A malformed quantity can establish
+  that media was involved. Pricing still needs a valid quantity.
+- The [80×24 render test](../../../../apps/cli/src/render/tui/home-app-root-height.test.tsx)
+  checks the combined chat and card. The [registration tests](../../../../apps/cli/src/commands/mcp-registration.test.ts)
+  check corrections for inherited settings and credential-bearing URLs.
+- [Record ownership](../../../../packages/shared/src/owned-record.ts) adds
+  plain data checks and a shallow copy at domain boundaries. The catalog
+  export matches the existing publisher pins without changing the pins.
+- Native evidence runners require their own checkout. The namespace
+  argument witness supplies its own executable fixture. New documentation
+  collections require an index and the ADR checker accepts every lifecycle
+  state in the documentation standard.
