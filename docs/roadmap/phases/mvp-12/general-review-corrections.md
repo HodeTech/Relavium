@@ -157,3 +157,79 @@ The standalone tutorial now distinguishes the development CLI from
 turn logic from recovery. Verify static agent bookmarks with scripts off
 and Turkish fallback when example data is unavailable. All six languages
 still expose the selected provider and model.
+
+### Second integration review
+
+Three new reviewers checked correctness, qualification and the operator
+experience through `6cbd140a7`. A repeated reviewer promotion could still
+rewrite a formatted list. Compare formatted bytes and check the source
+again after formatting. The [regression tests](../../../../tools/reviewer-eval/eval.test.mjs)
+exercise repeated and successive promotions. Use the same Git lookup in
+the CI tests and keep the stand-in installation outside the checkout.
+Check new Vitest packages for empty nightly slices in the
+[scheduling suite](../../../../tools/ci/workspace-scheduling.test.mjs).
+
+The [CI tutorial](../../../tutorials/cli/run-a-workflow-in-ci.md) now uses
+a local workflow. The compiled CLI returned the expected greeting and
+count. A wrong count failed the pipeline. An invalid number returned
+exit 2 from the CLI and left standard output empty. The guide also
+describes how to retain access to a parked run. Without workflow data,
+the website keeps the example controls disabled and offers a localized
+terminal link. The [browser check](../../../../tools/website/smoke.mjs)
+covers both states.
+
+## Decisions on remaining review questions
+
+- [ADR-0252](../../../decisions/0252-allow-isolated-managed-development.md)
+  keeps ownership under ADR-0251 proposed. [ADR-0240](../../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md)
+  retains the existing ADR-0228 admission rules. Keep dated planning
+  decisions as snapshots and use the roadmap for current status.
+- Reject extra fields in stored agent sessions as in session messages.
+  Use [chat](../../../glossary.md) in the interface and agent session for
+  the engine concept. In the [first run](../../../usermanuals/en/getting-started/first-run.md),
+  Ctrl+N cancels confirmation. Esc returns from results.
+- An explicit zero rate makes a cache read free. When the rate is missing,
+  use the full input rate. See the [pricing tests](../../../../packages/llm/src/pricing.test.ts).
+  Keep the [diagnostic backstop](../../../reference/shared-core/diagnostic-secret-backstop.md)
+  limited to documented shapes. Keep arbitrary content out of diagnostics.
+- [Auto](../../../standards/security-review.md) still requires the
+  current interactive authority checks. Desktop key custody, database
+  encryption and egress require separate review when that host exists.
+  No desktop implementation was certified here.
+- Keep the five-second readiness limit. Nine local barriers took 470 to
+  649 ms. The [earlier Linux record](../phase-2.5.5-hardening-and-remediation.md)
+  also measures expiry and child retirement. A [session host](../../../../apps/cli/src/chat/session-hosts.ts)
+  without positive retirement keeps the database open, including on
+  unexpected close rejection.
+
+## Local verification
+
+The workspace run covered the runtime changes on macOS arm64 with
+Node 22.23.1. The final integration corrections through `5fbedb4b0`
+received targeted tooling, site and document checks.
+
+| Check | Observed result |
+| --- | --- |
+| Turbo lint and typecheck, build | 20 of 20 tasks, 7 of 7 tasks |
+| Turbo test, serialized workspaces, up to ten workers | 14 tasks without cache hits, 53,315 tests passed and 105 skipped |
+| Enforced coverage | 14,505 tests passed, 13 skipped. Combined lines 94.73%, branches 91.52% |
+| CLI Web coverage | 983 passed, 1 skipped. Lines 92.27%, branches 85.72% |
+| Node compatibility selection | 2,974 tests passed on the local Node version |
+| Acceptance tools and reviewer evaluation | 1,262 passed and 26 passed respectively |
+| Undo | 45 cases passed including the five opt-in measurements |
+| Site | 15 receiver and 6 packaging tests passed. Chromium checked six languages and 18 templates. Both manuals matched their sources |
+| Mutation controls | Six wire controls passed. The usage control `native-whole-zero` passed 62 baseline cases, detected 15 expected failures and restored 62 passes |
+
+The frozen offline lockfile check, formatting, tools lint and typecheck,
+import and bundle checks, database synchronization, catalog contract,
+CLI bootstrap and smoke, budget replay, media packaging and overflow
+capture passed. All 116 filesystem, 141 secret and 23 usage mutation
+anchors matched once. This checks source alignment only. Full mutation
+execution and the hosted OS and Node version matrix remain CI evidence.
+
+Both `smoke:cli-package` and `check:map-controls` stopped at `INCOMPLETE`.
+The local manifest contained only the current Apple Silicon component.
+The [package check](../../../../tools/native-fs/assets.mjs) requires the
+complete release inventory from the same sources. The [local gate](../../../../tools/ci/local-gate.mjs)
+assigns those two checks to CI. No hosted checks, publication or deployment
+are claimed for these commits.
