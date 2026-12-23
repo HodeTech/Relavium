@@ -2,6 +2,8 @@ import { requestEvidenceFields } from './request-evidence.js';
 import { discoveryFetch } from './inventory-page.js';
 import {
   openAiUsage,
+  chatUsageObservation,
+  type NativeUsageObservation,
   NativeStreamUsage,
   usageApplicability,
   nativeFieldPresent,
@@ -1313,13 +1315,35 @@ function closeReasoning(state: OpenAiStreamState, out: StreamChunk[]): void {
   }
 }
 
-/** Fold one chat-completion chunk into the chunks to emit, mutating the streamed fold state. */
-function foldChatChunk(chunk: OpenAI.ChatCompletionChunk, state: OpenAiStreamState): StreamChunk[] {
-  const out: StreamChunk[] = [];
-  const choice = chunk.choices[0];
-  if (choice === undefined) {
-    return out;
+type StreamChoice = OpenAI.ChatCompletionChunk['choices'][number];
+
+/** The stream projects one choice. Only its own finish may confirm usage. */
+function selectedChoice(choices: OpenAI.ChatCompletionChunk['choices'], provider: ProviderId) {
+  if (Array.isArray(choices)) {
+    if (choices.length === 0) return undefined;
+    const choice = choices[0];
+    if (choices.length === 1 && choice?.index === 0) {
+      const finish = choice.finish_reason;
+      if (finish == null || (typeof finish === 'string' && finish.trim().length > 0))
+        return { choice, finish };
+    }
   }
+  throw new LlmProviderError(
+    makeLlmError({
+      provider,
+      kind: 'protocol',
+      message: 'The provider sent an invalid choice selection.',
+    }),
+  );
+}
+
+/** Fold only the choice and finish that were validated together. */
+function foldChatChunk(
+  choice: StreamChoice,
+  finish: StreamChoice['finish_reason'],
+  state: OpenAiStreamState,
+): StreamChunk[] {
+  const out: StreamChunk[] = [];
   // A streamed refusal (delta.refusal) is a safety decline, not an answer — record it so the terminal
   // stop normalizes to content_filter rather than masking the refusal as a successful stop.
   const refusal = choice.delta.refusal;
@@ -1345,10 +1369,10 @@ function foldChatChunk(chunk: OpenAI.ChatCompletionChunk, state: OpenAiStreamSta
     closeReasoning(state, out);
     out.push(...foldToolCallDelta(toolCall, state.toolIdByIndex));
   }
-  if (choice.finish_reason != null) {
+  if (finish != null) {
     closeReasoning(state, out);
     state.sawTerminal = true;
-    state.stopReason = state.refused ? 'content_filter' : mapStopReason(choice.finish_reason);
+    state.stopReason = state.refused ? 'content_filter' : mapStopReason(finish);
     // OpenAI has no per-tool end event — every tracked tool finalizes at finish_reason.
     for (const id of state.toolIdByIndex.values()) {
       out.push({ type: 'tool_call_end', id });
@@ -1420,6 +1444,7 @@ async function* streamChunks(
       // Own counters before content/choice access can fail. Native audio presence remains an
       // applicable billing axis even when a later cumulative frame omits or repairs its value.
       const nativeUsage = chunk.usage;
+      let ownedUsage: NativeUsageObservation | undefined;
       if (nativeUsage) {
         applicable = {
           ...applicable,
@@ -1431,20 +1456,23 @@ async function* streamChunks(
             nativeFieldPresent(nativeUsage.completion_tokens_details, 'audio_tokens'),
         };
         usage.requireMedia(applicable);
-        const ownedUsage = mapUsage(nativeUsage, provider === 'deepseek', applicable);
+        ownedUsage = chatUsageObservation(nativeUsage, provider === 'deepseek', applicable);
         usage.observe(ownedUsage, state.sawTerminal);
-        // Own the quantities before malformed choices can interrupt confirmation.
-        if (!state.sawTerminal && chunk.choices.some((choice) => choice.finish_reason != null))
-          usage.observe(ownedUsage, true);
       }
-      if (chunk.choices.some((choice) => nativeFieldPresent(choice.delta, 'audio'))) {
+      // Own quantities before malformed choices can interrupt confirmation.
+      const selected = selectedChoice(chunk.choices, provider);
+      if (selected === undefined) continue;
+      const { choice, finish } = selected;
+      if (ownedUsage !== undefined && !state.sawTerminal && finish != null)
+        usage.observe(ownedUsage, true);
+      if (nativeFieldPresent(choice.delta, 'audio')) {
         applicable = { ...applicable, outputAudio: true };
         usage.requireMedia(applicable);
       }
       // A usage or media footer still supplies billing evidence. Never emit its
       // contents or let a second finish change whether a tool would execute.
       if (state.sawTerminal) {
-        if (chunk.choices.some((choice) => choice.finish_reason != null || choice.delta.refusal))
+        if (finish != null || choice.delta.refusal)
           throw new LlmProviderError(
             makeLlmError({
               provider,
@@ -1454,7 +1482,7 @@ async function* streamChunks(
           );
         continue;
       }
-      for (const out of foldChatChunk(chunk, state)) {
+      for (const out of foldChatChunk(choice, finish, state)) {
         yield out;
       }
     }

@@ -1515,7 +1515,9 @@ in a separate footer. A consistent footer can complete missing usage. When
 two terminal observations disagree on a known counter, preserve the first
 known quantities as partial evidence with `contradictory_fields`. Withhold
 the price. This rule does not compare provisional cumulative counters to
-the final receipt.
+the final receipt. Compare validated gross input and totals even when
+the footer lacks a full breakdown. Only a single selected candidate can
+establish the finish, so another candidate cannot finalize its usage.
 
 Gemini recognizes a current-frame
 prompt block as terminal authority before interpreting that frame's usage, just as it recognizes

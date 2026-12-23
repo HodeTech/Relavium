@@ -170,6 +170,78 @@ describe('Gemini owns native quantities before transport getters resume', () => 
     expect(call.records[0]?.usage).toMatchObject({ reason: 'contradictory_fields' });
   });
 
+  for (const aggregate of [
+    { totalTokenCount: 500 },
+    { promptTokenCount: 1 },
+    { candidatesTokenCount: 1 },
+  ]) {
+    it.each([false, true])(
+      `stream: rejects a conflicting aggregate ${JSON.stringify(aggregate)}, reversed %s`,
+      async (reverse) => {
+        const complete = quantities(11);
+        const call = await invoke('stream', [
+          { candidates: [finalCandidate], usageMetadata: reverse ? aggregate : complete },
+          { usageMetadata: reverse ? complete : aggregate },
+        ]);
+        expectFailure(call, 'stream');
+        expect(call.record).not.toHaveBeenCalled();
+        expect(call.records[0]?.usage).toMatchObject({ reason: 'contradictory_fields' });
+        if (!reverse) expectPartial(call, 11);
+      },
+    );
+  }
+
+  it('captures a total-only terminal before candidate access can change the native counter', async () => {
+    const usageMetadata = { totalTokenCount: 500 };
+    const call = await invoke('stream', [
+      {
+        usageMetadata,
+        get candidates() {
+          usageMetadata.totalTokenCount = 15;
+          return [finalCandidate];
+        },
+      },
+      { usageMetadata: quantities(11) },
+    ]);
+    expectFailure(call, 'stream');
+    expect(call.records[0]?.usage).toEqual({ kind: 'missing', reason: 'contradictory_fields' });
+    expect(call.record).not.toHaveBeenCalled();
+  });
+
+  it('a matching total-only footer does not erase or reprice usage', async () => {
+    const call = await invoke('stream', [
+      { candidates: [finalCandidate], usageMetadata: quantities(11) },
+      { usageMetadata: { totalTokenCount: 15 } },
+    ]);
+    expectSuccess(call, 'stream');
+    expectComplete(call, 11);
+  });
+
+  it('a contradictory native total is ineligible for pricing', async () => {
+    const call = await invoke('stream', [
+      { candidates: [finalCandidate], usageMetadata: { ...quantities(11), totalTokenCount: 100 } },
+    ]);
+    expectPartial(call, 11);
+    expect(call.records[0]?.usage).toMatchObject({ reason: 'contradictory_fields' });
+  });
+
+  for (const candidates of [
+    [{ ...finalCandidate, index: 1 }],
+    [
+      { ...finalCandidate, index: 0 },
+      { ...finalCandidate, index: 1 },
+    ],
+    [{ ...finalCandidate, finishReason: '' }],
+    [{ ...finalCandidate, finishReason: 'FINISH_REASON_UNSPECIFIED' }],
+  ]) {
+    it(`cannot confirm usage on an unselected or malformed candidate ${JSON.stringify(candidates)}`, async () => {
+      const call = await invoke('stream', [{ candidates, usageMetadata: quantities(11) }]);
+      expectFailure(call, 'stream');
+      expectPartial(call, 11);
+      expect(call.records[0]?.usage).toMatchObject({ reason: 'interrupted' });
+    });
+  }
+
   for (const input of [0, 11]) {
     for (const mode of ['generate', 'stream'] as const) {
       it(`${mode}/${input}: reads native usage once`, async () => {

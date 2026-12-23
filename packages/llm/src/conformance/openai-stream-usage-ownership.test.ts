@@ -228,6 +228,68 @@ describe('OpenAI-compatible stream usage ownership through installed SDK HTTP', 
       );
     });
 
+    for (const changed of [
+      { prompt_tokens: 1, completion_tokens: 4, total_tokens: 5 },
+      { prompt_tokens: 1 },
+      { total_tokens: 500 },
+    ]) {
+      it.each([false, true])(
+        `${provider}: contradictory aggregate ${JSON.stringify(changed)}, reversed %s`,
+        async (reverse) => {
+          const complete = nativeUsage(provider);
+          const result = await run(provider, 'aggregate-conflict', [
+            frame(reverse ? changed : complete, true),
+            { choices: [], usage: reverse ? complete : changed },
+          ]);
+          expect(result.attempt.usage).toMatchObject({ reason: 'contradictory_fields' });
+          expect(result.attempt.outcome).toBe('failed');
+          expect(result.record).not.toHaveBeenCalled();
+          if (!reverse)
+            expectOutcome(result, { kind: 'partial', known, reason: 'contradictory_fields' }, true);
+        },
+      );
+    }
+
+    it(`${provider}: agreeing totals can precede a complete receipt`, async () => {
+      expectOutcome(
+        await run(provider, 'agreeing-aggregates', [
+          frame({ total_tokens: 15 }, true),
+          { choices: [], usage: { prompt_tokens: 11, completion_tokens: 4 } },
+          { choices: [], usage: nativeUsage(provider) },
+        ]),
+        { kind: 'complete', usage: known },
+      );
+    });
+
+    it(`${provider}: inconsistent native total cannot be priced`, async () => {
+      expectOutcome(
+        await run(provider, 'inconsistent-aggregate', [
+          frame({ ...nativeUsage(provider), total_tokens: 999 }, true),
+        ]),
+        { kind: 'partial', known, reason: 'contradictory_fields' },
+      );
+    });
+
+    for (const choices of [
+      [
+        { index: 0, delta: { content: 'working' }, finish_reason: null },
+        { index: 1, delta: {}, finish_reason: 'stop' },
+      ],
+      [{ index: 1, delta: {}, finish_reason: 'stop' }],
+      [{ index: 0, delta: {}, finish_reason: false }],
+      [{ index: 0, delta: {}, finish_reason: '' }],
+    ]) {
+      it(`${provider}: unselected or malformed choice cannot confirm usage ${JSON.stringify(choices)}`, async () => {
+        expectOutcome(
+          await run(provider, 'unselected-finish', [
+            { ...frame(nativeUsage(provider), false), choices },
+          ]),
+          { kind: 'partial', known, reason: 'interrupted' },
+          true,
+        );
+      });
+    }
+
     it(`${provider}: truncation retains exact nonfinal quantities without pricing them`, async () => {
       expectOutcome(
         await run(provider, 'truncated-nonfinal', [frame(nativeUsage(provider), false)]),

@@ -1,6 +1,8 @@
 import { requestEvidenceFields } from './request-evidence.js';
 import {
   geminiUsage,
+  geminiUsageObservation,
+  type NativeUsageObservation,
   nativeFieldPresent,
   requireMediaUsage,
   NativeStreamUsage,
@@ -176,10 +178,11 @@ interface GeminiPart {
 
 /** The subset of a `GenerateContentResponse` the fold reads (the real SDK type satisfies this). */
 export interface GeminiResponse {
-  candidates?: Array<{ content?: { parts?: GeminiPart[] }; finishReason?: string }>;
+  candidates?: Array<{ index?: number; content?: { parts?: GeminiPart[] }; finishReason?: string }>;
   // Present (with a blockReason) when the prompt itself is blocked and no candidate is produced.
   promptFeedback?: { blockReason?: string };
   usageMetadata?: {
+    totalTokenCount?: number;
     promptTokenCount?: number;
     candidatesTokenCount?: number;
     cachedContentTokenCount?: number;
@@ -1064,11 +1067,37 @@ function hasInlineMedia(candidates: GeminiResponse['candidates']): boolean {
 /** A prompt block may arrive with the finish or later. Confirm that frame's counters exactly once. */
 function confirmGeminiTerminal(
   state: GeminiStreamState,
-  ownedUsage: UsageEvidence | undefined,
+  ownedUsage: NativeUsageObservation | undefined,
 ): void {
   if (state.sawTerminal) return;
   if (ownedUsage !== undefined) state.usage.observe(ownedUsage, true);
   state.sawTerminal = true;
+}
+
+function invalidCandidate(): never {
+  throw new LlmProviderError(
+    makeLlmError({
+      provider: PROVIDER,
+      kind: 'protocol',
+      message: 'The provider sent an invalid candidate selection.',
+    }),
+  );
+}
+
+/** A sole Gemini candidate can omit the zero index. Empty frames can still carry usage or a block. */
+function selectedCandidate(candidates: GeminiResponse['candidates']) {
+  if (candidates === undefined) return undefined;
+  if (!Array.isArray(candidates) || candidates.length > 1) invalidCandidate();
+  if (candidates.length === 0) return undefined;
+  const candidate = candidates[0];
+  if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate))
+    invalidCandidate();
+  const index = candidate.index;
+  if (index !== undefined && index !== 0) invalidCandidate();
+  const finish = candidate.finishReason;
+  if (finish !== undefined && (typeof finish !== 'string' || finish.trim().length === 0))
+    invalidCandidate();
+  return { candidate, finishReason: finish === 'FINISH_REASON_UNSPECIFIED' ? undefined : finish };
 }
 
 /** Fold one streamed Gemini response into chunks, updating the terminal/usage tracking on `state`. */
@@ -1078,12 +1107,15 @@ function foldGeminiResponse(response: GeminiResponse, state: GeminiStreamState):
   // metadata is captured, even a complete set of counters is only a nonfinal observation.
   const nativeUsage = response.usageMetadata;
   const ownedUsage =
-    nativeUsage === undefined ? undefined : mapUsage(nativeUsage, state.applicability);
+    nativeUsage === undefined
+      ? undefined
+      : geminiUsageObservation(nativeUsage, state.applicability);
   if (ownedUsage !== undefined) state.usage.observe(ownedUsage, state.sawTerminal);
   const candidates = response.candidates;
-  const candidate = candidates?.[0];
+  const selected = selectedCandidate(candidates);
+  const candidate = selected?.candidate;
   const alreadyFinished = state.sawTerminal;
-  const finishReason = candidate?.finishReason;
+  const finishReason = selected?.finishReason;
   if (alreadyFinished && finishReason !== undefined)
     throw new LlmProviderError(
       makeLlmError({

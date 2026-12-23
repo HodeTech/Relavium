@@ -120,7 +120,14 @@ export function contradictoryTerminalUsage(evidence: UsageEvidence): UsageEviden
 type TerminalUsageReport = KnownUsageQuantities & {
   readonly grossInput?: number;
   readonly totalTokens?: number;
+  readonly candidateTokens?: number;
+  readonly toolPromptTokens?: number;
 };
+
+export interface NativeUsageObservation {
+  readonly evidence: UsageEvidence;
+  readonly report: TerminalUsageReport | undefined;
+}
 
 function verifyOpenAiTotal(
   observation: Observation,
@@ -230,6 +237,8 @@ export function terminalUsageConflicts(
     'reasoningTokens',
     'grossInput',
     'totalTokens',
+    'candidateTokens',
+    'toolPromptTokens',
   ] as const) {
     if (before[meter] !== undefined && after[meter] !== undefined && before[meter] !== after[meter])
       return true;
@@ -296,6 +305,7 @@ export class NativeStreamUsage {
   readonly #provider: ProviderId;
   #evidence = missingUsage();
   #confirmed: UsageEvidence | undefined;
+  #report: TerminalUsageReport | undefined;
 
   constructor(provider: ProviderId) {
     this.#provider = provider;
@@ -305,16 +315,14 @@ export class NativeStreamUsage {
     return this.#evidence;
   }
 
-  observe(current: UsageEvidence, final: boolean): void {
+  observe({ evidence: current, report }: NativeUsageObservation, final: boolean): void {
     if (!final) {
       this.#evidence = retainUsageObservation(this.#evidence, interruptedUsage(current, false));
       return;
     }
     const previous = this.#confirmed;
-    if (
-      previous !== undefined &&
-      terminalUsageConflicts(confirmedQuantities(previous), confirmedQuantities(current))
-    ) {
+    const quantities = report ?? confirmedQuantities(current);
+    if (previous !== undefined && terminalUsageConflicts(this.#report, quantities)) {
       this.#evidence = contradictoryTerminalUsage(previous);
       throw new LlmProviderError(
         makeLlmError({
@@ -324,6 +332,9 @@ export class NativeStreamUsage {
         }),
       );
     }
+    // Keep aggregate-only fields even when the corresponding disjoint split
+    // is incomplete. They can rule out a later receipt, never establish a price.
+    if (quantities !== undefined) this.#report = { ...this.#report, ...quantities };
     // A footer can complete missing information but cannot downgrade an agreeing receipt.
     if (
       previous?.kind === 'complete' ||
@@ -391,6 +402,17 @@ export function usageApplicability(req: LlmRequest, thinking = false): UsageAppl
       req.outputModalities?.some((modality) => modality === 'image' || modality === 'video') ===
       true,
   };
+}
+
+/** Capture native aggregate counters before choices can change the native object.
+ * Both projections use data descriptors and never invoke native accessors. */
+export function chatUsageObservation(
+  raw: unknown,
+  deepseek: boolean,
+  applicable: UsageApplicability,
+): NativeUsageObservation {
+  const evidence = openAiUsage(raw, deepseek, applicable, true);
+  return { evidence, report: terminalOpenAiUsage(evidence, raw, 'chat') };
 }
 
 export function openAiUsage(
@@ -590,7 +612,15 @@ export function geminiUsage(
   applicable: UsageApplicability = {},
   authoritative = true,
 ): UsageEvidence {
-  if (raw === undefined || raw === null) return missingUsage();
+  return geminiUsageObservation(raw, applicable, authoritative).evidence;
+}
+
+export function geminiUsageObservation(
+  raw: unknown,
+  applicable: UsageApplicability,
+  authoritative = true,
+): NativeUsageObservation {
+  if (raw === undefined || raw === null) return { evidence: missingUsage(), report: undefined };
   const o = new Observation();
   const gross = o.count(field(raw, 'promptTokenCount'));
   const cached = o.count(field(raw, 'cachedContentTokenCount'));
@@ -612,8 +642,55 @@ export function geminiUsage(
     const output = o.sum(candidates, thoughts ?? 0);
     if (output !== undefined) o.known.outputTokens = output;
   }
-  return o.finish(
+  return geminiReceipt(o, applicable, authoritative, {
+    total: o.count(field(raw, 'totalTokenCount')),
+    gross,
+    cached,
+    tool,
+    candidates,
+    thoughts,
+  });
+}
+
+function geminiReceipt(
+  observation: Observation,
+  applicable: UsageApplicability,
+  authoritative: boolean,
+  counters: {
+    readonly total: number | undefined;
+    readonly gross: number | undefined;
+    readonly cached: number | undefined;
+    readonly tool: number | undefined;
+    readonly candidates: number | undefined;
+    readonly thoughts: number | undefined;
+  },
+): NativeUsageObservation {
+  const { total, gross, cached, tool, candidates, thoughts } = counters;
+  // The cache is included in the native prompt count. Tool prompts and
+  // thinking are separate additive terms, unlike the OpenAI subset counters.
+  const sum = observation.count(
+    (gross ?? cached ?? 0) + (tool ?? 0) + (candidates ?? 0) + (thoughts ?? 0),
+  );
+  const exact =
+    gross !== undefined &&
+    (tool !== undefined || !applicable.toolPrompt) &&
+    observation.known.outputTokens !== undefined;
+  if (total !== undefined && sum !== undefined && (sum > total || (exact && sum !== total)))
+    observation.contradiction();
+  const evidence = observation.finish(
     !applicable.inputAudio && !applicable.outputAudio && !applicable.unreportedMedia,
     authoritative,
   );
+  if (observation.reason !== undefined) return { evidence, report: undefined };
+  const totalTokens = total ?? (exact ? sum : undefined);
+  return {
+    evidence,
+    report: {
+      ...confirmedQuantities(evidence),
+      ...(gross === undefined ? {} : { grossInput: gross }),
+      ...(totalTokens === undefined ? {} : { totalTokens }),
+      ...(candidates === undefined ? {} : { candidateTokens: candidates }),
+      ...(tool === undefined ? {} : { toolPromptTokens: tool }),
+    },
+  };
 }
