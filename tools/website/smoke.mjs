@@ -165,6 +165,32 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
     String(slotsFor('{7}{10}{8}{3}{0}{1}{6}{9}{2}{4}{5}')) === '0,1,2,3,4,5,6,7,8,9,10',
     'translation slot ordering',
   );
+  function checkInstallation(code) {
+    for (const area of ['.hero', '.quickstart']) {
+      const link = find(area + ' [data-i18n="beforeUpgrade"]');
+      const upgrade = new URL(link.href);
+      check(
+        link.getClientRects().length > 0 &&
+          link.textContent.includes('0.1.x') &&
+          upgrade.pathname === '/docs' &&
+          upgrade.hash === '#installation' &&
+          upgrade.searchParams.get('lang') === code,
+        code + ' upgrade guidance missing in ' + area,
+      );
+    }
+    const firstRun = find('[data-i18n="startHome"]').textContent;
+    check(
+      ['relavium --version', '0.1.1', '0.2.0', 'Try a sample workflow'].every((part) =>
+        firstRun.includes(part),
+      ),
+      code + ' first run does not distinguish the two CLIs',
+    );
+    const docs = new URL(find('nav [data-i18n="docs"]').href);
+    check(
+      docs.pathname === '/docs' && docs.searchParams.get('lang') === code,
+      'docs language lost',
+    );
+  }
   function checkTranslations() {
     const ids = all('[id]').map((el) => el.id);
     check(ids.length === new Set(ids).size, 'duplicate id');
@@ -217,30 +243,7 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
     check(document.documentElement.lang === (code === 'zh' ? 'zh-Hans' : code), 'wrong language');
     check(document.documentElement.dir === (code === 'ar' ? 'rtl' : 'ltr'), 'wrong direction');
     check(localStorage.getItem('relavium.site.language') === code, 'selection not saved');
-    for (const area of ['.hero', '.quickstart']) {
-      const link = find(area + ' [data-i18n="beforeUpgrade"]');
-      const upgrade = new URL(link.href);
-      check(
-        link.getClientRects().length > 0 &&
-          link.textContent.includes('0.1.x') &&
-          upgrade.pathname === '/docs' &&
-          upgrade.hash === '#installation' &&
-          upgrade.searchParams.get('lang') === code,
-        code + ' upgrade guidance missing in ' + area,
-      );
-    }
-    const firstRun = find('[data-i18n="startHome"]').textContent;
-    check(
-      ['relavium --version', '0.1.1', '0.2.0', 'Try a sample workflow'].every((part) =>
-        firstRun.includes(part),
-      ),
-      code + ' first run does not distinguish the two CLIs',
-    );
-    const docs = new URL(find('nav [data-i18n="docs"]').href);
-    check(
-      docs.pathname === '/docs' && docs.searchParams.get('lang') === code,
-      'docs language lost',
-    );
+    checkInstallation(code);
     for (const task of all('.tasks button')) {
       task.click();
       find('#run').click();
