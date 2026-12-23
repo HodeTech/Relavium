@@ -14,11 +14,11 @@
  * `docs/reference/contracts/` (workflow / agent YAML, the run-event stream, config)
  * and `docs/reference/shared-core/`. The schemas are a **public API**: breaking a
  * field is a versioned `schema_version` event with a migration path, never a silent
- * change. Only the opaque record parser shared by catalog and event admission
- * is public from `common.ts`. Other construction primitives stay internal.
+ * change. The owned record parser shared by catalog and event admission
+ * is public. The construction primitives in `common.ts` stay internal.
  */
 
-export { preservingUnknownRecord } from './common.js';
+export { preservingUnknownRecord } from './owned-record.js';
 export * from './relavium-error.js';
 export * from './bytes.js';
 export * from './diagnostic-incident.js';

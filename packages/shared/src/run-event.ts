@@ -15,13 +15,8 @@ import {
   AllowanceQuoteResultSchema,
   BudgetMicrocentsSchema,
 } from './budget-authorization.js';
-import {
-  nonEmptyString,
-  nonNegativeInt,
-  positiveInt,
-  preservingStringRecord,
-  preservingUnknownRecord,
-} from './common.js';
+import { nonEmptyString, nonNegativeInt, positiveInt } from './common.js';
+import { preservingStringRecord, preservingUnknownRecord } from './owned-record.js';
 import {
   ENGINE_NODE_TYPES,
   ERROR_CODES,

@@ -8,8 +8,8 @@ import {
   nonEmptyString,
   nonNegativeInt,
   positiveInt,
-  preservingUnknownRecord,
 } from './common.js';
+import { preservingUnknownRecord } from './owned-record.js';
 import { ON_EXCEED_ACTIONS, SCHEMA_VERSION } from './constants.js';
 import { AgentSchema, AgentSnapshotSchema } from './agent.js';
 import { NodeSchema, NodeSnapshotSchema } from './node.js';

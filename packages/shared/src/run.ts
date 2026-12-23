@@ -3,7 +3,8 @@ import { z } from 'zod';
 
 import { RelaviumError } from './relavium-error.js';
 
-import { nonEmptyString, nonNegativeInt, preservingUnknownRecord } from './common.js';
+import { nonEmptyString, nonNegativeInt } from './common.js';
+import { preservingUnknownRecord } from './owned-record.js';
 import { EXECUTION_MODES } from './constants.js';
 import { ErrorCodeSchema, type ManagedCommandProgress, type RunEvent } from './run-event.js';
 import { TriggerTypeSchema } from './workflow.js';
