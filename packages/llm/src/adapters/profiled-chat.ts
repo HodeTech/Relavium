@@ -20,6 +20,9 @@ import {
   contradictoryTerminalUsage,
   interruptedUsage,
   missingUsage,
+  nativeFieldPresent,
+  NativeStreamUsage,
+  type UsageApplicability,
   openAiUsage,
   retainUsageObservation,
   terminalOpenAiUsage,
@@ -412,10 +415,35 @@ class ChatFold {
 
 const usageFrame = z.object({ usage: z.unknown() });
 
+function chatApplicability(req: LlmRequest): UsageApplicability {
+  // Off can have several qualified wire spellings (e.g. no_think).
+  return usageApplicability(
+    req,
+    req.reasoningEffort !== undefined && req.reasoningEffort !== 'off',
+  );
+}
+
+/** Usage is decoded JSON. Once a native audio axis appears, later cumulative
+ * frames must report it too, even on profiles that only accept text. */
+function withReportedAudio(applicable: UsageApplicability, raw: unknown): UsageApplicability {
+  if (typeof raw !== 'object' || raw === null) return applicable;
+  return {
+    ...applicable,
+    inputAudio:
+      applicable.inputAudio ||
+      ('prompt_tokens_details' in raw &&
+        nativeFieldPresent(raw.prompt_tokens_details, 'audio_tokens')),
+    outputAudio:
+      applicable.outputAudio ||
+      ('completion_tokens_details' in raw &&
+        nativeFieldPresent(raw.completion_tokens_details, 'audio_tokens')),
+  };
+}
+
 function chatUsage(
   raw: unknown,
   binding: ProfiledRouteBinding,
-  req: LlmRequest,
+  applicable: UsageApplicability,
   authoritative: boolean,
   guard: ProviderOutputGuard,
   outputLimit: number,
@@ -423,11 +451,6 @@ function chatUsage(
 ): UsageEvidence {
   guard.assertClean(raw);
   assertReportedUsageLimits(binding, raw, 'chat', outputLimit, cumulative);
-  // The request was already qualified. Off can have several wire spellings (e.g. no_think).
-  const applicable = usageApplicability(
-    req,
-    req.reasoningEffort !== undefined && req.reasoningEffort !== 'off',
-  );
   const usage = openAiUsage(raw, binding.profile.compat.usage_layout === 'deepseek', applicable);
   guard.assertClean(usage);
   return interruptedUsage(usage, authoritative);
@@ -534,6 +557,7 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
           }),
       async generate(request, _key, options) {
         const { req, body, cap } = requestPayload(request, binding, false);
+        const applicable = chatApplicability(req);
         const work = new ProviderInvocationWork(options, req.signal);
         const output = new ProviderOutputGuard(binding.id);
         let usage: UsageEvidence | undefined;
@@ -549,7 +573,7 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
           });
           const observed = usageFrame.safeParse(value);
           if (observed.success)
-            usage = chatUsage(observed.data.usage, binding, req, false, output, cap);
+            usage = chatUsage(observed.data.usage, binding, applicable, false, output, cap);
           // Keyless one-shot responses have no credential to echo. Reject
           // all output if the transport attached one, preserving usage.
           if (req.exactOneShot && binding.credentialMode === 'none') output.assertKeyless();
@@ -574,7 +598,7 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
           if (part.text !== undefined) content.push({ type: 'text', text: part.text });
           content.push(...fold.tools());
           output.assertClean(content);
-          usage = chatUsage(reply.usage, binding, req, true, output, cap);
+          usage = chatUsage(reply.usage, binding, applicable, true, output, cap);
           work.finishSuccess(binding.id, usage);
           return {
             content,
@@ -595,8 +619,10 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
         return retiringStream(async function* (setWork) {
           let work: ProviderInvocationWork | undefined;
           let usage = missingUsage();
-          let finalUsage: UsageEvidence | undefined;
-          let finalReport: ReturnType<typeof terminalOpenAiUsage>;
+          const observations = new NativeStreamUsage(binding.id);
+          // At most the finish frame and one footer. Invalid tails can
+          // contradict either receipt but can never establish a new one.
+          const reports: ReturnType<typeof terminalOpenAiUsage>[] = [];
           const output = new ProviderOutputGuard(binding.id);
           try {
             const { req, body, cap } = requestPayload(request, binding, true);
@@ -606,20 +632,26 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
             const fold = new ChatFold(binding, req);
             const cumulative =
               binding.sharedContextLimit === undefined ? undefined : { input: 0, output: 0 };
+            let applicable = chatApplicability(req);
             const readUsage = (raw: unknown, authoritative: boolean) => {
               try {
+                applicable = withReportedAudio(applicable, raw);
                 const candidate = chatUsage(
                   raw,
                   binding,
-                  req,
+                  applicable,
                   authoritative,
                   output,
                   cap,
                   cumulative,
                 );
-                const retained = retainUsageObservation(usage, candidate);
-                if (cumulative) assertRetainedUsageLimits(binding, cumulative, retained);
-                return { candidate, retained };
+                if (cumulative)
+                  assertRetainedUsageLimits(
+                    binding,
+                    cumulative,
+                    retainUsageObservation(usage, candidate),
+                  );
+                return candidate;
               } catch (error) {
                 // A conflicting footer can arrive in the same read as a valid
                 // receipt. Withdraw its authority before exposing queued text.
@@ -636,10 +668,11 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
               }
             };
             const recordTerminalUsage = (raw: unknown, mayConfirm = true) => {
-              const { candidate, retained } = readUsage(raw, true);
+              const candidate = readUsage(raw, true);
               const report = terminalOpenAiUsage(candidate, raw, 'chat');
-              if (finalUsage !== undefined && terminalUsageConflicts(finalReport, report)) {
-                usage = contradictoryTerminalUsage(finalUsage);
+              if (!mayConfirm) {
+                if (!reports.some((previous) => terminalUsageConflicts(previous, report))) return;
+                usage = contradictoryTerminalUsage(usage);
                 observeReceipt?.(usage);
                 throw routeCallError(
                   binding.id,
@@ -647,16 +680,25 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
                   'The provider changed final token usage.',
                 );
               }
+              reports.push(report);
+              const previous = observations.evidence;
+              // Malformed counters do not establish a competing receipt or
+              // a new billing axis on an already verified profile response.
               if (
-                !mayConfirm ||
-                finalUsage?.kind === 'complete' ||
-                (finalUsage?.kind === 'partial' && candidate.kind === 'missing')
+                previous.kind === 'complete' &&
+                candidate.kind !== 'complete' &&
+                (candidate.reason === 'invalid_fields' ||
+                  candidate.reason === 'contradictory_fields')
               )
                 return;
-              finalUsage = candidate;
-              finalReport = report ?? finalReport;
-              usage = retained;
-              observeReceipt?.(usage);
+              observations.requireMedia(applicable);
+              try {
+                observations.observe({ evidence: candidate, report: report ?? {} }, true);
+              } finally {
+                // Publish a contradiction before any queued text can reach the consumer.
+                usage = observations.evidence;
+                if (previous !== usage) observeReceipt?.(usage);
+              }
             };
             let sawDone = false;
             let sawUsageFooter = false;
@@ -673,7 +715,7 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
                     'protocol',
                     RESPONSE_PROTOCOL_NOTICES.streamEvent,
                   );
-                if (checkTailOnly && (finalUsage === undefined || data === '[DONE]')) return;
+                if (checkTailOnly && (reports.length === 0 || data === '[DONE]')) return;
                 if (data === '[DONE]') {
                   if (sawDone || fold.stop === undefined)
                     throw routeCallError(
@@ -688,8 +730,11 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
                 }
                 const wire = decodeRouteJson(data, binding.id);
                 const observed = usageFrame.safeParse(wire);
-                if (finalUsage === undefined && observed.success && observed.data.usage != null)
-                  usage = readUsage(observed.data.usage, false).retained;
+                if (reports.length === 0 && observed.success && observed.data.usage != null) {
+                  const evidence = readUsage(observed.data.usage, false);
+                  observations.observe({ evidence, report: undefined }, false);
+                  usage = observations.evidence;
+                }
                 const reply = completion(wire, binding);
                 fold.expectResponse(reply.id);
                 const choice = reply.choices[0];
@@ -700,7 +745,7 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
                   (fold.stop !== undefined && choice !== undefined)
                 ) {
                   if (
-                    finalUsage !== undefined &&
+                    reports.length !== 0 &&
                     reply.usage != null &&
                     (choice === undefined ||
                       (choice.finish_reason != null &&
@@ -810,13 +855,8 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
           } catch (error) {
             yield {
               type: 'error',
-              error: failedRouteCall(
-                binding.id,
-                error,
-                work,
-                usage,
-                finalUsage?.kind === 'complete' && usage.kind === 'complete',
-              ).llmError,
+              error: failedRouteCall(binding.id, error, work, usage, usage.kind === 'complete')
+                .llmError,
             };
           } finally {
             work?.retireAfterOutcome();

@@ -147,6 +147,26 @@ describe('Gemini owns native quantities before transport getters resume', () => 
     expect(call.records[0]?.usage).toMatchObject({ reason: 'contradictory_fields' });
   });
 
+  it.each(['block', 'finish'])(
+    'retains late media evidence before rejecting a duplicate %s',
+    async (kind) => {
+      const call = await invoke('stream', [
+        { usageMetadata: quantities(11), candidates: [finalCandidate] },
+        {
+          ...(kind === 'block' ? { promptFeedback: { blockReason: 'SAFETY' } } : {}),
+          candidates: [
+            {
+              ...(kind === 'finish' ? { finishReason: 'STOP' } : {}),
+              content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'YQ==' } }] },
+            },
+          ],
+        },
+      ]);
+      expectFailure(call, 'stream');
+      expectPartial(call, 11);
+    },
+  );
+
   it('a block on the same frame as the finish owns that frame once', async () => {
     const call = await invoke('stream', [
       {

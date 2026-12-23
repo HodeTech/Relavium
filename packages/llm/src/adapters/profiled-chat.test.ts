@@ -1375,6 +1375,86 @@ describe('portable Chat Completions wire', () => {
     });
   });
 
+  it.each([
+    ['input', false],
+    ['input', true],
+    ['output', false],
+    ['output', true],
+  ] as const)(
+    'reconciles %s audio on the only permitted footer (on finish=%s)',
+    async (direction, onFinish) => {
+      const counters = {
+        prompt_tokens: 11,
+        prompt_tokens_details: { cached_tokens: 0 },
+        completion_tokens: 4,
+      };
+      const audio = {
+        ...counters,
+        ...(direction === 'input'
+          ? { prompt_tokens_details: { cached_tokens: 0, audio_tokens: 2 } }
+          : { completion_tokens_details: { audio_tokens: 2 } }),
+      };
+      const terminal = {
+        ...event({ content: 'pong' }, 'stop'),
+        usage: onFinish ? audio : counters,
+      };
+      const footer = { ...terminal, choices: [], usage: onFinish ? counters : audio };
+      const send = vi.fn(() => Promise.resolve(events([terminal, footer])));
+      const attempts: unknown[] = [];
+      const chain = new FallbackChain([{ provider: adapter(send), model, maxAttempts: 2 }], {
+        keyFor: () => '',
+        onAttempt: (record) => attempts.push(record),
+      });
+      const result = await collect(chain.stream(request));
+      const quantities = {
+        inputTokens: 11,
+        cacheReadTokens: 0,
+        outputTokens: 4,
+        mediaUnits: [{ modality: 'audio', direction, unit: 'count', units: 2 }],
+      };
+      const usage = onFinish
+        ? { kind: 'partial', known: quantities, reason: 'missing_fields' }
+        : { kind: 'complete', usage: quantities };
+      expect(result.at(-1)).toMatchObject({ type: 'stop', usage });
+      expect(attempts).toMatchObject([{ usage }]);
+      expect(send).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('keeps earlier audio uncertain when a token-only finish omits it', async () => {
+    const frames = [
+      { ...event({ content: 'pong' }), usage: audioInput(2) },
+      {
+        ...event({}, 'stop'),
+        usage: {
+          prompt_tokens: 11,
+          prompt_tokens_details: { cached_tokens: 0 },
+          completion_tokens: 4,
+        },
+      },
+    ];
+    const provider = adapter(() => Promise.resolve(events(frames)));
+    const observe = vi.fn();
+    const options = withChatDispatchObserver(
+      { retainWork: (factory) => factory() },
+      undefined,
+      undefined,
+      observe,
+    );
+    const result = await collect(provider.stream(request, '', options));
+    const usage = {
+      kind: 'partial',
+      reason: 'missing_fields',
+      known: {
+        inputTokens: 11,
+        outputTokens: 4,
+        mediaUnits: [{ direction: 'input', units: 2 }],
+      },
+    };
+    expect(result.at(-1)).toMatchObject({ type: 'stop', usage });
+    expect(observe.mock.calls).toMatchObject([[usage]]);
+  });
+
   it('preserves authoritative counters after a malformed tail and refuses a conflicting receipt', async () => {
     const usage = {
       prompt_tokens: 10,

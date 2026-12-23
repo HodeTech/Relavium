@@ -1100,6 +1100,16 @@ function selectedCandidate(candidates: GeminiResponse['candidates']) {
   return { candidate, finishReason: finish === 'FINISH_REASON_UNSPECIFIED' ? undefined : finish };
 }
 
+function observeGeminiMedia(
+  state: GeminiStreamState,
+  candidates: GeminiResponse['candidates'],
+): void {
+  if (hasInlineMedia(candidates)) {
+    state.applicability = { ...state.applicability, unreportedMedia: true };
+    state.usage.requireMedia(state.applicability);
+  }
+}
+
 /** Fold one streamed Gemini response into chunks, updating the terminal/usage tracking on `state`. */
 function foldGeminiResponse(response: GeminiResponse, state: GeminiStreamState): StreamChunk[] {
   const out: StreamChunk[] = [];
@@ -1116,35 +1126,31 @@ function foldGeminiResponse(response: GeminiResponse, state: GeminiStreamState):
   const candidate = selected?.candidate;
   const alreadyFinished = state.sawTerminal;
   const finishReason = selected?.finishReason;
-  if (alreadyFinished && finishReason !== undefined)
-    throw new LlmProviderError(
-      makeLlmError({
-        provider: PROVIDER,
-        kind: 'protocol',
-        message: 'The provider sent a candidate after the final response.',
-      }),
-    );
+  if (alreadyFinished) {
+    // A rejected footer still supplies evidence about billable media.
+    observeGeminiMedia(state, candidates);
+    if (finishReason !== undefined || isPromptBlocked(response.promptFeedback))
+      throw new LlmProviderError(
+        makeLlmError({
+          provider: PROVIDER,
+          kind: 'protocol',
+          message:
+            finishReason !== undefined
+              ? 'The provider sent a candidate after the final response.'
+              : 'The provider sent a prompt block after the final response.',
+        }),
+      );
+    return out;
+  }
   if (finishReason !== undefined) {
     confirmGeminiTerminal(state, ownedUsage);
     state.finishReason = finishReason;
   }
   if (isPromptBlocked(response.promptFeedback)) {
-    if (alreadyFinished)
-      throw new LlmProviderError(
-        makeLlmError({
-          provider: PROVIDER,
-          kind: 'protocol',
-          message: 'The provider sent a prompt block after the final response.',
-        }),
-      );
     confirmGeminiTerminal(state, ownedUsage);
     state.blocked = true;
   }
-  if (hasInlineMedia(candidates)) {
-    state.applicability = { ...state.applicability, unreportedMedia: true };
-    state.usage.requireMedia(state.applicability);
-  }
-  if (alreadyFinished) return out;
+  observeGeminiMedia(state, candidates);
   for (const part of candidate?.content?.parts ?? []) {
     out.push(...foldGeminiPart(part, state));
   }
