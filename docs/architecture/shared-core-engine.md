@@ -454,47 +454,27 @@ workaround is a bug in core, not a surface patch.
 
 ### One substrate, two entry points
 
-The same lever applies *across* the two entry points. `WorkflowEngine` (the DAG
-runner) and `AgentSession` (the conversational entry,
-[ADR-0024](../decisions/0024-agent-first-entry-point-agentsession.md)) are not two
-engines — they are two front doors onto **one** substrate:
+[ADR-0024](../decisions/0024-agent-first-entry-point-agentsession.md) defines
+two entry points. The workflow runner and the conversational driver have distinct
+lifetimes and share the following mechanisms.
 
-- **`AgentRunner`** — the single unit that assembles a prompt, calls a provider, and
-  resolves tool calls. A workflow agent node and a chat turn run *the same* runner.
-- **`packages/llm` seam** — both entry points reach every model through the one
-  `LLMProvider` contract, with the same fallback chain and cost accounting.
-- **`createToolRegistry`** — constructs the `ToolRegistry`, one registry and dispatcher of built-in and MCP tools, shared
-  by both. A tool wired for a workflow node behaves identically when a session calls
-  it.
-- **`RunEventBus`** — one typed bus; the DAG runner emits `run:*`/`node:*` and a
-  session emits `session:*` (one events spec, two namespaces — see the
-  [SSE event schema](../reference/contracts/sse-event-schema.md)).
-- **`Checkpointer`** — one persistence shape; workflow runs checkpoint per node,
-  sessions auto-persist per turn and resume the same way.
+- **Turn execution.** The workflow `AgentRunner` wraps `runAgentTurn` for agent
+  nodes. `AgentSession` uses the same turn logic directly. Both reach providers
+  through `LLMProvider` and share fallback and usage accounting.
+- **Tool access.** Both use `ToolRegistry`. The tools actually available depend
+  on the host and the grants for the operation. See
+  [tool policy](../decisions/0029-tool-policy-hardening.md).
+- **Events and recovery.** The [event schema](../reference/contracts/sse-event-schema.md)
+  describes run, node and session events. Workflow checkpoints fold ordered
+  run events. For chat, the host loads durable session data and messages from
+  `SessionStore`, reconstructs state with `reconstructSessionState` and passes
+  that state to `AgentSession.resume`.
+- **Workflow controls.** The [expression sandbox](../decisions/0027-expression-sandbox.md)
+  bounds expression evaluation. [Run governance](../decisions/0028-workflow-resource-governance.md)
+  defines the workflow budget, timeout and parallelism controls. Interactive
+  sessions have their own lifetime and allowance rules.
 
-This is the platform's core economy: **harden the substrate once, and both entry
-points inherit it.** Three shared primitives, decided in this pass, sit *inside* the
-substrate rather than at either entry point, so neither chat nor a workflow can route
-around them:
-
-- **Expression sandbox** ([ADR-0027](../decisions/0027-expression-sandbox.md)) —
-  `condition` / `transform` / `merge_fn` expressions execute in a deterministic,
-  capped, ambient-globals-free sandbox (no `new Function()`/`eval`), preserving the
-  zero-platform-imports purity above.
-- **Resource governance** ([ADR-0028](../decisions/0028-workflow-resource-governance.md)) —
-  a pre-egress, estimate-and-block budget gate plus a run timeout and a parallel
-  concurrency cap, applied before every provider call regardless of which entry point
-  triggered it.
-- **Tool-policy hardening** ([ADR-0029](../decisions/0029-tool-policy-hardening.md)) —
-  command match, node tool-narrowing, secret-interpolation rejection, and SSRF
-  defenses live in the shared `ToolRegistry` path, so both a chat turn and a workflow
-  node get the same guarantees.
-
-Because the substrate is the single home for execution, the LLM seam, tools, events,
-checkpointing, and these three primitives, adding the conversational entry point
-*widened the front door without forking the engine*. The narrative of how a session
-layers its steering channel and per-surface UI on top of this substrate lives in
-[agent-sessions.md](agent-sessions.md), which cites this section rather than
+See [agent-sessions.md](agent-sessions.md), which cites this section rather than
 restating it.
 
 ## Related documents

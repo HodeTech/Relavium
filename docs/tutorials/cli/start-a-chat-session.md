@@ -1,6 +1,7 @@
 # Start a Chat Session (CLI)
 
-> This tutorial covers standalone CLI chat. Step 6 distinguishes version 0.1.1 from development builds.
+> These steps use the [development build](../../runbooks/local-dev-setup.md#3-run-a-surface).
+> The published CLI 0.1.1 lacks `/models` and `--allow-fs-root`. See step 6 for its resume commands.
 
 This is the **fastest** way into Relavium: open a conversation with an agent, watch it use
 tools on your machine, and get useful work done — **no YAML up front**. It is the
@@ -26,8 +27,8 @@ rather than restating it.
 
 ## Prerequisites
 
-- The CLI installed: `npm install -g relavium`. It bundles the same `@relavium/core`
-  engine as every other surface.
+- Build the CLI from this checkout. The examples use `relavium` for
+  `node apps/cli/dist/index.js` from the repository root.
 - At least one LLM provider key in the OS keychain — see
   [add-a-provider-key.md](../../runbooks/add-a-provider-key.md). The key is read from the
   keychain exactly as for `relavium run`; it never appears in a session row, a message, or
@@ -83,19 +84,18 @@ You do **not** need a `.relavium.yaml` workflow to start a chat — that is the 
    The README describes …
    ```
 
-5. **Notice the filesystem scope.** Every file-touching tool runs under the session's
-   filesystem **scope tier** — by default the agent may only touch the session's workspace
-   and any root you admitted explicitly (`--allow-fs-root`, or `[chat].extra_roots` in a project
-   file); `~/.relavium/tmp/` is no longer a default grant. Ask it to read a file outside that
-   scope and it is refused, not silently allowed. The active tier resolves from the `[chat]` block of
-   [config-spec.md](../../reference/contracts/config-spec.md), which references the same
-   `fs_scope` the workflow side uses (see the scope tiers in
-   [built-in-tools.md](../../reference/shared-core/built-in-tools.md#filesystem-permission-tiers)).
-   The same guardrails apply: `run_command` runs only a command the
-   `allowedCommands` allowlist admits where no one can answer (empty/absent ⇒ disabled there), and in an
-   interactive chat a command outside it is a card you answer
-   ([ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md)); `git_commit` is behind
-   approval.
+5. **Check the filesystem scope.** Start in the directory you want the agent
+   to work in. For an extra directory, grant it at launch with
+   `--allow-fs-root`. The project’s [chat configuration](../../reference/contracts/config-spec.md)
+   can narrow the admitted roots with `extra_roots`. It cannot grant access
+   to another directory by itself. The private temporary directory stays
+   outside the default workspace.
+
+   Command approval depends on the mode and the operation. In interactive
+   chat a command outside the allowlist can prompt you. Auto can handle
+   eligible requests under its own policy. Inspect `/permissions` before
+   continuing. See [command approval](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md)
+   and [command isolation](../../decisions/0266-separate-command-isolation-from-approval.md).
 
 6. **End the session.** Type `/exit` to close the REPL cleanly. The process exits with the
    distinct **chat-session-ended** code `4`, so a wrapper script can tell "the user quit
@@ -130,5 +130,5 @@ Provider keys stored through Relavium stay in the OS keychain.
   [chat-session reference](../../reference/cli/chat-session.md#export-to-workflow)).
 - See the full chat command surface and flags:
   [chat-session reference](../../reference/cli/chat-session.md).
-- Build a workflow visually instead: [Build your first workflow (desktop)](../desktop/build-your-first-workflow.md).
+- Preview the planned desktop experience in [Build your first workflow (desktop)](../desktop/build-your-first-workflow.md).
 - Run a committed workflow headless in CI: [Run a workflow in CI (CLI)](run-a-workflow-in-ci.md).

@@ -21,8 +21,8 @@ For the package layout referenced below, see
 | CLI (`apps/cli`) | npm package | `npm install -g relavium` |
 | VS Code extension (`apps/vscode-extension`) | `.vsix` | Planned VS Code Marketplace release |
 
-> **Phase 2 (cloud).** Releasing `apps/api` and `apps/portal` is out of scope for this
-> Phase-1 runbook and will be added when the cloud layer ships.
+> The [service ownership review](../roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review)
+> covers the API and Portal. Their releases are outside this runbook.
 
 ## Pre-release gate (all surfaces)
 
@@ -80,7 +80,8 @@ See the [CLI release workflow](../../.github/workflows/release.yml) for the exec
    remains Proposed.
 2. **Check job results in order.**
    - `native-admission` checks reachability from `main`, tag/version agreement when applicable
-     and the release policy. Only a manual run against a non-tag ref can use `allow_off_main`.
+     and the release policy. Manual runs may use `allow_off_main` for branches and tags
+     outside the `v*` release namespace. They never publish.
    - `native-fs-assets` waits for admission and builds the native components.
    - `pack` needs both jobs. It builds the CLI, checks the runtime dependency closure and uses
      `pnpm pack` to resolve `catalog:` and `workspace:` versions in the tarball.

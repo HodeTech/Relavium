@@ -133,3 +133,27 @@ boundaries and a usage fold before its coverage basis.
 - The receiver's service policy already protects system configuration on
   supported hosts. Keep TLS policy scoped to hosts with confirmed coverage.
   Deployment and qualification on remote machines are separate operations.
+
+### First integration review
+
+Three independent reviewers checked the second step at `0306a3e6f`.
+A second reviewer promotion without rebuilding the shared package lost
+the first entry in a local reproduction. Read the actual declaration,
+preserve unrelated entries and require a calendar date. Resolve Git
+consistently for candidate and source checks. Surface worker failures
+before trying to read a missing report.
+
+The fourth slice of the five-file authoring workspace exited with no
+tests. Run that workspace once on the first leg and verify named paths
+in the other cohorts. Add Web coverage to both local profiles. Keep
+evidence jobs separate from ordinary benchmark switches. The isolated
+causal timeout control exceeded its process launch window under parallel
+load. Give its outer watchdog room for copying and startup while retaining
+the fifteen-second case and hook checks. Publish a complete PID before
+the process-tree test reads it.
+
+The standalone tutorial now distinguishes the development CLI from
+0.1.1 and explains additional roots. The engine guide separates shared
+turn logic from recovery. Verify static agent bookmarks with scripts off
+and Turkish fallback when example data is unavailable. All six languages
+still expose the selected provider and model.
