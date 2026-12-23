@@ -1,5 +1,9 @@
 # Changelog
 
+Reading this file inside an npm installation? Open the
+[changelog on GitHub](https://github.com/HodeTech/Relavium/blob/main/apps/cli/CHANGELOG.md)
+to follow the links to the full documentation.
+
 All notable changes to the `relavium` CLI are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Release procedures and the
 publication guard are documented in
