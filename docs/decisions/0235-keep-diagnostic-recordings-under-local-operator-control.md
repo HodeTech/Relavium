@@ -4,6 +4,9 @@
 - **Date**: 2026-12-16
 - **Related**: [Local-first](../standards/architectural-principles.md#3-local-first-by-default), [ADR-0110](0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md), [ADR-0111](0111-cli-meta-operations-use-a-lazy-packaged-runtime.md), [ADR-0159](0159-notes-export-publishes-a-private-file-through-a-pinned-directory.md), [ADR-0172](0172-settings-edits-operator-preferences-one-row-at-a-time.md), [ADR-0173](0173-settings-maintenance-keeps-preferences-and-history-separate.md), [ADR-0234](0234-record-classified-cli-failures-without-user-content.md)
 
+> Amended 2026-12-23: The proposal wording below records the accepted decision on
+> operator control of local recordings. See the [diagnostic recording contract](../reference/cli/diagnose-mode.md).
+
 ## Context
 
 A user may need to diagnose a command launched from a script, a failed configuration load or an unavailable database. A switch in one chat cannot reach a new process. A project-controlled setting could silently collect records across projects. Even a minimal recording reveals activity through timing. Custom folders, concurrent writers, expiry and manual support copies affect both privacy and the meaning of Stop.

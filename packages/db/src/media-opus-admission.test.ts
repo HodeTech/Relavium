@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MediaAdmissionError } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { malformedOpusComments, paddedOpus } from '../../shared/src/media-opus-vectors.js';
+import { malformedOpusComments, paddedOpus } from '@relavium/shared/test-vectors';
 import { FilesystemMediaStore, InMemoryMediaStore } from './media-store.js';
 
 let root: string;

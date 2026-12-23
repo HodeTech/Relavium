@@ -600,11 +600,11 @@ h1 span {
   transform: scale(1);
 }
 .stop[aria-pressed='true'],
-.stop:hover {
+.stop:enabled:hover {
   color: var(--rust);
 }
 .stop[aria-pressed='true'] .drawing,
-.stop:hover .drawing {
+.stop:enabled:hover .drawing {
   transform: translateY(-4px) rotate(-5deg);
 }
 .stop[aria-pressed='true'] strong {
@@ -612,7 +612,7 @@ h1 span {
   text-decoration-color: #db7853;
   text-underline-offset: 3px;
 }
-.stop:hover strong {
+.stop:enabled:hover strong {
   text-decoration: underline dotted currentColor;
   text-underline-offset: 4px;
 }
@@ -805,7 +805,7 @@ h2 {
   color: var(--muted);
   letter-spacing: -0.015em;
 }
-noscript a,
+.playground-fallback a,
 .questions a,
 .quickstart a,
 .guide-link {
@@ -814,6 +814,8 @@ noscript a,
   text-underline-offset: 0.25em;
   text-decoration-thickness: 1px;
 }
+html:not(.playground-ready) .lab > [data-i18n='labSubtitle'],
+.playground-ready .playground-fallback,
 .interactive {
   display: none;
 }

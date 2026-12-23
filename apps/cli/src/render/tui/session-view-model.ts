@@ -1,3 +1,4 @@
+import { dropOrphanPrefix } from './screen-text.js';
 import { QUEUE_NOTICE } from './type-ahead-queue.js';
 import { SessionToolNameSchema } from '@relavium/shared';
 import type { TurnReceipt } from '../../chat/persister.js';
@@ -12,7 +13,7 @@ import {
   type SessionStopReason,
   type UsageCoverage,
 } from '@relavium/shared';
-import { formatManagedCommandAttention } from './chat-projection.js';
+import { formatManagedCommandAttention } from './managed-command-attention.js';
 
 /**
  * The pure, framework-free view model for the `relavium chat` ink REPL (workstream **2.M**) — the session
@@ -579,6 +580,8 @@ function pushBounded<T>(arr: readonly T[], item: T, max: number): T[] {
   return next.length > max ? next.slice(next.length - max) : next;
 }
 
+const liveGraphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 /**
  * Append streamed text to a bounded live buffer, keeping only the trailing `max` chars and reporting whether the
  * head was elided — so the render can show a VISIBLE elision marker instead of the old silent head-drop (2.5.H).
@@ -590,9 +593,15 @@ function appendBounded(
   max: number,
 ): { readonly text: string; readonly truncated: boolean } {
   const next = buffer + text;
-  return next.length > max
-    ? { text: next.slice(next.length - max), truncated: true }
-    : { text: next, truncated: false };
+  if (next.length <= max) return { text: next, truncated: false };
+  let start = next.length - max;
+  // Two adjacent printable ASCII characters always have a boundary. A
+  // non-ASCII neighbour may join the suffix to a discarded cluster.
+  if (!/^[ -~]{2}$/u.test(next.slice(start - 1, start + 1))) {
+    const cluster = liveGraphemes.segment(next).containing(start);
+    if (cluster && cluster.index < start) start = cluster.index + cluster.segment.length;
+  }
+  return { text: dropOrphanPrefix(next.slice(start)), truncated: true };
 }
 
 /**

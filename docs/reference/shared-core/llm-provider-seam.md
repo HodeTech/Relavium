@@ -22,10 +22,18 @@ dry reference for the types and the normalization rules.
 > adapter implementation behind the seam is deliberately reversible; the seam is
 > not. Provider SDKs stay strictly inside the adapter package.
 
-The proposed MVP-9 [protocol profiles](provider-protocol-profiles.md) describe
-the new adapter mappings and qualification fixtures behind this same seam.
+The [package entry point](../../../packages/llm/src/index.ts) exports the
+[keyless registry](../../../packages/llm/src/providers.ts). It imports adapter
+modules statically. OpenAI and Anthropic error types have runtime imports.
+The Anthropic and Gemini clients also use dynamic imports. Importing the
+registry can therefore load SDK code before the first request. The [seam type check](../../../packages/llm/tsconfig.seam.json)
+follows transitive imports and checks that the seam compiles without ambient
+host types.
+
+The MVP-9 [protocol profiles](provider-protocol-profiles.md) describe
+the adapter mappings and qualification fixtures behind this same seam.
 The [signed catalog](signed-model-catalog.md) supplies portable metadata and
-route candidates to the proposed [provider resolution flow](provider-and-model-resolution.md).
+route candidates to the [provider resolution flow](provider-and-model-resolution.md).
 
 ## Request data ownership
 
@@ -118,7 +126,12 @@ survives private-context redaction without upstream text.
 
 The interface in `packages/llm/src/types.ts` is deliberately small: a
 normalized request in, either a normalized result or a normalized chunk stream
-out.
+out. The listing summarizes the [implemented declarations](../../../packages/llm/src/types.ts)
+and [cache hint schema](../../../packages/llm/src/request-cache.ts). The adapter
+reports a verified protocol only for an exact official target. Keep the opaque
+attempt binding out of provider requests and history. The host rechecks credentials
+at dispatch without retaining a key in the chain. Before accepting queued input,
+`recipientCurrent` can recheck an existing recipient but cannot establish a new one.
 
 ```ts
 // Normalized request — provider-agnostic
@@ -140,6 +153,7 @@ interface LlmRequest {
   outputModalities?: OutputModality[]; // request media output on the INLINE path (ADR-0031); default ['text']
   signal?: AbortSignalLike;      // cancellation — the structural, platform-free signal contract from @relavium/shared (a real AbortSignal satisfies it); host-injected transport (desktop aborts the Rust llm_stream egress, ADR-0018)
   providerOptions?: Record<string, unknown>; // typed escape hatch (caching, reasoning, etc.)
+  cache?: { enabled: boolean; ttl?: '5m' | '1h' };
   exactOneShot?: true;          // auxiliary generate() only: one native attempt and explicit completion
   preparedOutputCaps?: PreparedOutputCapPlan[]; // ephemeral candidate-specific cap snapshots; factory-created, never serialized
 }
@@ -269,7 +283,11 @@ interface LlmInvocationOptions {
 
 interface LlmProvider {
   readonly id: ProviderId; // validated provider identity
-  readonly customEndpoint?: boolean; // actual adapter-factory identity; absent means official
+  readonly customEndpoint?: boolean;
+  readonly officialProtocol?: ProviderProtocol;
+  readonly attemptBinding?: string;
+  readonly credentialCurrent?: (key: string, lifetime?: object) => boolean;
+  readonly recipientCurrent?: (lifetime: object) => boolean;
   generate(req: LlmRequest, key: string, options?: LlmInvocationOptions): Promise<LlmResult>;
   stream(req: LlmRequest, key: string, options?: LlmInvocationOptions): AsyncIterable<StreamChunk>;
   readonly supports: CapabilityFlags;  // { tools, streaming, parallelToolCalls, vision, promptCache, reasoning, media } — vision is the derived alias of media.input.image (ADR-0031)
@@ -523,7 +541,7 @@ interface LlmError {
   retryable: boolean;        // the classification the fallback runner acts on
   code?: string;             // provider/transport code, normalized where possible (e.g. 'rate_limit', 'overloaded')
   status?: number;           // upstream HTTP status when there was one (429, 5xx, 401, 400, …)
-  retryAfterMs?: number;     // normalized provider delay, a nonnegative integer in milliseconds
+  retryAfterMs?: number;     // normalized provider delay, an integer from 0 through 60,000 ms
   provider: LlmProvider['id']; // which adapter produced it
   message: string;           // human-readable, already redacted of any secret material
   cause?: unknown;           // original error, for debugging/escape hatch only — never re-thrown across the seam
@@ -1501,6 +1519,9 @@ Its streaming quantities remain partial until terminal authority is verified. Th
 promotes the same owned observation, without rereading native counters; a later Gemini terminal
 with no usage cannot promote an earlier nonfinal observation. Observed inline media still
 downgrades complete evidence when its applicable billing axis is absent.
+A Gemini prompt block takes precedence in the first terminal frame. A block
+arriving after a completed response is a protocol error. The adapter preserves
+owned usage and keeps the prior finish reason intact.
 OpenAI/DeepSeek force `include_usage`; this requests a final
 usage frame but cannot prove that it arrives. A native OpenAI/DeepSeek observation acquires final
 authority only when its own frame carries a finish reason or a previously verified finish already
@@ -1509,6 +1530,16 @@ promote an earlier nonfinal cumulative count; those retained quantities stay par
 The same rule applies to OpenAI-compatible custom endpoints. Anthropic's final authority requires both a non-null
 native stop reason and that frame's validated `output_tokens`, captured through the same single
 read that retains the quantity. A stop reason alone cannot promote an earlier output count.
+
+OpenAI Chat Completions, DeepSeek and Gemini can report final quantities
+in a separate footer. A consistent footer can complete missing usage. When
+two terminal observations disagree on a known counter, preserve the first
+known quantities as partial evidence with `contradictory_fields`. Withhold
+the price. This rule does not compare provisional cumulative counters to
+the final receipt. Compare validated gross input and totals even when
+the footer lacks a full breakdown. Only a single selected candidate can
+establish the finish, so another candidate cannot finalize its usage.
+
 Gemini recognizes a current-frame
 prompt block as terminal authority before interpreting that frame's usage, just as it recognizes
 a candidate finish reason. Fully explicit applicable counts remain complete on a blocked response;
@@ -2001,17 +2032,19 @@ measured by the harness. A row with both counts at zero is not evidence that cac
 **Prerequisite, and a blocker for the unit: no adapter sends any cache control before the write class can be priced.**
 
 1. `CatalogPriceTier` includes `cacheWritePerMtokMicrocents`, and `ratesFor` uses the selected tier to bill
-   cache writes. The models snapshot and its money fingerprint carry the tier rates through the existing money
+   cache writes. The models snapshot and its money fingerprint carry the tier rates and `maxOutputTokens` through the existing money
    guard ([ADR-0071](../../decisions/0071-models-dev-as-the-model-metadata-source.md)).
+   Only a `context` tier can supply a context-token threshold. An unknown
+   axis excludes the model from the imported catalog.
 2. `cost()` bills `cacheWriteTokens` at `cacheWritePerMtokMicrocents ?? 0`, so a model whose catalog row states no write
    rate would bill its cache writes at zero. Cache control is therefore lowered only for a model whose row states a
    write rate (and, where it has tiers, a tier rate). Otherwise the request goes out without it, whatever `cache` says
    *(OD-C2: the smallest rule that keeps a money path from billing a written token at zero)*.
    The cache-aware reservation allows one additional microcent for independent net, read and write rounding
    when the estimated input can split into multiple charged classes. The reported rate basis is unchanged.
-   Eligible cache rates are whole microcents. While the admitted hint is active, the estimator and
-   settlement use exact integer products when multiplication exceeds the safe-integer range.
-   Cache-disabled attempts preserve the prior arithmetic in both paths.
+   For whole token counts and rates, estimates and settlement use exact integer
+   products when multiplication exceeds the safe-integer range, with or without
+   a cache hint. Round each token class half up to a whole microcent.
 3. A one-hour write is priced differently from a five-minute write, and the seam keeps one write class. Until the catalog
    carries a rate that prices a one-hour write, the engine never sends `ttl: '1h'`; the operator setting then resolves to
    `'5m'` and the host says so *(OD-C1; wording is the unit's)*.

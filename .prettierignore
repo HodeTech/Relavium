@@ -20,6 +20,7 @@ docs/**
 
 # Agent scaffolding (own conventions)
 .claude/**
+**/.relavium/**
 
 # Generated from docs/usermanuals by tools/website/build-docs.py
 site/docs/index.html

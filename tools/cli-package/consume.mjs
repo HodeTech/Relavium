@@ -1,4 +1,5 @@
 /** Install the chosen public bytes outside the checkout; never builds or repacks product code. */
+import { resolveGit } from '../ci/tool-entry.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import {
@@ -46,10 +47,14 @@ const origin = originFromEnvironment(process.env);
 const source =
   process.env.RELAVIUM_PACKAGE_SOURCE_SHA ??
   (
-    await runCommand('git', ['--no-replace-objects', 'rev-parse', 'HEAD'], {
-      cwd: repository,
-      env: isolatedGitEnvironment(),
-    })
+    await runCommand(
+      resolveGit(process.env, repository),
+      ['--no-replace-objects', 'rev-parse', 'HEAD'],
+      {
+        cwd: repository,
+        env: isolatedGitEnvironment(),
+      },
+    )
   ).stdout.trim();
 const nodeMajor = Number(readFileSync(join(repository, '.nvmrc'), 'utf8').trim());
 const expected = { source, origin, nodeMajor, allowLocal: origin.kind === 'local' };

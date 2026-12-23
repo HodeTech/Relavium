@@ -86,6 +86,26 @@ sudo -u test-website /usr/bin/python3 -I /usr/local/libexec/test-deploy/receive.
 
 Recheck the test URL and both live sites. Keep `current -> ci/active` and the root-owned `baseline` link intact. Before the first successful test publication, `ci/previous` is absent. Each rollback swaps the active and previous releases.
 
+## Release integrity and cache policy
+
+Both publishing jobs regenerate the manual with the exact GitHub commit
+immediately before packaging. The same revision owns the source button and
+external repository links. The checked-in, reproducible preview uses the
+default branch. The bundle command resolves its checkout from the script.
+
+Documents, scripts and the installer revalidate. Public images and fonts
+can stay cached for one hour. They have stable names, so avoid an immutable
+cache policy. Keep HSTS on each configured public host. Require evidence
+of HTTPS on every subdomain and a recovery plan before opting into
+[subdomain enforcement or preloading](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security).
+
+The SSH unit uses [ProtectSystem=full](https://man7.org/linux/man-pages/man5/systemd.exec.5.html)
+to mount the configuration tree read-only where systemd file system
+namespacing is available. The receiver still needs the release store.
+Under the release lock it removes only private, receiver-owned incoming
+directories with a matching generated name older than one day. Cleanup
+errors produce a warning and preserve the current publication.
+
 ## Check the archive locally
 
 From the repository root, run the following in Bash or Zsh. This lists the validated files

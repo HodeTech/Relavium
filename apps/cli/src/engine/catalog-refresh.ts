@@ -290,7 +290,7 @@ function writeCache(text: string, homeDir: string): void {
     const filtered: Record<string, unknown> = {};
     if (parsed !== null && typeof parsed === 'object') {
       for (const key of Object.values(CATALOG_PROVIDER_KEYS)) {
-        const provider = (parsed as Record<string, unknown>)[key];
+        const provider: unknown = Object.getOwnPropertyDescriptor(parsed, key)?.value;
         if (provider !== undefined) filtered[key] = provider;
       }
     }

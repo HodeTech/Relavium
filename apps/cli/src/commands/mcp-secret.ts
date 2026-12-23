@@ -1,3 +1,4 @@
+import { stdioSecretTooLong, MAX_STDIO_SECRET_BYTES } from '../secrets/mcp-secret.js';
 import { classified, incident } from '../diagnostics/source.js';
 import { realpathSync } from 'node:fs';
 
@@ -224,6 +225,11 @@ export function mcpSecretCommand(
           );
       }
       assertAdmitting();
+      if (target === undefined && secret !== undefined && stdioSecretTooLong(secret))
+        return refuse(
+          'credential_invalid',
+          `Use a credential of at most ${MAX_STDIO_SECRET_BYTES} bytes.`,
+        );
       let revisionToken: string;
       let cleanupPending = false;
       if (target === undefined) {

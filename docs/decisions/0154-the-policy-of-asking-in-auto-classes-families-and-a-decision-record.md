@@ -148,6 +148,11 @@ arguments remain available through the governed command path.
 
 ### 4. The matrix after this ADR
 
+> Amended 2026-12-23: This matrix records the design as accepted. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
+> changed Auto and retired Remember. Use the [current mode matrix](../reference/cli/command-permissions.md#the-auto-column-after-unit-9)
+> and apply [command isolation](../reference/cli/command-permissions.md#command-isolation)
+> independently.
+
 `runs` = no card, the command or action runs **as approved** (a command the person approved is not confined, §5), `runs, confined` = no card and inside OS confinement because nothing approved it, `card` = the card every time (it offers what the class allows), `refuse` = a fixed mode refusal that returns to the model, `floor` = refused by the fs layer while the write is prepared, before any card, with a fixed text that returns to the model ([ADR-0117](0117-a-denied-tool-call-returns-to-the-model.md)). "`auto` + confinement" is §5.
 
 | Action | `plan` | `ask` | `accept-edits` | `auto` | `auto` + confinement |

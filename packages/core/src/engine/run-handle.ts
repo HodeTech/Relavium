@@ -74,7 +74,8 @@ export interface RunHandle {
   /**
    * Whether the run's terminal reached the durable log (ADR-0078 §5). `'pending'` until a terminal is
    * delivered; then `'durable'`, or `'uncertain'` when the write did not land and the terminal was handed to
-   * the host's {@link TerminalOutbox} instead.
+   * the host's {@link TerminalOutbox} instead. Losing ownership or being unable to stamp
+   * any terminal also reports `uncertain`, with no outbox entry.
    *
    * **Read it after the stream completes**, not during. A caller that only drains `events` and acts on the
    * terminal type is doing what every surface did before this existed, and is exactly the caller CR-92 is
@@ -82,7 +83,8 @@ export interface RunHandle {
    */
   durability: () => RunDurability;
   /**
-   * The `ErrorCode` on this run's `run:failed`, or `undefined` if it did not fail.
+   * The `ErrorCode` on this run's `run:failed`, `internal` if even local terminal publication
+   * failed, or `undefined` if it did not fail.
    *
    * **Read it after the stream completes**, like {@link RunHandle.durability}, and for the same reason —
    * and never re-derive it from your own `subscribe()`. That is a live bus subscription with no replay, so
@@ -119,8 +121,9 @@ export function createRunHandle(
    * A fenced owner cannot write a terminal (ADR-0079 §5). A detached leg
    * also closes locally while the run stays parked, including after recovery
    * of accepted jobs alongside an unresolved generation (ADR-0211).
+   * Only a failed terminal publication supplies the internal error marker.
    */
-  onCloser: (close: () => void) => void = () => undefined,
+  onCloser: (close: (error?: 'internal') => void) => void = () => undefined,
   /**
    * Internal ADR-0103 construction wiring: receive a reader for this handle's actual primary
    * publication/delivery record. Only the queue can change it; passive observers get no authority.
@@ -153,7 +156,8 @@ export function createRunHandle(
       primary.close(); // close() fires onClose -> unsubscribe()
     }
   });
-  onCloser(() => {
+  onCloser((error) => {
+    terminalError ??= error;
     primary.close();
   });
   onPrimaryDelivery(() => primary.deliveryState);

@@ -2,7 +2,11 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-22
+- **Amends**: [ADR-0156](0156-commands-run-confined-by-the-operating-system-where-it-can.md), [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
 - **Related**: [Local first](../standards/architectural-principles.md#3-local-first-by-default), [Auto](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), [project grants](0185-confine-eligible-commands-from-the-current-project.md), [effective access](0223-separate-configuration-from-effective-access-in-the-cli.md), [host checks](0265-check-node-setup-by-host-capability.md)
+
+> Amended 2026-12-23: The amendment list above records the two decisions narrowed
+> by the Protected and Isolated preferences in this decision.
 
 ## Context
 

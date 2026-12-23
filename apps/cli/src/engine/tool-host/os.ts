@@ -1,3 +1,4 @@
+import { minimalBaseEnv } from '../../process/minimal-base-env.js';
 import { spawn } from 'node:child_process';
 
 import type { NotifyInput, OsCapability } from '@relavium/core';
@@ -27,11 +28,8 @@ import {
  * which are passed **exclusively as process ARGV or env** (`shell: false`) — never interpolated into a shell,
  * AppleScript, or PowerShell **script string** — so there is no command/script-injection surface.
  *
- * Because the binary is fixed and the model's input never reaches anything that *evaluates* it (an AppleScript
- * `system attribute` / a PowerShell `$env:` read / a positional `notify-send` arg are all DATA), the spawn
- * inherits the ambient env — desktop integration genuinely needs it (`DISPLAY`, `WAYLAND_DISPLAY`,
- * `DBUS_SESSION_BUS_ADDRESS`, `XAUTHORITY`). This is the deliberate distinction from the `process` arm, which
- * runs *model/workflow-allowlisted arbitrary* commands and therefore MUST minimize the env.
+ * Only these fixed helpers receive the desktop allowlist from `minimalBaseEnv('desktop')`.
+ * This includes display and session bus settings. Model-authored commands receive the smaller base.
  *
  * Clipboard text is **untrusted** model-facing data; a failure names a REASON only (the I3 boundary) and maps
  * to the retryable `tool_failed` via {@link OsCapabilityError} — a desktop service can be transiently
@@ -95,7 +93,12 @@ export interface OsSpawnLike {
 export type OsSpawnFn = (
   executable: string,
   args: readonly string[],
-  options: { readonly shell: false; readonly windowsHide: true; readonly env: NodeJS.ProcessEnv },
+  options: {
+    readonly shell: false;
+    readonly windowsHide: true;
+    readonly stdio: ['ignore', 'pipe', 'ignore'];
+    readonly env: NodeJS.ProcessEnv;
+  },
 ) => OsSpawnLike;
 
 const nodeSpawn: OsSpawnFn = (executable, args, options) => spawn(executable, [...args], options);
@@ -103,7 +106,7 @@ const nodeSpawn: OsSpawnFn = (executable, args, options) => spawn(executable, [.
 interface SpawnPlan {
   readonly executable: string;
   readonly args: readonly string[];
-  /** An env OVERLAY merged over the ambient env (used to pass notify title/body as DATA). */
+  /** An env OVERLAY merged over the desktop allowlist (used to pass notify title/body as DATA). */
   readonly env?: Record<string, string>;
 }
 
@@ -252,7 +255,8 @@ async function spawnCapturing(
       child = spawnImpl(plan.executable, plan.args, {
         shell: false, // SECURITY: no shell — the binary is fixed and model input rides as argv/env data, not code
         windowsHide: true,
-        env: plan.env === undefined ? process.env : { ...process.env, ...plan.env },
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: { ...minimalBaseEnv('desktop'), ...plan.env },
       });
     } catch {
       native.abandon();

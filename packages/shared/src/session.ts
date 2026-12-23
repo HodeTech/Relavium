@@ -233,39 +233,41 @@ export const SessionMessageMetaSchema = z
  * for indexing). Historical `context.variables` remains readable; fresh named data is transient and not
  * included in new context rows (ADR-0060). Credentials ride the keychain, never a row.
  */
-export const AgentSessionSchema = z.object({
-  id: nonEmptyString,
-  /** The authored `agent_ref` the session is bound to (`agent_sessions.agent_slug`) — kebab-case, like every
-   *  `agent.id` / `agent_ref`, so it transfers verbatim into an exported workflow's `agent_ref` (1.Z). */
-  agentSlug: kebabIdSchema,
-  /** The catalog `agents.id` this session resolved to, when the agent was a stored catalog entry. */
-  agentId: nonEmptyString.optional(),
-  /** Frozen agent config for reproducibility (`agent_sessions.agent_snapshot`). */
-  agentSnapshot: AgentSnapshotSchema.optional(),
-  title: nonEmptyString.optional(),
-  /** The session's configured **primary** model (resolved at start) — a `model_catalog` id reference (not a
-   *  raw model string); a per-turn model may differ under fallback, recorded on each `SessionMessage.modelId`. */
-  modelId: nonEmptyString.optional(),
-  context: SessionContextSchema,
-  status: SessionStatusSchema,
-  totalInputTokens: nonNegativeInt,
-  totalOutputTokens: nonNegativeInt,
-  totalCostMicrocents: nonNegativeInt,
-  /**
-   * The session's durable CONSERVATIVE total (ADR-0074 §1/§4) — money a provider may already have billed for an
-   * attempt that returned no trustworthy usage.
-   *
-   * Strictly apart from {@link totalCostMicrocents}: an ESTIMATE, never realized spend. It consumes cap capacity
-   * when a session resumes, so a crash cannot reopen a cap against money that may already be owed, but it never
-   * inflates a reported cost. `.default(0)` because every session written before §4 has none, and a resumed
-   * pre-§4 session must read as "nothing committed" rather than fail to parse.
-   */
-  totalConservativeMicrocents: nonNegativeInt.default(0),
-  /** Set when the session is exported to a `.relavium.yaml` (ADR-0026). */
-  exportedWorkflowPath: nonEmptyString.optional(),
-  createdAt: isoTimestamp,
-  updatedAt: isoTimestamp,
-  /** Soft-delete tombstone; absent for a live session. */
-  deletedAt: isoTimestamp.optional(),
-});
+export const AgentSessionSchema = z
+  .object({
+    id: nonEmptyString,
+    /** The authored `agent_ref` the session is bound to (`agent_sessions.agent_slug`) — kebab-case, like every
+     *  `agent.id` / `agent_ref`, so it transfers verbatim into an exported workflow's `agent_ref` (1.Z). */
+    agentSlug: kebabIdSchema,
+    /** The catalog `agents.id` this session resolved to, when the agent was a stored catalog entry. */
+    agentId: nonEmptyString.optional(),
+    /** Frozen agent config for reproducibility (`agent_sessions.agent_snapshot`). */
+    agentSnapshot: AgentSnapshotSchema.optional(),
+    title: nonEmptyString.optional(),
+    /** The session's configured **primary** model (resolved at start) — a `model_catalog` id reference (not a
+     *  raw model string); a per-turn model may differ under fallback, recorded on each `SessionMessage.modelId`. */
+    modelId: nonEmptyString.optional(),
+    context: SessionContextSchema,
+    status: SessionStatusSchema,
+    totalInputTokens: nonNegativeInt,
+    totalOutputTokens: nonNegativeInt,
+    totalCostMicrocents: nonNegativeInt,
+    /**
+     * The session's durable CONSERVATIVE total (ADR-0074 §1/§4) — money a provider may already have billed for an
+     * attempt that returned no trustworthy usage.
+     *
+     * Strictly apart from {@link totalCostMicrocents}: an ESTIMATE, never realized spend. It consumes cap capacity
+     * when a session resumes, so a crash cannot reopen a cap against money that may already be owed, but it never
+     * inflates a reported cost. `.default(0)` because every session written before §4 has none, and a resumed
+     * pre-§4 session must read as "nothing committed" rather than fail to parse.
+     */
+    totalConservativeMicrocents: nonNegativeInt.default(0),
+    /** Set when the session is exported to a `.relavium.yaml` (ADR-0026). */
+    exportedWorkflowPath: nonEmptyString.optional(),
+    createdAt: isoTimestamp,
+    updatedAt: isoTimestamp,
+    /** Soft-delete tombstone; absent for a live session. */
+    deletedAt: isoTimestamp.optional(),
+  })
+  .strict();
 export type AgentSessionRecord = z.infer<typeof AgentSessionSchema>;

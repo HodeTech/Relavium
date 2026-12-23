@@ -1,3 +1,4 @@
+import { isInfrastructureCode } from './cli-error.js';
 import { propagateFailure } from '../diagnostics/source.js';
 import { EgressWorkScope } from '../engine/egress-work.js';
 import { toUserFacing } from './errors.js';
@@ -118,7 +119,7 @@ export class InvocationWorkOwner {
   readonly failure = (cause: unknown): void => {
     if (this.isStoppedFailure(cause)) return;
     const facing = toUserFacing(cause);
-    if (facing.code !== 'cli_internal' && facing.code !== 'output_unavailable') return;
+    if (!isInfrastructureCode(facing.code)) return;
     this.#firstFailure ??= { cause };
     // The registry owns this sink loss. The clipboard can see the same rejection.
     if (facing.code === 'output_unavailable' && typeof cause === 'object' && cause !== null)

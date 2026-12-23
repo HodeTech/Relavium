@@ -1,8 +1,8 @@
 # VS Code Extension API (`relavium.*`)
 
-> Last updated: 2026-06-05
+> Last updated: 2026-12-23
 
-- **Status**: Reference (partial — surface defined, exact contribution points to be finalized as the extension is built)
+- **Status**: Planned extension design. The [extension is a placeholder](../../project-structure.md) and its contribution points may change.
 - **Surface**: VS Code extension (`relavium`)
 - **Scope**: Phase 1, local-first. Standalone — bundles the same `@relavium/core` engine in-process; no desktop app required.
 - **Related**: [../cli/commands.md](../cli/commands.md), [../desktop/routes-and-screens.md](../desktop/routes-and-screens.md), [../desktop/keychain-and-secrets.md](../desktop/keychain-and-secrets.md), [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md), [../contracts/agent-yaml-spec.md](../contracts/agent-yaml-spec.md), [../contracts/agent-session-spec.md](../contracts/agent-session-spec.md), [../contracts/sse-event-schema.md](../contracts/sse-event-schema.md), [../contracts/ipc-contract.md](../contracts/ipc-contract.md), [../contracts/config-spec.md](../contracts/config-spec.md), [../shared-core/built-in-tools.md](../shared-core/built-in-tools.md), [../../architecture/shared-core-engine.md](../../architecture/shared-core-engine.md), [../../architecture/agent-sessions.md](../../architecture/agent-sessions.md), [../../decisions/0024-agent-first-entry-point-agentsession.md](../../decisions/0024-agent-first-entry-point-agentsession.md), [../../decisions/0025-agent-surface-refines-desktop-scope.md](../../decisions/0025-agent-surface-refines-desktop-scope.md), [../../tutorials/vscode/trigger-from-vscode.md](../../tutorials/vscode/trigger-from-vscode.md)

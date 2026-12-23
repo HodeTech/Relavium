@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { migrateThrough } from '../test-support/migrate-through.js';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,13 +28,15 @@ async function withRegistry<T>(
     first: ReturnType<typeof createClient>,
     second: ReturnType<typeof createClient>,
   ) => T | Promise<T>,
+  predecessor?: string,
 ): Promise<T> {
   const root = mkdtempSync(join(tmpdir(), 'relavium-drafts-'));
   const path = join(root, 'history.db');
   const first = createClient(path);
   const second = createClient(path);
   try {
-    runMigrations(first.db);
+    if (predecessor) migrateThrough(first.db, predecessor);
+    else runMigrations(first.db);
     return await work(first, second);
   } finally {
     first.sqlite.close();
@@ -153,23 +155,6 @@ describe('provider draft registry', () => {
     await withRegistry((left, right) => {
       const writer = createProviderDraftStore(left.db, now);
       expect(writer.stage(proposal).kind).toBe('created');
-      left.sqlite.exec(`
-        DROP TRIGGER route_unpriced_grants_shape_insert;
-        DROP TRIGGER route_unpriced_grants_shape_update;
-        DROP INDEX idx_route_unpriced_parent;
-        ALTER TABLE route_unpriced_grants DROP COLUMN parent_session_scope_sha256;
-        DROP TABLE signed_catalog_provider_ids;
-        ALTER TABLE signed_catalog_receipts DROP COLUMN provider_scope_recorded;
-        ALTER TABLE provider_discovery_refreshes DROP COLUMN last_complete_finished_at;
-        ALTER TABLE provider_definition_drafts DROP COLUMN catalog_managed;
-      `);
-      left.sqlite.exec(
-        readFileSync(
-          new URL('../../../tools/test-support/rewind-selection-migration.sql', import.meta.url),
-          'utf8',
-        ),
-      );
-      left.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796662884437');
       const reader = createProviderDraftStore(right.db, now);
       expect(reader.get(proposal.id)).toMatchObject({ catalogManaged: false });
       expect(reader.list()).toHaveLength(1);
@@ -178,7 +163,7 @@ describe('provider draft registry', () => {
       expect(writer.stage(proposal, { catalogManaged: true }).kind).toBe('conflict');
       expect(reader.get(proposal.id)?.origin).toBe('legacy');
       expect(reader.catalogManagedIds()).toEqual([]);
-    });
+    }, '0049_project_model_effort');
   });
 
   it('keeps one canonical draft across two database connections without changing the active provider store', async () => {
@@ -355,31 +340,6 @@ describe('provider draft registry', () => {
 
   it('assigns one stable local identity when a pre-migration approval is reconfirmed', async () => {
     await withRegistry(async (first, second) => {
-      first.sqlite.exec('DROP TABLE operator_provider_lifecycle');
-      first.sqlite.exec('DROP TABLE project_chat_model_defaults');
-      first.sqlite.exec('DROP TABLE model_picker_preferences');
-      first.sqlite.exec('DROP TABLE route_unpriced_grants');
-      first.sqlite.exec('DROP TABLE catalog_price_history');
-      first.sqlite.exec('DROP TABLE catalog_price_admissions');
-      first.sqlite.exec('DROP TABLE route_price_overrides');
-      first.sqlite.exec('DROP TABLE route_spend_attempts');
-      first.sqlite.exec('DROP TABLE signed_catalog_provider_ids');
-      first.sqlite.exec('DROP TABLE signed_catalog_withdrawals');
-      first.sqlite.exec('DROP TABLE catalog_retry_windows');
-      first.sqlite.exec('DROP TABLE signed_catalog_heads');
-      first.sqlite.exec('DROP TABLE signed_catalog_receipts');
-      first.sqlite.exec('DROP TABLE signed_catalog_key_sets');
-      first.sqlite.exec('DROP TABLE provider_model_observations');
-      first.sqlite.exec('DROP TABLE provider_discovery_refreshes');
-      first.sqlite.exec('DROP TABLE operator_provider_identities');
-      first.sqlite.exec('ALTER TABLE provider_definition_drafts DROP COLUMN catalog_managed');
-      first.sqlite.exec(
-        readFileSync(
-          new URL('../../../tools/test-support/rewind-selection-migration.sql', import.meta.url),
-          'utf8',
-        ),
-      );
-      first.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796606916883');
       const store = createProviderDraftStore(first.db, now);
       const staged = store.stage(proposal);
       if (staged.kind !== 'created') throw new Error('Expected a staged draft.');
@@ -431,7 +391,7 @@ describe('provider draft registry', () => {
       await expect(
         refreshed.approveRoute({ ...candidate, expectedApprovalRevision: 1 }),
       ).rejects.toThrow(ProviderDraftStorageError);
-    });
+    }, '0034_scope_provider_key_custody');
   });
 
   it('distinguishes an unmigrated registry from a missing approvals table after migration', async () => {
@@ -440,17 +400,14 @@ describe('provider draft registry', () => {
       store.stage(proposal);
       left.sqlite.exec('DROP TABLE provider_route_approvals');
       expect(() => store.inspect(proposal.id, 'default')).toThrow(ProviderDraftStorageError);
-      left.sqlite.exec(
-        readFileSync(
-          new URL('../../../tools/test-support/rewind-selection-migration.sql', import.meta.url),
-          'utf8',
-        ),
-      );
-      left.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796592989549');
+    });
+    await withRegistry((left) => {
+      const store = createProviderDraftStore(left.db, now);
+      expect(store.stage(proposal).kind).toBe('created');
       expect(store.inspect(proposal.id, 'default')?.approval).toBeUndefined();
       left.sqlite.exec('DROP TABLE provider_definition_drafts');
       expect(() => store.inspect(proposal.id, 'default')).toThrow(ProviderDraftStorageError);
-    });
+    }, '0031_provider_definition_drafts');
   });
 
   it('leaves no receipt when the command stops while waiting for the writer', async () => {

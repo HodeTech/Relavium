@@ -6,7 +6,7 @@ Type `relavium` in your terminal. From [Home](home.md), start a conversation, gi
 
 - [Run your first workflow](first-run.md) — Try the built-in example from Home without a model or API key.
 - [Start a chat](../chat/chat.md) — Connect a provider and write a release note from two verifiable facts.
-- [Build an agent](../agents/agents.md) — Give a reusable editor a role, then test it with a recorded response.
+- [Build an agent](../agents/build-an-agent.md) — Give a reusable editor a role, then test it with a recorded response.
 - [Pause for approval](../workflows/approvals.md) — Put a human decision in the middle of a run and resume from Home.
 
 ## Before you start

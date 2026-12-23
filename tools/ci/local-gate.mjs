@@ -12,7 +12,7 @@
 //   2. the causal-control families in parallel lanes, cut into the SAME shards CI runs (`--shard i/n`, round-robin, every
 //      control in exactly one shard): each lane is its own single-worker process on an isolated copy, so the lanes only READ
 //      the repository;
-//   3. the enforced coverage run, alone (`safe`, default: it is the step most sensitive to load) or as one more lane
+//   3. the package and Web coverage runs, serially (`safe`, default) or as independent lanes
 //      (`fast`).
 // What it does not run: `smoke:cli-package` and `check:map-controls` need every platform's native component and are CI's
 // (`--with-ci-owned` runs them anyway). Nothing is weakened: every control, phase and case runs as in `pnpm run ci`.
@@ -27,24 +27,23 @@
 // pnpm and its scripts are started through the interpreter that is running this file and pnpm's own entry point
 // (`npm_execpath`), never through a shell or a PATH search — which is why it must be started as `pnpm gate`. git is the one
 // program found on the PATH, and only outside the repository (see `resolveGit`).
+import { isMainModule, resolveGit } from './tool-entry.mjs';
+export { resolveGit };
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  accessSync,
   appendFileSync,
   closeSync,
-  constants,
   existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readFileSync,
   realpathSync,
-  statSync,
 } from 'node:fs';
 import { loadavg, tmpdir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { basename, dirname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { clearInterval, clearTimeout, setInterval, setTimeout } from 'node:timers';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -124,10 +123,13 @@ export function planGate(ciScript, { profile = 'safe', includeCiOwned = false } 
     args: ['exec', 'turbo', 'run', 'test', '--concurrency=1', '--force'],
     env: CI_ENV,
   });
-  const coverage = { name: 'coverage', args: ['coverage:enforced'], env: CI_ENV };
+  const coverage = [
+    { name: 'coverage', args: ['coverage:enforced'], env: CI_ENV },
+    { name: 'coverage-web', args: ['coverage:web'], env: CI_ENV },
+  ];
   return profile === 'fast'
-    ? { serial, lanes: [...lanes, coverage], after: [], skipped }
-    : { serial, lanes, after: [coverage], skipped };
+    ? { serial, lanes: [...lanes, ...coverage], after: [], skipped }
+    : { serial, lanes, after: coverage, skipped };
 }
 
 /** The plan restricted to the named steps (to re-run one that failed); a name that is no step throws, and the order is kept. */
@@ -154,32 +156,6 @@ export function resolvePnpmEntry(env = process.env) {
     );
   }
   return entry;
-}
-
-/**
- * The git executable: the first one on the PATH that is NOT inside `repository`. pnpm puts every `node_modules/.bin` of the
- * workspace at the front of the PATH of the scripts it runs, so a bare `git` could be a binary a dependency installed there; a
- * relative or empty entry (the current directory) is refused for the same reason, and a link that leads into the repository
- * counts as being in it. The program is returned as the PATH entry spells it: only the test for "inside" follows links.
- */
-export function resolveGit(env = process.env, repository = root) {
-  const inside = realpathSync(repository);
-  for (const entry of (env.PATH ?? env.Path ?? '').split(delimiter)) {
-    if (!isAbsolute(entry)) continue;
-    const candidate = join(entry, process.platform === 'win32' ? 'git.exe' : 'git');
-    try {
-      const real = realpathSync(candidate);
-      if (real === inside || real.startsWith(`${inside}${sep}`)) continue;
-      if (!statSync(real).isFile()) continue;
-      accessSync(real, constants.X_OK);
-    } catch {
-      continue;
-    }
-    return candidate;
-  }
-  throw new Error(
-    'git was not found on the PATH outside the repository, so the tree cannot be fingerprinted (the gate refuses a git installed under node_modules/.bin or the current directory).',
-  );
 }
 
 /** A short digest of everything that makes up the working tree: HEAD, the index, the diff and every untracked file. */
@@ -443,21 +419,7 @@ async function main() {
   process.exit(ok ? 0 : 1);
 }
 
-/**
- * Whether this file is the program being run. The module URL is the real path, so the path the process was given is resolved
- * first: compared as given, a repository reached through a symbolic link (macOS's /var → /private/var) would never match, and a
- * gate that silently does nothing would report success.
- */
-function isMainModule() {
-  if (process.argv[1] === undefined) return false;
-  try {
-    return pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url;
-  } catch {
-    return false;
-  }
-}
-
-if (isMainModule()) {
+if (isMainModule(import.meta.url)) {
   main().catch((error) => {
     console.error(`✗ ${error.message}`);
     process.exit(1);

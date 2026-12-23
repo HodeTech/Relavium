@@ -34,3 +34,12 @@ The first implementation pass protects decisions and unsent work. The second bri
 ## Design follow-up
 
 [Node setup for isolated Auto tests](node-test-setup.md) extends units 7 and 10. Open the [interactive drawings](node-test-setup.html) locally to compare recovery paths. They illustrate the [Settings flow](../../../reference/cli/settings.md#node-for-confined-tests) with example data. They do not capture or operate the CLI.
+
+## Related records
+
+- [CLI acceptance corrections for F01–F12](cli-uat-corrections.md)
+- [CLI incident source register](diagnose-sources.md)
+- [General review corrections for PR #111](general-review-corrections.md)
+- [PR #110 review corrections](pr-110-corrections.md)
+- [PR #110 follow-up review of `09241d059`](pr-110-follow-up.md)
+- [PR #110 review of `11bdf42d7`](pr-110-review-2026-12-22.md)

@@ -207,13 +207,14 @@ function catalogRow(
 function missingRow(
   pin: DefinedPin,
   lastRuns: ReadonlyMap<string, RunStatus> | undefined,
+  lastRunTimes: ReadonlyMap<string, string> | undefined,
 ): DefinedRow {
   return {
     state: 'not-in-catalog',
     // A preview is not the whole text, so it says so; the label is the only thing the ref is ever used for.
     slug: pin.oversized ? `${scrubbedBounded(pin.ref)}…` : scrubbedBounded(pin.ref),
     // A cut ref names no workflow, so no run is looked up under it.
-    ...(pin.oversized ? {} : lastRunOf(pin.ref, lastRuns)),
+    ...(pin.oversized ? {} : lastRunOf(pin.ref, lastRuns, lastRunTimes)),
     note: NOT_IN_CATALOG,
     ...pinPart(pin),
     ...(pin.oversized ? { pinOversized: true } : {}),
@@ -265,7 +266,7 @@ export function buildDefinedModel(input: DefinedModelInput): DefinedModel {
   pins.forEach((pin, index) => {
     // A pin the catalog carries is already on its entry's row.
     if (!pin.oversized && slugs.has(pin.ref)) return;
-    ranked.push({ rank: index, row: missingRow(pin, input.lastRuns) });
+    ranked.push({ rank: index, row: missingRow(pin, input.lastRuns, input.lastRunTimes) });
   });
   otherPins.forEach((pin, index) => {
     ranked.push({ rank: pins.length + index, row: otherProjectRow(pin, input.paths) });

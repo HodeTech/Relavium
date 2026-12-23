@@ -1,3 +1,4 @@
+import { tryReconcile } from '../history/reconcile-warning.js';
 import { classified, incident } from '../diagnostics/source.js';
 import {
   assertAuthoredLaunchIdentity,
@@ -344,6 +345,7 @@ function openHistory(
     );
   } catch (err) {
     // Classify only this open operation; engine/work faults retain their own boundary.
+    if (lifetime.isStoppedFailure(err)) throw err;
     throw storageBoundaryError(err);
   }
 }
@@ -788,7 +790,10 @@ export async function prepareRun(
   // `budget_exceeded` after a recorded budget rejection, else `internal`). It leaves alone a run parked at a
   // gate, a run younger than one lease TTL and a run whose lease is live — another process is executing it. Best-effort — a run that cannot start because an unrelated run could not be repaired
   // would be the wrong trade.
-  await engine.reconcile().catch(() => undefined);
+  await tryReconcile(
+    (onRecoveryIncomplete) => engine.reconcile(onRecoveryIncomplete),
+    lifetime.notification((text: string) => deps.io.writeErr('warning: ' + text + '\n')),
+  );
   let started = false;
   return {
     engine,

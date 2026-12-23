@@ -1,6 +1,6 @@
 /** ADR-0125 early build admission. Publication still requires the unchanged release-custody guard. */
+import { isMainModule } from '../ci/tool-entry.mjs';
 import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
 export function requireNativeReleasePolicy(text, { eventName, ref }) {
   if (
     !['push', 'workflow_dispatch'].includes(eventName) ||
@@ -15,7 +15,7 @@ export function requireNativeReleasePolicy(text, { eventName, ref }) {
       throw new Error('NATIVE_FS_RELEASE_POLICY_NOT_ACCEPTED');
   }
 }
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMainModule(import.meta.url)) {
   try {
     if (process.argv.length !== 2) throw new Error('NATIVE_FS_RELEASE_USAGE');
     requireNativeReleasePolicy(

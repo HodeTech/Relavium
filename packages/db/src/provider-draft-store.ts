@@ -1,3 +1,4 @@
+import { migrations } from './migration-stamp.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { canonicalJson, isPrivateOrLocalHost } from '@relavium/shared';
@@ -264,13 +265,6 @@ function requireTableColumns(db: Db | TxDb, table: string, required: readonly st
   if (required.some((name) => !available.has(name))) throw new ProviderDraftStorageError();
 }
 
-// Strictly increasing Drizzle journal timestamps for the registry migrations.
-const DRAFT_MIGRATION = 1796589842809;
-const ROUTE_APPROVAL_MIGRATION = 1796592989549;
-const OPERATOR_IDENTITY_MIGRATION = 1796606916883;
-const PROVIDER_LIFECYCLE_MIGRATION = 1796629773769;
-const CATALOG_ORIGIN_MIGRATION = 1796662884437;
-
 export type ProviderLifecycleState = 'enabled' | 'disabled' | 'removed';
 export interface ProviderLifecycle {
   readonly state: ProviderLifecycleState;
@@ -280,7 +274,7 @@ export interface ProviderLifecycle {
 const INITIAL_LIFECYCLE: ProviderLifecycle = Object.freeze({ state: 'enabled', revision: 0 });
 
 function hasProviderLifecycleTable(db: Db | TxDb): boolean {
-  if (!recordedMigration(db, PROVIDER_LIFECYCLE_MIGRATION)) return false;
+  if (!recordedMigration(db, migrations['0048_provider_lifecycle'])) return false;
   requireTableColumns(db, 'operator_provider_lifecycle', [
     'provider_id',
     'state',
@@ -311,7 +305,7 @@ function providerLifecycle(db: Db | TxDb, provider: string): ProviderLifecycle {
 }
 
 function hasOperatorIdentityTable(db: Db | TxDb): boolean {
-  if (!recordedMigration(db, OPERATOR_IDENTITY_MIGRATION)) return false;
+  if (!recordedMigration(db, migrations['0035_register_operator_provider_identity'])) return false;
   requireTableColumns(db, 'operator_provider_identities', ['id', 'provider_slug', 'created_at']);
   const key = db.get(sql`
     SELECT 1 FROM pragma_table_info('operator_provider_identities')
@@ -367,12 +361,13 @@ function hasApprovalTable(db: Db | TxDb): boolean {
   }
   // A staged draft needs an initialized journal. Another import cannot
   // repair a table whose migration was already marked as applied.
-  if (!tableExists(db, '__drizzle_migrations') || recordedMigration(db, ROUTE_APPROVAL_MIGRATION))
+  if (
+    !tableExists(db, '__drizzle_migrations') ||
+    recordedMigration(db, migrations['0032_provider_route_approvals'])
+  )
     throw new ProviderDraftStorageError();
   return false;
 }
-
-const CATALOG_SCOPE_MIGRATION = 1796670024500;
 
 function hasSignedProviderScope(db: Db | TxDb): boolean {
   const table = 'signed_catalog_provider_ids';
@@ -380,14 +375,20 @@ function hasSignedProviderScope(db: Db | TxDb): boolean {
     requireTableColumns(db, table, [signedCatalogProviderIds.providerId.name]);
     return true;
   }
-  if (tableExists(db, '__drizzle_migrations') && recordedMigration(db, CATALOG_SCOPE_MIGRATION))
+  if (
+    tableExists(db, '__drizzle_migrations') &&
+    recordedMigration(db, migrations['0051_catalog_ownership_and_account_checks'])
+  )
     throw new ProviderDraftStorageError();
   return false;
 }
 
 function draftTableState(db: Db | TxDb): 'missing' | 'operator-only' | 'current' {
   if (!tableExists(db, 'provider_definition_drafts')) {
-    if (tableExists(db, '__drizzle_migrations') && recordedMigration(db, DRAFT_MIGRATION))
+    if (
+      tableExists(db, '__drizzle_migrations') &&
+      recordedMigration(db, migrations['0031_provider_definition_drafts'])
+    )
       throw new ProviderDraftStorageError();
     return 'missing';
   }
@@ -402,7 +403,10 @@ function draftTableState(db: Db | TxDb): 'missing' | 'operator-only' | 'current'
     .filter((name) => name !== originColumn);
   if (required.some((name) => !names.has(name))) throw new ProviderDraftStorageError();
   if (names.has(originColumn)) return 'current';
-  if (tableExists(db, '__drizzle_migrations') && recordedMigration(db, CATALOG_ORIGIN_MIGRATION))
+  if (
+    tableExists(db, '__drizzle_migrations') &&
+    recordedMigration(db, migrations['0050_provider_catalog_origin'])
+  )
     throw new ProviderDraftStorageError();
   return 'operator-only';
 }

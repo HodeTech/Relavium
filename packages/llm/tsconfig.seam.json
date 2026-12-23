@@ -4,9 +4,10 @@
     // The platform-free GUARD on the seam: it must compile with NO ambient Node/DOM types, so a
     // stray `process` / `Buffer` / `AbortSignal` in seam code is a TS error. The seam runs in Node,
     // the Tauri WebView, the VS Code extension host, and (Phase 2) a Bun worker alike. The
-    // platform-COUPLED zones — `src/adapters/**` (provider SDKs) and `src/conformance/**` (the
-    // SDK-driven harness) — are excluded here; they are typed by tsconfig.json (`types: ["node"]`)
-    // and reached only via the separate `@relavium/llm/adapters` entry point, never from the seam.
+    // adapter and conformance directories are not root files in this program. TypeScript still
+    // follows transitive imports, including provider factories, estimators and dispatch helpers.
+    // OpenAI and Anthropic errors load statically. The Anthropic and Gemini clients
+    // load on demand. ESLint fences vendor imports and the exported seam stays vendor-free.
     "noEmit": true,
     "types": []
   },

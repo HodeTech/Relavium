@@ -12,12 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveConfig } from '../config/resolve.js';
 import { readNestedInstruction } from '../instructions/discover.js';
 import { InstructionLedger } from '../instructions/ledger.js';
-import type { InstructionConsentDelegate } from '../instructions/loader.js';
+import { InstructionLoader, type InstructionConsentDelegate } from '../instructions/loader.js';
 import { instructionsOptionFor } from '../instructions/options.js';
 import { settleSkillsScan } from '../skills/inventory.js';
 import { scanSkills } from '../skills/scan.js';
 import { ChatSkills } from '../skills/session.js';
 import { resolveWorkRoot } from '../config/work-root.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { createInstructionSession, nestedDeferredNotice } from './instruction-session.js';
 import { createChatRequestContext } from './request-context-port.js';
 
@@ -77,6 +78,39 @@ function approvedParentsSharingAnInclude(names: readonly string[]): string[] {
     return join(folder, 'index.ts');
   });
 }
+
+recordingCase(
+  'records a loader fault without reporting cancellation as a configuration fault',
+  async () => {
+    const load = vi
+      .spyOn(InstructionLoader.prototype, 'load')
+      .mockRejectedValue(new Error('PRIVATE_instruction content'));
+    try {
+      await verifyRecording(['configuration_invalid'], async () => {
+        for (const cancelled of [false, true]) {
+          const controller = new AbortController();
+          const onFault = vi.fn();
+          const config = resolveConfig({});
+          const session = createInstructionSession({
+            cwd,
+            home,
+            now: () => 0,
+            option: instructionsOptionFor(config.instructions, {}, undefined, config.skills),
+            context: createChatRequestContext(cwd, () => 0, home, 'UTC'),
+            signal: controller.signal,
+            onFault,
+          });
+          const prepared = session.ready();
+          if (cancelled) controller.abort();
+          expect(await prepared).toBe(!cancelled);
+          expect(onFault).toHaveBeenCalledTimes(cancelled ? 0 : 1);
+        }
+      });
+    } finally {
+      load.mockRestore();
+    }
+  },
+);
 
 async function open(
   answer: 'approve' | 'skip' = 'approve',

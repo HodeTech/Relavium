@@ -8,7 +8,7 @@ Start an interactive chat with a model that supports tools. In `/settings delega
 
 > Use delegate_task for two separate checks of this note. Facts are CSV export and retained filters. Draft is “Export is faster.” Have one specialist identify unsupported claims and the other list omissions. Wait for both reports.
 
-The main model decides whether to use available tools. It can invoke a project agent by catalog ID or describe a temporary specialist. For a recurring role, [create a project agent](agents.md). A message claiming delegation alone does not establish that workers ran.
+The main model decides whether to use available tools. It can invoke a project agent by catalog ID or describe a temporary specialist. For a recurring role, [create a project agent](build-an-agent.md). A message claiming delegation alone does not establish that workers ran.
 
 ## Check actual activity
 

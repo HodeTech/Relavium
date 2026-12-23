@@ -33,6 +33,230 @@ import { executeLazyCommand } from './lazy-dispatch.js';
 describe.skipIf(process.platform === 'win32')(
   'MCP registration through the actual shell dispatch',
   () => {
+    it.each([
+      ['http://docs.example/private-path', 'HTTPS'],
+      ['https://127.0.0.1/private-path', '--allow-local-endpoint'],
+      ['https://169.254.169.254/private-path', 'metadata'],
+      ['file:///private-path', 'HTTPS'],
+      ['https://user:secret@docs.example/private-path', 'credentials'],
+      ['http://user:secret@docs.example/private-path', 'credentials'],
+      ['https://user:p%40ss@docs.example/private-path', 'credentials'],
+      ['malformed-private-path', 'valid --url'],
+    ])(
+      'offers a specific credential-free remedy in a rejected HTTP dry-run for %s',
+      async (url, repair) => {
+        const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-repair-'));
+        vi.stubEnv('HOME', home);
+        vi.stubEnv('USERPROFILE', home);
+        const io = captureIo({});
+        try {
+          const code = await executeLazyCommand(
+            'mcp.add',
+            { positionals: ['tools'], options: { transport: 'http', url, dryRun: true } },
+            {
+              io: io.io,
+              global: {
+                cwd: home,
+                json: false,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          );
+          expect(code).toBe(2);
+          expect(io.err()).toContain(repair);
+          expect(io.err()).not.toMatch(
+            /docs\.example|private-path|127\.0\.0\.1|169\.254|user:|p%40ss/u,
+          );
+          expect(existsSync(globalConfigPath(home))).toBe(false);
+        } finally {
+          vi.unstubAllEnvs();
+          rmSync(home, { recursive: true, force: true });
+        }
+      },
+    );
+
+    it.each([
+      [
+        { transport: 'stdio', command: process.execPath, bearerSecret: 'private' },
+        '--bearer-secret',
+      ],
+      [
+        { transport: 'http', url: 'https://docs.example', bearerSecret: 'private', arg: ['a'] },
+        '--arg',
+      ],
+      [
+        { transport: 'websocket', url: 'ws://user:secret@localhost:1', allowLocalEndpoint: true },
+        'credentials',
+      ],
+      [
+        { transport: 'websocket', url: 'wss://user:secret@localhost:1', allowLocalEndpoint: true },
+        'credentials',
+      ],
+      [
+        { transport: 'websocket', url: 'wss://user:p%40ss@localhost:1', allowLocalEndpoint: true },
+        'credentials',
+      ],
+    ] as const)('identifies only the invalid connection field in %j', async (fields, repair) => {
+      const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-repair-'));
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      const io = captureIo({});
+      try {
+        expect(
+          await executeLazyCommand(
+            'mcp.add',
+            { positionals: ['tools'], options: { ...fields, dryRun: true } },
+            {
+              io: io.io,
+              global: {
+                cwd: home,
+                json: false,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          ),
+        ).toBe(2);
+        expect(io.err()).toContain(repair);
+        expect(io.err()).not.toMatch(/private|user:|p%40ss|docs\.example/);
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
+    it.each([
+      [
+        {
+          transport: 'stdio',
+          command: '/bin/echo',
+          arg: ['hello'],
+          envSecret: ['SERVICE_KEY=sample'],
+        },
+        { transport: 'http', url: 'https://docs.example/mcp' },
+        { clear: ['command', 'args', 'env'] },
+        '--clear command --clear args --clear env',
+      ],
+      [
+        { transport: 'http', url: 'https://docs.example/mcp', bearerSecret: 'sample' },
+        { transport: 'stdio', command: '/bin/echo' },
+        { clear: ['url', 'auth'] },
+        '--clear url --clear auth',
+      ],
+      [
+        { transport: 'websocket', url: 'ws://localhost:1234/mcp', allowLocalEndpoint: true },
+        { transport: 'stdio', command: '/bin/echo' },
+        { clear: ['url', 'local-endpoint'] },
+        '--clear url --clear local-endpoint',
+      ],
+      [
+        { transport: 'http', url: 'https://docs.example/mcp', bearerSecret: 'sample' },
+        { url: 'malformed' },
+        { url: 'https://docs.example/updated' },
+        'valid --url',
+      ],
+      [
+        { transport: 'http', url: 'https://docs.example/mcp', bearerSecret: 'sample' },
+        { url: 'http://docs.example/mcp' },
+        { url: 'https://docs.example/updated' },
+        'public HTTPS --url',
+      ],
+      [
+        { transport: 'http', url: 'http://localhost/mcp', allowLocalEndpoint: true },
+        { url: 'https://docs.example/mcp', bearerSecret: 'sample' },
+        { clear: ['local-endpoint'] },
+        '--clear local-endpoint',
+      ],
+    ] as const)(
+      'offers the relevant repair when editing a saved %j registration to %j',
+      async (saved, replacement, repair, advice) => {
+        const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-clear-'));
+        vi.stubEnv('HOME', home);
+        vi.stubEnv('USERPROFILE', home);
+        const run = async (action: string, options: CommandInput['options']) => {
+          const io = captureIo({});
+          const code = await executeLazyCommand(
+            'mcp.' + action,
+            { positionals: ['tools'], options },
+            {
+              io: io.io,
+              global: {
+                cwd: home,
+                json: false,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          );
+          return { code, err: io.err() };
+        };
+        try {
+          expect(await run('add', { ...saved, ifRevision: 'absent' })).toMatchObject({ code: 0 });
+          const before = readFileSync(globalConfigPath(home), 'utf8');
+          const refusal = await run('edit', { ...replacement, dryRun: true });
+          expect(refusal.code).toBe(2);
+          expect(refusal.err).toContain(advice);
+          if ('url' in repair)
+            expect(refusal.err).not.toMatch(/--clear|--bearer-secret|named secret/);
+          expect(refusal.err).not.toMatch(/Remove --|docs\.example|sample|localhost/);
+          expect(await run('edit', { ...replacement, ...repair, dryRun: true })).toMatchObject({
+            code: 0,
+          });
+          expect(readFileSync(globalConfigPath(home), 'utf8')).toBe(before);
+        } finally {
+          vi.unstubAllEnvs();
+          rmSync(home, { recursive: true, force: true });
+        }
+      },
+    );
+
+    it.each(['1', '600000', '0', '600001', '9999999', '2.5', 'private-timing'])(
+      'checks both endpoints of the MCP timeout range and rejects invalid values (%s)',
+      async (connectTimeoutMs) => {
+        const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-timeout-'));
+        vi.stubEnv('HOME', home);
+        vi.stubEnv('USERPROFILE', home);
+        try {
+          for (const connection of [
+            { transport: 'stdio', command: process.execPath },
+            { transport: 'http', url: 'https://docs.example/mcp' },
+          ]) {
+            const io = captureIo({});
+            const code = await executeLazyCommand(
+              'mcp.add',
+              {
+                positionals: ['tools'],
+                options: { ...connection, connectTimeoutMs, dryRun: true },
+              },
+              {
+                io: io.io,
+                global: {
+                  cwd: home,
+                  json: false,
+                  color: false,
+                  configPath: undefined,
+                  verbosity: 'normal',
+                },
+              },
+            );
+            if (connectTimeoutMs === '1' || connectTimeoutMs === '600000') {
+              expect(code).toBe(0);
+              continue;
+            }
+            expect(code).toBe(2);
+            expect(io.err()).toContain('--connect-timeout-ms to a whole number from 1 to 600000');
+            expect(io.err()).not.toMatch(/--command|private-timing|docs\.example/u);
+          }
+        } finally {
+          vi.unstubAllEnvs();
+          rmSync(home, { recursive: true, force: true });
+        }
+      },
+    );
+
     it('exclusively creates the operator config with a preview, then refuses stale and authored writes', async () => {
       const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-registration-'));
       const cwd = join(home, 'project');

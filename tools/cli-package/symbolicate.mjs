@@ -10,6 +10,7 @@
  * re-hashed after the run. A refusal names a fixed code; no frame, path, position or source text is
  * ever printed.
  */
+import { resolveGit } from '../ci/tool-entry.mjs';
 import { Buffer } from 'node:buffer';
 import { randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
@@ -200,7 +201,7 @@ export async function readSourceRevision({
         : Buffer.from(
             (
               await run(
-                'git',
+                resolveGit(process.env, checkout),
                 ['--no-replace-objects', 'cat-file', 'blob', `${manifest.source.commit}:${path}`],
                 { cwd: checkout, env: isolatedGitEnvironment(), timeoutMs: 60_000 },
               )

@@ -1,4 +1,5 @@
 /** Installed byte identity for an offline SDK control; not a provider or lockfile attestation. */
+import { byCodeUnit } from '../ci/code-unit.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -27,7 +28,7 @@ export function packageEvidence(manifest, root) {
       bytes: item.bytes,
       sha256: item.sha256,
     }))
-    .sort((a, b) => a.path.localeCompare(b.path));
+    .sort((a, b) => byCodeUnit(a.path, b.path));
   assert.ok(files.length > 0, 'Installed SDK package has no captured bytes');
   return {
     name: pkg.name,
@@ -75,7 +76,7 @@ export function captureWireProvenance(repository) {
     }
   }
   visit(sharedRoot);
-  sharedFiles.sort((a, b) => a.path.localeCompare(b.path));
+  sharedFiles.sort((a, b) => byCodeUnit(a.path, b.path));
   const toolFiles = [
     ...wireSupportFiles,
     'tools/wire-conformance/check.mjs',

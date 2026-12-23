@@ -299,7 +299,7 @@ function checkRelease(value) {
     pack.steps[source].env.ADMITTED_SOURCE,
     '${{ needs.native-admission.outputs.source }}',
   );
-  assert.match(pack.steps[source].run, /execFileSync\('git', \['rev-parse', 'HEAD'\]/u);
+  assert.match(pack.steps[source].run, /execFileSync\(resolveGit\(\), \['rev-parse', 'HEAD'\]/u);
   assert.match(
     pack.steps[source].run,
     /assert.equal\(process.env.ADMITTED_SOURCE, process.env.GITHUB_SHA\)/u,
@@ -715,7 +715,7 @@ test('all twelve native consumers keep own-run separated downloads and validate 
 // Exercise the same browser-free production graph as the native image. Keep
 // each explicit source mapping bound to the workspace's public export.
 test('the lower host bundles all workspace imports from the declared source paths', async () => {
-  const file = 'tools/native-fs/lower-host-run.mjs';
+  const file = 'tools/native-fs/host-bundle.mjs';
   const ast = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const sources = new Map();
   function collect(node) {
@@ -744,31 +744,110 @@ test('the lower host bundles all workspace imports from the declared source path
   }
   collect(ast);
   assert.ok(sources.size > 0);
-  const rootRequire = createRequire(import.meta.url);
-  const esbuild = rootRequire(
-    rootRequire.resolve('esbuild', { paths: [rootRequire.resolve('vitest/package.json')] }),
-  );
-  const result = await esbuild.build({
-    absWorkingDir: fileURLToPath(new URL('../../', import.meta.url)),
-    entryPoints: ['apps/cli/src/engine/tool-host/lower-host-fixture.ts'],
-    write: false,
-    bundle: true,
-    metafile: true,
-    platform: 'node',
-    target: 'node22',
-    format: 'esm',
-    external: ['../../../native/fs-metadata/runtime/loader.cjs'],
-    plugins: [
-      {
-        name: 'checked-workspace-source',
-        setup(build) {
-          build.onResolve({ filter: /^@relavium\// }, ({ path }) => {
-            assert.ok(sources.has(path), 'Missing lower-host source mapping for ' + path);
-            return { path: sources.get(path) };
-          });
-        },
-      },
-    ],
-  });
+  const { buildHost } = await import('./host-bundle.mjs');
+  const result = await buildHost('apps/cli/src/engine/tool-host/lower-host-fixture.ts');
   assert.ok(Object.hasOwn(result.metafile.inputs, 'packages/core/src/tools/registry.ts'));
+});
+
+test('native probes preserve uncertain containers and join owned names before removal', async () => {
+  const { creationUncertain, removeOwned } = await import('./docker.mjs');
+  const noDocker = () => assert.fail('unexpected daemon access');
+  assert.equal(creationUncertain({ error: { code: 'ENOENT' } }, 'test', noDocker), false);
+  assert.equal(creationUncertain({ error: { code: 'ETIMEDOUT' } }, 'test', noDocker), true);
+  for (const [status, stdout, uncertain] of [
+    [0, '', false],
+    [0, 'id', true],
+    [1, '', true],
+  ]) {
+    assert.equal(
+      creationUncertain({ status: 1 }, 'test', (args) => {
+        assert.equal(args.at(-1), 'name=^/test$');
+        return { status, stdout };
+      }),
+      uncertain,
+    );
+  }
+  const calls = [];
+  assert.equal(
+    removeOwned('test', (args) => {
+      calls.push(args[0]);
+      return { status: 0, stdout: 'true' };
+    }),
+    undefined,
+  );
+  assert.deepEqual(calls, ['inspect', 'kill', 'wait', 'rm']);
+  assert.equal(
+    removeOwned('test', (args) => {
+      assert.equal(args[0], 'inspect');
+      return { status: 1 };
+    }),
+    'INSPECT',
+  );
+});
+
+test('container shutdown only joins a known stop after a failed kill', async () => {
+  const { creationUncertain, removeOwned } = await import('./docker.mjs');
+  const stopped = { status: 0, stdout: 'false' };
+  const live = { status: 0, stdout: 'true' };
+  const refused = { status: 1 };
+  for (const result of [{ status: null }, { status: 0, signal: 'SIGTERM' }]) {
+    assert.equal(
+      creationUncertain(result, 'ours', () => assert.fail()),
+      true,
+    );
+  }
+  for (const [results, verbs, reason] of [
+    [[stopped, stopped, stopped], 'inspect wait rm', undefined],
+    [[live, refused, stopped, stopped, stopped], 'inspect kill inspect wait rm', undefined],
+    [[live, refused, live], 'inspect kill inspect', 'KILL_CLEANUP'],
+    [[live, refused, refused], 'inspect kill inspect', 'KILL_CLEANUP'],
+    [[stopped, refused], 'inspect wait', 'JOIN_CLEANUP'],
+    [[stopped, stopped, refused], 'inspect wait rm', 'JOIN_CLEANUP'],
+  ]) {
+    const calls = [];
+    assert.equal(
+      removeOwned('ours', (args) => {
+        assert.equal(args.at(-1), 'ours');
+        calls.push(args[0]);
+        return results.shift();
+      }),
+      reason,
+    );
+    assert.equal(calls.join(' '), verbs);
+  }
+});
+
+test('source bundle paths are independent of the launching directory', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { tmpdir } = await import('node:os');
+  const url = new URL('./host-bundle.mjs', import.meta.url);
+  const output = execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import {buildHost} from ${JSON.stringify(url.href)};
+     const bundle = await buildHost('apps/cli/src/engine/tool-host/lower-host-fixture.ts');
+     process.stdout.write(JSON.stringify(Object.keys(bundle.metafile.inputs)));`,
+    ],
+    { cwd: tmpdir(), encoding: 'utf8', timeout: 30000 },
+  );
+  const inputs = JSON.parse(output);
+  assert.ok(inputs.includes('apps/cli/src/engine/tool-host/fs.ts'));
+  assert.ok(inputs.includes('packages/core/src/tools/registry.ts'));
+});
+
+test('native runners refuse a different working directory before reading or writing assets', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { tmpdir } = await import('node:os');
+  for (const name of ['lower-host-run.mjs', 'macos-write-benchmark.mjs']) {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL(name, import.meta.url))], {
+      cwd: tmpdir(),
+      timeout: 30000,
+      encoding: 'utf8',
+      shell: false,
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /NATIVE_HOST_CHECKOUT_MISMATCH/u);
+  }
 });

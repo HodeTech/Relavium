@@ -1,4 +1,9 @@
-import { CLI_ERROR_POLICY, CliError, type CliErrorCode } from './cli-error.js';
+import {
+  CLI_ERROR_POLICY,
+  CliError,
+  type CliErrorCode,
+  type InfrastructureCode,
+} from './cli-error.js';
 import { EXIT_CODES } from './exit-codes.js';
 
 /** Only runtime workflow adapters may supply actual RunHandle safety facts. */
@@ -29,6 +34,7 @@ export function safetyRank(safety: WorkflowSafetyExit | undefined): number {
 export class ExitObservations {
   #safety: WorkflowSafetyExit | undefined;
   #infrastructure = false;
+  #missingConsent = false;
   #output = false;
   #signal: number | undefined;
   #ordinary: OrdinaryExit = EXIT_CODES.success;
@@ -60,6 +66,7 @@ export class ExitObservations {
     if (typeof code !== 'string' || !Object.hasOwn(CLI_ERROR_POLICY, code))
       throw new CliError('cli_internal', '');
     const policy = CLI_ERROR_POLICY[code];
+    if (code === 'mcp_consent_unavailable') this.#missingConsent = true;
     if (policy.origin === 'infrastructure') this.#infrastructure = true;
     else if (policy.origin === 'output') this.#output = true;
     else {
@@ -110,8 +117,9 @@ export class ExitObservations {
     return this.#ordinary;
   }
 
-  infrastructureCode(): 'output_unavailable' | 'cli_internal' | undefined {
+  infrastructureCode(): InfrastructureCode | undefined {
     if (this.#output) return 'output_unavailable';
+    if (this.#missingConsent) return 'mcp_consent_unavailable';
     if (this.#infrastructure || this.#background) return 'cli_internal';
     return undefined;
   }

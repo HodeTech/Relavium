@@ -689,12 +689,12 @@ describe('SessionStore — loadFull snapshot isolation (2.5.I)', () => {
     // Best-effort teardown: close both connections and remove the temp dir even if a close throws
     // (nested finally so the dir is always swept regardless of which close fails).
     try {
-      writer.sqlite.close();
+      writer?.sqlite.close();
     } finally {
       try {
-        reader.sqlite.close();
+        reader?.sqlite.close();
       } finally {
-        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     }
   });

@@ -254,7 +254,7 @@ const ALLOWANCES: readonly Allowance[] = [
     file: 'engine/providers.ts',
     includes: '`relavium provider add ',
     reason:
-      "a stored custom base URL that the SSRF gate refused can only be changed by `provider add --base-url`; no TUI form edits an endpoint (the refusal is a chat turn's error)",
+      'only provider add can repair a refused saved endpoint. Supply --base-url only for providers that support custom addresses.',
   },
   {
     file: 'render/tui/run-card-model.ts',

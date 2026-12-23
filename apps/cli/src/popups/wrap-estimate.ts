@@ -5,7 +5,7 @@ export function wrapEstimate(
   wrap: (grouped: string) => readonly string[],
 ): string[] {
   const grouped = text.replace(/Est\. \$\d{1,8}\.\d{4,8}/gu, (pair) =>
-    pair.length > room ? '' : pair.replace(' ', '\ue000'),
+    pair.length > room ? pair : pair.replace(' ', '\ue000'),
   );
   const rows = wrap(grouped);
   return rows.map((row) => row.replaceAll('Est.\ue000$', 'Est. $'));

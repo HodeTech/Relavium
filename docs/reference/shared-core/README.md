@@ -1,9 +1,9 @@
 # Reference — Shared Core
 
-Canonical shapes, catalogs, and contracts exported by the two engine packages —
-`packages/core` (the pure-TypeScript `@relavium/core` workflow engine: store
-shapes, node types, built-in tools, MCP) and `packages/llm` (the `@relavium/llm`
-provider-agnostic LLM seam) — the internals that every surface consumes.
+Contracts for the pure TypeScript engine, the provider seam, local storage and
+planned UI state. See the [workspace inventory](../../project-structure.md)
+for package ownership and the [core entry point](../../../packages/core/src/index.ts)
+for public exports.
 Explanation lives in
 [architecture/shared-core-engine.md](../../architecture/shared-core-engine.md)
 and [architecture/multi-llm-providers.md](../../architecture/multi-llm-providers.md);
@@ -13,9 +13,13 @@ Part of [reference/](../README.md).
 
 | File | Reference |
 |------|-----------|
+| [agent-runner.md](agent-runner.md) | Agent-node execution and the tool loop. |
+| [database-schema.md](database-schema.md) | Local SQLite run history and catalog. |
+| [effect-journal.md](effect-journal.md) | Durable tool effects, replay and recovery. |
+| [json-schema-subset.md](json-schema-subset.md) | The supported JSON Schema vocabulary. |
 | [llm-provider-seam.md](llm-provider-seam.md) | The provider-agnostic `LLMProvider` seam in `@relavium/llm` — the immovable contract no vendor SDK type may cross (request/result/stream types, normalization rules). |
 | [provider-and-model-resolution.md](provider-and-model-resolution.md) | Provider identity, route approval, model resolution and budget basis. |
-| [provider-protocol-profiles.md](provider-protocol-profiles.md) | Proposed protocol mappings, compatibility presets, discovery and probe qualification. |
+| [provider-protocol-profiles.md](provider-protocol-profiles.md) | Protocol mappings, compatibility presets, discovery and probe qualification. |
 | [signed-model-catalog.md](signed-model-catalog.md) | Public catalog, verification, pricing policy, offline import and recovery. |
 | [store-shapes.md](store-shapes.md) | The five Zustand store shapes (provider, agent, workflow, ui, run). |
 | [node-types.md](node-types.md) | The nine canvas node types plus the engine node-type enum and their props. |

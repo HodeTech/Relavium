@@ -1,3 +1,4 @@
+import { isInfrastructureCode } from '../process/cli-error.js';
 import { EngineStateError, type RunHandle, type WorkflowEngine } from '@relavium/core';
 
 import type { EffectNoticeOwner } from '../engine/effect-retention.js';
@@ -34,6 +35,7 @@ const INERT_JOB_CONTROL: RunJobControl = Object.freeze({ dispose: () => undefine
 function ownerFailureCode(cause: unknown): OwnerFailureCode {
   const { code } = toUserFacing(cause);
   switch (code) {
+    case 'mcp_consent_unavailable':
     case 'cli_internal':
     case 'output_unavailable':
     case 'storage_unavailable':
@@ -199,7 +201,7 @@ export class HostedRunLifetime implements RunLifetime {
   }
   /**
    * Classify a fault by the same projection the shell uses (`toUserFacing`). An infrastructure fault
-   * (`cli_internal`, `output_unavailable`) is a fact about the Home's process and starts its fatal bound. Every
+   * is a fact about the Home's process and starts its fatal bound. Every
    * other classification (an invalid invocation, a storage refusal, a taken-over run) is this leg's own: the host
    * shows it in the run view, and it is not published, because the Home outlives the leg and only the safety
    * facts and infrastructure faults may survive it.
@@ -207,7 +209,7 @@ export class HostedRunLifetime implements RunLifetime {
   failure(cause: unknown): void {
     if (this.isStoppedFailure(cause)) return;
     const classified = toUserFacing(cause);
-    if (classified.code === 'cli_internal' || classified.code === 'output_unavailable') {
+    if (isInfrastructureCode(classified.code)) {
       this.invocation.registry.observations.observeFailure(classified.code);
       this.invocation.finiteExit.fail(classified.code);
     }

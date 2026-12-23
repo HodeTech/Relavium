@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout, clearTimeout } from 'node:timers';
+import { captureOutput } from '../ci/bounded-io.mjs';
 import { captureEvidenceFinalization, warnEvidenceFailure } from './evidence-retention.mjs';
 
 export async function runReplayStage({ owned, stage, source, script, environment, processes }) {
@@ -24,14 +25,7 @@ export async function runReplayStage({ owned, stage, source, script, environment
   const closed = new Promise((resolve) =>
     child.once('close', (code, signal) => resolve({ code, signal })),
   );
-  let stdout = '';
-  let stderr = '';
-  child.stdout.setEncoding('utf8').on('data', (chunk) => {
-    stdout += chunk;
-  });
-  child.stderr.setEncoding('utf8').on('data', (chunk) => {
-    stderr += chunk;
-  });
+  const output = captureOutput(child, () => child.kill('SIGKILL'));
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
@@ -43,7 +37,9 @@ export async function runReplayStage({ owned, stage, source, script, environment
   } finally {
     clearTimeout(timer);
   }
+  const { stdout, stderr, outputExceeded } = output();
   const record = {
+    outputExceeded,
     stage,
     source,
     command: [process.execPath, ...args],
@@ -59,6 +55,8 @@ export async function runReplayStage({ owned, stage, source, script, environment
   let finalization = { failed: false };
   try {
     if (spawnFailed) throw spawnError;
+    assert.equal(timedOut, false, `${stage} timed out. Evidence in ${owned}`);
+    assert.equal(outputExceeded, false, `${stage} output exceeded the limit. Evidence in ${owned}`);
     assert.equal(ended.code, 0, `${stage} failed; evidence ${owned}`);
     assert.equal(ended.signal, null);
   } catch (error) {
@@ -76,7 +74,7 @@ export async function runReplayStage({ owned, stage, source, script, environment
         () => writeFileSync(join(owned, `logs/${stage}.stderr.log`), stderr),
         () => writeSync(1, stdout),
         () => {
-          if (stderr) writeSync(2, stderr);
+          if (stderr.length) writeSync(2, stderr);
         },
       ],
       primaryFailed,

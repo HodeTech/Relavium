@@ -18,8 +18,9 @@ function fixture() {
     fail?: 'changed' | 'quota' | 'uncertain' | 'unavailable';
     withdrawn?: boolean;
     offline?: boolean;
-    external?: Binding;
+    external?: Binding | null;
     hold?: Promise<void>;
+    holdPoll?: Promise<void>;
   } = {};
   let clients = 0;
   let disconnect = () => {};
@@ -40,8 +41,8 @@ function fixture() {
             return {
               kind: 'view',
               state: {
-                active: controls.external ?? active,
-                settings: { folder: '/private', interval: 10, minutes: 30, days: 7 },
+                active: controls.external === undefined ? active : controls.external,
+                settings: { folder: '/private', interval: 10, minutes: null, days: 7 },
                 revision: 'a'.repeat(64),
                 places: [],
               },
@@ -57,6 +58,7 @@ function fixture() {
           case 'join':
             return { kind: 'active', active: { ...active } };
           case 'poll':
+            if (controls.holdPoll) await controls.holdPoll;
             if (controls.offline) return { kind: 'failed', reason: 'unavailable' };
             return controls.withdrawn
               ? { kind: 'failed', reason: 'withdrawn' }
@@ -128,6 +130,44 @@ describe('per-invocation admission and drain', () => {
     expect(f.batches()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(f.rows().map((r) => r?.site)).toEqual(['tool_failed']);
+  });
+  it('settles the first authority check before command loading can block its reply', async () => {
+    let release = () => {};
+    f.controls.holdPoll = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = vi.fn();
+    const command = f.join().then(started);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.sent.map((request) => request.kind)).toEqual(['join', 'poll']);
+      expect(started).not.toHaveBeenCalled();
+    } finally {
+      release();
+      await command;
+    }
+    expect(started).toHaveBeenCalledOnce();
+    f.controller.observe({ site: 'invocation_refused' });
+    await f.controller.drain();
+    expect(f.rows().map((row) => row?.site)).toEqual(['invocation_refused']);
+  });
+  it('still polls immediately after the operator starts a recording in Settings', async () => {
+    f.controls.external = null;
+    const state = await f.controller.request({ kind: 'state' });
+    if (state.kind !== 'view') throw new Error('no view');
+    expect(state.state.active).toBeNull();
+    const review = await f.controller.request({
+      kind: 'prepare',
+      change: 'start',
+      revision: state.state.revision,
+      settings: state.state.settings,
+    });
+    if (review.kind !== 'review') throw new Error('no review');
+    expect(f.sent.map((request) => request.kind)).toEqual(['state', 'prepare']);
+    f.controls.external = f.active;
+    await f.controller.request({ kind: 'confirm', ticket: review.ticket });
+    expect(f.controller.status()).toBe('Diagnostics on');
+    expect(f.sent.at(-1)).toEqual({ kind: 'poll', generation: f.active.generation });
   });
   it('refuses new intake after connection loss until the same generation is verified', async () => {
     await f.join();

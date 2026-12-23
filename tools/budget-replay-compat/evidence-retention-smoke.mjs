@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMainModule } from '../ci/tool-entry.mjs';
 import { clearTimeout } from 'node:timers';
 import {
   allocateEvidence,
@@ -19,7 +20,7 @@ import {
   warnEvidenceFailure,
 } from './evidence-retention.mjs';
 
-if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '--retention-child') {
+if (isMainModule(import.meta.url) && process.argv[2] === '--retention-child') {
   const allocation = allocateEvidence(process.argv[3], process.argv[4]);
   process.send({ state: 'ready', owned: allocation.owned });
   process.once('message', () => {

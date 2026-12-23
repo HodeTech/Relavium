@@ -533,6 +533,16 @@ const searchFilesTool = defineBuiltin({
   },
 });
 
+async function releaseAfterPreparationFailure(prepared: {
+  release(): void | Promise<void>;
+}): Promise<void> {
+  try {
+    await prepared.release();
+  } catch {
+    // The host owns uncertain cleanup. Preserve the original refusal or cancellation.
+  }
+}
+
 async function prepareFile(
   request: FsPrepareWriteRequest,
   host: ToolHost,
@@ -585,15 +595,7 @@ async function prepareFile(
     if (error instanceof DiffLimitError) throw new ToolPreparationError('diff_limit');
     throw error;
   } finally {
-    if (!retained) {
-      // Preparation has already failed. Preserve that primary refusal or cancellation;
-      // the host retains responsibility for any uncertain cleanup.
-      try {
-        await prepared.release();
-      } catch {
-        // Cleanup failure cannot replace the primary error.
-      }
-    }
+    if (!retained) await releaseAfterPreparationFailure(prepared);
   }
 }
 
@@ -750,7 +752,7 @@ async function prepareStructuralFile(
       preview = { ...preview, diff };
     } catch (error) {
       if (!(error instanceof DiffLimitError)) {
-        await prepared.release();
+        await releaseAfterPreparationFailure(prepared);
         throw error;
       }
       preview = {
@@ -989,7 +991,7 @@ const gitRevisionOrRange = z
   .string()
   .max(203)
   .refine(isGitRevisionOrRange, 'must name a revision or range');
-const gitPaths = z
+const literalGitFiles = z
   .array(
     utf8String(4096, 1).refine(
       (path) =>
@@ -999,8 +1001,8 @@ const gitPaths = z
     ),
   )
   .min(1)
-  .max(32)
-  .optional();
+  .max(32);
+const gitPaths = literalGitFiles.optional();
 
 const gitInspectArgs = z
   .discriminatedUnion('op', [
@@ -1139,17 +1141,10 @@ const gitCommitTool = defineBuiltin({
   args: z
     .object({
       message: utf8String(COMMIT_MESSAGE_MAX_BYTES, 1),
-      // A pathspec must not start with `-`, so a model cannot smuggle a git OPTION (`--amend`,
-      // `--no-verify`, `--author=…`) through `files` past the human gate (the `--` separator below is
-      // the structural backstop; this refine gives a field-named parse error).
-      files: z
-        .array(
-          z
-            .string()
-            .min(1)
-            .refine((f) => !f.startsWith('-'), { message: 'a pathspec must not start with "-"' }),
-        )
-        .optional(),
+      // The separator stops options, but Git would still expand pathspec magic.
+      files: literalGitFiles.refine((files) => !files.some((file) => file.startsWith('-')), {
+        message: 'a path must not start with "-"',
+      }),
     })
     .strict(),
   llmVisibleParams: {
@@ -1163,15 +1158,19 @@ const gitCommitTool = defineBuiltin({
       },
       files: {
         type: 'array',
-        description: 'Optional file pathspecs to include in the commit.',
+        description: 'One to 32 literal file paths relative to the workspace.',
+        minItems: 1,
+        maxItems: 32,
         items: {
           type: 'string',
           minLength: 1,
-          description: 'A non-empty file pathspec that does not begin with a hyphen.',
+          maxLength: 4096,
+          description:
+            'One literal relative path, up to 4 KiB. No leading hyphen, wildcards or parent traversal.',
         },
       },
     },
-    required: ['message'],
+    required: ['message', 'files'],
     additionalProperties: false,
   },
   policy: { fsScoped: false, spawnsProcess: true, requiresGateApproval: true },
@@ -1182,7 +1181,7 @@ const gitCommitTool = defineBuiltin({
     // `--` terminates option parsing so every `files` entry is an operand (pathspec), never an option.
     requireProcess(host, 'git_commit').spawn(
       'git',
-      ['commit', '-m', args.message, '--', ...(args.files ?? [])],
+      ['commit', '-m', args.message, '--', ...args.files],
       {},
       {},
       ctx.signal,
@@ -1206,7 +1205,14 @@ const httpRequestTool = defineBuiltin({
     .object({
       method: z.enum(['GET', 'POST', 'PUT', 'DELETE']).optional(),
       url: z.string().min(1),
-      headers: z.record(z.string()).readonly().optional(),
+      headers: z
+        .record(
+          z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u),
+          // HTTP field values are bytes. Permit tab, spaces, visible ASCII and obs-text only.
+          z.string().regex(/^[\t\x20-\x7e\x80-\xff]*$/u),
+        )
+        .readonly()
+        .optional(),
       body: utf8String(HTTP_BODY_MAX_BYTES).optional(),
     })
     .strict()
@@ -1225,7 +1231,7 @@ const httpRequestTool = defineBuiltin({
       },
       headers: {
         type: 'object',
-        description: 'Optional HTTP header names and string values for this request.',
+        description: 'Optional HTTP token names and single-line header values.',
         additionalProperties: { type: 'string' },
       },
       body: {
@@ -1908,19 +1914,19 @@ const runWorkflowTool = defineBuiltin({
         type: 'string',
         pattern: '^[a-z0-9][a-z0-9-]{0,62}$',
         description:
-          'Use a slug shared through list_workflows, supplied by the user or just saved in this chat. Never guess names.',
+          'Supply this alone, without yaml or inputs. Use a slug shared through list_workflows, supplied by the user or just saved in this chat. Never guess names.',
       },
       yaml: {
         type: 'string',
         minLength: 1,
         maxLength: 64 * 1024,
         description:
-          'A generated workflow document to run now. The host validates it, clamps its grants to this chat’s read-only tools and uses a read-only tool host.',
+          'Required when workflow is absent. Never send both. The host validates this generated document, clamps its grants to this chat’s read-only tools and uses a read-only tool host.',
       },
       inputs: {
         type: 'object',
         additionalProperties: true,
-        description: 'Ordinary workflow input values by declared name; never secret values.',
+        description: 'Only with yaml. Ordinary input values by declared name, never secrets.',
       },
     },
     additionalProperties: false,

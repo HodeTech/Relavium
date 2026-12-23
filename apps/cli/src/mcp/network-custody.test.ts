@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { unwiredEffectJournal } from '@relavium/core';
-import type { EgressDeps } from '@relavium/db';
+import Database from 'better-sqlite3';
+import { McpAuthorityDatabaseError, type EgressDeps } from '@relavium/db';
 import { openHttpConnection, startMcpClient } from '@relavium/mcp';
 import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
@@ -363,6 +364,67 @@ describe.skipIf(process.platform === 'win32')(
             'MCP response contained protected data.',
           );
         }
+      });
+    });
+
+    it('rejects a masked stdio field over the UTF-8 limit before publication', async () => {
+      await withFixture(async (f) => {
+        prepareMcpRegistration(f.context, {
+          action: 'add',
+          registration: {
+            name: 'local',
+            transport: 'stdio',
+            command: process.execPath,
+            env: { TOKEN: '{{secrets.test}}' },
+          },
+        }).publish();
+        const { flow } = createNativePromptChannel();
+        const password = vi.spyOn(flow, 'password').mockImplementation(({ validate, rejected }) => {
+          expect(rejected).toBe('Enter a nonempty credential of at most 8192 bytes.');
+          const maximum = '界'.repeat(2730) + 'ab';
+          expect(validate?.(maximum)).toBeUndefined();
+          expect(validate?.(maximum + 'c')).toBe('Use a credential of at most 8192 bytes.');
+          return Promise.resolve(Symbol('cancel'));
+        });
+        const review = prepareMcpCredentialReview(
+          f.context,
+          { namespace: 'local', source: 'operator' },
+          'test',
+          false,
+          flow,
+          'home',
+          () => undefined,
+        );
+        const factory = vi
+          .spyOn(keychain, 'createOsKeychainStore')
+          .mockImplementation((service) => f.keychain(service ?? ''));
+        try {
+          await expect(review.publish()).resolves.toBe('cancelled');
+          expect(password).toHaveBeenCalledOnce();
+          expect(factory).not.toHaveBeenCalled();
+        } finally {
+          factory.mockRestore();
+          password.mockRestore();
+        }
+      });
+    });
+
+    it('rejects oversized stdio credentials before a claim or keychain write', async () => {
+      await withFixture((f) => {
+        const before = inspectStdioSecret(f.context.home, 'test');
+        const admit = vi.fn();
+        expect(() =>
+          writeStdioSecret(
+            f.context.home,
+            'test',
+            '界'.repeat(2800),
+            before.token,
+            f.keychain(''),
+            admit,
+          ),
+        ).toThrow(/8192 bytes/);
+        expect(admit).not.toHaveBeenCalled();
+        expect(inspectStdioSecret(f.context.home, 'test')).toEqual(before);
       });
     });
 
@@ -870,6 +932,91 @@ describe.skipIf(process.platform === 'win32')(
           code: 'insecure_url',
         });
         expect(f.openConnection).not.toHaveBeenCalled();
+        expect([...f.accounts.values()]).toContain(second);
+      });
+    });
+
+    it.each(['revision', 'decisionId', 'ids'] as const)(
+      'stops before a retired account deletion when the durable %s changes',
+      async (field) => {
+        await withFixture((f) => {
+          f.approve();
+          f.provision(first);
+          // A failed rotation cleanup leaves an actual retired account behind.
+          f.remove.mockImplementationOnce(() => {
+            throw new Error('fixture store unavailable');
+          });
+          const current = f.provision(second);
+          expect(current.cleanupPending).toBe(true);
+          f.remove.mockClear();
+          let admissions = 0;
+          function admit() {
+            if (++admissions !== 2) return;
+            // The pending decision has been read, but no account has been released.
+            const db = new Database(join(f.context.home, '.relavium', 'mcp-authority.db'));
+            try {
+              const result = db
+                .prepare(
+                  `UPDATE mcp_decisions SET
+                revision = revision + CASE WHEN @field='revision' THEN 1 ELSE 0 END,
+                payload = CASE @field
+                  WHEN 'decisionId' THEN json_set(payload, '$.decisionId', '3e1ff20a-13dd-4d15-98c2-459bdd9f0094')
+                  WHEN 'ids' THEN json_set(payload, '$.ids', json('[]'))
+                  ELSE payload END
+                WHERE
+                state='pending' AND json_array_length(payload, '$.ids') = 1
+                AND revision=(SELECT MAX(next.revision) FROM mcp_decisions next
+                  WHERE next.subject=mcp_decisions.subject AND next.kind=mcp_decisions.kind)`,
+                )
+                .run({ field });
+              expect(result.changes).toBe(1);
+            } finally {
+              db.close();
+            }
+          }
+          expect(() =>
+            provisionMcpNetworkCredential(
+              f.context,
+              f.target,
+              first,
+              current.mutationVersion,
+              admit,
+              f.keychain,
+            ),
+          ).toThrow(new McpAuthorityDatabaseError('conflict'));
+          expect(admissions).toBe(2);
+          expect(f.remove).not.toHaveBeenCalled();
+          expect([...f.accounts.values()]).toEqual(expect.arrayContaining([first, second]));
+        });
+      },
+    );
+
+    it('rechecks custody again before releasing the second retired account', async () => {
+      await withFixture((f) => {
+        f.approve();
+        f.provision(first);
+        f.remove.mockImplementationOnce(() => {
+          throw new Error('fixture store unavailable');
+        });
+        const current = f.provision(second);
+        const file = join(f.context.home, '.relavium', 'mcp-authority.db');
+        const snapshot = readFileSync(file);
+        f.remove.mockClear();
+        f.remove.mockImplementationOnce((key) => {
+          const removed = f.accounts.delete(key);
+          writeFileSync(file, snapshot);
+          return removed;
+        });
+        expect(
+          withdrawMcpNetworkCredential(
+            f.context,
+            f.target,
+            current.mutationVersion,
+            () => undefined,
+            f.keychain,
+          ),
+        ).toMatchObject({ cleanupPending: true });
+        expect(f.remove).toHaveBeenCalledOnce();
         expect([...f.accounts.values()]).toContain(second);
       });
     });

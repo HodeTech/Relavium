@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from urllib.parse import urlsplit
 
 
@@ -23,7 +24,7 @@ MAX_FILES = 128
 RELEASE = re.compile(r"[0-9a-f]{64}")
 ROOT_FILES = {"index.html", "404.html", "styles.css", "script.js", "workflow.js", "hello.relavium.yaml",
               "docs/index.html", "docs.css", "docs.js", "install.sh"}
-ASSET = re.compile(r"assets/[a-z0-9][a-z0-9-]*\.(?:avif|gif|ico|jpe?g|png|svg|txt|webp|woff2)")
+ASSET = re.compile(r"assets/[a-z0-9][a-z0-9-]*[.](avif|gif|ico|jpe?g|png|svg|txt|webp|woff2)")
 CANONICAL = "https://relavium.ai/"
 PREVIEW_SECONDS = 60
 
@@ -145,12 +146,15 @@ def release_bytes(directory, names):
 def bundle():
     if sys.stdout.isatty():
         raise ValueError("Redirect the website archive to a file or pipe")
-    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "site"]).split(b"\0")
+    project = Path(__file__).resolve().parents[2]
+    if not (project / "site/index.html").is_file():
+        raise ValueError("Bundle the website from the Relavium source checkout")
+    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "site"], cwd=project, timeout=30).split(b"\0")
     names = [Path(os.fsdecode(path)).relative_to("site").as_posix()
              for path in tracked if path and path != b"site/README.md"]
     if len(names) > MAX_FILES:
         raise ValueError("Website bundle limits exceeded")
-    data = release_bytes(Path("site"), names)
+    data = release_bytes(project / "site", names)
     names = inspect_archive(data)
     sys.stdout.buffer.write(data)
     sys.stdout.buffer.flush()
@@ -247,9 +251,26 @@ def prune(root, current, previous):
             shutil.rmtree(path)
 
 
+def prune_incoming(root, now):
+    """Called under the upload lock before allocating the current stage."""
+    for path in root.iterdir():
+        if not re.fullmatch(r"\.incoming-[a-z0-9_]{8}", path.name):
+            continue
+        if path.is_symlink() or not path.is_dir():
+            continue
+        metadata = path.stat()
+        if (metadata.st_uid == os.geteuid() and metadata.st_mode & 0o777 == 0o700
+                and now - metadata.st_mtime > 86400):
+            shutil.rmtree(path)
+
+
 def publish(root, data):
     with (root / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            prune_incoming(root, time.time())
+        except OSError:
+            print("Warning: upload cleanup needs attention", file=sys.stderr)
         with tempfile.TemporaryDirectory(dir=root, prefix=".incoming-") as temporary:
             scratch = Path(temporary)
             content = scratch / "site"
@@ -286,7 +307,7 @@ def main():
             raise ValueError("Invalid website release digest")
         with (ROOT / ".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            with tempfile.TemporaryDirectory(dir=ROOT) as scratch:
+            with tempfile.TemporaryDirectory(dir=ROOT, prefix=".incoming-") as scratch:
                 activate(ROOT, release, Path(scratch))
         print(f"Restored website release {release}")
     else:

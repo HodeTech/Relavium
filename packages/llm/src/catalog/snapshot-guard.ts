@@ -35,9 +35,11 @@ export function moneyFingerprint(model: CatalogModel): string {
     )
     .join(',');
   return [
+    // The output cap sizes the reservation. The context window is descriptive.
+    model.maxOutputTokens,
     model.inputPerMtokMicrocents,
     model.outputPerMtokMicrocents,
-    model.cachedInputPerMtokMicrocents ?? '-', // `-` ≠ `0`: absent means "no rate", 0 means "no discount".
+    model.cachedInputPerMtokMicrocents ?? '-', // `-` ≠ `0`: absent means "no rate", 0 means "free cache reads".
     model.cacheWritePerMtokMicrocents ?? '-',
     tiers,
   ].join('|');

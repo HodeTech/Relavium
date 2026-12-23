@@ -8,10 +8,14 @@ import { QuestionCardHost } from './question-card-view.js';
 import { CheckpointCardHost } from './checkpoint-card-view.js';
 import { InstructionConsentHost } from './instruction-consent-view.js';
 import { CliError } from '../../process/cli-error.js';
-import { NativePromptView } from './native-prompt-view.js';
+import { NativePromptView, chordRow } from './native-prompt-view.js';
 import { bindPopupHost, type PopupSheetSources } from '../../popups/popup-bind.js';
 import { popupRefusal } from '../../popups/popup-refusal.js';
-import { nativeFramed } from '../../popups/native-popup-body.js';
+import {
+  nativeFramed,
+  nativeLegendParts,
+  nativePromptNote,
+} from '../../popups/native-popup-body.js';
 import type { NotificationChannel, NotificationSnapshot } from '../../popups/notifications.js';
 import {
   createPopupAcknowledgement,
@@ -31,6 +35,13 @@ import {
   nativePromptFits,
 } from './native-prompt-acknowledgement.js';
 import { displayWidth } from './viewport.js';
+import {
+  nativeDetailRows,
+  nativeTextRows,
+  selectLayout,
+  selectOptionsHeight,
+} from './native-select-window.js';
+import { PROMPT_WINDOW_MIN_ROWS, promptWindow, wrappedRowCount } from './prompt-window.js';
 import { withGlyphForm } from './glyphs.js';
 import { clipLine } from './sheet-frame.js';
 import { screenText } from './screen-text.js';
@@ -109,7 +120,7 @@ import { currentStep } from '../../popups/popup-reducer.js';
 import { wheelPopupReport } from '../../popups/popup-wheel.js';
 import type { GateCardFrame } from './gate-card-frame.js';
 import { ExitGuardCard, HomeView } from './home-view.js';
-import { exitKey, keyToken, legend, legendSeparator } from './legend.js';
+import { exitKey, legend, legendSeparator, renderedLegendRows } from './legend.js';
 import { RunScreenView } from './run-screen-view.js';
 import { runCardAnnouncement } from './run-card-model.js';
 import { RunCardView } from './run-card-view.js';
@@ -332,7 +343,7 @@ function ChatRegion(
     // height to fill below any keyboard-owning overlay (palette / search / model-picker / …); inline ⇒ unbounded.
     <Box
       flexDirection="column"
-      display={props.discardOpen ? 'none' : 'flex'}
+      display={props.discardOpen || boundedRows === 0 ? 'none' : 'flex'}
       width={layoutColumns(props.cols)}
       {...(boundedRows === undefined ? {} : { height: boundedRows, overflowY: 'hidden' })}
     >
@@ -636,6 +647,10 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   /** What owned the keyboard at this render: every render-time gate below asks it, and the prompt's rows are `prompt`'s own. */
   const flags = hostOverlayFlags(state, prompt, popupSnapshot, placement);
   // The exit guard's lockout as its legend draws it (`(wait)`): the controller's display value, beside its state; one repaint when it opens.
+  const nativeLocked = useSyncExternalStore(
+    nativeAcknowledgement?.lock.subscribe ?? noPopupSubscribe,
+    nativeAcknowledgement?.lock.read ?? unlocked,
+  );
   const exitGuardLocked = useSyncExternalStore(
     controller.exitGuardLock.subscribe,
     controller.exitGuardLock.read,
@@ -1647,7 +1662,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             viewport={
               props.alternateScreen === true
                 ? {
-                    rows: chatViewportRows(flags, prompt, size),
+                    rows: chatViewportRows(flags, prompt, size, plain, nativeLocked),
                     cols: size.cols,
                     scroll,
                     expandedToolGroups: groups.expanded,
@@ -1675,7 +1690,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             historyEntries={state.historyEntries}
             attachments={state.attachments}
             copied={copied}
-            promptHeight={chatPromptHeight(flags, prompt, size)}
+            promptHeight={chatPromptHeight(flags, prompt, size, plain, nativeLocked)}
             notification={state.interruptArmed ? undefined : (state.swapHint ?? hintNotification)}
           />
           {nativeAcknowledgement && (
@@ -2085,26 +2100,31 @@ const emptyPrompt: import('./native-prompt-channel.js').NativePromptSnapshot = {
   escape: 'cancel',
   details: [],
 };
+const unlocked = (): boolean => false;
 const emptyPromptSubscribe = (): (() => void) => () => {};
 
 type NativeSize = Parameters<typeof nativePromptFits>[0];
 
 /**
  * The rows the chat's FRAME keeps in the alternate screen, which bound its root (the header, the transcript viewport and the prompt block all
- * sit inside it): the terminal's less one with no native card open ({@link chatFrameRows}), what the card leaves of that while one is, and one row
- * when the card does not fit (the card then owns the screen).
+ * sit inside it): the terminal's less one with no native card open ({@link chatFrameRows}), the remaining rows while a native card is open,
+ * or zero when its controls require the whole frame. A resize notice uses a single row.
  */
 function chatViewportRows(
   flags: OverlayFlags,
   prompt: NativePromptSnapshot,
   size: NativeSize,
+  plain: boolean,
+  locked: boolean,
 ): number {
   // The frame is one row short of the terminal in every case (ADR-0146 §4), the card's rows come out of that.
   const frame = chatFrameRows(size.rows);
   if (!occupiesRows(flags)) return frame;
   // A popup's block takes the whole live region: the viewport keeps one row.
   if (!nativeCardShown(prompt)) return 1;
-  return nativePromptFits(size) ? Math.max(1, frame - promptRows(prompt, size.cols)) : 1;
+  return nativePromptFits(size)
+    ? Math.max(0, frame - promptRows(prompt, size.cols, size.rows, plain, locked))
+    : 1;
 }
 
 /** The rows the chat region is bounded to while a native card is open (two fewer than the viewport keeps), or `undefined` with none open. */
@@ -2112,45 +2132,66 @@ function chatPromptHeight(
   flags: OverlayFlags,
   prompt: NativePromptSnapshot,
   size: NativeSize,
+  plain: boolean,
+  locked: boolean,
 ): number | undefined {
   if (!occupiesRows(flags)) return undefined;
   // A popup's block (inline) is the whole live region, so the region above it keeps no rows: the whole stays at most `rows − 1` (ADR-0148 §4).
   if (!nativeCardShown(prompt)) return 0;
-  return nativePromptFits(size) ? Math.max(0, size.rows - promptRows(prompt, size.cols) - 2) : 0;
+  return nativePromptFits(size)
+    ? Math.max(0, size.rows - promptRows(prompt, size.cols, size.rows, plain, locked) - 2)
+    : 0;
 }
 
 /**
  * How many rows a native card takes at `columns`, never fewer than it draws: the room the chat region leaves it. A chord card's key rows carry
- * the answer key's tag as the legend writes it ({@link keyToken}), so the estimate cannot drift from the words on screen.
+ * the answer and wait marker from {@link chordRow}, so the estimate cannot drift from the words on screen.
  */
-export function promptRows(prompt: NativePromptSnapshot, columns: number): number {
+export function promptRows(
+  prompt: NativePromptSnapshot,
+  columns: number,
+  budget = Infinity,
+  plain = false,
+  locked = false,
+): number {
   const width = Math.max(1, Number.isFinite(columns) ? Math.trunc(columns) : 80);
+  const selection =
+    prompt.kind === 'select' && Number.isFinite(budget)
+      ? withGlyphForm(plain, () => selectLayout(prompt, { cols: width, rows: budget }))
+      : undefined;
+  const { items, exit } = nativeLegendParts(prompt, selection !== undefined, 'card', locked);
+  const legendHeight = renderedLegendRows(items, exit, width, displayWidth, plain).length;
+  const common = [nativePromptNote(prompt, plain), prompt.message, prompt.error].reduce(
+    (total, line) => total + (line ? nativeTextRows(line, width) : 0),
+    legendHeight,
+  );
   if (prompt.kind === 'picker') {
-    const lines = [prompt.note, prompt.message, prompt.error].filter(Boolean);
+    const cursor = prompt.picker?.cursor ?? prompt.display.length;
+    const queryRows =
+      promptWindow(prompt.display, cursor, width - 2, PROMPT_WINDOW_MIN_ROWS, sanitizeInline, 2)
+        ?.length ?? wrappedRowCount(prompt.display, cursor, 2, width, sanitizeInline);
     return (
-      2 +
-      Math.max(1, Math.ceil((3 + displayWidth(prompt.display)) / width)) +
+      common +
+      1 +
+      queryRows +
       prompt.options.reduce((count, option) => count + 1 + (option.hint === undefined ? 0 : 1), 0) +
       (prompt.picker?.loading === true || (prompt.options.length === 0 && prompt.error === '')
         ? 1
-        : 0) +
-      lines.reduce((count, value) => count + Math.max(1, Math.ceil(displayWidth(value) / width)), 0)
+        : 0)
     );
   }
-  const lines = [
-    prompt.note,
-    prompt.message,
-    // A chord card's body sits behind a two-column gutter, and its key rows carry the answer key's tag (`[Ctrl+Y] `, as the legend writes it).
-    ...prompt.details.map((line) => `│ ${line}`),
-    ...prompt.options.map((option) => {
-      const lead = prompt.kind === 'chord' ? `  ${keyToken('Ctrl+Y')} ` : '  ';
-      const hint = option.hint ? ` — ${option.hint}` : '';
-      return `${lead}${option.label}${hint}`;
-    }),
-    prompt.display,
-    prompt.error,
-  ].filter(Boolean);
-  return (
-    1 + lines.reduce((sum, value) => sum + Math.max(1, Math.ceil(displayWidth(value) / width)), 0)
-  );
+  if (prompt.kind === 'select' || prompt.kind === 'chord') {
+    const fixed = common + nativeDetailRows(prompt, width);
+    if (prompt.kind === 'select')
+      return (
+        fixed +
+        (selection?.lines.length ??
+          withGlyphForm(plain, () => selectOptionsHeight(prompt, width, budget - fixed)))
+      );
+    return prompt.options.reduce(
+      (n, option) => n + Math.ceil(displayWidth('  ' + chordRow(option, locked).text) / width),
+      fixed,
+    );
+  }
+  return common + (prompt.kind === 'text' || prompt.kind === 'password' ? 1 : 0);
 }

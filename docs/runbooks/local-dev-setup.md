@@ -1,10 +1,10 @@
 # Local Dev Setup
 
-> Last updated: 2026-11-04
+> Last updated: 2026-12-23
 
 This runbook gets the Relavium monorepo building on your machine. Relavium is a
-**Turborepo + pnpm** TypeScript monorepo with a thin Rust layer for the Tauri desktop
-app. The golden rule is **engine-first**: the shared packages build and test before any
+**Turborepo + pnpm** TypeScript monorepo with a Rust adapter for
+CLI filesystem metadata. The golden rule is **engine-first**: the shared packages build and test before any
 surface, because every surface is a shell over the engine in `packages/core` (see
 [architectural-principles.md](../standards/architectural-principles.md) §1).
 
@@ -19,7 +19,7 @@ For the full package layout this runbook references, see
 | Node.js (LTS) | Runs the TypeScript engine and all surfaces | Use the version pinned in [tech-stack.md](../tech-stack.md). |
 | pnpm | Monorepo package manager | `corepack enable` is the simplest install path. |
 | Rust toolchain (`rustup`, `cargo`) | Builds the CLI filesystem metadata adapter and Tauri v2 desktop backend | CLI contributors use the exact [native toolchain pin](../../apps/cli/native/fs-metadata/rust-toolchain.toml) and the platform's native linker/build tools. Installed CLI users do not compile this adapter. |
-| Tauri OS prerequisites | Native WebView + build deps | macOS: Xcode Command Line Tools. Windows: WebView2 + MSVC build tools. Linux: WebKitGTK + libsecret dev packages. See the [Tauri prerequisites guide](https://v2.tauri.app/start/prerequisites/). |
+| Planned desktop build only | Native WebView + build deps | macOS: Xcode Command Line Tools. Windows: WebView2 + MSVC build tools. Linux: WebKitGTK + libsecret dev packages. See the [Tauri prerequisites guide](https://v2.tauri.app/start/prerequisites/). |
 | Git | Workflows and agents are git-native YAML | — |
 | GnuPG ≥ 2.2.8 (`gpg`) | The release custody tests (`pnpm run ci`) encrypt synthetic map containers | Required, never skipped: the tests fail without it, and with a system-wide `gpg.conf` or `common.conf` in the directory `gpgconf --list-dirs sysconfdir` names (a global configuration refuses as `GPG_CONFIG`; Homebrew ships only `scdaemon.conf` there, and Debian and Ubuntu ship no such directory). macOS: `brew install gnupg`. Debian/Ubuntu: `apt install gnupg` (the CI Ubuntu runner has it). Windows: run these tests under WSL, since they use POSIX process and permission tools; the CI runs them on Ubuntu only. Release tooling, never a runtime dependency. |
 
@@ -30,7 +30,8 @@ For the full package layout this runbook references, see
 ## 1. Clone and install
 
 ```bash
-git clone <relavium-repo-url> relavium
+git clone https://github.com/HodeTech/Relavium.git relavium
+cd relavium
 pnpm install        # run from the repo root; installs the whole workspace
 ```
 
@@ -68,8 +69,8 @@ Once the engine is green, bring up a surface. Build order is CLI → desktop →
 
 ```bash
 pnpm turbo run build --filter=relavium
-# then, against a committed workflow file:
-node apps/cli/dist/index.js run ./workflows/<name>.relavium.yaml --input topic=<value>
+# Verify the installation with the local, keyless sample.
+node apps/cli/dist/index.js run ./site/hello.relavium.yaml --input who=Ada --input times=3 --json
 ```
 
 Rebuild after every source change: the bundle is what runs, so a stale `dist/` runs old code. To call it
@@ -82,21 +83,16 @@ as `relavium`, put an alias or a link to `apps/cli/dist/index.js` on your `PATH`
 
 ## 4. Add a provider key for local runs
 
-Local runs need at least one LLM provider key in the OS keychain. Follow
-[add-a-provider-key.md](add-a-provider-key.md) — keys are never stored in plaintext or
-in the repo.
+The sample above needs no key. For a model that requires credentials,
+[add a provider key](add-a-provider-key.md) through the OS keychain.
 
 ## Build-order summary
 
-| Step | Build | Depends on |
-|------|-------|------------|
-| 1 | `packages/shared` | — |
-| 2 | `packages/llm` | `shared` |
-| 3 | `packages/core` | `shared`, `llm` |
-| 4 | `apps/cli` | `core` |
-| 5 | `apps/desktop` + `packages/ui` | `core` — **Phase 3; not in the repository yet** |
-| 6 | `apps/vscode-extension` | `core`, `ui` — **Phase 4; not in the repository yet** |
-| 7 | `apps/api` + `apps/portal` | `core`, `ui` — **Phase 2 (cloud) only** |
+Use `pnpm turbo run build --filter=relavium` to follow the workspace
+manifests. The CLI uses all six [shared packages](../project-structure.md#packages).
+The desktop and editor extension are planned. The
+[service ownership review](../roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review)
+covers the API and Portal.
 
 ## Troubleshooting
 

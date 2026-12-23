@@ -24,6 +24,10 @@
 > The contract's defining rule is untouched throughout: no vendor SDK type crosses the seam, and
 > `LlmRequest` is unchanged.
 
+> Amended 2026-12-23: [ADR-0031](0031-llm-seam-shape-amendment-multimodal-io.md) added multimodal inputs and outputs.
+> [ADR-0066](0066-normalized-reasoning-effort-control.md) added normalized reasoning effort to the request.
+> See the [provider contract](../reference/shared-core/llm-provider-seam.md) for the current seam.
+
 ## Context
 
 This ADR supersedes [ADR-0004](0004-vercel-ai-sdk-multi-llm.md), which selected the **Vercel AI SDK** as the multi-LLM layer. That choice is withdrawn: the project will not adopt Vercel-stewarded products. The objection is a hard product input, not a defect claim — the Vercel AI SDK is MIT and runtime-agnostic — but it removes it from consideration, and the alternatives were re-evaluated from scratch.

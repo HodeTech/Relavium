@@ -815,7 +815,8 @@ export function createSlotSecretPort(
   cancelled = 'The answer was cancelled. The gate is still pending.',
 ): (names: readonly string[]) => Promise<Readonly<Record<string, string>>> {
   return async (names) => {
-    const out: Record<string, string> = Object.create(null) as Record<string, string>;
+    const out: Record<string, string> = {};
+    Object.setPrototypeOf(out, null);
     for (const [index, name] of names.entries()) {
       const answer = await flow.password({
         message: `Secret input ${String(index + 1)} of ${String(names.length)}: ${name}`,

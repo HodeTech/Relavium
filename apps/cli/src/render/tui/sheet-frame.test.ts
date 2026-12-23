@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { SHEET_MAX_COLUMNS, clipLine, flushRow, usableColumns, windowBody } from './sheet-frame.js';
+import {
+  SHEET_MAX_COLUMNS,
+  sheetRule,
+  titleRule,
+  clipLine,
+  flushRow,
+  usableColumns,
+  windowBody,
+} from './sheet-frame.js';
 import { displayWidth } from './viewport.js';
 
 /** The pure frame a sheet is drawn on (ADR-0137 §5): width, clipping, a flush row, and the window of a long list. */
@@ -121,4 +129,16 @@ describe('windowBody', () => {
       }
     }
   });
+});
+
+it('keeps the rule width and span bounds below the normal frame floor', () => {
+  for (let width = 0; width <= 80; width++) {
+    for (const rule of [
+      titleRule('界界界', width),
+      sheetRule('界界界', 'waiting since Nov 25 14:05', width),
+    ]) {
+      expect(displayWidth(rule.text), 'width ' + String(width)).toBe(width);
+      for (const span of rule.spans ?? []) expect(span.to).toBeLessThanOrEqual(rule.text.length);
+    }
+  }
 });

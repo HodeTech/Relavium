@@ -27,6 +27,21 @@ describe('mcpSecretAccount / mcpSecretEnvVar', () => {
 });
 
 describe('createMcpSecretResolver', () => {
+  it.each(['keychain', 'environment'])('bounds UTF-8 bytes from %s before resolution', (source) => {
+    function obtain(text: string) {
+      return source === 'keychain'
+        ? createMcpSecretResolver(
+            { RELAVIUM_MCP_GH: 'fallback' },
+            fakeKeychain({ 'mcp-secret:gh': text }),
+          )('gh')
+        : createMcpSecretResolver({ RELAVIUM_MCP_GH: text })('gh');
+    }
+    for (const allowed of ['a'.repeat(8192), '界'.repeat(2730) + 'ab']) {
+      expect(obtain(allowed)).toBe(allowed);
+      expect(() => obtain(allowed + 'x')).toThrow(/^Use a credential of at most 8192 bytes\.$/u);
+    }
+  });
+
   it('resolves from the isolated mcp-secret:* keychain account first', () => {
     const keychain = fakeKeychain({ 'mcp-secret:gh': 'ghp_keychain' });
     const resolve = createMcpSecretResolver({}, keychain);

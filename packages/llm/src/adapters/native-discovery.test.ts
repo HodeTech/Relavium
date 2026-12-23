@@ -69,6 +69,35 @@ describe.each(['gemini', 'anthropic', 'openai'] as const)('%s native listing', (
     expect(stopped).toBe(true);
     expect(host.count()).toBe(1);
   });
+  it('reports cancellation before a slow reader acknowledges it', async () => {
+    const controller = new AbortController();
+    let release: (() => void) | undefined;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const page = new ReadableStream<Uint8Array>(
+      {
+        pull(stream) {
+          stream.enqueue(new TextEncoder().encode('{"partial":'));
+          queueMicrotask(() => controller.abort());
+        },
+        cancel() {
+          return pending;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const host = listing(() => new Response(page));
+    try {
+      await expect(host.read(controller)).rejects.toMatchObject({
+        llmError: { kind: 'cancelled' },
+      });
+      expect(page.locked).toBe(true);
+    } finally {
+      release?.();
+    }
+  });
+
   it('keeps HTTP refusals classified without a provider response body', async () => {
     const host = listing(() => Response.json({ error: 'private-server-detail' }, { status: 401 }));
     const result = host.read();

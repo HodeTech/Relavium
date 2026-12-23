@@ -162,6 +162,7 @@ describe('buildDefinedModel', () => {
         entries: [entry('alpha')],
         pins: [pin('renamed-away', 44)],
         lastRuns: new Map<string, RunStatus>([['renamed-away', 'completed']]),
+        lastRunTimes: new Map([['renamed-away', '2026-12-10T13:00:00Z']]),
       });
       const [gone] = model.rows;
       expect(gone).toMatchObject({
@@ -171,6 +172,7 @@ describe('buildDefinedModel', () => {
         pinned: true,
         pinWord: 'pinned',
         pinRowid: 44,
+        lastRunAt: '2026-12-10T13:00:00Z',
         lastRunStatus: 'completed',
       });
       expect(NOT_IN_CATALOG).toBe('not in catalog');

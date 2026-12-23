@@ -36,7 +36,7 @@ const STRING_FIELDS = [
     base: { path: 'out.txt', old_string: 'x' },
   },
   { id: 'http_request', field: 'body', cap: 1024 * 1024, base: { url: 'https://api.example/x' } },
-  { id: 'git_commit', field: 'message', cap: 16 * 1024, base: {} },
+  { id: 'git_commit', field: 'message', cap: 16 * 1024, base: { files: ['a.ts'] } },
 ] satisfies ReadonlyArray<{
   id: string;
   field: string;
@@ -188,9 +188,12 @@ describe('built-in executable UTF-8 input admission', () => {
     ]) {
       expect(tool('run_command').parseArgs(raw)).toEqual(raw);
     }
-    expect(() => tool('git_commit').parseArgs({ message: '' })).toThrow(z.ZodError);
-    expect(tool('git_commit').parseArgs({ message: 'ordinary commit' })).toEqual({
+    expect(() => tool('git_commit').parseArgs({ message: '', files: ['a.ts'] })).toThrow(
+      z.ZodError,
+    );
+    expect(tool('git_commit').parseArgs({ message: 'ordinary commit', files: ['a.ts'] })).toEqual({
       message: 'ordinary commit',
+      files: ['a.ts'],
     });
   });
 

@@ -1301,7 +1301,10 @@ the bounded page and lookahead before returning a filtered result.
 In Resume and Chat history, skip valid names withheld by current
 display policy. Count visible matches only, including the lookahead.
 If a literal match is withheld, continue from the last candidate
-inside the same read snapshot, in batches of at most 101. External
+inside the same read snapshot, in batches of at most 101. Validate up to
+5,000 name candidates per call, including withheld matches. If another
+candidate is needed, throw `SessionNameSearchLimitError` and return no
+partial page. The user can narrow the filter. External
 cursors identify visible rows only. Reject damaged matching metadata.
 Limit defaults to 20 and is bounded to 1–100; the picker requests six.
 Ordering is `(updated_at DESC, id DESC)`, using bounded forward/backward keyset
@@ -2124,6 +2127,14 @@ fails, both causes survive in an `AggregateError`; the escaping open failure doe
 not inherit operational storage provenance. A returned handle, swallowed cleanup
 error or elapsed shutdown budget is not evidence of native release. CLI ownership
 and refusal projection follow the [CLI lifecycle contract](../cli/commands.md#management-ownership-implementation-checkpoint).
+
+A file-backed migration waits up to ten seconds for an exclusive transaction
+on the separate lock database. If acquisition is still busy, the waiter
+releases its connection and stops before running any migrations. Retry after
+the other process finishes. A busy auxiliary database also stops the opener.
+Only non-contention failures opening or acquiring the auxiliary lock
+retain the run-then-reconcile fallback. In-memory databases skip the lock.
+See [ADR-0270](../../decisions/0270-refuse-contended-migration-after-timeout.md).
 
 `runMigrations(db, { dbPath, captureClose? })` forwards the separate migration-lock
 connection's idempotent native close immediately after its constructor and before

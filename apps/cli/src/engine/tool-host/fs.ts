@@ -3401,6 +3401,57 @@ async function discover(
       return false;
     }
   }
+  async function searchLines(
+    text: string,
+    display: string,
+    options: FsSearchOpts,
+  ): Promise<'next' | 'stop'> {
+    const insensitive = options.caseSensitive === false;
+    const needle = insensitive ? foldPattern(options.pattern) : options.pattern;
+    const failure = literalFailureTable(needle);
+    // The pattern is read once per file to build its failure table.
+    searchWork += needle.length;
+    function visit(line: string, lineNumber: number, last: boolean, folded?: FoldedLine) {
+      const haystack = folded?.text ?? (insensitive ? line.toLowerCase() : line);
+      // Charge folding, scanning and the line itself, including a trailing empty line (ADR-0142).
+      searchWork += (insensitive ? line.length : 0) + haystack.length + 1;
+      if (overWorkLimit(searchWork)) return false;
+      if (line.length === 0) return true;
+      const at = firstLiteralStart(
+        line,
+        haystack,
+        needle,
+        failure,
+        folded,
+        options.wholeWord === true,
+      );
+      if (at < 0) return true;
+      matches.push({ path: display, line: lineNumber, ...searchExcerpt(line, at) });
+      return !stopOnMatchLimit(last);
+    }
+    // No whole-file array or per-line promise on the ASCII path.
+    let start = 0;
+    let lineNumber = 0;
+    while (start <= text.length) {
+      if (lineNumber > 0 && lineNumber % 16384 === 0)
+        await new Promise<void>((resolveYield) => setImmediate(resolveYield));
+      throwIfAborted(signal);
+      const end = text.indexOf('\n', start);
+      const lineEnd = end < 0 ? text.length : end;
+      const line = text.slice(start, lineEnd);
+      start = lineEnd + 1;
+      lineNumber++;
+      // Never fold a line which cannot fit its cheapest possible charge.
+      if (overWorkLimit(searchWork + line.length + 1)) return 'stop';
+      // Only non-ASCII folds need a source-offset map. The fast path stays synchronous.
+      const folded =
+        insensitive && !isAsciiText(line) ? await foldWithSpans(line, signal) : undefined;
+      if (!visit(line, lineNumber, end < 0, folded)) return 'stop';
+    }
+    textFilesSearched++;
+    return 'next';
+  }
+
   async function walkDirectory(next: { dir: string; depth: number }): Promise<boolean> {
     if (!admitDirectory()) return false;
     // A directory the walk cannot enter is one counted skip and its siblings are still walked: `true` means the walk goes on, `false`
@@ -3641,47 +3692,7 @@ async function discover(
             stats.skippedBinary++;
             return 'next';
           }
-          async function searchLines(text: string): Promise<'next' | 'stop'> {
-            const insensitive = searchOptions.caseSensitive === false;
-            const needle = insensitive ? foldPattern(searchOptions.pattern) : searchOptions.pattern;
-            const failure = literalFailureTable(needle);
-            // The pattern is read once per file, to build its failure table; the lines never re-read it.
-            searchWork += needle.length;
-            const lines = text.split('\n');
-            for (let i = 0; i < lines.length; i++) {
-              throwIfAborted(signal);
-              const line = lines[i] ?? '';
-              // The cheapest a line can cost is its own length and the loop's unit. A line that cannot fit even at that
-              // price is not folded: the ceiling is a hard limit, so the work it names is not done first (ADR-0142).
-              if (overWorkLimit(searchWork + line.length + 1)) break;
-              const folded = insensitive ? await foldWithSpans(line, signal) : undefined;
-              const haystack = folded?.text ?? line;
-              // Charge the units each line is read in: the fold reads the line once, the matcher reads the haystack once,
-              // and one unit covers the loop. Linear in the text, so the budget bounds real work (ADR-0142). The charge is
-              // a lower bound of the reads: the ASCII test and the whole-word test read a little more, a constant factor.
-              searchWork += (folded === undefined ? 0 : line.length) + haystack.length + 1;
-              if (overWorkLimit(searchWork)) break;
-              const at = firstLiteralStart(
-                line,
-                haystack,
-                needle,
-                failure,
-                folded,
-                searchOptions.wholeWord === true,
-              );
-              if (at < 0) continue;
-              matches.push({
-                path: display,
-                line: i + 1,
-                ...searchExcerpt(line, at),
-              });
-              if (stopOnMatchLimit(i + 1 === lines.length)) break;
-            }
-            if (halted) return 'stop';
-            textFilesSearched++;
-            return 'next';
-          }
-          return searchLines(text);
+          return searchLines(text, display, searchOptions);
         }
         return searchFile(search);
       }
@@ -3779,7 +3790,6 @@ async function foldWithSpans(
   line: string,
   signal: AbortSignalLike | undefined,
 ): Promise<FoldedLine> {
-  if (isAsciiText(line)) return { text: line.toLowerCase() };
   const chunks: string[] = [];
   const starts: number[] = [];
   const ends: number[] = [];

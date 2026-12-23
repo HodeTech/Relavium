@@ -9,8 +9,8 @@ import { defineConformanceSuite, type MakeReplayAdapter } from './spec.js';
 // DeepSeek is served by the SAME OpenAI-compatible adapter pointed at api.deepseek.com — same fold,
 // distinct provider id + cache field. The fetch override keeps the SDK inside src/adapters/*. `replayFor`
 // serves one body (one-shot scenarios) or a sequence (the multi-turn tool loop).
-const makeReplayAdapter: MakeReplayAdapter = (recorded) =>
-  createOpenAiAdapter({ providerId: 'deepseek', fetch: replayFor(recorded) });
+const makeReplayAdapter: MakeReplayAdapter = (recorded, options) =>
+  createOpenAiAdapter({ providerId: 'deepseek', fetch: replayFor(recorded, options) });
 
 defineConformanceSuite('deepseek', makeReplayAdapter, DEEPSEEK_FIXTURES);
 

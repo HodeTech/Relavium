@@ -164,13 +164,10 @@ export function* mp4(): MediaParser {
       }
       if (size === 0) {
         if (context !== 'root' || type !== 'mdat') fail();
-        let payload = false;
-        for (;;) {
-          const b = yield* take(1, true);
-          if (b.length === 0) break;
-          payload = true;
-        }
-        if (!payload) fail();
+        // Require a nonempty payload, then consume the rest without a per-byte
+        // generator call. No further box header can follow this extent.
+        yield* take(1);
+        yield { size: 0, optional: true, throughEof: true };
         mdat = true;
         return;
       }

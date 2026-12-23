@@ -124,7 +124,12 @@ try {
   assert.equal(processes.length, stages.length, 'Every bounded stage must actually run');
   assert.ok(
     processes.every(
-      (item) => item.workerClosed && !item.spawnFailed && !item.timedOut && item.signal === null,
+      (item) =>
+        item.workerClosed &&
+        !item.spawnFailed &&
+        !item.outputExceeded &&
+        !item.timedOut &&
+        item.signal === null,
     ),
     'Spawn/import/readiness failure is not causal evidence',
   );

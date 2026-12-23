@@ -63,6 +63,7 @@ import {
   RUN_LEASE_HEARTBEAT_MS,
   RUN_LEASE_TTL_MS,
   isAppendConflictError,
+  RunAlreadyTerminalError,
   isLeaseFencedError,
   type Retry,
   type RunDurability,
@@ -128,7 +129,13 @@ import type {
 } from './checkpoint.js';
 import { CHECKPOINT_SCHEMA_VERSION } from './checkpoint.js';
 import { MoneyDurability, isLedgerDurabilityError } from './money-durability.js';
-import type { AbortControllerLike, ExecutionHost, InterruptedRun } from './execution-host.js';
+import { abortListenerFailed } from './execution-host.js';
+import type {
+  AbortControllerLike,
+  ExecutionHost,
+  InterruptedRun,
+  TimerKind,
+} from './execution-host.js';
 import type {
   GateRequest,
   MediaJobSubmission,
@@ -160,7 +167,19 @@ import {
   type RunDeparture,
   type RunHandle,
 } from './run-handle.js';
-import type { EventConsumption, EventStreamDeliveryState } from './event-stream.js';
+import {
+  checkedStreamCapacity,
+  type EventConsumption,
+  type EventStreamDeliveryState,
+} from './event-stream.js';
+
+function expectedReconcileRace(error: unknown): boolean {
+  return (
+    isLeaseFencedError(error) ||
+    isAppendConflictError(error) ||
+    error instanceof RunAlreadyTerminalError
+  );
+}
 
 /** A vertex's live status in one run. `paused` (at a gate) and `running` are not yet *settled*. */
 type VertexStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped' | 'paused';
@@ -1045,8 +1064,8 @@ class RunExecution {
   #missedBeats = 0;
   /** Disarms the lease heartbeat. Cleared at settle, like every other timer this run arms. */
   #heartbeatDisarm: (() => void) | undefined;
-  /** Ends the handle's iteration without a terminal — the fenced path only (ADR-0079 §5). */
-  #closeStream: (() => void) | undefined;
+  /** Ends local iteration after fencing, detachment or an unpublishable terminal. */
+  #closeStream: ((error?: 'internal') => void) | undefined;
   #startEpochMs = 0;
   readonly #inlineSessionId: string | undefined;
   readonly #inlineSessionUsdMaximum: number | undefined;
@@ -1255,7 +1274,7 @@ class RunExecution {
     // **ADR-0085 §3 — one grace window, armed off the abort signal itself.** Registered here,
     // UNCONDITIONALLY, and both of those words are the decision. Here, because the listener above solved
     // this exact class once already and its comment says why: "registered ONCE here, so no future abort site
-    // can forget it" — there are eleven `#abort.abort()` sites and a per-site arm is a per-site omission
+    // can forget it" — there are multiple `#abortRun()` sites and a per-site arm is a per-site omission
     // waiting to happen. Unconditionally, because that sibling sits inside `plan.budget !== undefined` and
     // therefore never protects an unbudgeted run; this one bounds the CLASS, including causes nobody has
     // enumerated yet.
@@ -1440,7 +1459,7 @@ class RunExecution {
       // `UNIQUE(run_id, seq)` as the fallback behind that refusal. If our terminal commits before the
       // reconciler's, the reconciler's guarded write is the one refused, and ours stands. One terminal either
       // way, never two.
-      if (!(await this.#acquireLease())) {
+      if (!(await this.#acquireLease('start'))) {
         // Name it. Without a `#failure` this settles on the generic default — `internal: "the run failed"` —
         // so a user whose `history.db` is locked, unmigrated or read-only saw every `relavium run` die with a
         // message pointing at nothing. The comment above names the other cause, a reconcile that claimed the
@@ -1533,7 +1552,7 @@ class RunExecution {
       () => {
         this.#runTimerActor(() => this.#onRunTimeout(timeoutMs));
       },
-      (ms, fire) => this.#host.setTimer(ms, fire, 'work'),
+      (ms, fire) => this.#armHostTimer(ms, fire, 'work'),
     );
     // A host timer factory can reenter cancellation before returning its cleanup receipt. The
     // terminal sweep cannot see that receipt yet, so dispose it here instead of installing it late.
@@ -1553,33 +1572,37 @@ class RunExecution {
     if (this.#graceDisarm !== undefined || this.#settled || this.#checkpoint !== undefined) {
       return;
     }
-    this.#graceDisarm = this.#host.setTimer(
-      GRACE_WINDOW_MS,
-      () => {
-        // Nothing may float out of a timer callback (the same rule `#step`'s `#dispatch` call site follows).
-        // `#onGraceElapsed` is the last thing standing between a hung executor and a run with no terminal,
-        // so it must not itself become the reason there is none: an unhandled rejection here is fatal under
-        // Node's default `--unhandled-rejections=throw`, and it would kill the process mid-run rather than
-        // settle it.
-        this.#runTimerActor(() =>
-          this.#onGraceElapsed().catch(() => {
-            if (!this.#settled && this.#failure === undefined && !this.#cancelling) {
-              this.#failure = {
-                error: {
-                  code: 'internal',
-                  message: 'the grace-window backstop failed while abandoning the run',
-                  retryable: false,
-                },
-              };
-            }
-            this.#schedule();
-          }),
-        );
-      },
-      // A backstop over work already in flight, not something the run is parked ON — the same role
-      // `CR-21b`/`CR-21c` gave the media bounds, and the reason `TimerKind` has a third member at all.
-      'deadline',
-    );
+    let fired = false;
+    const expire = () => {
+      if (fired) return;
+      fired = true;
+      // Nothing may float out of a timer callback (the same rule `#step`'s `#dispatch` call site follows).
+      // `#onGraceElapsed` is the last thing standing between a hung executor and a run with no terminal,
+      // so it must not itself become the reason there is none: an unhandled rejection here is fatal under
+      // Node's default `--unhandled-rejections=throw`, and it would kill the process mid-run rather than
+      // settle it.
+      this.#runTimerActor(() =>
+        this.#onGraceElapsed().catch(() => {
+          if (!this.#settled && this.#failure === undefined && !this.#cancelling) {
+            this.#failure = {
+              error: {
+                code: 'internal',
+                message: 'the grace-window backstop failed while abandoning the run',
+                retryable: false,
+              },
+            };
+          }
+          this.#schedule();
+        }),
+      );
+    };
+    try {
+      this.#graceDisarm = this.#armHostTimer(GRACE_WINDOW_MS, expire, 'deadline');
+    } catch {
+      // A broken host timer cannot extend the grace period indefinitely. Retire
+      // the dispatch locally, retaining the raw work barrier for host departure.
+      expire();
+    }
   }
 
   /**
@@ -1617,7 +1640,7 @@ class RunExecution {
       () => {
         this.#runTimerActor(() => this.#onGateTimeout(gate.gateId, gate.nodeId, action));
       },
-      (ms, fire) => this.#host.setTimer(ms, fire, 'work'),
+      (ms, fire) => this.#armHostTimer(ms, fire, 'work'),
     );
     this.#gateTimers.set(gate.gateId, disarm);
   }
@@ -1723,7 +1746,7 @@ class RunExecution {
         retryable: false,
       },
     };
-    this.#abort.abort();
+    this.#abortRun();
     // The marked starter may time out while its first append or the owned
     // admission barrier is pending. Only terminal reconciliation is legal
     // until that barrier is durable.
@@ -2056,7 +2079,7 @@ class RunExecution {
           retryable: false,
         },
       };
-      this.#abort.abort();
+      this.#abortRun();
     }
     const admitted =
       this.#failure === undefined && !this.#cancelling && !this.#abort.signal.aborted;
@@ -2323,7 +2346,7 @@ class RunExecution {
     // ordinary terminal heartbeats until receipts finish, so abandonment must close that admission too.
     this.#retiringHost = true;
     this.#disarmPausedTimers(); // includes partially restored node deadlines and quiescing media timers
-    this.#abort.abort();
+    this.#abortRun();
     this.#checkpoint = undefined;
     this.#clearBudgetDispatchState();
     // ADR-0074 §3: release every unknown-basis HOLD before dropping the jobs. A `checkPreEgress` awaiting a job
@@ -2347,7 +2370,7 @@ class RunExecution {
   /** Latch cancellation during passive admission, without scheduling before an owned execution exists. */
   cancelResumePreparation(): void {
     this.#cancelling = true;
-    this.#abort.abort();
+    this.#abortRun();
   }
 
   requestCancel(): void {
@@ -2366,7 +2389,7 @@ class RunExecution {
       return; // idempotent — cancelling already in progress
     }
     this.#cancelling = true;
-    this.#abort.abort();
+    this.#abortRun();
     this.#schedule();
   }
 
@@ -2498,7 +2521,7 @@ class RunExecution {
     // generation under the engine's own in-flight claim — the hazard `resumeFromCheckpoint`'s comment names
     // as the subtlest way to get this wrong. `#emitDurable` is the guarantee; this is the early, cheap check,
     // kept because `resume()` mutates gate state before its first write.
-    if (this.#ownership === 'parked' && !(await this.#reclaim())) return;
+    if (this.#ownership === 'parked' && !(await this.#reclaim('resume'))) return;
 
     // Keep the claimed gate pending through media preparation, then remove it and mark its vertex
     // completed synchronously before the decision append. A concurrent idle pass must never see a
@@ -2597,7 +2620,7 @@ class RunExecution {
     }
     if (this.#failure === undefined && !this.#cancelling) {
       this.#failure = { nodeId, error };
-      this.#abort.abort();
+      this.#abortRun();
     }
   }
 
@@ -2702,7 +2725,7 @@ class RunExecution {
     this.#resumePreparation = undefined;
     this.#disarmTimer(gateId);
     try {
-      if (this.#ownership === 'parked' && !(await this.#reclaim())) return;
+      if (this.#ownership === 'parked' && !(await this.#reclaim('resume'))) return;
       const authorization = BudgetAuthorizationStateSchema.parse({
         state: 'decided',
         allowance: gate.allowance ?? { kind: 'legacy_no_allowance' },
@@ -2855,7 +2878,7 @@ class RunExecution {
         },
       };
       failed = true;
-      this.#abort.abort();
+      this.#abortRun();
     } finally {
       this.#scheduling = false;
       if (failed) this.#schedule();
@@ -2926,7 +2949,7 @@ class RunExecution {
           retryable: false,
         },
       };
-      this.#abort.abort();
+      this.#abortRun();
       // **Re-enter the loop, or the terminal waits on the grace deadline.** With nothing running, returning
       // here leaves `#step` with no reason to be called again — the abort alone does not schedule one — so
       // the run would sit until the grace window elapsed before `#handleIdle` could publish `run:failed`.
@@ -3236,7 +3259,7 @@ class RunExecution {
   #failEnteredDispatchAdmission(vertexId: string): NodeFailure {
     const error = this.#dispatchAdmissionFailure();
     this.#failure ??= { nodeId: vertexId, error };
-    this.#abort.abort();
+    this.#abortRun();
     this.#schedule();
     return error;
   }
@@ -3265,7 +3288,7 @@ class RunExecution {
       retryable: false,
     };
     this.#failure ??= { nodeId: vertex.id, error };
-    this.#abort.abort();
+    this.#abortRun();
     this.#schedule();
     return error;
   }
@@ -3282,7 +3305,7 @@ class RunExecution {
         this.#dispatchHoldWork = undefined;
         this.#publishingDispatchHold = false;
         this.#failure ??= { error: this.#dispatchAdmissionFailure() };
-        this.#abort.abort();
+        this.#abortRun();
         this.#schedule();
       },
     );
@@ -3315,7 +3338,7 @@ class RunExecution {
       [...blocked.nodes.values()].some((node) => !this.#hasBlockedAttemptBasis(node))
     ) {
       this.#failure = { error: this.#dispatchAdmissionFailure() };
-      this.#abort.abort();
+      this.#abortRun();
       return;
     }
     // Seal fresh timer/cancel/admission paths before the asynchronous barrier.
@@ -3343,7 +3366,7 @@ class RunExecution {
     } else {
       this.#pauseEpisode = false;
       this.#failure ??= { error: this.#dispatchAdmissionFailure() };
-      this.#abort.abort();
+      this.#abortRun();
     }
   }
 
@@ -3474,7 +3497,7 @@ class RunExecution {
           this.#runTimerActor(() => this.#onNodeDeadline(vertex, timeoutMs));
         },
         // A backstop over work already in flight — never something the run is parked ON.
-        (ms, fire) => this.#host.setTimer(ms, fire, 'deadline'),
+        (ms, fire) => this.#armHostTimer(ms, fire, 'deadline'),
       ),
     );
   }
@@ -4226,7 +4249,7 @@ class RunExecution {
         cleanup();
         resolve(false);
       };
-      const disarm = this.#host.setTimer(ms, () => {
+      const disarm = this.#armHostTimer(ms, () => {
         cleanup();
         resolve(true);
       });
@@ -4424,7 +4447,7 @@ class RunExecution {
     // unresolved submission and any other accepted jobs remain protected.
     if (this.#failure === undefined && !this.#cancelling && !this.#recoveryJobs?.has(vertex.id)) {
       this.#failure = { nodeId: vertex.id, error };
-      this.#abort.abort(); // cooperatively cancel sibling branches
+      this.#abortRun(); // cooperatively cancel sibling branches
     }
     await this.#emitDurable({
       type: 'node:failed',
@@ -4641,7 +4664,7 @@ class RunExecution {
       return;
     }
     this.#disarmMediaTimer(nodeId);
-    const disarm = this.#host.setTimer(job.backoffMs, () => {
+    const disarm = this.#armHostTimer(job.backoffMs, () => {
       if (!this.#quiescing) this.#runTimerActor(() => this.#pollMediaJob(nodeId));
     });
     // Timer installation can synchronously re-enter cancellation or clear this job. Its handle did not
@@ -4915,6 +4938,7 @@ class RunExecution {
     return openDeadline(
       boundMs,
       this.#host.newAbortController,
+      // The poll owns its cleanup outcome and must distinguish it from a provider failure.
       (ms, fire) => this.#host.setTimer(ms, fire, 'deadline'),
       this.#abort.signal,
     );
@@ -5162,7 +5186,7 @@ class RunExecution {
     }
     if (!this.#settled && this.#failure === undefined && !this.#cancelling) {
       this.#failure = { nodeId, error: { code: 'internal', message, retryable: false } };
-      this.#abort.abort();
+      this.#abortRun();
     }
   }
 
@@ -5204,7 +5228,7 @@ class RunExecution {
   }
 
   /**
-   * Acquire this run's lease and start its heartbeat (ADR-0079 §3, §6).
+   * Acquire this run's lease (ADR-0079 §3, §6).
    *
    * For a FRESH run no other run can own the `runId` — it came from `ids.newId()` moments ago — so a refusal
    * here means either that a reconcile in another process claimed the run between its `run:started` and this
@@ -5213,20 +5237,19 @@ class RunExecution {
    * unowned: an unfenced run is exactly what CR-11 exists to prevent, and silently continuing would make the
    * guarantee optional in practice.
    *
-   * A RESUMED run already holds a fence, acquired before the checkpoint was read, and passes it in.
+   * A parked run must record the reclaimed head before trying to arm its heartbeat.
+   * A checkpoint resume already holds a fence and calls adoptLease directly.
    */
-  async #acquireLease(existing?: RunFence): Promise<boolean> {
-    if (existing !== undefined) {
-      this.#fence = existing;
-      this.#ownership = 'held';
-      this.#startHeartbeat();
-      return true;
-    }
+  async #acquireLease(phase: 'start' | 'reclaim'): Promise<boolean> {
     const fence = await this.#host.runLeases.acquire(this.runId, this.#ownerId, RUN_LEASE_TTL_MS);
     if (fence === undefined) return false;
-    this.#fence = fence;
-    this.#ownership = 'held';
-    this.#startHeartbeat();
+    if (phase === 'reclaim') {
+      // Guard the next append before exposing this claim as held. An earlier
+      // unacknowledged write may have moved the last asked sequence beyond
+      // the last head we actually observed at the park.
+      this.#reclaimedHead ??= this.#lastAskedSequenceNumber;
+    }
+    this.adoptLease(fence, phase === 'start');
     return true;
   }
 
@@ -5254,7 +5277,7 @@ class RunExecution {
     // fires to drive a run forward (a drive-to-quiescence loop would never terminate) nor the set that
     // answers "is this run waiting on something", and it must not be what holds a CLI process open. See
     // {@link TimerKind}.
-    this.#heartbeatDisarm = this.#host.setTimer(
+    this.#heartbeatDisarm = this.#armHostTimer(
       RUN_LEASE_HEARTBEAT_MS,
       () => {
         if (this.#retiringHost || this.#ownership !== 'held' || this.#fence !== fence) return;
@@ -5291,7 +5314,19 @@ class RunExecution {
       this.#loseOwnership();
       return;
     }
-    this.#startHeartbeat(); // re-arm; one-shot timers only (ADR-0036 Decision 5)
+    this.#tryStartHeartbeat(); // re-arm; one-shot timers only (ADR-0036 Decision 5)
+  }
+
+  /** A failed arm leaves no future lease check. Stop dispatch but retain the exact
+   * fence for guarded settlement and subsequent host retirement. */
+  #tryStartHeartbeat(): boolean {
+    try {
+      this.#startHeartbeat();
+      return true;
+    } catch (error) {
+      this.#timerActorFailed(error);
+      return false;
+    }
   }
 
   /**
@@ -5325,7 +5360,7 @@ class RunExecution {
       case 'unclaimed':
         return true;
       case 'parked':
-        return await this.#reclaim();
+        return await this.#reclaim('write');
       case 'lost':
       case 'done':
         return false;
@@ -5341,27 +5376,90 @@ class RunExecution {
    * run. A parked run definitely had a row and deleted it, so a claim it cannot prove is a claim it does not
    * have.
    */
-  async #reclaim(): Promise<boolean> {
-    let acquired = false;
+  async #reclaim(purpose: 'resume' | 'write'): Promise<boolean> {
+    let acquired: boolean;
     try {
-      acquired = await this.#acquireLease();
+      acquired = await this.#acquireLease('reclaim');
     } catch {
       acquired = false;
     }
-    if (acquired) {
-      // The re-take is unproven until a write under it lands — see {@link #reclaimedHead}. `??=` keeps the
-      // head of an EARLIER re-take that no acknowledged write has proven yet: that is still the last head this
-      // process recorded at an earlier park, while "last asked" may have moved past it on a failed ask.
-      this.#reclaimedHead ??= this.#lastAskedSequenceNumber;
-      return true;
+    if (!acquired) {
+      this.#loseOwnership();
+      return false;
     }
-    this.#loseOwnership();
-    return false;
+    // A failed heartbeat arm must not resume work. An already admitted append
+    // (including cancellation) still owns this claim and its guarded log head.
+    return this.#tryStartHeartbeat() || purpose === 'write';
+  }
+
+  /** Retire the callback locally before asking the host to release its timer.
+   * A failed disarm must not interrupt a settlement sweep or prevent lease release.
+   * Preserve a prior failure, cancellation or already-published terminal. */
+  #armHostTimer(ms: number, fire: () => void, kind?: TimerKind): () => void {
+    let active = true;
+    const disarm = this.#host.setTimer(
+      ms,
+      () => {
+        if (!active) return;
+        active = false;
+        fire();
+      },
+      kind,
+    );
+    return () => {
+      if (!active) return;
+      active = false;
+      try {
+        disarm();
+      } catch {
+        // Local retirement already prevents a late fire. Parking the heartbeat and
+        // detaching paused timers own no terminal: a failure latch here would
+        // disqualify this pause forever without a running actor to settle it.
+        if (!this.#settled && this.#pauseEpisode && (kind === 'liveness' || this.#quiescing))
+          return;
+        if (!this.#retiringHost && !this.#cancelling && this.#terminalDurability === 'pending') {
+          this.#failure ??= {
+            error: {
+              code: 'internal',
+              message: 'a host timer could not be retired',
+              retryable: false,
+            },
+          };
+        }
+      }
+    };
+  }
+
+  /** A throwing host controller or abort subscriber cannot abandon a latched
+   * terminal. Preserve the original outcome on cancellation or a prior failure. */
+  #abortRun(): void {
+    let failed: boolean;
+    try {
+      this.#abort.abort();
+      failed = abortListenerFailed(this.#abort.signal);
+    } catch {
+      failed = true;
+    }
+    if (failed) {
+      if (!this.#cancelling) {
+        this.#failure ??= {
+          error: {
+            code: 'internal',
+            message: 'run cancellation could not reach every listener',
+            retryable: false,
+          },
+        };
+      }
+      // A host may throw before notifying the normal grace-window listener.
+      // This is idempotent and does nothing once the run has settled.
+      if (this.#graceDisarm === undefined && !this.#settled) this.#armGraceWindow();
+    }
   }
 
   #stopHeartbeat(): void {
-    this.#heartbeatDisarm?.();
+    const disarm = this.#heartbeatDisarm;
     this.#heartbeatDisarm = undefined;
+    disarm?.();
   }
 
   async #settle(type: 'run:completed' | 'run:failed' | 'run:cancelled'): Promise<void> {
@@ -5377,10 +5475,10 @@ class RunExecution {
       this.#settleFenced();
       return;
     }
-    this.#abort.abort(); // make sure any straggler executor sees cancellation
+    this.#abortRun(); // make sure any straggler executor sees cancellation
     if (this.#checkpoint !== undefined) this.#activateCheckpoint();
     // The run is closing — no gate or media-poll timer may fire afterwards (1.Q / ADR-0045 §4). Disarm each,
-    // then clear in one shot. The #abort.abort() above also aborts any in-flight pollMediaJob (the signal is
+    // then clear in one shot. The #abortRun() above also aborts any in-flight pollMediaJob (the signal is
     // threaded into the executor poll), so a cancelled job's open provider request is dropped, not just its
     // next schedule.
     for (const disarm of this.#gateTimers.values()) {
@@ -5450,8 +5548,16 @@ class RunExecution {
     // deadline, the run-level `timeout_ms` and a cooperative cancel all stay armed across a park and all end
     // here, so this is the one place a parked process can still speak for the run. Usually nobody took it
     // over and the re-acquire is uncontended — a user Ctrl-C-ing their own parked run must still record the
-    // cancellation. When somebody DID take it over, the acquire fails and this process stops without
-    await this.#emitDurable(draft);
+    // cancellation. A failed re-acquisition leaves publication with the new owner.
+    try {
+      await this.#emitDurable(draft);
+    } catch {
+      // Even the minimal terminal could not be published (e.g. a permanently broken host clock).
+      // The latch forbids re-entry. Close locally without a fictional timestamp, persistence ACK
+      // or fencing loss. Retirement still owes the join and exact lease release below.
+      if (this.#terminalDurability === 'pending') this.#terminalDurability = 'uncertain';
+      this.#closeStream?.('internal');
+    }
     // The terminal was REFUSED (§5) — `#emitDurable` reconciled ownership, found it gone, and `#settleFenced`
     // already tore the run down without writing or delivering anything. Returning stops a loser from freeing
     // the winner's lease row and from firing `#onSettled` a second time.
@@ -5549,7 +5655,7 @@ class RunExecution {
     this.#checkpoint = undefined;
     this.#clearBudgetDispatchState();
     this.#stopHeartbeat();
-    this.#abort.abort();
+    this.#abortRun();
     // ADR-0085 §8.12 requires the grace window disarmed on a FENCED settle as well as a normal one, and it
     // was not: `#settle` reaches its fenced branch and returns BEFORE its own `#disarmGraceWindow()`. The
     // cost is concrete rather than theoretical — the CLI deliberately does not `unref` a `deadline` timer,
@@ -5610,19 +5716,21 @@ class RunExecution {
         if (this.#retiringHost) return Promise.resolve();
         return operation();
       })
-      .catch((error: unknown) => {
-        this.#effectHealth.observeFailure(error);
-        if (this.#settled || this.#retiringHost) return;
-        this.#failure ??= {
-          error: {
-            code: 'internal',
-            message: 'a run-owned timer operation failed',
-            retryable: false,
-          },
-        };
-        this.#abort.abort();
-        this.#schedule();
-      });
+      .catch((error: unknown) => this.#timerActorFailed(error));
+  }
+
+  #timerActorFailed(error: unknown): void {
+    this.#effectHealth.observeFailure(error);
+    if (this.#settled || this.#retiringHost) return;
+    this.#failure ??= {
+      error: {
+        code: 'internal',
+        message: 'a run-owned timer operation failed',
+        retryable: false,
+      },
+    };
+    this.#abortRun();
+    this.#schedule();
   }
 
   #beginParkAfterReceipts(): void {
@@ -5779,7 +5887,7 @@ class RunExecution {
           } else this.#armQuiescingMediaDeadline(id, job);
         });
       },
-      (ms, fire) => this.#host.setTimer(ms, fire, 'deadline'),
+      (ms, fire) => this.#armHostTimer(ms, fire, 'deadline'),
     );
     if (!this.#quiescing || this.#retiringHost || this.#pendingMediaJobs.get(id) !== job) disarm();
     else this.#quiescingMediaDeadlines.set(id, disarm);
@@ -6238,7 +6346,7 @@ class RunExecution {
         retryable: false,
       },
     };
-    this.#abort.abort();
+    this.#abortRun();
   }
 
   #emitDurable(
@@ -6355,7 +6463,7 @@ class RunExecution {
       // next() advances only after successful stamping/validation. Retry this still-unstamped
       // terminal once with fixed data, before any append or delivery. Never retry persistence,
       // replay accounting, fabricate a timestamp or classify a broken clock as a fencing loss.
-      // A permanently unavailable host clock remains outside this bounded recovery guarantee.
+      // If stamping still fails, #settle closes the stream locally and reports uncertainty.
       durable = this.#terminalPreparationFailure(durable.type === 'run:cancelled');
       event = this.#bus.next(durable);
     }
@@ -6502,7 +6610,7 @@ class RunExecution {
               retryable: false,
             },
           };
-          this.#abort.abort();
+          this.#abortRun();
           // Re-enter the scheduler so the run actually settles. Most callers re-schedule after
           // #emitDurable (begin/resume) or via #onOutcome's unconditional #schedule, but #emitPausedOnce
           // (the run:paused path) returns straight to #step's bare `return` — without this, a gate-pause
@@ -6929,7 +7037,7 @@ export class WorkflowEngine {
     this.#executor = deps.executor;
     this.#validateEvents = deps.validateEvents ?? true;
     this.#includeAttemptEvidence = deps.includeAttemptEvidence ?? true;
-    this.#capacity = deps.eventBufferCapacity ?? 256;
+    this.#capacity = checkedStreamCapacity(deps.eventBufferCapacity);
     this.#resolverCapabilities = deps.resolverCapabilities ?? {};
     this.#maxTokensEstimate = deps.maxTokensEstimate ?? DEFAULT_MAX_TOKENS_ESTIMATE;
     this.#resolvePrice = deps.resolvePrice;
@@ -7627,8 +7735,10 @@ export class WorkflowEngine {
    * live one, or the lease port failed), a run whose held terminal this pass could not write or whose outbox
    * entry appeared before the repair (or the outbox could not be read again), and every run while the outbox
    * exists but cannot be read — so in those cases a crashed run can linger until a later start.
+   * Report unexpected outbox, lease or repair faults once after releasing the claims. A held terminal or
+   * a live lease alone is ordinary contention and does not trigger this notice.
    */
-  async reconcile(): Promise<readonly RunEvent[]> {
+  async reconcile(onRecoveryIncomplete?: () => void): Promise<readonly RunEvent[]> {
     // **Drain the outbox FIRST (ADR-0078 §4).** A crashed process leaves its terminal here, and draining first
     // lands it in this pass, before the repair loop looks at that run. What keeps the repair off a run whose
     // terminal is held is the look at the outbox again under the repair's claim (below): without it a repair
@@ -7642,7 +7752,11 @@ export class WorkflowEngine {
     // had its terminal refused between the two reads lose that terminal as "already landed".
     const outbox = await this.#readOutbox();
     const interrupted = await this.#host.store.listInterruptedRuns();
-    const drained = await this.#drainTerminalOutbox(interrupted, outbox);
+    let incomplete = outbox === undefined;
+    const noteFailure = () => {
+      incomplete = true;
+    };
+    const drained = await this.#drainTerminalOutbox(interrupted, outbox, noteFailure);
     const reconciled: RunEvent[] = [...drained.written];
     for (const run of interrupted) {
       // **A run whose held terminal this pass could not write is left for the next start.** Draining first only
@@ -7650,7 +7764,7 @@ export class WorkflowEngine {
       // `run:failed` past the held `run:completed`, and the next drain would drop that entry as already-terminal
       // — the completed run relabelled failed and its outputs gone, which is exactly what the outbox exists to
       // prevent (ADR-0078 §4). It keeps reporting `uncertain` until a drain can write what it holds.
-      if (drained.holds(run.runId)) continue;
+      if (drained.handled(run.runId)) continue;
       if (run.resumable) {
         // A run parked at a gate is intentionally left for the checkpoint/resume path (1.R):
         // rehydrating its full RunExecution from the persisted step_executions + run_events is the
@@ -7664,62 +7778,78 @@ export class WorkflowEngine {
       // started a moment ago in another process; and a run started by a version that takes no lease at all
       // looks the same. Past one TTL, a run with no live lease is treated as crashed, as before.
       if (this.#startedWithinLeaseTtl(run)) continue;
-      // **Never terminate a run another process is working on (ADR-0079 §7).** `reconcile()` writes a
-      // terminal for every non-resumable interrupted run, and it runs from a process that may not own any of
-      // them. A run holding a LIVE lease is mid-execution somewhere else — leaving it interrupted is correct,
-      // because whoever owns it will settle it.
-      //
-      // An EXPIRED lease is taken over rather than ignored, and the takeover is what makes this safe: the
-      // acquire bumps the generation, so if the dead owner ever wakes, its every write is fenced. Reconciling
-      // under the old generation would leave a zombie able to append past the terminal written here.
-      const fence = await this.#claimForReconcile(run.runId);
-      if (fence === undefined) continue;
-      try {
-        // **Look at the outbox again, under the claim.** The read above may predate this run's owner putting
-        // its terminal there: the owner was still holding its lease, writing a terminal the store then refused.
-        // The owner puts before it releases its lease, so with the claim taken any such entry is visible now —
-        // and repairing past it would relabel a completed run failed and let the next drain drop its outputs.
-        if (await this.#outboxMayHold(run.runId)) continue;
-        const event = RunEventSchema.parse({
-          type: 'run:failed',
-          runId: run.runId,
-          timestamp: this.#host.clock.now(),
-          sequenceNumber: run.lastSequenceNumber + 1,
-          error: {
-            ...(await this.#reconciledFailure(run)),
-            retryable: false,
-            correlationId: this.#host.ids.newId(), // matches the #settle / node:failed live-failure paths
-          },
-          partialOutputs: {},
-        });
-        // **`reconcile()` is a SECOND durable write path** — it bypasses `#emitDurable` entirely, so every
-        // property established at that choke point has to be re-established here or it holds for one of two
-        // writers (ADR-0078 §3). It passes the guard with the belief it actually has: `listInterruptedRuns`
-        // read `lastSequenceNumber` from the durable rows, so a run another process has since advanced —
-        // or settled — makes this append fail closed instead of appending a second terminal past it.
-        await this.#host.store.persistEvent(event, {
-          expectedLastSequenceNumber: run.lastSequenceNumber,
-          fence,
-        });
-        reconciled.push(event);
-        // Reclaim the crashed run's media references at this terminal (1.AF/D11, ADR-0042 §4): a
-        // non-resumable run never ran its in-process #reclaimRunMedia (the process died), and reconcile()
-        // bypasses #emitDurable, so without this the run's `run`-kind refs survive forever and the partial
-        // media is never GC-eligible (refcount stuck > 0). Best-effort + idempotent like the in-process
-        // sweep — a retention failure must never abandon reconciliation (mirrors RunExecution's
-        // #bestEffortMediaRef; reclaimRun on a run with no rows is a harmless no-op).
-        await this.#bestEffortReclaim(run.runId);
-      } catch {
-        // A store fault reconciling one run must not abandon the rest: skip it (it stays interrupted
-        // and is retried on the next reconcile). Reconciliation is best-effort and idempotent.
-      } finally {
-        // Give the takeover claim back either way. The run is settled (nothing left to own) or the write
-        // failed (the next reconcile re-claims, bumping the generation again) — holding it would only block
-        // the retry for a TTL. The generation still only moves forward, so nothing is un-fenced by this.
-        await this.#releaseReconcileClaim(run.runId, fence);
-      }
+      const repaired = await this.#repairInterrupted(run, noteFailure);
+      if (repaired !== undefined) reconciled.push(repaired);
     }
+    if (incomplete) onRecoveryIncomplete?.();
     return reconciled;
+  }
+
+  async #repairInterrupted(
+    run: InterruptedRun,
+    noteFailure: () => void,
+  ): Promise<RunEvent | undefined> {
+    // **Never terminate a run another process is working on (ADR-0079 §7).** `reconcile()` writes a
+    // terminal for every non-resumable interrupted run, and it runs from a process that may not own any of
+    // them. A run holding a LIVE lease is mid-execution somewhere else — leaving it interrupted is correct,
+    // because whoever owns it will settle it.
+    //
+    // An EXPIRED lease is taken over rather than ignored, and the takeover is what makes this safe: the
+    // acquire bumps the generation, so if the dead owner ever wakes, its every write is fenced. Reconciling
+    // under the old generation would leave a zombie able to append past the terminal written here.
+    const fence = await this.#claimForReconcile(run.runId, noteFailure);
+    if (fence === undefined) return undefined;
+    try {
+      // **Look at the outbox again, under the claim.** The read above may predate this run's owner putting
+      // its terminal there: the owner was still holding its lease, writing a terminal the store then refused.
+      // The owner puts before it releases its lease, so with the claim taken any such entry is visible now —
+      // and repairing past it would relabel a completed run failed and let the next drain drop its outputs.
+      const held = await this.#readOutbox();
+      if (held === undefined) {
+        noteFailure();
+        return undefined;
+      }
+      if (held.some((event) => event.runId === run.runId)) return undefined;
+      const event = RunEventSchema.parse({
+        type: 'run:failed',
+        runId: run.runId,
+        timestamp: this.#host.clock.now(),
+        sequenceNumber: run.lastSequenceNumber + 1,
+        error: {
+          ...(await this.#reconciledFailure(run)),
+          retryable: false,
+          correlationId: this.#host.ids.newId(), // matches the #settle / node:failed live-failure paths
+        },
+        partialOutputs: {},
+      });
+      // **`reconcile()` is a SECOND durable write path** — it bypasses `#emitDurable` entirely, so every
+      // property established at that choke point has to be re-established here or it holds for one of two
+      // writers (ADR-0078 §3). It passes the guard with the belief it actually has: `listInterruptedRuns`
+      // read `lastSequenceNumber` from the durable rows, so a run another process has since advanced —
+      // or settled — makes this append fail closed instead of appending a second terminal past it.
+      await this.#host.store.persistEvent(event, {
+        expectedLastSequenceNumber: run.lastSequenceNumber,
+        fence,
+      });
+      // Reclaim the crashed run's media references at this terminal (1.AF/D11, ADR-0042 §4): a
+      // non-resumable run never ran its in-process #reclaimRunMedia (the process died), and reconcile()
+      // bypasses #emitDurable, so without this the run's `run`-kind refs survive forever and the partial
+      // media is never GC-eligible (refcount stuck > 0). Best-effort + idempotent like the in-process
+      // sweep — a retention failure must never abandon reconciliation (mirrors RunExecution's
+      // #bestEffortMediaRef; reclaimRun on a run with no rows is a harmless no-op).
+      await this.#bestEffortReclaim(run.runId);
+      return event;
+    } catch (error) {
+      if (!expectedReconcileRace(error)) noteFailure();
+      // A store fault reconciling one run must not abandon the rest: skip it (it stays interrupted
+      // and is retried on the next reconcile). Reconciliation is best-effort and idempotent.
+      return undefined;
+    } finally {
+      // Give the takeover claim back either way. The run is settled (nothing left to own) or the write
+      // failed (the next reconcile re-claims, bumping the generation again) — holding it would only block
+      // the retry for a TTL. The generation still only moves forward, so nothing is un-fenced by this.
+      await this.#releaseReconcileClaim(run.runId, fence, noteFailure);
+    }
   }
 
   /**
@@ -7777,7 +7907,7 @@ export class WorkflowEngine {
     }
   }
 
-  async #claimForReconcile(runId: string): Promise<RunFence | undefined> {
+  async #claimForReconcile(runId: string, noteFailure?: () => void): Promise<RunFence | undefined> {
     // **Never claim a run THIS engine is executing.** `acquire`'s refusal rule is "a different owner holding
     // a live lease", so for our OWN runs it is not a refusal at all — it is a renewal that bumps the
     // generation, which would fence our live execution out at its next write and then delete its row in the
@@ -7787,6 +7917,7 @@ export class WorkflowEngine {
     try {
       return await this.#host.runLeases.acquire(runId, this.#ownerId, RUN_LEASE_TTL_MS);
     } catch {
+      noteFailure?.();
       // A lease port that cannot be reached is not licence to reconcile blind — the whole point is to avoid
       // terminating somebody else's run, and an unreachable lease means we cannot tell. Fail closed.
       return undefined;
@@ -7818,11 +7949,16 @@ export class WorkflowEngine {
   }
 
   /** Release the exact claim without replacing the primary outcome on cleanup faults. */
-  async #releaseReconcileClaim(runId: string, fence: RunFence): Promise<void> {
+  async #releaseReconcileClaim(
+    runId: string,
+    fence: RunFence,
+    noteFailure?: () => void,
+  ): Promise<void> {
     try {
       await this.#host.runLeases.release(runId, fence);
     } catch {
       // Preserve the primary refusal/no-op/reconcile result; this exact claim expires on its TTL.
+      noteFailure?.();
     }
   }
 
@@ -7865,12 +8001,6 @@ export class WorkflowEngine {
     } catch {
       return undefined;
     }
-  }
-
-  /** Whether the outbox holds a terminal for `runId` now — `true` when it cannot be read, since nothing then proves it does not. */
-  async #outboxMayHold(runId: string): Promise<boolean> {
-    const held = await this.#readOutbox();
-    return held === undefined || held.some((event) => event.runId === runId);
   }
 
   /**
@@ -7931,35 +8061,39 @@ export class WorkflowEngine {
   }
 
   /**
-   * Write every held terminal it can, and say which runs still hold one: `written` are the terminals that landed,
-   * `holds(runId)` is true for a run whose held terminal stayed in the outbox this pass (its claim was declined or
-   * its write failed). An outbox that could not be read (`held` is `undefined`) holds every run, because nothing
+   * Write every held terminal it can. `written` are the terminals that landed. `handled(runId)` keeps
+   * repair off every entry, including a failed write or a declined claim. A failed outbox read
+   * (`held` is `undefined`) keeps repair off every run, because nothing
    * can then prove a run has no terminal waiting — {@link reconcile} repairs none of them rather than risk
    * relabelling a completed run. `held` must be read before `interrupted` is listed (see {@link reconcile}).
    */
   async #drainTerminalOutbox(
     interrupted: readonly InterruptedRun[],
     held: readonly RunEvent[] | undefined,
+    noteFailure?: () => void,
   ): Promise<{
     readonly written: readonly RunEvent[];
-    readonly holds: (runId: string) => boolean;
+    readonly handled: (runId: string) => boolean;
   }> {
-    if (held === undefined) return { written: [], holds: () => true };
+    if (held === undefined) return { written: [], handled: () => true };
     // `listInterruptedRuns` is the port's own answer to "does this run still lack a terminal" — a run that
     // has one is not in it. Using it rather than adding a read method keeps the drain inside the three
     // methods `RunStore` already declares, which is what lets a Phase-2 cloud store implement this at all.
     const stillOpen = new Map(interrupted.map((r) => [r.runId, r]));
     const written: RunEvent[] = [];
-    const stillHeld = new Set<string>();
+    const handled = new Set<string>();
     for (const event of held) {
       const runId = event.runId;
       if (runId === undefined) continue;
+      // The interrupted snapshot predates this drain. Never repair a run whose
+      // terminal was just written, even after its outbox entry was removed.
+      handled.add(runId);
       const open = stillOpen.get(runId);
       if (open === undefined) {
         // Either the terminal DID land and only its acknowledgement was lost, or the run has no durable
         // `run:started` at all. Both mean appending would make things worse — a second terminal in the first
         // case, a headless log in the second — so the entry is dropped, never replayed.
-        await this.#forgetOutbox(runId);
+        await this.#forgetOutbox(runId, noteFailure);
         continue;
       }
       // **A run another process is actively running must not receive a DEAD process's terminal.** The same
@@ -7967,39 +8101,37 @@ export class WorkflowEngine {
       // built from ITS view of the run. If a live owner has since resumed that run — a gate resume, say —
       // writing this would durably contradict the run it is finishing right now. Left in the outbox and
       // re-evaluated on the next start, when it will almost always be dropped as already-terminal.
-      const fence = await this.#claimForReconcile(runId);
-      if (fence === undefined) {
-        stillHeld.add(runId);
-        continue;
-      }
+      const fence = await this.#claimForReconcile(runId, noteFailure);
+      if (fence === undefined) continue;
       try {
         await this.#host.store.persistEvent(event, {
           expectedLastSequenceNumber: open.lastSequenceNumber,
           fence,
         });
-        await this.#forgetOutbox(runId);
+        await this.#forgetOutbox(runId, noteFailure);
         // The D11 terminal sweep, exactly as `reconcile()`'s own repair arm does it (ADR-0042 §4). The
         // crashed process never ran its in-process reclaim — that is why the terminal is here — so without
         // this the run's media references survive forever and its partial media is never GC-eligible.
         await this.#bestEffortReclaim(runId);
         written.push(event);
-      } catch {
+      } catch (error) {
+        if (!expectedReconcileRace(error)) noteFailure?.();
         // Still unwritable, or another process moved the log first. The entry stays for the next start; the
         // run keeps reporting `uncertain`, and `reconcile()` leaves it unrepaired.
-        stillHeld.add(runId);
       } finally {
-        await this.#releaseReconcileClaim(runId, fence);
+        await this.#releaseReconcileClaim(runId, fence, noteFailure);
       }
     }
-    return { written, holds: (runId) => stillHeld.has(runId) };
+    return { written, handled: (runId) => handled.has(runId) };
   }
 
   /** Drop an outbox entry, swallowing a failure — a stale entry costs one read next start, never a wrong terminal. */
-  async #forgetOutbox(runId: string): Promise<void> {
+  async #forgetOutbox(runId: string, noteFailure?: () => void): Promise<void> {
     try {
       await this.#host.terminalOutbox.remove(runId);
     } catch {
-      // Nothing to do; the next drain re-evaluates it against the log and drops it again.
+      // The next drain re-evaluates it against the log and drops it again.
+      noteFailure?.();
     }
   }
 

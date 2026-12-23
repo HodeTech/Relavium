@@ -1190,11 +1190,11 @@ function headerState(read: RunDetailRead): { mark: string; word: string } {
     : { mark: glyph(RUN_STATUS_ROLE[read.status]), word: runWord(read.status) };
 }
 
-/** When a run started, as a person reads it (`2026-11-22 10:00 UTC`); a stored text that is not a time is drawn as it is, and none is `not recorded`. */
+/** When a run started, as a person reads it (`2026-11-22 10:00 UTC`); invalid or absent times are `not recorded`. */
 function startedWords(startedAt: string | undefined): string {
   if (startedAt === undefined) return NOT_RECORDED;
   const moment = formatDateTime(startedAt);
-  return moment === '' ? startedAt : moment;
+  return moment || NOT_RECORDED;
 }
 
 /** The run's own lines: the heading, when it started and how long it took, its tokens and cost, and its error. */

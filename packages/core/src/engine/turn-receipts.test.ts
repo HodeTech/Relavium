@@ -693,6 +693,71 @@ describe('summariser input carries the same projection', () => {
   }
 });
 
+describe('measured compaction prefixes', () => {
+  const messages: LlmMessage[] = Array.from({ length: 1025 }, (_, i) => ({
+    role: i % 2 === 0 ? 'user' : 'assistant',
+    content: [{ type: 'text', text: String(i) }],
+  }));
+  const evidence = messages.map((_, i) =>
+    i === 27 ? { receipts: receipts([record('read_file')]) } : undefined,
+  );
+  const summary = markUntrusted('previous');
+  const measure = (message: LlmMessage) => JSON.stringify(message).length;
+  it('bounds the first failed probe after a prefix of small messages', () => {
+    const huge = 'x'.repeat(65536);
+    const later: LlmMessage = { role: 'user', content: [{ type: 'text', text: huge }] };
+    const prefix = messages.slice(0, 64);
+    const sizes: number[] = [];
+    const chunk = prepareCompactionChunk(
+      [...prefix, ...Array.from({ length: 64 }, () => later)],
+      0,
+      summary,
+      (message) => {
+        const size = measure(message);
+        sizes.push(size);
+        return {
+          inputTokensEstimate: size,
+          request: { model: 'offline', messages: [message] },
+          attemptableEntries: [],
+        };
+      },
+      (prepared) => prepared.inputTokensEstimate < huge.length,
+    );
+    expect(chunk.end).toBe(prefix.length);
+    expect(Math.max(...sizes)).toBeLessThan(huge.length * 2);
+  });
+
+  it.each([2, 3, 27, 28, 29, 32, 560, 1024, 1025])(
+    'finds the exact fitting end at %i without preparing every prefix',
+    (end) => {
+      let calls = 0;
+      const expected = renderConversationToSummarise(
+        summary,
+        messages.slice(1, end),
+        evidence.slice(1, end),
+      );
+      const chunk = prepareCompactionChunk(
+        messages,
+        1,
+        summary,
+        (message) => {
+          calls++;
+          return {
+            inputTokensEstimate: measure(message),
+            request: { model: 'offline', messages: [message] },
+            attemptableEntries: [],
+          };
+        },
+        (prepared) => prepared.inputTokensEstimate <= measure(expected),
+        evidence,
+      );
+      expect(chunk.end).toBe(end);
+      expect(chunk.prepared.request.messages).toEqual([expected]);
+      expect(calls).toBeLessThanOrEqual(22);
+    },
+  );
+});
+
 describe('oversized-message summarisation never clips a record', () => {
   // A fake measurement: the "request" is the rendered text and it fits when it is short enough.
   const prepare = (message: LlmMessage): PreparedAgentTurnRequest =>

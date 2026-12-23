@@ -1,3 +1,4 @@
+import { withoutBusyWait } from './connection-settings.js';
 import {
   type ApprovalDecisionRecord,
   APPROVAL_DECISION_SCOPES,
@@ -91,15 +92,13 @@ function prune(db: Db | TxDb): void {
 /** Advisory writes give up immediately on a busy database, then restore the shared connection's setting. */
 function withoutLockWait<T>(db: Db, operation: () => T): T {
   if (db.$client.inTransaction) throw new Error('Approval decision store is busy');
-  const timeout: unknown = db.$client.pragma('busy_timeout', { simple: true });
-  if (typeof timeout !== 'number' || !natural(timeout))
-    throw new Error('Approval decision store is unavailable');
-  db.$client.pragma('busy_timeout = 0');
-  try {
-    return operation();
-  } finally {
-    db.$client.pragma('busy_timeout = ' + String(timeout));
-  }
+  return withoutBusyWait(
+    db,
+    () => {
+      throw new Error('Approval decision store is unavailable');
+    },
+    operation,
+  );
 }
 
 export function createApprovalDecisionStore(

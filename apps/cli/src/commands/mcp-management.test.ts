@@ -544,6 +544,19 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
     },
   );
 
+  it('refuses oversized stdio input before calling the keychain', async () => {
+    const previous = inspectStdioSecret(context.home, local.name);
+    vi.mocked(readSecretFromStdin).mockResolvedValue('ä'.repeat(4096) + 'x');
+    const set = vi.fn();
+    vi.mocked(createOsKeychainStore).mockReturnValue({ get: () => null, set, delete: () => false });
+    expect(await run('set-secret', { ifRevision: previous.token })).toMatchObject({
+      code: 2,
+      record: { status: 'refused', reason: 'credential_invalid' },
+    });
+    expect(set).not.toHaveBeenCalled();
+    expect(inspectStdioSecret(context.home, local.name)).toEqual(previous);
+  });
+
   it('sets and withdraws a stdio secret only at the reviewed revision', async () => {
     const stored = new Map<string, string>();
     vi.mocked(readSecretFromStdin).mockResolvedValue(value + '\n');

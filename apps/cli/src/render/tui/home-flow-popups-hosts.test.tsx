@@ -435,7 +435,8 @@ describe.each(['standalone-chat', 'chat'] as const)('inline export in %s', (host
       try {
         await m.settle();
         await m.typeLine('/export');
-        await vi.waitFor(() => expect(m.text()).toContain('Write the file'));
+        // The first export also loads the report modules in a cold standalone host.
+        await vi.waitFor(() => expect(m.text()).toContain('Write the file'), { timeout: 5000 });
         await m.settle();
         const offset = m.raw().length;
         m.resize(80, 17);

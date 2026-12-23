@@ -167,12 +167,16 @@ function tailOf(row: DefinedRow, nowMs: number, wordsWidth: number): PopupRowTai
 }
 
 /** What the highlighted row says under the catalogue: its file, or why it cannot be run (what it cannot do first, so a cut takes the end). */
-function effectOf(row: DefinedRow): string {
+function effectOf(row: DefinedRow, nowMs: number): string {
   if (row.state === 'ready') return stored(row.path ?? '', POPUP_TEXT_COLUMNS);
   if (row.state === 'invalid')
     return `Cannot run or export: ${stored(row.note ?? 'its file could not be read', POPUP_TEXT_COLUMNS)}`;
-  if (row.state === 'not-in-catalog')
-    return 'Pinned, but not in the catalog any more. Open it to unpin it.';
+  if (row.state === 'not-in-catalog') {
+    const action = 'Pinned, but not in the catalog any more. Open it to unpin it.';
+    return row.lastRunStatus === undefined
+      ? action
+      : action + ' Last run: ' + runStanding(row.lastRunStatus, row.lastRunAt, nowMs);
+  }
   const where = row.projectRoot === undefined ? '' : ` (${stored(row.projectRoot, 30)})`;
   return `Pinned in another project${where}. Open it to unpin it.`;
 }
@@ -204,7 +208,7 @@ export function workflowsListContent(
         ? { detail: padTo(nodeCountWords(row.nodeCount), NODES_WIDTH) }
         : { detail: ' '.repeat(NODES_WIDTH) }),
       ...(tail === undefined ? {} : { tail }),
-      effect: effectOf(row),
+      effect: effectOf(row, nowMs),
     };
   });
   const more: PopupListRow[] =

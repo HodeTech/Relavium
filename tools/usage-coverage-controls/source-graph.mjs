@@ -1,4 +1,5 @@
 /** Physical byte capture and the shared Node/Vite source boundary for ADR-0104 controls. */
+import { byCodeUnit } from '../ci/code-unit.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -32,6 +33,7 @@ export const aliases = Object.freeze({
   '@relavium/shared/route-spend-basis': 'packages/shared/src/route-spend-basis.ts',
   '@relavium/shared/signed-catalog': 'packages/shared/src/signed-catalog.ts',
   '@relavium/shared/terminal-safe': 'packages/shared/src/terminal-safe.ts',
+  '@relavium/shared/test-vectors': 'packages/shared/src/test-vectors.ts',
   '@relavium/shared/url-credential-ranges': 'packages/shared/src/url-credential-ranges.ts',
   '@relavium/llm': 'packages/llm/src/index.ts',
   '@relavium/llm/adapters': 'packages/llm/src/adapters/index.ts',
@@ -219,8 +221,8 @@ export function captureDependencies(repository) {
     }
   }
   return {
-    packages: [...roots.values()].sort((a, b) => a.root.localeCompare(b.root)),
-    files: pins.sort((a, b) => a.path.localeCompare(b.path)),
+    packages: [...roots.values()].sort((a, b) => byCodeUnit(a.root, b.root)),
+    files: pins.toSorted((a, b) => byCodeUnit(a.path, b.path)),
   };
 }
 export function linkDependencies(repository, graph) {

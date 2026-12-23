@@ -560,6 +560,14 @@ describe('uniqueItems walks MODEL OUTPUT, so the walk is bounded', () => {
     );
   });
 
+  it('uses canonical equality for sparse arrays and refuses noncanonical values', () => {
+    const schema = uniqueArray();
+    expect(schema.safeParse([Array(1), [null]]).success).toBe(false);
+    for (const item of [Number.NaN, { key: undefined }, '\ud800']) {
+      expect(schema.safeParse([item, 1]).success).toBe(false);
+    }
+  });
+
   it('and survives a value that would overflow the stack outright', () => {
     // The belt behind the cap. Measured: an unbounded walk over depth 5000 (~10 KiB of `[[[[…]]]]`)
     // throws RangeError — inside a `safeParse`, that is a crash rather than a validation failure.

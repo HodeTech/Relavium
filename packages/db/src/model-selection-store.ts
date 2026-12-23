@@ -8,7 +8,7 @@ import {
 } from '@relavium/shared';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { Db, TxDb } from './client.js';
-import { migrationStamp } from './migration-stamp.js';
+import { migrations, migrationStamp } from './migration-stamp.js';
 import {
   agentSessions,
   sessionMessages,
@@ -68,7 +68,7 @@ function read(db: Db | TxDb, owner: Owner): Choice {
     const latest = migrationStamp(db);
     if (
       latest === 'invalid' ||
-      (typeof latest === 'number' && latest >= 1797073575481) ||
+      (typeof latest === 'number' && latest >= migrations['0052_model_selection_and_discovery']) ||
       db.get(sql`SELECT 1 FROM sqlite_schema WHERE name IN (
         'provider_discovery_order', 'model_diagnostics', 'provider_draft_origins',
         'project_chat_model_defaults_admission_insert'

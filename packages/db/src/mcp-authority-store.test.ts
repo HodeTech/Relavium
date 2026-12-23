@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { McpAuthorityDatabaseError, withMcpAuthorityDatabase } from './mcp-authority-store.js';
 
@@ -36,6 +36,10 @@ function fixture() {
       state = 'approved',
     ) {
       insert.run(kind, subject, revision, state, JSON.stringify(payload));
+    },
+    damagePayload(value: string) {
+      sqlite.pragma('ignore_check_constraints = ON');
+      sqlite.prepare('UPDATE mcp_decisions SET payload = ?').run(value);
     },
     setIdentity(value: string) {
       sqlite.prepare('UPDATE mcp_identity SET identity = ?').run(value);
@@ -158,6 +162,58 @@ it.each(['', 'x'.repeat(129), null])(
       expect(() => db.read((store) => store.guidedRegistrationNames())).toThrow(
         new McpAuthorityDatabaseError('unavailable'),
       );
+    } finally {
+      db.close();
+    }
+  },
+);
+
+it('refuses damaged decision text without exposing parser fragments', () => {
+  const db = fixture();
+  const schema = { safeParse: () => ({ success: false as const }) };
+  try {
+    db.add('attachment', id(1), guided);
+    db.add('destination', id(2), choice);
+    db.damagePayload('PRIVATE_OPERATOR_TEXT');
+    const unavailable = new McpAuthorityDatabaseError('unavailable');
+    expect(() =>
+      db.read((store) => store.read({ kind: 'attachment', subject: id(1), schema })),
+    ).toThrow(unavailable);
+    expect(() =>
+      db.read((store) => store.operatorRegistrationAttachments('lookup', schema)),
+    ).toThrow(unavailable);
+    expect(() => db.read((store) => store.guidedRegistrationNames())).toThrow(unavailable);
+    expect(() => db.read((store) => store.keyedSearchProjects(binding))).toThrow(unavailable);
+  } finally {
+    db.close();
+  }
+});
+
+it.each(['SQLITE_BUSY', 'SQLITE_LOCKED', 'SQLITE_IOERR'])(
+  'preserves a native projection failure (%s)',
+  (code) => {
+    const db = fixture();
+    const cause = new Database.SqliteError('projection unavailable', code);
+    try {
+      db.read((store) => {
+        const prepare = vi.spyOn(Database.prototype, 'prepare').mockImplementationOnce(() => {
+          throw cause;
+        });
+        try {
+          let failure: unknown;
+          try {
+            store.guidedRegistrationNames();
+          } catch (error) {
+            failure = error;
+          }
+          expect(failure).toBe(cause);
+          expect(prepare).toHaveBeenCalledWith(
+            expect.stringContaining('SELECT DISTINCT json_extract'),
+          );
+        } finally {
+          prepare.mockRestore();
+        }
+      });
     } finally {
       db.close();
     }

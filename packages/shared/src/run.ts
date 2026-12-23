@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { RelaviumError } from './relavium-error.js';
 
 import { nonEmptyString, nonNegativeInt } from './common.js';
+import { preservingUnknownRecord } from './owned-record.js';
 import { EXECUTION_MODES } from './constants.js';
 import { ErrorCodeSchema, type ManagedCommandProgress, type RunEvent } from './run-event.js';
 import { TriggerTypeSchema } from './workflow.js';
@@ -54,8 +55,8 @@ export const RunSchema = z
     // What triggered this run — the canonical trigger vocabulary (the runs table sets no
     // strict CHECK on trigger_type, so all five values are valid).
     triggerType: TriggerTypeSchema,
-    inputs: z.record(z.string(), z.unknown()),
-    outputs: z.record(z.string(), z.unknown()).optional(),
+    inputs: preservingUnknownRecord,
+    outputs: preservingUnknownRecord.optional(),
     error: z
       .object({
         code: ErrorCodeSchema, // closed ErrorCode taxonomy (sse-event-schema.md), matching run:failed
@@ -586,7 +587,12 @@ export function isEffectConflictError(value: unknown): value is EffectConflictEr
 export function nodeIdFromRunScope(scope: string): string | undefined {
   const parts = scope.split(':');
   if (parts.length !== 3 || parts[0] !== 'run') return undefined;
-  return decodeURIComponent(parts[2] ?? '');
+  try {
+    return decodeURIComponent(parts[2] ?? '');
+  } catch (cause) {
+    if (cause instanceof URIError) return undefined;
+    throw cause;
+  }
 }
 
 /**

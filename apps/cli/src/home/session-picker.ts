@@ -1,6 +1,7 @@
 import type { NameResult } from '../chat/rename.js';
 import {
   createChatNameStore,
+  SessionNameSearchLimitError,
   type Db,
   type SessionPageRow,
   type SessionStore,
@@ -306,7 +307,12 @@ export function createSessionPickerSource(deps: SessionPickerDeps): NativePicker
                   }),
               }),
         };
-      } catch {
+      } catch (cause) {
+        if (cause instanceof SessionNameSearchLimitError)
+          return {
+            options: [],
+            notice: 'Too many matching chat names. Try a more specific search.',
+          };
         return { unavailable: true };
       }
     };

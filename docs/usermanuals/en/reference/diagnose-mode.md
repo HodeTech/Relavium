@@ -73,3 +73,5 @@ If the CLI cannot reopen, inspect only a known private `log-….jsonl` file with
 **Keep logs** defaults to seven days. Choose 1, 3, 7 or 14 days. Before shortening this period, check the number of closed recordings eligible for cleanup. A new part starts at the 2 MiB limit. The folder holds up to 20 MiB of log data and 128 parts. Cleanup can remove older closed recordings sooner to make space. It runs while active and on the next start.
 
 In **Review logs**, open a closed recording and choose **Remove this recording**. Review and confirm removal. Separately select a report row to review and remove that copy. Reports survive log cleanup. Copies you made elsewhere require separate removal. Chat and workflow history stay intact.
+
+See the [Diagnose mode reference](../../../reference/cli/diagnose-mode.md) for recording limits, retention and export rules.

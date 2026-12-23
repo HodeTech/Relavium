@@ -1,5 +1,5 @@
 import type { DiagnosticSite } from '@relavium/shared';
-import { CliError } from './cli-error.js';
+import { CliError, type InfrastructureCode, isInfrastructureCode } from './cli-error.js';
 import {
   ExitObservations,
   assertTerminatingSignalNumber,
@@ -19,11 +19,7 @@ export interface RemainingBudget {
   readonly remainingMs: () => number | undefined;
 }
 
-export type OwnerFailureCode =
-  | 'internal'
-  | 'storage_unavailable'
-  | 'cli_internal'
-  | 'output_unavailable';
+export type OwnerFailureCode = 'internal' | 'storage_unavailable' | InfrastructureCode;
 
 /** Supplied by the creation owner after actual lifetime settlement, separately from cleanup attempts. */
 export interface OwnerRetirement {
@@ -104,7 +100,7 @@ export interface OwnerCloseResult {
 
 export type TerminationRequest =
   | { readonly kind: 'normal' }
-  | { readonly kind: 'infrastructure'; readonly code: 'cli_internal' | 'output_unavailable' }
+  | { readonly kind: 'infrastructure'; readonly code: InfrastructureCode }
   | { readonly kind: 'cooperative_cancel'; readonly outcome: 1 | 4; readonly deadline: number }
   | { readonly kind: 'signal'; readonly signalNumber: number; readonly deadline?: number };
 
@@ -534,7 +530,7 @@ export class InvocationRegistry {
     }
     this.#failures.add(`${entry.owner.kind}:${stage}:${code}`);
     this.observations.observeFailure(code);
-    if (code === 'cli_internal' || code === 'output_unavailable') {
+    if (isInfrastructureCode(code)) {
       // A callback's first infrastructure failure has the same absolute budget as an external fatal request.
       // Recoverable background rejection is deliberately a separate observation API.
       try {
@@ -747,10 +743,5 @@ function isNativeOwner(owner: InvocationOwner): owner is NativeOwner {
 }
 
 function isOwnerFailureCode(value: unknown): value is OwnerFailureCode {
-  return (
-    value === 'internal' ||
-    value === 'storage_unavailable' ||
-    value === 'cli_internal' ||
-    value === 'output_unavailable'
-  );
+  return value === 'internal' || value === 'storage_unavailable' || isInfrastructureCode(value);
 }

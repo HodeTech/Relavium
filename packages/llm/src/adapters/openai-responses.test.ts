@@ -1,3 +1,4 @@
+import { InteractionEpoch, ModelInteraction } from '../interaction.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ProviderDefinitionV1Schema,
@@ -123,6 +124,52 @@ async function collect(stream: AsyncIterable<StreamChunk>): Promise<StreamChunk[
 }
 
 describe('route-bound stateless Responses', () => {
+  it('cancels the caller promptly while retaining the stream until the reader closes', async () => {
+    const controller = new AbortController();
+    let release = () => {};
+    const cleanup = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reading = () => {};
+    const started = new Promise<void>((resolve) => {
+      reading = resolve;
+    });
+    const cancel = vi.fn(() => cleanup);
+    const body = new ReadableStream<Uint8Array>({ pull: reading, cancel }, { highWaterMark: 0 });
+    const provider = adapter(() =>
+      Promise.resolve(new Response(body, { headers: { 'content-type': 'text/event-stream' } })),
+    );
+    const retained: Promise<unknown>[] = [];
+    const chain = new FallbackChain([{ provider, model, maxAttempts: 2 }], {
+      keyFor: () => '',
+      sleep: () => Promise.resolve(),
+      newAbortController: () => new AbortController(),
+      setTimer: (ms, fire) => {
+        const timer = setTimeout(fire, ms);
+        return () => clearTimeout(timer);
+      },
+      retainWork: (factory) => {
+        const work = factory();
+        retained.push(work);
+        return work;
+      },
+    });
+    const chunks = collect(chain.stream({ ...request, signal: controller.signal }));
+    try {
+      await started;
+      controller.abort();
+      await expect(chunks).resolves.toMatchObject([
+        { type: 'error', error: { kind: 'cancelled' } },
+      ]);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(body.locked).toBe(true);
+    } finally {
+      release();
+      await Promise.allSettled(retained);
+    }
+    expect(body.locked).toBe(false);
+  });
+
   it.each(['abort', 'return'])(
     'closes a response arriving after %s before retiring work',
     async (action) => {
@@ -1546,5 +1593,132 @@ it.each([true, false])(
       },
     ]);
     expect(body.locked).toBe(false);
+  },
+);
+
+describe('Responses interaction layout', () => {
+  const thought = { type: 'reasoning' as const, text: 'summary' };
+  const call = {
+    type: 'tool_call' as const,
+    name: tool.name,
+    id: tool.call_id,
+    args: { word: 'çiçek' },
+  };
+  it('reassembles grouped stream chunks in the order of assistant items, once', async () => {
+    const response = {
+      ...completed,
+      output: [
+        { type: 'message', content: [{ type: 'output_text', text: '🍎' }] },
+        tool,
+        {
+          type: 'reasoning',
+          id: 'reason_1',
+          summary: [{ type: 'summary_text', text: thought.text }],
+        },
+        { type: 'message', content: [{ type: 'output_text', text: 'bitir' }] },
+      ],
+    };
+    const provider = adapter(() =>
+      Promise.resolve(
+        wireEvents([
+          responseStart,
+          toolStart,
+          {
+            type: 'response.function_call_arguments.done',
+            output_index: 1,
+            item_id: tool.id,
+            arguments: tool.arguments,
+          },
+          { type: 'response.output_item.done', output_index: 1, item: tool },
+          { type: 'response.completed', response },
+        ]),
+      ),
+    );
+    const interaction = new ModelInteraction();
+    const chain = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
+      keyFor: () => '',
+      sleep: () => Promise.resolve(),
+      interaction,
+    });
+    try {
+      const chunks = await collect(chain.stream({ ...request, tools: definitions }));
+      expect(chunks.at(-1)).toMatchObject({ type: 'stop', stopReason: 'tool_use' });
+      const text = chunks
+        .flatMap((chunk) => (chunk.type === 'text_delta' ? chunk.text : []))
+        .join('');
+      const parts = [{ type: 'text' as const, text }, thought, call];
+      expect(chain.orderedAssistantParts(parts)).toEqual([
+        { type: 'text', text: '🍎' },
+        call,
+        thought,
+        { type: 'text', text: 'bitir' },
+      ]);
+      expect(chain.orderedAssistantParts(parts)).toBe(parts);
+    } finally {
+      interaction.close();
+    }
+  });
+  it('rejects an unexpected role, a missing slot or a changed stream length', () => {
+    const epoch = new InteractionEpoch();
+    expect(() =>
+      epoch.recordLayout([{ type: 'tool_result', toolCallId: '1', result: 'ignored' }]),
+    ).toThrow('Unexpected assistant');
+    epoch.recordLayout([call, thought]);
+    expect(() => epoch.consumeLayout([call])).toThrow('incomplete');
+    epoch.recordLayout([{ type: 'text', text: 'short' }]);
+    expect(() => epoch.consumeLayout([{ type: 'text', text: 'longer' }])).toThrow('disagrees');
+    epoch.recordLayout([thought]);
+    expect(() => epoch.consumeLayout([thought, call])).toThrow('disagrees');
+  });
+});
+
+it('does not expose a reflected credential split between response deltas', async () => {
+  const planted = 'synthetic-credential-canary';
+  const provider = adapter((_url, _init, work) => {
+    work?.protectResponseCredential?.(planted);
+    return Promise.resolve(
+      wireEvents([
+        responseStart,
+        { type: 'response.output_text.delta', delta: planted.slice(0, 10) },
+        { type: 'response.output_text.delta', delta: planted.slice(10) },
+        {
+          type: 'response.completed',
+          response: {
+            ...completed,
+            output: [{ type: 'message', content: [{ type: 'output_text', text: planted }] }],
+          },
+        },
+      ]),
+    );
+  });
+  const chunks = await collect(provider.stream(request, ''));
+  expect(chunks.at(-1)).toMatchObject({ type: 'error', error: { retryable: false } });
+  expect(JSON.stringify(chunks)).not.toContain(planted);
+  expect(chunks.filter((chunk) => chunk.type === 'text_delta')).toEqual([]);
+});
+
+it.each([false, true])(
+  'preserves a classified response despite a throwing signal detach (refused=%s)',
+  async (refused) => {
+    const signal = {
+      aborted: false,
+      addEventListener: () => {},
+      removeEventListener: () => {
+        throw new Error('host fault');
+      },
+    };
+    const provider = adapter(() => Promise.resolve(Response.json(refused ? {} : completed)));
+    const operation = provider.generate({ ...request, signal }, '');
+    if (refused)
+      await expect(operation).rejects.toMatchObject({ llmError: { code: 'protocol_invalid' } });
+    else
+      await expect(operation).rejects.toMatchObject({
+        llmError: {
+          kind: 'unknown',
+          retryable: false,
+          message: 'The provider attempt cleanup could not be completed.',
+          usage: { kind: 'complete', usage: { outputTokens: 4 } },
+        },
+      });
   },
 );

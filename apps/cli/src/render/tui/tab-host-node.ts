@@ -74,6 +74,7 @@ export const NODE_RETRIED_OK =
 /** The node page has no `p`: its footer says that nothing here changes a run. The run detail's hint is the one that says `p` marks one. */
 export const NODE_CHANGES_NO_RUN = 'No run is changed here.';
 export const NODE_NOT_A_NODE = `${keyToken('Enter')} opens a node: move to one of the node rows.`;
+export const NODE_STEPS_PARTIAL = 'Step limit reached. Newer attempts may be missing.';
 export const NODE_LOG_PARTIAL =
   'Only the first events of the run were read: the figures here may be partial.';
 
@@ -380,6 +381,7 @@ function readyLines(read: NodeDetailRead): readonly NodeLine[] {
       kind: 'text',
       left: `${positionText(read.position)}  ${plainFormInForce() ? '|' : '·'}  type ${typeText(read)}`,
     },
+    ...(!read.stepsComplete ? [{ kind: 'notice' as const, left: NODE_STEPS_PARTIAL }] : []),
     ...authoredLine,
     ...ranOn,
     ...usageDetailLines(model.tokens.text, model.cost.text, model.durationText),
@@ -432,6 +434,12 @@ function unavailableLines(row: NodeRow): readonly NodeLine[] {
 function linesOf(row: NodeRow, load: NodeDetailLoad): readonly NodeLine[] {
   if (load.kind === 'ready') return readyLines(load.detail);
   if (load.kind === 'no-attempts') return noAttemptLines(row, load);
+  if (load.kind === 'steps-incomplete')
+    return [
+      { kind: 'heading', left: row.label },
+      { kind: 'notice', left: NODE_STEPS_PARTIAL },
+      { kind: 'text', left: 'No attempt for this node appears in the steps read.' },
+    ];
   return unavailableLines(row);
 }
 
@@ -449,9 +457,15 @@ export function withNodeMessage(state: NodeTabState, message: string): NodeTabSt
 
 const clamp = (value: number, last: number): number => Math.max(0, Math.min(value, last));
 
+function stepsIncomplete(load: NodeDetailLoad): boolean {
+  return load.kind === 'steps-incomplete' || (load.kind === 'ready' && !load.detail.stepsComplete);
+}
+
 /** `n`: show the first failed attempt of a node whose last attempt failed; say why when there is none. */
 function foldFirstFailed(state: NodeTabState, context: NodeContext): NodeStep {
   const { load } = state;
+  if (stepsIncomplete(load))
+    return { kind: 'state', state: withNodeMessage(state, NODE_STEPS_PARTIAL) };
   if (load.kind !== 'ready')
     return { kind: 'state', state: withNodeMessage(state, NODE_NO_ATTEMPT) };
   const { model } = load.detail;
@@ -482,6 +496,8 @@ function foldFirstFailed(state: NodeTabState, context: NodeContext): NodeStep {
     return { kind: 'state', state: withNodeMessage(state, NODE_FAULT) };
   }
   // An attempt that cannot be read leaves the page as it was: nothing is shown in its place.
+  if (stepsIncomplete(next))
+    return { kind: 'state', state: withNodeMessage(state, NODE_STEPS_PARTIAL) };
   if (next.kind !== 'ready') return { kind: 'state', state: withNodeMessage(state, NODE_FAULT) };
   return {
     kind: 'state',
@@ -553,7 +569,7 @@ export function nodeBody(state: NodeTabState, width: number, room: number): read
 
 /** The legend's items on the node page: the tab host's tab item and the page's own keys. The way back ({@link NODE_KEYS.back}) is its key that leaves. */
 export function nodeLegendItems(state: NodeTabState, tabItem: LegendItem): readonly LegendItem[] {
-  return state.load.kind === 'ready'
+  return state.load.kind === 'ready' && state.load.detail.stepsComplete
     ? [tabItem, NODE_KEYS.scroll, NODE_KEYS.firstFailed]
     : [tabItem, NODE_KEYS.scroll];
 }

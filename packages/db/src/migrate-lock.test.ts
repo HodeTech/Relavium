@@ -105,31 +105,47 @@ describe('withMigrationLock (ADR-0073)', () => {
     expect(withMigrationLock(dbPath, () => 'ok')).toBe('ok');
   });
 
-  it('EXCLUDES a concurrent holder — the body never runs while another connection holds the lock', () => {
-    // A live holder, exactly as a second process would be: a real EXCLUSIVE transaction on the lock file.
+  it('sets the ten-second busy timeout before entering a migration by default', () => {
+    const lock = new Database(lockPath);
+    withMigrationLock(
+      dbPath,
+      () => {
+        expect(lock.pragma('busy_timeout', { simple: true })).toBe(10_000);
+        expect(lock.inTransaction).toBe(true);
+      },
+      { openLock: () => lock },
+    );
+    expect(lock.open).toBe(false);
+  });
+
+  it.each([0, 50])('does not migrate unlocked when a live holder outlasts %i ms', (timeoutMs) => {
     const holder = new Database(lockPath);
+    let attempts = 0;
+    const run = () => ++attempts;
     try {
       holder.exec('BEGIN EXCLUSIVE');
-      let attempts = 0;
-      // Reaching `runReconciling` — TWO attempts, not one — is the observable proof that acquisition was
-      // refused. Under the old rename-based takeover this same shape let both parties into the body.
-      const result = withMigrationLock(
-        dbPath,
-        () => {
-          attempts += 1;
-          if (attempts === 1) throw new Error('table `runs` already exists');
-          return 'reconciled';
-        },
-        // timeoutMs 0 surfaces SQLITE_BUSY at once — what a waiter past the real 10 s timeout sees,
-        // without making the suite wait 10 s for it.
-        { timeoutMs: 0 },
-      );
-      expect(result).toBe('reconciled');
-      expect(attempts).toBe(2);
+      // Same SQLITE_BUSY as a migration outlasting the normal 10s deadline.
+      try {
+        withMigrationLock(dbPath, run, { timeoutMs });
+        expect.unreachable('Contended migration should have been refused.');
+      } catch (cause) {
+        expect(cause).toMatchObject({ code: 'SQLITE_BUSY' });
+        expect(isOwnedStorageFailure(cause)).toBe(true);
+      }
+      expect(attempts).toBe(0);
     } finally {
-      holder.exec('COMMIT');
       holder.close();
     }
+    expect(withMigrationLock(dbPath, run, { timeoutMs: 0 })).toBe(1);
+  });
+
+  it('refuses extended contention at open without granting a test seam native origin', () => {
+    const cause = new Database.SqliteError('busy', 'SQLITE_BUSY_RECOVERY');
+    const fail = () => {
+      throw cause;
+    };
+    expect(() => withMigrationLock(dbPath, () => 'unlocked', { openLock: fail })).toThrow(cause);
+    expect(isOwnedStorageFailure(cause)).toBe(false);
   });
 
   it('is a NO-OP for an in-memory database — a `:memory:.migrate.lock` would be nonsense', () => {

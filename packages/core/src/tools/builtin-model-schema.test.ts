@@ -45,7 +45,7 @@ const SHAPES: readonly Shape[] = [
     properties: ['op', 'rev', 'paths', 'staged', 'stat', 'maxCount'],
     required: ['op'],
   },
-  { id: 'git_commit', properties: ['message', 'files'], required: ['message'] },
+  { id: 'git_commit', properties: ['message', 'files'], required: ['message', 'files'] },
   { id: 'http_request', properties: ['method', 'url', 'headers', 'body'], required: ['url'] },
   {
     id: 'web_search',

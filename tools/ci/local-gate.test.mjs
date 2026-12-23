@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -103,24 +104,29 @@ test('the CI environment is set on the workspace tests and on coverage, and on n
     const withEnvironment = all
       .filter((step) => Object.keys(step.env).length > 0)
       .map((step) => step.name);
-    assert.deepEqual(new Set(withEnvironment), new Set(['workspace-tests-ci-env', 'coverage']));
+    assert.deepEqual(
+      new Set(withEnvironment),
+      new Set(['workspace-tests-ci-env', 'coverage', 'coverage-web']),
+    );
     for (const step of all) {
       assert.deepEqual(step.env, withEnvironment.includes(step.name) ? CI_ENV : {}, step.name);
     }
   }
 });
 
-test('coverage runs alone after the lanes in safe, and as a lane in fast', () => {
+test('both coverage checks run serially in safe mode and in parallel in fast mode', () => {
   const safe = planGate(ciScript, { profile: 'safe' });
   assert.deepEqual(
     safe.after.map((step) => step.name),
-    ['coverage'],
+    ['coverage', 'coverage-web'],
   );
   assert.ok(!safe.lanes.some((step) => step.name === 'coverage'));
   const fast = planGate(ciScript, { profile: 'fast' });
   assert.deepEqual(fast.after, []);
   assert.ok(fast.lanes.some((step) => step.name === 'coverage'));
-  assert.equal(fast.lanes.length, safe.lanes.length + 1);
+  assert.equal(fast.lanes.length, safe.lanes.length + 2);
+  for (const steps of [safe.after, fast.lanes])
+    assert.deepEqual(steps.find((step) => step.name === 'coverage-web').args, ['coverage:web']);
 });
 
 test('a step the runner cannot classify, or an unknown profile, fails closed', () => {
@@ -416,14 +422,18 @@ test(
   async () => {
     const directory = mkdtempSync(join(tmpdir(), 'relavium-gate-test-'));
     const marker = join(directory, 'grandchild.pid');
+    let ownedPid;
     try {
       const entry = join(directory, 'pnpm.cjs');
       // The step starts a grandchild that outlives it unless the whole group is signalled, and records its pid.
       writeFileSync(
         entry,
-        `const { spawn } = require('node:child_process'); const { writeFileSync } = require('node:fs');
+        `const { spawn } = require('node:child_process'); const { writeFileSync,renameSync } = require('node:fs');
        const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
-       writeFileSync(${JSON.stringify(marker)}, String(child.pid)); setInterval(() => {}, 1000);`,
+       const marker = ${JSON.stringify(marker)};
+       writeFileSync(marker + '.pending', String(child.pid));
+       renameSync(marker + '.pending', marker);
+       setInterval(() => {}, 1000);`,
       );
       const pending = spawnStep({ name: 'tree', args: [], env: {} }, join(directory, 'tree.log'), {
         entry,
@@ -439,6 +449,8 @@ test(
         }
       }
       const grandchild = Number(readFileSync(marker, 'utf8'));
+      assert.ok(Number.isSafeInteger(grandchild) && grandchild > 1);
+      ownedPid = grandchild;
       assert.doesNotThrow(() => process.kill(grandchild, 0));
       terminateAll('SIGTERM');
       const result = await pending;
@@ -452,11 +464,12 @@ test(
           alive = false;
         }
       }
+      if (!alive) ownedPid = undefined;
       assert.equal(alive, false, 'the grandchild survived the stop');
     } finally {
       // Never leave the grandchild behind, whatever failed above.
       try {
-        process.kill(Number(readFileSync(marker, 'utf8')), 'SIGKILL');
+        if (ownedPid !== undefined) process.kill(ownedPid, 'SIGKILL');
       } catch {
         // Gone, or never started.
       }
@@ -483,8 +496,8 @@ test('git is taken from the PATH, never from inside the repository, a relative e
     const outside = join(base, 'outside');
     const later = join(base, 'later');
     const inRepository = fakeGit(join(repository, 'node_modules', '.bin'));
-    const outsideGit = fakeGit(outside);
-    const laterGit = fakeGit(later);
+    const outsideGit = realpathSync(fakeGit(outside));
+    const laterGit = realpathSync(fakeGit(later));
     const path = (...entries) => ({ PATH: entries.join(delimiter) });
     // pnpm puts the repository's `.bin` first: the git beside it is skipped, the first one outside is taken.
     assert.equal(
@@ -519,6 +532,11 @@ test('git is taken from the PATH, never from inside the repository, a relative e
     assert.throws(() => resolveGit({}, repository), /not found on the PATH outside/u);
     assert.ok(inRepository);
     if (process.platform !== 'win32') {
+      // A checkout entry stays excluded even if its final link points out.
+      const local = join(repository, 'linked');
+      mkdirSync(local);
+      symlinkSync(outsideGit, join(local, gitName));
+      assert.equal(resolveGit(path(local, later), repository), laterGit);
       // A directory outside the repository whose `git` is a link into it is the repository's binary.
       const linked = join(base, 'linked');
       mkdirSync(linked);
@@ -588,10 +606,9 @@ function runCommand(ciScript, args) {
   try {
     const root = join(base, 'repo');
     mkdirSync(join(root, 'tools', 'ci'), { recursive: true });
-    copyFileSync(
-      new URL('./local-gate.mjs', import.meta.url),
-      join(root, 'tools', 'ci', 'local-gate.mjs'),
-    );
+    for (const name of ['local-gate.mjs', 'tool-entry.mjs']) {
+      copyFileSync(new URL('./' + name, import.meta.url), join(root, 'tools', 'ci', name));
+    }
     writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { ci: ciScript } }));
     const git = (...gitArgs) =>
       spawnSync(
@@ -692,4 +709,27 @@ test('the load is logged while the lanes run, so a machine stall can be told fro
     lines.some((line) => /^· load \d+\.\d$/u.test(line)),
     lines.join(' | '),
   );
+});
+
+test('a gate reached through a linked checkout still runs its checks', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'relavium-link-gate-'));
+  try {
+    const link = join(temp, 'linked repo');
+    symlinkSync(import.meta.dirname, link, process.platform === 'win32' ? 'junction' : 'dir');
+    for (const flags of [[], ['--preserve-symlinks-main']]) {
+      const result = spawnSync(
+        process.execPath,
+        [...flags, join(link, 'require-w8-acceptance.mjs')],
+        {
+          encoding: 'utf8',
+          timeout: 10_000,
+          env: { ...process.env, RELAVIUM_W8_JOB_RESULTS: 'null' },
+        },
+      );
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /W8_ACCEPTANCE_RESULTS_MISSING/u);
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });

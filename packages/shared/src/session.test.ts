@@ -209,3 +209,18 @@ describe('SessionStatusSchema', () => {
     expect(SessionStatusSchema.options).toEqual(['active', 'idle', 'exported', 'ended']);
   });
 });
+
+it('refuses unexpected fields on the durable session record', () => {
+  expect(AgentSessionSchema.safeParse(baseSession({ toolResult: 'unexpected' })).success).toBe(
+    false,
+  );
+});
+
+it('preserves own session variable names without admitting non-string values', () => {
+  const variables = { ['__proto__']: 'value' };
+  const result = SessionContextSchema.parse({ ...CTX, variables });
+  expect(result.variables?.['__proto__']).toBe('value');
+  expect(SessionContextSchema.safeParse({ ...CTX, variables: { ['__proto__']: 1 } }).success).toBe(
+    false,
+  );
+});

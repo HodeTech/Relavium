@@ -24,7 +24,7 @@ export interface ReviewerFacts {
   /** The chat's calls have used up `cap`: it is asked no more in this chat. */
   readonly capReached: boolean;
   readonly large: boolean;
-  /** The model is on the checked list for this prompt and these request parameters (`reviewer-checked.ts`). */
+  /** The model is on the checked list for this prompt and these request parameters (`packages/shared/src/reviewer-checked.ts`). */
   readonly checked: boolean;
   readonly localCheckOnly?: boolean;
   readonly tally: ReviewerTally;

@@ -5,7 +5,7 @@
 Unit 7 delivers type-ahead in both interactive chat hosts, invocation-only model selection and one-shot print mode. It is **one review increment** after [Unit 8](unit-8-os-confinement.md), before [Unit 9](unit-9-reviewer.md), and depends on [Unit 3](unit-3-instruction-files.md) for headless instruction loading. It follows D71, D85, D87 and D95 in the [MVP-5 plan](../mvp-5.md).
 
 - [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) decides the queue. [Chat session](../../../reference/cli/chat-session.md) owns its keys, display and behavior. [Surface language](../../../reference/cli/surface-language.md) owns the visual grammar.
-- [Commands](../../../reference/cli/commands.md#relavium-chat) owns option grammar, messages, output and exit codes under [ADR-0110](../../../decisions/0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md).
+- [Commands](../../../reference/cli/commands.md#relavium-chat-model-provider-one-shot) owns option grammar, messages, output and exit codes under [ADR-0110](../../../decisions/0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md).
 - D64 rigor applies. Run two fresh cumulative reviews and a separate security sitting, with confirmed fixes committed before close-out.
 
 [ADR-0170](../../../decisions/0170-waiting-messages-form-one-follow-up-turn.md) sends waiting messages as one follow-up turn and retains focused removal. The [current session contract](../../../reference/cli/chat-session.md#7-type-ahead-queue-messages-while-a-turn-runs) owns the behavior after that follow-up.

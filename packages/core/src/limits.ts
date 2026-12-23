@@ -393,9 +393,7 @@ function buildOutTargets(
       addTarget(producer, node.id);
   }
   for (const edge of edges) {
-    // The authored `from` may carry a `nodeId:handle` suffix; the DEGREE belongs to the node, so strip it.
-    const producer = edge.from.split(':')[0] ?? edge.from;
-    addTarget(producer, edge.to);
+    addTarget(edge.from, edge.to);
   }
   return outTargets;
 }
@@ -415,7 +413,14 @@ export function collectWorkflowCeilingIssues(
     );
   }
 
-  const totalEdges = edges.length + countMaterialisedEdges(spec, agentsById, nodeIds);
+  // A handle only validates its branch (validateStructuralEdge). The branch already counts
+  // towards graph size and never adds concurrent width. Bound the authored list independently
+  // so duplicate or malformed handles cannot evade the input ceiling.
+  const structural = edges.filter((edge) => !edge.from.includes(':'));
+  const totalEdges = Math.max(
+    edges.length,
+    structural.length + countMaterialisedEdges(spec, agentsById, nodeIds),
+  );
   if (totalEdges > ADMISSION_CEILINGS.edges) {
     issues.push(
       ceilingIssue('workflow.edges', totalEdges, ADMISSION_CEILINGS.edges, 'the edge count'),
@@ -424,7 +429,7 @@ export function collectWorkflowCeilingIssues(
 
   // Sorted so a file with several over-wide nodes reports them in a stable order — an unstable order makes a
   // snapshot test flaky for a reason that has nothing to do with the defect it guards.
-  const outTargets = [...buildOutTargets(spec, edges, agentsById, nodeIds)].sort(([a], [b]) =>
+  const outTargets = [...buildOutTargets(spec, structural, agentsById, nodeIds)].sort(([a], [b]) =>
     byId(a, b),
   );
   for (const [nodeId, targets] of outTargets) {

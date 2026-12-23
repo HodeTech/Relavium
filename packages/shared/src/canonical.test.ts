@@ -133,3 +133,16 @@ describe('lone surrogates', () => {
     expect(() => canonicalJson('a\ud83d')).toThrow(NonCanonicalValueError);
   });
 });
+
+it.each([-1, 0.5, Number.NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
+  'refuses invalid depth and maximum %s',
+  (invalid) => {
+    expect(() => canonicalJson({}, invalid)).toThrow(NonCanonicalValueError);
+    expect(() => canonicalJson({}, 0, invalid)).toThrow(NonCanonicalValueError);
+  },
+);
+it('allows a stricter caller ceiling and reports the effective depth', () => {
+  expect(canonicalJson({ item: 1 }, 0, 1)).toBe('{"item":1}');
+  expect(() => canonicalJson({ item: 1 }, 0, 0)).toThrow(/limit of 0/);
+  expect(() => canonicalJson({}, 65, 100)).toThrow(/limit of 64/);
+});

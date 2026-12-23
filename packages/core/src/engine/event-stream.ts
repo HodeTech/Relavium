@@ -18,6 +18,15 @@ import { RunLoopInvariantError } from './invariant-error.js';
 /** Default per-consumer high-water mark — beyond this, the producer is asked to await a drain. */
 export const DEFAULT_STREAM_CAPACITY = 256;
 
+export function checkedStreamCapacity(capacity: number = DEFAULT_STREAM_CAPACITY): number {
+  if (!Number.isSafeInteger(capacity) || capacity <= 0)
+    throw new RunLoopInvariantError(
+      'invalid_stream_capacity',
+      'The event buffer capacity must be a positive safe integer',
+    );
+  return capacity;
+}
+
 /** How the handle's primary event stream is consumed, fixed at construction (ADR-0087 §1). */
 export type EventConsumption = 'iterated' | 'subscribe-only';
 
@@ -51,7 +60,7 @@ export class BoundedEventStream<E> implements AsyncIterableIterator<E> {
     onClose?: () => void,
     eventConsumption: EventConsumption = 'iterated',
   ) {
-    this.#capacity = capacity;
+    this.#capacity = checkedStreamCapacity(capacity);
     this.#onClose = onClose;
     this.#eventConsumption = eventConsumption;
   }

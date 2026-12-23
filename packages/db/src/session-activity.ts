@@ -49,6 +49,8 @@ export function recordSessionActivity(
   record: Omit<SessionActivityRecord, 'id'>,
   limit = SESSION_ACTIVITY_LIMIT,
 ): void {
+  if (!Number.isSafeInteger(limit) || limit < 1)
+    throw new RangeError('Activity retention must be a positive integer.');
   if (Buffer.byteLength(record.payloadJson) > MAX_ACTIVITY_BYTES)
     throw new RangeError('Activity summary exceeds its storage limit.');
   const write = () =>
@@ -82,7 +84,7 @@ export function recordSessionActivity(
           .from(sessionActivity)
           .where(eq(sessionActivity.sessionId, record.sessionId))
           .orderBy(desc(sessionActivity.createdAt), desc(sessionActivity.id))
-          .limit(Math.max(1, Math.min(SESSION_ACTIVITY_LIMIT, limit)));
+          .limit(Math.min(SESSION_ACTIVITY_LIMIT, limit));
         tx.delete(sessionActivity)
           .where(
             and(

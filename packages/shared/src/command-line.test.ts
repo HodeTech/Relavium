@@ -169,3 +169,10 @@ describe('isUsableCommandLine', () => {
     expect(isUsableCommandLine("echo ''")).toBe(true);
   });
 });
+
+it('distinguishes an absent program from explicitly quoted whitespace', () => {
+  expect(isUsableCommandLine('   ')).toBe(false);
+  expect(isUsableCommandLine("'  ' x")).toBe(true);
+  expect(tokenizeCommandLine("'  ' x").tokens).toEqual(['  ', 'x']);
+  expect(isUsableCommandLine("program '  '")).toBe(true);
+});

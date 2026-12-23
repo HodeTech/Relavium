@@ -1,4 +1,4 @@
-import { paddedOpus } from '../../../../packages/shared/src/media-opus-vectors.js';
+import { paddedOpus } from '@relavium/shared/test-vectors';
 
 /** Offline format vectors: ADTS AAC-LC 44.1kHz stereo silent raw-data block; RFC 7845
  * stereo mapping-family 0 Ogg Opus pages with RFC 6716 silence packet and independent Ogg CRCs.

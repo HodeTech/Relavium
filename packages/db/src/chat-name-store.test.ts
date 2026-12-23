@@ -133,6 +133,30 @@ describe('ADR-0243 · independent names and first publication', () => {
       expect(store.loadSession('second')?.id).toBe('second');
     },
   );
+  it('preserves failed admission when restoring the writer timeout also fails', () => {
+    const { write, target } = setup(client);
+    const failure = new Error('admission refused');
+    const cleanup = new Error('timeout unavailable');
+    const pragma = client.sqlite.pragma.bind(client.sqlite);
+    pragma('busy_timeout = 321');
+    vi.spyOn(client.db, 'transaction').mockImplementation(() => {
+      throw failure;
+    });
+    vi.spyOn(client.sqlite, 'pragma').mockImplementation((setting, options) => {
+      if (setting === 'busy_timeout = 321') throw cleanup;
+      return pragma(setting, options);
+    });
+    try {
+      write('Saved', 0);
+      expect.unreachable('Expected both database failures.');
+    } catch (cause) {
+      if (!(cause instanceof AggregateError)) throw cause;
+      expect(cause.cause).toBe(failure);
+      expect(cause.errors).toEqual([failure, cleanup]);
+    }
+    expect(target.verify).not.toHaveBeenCalled();
+  });
+
   it('refuses a contended rename without waiting and retains the original writer timeout', () => {
     const root = mkdtempSync(join(tmpdir(), 'relavium-rename-'));
     const path = join(root, 'history.db');

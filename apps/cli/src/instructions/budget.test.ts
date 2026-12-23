@@ -35,6 +35,37 @@ function file(
 const CONFIG = { maxTokens: 8_000, maxFileTokens: 4_000 };
 
 describe('instruction budget and stable request framing', () => {
+  it('reserves no grant for a missing parent, admitting the next file instead', () => {
+    const parent = file('AGENTS.md', 'project', 1, 240);
+    const orphan = { ...file('child.md', 'project', 2, 220), includedFrom: 'missing.md' };
+    const selected = budgetInstructions([orphan, parent], { maxTokens: 240, maxFileTokens: 240 });
+    expect(selected.parts.map((part) => part.source)).toEqual([parent]);
+    expect(selected.tokens).toBe(240);
+    expect(selected.omitted).toEqual([orphan]);
+    expect(selected.parentSkipped).toEqual([orphan]);
+    expect(selected.footer).toContain('parent');
+    expect(selected.footer).not.toContain('budget');
+  });
+
+  it('waits for the actual parent in the same project and separates budget and dependency omissions', () => {
+    const parent = file('AGENTS.md', 'project', 1, 240);
+    const child = { ...file('child.md', 'project', 1, 220), includedFrom: parent.path };
+    const nested = { ...file('nested.md', 'project', 1, 10), includedFrom: child.path };
+    const other = { ...child, rootKey: 'other', path: 'other.md', modelLabel: 'other.md' };
+    const selected = budgetInstructions([nested, other, child, parent], {
+      maxTokens: 250,
+      maxFileTokens: 250,
+    });
+    expect(selected.parts.map((part) => part.source)).toEqual([parent]);
+    expect(selected.omitted).toHaveLength(3);
+    expect(new Set(selected.parentSkipped)).toEqual(new Set([nested, other]));
+    expect(selected.footer).toContain('budget was reached: child.md]');
+    expect(selected.footer).toContain('parent');
+    const all = budgetInstructions([nested, child, parent], CONFIG);
+    expect(all.parts.map((part) => part.source)).toEqual([parent, child, nested]);
+    expect(all.footer).toBeUndefined();
+  });
+
   it('reproduces both sizing examples and emits an explicit cut and omission', () => {
     const global = file('~/.relavium/AGENTS.md', 'global', -1, 600);
     const root = file('AGENTS.md', 'project', 0, 5_200);

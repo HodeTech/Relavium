@@ -19,6 +19,7 @@ import {
 import { CliError, isCliError } from '../process/errors.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
+import { isInteractiveTerminal } from '../process/output-mode.js';
 import type { GlobalOptions } from '../process/options.js';
 import type { InvocationWorkOwner } from '../process/invocation-work-owner.js';
 import {
@@ -49,6 +50,7 @@ export type ProviderAction = 'list' | 'add' | 'set-key' | 'remove-key' | 'test';
 
 export interface ProviderCommandArgs {
   readonly action: ProviderAction;
+  readonly force?: boolean;
   readonly name?: string;
   readonly baseUrl?: string;
   readonly model?: string;
@@ -65,6 +67,9 @@ export interface ProviderCommandDeps {
   readonly workOwner?: Pick<InvocationWorkOwner, 'signal' | 'work' | 'assertAdmitting'>;
   /** Recheck original invocation admission after asynchronous secret reading, before credential/DB writes. */
   readonly assertAdmitting?: () => void;
+  readonly confirmKeyRemoval?: (
+    id: BuiltInProviderId,
+  ) => Promise<'confirmed' | 'cancelled' | 'confirmation_required'>;
   readonly io: CliIo;
   readonly store: ProviderStore;
   readonly keychain: KeychainStore;
@@ -343,6 +348,11 @@ async function providerAdd(args: ProviderCommandArgs, deps: ProviderCommandDeps)
   const id = parseProviderId(requireName(args));
   await withNativeMutation(deps, id, () => {
     const meta = KNOWN_PROVIDERS[id];
+    const existing = deps.store.get(id);
+    const repair =
+      providerKind(id) !== 'openai-compatible' &&
+      existing !== undefined &&
+      existing.baseUrl !== meta.baseUrl;
     let baseUrl: string;
     if (args.baseUrl !== undefined) {
       // A custom `--base-url` is **OpenAI-compatible only** this round (2.5.G S9, ADR-0065 §3) — refuse it on the
@@ -355,9 +365,9 @@ async function providerAdd(args: ProviderCommandArgs, deps: ProviderCommandDeps)
       }
       baseUrl = requireHttpsUrl(args.baseUrl);
     } else {
-      // PRESERVE a previously-set custom base_url — a re-run of `relavium provider add <id>` with no `--base-url` must
-      // not silently reset it to the SDK default (2.5.G S9 review). A genuinely new row gets the provider's default.
-      baseUrl = deps.store.get(id)?.baseUrl ?? meta.baseUrl;
+      // This explicit registration is the repair path for unsupported stored overrides.
+      // Supported OpenAI-compatible overrides survive re-registration.
+      baseUrl = repair ? meta.baseUrl : (existing?.baseUrl ?? meta.baseUrl);
     }
     // The pricing REFERENCE url (2.5.G S10, ADR-0065 §1) — the user-supplied `--pricing-url` (validated), else PRESERVE
     // an existing custom pointer (a re-run without the flag must not reset it), else the provider's default pricing page.
@@ -365,7 +375,7 @@ async function providerAdd(args: ProviderCommandArgs, deps: ProviderCommandDeps)
     if (args.pricingUrl !== undefined) {
       pricingUrl = requireHttpsPricingUrl(args.pricingUrl);
     } else {
-      pricingUrl = deps.store.get(id)?.pricingReferenceUrl ?? meta.pricingUrl;
+      pricingUrl = existing?.pricingReferenceUrl ?? meta.pricingUrl;
     }
     // Store the protocol `kind` for every provider (ADR-0065 §5 — populated for uniformity; the resolver derives it
     // from the closed id today, load-bearing only for a future custom provider).
@@ -376,6 +386,10 @@ async function providerAdd(args: ProviderCommandArgs, deps: ProviderCommandDeps)
       kind: providerKind(id),
       pricingReferenceUrl: pricingUrl,
     });
+    if (repair)
+      deps.io.writeOut(
+        `Restored the official ${meta.displayName} endpoint. This provider does not support custom URLs.\n`,
+      );
     // Strip the echoed URLs at the render boundary (defense-in-depth): `record.baseUrl` is add-time control/bidi
     // rejected + stored verbatim, `pricingReferenceUrl` is href-normalized — but a directly-tampered at-rest row
     // (ADR-0050) could still carry a spoof byte, so neutralize both before the TTY.
@@ -473,19 +487,58 @@ async function withNativeMutation(
   }
 }
 
+function confirmationRequired(): never {
+  throw new CliError(
+    'invalid_invocation',
+    'To remove a stored provider key, use an interactive terminal or pass --force.',
+  );
+}
+
+/** Guard both the dispatcher before opening storage and direct calls to the command core. */
+export function requireProviderKeyPrompt({
+  io,
+  global,
+}: Pick<ProviderCommandDeps, 'io' | 'global'>): void {
+  if (
+    !isInteractiveTerminal({
+      stdinIsTty: io.stdinIsTty,
+      stdoutIsTty: io.stdoutIsTty,
+      env: io.env,
+      json: global.json,
+    })
+  )
+    confirmationRequired();
+}
+
 async function providerRemoveKey(
   args: ProviderCommandArgs,
   deps: ProviderCommandDeps,
 ): Promise<void> {
   const id = parseProviderId(requireName(args));
+  const forced = args.force === true;
+  const prompt = deps.confirmKeyRemoval;
+  if (!forced) {
+    requireProviderKeyPrompt(deps);
+    if (!prompt) confirmationRequired();
+  }
   const result = await removeNativeProviderKey(
     deps.keychain,
     id,
-    () => Promise.resolve(true),
+    async () => {
+      if (forced) return true;
+      const answer = await prompt?.(id);
+      if (answer === 'cancelled') return false;
+      if (answer !== 'confirmed') confirmationRequired();
+      return true;
+    },
     () => deps.assertAdmitting?.(),
     () => deps.store.clearKeychainRef(id),
     () => deps.store.beginNativeKeyChange(id),
   );
+  if (result === 'cancelled') {
+    deps.io.writeOut('Key removal cancelled.\n');
+    return;
+  }
   if (result === 'busy')
     throw new CliError(
       'invalid_invocation',

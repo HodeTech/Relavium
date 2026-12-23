@@ -16,6 +16,7 @@ import {
   createHistoryArchiveStore,
   createSessionStore,
   HistoryArchiveError,
+  SessionNameSearchLimitError,
   runMigrations,
   type ChatHistoryReview,
 } from '@relavium/db';
@@ -784,6 +785,38 @@ it('does not accept an old selected revision after a title edit', async () => {
   ui.key('r');
   await ui.ready();
   expect(ui.draw()).toContain('0 selected');
+});
+
+it('keeps the search editable after hitting the candidate limit in either picker', async () => {
+  seed('a', 'Fix CI');
+  const ui = rig();
+  await ui.open();
+  const refuse = (): never => {
+    throw new SessionNameSearchLimitError();
+  };
+  ui.chats.list.mockImplementationOnce(refuse);
+  ui.key('/');
+  ui.key('Fix');
+  ui.enter();
+  await ui.ready();
+  expect(ui.draw()).toContain('Too many matching chat names');
+  expect(ui.draw()).not.toContain('Reread history');
+  ui.key('/');
+  ui.key(' CI');
+  ui.enter();
+  await ui.ready();
+  expect(ui.draw()).toContain('Fix CI');
+  const load = createSessionPickerSource({
+    store: { ...createSessionStore(client.db), listSessionPage: refuse },
+    cwd,
+    now: Date.now,
+    assertAdmitting: () => {},
+    runRead: (operation) => operation(),
+  });
+  const limited = await load('Fix', false, new AbortController().signal);
+  if ('unavailable' in limited) throw new Error('Expected an editable search.');
+  expect(limited.options).toEqual([]);
+  expect(limited.notice).toContain('more specific');
 });
 
 it('omits older private matches before the picker or maintenance counts its page', async () => {

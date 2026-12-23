@@ -100,6 +100,15 @@ const spec = (steps: PopupStep[] = [LIST, LINE], over: Partial<PopupSpec> = {}):
 });
 
 describe('the popup host’s contract (MVP-11 step 4, review round 2, mutation sweep)', () => {
+  it('invalidates a highlighted row as soon as the owning frame closes', () => {
+    const r = rig();
+    const opened = r.host.openForUser(spec([LIST]));
+    if (!opened.opened) throw new Error('Popup did not open.');
+    expect(opened.context.selectedRow?.()?.id).toBe('one');
+    r.host.sheetArrived();
+    expect(opened.context.signal.aborted).toBe(true);
+    expect(opened.context.selectedRow?.()).toBeUndefined();
+  });
   it('requires a fresh arm after leaving an on-demand confirmation', () => {
     const r = rig();
     const chord = vi.fn();

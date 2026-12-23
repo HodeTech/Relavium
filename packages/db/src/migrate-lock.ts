@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { withOwnedSqlite } from './storage-failure-facts.js';
+import { markNativeStorageFailure, withOwnedSqlite } from './storage-failure-facts.js';
 
 /**
  * Cross-process serialization for the `runMigrations` batch
@@ -23,11 +23,11 @@ import { withOwnedSqlite } from './storage-failure-facts.js';
  * migrate would deadlock it against our own connection.
  *
  * On contention the waiter blocks inside SQLite's busy handler for up to {@link LOCK_TIMEOUT_MS}; past that it
- * falls through to run-then-reconcile rather than hang or crash.
+ * refuses startup with the native busy error. A slow holder still owns its migration batch.
  */
 
 /**
- * How long a waiter blocks for the lock before reconciling instead. Generous against a millisecond-scale
+ * How long a waiter blocks for the lock before refusing the contended acquisition. Generous against a millisecond-scale
  * batch, and bounded so a pathological holder cannot hang first-run startup — the one thing this protects.
  */
 const LOCK_TIMEOUT_MS = 10_000;
@@ -37,7 +37,7 @@ const LOCK_TIMEOUT_MS = 10_000;
  * committed `__drizzle_migrations` row and applies nothing, so a lost race resolves cleanly — while a genuine
  * migration failure fails the same way twice and the ORIGINAL error is rethrown (fail-loud, never the vaguer
  * second one). Reachable only when the lock could not be taken: a read-only directory, a filesystem whose
- * `fcntl` locking does not work (some network mounts), or a holder that outlasted the timeout. Crashing the
+ * `fcntl` locking does not work (some network mounts). Crashing the
  * loser of a race there would be strictly worse.
  */
 function runReconciling<T>(run: () => T): T {
@@ -49,6 +49,15 @@ function runReconciling<T>(run: () => T): T {
     } catch {
       throw error_;
     }
+  }
+}
+
+// Never treat a busy lock as evidence that the filesystem lacks locking.
+// All extended BUSY/LOCKED results also mean we cannot assume exclusivity.
+function refuseContention(error: unknown, owned: boolean): void {
+  if (error instanceof Database.SqliteError && /^SQLITE_(?:BUSY|LOCKED)(?:_|$)/u.test(error.code)) {
+    if (owned) markNativeStorageFailure(error);
+    throw error;
   }
 }
 
@@ -76,7 +85,8 @@ export function withMigrationLock<T>(
   let lock: Database.Database;
   try {
     lock = openLock(`${dbPath}.migrate.lock`);
-  } catch {
+  } catch (error) {
+    refuseContention(error, deps.openLock === undefined);
     // The lock file cannot be opened at all (a read-only directory). Reconciling beats refusing to start.
     return runReconciling(run);
   }
@@ -92,8 +102,9 @@ export function withMigrationLock<T>(
     try {
       // The acquisition. `BEGIN EXCLUSIVE` is the only statement here that can block or fail on contention.
       lock.exec('BEGIN EXCLUSIVE');
-    } catch {
-      // SQLITE_BUSY past the timeout, or a filesystem whose locking does not work. Either way: do not hang.
+    } catch (error) {
+      refuseContention(error, deps.openLock === undefined);
+      // Preserve reconciliation for filesystems without a working advisory lock.
       return runReconciling(run);
     }
     try {

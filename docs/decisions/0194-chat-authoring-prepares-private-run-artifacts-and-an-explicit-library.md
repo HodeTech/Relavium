@@ -103,6 +103,9 @@ Private workflow execution depends on ADR-0195, including resume authority.
 
 ### B. Review, source identity, launch and publication
 
+> Amended 2026-12-23: [ADR-0200](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md) amended the single-activity rule below
+> for chat-owned delegated workers. The workflow launch rules retain their separate scope.
+
 - Review includes kind, name, purpose, effective model routes and effort,
   input/output shape, tool grant and workspace, destination or **No project
   selected; temporary run only**, with full safe YAML inspection. Offer

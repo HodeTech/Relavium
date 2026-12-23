@@ -31,9 +31,9 @@ import { containsProviderCredentialText } from '../providers/definition-text-saf
 import { inspectProviderDraft, sameRegistry } from '../providers/draft-registry.js';
 import {
   prepareProviderRouteReview,
-  routeReviewPages,
   type ProviderRouteReview,
 } from '../providers/route-preview.js';
+import { routeReviewPages } from '../providers/route-review-pages.js';
 import { writeRecordLines } from '../render/records.js';
 import type { CommandInput, DispatchContext } from './input.js';
 

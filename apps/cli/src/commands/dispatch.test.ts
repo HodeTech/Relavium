@@ -303,6 +303,18 @@ describe('build*Args (argv → typed core args)', () => {
 });
 
 describe('executeCommand', () => {
+  it('rejects unconfirmed headless key removal before reading config or opening storage', async () => {
+    const global = {
+      ...ctx.global,
+      get cwd(): string {
+        throw new Error('unexpected config access');
+      },
+    };
+    await expect(
+      executeCommand('provider.remove-key', input(['anthropic']), { ...ctx, global }),
+    ).rejects.toThrow('--force');
+  });
+
   it('an unknown command id is a clean invocation fault, surfaced as a rejection (never echoed — secret-safe)', async () => {
     await expect(executeCommand('definitely-not-a-command', input([]), ctx)).rejects.toThrow(
       /unknown command/,

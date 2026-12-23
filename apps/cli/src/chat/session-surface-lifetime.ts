@@ -51,7 +51,11 @@ export class SessionSurfaceLifetime {
       result = await this.work.enter(body);
       if (result === EXIT_CODES.infrastructureFailed)
         this.invocation.finiteExit.fail('cli_internal');
-      else if (result === 5 || result === 7 || result === 8) {
+      else if (
+        result === EXIT_CODES.durabilityUncertain ||
+        result === EXIT_CODES.effectNeedsAttention ||
+        result === EXIT_CODES.moneyDurabilityUncertain
+      ) {
         // Session surfaces do not possess workflow receipt/effect health authority.
         this.invocation.finiteExit.fail('cli_internal');
       } else this.invocation.registry.observations.observeOutcome(result);
@@ -65,7 +69,10 @@ export class SessionSurfaceLifetime {
     }
     const combined = this.invocation.registry.observations.exitCode();
     if (failed !== undefined) {
-      if (combined === EXIT_CODES.infrastructureFailed && toUserFacing(failed.cause).exitCode !== 9)
+      if (
+        combined === EXIT_CODES.infrastructureFailed &&
+        toUserFacing(failed.cause).exitCode !== EXIT_CODES.infrastructureFailed
+      )
         throw new CliError(
           this.invocation.registry.observations.infrastructureCode() ?? 'cli_internal',
           '',

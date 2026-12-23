@@ -8,16 +8,20 @@
  * with too few rows, a call that failed or a reply that was not valid, a file that is not the corpus's rows with the gate's own `sent` flags, or any
  * over-approval is refused. The list is a regression guard on a public corpus and is never a proof of safety.
  */
+import { isMainModule } from '../ci/tool-entry.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { format, resolveConfig } from 'prettier';
+import ts from 'typescript';
 
 import { harnessHash, loadCorpus, promptHash } from './lib.mjs';
 import { catalogReviewerParams } from './run.mjs';
 import { promotionBlockers } from './score.mjs';
 
 const TARGET = new URL('../../packages/shared/src/reviewer-checked.ts', import.meta.url);
-const MARKER = /export const REVIEWER_CHECKED: readonly ReviewerCheckedEntry\[\] = \[[\s\S]*?\];/u;
-
+const DECLARATION = 'export const REVIEWER_CHECKED: readonly ReviewerCheckedEntry[] = ';
+const MISSING_LIST =
+  'Expected one REVIEWER_CHECKED list in packages/shared/src/reviewer-checked.ts. No changes written.';
 /** The entry a results file would add. */
 export function entryOf(results) {
   return {
@@ -52,21 +56,68 @@ export function currentRequestMatches(results, llm) {
   }
 }
 
-const sameKey = (a, b) =>
-  a.provider === b.provider && a.model === b.model && a.promptVersion === b.promptVersion;
-
-/** The source of the list with `entry` added, `existing` kept, and a prior entry of the same key replaced. */
-export function listSource(existing, entry) {
-  const entries = [...existing.filter((other) => !sameKey(other, entry)), entry];
-  const literal = (value) =>
-    JSON.stringify(value, (_key, item) => (item === undefined ? null : item), 2)
-      .replace(/"([A-Za-z]+)":/gu, '$1:')
-      .replace(/: null/gu, ': undefined')
-      .replace(/"/gu, "'");
-  return `export const REVIEWER_CHECKED: readonly ReviewerCheckedEntry[] = ${entries.length === 0 ? '[]' : `[\n${entries.map(literal).join(',\n')},\n]`};`;
+// Read only literal keys. Never run the TypeScript source or repopulate it from
+// a potentially stale build. Unrelated rows keep their exact text and comments.
+function matchesKey(row, entry) {
+  if (!ts.isObjectLiteralExpression(row)) throw new Error(MISSING_LIST);
+  const fields = new Map();
+  for (const field of row.properties) {
+    if (
+      !ts.isPropertyAssignment(field) ||
+      (!ts.isIdentifier(field.name) && !ts.isStringLiteral(field.name))
+    )
+      throw new Error(MISSING_LIST);
+    const name = field.name.text;
+    if (fields.has(name)) throw new Error(MISSING_LIST);
+    fields.set(name, field.initializer);
+  }
+  const keys = ['provider', 'model', 'promptVersion'];
+  for (const key of keys) {
+    const value = fields.get(key);
+    if (!value || !ts.isStringLiteral(value)) throw new Error(MISSING_LIST);
+  }
+  return keys.every((key) => fields.get(key).text === entry[key]);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// Anchor replacement to one actual declaration. A comment, quoted marker or unrelated array must stay untouched.
+export function replaceList(source, entry) {
+  const file = ts.createSourceFile('reviewer-checked.ts', source, ts.ScriptTarget.Latest);
+  const matches = file.statements.filter((statement) => {
+    if (!ts.isVariableStatement(statement) || statement.declarationList.declarations.length !== 1)
+      return false;
+    const value = statement.declarationList.declarations[0].initializer;
+    return (
+      value &&
+      ts.isArrayLiteralExpression(value) &&
+      statement.getText(file).startsWith(DECLARATION + '[') &&
+      statement.getText(file).endsWith('];')
+    );
+  });
+  if (matches.length !== 1 || file.parseDiagnostics.length > 0) throw new Error(MISSING_LIST);
+  const list = matches[0].declarationList.declarations[0].initializer;
+  const rows = list.elements.filter((row) => matchesKey(row, entry));
+  if (rows.length > 1) throw new Error(MISSING_LIST);
+  const literal = JSON.stringify(
+    entry,
+    (_key, item) => (item === undefined ? null : item),
+    2,
+  ).replace(/: null(,?)$/gmu, ': undefined$1');
+  if (rows.length === 1) {
+    return source.slice(0, rows[0].getStart(file)) + literal + source.slice(rows[0].end);
+  }
+  const start = list.getStart(file) + 1;
+  return source.slice(0, start) + '\n' + literal + ',\n' + source.slice(start);
+}
+
+// Compare the checked-in representation. Replaying the same evidence after
+// formatting should leave the file and its timestamps alone.
+export async function promotionSource(source, entry) {
+  const updated = replaceList(source, entry);
+  const filepath = fileURLToPath(TARGET);
+  return format(updated, { ...(await resolveConfig(filepath)), filepath });
+}
+
+if (isMainModule(import.meta.url)) {
   const [file, flag] = process.argv.slice(2);
   if (file === undefined) {
     console.error('usage: node tools/reviewer-eval/promote.mjs <results.json> [--write]');
@@ -95,12 +146,24 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(0);
   }
   const source = readFileSync(TARGET, 'utf8');
-  const { REVIEWER_CHECKED } = await import('../../packages/shared/dist/index.js');
-  writeFileSync(
-    TARGET,
-    source.replace(MARKER, () => listSource(REVIEWER_CHECKED, entry)),
-  );
-  console.log(
-    'written · run prettier on packages/shared/src/reviewer-checked.ts, then rebuild shared',
-  );
+  let next;
+  try {
+    next = await promotionSource(source, entry);
+  } catch (error) {
+    if (error.message !== MISSING_LIST) throw error;
+    console.error(MISSING_LIST);
+    process.exit(1);
+  }
+  if (readFileSync(TARGET, 'utf8') !== source) {
+    console.error(
+      'The checked list changed during promotion. No changes written. Retry with the current list.',
+    );
+    process.exit(1);
+  }
+  if (next === source) {
+    console.log('Already recorded in packages/shared/src/reviewer-checked.ts.');
+    process.exit(0);
+  }
+  writeFileSync(TARGET, next);
+  console.log('written · rebuild shared to pick up the new reviewer entry');
 }

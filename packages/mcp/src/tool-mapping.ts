@@ -6,7 +6,11 @@ import {
   type ToolPolicyClass,
 } from '@relavium/core';
 
-import { canonicalJson, stripTerminalControls } from '@relavium/shared';
+import {
+  canonicalJson,
+  stripTerminalControls,
+  namespacedMcpToolId as namespacedId,
+} from '@relavium/shared';
 
 import type { DiscoveredTool } from './connection.js';
 import { McpHostUnavailableError } from './errors.js';
@@ -44,9 +48,11 @@ const MCP_TOOL_POLICY: ToolPolicyClass = {
   requiresGateApproval: false,
 };
 
-/** The LLM tool-name charset (Anthropic/OpenAI) — the namespaced id must match this exactly. */
-const LLM_TOOL_NAME = /^[a-zA-Z0-9_-]+$/;
-const MAX_TOOL_NAME_LENGTH = 128;
+export { namespacedId };
+
+function diagnosticLine(text: string): string {
+  return stripTerminalControls(text).replace(/[\n\t\u2028\u2029]/gu, ' ');
+}
 
 export interface SkippedTool {
   /** The server's tool name, TERMINAL-SANITIZED — see {@link buildServerToolDefs}'s `skip`. */
@@ -106,7 +112,7 @@ export function buildServerToolDefs(
    * boundary that gets forgotten.
    */
   const skip = (name: string, reason: string): void => {
-    skipped.push({ name: stripTerminalControls(name), reason: stripTerminalControls(reason) });
+    skipped.push({ name: diagnosticLine(name), reason: diagnosticLine(reason) });
   };
   const allow = allowlist === undefined ? undefined : new Set(allowlist);
   // The aggregate half of `CR-42`. Per-item bounds alone do not bound the total: 256 tools at 8 KiB each is
@@ -318,20 +324,6 @@ function scanObject(value: object, budget: { visited: number }, depth: number): 
 const MAX_SCHEMA_WALK_NODES = 8000;
 /** A stack guard only, deliberately far above any real schema — the NODE budget is the real bound. */
 const MAX_SCHEMA_WALK_DEPTH = 128;
-
-/**
- * The LLM-visible namespaced id `mcp_{server}_{tool}` — the tool name's non-charset bytes are mapped to `_`
- * (display only; routing uses the closure, not a name split). Returns `undefined` if the resulting id is not a
- * valid LLM tool id (e.g. an unsafe `serverId`, or an over-length id) so the caller drops the tool.
- */
-export function namespacedId(serverId: string, toolName: string): string | undefined {
-  if (toolName.length > MAX_TOOL_NAME_LENGTH) return undefined;
-  const id = `mcp_${serverId}_${toolName.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-  if (id.length > MAX_TOOL_NAME_LENGTH || !LLM_TOOL_NAME.test(id)) {
-    return undefined;
-  }
-  return id;
-}
 
 /** A JSON object, narrowed for  — an array or a scalar is not a usable tool spec. */
 function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown>> {

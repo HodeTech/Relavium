@@ -35,6 +35,27 @@ async function withNotice(
 describe.each(['alt', 'inline'] as const)(
   'a notice on the landing in the %s renderer',
   (renderer) => {
+    it('keeps a paged notice and a saturated prompt short of the last terminal row', async () => {
+      const m = mountHome(variantOf(renderer));
+      try {
+        await m.settle();
+        m.key(
+          '\x1b[200~' +
+            Array.from({ length: 12 }, (_, i) => 'draft ' + String(i)).join('\n') +
+            '\x1b[201~',
+        );
+        const { closed, open } = await withNotice(
+          m,
+          Array.from({ length: 4 }, (_, i) => 'notice ' + String(i)).join('\n'),
+        );
+        expect(closed.join('\n')).toContain('draft 11');
+        expect(open.join('\n')).toContain('notice 0');
+        expect(open.join('\n')).toContain('draft 11');
+        expect(open.length).toBeLessThanOrEqual(23);
+      } finally {
+        m.unmount();
+      }
+    });
     it('a one-row notice moves neither the prompt nor the hint, and stands directly over the prompt', async () => {
       const m = mountHome(variantOf(renderer));
       try {

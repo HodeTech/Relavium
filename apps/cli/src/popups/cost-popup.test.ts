@@ -283,8 +283,10 @@ describe('the total wraps like every other line (the notice’s words, the popup
     for (const width of [12, 25, 30, 45, 60]) {
       const lines = costReportLines(reading, width);
       const amounts = lines.filter((line) => line.includes('$'));
-      expect(amounts).toHaveLength(width === 12 ? 0 : 2);
-      for (const amount of amounts) expect(amount).toContain('Est. $0.00012');
+      expect(amounts).toHaveLength(2);
+      for (const amount of amounts)
+        expect(amount).toContain(width === 12 ? '$0.00012' : 'Est. $0.00012');
+      expect(lines.join(' ').replaceAll(/\s+/gu, ' ').split('Est. $0.00012')).toHaveLength(3);
       expect(lines.join(' ').replaceAll(/\s+/gu, ' ')).toContain('usage unknown for 1 call');
     }
   });

@@ -115,7 +115,8 @@ import {
   hasRouteEnvironmentCredential,
   routeEnvironmentName,
 } from '../providers/route-credential.js';
-import { prepareProviderRouteReview, routeReviewPages } from '../providers/route-preview.js';
+import { prepareProviderRouteReview } from '../providers/route-preview.js';
+import { routeReviewPages } from '../providers/route-review-pages.js';
 import {
   NATIVE_PROMPT_BACK,
   promptSection,

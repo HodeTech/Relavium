@@ -194,6 +194,18 @@ describe('finishLeg — the departure', () => {
     },
   );
 
+  it.each(['start', 'resume'] as const)(
+    'does not claim takeover when local terminal delivery failed on %s',
+    async (leg) => {
+      for (const outcome of [undefined, 'paused'] as const) {
+        const handle = fakeHandle({ durability: 'uncertain', terminalError: 'internal' });
+        const run = harness(leg, outcome, { handle });
+        expect(await run.finish()).toBe(EXIT_CODES.workflowFailed);
+        expect(run.out() + run.err()).toBe('');
+      }
+    },
+  );
+
   it('reads the durability only after the departure has settled it', async () => {
     // Before the departure the disposition still reads durable; the departure is what finds it uncertain.
     const handle = fakeHandle({ durabilityBefore: 'durable', durability: 'uncertain' });

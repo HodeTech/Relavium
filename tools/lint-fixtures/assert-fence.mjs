@@ -207,7 +207,7 @@ if (!cfg || seamErrors(cfg, STATIC_RULE) < 1) {
   );
 }
 
-// 3. The authored-system-prompt fence must fire EXACTLY six times — no more, no fewer (see EXPECT_AUTHORED).
+// 3. The authored-system-prompt fence must fire EXACTLY seven times — no more, no fewer (see EXPECT_AUTHORED).
 const authored = resultFor('forged-authored-prompt.ts');
 const authoredHits = (authored?.messages ?? []).filter(
   (m) => m.ruleId === SYNTAX_RULE && m.severity === 2 && m.message.includes('AuthoredSystemPrompt'),

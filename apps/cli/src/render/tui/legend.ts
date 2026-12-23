@@ -322,7 +322,7 @@ export function legendSpans(
 /**
  * The legend as rows of at most `columns` (as `width` measures them), filled in order and cut BETWEEN items, never inside one: a terminal
  * that wraps a long line would split `[Ctrl+C]` from `stops the turn`, and a key is not read without its effect. A row that another follows keeps
- * the separator's dot at its end (`a · b ·` then `c`), as a wrapped legend reads, so the rows put back one after the other are the legend. The
+ * the separator's dot at its end (`a · b ·` then `c`), as a wrapped legend reads, so joining the rows with one space reconstructs the legend. The
  * key that leaves is the last item of the last row; an item wider than a row has a row of its own, and the caller's own cut applies to it. For a
  * refusal drawn on a terminal too narrow for one row (a card that cannot be shown), where {@link fitLegend}'s dropping of keys would hide what
  * the person can still press.

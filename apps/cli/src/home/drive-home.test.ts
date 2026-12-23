@@ -4768,9 +4768,10 @@ workflow:
         store: createSessionStore(client.db),
         db: client.db,
         close: closeSpy,
-        reconcileInterruptedRuns: async () => {
+        reconcileInterruptedRuns: async (warn) => {
           order.push('reconcile');
           await held;
+          warn?.('Run recovery needs attention.');
         },
       }),
       subscribeSignals: () => {
@@ -4811,6 +4812,7 @@ workflow:
     await flush();
     const props = captured;
     if (props === undefined) throw new Error('the Home did not mount after the await');
+    expect(props.notifications?.getSnapshot().current?.text).toBe('Run recovery needs attention.');
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
     expect(await drivePromise).toBe(EXIT_CODES.success);

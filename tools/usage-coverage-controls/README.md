@@ -32,7 +32,7 @@ empty inventories and failed or absent positive controls. Import, collection, re
 control. The exact-query mutation is deliberately outcome preserving: only the native SQL
 `USAGE_QUERY_NOT_EXACT_IDENTITY` guard fails; the whole activation file stays positive.
 
-Node and Vite share six exact workspace mappings: shared, llm, llm/adapters, core, db and mcp.
+Node and Vite share [exact workspace mappings](source-graph.mjs) for every supported export.
 Unknown workspace subpaths and unowned physical source/dist targets are refused. Every admitted
 installed external file is pinned by physical package, size and SHA-256; Node's CommonJS entry
 also checks the real resolved target before executing it. Native SQLite uses the installed
@@ -76,7 +76,7 @@ when evidence is incomplete. Its witness distinguishes that zero from a
 confirmed zero estimate.
 
 Each ordinary phase retains its five-minute outer watchdog. The one complete permanent
-cohort pins 664 cases and 71 joined native children, including Wave 2's two DB readiness
+cohort pins 671 cases and 71 joined native children, including Wave 2's two DB readiness
 controls. The mixed denial and skipped search case in
 `render/tui/session-view-model` adds one case without a native child
 ([ADR-0260](../../docs/decisions/0260-finish-chat-after-a-failed-search.md)).
@@ -116,6 +116,8 @@ MVP-6 adds two collected cases (600 in all); the subsequent PR #105 follow-up ad
 the shared authoring package. PR #106 adds five cases in `commands/chat` for
 provider selection and restored chat repair. The native-child count remains 71.
 PR #110 adds two `logs --follow` checks for hidden runs, covering both text and JSON output without additional native children.
+The general review adds six live-buffer Unicode cases and one usage-fold
+case for calls preceding the coverage basis. The native-child count stays at 71.
 Its outer watchdog is calculated from the existing five-minute setup/general
 allowance, 71 existing 20-second native-case bounds and the existing ten-minute DB scale
 bound (38 minutes 40 seconds total). Individual test/readiness

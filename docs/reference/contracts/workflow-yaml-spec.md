@@ -66,7 +66,7 @@ workflow:
 
 | Type | Purpose | Extra fields |
 | --- | --- | --- |
-| `manual` | Run on demand (default; the only Phase-1 trigger that fires automatically from a surface). | — |
+| `manual` | Run on explicit request from a surface (default). | — |
 | `webhook` | Run on an inbound HTTP call. | `webhook: { path: string, secret_env: string }` |
 | `schedule` | Run on a cron schedule. | `schedule: <cron_expression>` |
 | `file_change` | Run when matching files change. | `file_change: { glob: string, debounce_ms: number }` |
@@ -548,13 +548,16 @@ clamped: a file over a ceiling does not run at all.
 | Edges | 2000 | `edges[]` **plus** every `parallel_of` member, every `condition` branch target and its `default`, and every `{{ run.outputs["…"] }}` reference — the builder materialises all four as real edges |
 | Fan-out width (a node's out-degree) | 50 | plain edges, `parallel_of` members and data references. A `condition`'s branches count toward the EDGE total above but **not** toward width: exactly one is taken, so they are alternatives rather than concurrent work |
 | `max_parallel` | 64 | the authored value (omitted ⇒ **8**) |
-| Node dispatches in one run | 500 | at runtime, counted from `node:started` in the durable log |
 
-The last three are **runtime size bounds rather than admission ceilings**, and they belong to a different
-decision ([ADR-0087](../../decisions/0087-consumed-streams-size-bounds-and-run-retention.md) §2). Nothing about
-them is checked when the file is admitted — a workflow cannot be inspected for the size of a value a model has
-not produced yet — so a breach fails a node or a run mid-flight rather than refusing the file. They are listed
-here because an author asking "what will refuse my run" wants one table, not two.
+### Runtime limits
+
+The engine also limits a run to **500 node dispatches**, counted from
+`node:started` in the durable log. Fan-out and `max_parallel` are checked before
+execution under the admission ceilings above.
+
+The three **size bounds** below apply as values are produced during execution
+([ADR-0087](../../decisions/0087-consumed-streams-size-bounds-and-run-retention.md) §2).
+A breach fails the node or run mid-flight.
 
 | What | Bound | Measured on |
 |---|---|---|

@@ -40,8 +40,8 @@ critical path, and the cross-phase invariants that hold across every phase.
   machine; API calls go directly to LLM providers; privacy is a feature. Product
   Phase 1 spans **build phases 0 → 4** below
   ([product-constraints.md](../product-constraints.md)).
-- **Product Phase 2 (managed inference + cloud)** — optional, opt-in capabilities
-  added *alongside*, never replacing, the local-first BYOK surfaces. It spans **build
+- **Product Phase 2 (managed inference, cloud and proposed Hub)** — optional, opt-in capabilities
+  added *alongside*, never replacing, the local-first BYOK surfaces. Its execution work spans **build
   phases 5 → 6**. Real Managed integration and cloud execution remain hard-gated
   on all of Product Phase 1 being shipped and battle-tested by real users
   ([ADR-0008](../decisions/0008-local-first-phase-1-cloud-phase-2.md)). Per the
@@ -59,6 +59,9 @@ critical path, and the cross-phase invariants that hold across every phase.
     integrates with the control plane. It follows Managed inference.
     [Ownership review](phases/phase-6-cloud-execution-portal.md#ownership-review)
     covers all workstreams and M7 before implementation.
+  - **Build phase 7 — Hub and marketplace** is a [draft](phases/phase-7-hub-marketplace.md).
+    It depends on the engine and authoring contracts and approved account and
+    organization ownership. The Hub would distribute existing workflow and agent files.
 
   Throughout Product Phase 2, **BYOK stays first-class**: managed never deprecates
   BYOK, and no mode crosses silently
@@ -107,13 +110,15 @@ flowchart LR
         P0 --> P1E --> P2 --> P25 --> P26 --> P3 --> P4
         P25 -. "concurrent, non-blocking<br/>(remediates pre-2.6 code)" .-> P255
     end
-    subgraph P2C["Product Phase 2 — managed inference + cloud (optional, additive)"]
+    subgraph P2C["Product Phase 2 — managed inference, cloud and proposed Hub"]
         direction LR
         P5["Phase 5<br/>Managed clients · local engine<br/>isolated work allowed in Phase 1 (ADR-0252)"]
         P6["Phase 6<br/>cloud execution + portal<br/>(engine server-side)"]
+        P7["Phase 7<br/>Hub and marketplace<br/>(draft)"]
     end
     P4 -. "real integration only<br/>P1 field use + R1 + P00-07 approval" .-> P5
     P4 -. "hard gate (ADR-0008)" .-> P6
+    P26 -. "draft · account and organization contracts pending" .-> P7
     P5 -. "decoupled — P6 does NOT depend on P5<br/>(Option B · ADR-0012)" .-> P6
 
     classDef crit fill:#fde68a,stroke:#b45309,color:#000;
@@ -149,6 +154,7 @@ contract and a green CI gate.
 | **4** | Ship the standalone VS Code extension that **bundles `@relavium/core` in-process**: right-click run, sidebar + status-bar monitor, human-gate webview — with **no desktop app required**. Closes Product Phase 1. | Phase 3 | With only the extension installed: right-click a file → pick a workflow → watch streaming in the sidebar/status bar → approve a gate in a webview → run completes; same canonical events + same local SQLite history as CLI/desktop; keys only in `SecretStorage`; import-zone check passes; `relavium.relavium` published and installs on macOS/Windows/Linux. | [phases/phase-4-vscode.md](phases/phase-4-vscode.md) |
 | **5** | **Product Phase 2 — Managed inference clients.** Device approval, official model selection, the local gateway adapter, usage and consent across supported hosts. | [Isolated development](../decisions/0252-allow-isolated-managed-development.md) under P00-08. Real integration under P00-07 requires [Product Phase 1](../decisions/0008-local-first-phase-1-cloud-phase-2.md) shipped and field-tested plus [R1 and all other review conditions](phases/phase-5-managed-inference.md#p00-07-real-integration). | Installed-client evidence shows explicit selection, local execution, safe interruption and intact BYOK. Record joint release approval separately. | [Client work](phases/phase-5-managed-inference.md) |
 | **6** | **Product Phase 2 — cloud execution and control-plane integration.** Share the engine and consume approved accounts, permissions and usage contracts. | Product Phase 1 shipped and field-tested under [ADR-0008](../decisions/0008-local-first-phase-1-cloud-phase-2.md). Resolve [ownership](phases/phase-6-cloud-execution-portal.md#ownership-review) at R5-00 and in a separate cloud proposal. | Verify replay, triggers and gate decisions, tenant isolation, usage reconciliation, security review and account-free local operation. | [Phase 6](phases/phase-6-cloud-execution-portal.md) |
+| **7** | **Product Phase 2 — Hub and marketplace (draft).** Discover and share agents and workflows. | Phase 2.6 and approval of the [account and organization contracts](phases/phase-7-hub-marketplace.md#dependencies). Ownership remains open. | Proposed [milestones](phases/phase-7-hub-marketplace.md#milestones) cover discovery, installation, publishing and private registries. | [Phase 7](phases/phase-7-hub-marketplace.md) |
 
 ## Global milestone spine
 
@@ -162,7 +168,7 @@ to that phase's work breakdown).
 | **M1 ✅** | **LLM seam proven** *(achieved 2026-06-07, PR #9)* — `@relavium/llm`'s provider-agnostic `LLMProvider` seam with 3 adapters (Anthropic, the OpenAI-compatible adapter serving OpenAI + DeepSeek, Gemini), all passing one shared conformance suite (fixtures on PR, live nightly reserved/pending keys); no vendor SDK type crosses the seam. The `FallbackChain` runner (1.K, PR #13) and the cost tracker (1.B) have since landed, completing 1.m2. (Built **first** per the engine-first order — the engine's `AgentRunner` depends on it.) | 1 | Phase 1 · `@relavium/llm` seam + 3 adapters — conformance green at **1.J** (1.G–1.J; FallbackChain + cost tracker at 1.m2 / 1.B, 1.K) |
 | **M2 ✅** | **Engine end-to-end (critical-path milestone)** *(achieved 2026-06-16, PR #27)* — `@relavium/core` parses YAML→DAG and runs it (the `WorkflowEngine` + `AgentRunner` over all node types, emitting canonical events through the `RunEventBus`, with checkpoint/resume, retry, the deterministic expression sandbox, and the pre-egress budget governor), with the M1 seam wired in; the 1.U Node harness runs a workflow end-to-end with live streaming, checkpoint + cross-process resume, retry, and a provider fallback. Zero platform-specific imports. | 1 | Phase 1 · `@relavium/core` parser + runner + checkpoint/resume + retry + **expression sandbox (1.AB) + budget governor (1.AC)** + Node harness (1.L–1.U, all landed); the agent-first sub-spine (1.V–1.AA) lands in parallel (1.m5) |
 | **M3 ✅** | **CLI + engine regression harness** *(achieved 2026-06-23, PR #43)* — the `relavium` CLI drives the engine end-to-end with a live `ink` TUI and a deterministic `--json` CI mode; a small fixture suite runs in CI on every engine change as the agreed regression gate for Phases 2.5–6. (Phase 2 shipped complete as **v0.1.1**, PR #58; the CLI consolidation/authoring work continues in Phases 2.5–2.6 before M4.) | 1 | Phase 2 · 2.D (run wiring), 2.F (`--json` / CI mode), 2.K (regression harness) |
-| **M3.5** | **CLI MVP — `relavium` v0.2.0 on npm** *(set 2026-11-04, decision D58)* — a new user installs the CLI, onboards with any of the four providers, chats with an agent that reads, searches, edits and runs commands under approval with diffs, authors workflows conversationally, runs them and sees their outputs, manages runs and sessions, completes [provider, model and MCP management](phases/mvp-9.md) from the Home, and reaches the web under the chat egress authority. Includes [MVP-12](phases/mvp-12.md) for readability, recovery, effective access, [live model choice](phases/mvp-12/worker-choice.md), [dynamic workflows](phases/mvp-12/dynamic-workflows.md), [agent continuity](phases/mvp-12/agent-continuity.md), [chat history](phases/mvp-12/chat-history.md), [editable and automatic chat titles](phases/mvp-12/chat-titles.md), [usage](phases/mvp-12/usage-and-budgets.md) and [Diagnose mode](phases/mvp-12/diagnose-mode.md), with [manual and website checks](phases/mvp-12/manuals.md) before release. Follow the order for MVP-1…MVP-12 in [current.md](current.md#next-work--the-cli-mvp) (MVP-11, the CLI's surface language, was added 2026-11-24 by D79; [plan](phases/mvp-11.md); MVP-5, context and parity, was re-planned on 2026-11-29 as nine units by D85–D100, [plan](phases/mvp-5.md)); it closes 2.6.F's release clause and M2.6-1, and takes slices of Phase 2.6 and the paused Wave 3 of Phase 2.5.5 without closing either phase. | 1 | Phase 2.6 · slices of 2.6.A/B/D/E/G/H/I/J/K/L/M/N/O/Q + the [CLI MVP additions](phases/phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04); Phase 2.5.5 · recorded Wave 3 splits |
+| **M3.5** | **CLI MVP — `relavium` v0.2.0 on npm** *(set 2026-11-04, decision D58)* — a new user installs the CLI, onboards with any of the four providers, chats with an agent that reads, searches, edits and runs commands under approval with diffs, authors workflows conversationally, runs them and sees their outputs, manages runs and sessions, completes [provider, model and MCP management](phases/mvp-9.md) from the Home, and reaches the web under the chat egress authority. Includes [MVP-12](phases/mvp-12.md) for readability, recovery, effective access, [live model choice](phases/mvp-12/worker-choice.md), [dynamic workflows](phases/mvp-12/dynamic-workflows.md), [agent continuity](phases/mvp-12/agent-continuity.md), [chat history](phases/mvp-12/chat-history.md), [editable and automatic chat titles](phases/mvp-12/chat-titles.md), [usage](phases/mvp-12/usage-and-budgets.md) and [Diagnose mode](phases/mvp-12/diagnose-mode.md), with [manual and website checks](phases/mvp-12/manuals.md) before release. Follow the order for MVP-1…MVP-12 in [current.md](current.md#next-work--the-cli-mvp) (MVP-11, the CLI's surface language, was added 2026-11-24 by D79; [plan](phases/mvp-11.md); MVP-5, context and parity, was re-planned under D85–D101 on 2026-11-29 and 2026-11-30, [plan](phases/mvp-5.md)); it closes 2.6.F's release clause and M2.6-1, and takes slices of Phase 2.6 and the paused Wave 3 of Phase 2.5.5 without closing either phase. | 1 | Phase 2.6 · slices of 2.6.A/B/D/E/G/H/I/J/K/L/M/N/O/Q + the [CLI MVP additions](phases/phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04); Phase 2.5.5 · recorded Wave 3 splits |
 | **M2.5.5** | **Hardening & remediation review closed** — the 373-finding 2026-07-19 full-project review's verified defects against the Phase 0–2.5 codebase (and the merged 2.6.C/2.6.F slices) are resolved or explicitly re-deferred; the three CRITICAL findings (an unredacted tool-approval preview, a non-atomic chat-turn persister write, unsanitized `relavium run` terminal output) are closed. Runs **concurrently with Phase 2.6** — not a gate on M4/Phase 3, and not itself gated by any 2.6 workstream. | 1 | Phase 2.5.5 · 2.5.5.A–2.5.5.I |
 | **M4** | **Desktop agent-management center** — a signed, offline, no-account Tauri v2 app: ReactFlow canvas with all node types, live execution theater, gate overlay, local SQLite history (trace/Gantt/replay/retry-from-node), OS keychain; ADR-0010 perf gate + per-platform e2e green. | 1 | Phase 3 · 3.K (packaging), 3.L (e2e + perf gate), 3.P (sign-off) |
 | **M5** | **Product Phase 1 complete** — the standalone VS Code extension is shipped to the Marketplace: right-click run, live monitoring, human-gate webview, **no desktop app required**, same engine + events + SQLite history as the other surfaces. | 1 | Phase 4 · 4.E (right-click run), 4.H (gate webview), 4.K (Marketplace publish) |
@@ -206,7 +212,7 @@ flowchart LR
 ## Cross-phase invariants
 
 These hold in **every** phase; each phase's exit gate re-verifies the ones it
-touches. They are the contract that lets all seven phases (0–6) share one engine
+touches. They are the contract that lets the engine phases (0–6) share one engine
 without drift.
 
 1. **One engine, no fork.** `@relavium/core` + `@relavium/llm` are the only execution

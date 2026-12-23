@@ -4,6 +4,7 @@
  * witness. This checks emitted files, not a tarball. A finalized candidate's maps are
  * checked here only for pairing; the candidate finalizer owns their content and custody.
  */
+import { byCodeUnit } from '../ci/code-unit.mjs';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { isBuiltin } from 'node:module';
@@ -15,12 +16,6 @@ import {
   NATIVE_OUTPUT_IMPORT,
   NATIVE_LOADER_SHA256,
 } from '../native-fs/catalog.mjs';
-
-/** Code-unit order: deterministic and locale-independent, as `Array#sort` without a comparator. */
-function byCodeUnit(left, right) {
-  if (left < right) return -1;
-  return left > right ? 1 : 0;
-}
 
 /** One private source map per emitted runtime module. Also checked at finalization and custody. */
 export const MAX_RUNTIME_OUTPUTS = 256;

@@ -60,6 +60,7 @@ import {
   NODE_FAULT,
   NODE_KEYS,
   NODE_LOG_PARTIAL,
+  NODE_STEPS_PARTIAL,
   NODE_NOT_A_NODE,
   NODE_NOT_HERE,
   NODE_NO_ATTEMPT,
@@ -961,6 +962,17 @@ describe('n jumps to the first failed attempt', () => {
     expect(faulty.node()?.message).toBe(NODE_FAULT);
     expect(faulty.page()).toContain('Tool activity (attempt 2)');
 
+    const truncated = rig({
+      loadNode: (request) =>
+        request.attemptNumber === undefined
+          ? createNodeDetailLoader({ reader })(request)
+          : { kind: 'steps-incomplete' },
+    });
+    await truncated.openNode(FIXTURE_RUN_IDS.failed, 'review');
+    truncated.press('n');
+    expect(truncated.node()?.message).toBe(NODE_STEPS_PARTIAL);
+    expect(truncated.page()).toContain('Tool activity (attempt 2)');
+
     const throwing = rig({
       loadNode: (request) => {
         if (request.attemptNumber !== undefined) throw new Error('the database is closed');
@@ -1262,6 +1274,26 @@ describe('what an output was cut or masked by is said where a narrow terminal st
     expect(plain.page().join('\n')).not.toMatch(/masked|shortened/u);
   });
 
+  it('shows the step limit and makes no claim about missing or latest attempts', async () => {
+    const read = createNodeDetailLoader({ reader });
+    const cut = rig({
+      loadNode: (request) => {
+        const page = read(request);
+        return page.kind === 'ready'
+          ? { kind: 'ready', detail: { ...page.detail, stepsComplete: false } }
+          : page;
+      },
+    });
+    await cut.openNode(FIXTURE_RUN_IDS.failed, 'build');
+    expect(cut.page()).toContain(NODE_STEPS_PARTIAL);
+    cut.press('n');
+    expect(cut.node()?.message).toBe(NODE_STEPS_PARTIAL);
+    const absent = rig({ loadNode: () => ({ kind: 'steps-incomplete' }) });
+    await absent.openNode(FIXTURE_RUN_IDS.failed, 'ship');
+    expect(absent.page()).toContain(NODE_STEPS_PARTIAL);
+    expect(absent.page().join(' ')).not.toMatch(/skipped|not reached/iu);
+  });
+
   it('draws the notice a log longer than the pages read leaves, and none for a log that was read whole', async () => {
     const partial = createNodeDetailLoader({
       reader,
@@ -1373,7 +1405,14 @@ describe('no value reaches a line raw', () => {
     }).rows[0] as NodeRow;
     return openNodeTab('r', row, {
       kind: 'ready',
-      detail: { runId: 'r', nodeId: 'x', model, attemptNumbers: [1], eventsComplete: true },
+      detail: {
+        runId: 'r',
+        nodeId: 'x',
+        model,
+        attemptNumbers: [1],
+        stepsComplete: true,
+        eventsComplete: true,
+      },
     });
   }
 
@@ -1457,7 +1496,14 @@ describe('no value reaches a line raw', () => {
     });
     const state = openNodeTab('r', row, {
       kind: 'ready',
-      detail: { runId: 'r', nodeId: 'x-api-key', model, attemptNumbers: [1], eventsComplete: true },
+      detail: {
+        runId: 'r',
+        nodeId: 'x-api-key',
+        model,
+        attemptNumbers: [1],
+        stepsComplete: true,
+        eventsComplete: true,
+      },
     });
     const drawn = nodeBody(state, 78, 500)
       .map((line) => line.text)
@@ -1481,6 +1527,7 @@ describe('no value reaches a line raw', () => {
         nodeId: 'writer',
         model: plainModel,
         attemptNumbers: [1],
+        stepsComplete: true,
         eventsComplete: true,
       },
     });

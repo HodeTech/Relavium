@@ -25,7 +25,7 @@ is open. No API or Portal app is assigned to this workspace. A run executes in o
 **cloud** (BYOK-central, Phase 2), and **managed** (Relavium's own keys via a metered egress
 gateway; engine stays local, Phase 2) — split across build phase 5 (managed inference) and
 phase 6 (cloud execution + portal); the engine is identical across all three (ADR-0012..0015).
-**Status (2026-12-19): the CLI MVP comes first.** Phases 1, 2 and 2.5 are complete (`relavium@0.1.1` is
+**Status (2026-12-23): the CLI MVP comes first.** Phases 1, 2 and 2.5 are complete (`relavium@0.1.1` is
 published); Phase 2.6.5 is complete with approved deferrals (49/51, PR #92). Phase 2.5.5's Waves 0–2 and Wave 3
 Steps 1–8 are merged (PR #94, PR #95), and Steps 9a.1–9b.2 and NI are accepted and on `main` since the
 `development`→`main` checkpoint (PR #96, 2026-11-04). On 2026-10-26
@@ -50,7 +50,7 @@ MVP-11 (one surface language for the CLI) is complete and on `main` through [PR 
 
 MVP-5 is complete on `main` through [PR #104](https://github.com/HodeTech/Relavium/pull/104)
 (`670c2386`); platform qualification governs automatic confinement activation. See the
-[MVP-5 implementation record](docs/roadmap/phases/mvp-5/implementation-log.md).
+[MVP-5 merge checkpoint](docs/roadmap/phases/mvp-5/implementation-log.md#pr-104-merge-checkpoint-2026-12-05).
 MVP-6 (conversational authoring, ADR-0058 and ADR-0060) is complete and on `main` through
 [PR #105](https://github.com/HodeTech/Relavium/pull/105) (merge commit `ee5514136`, merged
 2026-12-06). The [MVP-6 implementation record](docs/roadmap/phases/mvp-6/implementation-log.md)
@@ -83,6 +83,8 @@ before changing workflow execution, MCP discovery or URL masking.
 [MVP-12](docs/roadmap/phases/mvp-12.md) is in qualification on `development`
 under D106. Read the [implementation record](docs/roadmap/phases/mvp-12/implementation-log.md)
 and [integrated results](docs/roadmap/phases/mvp-12/results.md) before changing these paths.
+See the [command isolation record](docs/roadmap/phases/command-isolation.md)
+for the implementation on `development` and outstanding platform checks.
 Web production checks continue in parallel. MVP-10 follows acceptance.
 
 The interim release guard blocks npm publication until the pre-1.0 release ADR (D59) is Accepted. The acceptance bar is tiered (D64), with security-touching increments keeping a full review round and
@@ -97,22 +99,25 @@ See [docs/roadmap/current.md](docs/roadmap/current.md) for live status.
    permits a narrow Rust/Node-API CLI filesystem metadata adapter; shared/core
    and the LLM seam remain platform-pure TypeScript.
 2. **Build in-house; minimize deps.** No new runtime dependency without an ADR.
-   Never the Vercel AI SDK or LangChain — Relavium owns `@relavium/llm`. Never
-   reinvent security-critical primitives (crypto/TLS/keychain).
-3. **No vendor SDK type crosses the `@relavium/llm` `LLMProvider` seam** (ADR-0011).
-4. **The engine (`packages/core`) has zero platform-specific imports.**
-5. **Local-first, secure by default.** API keys live in the OS keychain — never
+   Never the Vercel AI SDK or LangChain — Relavium owns `@relavium/llm`.
+3. **Never reinvent security-critical primitives.** Use vetted crypto, TLS and OS keychains.
+4. **No vendor SDK type crosses the `@relavium/llm` `LLMProvider` seam** (ADR-0011).
+5. **The engine (`packages/core`) has zero platform-specific imports.**
+6. **Local-first, secure by default.** API keys live in the OS keychain — never
    plaintext, never in logs, never sent to the frontend (ADR-0006). *(Phase-2 managed
    mode)* Relavium's own keys live in a KMS-backed master-key vault + key pools, attached
    only inside the gateway and never crossing the seam (ADR-0013).
-6. **The desktop app is an agent-management center, not an IDE.** A conversational
+7. **The desktop app is an agent-management center, not an IDE.** A conversational
    chat tab (an agent *capability*) is allowed and co-equal with the canvas; the
    forbidden boundary is the IDE shell — no code editor, file-tree, or terminal
    (ADR-0007, refined not reversed by ADR-0025).
-7. **One canonical home per artifact** — specs live in [docs/reference/](docs/reference/); link, don't restate.
-8. **Decisions are ADRs** in [docs/decisions/](docs/decisions/), condensed MADR,
-   **append-only** (supersede, never rewrite).
-9. **English, kebab-case, relative links, Mermaid, Conventional Commits.**
+8. **One canonical home per artifact** — specs live in [docs/reference/](docs/reference/); link, don't restate.
+9. **Decisions are ADRs** in [docs/decisions/](docs/decisions/), condensed MADR,
+   **append-only**. Preserve the original decision. Use a
+   [dated amendment](docs/standards/documentation-style.md#7-adrs-english-madr)
+   for a clarification or correction that leaves the decision intact.
+   Supersede it with a new ADR for a reversal or replacement.
+10. **English, kebab-case, relative links, Mermaid, Conventional Commits.**
 
 ## Before you start
 

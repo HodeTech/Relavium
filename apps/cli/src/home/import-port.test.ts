@@ -279,6 +279,12 @@ describe('a refusal is said as a person reads it: the file once, scrubbed, cut a
     );
   });
 
+  it('cuts no-space refusals before a surrogate pair at the hard limit', () => {
+    const reason = refused('d/'.repeat(113) + 'x😀' + 'z'.repeat(24) + '.yaml');
+    expect(reason.endsWith('x…')).toBe(true);
+    expect(reason).not.toMatch(/\p{Cs}/u);
+  });
+
   it('a long run with no space (a path) is cut where the bound falls, not dropped', () => {
     const reason = refused(`${'d/'.repeat(300)}missing.yaml`);
     expect(reason.length).toBeLessThanOrEqual(240);

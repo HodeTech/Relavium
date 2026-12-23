@@ -5,6 +5,7 @@ import { registerCommands, type CommandContext } from './commands/specs.js';
 import { GLOBAL_OPTION_DESCRIPTORS } from './commands/descriptors.js';
 import type { DispatchCommand } from './commands/input.js';
 import type { CliIo } from './process/io.js';
+import { CLI_VERSION } from './version.js';
 
 export interface BuildProgramOptions {
   /** Suppress commander's human stderr so the boundary can re-render parse errors as JSON (--json). */
@@ -15,8 +16,7 @@ export interface BuildProgramOptions {
   readonly execute?: DispatchCommand;
 }
 
-import { CLI_VERSION } from './version.js';
-export { CLI_VERSION } from './version.js';
+export { CLI_VERSION };
 
 /**
  * The position-independent global flags are owned by `extractGlobalOptions` (options.ts), not

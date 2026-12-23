@@ -55,6 +55,7 @@ import {
   boundedListModels,
   isAbortSignal,
   isRecord,
+  schemaRecord,
   positiveModelInt,
   toModelListing,
   readRetryAfter,
@@ -499,16 +500,29 @@ function toAnthropicToolChoice(choice: ToolChoice): Anthropic.ToolChoice {
   return { type: 'tool', name: choice.name };
 }
 
+function isToolSchema(schema: Record<string, unknown>): schema is Anthropic.Tool.InputSchema {
+  const required = schema['required'];
+  return (
+    schema['type'] === 'object' &&
+    (required === undefined ||
+      (Array.isArray(required) && required.every((key) => typeof key === 'string')))
+  );
+}
+
 function toAnthropicTool(toolDef: ToolDef): Anthropic.Tool {
   const wire = toWire(toolDef, PROVIDER);
   if (!('input_schema' in wire)) {
     throw new Error('unreachable: the Anthropic wire shape always carries input_schema');
   }
+  const root = schemaRecord(wire.input_schema, PROVIDER);
+  const schema = root['type'] === undefined ? { ...root, type: 'object' } : root;
+  if (!isToolSchema(schema))
+    throw anthropicBadRequest(
+      'A tool input schema needs type object and a list of required names when present.',
+    );
   const tool: Anthropic.Tool = {
     name: wire.name,
-    // The canonical JSON-Schema is a valid Anthropic input schema; bridge the narrower SDK type
-    // at this vendor boundary.
-    input_schema: wire.input_schema as Anthropic.Tool.InputSchema,
+    input_schema: schema,
   };
   if (wire.description !== undefined) {
     tool.description = wire.description;
@@ -665,7 +679,7 @@ function buildCommonBody(
   if (req.responseFormat?.type === 'json' && modelAccepts(req.model, 'structuredOutput')) {
     // Native structured output via output_config (ADR-0030); the canonical JSON-Schema bridges here.
     body.output_config = {
-      format: { type: 'json_schema', schema: req.responseFormat.schema as Record<string, unknown> },
+      format: { type: 'json_schema', schema: schemaRecord(req.responseFormat.schema, PROVIDER) },
     };
   }
   applyAnthropicReasoning(body, req, maxTokens);
@@ -916,6 +930,19 @@ async function* streamChunks(
   }
   try {
     for await (const event of sdkStream) {
+      // The installed SDK normally consumes SSE heartbeats itself.
+      const eventType: string = event.type;
+      if (eventType === 'ping') continue;
+      if (sawStop && event.type !== 'message_stop') {
+        // A second completion or late block cannot replace the first usage or authorize a tool.
+        throw new LlmProviderError(
+          makeLlmError({
+            provider: PROVIDER,
+            kind: 'protocol',
+            message: 'The provider sent content after the final message delta.',
+          }),
+        );
+      }
       if (event.type === 'message_start') {
         usage = cumulative.observe(event.message.usage, false);
       } else if (event.type === 'message_delta') {
@@ -948,7 +975,8 @@ async function* streamChunks(
     // A cleanup throw after the authoritative failure is secondary. Emitting again would
     // manufacture a second canonical terminal and allow protocol failover before content.
     if (emittedNativeOverflow) return;
-    yield { type: 'error', error: { ...anthropicErrorToLlmError(err), usage } };
+    const error = err instanceof LlmProviderError ? err.llmError : anthropicErrorToLlmError(err);
+    yield { type: 'error', error: { ...error, usage } };
     return;
   }
   // No message_delta arrived → the SSE stream was cut before completion. Surface a retryable
@@ -965,6 +993,13 @@ async function* streamChunks(
         usage,
       },
     };
+    return;
+  }
+  try {
+    work?.finishSuccess(PROVIDER, usage);
+  } catch (error) {
+    if (!(error instanceof LlmProviderError)) throw error;
+    yield { type: 'error', error: error.llmError };
     return;
   }
   yield { type: 'stop', stopReason, ...evidence, usage };
@@ -1030,7 +1065,7 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       assertSupported(PROVIDER, SUPPORTS, req); // fail fast, never silently drop an unsupported feature
       assertMediaCapabilities(PROVIDER, SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
       let evidence: ReturnType<typeof requestEvidenceFields>;
-      let message: Anthropic.Message;
+      let usage: UsageEvidence | undefined;
       const work =
         options === undefined ? undefined : new ProviderInvocationWork(options, req.signal);
       try {
@@ -1044,19 +1079,12 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
           options !== undefined || req.exactOneShot === true ? 0 : undefined,
           work,
         );
-        message = await client.messages.create(body, requestOptions);
-      } catch (err) {
-        if (err instanceof LlmProviderError) throw err; // a pre-egress guard error — keep its classification
-        throw new LlmProviderError({ ...anthropicErrorToLlmError(err) });
-      } finally {
-        work?.retire();
-      }
-      const usage = mapUsage(message.usage);
-      if (isNativeContextOverflow(message.stop_reason)) {
-        // HTTP 200 is a processed, billed response even if its text happens to be empty.
-        throw new LlmProviderError(nativeContextOverflow(usage));
-      }
-      try {
+        const message = await client.messages.create(body, requestOptions);
+        usage = mapUsage(message.usage);
+        if (isNativeContextOverflow(message.stop_reason)) {
+          // HTTP 200 is a processed, billed response even if its text happens to be empty.
+          throw new LlmProviderError(nativeContextOverflow(usage));
+        }
         const unexpected =
           req.exactOneShot === true &&
           (message.stop_reason !== 'end_turn' ||
@@ -1066,15 +1094,23 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
                 block.type !== 'thinking' &&
                 block.type !== 'redacted_thinking',
             ));
-        return {
+        const result: LlmResult = {
           content: mapContent(message.content),
           stopReason: unexpected ? 'error' : mapStopReason(message.stop_reason),
           usage,
           ...evidence,
           raw: message,
         };
+        work?.finishSuccess(PROVIDER, usage);
+        return result;
       } catch (error) {
-        throw new LlmProviderError({ ...anthropicErrorToLlmError(error), usage });
+        if (error instanceof LlmProviderError) throw error;
+        throw new LlmProviderError({
+          ...anthropicErrorToLlmError(error),
+          ...(usage === undefined ? {} : { usage }),
+        });
+      } finally {
+        work?.retireAfterOutcome();
       }
     },
     stream(
@@ -1115,7 +1151,7 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
         try {
           yield* streamChunks(() => createClient(req.signal, key, 0, work), req, owned.plan, work);
         } finally {
-          work.retire();
+          work.retireAfterOutcome();
         }
       });
     },

@@ -6,6 +6,8 @@
 // `test -z "$(…)" || { …; }` form is POSIX-only and fails on cmd.exe / PowerShell, and this repo runs a
 // Windows CI leg. `git status --porcelain` (not `git diff`) because a NEW migration file is untracked, and
 // `git diff` does not see untracked files.
+import { resolveGit } from '../ci/tool-entry.mjs';
+import { isolatedGitEnvironment, resolvePnpm } from '../cli-package/process.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
@@ -13,8 +15,16 @@ import { dirname, resolve } from 'node:path';
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DRIZZLE_DIR = 'packages/db/drizzle';
 
-function run(command, args) {
-  return spawnSync(command, args, { cwd: repoRoot, encoding: 'utf8', shell: false });
+function run(command, args, env = process.env) {
+  return spawnSync(command, args, {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    shell: false,
+    env,
+    timeout: 120_000,
+    killSignal: 'SIGKILL',
+    maxBuffer: 4 * 1024 * 1024,
+  });
 }
 
 const controls = run(process.execPath, [
@@ -28,8 +38,9 @@ if (controls.status !== 0 || controls.error !== undefined) {
   process.exit(1);
 }
 
-// pnpm is the process manager already running this script, so it is on PATH by construction here.
-const generated = run('pnpm', ['--filter', '@relavium/db', 'db:generate']);
+// Resolve the JS entry or standalone pnpm executable without a platform shell.
+const pnpm = resolvePnpm();
+const generated = run(pnpm.command, [...pnpm.prefix, '--filter', '@relavium/db', 'db:generate']);
 if (generated.error !== undefined) {
   console.error(`✗ could not run db:generate — ${generated.error.message}`);
   process.exit(1);
@@ -40,12 +51,20 @@ if (generated.status !== 0) {
   process.exit(1);
 }
 
-const status = run('git', ['status', '--porcelain', DRIZZLE_DIR]);
+const status = run(
+  resolveGit(),
+  ['status', '--porcelain', '--untracked-files=all', '--', DRIZZLE_DIR],
+  isolatedGitEnvironment(),
+);
 if (status.error !== undefined) {
   console.error(`✗ could not run git status — ${status.error.message}`);
   process.exit(1);
 }
 
+if (status.status !== 0) {
+  console.error('Git status failed. Migration drift could not be checked.');
+  process.exit(1);
+}
 const drift = (status.stdout ?? '').trim();
 if (drift !== '') {
   console.error(drift);
@@ -57,4 +76,23 @@ if (drift !== '') {
   process.exit(1);
 }
 
+const stamps = run(pnpm.command, [
+  ...pnpm.prefix,
+  '--filter',
+  '@relavium/db',
+  'exec',
+  'vitest',
+  'run',
+  'src/migration-stamp.test.ts',
+  '--no-passWithNoTests',
+]);
+if (stamps.error || stamps.status !== 0) {
+  console.error(
+    'Migration identity verification failed.',
+    stamps.error ?? '',
+    stamps.stdout,
+    stamps.stderr,
+  );
+  process.exit(1);
+}
 console.log('✓ the committed migration matches src/schema.ts.');

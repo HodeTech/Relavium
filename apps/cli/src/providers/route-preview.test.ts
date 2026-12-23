@@ -1,11 +1,9 @@
 import { ProviderDefinitionV1Schema } from '@relavium/shared/provider-definition';
+import { displayWidth } from '../render/tui/viewport.js';
 import { describe, expect, it } from 'vitest';
 
-import {
-  prepareProviderRouteReview,
-  previewProviderRoute,
-  routeReviewPages,
-} from './route-preview.js';
+import { prepareProviderRouteReview, previewProviderRoute } from './route-preview.js';
+import { routeReviewPages } from './route-review-pages.js';
 
 const declared = {
   schema_version: 1,
@@ -84,4 +82,15 @@ describe('portable provider route preview', () => {
     }
     expect(reviewedPath).toBe('API path ' + apiPath);
   });
+});
+
+it('keeps operator metadata within the terminal in display cells', () => {
+  const review = prepareProviderRouteReview(ProviderDefinitionV1Schema.parse(declared), 'default');
+  if (!review) throw new Error('Missing review');
+  const name = '界👨‍💻é'.repeat(24);
+  const pages = routeReviewPages('example-ai', { ...review, metadata: [name] }, 80, 24);
+  expect(pages?.join('').replaceAll('\n', '')).toContain(name);
+  expect(pages?.every((page) => page.split('\n').every((line) => displayWidth(line) < 80))).toBe(
+    true,
+  );
 });

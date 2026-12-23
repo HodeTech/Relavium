@@ -152,6 +152,17 @@ describe('the disposition of a departed hosted leg', () => {
     expect(card).toMatchObject({ disposition: 'taken_over', safety: 6 });
   });
 
+  it.each(['paused', undefined] as const)(
+    'distinguishes local publication failure after %s',
+    (outcome) => {
+      const card = describeHostedRunTerminal(
+        leg({ leg: 'resume', outcome, durability: 'uncertain', terminalError: 'internal' }),
+      );
+      expect(card).toMatchObject({ disposition: 'uncertain', safety: undefined });
+      expect(card.headline).toContain('without a confirmed result');
+    },
+  );
+
   it('settled: a resume leg whose stream closed with no event found the run already settled', () => {
     const card = describeHostedRunTerminal(leg({ leg: 'resume', outcome: undefined }));
     expect(card).toMatchObject({ disposition: 'settled', safety: undefined });
@@ -171,8 +182,10 @@ describe('the card agrees with the shell and is data only', () => {
   ).flatMap((outcome) =>
     (['durable', 'uncertain'] as const).flatMap((durability) =>
       (['start', 'resume'] as const).flatMap((kind) =>
-        [DETACHED, { ...DETACHED, moneyDurability: 'uncertain' } as const].map(
-          (departure): HostedRunTerminalInput => leg({ leg: kind, outcome, durability, departure }),
+        [DETACHED, { ...DETACHED, moneyDurability: 'uncertain' } as const].flatMap((departure) =>
+          ([undefined, 'internal'] as const).map((terminalError) =>
+            leg({ leg: kind, outcome, durability, departure, terminalError }),
+          ),
         ),
       ),
     ),
@@ -191,7 +204,10 @@ describe('the card agrees with the shell and is data only', () => {
       const safety = exit === 8 || exit === 7 || exit === 5 || exit === 6 ? exit : undefined;
       expect(card.safety, JSON.stringify(input)).toBe(safety);
       expect(card.disposition === 'uncertain' || card.disposition === 'taken_over').toBe(
-        safety !== undefined,
+        safety !== undefined ||
+          (input.terminalError === 'internal' &&
+            input.durability === 'uncertain' &&
+            (input.outcome === undefined || input.outcome === 'paused')),
       );
     }
   });

@@ -949,6 +949,12 @@ describe('SSRF floor (resolveServerConfigs network gate, 2.R Step 4c / ADR-0053)
 });
 
 describe('buildChildEnv (secret interpolation, 2.R Step 4)', () => {
+  it('applies the stdio byte ceiling to every injected resolver before interpolation', () => {
+    const env = { TOKEN: 'prefix-{{secrets.gh}}' };
+    const maximum = 'ä'.repeat(4096);
+    expect(buildChildEnv('fs', env, () => maximum)).toEqual({ TOKEN: 'prefix-' + maximum });
+    expect(() => buildChildEnv('fs', env, () => maximum + 'a')).toThrow(/8192 bytes/);
+  });
   it('resolves {{secrets.<name>}} into the child env value via the resolver (whole + embedded)', () => {
     const env = buildChildEnv(
       'fs',
@@ -1173,7 +1179,12 @@ describe('the consent gate is REQUIRED, not optional (ADR-0084 §1)', () => {
           return Promise.resolve(fakeClient());
         },
       }),
-    ).rejects.toMatchObject({ code: 'cli_internal', exitCode: 9 });
+    ).rejects.toMatchObject({
+      code: 'mcp_consent_unavailable',
+      exitCode: 9,
+      message:
+        'Local MCP startup needs approval. No program started. Retry in an interactive session or remove the local server declaration.',
+    });
     expect(started).toBe(0);
   });
 
@@ -1266,7 +1277,12 @@ describe('connectWorkflowMcp (run path)', () => {
           return fakeStart(new Map())();
         },
       }),
-    ).rejects.toMatchObject({ code: 'cli_internal', exitCode: 9 });
+    ).rejects.toMatchObject({
+      code: 'mcp_consent_unavailable',
+      exitCode: 9,
+      message:
+        'Local MCP startup needs approval. No program started. Retry in an interactive session or remove the local server declaration.',
+    });
     expect(started).toBe(0);
   });
 

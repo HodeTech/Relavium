@@ -20,7 +20,7 @@ import type { ReasoningEffort } from '@relavium/shared';
 
 import type { MentionReader } from '../render/tui/mention.js';
 import type { ReseatTarget } from '../commands/chat.js';
-import { ConfigWriteRefusedError } from '../config/write.js';
+import { ConfigSymlinkError } from '../config/write.js';
 import type { HomeChatSession, HomeModelsPort } from '../render/tui/home-controller.js';
 import {
   mountHostedChat,
@@ -582,7 +582,7 @@ describe.each(RENDERERS)('/models on the bare Home (%s)', (renderer) => {
   });
 
   it('a refused write says why on the hint row, and the Home takes input again', async () => {
-    const home = homeModels(() => Promise.reject(new ConfigWriteRefusedError()));
+    const home = homeModels(() => Promise.reject(new ConfigSymlinkError()));
     const m = mountHome(variant, { deps: { models: home.port } });
     try {
       await m.settle();

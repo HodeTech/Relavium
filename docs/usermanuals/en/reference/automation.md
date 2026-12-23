@@ -22,7 +22,7 @@ Other steps can continue after `human_gate:paused`. Check the terminal run event
 
 ## Choose a single-turn command
 
-The first example can contact a provider and stores a resumable chat. The second uses the [editor and fixture](../agents/agents.md) and does not save a chat transcript. In `-p` a leading slash, `@` or `!` is literal text.
+The first example can contact a provider and stores a resumable chat. The second uses the [editor and fixture](../agents/build-an-agent.md) and does not save a chat transcript. In `-p` a leading slash, `@` or `!` is literal text.
 
 `chat -p` treats `/rename` literally, disables MCP and refuses agent-declared stdio servers. A token limit can stop it before sending with exit `2`. `--allow-mcp-stdio` is for eligible commands such as `agent run`.
 

@@ -4,6 +4,9 @@
 - **Date**: 2026-12-14
 - **Related**: [Local-first](../standards/architectural-principles.md#3-local-first-by-default), [ADR-0115](0115-one-interrupt-keymap-for-the-interactive-cli.md), [ADR-0129](0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md), [ADR-0139](0139-a-workflow-run-is-hosted-inside-the-home.md), [ADR-0157](0157-input-typed-ahead-is-queued-and-never-answers-a-card.md), [ADR-0170](0170-waiting-messages-form-one-follow-up-turn.md), [MVP-12](../roadmap/phases/mvp-12.md)
 
+> Amended 2026-12-23: [ADR-0146](0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md) applies the first-run input guard and
+> initial focus to provider setup. Its amendment keeps the order of choices distinct from keyboard focus.
+
 ## Context
 
 An idle interrupt can clear a draft or paused waiting messages before the person sees what they lost. A live approval can occupy the keyboard while the user needs to reread a prior instruction. A parked input gate can be rejected in Home but the planned answer field remains unfinished.

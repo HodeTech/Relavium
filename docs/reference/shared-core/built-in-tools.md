@@ -512,7 +512,7 @@ for unattended execution. Typed Git inspection has its own read policy.
 | `http_request` | HTTPS request. The [built-in chat page reader](#interactive-web-tools) accepts a URL only. | response body or bounded page evidence | Block private, loopback, link-local and metadata addresses. Enforce the applicable host policy below. |
 | `web_search` | Search a host-selected endpoint. [Interactive chat](#interactive-web-tools) uses the fixed account-free Exa MCP route or a selected Exa key. | bounded search results | The host controls the route and any credential. Guided MCP search has a separate namespaced tool. |
 | `git_status` | Run `git status` / `git log` / `git diff` in the workspace (read-only). | the raw `git` process result | The model picks only the subcommand; any extra flags are **author-pinned via config**, not model-supplied (a model-controlled `--no-index`/`-p --all` would read arbitrary files / dump history). |
-| `git_commit` | Create a commit with a message, optionally restricted to given pathspecs (does **not** `git add`/stage). | commit result | **Requires `gateApproved`** at the registry boundary. Both production agent-context producers currently supply `false`, including workflows; chat confirmation cannot provide it. Review changes and commit manually. Pathspecs are `--`-separated so they cannot become Git options. |
+| `git_commit` | Create a commit with a message and an explicit list of literal relative files (does **not** `git add`/stage). | commit result | **Requires `gateApproved`** at the registry boundary. Both production agent-context producers currently supply `false`, including workflows; chat confirmation cannot provide it. Review changes and commit manually. The CLI host requires explicit, unprotected regular files inside the workspace. Git options and pathspec magic are refused. |
 | `read_clipboard` | Read current clipboard text. | `string` | Powers "process what I just copied" triggers. |
 | `notify` | Send a native desktop notification (title, body, optional action buttons). | `void` | Lets an agent request attention mid-run without blocking the run. |
 | `mcp_call` | Connect to a registered MCP server and invoke one of its tools by name. | the MCP tool result as JSON | Server resolved from config; see [mcp-integration.md](mcp-integration.md). |
@@ -730,6 +730,8 @@ limits, independent of operating-system command-line capacity.
 | `write_file.content` | 8 MiB (8,388,608 bytes) |
 | `edit_file.old_string` / `edit_file.new_string` | 8 MiB each; `old_string` remains non-empty |
 | Filesystem tool `path` / `root`, and file discovery/list `glob` when supplied | 4,096 UTF-8 bytes; required paths remain non-empty |
+| `http_request.headers` | HTTP token names and byte values containing only tab, space, visible ASCII or bytes 128–255 |
+| `git_commit.files` | Required, 1–32 literal relative paths of at most 4 KiB each |
 | `http_request.body` | 1 MiB (1,048,576 bytes), when supplied |
 | `git_commit.message` | 16 KiB (16,384 bytes); still non-empty |
 | `run_command.args` | 256 entries, each at most 16 KiB, totaling at most 64 KiB (65,536 bytes) |
@@ -1196,28 +1198,27 @@ Because `@relavium/core` has **zero platform-specific imports**, the engine cann
 
 ## Notes, skills, Git inspection and planned file-structure tools — MVP-5
 
-Units 2, 4 and 5 bring the catalog to **22** built-ins on `development`. The planned structural tools bring it to **25** in Unit 6. The
+MVP-5 introduced the Git inspection, Notes, Skills and structural file tools. The
 decisions are [ADR-0154 (the policy of asking in auto)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md)
 for `git_inspect` and the approval behaviour, [ADR-0153 (Relavium keeps project and global notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md)
 for the note tools, [ADR-0152 (skills are a catalog the model and the user can open)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md)
 for the skill tools and [ADR-0155 (file changes are snapshotted and can be undone)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md)
 for the file-structure tools. The builds are MVP-5 units
 [2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md), [4](../../roadmap/phases/mvp-5/unit-4-notes.md),
-[5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md) and [6](../../roadmap/phases/mvp-5/unit-6-undo.md). The Git, Notes and Skills entries describe their implemented contracts. The structural-tool entries describe the Unit 6 design. This page is the catalog's home: the **registry rows** (id, grant, advertise rule, governance class,
+[5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md) and [6](../../roadmap/phases/mvp-5/unit-6-undo.md). These entries describe the implemented contracts. This page is the catalog's home: the **registry rows** (id, grant, advertise rule, governance class,
 approval per mode), the argument schemas, the bounds and the fixed result texts of the note and skill tools. Their
 behaviour in full (the quote rule, the capture policy and the auto-save content gate, the confinement steps, the active-set
 caps) is owned by the [notes reference](../cli/notes.md) and the [skills reference](../cli/skills.md), which this page does
-not restate; field names are final only when the owning unit's design review has confirmed them *(proposed — OD-T1)*.
+not restate.
 
-The catalog afterwards, in code order (`BUILTIN_TOOL_IDS`, sorted by code unit): `ask_user`, `author_workflow`,
+The registered catalog, in code order (`BUILTIN_TOOL_IDS`, sorted by code unit): `ask_user`, `author_workflow`,
 `delegate_task`, `delegation_control`, `delegation_status`, `delete_file`, `edit_file`, `find_files`, `git_commit`,
 `git_inspect`, `git_status`, `http_request`, `invoke_agent`, `list_agents`, `list_directory`, `list_workflows`, `make_directory`,
 `mcp_call`, `move_file`, `notify`, `propose_note`, `read_clipboard`, `read_file`, `read_media`, `read_skill_file`,
 `recall_note`, `run_command`, `run_workflow`, `save_agent`, `search_files`, `text_perspectives`, `use_skill`,
 `web_search`, `write_file` (34).
 `git_status` stays. The ADR-0128 receipt labels and the `approval_decisions.tool_label` set derive from this list
-automatically, so the eight ids become closed labels with no second list to edit. The pins that count or order the catalog
-change in the same commit (`builtins-identifier-order.test.ts`, `builtins.test.ts`, `registry.test.ts` and
+automatically. When the catalog changes, update tests for the count and order in the same commit (`builtins-identifier-order.test.ts`, `builtins.test.ts`, `registry.test.ts` and
 `builtin-model-schema.test.ts` in `packages/core`, and `default-agent.test.ts` in the CLI).
 
 ### Governance and approval, per tool and mode

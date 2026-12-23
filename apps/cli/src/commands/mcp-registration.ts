@@ -2,7 +2,12 @@ import { classified, incident, CLI_FAILURE_SITE } from '../diagnostics/source.js
 import { shellDetails, shellTableLine } from '../render/shell-table.js';
 import { interactiveReport } from '../process/terminal-display.js';
 import { select } from '@clack/prompts';
-import { McpServerRegistrationSchema, type McpServerRegistration } from '@relavium/shared';
+import {
+  MCP_CONNECT_TIMEOUT_CEILING_MS,
+  McpServerRegistrationSchema,
+  permitsMcpNetworkBearer,
+  type McpServerRegistration,
+} from '@relavium/shared';
 
 import { runSessionPrompt } from '../chat/session-prompt.js';
 import { ConfigError } from '../config/errors.js';
@@ -25,7 +30,11 @@ import {
   readMcpRegistrationInventory,
   readMcpRegistrations,
 } from '../mcp/registrations.js';
-import { McpBearerEndpointError, RemoteMcpWebSocketError } from '../mcp/endpoint.js';
+import {
+  McpNetworkEndpointError,
+  McpBearerEndpointError,
+  RemoteMcpWebSocketError,
+} from '../mcp/endpoint.js';
 import {
   describeMcpRegistrationImpact,
   exactMcpRegistrationReview,
@@ -42,6 +51,171 @@ import { writeRecordLines } from '../render/records.js';
 import type { McpRegistrationAction } from './descriptors.js';
 import type { CommandInput, DispatchContext } from './input.js';
 
+const ENDPOINT_REPAIR = {
+  malformed: 'Use a valid HTTPS URL for a remote MCP server.',
+  credentials: 'Remove credentials from the URL and use a named MCP secret reference.',
+  private:
+    'This address is private. Use a public HTTPS URL or pass --allow-local-endpoint for a trusted local server.',
+  metadata: 'Link-local and cloud metadata addresses are blocked. Choose a different server.',
+  insecure: 'Remote HTTP and SSE servers require an HTTPS URL.',
+} satisfies Record<McpNetworkEndpointError['reason'], string>;
+
+type InputIssue =
+  | 'timeout'
+  | 'transport'
+  | 'url'
+  | 'command'
+  | 'args'
+  | 'env'
+  | 'auth'
+  | 'allow_local_endpoint'
+  | 'fields';
+
+function registrationIssue(field: unknown): InputIssue {
+  switch (field) {
+    case 'transport':
+    case 'url':
+    case 'command':
+    case 'args':
+    case 'env':
+    case 'auth':
+    case 'allow_local_endpoint':
+      return field;
+    case 'connect_timeout_ms':
+      return 'timeout';
+    default:
+      return 'fields';
+  }
+}
+
+// Never forward raw schema text. Some invalid fields contain credentials.
+function registrationRepair(fields: Partial<McpServerRegistration>, issue: InputIssue): string {
+  switch (issue) {
+    case 'timeout':
+      return `Set --connect-timeout-ms to a whole number from 1 to ${MCP_CONNECT_TIMEOUT_CEILING_MS}.`;
+    case 'transport':
+      return 'Choose a transport with --transport.';
+    case 'command':
+      return fields.transport === 'stdio'
+        ? 'Specify a nonempty --command for stdio.'
+        : 'Remove --command. It is only available for stdio.';
+    case 'args':
+      return 'Remove --arg. Arguments are only available for stdio.';
+    case 'env':
+      return fields.transport === 'stdio'
+        ? 'Check the environment names in --env-secret.'
+        : 'Remove --env-secret. Environment variables are only available for stdio.';
+    case 'allow_local_endpoint':
+      return 'Remove --allow-local-endpoint for stdio.';
+    case 'url':
+      if (fields.transport === 'stdio') return 'Remove --url for stdio.';
+      return fields.transport === 'websocket'
+        ? 'Use a local ws:// or wss:// URL and pass --allow-local-endpoint.'
+        : 'Provide a valid --url. Remote HTTP and SSE servers require HTTPS.';
+    case 'auth':
+      return fields.transport === 'stdio' || fields.transport === 'websocket'
+        ? 'Remove --bearer-secret. Bearer authentication requires HTTP or SSE over public HTTPS.'
+        : 'For Bearer authentication, use a named secret with a public HTTPS endpoint.';
+    case 'fields':
+      return 'Check the MCP registration fields.';
+  }
+}
+
+class McpRegistrationInputError extends CliError {
+  constructor(repair: string) {
+    super('invalid_invocation', repair);
+  }
+}
+
+function parseConnectionTimeout(fields: Partial<McpServerRegistration>, connectTimeoutMs: string) {
+  if (
+    connectTimeoutMs.length > String(MCP_CONNECT_TIMEOUT_CEILING_MS).length ||
+    !/^[1-9]\d*$/u.test(connectTimeoutMs) ||
+    Number(connectTimeoutMs) > MCP_CONNECT_TIMEOUT_CEILING_MS
+  )
+    throw new McpRegistrationInputError(registrationRepair(fields, 'timeout'));
+  return Number(connectTimeoutMs);
+}
+
+function registrationEnvironment(
+  fields: Partial<McpServerRegistration>,
+  envSecret: readonly unknown[],
+) {
+  const variables = new Map(Object.entries(fields.env ?? {}));
+  for (const item of envSecret) {
+    if (typeof item !== 'string')
+      throw new CliError('invalid_invocation', 'Use --env-secret VARIABLE=name.');
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)=([A-Za-z0-9._-]+)$/u.exec(item);
+    const variable = match?.[1];
+    const secret = match?.[2];
+    if (variable === undefined || secret === undefined)
+      throw new CliError('invalid_invocation', 'Use --env-secret VARIABLE=name.');
+    variables.set(variable, `{{secrets.${secret}}}`);
+  }
+  return Object.fromEntries(variables);
+}
+
+// [--clear name, configuration field, option binding]. An edit overlays a
+// stored row. Omitting a flag cannot remove an inherited field.
+const CLEARABLE = [
+  ['command', 'command', 'command'],
+  ['args', 'args', 'arg'],
+  ['env', 'env', 'envSecret'],
+  ['url', 'url', 'url'],
+  ['auth', 'auth', 'bearerSecret'],
+  ['local-endpoint', 'allow_local_endpoint', 'allowLocalEndpoint'],
+  ['connect-timeout', 'connect_timeout_ms', 'connectTimeoutMs'],
+] as const;
+
+// A changed destination can invalidate an otherwise valid saved credential.
+// Point at the conflicting endpoint setting before proposing any field removal.
+function bearerEndpointRepair(
+  fields: Partial<McpServerRegistration>,
+  options: CommandInput['options'],
+): string | undefined {
+  const { transport, url, auth, allow_local_endpoint: local } = fields;
+  if (!auth || (transport !== 'http' && transport !== 'sse')) return undefined;
+  if (!permitsMcpNetworkBearer(transport, url, false))
+    return 'Use a public HTTPS --url for Bearer authentication.';
+  if (local !== true) return undefined;
+  return options['allowLocalEndpoint'] === true
+    ? 'Remove --allow-local-endpoint to use Bearer authentication.'
+    : 'Use --clear local-endpoint to enable Bearer authentication on this public HTTPS endpoint.';
+}
+
+function validateRegistration(
+  fields: Partial<McpServerRegistration>,
+  options: CommandInput['options'],
+) {
+  const parsed = McpServerRegistrationSchema.safeParse(fields);
+  if (parsed.success) return parsed.data;
+  const issues = parsed.error.issues;
+  // Keep the schema authoritative even for userinfo the endpoint parser
+  // rejects before it can return an authority.
+  if (
+    issues.some((issue) => issue.code === 'custom' && issue.params?.['mcpUrlCredentials'] === true)
+  )
+    throw new McpRegistrationInputError('Remove credentials from the URL.');
+  const invalid = new Set(issues.map((issue) => issue.path[0]));
+  if (invalid.has('url') && fields.transport !== 'stdio')
+    throw new McpRegistrationInputError(registrationRepair(fields, 'url'));
+  if (invalid.has('auth')) {
+    const repair = bearerEndpointRepair(fields, options);
+    if (repair) throw new McpRegistrationInputError(repair);
+  }
+  const inherited = CLEARABLE.filter(
+    ([, field, option]) =>
+      invalid.has(field) && fields[field] !== undefined && options[option] === undefined,
+  ).map(([label]) => '--clear ' + label);
+  if (inherited.length)
+    throw new McpRegistrationInputError(
+      'Remove incompatible saved fields with ' + inherited.join(' ') + '.',
+    );
+  throw new McpRegistrationInputError(
+    registrationRepair(fields, invalid.has('url') ? 'url' : registrationIssue(issues[0]?.path[0])),
+  );
+}
+
 function connectionCandidate(
   input: CommandInput,
   name: string,
@@ -51,17 +225,8 @@ function connectionCandidate(
     previous === undefined ? { name } : { ...previous };
   const { arg, auth, bearerSecret, clear, command, connectTimeoutMs, envSecret, transport, url } =
     input.options;
-  const clearable = {
-    command: 'command',
-    args: 'args',
-    env: 'env',
-    url: 'url',
-    auth: 'auth',
-    'local-endpoint': 'allow_local_endpoint',
-    'connect-timeout': 'connect_timeout_ms',
-  } as const;
   for (const field of Array.isArray(clear) ? clear : []) {
-    const property = Object.entries(clearable).find(([label]) => label === field)?.[1];
+    const property = CLEARABLE.find(([label]) => label === field)?.[1];
     if (property === undefined)
       throw new CliError('invalid_invocation', 'Unknown connection field.');
     delete fields[property];
@@ -80,35 +245,13 @@ function connectionCandidate(
   }
   if (Array.isArray(arg)) fields.args = arg;
   if (input.options['allowLocalEndpoint'] === true) fields.allow_local_endpoint = true;
-  if (typeof connectTimeoutMs === 'string') {
-    if (!/^[1-9][0-9]{0,6}$/u.test(connectTimeoutMs))
-      throw new CliError('invalid_invocation', 'Provide a connection deadline in milliseconds.');
-    fields.connect_timeout_ms = Number(connectTimeoutMs);
-  }
+  if (typeof connectTimeoutMs === 'string')
+    fields.connect_timeout_ms = parseConnectionTimeout(fields, connectTimeoutMs);
   if (auth !== undefined)
     throw new CliError('invalid_invocation', 'Use a named MCP secret reference.');
   if (typeof bearerSecret === 'string') fields.auth = { mode: 'bearer', secret: bearerSecret };
-  if (Array.isArray(envSecret)) {
-    const variables = new Map(Object.entries(fields.env ?? {}));
-    for (const item of envSecret) {
-      if (typeof item !== 'string')
-        throw new CliError('invalid_invocation', 'Use --env-secret VARIABLE=name.');
-      const match = /^([A-Za-z_][A-Za-z0-9_]*)=([A-Za-z0-9._-]+)$/u.exec(item);
-      const variable = match?.[1];
-      const secret = match?.[2];
-      if (variable === undefined || secret === undefined)
-        throw new CliError('invalid_invocation', 'Use --env-secret VARIABLE=name.');
-      variables.set(variable, `{{secrets.${secret}}}`);
-    }
-    fields.env = Object.fromEntries(variables);
-  }
-  const parsed = McpServerRegistrationSchema.safeParse(fields);
-  if (!parsed.success)
-    throw new CliError(
-      'invalid_invocation',
-      'The registration has invalid or incompatible connection fields.',
-    );
-  return parsed.data;
+  if (Array.isArray(envSecret)) fields.env = registrationEnvironment(fields, envSecret);
+  return validateRegistration(fields, input.options);
 }
 
 function registrationPreview(draft: PreparedMcpRegistration, impact: readonly string[]) {
@@ -487,7 +630,14 @@ export function mcpRegistrationCommand(
           'WebSocket is local only. For a remote server use Streamable HTTP over HTTPS with --transport http.',
         );
       }
-      if (error instanceof McpRegistrationCredentialFieldsError) {
+      if (error instanceof McpNetworkEndpointError) {
+        classified('validation_failed', error);
+        return refuse('invalid_registration', ENDPOINT_REPAIR[error.reason]);
+      }
+      if (
+        error instanceof McpRegistrationCredentialFieldsError ||
+        error instanceof McpRegistrationInputError
+      ) {
         classified('validation_failed', error);
         return refuse('invalid_registration', error.message);
       }

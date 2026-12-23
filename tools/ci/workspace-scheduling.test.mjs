@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { resolveGit } from './tool-entry.mjs';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -148,6 +149,8 @@ test('required and local CI share all workspace tasks and uncached per-invocatio
     readFileSync(new URL('turbo.json', root), 'utf8'),
   );
   assert.equal(turbo.error, undefined);
+  for (const name of ['BASELINE', 'LONG_HISTORY', 'CONTEXT', 'BOUND_TEXT'])
+    assert.ok(turbo.config.tasks.test.env.includes('RELAVIUM_' + name + '_REPORT'), name);
   assert.equal(command, 'turbo run lint && turbo run typecheck && turbo run test --concurrency=1');
   assert.ok(packageJson.scripts.ci.split(' && ').includes('pnpm ci:workspaces'));
   const workflow = parse(readFileSync(new URL('.github/workflows/ci.yml', root), 'utf8'));
@@ -170,6 +173,7 @@ test('required and local CI share all workspace tasks and uncached per-invocatio
     '$TURBO_DEFAULT$',
     '$TURBO_ROOT$/tools/fs-policy-controls/fixtures/media-source-loader.mjs',
     '$TURBO_ROOT$/tools/usage-coverage-controls/source-graph.mjs',
+    '$TURBO_ROOT$/tools/ci/code-unit.mjs',
     '$TURBO_ROOT$/tools/budget-replay-compat/system-tools.mjs',
   ])
     assert.ok(turbo.config.tasks['@relavium/db#test'].inputs.includes(input), input);
@@ -273,16 +277,51 @@ test('the nightly Node 22 workflow keeps the complete suite sharded and cache-is
   );
   assert.deepEqual(fullCommand.run.trim().split('\n'), [
     'pnpm turbo run typecheck --force',
-    'pnpm turbo run test --concurrency=1 --force -- --maxWorkers=1 --shard=${{ matrix.shard }}/4',
+    'if [ "${{ matrix.shard }}" = 1 ]; then',
+    '  pnpm turbo run test --filter=@relavium/authoring --concurrency=1 --force -- --maxWorkers=1',
+    'fi',
+    "pnpm turbo run test --filter='!@relavium/authoring' --concurrency=1 --force -- --maxWorkers=1 --shard=${{ matrix.shard }}/4",
     'pnpm turbo run build --force',
   ]);
   assert.equal(fullCommand['continue-on-error'], undefined);
+});
+
+test('every sharded workspace has enough files for four nonempty Vitest slices', () => {
+  const files = execFileSync(resolveGit(), ['ls-files', '-z', '--', 'packages', 'apps'], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 8 * 1024 * 1024,
+  }).split('\0');
+  const single = new Set(['@relavium/authoring']);
+  const workflow = readFileSync(new URL('.github/workflows/node-floor-full.yml', root), 'utf8');
+  for (const path of files.filter((file) =>
+    /^(?:apps|packages)\/[^/]+\/package\.json$/u.test(file),
+  )) {
+    const { name, scripts } = JSON.parse(readFileSync(new URL(path, root), 'utf8'));
+    if (!scripts?.test?.includes('vitest')) continue;
+    const directory = path.slice(0, -'package.json'.length);
+    const count = files.filter(
+      (file) => file.startsWith(directory) && /\.test\.tsx?$/u.test(file),
+    ).length;
+    assert.ok(count > 0, 'Missing tests for ' + name);
+    if (single.has(name)) {
+      assert.ok(workflow.includes('--filter=' + name + ' '));
+      assert.ok(workflow.includes("--filter='!" + name + "'"));
+      continue;
+    }
+    // Vitest takes ceil(N/4) consecutive files per slice.
+    assert.ok(
+      count > 3 * Math.ceil(count / 4),
+      name + ' needs an unsharded run in node-floor-full.yml',
+    );
+  }
 });
 
 test('the per-commit Node 22 slice keeps the runtime-sensitive areas', () => {
   const script = readFileSync(new URL('tools/ci/node-floor-tests.mjs', root), 'utf8');
   for (const file of [
     'src/render/tui/viewport.test.ts',
+    'src/render/tui/terminal-widths.test.ts',
     'src/render/tui/selection.test.ts',
     'src/process/native-process-owner.test.ts',
     'src/engine/tool-host/fs.test.ts',
@@ -842,3 +881,254 @@ for (const [name, mutate] of [
     assert.throws(() => checkWorkspaceSteps(workflow), assert.AssertionError);
   });
 }
+
+test('only Linux workspace Turbo steps receive remote cache credentials', () => {
+  const { parse } = createRequire(new URL('apps/cli/package.json', root))('yaml');
+  const source = readFileSync(new URL('.github/workflows/ci.yml', root), 'utf8');
+  const { jobs } = parse(source);
+  for (const key of ['TURBO_TOKEN', 'TURBO_TEAM']) {
+    const secret = 'secrets.' + key;
+    const runs = jobs['ci-work'].steps
+      .filter((step) => step.env?.[key]?.includes(secret))
+      .map((step) => step.run);
+    assert.equal(source.split(secret).length - 1, runs.length);
+    assert.deepEqual(runs, [
+      'pnpm ci:workspaces',
+      'pnpm turbo run build',
+      'pnpm turbo run format:check',
+    ]);
+    assert.equal(jobs['ci-work']['runs-on'], 'ubuntu-latest');
+  }
+});
+
+// Find platform gates in calls and local predicate aliases. Explicit opt-in
+// evidence runs live in their own workflows. Tests also run on Linux when a
+// gate accepts either Linux or macOS.
+function platformSelectors(source) {
+  const platforms = new Set();
+  if (!source.includes('process.platform')) return platforms;
+  const ts = createRequire(new URL('apps/cli/package.json', root))('typescript');
+  const doc = ts.createSourceFile('case.tsx', source, ts.ScriptTarget.Latest, true);
+  const variables = new Map();
+  function predicate(node, skip, seen = new Set()) {
+    if (!node || seen.has(node) || node.getText(doc).includes('process.env')) return;
+    seen.add(node);
+    if (ts.isParenthesizedExpression(node)) return predicate(node.expression, skip, seen);
+    if (ts.isIdentifier(node)) return predicate(variables.get(node.text), skip, seen);
+    if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken)
+      return predicate(node.operand, !skip, seen);
+    if (!ts.isBinaryExpression(node)) return;
+    const op = node.operatorToken.getText(doc);
+    if (op === (skip ? '||' : '&&')) {
+      predicate(node.left, skip, seen);
+      predicate(node.right, skip, seen);
+    }
+    if (op !== (skip ? '!==' : '===')) return;
+    for (const [subject, value] of [
+      [node.left, node.right],
+      [node.right, node.left],
+    ]) {
+      if (
+        subject.getText(doc) === 'process.platform' &&
+        ts.isStringLiteral(value) &&
+        ['darwin', 'win32'].includes(value.text)
+      )
+        platforms.add(value.text);
+    }
+  }
+  function visit(node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name))
+      variables.set(node.name.text, node.initializer);
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const name = node.expression.name.text;
+      const arg = node.arguments[0];
+      if (name === 'runIf' || name === 'skipIf') {
+        const clause = arg?.getText(doc) ?? '';
+        if (!/process\.env|timingMode|fixture === undefined/u.test(clause))
+          predicate(arg, name === 'skipIf');
+      }
+      if (name === 'each' && arg && ts.isConditionalExpression(arg)) {
+        for (const [branch, skip] of [
+          [arg.whenFalse, false],
+          [arg.whenTrue, true],
+        ]) {
+          if (ts.isArrayLiteralExpression(branch) && !branch.elements.length)
+            predicate(arg.condition, skip);
+        }
+      }
+    }
+    if (ts.isConditionalExpression(node)) {
+      if (node.whenFalse.getText(doc) === 'it.skip') predicate(node.condition, false);
+      if (node.whenTrue.getText(doc) === 'it.skip') predicate(node.condition, true);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(doc);
+  return platforms;
+}
+
+test('platform scheduling follows compound predicates, aliases and conditional tables', () => {
+  for (const source of [
+    "it.skipIf(process.platform !== 'win32' || !available)('sample', run)",
+    "const windows=process.platform==='win32'; it.runIf(windows && ready)('sample',run)",
+    "const host=process.platform==='win32'?it:it.skip",
+    "it.each(process.platform==='win32' ? [[1]] : [])('sample',run)",
+  ])
+    assert.deepEqual([...platformSelectors(source)], ['win32']);
+});
+
+test('platform, web and Undo cohorts are scheduled against existing sources', () => {
+  const { parse } = createRequire(new URL('apps/cli/package.json', root))('yaml');
+  const { jobs } = parse(readFileSync(new URL('.github/workflows/ci.yml', root), 'utf8'));
+  const floor = parse(readFileSync(new URL('.github/workflows/node-floor-full.yml', root), 'utf8'));
+  const timing = floor.jobs['undo-timings'].steps.find(
+    (step) => step.env?.RELAVIUM_UNDO_TIMINGS === '1',
+  );
+  assert.ok(floor.on.schedule.length && Object.hasOwn(floor.on, 'workflow_dispatch'));
+  const runs = (job) => jobs[job].steps.map((step) => step.run).join('\n');
+  assert.match(runs('coverage'), /pnpm coverage:web/u);
+  const timingJob = floor.jobs['undo-timings'];
+  assert.deepEqual(timingJob.env, { TURBO_TEAM: '', TURBO_TOKEN: '' });
+  assert.ok(timingJob.steps.some(({ run }) => run === 'pnpm turbo run build --force'));
+  const web = packageJson.scripts['coverage:web'].split(/\s+/u);
+  for (const required of [
+    'src/web/',
+    'src/mcp/',
+    'src/commands/mcp-registration.test.ts',
+    'src/popups/mcp-registration-editor.test.ts',
+    'src/popups/mcp-tool-browser.test.ts',
+    '--coverage.thresholds.lines=88',
+    '--coverage.thresholds.branches=82',
+  ]) {
+    assert.ok(web.includes(required), required);
+    if (required.startsWith('src/'))
+      assert.ok(existsSync(new URL('apps/cli/' + required, root)), required);
+  }
+  const inventory = execFileSync(resolveGit(), ['ls-files', '-z', '--', 'apps/cli/src'], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 8 * 1024 * 1024,
+  })
+    .split('\0')
+    .filter((path) => /\.test\.tsx?$/u.test(path));
+  assert.ok(inventory.length > 0);
+  const cohorts = {
+    win32: new Set(runs('windows-concurrency').split(/\s+/u)),
+    darwin: new Set(runs('macos-native-metadata').split(/\s+/u)),
+  };
+  for (const path of inventory) {
+    const source = readFileSync(new URL(path, root), 'utf8');
+    for (const platform of platformSelectors(source)) {
+      assert.ok(cohorts[platform].has(path.slice('apps/cli/'.length)), platform + ' needs ' + path);
+    }
+  }
+  const undo = ['src/engine/tool-host/fs-structural.test.ts', 'src/undo/journal.test.ts'];
+  for (const [command, paths] of [
+    [
+      runs('windows-concurrency'),
+      ['src/home/import-port-guards.test.ts', 'src/engine/tool-host/fs-report-parent.test.ts'],
+    ],
+    [runs('macos-native-metadata'), undo],
+    [timing.run, undo],
+  ]) {
+    for (const path of paths) {
+      assert.ok(command.split(/\s+/u).includes(path), path);
+      assert.ok(existsSync(new URL('apps/cli/' + path, root)), path);
+    }
+  }
+});
+
+test('the real package coverage gate rejects passing tests below each enforced floor and empty selections', () => {
+  // Vitest resolves its installed coverage provider from the fixture directory.
+  const scratch = fileURLToPath(new URL('node_modules/.cache/', root));
+  mkdirSync(scratch, { recursive: true });
+  const directory = mkdtempSync(join(scratch, 'relavium-coverage-floor-'));
+  try {
+    const run = (...flags) =>
+      spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(new URL('node_modules/vitest/vitest.mjs', root)),
+          'run',
+          '--config',
+          'probe.config.mjs',
+          '--maxWorkers=1',
+          '--minWorkers=1',
+          ...flags,
+        ],
+        {
+          cwd: directory,
+          encoding: 'utf8',
+          env: { ...process.env, RELAVIUM_COVERAGE_ENFORCED_ONLY: '1', NO_COLOR: '1' },
+          timeout: 60000,
+        },
+      );
+    const configUrl = new URL('vitest.config.ts', root);
+    writeFileSync(
+      join(directory, 'probe.config.mjs'),
+      `
+      import config from ${JSON.stringify(configUrl.href)};
+      const {coverage,passWithNoTests} = config.test;
+      export default {test:{globals:true,passWithNoTests,coverage:{...coverage,reporter:['text']}}};
+    `,
+    );
+    const empty = run('removed-file.test.ts');
+    assert.match(empty.stdout + empty.stderr, /No test files found/u);
+    assert.equal(empty.status, 1);
+    const cases = [];
+    for (const name of ['llm', 'mcp']) {
+      const source = 'packages/' + name + '/src';
+      mkdirSync(join(directory, source), { recursive: true });
+      writeFileSync(
+        join(directory, source, 'sample.ts'),
+        'export function optional(flag:boolean) {\n if (flag) {\n return 42;\n }\n return 0;\n}\n',
+      );
+      cases.push(
+        `import {optional as ${name}} from './${source}/sample.ts'; test('${name}',()=>expect(${name}(false)).toBe(0));`,
+      );
+    }
+    writeFileSync(join(directory, 'passing.test.ts'), cases.join('\n'));
+    const below = run('--coverage');
+    const output = below.stdout + below.stderr;
+    assert.match(output, /2 passed/u);
+    assert.equal(below.status, 1);
+    for (const name of ['llm', 'mcp'])
+      for (const metric of ['lines', 'branches']) {
+        assert.ok(
+          output
+            .split('\n')
+            .some(
+              (line) =>
+                line.includes(metric) &&
+                line.includes('90%') &&
+                line.includes('packages/' + name + '/'),
+            ),
+          output,
+        );
+      }
+  } finally {
+    rmSync(directory, { force: true, recursive: true });
+  }
+});
+
+test('each literal Vitest path in the CI cohorts and Web gate exists in its workspace', () => {
+  const { parse } = createRequire(new URL('apps/cli/package.json', root))('yaml');
+  const check = (workspace, command) => {
+    const prefix =
+      workspace === 'relavium' ? 'apps/cli/' : workspace.replace('@relavium/', 'packages/') + '/';
+    for (const [path] of command.matchAll(/\bsrc\/[a-zA-Z0-9_./-]+\.test\.tsx?\b/gu)) {
+      assert.ok(existsSync(new URL(prefix + path, root)), prefix + path);
+    }
+  };
+  check('relavium', packageJson.scripts['coverage:web']);
+  for (const filename of ['ci', 'node-floor-full', 'confinement-evidence']) {
+    const { jobs } = parse(
+      readFileSync(new URL('.github/workflows/' + filename + '.yml', root), 'utf8'),
+    );
+    for (const job of Object.values(jobs))
+      for (const step of job.steps ?? []) {
+        const workspace = /--filter (\S+) exec vitest run/u.exec(step.run)?.[1];
+        if (workspace) check(workspace, step.run);
+      }
+  }
+});

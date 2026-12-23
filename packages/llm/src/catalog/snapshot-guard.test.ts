@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
-import { CATALOG_SNAPSHOT } from './snapshot.js';
+import { CATALOG_SHA256, CATALOG_SNAPSHOT } from './snapshot.js';
 import type { CatalogModel, CatalogSnapshot } from './catalog-model.js';
 import { diffCatalog, moneyFingerprint } from './snapshot-guard.js';
 
@@ -25,6 +26,20 @@ const snapshot = (...models: CatalogModel[]): CatalogSnapshot =>
   Object.fromEntries(models.map((m) => [m.modelId, m]));
 
 describe('moneyFingerprint — EVERY money field, not just the flat pair', () => {
+  it('detects an output cap change before it can change a reservation', () => {
+    const diff = diffCatalog(snapshot(model()), snapshot(model({ maxOutputTokens: 1 })));
+    expect(diff.moved.map((change) => change.modelId)).toEqual(['m']);
+  });
+
+  it('pins the generated reseed digest to the committed snapshot offline', () => {
+    // Reproduce tools/sync-models-dev/sync.mjs catalogSha256 independently.
+    const canonical = Object.keys(CATALOG_SNAPSHOT)
+      .sort((a, b) => (a < b ? -1 : Number(a > b)))
+      .map((id) => `${id}=${JSON.stringify(CATALOG_SNAPSHOT[id])}`)
+      .join('\n');
+    expect(createHash('sha256').update(canonical).digest('hex')).toBe(CATALOG_SHA256);
+  });
+
   it('a moved CONTEXT-TIER rate changes the fingerprint even when the flat rate does not', () => {
     // The first guard compared `input/output` only. But the pre-egress estimate takes the HIGHEST applicable
     // tier, so on a long-context turn the TIER rate — not the flat rate — is the number that sizes the cap.
@@ -65,7 +80,7 @@ describe('moneyFingerprint — EVERY money field, not just the flat pair', () =>
   });
 
   it('distinguishes an ABSENT cache-read rate from a rate of ZERO', () => {
-    // `0` means "no discount"; absent means "no rate, fall back to the full input price". Collapsing them
+    // `0` means "free cache reads"; absent means "no rate, fall back to the full input price". Collapsing them
     // would let upstream flip one into the other — billing cached input as FREE — without tripping the guard.
     expect(moneyFingerprint(model({}))).not.toBe(
       moneyFingerprint(model({ cachedInputPerMtokMicrocents: 0 })),

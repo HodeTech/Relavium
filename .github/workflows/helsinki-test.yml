@@ -27,14 +27,13 @@ jobs:
           exit 1
       # Keep this manual deployment on its reviewed action set. setup-node disables
       # automatic caching and the matching artifact pair transfers one release file.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '22.23.1'
-          package-manager-cache: false
+          node-version-file: .nvmrc
       - name: Verify the website and its deployment bundle
         run: |
           set -euo pipefail
@@ -51,6 +50,7 @@ jobs:
           pnpm --filter @relavium/core... run build
           node tools/website/smoke.mjs
           git diff --exit-code HEAD -- site
+          python3 tools/website/build-docs.py --revision "$GITHUB_SHA"
           python3 -B infra/hetzner/website-deploy.py bundle > "$RUNNER_TEMP/test.tar"
       - name: Record exact release bytes
         id: bundle
@@ -60,7 +60,7 @@ jobs:
           test "$(stat -c %s "$RUNNER_TEMP/test.tar")" -le 8388608
           echo "name=test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "digest=$(sha256sum "$RUNNER_TEMP/test.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: github.event_name == 'workflow_dispatch'
         with:
           name: ${{ steps.bundle.outputs.name }}
@@ -87,7 +87,7 @@ jobs:
       cancel-in-progress: false
     steps:
       # No repository checkout or package lifecycle scripts in the credentialed job.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ needs.build.outputs.name }}
           path: ${{ runner.temp }}/release

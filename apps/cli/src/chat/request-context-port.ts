@@ -445,10 +445,14 @@ function instructionSections(nonce: string, budget: InstructionBudget): RequestC
   );
   if (budget.footer !== undefined) {
     const text = sectionContent(`\n\n${escapeContextDelimiters(budget.footer)}\n\n`);
+    const parents = budget.parentSkipped.length;
+    const over = budget.omitted.length - parents;
+    const reasons = [
+      over > 0 ? over + ' outside the budget' : '',
+      parents > 0 ? parents + ' skipped because parent instructions were not sent' : '',
+    ].filter(Boolean);
     const summary = sectionContent(
-      '\n\n[relavium: ' +
-        String(budget.omitted.length) +
-        ' instruction files were outside the budget.]\n\n',
+      '\n\n[relavium: instruction files omitted: ' + reasons.join(', ') + '.]\n\n',
     );
     sections.push({ origin: 'instructions', shedPriority: -1, normal: text, cut: summary });
   }

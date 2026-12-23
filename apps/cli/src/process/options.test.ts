@@ -86,6 +86,12 @@ describe('extractGlobalOptions', () => {
     expect(raw.cwd).toBeUndefined();
     expect(rest).toEqual(['node', 'relavium', 'run', '--', '--cwd', 'x']);
   });
+
+  it.each(['--config', '--cwd'])('refuses a repeat of %s across command positions', (flag) => {
+    const result = extractGlobalOptions(argv(flag + '=first', 'models', flag, 'second'));
+    expect(result.error?.code).toBe('invalid_invocation');
+    expect(result.error?.message).toContain(flag);
+  });
 });
 
 describe('resolveGlobalOptions', () => {

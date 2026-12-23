@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { mp4 } from './media-verifier-mp4.js';
+import { ParserReader } from './media-verifier-reader.js';
+import { describe, expect, it, vi } from 'vitest';
 import { MediaAdmissionError } from './media-admission.js';
 import { join, mp4Video, textBytes, uint32 } from './media-test-vectors.js';
 import { createMediaVerifier } from './media-verifier.js';
@@ -45,4 +47,21 @@ describe('ISO BMFF ordinary and extended box sizes remain distinct', () => {
         reason: new MediaAdmissionError('invalid_format'),
       });
   });
+});
+
+it('streams a final unbounded mdat with a partial last chunk and requires payload', () => {
+  const head = videoWithFinalMdat('eof').slice(0, -3);
+  expect(outcome(head, head.length)).toMatchObject({ status: 'rejected' });
+  const full = join(head, new Uint8Array(1024 * 1024 + 17));
+  const parser = mp4();
+  const reader = new ParserReader(parser);
+  reader.push(full.subarray(0, head.length + 1));
+  // The remaining opaque tail needs no further parser steps until EOF.
+  const advance = vi.spyOn(parser, 'next');
+  reader.push(full.subarray(head.length + 1, head.length + 512));
+  expect(advance).not.toHaveBeenCalled();
+  reader.push(full.subarray(head.length + 512));
+  expect(reader.finish()).toBe('video/mp4');
+  expect(advance).toHaveBeenCalledOnce();
+  expect(outcome(full, head.length + 1)).toMatchObject({ status: 'fulfilled' });
 });

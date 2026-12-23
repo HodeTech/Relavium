@@ -134,6 +134,7 @@ export function pageRunEvents(
   }
   // The pages were all used: one more look says whether the log ended exactly there or goes on.
   const more = reader.loadRunEventsAfter(runId, after, 1);
+  skipped += more.skipped.length;
   return { events, skipped, complete: more.scannedThroughSeq <= after };
 }
 

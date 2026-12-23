@@ -66,13 +66,13 @@ export interface CatalogModel {
   readonly modelId: string;
   readonly displayName: string;
   readonly contextWindowTokens: number;
-  /** The model's own output ceiling. Nothing clamps against it today — half of "max tokens errors". */
+  /** The model's own output ceiling. Used to clamp eligible mapped requests. */
   readonly maxOutputTokens: number;
   readonly inputPerMtokMicrocents: number;
   readonly outputPerMtokMicrocents: number;
   /**
    * **Absent ≠ 0.** 19 of the ~97 imported models carry no cache-read rate (`gpt-5.4-pro` among them). `0` means
-   * *"no discount"* — writing it for an absent rate would bill cached input at **zero**, a silent undercharge in
+   * *"free cache reads"* — writing it for an absent rate would bill cached input at **zero**, a silent undercharge in
    * the mechanism this work exists to harden. Absent ⇒ the cost path falls back to the full input rate.
    */
   readonly cachedInputPerMtokMicrocents?: number;

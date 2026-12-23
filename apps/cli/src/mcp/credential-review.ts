@@ -1,3 +1,4 @@
+import { stdioSecretTooLong, MAX_STDIO_SECRET_BYTES } from '../secrets/mcp-secret.js';
 import { incident } from '../diagnostics/source.js';
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 import { ConfigWriteRefusedError } from '../config/write.js';
@@ -98,7 +99,17 @@ export function prepareMcpCredentialReview(
           admit();
           const provided = await flow.password({
             message: 'MCP credential',
-            validate: (value) => (value.trim().length === 0 ? 'Enter the credential.' : undefined),
+            ...(target === undefined
+              ? {
+                  rejected: `Enter a nonempty credential of at most ${MAX_STDIO_SECRET_BYTES} bytes.`,
+                }
+              : {}),
+            validate: (value) => {
+              if (value.trim().length === 0) return 'Enter the credential.';
+              if (target === undefined && stdioSecretTooLong(value.trim()))
+                return `Use a credential of at most ${MAX_STDIO_SECRET_BYTES} bytes.`;
+              return undefined;
+            },
           });
           if (typeof provided !== 'string' || input.aborted) return 'cancelled';
           secret = provided.trim();

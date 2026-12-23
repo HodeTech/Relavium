@@ -336,6 +336,7 @@ const nodeHost = (): TabHostState => {
       position: { index: 3, of: 4 },
       authoredType: 'agent',
       attemptNumbers: [1],
+      stepsComplete: true,
       eventsComplete: true,
     },
   });

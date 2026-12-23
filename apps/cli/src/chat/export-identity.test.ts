@@ -416,6 +416,13 @@ describe('Q31 · saved, scripted and historical exports', () => {
     expect(() => exportSessionToProject(options)).toThrow(/historical/);
     expect(readdirSync(path)).toEqual(['exported-session-s1.relavium.yaml']);
   });
+  it('ignores unrelated files and directories during a strict legacy ownership scan', () => {
+    const { options, path } = fixture(undefined, true);
+    mkdirSync(join(path, 'notes'), { recursive: true });
+    writeFileSync(join(path, 'README.md'), '# Help');
+    expect(() => prepareSessionExport(options)).not.toThrow();
+    expect(() => exportSessionToProject(options)).not.toThrow();
+  });
   it.each(['invalid', 'oversized', 'budget', 'nonregular'])(
     'stops incomplete legacy discovery for %s catalog input',
     (mode) => {

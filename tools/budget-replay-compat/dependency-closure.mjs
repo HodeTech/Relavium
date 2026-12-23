@@ -1,4 +1,5 @@
 /** Freeze actual Node lookup edges before running either source version. */
+import { byCodeUnit } from '../ci/code-unit.mjs';
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
@@ -170,7 +171,7 @@ export function snapshotDependencyClosure(repository, owned, pins, portableBytes
   }
   // Check the reconstructed lookup, including absent edges, so root imports cannot change a peer's presence.
   for (const pin of pins.packages) verifyEdges(copied.get(pin.relativePackageRoot), pin, copied);
-  files.sort((a, b) => a.path.localeCompare(b.path));
+  files.sort((a, b) => byCodeUnit(a.path, b.path));
   const runtime = {
     files,
     packages: pins.packages.map(({ name, relativePackageRoot, edges }) => ({

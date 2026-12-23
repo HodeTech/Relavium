@@ -1,11 +1,11 @@
 import { requestEvidenceFields } from './request-evidence.js';
 import {
   geminiUsage,
+  geminiUsageObservation,
+  type NativeUsageObservation,
   nativeFieldPresent,
   requireMediaUsage,
-  retainUsageObservation,
-  interruptedUsage,
-  missingUsage,
+  NativeStreamUsage,
   usageApplicability,
   type UsageApplicability,
 } from './native-usage.js';
@@ -178,10 +178,11 @@ interface GeminiPart {
 
 /** The subset of a `GenerateContentResponse` the fold reads (the real SDK type satisfies this). */
 export interface GeminiResponse {
-  candidates?: Array<{ content?: { parts?: GeminiPart[] }; finishReason?: string }>;
+  candidates?: Array<{ index?: number; content?: { parts?: GeminiPart[] }; finishReason?: string }>;
   // Present (with a blockReason) when the prompt itself is blocked and no candidate is produced.
   promptFeedback?: { blockReason?: string };
   usageMetadata?: {
+    totalTokenCount?: number;
     promptTokenCount?: number;
     candidatesTokenCount?: number;
     cachedContentTokenCount?: number;
@@ -989,7 +990,7 @@ interface GeminiStreamState {
   /** The prompt was blocked (content_filter), not a normal completion. */
   blocked: boolean;
   finishReason: string | undefined;
-  usage: UsageEvidence;
+  readonly usage: NativeStreamUsage;
   applicability: UsageApplicability;
   readonly ids: GeminiToolCallIds;
 }
@@ -1057,10 +1058,58 @@ function foldGeminiPart(part: GeminiPart, state: GeminiStreamState): StreamChunk
 
 function hasInlineMedia(candidates: GeminiResponse['candidates']): boolean {
   return (
-    candidates?.some((candidate) =>
-      candidate.content?.parts?.some((part) => nativeFieldPresent(part, 'inlineData')),
-    ) === true
+    Array.isArray(candidates) &&
+    candidates.some((candidate) => {
+      const parts = candidate?.content?.parts;
+      return Array.isArray(parts) && parts.some((part) => nativeFieldPresent(part, 'inlineData'));
+    })
   );
+}
+
+/** A prompt block may arrive with the finish or later. Confirm that frame's counters exactly once. */
+function confirmGeminiTerminal(
+  state: GeminiStreamState,
+  ownedUsage: NativeUsageObservation | undefined,
+): void {
+  if (state.sawTerminal) return;
+  if (ownedUsage !== undefined) state.usage.observe(ownedUsage, true);
+  state.sawTerminal = true;
+}
+
+function invalidCandidate(): never {
+  throw new LlmProviderError(
+    makeLlmError({
+      provider: PROVIDER,
+      kind: 'protocol',
+      message: 'The provider sent an invalid candidate selection.',
+    }),
+  );
+}
+
+/** A sole Gemini candidate can omit the zero index. Empty frames can still carry usage or a block. */
+function selectedCandidate(candidates: GeminiResponse['candidates']) {
+  if (candidates === undefined) return undefined;
+  if (!Array.isArray(candidates) || candidates.length > 1) invalidCandidate();
+  if (candidates.length === 0) return undefined;
+  const candidate = candidates[0];
+  if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate))
+    invalidCandidate();
+  const index = candidate.index;
+  if (index !== undefined && index !== 0) invalidCandidate();
+  const finish = candidate.finishReason;
+  if (finish !== undefined && (typeof finish !== 'string' || finish.trim().length === 0))
+    invalidCandidate();
+  return { candidate, finishReason: finish === 'FINISH_REASON_UNSPECIFIED' ? undefined : finish };
+}
+
+function observeGeminiMedia(
+  state: GeminiStreamState,
+  candidates: GeminiResponse['candidates'],
+): void {
+  if (hasInlineMedia(candidates)) {
+    state.applicability = { ...state.applicability, unreportedMedia: true };
+    state.usage.requireMedia(state.applicability);
+  }
 }
 
 /** Fold one streamed Gemini response into chunks, updating the terminal/usage tracking on `state`. */
@@ -1070,30 +1119,41 @@ function foldGeminiResponse(response: GeminiResponse, state: GeminiStreamState):
   // metadata is captured, even a complete set of counters is only a nonfinal observation.
   const nativeUsage = response.usageMetadata;
   const ownedUsage =
-    nativeUsage === undefined ? undefined : mapUsage(nativeUsage, state.applicability);
-  if (ownedUsage !== undefined) {
-    state.usage = retainUsageObservation(
-      state.usage,
-      interruptedUsage(ownedUsage, state.sawTerminal),
-    );
-  }
+    nativeUsage === undefined
+      ? undefined
+      : geminiUsageObservation(nativeUsage, state.applicability);
+  if (ownedUsage !== undefined) state.usage.observe(ownedUsage, state.sawTerminal);
   const candidates = response.candidates;
-  const candidate = candidates?.[0];
-  const finishReason = candidate?.finishReason;
+  const alreadyFinished = state.sawTerminal;
+  // A rejected footer can reveal a missing billing axis. On the first
+  // terminal, own the finish before a content getter can fail instead.
+  if (alreadyFinished) observeGeminiMedia(state, candidates);
+  const selected = selectedCandidate(candidates);
+  const candidate = selected?.candidate;
+  const finishReason = selected?.finishReason;
+  if (alreadyFinished) {
+    if (finishReason !== undefined || isPromptBlocked(response.promptFeedback))
+      throw new LlmProviderError(
+        makeLlmError({
+          provider: PROVIDER,
+          kind: 'protocol',
+          message:
+            finishReason !== undefined
+              ? 'The provider sent a candidate after the final response.'
+              : 'The provider sent a prompt block after the final response.',
+        }),
+      );
+    return out;
+  }
   if (finishReason !== undefined) {
+    confirmGeminiTerminal(state, ownedUsage);
     state.finishReason = finishReason;
-    state.sawTerminal = true;
-    if (ownedUsage !== undefined) state.usage = retainUsageObservation(state.usage, ownedUsage);
   }
   if (isPromptBlocked(response.promptFeedback)) {
+    confirmGeminiTerminal(state, ownedUsage);
     state.blocked = true;
-    state.sawTerminal = true;
-    if (ownedUsage !== undefined) state.usage = retainUsageObservation(state.usage, ownedUsage);
   }
-  if (hasInlineMedia(candidates)) {
-    state.applicability = { ...state.applicability, unreportedMedia: true };
-    state.usage = requireMediaUsage(state.usage, state.applicability);
-  }
+  observeGeminiMedia(state, candidates);
   for (const part of candidate?.content?.parts ?? []) {
     out.push(...foldGeminiPart(part, state));
   }
@@ -1124,7 +1184,7 @@ async function* streamChunks(
     sawTerminal: false,
     blocked: false,
     finishReason: undefined,
-    usage: missingUsage(),
+    usage: new NativeStreamUsage(PROVIDER),
     applicability,
     ids: new GeminiToolCallIds(),
   };
@@ -1148,7 +1208,7 @@ async function* streamChunks(
       yield* foldGeminiResponse(response, state);
     }
   } catch (err) {
-    yield { type: 'error', error: { ...geminiErrorToLlmError(err), usage: state.usage } };
+    yield { type: 'error', error: { ...geminiErrorToLlmError(err), usage: state.usage.evidence } };
     return;
   }
   const tail: StreamChunk[] = [];
@@ -1164,7 +1224,7 @@ async function* streamChunks(
           kind: 'transport',
           message: 'stream ended before a finishReason (truncated response)',
         }),
-        usage: state.usage,
+        usage: state.usage.evidence,
       },
     };
     return;
@@ -1172,7 +1232,7 @@ async function* streamChunks(
   const stopReason: StopReason = state.blocked
     ? 'content_filter'
     : mapStopReason(state.finishReason, state.hasToolCalls);
-  yield { type: 'stop', stopReason, ...evidence, usage: state.usage };
+  yield { type: 'stop', stopReason, ...evidence, usage: state.usage.evidence };
 }
 
 // --- Generative media (Imagen, sync) ---------------------------------------------------------

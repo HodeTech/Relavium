@@ -1,6 +1,7 @@
 # Release a Surface
 
-> Status: partial — the CLI (npm) release flow is complete (2.L, ADR-0051); the desktop (`.dmg`) and VS Code (`.vsix`) sections are still to be expanded
+> **CLI publication is blocked.** The package verification workflow is available.
+> Desktop and VS Code releases are planned.
 
 This runbook will describe how to cut a release for each Phase-1 Relavium surface. The
 three surfaces ship through three different channels, but they all build on the same
@@ -16,12 +17,12 @@ For the package layout referenced below, see
 
 | Surface | Artifact | Channel |
 |---------|----------|---------|
-| Desktop (`apps/desktop`) | `.dmg` (macOS), platform installers (Windows/Linux) | Direct download / `brew install --cask relavium` |
+| Desktop (`apps/desktop`) | `.dmg` (macOS), platform installers (Windows/Linux) | Planned direct download |
 | CLI (`apps/cli`) | npm package | `npm install -g relavium` |
-| VS Code extension (`apps/vscode-extension`) | `.vsix` | VS Code Marketplace |
+| VS Code extension (`apps/vscode-extension`) | `.vsix` | Planned VS Code Marketplace release |
 
-> **Phase 2 (cloud).** Releasing `apps/api` and `apps/portal` is out of scope for this
-> Phase-1 runbook and will be added when the cloud layer ships.
+> The [service ownership review](../roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review)
+> covers the API and Portal. Their releases are outside this runbook.
 
 ## Pre-release gate (all surfaces)
 
@@ -45,7 +46,7 @@ The CLI publishes to public npm as **`relavium`** (`npm install -g relavium`). T
 every third-party dependency, which install normally (prebuilt native addons included). The full rationale
 and the bundle boundary are [ADR-0051](../decisions/0051-cli-distribution-thin-bundle-private-engine.md).
 
-**This is the first release flow; desktop and VS Code inherit its shape (pack → cross-OS smoke → publish).**
+See the [CLI release workflow](../../.github/workflows/release.yml) for the executable checks.
 
 > **Publication is refused — interim, 2026-10-22 (Wave 3 Step 9a.1).** The `publish` job first runs
 > a fail-closed guard that refuses every artifact: only a verified release candidate (exact tarball,
@@ -73,34 +74,31 @@ and the bundle boundary are [ADR-0051](../decisions/0051-cli-distribution-thin-b
 
 ### Release steps
 
-1. **Pre-release gate.** A green `pnpm turbo run lint typecheck test build` on `main`; bump
-   `apps/cli/package.json` `version` (semver; pre-1.0 today); update the CHANGELOG.
-2. **Tag.** Push a `v<version>` tag (e.g. `v0.1.0`). This triggers the **`Release CLI`** workflow
-   (`.github/workflows/release.yml`):
-   - **`pack`** (ubuntu) — builds the engine + bundle, runs the bundle-closure guard, and `pnpm pack`s the
-     tarball (resolving `catalog:`/`workspace:` to concrete versions). **Use `pnpm pack`, never `npm pack`** —
-     only pnpm resolves those protocol strings; an `npm pack`ed manifest would keep literal `catalog:` and
-     break every install.
-   - **`smoke`** (ubuntu / macOS / Windows) — installs that exact tarball globally and asserts
-     `relavium --help`, `provider list`, a fixture `run … --json` (exit 0), the human-gate fixture (exit 3),
-     `gate list`, and an unknown `runId` (exit 2). This exercises both prebuilt native addons (better-sqlite3
-     opens `history.db` against the shipped migrations; `@napi-rs/keyring`'s accessor loads) **without touching
-     the OS credential store**, so the Windows leg is headless-safe.
-   - **`publish`** (on the tag, gated on green smoke) — `npm publish <tarball> --provenance --access public`
-     publishes the very artifact the matrix proved.
+1. **Verify without publishing.** Run `workflow_dispatch` for the candidate revision.
+   A `v*` tag push is a release request. Do not tag a candidate while
+   [ADR-0121](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
+   remains Proposed.
+2. **Check job results in order.**
+   - `native-admission` checks reachability from `main`, tag/version agreement when applicable
+     and the release policy. Manual runs may use `allow_off_main` for branches and tags
+     outside the `v*` release namespace. They never publish.
+   - `native-fs-assets` waits for admission and builds the native components.
+   - `pack` needs both jobs. It builds the CLI, checks the runtime dependency closure and uses
+     `pnpm pack` to resolve `catalog:` and `workspace:` versions in the tarball.
+   - `smoke` installs that package on Linux, macOS and Windows, including a separate minimum
+     Node version job on Linux.
+   - `packed-cli` runs even after failures. It checks both `pack` and `smoke` outcomes and
+     matches every required installation receipt to the package.
+   - `publish` needs a successful `packed-cli` and a `v*` tag push. The protected `release`
+     environment and the separate artifact guard still apply. A green package check alone
+     cannot publish to npm.
 
 ### Maintainer obligations (not in code)
 
-- Add the **`NPM_TOKEN`** repo secret (an npm automation token for the `relavium` package); enable **2FA** on
-  the npm account. The publish job is otherwise maintainer-gated by design — like the `ci` branch-protection
-  obligation.
-
-  > Amended 2026-11-04: before the next publication, MVP-A23 moves this credential out of the repository: into
-  > the protected `release` deployment environment that `release.yml`'s publish job names (a `v*`-tag deployment
-  > policy and a required reviewer, with the repository-level secret deleted), or replaces it with npm trusted
-  > publishing, chosen in the D59 release ADR ([phase 2.6](../roadmap/phases/phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04)).
-- A `workflow_dispatch` run executes `pack` + the cross-OS `smoke` **without** publishing — use it to verify a
-  release candidate before tagging.
+- Before enabling publication, resolve MVP-A23 under D59. Choose protected environment
+  credentials or trusted publishing as specified in the
+  [release plan](../roadmap/phases/phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04).
+  Keep repository-wide publication credentials out of the workflow.
 
 ### Post-publish verification & rollback
 

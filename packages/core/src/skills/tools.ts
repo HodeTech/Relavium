@@ -1,4 +1,4 @@
-import type { AbortSignalLike } from '@relavium/shared';
+import { SKILL_BOUNDS, type AbortSignalLike } from '@relavium/shared';
 
 import { isNotesTool } from '../notes/tools.js';
 
@@ -7,7 +7,7 @@ export const READ_SKILL_FILE = 'read_skill_file';
 
 export const SKILL_UNAVAILABLE = 'That skill is not available.';
 export const SKILL_FILE_UNAVAILABLE = 'That file is not available.';
-export const SKILL_FILE_TOO_LARGE = 'That file is larger than 128 KiB and was not read.';
+export const SKILL_FILE_TOO_LARGE = `That file is larger than ${SKILL_BOUNDS.helperBytes / 1024} KiB and was not read.`;
 
 export interface SkillToolTurn {
   readonly useSkill?: (name: string | null, signal?: AbortSignalLike) => Promise<string>;

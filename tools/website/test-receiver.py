@@ -38,6 +38,20 @@ def archive(files=FILES, extras=()):
 
 
 class Archive(unittest.TestCase):
+    def test_cache_only_successful_public_assets(self):
+        caddy = SCRIPT.with_name("website-preview.caddy").read_text(encoding="utf-8")
+        self.assertIn('header Cache-Control "public, no-cache, must-revalidate"', caddy)
+        # One expression, locked to the receiver's public filenames. In particular
+        # .jpeg, .gif, .ico and font licenses share the revalidated asset lifetime.
+        self.assertIn(f"@static path_regexp asset ^/{deploy.ASSET.pattern}$", caddy)
+        self.assertRegex(
+            caddy, r'header @static \{\s*Cache-Control "public, max-age=3600, must-revalidate"'
+                   r'\s*match status 2xx 304\s*\}',
+        )
+        self.assertEqual(caddy.count("max-age="), 1)
+        for extension in ["avif", "gif", "ico", "jpeg", "jpg", "png", "svg", "txt", "webp", "woff2"]:
+            self.assertTrue(deploy.is_public_file("assets/name." + extension))
+
     def test_complete(self):
         self.assertEqual(deploy.inspect_archive(archive()), set(FILES))
 
@@ -239,6 +253,52 @@ class Receiver(unittest.TestCase):
             deploy.publish(self.root, self.data)
             self.invoke(None, "rollback", oldest.name)
             self.assertEqual(self.root / self.current.readlink(), oldest)
+
+    def test_publish_cleans_under_lock_and_recovers_from_cleanup_failure(self):
+        def fail_cleanup(root, now):
+            handle, operation = lock.call_args.args
+            self.assertEqual(Path(handle.name), self.root / ".lock")
+            self.assertFalse(handle.closed)
+            self.assertEqual(operation, deploy.fcntl.LOCK_EX)
+            self.assertEqual(root, self.root)
+            self.assertFalse(list(root.glob(".incoming-*")))
+            raise OSError("cleanup unavailable")
+
+        with patch.object(deploy.fcntl, "flock", wraps=deploy.fcntl.flock) as lock, \
+             patch.object(deploy, "prune_incoming", side_effect=fail_cleanup) as cleanup, \
+             patch("sys.stderr", io.StringIO()) as stderr, patch.object(deploy, "check_preview"):
+            deploy.publish(self.root, self.data)
+            cleanup.assert_called_once()
+            self.assertIn("upload cleanup", stderr.getvalue())
+            self.assertEqual(self.current.readlink(), self.target)
+
+    def test_rollback_scratch_uses_the_recoverable_stage_namespace(self):
+        with patch.object(deploy, "activate") as activate:
+            self.invoke(None, "rollback", self.digest)
+        root, release, scratch = activate.call_args.args
+        self.assertEqual((root, release, scratch.parent), (self.root, self.digest, self.root))
+        self.assertRegex(scratch.name, r"^\.incoming-[a-z0-9_]{8}$")
+        self.assertFalse(scratch.exists())
+
+    def test_removes_only_stale_owned_incoming_directories(self):
+        old = self.root / ".incoming-abc1_234"
+        fresh = self.root / ".incoming-fresh123"
+        other = self.root / ".incoming-not-a-stage"
+        alias = self.root / ".incoming-12345678"
+        mode = self.root / ".incoming-87654321"
+        for folder in [old, fresh, other, mode]:
+            folder.mkdir(mode=0o700)
+        mode.chmod(0o755)
+        alias.symlink_to(other)
+        for folder in [old, other, mode]:
+            os.utime(folder, (1, 1))
+        with patch.object(os, "geteuid", return_value=old.stat().st_uid + 1):
+            deploy.prune_incoming(self.root, 86402)
+        self.assertTrue(old.is_dir())
+        deploy.prune_incoming(self.root, 86402)
+        self.assertFalse(old.exists())
+        self.assertTrue(mode.is_dir())
+        self.assertTrue(fresh.is_dir() and other.is_dir() and alias.is_symlink())
 
     def test_prune_protects_both_pointers_and_ignores_other_paths(self):
         paths = [self.releases / f"{n:064x}" for n in range(8)]

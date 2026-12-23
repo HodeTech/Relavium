@@ -20,3 +20,8 @@ The accepted ADRs and the implementation gates remain separate.
 
 These pages describe the target design inside V1–V7. They leave the canonical contracts,
 implementation history, delivery sequence and outstanding qualifications in place.
+
+## Related records
+
+- [MVP-9 packaged catalog handover](handover-2026-12-15.md)
+- [Provider and model review corrections](pr-106-corrections.md)

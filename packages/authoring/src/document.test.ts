@@ -1,3 +1,4 @@
+import { AgentSchema } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 import { buildAuthored, detectAndParse, serializeAuthored, AuthoringError } from './document.js';
 import { validateAuthoredAgent, validateAuthoredWorkflow } from './validation.js';
@@ -96,4 +97,29 @@ it('admits reusable generative agents and enforces intrinsic session ceilings', 
       facts,
     ),
   ).toThrow(/fallback_chain/);
+});
+
+it('matches MCP grants to a declared namespace, allowlist and supplied runtime registry', () => {
+  const result = buildAuthored({ ...spec, kind: 'agent' });
+  if (result.kind !== 'agent') throw new Error('Expected agent');
+  const agent = {
+    ...result.definition,
+    mcp_servers: [{ ref: 'docs', tools_allowlist: ['read.doc'] }],
+  };
+  for (const tool of ['mcp_', 'mcp_docs_', 'mcp_other_read', 'mcp_docs_delete']) {
+    expect(() => validateAuthoredAgent({ ...agent, tools: [tool] })).toThrow(/not registered/);
+  }
+  const open = AgentSchema.parse({ ...agent, mcp_servers: [{ ref: 'my.docs' }] });
+  expect(validateAuthoredAgent({ ...open, tools: ['mcp_my_docs_read_doc'] })).toEqual([]);
+  for (const tool of ['mcp_my_docs_', 'mcp_my_docs_' + 'a'.repeat(117)]) {
+    expect(() => validateAuthoredAgent({ ...open, tools: [tool] })).toThrow(/not registered/);
+  }
+  const declared = { ...agent, tools: ['mcp_docs_read_doc'] };
+  expect(validateAuthoredAgent(declared)).toEqual([]);
+  expect(() => validateAuthoredAgent(declared, undefined, { knownTools: new Set() })).toThrow(
+    /not registered/,
+  );
+  expect(
+    validateAuthoredAgent(declared, undefined, { knownTools: new Set(declared.tools) }),
+  ).toEqual([]);
 });

@@ -26,7 +26,7 @@ PR, or write an [ADR](../decisions/README.md) that supersedes the standard.
 |----------|-------|
 | [code-style-typescript.md](code-style-typescript.md) | All TypeScript: strict mode, no-`any` policy, ESLint/Prettier, the no-vendor-type-across-the-LLM-seam module boundary, typed errors, naming. |
 | [error-handling.md](error-handling.md) | Typed/discriminated errors, the `LlmError` retryable-vs-fatal classification the fallback chains depend on, no silent catches, user-facing vs internal errors. |
-| [testing.md](testing.md) | Vitest unit tests (`packages/core` + `packages/llm`), per-provider conformance tests (fixtures on PR, live nightly), Playwright desktop e2e, coverage expectations, engine-first test discipline. |
+| [testing.md](testing.md) | Engine and CLI tests, provider conformance, Node compatibility, coverage expectations and planned desktop checks. |
 | [code-review.md](code-review.md) | The review checklist: correctness, security, performance, no new third-party dependency without an ADR, the LLM seam, canonical-home docs. |
 | [commit-style.md](commit-style.md) | Conventional Commits, scope per package, references to the ADR a change implements. |
 | [security-review.md](security-review.md) | The security checklist: keys never leave the keychain / never reach the frontend, no plaintext, SSRF on custom base URLs, the `run_command` sandbox, prompt-injection posture, never hand-roll crypto. |
@@ -45,6 +45,12 @@ PR, or write an [ADR](../decisions/README.md) that supersedes the standard.
   [error-handling.md](error-handling.md), ship the tests required by
   [testing.md](testing.md), and pass the [code-review.md](code-review.md) and (where it
   applies) [security-review.md](security-review.md) checklists before merge.
+- The CLI's Rust/Node-API adapter follows [ADR-0125](../decisions/0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md)
+  and the [native metadata contract](../reference/cli/native-filesystem-metadata.md).
+  Keep unsafe operations narrow and document their safety conditions. Review ABI,
+  ownership, lifetimes and error handling at each changed boundary. Check formatting
+  and lint with rustfmt and Clippy, exercise the affected fixtures, and record which
+  platform tests actually ran.
 - Commits follow [commit-style.md](commit-style.md); logging follows
   [logging-and-observability.md](logging-and-observability.md).
 

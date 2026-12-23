@@ -27,6 +27,7 @@ function setupManual() {
   // enabled, prevent native fragment scrolling from skipping the language notice.
   for (const article of document.querySelectorAll('article[data-page]'))
     article.removeAttribute('id');
+  document.getElementById('agents')?.remove();
   let turkish = false;
   /** @type {HTMLHeadingElement[]} */
   let sections = [];
@@ -57,7 +58,8 @@ function setupManual() {
   window.addEventListener('scroll', updateOutline, { passive: true });
 
   function navigate(moveFocus = false) {
-    const [slug, anchor] = location.hash.slice(1).split('/');
+    const [requested, anchor] = location.hash.slice(1).split('/');
+    const slug = requested === 'agents' ? 'build-an-agent' : requested;
     const pages = [...book.querySelectorAll('article')];
     const page = pages.find((p) => p.dataset.page === slug) ?? pages[0];
     for (const article of pages) article.hidden = article !== page;
@@ -85,8 +87,12 @@ function setupManual() {
         return link;
       }),
     );
+    const revision = document.documentElement.dataset.revision ?? 'main';
     source.href =
-      'https://github.com/HodeTech/Relavium/blob/main/docs/usermanuals/' + page.dataset.source;
+      'https://github.com/HodeTech/Relavium/blob/' +
+      revision +
+      '/docs/usermanuals/' +
+      page.dataset.source;
     const target = sections.find((h) => h.dataset.anchor === anchor);
     if (target && (fallback.hidden || moveFocus))
       target.scrollIntoView({ block: 'start', behavior: 'instant' });

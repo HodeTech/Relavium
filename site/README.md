@@ -40,6 +40,8 @@ When testing, switch languages during a run and at approval. Verify that the sel
 - The playground uses three scripted examples in [workflow.js](workflow.js). Model selections change the displayed route and the downloadable workflow. The text responses are fixtures. Nothing goes to a model or MCP server, and no approval posts or publishes anything.
 - The YAML generator uses an example MCP hostname and tool. Substitute a configured server and a tool it exposes, then check the selected model IDs. The local option assumes a compatible server registered as `ollama`. Only the Scout needs a tool-capable model.
 - [hello.relavium.yaml](hello.relavium.yaml) is the keyless example from the [project quick start](../README.md#get-started). The command uses `--json` so the published CLI includes the result in the final event.
+- The [unused station illustrations](../assets/website/) stay outside the deployable tree.
+  Move only referenced artwork into `site/assets`. The receiver limits each archive to 8 MiB.
 - Fonts are served locally under the SIL Open Font License. See [DM Sans](assets/dm-sans-license.txt), [Fraunces](assets/fraunces-license.txt), [Noto Sans Arabic](assets/noto-sans-arabic-license.txt) and [Noto Sans SC](assets/noto-sans-sc-license.txt). The illustrations were generated for this site. The [shared mark](../assets/brand/README.md) supplies the browser and touch icons.
 
 ## Release checks

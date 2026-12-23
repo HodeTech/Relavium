@@ -1,6 +1,6 @@
 # Provider protocol profiles
 
-- **Status**: Proposed for [MVP-9](../../roadmap/phases/mvp-9.md).
+- **Status**: [MVP-9](../../roadmap/phases/mvp-9.md) protocol reference. Each route and capability requires qualification.
 - **Related**: [Provider definitions and routes](provider-and-model-resolution.md), [LLMProvider seam](llm-provider-seam.md), [stream grammar](../../decisions/0082-the-stream-grammar-is-a-seam-obligation-and-every-attempt-has-a-deadline.md), [continuation tokens](../../decisions/0090-a-continuation-token-rides-the-part-it-belongs-to.md).
 
 This page owns the data profile and protocol qualification. The seam owns
@@ -91,7 +91,7 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
   text and its envelope. The reviewed host counts every wire byte, including
   repeated text and event headers. A successful Responses event stream has
   a 64 MiB limit. Other reviewed provider replies retain the 8 MiB limit.
-  A smaller approved `max_response_bytes` always wins. The adapter accepts
+  A smaller approved `max_response_bytes` always wins, including an explicit 8 MiB cap on Responses SSE. The adapter accepts
   up to 4,194,304 text code units subject to those independent wire limits.
   A failed
   response may carry final usage for the verified model and response.

@@ -22,7 +22,7 @@ Başarı durumunda son olayı ve beklenen değerleri kontrol edin. İş duraklar
 
 ## Tek turluk komut seçin
 
-İlk örnek sağlayıcıya istek gönderebilir ve sürdürülebilir bir sohbet kaydeder. İkinci örnek [editörü ve yanıt kaydını](../agents/agents.md) kullanır, konuşma dökümü kaydetmez. `-p` ile baştaki eğik çizgi, `@` ve `!` düz metin sayılır.
+İlk örnek sağlayıcıya istek gönderebilir ve sürdürülebilir bir sohbet kaydeder. İkinci örnek [editörü ve yanıt kaydını](../agents/build-an-agent.md) kullanır, konuşma dökümü kaydetmez. `-p` ile baştaki eğik çizgi, `@` ve `!` düz metin sayılır.
 
 `chat -p` içinde `/rename` düz metindir. MCP kapalıdır ve ajanın tanımladığı stdio sunucuları reddedilir. Token sınırı gönderimden önce `2` ile çıkışa neden olabilir. `--allow-mcp-stdio`, `agent run` gibi destekleyen komutlar içindir.
 

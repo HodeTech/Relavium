@@ -1092,7 +1092,10 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         const record = recordOf(runId);
         return record !== undefined && currentStep(record.frame).state.replaceEntry !== true;
       },
-      selectedRow: () => record && highlightedRow(record.frame),
+      selectedRow: () => {
+        const live = recordOf(runId);
+        return live && highlightedRow(live.frame);
+      },
       activityIdle: () =>
         recordOf(runId) !== undefined && gate !== undefined && gate() === undefined,
       reportRead: () => {

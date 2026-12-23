@@ -9,6 +9,7 @@ import type { BuiltInProviderId } from '@relavium/llm';
 
 import { ConfigError } from '../config/errors.js';
 import {
+  ConfigSymlinkError,
   ConfigWriteRefusedError,
   type ConfigWriteResult,
   type PreparedConfigWrite,
@@ -270,7 +271,9 @@ async function recoverConsent(
   }
   if (!isConfigFault(err)) throw err;
   const refused = err instanceof ConfigWriteRefusedError;
-  run.flow.note(refused ? SYMLINK_NOTE : 'Could not save source consent.');
+  run.flow.note(
+    err instanceof ConfigSymlinkError ? SYMLINK_NOTE : 'Could not save source consent.',
+  );
   const recovery = await run.prompts.select({
     message: 'How would you like to continue?',
     options: [
@@ -542,7 +545,9 @@ async function rememberKeychain(run: SetupRun): Promise<ProviderSetupOutcome | u
     }
     if (!isConfigFault(err)) throw err;
     const refused = err instanceof ConfigWriteRefusedError;
-    run.flow.note(refused ? SYMLINK_NOTE : 'Could not save the keychain reminder.');
+    run.flow.note(
+      err instanceof ConfigSymlinkError ? SYMLINK_NOTE : 'Could not save the keychain reminder.',
+    );
     return refused ? { status: 'incomplete', changed: false } : undefined;
   }
 }

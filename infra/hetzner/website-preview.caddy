@@ -4,7 +4,14 @@
 	header Referrer-Policy no-referrer
 	header X-Frame-Options DENY
 	header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+	# Revalidate documents, scripts and the installer. The asset names are not content hashes.
 	header Cache-Control "public, no-cache, must-revalidate"
+	# Matches the receiver's ASSET expression. A missing asset serves the 404 page.
+	@static path_regexp asset ^/assets/[a-z0-9][a-z0-9-]*[.](avif|gif|ico|jpe?g|png|svg|txt|webp|woff2)$
+	header @static {
+		Cache-Control "public, max-age=3600, must-revalidate"
+		match status 2xx 304
+	}
 	encode zstd gzip
 	# Keep query parameters and serve the manual at either spelling.
 	rewrite /docs /docs/index.html

@@ -186,6 +186,7 @@
             <button
               type="button"
               class="stop"
+              disabled
               aria-pressed="false"
               data-label="step1"
               title="Step 1, Anthropic Claude Sonnet 5.5 reads pull requests via MCP"
@@ -207,6 +208,7 @@
             <button
               type="button"
               class="stop"
+              disabled
               aria-pressed="false"
               data-label="step2"
               title="Step 2, Qwen3.6 27B on your local Ollama server drafts the release notes"
@@ -230,6 +232,7 @@
             <button
               type="button"
               class="stop"
+              disabled
               aria-pressed="false"
               data-label="step3"
               title="Step 3, OpenAI GPT-6.2 Sol checks the draft against the original changes"
@@ -283,10 +286,9 @@
         <p data-i18n="labSubtitle" class="subtitle">
           Pick a task and choose a model for each agent. You have the final say.
         </p>
-        <noscript
-          >Enable JavaScript to try the demo, or
-          <a href="#install">run a workflow in your terminal</a>.</noscript
-        >
+        <p class="playground-fallback">
+          <a href="#install" data-i18n="runInTerminal">Run a workflow in your terminal</a>
+        </p>
         <div class="interactive">
           <div class="tasks" role="group" data-label="tasks" aria-label="Sample task">
             <button type="button" data-i18n="task1" aria-pressed="true">Release notes</button>
@@ -444,7 +446,7 @@
             Install the CLI, then try a small workflow with no API key. The CLI requires Node.js 22
             or newer.
           </p>
-          <a class="guide-link" data-home href="/docs#agents"
+          <a class="guide-link" data-home href="/docs#build-an-agent"
             ><span data-i18n="firstAgent">Set up your first agent</span>
             <svg aria-hidden="true" class="icon"><use href="#right" /></svg
           ></a>

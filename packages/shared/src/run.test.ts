@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { RunSchema, RunStatusSchema } from './run.js';
+import { nodeIdFromRunScope, RunSchema, RunStatusSchema } from './run.js';
 
 const run = {
   id: '3a398e0e-0000-4000-8000-000000000000',
@@ -180,4 +180,16 @@ describe('RunSchema', () => {
       }).success,
     ).toBe(false);
   });
+});
+
+it('treats invalid encoded node names as unknown scope', () => {
+  expect(nodeIdFromRunScope('run:one:%zz')).toBeUndefined();
+  expect(nodeIdFromRunScope('run:one:two%3Athree')).toBe('two:three');
+});
+
+it('retains input and output names including an own __proto__', () => {
+  const fields = { ['__proto__']: 'field' };
+  const parsed = RunSchema.parse({ ...run, inputs: fields, outputs: fields });
+  expect(parsed.inputs['__proto__']).toBe('field');
+  expect(parsed.outputs?.['__proto__']).toBe('field');
 });

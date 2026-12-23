@@ -60,7 +60,7 @@ describe('ExitObservations actual-fact priority', () => {
     });
   }
 
-  it.each(['cli_internal', 'output_unavailable'] as const)(
+  it.each(['cli_internal', 'output_unavailable', 'mcp_consent_unavailable'] as const)(
     '%s outranks signal and session end in either order',
     (code) => {
       for (const order of permutations<(facts: ExitObservations) => void>([
@@ -75,6 +75,19 @@ describe('ExitObservations actual-fact priority', () => {
       }
     },
   );
+
+  it('keeps the MCP failure distinct below workflow safety and output errors', () => {
+    for (const order of permutations(['cli_internal', 'mcp_consent_unavailable'] as const)) {
+      const facts = new ExitObservations();
+      for (const code of order) facts.observeFailure(code);
+      expect(facts.infrastructureCode()).toBe('mcp_consent_unavailable');
+      facts.observeWorkflowSafety(6);
+      expect(facts.exitCode()).toBe(6);
+      facts.observeFailure('output_unavailable');
+      expect(facts.infrastructureCode()).toBe('output_unavailable');
+      expect(facts.exitCode()).toBe(6);
+    }
+  });
 
   it('keeps the first actual terminating signal while stronger faults can still arrive', () => {
     const facts = new ExitObservations();

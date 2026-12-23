@@ -1,6 +1,6 @@
 # Relavium kullanım kılavuzu
 
-Terminalde `relavium` yazarak Home ekranını açın. Komut listesini `/` ile görüntüleyin.
+Terminalde `relavium` yazarak Home’u (ana ekran) açın. Komut listesini `/` ile görüntüleyin.
 
 - [Başlarken](getting-started/README.md)
 - [Sağlayıcılar ve modeller](providers/README.md)

@@ -964,7 +964,11 @@ An execution chooses `EventConsumption` once, before event production:
 `WorkflowEngine.start` and `resumeFromCheckpoint` accept `eventConsumption`; the choice is local
 to that execution, not persisted workflow configuration or inherited resume authority.
 `createSessionHandle` takes the mode after its existing capacity argument. Existing positional
-arguments keep their meaning. A host constructing a standalone `AgentSession` wires the chosen
+arguments keep their meaning. A supplied capacity must be a positive safe
+integer. If the workflow host clock repeatedly fails and even the terminal
+event cannot be stamped, local delivery closes with an internal failure.
+The terminal outcome remains uncertain. No synthetic time or durable
+terminal is reported. A host constructing a standalone `AgentSession` wires the chosen
 handle's `whenConsumersReady` through its `whenReady` dependency.
 
 | Mode | Primary delivery and producer readiness |

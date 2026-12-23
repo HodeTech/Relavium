@@ -135,12 +135,22 @@ describe('EARLY_GLOBAL_POSITION_AND_TERMINATOR', () => {
     expect(result.rest).toEqual(argv('list'));
   });
 
-  it('retains last explicit color/cwd/config occurrence', () => {
-    const result = extractGlobalOptions(
-      argv('--color', '--cwd=a', '--config=a', '--no-color', '--cwd', 'b', '--config', 'b'),
-    );
+  it('retains the last explicit color preference with unique path options', () => {
+    const result = extractGlobalOptions(argv('--color', '--cwd=a', '--config=a', '--no-color'));
     expect(result.error).toBeUndefined();
-    expect(result.raw).toEqual({ color: false, cwd: 'b', config: 'b' });
+    expect(result.raw).toEqual({ color: false, cwd: 'a', config: 'a' });
+  });
+  it.each(['--cwd', '--config'])('refuses ambiguous %s paths in either order', (flag) => {
+    for (const args of [
+      [flag + '=a', flag, 'b'],
+      [flag, 'a', flag + '=b'],
+    ]) {
+      expect(extractGlobalOptions(argv(...args)).error).toMatchObject({
+        code: 'invalid_invocation',
+        exitCode: 2,
+        message: 'Specify ' + flag + ' only once.',
+      });
+    }
   });
 });
 

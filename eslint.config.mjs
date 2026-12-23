@@ -39,7 +39,8 @@ const seamImportOptions = {
   paths: SEAM_VENDOR_SDKS.map((name) => ({ name, message: SEAM_MESSAGE })),
   patterns: [{ group: SEAM_VENDOR_SDKS.map((name) => `${name}/*`), message: SEAM_MESSAGE }],
 };
-const seamImportEntry = /** @type {const} */ (['error', seamImportOptions]);
+/** @type {['error', typeof seamImportOptions]} */
+const seamImportEntry = ['error', seamImportOptions];
 
 // A regex matching each vendor specifier and any subpath (slashes escaped for the esquery
 // attribute literal). `String.raw` keeps the backslashes literal so it reads like the
@@ -221,7 +222,8 @@ const LLM_SUBPATH_MESSAGE =
   'purity (CLAUDE.md rule 5, ADR-0038). The concrete adapter is host-injected via ' +
   'AgentRunnerDeps.resolveProvider.';
 // The seam fence (vendor SDKs) + the node fence, in one entry — core source keeps both.
-const enginePurityImportEntry = /** @type {const} */ ([
+/** @type {['error', typeof seamImportOptions]} */
+const enginePurityImportEntry = [
   'error',
   {
     paths: seamImportOptions.paths,
@@ -232,7 +234,7 @@ const enginePurityImportEntry = /** @type {const} */ ([
       { group: ['@relavium/llm/*'], message: LLM_SUBPATH_MESSAGE },
     ],
   },
-]);
+];
 // The CLI's DATA MODULES (ADR-0145 §10): the registry, the glyph table, the legend builder, the notation helpers and the other word
 // tables are pure data and pure functions. They import nothing from `ink`, `react` or `node:` — so a later move into a shared package is
 // mechanical and a test needs no renderer to read them. Seam fence included (this entry replaces the general one for these files).
@@ -267,7 +269,8 @@ const dataModuleSyntaxRules = /** @type {const} */ ([
     message: DATA_MODULE_GLOBAL_MESSAGE,
   },
 ]);
-const dataModuleImportEntry = /** @type {const} */ ([
+/** @type {['error', typeof seamImportOptions]} */
+const dataModuleImportEntry = [
   'error',
   {
     paths: [
@@ -285,7 +288,7 @@ const dataModuleImportEntry = /** @type {const} */ ([
       { group: ['ink/*', 'ink-*', 'react/*', 'react-dom/*'], message: DATA_MODULE_MESSAGE },
     ],
   },
-]);
+];
 // The named list. A module joins it when it is written as data; the fixture proves the fence fires.
 // `tools/lint-fixtures/assert-fence.mjs` holds its own copy of this list (EXPECTED_DATA_MODULES): it fails when a module of it is gone, renamed
 // or no longer carries the rule, and when the two lists are not the same list, so dropping an entry here, dropping one there, or adding one on
@@ -432,7 +435,7 @@ export default tseslint.config(
     // what makes every other assertion in the tree a lint error rather than a judgement call.
     files: ['packages/core/src/engine/authored-system-prompt.ts'],
     rules: {
-      'no-restricted-syntax': seamSyntaxRules,
+      'no-restricted-syntax': [...seamSyntaxRules],
     },
   },
   {
@@ -465,7 +468,7 @@ export default tseslint.config(
       // The seam fence on JS source too. JS has no `import type`, so the core
       // `no-restricted-imports` is the right variant here.
       'no-restricted-imports': seamImportEntry,
-      'no-restricted-syntax': seamSyntaxRules,
+      'no-restricted-syntax': [...seamSyntaxRules],
     },
   },
   {

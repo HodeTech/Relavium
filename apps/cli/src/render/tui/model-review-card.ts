@@ -226,7 +226,10 @@ export function modelReviewKey(
       const prior = state.search ?? '';
       const editSearch = () => {
         if (key.backspace) return Array.from(prior).slice(0, -1).join('');
-        if (input && /^[\p{L}\p{N} ._+:/()-]+$/u.test(input)) return (prior + input).slice(0, 120);
+        if (input && /^[\p{L}\p{N} ._+:/()-]+$/u.test(input))
+          return Array.from(prior + input.slice(0, 240))
+            .slice(0, 120)
+            .join('');
         return prior;
       };
       const search = editSearch();

@@ -47,16 +47,17 @@ const pageText = {
     closeExample: 'Örneği kapat',
     trail: 'Sürüm notları için örnek iş akışı',
     step1:
-      '1. adım, Anthropic’in Claude Sonnet 5.5 modeli birleştirilen değişiklik isteklerini MCP üzerinden okur',
-    step2: '2. adım, yerel Ollama sunucunuzda çalışan Qwen3.6 27B sürüm notlarını hazırlar',
+      '1. adım, {provider}’in {model} modeli birleştirilen değişiklik isteklerini MCP üzerinden okur',
+    step2: '2. adım, yerel {provider} sunucunuzda çalışan {model} sürüm notlarını hazırlar',
     step3:
-      '3. adım, OpenAI tarafından sunulan GPT-6.2 Sol modeli taslağı asıl değişikliklerle karşılaştırır',
+      '3. adım, {provider} tarafından sunulan {model} modeli taslağı asıl değişikliklerle karşılaştırır',
     local: 'Yerel',
     copyInstall: 'Kurulum komutunu kopyala',
     next: 'Sonraki adım',
     try: 'İş akışını dene',
     labKicker: 'İş akışı deneme alanı',
     labTitle: 'Ekibiniz işe başlasın.',
+    runInTerminal: 'Terminalinizde bir iş akışı çalıştırın',
     labSubtitle: 'Bir görev belirleyin ve her ajan için bir model seçin. Son karar sizin.',
     tasks: 'Örnek görev',
     task1: 'Sürüm notları',
@@ -140,16 +141,17 @@ const pageText = {
     lead: 'Stellen Sie im Terminal ein Team aus KI-Agenten zusammen. Verbinden Sie Cloud-Modelle, lokale Modelle und MCP-Tools in einem wiederverwendbaren Workflow.',
     closeExample: 'Beispiel schließen',
     trail: 'Beispiel-Workflow für Versionshinweise',
-    step1: 'Schritt 1, Claude Sonnet 5.5 von Anthropic liest Pull Requests über MCP',
-    step2: 'Schritt 2, Qwen3.6 27B entwirft auf Ihrem lokalen Ollama-Server die Versionshinweise',
+    step1: 'Schritt 1, {model} von {provider} liest Pull Requests über MCP',
+    step2: 'Schritt 2, {model} entwirft auf Ihrem lokalen {provider}-Server die Versionshinweise',
     step3:
-      'Schritt 3, GPT-6.2 Sol von OpenAI gleicht den Entwurf mit den ursprünglichen Änderungen ab',
+      'Schritt 3, {model} von {provider} gleicht den Entwurf mit den ursprünglichen Änderungen ab',
     local: 'Lokal',
     copyInstall: 'Installationsbefehl kopieren',
     next: 'Weiter',
     try: 'Workflow testen',
     labKicker: 'Workflow ausprobieren',
     labTitle: 'Ihr Team am Werk.',
+    runInTerminal: 'Einen Workflow im Terminal ausführen',
     labSubtitle:
       'Wählen Sie eine Aufgabe und für jeden Agenten ein Modell. Die letzte Entscheidung liegt bei Ihnen.',
     tasks: 'Beispielaufgabe',
@@ -235,15 +237,16 @@ const pageText = {
     lead: 'Créez une équipe d’agents dans votre terminal. Réunissez modèles cloud, modèles locaux et outils MCP dans un même workflow réutilisable.',
     closeExample: 'Fermer l’exemple',
     trail: 'Exemple de workflow pour les notes de version',
-    step1: 'Étape 1, Claude Sonnet 5.5 d’Anthropic lit les demandes de fusion via MCP',
-    step2: 'Étape 2, Qwen3.6 27B rédige les notes de version sur votre serveur Ollama local',
-    step3: 'Étape 3, GPT-6.2 Sol d’OpenAI compare le brouillon aux modifications d’origine',
+    step1: 'Étape 1, {model} d’{provider} lit les demandes de fusion via MCP',
+    step2: 'Étape 2, {model} rédige les notes de version sur votre serveur {provider} local',
+    step3: 'Étape 3, {model} d’{provider} compare le brouillon aux modifications d’origine',
     local: 'Local',
     copyInstall: 'Copier la commande d’installation',
     next: 'Étape suivante',
     try: 'Tester le workflow',
     labKicker: 'Démo interactive',
     labTitle: 'À vous de diriger l’équipe.',
+    runInTerminal: 'Exécuter un workflow dans votre terminal',
     labSubtitle: 'Choisissez une tâche et un modèle pour chaque agent. Vous avez le dernier mot.',
     tasks: 'Exemple de tâche',
     task1: 'Notes de version',
@@ -328,15 +331,16 @@ const pageText = {
     lead: 'كوّن فريقًا من الوكلاء في الطرفية. اجمع النماذج السحابية والمحلية وأدوات MCP في سير عمل واحد يمكنك استخدامه مرارًا.',
     closeExample: 'أغلق المثال',
     trail: 'مثال على سير عمل لإعداد ملاحظات الإصدار',
-    step1: 'الخطوة الأولى، يقرأ نموذج Claude Sonnet 5.5 من Anthropic طلبات الدمج عبر MCP',
-    step2: 'الخطوة الثانية، يصوغ نموذج Qwen3.6 27B ملاحظات الإصدار على خادم Ollama المحلي لديك',
-    step3: 'الخطوة الثالثة، يقارن نموذج GPT-6.2 Sol من OpenAI المسودة بالتغييرات الأصلية',
+    step1: 'الخطوة الأولى، يقرأ نموذج {model} من {provider} طلبات الدمج عبر MCP',
+    step2: 'الخطوة الثانية، يصوغ نموذج {model} ملاحظات الإصدار على خادم {provider} المحلي لديك',
+    step3: 'الخطوة الثالثة، يقارن نموذج {model} من {provider} المسودة بالتغييرات الأصلية',
     local: 'محلي',
     copyInstall: 'انسخ أمر التثبيت',
     next: 'الخطوة التالية',
     try: 'جرّب سير العمل',
     labKicker: 'تجربة سير العمل',
     labTitle: 'أعطِ فريقك مهمة.',
+    runInTerminal: 'شغّل سير عمل في الطرفية',
     labSubtitle: 'اختر مهمة وحدّد نموذجًا لكل وكيل. القرار الأخير لك.',
     tasks: 'مهمة تجريبية',
     task1: 'ملاحظات الإصدار',
@@ -419,15 +423,16 @@ const pageText = {
     lead: '在终端里组建你的智能体团队。让云端模型、本地模型和 MCP 工具在同一个工作流中协作，随时复用。',
     closeExample: '关闭示例',
     trail: '生成版本说明的工作流示例',
-    step1: '第一步，Anthropic 的 Claude Sonnet 5.5 通过 MCP 读取已合并的拉取请求',
-    step2: '第二步，Qwen3.6 27B 在本地 Ollama 服务器上起草版本说明',
-    step3: '第三步，OpenAI 的 GPT-6.2 Sol 对照原始变更核对草稿',
+    step1: '第一步，{provider} 的 {model} 通过 MCP 读取已合并的拉取请求',
+    step2: '第二步，{model} 在本地 {provider} 服务器上起草版本说明',
+    step3: '第三步，{provider} 的 {model} 对照原始变更核对草稿',
     local: '本地',
     copyInstall: '复制安装命令',
     next: '下一步',
     try: '试用工作流',
     labKicker: '工作流体验',
     labTitle: '让智能体协作起来。',
+    runInTerminal: '在终端中运行工作流',
     labSubtitle: '选择一项任务，为每个智能体指定模型。最后由你来决定是否通过。',
     tasks: '示例任务',
     task1: '版本说明',
@@ -662,7 +667,15 @@ function bindPage() {
     const children = [...node.childNodes];
     const slots = [...node.children];
     return (/** @type {Language} */ code) => {
-      const value = code === 'en' ? undefined : pageText[code][name];
+      const translation = code === 'en' ? undefined : pageText[code][name];
+      let value = translation;
+      if (attribute === 'title' && translation) {
+        const model =
+          typeof releaseTeam === 'undefined' ? undefined : releaseTeam[Number(name.slice(4)) - 1];
+        value = model
+          ? translation.replace('{model}', model.label).replace('{provider}', model.providerLabel)
+          : undefined;
+      }
       if (attribute) {
         node.setAttribute(attribute, value ?? initial);
         if (attribute === 'aria-label' && node.hasAttribute('title'))
@@ -929,7 +942,9 @@ function setupExample() {
     inspect(!!sample);
     stops.forEach((stop, i) => stop.setAttribute('aria-pressed', String(i === index)));
     story.classList.toggle('reading', !!sample);
-    const provider = ['Anthropic · Sonnet 5.5', demo.localRoute, 'OpenAI · GPT-6.2 Sol'][index];
+    const selected = releaseTeam?.[index];
+    const label = selected?.provider === 'ollama' ? demo.localRoute : selected?.label;
+    const provider = selected ? selected.providerLabel + ' · ' + label : '';
     route.textContent = sample
       ? words.example + ' ' + identifier(index + 1 + '/3') + ' · ' + identifier(provider)
       : '';
@@ -955,6 +970,7 @@ function setupExample() {
   });
   document.addEventListener('languagechange', () => show(index));
   show(-1);
+  for (const stop of stops) stop.disabled = false;
 }
 
 function setupPlayground() {
@@ -1158,6 +1174,8 @@ if (document.body.classList.contains('manual')) {
 } else if (!document.body.classList.contains('not-found')) {
   enhance(setupNavigation, 'navigation-ready');
   enhance(setupCopy, 'copy-ready');
-  enhance(setupExample, 'example-ready');
-  enhance(setupPlayground, 'playground-ready');
+  if (typeof releaseTeam !== 'undefined' && releaseTeam.length > 0) {
+    enhance(setupExample, 'example-ready');
+    enhance(setupPlayground, 'playground-ready');
+  }
 }

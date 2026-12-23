@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync, renameSync } from 'node:fs';
+import { migrateThrough } from '../test-support/migrate-through.js';
+import { mkdtempSync, rmSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -436,23 +437,30 @@ it('keeps the original file and zero lock wait through a second writer and resta
 });
 
 it('rolls back all of 0063 and never infers historical title coverage on replay', () => {
+  client.sqlite.close();
+  client = createClient();
+  migrateThrough(client.db, '0062_saved_chat_names_and_removals');
+  client.sqlite.pragma('busy_timeout = 0');
+  // A predecessor could seed a tracked chat and its name, but not a title generation.
+  client.sqlite
+    .prepare(
+      `INSERT INTO agent_sessions
+    (id,agent_slug,working_dir,context_json,usage_unverified,created_at,updated_at)
+    VALUES (?,?,?,?,0,?,?)`,
+    )
+    .run(
+      sessionId,
+      seed.agentSlug,
+      seed.context.workingDir,
+      JSON.stringify(seed.context),
+      now,
+      now,
+    );
+  client.sqlite
+    .prepare("INSERT INTO session_names (session_id,seed) VALUES (?,'pending')")
+    .run(sessionId);
   const usage = createSessionUsageStore(client.db);
-  usage.createFreshSession(seed);
-  client.sqlite.exec(readFileSync(new URL('./fixtures/rewind-0065.sql', import.meta.url), 'utf8'));
   client.sqlite.exec(`
-   DROP TRIGGER session_activity_shared_retention;
-   DROP TRIGGER session_activity_paging_key;
-   DROP TRIGGER session_activity_identity_guard;
-   DROP TRIGGER session_activity_insert_guard;
-   DROP INDEX idx_session_activity_scope;
-   ALTER TABLE session_activity DROP COLUMN working_dir;
-   DROP TABLE removed_session_activity;
-   DROP TABLE run_removals;
-   DROP TABLE session_title_usage;
-   DROP TABLE title_activations;
-   DROP TRIGGER title_generation_fixed;
-   ALTER TABLE session_names DROP COLUMN title_generation;
-   DELETE FROM __drizzle_migrations WHERE created_at>=1797598078219;
    CREATE TRIGGER session_title_usage_delete AFTER DELETE ON agent_sessions BEGIN SELECT 1; END;
   `);
   expect(() => runMigrations(client.db)).toThrow();

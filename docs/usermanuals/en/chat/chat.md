@@ -8,7 +8,7 @@ Try the following message. It supplies the evidence, limits the actions and defi
 
 > Write a two-sentence release note. We added CSV export and filters now survive a refresh. Use only those two facts. Do not open files or run commands.
 
-Check that both changes appear. If the reply claims faster exports, ask which fact supports that claim and request a revision. To compare approaches later, use [a reusable agent](../agents/agents.md).
+Check that both changes appear. If the reply claims faster exports, ask which fact supports that claim and request a revision. To compare approaches later, use [a reusable agent](../agents/build-an-agent.md).
 
 ## Work with a file
 

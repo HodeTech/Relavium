@@ -17,10 +17,11 @@ flowchart TB
         WE["WorkflowEngine<br/>(.relavium.yaml → DAG)"]
         AS["AgentSession<br/>(multi-turn chat)"]
     end
-    WE --> Sub
-    AS --> Sub
+    WE --> Runner["AgentRunner"]
+    Runner --> AR
+    AS --> AR
     subgraph Sub["shared substrate (packages/core + packages/llm)"]
-        AR["AgentRunner<br/>(streaming + tool loop + fallback)"]
+        AR["runAgentTurn<br/>(streaming + tool loop + fallback)"]
         TR["ToolRegistry"]
         Seam["@relavium/llm seam"]
         Bus["RunEventBus"]
@@ -54,7 +55,7 @@ substrate.
 
 ## Built on the one engine — cited, not re-told
 
-The session reuses the engine's existing pieces wholesale — the `AgentRunner`, the
+The session uses the same `runAgentTurn` function as the workflow runner, the
 `ToolRegistry`, the `@relavium/llm` seam, and the `RunEventBus`. The unified-substrate
 story (one engine, two entry points, the same hardening primitives applied once) is owned
 by [shared-core-engine.md](shared-core-engine.md#why-one-engine-shared-by-all-surfaces);
@@ -66,19 +67,21 @@ discipline: `SessionMessage` is a persistence/transcript type, **mapped** to the
 ([ADR-0018](../decisions/0018-desktop-execution-and-rust-egress.md)), the VS Code host,
 and (Phase 2) a cloud worker.
 
-## How `AgentSession` wraps `AgentRunner`
+<a id="how-agentsession-wraps-agentrunner"></a>
+
+## How sessions and workflow nodes share a turn
 
 A session is a state machine around a single agent turn. `start(agentRef, context)`
 binds **one** agent for the whole conversation (no mid-session *agent* switching) and
 allocates a `sessionId`. The **model** and its memoized `fallback_chain` belong to the
 *instance*, not the session id: the CLI's mid-chat **reseat** (`/models`) resumes a new
 instance on a new model and rebuilds the chain for it ([ADR-0059](../decisions/0059-cli-mid-session-model-reseat.md)). Each `sendMessage(text)` runs
-**one assistant turn** through the *same* `AgentRunner` a workflow `agent` node uses:
+**one assistant turn** through `runAgentTurn`. A workflow `agent` node
+reaches the same function through `AgentRunner`.
 
 1. The persisted `session_messages` are projected into the seam's `LlmMessage` shape
-   (mapped, never copied) and the bound agent + `fallback_chain` are handed to the
-   `AgentRunner`.
-2. The runner streams tokens and drives the tool-call loop against the `ToolRegistry`,
+   and passed with the bound agent and `fallback_chain` to `runAgentTurn`.
+2. The shared turn streams tokens and drives the tool-call loop against the `ToolRegistry`,
    walking the fallback chain on provider failure — identical to a workflow node.
 3. The completed exchange is persisted atomically with its content-free tool structure (one exception: the result row of an `ask_user`
    call that showed a card also keeps what the person was asked and answered, [ADR-0133](../decisions/0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md))
@@ -251,7 +254,7 @@ agent-capability-vs-IDE-shell line.
 ## Related documents
 
 - [shared-core-engine.md](shared-core-engine.md) — the one engine and the unified substrate (cited above, not retold).
-- [execution-model.md](execution-model.md) — how a single workflow run executes; a session turn reuses the same `AgentRunner` path.
+- [execution-model.md](execution-model.md) — how a single workflow run executes; sessions and agent nodes share `runAgentTurn`.
 - [../decisions/0024-agent-first-entry-point-agentsession.md](../decisions/0024-agent-first-entry-point-agentsession.md) — the agent-first decision.
 - [../decisions/0025-agent-surface-refines-desktop-scope.md](../decisions/0025-agent-surface-refines-desktop-scope.md) — the agent-capability-vs-IDE-shell boundary.
 - [../decisions/0026-session-export-to-workflow.md](../decisions/0026-session-export-to-workflow.md) — the chat-to-workflow export.

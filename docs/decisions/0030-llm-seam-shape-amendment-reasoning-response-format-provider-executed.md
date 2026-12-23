@@ -21,6 +21,9 @@
 > a provider `kind` discriminant. Additive and capability-varying, in the same spirit as the reasoning channel
 > here; the seam's shape is otherwise unchanged.
 
+> Amended 2026-12-23: [ADR-0090](0090-a-continuation-token-rides-the-part-it-belongs-to.md) extends the ephemeral signature rule to completed tool calls.
+> The continuation token travels on its own part and stays out of durable history.
+
 ## Context
 
 The `@relavium/llm` seam — the request/result/stream/usage/content shapes in

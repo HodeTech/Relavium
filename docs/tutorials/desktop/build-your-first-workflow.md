@@ -1,14 +1,10 @@
 # Build Your First Workflow (Desktop)
 
-> Status: draft — to be expanded
+> **Design sketch.** The desktop app is planned and unavailable in this build.
+> These steps illustrate the proposed experience. [Try CLI chat](../cli/start-a-chat-session.md) today.
 
-In this tutorial you go from a freshly installed desktop app to a running, multi-node AI
-workflow — adding a provider key, creating an agent, opening a starter template, and
-watching tokens stream live on the canvas. No account, no cloud: everything runs
-locally on your machine (see [product-constraints.md](../../product-constraints.md)).
-
-This walkthrough is the canonical "day-one" experience. The schemas it produces have
-their one home in
+The design takes a user from connecting a provider to running a workflow on the canvas.
+See the proposed [product constraints](../../product-constraints.md) and the schemas in
 [workflow-yaml-spec.md](../../reference/contracts/workflow-yaml-spec.md) and
 [agent-yaml-spec.md](../../reference/contracts/agent-yaml-spec.md); the node types you
 drag onto the canvas are catalogued in
@@ -21,13 +17,7 @@ A three-node **Research Pipeline**: an input feeds a research agent, whose outpu
 a summary agent, whose output lands in an output node. You will run it and read the run
 record (duration, cost, tokens).
 
-## Prerequisites
-
-- The desktop app installed (`brew install --cask relavium`, or the `.dmg` from the
-  download page). The macOS bundle is only a few MB because Tauri uses the OS-native
-  WebView.
-
-## Steps (to be expanded)
+## Proposed steps
 
 1. **Open the app.** The canvas is visible but dimmed, with one focused CTA: *Connect
    your first API key*.

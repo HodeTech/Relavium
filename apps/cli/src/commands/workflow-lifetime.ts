@@ -1,6 +1,6 @@
 import { EngineStateError, type RunHandle, type WorkflowEngine } from '@relavium/core';
 import { toUserFacing } from '../process/errors.js';
-import { CliError } from '../process/cli-error.js';
+import { CliError, isInfrastructureCode } from '../process/cli-error.js';
 import type { CliInvocation } from '../process/invocation.js';
 import { createCliInvocation } from '../process/invocation.js';
 import { safetyRank, type WorkflowSafetyExit } from '../process/exit-observations.js';
@@ -159,8 +159,7 @@ export class WorkflowLifetime implements RunLifetime {
     if (this.isStoppedFailure(cause)) return;
     const classified = toUserFacing(cause);
     this.invocation.registry.observations.observeFailure(classified.code);
-    if (classified.code === 'cli_internal' || classified.code === 'output_unavailable')
-      this.invocation.finiteExit.fail(classified.code);
+    if (isInfrastructureCode(classified.code)) this.invocation.finiteExit.fail(classified.code);
   }
   cleanupFailed(cause: unknown): void {
     this.#cleanupAcknowledged = false;

@@ -1,5 +1,6 @@
 import { TOOL_ACTIVITY_TOOL_ID_PATTERN, type WorkflowAttemptEvidence } from '@relavium/shared';
 
+import { clipLine } from './sheet-frame.js';
 import { sanitizeUntrustedInline } from '../sanitize.js';
 import type { RunViewState } from './run-view-model.js';
 
@@ -13,7 +14,7 @@ const SEND = {
 function label(id: string): string {
   if (!TOOL_ACTIVITY_TOOL_ID_PATTERN.test(id)) return '[withheld]';
   const text = sanitizeUntrustedInline(id);
-  return text.length > 30 ? text.slice(0, 27) + '...' : text;
+  return clipLine(text, 30, '...');
 }
 
 function attemptUsage({ usageCoverage: coverage }: WorkflowAttemptEvidence): string {

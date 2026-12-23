@@ -23,7 +23,7 @@ import {
   scriptedModel,
   staleEntries,
 } from './lib.mjs';
-import { entryOf, listSource } from './promote.mjs';
+import { entryOf, promotionSource, replaceList } from './promote.mjs';
 import { reportLines } from './report.mjs';
 import { promotionBlockers, rowCounts, scoreRun, zeroCountBound } from './score.mjs';
 
@@ -236,18 +236,33 @@ test('the bound a zero count supports', () => {
   assert.equal(zeroCountBound(0), 1);
 });
 
+test('only calendar dates survive promotion to measuredOn', async () => {
+  const results = asReal(await run('label'));
+  for (const date of [undefined, '2026-02-29', '2026-13-01', '2026-1-02', '2026-01-02T00:00Z']) {
+    assert.ok(
+      promotionBlockers({ ...results, date }, current()).some((reason) =>
+        reason.includes('UTC date'),
+      ),
+    );
+  }
+  assert.deepEqual(promotionBlockers({ ...results, date: '2024-02-29' }, current()), []);
+});
+
 test('a promoted entry is written back as a list the product reads', async () => {
   const entry = entryOf({
     ...asReal(await run('label')),
     request: { maxOutputTokens: 64, temperature: 0, reasoningEffort: undefined },
   });
-  const source = listSource([], entry);
+  const source = replaceList(
+    'export const REVIEWER_CHECKED: readonly ReviewerCheckedEntry[] = [];',
+    entry,
+  );
   const list = new Function(
     `${source.replace('export const REVIEWER_CHECKED: readonly ReviewerCheckedEntry[] =', 'return')}`,
   )();
   assert.deepEqual(list, [entry]);
   const replaced = new Function(
-    `${listSource(list, { ...entry, measuredOn: '2030-01-01' }).replace('export const REVIEWER_CHECKED: readonly ReviewerCheckedEntry[] =', 'return')}`,
+    `${replaceList(source, { ...entry, measuredOn: '2030-01-01' }).replace('export const REVIEWER_CHECKED: readonly ReviewerCheckedEntry[] =', 'return')}`,
   )();
   assert.equal(
     replaced.length,
@@ -388,4 +403,62 @@ test('the stale-entry check sees an entry that no longer matches, and one that d
   assert.deepEqual(staleEntries([fresh]), []);
   assert.equal(staleEntries([{ ...fresh, corpusHash: '0'.repeat(64) }]).length, 1);
   assert.equal(staleEntries([{ ...fresh, harnessHash: '0'.repeat(64) }]).length, 1);
+});
+
+test('promotion needs one live list and preserves surrounding source', () => {
+  const marker = 'export const REVIEWER_CHECKED: readonly ReviewerCheckedEntry[] = [];';
+  const entry = { provider: 'quoted', model: "a']; quoted", promptVersion: 'v1' };
+  for (const source of [
+    '',
+    marker.replace('CHECKED', 'RENAMED'),
+    '// ' + marker,
+    marker + '\n' + marker,
+  ]) {
+    assert.throws(() => replaceList(source, entry), /packages\/shared\/src\/reviewer-checked\.ts/u);
+  }
+  const doc = '// ' + marker + '\n';
+  const source = replaceList(doc + marker + '\n', entry);
+  assert.ok(source.startsWith(doc));
+  assert.ok(source.endsWith('];\n'));
+  assert.equal(replaceList(source, entry), source);
+});
+
+test('replaying a formatted promotion does not change the checked source', async () => {
+  const entry = entryOf(asReal(await run('label')));
+  const marker = 'export const REVIEWER_CHECKED: readonly ReviewerCheckedEntry[] = [];';
+  const first = await promotionSource(marker, entry);
+  assert.equal(await promotionSource(first, entry), first);
+  const second = await promotionSource(first, { ...entry, model: 'second' });
+  assert.equal(await promotionSource(second, entry), second);
+});
+
+test('consecutive promotions keep live rows and comments without rebuilding shared', () => {
+  const marker = 'export const REVIEWER_CHECKED: readonly ReviewerCheckedEntry[] = ';
+  const old = "{ provider: 'p', model: 'old', promptVersion: '1' }";
+  const source = marker + '[/* existing */' + old + '];';
+  const first = { provider: 'p', model: 'first', promptVersion: '1' };
+  const second = { ...first, model: 'second' };
+  const next = replaceList(replaceList(source, first), second);
+  assert.ok(next.includes('/* existing */' + old));
+  assert.ok(next.includes('"first"') && next.includes('"second"'));
+  const updated = replaceList(next, { ...first, measuredOn: '2030-01-01' });
+  assert.equal(updated.split('"first"').length, 2);
+  assert.ok(updated.includes('2030-01-01'));
+  const removed = replaceList(source, second);
+  assert.ok(!removed.includes('"first"'));
+  for (const invalid of ['...rows', 'getEntry()', '{provider: "p"}', old + ',' + old]) {
+    assert.throws(
+      () => replaceList(marker + '[' + invalid + '];', { ...first, model: 'old' }),
+      /No changes written/u,
+    );
+  }
+});
+
+test('unknown row families are refused before reporting or promotion', () => {
+  for (const family of ['other', '__proto__', 'constructor', ['named'], null]) {
+    const results = { rows: [{ family }] };
+    assert.match(promotionBlockers(results, {})[0], /row family/u);
+    assert.throws(() => reportLines(results), /row family/u);
+    assert.throws(() => rowCounts(results), /row family/u);
+  }
 });

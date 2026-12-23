@@ -129,6 +129,13 @@ const SCREEN_PASS = new RegExp(
 /** A run of combining marks and kept joiners at the start of a line: nothing of its own to sit on (a leading AM is a mark and a vowel by then). */
 const ORPHAN_LEAD = new RegExp(`^(?:\\p{M}|${ZWNJ}|${ZWJ})+`, 'gmu');
 
+const ORPHAN_PREFIX = new RegExp(ORPHAN_LEAD.source, 'u');
+
+/** The start of a clipped live window only. Preserve subsequent source lines. */
+export function dropOrphanPrefix(text: string): string {
+  return text.replace(ORPHAN_PREFIX, '');
+}
+
 /** The code points a terminal may draw wider than the layout counts, wherever they stand (see {@link isWidthRiskCodePoint}). */
 const WIDTH_RISK = new RegExp(
   `[\\p{Emoji_Modifier}\\p{Regional_Indicator}\\p{Cs}${VS16}${THAI_AM}${LAO_AM}]|[${WIDE_MARKS}]`,
@@ -184,8 +191,7 @@ function sequenceElement(element: string): string {
 function zwjSequence(sequence: string): string {
   const members = sequence.split(ZWJ).map((element) => sequenceElement(element));
   const joined = members.join(ZWJ);
-  const plain = members.map((member) => member.replace(/<U\+[0-9A-F]+>/gu, ''));
-  if (RGI_EMOJI.test(plain.join(ZWJ))) return joined;
+  if (RGI_EMOJI.test(joined)) return joined;
   return members.map((member) => screenPass(member)).join('');
 }
 

@@ -166,6 +166,17 @@ describe('inert native invocation foundation', () => {
     life.resolve({ kind: 'settled' });
   });
 
+  it('presents missing local consent once after shutdown with recovery guidance', async () => {
+    const stderr = new HeldOutput();
+    const f = fixture(stderr);
+    f.native.fail('mcp_consent_unavailable');
+    await stderr.entered.promise;
+    expect(stderr.frames).toHaveLength(1);
+    expect(stderr.frames[0]).toContain('Retry in an interactive session');
+    stderr.acknowledge();
+    expect(await f.native.finished).toBe(9);
+  });
+
   it('keeps the original deadline through owner retirement and held final diagnostic ACK', async () => {
     const stderr = new HeldOutput();
     const f = fixture(stderr);

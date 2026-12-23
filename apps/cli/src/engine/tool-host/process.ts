@@ -6,7 +6,7 @@ import { isolationRoute } from './confinement/isolation.js';
 import { type ChildProcess, spawn } from 'node:child_process';
 import type { BigIntStats } from 'node:fs';
 import { lstat, realpath, stat } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, relative, resolve, sep, win32 } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 
 import { ToolCommandStoppedError, ToolPreparationError } from '@relavium/core';
@@ -22,16 +22,12 @@ import {
   type ManagedCommandProgress,
 } from '@relavium/shared';
 
+import { minimalBaseEnv } from '../../process/minimal-base-env.js';
 import { findOnPath } from '../find-on-path.js';
 import { commandOperands, inProcessNodeTestMajor } from '../../chat/command-classifier.js';
 import { trustedExecutableRoute, windowsExecutablePath } from './executable-route.js';
-import { isProtectedPath, isSensitiveReadPath } from './fs.js';
-import {
-  assertFsPolicyPath,
-  fsPolicyFloorPaths,
-  fsPolicyScopeRoots,
-  type FsPathPolicy,
-} from './fs-policy.js';
+import { isProtectedPolicyPath } from './fs.js';
+import { assertFsPolicyPath, fsPolicyScopeRoots, type FsPathPolicy } from './fs-policy.js';
 import { containingCheckout } from './git-checkout.js';
 import type {
   ConfinedLaunch,
@@ -88,36 +84,6 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_TIMEOUT_MS = 120_000;
 /** Default per-stream capture ceiling — stdout and stderr are each truncated past this (memory DoS guard). */
 const DEFAULT_MAX_BUFFER_BYTES = 1024 * 1024;
-
-/** The audited platform-minimal base env: only these ambient keys reach a subprocess (never the full env). */
-const POSIX_ENV_KEYS = [
-  'PATH',
-  'HOME',
-  'LANG',
-  'LC_ALL',
-  'LC_CTYPE',
-  'TZ',
-  'TMPDIR',
-  'TERM',
-] as const;
-const WINDOWS_ENV_KEYS = [
-  'PATH',
-  'Path',
-  'PATHEXT',
-  'SystemRoot',
-  'SystemDrive',
-  'ComSpec',
-  'windir',
-  'TEMP',
-  'TMP',
-  'USERPROFILE',
-  'APPDATA',
-  'LOCALAPPDATA',
-  'ProgramData',
-  'ProgramFiles',
-  'NUMBER_OF_PROCESSORS',
-  'OS',
-] as const;
 
 export interface NodeProcessCapabilityConfig {
   readonly nativeProcesses?: NativeProcessController;
@@ -325,17 +291,7 @@ export function createNodeProcessCapability(
     prepareCommand: async (command, args, declaredEnv, opts, signal) => {
       throwIfAborted(signal);
       assertSafeDeclaredEnv(declaredEnv);
-      const scopeRoots = (): readonly string[] => {
-        if (config.fsPolicy === undefined) return [];
-        try {
-          return fsPolicyScopeRoots(config.fsPolicy, config.workspaceDir, 'project');
-        } catch {
-          throw new ProcessDeniedError(
-            'the working directory is unavailable under the admitted file policy',
-          );
-        }
-      };
-      const roots = scopeRoots();
+      const roots = projectRoots(config);
       const cwd = await jailCwd(config.workspaceDir, opts.cwd);
       const workspace = await realpath(config.workspaceDir);
       const route = routeFor([command, ...args]);
@@ -458,7 +414,17 @@ export function createNodeProcessCapability(
         return unavailable(unavailableReason);
       }
       if (!identity.isFile() || !cwdIdentity.isDirectory()) return unavailable(unavailableReason);
-      const argv = [command, ...args];
+      const ownedArgs = [...args];
+      const gitCommit = isGitCommit(command, ownedArgs) || isGitCommit(executable, ownedArgs);
+      if (gitCommit) {
+        try {
+          await checkCommitFiles(ownedArgs, cwd, config);
+        } catch (cause) {
+          if (cause instanceof ProcessDeniedError) return unavailable(cause.message);
+          throw cause;
+        }
+      }
+      const argv = [command, ...ownedArgs];
       const inputs = commandOperands(argv);
       const structural =
         command === 'mkdir' || command === 'mv' || command === 'rm' || command === 'rmdir';
@@ -481,6 +447,7 @@ export function createNodeProcessCapability(
           // A command with no trustworthy workspace facts must ask.
         }
       }
+      if (gitCommit && trustedRoots === undefined) return unavailable(GIT_COMMIT_REFUSAL);
       throwIfAborted(signal);
       const binding =
         route === 'local'
@@ -517,10 +484,10 @@ export function createNodeProcessCapability(
         operands: admitted ? 'admitted' : 'protected',
       });
       const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs);
-      const ownedArgs = [...args];
       const env = { ...minimalBaseEnv(), ...declaredEnv };
       const recheck = async (): Promise<void> => {
-        scopeRoots();
+        projectRoots(config);
+        if (gitCommit) await checkCommitFiles(ownedArgs, cwd, config);
         if (
           admitted &&
           !(await checkOperandPaths(operandRoot, cwd, inputs, structural, config.fsPolicy))
@@ -680,6 +647,8 @@ export function createNodeProcessCapability(
           }),
       };
     },
+    // Direct spawn serves host-owned invocations. Model-authored run_command
+    // uses prepareCommand and dispatches the exact inspected executable.
     spawn: async (command, args, declaredEnv, opts, signal) => {
       throwIfAborted(signal);
       if (config.commandIsolation && config.commandIsolation !== 'standard') {
@@ -706,13 +675,17 @@ export function createNodeProcessCapability(
         );
       }
       assertSafeDeclaredEnv(declaredEnv);
-      const executable = await resolveExecutable(command);
       const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs);
       const cwd = await jailCwd(config.workspaceDir, opts.cwd);
+      const ownedArgs = [...args];
+      const launch = isGitCommit(command, ownedArgs)
+        ? await checkedGitCommit(command, ownedArgs, cwd, config)
+        : { executable: await resolveExecutable(command) };
+      throwIfAborted(signal);
       return asModelCommand(() =>
         runChild({
-          executable,
-          args: [...args],
+          ...launch,
+          args: ownedArgs,
           env: { ...minimalBaseEnv(), ...declaredEnv },
           cwd,
           timeoutMs,
@@ -722,6 +695,133 @@ export function createNodeProcessCapability(
           modelCommand: true,
         }),
       );
+    },
+  };
+}
+
+function projectRoots(config: NodeProcessCapabilityConfig): readonly string[] {
+  if (config.fsPolicy === undefined) return [];
+  try {
+    return fsPolicyScopeRoots(config.fsPolicy, config.workspaceDir, 'project');
+  } catch {
+    throw new ProcessDeniedError(
+      'the working directory is unavailable under the admitted file policy',
+    );
+  }
+}
+
+const GIT_COMMIT_REFUSAL =
+  'Git commit requires explicit, unprotected project files and a trusted Git executable.';
+
+const GIT_VALUE_OPTIONS = new Set([
+  '-C',
+  '-c',
+  '--git-dir',
+  '--work-tree',
+  '--namespace',
+  '--config-env',
+]);
+const GIT_FLAGS = new Set([
+  '-p',
+  '-P',
+  '--paginate',
+  '--no-pager',
+  '--bare',
+  '--no-replace-objects',
+  '--literal-pathspecs',
+  '--glob-pathspecs',
+  '--noglob-pathspecs',
+  '--icase-pathspecs',
+  '--no-optional-locks',
+  '--no-lazy-fetch',
+]);
+
+// Global switches can change the checkout or the interpretation of paths.
+// Recognize their arity solely to distinguish a subcommand from a literal
+// "commit" operand. An ambiguous prefix still requires the strict commit check.
+function isGitCommit(command: string, args: readonly string[]): boolean {
+  if (!/^git(?:\.exe)?$/iu.test(win32.basename(command)) || !args.includes('commit')) return false;
+  let valueExpected = false;
+  for (const arg of args) {
+    if (valueExpected) {
+      valueExpected = false;
+      continue;
+    }
+    if (!arg.startsWith('-')) return arg === 'commit';
+    if (GIT_VALUE_OPTIONS.has(arg)) {
+      valueExpected = true;
+      continue;
+    }
+    if (GIT_FLAGS.has(arg) || /^--(?:git-dir|work-tree|namespace|config-env|exec-path)=/u.test(arg))
+      continue;
+    return true;
+  }
+  return false;
+}
+
+/** A human gate cannot certify an implicit index or an entire directory.
+ * Core admits literal path syntax. Here we also have the live filesystem. */
+async function checkCommitFiles(
+  args: readonly string[],
+  cwd: string,
+  config: NodeProcessCapabilityConfig,
+): Promise<void> {
+  const denied = () => new ProcessDeniedError(GIT_COMMIT_REFUSAL);
+  const paths = args.slice(4);
+  const root = await realpath(config.workspaceDir);
+  if (
+    args[0] !== 'commit' ||
+    args[1] !== '-m' ||
+    args[3] !== '--' ||
+    !paths.length ||
+    paths.length > 32 ||
+    cwd !== root ||
+    !(await checkOperandPaths(root, cwd, paths, true, config.fsPolicy)) ||
+    (await containingCheckout(root).catch(() => undefined)) !== root
+  )
+    throw denied();
+  for (const file of paths) {
+    const target = resolve(cwd, file);
+    if (
+      isAbsolute(file) ||
+      /[\\:*?[\]]/u.test(file) ||
+      file.split('/').some((part) => !part || part === '.' || part === '..')
+    )
+      throw denied();
+    try {
+      if (!(await lstat(target)).isFile() || (await realpath(target)) !== target) throw denied();
+    } catch {
+      throw denied();
+    }
+  }
+}
+
+async function checkedGitCommit(
+  command: string,
+  args: readonly string[],
+  cwd: string,
+  config: NodeProcessCapabilityConfig,
+) {
+  await checkCommitFiles(args, cwd, config);
+  const selected = await resolveExecutable(command);
+  const verify = async () => {
+    const executable = await trustedExecutableRoute(selected, [cwd, ...projectRoots(config)]);
+    if (!executable) throw new ProcessDeniedError(GIT_COMMIT_REFUSAL);
+    const identity = await stat(executable, { bigint: true }).catch(() => undefined);
+    if (!identity?.isFile()) throw new ProcessDeniedError(GIT_COMMIT_REFUSAL);
+    return { executable, identity };
+  };
+  const checked = await verify();
+  return {
+    executable: checked.executable,
+    recheck: async () => {
+      await checkCommitFiles(args, cwd, config);
+      const current = await verify();
+      if (
+        current.executable !== checked.executable ||
+        !sameExecutable(checked.identity, current.identity)
+      )
+        throw new ProcessDeniedError(GIT_COMMIT_REFUSAL);
     },
   };
 }
@@ -738,10 +838,7 @@ async function checkOperandPaths(
   keepBelowCwd: boolean,
   policy: FsPathPolicy | undefined,
 ): Promise<boolean> {
-  const protectedPath = (path: string) =>
-    (policy === undefined ? [path] : fsPolicyFloorPaths(policy, path)).some(
-      (view) => isProtectedPath(view) || isSensitiveReadPath(view),
-    );
+  const protectedPath = (path: string) => isProtectedPolicyPath(path, policy);
   return (
     await Promise.all(
       operands.map(async (operand) => {
@@ -1644,17 +1741,6 @@ async function jailCwd(workspaceDir: string, cwd: string | undefined): Promise<s
     throw new ProcessDeniedError('the working directory is outside the workspace');
   }
   return real;
-}
-
-/** The audited platform-minimal base env: only the allowlisted ambient keys (never the full `process.env`). */
-function minimalBaseEnv(): Record<string, string> {
-  const keys = process.platform === 'win32' ? WINDOWS_ENV_KEYS : POSIX_ENV_KEYS;
-  const base: Record<string, string> = {};
-  for (const key of keys) {
-    const value = process.env[key];
-    if (value !== undefined) base[key] = value;
-  }
-  return base;
 }
 
 /** Cooperative cancellation — reject before spawning if the run already aborted (shared reason-only helper). */

@@ -26,9 +26,7 @@ import { createRunHistoryStore } from './run-history-store.js';
  *    NOT give, and it is the property that makes a stale owner harmless rather than merely slow.
  *
  * Deterministic by handshake, not by racing spawns: each child reports when it has acquired and then blocks
- * until the parent tells it to write, so the parent controls the interleaving exactly. That is deliberately
- * unlike `migrate-lock.e2e.test.ts`, which documents its own racing-spawn flakiness as the reason its
- * clause-guards are unit tests — here the barrier buys the determinism, so these ARE the clause-guards.
+ * until the parent tells it to write, so the parent controls the interleaving exactly.
  *
  * Needs the BUILT `@relavium/db` (a child cannot use vitest's source resolution) and is visibly SKIPPED —
  * never silently passed — when the dist is absent, mirroring the migrate-lock precedent.

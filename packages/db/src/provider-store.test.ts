@@ -36,6 +36,31 @@ describe('createProviderStore', () => {
     client.sqlite.close();
   });
 
+  it('keeps the original binding failure when restoring durability also fails', () => {
+    const primary = new Error('binding failed');
+    const cleanup = new Error('restore failed');
+    const broken = createProviderStore(client.db, {
+      uuid: randomUUID,
+      now: () => {
+        throw primary;
+      },
+    });
+    const pragma = client.sqlite.pragma.bind(client.sqlite);
+    pragma('synchronous = NORMAL');
+    vi.spyOn(client.sqlite, 'pragma').mockImplementation((setting, options) => {
+      if (setting === 'synchronous = 1') throw cleanup;
+      return pragma(setting, options);
+    });
+    try {
+      broken.clearKeychainRef('anthropic');
+      expect.unreachable('Expected both database failures.');
+    } catch (cause) {
+      if (!(cause instanceof AggregateError)) throw cause;
+      expect(cause.cause).toBe(primary);
+      expect(cause.errors).toEqual([primary, cleanup]);
+    }
+  });
+
   it('upsert opens an IMMEDIATE write transaction (2.5.I — read-then-write serialized, no lock-upgrade race)', () => {
     const txnSpy = vi.spyOn(client.db, 'transaction');
     store.upsert({

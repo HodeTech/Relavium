@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { resolveGit } from './tool-entry.mjs';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { TextDecoder } from 'node:util';
@@ -24,7 +25,7 @@ function checkSkills(index) {
 
 test('staged compatibility copies match the repository skills', () => {
   const index = execFileSync(
-    'git',
+    resolveGit(),
     ['ls-files', '--stage', '-z', '--', '.agents/skills', '.claude/skills'],
     {
       cwd: new URL('../../', import.meta.url),
@@ -35,7 +36,7 @@ test('staged compatibility copies match the repository skills', () => {
 
 test('the reviewer is mirrored from the shared agent tree', () => {
   const rows = execFileSync(
-    'git',
+    resolveGit(),
     [
       'ls-files',
       '--stage',
@@ -54,7 +55,7 @@ test('the reviewer is mirrored from the shared agent tree', () => {
 
 test('both skill trees match the staged files locally', () => {
   const changes = execFileSync(
-    'git',
+    resolveGit(),
     [
       'status',
       '--porcelain=v1',

@@ -1,7 +1,7 @@
 /** ADR-0098: durable session effect identity, separate from the reconstructed max_turns counter. */
 import { RelaviumError, SessionDerivativeSchema } from '@relavium/shared';
 
-import { and, eq, gte, inArray, lt, or } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, lt, sql } from 'drizzle-orm';
 
 import type { Db } from './client.js';
 import { withBusyRetry } from './retry.js';
@@ -26,8 +26,8 @@ function safeKey(value: number): number {
   return value;
 }
 
-function completedAssistant(contentParts: string | null, content: string | null): boolean {
-  if (contentParts === null) return content !== null;
+function completedAssistant(contentParts: string | null, hasContent: boolean): boolean {
+  if (contentParts === null) return hasContent;
   let parts: unknown;
   try {
     parts = JSON.parse(contentParts) as unknown;
@@ -53,6 +53,66 @@ function completedAssistant(contentParts: string | null, content: string | null)
   return text;
 }
 
+// Use keysets on the transcript and scope indexes. An aggregate over assistant roles
+// alone would count tool preambles and bypass validation of derivative answers.
+function legacyTerminalCount(on: Executor, sessionId: string): number {
+  const batch = 32;
+  let count = 0;
+  let after: number | undefined;
+  for (;;) {
+    const messages = on
+      .select({
+        sequence: sessionMessages.sequenceNumber,
+        parts: sessionMessages.contentParts,
+        present: sql<number>`${sessionMessages.content} IS NOT NULL`,
+      })
+      .from(sessionMessages)
+      .where(
+        and(
+          eq(sessionMessages.sessionId, sessionId),
+          eq(sessionMessages.role, 'assistant'),
+          after === undefined ? undefined : gt(sessionMessages.sequenceNumber, after),
+        ),
+      )
+      .orderBy(asc(sessionMessages.sequenceNumber))
+      .limit(batch)
+      .all();
+    for (const row of messages) {
+      after = safeKey(row.sequence);
+      if (completedAssistant(row.parts, row.present === 1)) count++;
+    }
+    if (messages.length < batch) return count;
+  }
+}
+
+function legacyEffectFloor(on: Executor, sessionId: string): number {
+  const prefix = `session:${encodeURIComponent(sessionId)}:`;
+  let floor = 0;
+  let after: string | undefined;
+  const batch = 128;
+  for (;;) {
+    const effects = on
+      .selectDistinct({ scope: runEffects.scope })
+      .from(runEffects)
+      .where(
+        and(
+          after === undefined ? gte(runEffects.scope, prefix) : gt(runEffects.scope, after),
+          lt(runEffects.scope, `${prefix.slice(0, -1)};`),
+        ),
+      )
+      .orderBy(asc(runEffects.scope))
+      .limit(batch)
+      .all();
+    for (const effect of effects) {
+      const suffix = effect.scope.slice(prefix.length);
+      if (!/^(0|[1-9]\d*)$/.test(suffix)) throw new SessionEffectTurnError('history_invalid');
+      floor = Math.max(floor, safeKey(Number(suffix)));
+      after = effect.scope;
+    }
+    if (effects.length < batch) return floor;
+  }
+}
+
 /** Called under a write transaction, before any legacy session effect can be swept. */
 function seedLegacyKey(on: Executor, sessionId: string): number {
   const session = on
@@ -64,24 +124,10 @@ function seedLegacyKey(on: Executor, sessionId: string): number {
   const current = safeKey(session.key);
   if (current > 0) return current;
 
-  const historical = on
-    .select({ contentParts: sessionMessages.contentParts, content: sessionMessages.content })
-    .from(sessionMessages)
-    .where(and(eq(sessionMessages.sessionId, sessionId), eq(sessionMessages.role, 'assistant')))
-    .all();
-  let floor = historical.filter((row) => completedAssistant(row.contentParts, row.content)).length;
-  const prefix = `session:${encodeURIComponent(sessionId)}:`;
-  const effects = on
-    .select({ scope: runEffects.scope })
-    .from(runEffects)
-    .where(and(gte(runEffects.scope, prefix), lt(runEffects.scope, `${prefix.slice(0, -1)};`)))
-    .all();
-  for (const effect of effects) {
-    const suffix = effect.scope.slice(prefix.length);
-    if (!/^(0|[1-9]\d*)$/.test(suffix)) throw new SessionEffectTurnError('history_invalid');
-    floor = Math.max(floor, safeKey(Number(suffix)));
-  }
-  safeKey(floor);
+  const floor = safeKey(
+    Math.max(legacyTerminalCount(on, sessionId), legacyEffectFloor(on, sessionId)),
+  );
+  if (floor === 0) return floor;
   on.update(agentSessions)
     .set({ effectTurnHighWater: floor })
     .where(eq(agentSessions.id, sessionId))
@@ -103,6 +149,35 @@ export function preserveSessionEffectTurnKeyBeforeSweep(on: Executor, sessionId:
   if (session !== undefined) seedLegacyKey(on, sessionId);
 }
 
+// One indexed existence check per owner. A session can have arbitrarily many distinct
+// effect scopes. Avoid materializing those scopes just to decide whether to seed the key.
+function legacyOwners(on: Executor, rows: readonly { id: string }[]) {
+  const ranges = rows.map(({ id }) => {
+    const key = `session:${encodeURIComponent(id)}`;
+    return sql`(${id}, ${key + ':'}, ${key + ';'})`;
+  });
+  return on.all<{ id: string }>(sql`
+    WITH candidates(id, lo, hi) AS (VALUES ${sql.join(ranges, sql`,`)})
+    SELECT id FROM candidates AS c
+    WHERE EXISTS (SELECT 1 FROM ${sessionMessages}
+      WHERE ${sessionMessages.sessionId} = c.id AND ${sessionMessages.role} = 'assistant')
+    OR EXISTS (SELECT 1 FROM ${runEffects}
+      WHERE ${runEffects.scope} >= c.lo AND ${runEffects.scope} < c.hi)
+  `);
+}
+
+function seedLegacyOwners(tx: Executor, rows: readonly { id: string }[]): void {
+  for (const { id } of legacyOwners(tx, rows)) {
+    try {
+      seedLegacyKey(tx, id);
+    } catch (error) {
+      if (!(error instanceof SessionEffectTurnError) || error.code !== 'history_invalid')
+        throw error;
+      // Keep corrupt evidence intact. Allocation and sweep still refuse that session.
+    }
+  }
+}
+
 /** Open-time backfill precedes journal cleanup; a later sweep cannot lower the issued high-water mark. */
 export function initializeSessionEffectTurnKeys(db: Db): void {
   withBusyRetry(() =>
@@ -110,55 +185,28 @@ export function initializeSessionEffectTurnKeys(db: Db): void {
       (tx) => {
         // Empty idle sessions keep zero until their first reservation. Identify legacy evidence in
         // bounded batches, avoiding a separate history read/write for every unused session on open.
-        const uninitialized = tx
-          .select({ id: agentSessions.id })
-          .from(agentSessions)
-          .where(eq(agentSessions.effectTurnHighWater, 0))
-          .all();
-        const sessions = new Set<string>();
-        const batchSize = 128; // 256 scope parameters remain below SQLite's portable variable ceiling.
-        for (let offset = 0; offset < uninitialized.length; offset += batchSize) {
-          const ids = uninitialized.slice(offset, offset + batchSize).map((row) => row.id);
-          for (const row of tx
-            .selectDistinct({ id: sessionMessages.sessionId })
-            .from(sessionMessages)
+        const batch = 128; // 384 candidate parameters stay below SQLite's portable variable limit.
+        let after: string | undefined;
+        for (;;) {
+          const rows = tx
+            .select({ id: agentSessions.id })
+            .from(agentSessions)
             .where(
-              and(inArray(sessionMessages.sessionId, ids), eq(sessionMessages.role, 'assistant')),
-            )
-            .all())
-            sessions.add(row.id);
-          const prefixes = ids.map((id) => ({ id, prefix: `session:${encodeURIComponent(id)}:` }));
-          const byEncoded = new Map(ids.map((id) => [encodeURIComponent(id), id]));
-          const effects = tx
-            .selectDistinct({ scope: runEffects.scope })
-            .from(runEffects)
-            .where(
-              or(
-                ...prefixes.map(({ prefix }) =>
-                  and(
-                    gte(runEffects.scope, prefix),
-                    lt(runEffects.scope, `${prefix.slice(0, -1)};`),
-                  ),
-                ),
+              and(
+                eq(agentSessions.effectTurnHighWater, 0),
+                after === undefined ? undefined : gt(agentSessions.id, after),
               ),
             )
+            .orderBy(asc(agentSessions.id))
+            .limit(batch)
             .all();
-          for (const effect of effects) {
-            const separator = effect.scope.indexOf(':', 'session:'.length);
-            const id = byEncoded.get(effect.scope.slice('session:'.length, separator));
-            if (id !== undefined) sessions.add(id);
-          }
-        }
-        for (const id of sessions) {
-          try {
-            seedLegacyKey(tx, id);
-          } catch (error) {
-            if (!(error instanceof SessionEffectTurnError) || error.code !== 'history_invalid')
-              throw error;
-            // Keep this session uninitialized, with its original evidence intact. Its reservation
-            // and sweep paths still refuse corrupt history; unrelated sessions and database operations
-            // remain usable. Never guess a terminal-count floor that could reissue an old effect identity.
-          }
+          const last = rows.at(-1);
+          if (!last) return;
+          if (typeof last.id !== 'string' || after === last.id)
+            throw new SessionEffectTurnError('history_invalid');
+          after = last.id;
+          seedLegacyOwners(tx, rows);
+          if (rows.length < batch) return;
         }
       },
       { behavior: 'immediate' },

@@ -12,6 +12,11 @@ function reduceAll(events: readonly RunEvent[]): RunViewState {
 }
 
 describe('renderFinalSummary', () => {
+  it('does not offer a resumption or takeover for a missing terminal', () => {
+    expect(renderFinalSummary(initialRunViewState(), 'missing-terminal')).toBe(
+      'Run ended without a confirmed result. Check the run log and any external changes before retrying.\n',
+    );
+  });
   it.each([1, 2])('retires %i unfinished gate rows without inventing their decisions', (count) => {
     const gates = Array.from({ length: count }, (_, i) => 'gate-' + String(i));
     const events: RunEvent[] = [];

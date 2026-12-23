@@ -1,10 +1,10 @@
-# Tutorials — VS Code
+# VS Code design sketch
 
-Learning-oriented walkthroughs for the VS Code extension, focused on triggering
-workflows from inside the editor.
+The VS Code extension is planned and unavailable in this build.
+[Start a chat session in the CLI](../cli/start-a-chat-session.md) to try Relavium now.
 
-Part of [tutorials/](../README.md).
+| Proposed walkthrough | Goal |
+|----------------------|------|
+| [trigger-from-vscode.md](trigger-from-vscode.md) | Run a workflow on a file and follow progress in the editor. |
 
-| Tutorial | You will learn to |
-|----------|-------------------|
-| [trigger-from-vscode.md](trigger-from-vscode.md) | Install the extension and right-click a file to run a workflow on it, watching status in the sidebar. |
+[All tutorials](../README.md)

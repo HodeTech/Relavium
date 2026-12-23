@@ -1,15 +1,14 @@
-import { CLI_ERROR_POLICY } from './cli-error.js';
+import { CLI_ERROR_POLICY, type InfrastructureCode, isInfrastructureCode } from './cli-error.js';
 import type { DiagnosticPolicy } from './diagnostic-policy.js';
 
 export type FixedDiagnosticKind =
-  | 'cli_internal'
-  | 'output_unavailable'
+  | InfrastructureCode
   | 'background_failure'
   | 'background_suppressed';
 
 /** Closed, authored constants only: no thrown value, stack, cause or coercion enters this projection. */
 export function formatFixedDiagnostic(kind: FixedDiagnosticKind, policy: DiagnosticPolicy): string {
-  const code = kind === 'output_unavailable' ? 'output_unavailable' : 'cli_internal';
+  const code = isInfrastructureCode(kind) ? kind : 'cli_internal';
   const message =
     kind === 'background_failure'
       ? 'A background operation failed. Inspect existing work before repeating paid or effectful operations.'

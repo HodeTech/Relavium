@@ -1,10 +1,14 @@
-import type { RunHistoryReader, RunStateEventsRead } from '@relavium/db';
+import {
+  MAX_RUN_STATE_EVENT_BATCH_IDS,
+  type RunHistoryReader,
+  type RunStateEventsRead,
+} from '@relavium/db';
 
 /**
  * The most run ids one batched state-event read takes. It is the store's own bound
  * (`MAX_RUN_STATE_EVENT_BATCH_IDS`): the store refuses more, so a listing reads in chunks of this size.
  */
-export const STATE_EVENT_BATCH_RUNS = 200;
+export const STATE_EVENT_BATCH_RUNS = MAX_RUN_STATE_EVENT_BATCH_IDS;
 
 /**
  * The state-event reads of many runs, batched through `loadRunStateEventsForRuns` in chunks the store accepts.

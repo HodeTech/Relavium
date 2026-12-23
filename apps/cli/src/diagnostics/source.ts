@@ -12,6 +12,7 @@ export const CLI_FAILURE_SITE: Readonly<Record<CliErrorCode, DiagnosticSite>> = 
   not_implemented: 'invocation_refused',
   run_owned_elsewhere: 'recovery_failed',
   output_unavailable: 'output_failed',
+  mcp_consent_unavailable: 'mcp_failed',
   cli_internal: 'unknown_failure',
   internal: 'command_failed',
 };

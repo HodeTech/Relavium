@@ -120,6 +120,8 @@ describe('the tools the chat does not offer', () => {
     });
     expect(view.toolOffer?.declared).toBe(AGENT_TOOLS_MAX + 6);
     expect(view.toolOffer?.offered).toBe(10);
+    const all = boundAgentView(definition({ tools: many }), undefined, { wiredTools: many });
+    expect(all.toolOffer?.offered).toBe(many.length);
     expect(view.toolOffer?.unwired).toHaveLength(AGENT_TOOLS_MAX);
     expect(view.toolOffer?.unwired.slice(0, 10).every((missing) => !missing)).toBe(true);
     expect(view.toolOffer?.unwired.slice(10).every((missing) => missing)).toBe(true);

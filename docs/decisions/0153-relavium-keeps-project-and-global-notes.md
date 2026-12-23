@@ -36,6 +36,10 @@ Product copy, config, tools and commands say **notes** (`[notes]`, `propose_note
 
 ### 2. The store
 
+> Amended 2026-12-23: The schema, limits and failure cases below describe the store
+> as accepted. The [Notes contract](../reference/cli/notes.md#2-the-store) governs
+> the current format and recovery behavior.
+
 Operator-owned files under `~/.relavium/notes-v1/` (the home that the other ledgers use; no new environment variable):
 
 ```

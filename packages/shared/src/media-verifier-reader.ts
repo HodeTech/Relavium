@@ -7,6 +7,8 @@ export interface ReadStep {
   readonly size: number;
   readonly skip?: boolean;
   readonly optional?: boolean;
+  /** Ignore remaining bytes of a final opaque payload, still charged by the outer verifier. */
+  readonly throughEof?: boolean;
 }
 export type MediaParser = Generator<ReadStep, CanonicalMediaMimeType, Uint8Array>;
 export function* read(size: number, optional = false): Generator<ReadStep, Uint8Array, Uint8Array> {
@@ -71,16 +73,19 @@ export class ParserReader {
     this.#parser = parser;
     this.#step = parser.next();
   }
+  #append(chunk: Uint8Array, offset: number, take: number): void {
+    for (let i = 0; i < take; i++) this.#arena[this.#filled + i] = chunk[offset + i] ?? fail();
+  }
   push(chunk: Uint8Array): void {
     let offset = 0;
     const length = mediaByteLength(chunk);
     while (offset < length) {
       if (this.#step.done) fail();
       const request = this.#step.value;
+      if (request.throughEof) return;
       const take = Math.min(request.size - this.#filled, length - offset);
       if (take <= 0) fail();
-      if (!request.skip)
-        for (let i = 0; i < take; i++) this.#arena[this.#filled + i] = chunk[offset + i] ?? fail();
+      if (!request.skip) this.#append(chunk, offset, take);
       offset += take;
       this.#filled += take;
       if (this.#filled === request.size) {

@@ -113,6 +113,23 @@ describe('transient synchronous resource custody', () => {
     expect(f.registry.activeOwners).toBe(0);
   });
 
+  it('retains the MCP consent classification on a failed acquisition', async () => {
+    const f = invocationFixture();
+    const cause = new CliError('mcp_consent_unavailable', '');
+    expect(() =>
+      withSynchronousResource(
+        f.invocation,
+        () => {
+          throw cause;
+        },
+        () => undefined,
+      ),
+    ).toThrow(cause);
+    await reactions();
+    expect(f.registry.observations.infrastructureCode()).toBe('mcp_consent_unavailable');
+    expect(f.registry.observations.exitCode()).toBe(9);
+  });
+
   it('distinguishes a trusted cleaned-up refusal from unknown partial acquisition', async () => {
     for (const unknown of [false, true]) {
       const f = invocationFixture();

@@ -41,8 +41,11 @@ Choose the [workspace](../project-structure.md) or documentation area that owns 
 | Shared packages | `llm`, `core`, `shared`, `authoring`, `db`, `mcp`, `ui` |
 | Applications | `cli`, `desktop`, `vscode` |
 | Repository configuration and tools | `repo` for workspace configuration, `tools` for scripts and checks, `website` for website tooling |
-| Documentation | `docs` for cross-cutting work, `architecture`, `decisions`, `delegation`, `roadmap`, `runbooks`, `manuals` or `site` for the corresponding collection |
+| Documentation | `docs` for cross-cutting work, `architecture`, `decisions`, `reference`, `delegation`, `roadmap`, `runbooks`, `manuals` or `site` for the corresponding collection |
 
+This table governs new commits.
+Older commits may use narrower labels such as `controls`, `acceptance` or `native-fs`,
+automation-specific labels such as `deps`, or multiple scopes.
 Use a package scope for documentation specific to that package. The
 historical `api` and `portal` scopes are reserved pending the
 [Phase 2 ownership review](../roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review).

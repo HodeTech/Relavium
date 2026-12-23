@@ -10,7 +10,7 @@ import { displayRunId, relaviumRunCommand } from './run-command-text.js';
 import { RUN_WORD } from './run-words.js';
 import { sanitizeInline } from './sanitize.js';
 
-export type RecordingNotice = 'unconfirmed' | 'taken-over';
+export type RecordingNotice = 'unconfirmed' | 'taken-over' | 'missing-terminal';
 
 interface End {
   readonly outcome: 'completed' | 'failed' | 'cancelled' | 'paused';

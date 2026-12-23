@@ -169,9 +169,12 @@ describe('Gemini prompt block usage through the installed SDK HTTP boundary', ()
         block,
       ]),
     ).toMatchObject({
-      type: 'stop',
-      stopReason: 'content_filter',
-      usage: { kind: 'complete', usage: { inputTokens: 4, outputTokens: 0 } },
+      type: 'error',
+      error: {
+        kind: 'protocol',
+        retryable: false,
+        usage: { kind: 'complete', usage: { inputTokens: 4, outputTokens: 0 } },
+      },
     });
   });
 

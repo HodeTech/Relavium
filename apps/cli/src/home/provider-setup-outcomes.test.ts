@@ -17,7 +17,7 @@ import type { ProviderStore } from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigError } from '../config/errors.js';
-import { ConfigWriteRefusedError, globalConfigPath } from '../config/write.js';
+import { ConfigSymlinkError, globalConfigPath } from '../config/write.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { createStandardEnvKeyPolicy } from '../engine/standard-env-policy.js';
 import type { NativeOnboarding } from '../onboarding/wizard.js';
@@ -627,7 +627,7 @@ describe('what the provider setup reports', () => {
       const link = fixture({
         answers: ['ack'],
         keychain: DOWN,
-        publish: () => Promise.reject(new ConfigWriteRefusedError()),
+        publish: () => Promise.reject(new ConfigSymlinkError()),
       });
       expect(await createProviderSetupCoordinator(link.deps).run('automatic')).toEqual({
         status: 'incomplete',

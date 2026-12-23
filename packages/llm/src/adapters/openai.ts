@@ -2,12 +2,13 @@ import { requestEvidenceFields } from './request-evidence.js';
 import { discoveryFetch } from './inventory-page.js';
 import {
   openAiUsage,
-  missingUsage,
-  interruptedUsage,
+  chatUsageObservation,
+  type NativeUsageObservation,
+  NativeStreamUsage,
   usageApplicability,
   nativeFieldPresent,
+  hasChatAudio,
   requireMediaUsage,
-  retainUsageObservation,
   type UsageApplicability,
 } from './native-usage.js';
 import OpenAI, {
@@ -93,6 +94,7 @@ import {
   encodeMediaJobId,
   isAbortSignal,
   isRecord,
+  schemaRecord,
   redactKey,
   toModelListing,
   readRetryAfter,
@@ -916,15 +918,14 @@ export function profiledChatMessages(
     : [serialize({ role: systemRole, content: request.system }), ...messages];
 }
 
-function toOpenAiTool(toolDef: ToolDef): OpenAI.ChatCompletionTool {
+function toOpenAiTool(toolDef: ToolDef, provider: ProviderId): OpenAI.ChatCompletionTool {
   const wire = toWire(toolDef, 'openai');
   if (!('function' in wire)) {
     throw new Error('unreachable: the OpenAI wire shape always carries a function');
   }
   const fn: OpenAI.ChatCompletionFunctionTool['function'] = {
     name: wire.function.name,
-    // The canonical JSON-Schema is a valid OpenAI function-parameters object; bridge at the boundary.
-    parameters: wire.function.parameters as Record<string, unknown>,
+    parameters: schemaRecord(wire.function.parameters, provider),
   };
   if (wire.function.description !== undefined) {
     fn.description = wire.function.description;
@@ -993,7 +994,7 @@ function buildCommonBody(
     messages,
   };
   if (req.tools !== undefined) {
-    body.tools = req.tools.map(toOpenAiTool);
+    body.tools = req.tools.map((tool) => toOpenAiTool(tool, provider));
   }
   if (req.toolChoice !== undefined) {
     body.tool_choice = toOpenAiToolChoice(req.toolChoice);
@@ -1152,7 +1153,7 @@ function toOpenAiResponseFormat(
     type: 'json_schema',
     json_schema: {
       name: toJsonSchemaName(responseFormat.name),
-      schema: responseFormat.schema as Record<string, unknown>,
+      schema: schemaRecord(responseFormat.schema, provider),
       strict: responseFormat.strict ?? true,
     },
   };
@@ -1304,6 +1305,8 @@ interface OpenAiStreamState {
   sawTerminal: boolean;
   /** True once the provider streamed a refusal (delta.refusal) — the stop normalizes to content_filter. */
   refused: boolean;
+  readonly usage: NativeStreamUsage;
+  applicable: UsageApplicability;
   readonly toolIdByIndex: Map<number, string>;
 }
 
@@ -1315,13 +1318,38 @@ function closeReasoning(state: OpenAiStreamState, out: StreamChunk[]): void {
   }
 }
 
-/** Fold one chat-completion chunk into the chunks to emit, mutating the streamed fold state. */
-function foldChatChunk(chunk: OpenAI.ChatCompletionChunk, state: OpenAiStreamState): StreamChunk[] {
-  const out: StreamChunk[] = [];
-  const choice = chunk.choices[0];
-  if (choice === undefined) {
-    return out;
+type StreamChoice = OpenAI.ChatCompletionChunk['choices'][number];
+
+/** The stream projects one choice. Only its own finish may confirm usage. */
+function selectedChoice(choices: OpenAI.ChatCompletionChunk['choices'], provider: ProviderId) {
+  if (Array.isArray(choices) && choices.length === 0) return undefined;
+  const choice = Array.isArray(choices) && choices.length === 1 ? choices[0] : undefined;
+  if (choice && typeof choice === 'object' && !Array.isArray(choice)) {
+    // Compatible endpoints may omit the index for their only choice.
+    const index = choice.index;
+    const finish = choice.finish_reason;
+    if (
+      (index === undefined || index === 0) &&
+      (finish == null || (typeof finish === 'string' && finish.trim().length > 0))
+    )
+      return { choice, finish };
   }
+  throw new LlmProviderError(
+    makeLlmError({
+      provider,
+      kind: 'protocol',
+      message: 'The provider sent an invalid choice selection.',
+    }),
+  );
+}
+
+/** Fold only the choice and finish that were validated together. */
+function foldChatChunk(
+  choice: StreamChoice,
+  finish: StreamChoice['finish_reason'],
+  state: OpenAiStreamState,
+): StreamChunk[] {
+  const out: StreamChunk[] = [];
   // A streamed refusal (delta.refusal) is a safety decline, not an answer — record it so the terminal
   // stop normalizes to content_filter rather than masking the refusal as a successful stop.
   const refusal = choice.delta.refusal;
@@ -1347,10 +1375,10 @@ function foldChatChunk(chunk: OpenAI.ChatCompletionChunk, state: OpenAiStreamSta
     closeReasoning(state, out);
     out.push(...foldToolCallDelta(toolCall, state.toolIdByIndex));
   }
-  if (choice.finish_reason != null) {
+  if (finish != null) {
     closeReasoning(state, out);
     state.sawTerminal = true;
-    state.stopReason = state.refused ? 'content_filter' : mapStopReason(choice.finish_reason);
+    state.stopReason = state.refused ? 'content_filter' : mapStopReason(finish);
     // OpenAI has no per-tool end event — every tracked tool finalizes at finish_reason.
     for (const id of state.toolIdByIndex.values()) {
       out.push({ type: 'tool_call_end', id });
@@ -1358,6 +1386,61 @@ function foldChatChunk(chunk: OpenAI.ChatCompletionChunk, state: OpenAiStreamSta
     state.toolIdByIndex.clear();
   }
   return out;
+}
+
+function observeChatAudio(state: OpenAiStreamState): void {
+  state.applicable = { ...state.applicable, outputAudio: true };
+  state.usage.requireMedia(state.applicable);
+}
+
+function foldNativeChatChunk(
+  chunk: OpenAI.ChatCompletionChunk,
+  provider: ProviderId,
+  state: OpenAiStreamState,
+): StreamChunk[] {
+  const { usage } = state;
+  // Own counters before content/choice access can fail. Native audio presence remains an
+  // applicable billing axis even when a later cumulative frame omits or repairs its value.
+  const nativeUsage = chunk.usage;
+  let ownedUsage: NativeUsageObservation | undefined;
+  if (nativeUsage) {
+    state.applicable = {
+      ...state.applicable,
+      inputAudio:
+        state.applicable.inputAudio ||
+        nativeFieldPresent(nativeUsage.prompt_tokens_details, 'audio_tokens'),
+      outputAudio:
+        state.applicable.outputAudio ||
+        nativeFieldPresent(nativeUsage.completion_tokens_details, 'audio_tokens'),
+    };
+    usage.requireMedia(state.applicable);
+    ownedUsage = chatUsageObservation(nativeUsage, provider === 'deepseek', state.applicable);
+    usage.observe(ownedUsage, state.sawTerminal);
+  }
+  // Once a receipt is confirmed even a rejected choice can make its
+  // token-only totals insufficient. Preserve first-finish ordering below.
+  const choices = chunk.choices;
+  if (state.sawTerminal && hasChatAudio(choices)) observeChatAudio(state);
+  const selected = selectedChoice(choices, provider);
+  if (selected === undefined) return [];
+  const { choice, finish } = selected;
+  if (ownedUsage !== undefined && !state.sawTerminal && finish != null)
+    usage.observe(ownedUsage, true);
+  if (!state.sawTerminal && nativeFieldPresent(choice.delta, 'audio')) observeChatAudio(state);
+  // A usage or media footer still supplies billing evidence. Never emit its
+  // contents or let a second finish change whether a tool would execute.
+  if (state.sawTerminal) {
+    if (finish != null || choice.delta.refusal)
+      throw new LlmProviderError(
+        makeLlmError({
+          provider,
+          kind: 'protocol',
+          message: 'The provider sent a second final response.',
+        }),
+      );
+    return [];
+  }
+  return foldChatChunk(choice, finish, state);
 }
 
 /** Fold the OpenAI chat-completion event stream into the canonical `StreamChunk` sequence. `key` is threaded solely
@@ -1377,12 +1460,12 @@ async function* streamChunks(
     stopReason: 'stop',
     sawTerminal: false,
     refused: false,
+    usage: new NativeStreamUsage(provider),
+    applicable: usageApplicability(req),
     toolIdByIndex: new Map<number, string>(),
   };
-  let usage: UsageEvidence = missingUsage();
-  let authoritativeUsage = false;
+  const { usage } = state;
   let evidence: ReturnType<typeof requestEvidenceFields> = {};
-  let applicable = usageApplicability(req);
   let sdkStream: AsyncIterable<OpenAI.ChatCompletionChunk>;
   try {
     const open = () =>
@@ -1396,7 +1479,7 @@ async function* streamChunks(
             stream_options: { include_usage: true },
           };
           evidence = chatRequestEvidence(req, body);
-          applicable = billingApplicability(req, body);
+          state.applicable = billingApplicability(req, body);
           const requestOptions = buildRequestOptions(working);
           captureTuning(body);
           work?.assertActive();
@@ -1420,43 +1503,14 @@ async function* streamChunks(
   }
   try {
     for await (const chunk of work === undefined ? sdkStream : work.ownIterator(sdkStream)) {
-      // Own counters before content/choice access can fail. Native audio presence remains an
-      // applicable billing axis even when a later cumulative frame omits or repairs its value.
-      const nativeUsage = chunk.usage;
-      if (nativeUsage) {
-        applicable = {
-          ...applicable,
-          inputAudio:
-            applicable.inputAudio ||
-            nativeFieldPresent(nativeUsage.prompt_tokens_details, 'audio_tokens'),
-          outputAudio:
-            applicable.outputAudio ||
-            nativeFieldPresent(nativeUsage.completion_tokens_details, 'audio_tokens'),
-        };
-        usage = retainUsageObservation(
-          usage,
-          mapUsage(nativeUsage, provider === 'deepseek', applicable),
-        );
-        // A newly owned observation is nonfinal until current or prior terminal metadata proves
-        // authority. Keep that distinction if malformed choices throw during verification.
-        authoritativeUsage = state.sawTerminal;
-        if (!authoritativeUsage)
-          authoritativeUsage = chunk.choices.some((choice) => choice.finish_reason != null);
-      }
-      if (chunk.choices.some((choice) => nativeFieldPresent(choice.delta, 'audio'))) {
-        applicable = { ...applicable, outputAudio: true };
-        usage = requireMediaUsage(usage, applicable);
-      }
-      for (const out of foldChatChunk(chunk, state)) {
-        yield out;
-      }
+      for (const out of foldNativeChatChunk(chunk, provider, state)) yield out;
     }
   } catch (err) {
     yield {
       type: 'error',
       error: {
         ...openaiErrorToLlmError(err, provider, key),
-        usage: interruptedUsage(usage, authoritativeUsage),
+        usage: usage.evidence,
       },
     };
     return;
@@ -1472,16 +1526,24 @@ async function* streamChunks(
           kind: 'transport',
           message: 'stream ended before a terminal finish_reason (truncated response)',
         }),
-        usage: interruptedUsage(usage, authoritativeUsage),
+        usage: usage.evidence,
       },
     };
+    return;
+  }
+  const finalUsage = usage.evidence;
+  try {
+    work?.finishSuccess(provider, finalUsage);
+  } catch (error) {
+    if (!(error instanceof LlmProviderError)) throw error;
+    yield { type: 'error', error: error.llmError };
     return;
   }
   yield {
     type: 'stop',
     ...evidence,
     stopReason: state.stopReason,
-    usage: interruptedUsage(usage, authoritativeUsage),
+    usage: finalUsage,
   };
 }
 
@@ -1832,7 +1894,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
             options,
           );
         } finally {
-          work.retire();
+          work.retireAfterOutcome();
         }
       });
     },

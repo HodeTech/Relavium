@@ -14,9 +14,6 @@ import {
   installCatalogRefresh,
   BuiltInProviderIdSchema,
   type CatalogModel,
-  type CatalogPriceTier,
-  type ReasoningControls,
-  type RequestCapabilities,
 } from '@relavium/llm';
 import { z } from 'zod';
 
@@ -43,7 +40,7 @@ const PriceTiersSchema = z.array(
   z.object({
     // A context threshold + tier rates are integer micro-cents / token counts from our own serializer. `.int()`
     // implies finite (no NaN/Infinity); the required rates must be POSITIVE (a $0 tier would understate cost — drop
-    // the field and fall to the flat rate), while the cache rate is non-negative (0 = a real "no discount" tier).
+    // the field and fall to the flat rate), while the cache rate is non-negative (0 = free cache reads).
     aboveContextTokens: z.number().int().positive(),
     inputPerMtokMicrocents: z.number().int().positive(),
     outputPerMtokMicrocents: z.number().int().positive(),
@@ -85,6 +82,50 @@ function parseJson<Out>(text: string | null, schema: z.ZodType<Out>): Out | unde
   return result.success ? result.data : undefined;
 }
 
+// Zod optional keys may be present with value undefined. At the seam an
+// absent optional value must have no own property (exactOptionalPropertyTypes).
+function priceTier(tier: z.infer<typeof PriceTiersSchema>[number]) {
+  const { cachedInputPerMtokMicrocents, cacheWritePerMtokMicrocents, ...rates } = tier;
+  return {
+    ...rates,
+    ...(cachedInputPerMtokMicrocents === undefined ? {} : { cachedInputPerMtokMicrocents }),
+    ...(cacheWritePerMtokMicrocents === undefined ? {} : { cacheWritePerMtokMicrocents }),
+  };
+}
+
+function reasoningMetadata({
+  effortValues,
+  toggle,
+  budgetTokens,
+}: z.infer<typeof ReasoningSchema>) {
+  return {
+    ...(effortValues === undefined ? {} : { effortValues }),
+    ...(toggle === undefined ? {} : { toggle }),
+    ...(budgetTokens === undefined
+      ? {}
+      : {
+          budgetTokens: {
+            min: budgetTokens.min,
+            ...(budgetTokens.max === undefined ? {} : { max: budgetTokens.max }),
+          },
+        }),
+  };
+}
+
+function requestMetadata({
+  temperature,
+  toolCall,
+  structuredOutput,
+  attachment,
+}: z.infer<typeof CapabilitiesSchema>) {
+  return {
+    ...(temperature === undefined ? {} : { temperature }),
+    ...(toolCall === undefined ? {} : { toolCall }),
+    ...(structuredOutput === undefined ? {} : { structuredOutput }),
+    ...(attachment === undefined ? {} : { attachment }),
+  };
+}
+
 /** Project a stored row to a {@link CatalogModel}, or `undefined` if it cannot be one (a provider outside the closed
  *  seam enum — a long-tail model of a provider Relavium has no adapter for). Money columns keep their DB semantics:
  *  a NULL cache rate becomes `undefined`, NEVER `0` (ADR-0071 §10). The row's `origin`/`catalog_schema_version`
@@ -110,15 +151,11 @@ export function rowToCatalogModel(row: ModelMetadataRow): CatalogModel | undefin
     // NULL ⇒ undefined, never 0 (0 would price a cached read as FREE — ADR-0071 §10).
     ...(cachedInput === null ? {} : { cachedInputPerMtokMicrocents: cachedInput }),
     ...(cacheWrite === null ? {} : { cacheWritePerMtokMicrocents: cacheWrite }),
-    // The three fields whose Zod shape has NESTED optionals reconcile Zod's `field?: X | undefined` typing with the
-    // CatalogModel interfaces' `exactOptionalPropertyTypes` (`field?: X`). Unlike the old free-generic `as T`, these
-    // are STRUCTURALLY CHECKED casts to the exact known interface — TS rejects an unrelated target — so the schema
-    // stays the single source of the shape; the runtime value already validated by Zod carries no `undefined` key.
-    ...(tiers === undefined ? {} : { contextTiers: tiers as readonly CatalogPriceTier[] }),
-    ...(reasoning === undefined ? {} : { reasoning: reasoning as ReasoningControls }),
+    ...(tiers === undefined ? {} : { contextTiers: tiers.map(priceTier) }),
+    ...(reasoning === undefined ? {} : { reasoning: reasoningMetadata(reasoning) }),
     ...(requestCapabilities === undefined
       ? {}
-      : { requestCapabilities: requestCapabilities as RequestCapabilities }),
+      : { requestCapabilities: requestMetadata(requestCapabilities) }),
     ...(inputModalities === undefined ? {} : { inputModalities }),
     ...(outputModalities === undefined ? {} : { outputModalities }),
     ...(row.knowledgeCutoff === null ? {} : { knowledgeCutoff: row.knowledgeCutoff }),

@@ -125,6 +125,7 @@ import {
   type PricingFieldId,
 } from './pricing-fields.js';
 import {
+  requireProviderKeyPrompt,
   runProviderCommand,
   type ProviderCommandArgs,
   type ProviderCommandDeps,
@@ -1082,6 +1083,11 @@ async function withProviderDepsOwned(
     const keychain = createOsKeychainStore(); // one native accessor, shared by the store-ref writes + the resolver
     const store = createProviderStore(db, { uuid: () => randomUUID(), now: () => Date.now() });
     const deps: ProviderCommandDeps = {
+      confirmKeyRemoval: async (id) => {
+        const { confirmKeyRemoval } = await import('./provider-account-commands.js');
+        owner?.assertAdmitting();
+        return confirmKeyRemoval(ctx, id);
+      },
       diagnostics: {
         db,
         requiresVerifiedPrice: () =>
@@ -1142,7 +1148,11 @@ function providerKeyExecutor(action: 'set-key' | 'remove-key'): CommandExecutor 
           'invalid_invocation',
           'Route options apply to imported custom providers.',
         );
-      return withProviderDeps(ctx, (deps) => runProviderCommand({ action, name }, deps));
+      const forced = action === 'remove-key' && input.options['force'] === true;
+      if (action === 'remove-key' && !forced) requireProviderKeyPrompt(ctx);
+      return withProviderDeps(ctx, (deps) =>
+        runProviderCommand({ action, name, ...(forced ? { force: true } : {}) }, deps),
+      );
     }
     const { providerRouteKeyCommand } = await import('./provider-account-commands.js');
     if (ctx.invocation?.registry.termination !== undefined) return EXIT_CODES.success;

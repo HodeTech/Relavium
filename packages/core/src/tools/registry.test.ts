@@ -758,7 +758,7 @@ describe('ToolRegistry — git_commit human-gate', () => {
     const prepare = vi.fn(context.effects.prepare);
     const reg = registry(stubHost({ process: { spawn } }));
     const err: unknown = await reg
-      .dispatch(call('git_commit', { message: 'x' }), {
+      .dispatch(call('git_commit', { message: 'x', files: ['src/a.ts'] }), {
         ...context,
         effects: { ...context.effects, prepare },
       })

@@ -1,7 +1,7 @@
 # Relavium user manuals
 
 Open the [English guide](en/README.md) or [Türkçe kullanım kılavuzu](tr/README.md).
-Start with [Home](en/getting-started/home.md) or [Ana ekran](tr/getting-started/home.md).
+Start with [Home in English](en/getting-started/home.md) or [Türkçe Home rehberi](tr/getting-started/home.md).
 Both editions cover the development CLI. Product contracts remain in [reference](../reference/README.md).
 
 ## Updating the guide

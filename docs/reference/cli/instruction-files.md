@@ -379,6 +379,11 @@ The text is a **section of the context region** ([ADR-0149](../../decisions/0149
 
 `[instructions].max_tokens` (8,000) covers the instruction files and always-on rules **together**; `max_file_tokens` (4,000) one file; the estimator is the shipped `estimateTextTokens` function of [ADR-0096](../../decisions/0096-a-request-is-measured-before-it-is-sent.md), counted over the **sanitised** text (hidden characters cannot buy free tokens). Over sources in **selection order** (the second list of [§3](#3-discovery)):
 
+An include waits for its parent in the same root to receive a grant. Waiting
+includes reserve nothing, so later eligible sources can use the remaining
+budget. The footer lists includes whose parent was never admitted separately
+from sources omitted for lack of space.
+
 1. `take = min(tokens, max_file_tokens, remaining)`.
 2. If `take == tokens` the whole text is sent and `remaining -= take`.
 3. Otherwise the file is **cut**. **The minimum grant is 200 tokens**: if `take < 200` the source is omitted (no stub) and listed in the footer marker. Else keep the longest head of whole lines whose estimate is at most `take − 40` (**40 tokens are reserved for the cut marker**; at least one line, cut by characters if that line alone is longer), append the marker, and `remaining -= take`.
@@ -387,6 +392,7 @@ The text is a **section of the context region** ([ADR-0149](../../decisions/0149
 |---|---|
 | per cut file, at its end | `[relavium: this file was cut after N of M estimated tokens; the rest was not sent]` |
 | once, after the last frame | `[relavium: K more instruction files were not sent because the 8,000-token budget was reached: <labels>]` (the number is the effective `max_tokens`) |
+| once, for skipped includes | `[relavium: skipped includes because their parent instructions were not sent: <labels>]` |
 
 Consent covers the **whole file**; the cut only limits what is sent. The person sees the [notice](#7-notices), `cut from 6.1k` in `/context` and the counts in the event. The skills and rules **active set** has its own pool ([skills.md](skills.md)). The cut marker of a file lives inside its grant (the 40 reserved tokens); frames and the footer marker are outside this budget and inside the region total and the compaction floor.
 

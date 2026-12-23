@@ -1529,12 +1529,34 @@ async function observeLinuxWorkspace(
   );
 }
 
+// Reject nesting before allocating a scratch directory or starting a listener.
+// This fixed command can only rule Seatbelt out. The full behavioural probe
+// below is still required for admission.
+const nestingProfile = `
+(version 1)
+(deny default)
+(allow process-exec* (literal "/usr/bin/true"))
+(allow file-read* (literal "/usr/bin/true"))
+(allow file-read-data (literal "/") (literal "/dev/null"))
+(allow signal (target same-sandbox))
+`;
+const nestedSeatbelt = /^sandbox-exec: sandbox_apply: Operation not permitted$/mu;
+
 async function probe(
   backend: Backend,
   work: ProbeWork,
   project: Workspace,
   workspaceWrites: boolean,
 ): Promise<Unavailable | undefined> {
+  if (backend.mechanism === 'seatbelt') {
+    const check = await run({ ...work, cwd: '/', verifyRetirement: true }, backend.executable, [
+      '-p',
+      nestingProfile,
+      '/usr/bin/true',
+    ]);
+    if (!check.retired) return workspaceWrites ? 'probe-failed' : 'start-failed';
+    if (nestedSeatbelt.test(check.stderr)) return 'nested-sandbox';
+  }
   const owned =
     backend.mechanism === 'seatbelt' ? await createMacProbeScratch(work, project) : undefined;
   const root =
@@ -1690,10 +1712,7 @@ async function probe(
       result.stderr === ''
     )
       return undefined;
-    if (
-      backend.mechanism === 'seatbelt' &&
-      /^sandbox-exec: sandbox_apply: Operation not permitted$/mu.test(result.stderr)
-    )
+    if (backend.mechanism === 'seatbelt' && nestedSeatbelt.test(result.stderr))
       return 'nested-sandbox';
     return 'probe-failed';
   } finally {

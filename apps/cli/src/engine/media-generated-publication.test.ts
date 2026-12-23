@@ -27,7 +27,7 @@ import {
   type RunEvent,
 } from '@relavium/shared';
 import { expect, it, vi } from 'vitest';
-import { mp4Video } from '../../../../packages/shared/src/media-test-vectors.js';
+import { mp4Video } from '@relavium/shared/test-vectors';
 import { generatedMpeg, generatedPng, generatedWav } from './media-generated-fixtures.js';
 
 // Each case joins fresh SQLite migrations, installed SDK transport, and repeated exact-byte

@@ -102,7 +102,7 @@ test('the complete native/scale workload has its own calculated bound and exact 
     );
 });
 
-test('the pinned permanent inventory matches actual installed Vitest collection', () => {
+test('installed Vitest collection matches the permanent and secrets inventories', () => {
   const repository = realpathSync(fileURLToPath(new URL('../../', import.meta.url)));
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-usage-inventory-')));
   const graph = join(scratch, 'source');
@@ -112,11 +112,13 @@ test('the pinned permanent inventory matches actual installed Vitest collection'
     const manifest = captureSource(repository, graph);
     const hook = manifest.files.find((file) => file.path === cliHomeHook);
     assert.equal(hook?.sha256, digest(readFileSync(join(graph, cliHomeHook))));
+    assert.equal(new Set(permanentFiles).size, permanentFiles.length, 'Duplicate permanent file');
+    const files = [
+      ...new Set([...permanentFiles, ...secretControls.flatMap((control) => control.files)]),
+    ];
     const homes = [
       '',
-      ...new Set(
-        [...Object.values(aliases), ...permanentFiles].map((file) => file.split('/src/')[0]),
-      ),
+      ...new Set([...Object.values(aliases), ...files].map((file) => file.split('/src/')[0])),
     ];
     // Exercise a clean install-only tree even when the developer has build outputs.
     // Link public external packages only: workspace aliases must resolve the copied source.
@@ -169,6 +171,9 @@ test('the pinned permanent inventory matches actual installed Vitest collection'
         /Failed to resolve|Cannot find|Failed to load/.test(String(cause.stderr)),
       'A source-only collector without aliases must refuse missing workspace packages',
     );
+    // The positive collection also covers secrets-only files, even when
+    // the usage suite has no dependency on them. Collect shared files once.
+    common.test.include = files;
     const mappings = Object.entries(aliases)
       .map(
         ([name, path]) =>
@@ -195,29 +200,23 @@ test('the pinned permanent inventory matches actual installed Vitest collection'
     collect();
     const collected = JSON.parse(readFileSync(output, 'utf8'));
     assert.ok(Array.isArray(collected));
-    assert.equal(
-      collected.length,
-      permanentWorkload.cases,
-      'Permanent collected case inventory drift',
-    );
     const counts = new Map();
     for (const item of collected) {
       const file = relative(graph, realpathSync(item.file)).replaceAll('\\', '/');
       counts.set(file, (counts.get(file) ?? 0) + 1);
     }
-    assert.deepEqual(
-      [...counts.keys()].sort(),
-      [...permanentFiles].sort(),
-      'Permanent collected file inventory drift',
-    );
-    // Both live export controls run the same full chat file. Check overlapping
-    // cohorts against Vitest collection, independently of their declared pins.
+    assert.deepEqual([...counts.keys()].sort(), files.sort(), 'Collected file inventory drift');
+    // Report all stale cohorts together, including files used by several controls.
+    const drift = new Set();
+    const checkCount = (label, paths, expected) => {
+      const actual = paths.reduce((n, file) => n + counts.get(file), 0);
+      if (actual !== expected) drift.add(`${label} expected ${expected}, collected ${actual}`);
+    };
+    checkCount('Permanent usage suite', permanentFiles, permanentWorkload.cases);
     for (const control of secretControls) {
-      if (control.files.every((file) => counts.has(file))) {
-        const total = control.files.reduce((n, file) => n + counts.get(file), 0);
-        assert.equal(total, control.expectedTests, control.id + ': collected inventory drift');
-      }
+      checkCount(control.files.join(', '), control.files, control.expectedTests);
     }
+    assert.equal(drift.size, 0, [...drift].join('\n'));
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

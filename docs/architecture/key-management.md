@@ -81,19 +81,19 @@ posture — and they are deliberately kept separate:
 ### 1. BYOK-local (Phase 1 default)
 
 The user obtains their own provider key and pastes it into Relavium once. It is
-stored in the **OS-native secret store** — macOS Keychain (hardware-backed on
-Apple Silicon via the Secure Enclave), Windows Credential Manager, or libsecret /
-GNOME Keyring on Linux. The local engine reads it **at LLM-call time** from the
-Tauri Rust backend and sets the outbound `Authorization` header; **no Relavium
-server is in the path**, and the key never reaches the WebView/frontend.
+stored in the **OS-native secret store**. The CLI host resolves the key in
+process for provider requests. The planned VS Code host uses the same
+boundary. In the desktop design, the Tauri Rust backend owns authenticated
+requests and keeps the raw key out of the WebView. See the
+[BYOK review rules](../standards/security-review.md#keys-and-secrets-byok-local).
 
 There is **no account and no server** — this is the local-first promise of
 [ADR-0008](../decisions/0008-local-first-phase-1-cloud-phase-2.md). It is the
 right model for individuals and small teams: setup is a one-time paste, privacy
 is a real feature (egress goes straight from your machine to the provider on your
 key), and there is nothing for Relavium to operate. The full mechanics —
-per-platform backends, entry naming, the encrypted-file fallback for headless/CI,
-the SQLCipher passphrase — are owned by
+per-platform backends, entry naming, headless environment keys, the deferred
+encrypted-file design and the desktop SQLCipher passphrase — are owned by
 [../reference/desktop/keychain-and-secrets.md](../reference/desktop/keychain-and-secrets.md)
 and recorded in [ADR-0006](../decisions/0006-os-keychain-for-api-keys.md). This
 document links to that spec and does not restate it.
@@ -303,7 +303,7 @@ who prefer convenience over custody.
 
 ## Related documents
 
-- [../reference/desktop/keychain-and-secrets.md](../reference/desktop/keychain-and-secrets.md) — the canonical local-keychain spec for BYOK-local (per-platform backends, entry naming, encrypted-file fallback). Linked, not restated.
+- [../reference/desktop/keychain-and-secrets.md](../reference/desktop/keychain-and-secrets.md) — the canonical local-keychain spec for BYOK-local (per-platform backends, entry naming and the deferred encrypted-file design).
 - [managed-inference.md](managed-inference.md) — the managed gateway, key vault (KMS), and key pools that hold Relavium's own keys.
 - [cloud-phase-2.md](cloud-phase-2.md) — the Phase-2 cloud plane and the server-side per-tenant AES-256-GCM store that BYOK-central uses.
 - [local-first-and-security.md](local-first-and-security.md) — the cross-cutting secret-handling rules these invariants flow from.

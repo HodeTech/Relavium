@@ -1,3 +1,4 @@
+import { minimalBaseEnv } from '../process/minimal-base-env.js';
 import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -325,6 +326,9 @@ export function createNodeSpawnEditor(
         child = spawn(command, [...args, file], {
           stdio: 'inherit', // the editor owns the terminal; suspendFullScreen already handed it over
           shell: false, // SECURITY: metacharacters remain inert argv, never a command
+          // The user's editor receives the transcript and terminal, but no provider
+          // keys, unrelated ambient credentials or executable preload variables.
+          env: minimalBaseEnv('editor'),
           windowsHide: false,
         });
       } catch (cause) {

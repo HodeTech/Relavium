@@ -73,3 +73,5 @@ CLI açılamıyorsa yalnızca size ait olduğunu bildiğiniz özel `log-….json
 **Keep logs** varsayılan olarak yedi gündür. 1, 3, 7 veya 14 gün seçebilirsiniz. Süreyi kısaltmadan önce silinebilecek kapalı kayıtların sayısını kontrol edin. 2 MiB sınırında yeni bir parça başlar. Klasörde en fazla 20 MiB günlük verisi ve 128 parça tutulur. Yer açmak için eski kapalı kayıtlar daha erken silinebilir. Temizlik kayıt sürerken ve bir sonraki başlatmada yapılır.
 
 **Review logs** altında kapalı bir kaydı açıp **Remove this recording** seçin. Silme işlemini inceleyip onaylayın. Bir raporu silmek için rapor satırını ayrıca seçip inceleyin ve onaylayın. Günlük temizliği raporları silmez. Başka yere aldığınız kopyaları ayrıca silmelisiniz. Sohbet ve iş akışı geçmişi korunur.
+
+Kayıt sınırları, saklama süreleri ve dışa aktarma kuralları için [Diagnose mode başvuru belgesine](../../../reference/cli/diagnose-mode.md) bakın.

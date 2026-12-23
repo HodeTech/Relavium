@@ -1,7 +1,8 @@
+import { isMainModule } from '../ci/tool-entry.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { createHash } from 'node:crypto';
 import { withFixture, toEntryUrl } from './child.mjs';
@@ -191,7 +192,7 @@ export async function runBootstrap(packageRoot = workspaceCli) {
   };
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (isMainModule(import.meta.url)) {
   assert.equal(process.argv.length, 2, 'use the exported tooling runner for installed artifacts');
   const bootstrap = await runBootstrap();
   const { verifyDiagnostics } = await import('./diagnostics.mjs');

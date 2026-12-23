@@ -424,7 +424,7 @@ export function hostedRunIsLive(snapshot: RunHostSnapshot | undefined): boolean 
 export function hostedRunLabel(snapshot: RunHostSnapshot | undefined): string | undefined {
   if (snapshot === undefined || !hostedRunIsLive(snapshot)) return undefined;
   const active = snapshot.active;
-  const separator = ` ${legendSeparator(plainFormInForce())} `;
+  const separator = legendSeparator(plainFormInForce());
   if (active?.runId === undefined) return `${glyph('starting')} run${separator}starting`;
   // Once the engine has named the run, `Enter` at the empty prompt brings its view back: the row says so, because nothing else does. The glyph
   // is the run view's own for the same state (`◐ running`, `■ cancelling`), and the word stands beside it.

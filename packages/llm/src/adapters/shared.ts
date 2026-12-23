@@ -205,6 +205,17 @@ export function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /**
+ * Verify the top-level JSON schema shape at the SDK boundary. A malformed
+ * schema is a local request error and must not reach the transport.
+ */
+export function schemaRecord(value: unknown, provider: ProviderId): Record<string, unknown> {
+  if (isRecord(value)) return value;
+  throw new LlmProviderError(
+    makeLlmError({ provider, kind: 'bad_request', message: 'A JSON schema must be an object.' }),
+  );
+}
+
+/**
  * Finalize a leniently-built candidate into a validated {@link ModelListing}, or `undefined` if it fails
  * the strict-outbound schema (ADR-0064 §3/§8) — the one boundary that drops a malformed / id-less row
  * WITHOUT throwing, so additive provider drift is absorbed and one bad row degrades a single model, never
@@ -313,9 +324,11 @@ export async function boundedListModels(params: {
   const work =
     options === undefined ? undefined : new ProviderInvocationWork(options, controller.signal);
   let cancelled = false;
+  let stopWaiting: (() => void) | undefined;
   const onAbort = (): void => {
     cancelled = true;
     controller.abort();
+    stopWaiting?.();
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let listenerAttempted = false;
@@ -330,16 +343,19 @@ export async function boundedListModels(params: {
       signal.addEventListener('abort', onAbort);
       if (signal.aborted) onAbort();
     }
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-        reject(new Error('listModels timed out'));
-      }, timeoutMs);
-    });
     try {
+      if (cancelled) throw new Error('Discovery stopped.');
       const invoke = () => collect(work?.signal ?? controller.signal, work);
       const collecting = work === undefined ? invoke() : work.retainWork(invoke);
+      const timeout = new Promise<never>((_resolve, reject) => {
+        stopWaiting = () => reject(new Error('Discovery stopped.'));
+        if (cancelled) stopWaiting();
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+          reject(new Error('listModels timed out'));
+        }, timeoutMs);
+      });
       // The public race observes a late rejection; the separate work scope
       // retains the exact collect and its admitted transport descendants.
       result = await Promise.race([collecting, timeout]);

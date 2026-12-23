@@ -1,12 +1,18 @@
 import { CLI_FAILURE_SITE, wasClassified } from './diagnostics/source.js';
 import { eligible } from './diagnostics/entry.js';
 export { runDiagnosticWorker, runTitleAccountant } from './commands/lazy-dispatch.js';
+import { statSync } from 'node:fs';
 import { CommanderError } from 'commander';
 
 import { executeLazyCommand } from './commands/lazy-dispatch.js';
 import type { HomeDeps } from './home/drive-home.js';
 import { shouldOpenHome } from './home/should-open-home.js';
-import { CLI_ERROR_POLICY, CliError, projectCliError } from './process/cli-error.js';
+import {
+  CLI_ERROR_POLICY,
+  CliError,
+  isInfrastructureCode,
+  projectCliError,
+} from './process/cli-error.js';
 import { EXIT_CODES, type ExitCode } from './process/exit-codes.js';
 import type { CliIo } from './process/io.js';
 import { createCliInvocation, type CliInvocation } from './process/invocation.js';
@@ -72,7 +78,7 @@ export async function run(
       suppressErrorOutput: renderCtx.json,
       context: { io, global, result, invocation },
       execute: async (id, input, ctx) => {
-        const admitted = await admitGlobal(ctx.global, assertPreparing);
+        const admitted = await admitGlobal(ctx.global, assertPreparing, raw.cwd !== undefined);
         assertPreparing();
         return executeLazyCommand(id, input, { ...ctx, global: admitted });
       },
@@ -81,7 +87,7 @@ export async function run(
     const enterHome = async (extra: Pick<HomeDeps, 'openPermissions'> = {}): Promise<ExitCode> => {
       const screen = admitScreen(io, global);
       if (screen === undefined) return EXIT_CODES.invalidInvocation;
-      const admitted = await admitGlobal(screen, assertPreparing);
+      const admitted = await admitGlobal(screen, assertPreparing, raw.cwd !== undefined);
       assertPreparing();
       return eligible(invocation, async () => {
         assertPreparing();
@@ -127,8 +133,22 @@ export async function run(
 async function admitGlobal(
   global: GlobalOptions,
   assertPreparing: () => void,
+  explicitCwd: boolean,
 ): Promise<GlobalOptions> {
   assertPreparing();
+  if (explicitCwd) {
+    let directory: boolean;
+    try {
+      directory = statSync(global.cwd).isDirectory();
+    } catch {
+      directory = false;
+    }
+    if (!directory)
+      throw new CliError(
+        'invalid_invocation',
+        '--cwd must name an existing, accessible directory.',
+      );
+  }
   let runtime: typeof import('./engine/tool-host/fs-invocation-admission.js');
   try {
     runtime = await import('./engine/tool-host/fs-invocation-admission.js');
@@ -170,7 +190,7 @@ function renderFailure(
     invocation?.diagnostics?.current?.observe({
       site: CLI_FAILURE_SITE[facing.code],
     });
-  if (facing.code === 'cli_internal' || facing.code === 'output_unavailable') {
+  if (isInfrastructureCode(facing.code)) {
     if (native !== undefined) {
       native.fail(facing.code); // Observe before joins; the native owner presents after terminal restoration.
       return EXIT_CODES.infrastructureFailed;

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { utf8ByteLength } from './bytes.js';
-import { byCodeUnit } from './ordering.js';
+import { canonicalJson, NonCanonicalValueError } from './canonical.js';
 
 /**
  * Dependency-free JSON-Schema → Zod compiler (**[ADR-0052](../../../docs/decisions/0052-inbound-mcp-client-package-lifecycle-registration.md) §4**,
@@ -777,7 +777,12 @@ function withCodePointLength(
   max: number | undefined,
 ): z.ZodTypeAny {
   return schema.superRefine((value: string, ctx: z.RefinementCtx) => {
-    const length = [...value].length;
+    let length = 0;
+    let offset = 0;
+    while (offset < value.length) {
+      offset += (value.codePointAt(offset) ?? 0) > 0xffff ? 2 : 1;
+      length++;
+    }
     if (min !== undefined && length < min) {
       ctx.addIssue({
         code: z.ZodIssueCode.too_small,
@@ -1217,10 +1222,12 @@ function arraySchema(node: Record<string, unknown>, budget: Budget, depth: numbe
       let key: string;
       try {
         key = canonicalJson(item, 0, maxValueDepth);
-      } catch {
+      } catch (cause) {
+        const reason =
+          cause instanceof NonCanonicalValueError ? cause.message : 'cannot be compared';
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: `item at index ${index} nests deeper than ${maxValueDepth}, so \`uniqueItems\` cannot be decided`,
+          message: `item at index ${index} ${reason}, so \`uniqueItems\` cannot be decided`,
           path: [index],
         });
         return;
@@ -1236,29 +1243,6 @@ function arraySchema(node: Record<string, unknown>, budget: Budget, depth: numbe
       seen.add(key);
     });
   });
-}
-
-/**
- * A value's canonical JSON form — object keys sorted — so structural equality is a string comparison.
- * Depth-bounded: the input is model output, and an unbounded descent over it is a stack overflow waiting
- * for a nested-enough array. Throws past the bound; the caller turns that into a validation issue.
- */
-function canonicalJson(value: unknown, depth: number, max: number): string {
-  if (depth > max) {
-    throw new UnsupportedSchemaError('value nests too deeply to compare');
-  }
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value) ?? 'undefined';
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((v) => canonicalJson(v, depth + 1, max)).join(',')}]`;
-  }
-  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
-    byCodeUnit(a, b),
-  );
-  return `{${entries
-    .map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v, depth + 1, max)}`)
-    .join(',')}}`;
 }
 
 function literalSchema(value: unknown, bounds: SchemaBounds): z.ZodTypeAny {

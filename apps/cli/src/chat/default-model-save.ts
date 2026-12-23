@@ -21,7 +21,7 @@ import type { ReasoningEffort } from '@relavium/shared';
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 
 import {
-  ConfigWriteRefusedError,
+  ConfigSymlinkError,
   globalConfigPath,
   prepareGlobalPreferences,
   type ConfigWriteResult,
@@ -63,7 +63,7 @@ export interface DefaultModelSaveOptions {
  * failure. Any other `invalid_invocation` (a writer refused for another reason, such as a chat that is closing) is a failure, not a cancel.
  */
 function refusalOf(cause: unknown): 'symlink' | 'cancelled' | 'failed' {
-  if (cause instanceof ConfigWriteRefusedError) return 'symlink';
+  if (cause instanceof ConfigSymlinkError) return 'symlink';
   if (isDefaultModelCancelled(cause)) return 'cancelled';
   return 'failed';
 }

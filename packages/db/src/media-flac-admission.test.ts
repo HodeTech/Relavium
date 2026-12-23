@@ -9,7 +9,7 @@ import {
   FLAC_STRUCTURE_ACCEPTANCES,
   FLAC_STRUCTURE_REFUSALS,
   flacBlocks,
-} from '../../shared/src/media-flac-vectors.js';
+} from '@relavium/shared/test-vectors';
 import { FilesystemMediaStore, InMemoryMediaStore } from './media-store.js';
 
 let root: string;

@@ -1,3 +1,4 @@
+import { withRestoration } from './connection-settings.js';
 import { RelaviumError, PROVIDER_KINDS, type ProviderKind } from '@relavium/shared';
 import { and, asc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 
@@ -233,14 +234,19 @@ export function createProviderStore(
       const fullSync: unknown = sqlite.pragma('fullfsync', { simple: true });
       if (typeof previous !== 'number') throw new NativeProviderStateError('durability_unknown');
       const useFullSync = process.platform === 'darwin' && fullSync === 0;
-      try {
-        if (previous < 2) sqlite.pragma('synchronous = FULL');
-        if (useFullSync) sqlite.pragma('fullfsync = ON');
-        return operation();
-      } finally {
-        if (useFullSync) sqlite.pragma('fullfsync = OFF');
-        if (previous < 2) sqlite.pragma('synchronous = ' + String(previous));
-      }
+      return withRestoration(
+        () => {
+          if (previous < 2) sqlite.pragma('synchronous = FULL');
+          if (useFullSync) sqlite.pragma('fullfsync = ON');
+          return operation();
+        },
+        () => {
+          if (useFullSync) sqlite.pragma('fullfsync = OFF');
+        },
+        () => {
+          if (previous < 2) sqlite.pragma('synchronous = ' + String(previous));
+        },
+      );
     };
     return hasOwnedClient(db) ? withOwnedSqlite(durable) : durable();
   };

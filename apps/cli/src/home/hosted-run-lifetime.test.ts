@@ -460,7 +460,11 @@ describe('the same lifetime operations behave the same under both hosts', () => 
   const causes: readonly {
     readonly name: string;
     readonly cause: () => unknown;
-    readonly infrastructure: 'cli_internal' | 'output_unavailable' | undefined;
+    readonly infrastructure:
+      | 'cli_internal'
+      | 'output_unavailable'
+      | 'mcp_consent_unavailable'
+      | undefined;
   }[] = [
     {
       name: 'a classified storage refusal',
@@ -476,6 +480,11 @@ describe('the same lifetime operations behave the same under both hosts', () => 
       name: 'a classified ownership refusal',
       cause: () => new CliError('run_owned_elsewhere', 'x'),
       infrastructure: undefined,
+    },
+    {
+      name: 'an unavailable MCP consent store',
+      cause: () => new CliError('mcp_consent_unavailable', ''),
+      infrastructure: 'mcp_consent_unavailable',
     },
     {
       name: 'a classified output fault',

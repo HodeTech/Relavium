@@ -39,7 +39,9 @@ export class SessionHosts {
     }
   }
 
-  /** Attempt every finite stop before awaiting any real host close. No new construction can enter afterward. */
+  /** Attempt every finite stop before awaiting any real host close. No new construction can enter afterward.
+   * InvocationWorkOwner.close resolves only on positive retirement. A cleanup fault leaves that host
+   * pending. Even an unexpected rejection must not signal that its database can be released. */
   close(): Promise<void> {
     if (this.#closing !== undefined) return this.#closing;
     let complete: () => void = () => undefined;

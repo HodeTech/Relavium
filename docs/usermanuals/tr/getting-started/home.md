@@ -1,6 +1,6 @@
-# Ana ekranı kullanma
+# Home’u kullanma
 
-Çalışacağınız dizinde `relavium` yazın. Ana ekran (Home) için en az 80 sütun ve 24 satırlık bir terminal kullanın. Hem girdi hem çıktı etkileşimli olmalıdır. CI ortamında, `--json` ile veya boru hattında açık bir [kabuk komutu](../reference/commands.md) kullanın.
+Çalışacağınız dizinde `relavium` yazın. Home için en az 80 sütun ve 24 satırlık bir terminal kullanın. Hem girdi hem çıktı etkileşimli olmalıdır. CI ortamında, `--json` ile veya boru hattında açık bir [kabuk komutu](../reference/commands.md) kullanın.
 
 ## Ekranı tanıyın
 
@@ -18,9 +18,9 @@ Yeni projede `/init` oluşturulacak dizinleri gösterir. Mevcut projede `/agents
 
 ## Kaldığınız yeri koruyarak çıkın
 
-Home içindeki sohbette `/exit` ana ekrana döner. Ana ekranda `/exit` programdan çıkar. İş akışı sürüyorsa çıkış sorusunu dikkatle okuyun. Terminali kapatmak işi kesebilir.
+Home içindeki sohbette `/exit` Home’a döner. Home’da `/exit` programdan çıkar. İş akışı sürüyorsa çıkış sorusunu dikkatle okuyun. Terminali kapatmak işi kesebilir.
 
-[Ana ekran denetimlerine](../../../reference/cli/home.md) ve [sohbet oturumlarına](../chat/sessions.md) bakın.
+[Home denetimlerine](../../../reference/cli/home.md) ve [sohbet oturumlarına](../chat/sessions.md) bakın.
 
 ## Kabuk komutlarıyla
 

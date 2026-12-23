@@ -1,3 +1,4 @@
+import { installProviderPredecessor } from './provider-predecessor.test-support.js';
 import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import {
   existsSync,
@@ -278,24 +279,14 @@ it.each([
     expect((await invoke('import', 'fixture.toml')).code).toBe(0);
     const original = readProviderDefinition('fixture.toml', cwd);
     if (!original.valid) throw new Error('Expected a validated fixture.');
-    const client = database.createClient(join(cwd, '.relavium', 'history.db'));
-    try {
-      client.sqlite.exec('DROP TABLE provider_definition_drafts');
-      if (!recorded) {
-        client.sqlite.exec(
-          readFileSync(
-            new URL(
-              '../../../../tools/test-support/rewind-selection-migration.sql',
-              import.meta.url,
-            ),
-            'utf8',
-          ),
-        );
-        client.sqlite.exec('DELETE FROM __drizzle_migrations');
+    if (recorded) {
+      const client = database.createClient(join(cwd, '.relavium', 'history.db'));
+      try {
+        client.sqlite.exec('DROP TABLE provider_definition_drafts');
+      } finally {
+        client.sqlite.close();
       }
-    } finally {
-      client.sqlite.close();
-    }
+    } else installProviderPredecessor(join(cwd, '.relavium'), '0030_shallow_lord_tyger');
     const result = await invoke('import', 'fixture.toml', true, {
       replace: '1:' + original.definitionSha256,
     });

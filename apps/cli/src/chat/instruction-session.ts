@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 
 import { sanitizeModelBoundText } from '@relavium/shared';
 
+import { classified } from '../diagnostics/source.js';
 import type { WorkRoot } from '../config/work-root.js';
 import type { InstructionBudget } from '../instructions/budget.js';
 import {
@@ -163,8 +164,9 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
         resolve(snapshot);
         return true;
       })
-      .catch(() => {
+      .catch((cause: unknown) => {
         if (signal.aborted) return false;
+        classified('configuration_invalid', cause);
         // A missing consent UI or an unexpected loader fault does not publish any instruction content.
         fit = context.fitInstructions(undefined, window);
         opts.onFault();

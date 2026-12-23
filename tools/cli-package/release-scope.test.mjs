@@ -259,6 +259,7 @@ function closure(entry) {
 test("the binding receipt's closure starts no process, so reuse makes no GnuPG call", () => {
   const { files, specifiers } = closure('release-binding.mjs');
   assert.deepEqual(files, [
+    '../ci/code-unit.mjs',
     '../native-fs/catalog.mjs',
     'archive.mjs',
     'custody-error.mjs',
@@ -281,6 +282,7 @@ test("the binding receipt's closure starts no process, so reuse makes no GnuPG c
   for (const specifier of specifiers) {
     assert.ok(
       specifier.startsWith('./') ||
+        specifier === '../ci/code-unit.mjs' ||
         specifier === '../native-fs/catalog.mjs' ||
         builtins.includes(specifier),
       specifier,

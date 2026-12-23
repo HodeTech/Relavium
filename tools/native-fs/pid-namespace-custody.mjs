@@ -1,7 +1,7 @@
 /** Bounded, isolated cross-PID-namespace custody proof using a real native addon. */
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -97,14 +97,8 @@ if (mode === '--producer') {
     '--mount',
     `type=bind,src=${script},dst=/native-stage-probe.mjs,readonly`,
   ];
-  const docker = (args, timeout = 10000) =>
-    spawnSync('docker', args, {
-      encoding: 'utf8',
-      timeout,
-      maxBuffer: 16384,
-      shell: false,
-    });
-  const success = (result) => !result.error && result.status === 0;
+  // Only the host has this module. The producer and consumer mount this script alone.
+  const { docker, success, creationUncertain, removeOwned } = await import('./docker.mjs');
   const created = docker(['volume', 'create', volume]);
   if (!success(created)) throw new Error('NATIVE_PID_NAMESPACE_VOLUME');
   const containers = [];
@@ -117,9 +111,9 @@ if (mode === '--producer') {
     // ownership and teardown can be established, rather than guessing.
     unknownContainer = true;
     const result = docker(['create', '--name', name, ...common, image, ...command]);
+    unknownContainer = creationUncertain(result, name);
     if (!success(result)) throw new Error('NATIVE_PID_NAMESPACE_CREATE');
     containers.push(name);
-    unknownContainer = false;
   };
   try {
     const producerName = `${prefix}-producer`;
@@ -130,7 +124,8 @@ if (mode === '--producer') {
       // Node's consumer worker threads can otherwise reuse a small producer PID.
       'i=0; while [ "$i" -lt 128 ]; do sh -c ":"; i=$((i+1)); done; node /native-stage-probe.mjs --producer & wait',
     ]);
-    producer = spawn('docker', ['start', '--attach', producerName], {
+    const { resolveDocker } = await import('../ci/tool-entry.mjs');
+    producer = spawn(resolveDocker(), ['start', '--attach', producerName], {
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
     });
@@ -180,17 +175,8 @@ if (mode === '--producer') {
   // state retains the volume and its evidence.
   const cleanupErrors = [];
   for (const name of containers.reverse()) {
-    const state = docker(['inspect', '--format', '{{.State.Running}}', name]);
-    if (!success(state) || !['true', 'false'].includes(state.stdout.trim())) {
-      cleanupErrors.push(new Error('NATIVE_PID_NAMESPACE_INSPECT'));
-      continue;
-    }
-    if (state.stdout.trim() === 'true' && !success(docker(['kill', name]))) {
-      cleanupErrors.push(new Error('NATIVE_PID_NAMESPACE_KILL_CLEANUP'));
-      continue;
-    }
-    if (!success(docker(['wait', name])) || !success(docker(['rm', name])))
-      cleanupErrors.push(new Error('NATIVE_PID_NAMESPACE_JOIN_CLEANUP'));
+    const failure = removeOwned(name);
+    if (failure) cleanupErrors.push(new Error('NATIVE_PID_NAMESPACE_' + failure));
   }
   if (joined && !(await Promise.race([joined, delay(10000, false, { ref: false })])))
     cleanupErrors.push(new Error('NATIVE_PID_NAMESPACE_UNJOINED'));

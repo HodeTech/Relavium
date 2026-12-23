@@ -546,6 +546,7 @@ describe('WorkflowSchema', () => {
     const exported = withWorkflow({
       metadata: {
         source: 'agent-session',
+        ['__proto__']: 'source',
         transcript: [
           { role: 'user', text: 'review this' },
           { role: 'assistant', text: 'done' },

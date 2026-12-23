@@ -8,6 +8,13 @@ declares **141 independent controls and 556 required named assertion witnesses**
 These counts describe the workload; a declaration is not evidence that its removal
 passed. Actual fixed/removal/restored results belong to the coordinator's summary.
 
+Before mutation runs, `pnpm test:acceptance-tools` [collects every declared
+secrets test file](../usage-coverage-controls/workload.test.mjs) from an
+isolated source copy. It compares the collected cases with each control's
+declared count and reports all mismatched groups. Keep the independent
+[workload checks](../causal-controls/provenance.test.mjs) in sync when a
+test changes the size of a complete file.
+
 The two live export controls each collect all 231 cases in
 [chat.test.ts](../../apps/cli/src/commands/chat.test.ts). A restored
 phase hit the 90-second process bound during concurrent local checks.
@@ -115,8 +122,8 @@ The eleven Step 4 controls remove separate production mechanisms:
 
 The Step 4 declarations require 52 additional named assertion witnesses. Every
 selected workload remains a complete test file: 33 input cases, 14 action-forwarding
-cases, 32 dispatch cases, 87 run-command cases, three run-consent cases, 79 gate cases,
-48 top-level parser cases, or 131 native integration cases, as declared per control.
+cases, 33 dispatch cases, 87 run-command cases, three run-consent cases, 79 gate cases,
+50 top-level parser cases, or 131 native integration cases, as declared per control.
 The coordinator independently enforces exact case counts, unique complete case
 identities and identical fixed/removal/restored inventories. It accepts only a
 completed `AssertionError` carrying the expected marker in each selected target;
@@ -221,7 +228,7 @@ modern `sk-` body characters, joined-span application, the original-text left-bo
 check, split scheme labels, split API-header labels and raw `?`/`#` password recognition
 independently. Four LLM controls remove the before-masking LF/TAB probe, its original
 left-boundary check, split API-header recognition and raw-password recognition.
-Every core projection phase executes the complete 234-case bounding file (the journal-identity
+Every core projection phase executes the complete 235-case bounding file (the journal-identity
 control's phases the complete 161-case registry file); every new LLM phase executes the complete 224-case scrubber file. Independent ordinary tooling tests pin
 these inventories, the 278-case overlap cohort, 180-case CLI diagnostic cohort and
 18-case command-export cohort. Actual collection still has to match in every phase.
@@ -303,8 +310,8 @@ The LLM original-boundary removal now removes both the numeric coarse
 previous-word prefilter and the rule's own boundary predicate; retaining either
 would leave the tested policy active. Header/key recovery removals still change
 their original-rule boundary only, and all removals retain the same canonical
-matchers and bounded raw/joined standalone visitors. Current collection is 26
-complete files / 1,651 cases, with each control's exact workload and named target
+matchers and bounded raw/joined standalone visitors. The October 2026 collection
+covered 26 files and 1,651 cases, with each control's exact workload and named target
 checked separately. These are updated declarations and author checks, not new
 physical causal captures or a clean review round. R3 is preserved as NONCLEAN;
 later corrective acceptance belongs to the owning phase register. Prior selected

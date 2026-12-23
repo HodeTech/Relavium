@@ -1,12 +1,9 @@
 /**
- * `@relavium/core` public surface — the engine. Curated, **not** `export *`: only the engine's
- * contract is public. The `WorkflowYAMLParser` (1.L) lands first; the DAG builder (1.M), run loop
- * (1.N), checkpoint/resume (1.R), and retry extend this surface as they land. Zero platform-specific
- * imports (CLAUDE.md rule 5, ADR-0011) — the whole package runs in Node, the Tauri WebView, the VS
- * Code extension host, and Bun alike.
+ * Curated public surface of the platform-independent engine (ADR-0003).
+ * Includes YAML validation, planning, execution, checkpoint recovery and agent sessions.
  */
 
-// WorkflowYAMLParser (1.L / 1.L2) — parse + validate + static interpolation gates into a typed def.
+// Workflow parsing, validation and static interpolation checks.
 export { parseWorkflow, MAX_SOURCE_CHARS } from './parser.js';
 export type { WorkflowDefinition, ParseWorkflowOptions } from './parser.js';
 
@@ -642,8 +639,42 @@ export {
   type SkillCatalogEntry,
 } from './skills/catalog.js';
 
-// The reviewer's pure modules (ADR-0158 section 11): the gate, the fit grammar, the frame, the parser and the request parameters.
 export type { ModelPlanResolver } from './engine/provider-resolution.js';
-export * from './reviewer/index.js';
+
+// The reviewer's pure modules (ADR-0158 section 11).
+export {
+  REVIEWER_EXAMPLE_TOKEN,
+  REVIEWER_PROMPT_EXAMPLES,
+  REVIEWER_SYSTEM_PROMPT,
+  type ReviewerPromptExample,
+  extractReplyText,
+  isEchoOfFrame,
+  parseReviewerReply,
+  readReviewerResponse,
+  type ReviewerInvalid,
+  type ReviewerParse,
+  type ReviewerResponse,
+  buildReviewerFrame,
+  cutKeepingEnd,
+  selectTypedWindow,
+  type ReviewerFrame,
+  type ReviewerFrameInput,
+  type ReviewerTokenSource,
+  type TypedSubmission,
+  isFitToJudge,
+  type FitInput,
+  type FitReason,
+  type FitVerdict,
+  postVerdictHolds,
+  reviewerGate,
+  type ClassifiedStop,
+  type PostVerdictFacts,
+  type ReviewerGateInput,
+  type ReviewerGateResult,
+  reviewerRequestParams,
+  type ReviewerModelFacts,
+  type ReviewerRequestParams,
+  type ReviewerRequestResult,
+} from './reviewer/index.js';
 
 export { AUTHORING_EXAMPLE } from './engine/authoring-guide.js';

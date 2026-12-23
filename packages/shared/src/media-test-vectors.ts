@@ -1,4 +1,4 @@
-/** Internal test data only, independently specified from public format layouts; never exported by barrel. */
+/** Media fixtures from public format layouts. Import from `@relavium/shared/test-vectors`. */
 export function hex(value: string): Uint8Array {
   const result = new Uint8Array(value.length / 2);
   for (let i = 0; i < result.length; i++)

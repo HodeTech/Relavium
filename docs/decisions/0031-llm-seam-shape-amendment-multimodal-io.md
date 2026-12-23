@@ -27,6 +27,9 @@
 
 > **Amended 2026-07-05 by [ADR-0064](0064-live-model-catalog.md).** A refinement, not a reversal: the seam gains one more **optional capability method** — `listModels?` (live model discovery, returning a Relavium-typed `ModelListing[]` mapped inside each adapter — no vendor type crosses) — in the same additive spirit as the reserved media methods here. The multimodal seam shape is unchanged.
 
+> Amended 2026-12-23: [ADR-0090](0090-a-continuation-token-rides-the-part-it-belongs-to.md) uses the in-flight and durable part distinction
+> for tool-call continuation tokens. Durable parts omit the signature.
+
 ## Context
 
 The `@relavium/llm` seam — the request/result/stream/usage/content shapes in

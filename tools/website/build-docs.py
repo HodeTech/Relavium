@@ -4,6 +4,7 @@ import argparse
 from html import escape
 from pathlib import Path
 import re
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 GUIDE = ROOT / "docs/usermanuals"
@@ -178,8 +179,9 @@ def edition(language, book, english):
             if 0 <= i < len(ordered):
                 target = ordered[i]
                 links.append(f'<a href="#{target}"><small>{caption}</small>{escape(book[target][1])}</a>')
+        alias = '<span id="agents"></span>' if not tr and slug == "build-an-agent" else ""
         stories.append(f'<article id="{"tr-" if tr else ""}{slug}" data-page="{slug}" data-source="{path.relative_to(GUIDE)}">'
-                       f'<div class="chapter">{escape(group)}</div><h1 tabindex="-1">{escape(title)}</h1>\n'
+                       f'{alias}<div class="chapter">{escape(group)}</div><h1 tabindex="-1">{escape(title)}</h1>\n'
                        f'{content}\n<div class="adjacent">{"".join(links)}</div></article>')
     label = "Konular" if tr else "Topics"
     return (f'<div class="edition" lang="{language}" dir="ltr"{" hidden" if tr else ""}>'
@@ -197,15 +199,32 @@ def build():
     return template.replace('<!-- manuals -->', edition('en', en, en) + edition('tr', tr, en))
 
 
-if __name__ == "__main__":
+def main(argv=None, output=OUTPUT):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
-    args = parser.parse_args()
-    data = build().encode()
+    parser.add_argument("--revision", help="Full Git commit of the release being packaged")
+    args = parser.parse_args(argv)
+    html = build()
+    if args.revision is not None:
+        if not re.fullmatch(r"[a-f0-9]{40}", args.revision):
+            parser.error("Expected a full, lowercase Git revision")
+        if html.count('<html lang="en">') != 1:
+            parser.error("Expected one revision marker in the manual template")
+        html = html.replace('<html lang="en">', f'<html lang="en" data-revision="{args.revision}">')
+        base = "https://github.com/HodeTech/Relavium/blob/"
+        html = html.replace(base + "main/", base + args.revision + "/")
+    data = html.encode()
     if args.check:
-        if not OUTPUT.exists() or OUTPUT.read_bytes() != data:
+        if not output.exists() or output.read_bytes() != data:
             raise SystemExit("Regenerate the guide with python3 tools/website/build-docs.py")
     else:
-        OUTPUT.parent.mkdir(exist_ok=True)
-        OUTPUT.write_bytes(data)
+        output.parent.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
+            staged = Path(scratch) / output.name
+            staged.write_bytes(data)
+            staged.replace(output)
     print(f"Manuals verified ({len(data)} bytes)")
+
+
+if __name__ == "__main__":
+    main()

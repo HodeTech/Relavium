@@ -291,7 +291,8 @@ test('secrets workload corrections retain independent complete-count and reader-
     556,
   );
   for (const [id, file, expectedTests] of [
-    ['run-commander-diagnostic-projection', 'apps/cli/src/run.test.ts', 48],
+    ['run-dispatch-stdin-forwarding', 'apps/cli/src/commands/dispatch.test.ts', 33],
+    ['run-commander-diagnostic-projection', 'apps/cli/src/run.test.ts', 50],
     ['run-default-secret-reader', 'apps/cli/src/commands/run.test.ts', 87],
     ['snapshot-run-warning', 'apps/cli/src/commands/run.test.ts', 87],
     ['gate-consumed-stdin-prompt-authority', 'apps/cli/src/commands/gate.test.ts', 79],
@@ -382,7 +383,7 @@ test('secrets workload corrections retain independent complete-count and reader-
       // Sixth pre-review and round 9: a summary's escaped separators and its unwalked reading.
       'core-summary-escape-view',
       'core-summary-pem-markers',
-    ].map((id) => [id, ['packages/core/src/tools/bounding.test.ts'], 234]),
+    ].map((id) => [id, ['packages/core/src/tools/bounding.test.ts'], 235]),
     ['url-nested-ambiguity', ['packages/core/src/tools/url-credentials.test.ts'], 45],
     ['url-journal-ambiguity', ['packages/core/src/tools/url-credentials.test.ts'], 45],
     ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 161],

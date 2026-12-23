@@ -198,6 +198,11 @@ export const DEEPSEEK_FIXTURES: ConformanceFixtures = {
   cacheUsage: { status: 200, body: textMessage },
   textGenerate: { status: 200, body: textMessage },
   toolGenerate: { status: 200, body: toolMessage },
+  truncatedStream: {
+    status: 200,
+    contentType: 'text/event-stream',
+    body: textStream.split('\n\n').slice(0, 2).join('\n\n') + '\n\n',
+  },
   textStream: { status: 200, contentType: 'text/event-stream', body: textStream },
   toolStream: { status: 200, contentType: 'text/event-stream', body: toolStream },
   rateLimit: { status: 429, body: rateLimitError },

@@ -186,3 +186,11 @@ describe('bounded incremental usage coverage', () => {
     });
   });
 });
+
+it('never certifies calls seen before the coverage basis', () => {
+  const fold = new UsageCoverageFold();
+  fold.pending('older', invocation(1));
+  fold.start('complete');
+  fold.pending('later', invocation(2));
+  expect(fold.snapshot().models.map((entry) => entry.coverage.unverified)).toEqual([true, false]);
+});

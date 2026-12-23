@@ -126,6 +126,7 @@ function skippedStatus(reason: keyof typeof INSTRUCTION_SKIP_LABEL, approved: bo
 function sourceStatus(row: ContextRow): string {
   if (row.entry.status === 'skipped')
     return skippedStatus(row.entry.reason, row.exact !== undefined);
+  if (row.parentSkipped) return 'skipped · parent instructions not sent';
   if (row.omitted) return 'skipped · no room in the budget';
   const { verdict } = row.entry;
   let base: string;

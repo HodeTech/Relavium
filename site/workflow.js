@@ -1,24 +1,32 @@
 // Identifiers stay the same across languages. Only the example text and
 // natural-language prompts change. This page never calls a model or MCP tool.
+// Initialize before resolving models. Translation still works when the
+// example fails to load, and no incomplete team is exposed to the page.
+/** @type {Readonly<typeof models> | undefined} */
+let releaseTeam;
 const models = [
   {
     label: 'Claude Sonnet 5.5',
     provider: 'anthropic',
+    providerLabel: 'Anthropic',
     id: 'claude-sonnet-5-5',
   },
   {
     label: 'GPT-6.2 Sol',
     provider: 'openai',
+    providerLabel: 'OpenAI',
     id: 'gpt-6.2-sol',
   },
   {
     label: 'Gemini 4 Neon',
     provider: 'gemini',
+    providerLabel: 'Gemini',
     id: 'gemini-4-neon',
   },
   {
     label: 'Qwen3.6 27B',
     provider: 'ollama',
+    providerLabel: 'Ollama',
     id: 'qwen3.6:27b',
   },
 ];
@@ -43,7 +51,7 @@ const presets = [
 
 const demos = {
   en: {
-    localRoute: 'Ollama · Source build',
+    localRoute: 'Source build',
     team: [
       {
         idle: 'Reads PRs via MCP',
@@ -116,7 +124,7 @@ const demos = {
     gate: 'Approve this version?',
   },
   tr: {
-    localRoute: 'Ollama · Kaynaktan derleme',
+    localRoute: 'Kaynaktan derleme',
     team: [
       {
         idle: 'PR’ları MCP ile okur',
@@ -193,7 +201,7 @@ const demos = {
     gate: 'Bu sürümü onaylıyor musunuz?',
   },
   de: {
-    localRoute: 'Ollama · Eigener Build',
+    localRoute: 'Eigener Build',
     team: [
       {
         idle: 'Liest PRs über MCP',
@@ -274,7 +282,7 @@ const demos = {
     gate: 'Diese Fassung freigeben?',
   },
   fr: {
-    localRoute: 'Ollama · Version compilée',
+    localRoute: 'Version compilée',
     team: [
       {
         idle: 'Lit les PR via MCP',
@@ -355,7 +363,7 @@ const demos = {
     gate: 'Approuver cette version ?',
   },
   ar: {
-    localRoute: 'Ollama · نسخة من المصدر',
+    localRoute: 'نسخة من المصدر',
     team: [
       {
         idle: 'يقرأ طلبات الدمج',
@@ -424,7 +432,7 @@ const demos = {
     gate: 'هل توافق على هذه النسخة؟',
   },
   zh: {
-    localRoute: 'Ollama · 源码构建版',
+    localRoute: '源码构建版',
     team: [
       {
         idle: '通过 MCP 读取 PR',
@@ -504,14 +512,14 @@ function buildWorkflow(index, team, language) {
   const { scenarios, instructions, evidence, draft, gate } = demos[language];
   const { task } = scenarios[index];
   const roles = ['scout', 'writer', 'reviewer'];
-  const agents = roles.map((role, index) => {
-    const model = team[index];
+  const agents = roles.map((role, position) => {
+    const model = team[position];
     const agent = [
       '    - id: ' + role,
       '      name: ' + role,
       '      provider: ' + model.provider,
       '      model: ' + JSON.stringify(model.id),
-      '      system_prompt: ' + JSON.stringify(instructions[index]),
+      '      system_prompt: ' + JSON.stringify(instructions[position]),
     ];
     if (role === 'scout') {
       agent.push(
@@ -571,3 +579,10 @@ function buildWorkflow(index, team, language) {
     '',
   ].join('\n');
 }
+
+releaseTeam = releaseModels.map((id) => {
+  const model = models.find((entry) => entry.id === id);
+  if (!model) throw new Error('Unknown model in the release example');
+  return model;
+});
+Object.freeze(releaseTeam);

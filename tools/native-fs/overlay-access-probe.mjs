@@ -1,6 +1,6 @@
 /** Contributor-only copy-up probe: fixed container file, no mounts/network or data writes. */
 import { readFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { docker, success } from './docker.mjs';
 
 const recipe = readFileSync(new URL('./musl.Dockerfile', import.meta.url), 'utf8');
 const image = /^FROM (node@sha256:[a-f0-9]{64}) AS node$/mu.exec(recipe)?.[1];
@@ -35,12 +35,11 @@ try {
   fs.closeSync(reader);
 }
 `;
-const child = spawnSync(
-  'docker',
+const child = docker(
   ['run', '--rm', '--pull=never', '--network=none', '--cap-drop=ALL', image, 'node', '-e', program],
-  { encoding: 'utf8', timeout: 30000, maxBuffer: 16384, stdio: ['ignore', 'pipe', 'pipe'] },
+  30000,
 );
-if (child.error || child.signal || child.status !== 0)
+if (!success(child))
   throw new Error('Overlay probe could not complete with the cached pinned image');
 const result = JSON.parse(child.stdout);
 if (

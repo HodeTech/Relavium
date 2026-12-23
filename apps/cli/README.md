@@ -178,10 +178,12 @@ to `~/.relavium/history.db`.
 
 ## Documentation
 
-The full command reference, the `--json` machine-output contract, and the CI guide live in the Relavium
-docs: **[docs/reference/cli/commands.md](https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/commands.md)**.
+For the commands available in your installed version, run `relavium --help`.
+In a source checkout, see the [CLI reference](../../docs/reference/cli/commands.md)
+for the `--json` machine-output contract and the [CI tutorial](../../docs/tutorials/cli/run-a-workflow-in-ci.md)
+for a workflow example.
 
 ## License
 
 Proprietary — © HodeTech, all rights reserved. Not open source; no rights are granted except as expressly
-stated. See **[LICENSE](https://github.com/HodeTech/Relavium/blob/main/LICENSE)**.
+stated. See the [repository license](../../LICENSE) or the `LICENSE` file shipped in the CLI package.

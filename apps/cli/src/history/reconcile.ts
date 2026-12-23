@@ -9,6 +9,7 @@ import {
   type Db,
 } from '@relavium/db';
 
+import { tryReconcile } from './reconcile-warning.js';
 import { createCliHost } from '../engine/host.js';
 
 /**
@@ -48,8 +49,12 @@ const RECONCILE_ONLY_EXECUTOR: NodeExecutor = {
  * Best-effort and never rejects: a store fault here must not keep the Home from opening, and the next start
  * tries again.
  */
-export async function reconcileInterruptedRuns(db: Db, terminalOutboxPath: string): Promise<void> {
-  try {
+export function reconcileInterruptedRuns(
+  db: Db,
+  terminalOutboxPath: string,
+  warn?: (text: string) => void,
+): Promise<void> {
+  return tryReconcile(async (onRecoveryIncomplete) => {
     const store = createRunHistoryStore(db, {
       uuid: () => randomUUID(),
       now: () => Date.now(),
@@ -65,8 +70,8 @@ export async function reconcileInterruptedRuns(db: Db, terminalOutboxPath: strin
     const effectResume = createEffectResumePort(
       createEffectJournalStore(db, { uuid: () => randomUUID(), now: () => Date.now() }),
     );
-    await new WorkflowEngine({ host, executor: RECONCILE_ONLY_EXECUTOR, effectResume }).reconcile();
-  } catch {
-    // Best-effort, as documented above.
-  }
+    await new WorkflowEngine({ host, executor: RECONCILE_ONLY_EXECUTOR, effectResume }).reconcile(
+      onRecoveryIncomplete,
+    );
+  }, warn);
 }

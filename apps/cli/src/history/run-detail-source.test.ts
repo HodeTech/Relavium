@@ -98,6 +98,16 @@ describe('the log is read page by page, with the cursor on scannedThroughSeq', (
     });
   });
 
+  it('counts a skipped row found only by the final one-row probe', async () => {
+    await seedRun(client.db, { slug: 'wf', runId: 'run-a', state: 'completed', atMs: T0 });
+    const last = highestSeq('run-a');
+    insertNewerRow('run-a', last + 1);
+    expect(pageRunEvents(counted(), 'run-a', { page: last + 1, maxPages: 1 })).toMatchObject({
+      skipped: 1,
+      complete: false,
+    });
+  });
+
   it('moves over a trailing row of a newer type and counts it once: the skipped row is not read again', async () => {
     await seedRun(client.db, { slug: 'wf', runId: 'run-a', state: 'completed', atMs: T0 });
     const last = highestSeq('run-a');

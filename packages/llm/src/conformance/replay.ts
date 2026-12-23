@@ -12,8 +12,19 @@ export interface RecordedResponse {
   readonly status: number;
   /** Defaults to `application/json`; a streamed transcript uses `text/event-stream`. */
   readonly contentType?: string;
+  /** Synthetic Retry-After for offline HTTP classification checks. */
+  readonly retryAfter?: string;
   /** The raw response body — a JSON string, or an SSE transcript for a stream. */
   readonly body: string;
+}
+
+export interface ReplayOptions {
+  /** Synthetic input only. Do not pass authentication headers or recording hooks. */
+  readonly observeRequest?: (body: unknown) => void;
+  /** Keep the last partial response pending until cancellation. */
+  readonly pendingUntil?: AbortSignal;
+  /** Observe the replay body's actual lifetime separately from the consumer outcome. */
+  readonly observePending?: (state: 'open' | 'closed' | 'cancelled') => void;
 }
 
 /** The provider-SDK `fetch` shape (matches `@anthropic-ai/sdk`'s `Fetch`, and the OpenAI/Gemini ones). */
@@ -38,22 +49,56 @@ export function looksLikeSecret(text: string): boolean {
  * fails loud on a malformed request (a body that isn't valid JSON) rather than serving the canned
  * response without that syntax check. Canonical request matching belongs to `createExchangeReplay`.
  */
-export function replayFetch(recorded: RecordedResponse): FetchLike {
-  return (_input, init) => {
-    if (typeof init?.body === 'string' && init.body.length > 0) {
-      try {
-        JSON.parse(init.body);
-      } catch {
-        return Promise.reject(new Error('replayFetch: the request body is not valid JSON'));
-      }
+export function replayFetch(recorded: RecordedResponse, options?: ReplayOptions): FetchLike {
+  return (_input, init) => replayResponse(recorded, init, options);
+}
+
+function pendingBody(text: string, until: AbortSignal, observe: ReplayOptions['observePending']) {
+  let close = () => {};
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(text));
+      observe?.('open');
+      close = () => {
+        controller.close();
+        observe?.('closed');
+      };
+      if (until.aborted) close();
+      else until.addEventListener('abort', close, { once: true });
+    },
+    cancel() {
+      until.removeEventListener('abort', close);
+      observe?.('cancelled');
+    },
+  });
+}
+
+function replayResponse(
+  recorded: RecordedResponse,
+  init: RequestInit | undefined,
+  options: ReplayOptions | undefined,
+): Promise<Response> {
+  if (typeof init?.body === 'string' && init.body.length > 0) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(init.body);
+    } catch {
+      return Promise.reject(new Error('replayFetch: the request body is not valid JSON'));
     }
-    return Promise.resolve(
-      new Response(recorded.body, {
-        status: recorded.status,
-        headers: { 'content-type': recorded.contentType ?? 'application/json' },
-      }),
-    );
-  };
+    options?.observeRequest?.(parsed);
+  }
+  const body = options?.pendingUntil
+    ? pendingBody(recorded.body, options.pendingUntil, options.observePending)
+    : recorded.body;
+  return Promise.resolve(
+    new Response(body, {
+      status: recorded.status,
+      headers: {
+        'content-type': recorded.contentType ?? 'application/json',
+        ...(recorded.retryAfter === undefined ? {} : { 'retry-after': recorded.retryAfter }),
+      },
+    }),
+  );
 }
 
 /**
@@ -62,16 +107,12 @@ export function replayFetch(recorded: RecordedResponse): FetchLike {
  * Fails loud if called more times than there are recordings (a scenario that over-fetches is a fixture bug),
  * and validates each request body is JSON (like {@link replayFetch}).
  */
-export function replayFetchSequence(recordings: readonly RecordedResponse[]): FetchLike {
+export function replayFetchSequence(
+  recordings: readonly RecordedResponse[],
+  options?: ReplayOptions,
+): FetchLike {
   let call = 0;
   return (_input, init) => {
-    if (typeof init?.body === 'string' && init.body.length > 0) {
-      try {
-        JSON.parse(init.body);
-      } catch {
-        return Promise.reject(new Error('replayFetchSequence: the request body is not valid JSON'));
-      }
-    }
     const recorded = recordings[call];
     call += 1;
     if (recorded === undefined) {
@@ -81,12 +122,7 @@ export function replayFetchSequence(recordings: readonly RecordedResponse[]): Fe
         ),
       );
     }
-    return Promise.resolve(
-      new Response(recorded.body, {
-        status: recorded.status,
-        headers: { 'content-type': recorded.contentType ?? 'application/json' },
-      }),
-    );
+    return replayResponse(recorded, init, options);
   };
 }
 
@@ -96,8 +132,13 @@ export function replayFetchSequence(recordings: readonly RecordedResponse[]): Fe
  * in` check narrows the union cleanly without an unsafe cast (a `RecordedResponse` has `status`; an array
  * does not).
  */
-export function replayFor(recorded: RecordedResponse | readonly RecordedResponse[]): FetchLike {
-  return 'status' in recorded ? replayFetch(recorded) : replayFetchSequence(recorded);
+export function replayFor(
+  recorded: RecordedResponse | readonly RecordedResponse[],
+  options?: ReplayOptions,
+): FetchLike {
+  return 'status' in recorded
+    ? replayFetch(recorded, options)
+    : replayFetchSequence(recorded, options);
 }
 
 /**

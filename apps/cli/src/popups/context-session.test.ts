@@ -280,6 +280,29 @@ describe('/context over the session’s real instruction and consent state', () 
     },
   );
 
+  it.each([
+    [true, 'skipped · parent instructions not sent'],
+    [false, 'skipped · no room in the budget'],
+  ] as const)(
+    'explains which condition skipped a loaded instruction (parent skipped %s)',
+    async (parentSkipped, expected) => {
+      const app = start(reportRig(), () => Promise.resolve('approve'));
+      const reading = await app.port.read();
+      const source = reading.rows[0];
+      if (!source || source.entry.status !== 'loaded')
+        throw new Error('Expected instruction source');
+      const content = contextList({
+        ...reading,
+        rows: [
+          { ...source, omitted: true, ...(parentSkipped ? { parentSkipped: true as const } : {}) },
+        ],
+      });
+      expect(content.kind === 'list' && content.rows.find((row) => row.id === '0')?.detail).toBe(
+        expected,
+      );
+    },
+  );
+
   it('keeps the changed-file status at the right edge ahead of the token estimate', async () => {
     const app = start(reportRig(), () => Promise.resolve('approve'));
     const reading = await app.port.read();

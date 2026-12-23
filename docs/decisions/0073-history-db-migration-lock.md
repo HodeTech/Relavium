@@ -4,6 +4,8 @@
 - **Date**: 2026-07-29
 - **Related**: [ADR-0064](0064-live-model-catalog.md) (its 2026-07-07 "2.5.I — DB write-path concurrency" amendment note establishes the `BEGIN IMMEDIATE` + bounded-retry convention this extends), [ADR-0021](0021-node-sqlite-driver-better-sqlite3.md) + [ADR-0067](0067-node-supported-floor-22-reaffirm-better-sqlite3.md) (the synchronous driver), [ADR-0050](0050-cli-history-db-at-rest-posture.md) (the `0700`/`0600` guard the lock file inherits), [ADR-0005](0005-sqlite-drizzle-local-postgres-cloud.md) (one schema, two dialects — the Postgres port must not inherit this mechanism). Canonical home for the mechanism: the "Concurrency & transaction behavior" section of [database-schema.md](../reference/shared-core/database-schema.md).
 
+> **Amended 2026-12-23** by [ADR-0270](0270-refuse-contended-migration-after-timeout.md). A waiter that times out on lock contention must stop before migration. The original fallback still applies when the lock database cannot be created.
+
 > **Amended 2026-07-30 (append-only, mechanism replaced — the decision stands).** The Decision below chose an
 > **OS lock file** with a staleness threshold and an atomic-`rename` takeover. Review found that protocol
 > **unsound, and it was replaced before merge.** Two failures, both reproducible: the takeover's `rename` fixes

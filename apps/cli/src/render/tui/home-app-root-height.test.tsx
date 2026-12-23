@@ -102,3 +102,56 @@ it('does not erase terminal scrollback when crossing the Home width floor and re
     m.unmount();
   }
 });
+
+it('fits a paged native card and its chat together inside the 80×24 frame', async () => {
+  let started = false;
+  const m = mountHome(
+    { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } },
+    {
+      nativePrompt: true,
+      session: (store) => ({
+        store,
+        sessionId: 'fixture',
+        processLine: () => {
+          started = true;
+          return Promise.resolve();
+        },
+        shouldStop: () => false,
+        stopReason: () => 'exit',
+        teardown: () => Promise.resolve(),
+      }),
+    },
+  );
+  try {
+    await m.settle();
+    m.key('test');
+    await m.settle();
+    m.key('\r');
+    await m.until(() => started);
+    await m.settle();
+    const flow = m.channel?.flow;
+    if (!flow) throw new Error('no native flow');
+    flow.begin();
+    const selection = flow.select({
+      message: 'Choose a workflow',
+      escape: 'back',
+      options: Array.from({ length: 30 }, (_, i) => ({
+        value: String(i),
+        label: 'workflow-' + i,
+        guarded: true,
+      })),
+    });
+    await m.until(() => m.text().includes('PgUp/PgDn'));
+    await m.settle();
+    // Full-height paints can omit the final newline, so count the visible
+    // rows including the last legend line.
+    const rows = m.text().trimEnd().split('\n');
+    expect(rows.join(' ')).toContain('Choose a workflow');
+    expect(rows.at(-1)).toContain('close');
+    expect(rows.length).toBeLessThanOrEqual(23);
+    m.key('\u001b');
+    await selection;
+  } finally {
+    m.unmount();
+  }
+});

@@ -139,7 +139,11 @@ describe('reconcileInterruptedRuns (2.6.G liveness, #229)', () => {
   it('leaves a run alone while another process holds a live lease on it', async () => {
     const runId = await startedRun();
     expect(store().leases.acquire(runId, 'another-process', 60_000)).toBeDefined();
-    await reconcileInterruptedRuns(client.db, terminalOutboxPath(dir));
+    const warnings: string[] = [];
+    await reconcileInterruptedRuns(client.db, terminalOutboxPath(dir), (text) =>
+      warnings.push(text),
+    );
+    expect(warnings).toEqual([]);
     expect(terminal(runId)).toBeUndefined();
     expect(store().leases.read(runId)).toMatchObject({ ownerId: 'another-process', live: true });
   });
@@ -214,12 +218,16 @@ describe('reconcileInterruptedRuns (2.6.G liveness, #229)', () => {
     const held = readFileSync(path, 'utf8');
     rmSync(path);
     mkdirSync(path);
-    await reconcileInterruptedRuns(client.db, path);
+    const warnings: string[] = [];
+    const warn = (text: string) => warnings.push(text);
+    await reconcileInterruptedRuns(client.db, path, warn);
+    expect(warnings).toEqual(['Could not recover all previous runs. Check storage and restart.']);
     expect(terminal(runId)).toBeUndefined();
 
     rmSync(path, { recursive: true, force: true });
     writeFileSync(path, held);
-    await reconcileInterruptedRuns(client.db, path);
+    await reconcileInterruptedRuns(client.db, path, warn);
+    expect(warnings).toHaveLength(1);
     expect(terminal(runId)).toMatchObject({ type: 'run:completed', outputs: { answer: 42 } });
   });
 
@@ -359,9 +367,12 @@ describe('reconcileInterruptedRuns (2.6.G liveness, #229)', () => {
   it('never rejects, even over a closed connection', async () => {
     const runId = await startedRun();
     client.sqlite.close();
+    const warnings: string[] = [];
     await expect(
-      reconcileInterruptedRuns(client.db, terminalOutboxPath(dir)),
+      reconcileInterruptedRuns(client.db, terminalOutboxPath(dir), (text) => warnings.push(text)),
     ).resolves.toBeUndefined();
+    expect(warnings).toEqual([expect.stringContaining('previous runs')]);
+    expect(warnings[0]).not.toContain(dir);
     // Reopen so afterEach can close it, and show the run was not touched by the failed attempt.
     client = createClient(join(dir, '.relavium', 'history.db'));
     expect(terminal(runId)).toBeUndefined();

@@ -144,12 +144,12 @@ function tailWithin(text: string, columns: number, whole: number = columns): str
 
 /**
  * `text` cut to at most `width` display columns at its END: the start kept, one `…` after it (`anthropi…`). A text that fits is returned as
- * it is; a width of 1 is the ellipsis alone, and a width of zero or less is the empty string.
+ * it is; a width below the form's cut mark returns the empty string.
  */
 export function keepStart(text: string, width: number): string {
   if (displayWidth(text) <= width) return text;
-  if (width < 1) return '';
-  const mark = cutMark().slice(0, width);
+  const mark = cutMark();
+  if (width < mark.length) return '';
   return headWithin(text, width - mark.length, width) + mark;
 }
 

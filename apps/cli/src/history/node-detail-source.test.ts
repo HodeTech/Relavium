@@ -6,6 +6,7 @@
  */
 import {
   MAX_RUN_DETAIL_DOCUMENT_BYTES,
+  MAX_RUN_STEP_SUMMARIES,
   createClient,
   createRunHistoryReader,
   runEvents,
@@ -149,6 +150,24 @@ describe('which attempt is read', () => {
     expect(first.model.toolActivity).toEqual({
       recorded: false,
       text: 'not recorded for this attempt',
+    });
+  });
+
+  it('distinguishes missing and partial attempts when the step list reaches its read bound', () => {
+    const runId = FIXTURE_RUN_IDS.failed;
+    const [first] = reader.listStepSummaries(runId).filter((row) => row.nodeId === 'build');
+    if (!first) throw new Error('Missing fixture attempt');
+    const cut = deps({
+      reader: {
+        ...reader,
+        listStepSummaries: () => Array.from({ length: MAX_RUN_STEP_SUMMARIES }, () => first),
+      },
+    });
+    const request = { runId, nodeId: 'build', terminalHeld: false };
+    expect(ready(readNodeDetail(deps(), request)).stepsComplete).toBe(true);
+    expect(ready(readNodeDetail(cut, request)).stepsComplete).toBe(false);
+    expect(readNodeDetail(cut, { ...request, nodeId: 'ship' })).toEqual({
+      kind: 'steps-incomplete',
     });
   });
 

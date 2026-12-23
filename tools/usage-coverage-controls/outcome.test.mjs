@@ -44,6 +44,7 @@ for (const [name, patch] of Object.entries({
   unsignedFailure: { code: 2 },
   killed: { signal: 'SIGTERM' },
   timeout: { timedOut: true },
+  outputLimit: { outputExceeded: true },
   unjoined: { joined: false },
   spawn: { spawnError: 'not spawned' },
 }))

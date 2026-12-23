@@ -1,8 +1,8 @@
 # Desktop Routes & Screens
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-23
 
-- **Status**: Reference
+- **Status**: Planned desktop design. The [app is a placeholder](../../project-structure.md).
 - **Surface**: Desktop (Tauri v2 + Vite + React 19 + TanStack Router)
 - **Scope**: Phase 1, local-first. The desktop app's route table and what each screen is for.
 - **Related**: [tauri-plugins.md](tauri-plugins.md), [database-schema.md](../shared-core/database-schema.md), [keychain-and-secrets.md](keychain-and-secrets.md), [../shared-core/store-shapes.md](../shared-core/store-shapes.md), [../shared-core/node-types.md](../shared-core/node-types.md), [../contracts/sse-event-schema.md](../contracts/sse-event-schema.md), [../contracts/agent-session-spec.md](../contracts/agent-session-spec.md), [../../architecture/desktop-architecture.md](../../architecture/desktop-architecture.md), [decision 0007](../../decisions/0007-desktop-is-not-an-ide.md), [decision 0025](../../decisions/0025-agent-surface-refines-desktop-scope.md)

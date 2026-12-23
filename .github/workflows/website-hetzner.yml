@@ -43,7 +43,7 @@ jobs:
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '22'
+          node-version-file: .nvmrc
       - name: Check scripts, browser behavior and workflow plans
         shell: bash
         run: |
@@ -69,7 +69,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '22'
+          node-version-file: .nvmrc
       - run: python3 -B tools/website/test-packaging.py
 
   # Package from a separate, clean checkout without installing workspace dependencies.
@@ -97,6 +97,7 @@ jobs:
           python3 -B tools/website/test-receiver.py
           set -o noclobber
           archive="$RUNNER_TEMP/relavium-website.tar"
+          python3 tools/website/build-docs.py --revision "$GITHUB_SHA"
           python3 infra/hetzner/website-deploy.py bundle > "$archive"
           tar -xOf "$archive" index.html | cmp - site/index.html
           tar -xOf "$archive" docs/index.html | cmp - site/docs/index.html

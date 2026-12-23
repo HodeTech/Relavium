@@ -52,6 +52,19 @@ describe('the bounded session activity journal', () => {
     expect(rows.at(-1)?.refId).toBe('work-4');
   });
 
+  it.each([0, -1, 0.5, Number.NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
+    'refuses invalid retention %s before updating an existing summary',
+    (limit) => {
+      record('original', 1);
+      const [before] = listSessionActivity(client.db, 'session-1');
+      if (!before) throw new Error('Missing activity fixture.');
+      expect(() =>
+        recordSessionActivity(client.db, { ...before, status: 'failed' }, limit),
+      ).toThrow(RangeError);
+      expect(listSessionActivity(client.db, 'session-1')).toEqual([before]);
+    },
+  );
+
   it('updates the same item without changing its creation order', () => {
     record('work-1', 10, 'running');
     record('work-1', 20, 'completed');

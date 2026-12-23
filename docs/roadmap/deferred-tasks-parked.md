@@ -1370,8 +1370,7 @@ rated high. Six verification agents checked each against the code at that commit
 high: the gate-type bypass is unreachable from the CLI, the live-run start race was recorded and fails closed, and
 the `/export` race needs a concurrent writer. Eight held as medium. By the maintainer's rulings of 2026-11-06 six are
 fixed before the PR merges and two are resolved in the record, so the correction owes a D64 rigor pass, a new complete
-round and a separate security sitting. The verified register is `docs/analysis/private/2026-11-06-pr97-review-triage.md`
-(not tracked).
+round and a separate security sitting. The verified PR #97 triage register of 2026-11-06 remains local.
 
 **Fixed (medium):** reconcile's repair could relabel a completed run failed when its owner held its terminal in
 the outbox meanwhile (it now reads the outbox again under its claim); a bare Enter on an approval, review or

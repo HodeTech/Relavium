@@ -9,6 +9,7 @@
  * selected files keep their unchanged elapsed-time budgets; the full sharded suite is the place
  * where the rest of the repository is exercised under the same runtime.
  */
+import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
 const suites = [
@@ -32,6 +33,12 @@ const suites = [
 
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 for (const suite of suites) {
+  const workspace =
+    suite.filter === 'relavium' ? 'apps/cli' : suite.filter.replace('@relavium/', 'packages/');
+  for (const file of suite.files) {
+    if (!existsSync(new URL('../../' + workspace + '/' + file, import.meta.url)))
+      throw new Error('Missing compatibility test: ' + workspace + '/' + file);
+  }
   const result = spawnSync(
     pnpm,
     ['--filter', suite.filter, 'exec', 'vitest', 'run', '--maxWorkers=1', ...suite.files],

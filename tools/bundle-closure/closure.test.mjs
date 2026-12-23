@@ -596,6 +596,8 @@ test('thin CLI inventories actual files from its package root and refuses missin
     'native-fs/assets.mjs',
     'native-fs/profile.mjs',
     'native-fs/profile-catalog.mjs',
+    'ci/code-unit.mjs',
+    'ci/tool-entry.mjs',
     'cli-package/files.mjs',
   ]) {
     mkdirSync(dirname(join(root, 'tools', path)), { recursive: true });

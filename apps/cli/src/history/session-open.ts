@@ -22,7 +22,7 @@ export interface OpenedSessionStore {
    * of the runs. A test that injects an in-memory store leaves it unset, so it never reaches the real home's
    * outbox.
    */
-  readonly reconcileInterruptedRuns?: () => Promise<void>;
+  readonly reconcileInterruptedRuns?: (warn?: (text: string) => void) => Promise<void>;
   readonly close: () => void;
   readonly claimSessionWriter?: (sessionId: string) => () => void;
 }
@@ -83,8 +83,8 @@ export function openSessionStore(
   return {
     store: createSessionStore(opened.db),
     db: opened.db,
-    reconcileInterruptedRuns: () =>
-      reconcileInterruptedRuns(opened.db, terminalOutboxPath(homeDir)),
+    reconcileInterruptedRuns: (warn) =>
+      reconcileInterruptedRuns(opened.db, terminalOutboxPath(homeDir), warn),
     close: opened.close,
     claimSessionWriter: (id) => claimSessionWriter(globalConfigDir(homeDir), id),
   };

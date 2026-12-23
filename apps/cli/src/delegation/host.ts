@@ -625,11 +625,6 @@ export class DelegationHost {
     options.signal?.addEventListener('abort', this.#onAbort, { once: true });
   }
 
-  /** Whether this host may offer delegation tools at all: a host at the deepest level may not. */
-  get canDelegate(): boolean {
-    return this.#depth < this.#maxDepth;
-  }
-
   #canRelay(): boolean {
     const { onQuestion, parentTools } = this.#options;
     return !!onQuestion && hasRelayTools(parentTools);

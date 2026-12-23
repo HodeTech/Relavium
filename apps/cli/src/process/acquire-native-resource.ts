@@ -1,3 +1,4 @@
+import { isInfrastructureCode } from './cli-error.js';
 import { toUserFacing } from './errors.js';
 
 interface NativeResourceCustody {
@@ -33,7 +34,7 @@ export function acquireNativeResource<Resource extends { readonly close: () => v
     if (
       captured.size === 0 &&
       custody.isStoppedFailure?.(cause) !== true &&
-      (code === 'cli_internal' || code === 'output_unavailable')
+      isInfrastructureCode(code)
     )
       custody.cleanupUncertain(cause);
     throw cause;

@@ -403,3 +403,32 @@ it('aborts a held fetch without waiting for permission or dispatching later', as
   await tick();
   expect(sent).toBe(false);
 });
+
+it('preserves a prior cancellation when consumer return encounters a detach fault', async () => {
+  const parent = owner();
+  const signal = new AbortController();
+  let finalized = false;
+  const iterable = retiringStream<string>(async function* (setWork) {
+    const work = new ProviderInvocationWork(parent.options, {
+      aborted: false,
+      addEventListener: (type, listener) => signal.signal.addEventListener(type, listener),
+      removeEventListener: () => {
+        throw new Error('foreign detach');
+      },
+    });
+    setWork(work);
+    try {
+      await Promise.resolve();
+      yield 'item';
+    } finally {
+      finalized = work.signal.aborted;
+      work.retireAfterOutcome();
+    }
+  });
+  const reader = iterable[Symbol.asyncIterator]();
+  await reader.next();
+  signal.abort();
+  await expect(reader.return?.()).resolves.toMatchObject({ done: true });
+  await Promise.all(parent.admitted);
+  expect(finalized).toBe(true);
+});

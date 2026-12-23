@@ -23,6 +23,7 @@ The tree is organized by the *kind of question each section answers*, not by whi
 | [architecture/](architecture/) | **How is Relavium built?** High-level design, the shared core engine, the execution and state models, the local-first security model, desktop architecture, multi-LLM providers, and the Phase-2 cloud design. |
 | [reference/](reference/) | **What exactly is the contract?** The single canonical home for concrete specs: workflow/agent YAML, the SSE event schema, the IPC contract, config, store shapes, node types, built-in tools, MCP, desktop DB schema and keychain, CLI commands, the VS Code extension API, and the Phase-2 portal API. |
 | [tutorials/](tutorials/) | **How do I get something working end-to-end?** Task-oriented walkthroughs per surface — build a first workflow, run one in CI, trigger from VS Code. |
+| [usermanuals/](usermanuals/README.md) | **How do I use Relavium?** User guides in English and Turkish. |
 | [runbooks/](runbooks/) | **How do I operate it?** Step-by-step operational procedures: local dev setup, adding a provider key, releasing a surface. |
 | [decisions/](decisions/) | **Why is it built this way?** Architecture Decision Records (ADRs) in MADR format. One ADR per non-trivial choice. |
 | [standards/](standards/) | **How should things be written?** Documentation style, the ADR template, and architectural principles. |

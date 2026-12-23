@@ -1,4 +1,5 @@
 /** Separate current physical source, Git provenance and installed native dependency authority. */
+import { byCodeUnit } from '../ci/code-unit.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -143,7 +144,7 @@ export function prepareReplayEnvironment({
   snapshot('packages/db/drizzle');
   for (const path of ['pnpm-lock.yaml', 'package.json', 'apps/cli/src/engine/checkpointer.ts'])
     copySource(path);
-  producerFiles.sort((a, b) => a.path.localeCompare(b.path));
+  producerFiles.sort((a, b) => byCodeUnit(a.path, b.path));
   for (const file of producerFiles) {
     const bytes = readFileSync(join(roots.currentSourceRoot, file.path));
     assert.equal(bytes.length, file.bytes, `Source changed during capture: ${file.path}`);

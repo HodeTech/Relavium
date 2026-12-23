@@ -76,6 +76,13 @@ export interface IdSource {
  */
 export type { AbortControllerLike };
 
+// Never throw a listener failure into a deadline callback. Keep only the fact of
+// failure for the run's settlement path, without retaining a signal or exception.
+const failedNotifications = new WeakSet<AbortSignalLike>();
+export function abortListenerFailed(signal: AbortSignalLike): boolean {
+  return failedNotifications.has(signal);
+}
+
 /**
  * An in-house, platform-free {@link AbortControllerLike} — no ambient `AbortController`. Enough for the
  * engine and stub executors (observe `aborted`, fire `abort` listeners once); a real surface injects a
@@ -91,7 +98,7 @@ export function createAbortController(): AbortControllerLike {
       return aborted;
     },
     addEventListener: (_type, listener) => {
-      listeners.add(listener);
+      if (!aborted) listeners.add(listener);
     },
     removeEventListener: (_type, listener) => {
       listeners.delete(listener);
@@ -104,10 +111,15 @@ export function createAbortController(): AbortControllerLike {
         return;
       }
       aborted = true;
+      // Deliver to every remaining subscriber even if another listener failed.
       for (const listener of listeners) {
-        listener();
+        listeners.delete(listener);
+        try {
+          listener();
+        } catch {
+          failedNotifications.add(signal);
+        }
       }
-      listeners.clear();
     },
   };
 }

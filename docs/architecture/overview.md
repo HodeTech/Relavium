@@ -183,7 +183,7 @@ sequenceDiagram
     participant DB as SQLite
 
     U->>E: start(workflowId, input)
-    E->>E: WorkflowYAMLParser validates YAML
+    E->>E: parseWorkflow validates YAML
     E->>E: build DAG RunPlan
     loop per ready node
         E->>L: run agent node (model + messages + tools)

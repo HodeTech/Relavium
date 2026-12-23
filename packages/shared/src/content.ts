@@ -1165,8 +1165,9 @@ export interface MediaEgressHooks {
  * ---------------------------------------------------------------------------------------------- */
 
 /**
- * Returns `true` when `host` is a private, loopback, link-local, CGNAT, cloud-metadata,
- * or otherwise non-routable address that must never be an egress target.
+ * Returns `true` when `host` is a private, loopback, link-local, CGNAT, or cloud-metadata
+ * target under the product's egress policy. This closed list does not establish
+ * general routability or classify all reserved and multicast addresses.
  *
  * Accepts an IPv4 dotted-decimal, an IPv6 literal (with or without brackets), or a
  * hostname. IPv4-mapped IPv6 forms like `::ffff:127.0.0.1` and NAT64 `64:ff9b::127.0.0.1`

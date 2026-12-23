@@ -33,6 +33,8 @@ const COPIED = Object.freeze([
   'cli-package/check.mjs',
   'cli-package/candidate.mjs',
   'cli-package/consumer-lifetime.mjs',
+  'ci/code-unit.mjs',
+  'ci/tool-entry.mjs',
   'cli-package/files.mjs',
   'cli-package/finalize.mjs',
   'cli-package/source-map.mjs',
@@ -142,7 +144,9 @@ function check({ pack, consume = CONSUMER, excludes: named = true, git, pnpm, en
   mkdirSync(home);
   // Optional `git` and `pnpm` stand-ins, first on PATH, for the check's own excludes lookup and
   // store discovery.
-  const bin = join(root, 'bin');
+  // As with system tools, install the fixture outside the checkout. A checkout-local
+  // Git is deliberately ignored by both discovery and package verification.
+  const bin = join(scratch, `bin-${count}`);
   mkdirSync(bin);
   if (git !== undefined) writeFileSync(join(bin, 'git'), git, { mode: 0o755 });
   if (pnpm !== undefined) writeFileSync(join(bin, 'pnpm'), pnpm(markers, store), { mode: 0o755 });

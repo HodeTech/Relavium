@@ -7,6 +7,10 @@
 
 > Amended 2026-12-21 by [ADR-0265](0265-check-node-setup-by-host-capability.md) for newer signed releases on compatible Macs.
 
+> Amended 2026-12-23: [ADR-0264](0264-qualify-node-22-24-for-guided-current-project-setup.md) qualified one more runtime for this profile.
+> [ADR-0265](0265-check-node-setup-by-host-capability.md) superseded that qualification on 2026-12-21.
+> Use its host capability checks when selecting a runtime.
+
 ## Context
 
 On the maintainer's Mac, the current-project route ran an in-process Node

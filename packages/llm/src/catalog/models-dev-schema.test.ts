@@ -48,6 +48,23 @@ describe('CATALOG_PROVIDER_KEYS — the one place the two vocabularies meet', ()
 });
 
 describe('normalizeCatalog — what we import, and what we refuse to', () => {
+  it('preserves provider and model keys and reports reserved ids without prototype writes', () => {
+    const raw = ModelsDevPayloadSchema.parse(
+      payload({
+        ['__proto__']: {},
+        openai: {
+          ['__proto__']: upstreamModel({ id: '__proto__' }),
+          constructor: upstreamModel({ id: 'constructor' }),
+          ok: upstreamModel(),
+        },
+      }),
+    );
+    expect(Object.hasOwn(raw, '__proto__')).toBe(true);
+    const { catalog, dropped } = normalizeCatalog(raw);
+    expect(Object.keys(catalog)).toEqual(['m1']);
+    expect(dropped.map((entry) => entry.modelId)).toEqual(['__proto__', 'constructor']);
+  });
+
   it('imports ONLY our four providers — the other ~162 are not callable and must not enter the catalog', () => {
     const raw = ModelsDevPayloadSchema.parse(
       payload({
@@ -324,15 +341,41 @@ describe('the money boundary — integer micro-cents, and absent ≠ zero', () =
   });
 
   it('an ABSENT cache-read rate stays UNDEFINED — writing 0 would bill cached input as FREE', () => {
-    // `0` means "no discount" in ModelPricing. 19 of our ~97 models have no cache-read rate (gpt-5.4-pro among
+    // `0` means "free cache reads" in ModelPricing. 19 of our ~97 models have no cache-read rate (gpt-5.4-pro among
     // them). Coercing absent → 0 is a silent undercharge in the exact mechanism this work is hardening.
     const { catalog } = one({ cost: { input: 5, output: 25 } });
     expect(catalog['m']).not.toHaveProperty('cachedInputPerMtokMicrocents');
   });
 
-  it('a PRESENT cache-read rate of 0 is kept as 0 — that is a real "no discount", not a missing value', () => {
+  it('a PRESENT cache-read rate of 0 is kept as 0 — that is a real "free cache reads", not a missing value', () => {
     const { catalog } = one({ cost: { input: 5, output: 25, cache_read: 0 } });
     expect(catalog['m']?.cachedInputPerMtokMicrocents).toBe(0);
+  });
+
+  it.each([
+    { input: 1e308, output: 10 },
+    { input: 1, output: Number.MAX_SAFE_INTEGER },
+    { input: 1e-20, output: 10 },
+    { input: 1, output: 10, cache_read: 1e308 },
+    {
+      input: 1,
+      output: 10,
+      tiers: [{ input: 2, output: 10, tier: { type: 'batch', size: 1000 } }],
+    },
+    {
+      input: 1,
+      output: 10,
+      tiers: [{ input: 2, output: 10, tier: { type: 'context', size: 0.5 } }],
+    },
+    {
+      input: 1,
+      output: 10,
+      tiers: [{ input: 2, output: 10, cache_write: 1e308, tier: { type: 'context', size: 1000 } }],
+    },
+  ])('drops a model when its price cannot be represented as a context tariff %#', (cost) => {
+    const { catalog, dropped } = one({ cost });
+    expect(Object.keys(catalog)).toEqual([]);
+    expect(dropped.map((row) => row.modelId)).toEqual(['m']);
   });
 
   it('carries CONTEXT TIERS — a flat rate understates long-context spend by up to 2x', () => {

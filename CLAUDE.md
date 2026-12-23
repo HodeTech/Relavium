@@ -44,7 +44,7 @@ A run executes in one of **three execution modes** behind the one `LLMProvider` 
 engine is identical across all three. See [ADR-0012](docs/decisions/0012-managed-inference-dual-mode.md) to [ADR-0015](docs/decisions/0015-managed-mode-data-handling-and-compliance.md)
 and [docs/architecture/managed-inference.md](docs/architecture/managed-inference.md).
 
-**Status (2026-12-19): the CLI MVP comes first.** Phase 1 (engine and LLM) is complete; Phase 2
+**Status (2026-12-23): the CLI MVP comes first.** Phase 1 (engine and LLM) is complete; Phase 2
 (CLI) is feature-complete and `relavium@0.1.1` is the published version; Phase 2.5 (CLI Consolidation) is
 complete (M2.5-4, PR #69, 2026-07-08); Phase 2.6.5 (Core reliability) is complete with approved deferrals
 (49/51, PR #92, 2026-10-11). Phase 2.5.5 (Hardening and Remediation): Waves 0–2 are merged (Wave 2: PR #94),
@@ -102,7 +102,7 @@ MVP-2 delivers readable replies, native provider setup, project initialization a
 
 MVP-5 is complete on `main` through [PR #104](https://github.com/HodeTech/Relavium/pull/104)
 (`670c2386`); platform qualification governs automatic confinement activation. See the
-[MVP-5 implementation record](docs/roadmap/phases/mvp-5/implementation-log.md).
+[MVP-5 merge checkpoint](docs/roadmap/phases/mvp-5/implementation-log.md#pr-104-merge-checkpoint-2026-12-05).
 MVP-6 (conversational authoring, ADR-0058 and ADR-0060) is complete and on `main` through
 [PR #105](https://github.com/HodeTech/Relavium/pull/105) (merge commit `ee5514136`, merged
 2026-12-06). The [MVP-6 implementation record](docs/roadmap/phases/mvp-6/implementation-log.md)
@@ -135,6 +135,8 @@ before changing workflow execution, MCP discovery or URL masking.
 [MVP-12](docs/roadmap/phases/mvp-12.md) is in qualification on `development`
 under D106. Read the [implementation record](docs/roadmap/phases/mvp-12/implementation-log.md)
 and [integrated results](docs/roadmap/phases/mvp-12/results.md) before changing these paths.
+See the [command isolation record](docs/roadmap/phases/command-isolation.md)
+for the implementation on `development` and outstanding platform checks.
 Web production checks continue in parallel. MVP-10 follows acceptance.
 On 2026-12-05 the first **2.6.N / 2.6.O delegation increment** landed: independent, read-only child
 `AgentSession`s (`invoke_agent` for a catalog agent, `delegate_task` for a structured ephemeral
@@ -211,8 +213,11 @@ These apply to every AI agent in this repo, regardless of model, runner, or tool
    [docs/reference/](docs/reference/) file; everything else links to it, never
    restates it.
 9. **Record non-trivial decisions as ADRs** in [docs/decisions/](docs/decisions/)
-   using the condensed MADR form. ADRs are **append-only** — to change one, write a
-   new ADR that supersedes it; never rewrite history.
+   using the condensed MADR form. ADRs are
+   **append-only**. Preserve the original decision. Use a
+   [dated amendment](docs/standards/documentation-style.md#7-adrs-english-madr)
+   for a clarification or correction that leaves the decision intact.
+   Supersede it with a new ADR for a reversal or replacement.
 10. **English, kebab-case files, relative doc links, Mermaid diagrams,
     Conventional Commits** (one documented scope, reference the ADR/task). See
     [docs/standards/commit-style.md](docs/standards/commit-style.md) and

@@ -166,6 +166,12 @@ export const GEMINI_FIXTURES: ConformanceFixtures = {
   },
   textGenerate: { status: 200, body: textResponse },
   toolGenerate: { status: 200, body: toolResponse },
+  truncatedStream: {
+    status: 200,
+    body: JSON.stringify([
+      { candidates: [{ content: { role: 'model', parts: [{ text: 'Hello, ' }] } }] },
+    ]),
+  },
   textStream: { status: 200, body: textStream },
   toolStream: { status: 200, body: toolStream },
   rateLimit: { status: 429, body: rateLimitError },

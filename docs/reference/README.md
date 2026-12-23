@@ -37,11 +37,15 @@ The engine internals that every surface shares. See [architecture/shared-core-en
 
 | Area | Doc | Purpose |
 | --- | --- | --- |
-| Desktop | [desktop/keychain-and-secrets.md](desktop/keychain-and-secrets.md) | OS keychain usage and the encrypted-file fallback. |
+| Desktop | [desktop/keychain-and-secrets.md](desktop/keychain-and-secrets.md) | OS keychain usage and the deferred encrypted-file design. |
 | Desktop | [desktop/tauri-plugins.md](desktop/tauri-plugins.md) | Tauri v2 plugins and capability manifest. |
 | Desktop | [desktop/routes-and-screens.md](desktop/routes-and-screens.md) | TanStack Router routes and screens. |
 | CLI | [cli/commands.md](cli/commands.md) | `relavium` subcommands and flags. |
 | VS Code | [vscode/extension-api.md](vscode/extension-api.md) | Extension commands, events, and settings (`relavium.*`). |
 | Portal (Phase 2) | [portal/api-reference.md](portal/api-reference.md) | Cloud REST API surface. |
 
-> The per-surface files above are owned by other writers; this hub lists them so the reference quadrant reads as one map.
+The tables select common starting points. Browse all specs in
+[contracts](contracts/README.md), [shared core](shared-core/README.md),
+[CLI](cli/README.md), [desktop](desktop/README.md), [VS Code](vscode/README.md)
+and [portal](portal/README.md). Desktop and VS Code describe planned surfaces.
+See the [workspace inventory](../project-structure.md) for implementation status.

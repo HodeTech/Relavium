@@ -5,6 +5,7 @@ After=network.target
 [Service]
 PrivateTmp=yes
 ProtectHome=yes
+# Keep /etc read-only. The receiver needs /run/sshd and the release store under /srv.
 ProtectSystem=full
 NoNewPrivileges=yes
 ProtectKernelTunables=yes

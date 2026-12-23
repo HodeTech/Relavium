@@ -1844,7 +1844,39 @@ describe('session confinement admission', () => {
       vi.stubEnv('HOME', home);
       vi.stubEnv('PATH', '/usr/bin:/bin');
       vi.stubEnv('TMPDIR', root);
-      provider = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+      const native = createNativeProcessController();
+      const launched: string[] = [];
+      let preflightRetired = false;
+      provider = createSessionConfinement(
+        {
+          workspace,
+          home,
+          nativeProcesses: {
+            ...native,
+            reserve: async (kind) => {
+              const owner = await native.reserve(kind);
+              let preflight = false;
+              return {
+                ...owner,
+                bindChild: (child) => {
+                  owner.bindChild(child);
+                  if (!(child instanceof ChildProcess)) return;
+                  launched.push(child.spawnfile);
+                  preflight =
+                    child.spawnfile === '/usr/bin/sandbox-exec' &&
+                    child.spawnargs.at(-1) === '/usr/bin/true';
+                },
+                groupIsAbsent: () => {
+                  const absent = owner.groupIsAbsent?.() === true;
+                  if (preflight) preflightRetired = absent;
+                  return absent;
+                },
+              };
+            },
+          },
+        },
+        new Set(['seatbelt']),
+      );
       const started = performance.now();
       const state = await provider.detect();
       const elapsed = performance.now() - started;
@@ -1858,6 +1890,8 @@ describe('session confinement admission', () => {
       if (output !== undefined) await writeFile(output, `${report}\n`, { flag: 'wx' });
       console.info(report);
       expect(state).toEqual({ kind: 'unavailable', reason: 'nested-sandbox' });
+      expect(launched).toEqual(['/usr/bin/sw_vers', '/usr/bin/sandbox-exec']);
+      expect(preflightRetired).toBe(true);
       expect(elapsed).toBeLessThanOrEqual(deadlineMs);
     },
   );

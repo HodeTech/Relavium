@@ -1,5 +1,6 @@
 // Run with an installed Chrome and a built @relavium/core. All site requests stay on loopback.
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
@@ -26,7 +27,7 @@ function manualExample(path, index = 0) {
   const source = read('docs/usermanuals/en/' + path + '.md');
   return [...source.matchAll(/\x60{3}yaml\n([\s\S]*?)\x60{3}/g)][index][1];
 }
-assert.equal(parseAgent(manualExample('agents/agents')).id, 'editor');
+assert.equal(parseAgent(manualExample('agents/build-an-agent')).id, 'editor');
 assert.deepEqual(parseWorkflow(manualExample('getting-started/first-run')), hello);
 for (const [topic, id, order, index] of [
   ['workflows', 'release-note', ['start', 'draft', 'check', 'out']],
@@ -50,6 +51,8 @@ const types = {
   '.woff2': 'font/woff2',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
+  '.yaml': 'application/yaml',
+  '.sh': 'text/plain; charset=utf-8',
 };
 const site = new Map();
 for (const path of readdirSync('site', { recursive: true, withFileTypes: true })) {
@@ -57,6 +60,34 @@ for (const path of readdirSync('site', { recursive: true, withFileTypes: true })
   const name = join(path.parentPath, path.name);
   site.set(name.slice('site'.length), readFileSync(name));
 }
+// Separate page fixture for independent translation when the example data is unavailable.
+site.set(
+  '/no-workflow.html',
+  Buffer.from(read('site/index.html').replace('<script src="workflow.js" defer></script>', '')),
+);
+site.set(
+  '/broken-workflow.html',
+  Buffer.from(read('site/index.html').replace('src="workflow.js"', 'src="broken-workflow.js"')),
+);
+site.set(
+  '/broken-workflow.js',
+  Buffer.from(
+    read('site/workflow.js').replace(
+      'const releaseModels = [',
+      "const releaseModels = ['fixture-unknown', ",
+    ),
+  ),
+);
+const revision = '0123456789'.repeat(4);
+site.set(
+  '/release-manual.html',
+  Buffer.from(
+    read('site/docs/index.html').replace(
+      /<html lang="en"(?: data-revision="[a-f0-9]{40}")?>/,
+      `<html lang="en" data-revision="${revision}">`,
+    ),
+  ),
+);
 const server = createServer((req, res) => {
   const { pathname } = new URL(req.url, 'http://127.0.0.1');
   const key = ['/docs', '/docs/'].includes(pathname)
@@ -96,8 +127,12 @@ function connect(chrome) {
       events.emit(id ? String(id) : method, message);
     }
   });
-  const signal = AbortSignal.timeout(45000);
-  const wait = (event) => once(events, event, { signal });
+  const wait = (event) => {
+    const pending = once(events, event, { signal: AbortSignal.timeout(45_000) });
+    // A navigation may fail before its listener is awaited. Keep the original rejection for its caller.
+    pending.catch(() => {});
+    return pending;
+  };
   async function send(method, params = {}, sessionId) {
     const id = ++serial;
     const result = wait(String(id));
@@ -111,7 +146,7 @@ function connect(chrome) {
 
 // This function runs in the unmodified document. Check every locale and default scenario,
 // including nested inline links and the human gate. Download one real file below.
-function exercise({ document, Event, localStorage }, pageText) {
+function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
   function check(ok, message) {
     if (!ok) throw Error(message);
   }
@@ -130,22 +165,25 @@ function exercise({ document, Event, localStorage }, pageText) {
     String(slotsFor('{7}{10}{8}{3}{0}{1}{6}{9}{2}{4}{5}')) === '0,1,2,3,4,5,6,7,8,9,10',
     'translation slot ordering',
   );
-  const ids = all('[id]').map((el) => el.id);
-  check(ids.length === new Set(ids).size, 'duplicate id');
-  for (const link of all('[href^="#"]'))
-    check(ids.includes(link.getAttribute('href').slice(1)), 'missing anchor');
-  for (const node of all('[data-i18n],[data-label]')) {
-    const key = node.dataset.i18n ?? node.dataset.label;
-    for (const [lang, text] of Object.entries(pageText)) {
-      check(text[key], lang + ' missing ' + key);
-      if (node.dataset.label) continue;
-      const slots = slotsFor(text[key]);
-      check(
-        String(slots) === String([...node.children].map((_, i) => i)),
-        lang + ' slots in ' + key,
-      );
+  function checkTranslations() {
+    const ids = all('[id]').map((el) => el.id);
+    check(ids.length === new Set(ids).size, 'duplicate id');
+    for (const link of all('[href^="#"]'))
+      check(ids.includes(link.getAttribute('href').slice(1)), 'missing anchor');
+    for (const node of all('[data-i18n],[data-label]')) {
+      const key = node.dataset.i18n ?? node.dataset.label;
+      for (const [lang, text] of Object.entries(pageText)) {
+        check(text[key], lang + ' missing ' + key);
+        if (node.dataset.label) continue;
+        const slots = slotsFor(text[key]);
+        check(
+          String(slots) === String([...node.children].map((_, i) => i)),
+          lang + ' slots in ' + key,
+        );
+      }
     }
   }
+  checkTranslations();
   check(document.documentElement.lang === 'tr', 'shared language lost');
   if (find('.recovery')) {
     check(!localStorage.getItem('relavium.site.language'), 'shared link wrote storage');
@@ -153,9 +191,29 @@ function exercise({ document, Event, localStorage }, pageText) {
     return;
   }
   check(find('#motion').hidden, 'reduced motion');
+  check(!find('.playground-fallback').getClientRects().length, 'duplicate terminal prompt');
+  check(all('.trail .stop:enabled').length === releaseTeam.length, 'inactive demo steps');
   const examples = [];
   for (const code of ['en', 'tr', 'de', 'fr', 'ar', 'zh']) {
     choose('#language', code);
+    const steps = all('.trail .stop');
+    check(steps.length === releaseTeam.length, 'release model count');
+    steps.forEach((button, index) => {
+      const model = releaseTeam[index];
+      check(
+        button.title.includes(model.label) && button.title.includes(model.providerLabel),
+        code + ' model label ' + index,
+      );
+      const name = button.querySelector('strong').firstChild.textContent.trim();
+      const visible = model.provider === 'ollama' ? model.label.split(' ')[0] : model.label;
+      check(name === visible, code + ' model fallback ' + index);
+      button.click();
+      check(
+        find('#sample-model').textContent.includes(model.providerLabel),
+        code + ' provider route ' + index,
+      );
+      button.click();
+    });
     check(document.documentElement.lang === (code === 'zh' ? 'zh-Hans' : code), 'wrong language');
     check(document.documentElement.dir === (code === 'ar' ? 'rtl' : 'ltr'), 'wrong direction');
     check(localStorage.getItem('relavium.site.language') === code, 'selection not saved');
@@ -195,7 +253,7 @@ function exercise({ document, Event, localStorage }, pageText) {
   return examples;
 }
 
-function exerciseManual({ document, Event, localStorage, scrollY }) {
+function exerciseManual({ document, Event, localStorage, scrollY }, revision) {
   function check(ok, message) {
     if (!ok) throw Error(message);
   }
@@ -217,7 +275,8 @@ function exerciseManual({ document, Event, localStorage, scrollY }) {
     check(book.querySelectorAll('article:not([hidden])').length === 1, 'manual visibility');
     check(book.querySelector('article:not([hidden])').dataset.page === 'first-run', 'topic lost');
     check(
-      find('#source-link').href.endsWith('/' + locale + '/getting-started/first-run.md'),
+      find('#source-link').href ===
+        `https://github.com/HodeTech/Relavium/blob/${revision}/docs/usermanuals/${locale}/getting-started/first-run.md`,
       'source',
     );
     check(new URL(find('.brand').href).searchParams.get('lang') === lang, 'return language lost');
@@ -241,7 +300,7 @@ function exerciseManual({ document, Event, localStorage, scrollY }) {
   const topics = find('#topics-toggle');
   topics.click();
   check(topics.getAttribute('aria-expanded') === 'true', 'mobile topics');
-  find('.edition[lang="tr"] .topics a[href="#agents"]').click();
+  find('.edition[lang="tr"] .topics a[href="#build-an-agent"]').click();
   check(topics.getAttribute('aria-expanded') === 'false', 'mobile topics did not close');
 }
 
@@ -349,7 +408,14 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
       const inputGuide = steps.nextElementSibling.innerText;
       check(inputGuide.includes('PgUp') && inputGuide.includes('PgDn'), 'page through input gates');
     }
-    check(find('#source-link').href.endsWith('/' + slug + '.md'), 'source at ' + slug);
+    check(
+      find('#source-link').href ===
+        'https://github.com/HodeTech/Relavium/blob/' +
+          (document.documentElement.dataset.revision ?? 'main') +
+          '/docs/usermanuals/' +
+          article.dataset.source,
+      'source at ' + slug,
+    );
     verifyLanguageSwitch(slug);
     document.dispatchEvent(
       new KeyboardEvent('keydown', { ctrlKey: true, key: 'k', bubbles: true }),
@@ -363,6 +429,19 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
 }
 
 async function run({ send, wait, errors }, directory, url) {
+  for (const name of ['hello.relavium.yaml', 'install.sh']) {
+    const response = await fetch(new URL('/' + name, url), {
+      signal: AbortSignal.timeout(10_000),
+      redirect: 'error',
+    });
+    assert.equal(response.status, 200, name);
+    assert.equal(response.headers.get('content-type'), types[extname(name)], name);
+    assert.deepEqual(
+      Buffer.from(await response.arrayBuffer()),
+      readFileSync(join('site', name)),
+      name,
+    );
+  }
   await send('Browser.setDownloadBehavior', {
     behavior: 'allow',
     downloadPath: directory,
@@ -392,11 +471,11 @@ async function run({ send, wait, errors }, directory, url) {
   await loaded;
   assert.equal(await evaluate('document.body.className'), 'not-found');
   const recovered = wait('Page.loadEventFired');
-  const script = '(' + exercise + ')(window,pageText)';
-  await evaluate(script);
+  const script = '(' + exercise + ')';
+  await evaluate(script + '(window,pageText,[])');
   await recovered;
   assert.equal(await evaluate('location.pathname'), '/');
-  const examples = await evaluate(script);
+  const examples = await evaluate(script + '(window,pageText,releaseTeam)');
   assert.equal(examples.length, 18);
   const names = ['release-notes', 'research-brief', 'support-reply'];
   for (const [i, [file, yaml]] of examples.entries()) {
@@ -421,16 +500,25 @@ async function run({ send, wait, errors }, directory, url) {
     deviceScaleFactor: 1,
     mobile: true,
   });
+  const legacyGuide = wait('Page.loadEventFired');
+  await page('Page.navigate', { url: url + '/docs?lang=tr#agents' });
+  await legacyGuide;
+  assert.equal(
+    await evaluate(
+      "document.querySelector('.edition:not([hidden]) article:not([hidden])').dataset.page",
+    ),
+    'build-an-agent',
+  );
   const docsLoaded = wait('Page.loadEventFired');
-  await page('Page.navigate', { url: url + '/docs?lang=ar#first-run' });
+  await page('Page.navigate', { url: url + '/release-manual.html?lang=ar#first-run' });
   await docsLoaded;
-  await evaluate('(' + exerciseManual + ')(window)');
-  assert.equal(await evaluate('location.hash'), '#agents');
+  await evaluate('(' + exerciseManual + ')(window,' + JSON.stringify(revision) + ')');
+  assert.equal(await evaluate('location.hash'), '#build-an-agent');
   assert.equal(
     await evaluate(
       'document.querySelector(".edition[lang=tr] article:not([hidden])").dataset.page',
     ),
-    'agents',
+    'build-an-agent',
   );
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
   for (const lang of ['en', 'tr']) {
@@ -439,11 +527,49 @@ async function run({ send, wait, errors }, directory, url) {
     await loadedGuide;
     await evaluate('(' + exerciseDiagnostics + ')(window,' + JSON.stringify(lang) + ')');
   }
+  for (const fixture of ['no-workflow', 'broken-workflow']) {
+    const fallback = wait('Page.loadEventFired');
+    await page('Page.navigate', { url: url + '/' + fixture + '.html?lang=tr' });
+    await fallback;
+    if (fixture === 'broken-workflow') {
+      // Consume only the injected data error. Any subsequent startup or
+      // translation error must still fail this smoke.
+      assert.equal(errors.length, 1);
+      assert.match(
+        errors[0].exceptionDetails.exception.description,
+        /^Error: Unknown model in the release example/,
+      );
+      errors.length = 0;
+    }
+    assert.equal(await evaluate('typeof releaseTeam'), 'undefined');
+    assert.ok(await evaluate("document.documentElement.classList.contains('language-ready')"));
+    assert.equal(
+      await evaluate("document.querySelector('[data-i18n=local]').textContent"),
+      'Yerel',
+    );
+    assert.ok(
+      await evaluate("document.querySelector('[data-label=step1]').title.startsWith('Step 1')"),
+    );
+    assert.ok(
+      await evaluate(`!document.querySelector('.trail .stop:enabled') &&
+    !document.querySelector('[data-i18n=labSubtitle]').getClientRects().length &&
+    document.querySelector('.playground-fallback a[href="#install"]').getClientRects().length > 0`),
+    );
+    assert.equal(
+      await evaluate("document.querySelector('.playground-fallback a').textContent"),
+      'Terminalinizde bir iş akışı çalıştırın',
+    );
+  }
   await page('Emulation.setScriptExecutionDisabled', { value: true });
   const withoutScripts = wait('Page.loadEventFired');
   await page('Page.navigate', { url: url + '/docs?lang=en#diagnose-mode' });
   await withoutScripts;
   const { root } = await page('DOM.getDocument');
+  const legacy = await page('DOM.querySelector', {
+    nodeId: root.nodeId,
+    selector: 'article#build-an-agent #agents',
+  });
+  assert.ok(legacy.nodeId > 0);
   const { nodeId } = await page('DOM.querySelector', {
     nodeId: root.nodeId,
     selector: '.edition[lang="en"] article#diagnose-mode blockquote',

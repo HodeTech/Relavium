@@ -105,6 +105,17 @@ describe('measureWorkflowState', () => {
 });
 
 describe('measureDraft', () => {
+  it('refuses an unmeasurable event without inventing a byte count and preserves the terminal exemption', () => {
+    const cyclic: { self?: unknown } = {};
+    cyclic.self = cyclic;
+    for (const draft of [cyclic, { value: 1n }, () => {}]) {
+      const breach = measureDraft('node:completed', draft, false);
+      if (!breach) throw new Error('expected a size refusal');
+      expect(describeBreach(breach)).toBe('event `node:completed` is not serialisable');
+      expect(measureDraft('run:failed', draft, true)).toBeUndefined();
+    }
+  });
+
   it('refuses an oversized NON-terminal event', () => {
     const draft = { type: 'node:completed', output: ofSize(SIZE_BOUNDS.durableEventBytes + 10) };
     expect(measureDraft('node:completed', draft, false)?.limit).toBe(SIZE_BOUNDS.durableEventBytes);

@@ -1,6 +1,6 @@
 # Zustand Store Shapes
 
-- **Status**: Stable
+- **Status**: Planned frontend design for the [desktop and portal](../../project-structure.md).
 - **State library**: Zustand v5 with the `immer` middleware
 - **Canonical home**: the frontend state contract shared by the desktop WebView and the Phase-2 portal
 - **Related**: [node-types.md](node-types.md), [../contracts/sse-event-schema.md](../contracts/sse-event-schema.md), [../desktop/routes-and-screens.md](../desktop/routes-and-screens.md), [../../architecture/state-management.md](../../architecture/state-management.md)

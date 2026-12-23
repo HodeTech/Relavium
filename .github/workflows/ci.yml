@@ -22,7 +22,7 @@
 # Caching: the always-on layer is the GitHub Actions `.turbo` cache (restored/saved below),
 # which makes a no-change re-run a Turborepo cache hit — the M0 "demonstrably hitting"
 # criterion. The Vercel-style Turborepo REMOTE cache (cross-runner sharing) is opt-in: add
-# repo secrets `TURBO_TOKEN` and `TURBO_TEAM` and Turbo picks them up automatically below.
+# repo secrets `TURBO_TOKEN` and `TURBO_TEAM` only to the Linux workspace Turbo steps.
 #
 # Third-party actions are pinned to a full commit SHA (the `# vX.Y.Z` comment tracks the
 # human-readable release) so a moved tag can't inject unreviewed code; bumps are deliberate.
@@ -58,11 +58,6 @@ concurrency:
 
 permissions:
   contents: read
-
-env:
-  # Picked up by Turbo for remote caching when the secrets are configured; harmless if empty.
-  TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-  TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
 
 jobs:
   native-fs-assets:
@@ -152,6 +147,9 @@ jobs:
       # Finish both before starting one workspace test task at a time.
       # Every file/case and all native races inside each test retain their original bounds.
       - name: Lint, typecheck, test
+        env:
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
         run: pnpm ci:workspaces
       # Setup/upload alone cannot prove native work executed or its children were joined.
       - name: Require native DB execution diagnostics
@@ -171,6 +169,9 @@ jobs:
       # → dist), which `typecheck` (tsconfig.json --noEmit) does not — it catches
       # emit-only failures and proves the published artifact compiles.
       - name: Build
+        env:
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
         run: pnpm turbo run build
 
       - name: Verify the reviewed catalog publisher contract
@@ -196,6 +197,9 @@ jobs:
 
       # Formatting is run, not argued (code-style-typescript.md). Via turbo so it caches.
       - name: Format check
+        env:
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
         run: pnpm turbo run format:check
 
       # Prove the no-vendor-type-across-the-@relavium/llm-seam fence is live (0.F).
@@ -548,7 +552,7 @@ jobs:
     # Fully isolate this job from the shared Turbo remote cache. Turbo's task hash does NOT include the
     # runtime Node version, so floor-check (Node 22) and the required workspace job `ci-work` (Node 24) share a hash —
     # either could replay the other's cached result and mask a version-specific failure. `--force` (below)
-    # stops floor-check READING the shared cache; blanking the inherited workflow-level tokens here stops it
+    # stops floor-check READING the shared cache; keeping cache credentials out of this job stops it
     # WRITING into it, so the required workspace job (`ci-work`) can never replay a Node-22 result as Node-24-proven.
     env:
       TURBO_TOKEN: ''
@@ -670,6 +674,8 @@ jobs:
       # Promote `core` here once Wave 3's test-coverage items land.
       - name: Engine coverage floor (>=90% line+branch — llm, mcp enforced; core measured)
         run: pnpm coverage:enforced
+      - name: CLI web, MCP and permission popup coverage
+        run: pnpm coverage:web
 
   # Cross-OS concurrency + headless gate (2.5.I S6). The DB write-path hardening (BEGIN IMMEDIATE + the
   # SQLITE_BUSY retry's Atomics.wait sleep + WAL locking) and the two-process concurrency e2e (a child spawn +
@@ -736,6 +742,14 @@ jobs:
       - name: Provider custody and MCP authority on Windows
         if: ${{ !cancelled() && steps.windows-build.outcome == 'success' }}
         run: pnpm --filter relavium exec vitest run --no-file-parallelism --maxWorkers=1 src/providers/provider-platform.test.ts src/mcp/consent-prompt.test.ts src/popups/mcp-registration-editor.test.ts src/chat/rename.test.ts
+      - name: Import paths, workflow references and Windows process support
+        if: ${{ !cancelled() && steps.windows-build.outcome == 'success' }}
+        run: >-
+          pnpm --filter relavium exec vitest run --no-file-parallelism
+          src/home/import-port-guards.test.ts
+          src/engine/tool-host/fs-report-parent.test.ts
+          src/workflows/catalog-references.test.ts
+          src/process/windows-teardown.test.ts
       - name: Compiled title guard and unsupported diagnostic recording on Windows
         if: ${{ !cancelled() && steps.windows-build.outcome == 'success' }}
         run: >-
@@ -845,6 +859,10 @@ jobs:
           pnpm --filter relavium exec vitest run
           src/engine/tool-host/fs-macos-metadata.test.ts
           src/config/recovery-macos.test.ts
+          src/engine/tool-host/fs-structural.test.ts
+          src/engine/tool-host/confinement/provider.test.ts
+          src/engine/tool-host/confinement/provider-node-setup.test.ts
+          src/undo/journal.test.ts
       - name: Compiled private recording and title bootstrap
         if: ${{ !cancelled() && steps.macos-build.outcome == 'success' }}
         run: pnpm smoke:cli-bootstrap

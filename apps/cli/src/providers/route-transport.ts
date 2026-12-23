@@ -274,6 +274,9 @@ export function createProviderRouteTransport(
     ...(localEndpoint === undefined ? {} : { localEndpoint }),
     deadlineMs: withinLimit(PROVIDER_ROUTE_DEADLINE_MS, input.limits?.deadlineMs),
     idleMs: withinLimit(IDLE_MS, input.limits?.idleMs),
+    // Explicit max_response_bytes caps both kinds of reply, including at
+    // 8 MiB. The 64 MiB allowance is specific to successful Responses SSE
+    // (provider-protocol-profiles.md). Never widen an operator's limit.
     maxBytes: withinLimit(MAX_RESPONSE_BYTES, input.limits?.maxBytes),
     ...(input.operations.length === 1 &&
     input.operations[0]?.method === 'POST' &&

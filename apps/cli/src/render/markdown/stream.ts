@@ -2569,7 +2569,6 @@ export class MarkdownStream {
   private pendingTable = false;
   private pendingTableContainers: readonly Container[] = [];
   private pendingList = false;
-  private stable: MarkdownBlock[] = [];
   private previews: Preview[] = [];
   private previewSize = 0;
   private layoutElided = false;
@@ -3296,7 +3295,6 @@ export class MarkdownStream {
   }
 
   private addStable(block: MarkdownBlock): void {
-    this.stable.push(block);
     let preview = block;
     if (block.kind === 'table') {
       // Accepted tables are bounded at parse time and need their complete grid.
@@ -3875,7 +3873,12 @@ export class MarkdownStream {
       budget -= preview.size;
     }
     selected.reverse();
-    const blocks = this.pendingBlocks(pending, cutOffset, columns);
+    // When a newline commits the last block, its implicit next line is
+    // outside the stable preview. Include it until a new fragment arrives.
+    const blocks =
+      !this.pendingSize && this.source.at(-1)?.endsWith('\n')
+        ? [...parseMarkdown('')]
+        : this.pendingBlocks(pending, cutOffset, columns);
     const expandedBlocks = this.expandBlocks(blocks, tabSpaces, cutOffset);
     const stableLines = selected.flatMap((preview, index) => {
       if (preview.layout?.columns !== columns)
@@ -3907,7 +3910,6 @@ export class MarkdownStream {
       const index = table
         ? blocks.findLastIndex((block) => block.kind === 'table')
         : blocks.length - 1;
-      if (!open && text.endsWith('\n') && blocks.at(-1)?.source === '') blocks.pop();
       const last = blocks[index];
       if (open && last?.kind === 'table')
         blocks[index] = { ...literal(last.source), tableSource: true };
@@ -3947,7 +3949,6 @@ export class MarkdownStream {
     this.pendingTable = false;
     this.pendingTableContainers = [];
     this.pendingList = false;
-    this.stable = [];
     this.previews = [];
     this.previewSize = 0;
     this.layoutElided = false;

@@ -21,7 +21,6 @@ export interface MediaVerifier {
   finish(): Readonly<Pick<DurableMediaMeta, 'mimeType' | 'modality' | 'byteLength'>>;
 }
 function recognizer(type: CanonicalMediaMimeType): ParserReader | PdfVerifier | undefined {
-  const memory = new MediaInspectionMemory();
   switch (type) {
     case 'image/png':
       return new ParserReader(png());
@@ -38,8 +37,10 @@ function recognizer(type: CanonicalMediaMimeType): ParserReader | PdfVerifier | 
     case 'audio/aac':
       return new ParserReader(aac());
     case 'audio/ogg':
-    case 'audio/opus':
+    case 'audio/opus': {
+      const memory = new MediaInspectionMemory();
       return new ParserReader(ogg(memory), memory);
+    }
     case 'audio/flac':
       return new ParserReader(flac());
     case 'audio/L16':

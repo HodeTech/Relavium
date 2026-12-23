@@ -1851,7 +1851,8 @@ function makeSummary(text: string): string {
   // authority separator can be beyond the preview. Raw model/spill text stays unchanged.
   const recognized = /[\r\n\t\u2028\u2029]/.test(text) ? redactSecretShapedSummaryText(text) : text;
   const oneLine = redactSecretShapedSummaryText(recognized.replace(/\s+/g, ' ').trim());
-  return oneLine.length <= SUMMARY_MAX ? oneLine : `${oneLine.slice(0, SUMMARY_MAX)}…`;
+  if (oneLine.length <= SUMMARY_MAX) return oneLine;
+  return `${oneLine.slice(0, codePointStartBefore(oneLine, SUMMARY_MAX + 1))}…`;
 }
 
 /** UTF-8 byte width of one code point. */

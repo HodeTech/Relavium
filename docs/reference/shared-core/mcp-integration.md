@@ -282,6 +282,7 @@ text, re-sent to the provider on every subsequent turn of the session.
 | One server's whole discovery payload (names, descriptions, input and output schemas) | **1 MiB** | application |
 | One string literal or `enum` member inside a schema | **4 KiB** | application |
 | One schema property name | **256 B** | application |
+| Content parts per `tools/call` result, including empty parts | **4,096** | application |
 | One `tools/call` result's text, summed across parts | **1 MiB** | application |
 | One message on an `http`/`sse` transport | **4 MiB** | transport |
 
@@ -311,7 +312,7 @@ message**. A Streamable HTTP session's server-to-client stream
 stays open for the whole session, so a body cap would fire on a healthy one. The counter resets at each SSE
 event boundary — a blank line, terminated by `\n`, `\r\n` or a lone `\r`.
 
-Every bound counts **UTF-8 bytes**, and a schema is measured as its canonical JSON serialization — the form
+Size limits count **UTF-8 bytes**, and a schema is measured as its canonical JSON serialization — the form
 that actually travels. An over-bound tool definition normally goes through the same
 `SkippedTool` channel as an unsupported `inputSchema`, so the server stays usable.
 The SDK checks output contracts first. An `outputSchema` containing a string over
@@ -321,6 +322,11 @@ server's aggregate budget is spent the remaining tools are refused too, in decla
 catalogue always yields the same tool set.
 
 ### Tool discovery
+
+Offline validation of a standalone agent checks each dynamic tool against
+a declared server namespace and its tool allowlist when present. A host
+that supplies known tools also requires membership there. Discovery still
+establishes actual availability and catches name collisions.
 
 | Mode | When | Behavior |
 | --- | --- | --- |
@@ -387,6 +393,9 @@ On the desktop, stdio MCP servers are managed as child processes by the Rust bac
 **Unimplemented.** The workflow trigger vocabulary reserves `mcp_call`. No server adapter is exported and no host publishes workflows or starts a listener for this trigger. Calling tools on a configured MCP server uses the inbound path above.
 
 ## Consent before a local stdio spawn (cross-surface contract)
+
+The CLI limits each local stdio secret to 8 KiB of UTF-8 on entry and
+retrieval. Replace an oversized credential before starting the server.
 
 A `stdio` MCP server is a **local program the artifact chooses**. Before any surface spawns one, the user must
 have consented to that exact program on that machine ([ADR-0084](../../decisions/0084-consent-before-a-local-mcp-spawn.md)).

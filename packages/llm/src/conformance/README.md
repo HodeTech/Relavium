@@ -182,3 +182,16 @@ billing when the recorded shape omits an applicable counter; in particular gross
 Gemini responses do not claim net input, and unknown Gemini model calls without thinking counts do
 not claim complete output. Genuine W7 overflow captures are immutable. Only normalized expectations
 and test-provider implementations migrate to the new evidence contract.
+
+### Adding a provider
+
+Supply an independently authored exchange in [canonical-wire](fixtures/canonical-wire.ts)
+and exercise both request methods with the installed SDK in the [matrix](canonical-wire.test.ts).
+A response-only fixture cannot establish request correctness. The shared
+[replay suite](spec.ts) checks incomplete streams, cancellation after visible text,
+secret echoes and the Retry-After ceiling where the transport provides headers.
+
+Keep synthetic seeds labelled as such. For live replacements, record the provider,
+model, UTC capture date and fixture digest alongside each reviewed synthetic-input
+capture. Keep the raw exchange local until credential and content review. The live
+smoke tests do not record provider responses or update fixtures automatically.

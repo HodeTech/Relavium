@@ -1,6 +1,6 @@
 /**
  * The DECSET-1049 alternate-screen toggle, HOISTED above the per-session ink mount (2.6.F Step 4b-3,
- * [ADR-0068](../../../docs/decisions/0068-full-screen-tui-renderer-ink7-harness.md) §c).
+ * [ADR-0068](../../../../docs/decisions/0068-full-screen-tui-renderer-ink7-harness.md) §c).
  *
  * `relavium chat`'s REPL loop mounts + unmounts ink PER SESSION, and ink 7 ties the alternate-screen enter/exit
  * (DECSET 1049) to mount/unmount — so a `/clear` or `/models` re-drive flips the terminal primary→alt→primary, a

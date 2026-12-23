@@ -137,7 +137,7 @@ interface ActionPlan {
 interface ApprovalRequest {
   readonly summary: string;                 // human-facing: what is about to happen (the dry-run preview)
   readonly riskTier: 'low' | 'elevated' | 'high' | 'irreversible';
-  readonly timeoutPolicy?: HumanGateTimeoutConfig; // the `human_in_the_loop` config's `timeout_ms` / `on_timeout` shape ([node-types.md §human_in_the_loop_config](node-types.md)) — reused, not redefined; absent ⇒ host default
+  readonly timeoutPolicy?: HumanGateTimeoutConfig; // timeout_ms and timeout_action, or host default when absent
 }
 ```
 
@@ -154,7 +154,8 @@ Engine interpretation of each verdict:
 
 ## Supporting types
 
-The remaining types the seam references. `ToolId`, `JsonValue`, and `AbortSignalLike` are imported from [tool-registry.md](tool-registry.md) / `@relavium/shared`, not redefined; `Untrusted<T>` is the engine's branded untrusted marker, canonical in [tool-registry.md §Untrusted-data taint](tool-registry.md#untrusted-data-taint-1t-marks-1o-places); `HumanGateTimeoutConfig` is **not a new type** — it names the `human_in_the_loop` node's authored timeout config (`timeout_ms` + `on_timeout`: `approve` / `reject`), whose one canonical home is [node-types.md §human_in_the_loop_config](node-types.md) (reused, not redefined — rule 8).
+The remaining types the seam references. `ToolId`, `JsonValue`, and `AbortSignalLike` are imported from [tool-registry.md](tool-registry.md) / `@relavium/shared`, not redefined; `Untrusted<T>` is the engine's branded untrusted marker, canonical in [tool-registry.md §Untrusted-data taint](tool-registry.md#untrusted-data-taint-1t-marks-1o-places); `HumanGateTimeoutConfig` reuses the [human gate configuration](../contracts/workflow-yaml-spec.md#human_gate-node)
+with `timeout_ms` and `timeout_action` (`approve` or `reject`).
 
 ```ts
 /** What `commit` returns: the untrusted-marked tool result + the engine-opaque receipt the registry journals. */

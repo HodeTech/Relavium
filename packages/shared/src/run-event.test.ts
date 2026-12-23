@@ -1774,10 +1774,25 @@ describe('run:started.inputs — the admission record, and what it must survive'
     expect(({} as Record<string, unknown>)['p']).toBeUndefined();
   });
 
-  it('accepts and rejects exactly what `z.record` did — the half the swap must not have changed', () => {
-    // The replacement delegates acceptance to `z.record` rather than re-implementing it, and that claim was
-    // load-bearing and unpinned: loosening the predicate to `() => true` left the whole monorepo green while
-    // `inputs` accepted an array, `null`, a string, a number, and a missing key.
+  it('refuses symbol properties before copying an opaque input map', () => {
+    for (const field of [
+      { value: 'private' },
+      {
+        get: () => {
+          throw new Error('unexpected access');
+        },
+      },
+    ]) {
+      const inputs = Object.defineProperty({}, Symbol('key'), { enumerable: true, ...field });
+      expect(RunEventSchema.safeParse(started(inputs)).success).toBe(false);
+    }
+  });
+
+  it('requires a plain record and accepts a null prototype', () => {
+    class Instance {
+      field = 1;
+    }
+    expect(RunEventSchema.safeParse(started(new Instance())).success).toBe(false);
     expect(RunEventSchema.safeParse(started({ a: 1 })).success).toBe(true);
     expect(RunEventSchema.safeParse(started({})).success).toBe(true);
     expect(RunEventSchema.safeParse(started(Object.create(null))).success).toBe(true);
@@ -2046,4 +2061,13 @@ describe('workflow attempt evidence', () => {
       }
     },
   );
+});
+
+it.each(['run:completed', 'run:failed'])('preserves every own output name on %s', (type) => {
+  const field = type === 'run:completed' ? 'outputs' : 'partialOutputs';
+  const outputs = { ['__proto__']: { name: 'value' }, title: 'result' };
+  const parsed = RunEventSchema.parse({ ...valid[type], [field]: outputs });
+  outputs.title = 'changed after parsing';
+  expect(parsed).toMatchObject({ [field]: { title: 'result' } });
+  expect(JSON.stringify(parsed)).toContain('"__proto__"');
 });

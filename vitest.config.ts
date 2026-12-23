@@ -49,7 +49,7 @@ export const REPO_LOCAL_CHECKOUTS = [
  * package(s) must meet under `pnpm coverage` (run from the repo ROOT — the threshold glob below is
  * root-relative). The required `coverage` job in ci.yml runs `pnpm coverage:enforced` for llm/mcp;
  * core remains measured there under the existing promotion ruling below. Bare `pnpm coverage`
- * still enforces all three packages locally. Surfaces stay smoke-only.
+ * still enforces all three packages locally. CLI Web coverage has its own separate run.
  */
 export default defineConfig({
   test: {
@@ -87,7 +87,7 @@ export default defineConfig({
       'apps/cli/native/fs-metadata/target/**',
       'native/fs-metadata/target/**',
     ],
-    passWithNoTests: true,
+    passWithNoTests: false,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html', 'lcov'],

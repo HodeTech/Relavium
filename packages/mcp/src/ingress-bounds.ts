@@ -20,8 +20,8 @@ import { utf8ByteLength } from '@relavium/shared';
  */
 
 /**
- * The seven numbers, in one object for the same reason `ADMISSION_CEILINGS` is: a caller that wants to show
- * them should not have to know seven identifier names.
+ * The limits, in one object for the same reason `ADMISSION_CEILINGS` is: a caller that wants to show
+ * them should not have to know each identifier.
  *
  * Chosen so every real MCP server in circulation clears them several times over — catalogues run 5–50 tools
  * with 0.2–2 KiB descriptions — while the measured server above is refused.
@@ -39,6 +39,8 @@ export const INGRESS_BOUNDS = {
   schemaPropertyNameBytes: 256,
   /** One `tools/call` result's text, summed across its content parts. */
   toolResultTextBytes: 1024 * 1024,
+  /** Bound the shaped copy even when every part carries zero bytes of text. */
+  toolResultParts: 4096,
   /** One message on an `http`/`sse` transport — the only place raw bytes are ours to count. */
   transportMessageBytes: 4 * 1024 * 1024,
 } as const;

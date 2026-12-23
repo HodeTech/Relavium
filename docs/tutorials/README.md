@@ -9,33 +9,18 @@ Every tutorial is grounded in the canonical [reference](../reference/README.md) 
 and links to them rather than restating them (see
 [documentation-style.md](../standards/documentation-style.md) §6).
 
-## Pick your first tutorial by surface
+## Start with the CLI
 
-| If you are… | Start here |
-|-------------|-----------|
-| Just want to start talking to an agent | [Start a chat session](cli/start-a-chat-session.md) *(planned, build phase 2 — Product Phase 1)* |
-| Designing visually on the desktop canvas | [Build your first workflow](desktop/build-your-first-workflow.md) |
-| Automating in CI / the terminal | [Run a workflow in CI](cli/run-a-workflow-in-ci.md) |
-| Living inside VS Code | [Trigger a workflow from VS Code](vscode/trigger-from-vscode.md) |
+| Goal | Tutorial |
+|------|----------|
+| Talk to an agent and inspect a tool call | [Start a chat session](cli/start-a-chat-session.md) |
+| Run a committed workflow in a pipeline | [Run a workflow in CI](cli/run-a-workflow-in-ci.md) |
 
-## Recommended path
+If you're new to Relavium, start with chat. You can then [export a conversation](../decisions/0026-session-export-to-workflow.md)
+to a workflow scaffold, review the YAML and commit it before trying automation.
 
-If you are brand new to Relavium, follow the product's own arc — **start as an agent,
-ship the workflow, own every run.** You begin in a conversation, turn that conversation
-into a committed workflow, then watch the same workflow run identically on every surface.
+## Planned interfaces
 
-1. [Start a chat session (CLI)](cli/start-a-chat-session.md) — talk to an agent, watch
-   it use tools, no YAML up front. *(planned, build phase 2 — Product Phase 1)*
-2. **Export the session to a workflow** — turn the conversation into a reviewable
-   `.relavium.yaml` scaffold (see [ADR-0026](../decisions/0026-session-export-to-workflow.md)).
-   *(tutorial planned)*
-3. [Build your first workflow (desktop)](desktop/build-your-first-workflow.md) — give you
-   the full mental model (workflow, nodes, run, cost) on the canvas.
-4. [Run a workflow in CI (CLI)](cli/run-a-workflow-in-ci.md) — the same workflow running
-   headless and committed to git.
-5. [Trigger a workflow from VS Code](vscode/trigger-from-vscode.md) — the
-   zero-install-to-value path many developers prefer day to day.
-
-The chat session and the workflow run sit on the **same** engine, and the same workflow
-runs identically across every surface — that continuum and that portability are the
-point (see [uvp.md](../uvp.md)).
+The [desktop canvas](desktop/build-your-first-workflow.md) and
+[VS Code extension](vscode/trigger-from-vscode.md) pages illustrate proposed interactions.
+Neither app is available to install in this build.

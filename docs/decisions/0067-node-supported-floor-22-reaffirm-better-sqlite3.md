@@ -4,6 +4,10 @@
 - **Date**: 2026-07-09
 - **Related**: [ADR-0021](0021-node-sqlite-driver-better-sqlite3.md) (**supersedes**), [ADR-0005](0005-sqlite-drizzle-local-postgres-cloud.md), [ADR-0050](0050-cli-history-db-at-rest-posture.md), [ADR-0047](0047-cli-framework-commander-ink-clack.md), [ADR-0051](0051-cli-distribution-thin-bundle-private-engine.md), [ADR-0068](0068-full-screen-tui-renderer-ink7-harness.md) (the ink-7 renderer this floor unblocks), [node-runtime-upgrade.md](../roadmap/phases/node-runtime-upgrade.md) (the full analysis), [tech-stack.md](../tech-stack.md), [phase-2.6-conversational-authoring.md](../roadmap/phases/phase-2.6-conversational-authoring.md) (workstream 2.6.F)
 
+> Amended 2026-12-23: The pending-publication statement below was stale when recorded.
+> The [release record](../roadmap/current.md#status-at-a-glance) dates publication
+> of `relavium@0.1.1` to 2026-06-28. The Node floor decision stands.
+
 ## Context
 
 This supersedes [ADR-0021](0021-node-sqlite-driver-better-sqlite3.md), which chose

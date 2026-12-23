@@ -130,6 +130,57 @@ function expectOutcome(
 
 describe('OpenAI-compatible stream usage ownership through installed SDK HTTP', () => {
   for (const provider of ['openai', 'deepseek'] as const) {
+    it(`${provider}: accepts a single implicit zero choice`, async () => {
+      const result = await run(provider, 'sole-choice', [
+        {
+          ...frame(nativeUsage(provider), true),
+          choices: [{ delta: { content: 'hello' }, finish_reason: 'stop' }],
+        },
+      ]);
+      expectOutcome(result, { kind: 'complete', usage: known });
+      expect(result.chunks[0]).toEqual({ type: 'text_delta', text: 'hello' });
+    });
+
+    it(`${provider}: a changed audio direction cannot hide an earlier confirmed counter`, async () => {
+      const input = { direction: 'input' as const, units: 1 };
+      const output = { direction: 'output' as const, units: 2 };
+      expectOutcome(
+        await run(provider, 'alternating-audio', [
+          frame(nativeUsage(provider, undefined, input), true),
+          { choices: [], usage: nativeUsage(provider, undefined, output) },
+          { choices: [], usage: nativeUsage(provider, undefined, { ...input, units: 3 }) },
+        ]),
+        {
+          kind: 'partial',
+          known: {
+            ...known,
+            mediaUnits: [input, output].map((meter) => ({
+              ...meter,
+              modality: 'audio',
+              unit: 'count',
+            })),
+          },
+          reason: 'contradictory_fields',
+        },
+        true,
+      );
+    });
+
+    it(`${provider}: a terminal footer omitting applicable audio retains units without price`, async () => {
+      const input = { direction: 'input' as const, units: 1 };
+      expectOutcome(
+        await run(provider, 'terminal-audio-omitted', [
+          frame(nativeUsage(provider, undefined, input), true),
+          { choices: [], usage: nativeUsage(provider) },
+        ]),
+        {
+          kind: 'partial',
+          known: { ...known, mediaUnits: [{ ...input, modality: 'audio', unit: 'count' }] },
+          reason: 'missing_fields',
+        },
+      );
+    });
+
     it(`${provider}: a later usage-less finish cannot promote earlier nonfinal counts`, async () => {
       expectOutcome(
         await run(provider, 'nonfinal-then-finish', [
@@ -149,6 +200,170 @@ describe('OpenAI-compatible stream usage ownership through installed SDK HTTP', 
         { kind: 'complete', usage: known },
       );
     });
+
+    for (const duplicateFinish of [false, true]) {
+      it(`${provider}: a conflicting ${duplicateFinish ? 'finish' : 'footer'} cannot replace terminal amounts`, async () => {
+        const conflicting = nativeUsage(provider, { input: 1, output: 1 });
+        const call = await run(provider, 'conflict', [
+          frame(nativeUsage(provider), true),
+          duplicateFinish ? frame(conflicting, true) : { choices: [], usage: conflicting },
+        ]);
+        expectOutcome(call, { kind: 'partial', known, reason: 'contradictory_fields' }, true);
+        expect(call.chunks.at(-1)).toMatchObject({
+          type: 'error',
+          error: { kind: 'unknown', code: 'outcome_unknown', retryable: false },
+        });
+      });
+    }
+
+    it(`${provider}: an identical or incomplete footer preserves the settled counters`, async () => {
+      expectOutcome(
+        await run(provider, 'agreeing-footers', [
+          frame(nativeUsage(provider), true),
+          { choices: [], usage: nativeUsage(provider) },
+          { choices: [], usage: { completion_tokens: 4 } },
+        ]),
+        { kind: 'complete', usage: known },
+      );
+    });
+
+    it(`${provider}: only verified final quantities compete with a later receipt`, async () => {
+      expectOutcome(
+        await run(provider, 'final-after-partial', [
+          frame(nativeUsage(provider, { input: 1, output: 1 }), false),
+          frame({ completion_tokens: 4 }, true),
+          { choices: [], usage: nativeUsage(provider) },
+        ]),
+        { kind: 'complete', usage: known },
+      );
+    });
+
+    it(`${provider}: a partial terminal observation protects its own counters`, async () => {
+      expectOutcome(
+        await run(provider, 'partial-conflict', [
+          frame({ completion_tokens: 9 }, true),
+          { choices: [], usage: nativeUsage(provider) },
+        ]),
+        { kind: 'partial', known: { outputTokens: 9 }, reason: 'contradictory_fields' },
+        true,
+      );
+    });
+
+    it(`${provider}: explicit zero media units conflict with a changed receipt`, async () => {
+      const audio = { direction: 'input' as const, units: 0 };
+      expectOutcome(
+        await run(provider, 'media-conflict', [
+          frame(nativeUsage(provider, undefined, audio), true),
+          { choices: [], usage: nativeUsage(provider, undefined, { ...audio, units: 1 }) },
+        ]),
+        {
+          kind: 'partial',
+          known: { ...known, mediaUnits: [{ ...audio, modality: 'audio', unit: 'count' }] },
+          reason: 'contradictory_fields',
+        },
+        true,
+      );
+    });
+
+    it(`${provider}: a footer may supply a newly applicable media axis without revising token counts`, async () => {
+      const audio = { direction: 'output' as const, units: 2 };
+      expectOutcome(
+        await run(provider, 'media-usage-footer', [
+          frame(nativeUsage(provider), true),
+          { choices: [], usage: nativeUsage(provider, undefined, audio) },
+        ]),
+        {
+          kind: 'complete',
+          usage: { ...known, mediaUnits: [{ ...audio, modality: 'audio', unit: 'count' }] },
+        },
+      );
+    });
+
+    for (const changed of [
+      { prompt_tokens: 1, completion_tokens: 4, total_tokens: 5 },
+      { prompt_tokens: 1 },
+      { total_tokens: 500 },
+    ]) {
+      it.each([false, true])(
+        `${provider}: contradictory aggregate ${JSON.stringify(changed)}, reversed %s`,
+        async (reverse) => {
+          const complete = nativeUsage(provider);
+          const result = await run(provider, 'aggregate-conflict', [
+            frame(reverse ? changed : complete, true),
+            { choices: [], usage: reverse ? complete : changed },
+          ]);
+          expect(result.attempt.usage).toMatchObject({ reason: 'contradictory_fields' });
+          expect(result.attempt.outcome).toBe('failed');
+          expect(result.record).not.toHaveBeenCalled();
+          if (!reverse)
+            expectOutcome(result, { kind: 'partial', known, reason: 'contradictory_fields' }, true);
+        },
+      );
+    }
+
+    it(`${provider}: agreeing totals can precede a complete receipt`, async () => {
+      expectOutcome(
+        await run(provider, 'agreeing-aggregates', [
+          frame({ total_tokens: 15 }, true),
+          { choices: [], usage: { prompt_tokens: 11, completion_tokens: 4 } },
+          { choices: [], usage: nativeUsage(provider) },
+        ]),
+        { kind: 'complete', usage: known },
+      );
+    });
+
+    it(`${provider}: inconsistent native total cannot be priced`, async () => {
+      expectOutcome(
+        await run(provider, 'inconsistent-aggregate', [
+          frame({ ...nativeUsage(provider), total_tokens: 999 }, true),
+        ]),
+        { kind: 'partial', known, reason: 'contradictory_fields' },
+      );
+    });
+
+    for (const choices of [
+      [
+        { index: 0, delta: { content: 'working' }, finish_reason: null },
+        { index: 1, delta: {}, finish_reason: 'stop' },
+      ],
+      [{ index: 1, delta: {}, finish_reason: 'stop' }],
+      [{ index: 0, delta: {}, finish_reason: false }],
+      [{ index: 0, delta: {}, finish_reason: '' }],
+    ]) {
+      it(`${provider}: unselected or malformed choice cannot confirm usage ${JSON.stringify(choices)}`, async () => {
+        expectOutcome(
+          await run(provider, 'unselected-finish', [
+            { ...frame(nativeUsage(provider), false), choices },
+          ]),
+          { kind: 'partial', known, reason: 'interrupted' },
+          true,
+        );
+      });
+    }
+
+    const audioDelta = { audio: { id: 'audio-id' } };
+    for (const [issue, choices] of [
+      ['index', [{ index: 1, delta: audioDelta }]],
+      [
+        'multiple',
+        [
+          { index: 0, delta: {} },
+          { index: 1, delta: audioDelta },
+        ],
+      ],
+      ['empty-finish', [{ index: 0, delta: audioDelta, finish_reason: '' }]],
+    ] as const) {
+      it(`${provider}: late audio withdraws pricing before rejecting ${issue}`, async () => {
+        expectOutcome(
+          await run(provider, 'late-audio-' + issue, [
+            frame(nativeUsage(provider), true),
+            { ...frame(undefined, false), choices },
+          ]),
+          { kind: 'partial', known, reason: 'missing_fields' },
+          true,
+        );
+      });
+    }
 
     it(`${provider}: truncation retains exact nonfinal quantities without pricing them`, async () => {
       expectOutcome(

@@ -1,3 +1,4 @@
+import { MAX_MCP_TOOL_ID_LENGTH, mcpServerNamespace, namespacedMcpToolId } from '@relavium/shared';
 import {
   BUILTIN_TOOL_IDS,
   WorkflowValidationError,
@@ -142,11 +143,47 @@ export function validateAuthoredWorkflow(
   });
 }
 
+// Offline preflight checks the declaration only. Discovery remains authoritative
+// for availability, collisions and the mapping to the original wire name.
+function declaredMcpTools(agent: AgentDefinition): (tool: string) => boolean {
+  const allowed = new Set<string>();
+  const unrestricted = new Set<string>();
+  for (const server of agent.mcp_servers ?? []) {
+    const id = server.id ?? mcpServerNamespace(server.ref ?? '');
+    if (id === '') continue;
+    if (server.tools_allowlist === undefined) {
+      unrestricted.add(id);
+      continue;
+    }
+    for (const name of server.tools_allowlist) {
+      const tool = namespacedMcpToolId(id, name);
+      if (tool !== undefined && name.length > 0) allowed.add(tool);
+    }
+  }
+  return (tool) => {
+    if (allowed.has(tool)) return true;
+    if (unrestricted.size === 0 || tool.length > MAX_MCP_TOOL_ID_LENGTH) return false;
+    // Both the server id and the projected wire name can contain underscores.
+    for (
+      let i = tool.indexOf('_', 4);
+      i >= 0 && i < tool.length - 1;
+      i = tool.indexOf('_', i + 1)
+    ) {
+      const id = tool.slice(4, i);
+      if (unrestricted.has(id) && namespacedMcpToolId(id, tool.slice(i + 1)) === tool) return true;
+    }
+    return false;
+  };
+}
+
 /** Validate an admitted standalone agent against the host's known grant set. */
 export function validateAuthoredAgent(
   agent: AgentDefinition,
   facts: AuthoringFacts = defaultAuthoringFacts,
   options: {
+    /** Optional live inventory from a host that already performed discovery. Offline
+     * preflight and generated drafts check declarations only. The runtime still
+     * requires the tool to be present when it resolves the selected server. */
     readonly knownTools?: ReadonlySet<string>;
     readonly parentGrants?: ReadonlySet<string>;
   } = {},
@@ -164,8 +201,12 @@ export function validateAuthoredAgent(
   if (ceilingIssues.length > 0) throw new WorkflowValidationError(ceilingIssues);
   const known = options.knownTools ?? new Set<string>(BUILTIN_TOOL_IDS);
   const tools = agent.tools ?? [];
+  const declared = declaredMcpTools(agent);
   for (const [index, tool] of tools.entries()) {
-    const unknown = !known.has(tool) && !(agent.mcp_servers?.length && tool.startsWith('mcp_'));
+    const dynamic = tool.startsWith('mcp_') && tool !== 'mcp_call';
+    const unknown = dynamic
+      ? !declared(tool) || (options.knownTools !== undefined && !known.has(tool))
+      : !known.has(tool);
     if (unknown || (options.parentGrants !== undefined && !options.parentGrants.has(tool)))
       throw new WorkflowValidationError([
         {
