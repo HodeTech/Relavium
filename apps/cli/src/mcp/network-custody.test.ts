@@ -395,9 +395,17 @@ describe.skipIf(process.platform === 'win32')(
           'home',
           () => undefined,
         );
-        await expect(review.publish()).resolves.toBe('cancelled');
-        expect(password).toHaveBeenCalledOnce();
-        expect(f.keychain).not.toHaveBeenCalled();
+        const factory = vi
+          .spyOn(keychain, 'createOsKeychainStore')
+          .mockImplementation((service) => f.keychain(service ?? ''));
+        try {
+          await expect(review.publish()).resolves.toBe('cancelled');
+          expect(password).toHaveBeenCalledOnce();
+          expect(factory).not.toHaveBeenCalled();
+        } finally {
+          factory.mockRestore();
+          password.mockRestore();
+        }
       });
     });
 

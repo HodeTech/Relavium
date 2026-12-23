@@ -40,6 +40,7 @@ describe.skipIf(process.platform === 'win32')(
       ['file:///private-path', 'HTTPS'],
       ['https://user:secret@docs.example/private-path', 'credentials'],
       ['http://user:secret@docs.example/private-path', 'credentials'],
+      ['https://user:p%40ss@docs.example/private-path', 'credentials'],
       ['malformed-private-path', 'valid --url'],
     ])(
       'offers a specific credential-free remedy in a rejected HTTP dry-run for %s',
@@ -66,7 +67,7 @@ describe.skipIf(process.platform === 'win32')(
           expect(code).toBe(2);
           expect(io.err()).toContain(repair);
           expect(io.err()).not.toMatch(
-            /docs\.example|private-path|127\.0\.0\.1|169\.254|user:secret/u,
+            /docs\.example|private-path|127\.0\.0\.1|169\.254|user:|p%40ss/u,
           );
           expect(existsSync(globalConfigPath(home))).toBe(false);
         } finally {
@@ -93,6 +94,10 @@ describe.skipIf(process.platform === 'win32')(
         { transport: 'websocket', url: 'wss://user:secret@localhost:1', allowLocalEndpoint: true },
         'credentials',
       ],
+      [
+        { transport: 'websocket', url: 'wss://user:p%40ss@localhost:1', allowLocalEndpoint: true },
+        'credentials',
+      ],
     ] as const)('identifies only the invalid connection field in %j', async (fields, repair) => {
       const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-repair-'));
       vi.stubEnv('HOME', home);
@@ -116,12 +121,75 @@ describe.skipIf(process.platform === 'win32')(
           ),
         ).toBe(2);
         expect(io.err()).toContain(repair);
-        expect(io.err()).not.toMatch(/private|user:secret|docs\.example/);
+        expect(io.err()).not.toMatch(/private|user:|p%40ss|docs\.example/);
       } finally {
         vi.unstubAllEnvs();
         rmSync(home, { recursive: true, force: true });
       }
     });
+    it.each([
+      [
+        {
+          transport: 'stdio',
+          command: '/bin/echo',
+          arg: ['hello'],
+          envSecret: ['SERVICE_KEY=sample'],
+        },
+        { transport: 'http', url: 'https://docs.example/mcp' },
+        ['command', 'args', 'env'],
+      ],
+      [
+        { transport: 'http', url: 'https://docs.example/mcp', bearerSecret: 'sample' },
+        { transport: 'stdio', command: '/bin/echo' },
+        ['url', 'auth'],
+      ],
+      [
+        { transport: 'websocket', url: 'ws://localhost:1234/mcp', allowLocalEndpoint: true },
+        { transport: 'stdio', command: '/bin/echo' },
+        ['url', 'local-endpoint'],
+      ],
+    ] as const)(
+      'offers working --clear flags when editing a saved %j registration',
+      async (saved, replacement, clear) => {
+        const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-clear-'));
+        vi.stubEnv('HOME', home);
+        vi.stubEnv('USERPROFILE', home);
+        const run = async (action: string, options: CommandInput['options']) => {
+          const io = captureIo({});
+          const code = await executeLazyCommand(
+            'mcp.' + action,
+            { positionals: ['tools'], options },
+            {
+              io: io.io,
+              global: {
+                cwd: home,
+                json: false,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          );
+          return { code, err: io.err() };
+        };
+        try {
+          expect(await run('add', { ...saved, ifRevision: 'absent' })).toMatchObject({ code: 0 });
+          const before = readFileSync(globalConfigPath(home), 'utf8');
+          const refusal = await run('edit', { ...replacement, dryRun: true });
+          expect(refusal.code).toBe(2);
+          expect(refusal.err).toContain(clear.map((name) => '--clear ' + name).join(' '));
+          expect(refusal.err).not.toMatch(/Remove --|docs\.example|sample|localhost/);
+          expect(
+            await run('edit', { ...replacement, clear: [...clear], dryRun: true }),
+          ).toMatchObject({ code: 0 });
+          expect(readFileSync(globalConfigPath(home), 'utf8')).toBe(before);
+        } finally {
+          vi.unstubAllEnvs();
+          rmSync(home, { recursive: true, force: true });
+        }
+      },
+    );
+
     it.each(['1', '600000', '0', '600001', '9999999', '2.5', 'private-timing'])(
       'checks both endpoints of the MCP timeout range and rejects invalid values (%s)',
       async (connectTimeoutMs) => {

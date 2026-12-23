@@ -343,7 +343,7 @@ function ChatRegion(
     // height to fill below any keyboard-owning overlay (palette / search / model-picker / …); inline ⇒ unbounded.
     <Box
       flexDirection="column"
-      display={props.discardOpen ? 'none' : 'flex'}
+      display={props.discardOpen || boundedRows === 0 ? 'none' : 'flex'}
       width={layoutColumns(props.cols)}
       {...(boundedRows === undefined ? {} : { height: boundedRows, overflowY: 'hidden' })}
     >
@@ -2107,8 +2107,8 @@ type NativeSize = Parameters<typeof nativePromptFits>[0];
 
 /**
  * The rows the chat's FRAME keeps in the alternate screen, which bound its root (the header, the transcript viewport and the prompt block all
- * sit inside it): the terminal's less one with no native card open ({@link chatFrameRows}), what the card leaves of that while one is, and one row
- * when the card does not fit (the card then owns the screen).
+ * sit inside it): the terminal's less one with no native card open ({@link chatFrameRows}), the remaining rows while a native card is open,
+ * or zero when its controls require the whole frame. A resize notice uses a single row.
  */
 function chatViewportRows(
   flags: OverlayFlags,
@@ -2123,7 +2123,7 @@ function chatViewportRows(
   // A popup's block takes the whole live region: the viewport keeps one row.
   if (!nativeCardShown(prompt)) return 1;
   return nativePromptFits(size)
-    ? Math.max(1, frame - promptRows(prompt, size.cols, size.rows, plain, locked))
+    ? Math.max(0, frame - promptRows(prompt, size.cols, size.rows, plain, locked))
     : 1;
 }
 

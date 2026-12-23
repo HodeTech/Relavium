@@ -713,12 +713,50 @@ function projectRoots(config: NodeProcessCapabilityConfig): readonly string[] {
 const GIT_COMMIT_REFUSAL =
   'Git commit requires explicit, unprotected project files and a trusted Git executable.';
 
-// The global switches can change the checkout or Git's interpretation of paths.
-// Only accept the direct commit form. Do not reinterpret a literal "commit" in
-// the operands of another subcommand as a write.
+const GIT_VALUE_OPTIONS = new Set([
+  '-C',
+  '-c',
+  '--git-dir',
+  '--work-tree',
+  '--namespace',
+  '--config-env',
+]);
+const GIT_FLAGS = new Set([
+  '-p',
+  '-P',
+  '--paginate',
+  '--no-pager',
+  '--bare',
+  '--no-replace-objects',
+  '--literal-pathspecs',
+  '--glob-pathspecs',
+  '--noglob-pathspecs',
+  '--icase-pathspecs',
+  '--no-optional-locks',
+  '--no-lazy-fetch',
+]);
+
+// Global switches can change the checkout or the interpretation of paths.
+// Recognize their arity solely to distinguish a subcommand from a literal
+// "commit" operand. An ambiguous prefix still requires the strict commit check.
 function isGitCommit(command: string, args: readonly string[]): boolean {
-  if (!/^git(?:\.exe)?$/iu.test(win32.basename(command))) return false;
-  return args[0] === 'commit' || (args[0]?.startsWith('-') === true && args.includes('commit'));
+  if (!/^git(?:\.exe)?$/iu.test(win32.basename(command)) || !args.includes('commit')) return false;
+  let valueExpected = false;
+  for (const arg of args) {
+    if (valueExpected) {
+      valueExpected = false;
+      continue;
+    }
+    if (!arg.startsWith('-')) return arg === 'commit';
+    if (GIT_VALUE_OPTIONS.has(arg)) {
+      valueExpected = true;
+      continue;
+    }
+    if (GIT_FLAGS.has(arg) || /^--(?:git-dir|work-tree|namespace|config-env|exec-path)=/u.test(arg))
+      continue;
+    return true;
+  }
+  return false;
 }
 
 /** A human gate cannot certify an implicit index or an entire directory.

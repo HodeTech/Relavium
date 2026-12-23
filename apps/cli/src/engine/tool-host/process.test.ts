@@ -623,6 +623,15 @@ it.skipIf(process.platform === 'win32')(
         exitCode: 0,
         stdout: 'one file.txt',
       });
+      for (const argv of [
+        ['-C', '.', 'log', '--', 'commit'],
+        ['--no-pager', 'log', '--grep', 'commit'],
+        ['-c', 'color.ui=false', '--no-pager', 'log', 'commit'],
+      ]) {
+        await expect(host.spawn('git', argv, {}, {})).resolves.toMatchObject({ exitCode: 0 });
+        const prepared = await host.prepareCommand?.('git', argv, {}, {});
+        await expect(prepared?.dispatch()).resolves.toMatchObject({ exitCode: 0 });
+      }
       for (const [command, argv] of [
         ['git', args('a*.txt')],
         ['git', args('a[1].txt')],
@@ -633,6 +642,8 @@ it.skipIf(process.platform === 'win32')(
         ['./git', permitted],
         ['git', ['-C', '.', ...permitted]],
         ['git', ['-c', 'color.ui=false', ...permitted]],
+        ['git', ['-C', '.', '--no-pager', ...permitted]],
+        ['git', ['--unrecognized', 'operand', ...permitted]],
       ] as const) {
         await expect(host.spawn(command, argv, {}, {})).rejects.toThrow(ProcessDeniedError);
         const prepared = await host.prepareCommand?.(command, argv, {}, {});

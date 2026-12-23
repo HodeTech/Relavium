@@ -312,7 +312,7 @@ workflow:
         expect(host.err().match(/previous runs/gu)).toHaveLength(1);
         expect(host.err()).not.toContain('PRIVATE_fault detail');
       };
-      await verifyRecording(['cleanup_failed', 'cleanup_failed'], async () => {
+      await verifyRecording(['recovery_failed', 'recovery_failed'], async () => {
         const launch = rig(providers);
         let runId: string | undefined;
         try {

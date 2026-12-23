@@ -128,6 +128,7 @@ function validateNetworkRegistration(server: McpRegistrationDraft, ctx: z.Refine
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: 'url must not embed credentials (user:pass@…) — use env/keychain auth',
+        params: { mcpUrlCredentials: true },
         path: ['url'],
       });
     }
