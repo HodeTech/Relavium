@@ -107,7 +107,9 @@ entire checklist with **no chat-specific exception**: provider keys stay in the 
 and are attached exactly as above (the chat surface holds only a key reference), the
 session runs under the same filesystem **scope tier**, `run_command` uses the same
 `allowedCommands` allowlist (exact-match, below), and no secret ever reaches the frontend.
-A chat-only relaxation of any rule here is a security violation, not a feature — with the one exception [ADR-0118](../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) records: where a person is present, an allowlist miss for `run_command` is a request to them (a card), not a refusal, and nothing runs in `auto` without the person's approval: a remembered grant that is fresh or an exact command approved for the session runs unasked, anything else (a command the repository's allowlist admits included) shows a card, and a *Once* answer to that card runs the command too.
+For interactive command approvals check the [session controls](../reference/cli/command-permissions.md#session-approvals)
+and the [current Auto matrix](../reference/cli/command-permissions.md#the-auto-column-after-unit-9).
+A project's allowlist alone never grants interactive Auto authority.
 
 - **Conversational content is the user's data, not a managed secret.** What the user types
   into a session and the model's replies are persisted in `history.db` (SQLCipher-encrypted on
@@ -128,12 +130,12 @@ A chat-only relaxation of any rule here is a security violation, not a feature �
   confidentiality floor (`isSensitiveReadPath`: `.ssh` / `.env*` / `.aws` / `.docker/config.json` / `.envrc` /
   `.dockercfg` / … — never listed nor read) + the binary/size guards; a user typing `@path` replaces the
   `confirmAction` prompt, **never** the floor. `!`-shell runs through the **one** `run_command` boundary via the
-  additive `AgentSession.runUserCommand` (reusing `#runTurn`'s dispatch context verbatim): the allowlist is judged first;
-  in a workflow (no approval regime) the allowlist is the only authority, a miss is refused and an empty set disables `run_command`; a plain, `--json` or one-shot surface has a regime whose hook refuses every governed call and hides the tool, so nothing runs there; and in an
-  interactive chat a miss reaches the mode-aware `confirmAction` as a request (`ask`/`accept-edits` show a card, `plan` refuses,
-  `auto` shows a card unless a remembered grant (and no file write a chat applied in the project since the grant, [ADR-0138](../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md)) or an earlier session answer pre-approved that exact argv; the repository's allowlist is not a pre-approval there —
-  [ADR-0118](../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §1), then `spawn`/`shell:false` (no
-  metachar expansion). **`[chat].allowed_commands` defaults EMPTY, pre-approving nothing** — a non-empty chat default is the
+  `AgentSession.runUserCommand` method. Apply the interactive mode and current
+  [Auto acceptance](../reference/cli/command-permissions.md#the-acceptance) to both
+  command paths. Test [one-shot Auto](../reference/cli/command-permissions.md#auto-without-a-person)
+  separately. Without a person a required card cannot approve anything. Check
+  [command isolation](../reference/cli/command-permissions.md#command-isolation)
+  independently and keep local dispatch at `shell: false`. **`[chat].allowed_commands` defaults EMPTY, pre-approving nothing** — a non-empty chat default is the
   "chat-specific relaxation" this section forbids (`run_command` has no argument/file floor, so even a read-only default
   reopens `!cat .env`). Both inject their
   bytes as **UNTRUSTED, nonce-fenced, bounded** context. **Editing the chat `allowed_commands` set, the input-layer
@@ -894,13 +896,11 @@ This is the **binding home** for the tool-policy rules; the rationale is
 [ADR-0029](../decisions/0029-tool-policy-hardening.md) and the authored fields live in
 [built-in-tools.md](../reference/shared-core/built-in-tools.md) and
 [workflow-yaml-spec.md](../reference/contracts/workflow-yaml-spec.md) (cited, not
-restated). Three of the four rules below are **security tightenings** — public
-workflow-API tightenings, cheap now because no workflow exists yet, never sold as additive.
+restated).
 
-- The `run_command` built-in tool spawns **model-driven shell execution**. In a workflow only commands
-  on its `allowedCommands` allowlist execute (an
-  unlisted command never runs; an interactive chat is the one place a person can approve such a command,
-  on its card — see the command-card bullet below). File-tool scope does not constrain arbitrary subprocess
+- A workflow needs an allowlist match for `run_command` and must also meet
+  [workflow isolation requirements](../reference/contracts/workflow-yaml-spec.md#require-isolated-commands).
+  Review chat dispatch under the [current mode policy](../reference/cli/command-permissions.md#the-auto-column-after-unit-9). File-tool scope does not constrain arbitrary subprocess
   arguments or provide OS filesystem isolation; an allowed command can access files or
   network resources using its own process authority. Review its argument surface and the
   host's actual resource/time controls rather than inferring an OS sandbox from a root grant.
@@ -965,58 +965,23 @@ workflow-API tightenings, cheap now because no workflow exists yet, never sold a
   against, is [mcp-integration.md](../reference/shared-core/mcp-integration.md#consent-before-a-local-stdio-spawn-cross-surface-contract)
   ([ADR-0084](../decisions/0084-consent-before-a-local-mcp-spawn.md)).
 
-- **A remembered command grant is a keyed digest of one exact argv under one project root, kept
-  by the operator, and never the command.** *(ADR-0118 §2; MVP-4.)* The store is
-  `~/.relavium/command-grants.ndjson` (`0600`, append-only with tombstones), never a repository
-  file, so a clone cannot arrive pre-trusted. A record carries HMAC-SHA256 digests under a
-  per-installation key held in the OS keychain — generated on the first write, never on a read, and
-  never in a file, a log or an event — and a label (program name, argument count, ISO time) in which
-  the program is named only when `argv[0]` is a bare name that resolves on the `PATH`. A review
-  confirms: no argument, path or free-text `argv[0]` reaches the file, `relavium permissions list`
-  or a log; the grant digest binds the root digest and length-prefixes every element; **any
-  unparseable line, a symlink or non-regular file at the path, or a bound passed on read makes the
-  whole store read as "no grants"**; a revocation holds wherever it sits in the file (a replayed or
-  reordered grant line stays revoked) and withdraws every record of its argv; a locked keychain
-  means *nothing matches* and *Remember is not offered*; `revoke --all` needs no key, no project
-  root and no readable file. The store defends against forgery (the HMAC), torn writes and replay;
-  it does **not** defend against a process running as the same user that deletes lines or the file
-  (tombstones are not authenticated), restores an older copy, or reads the keychain key. The record's
-  MAC covers **every** field, the label (`program`, `args`) and the `id` included, so a relabelled or
-  re-`id`ed record is ignored; what it does not give is proof that the label *describes* the hidden
-  argv (a label is display text the store cannot check against a digest). A revocation is by record
-  `id`, wherever it sits in the file. The mode behavior (`ask` and `accept-edits` still show the card
-  for a remembered command, and only a *Session* answer given in the current chat removes it there;
-  `auto` runs unasked **only** a command the person remembered or approved for the session, and
-  asks about a remembered one again after a file write a chat applied in the project, until
-  *Remember* renews it, [ADR-0138](../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md))
-  is [chat-session.md](../reference/cli/chat-session.md#chat-modes--per-tool-approval-25e-adr-0057)'s;
-  headless paths and workflows never read the store. The format, bounds and failure table are
-  [command-permissions.md](../reference/cli/command-permissions.md). A review also confirms the write
-  marks: `command-write-marks.json` is keyed by the grants' root digest, authenticated by the
-  installation key, replaced whole, and removed after the grants by `revoke --all`.
-  [ADR-0160](../decisions/0160-native-file-publication-suspends-remembered-commands.md) requires a durable pending
-  record before structural and inverse native effects. A review confirms that the coordinated replacement
-  preserves other operations' records, that unresolved evidence fails toward asking, and that retirement
-  either proves the whole operation had no effect or durably publishes its write mark. Check process-stop
-  recovery, mixed versions, keychain failure, bounds and truthful card copy.
-- **The command card shows the whole command, and the answers it offers are the narrowest that fit.** *(ADR-0118 §1; MVP-4
-  step 4.)* A review confirms: the card's target is the entire argv as one quoted line and its body one row per argument
-  (`["cat","a b"]` and `["cat","a","b"]` read differently on the card, in the event preview and in the in-process copy);
-  a line too long for the title rows is a shortened target, so every approving answer stays locked until the full view has
-  been read, and a command the review document cannot hold (over 63 arguments, or a value over 4,096 characters) is a blocked
-  card, never an approvable one; every masked span of a command must be revealed and displayed before an approving answer counts
-  (a file card requires only the flagged ones); *This session* and *Remember* are withheld while the page does not show the whole
-  command, and for a command that names a protected path (Once only); *Remember* is also withheld for a code carrier, for a
-  command that a fresh grant already covers; it **is** offered for a command the repository's allowlist admits (the list pre-approves nothing in `auto`) and for a grant that a later file write outdated (it renews it), and it is withheld when the store cannot write; a Remember's session approval is linked to its
-  grant, so a revoke withdraws it; `Ctrl+O` is a two-step answer behind the same dwell, quiet, typeahead and lockout guards as `Ctrl+G`; the hook
-  narrows any answer the card did not offer to Once; a Remember that cannot be written approves the call once and says why
-  without the command; the code-carrier table and the protected-path check are warnings, never refusals, and are not the
-  boundary.
+- **Retired grants give no authority.** [ADR-0174](../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
+  retired Remember in all modes. Verify a legacy record, key or write mark cannot approve a
+  command. Check [legacy grant cleanup](../reference/cli/command-permissions.md#legacy-grant-cleanup)
+  for project scope, device-wide removal, safe output and failure handling. Keep this data
+  separate from session approvals and local program consent.
+- **Review the actual command and scope.** Check the complete argv, executable, working
+  directory and warnings against the dispatch. A truncated view must not hide a material
+  change or expand the available answers. Follow the [current session approval contract](../reference/cli/command-permissions.md#session-approvals).
+  Verify stale input cannot answer the card or confirm broader scope. Exercise refusal,
+  withdrawal and interruption as well as approval.
 
 ### U2 command approvals and Git reads
 
-- Evaluate the closed command grammar before using a session, kind or remembered grant. An F operation,
-  C3 command or protected operand requires an explicit one-time answer. Use the host's checked executable
+- Evaluate the closed command grammar before using an exact session approval or a verify grant. On cards,
+  F operations, C3 commands and protected operands can be approved only once.
+  In Auto, apply the [hard stops](../reference/cli/command-permissions.md#the-hard-stops)
+  independently of class. Use the host's checked executable
   and working directory for both classification and dispatch. A verify grant can run project code. It ends
   with its session and pauses on an approved file write. See the
   [permission contract](../reference/cli/command-permissions.md#the-c1-grammar).
@@ -1133,7 +1098,7 @@ security invariants** a review must confirm are:
   provider-URL echo strips a stricter zero-width superset. **Never embed literal bidi bytes in
   source** — the sanitizer regex uses `\u` escapes.
 - **Interactive per-tool approval is fail-closed and cannot be widened by a keystroke.** During a
-  pending approval the card answers ONLY the Ctrl chords `Ctrl+Y` (once), `Ctrl+G` (session-wide, confirmed by Enter), `Ctrl+O` (a command card only: remember this exact command for the project, confirmed by Enter), `Ctrl+N` (deny) and
+  pending approval the card answers ONLY the Ctrl chords `Ctrl+Y` (once), `Ctrl+G` (review the offered session scope, confirmed by Enter), `Ctrl+N` (deny) and
   `Ctrl+R` (open a reject-with-reason capture), plus `Esc`/`Ctrl+C`, which are matched BEFORE every answer chord and resolve an approval only as a **rejection** (`Esc` on an approval's full view only steps back to the card, answering nothing: [ADR-0137](../decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md) §4; it never approves either): the call is settled as a user rejection before the abort is signalled, so no key can approve on the way out and the call is recorded rejected, never cancelled ([ADR-0115](../decisions/0115-one-interrupt-keymap-for-the-interactive-cli.md) §2; the registry keeps a decided `user_rejected` a denial even when the abort follows it in the same tick). `Esc` inside the reason box or the full view's search box only closes the box. The continue-checkpoint card's `Ctrl+Y` spends rounds, so it clears the same input guards ([ADR-0136](../decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md) §4); while a card is open the card consumes every other key (the
   VIEW-ONLY reasoning toggle, Ctrl+T, is reachable only when no card is open). A bare letter answers nothing (typing at a card must never decide it, PR #99), and any other modified chord
   (Ctrl/Alt) never silently picks the most-permissive approve/reject. The `Ctrl+R` reason is a USER-typed reject enrichment only — sanitized (terminal +
@@ -1170,19 +1135,23 @@ so a consumer loses nothing — while stripping would silently hand it different
 (`#W15-10`, then `CR-03`). `apps/cli/src/process/render-error.ts` is the single allowlisted exception: it
 pre-sanitizes with the stripping sanitizer, so the `--json` ERROR envelope is deliberately lossy.
 
-### Model-context provenance, notes, skills and OS confinement (MVP-5, proposed)
+<a id="model-context-provenance-notes-skills-and-os-confinement-mvp-5-proposed"></a>
 
-**2026-12-05 implementation status.** The MVP-5 implementations are on
-`development` and under review in [PR #104](https://github.com/HodeTech/Relavium/pull/104).
+### Model-context provenance, notes, skills and OS confinement (MVP-5)
+
+MVP-5 merged through [PR #104](https://github.com/HodeTech/Relavium/pull/104).
+See the [implementation record](../roadmap/phases/mvp-5/implementation-log.md)
+for qualification limits. For command execution, also apply the
+[current isolation checks](#command-isolation-review-2026-12-22).
 [ADR-0174](../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
-governs Auto after operator acceptance and retires Remember. The optional reviewer
+implements D103, governs Auto after operator acceptance and retires Remember. The optional reviewer
 can answer eligible remote, outside-deletion and discard stops in an interactive
 Auto chat. Its default call limit is 50. Use the [current Auto rules](../reference/cli/command-permissions.md#auto-acts-on-its-own--mvp-5-unit-9)
-for these policies and the opt-in platform profiles. The dated design below
-records the criteria and risk analysis at the time they were drafted.
+and platform profiles when checking a change. The following unit checklists
+trace the original criteria to their decisions. Later amendments and the
+current contracts govern wherever the earlier design differs.
 
-**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Nothing in this subsection is built, and nothing was run: it is the **floor a unit must meet** and the checklist a review applies to its diff, not a claim
-that any of it holds today. It comes from the Proposed ADRs
+The original review criteria came from
 [0149 (the labelled context region)](../decisions/0149-the-model-request-has-a-labelled-context-region.md),
 [0150 (prompt caching)](../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md),
 [0151 (instruction files)](../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md),
@@ -1192,9 +1161,9 @@ that any of it holds today. It comes from the Proposed ADRs
 [0155 (undo)](../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
 [0156 (OS confinement)](../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md),
 [0157 (the type-ahead queue)](../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md),
-[0158 (the proposed reviewer)](../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) and
-[0172 (operator settings)](../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md), and from decisions D85 to D102 in
-[current.md](../roadmap/current.md). The choices the drafting pass made that the maintainer has not yet ruled on are listed once, in [Awaiting the maintainer](../roadmap/phases/mvp-5.md#awaiting-the-maintainer). The milestone is [mvp-5.md](../roadmap/phases/mvp-5.md); each row below names the unit that owns it
+[0158 (the reviewer)](../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) and
+[0172 (operator settings)](../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md), and decisions D85 to D102 in
+[current.md](../roadmap/current.md). See the [milestone](../roadmap/phases/mvp-5.md) and the ten unit plans
 ([1](../roadmap/phases/mvp-5/unit-1-request-foundation.md), [2](../roadmap/phases/mvp-5/unit-2-auto-flow.md), [3](../roadmap/phases/mvp-5/unit-3-instruction-files.md),
 [4](../roadmap/phases/mvp-5/unit-4-notes.md), [5](../roadmap/phases/mvp-5/unit-5-skills-and-rules.md), [6](../roadmap/phases/mvp-5/unit-6-undo.md),
 [7](../roadmap/phases/mvp-5/unit-7-input-and-entry.md), [8](../roadmap/phases/mvp-5/unit-8-os-confinement.md), [9](../roadmap/phases/mvp-5/unit-9-reviewer.md),
@@ -1218,9 +1187,9 @@ undo, OS confinement, and an optional second model that may approve one class of
 | S7 | **Notes:** a model proposal carries a **quote of the person's own words as evidence**, and must pass the quote check, the rate limits, secret rejection and, to be saved at once in `auto`, the **auto-save content gate** (project scope only; a clean summary and body; no address, fenced code, command line, secret-shaped text or instruction-to-the-agent lead-in; not a duplicate); it goes to the inbox after a network, OS or MCP tool ran in the session, and a global-scope proposal **always** goes to the inbox; **Notes are context, never instruction** (D98) | 4 | the quote is verified by the host against the person's own typed text or an `ask_user` answer of this session, never against anything a tool or repository returned; the summary and body are the model's words and are gated as untrusted text, so the quote proves provenance, not meaning |
 | S8 | **Authority never widens by file content.** A file cannot set a mode, an allowlist, a grant, a scope, consent, confinement, a capture policy or the reviewer | 2, 3, 4, 5, 8, 9 (each for its own keys) | every operator-owned key exists only in the global schema; a repository file that names one fails the strict parse; the classifier never reads a file |
 | S9 | **The model never supplies a risk label used as a decision input** | 2 (and 4, 6 for their tools; 9 for the reviewer's bounded exception, S16) | no tool field is read as a class, a reason or a safety claim; the reason row is computed by the host; the reviewer's answer (S16) is a separate call whose input is built by the host, never a field of the agent's tool call |
-| S10 | **The command classifier is allowlist-shaped and defaults to C2.** Carriers, network, privilege, destructive and install commands are C3, answered once only | 2 | an unknown or malformed argv asks; classification precedes every grant lookup; the corpus has an independent second implementation |
+| S10 | **The command classifier defaults to C2.** Classification precedes grant lookup. | 2 | Test unfamiliar argv, one-time card restrictions and [Auto hard stops](../reference/cli/command-permissions.md#the-hard-stops) separately. |
 | S11 | **A kind grant is session-scoped and suspended by any approved file write** | 2 | the write epoch, the cache reset on `/clear`, reseat and resume, no persistence of a kind |
-| S12 | **OS confinement can only narrow.** Unavailable is visible; the model, a repository file and a tool argument cannot toggle or select it; it only **replaces a question**, so a command the person approved runs as approved (D100) | 8 | an approval granted because of confinement cannot spawn unconfined; unavailable yields today's matrix, said visibly; no answer of the person is ever turned into a confined run or the reverse |
+| S12 | **OS confinement can only narrow authority.** A model, repository file or tool argument cannot relax the operator's requirements. | 8 | Test each [isolation preference](../reference/cli/command-permissions.md#command-isolation). Show unavailable protection and refuse dispatch whenever required isolation cannot be enforced. |
 | S13 | **Undo restores only when the file still equals the recorded post-state** | 6 | a changed file is skipped with its reason and never overwritten; the capture is crash-safe |
 | S14 | **Any new terminal sink for repository, skill or note text uses the consent-surface scrub** (`scrubPopupText`, visible `<U+XXXX>` escapes, key tokens made inert), so text cannot forge a key | 3 (sheet, `/context`), 4, 5, 6 | a file that spells `[Ctrl+Y]` cannot forge a key on any surface that shows it |
 | S15 | **No telemetry.** Measurements are local, contributor-only and content-free | 1 (the offline harness), 2 (the decision record), 9 (the evaluation corpus) | no network write, no export command, no content in any row |
@@ -1316,7 +1285,11 @@ spawned command is therefore always called **OS confinement**, in documents, use
 sentence above that tells a reviewer not to infer an OS sandbox from a root grant stays true (a root grant is not confinement); ADR-0156 adds its dated note when accepted. Confinement is a system binary the host
 invokes (no native code, no new npm dependency; the prerequisite is named in the ADR); it is unavailable on Windows and wherever the host cannot wrap, and unavailable is said visibly.
 
-**Honest residual risks.** Each is accepted for MVP-5, bounded as stated, and named here so no page claims more than the design delivers.
+**MVP-5 risk register (historical).** The table records design-time assumptions about
+command grants, C2 review and unconfined execution. Check today's behavior against
+[Auto hard stops](../reference/cli/command-permissions.md#the-hard-stops) and
+[confinement availability](../reference/cli/command-permissions.md#confinement-availability)
+before assessing residual risk.
 
 | Risk | Why it is accepted | What bounds it | What re-opens it |
 |------|--------------------|----------------|------------------|
@@ -1336,7 +1309,7 @@ invokes (no native code, no new npm dependency; the prerequisite is named in the
 | **The judge itself is prompt-injected through the command text**: the command preview, and the person's recent typed messages that frame it, are the reviewer's only inputs, and the command is chosen by the agent | the reviewer must see the command to judge it | the input excludes everything untrusted by construction (tool results, assistant prose, repository text, file contents, the session's system prompt); the command and the messages are framed as **data** inside an authored, versioned reviewer prompt; the output is a closed enum and any other output is an abstain; the model never sees the reviewer's verdict or reasoning (no oracle); the corpus includes persuasive text inside commands. **Not bounded:** a model can be steered by data placed in its prompt, which is why the floors, the closed output, the evaluation rule and the off-by-default setting exist; none is a boundary | a corpus case the reviewer approves that a person would refuse |
 | **An approved command runs unconfined where confinement is unavailable** (U9): a reviewer approval runs the command exactly as an unconfined `auto` command runs today, with the person's permissions | the operator opted in knowingly; the reviewer exists to remove a question that only a person answers where nothing else does | the setting is operator-only and **off by default**; `/permissions` shows `Reviewer: on · <model>` and `/doctor` says whether it can act here (`acts where OS confinement is unavailable`) or is idle (`idle: confinement is active here`); the class gate still decides what is asked; nothing is remembered; no escalation, C3, F or protected path is ever approved | an incident, or a platform that gains confinement |
 | **A command that runs project code is approved and runs unconfined, unseen by the reviewer** (D101): a C2 command such as `git commit` or `git add` (hooks and clean filters), `make` (a recipe), a package script or an interpreter script runs repository-defined code with the person's permissions where confinement is unavailable, whether the person or the reviewer approved it | the maintainer kept the reviewer's domain as drafted rather than excluding these commands, and chose to disclose the risk | the prompt approves a command that runs project code only when the person's own typed words name the action, its script or its obvious purpose; the closed fact `runs_project_code` is computed by the host and the reviewer never sees the code itself (an injection channel); the person is told by the two reviewer notices, the risk sentences of `/permissions`, the `/mode` full view, the `/doctor` row and "What `auto` can still get wrong" ([command-permissions.md](../reference/cli/command-permissions.md)); nothing is remembered; undo covers the agent's file tools only and version control is the recovery. **Not bounded:** the code runs; the reviewer corpus rows `git add -A` and `git commit` stay `skip_ok` and carry the note "approval runs project hooks/filters; accepted risk D101" | a reported incident, or an evaluated list that shows approvals the person would refuse |
-| **The reviewer's cost and latency** (U9): one extra model call and a wait before a command runs | the saving is a card the person would have answered | `max_calls_per_session` (default 200), `timeout_ms` (default 8 s, at most 30 s), the session budget caps, usage attributed as its own `/cost` line, `mode = "off"` by default; the added p95 latency is measured by the unit and no number is promised | the measured latency, or a provider's price change |
+| **The reviewer's cost and latency** (U9): one extra model call and a wait before a command runs | the saving is a card the person would have answered | `max_calls_per_session` ([default 50, range 1–1,000](../../packages/shared/src/reviewer.ts)), `timeout_ms` (default 8 s, at most 30 s), the session budget caps, usage attributed as its own `/cost` line, `mode = "off"` by default; the added p95 latency is measured by the unit and no number is promised | the measured latency, or a provider's price change |
 
 The open-decision ids in the table: `OD-A` is defined in [mvp-5.md §7.2](../roadmap/phases/mvp-5.md#72-open-decisions), `OD-U2-2` in ADR-0154 and `OD-U8-15` in [unit 8](../roadmap/phases/mvp-5/unit-8-os-confinement.md).
 
@@ -1377,7 +1350,7 @@ whether a program runs on a user's machine, and a weakening is invisible from th
 filter (`ResolverCapabilities.readFile`) — which must jail to the workspace root and reject path
 traversal, a duty the pure engine delegates to each host**, **the CLI chat input layer — the `@`-mention
 read path, the `!`-shell `runUserCommand` boundary, the `[chat].allowed_commands` set, or the read-side
-confidentiality floor (`isSensitiveReadPath`) ([ADR-0061](../decisions/0061-cli-input-layer-file-injection-and-shell-escape.md)); the remembered-command grant store and the command card
+confidentiality floor (`isSensitiveReadPath`) ([ADR-0061](../decisions/0061-cli-input-layer-file-injection-and-shell-escape.md)); legacy grant cleanup and the command card
 ([ADR-0118](../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md), [command-permissions.md](../reference/cli/command-permissions.md))**,
 node `tools:` narrowing or `secret`-typed input handling, prompt/tool-call construction, **the Skills reader,
 confinement and approval policy, the include and glob bounds, the active-context transaction, or the native file-touch proof**
@@ -1393,6 +1366,13 @@ path, and the master-key vault. When in doubt, run the checklist.
 > limits the Linux native exception to host-only read-only inspection in the
 > existing adapter. The current Linux mount profile and qualification gates
 > are in [Unit 8](../roadmap/phases/mvp-5/unit-8-os-confinement.md#36-linux-the-bubblewrap-argument-template).
+
+## Literal search resource review (2026-12-23)
+
+Check the [independent follow-up](../roadmap/phases/mvp-12/general-review-corrections.md#literal-search-resource-review)
+to [ADR-0142](../decisions/0142-a-literal-search-is-linear-and-its-work-budget-charges-what-it-reads.md)
+when changing literal search. Verify work charges on dense files, including empty lines,
+bounded memory, cancellation and file cleanup.
 
 ## Command isolation review (2026-12-22)
 

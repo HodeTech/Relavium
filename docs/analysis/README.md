@@ -18,6 +18,7 @@ It has two parts:
 |----------|-----------|
 | [CLI acceptance evidence](UAT/README.md) | Dated acceptance reports, scenarios, findings and execution ledgers. |
 | [managed-inference-business-model-2026-06-03.md](managed-inference-business-model-2026-06-03.md) | Decision analysis: BYOK vs managed inference (Relavium's own keys, metered by license). ToS/legality, competitive pricing, unit economics, gateway architecture, compliance. Led to the dual-mode decision ([ADR-0012](../decisions/0012-managed-inference-dual-mode.md)). |
+| [Multimodal I/O design](multimodal-io-design-2026-06-07.md) | Input and output media, storage and provider normalization decisions. |
 | [models-dev-dynamic-catalog-enrichment-2026-07-11.md](models-dev-dynamic-catalog-enrichment-2026-07-11.md) | Design analysis: enriching the model catalog with per-model **price** + **effort/capability** data from the open `models.dev` database. Five alternatives (runtime-dynamic, vendored snapshot, hybrid, status quo, live-only) with pros/cons against local-first, cost-cap safety, and the frozen seam. Informs a future ADR extending [ADR-0064](../decisions/0064-live-model-catalog.md). |
 | [cli-ux-benchmark-2026-11-08.md](cli-ux-benchmark-2026-11-08.md) | Retained terminal UX requirements and the dated Relavium Home reach inventory; informs ADR-0122 and MVP-2. |
 | [macos-file-write-compatibility-2026-11-15.md](macos-file-write-compatibility-2026-11-15.md) | Local metadata compatibility and the in-place versus atomic-publication tradeoff informing ADR-0127. |

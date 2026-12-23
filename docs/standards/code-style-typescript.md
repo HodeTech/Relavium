@@ -13,8 +13,8 @@ principle: code we own is code we hold to a high bar.
 ## Strictness
 
 - TypeScript runs in **strict mode** (`strict: true`, plus `noUncheckedIndexedAccess`,
-  `exactOptionalPropertyTypes`, `noImplicitOverride`). The shared `tsconfig` base
-  (`packages/shared`) sets this; packages extend it and do not loosen it.
+  `exactOptionalPropertyTypes`, `noImplicitOverride`). The [root configuration](../../tsconfig.base.json)
+  sets these flags. Packages extend it and keep those checks enabled.
 - The build is **typecheck-clean**: zero `tsc` errors, zero suppressed errors. A
   `@ts-expect-error` is allowed only with a one-line justification comment and is itself
   reviewed; `@ts-ignore` is forbidden.

@@ -8,12 +8,15 @@
 Copy this file to docs/decisions/NNNN-your-slug.md (next free zero-padded number) and
 fill it in. Choose the starting Status by whether the decision is actually settled:
 
-  - If the decision is ALREADY SETTLED when you write the ADR (the common case in this
-    corpus — every committed ADR is Accepted), author it directly as Accepted. Do not
+  - If the decision is ALREADY SETTLED when you write the ADR, author it as Accepted. Do not
     perform a ceremonial Proposed -> Accepted round-trip for a decision that is already
     made.
   - If the decision is GENUINELY OPEN and you are recording it to drive discussion, start
     as Proposed and flip to Accepted in a later commit once it is settled.
+
+Keep the original Date in the index. If acceptance is later, record it separately.
+For amendments add an Amends line with links, annotate each predecessor with a dated
+note and update the index.
 
 Never delete or rewrite a superseded ADR — mark it
 "Superseded by [ADR-XXXX](XXXX-...md)" and link forward; the historical reasoning is

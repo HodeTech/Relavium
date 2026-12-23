@@ -1,6 +1,6 @@
 # Documentation Style
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-23
 
 This is the binding style guide for everything under `docs/`. It is the Relavium
 equivalent of a CONTRIBUTING guide for documentation. Every file in the tree —
@@ -54,7 +54,9 @@ The H1 is the document's canonical title and should match the intent of the file
 - Local review records use a full ISO timestamp slug (see
   [local review records](#12-local-review-records)):
   `YYYY-MM-DDTHH-MM-SS-<slug>-review.md`.
-- Every subfolder has a `README.md` that indexes its contents.
+- Each persistent collection has a `README.md` that indexes its contents.
+  Index dated evidence packs, generated output and frozen archives from their
+  nearest collection. Keep those snapshots intact.
 
 ## 4. Folder taxonomy
 
@@ -68,6 +70,7 @@ axis** (shared-core, desktop, cli, vscode, portal).
 | `README.md`, `glossary.md`, and the flat product docs (`vision.md`, `product-constraints.md`, `uvp.md`, `tech-stack.md`, `project-structure.md`, `deployment-models.md`, `roadmap/README.md`) | What is Relavium and why? |
 | [architecture/](../architecture/README.md) | How is it built? Topology, flow, the security and execution models. |
 | [reference/](../reference/README.md) | Exact specs: YAML schemas, SSE events, IPC contract, DB DDL, node types, tools, routes. The one canonical home for every artifact. |
+| [usermanuals/](../usermanuals/README.md) | How do I use the product? English and Turkish user guides. |
 | [tutorials/](../tutorials/README.md) | Learning-oriented walkthroughs ("build your first workflow"). |
 | [runbooks/](../runbooks/README.md) | Task-oriented how-tos ("set up local dev", "add a provider key"). |
 | [decisions/](../decisions/README.md) | Why a choice was made. Numbered ADRs in MADR format. |
@@ -143,10 +146,10 @@ template in [adr-template.md](adr-template.md). Required structure:
 ### Negative
 ```
 
-This is the condensed MADR form the whole `decisions/` corpus uses: the
-alternatives that were weighed are written *inside* `## Decision` (with a short
-"considered: A vs B vs C — chose X because…" paragraph), and pinned versions are
-linked to [tech-stack.md](../tech-stack.md) rather than restated. A fuller MADR
+Use this condensed MADR form for new decisions. Preserve historic records,
+including those with a single consequences list. In `## Decision`,
+explain which alternatives were considered and why one was chosen.
+Link pinned versions to [tech-stack.md](../tech-stack.md). A fuller MADR
 variant (separate `## Decision drivers` / `## Considered options` /
 `## Decision outcome` / `## References` sections) is acceptable for an unusually
 contested decision, but keep one ADR's shape consistent and prefer the condensed
@@ -200,7 +203,8 @@ blockquote:
 
 - All dates are **ISO 8601** (`YYYY-MM-DD`). The seed date for this tree is
   `2026-06-03`.
-- All documentation is in **English**.
+- Write documentation in **English**. The [user manuals](../usermanuals/README.md)
+  have English and Turkish editions.
 
 ## 11. Where new artifacts go
 
@@ -210,6 +214,7 @@ blockquote:
 | The reasoning behind a non-trivial choice | a new numbered ADR in `decisions/` |
 | A "how is this built" explanation | `architecture/` |
 | A "how do I set up / operate X" procedure | `runbooks/` |
+| An end-user manual or its translation | `usermanuals/en/` or `usermanuals/tr/` |
 | A "learn by doing X end-to-end" walkthrough | `tutorials/<surface>/` |
 | Dated research or a competitor comparison | `analysis/` |
 | A managed-mode legal/regulatory posture (provider ToS, data protection, tax & billing, SOC 2) | `compliance/` *(Phase 2)* |
@@ -236,6 +241,12 @@ Types are `Business`, `Code`, `Security`, `Performance` or `Code + Security`; re
 use an actual handle or stable agent identity. Record model/effort where available,
 the exact base/head or reviewed working-tree snapshot, scope limits, command results,
 and causal mutation/restoration evidence. A local README index is optional.
+
+Keep the original proof for accepted, pending and disputed rounds. For new
+evidence, prefer one baseline snapshot plus per-round diffs. Skip dependency
+trees and generated output when capturing source snapshots. Before removing
+anything establish its provenance and record the retention decision. Follow
+[Maintain review evidence](../runbooks/maintain-review-evidence.md).
 
 Commit permanent regression tests and a concise acceptance/disposition entry in the owning
 roadmap register: what was reviewed, confirmed findings and resolutions, reviewed revision,

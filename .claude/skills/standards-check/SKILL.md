@@ -31,9 +31,10 @@ Run each check against the changed files. Treat any hit as a fail to resolve or 
    ```
 2. **No vendor SDK type across the `@relavium/llm` seam.** Provider SDKs import **only** under `packages/llm/src/adapters/*`. Any such import elsewhere is a fail.
    ```bash
-   git -C "$R" grep -nE "from '(@anthropic-ai/sdk|openai|@google/genai)'" -- 'packages/**' 'apps/**' \
-     | grep -v 'packages/llm/src/adapters/'
+   git -C "$R" grep -nE "(from[[:space:]]+|(import|require)[[:space:]]*[(]?[[:space:]]*)['\"](@anthropic-ai/sdk|openai|@google/genai)(/|['\"])" -- \
+     'packages/*.ts' 'packages/*.tsx' 'apps/*.ts' 'apps/*.tsx' ':(exclude)packages/llm/src/adapters/**'
    ```
+   This is a single-line check for tracked imports, re-exports and literal module loads. Inspect each hit in context. Review untracked changes and run the workspace lint rules for multiline or indirect imports.
 3. **Engine has zero platform-specific imports.** `@relavium/core` must run in Node, the Tauri WebView, the extension host, and (later) Bun — so no `node:*`, `fs`, `tauri`, `vscode`, `electron`.
    ```bash
    git -C "$R" grep -nE "from '(node:|fs|path|os|child_process|@tauri-apps|vscode|electron)'" -- 'packages/core/**'
@@ -54,7 +55,7 @@ Run each check against the changed files. Treat any hit as a fail to resolve or 
    Any spec body in a non-`reference/` doc is a fail — replace with a relative link.
 7. **Conventional Commits, one documented scope.** Last commit must be `type(scope): summary` with a [documented scope](../../../docs/standards/commit-style.md#scope) and the canonical Co-Authored-By trailer (truthful Claude/Anthropic or Codex/OpenAI identity, optionally model-versioned — see [commit-style.md](../../../docs/standards/commit-style.md)).
    ```bash
-   git -C "$R" log -1 --pretty=%s | grep -nE '^(feat|fix|refactor|perf|test|docs|chore|build|ci)\((llm|core|shared|authoring|db|mcp|ui|cli|desktop|vscode|repo|tools|website|docs|architecture|decisions|delegation|roadmap|runbooks|manuals|site)\)!?: '
+   git -C "$R" log -1 --pretty=%s | grep -nE '^(feat|fix|refactor|perf|test|docs|chore|build|ci)\((llm|core|shared|authoring|db|mcp|ui|cli|desktop|vscode|repo|tools|website|docs|architecture|decisions|reference|delegation|roadmap|runbooks|manuals|site)\)!?: '
    git -C "$R" log -1 --pretty=%B | grep -nE 'Co-Authored-By: (Claude.*<noreply@anthropic.com>|Codex.*<noreply@openai.com>)'
    ```
 8. **Docs hygiene.** New/changed docs: one H1, no YAML front-matter, relative links only, ISO dates, Phase-2 content explicitly marked. Spot-check the changed `.md` files.

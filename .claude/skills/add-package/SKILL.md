@@ -1,17 +1,17 @@
 ---
 name: add-package
 description: >
-  Scaffold a new workspace package under packages/ or an app under apps/ in the Relavium Turborepo: package.json (@relavium/<x>, workspace:* deps), a tsconfig extending the base, shared ESLint, Vitest config, a curated src/index.ts, a test skeleton, and turbo wiring — with the import boundaries and no-circular-deps rule enforced. USE FOR: adding a new shared package or a new app surface to the monorepo. DO NOT USE FOR: adding a provider adapter inside the existing packages/llm (use ../add-llm-adapter/SKILL.md), recording the decision to add a package or dependency (use ../write-adr/SKILL.md), or authoring a spec (that has one canonical home in docs/reference/).
+  Scaffold a new workspace package under packages/ or an app under apps/ in the Relavium Turborepo: package.json (@relavium/<x>, workspace:* deps), a tsconfig extending the base, shared ESLint and Vitest checks, a curated src/index.ts, a test skeleton, and turbo wiring — with the import boundaries and no-circular-deps rule enforced. USE FOR: adding a new shared package or a new app surface to the monorepo. DO NOT USE FOR: adding a provider adapter inside the existing packages/llm (use ../add-llm-adapter/SKILL.md), recording the decision to add a package or dependency (use ../write-adr/SKILL.md), or authoring a spec (that has one canonical home in docs/reference/).
 ---
 # Add a workspace package or app
 
 ## Purpose
-Create a new `packages/<x>` or `apps/<x>` workspace that is born consistent with the rest of the monorepo: the right `@relavium/<x>` name, `workspace:*` internal deps, a `tsconfig` that extends the strict base, the shared root ESLint/Prettier, a Vitest config, a curated `src/index.ts`, and a `*.test.ts` skeleton, wired into Turborepo so `pnpm turbo run lint typecheck test build` picks it up automatically. The skill exists so a new workspace never drifts from the strict-TS, no-`any`, no-circular-deps, no-vendor-leak posture the rest of the repo holds. It assumes you have read `CLAUDE.md`, `docs/project-structure.md`, and `docs/standards/code-style-typescript.md`.
+Create a new `packages/<x>` or `apps/<x>` workspace that is born consistent with the rest of the monorepo: the right `@relavium/<x>` name, `workspace:*` internal deps, a `tsconfig` that extends the strict base, the shared root ESLint/Prettier, the root Vitest checks, a curated `src/index.ts`, and a `*.test.ts` skeleton, wired into Turborepo so `pnpm turbo run lint typecheck test build` picks it up automatically. The skill exists so a new workspace never drifts from the strict-TS, no-`any`, no-circular-deps, no-vendor-leak posture the rest of the repo holds. It assumes you have read `CLAUDE.md`, `docs/project-structure.md`, and `docs/standards/code-style-typescript.md`.
 
 ## When to use
 - You need a new shared package under `packages/` (e.g. a focused utility the engine and a surface both consume).
 - You are standing up a new app surface under `apps/` that consumes the engine.
-- You are scaffolding a Phase-2 app (`apps/api`, `apps/portal`) ahead of its phase — mark it clearly as Phase 2 and do not wire Phase-2 deps into the Phase-1 build.
+- For any Phase-2 surface, confirm the [ownership decision](../../../docs/roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review) first. Neither API nor Portal is assigned to this workspace.
 
 ## When not to use
 - You are adding a provider adapter — that lives inside the existing `packages/llm` behind the seam; use ../add-llm-adapter/SKILL.md.
@@ -22,14 +22,14 @@ Create a new `packages/<x>` or `apps/<x>` workspace that is born consistent with
 | Input | Description |
 |-------|-------------|
 | Kind | `package` (shared, under `packages/`) or `app` (surface, under `apps/`). |
-| Slug | kebab-case dir name (`run-history`); the package name is `@relavium/<slug>` for packages. Apps use a plain name (`relavium` for the CLI, `relavium.relavium` for the extension) — match `docs/project-structure.md`. |
+| Slug | Use a kebab-case directory name (`run-history`) and `@relavium/<slug>` for packages. Use the surface's approved manifest name for apps. |
 | Internal deps | Which `@relavium/*` workspaces it depends on. Must not create a cycle (see Workflow step 2). |
 | Platform target | Does it run only in Node, only in a browser/WebView, or everywhere? Engine-adjacent code must stay platform-free. |
 | Phase | Phase 1 (shipped) or Phase 2 (cloud) — Phase-2 packages are marked and excluded from the Phase-1 build/release. |
 
 ## Workflow
 1. **Confirm an ADR isn't owed first.** A genuinely new package, a new seam, or any new *runtime* dependency requires an ADR (architectural-principles §9). If one is owed, stop and run ../write-adr/SKILL.md, then return here. Dev-only tooling shared from the root does not need an ADR.
-2. **Fix the dependency direction before writing a line.** The allowed edges are `shared → llm → core → apps`, plus `shared → core`, `db → {desktop,cli,api}`, `ui → {desktop,vscode,portal}` (see the graph in `docs/project-structure.md`). Two hard rules:
+2. **Fix the dependency direction before writing a line.** Trace each planned edge in the [workspace dependency graph](../../../docs/project-structure.md#packages) and confirm it in the manifests. Two hard rules:
    - **No cycles.** A new package may only depend on packages *upstream* of it. If you find yourself wanting an upstream package to import your new one, the boundary is wrong.
    - **The engine (`packages/core`) has ZERO platform-specific imports.** If your package will be imported by `packages/core`, it must be pure TypeScript — no `node:*`, no `fs`, no Tauri, no DOM, no provider SDK. Platform code belongs in an app or in a leaf package the engine does *not* import.
 3. **Create the directory and the source/test skeleton.**
@@ -43,51 +43,72 @@ Create a new `packages/<x>` or `apps/<x>` workspace that is born consistent with
    packages/run-history/
    ├── package.json
    ├── tsconfig.json
-   ├── eslint.config.js        # re-exports the root flat config
-   ├── vitest.config.ts
+   ├── tsconfig.build.json
    └── src/
        ├── index.ts            # curated public surface — NOT export *
        ├── run-history.ts      # implementation (kebab-case files)
        └── run-history.test.ts # colocated test skeleton
    ```
-   (For an app, swap `apps/<slug>/` and the app's own entry, e.g. `src/extension.ts` for the VS Code extension or a `commander` entry for the CLI — see `docs/project-structure.md` for each surface's entry file.)
-4. **Write `package.json`.** Name it `@relavium/<slug>`, `"private": true`, ESM (`"type": "module"`), and declare internal deps with the `workspace:*` protocol. Scripts delegate to the shared tooling so Turborepo can fan out:
-   ```jsonc
+   For an app use `apps/<slug>/`, its own entry file, build target and packaging contract.
+4. **Write `package.json`.** For a compiled shared package use ESM output and declare only the dependencies the package actually uses. Keep internal packages on `workspace:*` and workspace tooling on `catalog:`.
+   ```json
    {
      "name": "@relavium/run-history",
      "version": "0.0.0",
      "private": true,
      "type": "module",
-     "main": "./src/index.ts",
-     "types": "./src/index.ts",
-     "exports": { ".": "./src/index.ts" },
+     "exports": {
+       ".": {
+         "types": "./dist/index.d.ts",
+         "import": "./dist/index.js",
+         "default": "./dist/index.js"
+       }
+     },
      "scripts": {
-       "lint": "eslint .",
-       "typecheck": "tsc --noEmit",
+       "lint": "eslint src",
+       "typecheck": "tsc -p tsconfig.json --noEmit",
        "test": "vitest run",
-       "build": "tsc -p tsconfig.json"
+       "build": "tsc -p tsconfig.build.json"
      },
      "dependencies": {
-       "@relavium/shared": "workspace:*"   // only upstream packages; never a cycle
+       "@relavium/shared": "workspace:*"
      },
-     "devDependencies": {}                  // dev tooling is hoisted from the root
+     "devDependencies": {
+       "eslint": "catalog:",
+       "typescript": "catalog:",
+       "vitest": "catalog:"
+     }
    }
    ```
-   Never use `npm`/`yarn` or a `^`/`~` range for an internal package — always `workspace:*`.
-5. **Write `tsconfig.json` extending the strict base.** Do not loosen `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, or `noImplicitOverride` (code-style §Strictness). Set the `lib` to match the platform target — engine-adjacent packages do **not** add the `dom` lib.
-   ```jsonc
+5. **Extend the strict root configuration.** In `tsconfig.json` include source and tests. Keep platform-free packages free of DOM and Node globals.
+   ```json
    {
-     "extends": "@relavium/tsconfig/base.json",
-     "compilerOptions": { "outDir": "dist", "rootDir": "src" },
-     "include": ["src"]
+     "extends": "../../tsconfig.base.json",
+     "compilerOptions": { "noEmit": true, "types": [] },
+     "include": ["src/**/*.ts"]
    }
    ```
-6. **Wire ESLint and Vitest.** `eslint.config.js` re-exports the root flat config so the boundary and `no-explicit-any` rules apply unchanged. If this package will be imported by `packages/core`, add it to the import-boundary zone that forbids platform/vendor imports (the same mechanism that fences the LLM seam — code-style §Module boundaries). `vitest.config.ts` extends the root preset.
+   In `tsconfig.build.json` emit only the production sources. Use explicit `.js` extensions on relative imports under NodeNext.
+   ```json
+   {
+     "extends": "./tsconfig.json",
+     "compilerOptions": {
+       "noEmit": false,
+       "rootDir": "src",
+       "outDir": "dist",
+       "incremental": true,
+       "declarationMap": false,
+       "sourceMap": false
+     },
+     "exclude": ["src/**/*.test.ts", "src/**/*.spec.ts"]
+   }
+   ```
+6. **Verify shared tooling.** The workspace owns `eslint.config.mjs` and `vitest.config.ts`. Follow [shared](../../../packages/shared/package.json) for package scripts and check that the root run collects your tests. For an engine dependency, include production files in the platform import restrictions and add a [source-only purity check](../../../packages/shared/tsconfig.purity.json) to `typecheck`. Test imports can bring ambient Node types into the full program even with `types: []`.
 7. **Curate `src/index.ts`.** Export the public surface explicitly — named exports only, **never `export *`** of internals (code-style §Code shape). The index is the package's contract; everything not exported here is private.
 8. **Add the test skeleton.** A colocated `*.test.ts` with at least one real assertion (not a placeholder), so the package is in the coverage baseline from commit one. Engine-adjacent packages target the high `core`/`llm` bar (testing.md §Coverage); surfaces get smoke + critical-journey coverage.
 9. **Register it with the workspace and Turborepo.**
    - Confirm the glob in `pnpm-workspace.yaml` already covers `packages/*` / `apps/*` (it does — no edit needed unless you used a non-standard path).
-   - If the package needs a non-default task pipeline (e.g. `build` depends on an upstream `build`), add/extend its entry in `turbo.json`; otherwise it inherits the root pipeline.
+   - The root `build` already depends on `^build`. Check the task graph before adding package-specific settings.
    ```bash
    pnpm install   # links the new workspace and resolves workspace:* deps
    ```
@@ -95,11 +116,11 @@ Create a new `packages/<x>` or `apps/<x>` workspace that is born consistent with
     ```bash
     pnpm turbo run lint typecheck test build
     ```
-    Turborepo runs in topological order; a cycle or a stray platform/vendor import fails here, which is the point.
-11. **Commit** with ../commit-and-pr/SKILL.md, scoped to the package: `chore(run-history): scaffold @relavium/run-history package` (reference the ADR if step 1 produced one).
+    Confirm the package appears in the task graph and inspect its emitted declarations and JavaScript. Check the matching package tests and root lint coverage.
+11. **Commit** with ../commit-and-pr/SKILL.md and a [documented scope](../../../docs/standards/commit-style.md). For example, `chore(repo): scaffold @relavium/run-history package`. Reference the ADR or task.
 
 ## Outputs
-- A new `packages/<slug>/` or `apps/<slug>/` workspace with `package.json`, `tsconfig.json`, `eslint.config.js`, `vitest.config.ts`, a curated `src/index.ts`, and a colocated `*.test.ts`.
+- A workspace with its manifest, typecheck and build configurations, a curated entry point and a colocated `*.test.ts`, using shared lint and test tooling.
 - The workspace linked by `pnpm install` and picked up by `pnpm turbo run …` in correct dependency order.
 
 ## Done criteria

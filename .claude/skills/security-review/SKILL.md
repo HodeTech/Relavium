@@ -92,14 +92,16 @@ encryption (SQLCipher) path, or a new third-party dependency. When in doubt, run
 
 5. **The `run_command` policy boundary.** Follow the binding
    [tool-policy standard](../../../docs/standards/security-review.md#sandbox-and-tool-policy-run_command-node-tools-secret-inputs).
-   Only allowlisted commands execute under the current contract. File-tool root
-   grants do not provide OS filesystem isolation for subprocess arguments; an
-   allowed command can access ambient files or network resources using its own
-   process authority. Review its actual arguments, environment and implemented
-   resource/time controls; do not infer a subprocess sandbox from an fs scope.
-   It never receives a host-resolved provider key or declared workflow secret.
-   Its output is untrusted. This corrects the earlier skill's unsupported isolation
-   claim without changing the canonical policy or activating MVP-4 approvals.
+   In workflows a miss is refused and an empty allowlist disables the tool.
+   In interactive chat check the allowlist first, then the current mode and applicable
+   [command approval rules](../../../docs/reference/cli/command-permissions.md#the-command-card).
+   A person can approve an eligible unlisted command on its card, including once.
+   A repository listing alone gives no Auto authority. Verify hard stops, the exact
+   scope of any remembered approval and required confinement before dispatch.
+   File-tool root grants do not provide subprocess isolation. Review arguments,
+   environment, filesystem and network access and the host's actual resource limits.
+   Commands must receive no provider key or declared workflow secret. Treat output
+   as untrusted.
 
 6. **Prompt-injection posture.** Model output and tool results are untrusted *data*, never
    trusted instructions. Confirm: requested tool calls are validated against the declared

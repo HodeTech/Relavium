@@ -55,7 +55,7 @@ typecheck catch format and types; this review catches the rest. It applies the b
      canvas updates, no blocking IO on the run path.
 
 4. **Run the non-negotiable grep checks** (these are blockers, not nits):
-   - Seam: `grep -rn "@anthropic-ai/sdk\|from 'openai'\|@google/genai" packages apps | grep -v 'packages/llm/src/adapters/'` — any remaining hit is a leaked vendor type ([ADR-0011](../../../docs/decisions/0011-internal-llm-abstraction.md)); same scope as the standards-check skill.
+   - Seam: run step 2 of the [standards check](../standards-check/SKILL.md#workflow). Inspect each hit and check the diff for vendor types crossing the adapter boundary ([ADR-0011](../../../docs/decisions/0011-internal-llm-abstraction.md)).
    - Engine purity: `grep -rn "node:\|from 'fs'\|@tauri-apps\|window\.\|document\." packages/core/src` — a platform import in the engine breaks portability.
    - `any` / unsafe escape hatches: `grep -rn ": any\|as any\|@ts-ignore" $changed_files`.
    - New dependency: inspect the `package.json` diff — a new runtime dependency needs an ADR.

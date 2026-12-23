@@ -1,10 +1,13 @@
 # Add a Provider Key
 
-> Last updated: 2026-12-12
+> Last updated: 2026-12-23
 
 For the CLI, follow [Connect a provider](add-a-provider.md). Its native
 key prompt saves the credential. A model test is a separate action that
-can incur charges. The screens below describe the desktop design.
+can incur charges. See [CLI and CI](#cli-and-ci) for automation.
+
+> **Desktop design only.** The desktop app is unavailable in this build.
+> The following screens and actions are proposals.
 
 This runbook covers adding, verifying, and rotating an LLM provider API key (Anthropic,
 OpenAI, Gemini, DeepSeek) so Relavium can run agents on your machine. In the local-first
@@ -30,7 +33,7 @@ non-secret status (present / verified / model list), never the key material. See
 [keychain-and-secrets.md](../reference/desktop/keychain-and-secrets.md) for the IPC
 contract.
 
-## Add a key (desktop app)
+## Add a key (planned desktop app)
 
 1. Open the desktop app. On first launch the canvas is dimmed and the single CTA is
    **Connect your first API key** — no account prompt.
@@ -44,14 +47,14 @@ contract.
 You can now bind agents to that provider's models and run workflows offline-of-account
 (direct to the provider).
 
-## Verify a key later
+## Verify a key later (planned desktop app)
 
 Re-open the provider settings screen. A present key shows its verified status and the
 fetched model list. If a key has been revoked upstream, verification fails and you are
 prompted to rotate it. (For the desktop screens involved, see
 [routes-and-screens.md](../reference/desktop/routes-and-screens.md).)
 
-## Rotate or remove a key
+## Rotate or remove a key (planned desktop app)
 
 1. Open provider settings for the provider whose key you want to change.
 2. Choose **Rotate** to replace the key (paste the new value → **Verify & Save**), or
@@ -75,7 +78,7 @@ Local custody records the credential source before runtime connection qualificat
 
 ## Safety checklist
 
-- [ ] Key entered only through the app's verify flow, never pasted into a workflow or
+- [ ] Local key entered through the provider prompt, never pasted into a workflow or
       agent YAML file.
 - [ ] No key value appears in `~/.relavium/` config, the project `.relavium/` directory,
       or git history.
