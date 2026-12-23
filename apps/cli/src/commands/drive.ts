@@ -834,7 +834,7 @@ export function outcomeToExitCode(
   if (durability === 'uncertain') {
     // A host unable to publish even a local terminal marks the abnormal unwind.
     // Nothing establishes a takeover or a pending outbox retry in that case.
-    if (!isTerminalOutcome(outcome) && terminalErrorCode === 'internal')
+    if (missingTerminalResult(outcome, durability, terminalErrorCode))
       return EXIT_CODES.workflowFailed;
     // Otherwise a nonterminal uncertain run is fenced (ADR-0079 §5 vs ADR-0078 §5).
     // The two share the disposition and need opposite advice. A fenced loser deliberately writes nothing to
@@ -864,6 +864,39 @@ export function outcomeToExitCode(
   }
 }
 
+export function missingTerminalResult(
+  outcome: RunOutcome | undefined,
+  durability: RunDurability,
+  terminalErrorCode?: ErrorCode,
+): boolean {
+  return (
+    durability === 'uncertain' && !isTerminalOutcome(outcome) && terminalErrorCode === 'internal'
+  );
+}
+
+function departureDiagnostic(exitCode: ExitCode, missing: boolean, needsEffect: boolean) {
+  const advice = 'Do not retry; inspect the target and resolve the effect record.';
+  if (exitCode === EXIT_CODES.moneyDurabilityUncertain)
+    return {
+      code: 'money_durability_uncertain',
+      message:
+        'Required money receipts could not be confirmed. Do not repeat paid work; check provider billing and the run log.' +
+        (needsEffect ? ' ' + advice : ''),
+    };
+  if (exitCode === EXIT_CODES.effectNeedsAttention)
+    return {
+      code: 'effect_needs_attention',
+      message: 'An external effect needs attention. ' + advice,
+    };
+  if (missing)
+    return {
+      code: 'terminal_uncertain',
+      message:
+        'The run ended without a confirmed result. Check the run log and any external changes before retrying.',
+    };
+  return undefined;
+}
+
 /** Final local health is stderr-only and independent of the ordered RunEvent stdout rail. */
 export function reportDepartureHealth(
   io: CliIo,
@@ -882,31 +915,16 @@ export function reportDepartureHealth(
     incident('receipt_uncertain', { stage: 'settlement' });
   if (effectNeedsAttention)
     incident('effect_uncertain', { stage: 'settlement', delivery: 'unknown' });
-  const missingTerminal =
-    durability === 'uncertain' && !isTerminalOutcome(outcome) && terminalErrorCode === 'internal';
+  const missingTerminal = missingTerminalResult(outcome, durability, terminalErrorCode);
   if (durability === 'uncertain')
     incident(isTerminalOutcome(outcome) || missingTerminal ? 'terminal_uncertain' : 'run_fenced', {
       stage: 'settlement',
     });
-  const code =
-    exitCode === EXIT_CODES.moneyDurabilityUncertain
-      ? 'money_durability_uncertain'
-      : exitCode === EXIT_CODES.effectNeedsAttention
-        ? 'effect_needs_attention'
-        : missingTerminal
-          ? 'terminal_uncertain'
-          : undefined;
-  if (code === undefined) return;
+  const diagnostic = departureDiagnostic(exitCode, missingTerminal, effectNeedsAttention);
+  if (!diagnostic) return;
+  const { code, message } = diagnostic;
   const terminalDurability =
     isTerminalOutcome(outcome) && durability !== 'pending' ? durability : 'none';
-  const effectAdvice = 'Do not retry; inspect the target and resolve the effect record.';
-  const message =
-    code === 'money_durability_uncertain'
-      ? 'Required money receipts could not be confirmed. Do not repeat paid work; check provider billing and the run log.' +
-        (effectNeedsAttention ? ` ${effectAdvice}` : '')
-      : code === 'terminal_uncertain'
-        ? 'The run ended without a confirmed result. Check the run log and any external changes before retrying.'
-        : `An external effect needs attention. ${effectAdvice}`;
   io.writeErr(
     json
       ? stringifyJsonLine({

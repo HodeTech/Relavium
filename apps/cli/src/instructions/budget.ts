@@ -22,7 +22,9 @@ export interface BudgetedInstruction {
 
 export interface InstructionBudget {
   readonly parts: readonly BudgetedInstruction[];
+  /** All files absent from the request, including those waiting on a parent. */
   readonly omitted: readonly InstructionSource[];
+  readonly parentSkipped: readonly InstructionSource[];
   readonly footer: string | undefined;
   readonly tokens: number;
 }
@@ -132,6 +134,7 @@ export function budgetInstructions(
   return {
     parts: orderIncludes(parts),
     omitted: [...omitted, ...orphaned],
+    parentSkipped: orphaned,
     footer: notices.length ? notices.join('\n') : undefined,
     tokens: config.maxTokens - remaining,
   };

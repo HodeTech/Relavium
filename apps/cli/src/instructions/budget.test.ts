@@ -42,6 +42,7 @@ describe('instruction budget and stable request framing', () => {
     expect(selected.parts.map((part) => part.source)).toEqual([parent]);
     expect(selected.tokens).toBe(240);
     expect(selected.omitted).toEqual([orphan]);
+    expect(selected.parentSkipped).toEqual([orphan]);
     expect(selected.footer).toContain('parent');
     expect(selected.footer).not.toContain('budget');
   });
@@ -57,6 +58,7 @@ describe('instruction budget and stable request framing', () => {
     });
     expect(selected.parts.map((part) => part.source)).toEqual([parent]);
     expect(selected.omitted).toHaveLength(3);
+    expect(new Set(selected.parentSkipped)).toEqual(new Set([nested, other]));
     expect(selected.footer).toContain('budget was reached: child.md]');
     expect(selected.footer).toContain('parent');
     const all = budgetInstructions([nested, child, parent], CONFIG);

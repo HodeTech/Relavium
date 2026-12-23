@@ -38,6 +38,15 @@ async function opened(fakes = fakeWorkflows(), at?: WorkflowsAt) {
 }
 
 describe('the catalogue', () => {
+  it('retains the unpin action and the last run age when a workflow leaves the catalog', async () => {
+    const fakes = fakeWorkflows([], { pinned: ['gone'] });
+    fakes.runs.set('gone', [{ runId: 'r1', status: 'failed', at: ago(2 * HOUR) }]);
+    const { rig } = await opened(fakes);
+    const content = rig.content();
+    expect(
+      content.kind === 'list' && content.rows.find((row) => row.label.trim() === 'gone')?.effect,
+    ).toContain('Open it to unpin it. Last run: failed 2h ago');
+  });
   it.each(['invalid', 'stale', 'other'] as const)(
     'still offers sample review alongside %s rows',
     async (kind) => {

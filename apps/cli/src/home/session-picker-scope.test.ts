@@ -4,7 +4,12 @@
  * front at {@link PICKER_PLACE_COLUMNS} columns and not before; and a choice that arrives after the flow was stopped or while the host is closing
  * is not returned.
  */
-import type { SessionPage, SessionPageOptions, SessionPageRow } from '@relavium/db';
+import {
+  SessionNameSearchLimitError,
+  type SessionPage,
+  type SessionPageOptions,
+  type SessionPageRow,
+} from '@relavium/db';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { NativePickerResult } from '../render/tui/native-picker.js';
@@ -162,5 +167,15 @@ describe('a choice returned from the picker stage (T04, T09)', () => {
       flow: stage(() => Promise.resolve('s1'), new AbortController().signal),
     });
     expect(choice).toBe('s1');
+  });
+});
+
+it('keeps the picker usable when a name search has too many matches', async () => {
+  const load = sourceOf(() => {
+    throw new SessionNameSearchLimitError();
+  });
+  expect(await load('search', false, new AbortController().signal)).toEqual({
+    notice: 'Too many matching chat names. Try a more specific search.',
+    options: [],
   });
 });

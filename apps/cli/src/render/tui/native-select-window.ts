@@ -12,8 +12,8 @@ import { displayWidth, wrapWords } from './viewport.js';
  * could not pick. The window is the one every list of the Home uses: `windowBody` ({@link ./sheet-frame.ts}), the cursor kept on a real row,
  * and a `▲`/`▼` marker standing on the first or last drawn line for the rows it hides (the row under it included).
  *
- * Framework-free and pure. The view draws what {@link selectLayout} says, the channel pages by {@link selectPageRows}, and the Home's
- * layout never reads either: a windowed card fills the terminal, which is exactly what its own overestimate already reserves.
+ * Framework-free and pure. The view draws what {@link selectLayout} says, the channel pages by {@link selectPageRows}, and Home
+ * reserves the same window and the visible legend before drawing chat.
  */
 
 /** The row the cursor is on (the glyph table's selection marker and its space, in the form in force), and the gutter every other row of the list keeps under it. */

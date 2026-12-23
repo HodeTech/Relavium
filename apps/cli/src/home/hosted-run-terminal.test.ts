@@ -182,8 +182,10 @@ describe('the card agrees with the shell and is data only', () => {
   ).flatMap((outcome) =>
     (['durable', 'uncertain'] as const).flatMap((durability) =>
       (['start', 'resume'] as const).flatMap((kind) =>
-        [DETACHED, { ...DETACHED, moneyDurability: 'uncertain' } as const].map(
-          (departure): HostedRunTerminalInput => leg({ leg: kind, outcome, durability, departure }),
+        [DETACHED, { ...DETACHED, moneyDurability: 'uncertain' } as const].flatMap((departure) =>
+          ([undefined, 'internal'] as const).map((terminalError) =>
+            leg({ leg: kind, outcome, durability, departure, terminalError }),
+          ),
         ),
       ),
     ),
@@ -202,7 +204,10 @@ describe('the card agrees with the shell and is data only', () => {
       const safety = exit === 8 || exit === 7 || exit === 5 || exit === 6 ? exit : undefined;
       expect(card.safety, JSON.stringify(input)).toBe(safety);
       expect(card.disposition === 'uncertain' || card.disposition === 'taken_over').toBe(
-        safety !== undefined,
+        safety !== undefined ||
+          (input.terminalError === 'internal' &&
+            input.durability === 'uncertain' &&
+            (input.outcome === undefined || input.outcome === 'paused')),
       );
     }
   });

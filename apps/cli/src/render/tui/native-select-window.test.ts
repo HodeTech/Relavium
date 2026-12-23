@@ -42,7 +42,9 @@ const markersOf = (lines: readonly SelectLine[]): string[] =>
 it('reserves wrapped details and explicit line breaks before paging the options', () => {
   const snapshot = card(20, { note: 'first\nsecond', details: ['x'.repeat(77)] });
   const layout = selectLayout(snapshot, SIZE_80x24);
-  expect(layout?.lines.length).toBeLessThanOrEqual(17);
+  expect(layout?.page).toBe(15);
+  expect(optionsOf(layout?.lines ?? [])).toEqual(Array.from({ length: 16 }, (_, i) => i));
+  expect(markersOf(layout?.lines ?? [])).toEqual(['▼ 4 more']);
 });
 
 describe('selectLayout: a select card the terminal cannot hold whole', () => {

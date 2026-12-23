@@ -82,6 +82,7 @@ export interface ContextRow {
   readonly changed: boolean;
   readonly cut: boolean;
   readonly omitted: boolean;
+  readonly parentSkipped?: true;
   readonly mayApprove: boolean;
   readonly withdrawalIds?: readonly string[];
   readonly mayWithdraw: boolean;
@@ -314,6 +315,7 @@ export function createContextPort(
         option.mode === 'interactive'
           ? loader.readConsent()
           : (snapshot?.ledger ?? { kind: 'unavailable' });
+      const parentSkipped = new Set(snapshot?.budget?.parentSkipped);
       const included = new Map(snapshot?.budget?.parts.map((part) => [part.source, part]) ?? []);
       const nested = session.activeSources().flatMap((entry) => {
         if (entry.kind !== 'nested_instruction') return [];
@@ -353,6 +355,7 @@ export function createContextPort(
           changed,
           cut: part?.cut === true || shed,
           omitted: entry.status === 'loaded' && part === undefined,
+          ...(parentSkipped.has(source) ? { parentSkipped: true as const } : {}),
           mayApprove:
             option.mode === 'interactive' &&
             !withdrawalPending &&

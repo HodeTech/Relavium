@@ -1170,6 +1170,8 @@ describe('Web access in /permissions', () => {
   it.each([
     [new ConfigSymlinkError(), 'Edit the link target manually or use a regular file.'],
     [new ConfigWriteRefusedError(), 'Check the settings file and refresh.'],
+    [new DomainWriteRefusedError('count'), 'Choose between 1 and 128 domains.'],
+    [new DomainWriteRefusedError('invalid'), 'Choose distinct exact DNS names.'],
     [new DomainWriteRefusedError('limit'), '128 domains saved. Remove one before adding more.'],
     [new DomainWriteRefusedError('duplicate'), 'Already allowed. Review the saved domains.'],
     [

@@ -26,20 +26,18 @@ export function routeReviewPages(
   const notice = guided
     ? []
     : wrapReviewLine('Approval records your choice. Connection activation is pending.', width);
-  const discovery =
-    review.discoveryPath === undefined
-      ? []
-      : wrapReviewLine(
-          guided
-            ? `Account models are checked at ${review.discoveryPath} under this API.`
-            : `Account discovery GET ${review.discoveryPath} under the API base`,
-          width,
-        );
+  const discovery: string[] = [];
+  if (review.discoveryPath !== undefined) {
+    const line = guided
+      ? `Account models are checked at ${review.discoveryPath} under this API.`
+      : `Account discovery GET ${review.discoveryPath} under the API base`;
+    discovery.push(...wrapReviewLine(line, width));
+  }
   const local = (review.localExecutionModels ?? []).flatMap((id) => {
     const exact = JSON.stringify(id).replace(/[^\x20-\x7e]/gu, (character) =>
       character
         .split('')
-        .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
+        .map((unit) => String.raw`\u${(unit.codePointAt(0) ?? 0).toString(16).padStart(4, '0')}`)
         .join(''),
     );
     return wrapReviewLine(`On-device model without upstream charges ${exact}`, width);

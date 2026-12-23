@@ -11,9 +11,9 @@ export async function tryReconcile(
       incomplete = true;
     });
     if (!incomplete) return;
-    incident('cleanup_failed', { stage: 'cleanup' });
+    incident('recovery_failed', { stage: 'admission' });
   } catch (cause) {
-    classified('cleanup_failed', cause, { stage: 'cleanup' });
+    classified('recovery_failed', cause, { stage: 'admission' });
   }
   try {
     warn?.('Could not recover all previous runs. Check storage and restart.');

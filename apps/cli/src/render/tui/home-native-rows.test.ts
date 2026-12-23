@@ -51,3 +51,29 @@ it('reserves each wrapped question and hanging option row before the legend', ()
   expect(promptRows({ ...select, message: long, note: long, error: long }, 80)).toBe(13);
   expect(promptRows({ ...select, details: ['x'.repeat(77)] }, 80)).toBe(6);
 });
+
+it('reserves the wait marker only while the guarded answer is locked', () => {
+  const card = chord('x'.repeat(29));
+  expect(promptRows(card, 40, 24, false, true) - promptRows(card, 40, 24, false, false)).toBe(1);
+});
+
+it('accounts for paging keys in the locked select legend', () => {
+  const card: NativePromptSnapshot = {
+    ...chord('x'),
+    kind: 'select',
+    escape: 'back',
+    message: 'Choose',
+    options: Array.from({ length: 30 }, (_, i) => ({
+      value: String(i),
+      label: 'x',
+      guarded: true,
+    })),
+  };
+  expect(promptRows(card, 80, 24, false, true)).toBe(23);
+});
+
+it('counts the actual picker editor rows for a VS16 and full-width query', () => {
+  const card: NativePromptSnapshot = { ...chord('x'), kind: 'picker' };
+  const display = '❤️' + '界'.repeat(77);
+  expect(promptRows({ ...card, display }, 80, 24) - promptRows(card, 80, 24)).toBe(2);
+});

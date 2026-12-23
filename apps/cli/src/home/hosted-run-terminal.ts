@@ -1,7 +1,7 @@
 import type { RunDeparture } from '@relavium/core';
 import type { ErrorCode, RunDurability } from '@relavium/shared';
 
-import { isTerminalOutcome, outcomeToExitCode, type RunOutcome } from '../commands/drive.js';
+import { missingTerminalResult, outcomeToExitCode, type RunOutcome } from '../commands/drive.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import type { WorkflowSafetyExit } from '../process/exit-observations.js';
 import { displayRunId, relaviumRunCommand } from '../render/run-command-text.js';
@@ -175,11 +175,7 @@ export function describeHostedRunTerminal(input: HostedRunTerminalInput): Hosted
         ? card('settled', undefined, `Run ${id} was already settled; nothing to resume.`, NO_REMEDY)
         : card('completed', undefined, `Run ${id} completed.`, NO_REMEDY);
     case EXIT_CODES.workflowFailed:
-      if (
-        input.durability === 'uncertain' &&
-        !isTerminalOutcome(input.outcome) &&
-        input.terminalError === 'internal'
-      )
+      if (missingTerminalResult(input.outcome, input.durability, input.terminalError))
         return card(
           'uncertain',
           undefined,

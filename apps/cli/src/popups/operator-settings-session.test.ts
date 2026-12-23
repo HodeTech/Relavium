@@ -35,7 +35,7 @@ import {
   OTHER_OPERATOR_SETTINGS,
   settingId,
 } from '../config/operator-settings.js';
-import { globalConfigPath } from '../config/write.js';
+import { ConfigSymlinkError, ConfigWriteRefusedError, globalConfigPath } from '../config/write.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import type { CurrentProjectConfinementStatus } from '../engine/tool-host/confinement/macos-current-project.js';
 import { withGlyphForm } from '../render/tui/glyphs.js';
@@ -1710,6 +1710,25 @@ describe('operator Settings', () => {
     const page = test.step().state.content;
     const shown = page.kind === 'report' ? page.lines.join('') : '';
     expect(shown).toContain('operator<U+200B>-<U+FF41>.toml');
+  });
+
+  it.each([
+    [
+      new ConfigSymlinkError(),
+      'The selected config is a symbolic link. Choose a regular config file.',
+    ],
+    [new ConfigWriteRefusedError(), 'Check the selected config and reload.'],
+  ] as const)('explains the selected config refusal (%#)', (cause, expected) => {
+    const test = rig('limits');
+    expect(existsSync(test.port.target)).toBe(false);
+    vi.spyOn(test.port, 'prepare').mockImplementationOnce(() => {
+      throw cause;
+    });
+    test.key('', ENTER);
+    test.key('', ENTER);
+    const page = test.step().state.content;
+    expect(page.kind === 'report' && page.lines.join(' ')).toContain(expected);
+    expect(existsSync(test.port.target)).toBe(false);
   });
 
   it('does not surface authored schema diagnostics from a failed save', () => {

@@ -111,7 +111,7 @@ export function renderFinalSummary(state: RunViewState, notice?: RecordingNotice
   const lines: string[] = [];
 
   if (notice === 'missing-terminal')
-    return 'Run ended without a confirmed result. Check the run log before retrying.\n';
+    return 'Run ended without a confirmed result. Check the run log and any external changes before retrying.\n';
   if (notice === 'taken-over') {
     const rows = ['Run belongs to another process. This view is out of date.'];
     if (state.runId !== undefined)
