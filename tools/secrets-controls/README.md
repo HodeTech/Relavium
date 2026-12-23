@@ -8,6 +8,13 @@ declares **141 independent controls and 556 required named assertion witnesses**
 These counts describe the workload; a declaration is not evidence that its removal
 passed. Actual fixed/removal/restored results belong to the coordinator's summary.
 
+Before mutation runs, `pnpm test:acceptance-tools` [collects every declared
+secrets test file](../usage-coverage-controls/workload.test.mjs) from an
+isolated source copy. It compares the collected cases with each control's
+declared count and reports all mismatched groups. Keep the independent
+[workload checks](../causal-controls/provenance.test.mjs) in sync when a
+test changes the size of a complete file.
+
 The two live export controls each collect all 231 cases in
 [chat.test.ts](../../apps/cli/src/commands/chat.test.ts). A restored
 phase hit the 90-second process bound during concurrent local checks.
@@ -303,8 +310,8 @@ The LLM original-boundary removal now removes both the numeric coarse
 previous-word prefilter and the rule's own boundary predicate; retaining either
 would leave the tested policy active. Header/key recovery removals still change
 their original-rule boundary only, and all removals retain the same canonical
-matchers and bounded raw/joined standalone visitors. Current collection is 26
-complete files / 1,651 cases, with each control's exact workload and named target
+matchers and bounded raw/joined standalone visitors. The October 2026 collection
+covered 26 files and 1,651 cases, with each control's exact workload and named target
 checked separately. These are updated declarations and author checks, not new
 physical causal captures or a clean review round. R3 is preserved as NONCLEAN;
 later corrective acceptance belongs to the owning phase register. Prior selected
