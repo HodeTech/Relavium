@@ -39,7 +39,7 @@ release and Phase 6 retain their gates. Milestones are phase-relative.
 | 2.6 · MVP-9 | [mvp-9.md](mvp-9.md) | Phase 1 | Complete on `main` through [PR #106](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13) and [PR #108](mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16). The public browser and manual signed setup are live. |
 | 2.6 · MVP-12 | [mvp-12.md](mvp-12.md) · [Unit guide](mvp-12/README.md) | Phase 1 | In qualification under D106. See [integrated results](mvp-12/results.md). Readability, recovery, Activity, [dynamic workflows](mvp-12/dynamic-workflows.md), [live model choice](mvp-12/worker-choice.md), [agent continuity](mvp-12/agent-continuity.md), Web and MCP management, usable decisions and human output. |
 | Repository | [open-source-review.md](open-source-review.md) | Cross-phase | Public repository review plan. Open source approval remains pending. |
-| 2.6 · MVP-10 | [mvp-10.md](mvp-10.md) | Phase 1 | [PR #112 merge checkpoint](mvp-10.md#pr-112-merge-checkpoint) on 2026-12-24. Production qualification and publication remain open. |
+| 2.6 · MVP-10 | [mvp-10.md](mvp-10.md) | Phase 1 | [Published and verified](mvp-10.md#verified-publication) on 2026-12-24. M3.5 and M2.6-1 complete. |
 | 2.6 · Runtime | [node-runtime-upgrade.md](node-runtime-upgrade.md) | Phase 1 | Historical analysis behind the Node floor change in ADR-0067. |
 | 2.6 · Command isolation | [command-isolation.md](command-isolation.md) | Phase 1 | On `main` through PR #110. Platform qualification is tracked separately. |
 | 3 | [phase-3-desktop.md](phase-3-desktop.md) | Phase 1 | The Tauri v2 desktop **agent-management center** — canvas, run monitoring, keychain, Rust-delegated LLM egress (not an IDE). |

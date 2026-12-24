@@ -57,9 +57,9 @@ function readWorkflow(name) {
   return parse(readFileSync(new URL(`.github/workflows/${name}.yml`, root), 'utf8'));
 }
 
-function requiredJob(job, always = false) {
+function requiredJob(job, always = false, condition = '${{ always() }}') {
   assert.ok(job);
-  assert.equal(job.if, always ? '${{ always() }}' : undefined);
+  assert.equal(job.if, always ? condition : undefined);
   assert.equal(job['continue-on-error'], undefined);
   assert.ok(job['timeout-minutes'] > 0 && job['timeout-minutes'] <= 20);
   assert.deepEqual(job.permissions, { contents: 'read' });
@@ -122,7 +122,11 @@ function checkConsumer(job, packId) {
 }
 
 function checkAggregate(job, packId, consumerId) {
-  requiredJob(job, true);
+  requiredJob(
+    job,
+    true,
+    packId === 'pack-cli' ? "${{ always() && needs.pack-cli.result != 'skipped' }}" : undefined,
+  );
   assert.deepEqual(job.needs, [packId, consumerId]);
   const release = packId === 'pack';
   assert.deepEqual(job.outputs, {
@@ -470,7 +474,10 @@ test('a workflow-wide default shell refuses the map controls', () => {
 test('required CI joins packed acceptance and explicitly refuses every result except success', () => {
   const job = readWorkflow('ci').jobs.ci;
   assert.ok(job.needs.includes('packed-cli'));
-  assert.equal(job.if, '${{ always() }}');
+  assert.equal(
+    job.if,
+    "${{ always() && (needs.scope.result != 'success' || needs.scope.outputs.mode != 'content') }}",
+  );
   const guard = job.steps.find((step) => step.name === 'Require complete packed CLI controls');
   assert.deepEqual(guard.env, { PACKED_CLI_RESULT: '${{ needs.packed-cli.result }}' });
   assert.equal(

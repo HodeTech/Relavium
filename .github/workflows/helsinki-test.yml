@@ -41,6 +41,7 @@ jobs:
           node --check site/script.js
           node --check site/docs.js
           python3 tools/website/build-docs.py --check
+          python3 -B tools/website/build-installers.py --check
           bash -n site/install.sh
           python3 -B tools/website/test-installer.py
           python3 -B tools/website/test-packaging.py

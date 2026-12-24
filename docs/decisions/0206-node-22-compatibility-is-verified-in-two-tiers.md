@@ -4,6 +4,8 @@
 - **Date**: 2026-12-06
 - **Related**: [ADR-0067](0067-node-supported-floor-22-reaffirm-better-sqlite3.md) (the floor itself), [ADR-0068](0068-full-screen-tui-renderer-ink7-harness.md) (the renderer that needs the floor), [testing.md](../standards/testing.md), [.github/workflows/ci.yml](../../.github/workflows/ci.yml)
 
+> Amended 2026-12-24: [ADR-0272](0272-scope-push-checks-to-content-changes.md) narrows the per-commit scope for verified content changes from 2026-12-24.
+
 ## Context
 
 The Node 22.13.0 compatibility leg ran the complete workspace typecheck, test and build suite on

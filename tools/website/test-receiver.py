@@ -21,6 +21,7 @@ INDEX = b'<link href="https://relavium.ai/" rel="canonical"><img src="assets/one
 MANUAL = b'<link rel="canonical" href="https://relavium.ai/docs"><a href="/docs#home">Home</a>'
 FILES = {
     "docs/index.html": MANUAL, "docs.js": b"x", "docs.css": b"y", "install.sh": b"z",
+    "install.ps1": b"ps", "install.cmd": b"cmd",
     "index.html": INDEX, "404.html": b'<a href="/#top">Home</a>',
     "script.js": b"x", "workflow.js": b"y", "hello.relavium.yaml": b"z",
     "styles.css": b"a { background: url('assets/one.png') }", "assets/one.png": b"img",
@@ -193,7 +194,7 @@ class Receiver(unittest.TestCase):
         self.assertFalse(self.preview.is_symlink())
 
     def test_original_bundle_without_custom_404_can_still_be_restored(self):
-        files = {k: v for k, v in FILES.items() if k not in {"404.html", "docs/index.html", "docs.js", "docs.css", "install.sh"}}
+        files = {k: v for k, v in FILES.items() if k not in {"404.html", "docs/index.html", "docs.js", "docs.css", "install.sh", "install.ps1", "install.cmd"}}
         release = hashlib.sha256(archive(files)).hexdigest()
         folder = self.releases / release
         for name, content in files.items():

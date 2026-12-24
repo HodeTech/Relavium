@@ -11,8 +11,9 @@ publication guard are documented in
 [release-a-surface.md](../../docs/runbooks/release-a-surface.md).
 
 <a id="unreleased"></a>
+<a id="v0-2-0"></a>
 
-## 0.2.0
+## [0.2.0] — 2026-12-24
 
 ### Before upgrading from 0.1.x
 
@@ -499,5 +500,6 @@ The first published CLI — the engine-proving spine and the run/read surface.
 - The engine regression harness adopted as the CI gate (2.K), and packaging + cross-OS install
   verification — the `tsup` engine-inlined ESM bundle published as `npm i -g relavium` (2.L).
 
-[0.1.1]: https://github.com/HodeTech/Relavium/releases/tag/v0.1.1
-[0.1.0]: https://github.com/HodeTech/Relavium/releases/tag/v0.1.0
+[0.2.0]: https://github.com/HodeTech/Relavium/releases/tag/v0.2.0
+[0.1.1]: https://github.com/HodeTech/Relavium/tree/v0.1.1
+[0.1.0]: https://github.com/HodeTech/Relavium/tree/v0.1.0

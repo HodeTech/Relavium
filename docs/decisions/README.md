@@ -258,7 +258,7 @@ four days after ADR-0220 was recorded.
 | 0203 | [A delegated worker can ask and delegate within the same boundary](0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md) | Accepted; amends 0200 | 2026-12-06 |
 | 0204 | [A model-authored workflow runs inline read-only, or as a saved run the person confirms](0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md) | Accepted | 2026-12-06 |
 | 0205 | [Relavium ships a product-owned built-in skill library](0205-relavium-ships-a-product-owned-built-in-skill-library.md) | Accepted, amends [0152](0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) | 2026-12-06 |
-| 0206 | [Node 22 compatibility is verified in two tiers](0206-node-22-compatibility-is-verified-in-two-tiers.md) | Accepted | 2026-12-06 |
+| 0206 | [Node 22 compatibility is verified in two tiers](0206-node-22-compatibility-is-verified-in-two-tiers.md) | Accepted, amended by [0272](0272-scope-push-checks-to-content-changes.md) | 2026-12-06 |
 | 0207 | [Personal chats can use a bounded provider allowance](0207-personal-chats-can-use-a-bounded-provider-allowance.md) | Withdrawn in favor of [0208](0208-provider-account-limits-govern-uncapped-byok.md) | 2026-12-07 |
 | 0208 | [Provider account limits govern uncapped BYOK](0208-provider-account-limits-govern-uncapped-byok.md) | Accepted | 2026-12-07 |
 | 0209 | [Chat drafting can use a qualified catalog connection](0209-chat-drafting-can-use-a-qualified-catalog-connection.md) | Accepted; amends 0197 | 2026-12-08 |
@@ -324,6 +324,8 @@ four days after ADR-0220 was recorded.
 | 0269 | [Record confirmed offline exits in the workflow tool trace](0269-record-confirmed-offline-exits-in-the-workflow-tool-trace.md) | Accepted | 2026-12-22 |
 | 0270 | [Refuse a contended migration after the lock timeout](0270-refuse-contended-migration-after-timeout.md) | Accepted, amends [0073](0073-history-db-migration-lock.md) | 2026-12-23 |
 | 0271 | [Stage the website CLI installation before switching the launcher](0271-stage-the-website-cli-installation.md) | Accepted | 2026-12-24 |
+| 0272 | [Scope push checks to content changes](0272-scope-push-checks-to-content-changes.md) | Accepted, amends [0206](0206-node-22-compatibility-is-verified-in-two-tiers.md) | 2026-12-24 |
+| 0273 | [Stage the Windows CLI installation](0273-stage-the-windows-cli-installation.md) | Accepted | 2026-12-24 |
 
 ## Creating a new ADR
 

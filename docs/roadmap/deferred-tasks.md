@@ -4,16 +4,16 @@
 
 [PR #109](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
 put all 16 [B and C fixes](deferred-tasks-history.md#before-mvp-12--b-and-c)
-on `main`. The [roadmap](current.md#next-work--the-cli-mvp) tracks MVP-12 qualification,
-with Web qualification in parallel and MVP-10 owning the release.
+on `main`. The [roadmap](current.md#next-work--the-cli-mvp) tracks work after the
+[verified CLI release](phases/mvp-10.md#verified-publication).
 
 ## How to read the register
 
-| State | Where to record it | Entries on 2026-12-23 |
+| State | Where to record it | Entries on 2026-12-24 |
 |---|---|---:|
-| `[ ]` Planned | This file. Keep phase work and release checks distinct. | 10 |
+| `[ ]` Planned | This file. Keep phase work and release checks distinct. | 9 |
 | `[~]` Parked | [Unscheduled work and later phases](deferred-tasks-parked.md). Keep any trigger, severity and owner with the finding. | 638 |
-| `[x]` Closed | [History](deferred-tasks-history.md). Record the fix, superseding decision or reason for declining. | 133 in the [sweep](deferred-tasks-history.md#sweep-of-2026-12-16), 16 in [B and C](deferred-tasks-history.md#before-mvp-12--b-and-c), 9 in [MVP-12](deferred-tasks-history.md#mvp-12-interactive-checks) and 3 [release notes](deferred-tasks-history.md#mvp-10-release-notes) |
+| `[x]` Closed | [History](deferred-tasks-history.md). Record the fix, superseding decision or reason for declining. | 133 in the [sweep](deferred-tasks-history.md#sweep-of-2026-12-16), 16 in [B and C](deferred-tasks-history.md#before-mvp-12--b-and-c), 9 in [MVP-12](deferred-tasks-history.md#mvp-12-interactive-checks), 3 [release notes](deferred-tasks-history.md#mvp-10-release-notes) and 1 [installer finding](deferred-tasks-history.md#website-installer-lifecycle-scripts) |
 
 Move the entry when its state changes. Keep the unresolved part of a mixed finding
 visible. The [earlier review links](#earlier-review-links) lead to the original
@@ -28,11 +28,9 @@ the layout at the time of the review.
   from GitHub Actions, with a PR-only exception for repository admins.
   Keep the configured check names
   and GitHub Actions source aligned if the workflow changes.
-- Before v0.2.0, track [terminal checks](#terminal-qualification) and [upgrade notes](#release-notes).
+- Track outstanding [terminal checks](#terminal-qualification).
   [D59 and the accepted release ADR](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
   still govern publication.
-- [Installer risk](#website-installer-lifecycle-scripts) was accepted for the
-  current site publication only.
 - High-severity items outside this plan remain visible in the
   [parked watch list](deferred-tasks-parked.md#watch-list).
 
@@ -89,71 +87,12 @@ Keep each qualification separate. Passing one profile does not qualify the other
 
 ### Website installer lifecycle scripts
 
-- [ ] **PR #108 · Sonar `shell:S6505`** — Website and CLI packaging owners.
-  The [final PR analysis](https://github.com/HodeTech/Relavium/runs/153217651532)
-  and [merge analysis](https://github.com/HodeTech/Relavium/runs/153219039580)
-  reported security rating C against required A for [the Bash installer](../../site/install.sh).
-  Its standard global npm install permits dependency lifecycle scripts to run
-  as the installing user. On 2026-12-16 the maintainer accepted that risk for
-  the current site publication and requested open tracking. The finding
-  remains [open on main in Sonar](https://sonarcloud.io/project/issues?id=HodeTech_Relavium&branch=main&issues=AaJ9mkBDbpwonfn7gHga).
-  No exclusion or gate change was applied.
-
-  On 2026-12-17 the [PR #109 merge analysis](https://github.com/HodeTech/Relavium/runs/154479554501)
-  again rated security C on `main`. Sonar listed this same issue at
-  `site/install.sh` line 13 as the only open vulnerability in its new-code
-  period. The installer was unchanged between `6d7f4c291` and `24d861616`.
-
-  On 2026-12-24 the [PR #112 merge analysis](https://github.com/HodeTech/Relavium/runs/159048445563)
-  reported the same security rating and finding at `a4d074050`. The file
-  still matches `6d7f4c291`. The passing PR analysis applies to the PR diff.
-
-  In a disposable home on macOS arm64 with Node 22.23.1, install
-  `relavium@0.1.1` locally using pnpm with `--ignore-scripts` and no
-  side-effects cache. The version command passed. Running the
-  [first example](../../site/hello.relavium.yaml) failed when opening run
-  history because `better-sqlite3@12.11.1` lacked its native binding.
-  This control isolates the effect of disabling scripts. It does not
-  exercise a global npm installation.
-
-  On 2026-12-24 repeated the control with the [0.2.0 rehearsal
-  archive](phases/mvp-10.md#pr-112-merge-checkpoint), macOS arm64,
-  Node 22.23.1 and pnpm 9.12.3. With scripts and the side effects
-  cache disabled, the installed version command passed, the sample
-  exited 9 and opening an in-memory database confirmed a missing
-  `better-sqlite3@12.11.1` binding. In a separate temporary installation,
-  allowing only that package to build enabled the sample and history
-  readback. A local fixture with an unlisted postinstall hook stayed
-  inert. Its marker appeared when invoked separately as a control.
-  These local pnpm results leave the global npm installer decision open.
-
-  [ADR-0271](../decisions/0271-stage-the-website-cli-installation.md)
-  moves the website installer to a private npm prefix. On 2026-12-24,
-  the [offline checks](../../tools/website/test-installer.py) exercised
-  npm's directory rebuild with synthetic hooks, including an unrelated
-  package and another copy of the same driver version. Both stayed idle.
-  A missing native binding, CLI version mismatch, cancelled download or
-  failed build stopped activation.
-
-  Tested the published package in disposable homes on macOS arm64
-  (Node 22.23.1, npm 10.9.8 and 12.2.3) and Debian containers on arm64
-  (Node 22.23.1, npm 10.9.8) and emulated x64 (Node 24.22.3, npm 11.19.1).
-  Each ran the keyless file example and read its history. A missing
-  version failed on both Linux hosts and preserved the working command.
-  On macOS the npm 12 global example also passed in a temporary prefix.
-  A separate npm 12 trial substituted the verified PR #112 dispatch
-  archive for the unpublished candidate and simulated its registry URL
-  in the fixture lockfile. The updated launcher reported 0.2.0, directed
-  the user to Home and passed the example and history checks.
-
-  Before closing, verify the merged Sonar result, the deployed script
-  against the reviewed file and the published MVP on clean supported
-  hosts. The [site checks](../../site/README.md#manual-and-installer)
-  cover installer validation. Keep the Windows npm route separate.
+[Closed on 2026-12-24](deferred-tasks-history.md#website-installer-lifecycle-scripts)
+after verifying the merged analysis, deployed file and npm installations.
 
 ## MVP-10 · v0.2.0
 
-Collect terminal evidence before publishing. The [PR #112 checkpoint](phases/mvp-10.md#pr-112-merge-checkpoint) records what the automated checks established on 2026-12-24.
+See the [release decision](phases/mvp-10.md#release-decision) for maintainer confirmation and the release-specific evidence. Keep the individual terminal checks below open until their results are recorded.
 
 ### Terminal qualification
 
@@ -179,12 +118,12 @@ Collect terminal evidence before publishing. The [PR #112 checkpoint](phases/mvp
   `Ctrl+G` followed by `Enter`, held keys, intercepted chords, `modifyOtherKeys`
   and bracketed paste in VS Code, tmux and Windows Terminal. Check look-alike
   answer tokens and the refusal wording separately. [ADR-0115](../decisions/0115-one-interrupt-keymap-for-the-interactive-cli.md) already
-  resolved `Esc` in the reason box. *(low, terminal evidence owed before v0.2.0)*
+  resolved `Esc` in the reason box. *(low, individual terminal results outstanding)*
 
 ### Release notes
 
 The [three notes](deferred-tasks-history.md#mvp-10-release-notes) are in
-the CLI changelog. Reconcile the final tag and publication date at release.
+the [CLI changelog](../../apps/cli/CHANGELOG.md#unreleased) with the final tag comparison and publication date.
 
 ## Earlier review links
 

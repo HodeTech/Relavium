@@ -37,6 +37,7 @@ test('the actual required workflow joins both full offline controls and checks t
   );
   const ci = workflow.jobs.ci;
   assert.deepEqual(ci.needs, [
+    'scope',
     'native-fs-assets',
     'ci-work',
     'wire-mutations',
@@ -81,7 +82,10 @@ test('the actual required workflow joins both full offline controls and checks t
   );
   assert.equal(fsGuard.if, undefined);
   assert.equal(fsGuard['continue-on-error'], undefined);
-  assert.equal(ci.if, '${{ always() }}');
+  assert.equal(
+    ci.if,
+    "${{ always() && (needs.scope.result != 'success' || needs.scope.outputs.mode != 'content') }}",
+  );
   const guard = ci.steps.find((step) => step.run === 'node tools/ci/require-w8-acceptance.mjs');
   assert.equal(guard.env.RELAVIUM_W8_JOB_RESULTS, '${{ toJSON(needs) }}');
   for (const kind of ['wire', 'usage']) {

@@ -1,0 +1,331 @@
+const installCompat = require('../cli-package/install-compat.cjs');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createRequire } = require('node:module');
+const { spawn } = require('node:child_process');
+const windows = process.platform === 'win32';
+const { PATH } = process.env;
+const HOME = windows ? process.env.USERPROFILE : process.env.HOME;
+const { clearTimeout, setTimeout } = require('node:timers');
+const env = { PATH, LANG: 'C' };
+if (windows) {
+  env.SystemRoot = process.env.SystemRoot;
+  env.ComSpec = path.join(env.SystemRoot, 'System32', 'cmd.exe');
+  env.PATHEXT = '.COM;.EXE;.BAT;.CMD';
+}
+const release = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const entry = 'node_modules/relavium/dist/index.js';
+const marker = '.relavium-install';
+const registry = 'https://registry.npmjs.org/';
+const check = (ok, message) => {
+  if (!ok) throw new Error(message);
+};
+const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+let stopped = false;
+let cancel;
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(signal, () => {
+    stopped = true;
+    cancel?.();
+  });
+}
+
+async function run(program, args, cwd, environment, hint) {
+  check(!stopped, 'Installation cancelled.');
+  if (windows && program === 'npm') {
+    // Use the npm shipped with this Node installation. Never invoke npm.cmd through a shell.
+    const npmCli = path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
+    check(fs.existsSync(npmCli), 'Install Node.js with bundled npm, or follow the npm guide.');
+    program = process.execPath;
+    args = [npmCli, ...args];
+  }
+  const job = spawn(program, args, {
+    cwd,
+    env: environment,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    detached: !windows,
+    windowsHide: true,
+  });
+  let force,
+    timedOut = false;
+  function signalGroup(signal) {
+    if (!job.pid) return;
+    if (windows) {
+      // The group signal used on Unix is unavailable on Windows.
+      const kill = path.join(env.SystemRoot, 'System32', 'taskkill.exe');
+      const result = require('node:child_process').spawnSync(
+        kill,
+        ['/pid', String(job.pid), '/T', '/F'],
+        { windowsHide: true, stdio: 'ignore', timeout: 5000 },
+      );
+      if (result.status !== 0) job.kill();
+      return;
+    }
+    try {
+      process.kill(-job.pid, signal);
+    } catch (error) {
+      if (error.code !== 'ESRCH') job.kill(signal);
+    }
+  }
+  cancel = () => {
+    if (force) return;
+    signalGroup('SIGTERM');
+    if (!windows) force = setTimeout(() => signalGroup('SIGKILL'), 2000);
+  };
+  const timer = setTimeout(() => {
+    timedOut = true;
+    cancel();
+  }, 300000);
+  let output = '';
+  job.stdout.on('data', (part) => {
+    if (output.length < 4096) output += part;
+  });
+  const code = await new Promise((resolve) => {
+    job.on('error', () => resolve(1));
+    job.on('close', resolve);
+  });
+  clearTimeout(timer);
+  // A child with its own stdio can outlive a cancelled npm group leader.
+  if (force) signalGroup('SIGKILL');
+  clearTimeout(force);
+  cancel = undefined;
+  check(!stopped, 'Installation cancelled.');
+  check(!timedOut, 'Installation timed out. Check your connection and try again.');
+  if (code !== 0) {
+    process.exitCode = code || 1;
+    throw new Error(hint);
+  }
+  return output.trim();
+}
+
+function verifyPackage(directory, packages, name) {
+  const key = 'node_modules/' + name;
+  const manifest = read(path.join(directory, key, 'package.json'));
+  const record = packages[key];
+  check(
+    manifest.name === name &&
+      release.test(manifest.version) &&
+      record?.version === manifest.version &&
+      record.resolved === registry + name + '/-/' + name + '-' + manifest.version + '.tgz' &&
+      /^sha512-[A-Za-z0-9+/]{86}==$/.test(record.integrity),
+    'Unexpected package metadata for ' + name + '. Check the release and try again.',
+  );
+  return manifest;
+}
+
+// Preserve config selectors for the policy query only. Resolve relative paths
+// before changing npm's working directory from the caller's to the stage.
+function policyEnvironment(scratch) {
+  const policy = { ...env, HOME, npm_config_cache: scratch };
+  if (windows) {
+    policy.USERPROFILE = HOME;
+    policy.APPDATA = process.env.APPDATA;
+    policy.LOCALAPPDATA = process.env.LOCALAPPDATA;
+    policy.TEMP = policy.TMP = scratch;
+  }
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!value) continue;
+    const name = key.toLowerCase().replaceAll('-', '_');
+    if (key === 'PREFIX' || key === 'DESTDIR') {
+      policy[key] = path.resolve(value);
+    } else if (/^npm_config_(prefix|userconfig|globalconfig)$/.test(name)) {
+      policy[name] = path.resolve(value);
+    } else if (/^npm_config_(ignore_scripts|allow_scripts|strict_allow_scripts)$/.test(name)) {
+      policy[name] = value;
+    }
+  }
+  return policy;
+}
+
+function allowsDriver(spec, version) {
+  if (spec === 'better-sqlite3' || spec === 'better-sqlite3@*') return true;
+  if (!spec.startsWith('better-sqlite3@')) return false;
+  const versions = spec
+    .slice('better-sqlite3@'.length)
+    .split('||')
+    .map((pin) => pin.trim());
+  return versions.every((pin) => release.test(pin)) && versions.includes(version);
+}
+
+// Only npm and its native build need network access. Never import npm config
+// or TLS verification overrides into the staged install.
+function transportEnvironment(home) {
+  const network = { ...home };
+  for (const key of [
+    'HTTP_PROXY',
+    'HTTPS_PROXY',
+    'ALL_PROXY',
+    'NO_PROXY',
+    'http_proxy',
+    'https_proxy',
+    'all_proxy',
+    'no_proxy',
+    'NODE_USE_ENV_PROXY',
+    'NODE_USE_SYSTEM_CA',
+  ]) {
+    if (process.env[key]) network[key] = process.env[key];
+  }
+  for (const key of ['NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE']) {
+    if (process.env[key]) network[key] = path.resolve(process.env[key]);
+  }
+  if (process.env.SSL_CERT_DIR)
+    network.SSL_CERT_DIR = process.env.SSL_CERT_DIR.split(path.delimiter)
+      .filter(Boolean)
+      .map((p) => path.resolve(p))
+      .join(path.delimiter);
+  return network;
+}
+
+const launcher = 'relavium.mjs';
+function writeLauncher(stage, version) {
+  const retry = windows
+    ? 'irm https://relavium.ai/install.ps1 | iex'
+    : '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash -s -- --version ' +
+      version +
+      ')';
+  const file = path.join(stage, launcher);
+  fs.writeFileSync(
+    file,
+    `#!/usr/bin/env node
+if (process.versions.modules !== '${process.versions.modules}' || process.arch !== '${process.arch}') {
+  console.error('Node.js changed. Reinstall Relavium with the active Node.js (22 or newer) to rebuild SQLite.');
+  console.error('  ${retry}');
+  process.exitCode = 1;
+} else {
+  await import('./${entry}');
+}
+`,
+    { flag: 'wx', mode: 0o700 },
+  );
+  return file;
+}
+
+function stagingHome(scratch) {
+  const home = { ...env, HOME: scratch, TMPDIR: scratch };
+  if (windows) {
+    home.USERPROFILE = home.APPDATA = home.LOCALAPPDATA = home.TEMP = home.TMP = scratch;
+  }
+  return home;
+}
+
+async function install(stage, scratch, target) {
+  const home = stagingHome(scratch);
+  fs.writeFileSync(
+    path.join(stage, 'package.json'),
+    JSON.stringify({
+      name: 'relavium-install',
+      private: true,
+      version: '1.0.0',
+      allowScripts: { 'better-sqlite3': true },
+      overrides: installCompat(process.versions.node).npm,
+    }),
+  );
+  const settings = await run(
+    'npm',
+    ['config', 'get', 'ignore-scripts', 'strict-allow-scripts', 'allow-scripts'],
+    stage,
+    policyEnvironment(scratch),
+    'Check npm --version and your npm configuration.',
+  );
+  const restriction =
+    'npm restricts installation scripts. Use your managed npm setup for the SQLite driver.';
+  const allow = /^allow-scripts=(.*)$/m.exec(settings)?.[1];
+  check(
+    settings.length < 4096 &&
+      allow !== undefined &&
+      /^ignore-scripts=false$/m.test(settings) &&
+      !settings.includes('strict-allow-scripts=true'),
+    restriction,
+  );
+  const network = transportEnvironment(home);
+  const npm = (args, message) =>
+    run(
+      'npm',
+      [
+        ...args,
+        '--prefix',
+        stage,
+        '--registry',
+        registry,
+        '--globalconfig',
+        path.join(scratch, 'globalrc'),
+        '--userconfig',
+        path.join(scratch, 'userrc'),
+        '--no-audit',
+        '--no-fund',
+      ],
+      stage,
+      network,
+      message,
+    );
+
+  console.log('Downloading Relavium (' + target + ') from npm...');
+  await npm(
+    [
+      'install',
+      '--ignore-scripts',
+      '--engine-strict',
+      '--omit=dev',
+      '--save-exact',
+      '--package-lock=true',
+      'relavium@' + target,
+    ],
+    'Download failed. Check your connection, npm and Node.js compatibility. Try a current Node.js LTS.',
+  );
+
+  const { packages } = read(path.join(stage, 'package-lock.json'));
+  const cli = verifyPackage(stage, packages, 'relavium');
+  const driver = verifyPackage(stage, packages, 'better-sqlite3');
+  if (allow && allow !== 'undefined') {
+    check(
+      allow.split(',').some((name) => allowsDriver(name.trim(), driver.version)),
+      restriction,
+    );
+  }
+  const file = path.join(stage, entry);
+  check(
+    (target === 'latest' || cli.version === target) &&
+      ['dist/index.js', './dist/index.js'].includes(cli.bin?.relavium) &&
+      fs.realpathSync(file) === file &&
+      fs.statSync(file).isFile(),
+    'The downloaded CLI does not match the requested release.',
+  );
+  const resolved = createRequire(file).resolve('better-sqlite3/package.json');
+  check(
+    resolved === path.join(stage, 'node_modules/better-sqlite3/package.json'),
+    'Unexpected SQLite package location. The launcher has not changed.',
+  );
+  console.log('Preparing local history (better-sqlite3 ' + driver.version + ')...');
+  const nativeHint = 'SQLite setup failed. Try a supported Node.js LTS with native build tools.';
+  await npm(['rebuild', './node_modules/better-sqlite3'], nativeHint);
+  await run(
+    process.execPath,
+    [
+      '-e',
+      `
+    const load = require('node:module').createRequire(process.argv[1]);
+    const db = new (load('better-sqlite3'))(':memory:');
+    if (db.prepare('SELECT 1').pluck().get() !== 1) process.exit(1);
+    db.close();
+  `,
+      file,
+    ],
+    stage,
+    home,
+    nativeHint,
+  );
+  if (!windows) fs.accessSync(file, fs.constants.X_OK);
+  const start = writeLauncher(stage, cli.version);
+  const version = await run(
+    process.execPath,
+    [start, '--version'],
+    stage,
+    home,
+    'The installed CLI could not start.',
+  );
+  check(version === cli.version, 'The installed CLI reported an unexpected version.');
+  return version;
+}
+
+module.exports = { install, marker, launcher };

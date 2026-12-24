@@ -25,7 +25,7 @@ is open. No API or Portal app is assigned to this workspace. A run executes in o
 **cloud** (BYOK-central, Phase 2), and **managed** (Relavium's own keys via a metered egress
 gateway; engine stays local, Phase 2) — split across build phase 5 (managed inference) and
 phase 6 (cloud execution + portal); the engine is identical across all three (ADR-0012..0015).
-**Status (2026-12-24): the CLI MVP comes first.** Phases 1, 2 and 2.5 are complete (`relavium@0.1.1` is
+**Status (2026-12-24): the CLI MVP is published.** Phases 1, 2 and 2.5 are complete (`relavium@0.2.0` is
 published); Phase 2.6.5 is complete with approved deferrals (49/51, PR #92). Phase 2.5.5's Waves 0–2 and Wave 3
 Steps 1–8 are merged (PR #94, PR #95), and Steps 9a.1–9b.2 and NI are accepted and on `main` since the
 `development`→`main` checkpoint (PR #96, 2026-11-04). On 2026-10-26
@@ -74,7 +74,7 @@ for unattended research.
 [MVP-9](docs/roadmap/phases/mvp-9.md) work into `main` on 2026-12-16
 (`6d7f4c291`). The [merge checkpoint](docs/roadmap/phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16)
 records the packaged catalog, signed setup, worker and Auto reviewer changes,
-the site deployment and the [open installer finding](docs/roadmap/deferred-tasks.md#website-installer-lifecycle-scripts).
+the site deployment and the [installer resolution](docs/roadmap/deferred-tasks.md#website-installer-lifecycle-scripts).
 
 [PR #109](https://github.com/HodeTech/Relavium/pull/109) merged the pre-MVP-12
 fixes into `main` on 2026-12-17 (`24d861616`). Read the
@@ -85,9 +85,9 @@ under D106. Read the [implementation record](docs/roadmap/phases/mvp-12/implemen
 and [integrated results](docs/roadmap/phases/mvp-12/results.md) before changing these paths.
 See the [command isolation record](docs/roadmap/phases/command-isolation.md)
 for implementation and outstanding platform checks.
-[MVP-10 release preparation](docs/roadmap/phases/mvp-10.md#pr-112-merge-checkpoint)
-merged into `main` through PR #112 on 2026-12-24. Publication and
-Web production checks remain open.
+[MVP-10](docs/roadmap/phases/mvp-10.md#verified-publication) shipped on 2026-12-24.
+The release record distinguishes verified package checks from the maintainer's
+production attestation for this archive.
 
 [ADR-0121](docs/decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
 governs pre-1.0 publication. Production qualification, dedicated security

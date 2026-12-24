@@ -27,10 +27,9 @@
 > covers the work on `development`. [Integrated results](mvp-12/results.md)
 > distinguish local evidence from open acceptance and release checks.
 >
-> **[PR #112 merge checkpoint](mvp-10.md#pr-112-merge-checkpoint) · 2026-12-24.**
-> MVP-10 upgrade and release preparation are on `main`. The
-> [release evidence](mvp-10.md#release-evidence) tracks the outstanding
-> MVP-A22 and MVP-A23 checks. The 2.6.F release clause remains open.
+> **[MVP-10 publication](mvp-10.md#verified-publication) · 2026-12-24.**
+> The [PR #112 checkpoint](mvp-10.md#pr-112-merge-checkpoint) covers preparation.
+> The verified npm release closes the 2.6.F release clause and M2.6-1.
 >
 > Live progress is canonical in [../current.md](../current.md); the rest of the phase follows. Depends on the Phase 2.5
 > spine (the wired tool-environment and the per-tool approval / mode system), which is **complete** (M2.5-4,
@@ -502,7 +501,7 @@ tests. **Required ADR:** `ink-syntax-highlight` dependency + markdown rendering 
 > The shipped inventory (incl. the `✓ Copied` copy-on-select toast), the two adversarial review rounds, and the
 > open obligations carried out (short-terminal Home overflow → 2.6.G; `relavium run` stays inline; themes → 2.6.L)
 > are in the implementation record at the end of this section, moved from current.md on 2026-11-04. Its release
-> clause (v0.2.0) is still open: it lands with the CLI MVP's MVP-10 ([current.md](../current.md#next-work--the-cli-mvp)).
+> clause closed with [v0.2.0](mvp-10.md#verified-publication) on 2026-12-24.
 
 The substrate workstream — it runs **first** because the browsers (2.6.G), settings screens (2.6.L), and
 render-v2 (2.6.M) all build on it.
@@ -5384,7 +5383,7 @@ separate backlog.
 
 | In-phase | Completed by | Outcome |
 |----------|--------------|---------|
-| M2.6-1 Foundation | 2.6.F | Node floor decided/shipped; full-screen renderer + TUI harness — the substrate for every arm *(met except the v0.2.0 release clause, which closes with the CLI MVP's MVP-10)* |
+| M2.6-1 Foundation | 2.6.F | Node floor decided/shipped; full-screen renderer + TUI harness — the substrate for every arm *([completed 2026-12-24](mvp-10.md#verified-publication))* |
 | M2.6-2 Authoring core shared | 2.6.A | `@relavium/authoring` + catalog-aware pre-flight |
 | M2.6-3 Conversational authoring | 2.6.B + 2.6.D | "define a workflow…" → valid YAML in the Home; `{{ctx.*}}` lands |
 | M2.6-4 The Home-managed CLI | 2.6.G + 2.6.H + 2.6.I + 2.6.J + 2.6.K | Every management task doable from Home; drillable, attributed run history; onboarding v2 |

@@ -711,6 +711,8 @@ h1 span {
   margin-top: clamp(26px, 2.3vw, 42px);
 }
 .command {
+  min-width: 0;
+  max-width: 100%;
   gap: 12px;
   color: var(--paper);
   background: var(--ink);
@@ -719,6 +721,7 @@ h1 span {
   padding: 5px 6px 5px 19px;
 }
 .command code {
+  min-width: 0;
   font: inherit;
   overflow-wrap: anywhere;
 }
@@ -2007,31 +2010,110 @@ html:not(.copy-ready) .command {
   }
 }
 
-.quickstart .bash-install {
-  margin: 12px 0;
-  font-size: 0.9rem;
-  color: var(--green);
+/* Both selectors control the same command, including the copy button. */
+.install-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  border: 0;
+  margin: 0;
+  min-inline-size: 0;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 12px;
+  padding: 4px;
+  background: #e9ebe1;
 }
-.quickstart .bash-install summary {
-  padding-block: 8px;
-  font-size: inherit;
+.install-switch button {
+  padding: 8px 12px;
+  min-height: 40px;
+  color: var(--green);
+  border-radius: 9px;
+  font-size: 0.86rem;
+  font-weight: 650;
+}
+.install-switch button[aria-pressed='true'] {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 1px 4px #202e2826;
+}
+.install-switch button:hover {
+  text-decoration: underline;
+}
+.hero .install-switch {
+  margin-top: 24px;
+}
+.hero .install-switch ~ .hero-actions {
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.quickstart .install-switch {
+  margin-block-start: 16px;
+}
+.quickstart [data-install-command] {
+  margin-bottom: 12px;
+}
+.install-tip,
+.upgrade-note,
+.hero .home-start {
+  font-size: 0.9rem;
+  color: var(--muted);
+  margin-block: 10px;
+}
+.install-tip a,
+.upgrade-note a,
+.home-start a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: var(--green);
+  font-weight: 620;
 }
 .quickstart .home-start {
-  margin-block: 18px;
+  margin-block: 22px;
 }
 .hero .home-start {
-  margin-top: 12px;
-  max-width: 48ch;
-  font-size: 0.9rem;
-  color: var(--green);
+  max-width: 56ch;
 }
-.home-start a {
-  display: block;
-  font-weight: 620;
-  text-decoration: underline;
+@media (max-width: 560px) {
+  .install-switch button {
+    padding-inline: 8px;
+    font-size: 0.82rem;
+  }
+  .install-switch button span {
+    display: none;
+  }
 }
-.bash-install a {
-  display: inline-block;
-  margin-top: 6px;
-  text-decoration: underline;
+
+@media (max-width: 420px) {
+  .intro {
+    padding-bottom: 73vw;
+  }
+  [data-install-command] {
+    width: 100%;
+    gap: 4px;
+    padding-inline: 10px 3px;
+    font-size: 0.78rem;
+  }
+  [data-install-command] > span {
+    display: none;
+  }
+  [data-install-command] code {
+    text-wrap: balance;
+  }
+  [data-install-command] .copy {
+    margin-left: auto;
+  }
+}
+@media (max-width: 365px) {
+  [data-install-command] {
+    font-size: 0.73rem;
+    gap: 2px;
+    padding-inline: 8px 2px;
+  }
+  .install-switch {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

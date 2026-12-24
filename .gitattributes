@@ -81,3 +81,7 @@ packages/shared/src/media-verifier-ogg.ts text eol=lf
 packages/shared/src/media-verifier-webm.ts text eol=lf
 packages/shared/src/usage-coverage-fold.ts text eol=lf
 site/install.sh text eol=lf
+site/install.ps1 text eol=lf
+site/install.cmd text eol=lf
+tools/cli-package/install-compat.cjs text eol=lf
+tools/website/install-common.cjs text eol=lf
