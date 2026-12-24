@@ -2,14 +2,13 @@
 # Keep the invocation last so a partial download cannot start an installation.
 install_relavium() {
   set -eu
-  case "${1-}" in
-    -h|--help)
-      printf '%s\n' 'Usage: bash install.sh [--version X.Y.Z]' \
-        'Install the latest published Relavium CLI or an exact release.' \
-        'Requires Node.js 22+ and npm on macOS or Linux. No sudo needed.' \
-        'Creates ~/.local/bin/relavium and leaves shell profiles unchanged.'
-      return ;;
-  esac
+  if [[ $# == 1 && ( "${1-}" == -h || "${1-}" == --help ) ]]; then
+    printf '%s\n' 'Usage: bash install.sh [--version X.Y.Z]' \
+      'Install the latest published Relavium CLI or an exact release.' \
+      'Requires Node.js 22+ and npm on macOS or Linux. No sudo needed.' \
+      'Creates ~/.local/bin/relavium and leaves shell profiles unchanged.'
+    return
+  fi
   if [[ -n "${SUDO_USER-}" ]]; then
     echo 'Run this installer as your own user without sudo.' >&2
     return 1

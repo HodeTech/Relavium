@@ -152,7 +152,8 @@ class InstallerTest(unittest.TestCase):
 
     def test_usage_and_truncated_pipe(self):
         self.assertIn("--version", self.pipe("--help").stdout)
-        for args in [("--version",), ("--version", "../local"), ("--version", "1.2.3", "extra"),
+        self.assertIn("--version", self.pipe("-h").stdout)
+        for args in [("--help", "extra"), ("--version",), ("--version", "../local"), ("--version", "1.2.3", "extra"),
                      ("--version", "latest"), ("--force",), ("--version", "01.2.3")]:
             self.refused(self.pipe(*args), "Usage")
         self.refused(self.pipe(SUDO_USER="user"), "without sudo")
