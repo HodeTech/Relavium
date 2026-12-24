@@ -178,7 +178,12 @@ journeys, not exhaustive logic — exhaustive logic belongs in engine unit tests
 
 ## CI gate
 
-PRs must pass: typecheck, lint ([code-style-typescript.md](code-style-typescript.md)), all
+A push limited to documentation and website content runs the
+[focused checks](../decisions/0272-scope-push-checks-to-content-changes.md).
+The comparison includes the full development PR. Use a manual dispatch for
+a full workspace check on demand.
+
+Code changes must pass typecheck, lint ([code-style-typescript.md](code-style-typescript.md)), all
 unit tests, and the fixture-mode conformance suite. Live effort checks run separately from the PR gate.
 Desktop end-to-end jobs remain planned. A red required check blocks merge.
 

@@ -1,7 +1,7 @@
 # Relavium CI — the green gate every push to `main` and `development` must pass, and the one a
 # development -> main pull request is judged by (Phase 0 · 0.G).
 #
-# Runs lint + typecheck + test across every workspace in dependency order with the
+# For code or uncertain changes, runs lint + typecheck + test across every workspace with the
 # Turborepo cache, plus the formatting check and the no-vendor-type-across-the-seam fence.
 #
 # Branch protection (set in the GitHub repo settings, not here): `ci`, `coverage` and `windows-concurrency`
@@ -60,7 +60,43 @@ permissions:
   contents: read
 
 jobs:
+  # A workflow-level path filter would leave protected checks pending.
+  scope:
+    name: Select checks and validate documentation and website changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      mode: ${{ steps.diff.outputs.mode }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - name: Check the entire push and development PR
+        id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+          FORCED: ${{ toJSON(github.event.forced) }}
+        run: node tools/ci/change-scope.mjs
+      - name: Validate content without installing the workspace
+        if: steps.diff.outputs.mode == 'content'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tools/ci/markdown-links.test.mjs tools/ci/skill-parity.test.mjs
+          python3 -B tools/website/build-docs.py --check
+          for file in site/*.js; do node --check "$file"; done
+          bash -n site/install.sh
+          python3 -B tools/website/test-installer.py
+          python3 -B tools/website/test-packaging.py
+          python3 -B tools/website/test-receiver.py
+
   native-fs-assets:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/native-fs.yml
     permissions:
       contents: read
@@ -262,6 +298,7 @@ jobs:
   ci:
     needs:
       [
+        scope,
         native-fs-assets,
         ci-work,
         wire-mutations,
@@ -271,7 +308,7 @@ jobs:
         packed-cli,
         map-controls,
       ]
-    if: ${{ always() }}
+    if: ${{ always() && (needs.scope.result != 'success' || needs.scope.outputs.mode != 'content') }}
     name: lint · typecheck · test
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -593,6 +630,8 @@ jobs:
   # checkouts resolve while the surface packages' peers are not all in the tree yet). Catch
   # peer drift here without breaking local dev.
   peer-dep-gate:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     name: strict peer-dependency check (advisory)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -617,8 +656,8 @@ jobs:
   # nothing to an enforced figure and were about three quarters of a run that took 29 to 45+ minutes on
   # identical code; they still run in `ci-work`.
   coverage:
-    needs: native-fs-assets
-    if: ${{ always() }}
+    needs: [scope, native-fs-assets]
+    if: ${{ always() && needs.scope.outputs.mode != 'content' }}
     name: engine coverage floor (llm, mcp)
     runs-on: ubuntu-latest
     # One file worker isolates unchanged admitted-size case budgets from instrumentation
@@ -689,8 +728,8 @@ jobs:
   # perm assertions are NOT exercised here (a documented Windows no-op — ADR-0050); nor is ink's raw-mode code,
   # which is TTY-gated (the driver-selection gate picks the plain driver without a TTY — see the smoke below).
   windows-concurrency:
-    needs: native-fs-assets
-    if: ${{ always() }}
+    needs: [scope, native-fs-assets]
+    if: ${{ always() && needs.scope.outputs.mode != 'content' }}
     name: windows · db concurrency + filesystem + headless smoke
     runs-on: windows-latest
     timeout-minutes: 25
@@ -819,8 +858,8 @@ jobs:
   # exercise only the Rust and Node lifecycle. A regression of that mapping was the user-visible bug ADR-0127 corrected.
   # Promote it to a required context once it has run clean on the hosted runner.
   macos-native-metadata:
-    needs: native-fs-assets
-    if: ${{ always() }}
+    needs: [scope, native-fs-assets]
+    if: ${{ always() && needs.scope.outputs.mode != 'content' }}
     name: macos · native write metadata host mapping (advisory)
     runs-on: macos-15
     timeout-minutes: 25
@@ -1025,7 +1064,7 @@ jobs:
       artifact-name: ${{ needs.pack-cli.outputs.artifact-name }}
     name: require all installed CLI consumers
     needs: [pack-cli, packed-cli-consumer]
-    if: ${{ always() }}
+    if: ${{ always() && needs.pack-cli.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

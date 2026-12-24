@@ -341,8 +341,8 @@ const nativeGuard = {
   run: "node -e \"require('node:assert/strict').equal(process.env.NATIVE_FS_RESULT, 'success')\"",
 };
 function assertNativePrerequisite(job) {
-  assert.equal(job.if, '${{ always() }}');
-  assert.equal(job.needs, 'native-fs-assets');
+  assert.equal(job.if, "${{ always() && needs.scope.outputs.mode != 'content' }}");
+  assert.deepEqual(job.needs, ['scope', 'native-fs-assets']);
   assert.equal(job.defaults, undefined);
   assert.equal(job['continue-on-error'], undefined);
   const guards = job.steps.filter((step) => step.name === nativeGuard.name);
@@ -436,7 +436,7 @@ test('required checks keep their branch-protection names and cannot be skipped',
     assert.equal(job.name, name, id);
     assertNativePrerequisite(job);
     assert.equal(job['continue-on-error'], undefined, id);
-    assert.equal(job.needs, 'native-fs-assets', id);
+    assert.deepEqual(job.needs, ['scope', 'native-fs-assets'], id);
     assert.equal(job.defaults, undefined, id);
   }
   // The aggregate keeps its required context name (its `if: always()` is pinned with its needs).
@@ -636,7 +636,10 @@ test('Windows cohorts retain twenty-four serial filesystem files and media cases
 function checkWorkspaceJoin(workflow) {
   const ci = workflow.jobs.ci;
   assert.ok(ci.needs.includes('ci-work'));
-  assert.equal(ci.if, '${{ always() }}');
+  assert.equal(
+    ci.if,
+    "${{ always() && (needs.scope.result != 'success' || needs.scope.outputs.mode != 'content') }}",
+  );
   assert.equal(ci.name, 'lint · typecheck · test');
   // The required result is the job's own: a job that tolerates failure would report success whatever its guards say.
   assert.equal(ci['continue-on-error'], undefined);
@@ -1131,4 +1134,44 @@ test('each literal Vitest path in the CI cohorts and Web gate exists in its work
         if (workspace) check(workspace, step.run);
       }
   }
+});
+
+test('the lightweight path requires a checked push and preserves release and code checks', () => {
+  const { jobs } = readCiWorkflow();
+  const { scope } = jobs;
+  assert.equal(scope.if, undefined);
+  assert.equal(scope['continue-on-error'], undefined);
+  assert.deepEqual(scope.outputs, { mode: '${{ steps.diff.outputs.mode }}' });
+  assert.equal(scope.steps[0].with['fetch-depth'], 0);
+  assert.equal(scope.steps[0].with['persist-credentials'], false);
+  const classifier = scope.steps.find((step) => step.id === 'diff');
+  assert.equal(classifier.run, 'node tools/ci/change-scope.mjs');
+  assert.deepEqual(classifier.env, {
+    BEFORE: '${{ github.event.before }}',
+    FORCED: '${{ toJSON(github.event.forced) }}',
+  });
+  const validate = scope.steps.at(-1);
+  assert.equal(validate.if, "steps.diff.outputs.mode == 'content'");
+  assert.equal(validate['continue-on-error'], undefined);
+  for (const check of [
+    'markdown-links.test.mjs',
+    'build-docs.py --check',
+    'test-installer.py',
+    'test-packaging.py',
+    'test-receiver.py',
+  ])
+    assert.ok(validate.run.includes(check), check);
+  for (const id of ['native-fs-assets', 'peer-dep-gate']) {
+    assert.equal(jobs[id].needs, 'scope');
+    assert.equal(jobs[id].if, "needs.scope.outputs.mode == 'full'");
+  }
+  for (const id of ['coverage', 'windows-concurrency', 'macos-native-metadata']) {
+    assert.deepEqual(jobs[id].needs, ['scope', 'native-fs-assets']);
+    assert.equal(jobs[id].if, "${{ always() && needs.scope.outputs.mode != 'content' }}");
+  }
+  assert.ok(jobs.ci.needs.includes('scope'));
+  assert.equal(
+    jobs.ci.if,
+    "${{ always() && (needs.scope.result != 'success' || needs.scope.outputs.mode != 'content') }}",
+  );
 });
