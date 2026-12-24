@@ -23,8 +23,9 @@ the layout at the time of the review.
 ## Watch list
 
 - Recheck the [GitHub controls](phases/mvp-10.md#github-release-controls)
-  before tagging. The three [required CI checks](../../.github/workflows/ci.yml)
-  were verified on `main` on 2026-12-24. Keep the configured check names
+  before tagging. On 2026-12-24 we verified that the active `main` ruleset
+  requires the three [named checks](../../.github/workflows/ci.yml)
+  from GitHub Actions. Keep the configured check names
   and GitHub Actions source aligned if the workflow changes.
 - Before v0.2.0, track [terminal checks](#terminal-qualification) and [upgrade notes](#release-notes).
   [D59 and the accepted release ADR](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)

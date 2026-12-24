@@ -38,8 +38,9 @@ For a screen reader or native scrollback, start with
    already has a runnable workflow, open Relavium in an empty folder for this demo.
 2. Review `Ada` and `3`. When **Run sample** unlocks, press `Ctrl+Y`.
    You should see **Hello, Ada!** and **Count = 6**.
-3. Choose **Change inputs**, enter `5` for the count and run again. You should
-   get **10**. Choose **Back to Home**.
+3. Choose **Change inputs** and press Enter to keep `Ada`. In **Number · times**,
+   replace `3` with `5` and press Enter. Confirm with `Ctrl+Y` when ready.
+   Look for **Count = 10**, then choose **Back to Home**.
 
 The sample runs locally without a model and leaves no saved run.
 To keep a workflow and inspect its history, try
