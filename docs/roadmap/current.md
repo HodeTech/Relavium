@@ -213,7 +213,7 @@ owns MVP-2's.
 
 Workflow agents can use [approved catalog text routes](../decisions/0239-allow-bounded-catalog-attempts-in-workflows.md)
 even when the provider omits an output maximum. See the
-[0.2.0 release notes](../../apps/cli/CHANGELOG.md#unreleased) for workflow
+[0.2.0 release notes](../../apps/cli/CHANGELOG.md#v0-2-0) for workflow
 inputs, MCP startup, export and recovery behaviour.
 
 ## Next work — the CLI MVP

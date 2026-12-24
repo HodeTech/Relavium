@@ -14,6 +14,10 @@ Checking only the last commit could miss code earlier in a push or the PR.
 
 ## Decision
 
+Compare the complete push and PR because the last commit can hide earlier
+code changes. Reject workflow-level path filters because required status
+checks can remain pending when a workflow does not run.
+
 Keep the [push workflow](../../.github/workflows/ci.yml) and its three required
 names. Use the [scope check](../../tools/ci/change-scope.mjs) to compare the
 full push and, on development, all changes from the merge base with main.

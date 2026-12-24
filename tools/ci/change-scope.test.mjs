@@ -22,6 +22,7 @@ test('only unambiguous documentation and website pushes qualify', () => {
     'docs/decisions/01-file.md',
     'apps/cli/README.md',
     'site/index.html',
+    'site/script.js',
     'site/install.ps1',
     'site/docs/index.html',
     'assets/readme/cover.jpg',
@@ -30,7 +31,7 @@ test('only unambiguous documentation and website pushes qualify', () => {
     assert.equal(changeScope(push, reader(file + '\0')), 'content');
   for (const file of [
     '',
-    'site/script.js',
+    'site/script.js', // Missing the NUL terminator of a complete Git diff.
     'docs/test.md\n\0',
     'README.md\0package.json\0',
     'apps/cli/src/index.ts\0',

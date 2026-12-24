@@ -11,6 +11,7 @@ publication guard are documented in
 [release-a-surface.md](../../docs/runbooks/release-a-surface.md).
 
 <a id="unreleased"></a>
+<a id="v0-2-0"></a>
 
 ## [0.2.0] — 2026-12-24
 
