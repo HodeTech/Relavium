@@ -1,6 +1,6 @@
 # Command isolation delivery
 
-> Status: Implemented on `development`. See the [verification checkpoint](#verification-checkpoint) and [platform evidence](#platform-evidence) for qualification limits.
+> Status: On `main` through PR #110. Status checked on 2026-12-24. See the [verification checkpoint](#verification-checkpoint) and [platform evidence](#platform-evidence) for qualification limits.
 
 The maintainer commissioned this work on 2026-12-22. The
 [decision](../../decisions/0266-separate-command-isolation-from-approval.md)

@@ -27,6 +27,11 @@
 > covers the work on `development`. [Integrated results](mvp-12/results.md)
 > distinguish local evidence from open acceptance and release checks.
 >
+> **[PR #112 merge checkpoint](mvp-10.md#pr-112-merge-checkpoint) · 2026-12-24.**
+> MVP-10 upgrade and release preparation are on `main`. The
+> [release evidence](mvp-10.md#release-evidence) tracks the outstanding
+> MVP-A22 and MVP-A23 checks. The 2.6.F release clause remains open.
+>
 > Live progress is canonical in [../current.md](../current.md); the rest of the phase follows. Depends on the Phase 2.5
 > spine (the wired tool-environment and the per-tool approval / mode system), which is **complete** (M2.5-4,
 > PR #69, 2026-07-08), so this phase is unblocked.

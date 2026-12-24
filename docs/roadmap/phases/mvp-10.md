@@ -1,6 +1,6 @@
 # MVP-10 — Prepare and release the CLI
 
-> Status: Implementation ready for review on `development` · 2026-12-23
+> Status: Release preparation merged to `main` in PR #112 · 2026-12-24
 >
 > Publication is blocked pending the evidence below. The package version
 > identifies a candidate until npm and its provenance have been verified.
@@ -37,11 +37,11 @@ checkpoint before tagging. Do not use a prerelease to rehearse publication.
 
 | Requirement | Evidence or outstanding work |
 | --- | --- |
-| Local upgrade | The [earlier readback](../../analysis/UAT/cli-uat-2026-12-20/release.md#upgrade-and-readback) and [candidate rehearsal](#upgrade-and-first-use-checks) cover different migration heads. The installed credential store and other host trials remain open. |
+| Local upgrade | The [earlier readback](../../analysis/UAT/cli-uat-2026-12-20/release.md#upgrade-and-readback) and [candidate rehearsal](#upgrade-and-first-use-checks) cover different migration heads. See the [installed upgrade](#installed-upgrade) for the npm fixture. The installed credential store and other host trials remain open. |
 | Platforms and users | Record [terminal and participant evidence](../deferred-tasks.md#terminal-qualification), including a real Windows Home and chat, legacy console, popup, held-key and assistive technology trials. See also [MVP-12 qualification](mvp-12/results.md#qualification-and-rollback). Headless Windows checks prove a different path. |
 | Live models | Run a manual three-provider turn with authorized accounts. Keep [provider conformance](../deferred-tasks.md#provider-conformance) separate. |
 | Production Web and network MCP | [Qualification](mvp-7/results.md#what-remains-to-qualify) remains open. Include both language scores, service and billing review, real credential stores, withdrawal, cancellation, operator trials and installed performance. |
-| Protected delivery | Verify release environment review and tag policy, npm publisher trust, 2FA, provenance and retirement of repository credentials. Verify the current [branch rules](../deferred-tasks.md#watch-list) and installer status. |
+| Protected delivery | [GitHub controls](#github-release-controls) verified after merge. Recheck at release. Verify npm publisher trust, 2FA, credential retirement and the [installer status](../deferred-tasks.md#website-installer-lifecycle-scripts). Verify provenance after publication. |
 | Before approval | Record exact main SHA, push CI, protected tag, native profiles, four installed receipts, tarball digest, production evidence and human review. |
 | After publication | Verify registry bytes, publisher binding, provenance and post-install checks. Leave M3.5 and the 2.6.F release clause of M2.6-1 open until verified. |
 
@@ -150,17 +150,97 @@ included a separate security assessment under [D64](../current.md#next-work--the
   protected tag run. This old CI artifact provides no candidate release
   evidence.
 
+## PR #112 merge checkpoint
+
+On 2026-12-24 (Europe/Istanbul), [PR #112](https://github.com/HodeTech/Relavium/pull/112)
+merged `development` at `fdd392e97` into `main` as `a4d074050`.
+The two commits have the same Git tree (`880d14053`). Keep their check
+results and their independently built archives separate.
+
+- At `fdd392e97` the [push CI](https://github.com/HodeTech/Relavium/actions/runs/51399315972)
+  passed all 30 jobs on attempt 10. The [website checks](https://github.com/HodeTech/Relavium/actions/runs/51399334173)
+  passed on attempt 4 without deployment. Sonar passed with zero open
+  issues on the PR. All nine inline review threads were resolved.
+- The [build-only rehearsal](https://github.com/HodeTech/Relavium/actions/runs/51399316052)
+  passed on attempt 5 using the archive produced on attempt 3. No publish
+  job ran. Several macOS jobs received no runner. Separately, the
+  [Intel reservation test](https://github.com/HodeTech/Relavium/actions/runs/51399316052/job/158826310326)
+  failed once and [passed on retry](https://github.com/HodeTech/Relavium/actions/runs/51399316052/job/158838164253).
+  The exact cause is unknown. The same test passed 24 consecutive runs
+  locally on macOS arm64 and all four related tests passed together.
+- Each PR archive passed independent verification of all 403 files and
+  four installation reports. The two archives differed in Windows build
+  metadata, the native inventory and package manifest key order. Each
+  set of consumers used one digest throughout its own run.
+
+| Source | Workflow | Archive SHA-256 |
+| --- | --- | --- |
+| `fdd392e97` | CI | `08b060d228e0c6f69fb905adabd1256806e2b98022e7a0e180d31d769ef1efa2` |
+| `fdd392e97` | Release CLI dispatch | `f90c3eb8b28ec50f7975b377f1da9407f276e53fb2b15a70dac8148e4b411499` |
+
+On the first [main push attempt](https://github.com/HodeTech/Relavium/actions/runs/51465507591/attempts/1),
+the macOS arm64 profile received no runner. The dependent checks could
+not verify the native assets. Require a successful run for the exact
+release commit.
+
+The [main Sonar analysis](https://github.com/HodeTech/Relavium/runs/159048445563)
+failed on the existing [installer issue](../deferred-tasks.md#website-installer-lifecycle-scripts).
+The file was unchanged in PR #112. Track this separately from Actions.
+
+### GitHub release controls
+
+Configured after the merge and verified by reading back the active rules
+on 2026-12-24. These controls did not govern PR #112 retroactively.
+
+- The [main ruleset](https://github.com/HodeTech/Relavium/rules/30376298)
+  requires a PR and the existing workspace aggregate, engine coverage
+  and Windows checks from GitHub Actions. No actor can bypass this ruleset.
+  It does not require an additional reviewer or an up-to-date base.
+  The ruleset does not apply to `development`.
+- The [release tag ruleset](https://github.com/HodeTech/Relavium/rules/19758431)
+  now restricts updates as well as creation, deletion and non-fast-forward
+  changes to `v*` tags. The two existing repository role exceptions are
+  unchanged. Never move a published tag.
+- The `release` environment has one deployment policy, for tags matching
+  `v*`, and one named user reviewer. Administrator bypass is disabled.
+  With a single administrator, the initiator can approve their own run.
+  Revisit self-review when a second maintainer is available.
+
+Verification used the effective branch rules, required check identities,
+tag ruleset and deployment policy. No test push, deployment or approval
+was performed. The repository publishing credential was still present
+at this check. Its retirement and npm publisher setup remain
+[maintainer actions](../../runbooks/release-a-surface.md#release-steps).
+
+### Installed upgrade
+
+On 2026-12-24, macOS arm64, Node 22.23.1 and pnpm 9.12.3, verified the
+published `relavium@0.1.1` archive against its registry SHA-512 integrity
+value. Installed it and the rehearsal package outside the workspace with
+separate temporary homes. Only `better-sqlite3` and `esbuild` could run
+dependency build scripts. Both installed CLIs passed version and help.
+
+The published CLI ran the [sample](../../../site/hello.relavium.yaml).
+After closing it and taking a backup, the candidate read the same eight
+events twice. The operator database went from five to 67 migrations,
+preserved mode 0600 and passed SQLite integrity and foreign key checks.
+Configuration stayed identical. The old CLI read all eight events from a
+separate restore at five migrations. The upgraded home remained at 67.
+The candidate also ran the sample and read its logs. Each of the four
+[unsupported grants](../../../apps/cli/CHANGELOG.md#unreleased) exited
+with code 2. In an 80×24 tmux session, skipping setup and opening
+`/workflows` offered `s` in an empty project. After confirmation the
+sample doubled 3 to 6 and 5 to 10. Returning to Home and exiting left
+no files in the project. No live model or installed credential store
+was exercised.
 
 ## Release decision
 
-Hold the tag. On 2026-12-23 GitHub reported an active `v*` tag ruleset,
-an unprotected `main` and no configured `release` environment. Recheck
-the effective rules and the [operator prerequisites](../../runbooks/release-a-surface.md#cli-npm)
-before requesting publication. The registry served `0.1.1` and a direct
-lookup of `0.2.0` returned 404. No credential change, publisher setup,
-tag creation or registry write was part of these checks.
+Hold the tag. On 2026-12-24 the registry served `0.1.1`. The version
+lookup for `0.2.0` returned 404 and there was no `v0.2.0` tag.
 
-Record PR checks against their own head. The next steps are maintainer
-review, closure of the outstanding platform and production gates,
-verification of the final main push, then a separately authorized tag
-and [publication procedure](../../runbooks/release-a-surface.md#release-steps).
+Complete the [remaining evidence](#release-evidence) and follow the
+[operator procedure](../../runbooks/release-a-surface.md#cli-npm).
+A new main revision requires its own successful push checks. A release
+requires a separate protected tag, fresh package verification, human
+approval and post-publication checks.
