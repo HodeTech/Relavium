@@ -27,6 +27,11 @@ assert.ok(!process.env.NPM_TOKEN && !process.env.NODE_OPTIONS && !process.env.NO
 assert.ok(fs.existsSync('package.json'));
 if (args[0] === 'config') {
   if (scenario === 'broken') process.exit(17);
+  if (scenario === 'prefix') {
+    require('node:child_process').execFileSync(path.join(tools, 'real-npm'), args,
+      {stdio: 'inherit'});
+    process.exit(0);
+  }
   console.log('ignore-scripts=' + (process.env.npm_config_ignore_scripts || 'false'));
   console.log('strict-allow-scripts=' + (scenario === 'strict'));
   console.log('allow-scripts=' + (process.env.npm_config_allow_scripts || ''));
@@ -52,6 +57,16 @@ assert.equal(args[0], 'install');
 assert.ok(args.includes('--ignore-scripts') && args.includes('--omit=dev'));
 assert.ok(args.includes('--package-lock=true') && args.includes('--save-exact'));
 if (scenario === 'fail') { console.error('PRIVATE_OUTPUT'); process.exit(42); }
+if (scenario === 'grandchild') {
+  require('node:child_process').spawn(process.execPath, ['-e', `
+    process.on('SIGTERM', () => {});
+    const root = process.argv[1] + '/';
+    const fs = require('node:fs');
+    fs.writeFileSync(root + 'waiting', '');
+    setTimeout(() => fs.writeFileSync(root + 'survived', ''), 3000);
+  `, tools], {stdio: 'ignore'});
+  return;
+}
 if (scenario === 'wait' || scenario === 'timeout') {
   process.on('SIGTERM', () => { if (scenario === 'timeout') process.exit(0); });
   fs.writeFileSync(path.join(tools, 'waiting'), '');
@@ -145,8 +160,8 @@ class InstallerTest(unittest.TestCase):
         self.pipe(script=INSTALLER.rsplit("\nif [[", 1)[0])
         self.assertFalse(self.calls.exists())
 
-    def test_cancel_install(self):
-        (self.tools / "scenario").write_text("wait")
+    def cancel(self, scenario):
+        (self.tools / "scenario").write_text(scenario)
         script = self.root / "install.sh"
         script.write_text(INSTALLER)
         with subprocess.Popen(["/bin/bash", script], cwd=self.project, text=True,
@@ -168,6 +183,14 @@ class InstallerTest(unittest.TestCase):
         self.assertNotIn("Installed", out)
         self.assertFalse(self.launcher.is_symlink())
         self.assertEqual(list(self.store.iterdir()), [])
+
+    def test_cancel_install(self):
+        self.cancel("wait")
+
+    def test_cancel_hook_after_npm_exits(self):
+        self.cancel("grandchild")
+        time.sleep(3.1)
+        self.assertFalse((self.tools / "survived").exists())
 
     def test_missing_and_old_node(self):
         self.refused(self.pipe(PATH=""), "Node.js 22")
@@ -218,14 +241,24 @@ exec "$REAL_NODE" -e 'Object.defineProperty(process.versions, "node", {value:"21
                 self.assertEqual(list(self.store.iterdir()), [])
 
     def test_explicit_script_policy(self):
-        for packages in ["other", "better-sqlite3@12.11.0"]:
+        for packages in ["other", "better-sqlite3@12.11.0", "better-sqlite3@^12.0.0 || 12.11.1"]:
             result = self.pipe(npm_config_allow_scripts=packages)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("restricts", result.stderr)
             self.assertNotIn("rebuild", self.calls.read_text())
-        for packages in ["better-sqlite3", "other, better-sqlite3@12.11.1"]:
+        for packages in ["better-sqlite3", "other, better-sqlite3@12.11.1",
+                         "better-sqlite3@*", "better-sqlite3@12.11.0 || 12.11.1"]:
             result = self.pipe(npm_config_allow_scripts=packages)
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_prefix_policy(self):
+        config = self.root / "prefix/etc/npmrc"
+        config.parent.mkdir(parents=True)
+        config.write_text("ignore-scripts=true\n")
+        result = self.pipe(scenario="prefix", NPM_CONFIG_PREFIX="../prefix")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("restricts", result.stderr)
+        self.assertNotIn('"install"', self.calls.read_text())
 
     def test_protect_unrelated_files(self):
         self.launcher.parent.mkdir(parents=True)
@@ -276,6 +309,14 @@ exec "$REAL_NODE" -e 'Object.defineProperty(process.versions, "node", {value:"21
         self.assertIn("comes first", result.stdout)
         self.assertIn("fish_add_path --move", result.stdout)
         self.assertIn('Open Home: "$HOME/.local/bin/relavium"', result.stdout)
+
+    def test_previous_global_command(self):
+        (self.tools / "relavium").symlink_to(NODE)
+        result = self.pipe(PATH=str(self.launcher.parent) + ":" + str(self.tools))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("hash -r", result.stdout)
+        self.assertIn("back up", result.stdout)
+        self.assertIn("Open Home: relavium", result.stdout)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ Use [Node.js](https://nodejs.org/) 22 or newer with npm. Install from a terminal
 
 **Upgrading from 0.1.x?** Finish or cancel all runs and close the old CLI on this account first. Back up the closed `~/.relavium` directory privately. Opening Home in 0.2.0 can mark a still-running older workflow as crashed. History upgrades on first database access. Keep the original backup if you need to go back.
 
-Check `relavium --version`. This guide describes 0.2.0. If you see 0.1.1, use [a source build](source.md) to try Home before the release. Both installation methods below use the [published npm package](https://www.npmjs.com/package/relavium).
+If you already have the CLI, check `relavium --version`. This guide describes 0.2.0. If you see 0.1.1, use [a source build](source.md) to try Home before the release. Both installation methods below use the [published npm package](https://www.npmjs.com/package/relavium).
 
 ## Install with npm
 
@@ -30,6 +30,8 @@ On macOS or Linux with x64 or arm64 Node.js, use Bash or Zsh with curl. [Review 
 The installer uses public npm packages, disables scripts during installation and prepares only the SQLite driver. It can download a native binary or require local build tools. It checks SQLite and the CLI version before switching `~/.local/bin/relavium`. It leaves your shell profile and global npm packages alone. If your npm policy blocks scripts, use your approved installation process.
 
 If the installer reports a PATH problem, run `export PATH="$HOME/.local/bin:$PATH"` for this Bash or Zsh terminal. To keep the change, add that line to your shell startup file. In fish use `fish_add_path --move "$HOME/.local/bin"`. Check `command -v relavium`. You can also run `"$HOME/.local/bin/relavium"` directly. For an exact release, download the reviewed file and run `bash install.sh --version X.Y.Z` with the published version.
+
+When switching from another installation, reopen the terminal or run `hash -r` in Bash or Zsh. If a shell alias or function still takes precedence, use the full launcher path.
 
 ## Open a practice folder
 

@@ -86,6 +86,8 @@ async function run(program, args, cwd, environment, hint) {
     job.on('close', resolve);
   });
   clearTimeout(timer);
+  // A child with its own stdio can outlive a cancelled npm group leader.
+  if (force) signalGroup('SIGKILL');
   clearTimeout(force);
   cancel = undefined;
   check(!stopped, 'Installation cancelled.');
@@ -132,20 +134,39 @@ function verifyPackage(directory, packages, name) {
   return manifest;
 }
 
-async function install(stage, scratch, target) {
-  const home = { ...env, HOME: scratch, TMPDIR: scratch };
+// Preserve config selectors for the policy query only. Resolve relative paths
+// before changing npm's working directory from the caller's to the stage.
+function policyEnvironment(scratch) {
   const policy = { ...env, HOME, npm_config_cache: scratch };
-  for (const key of Object.keys(process.env)) {
-    if (/^npm_config_(ignore_scripts|allow_scripts|strict_allow_scripts|userconfig|globalconfig)$/i.test(key)) {
-      policy[key] = /config$/i.test(key) ? path.resolve(process.env[key]) : process.env[key];
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!value) continue;
+    const name = key.toLowerCase().replaceAll('-', '_');
+    if (key === 'PREFIX' || key === 'DESTDIR') {
+      policy[key] = path.resolve(value);
+    } else if (/^npm_config_(prefix|userconfig|globalconfig)$/.test(name)) {
+      policy[name] = path.resolve(value);
+    } else if (/^npm_config_(ignore_scripts|allow_scripts|strict_allow_scripts)$/.test(name)) {
+      policy[name] = value;
     }
   }
+  return policy;
+}
+
+function allowsDriver(spec, version) {
+  if (spec === 'better-sqlite3' || spec === 'better-sqlite3@*') return true;
+  if (!spec.startsWith('better-sqlite3@')) return false;
+  const versions = spec.slice('better-sqlite3@'.length).split('||').map(pin => pin.trim());
+  return versions.every(pin => release.test(pin)) && versions.includes(version);
+}
+
+async function install(stage, scratch, target) {
+  const home = { ...env, HOME: scratch, TMPDIR: scratch };
   fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify({
     name: 'relavium-install', private: true, version: '1.0.0',
     allowScripts: { 'better-sqlite3': true }
   }));
   const settings = await run('npm', ['config', 'get', 'ignore-scripts', 'strict-allow-scripts', 'allow-scripts'],
-    stage, policy, 'Check npm --version and your npm configuration.');
+    stage, policyEnvironment(scratch), 'Check npm --version and your npm configuration.');
   const restriction = 'npm restricts installation scripts. Use your managed npm setup for the SQLite driver.';
   const allow = settings.match(/^allow-scripts=(.*)$/m)?.[1];
   check(settings.length < 4096 && allow !== undefined && /^ignore-scripts=false$/m.test(settings) &&
@@ -162,9 +183,7 @@ async function install(stage, scratch, target) {
   const cli = verifyPackage(stage, packages, 'relavium');
   const driver = verifyPackage(stage, packages, 'better-sqlite3');
   if (allow && allow !== 'undefined') {
-    const names = allow.split(',').map(name => name.trim());
-    check(names.includes('better-sqlite3') ||
-      names.includes('better-sqlite3@' + driver.version), restriction);
+    check(allow.split(',').some(name => allowsDriver(name.trim(), driver.version)), restriction);
   }
   const file = path.join(stage, entry);
   check((target === 'latest' || cli.version === target) &&
@@ -189,6 +208,16 @@ async function install(stage, scratch, target) {
   return version;
 }
 
+function commandOnPath() {
+  for (const dir of dirs) {
+    try {
+      const file = path.join(dir, 'relavium');
+      fs.accessSync(file, fs.constants.X_OK);
+      if (fs.statSync(file).isFile()) return fs.realpathSync(file);
+    } catch { /* Skip missing or inaccessible PATH entries. */ }
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
   check(!args.length || (args.length === 2 && args[0] === '--version' &&
@@ -201,6 +230,7 @@ async function main() {
   const store = directory(directory(local, 'share'), 'relavium-cli', true);
   const bin = path.join(directory(local, 'bin'), 'relavium');
   const before = previous(bin, store);
+  const existing = commandOnPath();
   const stage = fs.mkdtempSync(path.join(store, 'install-'));
   let activated = false;
   try {
@@ -220,18 +250,18 @@ async function main() {
     }
     activated = true;
     console.log('Installed Relavium ' + version + ' in ~/.local/bin.');
-    const first = dirs.map(dir => path.join(dir, 'relavium')).find(f => {
-      try { fs.accessSync(f, fs.constants.X_OK); return fs.statSync(f).isFile(); }
-      catch { return false; }
-    });
-    const onPath = first && fs.realpathSync(first) === file;
+    const first = commandOnPath();
+    const onPath = first === file;
     if (!onPath) {
       console.log(first ? 'Another relavium comes first on PATH.' : 'Add ~/.local/bin to PATH.');
       console.log(process.env.SHELL?.endsWith('/fish') ?
         '  fish_add_path --move "$HOME/.local/bin"' :
         'For this terminal or your shell startup file:\n  export PATH="$HOME/.local/bin:$PATH"');
     }
-    if (before || (first && !onPath)) {
+    if (existing && existing !== before && onPath) {
+      console.log('Reopen your terminal or run hash -r in Bash or Zsh, then check command -v relavium.');
+    }
+    if (before || existing || fs.existsSync(path.join(HOME, '.relavium'))) {
       console.log('Before opening, close other sessions and back up ~/.relavium.');
     }
     if (before) console.log('Previous build retained. Cleanup: https://relavium.ai/docs#installation');
