@@ -1,3 +1,4 @@
+const installCompat = require('../cli-package/install-compat.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
@@ -176,7 +177,31 @@ function transportEnvironment(home) {
   return network;
 }
 
-async function install(stage, scratch, target, writeLauncher) {
+const launcher = 'relavium.mjs';
+function writeLauncher(stage, version) {
+  const retry = windows
+    ? 'irm https://relavium.ai/install.ps1 | iex'
+    : '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash -s -- --version ' +
+      version +
+      ')';
+  const file = path.join(stage, launcher);
+  fs.writeFileSync(
+    file,
+    `#!/usr/bin/env node
+if (process.versions.modules !== '${process.versions.modules}' || process.arch !== '${process.arch}') {
+  console.error('Node.js changed. Reinstall Relavium with the active Node.js (22 or newer) to rebuild SQLite.');
+  console.error('  ${retry}');
+  process.exitCode = 1;
+} else {
+  await import('./${entry}');
+}
+`,
+    { flag: 'wx', mode: 0o700 },
+  );
+  return file;
+}
+
+async function install(stage, scratch, target) {
   const home = { ...env, HOME: scratch, TMPDIR: scratch };
   if (windows) {
     home.USERPROFILE = home.APPDATA = home.LOCALAPPDATA = home.TEMP = home.TMP = scratch;
@@ -188,6 +213,7 @@ async function install(stage, scratch, target, writeLauncher) {
       private: true,
       version: '1.0.0',
       allowScripts: { 'better-sqlite3': true },
+      overrides: installCompat(process.versions.node).npm,
     }),
   );
   const settings = await run(
@@ -234,12 +260,13 @@ async function install(stage, scratch, target, writeLauncher) {
     [
       'install',
       '--ignore-scripts',
+      '--engine-strict',
       '--omit=dev',
       '--save-exact',
       '--package-lock=true',
       'relavium@' + target,
     ],
-    'Download failed. Check your connection, npm and the requested release.',
+    'Download failed. Check your connection, npm and Node.js compatibility. Try a current Node.js LTS.',
   );
 
   const { packages } = read(path.join(stage, 'package-lock.json'));
@@ -296,4 +323,4 @@ async function install(stage, scratch, target, writeLauncher) {
   return version;
 }
 
-module.exports = { install, marker };
+module.exports = { install, marker, launcher };

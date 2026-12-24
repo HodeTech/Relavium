@@ -36,6 +36,21 @@ install_relavium() {
   exec node --input-type=commonjs - "$@" <<'RELAVIUM_INSTALL'
 'use strict';
 // BEGIN common installer
+// The website installer and the external package consumer own their temporary
+// projects. Keep the engine checks strict in both. SDK 1.32.2 and 1.32.3
+// accept ^1.19.9 || ^2.0.5, but node-server 2.2.0 requires Node >=22.12.
+// Limit the selection to these verified parents; never rewrite a new SDK's range.
+const installCompat = function installCompat(version) {
+  const [major, minor] = version.split('.').map(Number);
+  if (major !== 22 || minor >= 12) return {};
+  const parent = '@modelcontextprotocol/sdk@1.32.2 || 1.32.3';
+  const child = '@hono/node-server';
+  const compatible = '~2.1.13';
+  return {
+    npm: { [parent]: { [child]: compatible } },
+    pnpm: { [parent + '>' + child]: compatible },
+  };
+};
 const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
@@ -214,7 +229,31 @@ function transportEnvironment(home) {
   return network;
 }
 
-async function install(stage, scratch, target, writeLauncher) {
+const launcher = 'relavium.mjs';
+function writeLauncher(stage, version) {
+  const retry = windows
+    ? 'irm https://relavium.ai/install.ps1 | iex'
+    : '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash -s -- --version ' +
+      version +
+      ')';
+  const file = path.join(stage, launcher);
+  fs.writeFileSync(
+    file,
+    `#!/usr/bin/env node
+if (process.versions.modules !== '${process.versions.modules}' || process.arch !== '${process.arch}') {
+  console.error('Node.js changed. Reinstall Relavium with the active Node.js (22 or newer) to rebuild SQLite.');
+  console.error('  ${retry}');
+  process.exitCode = 1;
+} else {
+  await import('./${entry}');
+}
+`,
+    { flag: 'wx', mode: 0o700 },
+  );
+  return file;
+}
+
+async function install(stage, scratch, target) {
   const home = { ...env, HOME: scratch, TMPDIR: scratch };
   if (windows) {
     home.USERPROFILE = home.APPDATA = home.LOCALAPPDATA = home.TEMP = home.TMP = scratch;
@@ -226,6 +265,7 @@ async function install(stage, scratch, target, writeLauncher) {
       private: true,
       version: '1.0.0',
       allowScripts: { 'better-sqlite3': true },
+      overrides: installCompat(process.versions.node).npm,
     }),
   );
   const settings = await run(
@@ -272,12 +312,13 @@ async function install(stage, scratch, target, writeLauncher) {
     [
       'install',
       '--ignore-scripts',
+      '--engine-strict',
       '--omit=dev',
       '--save-exact',
       '--package-lock=true',
       'relavium@' + target,
     ],
-    'Download failed. Check your connection, npm and the requested release.',
+    'Download failed. Check your connection, npm and Node.js compatibility. Try a current Node.js LTS.',
   );
 
   const { packages } = read(path.join(stage, 'package-lock.json'));
@@ -334,10 +375,9 @@ async function install(stage, scratch, target, writeLauncher) {
   return version;
 }
 
-module.exports = { install, marker };
+module.exports = { install, marker, launcher };
 // END common installer
 const dirs = PATH.split(path.delimiter);
-const launcher = 'relavium.mjs';
 
 function directory(parent, name, privateOnly = false) {
   const dir = path.join(parent, name);
@@ -360,20 +400,6 @@ function previous(bin, store) {
     [entry, launcher].some(name => target === path.join(store, folder, name)) &&
     fs.existsSync(path.join(store, folder, marker)), conflict);
   return target;
-}
-
-function writeLauncher(stage, version) {
-  const file = path.join(stage, launcher);
-  fs.writeFileSync(file, `#!/usr/bin/env node
-if (process.versions.modules !== '${process.versions.modules}' || process.arch !== '${process.arch}') {
-  console.error('Node.js changed. Reinstall Relavium with the active Node.js (22 or newer) to rebuild SQLite.');
-  console.error('  (set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash -s -- --version ${version})');
-  process.exitCode = 1;
-} else {
-  await import('./${entry}');
-}
-`, { flag: 'wx', mode: 0o700 });
-  return file;
 }
 
 function commandOnPath() {
@@ -403,7 +429,7 @@ async function main() {
   let activated = false;
   try {
     const scratch = directory(stage, 'temporary', true);
-    const version = await install(stage, scratch, args[1] || 'latest', writeLauncher);
+    const version = await install(stage, scratch, args[1] || 'latest');
     fs.rmSync(scratch, { recursive: true });
     fs.writeFileSync(path.join(stage, marker), version + '\n', { flag: 'wx' });
     const file = path.join(stage, launcher);

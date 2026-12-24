@@ -24,6 +24,12 @@ def main():
     parser.add_argument("--check", action="store_true")
     check = parser.parse_args().check
     common = Path(__file__).with_name("install-common.cjs").read_text(encoding="ascii")
+    # Keep downloads self-contained, including the package consumer's Node floor policy.
+    policy = (ROOT / "tools/cli-package/install-compat.cjs").read_text(encoding="ascii")
+    reference = "const installCompat = require('../cli-package/install-compat.cjs');"
+    if common.count(reference) != 1 or policy.count("module.exports = ") != 1:
+        raise SystemExit("Invalid Node compatibility module")
+    common = common.replace(reference, policy.replace("module.exports = ", "const installCompat = ").rstrip())
     for name in ("install.sh", "install.ps1"):
         script = SITE / name
         source = script.read_text(encoding="ascii")

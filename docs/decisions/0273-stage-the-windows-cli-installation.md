@@ -13,6 +13,10 @@ versions. A second package format adds a separate distribution to maintain.
 
 ## Decision
 
+Use per-user staging as the default. Global npm alone would leave older
+clients free to run additional installation hooks. A standalone executable
+would require a separate package format and release process.
+
 Offer a [PowerShell installer](../../site/install.ps1) and a
 [CMD download](../../site/install.cmd) for users of x64 and arm64 Windows
 Node.js with bundled npm. CMD checks the PowerShell bytes against a digest
@@ -21,7 +25,9 @@ embedded during generation. Both use the published npm package and the
 Keep global npm available for users managing their own installation.
 
 Stage under the user's roaming npm directory. Point a per-user command file
-at the tested Node executable and versioned installation directory. Avoid
+at the tested Node executable and versioned installation directory.
+For Node paths that cannot be stored in ASCII batch source, locate Node
+on PATH at launch. Verify architecture and module ABI before loading the CLI. Avoid
 administrator rights, changes to PATH and script policy, and overwrites of
 unrelated launchers. Keep previously active builds for open sessions.
 Check the package, SQLite, sample history and update behavior on Windows

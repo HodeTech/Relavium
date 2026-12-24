@@ -10,6 +10,7 @@ on:
       - 'README.md'
       - 'infra/hetzner/**'
       - 'tools/website/**'
+      - 'tools/cli-package/install-compat.cjs'
       - '.github/workflows/website-hetzner.yml'
   workflow_dispatch:
     inputs:

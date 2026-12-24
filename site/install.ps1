@@ -8,7 +8,12 @@
   $oldPath = $env:Path
   $oldOptions = $env:NODE_OPTIONS
   $oldModules = $env:NODE_PATH
+  $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $mutex = [Threading.Mutex]::new($false, "Global\RelaviumInstaller-$sid")
+  $owned = $false
   try {
+    try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
+    if (!$owned) { throw 'Another Relavium installation is in progress. Wait for it to finish.' }
     $env:NODE_OPTIONS = $null
     $env:NODE_PATH = $null
     $env:Path = (($oldPath -split ';') | Where-Object { $_ -match '^[a-zA-Z]:[\\/]' }) -join ';'
@@ -19,6 +24,21 @@
     $program = @'
 'use strict';
 // BEGIN common installer
+// The website installer and the external package consumer own their temporary
+// projects. Keep the engine checks strict in both. SDK 1.32.2 and 1.32.3
+// accept ^1.19.9 || ^2.0.5, but node-server 2.2.0 requires Node >=22.12.
+// Limit the selection to these verified parents; never rewrite a new SDK's range.
+const installCompat = function installCompat(version) {
+  const [major, minor] = version.split('.').map(Number);
+  if (major !== 22 || minor >= 12) return {};
+  const parent = '@modelcontextprotocol/sdk@1.32.2 || 1.32.3';
+  const child = '@hono/node-server';
+  const compatible = '~2.1.13';
+  return {
+    npm: { [parent]: { [child]: compatible } },
+    pnpm: { [parent + '>' + child]: compatible },
+  };
+};
 const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
@@ -197,7 +217,31 @@ function transportEnvironment(home) {
   return network;
 }
 
-async function install(stage, scratch, target, writeLauncher) {
+const launcher = 'relavium.mjs';
+function writeLauncher(stage, version) {
+  const retry = windows
+    ? 'irm https://relavium.ai/install.ps1 | iex'
+    : '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash -s -- --version ' +
+      version +
+      ')';
+  const file = path.join(stage, launcher);
+  fs.writeFileSync(
+    file,
+    `#!/usr/bin/env node
+if (process.versions.modules !== '${process.versions.modules}' || process.arch !== '${process.arch}') {
+  console.error('Node.js changed. Reinstall Relavium with the active Node.js (22 or newer) to rebuild SQLite.');
+  console.error('  ${retry}');
+  process.exitCode = 1;
+} else {
+  await import('./${entry}');
+}
+`,
+    { flag: 'wx', mode: 0o700 },
+  );
+  return file;
+}
+
+async function install(stage, scratch, target) {
   const home = { ...env, HOME: scratch, TMPDIR: scratch };
   if (windows) {
     home.USERPROFILE = home.APPDATA = home.LOCALAPPDATA = home.TEMP = home.TMP = scratch;
@@ -209,6 +253,7 @@ async function install(stage, scratch, target, writeLauncher) {
       private: true,
       version: '1.0.0',
       allowScripts: { 'better-sqlite3': true },
+      overrides: installCompat(process.versions.node).npm,
     }),
   );
   const settings = await run(
@@ -255,12 +300,13 @@ async function install(stage, scratch, target, writeLauncher) {
     [
       'install',
       '--ignore-scripts',
+      '--engine-strict',
       '--omit=dev',
       '--save-exact',
       '--package-lock=true',
       'relavium@' + target,
     ],
-    'Download failed. Check your connection, npm and the requested release.',
+    'Download failed. Check your connection, npm and Node.js compatibility. Try a current Node.js LTS.',
   );
 
   const { packages } = read(path.join(stage, 'package-lock.json'));
@@ -317,7 +363,7 @@ async function install(stage, scratch, target, writeLauncher) {
   return version;
 }
 
-module.exports = { install, marker };
+module.exports = { install, marker, launcher };
 // END common installer
 
 function directory(parent, name) {
@@ -328,15 +374,15 @@ function directory(parent, name) {
   return dir;
 }
 
-function writeLauncher(stage) {
-  // Invoke the same runtime that prepared and checked SQLite.
-  return path.join(stage, entry);
-}
-
 function launcherText(folder) {
-  check(!/[%\r\n"]/.test(process.execPath), 'Use a Node.js path without percent signs or quotes.');
-  return '@echo off\r\nsetlocal DisableDelayedExpansion\r\n"' + process.execPath +
-    '" "%~dp0relavium-cli\\' + folder + '\\node_modules\\relavium\\dist\\index.js" %*\r\n';
+  // Keep batch source ASCII regardless of the user's active console code page.
+  // Resolve via PATH only for paths which cannot be represented literally.
+  const executable = /^[\x20-\x7e]+$/.test(process.execPath) && !/[%"]/.test(process.execPath)
+    ? 'set "RELAVIUM_NODE=' + process.execPath + '"'
+    : 'for %%N in (node.exe) do set "RELAVIUM_NODE=%%~$PATH:N"';
+  return '@echo off\r\nsetlocal DisableDelayedExpansion\r\nset "RELAVIUM_NODE="\r\n' +
+    executable + '\r\nif not defined RELAVIUM_NODE (echo Install Node.js 22 or newer and reopen this terminal. 1>&2 & exit /b 1)\r\n' +
+    '"%RELAVIUM_NODE%" "%~dp0relavium-cli\\' + folder + '\\' + launcher + '" %*\r\n';
 }
 
 function previous(bin, store) {
@@ -345,7 +391,7 @@ function previous(bin, store) {
   const conflict = 'A different relavium.cmd already exists in the npm folder. Keep it or uninstall it first.';
   check(stat.isFile() && stat.size <= 4096, conflict);
   const content = fs.readFileSync(bin, 'utf8');
-  const match = /relavium-cli\\(install-[a-zA-Z0-9]{6})\\node_modules/.exec(content);
+  const match = /relavium-cli\\(install-[a-zA-Z0-9]{6})\\(?:node_modules|relavium\.mjs)/.exec(content);
   check(match, conflict);
   const dir = path.join(store, match[1]);
   check(fs.lstatSync(dir).isDirectory() && fs.readFileSync(path.join(dir, marker), 'utf8') === content, conflict);
@@ -366,7 +412,7 @@ async function main() {
   let active = false;
   try {
     const scratch = directory(stage, 'temporary');
-    const version = await install(stage, scratch, 'latest', writeLauncher);
+    const version = await install(stage, scratch, 'latest');
     fs.rmSync(scratch, { recursive: true });
     const command = launcherText(path.basename(stage));
     const next = path.join(stage, 'next.cmd');
@@ -395,6 +441,8 @@ main().catch(error => {
     $program | & $node.Source --input-type=commonjs -
     if ($LASTEXITCODE -ne 0) { throw 'Installation stopped. See https://relavium.ai/docs#installation' }
   } finally {
+    if ($owned) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
     $env:Path = $oldPath
     $env:NODE_OPTIONS = $oldOptions
     $env:NODE_PATH = $oldModules

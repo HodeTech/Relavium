@@ -32,6 +32,7 @@ import {
   runPnpm,
 } from './process.mjs';
 import { runInstalledSmoke } from './smoke/index.mjs';
+import installCompat from './install-compat.cjs';
 import { completeConsumer } from './consumer-lifetime.mjs';
 
 assert.equal(process.argv.length, 4, 'artifact and report directories required');
@@ -82,7 +83,10 @@ await completeConsumer({
         private: true,
         version: '0.0.0',
         packageManager: 'pnpm@9.12.3',
-        pnpm: { onlyBuiltDependencies: ['better-sqlite3', 'esbuild'] },
+        pnpm: {
+          onlyBuiltDependencies: ['better-sqlite3', 'esbuild'],
+          overrides: installCompat(process.versions.node).pnpm,
+        },
       }) + '\n',
     );
     const version = await runPnpm(['--version'], { cwd: home, env });

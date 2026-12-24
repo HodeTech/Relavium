@@ -113,6 +113,15 @@ public registry packages; runtime provider responses are synthetic and keychain 
 access is refused. No workspace install, product build, repack, provider request or
 credential is used by a consumer. Actual installed dependency versions and metadata
 digests are recorded; a workspace resolution is never substituted.
+On Node 22.0 through 22.11 the [shared installer policy](install-compat.cjs)
+selects the compatible `@hono/node-server` 2.1 patch line for MCP SDK 1.32.2
+and 1.32.3. Both accept that line. Version 2.2.0 requires Node 22.12.
+The minimum consumer exercises this same project-level selection with
+strict engine checks, independently of the workspace lock. The other
+three consumers resolve the default graph. The minimum check covers
+the staged installation. A strict global install on early Node 22 may
+still reject the unmodified published dependency range.
+
 The consumer also executes the actual installed command shim through `pnpm exec`
 for `--version` and `--help`, including the generated `.cmd` entry on Windows.
 Missing or broken shims and wrong output refuse; both passes are required in the

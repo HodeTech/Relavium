@@ -6,6 +6,8 @@ Use [Node.js](https://nodejs.org/) 22 or newer with npm. Install from a terminal
 
 All methods install the [CLI](../../../../apps/cli/README.md) published on npm as `relavium`. After installation, check that `relavium --version` prints `0.2.0`. If you still see an older version, reopen the terminal and check which installation comes first on PATH.
 
+For Node.js 22.0 through 22.11, use the website installer below. It selects a compatible MCP dependency. A global installation with strict engine checks can fail on those versions. Use a current Node.js LTS release for global npm.
+
 ## macOS and Linux
 
 On macOS or Linux with x64 or arm64 Node.js, use Bash or Zsh with curl. [Review the script](../../../../site/install.sh) first. The command downloads and runs it with your account’s permissions. Never use `sudo`.
@@ -13,6 +15,8 @@ On macOS or Linux with x64 or arm64 Node.js, use Bash or Zsh with curl. [Review 
 ```bash
 curl -fsS https://relavium.ai/install.sh | bash
 ```
+
+For automation, use `(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)` in Bash or Zsh. The short interactive command can return success when curl fails and Bash receives no input. Always check `relavium --version`.
 
 The installer uses public npm packages, disables scripts during installation and prepares only the SQLite driver. It can download a native binary or require local build tools. It checks SQLite and the CLI version before switching `~/.local/bin/relavium`. It leaves your shell profile and global npm packages alone. If your npm policy blocks scripts, use your approved installation process.
 
@@ -28,7 +32,7 @@ Use x64 or arm64 Node.js with the bundled npm. Review the [PowerShell installer]
 irm https://relavium.ai/install.ps1 | iex
 ```
 
-In Command Prompt, run the following command. You can also download and review [install.cmd](../../../../site/install.cmd) before opening it. That file checks the downloaded PowerShell script against its expected SHA-256 digest. If the files no longer match, download both again from the current site.
+In Command Prompt, the following command runs the same PowerShell download directly. You can also download and review [install.cmd](../../../../site/install.cmd) before opening it. That file checks the downloaded PowerShell script against its expected SHA-256 digest. If the files no longer match, download both again from the current site.
 
 ```text
 powershell.exe -NoProfile -Command "irm https://relavium.ai/install.ps1 | iex"

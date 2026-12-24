@@ -67,6 +67,7 @@ if (args[0] === 'rebuild') {
 }
 assert.equal(args[0], 'install');
 assert.ok(args.includes('--ignore-scripts') && args.includes('--omit=dev'));
+assert.ok(args.includes('--engine-strict'));
 assert.ok(args.includes('--package-lock=true') && args.includes('--save-exact'));
 if (scenario === 'fail') { console.error('PRIVATE_OUTPUT'); process.exit(42); }
 if (scenario === 'grandchild') {
