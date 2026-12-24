@@ -3,8 +3,13 @@ import { appendFileSync } from 'node:fs';
 import { isMainModule, resolveGit } from './tool-entry.mjs';
 
 const commit = /^[0-9a-f]{40}$/u;
-const page =
-  /^(?:docs\/.*\.md|(?:apps|packages)\/[^/]+\/(?:README|CHANGELOG)\.md|(?:README|CLAUDE|AGENTS|CONTRIBUTING|SECURITY|CHANGELOG)\.md|assets\/readme\/[^/]+\.(?:jpg|png|webp))$/u;
+const contentPaths = [
+  /^site\//u,
+  /^docs\/.*\.md$/u,
+  /^(?:apps|packages)\/[^/]+\/(?:README|CHANGELOG)\.md$/u,
+  /^(?:README|CLAUDE|AGENTS|CONTRIBUTING|SECURITY|CHANGELOG)\.md$/u,
+  /^assets\/readme\/[^/]+\.(?:jpg|png|webp)$/u,
+];
 
 // Never use a truncated API file list. With renames disabled both the old and
 // new path are visible, including when a source file moves into the site.
@@ -14,7 +19,7 @@ function contentDiff(git, base, head) {
   return diff
     .slice(0, -1)
     .split('\0')
-    .every((file) => !/[\r\n]/u.test(file) && (file.startsWith('site/') || page.test(file)));
+    .every((file) => !/[\r\n]/u.test(file) && contentPaths.some((pattern) => pattern.test(file)));
 }
 
 export function changeScope({ event, ref, before, head, forced }, git) {
