@@ -26,7 +26,9 @@ Preview [English](http://127.0.0.1:4207/docs?lang=en), [Turkish](http://127.0.0.
 
 The [Bash installer](install.sh) stages the published package for the current user on macOS and Linux. [ADR-0271](../docs/decisions/0271-stage-the-website-cli-installation.md) explains the build policy and activation checks. The offline tests substitute registry resolution and use the installed npm to rebuild a synthetic driver. They also check that other hooks stay idle.
 
-Before publishing, compare [the preview script](http://127.0.0.1:4207/install.sh) with the reviewed file. Follow the [installation guide](../docs/usermanuals/en/getting-started/installation.md) in a disposable account, with and without `~/.local/bin` on PATH. Check both the sample and a saved run with history. Repeat the installation, check the active launcher and exercise a failed version request. Keep the release status in the guide accurate.
+In the staging directory the installer disables scripts during download, verifies the driver path and runs `npm rebuild ./node_modules/better-sqlite3`. It tests an in-memory query and the launcher before activation.
+
+Before publishing, compare the response from `http://127.0.0.1:4207/install.sh` with the [reviewed script](install.sh). Follow the [installation guide](../docs/usermanuals/en/getting-started/installation.md) in a disposable account, with and without `~/.local/bin` on PATH. Check both the sample and a saved run with history. Repeat the installation, check the active launcher and exercise a failed version request. Keep the release status in the guide accurate.
 
 ## Languages
 

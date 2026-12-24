@@ -29,7 +29,7 @@ relavium --version
 
 npm 12 needs permission to prepare the SQLite driver. Earlier npm versions
 may still run other dependency scripts. On macOS or Linux, the
-[installation guide](https://relavium.ai/docs#installation) also covers
+[installation guide](../../docs/usermanuals/en/getting-started/installation.md) also covers
 a per-user Bash installation.
 
 These instructions cover **0.2.0**. If you have **0.1.1**, try the

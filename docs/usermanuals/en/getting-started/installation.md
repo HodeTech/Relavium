@@ -4,7 +4,7 @@ Use [Node.js](https://nodejs.org/) 22 or newer with npm. Install from a terminal
 
 **Upgrading from 0.1.x?** Finish or cancel all runs and close the old CLI on this account first. Back up the closed `~/.relavium` directory privately. Opening Home in 0.2.0 can mark a still-running older workflow as crashed. History upgrades on first database access. Keep the original backup if you need to go back.
 
-If you already have the CLI, check `relavium --version`. This guide describes 0.2.0. If you see 0.1.1, use [a source build](source.md) to try Home before the release. Both installation methods below use the [published npm package](https://www.npmjs.com/package/relavium).
+If you already have the CLI, check `relavium --version`. This guide describes 0.2.0. If you see 0.1.1, use [a source build](source.md) to try Home before the release. Both methods install the [CLI](../../../../apps/cli/README.md) published on npm as `relavium`.
 
 ## Install with npm
 

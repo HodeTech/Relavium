@@ -4,7 +4,7 @@ npm ile birlikte [Node.js](https://nodejs.org/) 22 veya daha yeni bir sürüm ku
 
 **0.1.x sürümünden mi geçiyorsunuz?** Önce bu hesaptaki tüm çalıştırmaları bitirin veya iptal edin ve eski CLI’ı kapatın. Ardından `~/.relavium` dizinini yalnızca sizin erişebildiğiniz bir yere yedekleyin. 0.2.0 sürümünde Home’u açmak, eski sürümde hâlâ çalışan bir iş akışını çökmüş olarak işaretleyebilir. İlk veritabanı erişiminde geçmiş güncellenir. Geri dönmeniz gerekirse ilk yedeği kullanın.
 
-CLI zaten kuruluysa `relavium --version` ile sürümü kontrol edin. Bu kılavuz 0.2.0 sürümünü anlatır. 0.1.1 görüyorsanız yayından önce Home’u denemek için [kaynaktan derleyin](source.md). Aşağıdaki iki kurulum da [npm’de yayımlanan paketi](https://www.npmjs.com/package/relavium) kullanır.
+CLI zaten kuruluysa `relavium --version` ile sürümü kontrol edin. Bu kılavuz 0.2.0 sürümünü anlatır. 0.1.1 görüyorsanız yayından önce Home’u denemek için [kaynaktan derleyin](source.md). Her iki yöntem de npm’de `relavium` adıyla yayımlanan [CLI’ı](../../../../apps/cli/README.md) kurar.
 
 ## npm ile kurun
 

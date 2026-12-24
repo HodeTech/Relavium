@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-24
-- **Related**: [CLI distribution](0051-cli-distribution-thin-bundle-private-engine.md), [Node and SQLite](0067-node-supported-floor-22-reaffirm-better-sqlite3.md), [release artifact](0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md), [installer finding](../roadmap/deferred-tasks.md#website-installer-lifecycle-scripts)
+- **Related**: [CLI distribution](0051-cli-distribution-thin-bundle-private-engine.md), [Node and SQLite](0067-node-supported-floor-22-reaffirm-better-sqlite3.md), [release artifact](0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md), [installer finding](../roadmap/deferred-tasks.md#website-installer-lifecycle-scripts), [dependency and security principle](../standards/architectural-principles.md#9-build-in-house-minimize-third-party-dependencies)
 
 ## Context
 
@@ -15,6 +15,11 @@ verification process.
 
 ## Decision
 
+> Amended 2026-12-24: npm reuses the single package verified under
+> [ADR-0121](0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
+> We ruled out a standalone executable because it would need a second
+> distribution channel and separate release checks on each platform.
+
 Keep one npm distribution. The optional Bash installer for macOS and
 Linux uses the public registry and the user's Node.js installation.
 It stages a fresh local installation for the current account, outside
@@ -22,7 +27,7 @@ projects and operator data. Disable scripts during resolution and
 installation. Check the installed package identities, versions and
 registry integrity metadata. Target only the verified `better-sqlite3`
 directory resolved from the installed CLI for its native build through
-[npm rebuild](https://docs.npmjs.com/cli/v10/commands/npm-rebuild/).
+[npm rebuild](../../site/README.md#manual-and-installer).
 Stop if the user's npm policy disables scripts.
 
 Before activating, open an in-memory database with the installed driver
