@@ -121,7 +121,7 @@ for offline archive, receiver and rollback checks. The first command also verifi
 icons and exercises [brand export](../../assets/brand/README.md) on macOS. Follow the
 [site release checks](../../site/README.md#release-checks) for the browser and engine tests.
 
-For installer changes, run `bash -n site/install.sh` and
+For installer changes, run `python3 tools/website/build-installers.py --check`, `bash -n site/install.sh` and
 `python3 -B tools/website/test-installer.py`, then complete the
 [installer checks](../../site/README.md#manual-and-installer).
 A working version command alone does not exercise the history database.
@@ -132,10 +132,12 @@ top-level files require a reviewed update to `ROOT_FILES`, fixtures and the inst
 before publication. The packager and receiver require the same set and check static HTML and CSS
 file references. Keep the archive below 8 MiB and at most 128 files.
 
-The production host was upgraded for the manual and installer on 2026-12-16.
-Follow the host upgrade below when restoring an older installation.
-The installed receiver must accept `docs/index.html`, `docs.js`, `docs.css` and `install.sh`.
-The shared Caddy snippet must serve both `/docs` and `/docs/` and return `/install.sh` as plain text.
+**Before the first Windows installer deployment**, follow the host upgrade below.
+The 2026-12-16 host configuration predates these downloads. Install the receiver
+that requires `install.ps1` and `install.cmd` alongside `install.sh` and the manual.
+Validate that the shared Caddy snippet serves all three files as plain text
+and keeps both `/docs` and `/docs/` working. Complete the Windows installation
+and history check in the website workflow before publishing.
 Regenerate the page from the [manual sources](../usermanuals/README.md) before packaging.
 Run `python3 tools/website/build-docs.py --check` and the [offline installer tests](../../site/README.md#manual-and-installer).
 
@@ -178,7 +180,7 @@ HTTPS endpoint available during DNS changes and rollback.
    and who requested any rerun.
 4. Check the deploy job output for the release digest. Caddy's loopback listener verifies every
    uploaded file byte for byte. When public HTTPS verification is enabled, the job also compares
-   the public homepage, `/docs` and `/install.sh` with the approved archive.
+   the public homepage, `/docs`, `/install.sh`, `/install.ps1` and `/install.cmd` with the approved archive.
    It checks the first response from [www](#verify-the-www-redirect).
    A public check failure happens after activation. Inspect the current
    digest and public routing, then use the operator rollback

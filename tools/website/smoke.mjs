@@ -53,6 +53,8 @@ const types = {
   '.jpg': 'image/jpeg',
   '.yaml': 'application/yaml',
   '.sh': 'text/plain; charset=utf-8',
+  '.cmd': 'text/plain; charset=utf-8',
+  '.ps1': 'text/plain; charset=utf-8',
 };
 const site = new Map();
 for (const path of readdirSync('site', { recursive: true, withFileTypes: true })) {
@@ -166,12 +168,36 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
     'translation slot ordering',
   );
   function checkInstallation(code) {
+    for (const [method, command] of [
+      ['ps', 'irm https://relavium.ai/install.ps1 | iex'],
+      ['cmd', 'powershell.exe -NoProfile -Command "irm https://relavium.ai/install.ps1 | iex"'],
+      ['npm', 'npm install -g relavium --allow-scripts=better-sqlite3'],
+      ['bash', 'curl -fsS https://relavium.ai/install.sh | bash'],
+    ]) {
+      const selector = '[data-installer="' + method + '"]';
+      find((method === 'ps' || method === 'npm' ? '.hero ' : '.quickstart ') + selector).click();
+      check(
+        all(selector).length === 2 &&
+          all(selector).every((b) => b.getAttribute('aria-pressed') === 'true'),
+        code + ' install method',
+      );
+      check(
+        all('[data-install-command] code').every((c) => c.textContent === command),
+        code + ' command ' + method,
+      );
+      const tips = all('.install-tip:not([hidden])');
+      check(
+        tips.length === 1 && tips[0].dataset.method.split(' ').includes(method),
+        code + ' method guidance',
+      );
+    }
     for (const area of ['.hero', '.quickstart']) {
-      const link = find(area + ' [data-i18n="beforeUpgrade"]');
+      const key = area === '.hero' ? 'upgradeGuide' : 'beforeUpgrade';
+      const link = find(area + ' [data-i18n="' + key + '"]');
       check(
         find(area + ' .command code').textContent ===
-          'npm install -g relavium --allow-scripts=better-sqlite3',
-        code + ' npm installation command changed in ' + area,
+          'curl -fsS https://relavium.ai/install.sh | bash',
+        code + ' Bash installation command changed in ' + area,
       );
       const upgrade = new URL(link.href);
       check(
@@ -185,20 +211,20 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
     }
     check(
       find('.hero [data-i18n="installOptions"]').hash === '#install' &&
-        find('.bash-install .command code').textContent ===
-          '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)' &&
+        find('[data-i18n="windowsInstall"] a').pathname === '/install.ps1' &&
+        find('[data-i18n="windowsInstall"] a[download]').pathname === '/install.cmd' &&
         find('[data-i18n="bashInstall"] a').pathname === '/install.sh' &&
         find('[data-i18n="bashInstall"] code').textContent === '~/.local/bin/relavium',
       code + ' Bash installation and review instructions',
     );
     const firstRun = find('[data-i18n="startHome"]');
     check(
-      ['0.1.1', '0.2.0', 'Home'].every((part) => firstRun.textContent.includes(part)),
-      code + ' first run does not distinguish the two CLIs',
+      firstRun.textContent.includes('Home') && !firstRun.textContent.includes('0.1.1'),
+      code + ' first run should open Home',
     );
     check(
       [...firstRun.querySelectorAll('code[dir="ltr"]')].map((el) => el.textContent).join('|') ===
-        'relavium --version|relavium|Try a sample workflow|/workflows|s',
+        'relavium|Try a sample workflow|/workflows|s',
       code + ' first run must include setup and the Home shortcut',
     );
     const docs = new URL(find('nav [data-i18n="docs"]').href);
@@ -467,7 +493,7 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
 }
 
 async function run({ send, wait, errors }, directory, url) {
-  for (const name of ['hello.relavium.yaml', 'install.sh']) {
+  for (const name of ['hello.relavium.yaml', 'install.sh', 'install.ps1', 'install.cmd']) {
     const response = await fetch(new URL('/' + name, url), {
       signal: AbortSignal.timeout(10_000),
       redirect: 'error',

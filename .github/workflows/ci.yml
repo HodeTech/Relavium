@@ -89,6 +89,7 @@ jobs:
           node --test tools/ci/markdown-links.test.mjs tools/ci/skill-parity.test.mjs
           python3 -B tools/website/build-docs.py --check
           for file in site/*.js; do node --check "$file"; done
+          python3 -B tools/website/build-installers.py --check
           bash -n site/install.sh
           python3 -B tools/website/test-installer.py
           python3 -B tools/website/test-packaging.py

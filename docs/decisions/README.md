@@ -325,6 +325,7 @@ four days after ADR-0220 was recorded.
 | 0270 | [Refuse a contended migration after the lock timeout](0270-refuse-contended-migration-after-timeout.md) | Accepted, amends [0073](0073-history-db-migration-lock.md) | 2026-12-23 |
 | 0271 | [Stage the website CLI installation before switching the launcher](0271-stage-the-website-cli-installation.md) | Accepted | 2026-12-24 |
 | 0272 | [Scope push checks to content changes](0272-scope-push-checks-to-content-changes.md) | Accepted, amends [0206](0206-node-22-compatibility-is-verified-in-two-tiers.md) | 2026-12-24 |
+| 0273 | [Stage the Windows CLI installation](0273-stage-the-windows-cli-installation.md) | Accepted | 2026-12-24 |
 
 ## Creating a new ADR
 

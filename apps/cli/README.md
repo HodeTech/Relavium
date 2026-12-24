@@ -28,9 +28,9 @@ relavium --version
 ```
 
 npm 12 needs permission to prepare the SQLite driver. Earlier npm versions
-may still run other dependency scripts. On macOS or Linux, the
-[installation guide](../../docs/usermanuals/en/getting-started/installation.md) also covers
-a per-user Bash installation.
+may still run other dependency scripts. The
+[installation guide](../../docs/usermanuals/en/getting-started/installation.md)
+covers per-user installation with Bash, Windows PowerShell and Command Prompt.
 
 Check that `relavium --version` prints `0.2.0`, then run `relavium` to open Home.
 Run `relavium --help` to see the commands in your installation.
@@ -86,7 +86,7 @@ before running it or sharing it.
 
 Save [hello.relavium.yaml](https://relavium.ai/hello.relavium.yaml) in your
 practice folder. Review the file, then run the following from that folder
-in your shell. This example works in 0.1.1 and 0.2.0.
+in your shell.
 
 ```bash
 relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json

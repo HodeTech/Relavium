@@ -23,7 +23,7 @@ MAX_ARCHIVE = 8 * 1024 * 1024
 MAX_FILES = 128
 RELEASE = re.compile(r"[0-9a-f]{64}")
 ROOT_FILES = {"index.html", "404.html", "styles.css", "script.js", "workflow.js", "hello.relavium.yaml",
-              "docs/index.html", "docs.css", "docs.js", "install.sh"}
+              "docs/index.html", "docs.css", "docs.js", "install.sh", "install.ps1", "install.cmd"}
 ASSET = re.compile(r"assets/[a-z0-9][a-z0-9-]*[.](avif|gif|ico|jpe?g|png|svg|txt|webp|woff2)")
 CANONICAL = "https://relavium.ai/"
 PREVIEW_SECONDS = 60

@@ -16,7 +16,8 @@
 	# Keep query parameters and serve the manual at either spelling.
 	rewrite /docs /docs/index.html
 	rewrite /docs/ /docs/index.html
-	header /install.sh Content-Type "text/plain; charset=utf-8"
+	@installers path /install.sh /install.ps1 /install.cmd
+	header @installers Content-Type "text/plain; charset=utf-8"
 	@missing {
 		not path / /docs/
 		path /404.html */

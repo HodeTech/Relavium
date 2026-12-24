@@ -242,10 +242,25 @@
               <span class="job">Checks the draft</span>
             </button>
           </div>
+          <div
+            class="install-switch"
+            dir="ltr"
+            role="group"
+            data-label="installMethods"
+            aria-label="Installation options"
+            hidden
+          >
+            <button type="button" data-installer="bash" aria-pressed="true">macOS / Linux</button>
+            <button type="button" data-installer="ps" aria-pressed="false">
+              Windows <span>PowerShell</span>
+            </button>
+            <button type="button" data-installer="cmd" aria-pressed="false">CMD</button>
+            <button type="button" data-installer="npm" aria-pressed="false">npm</button>
+          </div>
           <div class="hero-actions">
-            <div dir="ltr" class="command hero-command">
+            <div dir="ltr" class="command hero-command" data-install-command>
               <span aria-hidden="true">$</span
-              ><code>npm install -g relavium --allow-scripts=better-sqlite3</code>
+              ><code aria-live="polite">curl -fsS https://relavium.ai/install.sh | bash</code>
               <button
                 type="button"
                 class="copy"
@@ -279,12 +294,10 @@
             </div>
           </div>
           <p class="home-start">
-            <a data-i18n="installOptions" href="#install"
-              >Installation options and npm permissions</a
-            >
+            <a data-i18n="installOptions" href="#install">Installation guide</a>
             ·
-            <a data-home data-i18n="beforeUpgrade" href="/docs#installation"
-              >Upgrading from 0.1.x? Finish running workflows and back up first.</a
+            <a data-home data-i18n="upgradeGuide" href="/docs#installation"
+              >Upgrading from 0.1.x?</a
             >
           </p>
         </div>
@@ -469,14 +482,24 @@
               >npm <svg aria-hidden="true" class="icon"><use href="#external" /></svg
             ></a>
           </h3>
-          <p class="home-start">
-            <a data-home data-i18n="beforeUpgrade" href="/docs#installation"
-              >Upgrading from 0.1.x? Finish running workflows and back up first.</a
-            >
-          </p>
-          <div dir="ltr" class="command">
+          <div
+            class="install-switch"
+            dir="ltr"
+            role="group"
+            data-label="installMethods"
+            aria-label="Installation options"
+            hidden
+          >
+            <button type="button" data-installer="bash" aria-pressed="true">macOS / Linux</button>
+            <button type="button" data-installer="ps" aria-pressed="false">
+              Windows <span>PowerShell</span>
+            </button>
+            <button type="button" data-installer="cmd" aria-pressed="false">CMD</button>
+            <button type="button" data-installer="npm" aria-pressed="false">npm</button>
+          </div>
+          <div dir="ltr" class="command" data-install-command>
             <span aria-hidden="true">$</span
-            ><code>npm install -g relavium --allow-scripts=better-sqlite3</code>
+            ><code aria-live="polite">curl -fsS https://relavium.ai/install.sh | bash</code>
             <button
               type="button"
               class="copy"
@@ -486,38 +509,35 @@
               <svg aria-hidden="true" class="icon"><use href="#copy" /></svg>
             </button>
           </div>
-          <p class="home-start" data-i18n="npmBuild">
+          <p class="install-tip" data-method="bash" data-i18n="bashInstall">
+            Review <a dir="ltr" href="/install.sh">install.sh</a> before running it. It installs
+            <code dir="ltr">~/.local/bin/relavium</code> for your account and builds only the SQLite
+            driver.
+          </p>
+          <p class="install-tip" data-method="ps cmd" data-i18n="windowsInstall" hidden>
+            Review <a dir="ltr" href="/install.ps1">install.ps1</a> or download
+            <a href="/install.cmd" download dir="ltr">install.cmd</a>. Both use your current account
+            and leave your system PATH unchanged.
+          </p>
+          <p class="install-tip" hidden data-method="npm" data-i18n="npmBuild">
             npm 12 needs permission to build SQLite. Older npm versions can run other installation
             scripts.
           </p>
-          <details class="bash-install">
-            <summary dir="ltr">macOS / Linux · Bash + curl</summary>
-            <p class="home-start" data-i18n="bashInstall">
-              Review <a dir="ltr" href="/install.sh">install.sh</a> before running it. It installs
-              <code dir="ltr">~/.local/bin/relavium</code> for your account, builds only the SQLite
-              driver and leaves shell profiles unchanged.
-            </p>
-            <div dir="ltr" class="command">
-              <span aria-hidden="true">$</span
-              ><code
-                >(set -o pipefail &amp;&amp; curl -fsS https://relavium.ai/install.sh | bash)</code
-              >
-              <button
-                type="button"
-                class="copy"
-                data-label="copyInstall"
-                aria-label="Copy CLI install command"
-              >
-                <svg aria-hidden="true" class="icon"><use href="#copy" /></svg>
-              </button>
-            </div>
-          </details>
+          <noscript
+            ><a href="/install.ps1">Windows PowerShell</a> ·
+            <a href="/install.cmd" download>Windows CMD</a> ·
+            <a href="/docs#installation">npm</a></noscript
+          >
+          <p class="upgrade-note">
+            <a data-home data-i18n="beforeUpgrade" href="/docs#installation"
+              >Upgrading from 0.1.x? Finish running workflows and back up first.</a
+            >
+          </p>
+
           <p class="home-start" data-i18n="startHome">
-            Check <code dir="ltr">relavium --version</code>. For 0.1.1, use the file below. For
-            0.2.0, run <code dir="ltr">relavium</code>. If setup opens, choose
-            <code dir="ltr">Try a sample workflow</code>. Already on Home? Open
-            <code dir="ltr">/workflows</code>. If there are no valid workflows, press
-            <code dir="ltr">s</code>. Otherwise, run the file below in a new terminal.
+            Type <code dir="ltr">relavium</code> to open Home. Choose
+            <code dir="ltr">Try a sample workflow</code> during setup, or open
+            <code dir="ltr">/workflows</code> in an empty folder and press <code dir="ltr">s</code>.
             <a data-home data-i18n="firstRunGuide" href="/docs#first-run"
               >Run your first workflow</a
             >

@@ -15,9 +15,27 @@ process as a YAML workflow you can review in Git and run again.
 
 ## Get started
 
-**First time here?** [Build the CLI and set up the shortcut](#build-from-source)
-to try Home while the MVP awaits npm publication. In the same terminal,
-go to your project folder and type one command.
+Install [Node.js](https://nodejs.org/) 22 or newer with npm. Review the
+[installation guide](docs/usermanuals/en/getting-started/installation.md)
+before running the installer for your account.
+
+**macOS or Linux**
+
+```bash
+curl -fsS https://relavium.ai/install.sh | bash
+```
+
+**Windows PowerShell**
+
+```powershell
+irm https://relavium.ai/install.ps1 | iex
+```
+
+For Command Prompt or a global npm installation, see the
+[other installation options](docs/usermanuals/en/getting-started/installation.md).
+You can also [build from source](#build-from-source).
+
+Check `relavium --version`, go to your project folder and open Home.
 
 ```bash
 relavium

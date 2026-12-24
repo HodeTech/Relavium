@@ -51,12 +51,28 @@ jobs:
           node --check site/script.js
           node --check site/docs.js
           python3 tools/website/build-docs.py --check
+          python3 -B tools/website/build-installers.py --check
           bash -n site/install.sh
           python3 -B tools/website/test-installer.py
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm exec tsc --noEmit --allowJs --checkJs --strict --target es2022 --lib es2022,dom,dom.iterable --skipLibCheck site/workflow.js site/script.js site/docs.js
           pnpm --filter @relavium/core... run build
           node tools/website/smoke.mjs
+
+  windows-installer:
+    name: Windows installer and local history
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install into a disposable profile with Windows PowerShell
+        shell: powershell
+        run: ./tools/website/test-windows-installer.ps1
 
   brand:
     name: Check macOS brand export
@@ -79,7 +95,7 @@ jobs:
   # Package from a separate, clean checkout without installing workspace dependencies.
   bundle:
     name: Test receiver and package website
-    needs: [validate, brand]
+    needs: [validate, brand, windows-installer]
     outputs:
       archive: relavium-website-${{ github.run_id }}-${{ github.run_attempt }}
     if: >-
@@ -105,7 +121,7 @@ jobs:
           python3 infra/hetzner/website-deploy.py bundle > "$archive"
           tar -xOf "$archive" index.html | cmp - site/index.html
           tar -xOf "$archive" docs/index.html | cmp - site/docs/index.html
-          tar -xOf "$archive" install.sh | cmp - site/install.sh
+          for file in install.sh install.ps1 install.cmd; do tar -xOf "$archive" "$file" | cmp - "site/$file"; done
       - name: Keep the reviewed release archive
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -170,7 +186,7 @@ jobs:
           }
           verify_file index.html ''
           verify_file docs/index.html docs
-          verify_file install.sh install.sh
+          for file in install.sh install.ps1 install.cmd; do verify_file "$file" "$file"; done
           # Check both first hops and the exact destination independently.
           # A second redirect, including one back to www, must fail.
           for scheme in http https; do
