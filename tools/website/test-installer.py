@@ -41,6 +41,18 @@ assert.equal(args[args.indexOf('--prefix') + 1], process.cwd());
 assert.equal(args[args.indexOf('--registry') + 1], 'https://registry.npmjs.org/');
 assert.equal(process.env.HOME, path.join(process.cwd(), 'temporary'));
 assert.ok(!process.env.NPM_CONFIG_REGISTRY);
+if (scenario === 'transport') {
+  for (const key of ['HTTP_PROXY', 'https_proxy', 'ALL_PROXY', 'no_proxy']) {
+    assert.equal(process.env[key], key + '.invalid');
+  }
+  assert.equal(process.env.NODE_EXTRA_CA_CERTS, path.join(tools, 'ca.pem'));
+  assert.equal(process.env.SSL_CERT_FILE, path.join(tools, 'ca.pem'));
+  assert.equal(process.env.SSL_CERT_DIR, tools);
+  for (const key of ['npm_config_proxy', 'NPM_CONFIG_CAFILE', 'npm_config_strict_ssl',
+                     'NODE_TLS_REJECT_UNAUTHORIZED', 'NODE_AUTH_TOKEN']) {
+    assert.equal(process.env[key], undefined);
+  }
+}
 if (args[0] === 'rebuild') {
   assert.equal(args[1], './node_modules/better-sqlite3');
   if (scenario === 'no-build') process.exit(0);
@@ -100,7 +112,7 @@ json('node_modules/.package-lock.json', {lockfileVersion: 3, packages});
 fs.mkdirSync('node_modules/relavium/dist');
 const reported = scenario === 'mismatch' ? '0.0.0' : version;
 fs.writeFileSync('node_modules/relavium/dist/index.js',
-  '#!/usr/bin/env node\nif (process.argv[2] !== "--version") process.exit(2);\nconsole.log("' + reported + '");\n',
+  '#!/usr/bin/env node\nif (process.argv[2] !== "--version" || process.env.https_proxy) process.exit(2);\nconsole.log("' + reported + '");\n',
   {mode: 0o700});
 fs.writeFileSync('node_modules/better-sqlite3/index.js', `
 module.exports = class {
@@ -260,6 +272,27 @@ exec "$REAL_NODE" -e 'Object.defineProperty(process.versions, "node", {value:"21
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("restricts", result.stderr)
         self.assertNotIn('"install"', self.calls.read_text())
+
+    def test_transport_only_for_download_and_build(self):
+        (self.tools / "ca.pem").touch()
+        proxies = {key: key + ".invalid" for key in ("HTTP_PROXY", "https_proxy", "ALL_PROXY", "no_proxy")}
+        result = self.pipe(scenario="transport", **proxies, NODE_EXTRA_CA_CERTS="../bin/ca.pem",
+                           SSL_CERT_FILE="../bin/ca.pem", SSL_CERT_DIR="../bin", NODE_AUTH_TOKEN="PRIVATE",
+                           npm_config_proxy="invalid", NPM_CONFIG_CAFILE="invalid",
+                           npm_config_strict_ssl="false", NODE_TLS_REJECT_UNAUTHORIZED="0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_launcher_checks_abi_before_starting_cli(self):
+        result = self.pipe("--version", "0.2.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        probe = self.tools / "abi.cjs"
+        probe.write_text("Object.defineProperty(process.versions, 'modules', {value: 'different'});")
+        result = subprocess.run([NODE, "--require", probe, self.launcher, "--version"],
+                                cwd=self.project, capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("SQLite", result.stderr)
+        self.assertIn("install.sh | bash -s -- --version 0.2.0", result.stderr)
 
     def test_protect_unrelated_files(self):
         self.launcher.parent.mkdir(parents=True)

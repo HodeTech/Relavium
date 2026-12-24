@@ -44,6 +44,7 @@ const dirs = PATH.split(':');
 const env = { PATH, LANG: 'C' };
 const release = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const entry = 'node_modules/relavium/dist/index.js';
+const launcher = 'relavium.mjs';
 const marker = '.relavium-install';
 const registry = 'https://registry.npmjs.org/';
 const check = (ok, message) => { if (!ok) throw new Error(message); };
@@ -116,7 +117,7 @@ function previous(bin, store) {
   const target = fs.readlinkSync(bin);
   const [folder] = path.relative(store, target).split('/');
   check(/^install-[a-zA-Z0-9]{6}$/.test(folder) &&
-    target === path.join(store, folder, entry) &&
+    [entry, launcher].some(name => target === path.join(store, folder, name)) &&
     fs.existsSync(path.join(store, folder, marker)), conflict);
   return target;
 }
@@ -158,6 +159,36 @@ function allowsDriver(spec, version) {
   return versions.every(pin => release.test(pin)) && versions.includes(version);
 }
 
+// Only npm and its native build need network access. Never import npm config
+// or TLS verification overrides into the staged install.
+function transportEnvironment(home) {
+  const network = { ...home };
+  for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+    'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy', 'NODE_USE_ENV_PROXY', 'NODE_USE_SYSTEM_CA']) {
+    if (process.env[key]) network[key] = process.env[key];
+  }
+  for (const key of ['NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE']) {
+    if (process.env[key]) network[key] = path.resolve(process.env[key]);
+  }
+  if (process.env.SSL_CERT_DIR) network.SSL_CERT_DIR = process.env.SSL_CERT_DIR
+    .split(path.delimiter).filter(Boolean).map(p => path.resolve(p)).join(path.delimiter);
+  return network;
+}
+
+function writeLauncher(stage, version) {
+  const file = path.join(stage, launcher);
+  fs.writeFileSync(file, `#!/usr/bin/env node
+if (process.versions.modules !== '${process.versions.modules}' || process.arch !== '${process.arch}') {
+  console.error('Node.js changed. Reinstall Relavium with the active Node.js (22 or newer) to rebuild SQLite.');
+  console.error('  (set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash -s -- --version ${version})');
+  process.exitCode = 1;
+} else {
+  await import('./${entry}');
+}
+`, { flag: 'wx', mode: 0o700 });
+  return file;
+}
+
 async function install(stage, scratch, target) {
   const home = { ...env, HOME: scratch, TMPDIR: scratch };
   fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify({
@@ -170,9 +201,10 @@ async function install(stage, scratch, target) {
   const allow = settings.match(/^allow-scripts=(.*)$/m)?.[1];
   check(settings.length < 4096 && allow !== undefined && /^ignore-scripts=false$/m.test(settings) &&
     !settings.includes('strict-allow-scripts=true'), restriction);
+  const network = transportEnvironment(home);
   const npm = (args, message) => run('npm', [...args, '--prefix', stage,
     '--registry', registry, '--globalconfig', path.join(scratch, 'globalrc'),
-    '--userconfig', path.join(scratch, 'userrc'), '--no-audit', '--no-fund'], stage, home, message);
+    '--userconfig', path.join(scratch, 'userrc'), '--no-audit', '--no-fund'], stage, network, message);
 
   console.log('Downloading Relavium (' + target + ') from npm…');
   await npm(['install', '--ignore-scripts', '--omit=dev', '--save-exact', '--package-lock=true',
@@ -202,7 +234,8 @@ async function install(stage, scratch, target) {
     db.close();
   `, file], stage, home, nativeHint);
   fs.accessSync(file, fs.constants.X_OK);
-  const version = await run(file, ['--version'], stage, home, 'The installed CLI could not start.');
+  const version = await run(writeLauncher(stage, cli.version), ['--version'], stage, home,
+    'The installed CLI could not start.');
   check(version === cli.version, 'The installed CLI reported an unexpected version.');
   return version;
 }
@@ -237,7 +270,7 @@ async function main() {
     const version = await install(stage, scratch, args[1] || 'latest');
     fs.rmSync(scratch, { recursive: true });
     fs.writeFileSync(path.join(stage, marker), version + '\n', { flag: 'wx' });
-    const file = path.join(stage, entry);
+    const file = path.join(stage, launcher);
     check(!stopped && previous(bin, store) === before,
       'Installation interrupted or launcher changed. Please try again.');
     if (before) {
