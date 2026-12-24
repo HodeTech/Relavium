@@ -1,9 +1,6 @@
 # MVP-10 — Prepare and release the CLI
 
-> Status: Release preparation merged to `main` in PR #112 · 2026-12-24
->
-> Publication is blocked pending the evidence below. The package version
-> identifies a candidate until npm and its provenance have been verified.
+> Status: [Published and verified](#verified-publication) · `relavium@0.2.0` · 2026-12-24
 
 ## Scope and baseline
 
@@ -35,15 +32,18 @@ checkpoint before tagging. Do not use a prerelease to rehearse publication.
 
 ## Release evidence
 
-| Requirement | Evidence or outstanding work |
+The checklist below applies to each candidate. The [publication record](#verified-publication)
+separates the checks reproduced for v0.2.0 from maintainer attestations.
+
+| Requirement | What to verify |
 | --- | --- |
-| Local upgrade | The [earlier readback](../../analysis/UAT/cli-uat-2026-12-20/release.md#upgrade-and-readback) and [candidate rehearsal](#upgrade-and-first-use-checks) cover different migration heads. See the [installed upgrade](#installed-upgrade) for the npm fixture. The installed credential store and other host trials remain open. |
+| Local upgrade | The [earlier readback](../../analysis/UAT/cli-uat-2026-12-20/release.md#upgrade-and-readback) and [candidate rehearsal](#upgrade-and-first-use-checks) cover different migration heads. See the [installed upgrade](#installed-upgrade) for the npm fixture. Check credential stores and additional hosts separately. |
 | Platforms and users | Record [terminal and participant evidence](../deferred-tasks.md#terminal-qualification), including a real Windows Home and chat, legacy console, popup, held-key and assistive technology trials. See also [MVP-12 qualification](mvp-12/results.md#qualification-and-rollback). Headless Windows checks prove a different path. |
 | Live models | Run a manual three-provider turn with authorized accounts. Keep [provider conformance](../deferred-tasks.md#provider-conformance) separate. |
-| Production Web and network MCP | [Qualification](mvp-7/results.md#what-remains-to-qualify) remains open. Include both language scores, service and billing review, real credential stores, withdrawal, cancellation, operator trials and installed performance. |
+| Production Web and network MCP | [Qualification](mvp-7/results.md#what-remains-to-qualify) includes both language scores, service and billing review, real credential stores, withdrawal, cancellation, operator trials and installed performance. |
 | Protected delivery | [GitHub controls](#github-release-controls) verified after merge. Recheck at release. Verify npm publisher trust, 2FA, credential retirement and the [installer status](../deferred-tasks.md#website-installer-lifecycle-scripts). Verify provenance after publication. |
 | Before approval | Record exact main SHA, push CI, protected tag, native profiles, four installed receipts, tarball digest, production evidence and human review. |
-| After publication | Verify registry bytes, publisher binding, provenance and post-install checks. Leave M3.5 and the 2.6.F release clause of M2.6-1 open until verified. |
+| After publication | Verify registry bytes, publisher binding, provenance and post-install checks before closing M3.5 and the 2.6.F release clause of M2.6-1. |
 
 Keep account details, credentials, chat text and private evidence out of
 this record. Record the tested source, package digest, platform, outcome
@@ -240,11 +240,63 @@ was exercised.
 
 ## Release decision
 
-Hold the tag. On 2026-12-24 the registry served `0.1.1`. The version
-lookup for `0.2.0` returned 404 and there was no `v0.2.0` tag.
+The maintainer confirmed completion of the Windows terminal, participant,
+three-provider, bilingual Web and network MCP trials and service checks.
+The original field reports were unavailable for independent review.
+The maintainer approved the tagged archive in GitHub under evidence
+`MVP10-20261224-51577249681-4`. This approval covers that archive only.
+Keep the [terminal matrix](../deferred-tasks.md#terminal-qualification)
+open wherever individual results are missing.
 
-Complete the [remaining evidence](#release-evidence) and follow the
-[operator procedure](../../runbooks/release-a-surface.md#cli-npm).
-A new main revision requires its own successful push checks. A release
-requires a separate protected tag, fresh package verification, human
-approval and post-publication checks.
+## Verified publication
+
+On 2026-12-24 npm published [relavium 0.2.0](https://www.npmjs.com/package/relavium/v/0.2.0)
+as `latest`. This closes M3.5 and the 2.6.F release clause of M2.6-1.
+
+- **Source.** The protected [v0.2.0 tag](https://github.com/HodeTech/Relavium/tree/v0.2.0)
+  points to `5cd609f925a625a1abf12502c5cbdbfd21cf5547` on `main`.
+  [Push CI](https://github.com/HodeTech/Relavium/actions/runs/51490756202/attempts/2)
+  passed all 30 jobs. The [rehearsal](https://github.com/HodeTech/Relavium/actions/runs/51521756617/attempts/4)
+  completed without publishing. Each run produced its own archive.
+- **Package.** The first three tag attempts lacked a macOS arm64 runner.
+  Attempt 4 produced the only release archive, with 403 files and eight
+  native profiles. The installation receipts covered Node 24.24.0 on
+  Linux, macOS and Windows and Node 22.0.0 on Linux. The verified SHA-256
+  was `d3f55ff93b00a28cf5ef9b66d4f7db1046271c7cc65f08c7d7567ba5c0585d2f`.
+  The installed upgrade preserved all eight events across two opens and
+  a separate backup restore on macOS arm64, Linux arm64 and emulated Linux x64.
+- **Approval.** The [fourth attempt](https://github.com/HodeTech/Relavium/actions/runs/51577249681/job/159439069538)
+  recorded an empty approval comment. Admission stopped with
+  `NETWORK_PROFILES_UNQUALIFIED` and skipped Publish. Only the failed job
+  ran again. After rechecking the original archive and receipts, the
+  maintainer entered the attempt 5 attestation. The [release workflow](https://github.com/HodeTech/Relavium/actions/runs/51577249681/attempts/5)
+  published once through the npm trusted publisher.
+- **Registry.** The [published bytes](https://registry.npmjs.org/relavium/0.2.0)
+  matched the approved archive byte for byte, including SHA-256 and npm
+  SHA-512 integrity. The version and `latest` had the same integrity.
+  Verification covered the registry signatures, the publish attestation
+  and [build provenance](https://search.sigstore.dev/?logIndex=4577836855)
+  for this repository, `release.yml`, the tag, commit and fifth attempt.
+- **Installed CLI.** The deployed [installer](../../../site/install.sh)
+  matched the reviewed script. On macOS arm64 with Node 22.23.1 the
+  default install passed version, help, Home setup, the interactive
+  sample, a saved workflow and history readback. Reinstallation preserved
+  the saved run’s complete JSON output. A separate npm 12.2.3
+  global installation in a temporary prefix passed the same file sample
+  and readback with build scripts allowed only for `better-sqlite3`.
+  Clean Linux containers installed the exact version on arm64 with
+  Node 22.23.1 and emulated x64 with Node 24.22.3.
+  Both passed the sample and history checks and retained a working
+  launcher after a failed update.
+- **Chat.** With no provider configured, cancelling setup reported the
+  missing key. In a separate disposable home, model discovery and
+  approval used a loopback fixture serving a synthetic streaming reply.
+  Home displayed the first reply, `relavium chat --continue` restored
+  both messages after restart and the second turn completed. No paid
+  provider was involved in this check.
+- **Credential retirement.** npm required 2FA and disabled token
+  publishing before approval. The former publishing token was already
+  revoked. At the maintainer's request the unused repository secret
+  stayed in place through the first verified trusted release. It was
+  then deleted. Checks found no `NPM_TOKEN` in the repository, the
+  `release` environment or inherited organization secrets.

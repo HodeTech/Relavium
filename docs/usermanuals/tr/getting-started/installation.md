@@ -4,7 +4,7 @@ npm ile birlikte [Node.js](https://nodejs.org/) 22 veya daha yeni bir sürüm ku
 
 **0.1.x sürümünden mi geçiyorsunuz?** Önce bu hesaptaki tüm çalıştırmaları bitirin veya iptal edin ve eski CLI’ı kapatın. Ardından `~/.relavium` dizinini yalnızca sizin erişebildiğiniz bir yere yedekleyin. 0.2.0 sürümünde Home’u açmak, eski sürümde hâlâ çalışan bir iş akışını çökmüş olarak işaretleyebilir. İlk veritabanı erişiminde geçmiş güncellenir. Geri dönmeniz gerekirse ilk yedeği kullanın.
 
-CLI zaten kuruluysa `relavium --version` ile sürümü kontrol edin. Bu kılavuz 0.2.0 sürümünü anlatır. 0.1.1 görüyorsanız yayından önce Home’u denemek için [kaynaktan derleyin](source.md). Her iki yöntem de npm’de `relavium` adıyla yayımlanan [CLI’ı](../../../../apps/cli/README.md) kurar.
+Her iki yöntem de npm’de `relavium` adıyla yayımlanan [CLI’ı](../../../../apps/cli/README.md) kurar. Kurulumdan sonra `relavium --version` komutunun `0.2.0` gösterdiğini doğrulayın. Hâlâ eski sürüm görünüyorsa terminali yeniden açın ve PATH üzerinde hangi kurulumun önce geldiğini kontrol edin.
 
 ## npm ile kurun
 
@@ -16,6 +16,8 @@ npm --version
 npm install -g relavium --allow-scripts=better-sqlite3
 relavium --version
 ```
+
+npm 12, diğer bağımlılıklar için `npm warn install-scripts` uyarısı gösterebilir. Yukarıdaki komut yalnızca SQLite sürücüsünün kurulum betiklerine izin verir. Kurulum başarılıysa betik izinlerini değiştirmeden önce sürümü kontrol edin ve [örneği çalıştırın](first-run.md).
 
 Terminal komutu bulamazsa npm’in genel çalıştırılabilir dosya dizininin PATH içinde olduğunu doğrulayın. PowerShell’de `Get-Command relavium`, Bash’te `command -v relavium` kullanın.
 

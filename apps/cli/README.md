@@ -32,9 +32,7 @@ may still run other dependency scripts. On macOS or Linux, the
 [installation guide](../../docs/usermanuals/en/getting-started/installation.md) also covers
 a per-user Bash installation.
 
-These instructions cover **0.2.0**. If you have **0.1.1**, try the
-[file example](#run-a-workflow-from-the-shell) or use a
-[source build](https://relavium.ai/docs#source) to try Home.
+Check that `relavium --version` prints `0.2.0`, then run `relavium` to open Home.
 Run `relavium --help` to see the commands in your installation.
 
 ## Quick start

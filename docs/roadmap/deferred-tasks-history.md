@@ -1,11 +1,76 @@
 # Deferred tasks — closed record
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-24
 
 Use [planned work](deferred-tasks.md) and [parked findings](deferred-tasks-parked.md)
 for outstanding work. This record preserves fixes, decisions and their evidence.
 Earlier descriptions reflect the review date. The dated disposition governs each
 entry, including older plain `DONE` and `DECLINED` bullets.
+
+## Website installer lifecycle scripts
+
+- [x] **PR #108 · Sonar `shell:S6505`** — Website and CLI packaging owners.
+  The [final PR analysis](https://github.com/HodeTech/Relavium/runs/153217651532)
+  and [merge analysis](https://github.com/HodeTech/Relavium/runs/153219039580)
+  reported security rating C against required A for [the Bash installer](../../site/install.sh).
+  Its standard global npm install permits dependency lifecycle scripts to run
+  as the installing user. On 2026-12-16 the maintainer accepted that risk for
+  the current site publication and requested open tracking. The finding
+  was [initially open on main in Sonar](https://sonarcloud.io/project/issues?id=HodeTech_Relavium&branch=main&issues=AaJ9mkBDbpwonfn7gHga).
+  No exclusion or gate change was applied.
+
+  On 2026-12-17 the [PR #109 merge analysis](https://github.com/HodeTech/Relavium/runs/154479554501)
+  again rated security C on `main`. Sonar listed this same issue at
+  `site/install.sh` line 13 as the only open vulnerability in its new-code
+  period. The installer was unchanged between `6d7f4c291` and `24d861616`.
+
+  On 2026-12-24 the [PR #112 merge analysis](https://github.com/HodeTech/Relavium/runs/159048445563)
+  reported the same security rating and finding at `a4d074050`. The file
+  still matches `6d7f4c291`. The passing PR analysis applies to the PR diff.
+
+  In a disposable home on macOS arm64 with Node 22.23.1, install
+  `relavium@0.1.1` locally using pnpm with `--ignore-scripts` and no
+  side-effects cache. The version command passed. Running the
+  [first example](../../site/hello.relavium.yaml) failed when opening run
+  history because `better-sqlite3@12.11.1` lacked its native binding.
+  This control isolates the effect of disabling scripts. It does not
+  exercise a global npm installation.
+
+  On 2026-12-24 repeated the control with the [0.2.0 rehearsal
+  archive](phases/mvp-10.md#pr-112-merge-checkpoint), macOS arm64,
+  Node 22.23.1 and pnpm 9.12.3. With scripts and the side effects
+  cache disabled, the installed version command passed, the sample
+  exited 9 and opening an in-memory database confirmed a missing
+  `better-sqlite3@12.11.1` binding. In a separate temporary installation,
+  allowing only that package to build enabled the sample and history
+  readback. A local fixture with an unlisted postinstall hook stayed
+  inert. Its marker appeared when invoked separately as a control.
+  These local pnpm results leave the global npm installer decision open.
+
+  [ADR-0271](../decisions/0271-stage-the-website-cli-installation.md)
+  moves the website installer to a private npm prefix. On 2026-12-24,
+  the [offline checks](../../tools/website/test-installer.py) exercised
+  npm's directory rebuild with synthetic hooks, including an unrelated
+  package and another copy of the same driver version. Both stayed idle.
+  A missing native binding, CLI version mismatch, cancelled download or
+  failed build stopped activation.
+
+  Tested the published package in disposable homes on macOS arm64
+  (Node 22.23.1, npm 10.9.8 and 12.2.3) and Debian containers on arm64
+  (Node 22.23.1, npm 10.9.8) and emulated x64 (Node 24.22.3, npm 11.19.1).
+  Each ran the keyless file example and read its history. A missing
+  version failed on both Linux hosts and preserved the working command.
+  On macOS the npm 12 global example also passed in a temporary prefix.
+  A separate npm 12 trial substituted the verified PR #112 dispatch
+  archive for the unpublished candidate and simulated its registry URL
+  in the fixture lockfile. The updated launcher reported 0.2.0, directed
+  the user to Home and passed the example and history checks.
+
+  Closed 2026-12-24. The [merged Sonar analysis](https://github.com/HodeTech/Relavium/runs/159134623008)
+  passed at `5cd609f92` and Sonar recorded the issue as fixed. The
+  deployed script matched the reviewed file. The [published MVP](phases/mvp-10.md#verified-publication)
+  passed clean macOS and Linux installations. The [site checks](../../site/README.md#manual-and-installer)
+  cover installer validation. The Windows npm route is separate.
 
 ## MVP-10 release notes
 

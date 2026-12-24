@@ -1,6 +1,6 @@
 # Release a Surface
 
-> **CLI publication is blocked.** The package verification workflow is available.
+> The CLI ships through [verified npm releases](../roadmap/phases/mvp-10.md#verified-publication).
 > Desktop and VS Code releases are planned.
 
 This runbook covers the Phase-1 release channels. The
@@ -126,10 +126,19 @@ Keep credentials and private evidence outside the repository.
    Qualified Web and network MCP <tag> <commit> <sha256> attempt <number> evidence <record>
    ```
 
-   A named reviewer must enter this in the GitHub `release` deployment
-   review. The [review history](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run)
+   In **Review deployments**, the named reviewer selects `release` and
+   pastes the complete line into the comment field before choosing
+   **Approve and deploy**. GitHub accepts a blank comment, but admission
+   requires the line. The [review history](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run)
    records the attestation publicly. Do not paste credentials, reports
    or customer information. If evidence is incomplete, leave it unapproved.
+
+   If admission reports `NETWORK_PROFILES_UNQUALIFIED`, compare the
+   recorded comment with the required line and check the evidence.
+   For a missing comment, confirm that Publish was skipped and the
+   original artifact is still available. Follow the retry procedure below.
+   Use the new attempt number even when the same verified archive and
+   evidence record apply.
 6. Inspect [admission](../reference/cli/packaging.md#pre-10-admission)
    and the npm result. The release job publishes the checked file once,
    with scripts disabled and provenance enabled.

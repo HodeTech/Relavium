@@ -4,7 +4,7 @@ Use [Node.js](https://nodejs.org/) 22 or newer with npm. Install from a terminal
 
 **Upgrading from 0.1.x?** Finish or cancel all runs and close the old CLI on this account first. Back up the closed `~/.relavium` directory privately. Opening Home in 0.2.0 can mark a still-running older workflow as crashed. History upgrades on first database access. Keep the original backup if you need to go back.
 
-If you already have the CLI, check `relavium --version`. This guide describes 0.2.0. If you see 0.1.1, use [a source build](source.md) to try Home before the release. Both methods install the [CLI](../../../../apps/cli/README.md) published on npm as `relavium`.
+Both methods install the [CLI](../../../../apps/cli/README.md) published on npm as `relavium`. After installation, check that `relavium --version` prints `0.2.0`. If you still see an older version, reopen the terminal and check which installation comes first on PATH.
 
 ## Install with npm
 
@@ -16,6 +16,8 @@ npm --version
 npm install -g relavium --allow-scripts=better-sqlite3
 relavium --version
 ```
+
+npm 12 may report `npm warn install-scripts` for other dependencies. The command above allows only the SQLite driver to run installation scripts. If the install succeeded, check the version and [run the sample](first-run.md) before considering any change to script permissions.
 
 If your terminal cannot find the command, check npm’s global executable directory on PATH. Use `Get-Command relavium` in PowerShell or `command -v relavium` in Bash.
 

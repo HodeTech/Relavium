@@ -131,13 +131,14 @@
 <article id="installation" data-page="installation" data-source="en/getting-started/installation.md"><div class="chapter">Getting started</div><h1 tabindex="-1">Install the CLI</h1>
 <p>Use <a href="https://nodejs.org/">Node.js</a> 22 or newer with npm. Install from a terminal under your usual user account. Shell examples use Bash or Zsh unless stated otherwise.</p>
 <p><strong>Upgrading from 0.1.x?</strong> Finish or cancel all runs and close the old CLI on this account first. Back up the closed <code>~/.relavium</code> directory privately. Opening Home in 0.2.0 can mark a still-running older workflow as crashed. History upgrades on first database access. Keep the original backup if you need to go back.</p>
-<p>If you already have the CLI, check <code>relavium --version</code>. This guide describes 0.2.0. If you see 0.1.1, use <a href="#source">a source build</a> to try Home before the release. Both methods install the <a href="https://github.com/HodeTech/Relavium/blob/main/apps/cli/README.md">CLI</a> published on npm as <code>relavium</code>.</p>
+<p>Both methods install the <a href="https://github.com/HodeTech/Relavium/blob/main/apps/cli/README.md">CLI</a> published on npm as <code>relavium</code>. After installation, check that <code>relavium --version</code> prints <code>0.2.0</code>. If you still see an older version, reopen the terminal and check which installation comes first on PATH.</p>
 <h2 data-anchor="install-with-npm" tabindex="-1">Install with npm</h2>
 <p>Use this option in Windows PowerShell or if you manage global npm packages. npm 12 needs permission to prepare the SQLite driver. Older versions can run other dependency scripts even with this option. For a private installation on macOS or Linux, use Bash below.</p>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>node --version
 npm --version
 npm install -g relavium --allow-scripts=better-sqlite3
 relavium --version</code></pre></div>
+<p>npm 12 may report <code>npm warn install-scripts</code> for other dependencies. The command above allows only the SQLite driver to run installation scripts. If the install succeeded, check the version and <a href="#first-run">run the sample</a> before considering any change to script permissions.</p>
 <p>If your terminal cannot find the command, check npm’s global executable directory on PATH. Use <code>Get-Command relavium</code> in PowerShell or <code>command -v relavium</code> in Bash.</p>
 <h2 data-anchor="install-with-bash" tabindex="-1">Install with Bash</h2>
 <p>On macOS or Linux with x64 or arm64 Node.js, use Bash or Zsh with curl. <a href="/install.sh">Review the script</a> first. The command downloads and runs it with your account’s permissions. Never use <code>sudo</code>.</p>
@@ -879,13 +880,14 @@ relavium logs RUN_ID --failed</code></pre></div>
 <article id="tr-installation" data-page="installation" data-source="tr/getting-started/installation.md"><div class="chapter">Başlarken</div><h1 tabindex="-1">CLI kurulumu</h1>
 <p>npm ile birlikte <a href="https://nodejs.org/">Node.js</a> 22 veya daha yeni bir sürüm kullanın. Terminali kendi kullanıcı hesabınızla açın. Aksi belirtilmedikçe kabuk örnekleri Bash veya Zsh içindir.</p>
 <p><strong>0.1.x sürümünden mi geçiyorsunuz?</strong> Önce bu hesaptaki tüm çalıştırmaları bitirin veya iptal edin ve eski CLI’ı kapatın. Ardından <code>~/.relavium</code> dizinini yalnızca sizin erişebildiğiniz bir yere yedekleyin. 0.2.0 sürümünde Home’u açmak, eski sürümde hâlâ çalışan bir iş akışını çökmüş olarak işaretleyebilir. İlk veritabanı erişiminde geçmiş güncellenir. Geri dönmeniz gerekirse ilk yedeği kullanın.</p>
-<p>CLI zaten kuruluysa <code>relavium --version</code> ile sürümü kontrol edin. Bu kılavuz 0.2.0 sürümünü anlatır. 0.1.1 görüyorsanız yayından önce Home’u denemek için <a href="#source">kaynaktan derleyin</a>. Her iki yöntem de npm’de <code>relavium</code> adıyla yayımlanan <a href="https://github.com/HodeTech/Relavium/blob/main/apps/cli/README.md">CLI’ı</a> kurar.</p>
+<p>Her iki yöntem de npm’de <code>relavium</code> adıyla yayımlanan <a href="https://github.com/HodeTech/Relavium/blob/main/apps/cli/README.md">CLI’ı</a> kurar. Kurulumdan sonra <code>relavium --version</code> komutunun <code>0.2.0</code> gösterdiğini doğrulayın. Hâlâ eski sürüm görünüyorsa terminali yeniden açın ve PATH üzerinde hangi kurulumun önce geldiğini kontrol edin.</p>
 <h2 data-anchor="install-with-npm" tabindex="-1">npm ile kurun</h2>
 <p>Windows PowerShell kullanıyorsanız veya genel npm paketlerini kendiniz yönetiyorsanız bu yolu seçin. npm 12, SQLite sürücüsünü hazırlamak için izin ister. Eski npm sürümleri bu seçenekle bile başka bağımlılıkların betiklerini çalıştırabilir. macOS ve Linux’ta yalnızca kendi hesabınıza kurmak için aşağıdaki Bash seçeneğini kullanabilirsiniz.</p>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>node --version
 npm --version
 npm install -g relavium --allow-scripts=better-sqlite3
 relavium --version</code></pre></div>
+<p>npm 12, diğer bağımlılıklar için <code>npm warn install-scripts</code> uyarısı gösterebilir. Yukarıdaki komut yalnızca SQLite sürücüsünün kurulum betiklerine izin verir. Kurulum başarılıysa betik izinlerini değiştirmeden önce sürümü kontrol edin ve <a href="#first-run">örneği çalıştırın</a>.</p>
 <p>Terminal komutu bulamazsa npm’in genel çalıştırılabilir dosya dizininin PATH içinde olduğunu doğrulayın. PowerShell’de <code>Get-Command relavium</code>, Bash’te <code>command -v relavium</code> kullanın.</p>
 <h2 data-anchor="install-with-bash" tabindex="-1">Bash ile kurun</h2>
 <p>macOS veya Linux’ta x64 ya da arm64 Node.js, Bash veya Zsh ve curl gerekir. Önce <a href="/install.sh">betiği inceleyin</a>. Komut betiği indirir ve hesabınızın izinleriyle çalıştırır. <code>sudo</code> kullanmayın.</p>

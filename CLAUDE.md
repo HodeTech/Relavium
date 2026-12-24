@@ -44,8 +44,8 @@ A run executes in one of **three execution modes** behind the one `LLMProvider` 
 engine is identical across all three. See [ADR-0012](docs/decisions/0012-managed-inference-dual-mode.md) to [ADR-0015](docs/decisions/0015-managed-mode-data-handling-and-compliance.md)
 and [docs/architecture/managed-inference.md](docs/architecture/managed-inference.md).
 
-**Status (2026-12-24): the CLI MVP comes first.** Phase 1 (engine and LLM) is complete; Phase 2
-(CLI) is feature-complete and `relavium@0.1.1` is the published version; Phase 2.5 (CLI Consolidation) is
+**Status (2026-12-24): the CLI MVP is published.** Phase 1 (engine and LLM) is complete; Phase 2
+(CLI) is feature-complete and `relavium@0.2.0` is the published version; Phase 2.5 (CLI Consolidation) is
 complete (M2.5-4, PR #69, 2026-07-08); Phase 2.6.5 (Core reliability) is complete with approved deferrals
 (49/51, PR #92, 2026-10-11). Phase 2.5.5 (Hardening and Remediation): Waves 0–2 are merged (Wave 2: PR #94),
 Wave 3 Steps 1–8 are merged (PR #95, 2026-10-18), and PR95, 9a.1, 9a.2a, 9a.2b, NI, 9b.1 and 9b.2 are
@@ -54,7 +54,7 @@ declined — and put the CLI MVP first:** `relavium` v0.2.0 on npm (milestone M3
 [current.md](docs/roadmap/current.md#next-work--the-cli-mvp) under decisions D58–D72 (ruled 2026-11-04), plus MVP-11
 (2026-11-24, D79–D82; below).
 Phase 2.6 (Conversational Authoring and the First-Class CLI) is in progress: 2.6.C and 2.6.F are done
-(2.6.F's v0.2.0 release clause closes with the MVP) and 2.6.Q P1–P5 landed; the MVP takes slices of the rest.
+(2.6.F's release clause closed with v0.2.0) and 2.6.Q P1–P5 landed; the MVP takes slices of the rest.
 **MVP-1 is accepted (2026-11-06) and on `main` with the second checkpoint (PR #97, merged 2026-11-07).
 MVP-2 is complete and on `main` through PR #98 (`0db4c940`, merged 2026-11-11), including all four steps,
 review corrections, separate security sittings and passing combined CI.**
@@ -126,7 +126,7 @@ for unattended research.
 [MVP-9](docs/roadmap/phases/mvp-9.md) work into `main` on 2026-12-16
 (`6d7f4c291`). The [merge checkpoint](docs/roadmap/phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16)
 records the packaged catalog, signed setup, worker and Auto reviewer changes,
-the site deployment and the [open installer finding](docs/roadmap/deferred-tasks.md#website-installer-lifecycle-scripts).
+the site deployment and the [installer resolution](docs/roadmap/deferred-tasks.md#website-installer-lifecycle-scripts).
 
 [PR #109](https://github.com/HodeTech/Relavium/pull/109) merged the pre-MVP-12
 fixes into `main` on 2026-12-17 (`24d861616`). Read the
@@ -137,9 +137,9 @@ under D106. Read the [implementation record](docs/roadmap/phases/mvp-12/implemen
 and [integrated results](docs/roadmap/phases/mvp-12/results.md) before changing these paths.
 See the [command isolation record](docs/roadmap/phases/command-isolation.md)
 for implementation and outstanding platform checks.
-[MVP-10 release preparation](docs/roadmap/phases/mvp-10.md#pr-112-merge-checkpoint)
-merged into `main` through PR #112 on 2026-12-24. Publication and
-Web production checks remain open.
+[MVP-10](docs/roadmap/phases/mvp-10.md#verified-publication) shipped on 2026-12-24.
+The release record distinguishes verified package checks from the maintainer's
+production attestation for this archive.
 On 2026-12-05 the first **2.6.N / 2.6.O delegation increment** landed: independent, read-only child
 `AgentSession`s (`invoke_agent` for a catalog agent, `delegate_task` for a structured ephemeral
 specialist), the standardized [delegation I/O contract](docs/reference/contracts/delegation-io.md),
