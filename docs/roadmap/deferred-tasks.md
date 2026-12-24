@@ -1,6 +1,6 @@
 # Deferred tasks — planned work
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-24
 
 [PR #109](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
 put all 16 [B and C fixes](deferred-tasks-history.md#before-mvp-12--b-and-c)
@@ -22,10 +22,10 @@ the layout at the time of the review.
 
 ## Watch list
 
-- Confirm that the [intended CI requirements](../../.github/workflows/ci.yml)
-  apply to `main`. On 2026-12-23 the GitHub branch response still showed
-  `protected: false`. An active tag ruleset covered `v*`. Require successful checks on the exact candidate before merging. The [PR #109 checkpoint](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
-  links to the separate final-head and merge checks.
+- Recheck the [GitHub controls](phases/mvp-10.md#github-release-controls)
+  before tagging. The three [required CI checks](../../.github/workflows/ci.yml)
+  were verified on `main` on 2026-12-24. Keep the configured check names
+  and GitHub Actions source aligned if the workflow changes.
 - Before v0.2.0, track [terminal checks](#terminal-qualification) and [upgrade notes](#release-notes).
   [D59 and the accepted release ADR](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
   still govern publication.
@@ -102,6 +102,10 @@ Keep each qualification separate. Passing one profile does not qualify the other
   `site/install.sh` line 13 as the only open vulnerability in its new-code
   period. The installer was unchanged between `6d7f4c291` and `24d861616`.
 
+  On 2026-12-24 the [PR #112 merge analysis](https://github.com/HodeTech/Relavium/runs/159048445563)
+  reported the same security rating and finding at `a4d074050`. The file
+  still matches `6d7f4c291`. The passing PR analysis applies to the PR diff.
+
   In a disposable home on macOS arm64 with Node 22.23.1, install
   `relavium@0.1.1` locally using pnpm with `--ignore-scripts` and no
   side-effects cache. The version command passed. Running the
@@ -109,6 +113,17 @@ Keep each qualification separate. Passing one profile does not qualify the other
   history because `better-sqlite3@12.11.1` lacked its native binding.
   This control isolates the effect of disabling scripts. It does not
   exercise a global npm installation.
+
+  On 2026-12-24 repeated the control with the [0.2.0 rehearsal
+  archive](phases/mvp-10.md#pr-112-merge-checkpoint), macOS arm64,
+  Node 22.23.1 and pnpm 9.12.3. With scripts and the side effects
+  cache disabled, the installed version command passed, the sample
+  exited 9 and opening an in-memory database confirmed a missing
+  `better-sqlite3@12.11.1` binding. In a separate temporary installation,
+  allowing only that package to build enabled the sample and history
+  readback. A local fixture with an unlisted postinstall hook stayed
+  inert. Its marker appeared when invoked separately as a control.
+  These local pnpm results leave the global npm installer decision open.
 
   Verify a narrower installation path against the
   [native driver requirement](../decisions/0067-node-supported-floor-22-reaffirm-better-sqlite3.md).
@@ -119,7 +134,7 @@ Keep each qualification separate. Passing one profile does not qualify the other
 
 ## MVP-10 · v0.2.0
 
-Collect terminal evidence before publishing. See [release preparation](phases/mvp-10.md).
+Collect terminal evidence before publishing. The [PR #112 checkpoint](phases/mvp-10.md#pr-112-merge-checkpoint) records what the automated checks established on 2026-12-24.
 
 ### Terminal qualification
 

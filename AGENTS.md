@@ -84,9 +84,10 @@ before changing workflow execution, MCP discovery or URL masking.
 under D106. Read the [implementation record](docs/roadmap/phases/mvp-12/implementation-log.md)
 and [integrated results](docs/roadmap/phases/mvp-12/results.md) before changing these paths.
 See the [command isolation record](docs/roadmap/phases/command-isolation.md)
-for the implementation on `development` and outstanding platform checks.
-[MVP-10](docs/roadmap/phases/mvp-10.md) release preparation follows
-[PR #111](https://github.com/HodeTech/Relavium/pull/111). Web production checks remain open.
+for implementation and outstanding platform checks.
+[MVP-10 release preparation](docs/roadmap/phases/mvp-10.md#pr-112-merge-checkpoint)
+merged into `main` through PR #112 on 2026-12-24. Publication and
+Web production checks remain open.
 
 [ADR-0121](docs/decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
 governs pre-1.0 publication. Production qualification, dedicated security
