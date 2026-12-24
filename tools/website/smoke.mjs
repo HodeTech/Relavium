@@ -168,6 +168,11 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
   function checkInstallation(code) {
     for (const area of ['.hero', '.quickstart']) {
       const link = find(area + ' [data-i18n="beforeUpgrade"]');
+      check(
+        find(area + ' .command code').textContent ===
+          'npm install -g relavium --allow-scripts=better-sqlite3',
+        code + ' npm installation command changed in ' + area,
+      );
       const upgrade = new URL(link.href);
       check(
         link.getClientRects().length > 0 &&
@@ -178,6 +183,14 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
         code + ' upgrade guidance missing in ' + area,
       );
     }
+    check(
+      find('.hero [data-i18n="installOptions"]').hash === '#install' &&
+        find('.bash-install .command code').textContent ===
+          '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)' &&
+        find('[data-i18n="bashInstall"] a').pathname === '/install.sh' &&
+        find('[data-i18n="bashInstall"] code').textContent === '~/.local/bin/relavium',
+      code + ' Bash installation and review instructions',
+    );
     const firstRun = find('[data-i18n="startHome"]');
     check(
       ['0.1.1', '0.2.0', 'Home'].every((part) => firstRun.textContent.includes(part)),

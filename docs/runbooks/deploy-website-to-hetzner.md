@@ -121,6 +121,11 @@ for offline archive, receiver and rollback checks. The first command also verifi
 icons and exercises [brand export](../../assets/brand/README.md) on macOS. Follow the
 [site release checks](../../site/README.md#release-checks) for the browser and engine tests.
 
+For installer changes, run `bash -n site/install.sh` and
+`python3 -B tools/website/test-installer.py`, then complete the
+[installer checks](../../site/README.md#manual-and-installer).
+A working version command alone does not exercise the history database.
+
 Only tracked files under `site/` enter the bundle. Keep new assets inside `assets/` and check
 their names against `ASSET` in [the receiver](../../infra/hetzner/website-deploy.py). New
 top-level files require a reviewed update to `ROOT_FILES`, fixtures and the installed receiver

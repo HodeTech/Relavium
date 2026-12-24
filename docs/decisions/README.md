@@ -323,6 +323,7 @@ four days after ADR-0220 was recorded.
 | 0268 | [Scope dependency transfers and workflow isolation to the operation](0268-scope-dependency-transfers-and-workflow-isolation-to-the-operation.md) | Accepted, amends [0029](0029-tool-policy-hardening.md), [0084](0084-consent-before-a-local-mcp-spawn.md) and [0267](0267-run-project-tools-in-a-disposable-offline-linux-environment.md) | 2026-12-22 |
 | 0269 | [Record confirmed offline exits in the workflow tool trace](0269-record-confirmed-offline-exits-in-the-workflow-tool-trace.md) | Accepted | 2026-12-22 |
 | 0270 | [Refuse a contended migration after the lock timeout](0270-refuse-contended-migration-after-timeout.md) | Accepted, amends [0073](0073-history-db-migration-lock.md) | 2026-12-23 |
+| 0271 | [Stage the website CLI installation before switching the launcher](0271-stage-the-website-cli-installation.md) | Accepted | 2026-12-24 |
 
 ## Creating a new ADR
 

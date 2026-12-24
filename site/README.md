@@ -24,7 +24,11 @@ python3 -B tools/website/test-installer.py
 
 Preview [English](http://127.0.0.1:4207/docs?lang=en), [Turkish](http://127.0.0.1:4207/docs?lang=tr#first-run) and [fallback](http://127.0.0.1:4207/docs?lang=ar#installation). German, French, Arabic and Chinese selections show a notice in that language and open the English manual. Returning home keeps the site language. The page fragment identifies the topic and optional section. Search runs locally with Ctrl+K or Command+K. With scripts disabled, the full English guide is readable.
 
-The [Bash installer](install.sh) checks for Node.js 22+ and npm, then runs the same unversioned global install shown on the homepage. The offline tests use a private PATH and a fake npm. Compare the file served at [the preview URL](http://127.0.0.1:4207/install.sh) with the reviewed file before publishing. The installer retrieves the published package. Verify feature availability against the intended release when updating the development manual.
+The [Bash installer](install.sh) stages the published package for the current user on macOS and Linux. [ADR-0271](../docs/decisions/0271-stage-the-website-cli-installation.md) explains the build policy and activation checks. The offline tests substitute registry resolution and use the installed npm to rebuild a synthetic driver. They also check that other hooks stay idle.
+
+In the staging directory the installer disables scripts during download, verifies the driver path and runs `npm rebuild ./node_modules/better-sqlite3`. It tests an in-memory query and the launcher before activation.
+
+Before publishing, compare the response from `http://127.0.0.1:4207/install.sh` with the [reviewed script](install.sh). Follow the [installation guide](../docs/usermanuals/en/getting-started/installation.md) in a disposable account, with and without `~/.local/bin` on PATH. Check both the sample and a saved run with history. Repeat the installation, check the active launcher and exercise a failed version request. Keep the release status in the guide accurate.
 
 ## Languages
 
