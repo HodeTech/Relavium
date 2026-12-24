@@ -1144,6 +1144,7 @@ places, each deliberate:
 - The gate includes `pnpm run ci`, `pnpm coverage:enforced` and `pnpm coverage:web`; `development` is pushed after each accepted increment
   and its push CI is observed.
 - The merge policy for `main` requires a PR and passing `lint · typecheck · test`, coverage and Windows checks.
+  Only repository administrators can bypass the checks when merging a PR.
   [GitHub controls](phases/mvp-10.md#github-release-controls) were activated
   and verified on 2026-12-24 after PR #112. `release.yml` checks main ancestry.
   [ADR-0121](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)

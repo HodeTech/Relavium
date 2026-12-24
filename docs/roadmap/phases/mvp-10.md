@@ -194,7 +194,11 @@ on 2026-12-24. These controls did not govern PR #112 retroactively.
 
 - The [main ruleset](https://github.com/HodeTech/Relavium/rules/30376298)
   requires a PR and the existing workspace aggregate, engine coverage
-  and Windows checks from GitHub Actions. No actor can bypass this ruleset.
+  and Windows checks from GitHub Actions. After PR #113 merged on
+  2026-12-24, the maintainer enabled a PR-only exception for the
+  repository `admin` role. Administrators can merge a PR before checks
+  finish. Direct pushes remain blocked. The exception does not change
+  the successful main push evidence required for publication.
   It does not require an additional reviewer or an up-to-date base.
   The ruleset does not apply to `development`.
 - The [release tag ruleset](https://github.com/HodeTech/Relavium/rules/19758431)
