@@ -102,6 +102,10 @@ const pageText = {
     status: 'CLI kullanıma hazır · Masaüstü uygulaması planlanıyor',
     install: 'Relavium’u kurun',
     copyRun: 'Örneği çalıştırma komutunu kopyala',
+    npmBuild:
+      'npm 12, SQLite için derleme izni ister. Eski npm sürümleri başka kurulum betiklerini de çalıştırabilir.',
+    bashInstall:
+      'Çalıştırmadan önce {0} dosyasını inceleyin. Betik {1} komutunu hesabınıza kurar. Yalnızca SQLite sürücüsünü derler ve kabuk profillerini değiştirmez.',
     beforeUpgrade:
       '0.1.x sürümünden mi geçiyorsunuz? Önce çalışan iş akışlarını bitirin ve yedek alın.',
     startHome:
@@ -200,6 +204,10 @@ const pageText = {
     status: 'CLI verfügbar · Desktop-App geplant',
     install: 'Relavium installieren',
     copyRun: 'Beispielbefehl kopieren',
+    npmBuild:
+      'npm 12 benötigt die Erlaubnis, SQLite zu bauen. Ältere npm-Versionen können weitere Installationsskripte ausführen.',
+    bashInstall:
+      'Prüfen Sie {0} vor der Ausführung. Das Skript installiert {1} für Ihr Konto, baut nur den SQLite-Treiber und lässt Shell-Profile unverändert.',
     beforeUpgrade:
       'Upgrade von 0.1.x? Beenden Sie laufende Workflows und erstellen Sie zuerst eine Sicherung.',
     startHome:
@@ -296,6 +304,10 @@ const pageText = {
     status: 'CLI disponible · Application de bureau prévue',
     install: 'Installer Relavium',
     copyRun: 'Copier la commande d’exécution de l’exemple',
+    npmBuild:
+      'npm 12 demande votre autorisation pour compiler SQLite. Les versions antérieures de npm peuvent exécuter d’autres scripts d’installation.',
+    bashInstall:
+      'Vérifiez {0} avant de l’exécuter. Ce script installe {1} pour votre compte, compile uniquement le pilote SQLite et conserve vos profils de shell.',
     beforeUpgrade:
       'Vous utilisez la version 0.1.x ? Terminez les workflows en cours et faites une sauvegarde avant la mise à jour.',
     startHome:
@@ -392,6 +404,9 @@ const pageText = {
     status: 'واجهة سطر الأوامر متاحة · تطبيق الحاسوب مخطط له',
     install: 'ثبّت Relavium',
     copyRun: 'انسخ أمر تشغيل المثال',
+    npmBuild: 'يتطلب npm 12 إذنًا لبناء SQLite. قد تشغّل إصدارات npm الأقدم نصوص تثبيت أخرى.',
+    bashInstall:
+      'راجع {0} قبل تشغيله. يثبّت {1} لحسابك ويبني برنامج تشغيل SQLite فقط ويترك ملفات إعداد الصدفة دون تغيير.',
     beforeUpgrade:
       'هل تحدّث من الإصدار 0.1.x؟ أنهِ مهام سير العمل الجارية واحفظ نسخة احتياطية أولًا.',
     startHome:
@@ -486,6 +501,9 @@ const pageText = {
     status: 'CLI 现已可用 · 桌面应用已在计划中',
     install: '安装 Relavium',
     copyRun: '复制示例运行命令',
+    npmBuild: 'npm 12 需要获得构建 SQLite 的权限。较早版本的 npm 还可能运行其他安装脚本。',
+    bashInstall:
+      '运行前请检查 {0}。该脚本为当前用户安装 {1}，只构建 SQLite 驱动程序，且不会更改 Shell 配置文件。',
     beforeUpgrade: '从 0.1.x 升级？请先结束正在运行的工作流并备份。',
     startHome:
       '运行 {0} 查看版本。0.1.1 请使用下方文件。0.2.0 请运行 {1}。如果出现设置界面，请选择 {2}。如果已在 Home 界面，请打开 {3}。没有有效的工作流时，按 {4} 键。已有有效的工作流时，请在新终端中运行下方文件。{5}',

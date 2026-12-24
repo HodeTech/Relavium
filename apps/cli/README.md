@@ -11,7 +11,7 @@ provider account.
 
 ## Install
 
-Use **Node.js 22 or newer**. The previous minimum was 20.12.
+Use **Node.js 22 or newer**.
 The CLI uses native SQLite and OS keychain libraries. If no compatible
 SQLite binary is available, installation may need local build tools.
 
@@ -23,9 +23,14 @@ in place. Keep your backup and access to the OS keychain.
 
 ```bash
 node --version
-npm install -g relavium
+npm install -g relavium --allow-scripts=better-sqlite3
 relavium --version
 ```
+
+npm 12 needs permission to prepare the SQLite driver. Earlier npm versions
+may still run other dependency scripts. On macOS or Linux, the
+[installation guide](https://relavium.ai/docs#installation) also covers
+a per-user Bash installation.
 
 These instructions cover **0.2.0**. If you have **0.1.1**, try the
 [file example](#run-a-workflow-from-the-shell) or use a

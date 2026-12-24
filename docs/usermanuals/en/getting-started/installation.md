@@ -8,23 +8,28 @@ Check `relavium --version`. This guide describes 0.2.0. If you see 0.1.1, use [a
 
 ## Install with npm
 
+Use this option in Windows PowerShell or if you manage global npm packages. npm 12 needs permission to prepare the SQLite driver. Older versions can run other dependency scripts even with this option. For a private installation on macOS or Linux, use Bash below.
+
 ```bash
 node --version
 npm --version
-npm install -g relavium
+npm install -g relavium --allow-scripts=better-sqlite3
 relavium --version
-relavium --help
 ```
+
+If your terminal cannot find the command, check npm’s global executable directory on PATH. Use `Get-Command relavium` in PowerShell or `command -v relavium` in Bash.
 
 ## Install with Bash
 
-If you have Bash and curl, you can use the website installer instead. The pipeline executes downloaded code. [Review the script](../../../../site/install.sh) before using it. It checks Node.js and npm and runs the same global installation. It never installs Node.js or asks for administrator access.
+On macOS or Linux with x64 or arm64 Node.js, use Bash or Zsh with curl. [Review the script](../../../../site/install.sh) first. The command downloads and runs it with your account’s permissions. Never use `sudo`.
 
 ```bash
-curl -fsSL https://relavium.ai/install.sh | bash
+(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)
 ```
 
-On Windows with PowerShell, use the npm command above. If the shell cannot find `relavium`, reopen your terminal and check that npm's global executable directory is on PATH. Use `command -v relavium` in Bash or `Get-Command relavium` in PowerShell.
+The installer uses public npm packages, disables scripts during installation and prepares only the SQLite driver. It can download a native binary or require local build tools. It checks SQLite and the CLI version before switching `~/.local/bin/relavium`. It leaves your shell profile and global npm packages alone. If your npm policy blocks scripts, use your approved installation process.
+
+If the installer reports a PATH problem, run `export PATH="$HOME/.local/bin:$PATH"` in Bash or Zsh. In fish use `fish_add_path "$HOME/.local/bin"`. Check `command -v relavium`. You can also run `"$HOME/.local/bin/relavium"` directly. For an exact release, download the reviewed file and run `bash install.sh --version X.Y.Z` with the published version.
 
 ## Open a practice folder
 
@@ -38,4 +43,9 @@ Use a new folder outside an existing project. Version 0.2.0 opens [Home](home.md
 
 ## Update or uninstall
 
-Run `npm install -g relavium` again to install the current package. Check `relavium --version` and `relavium --help`. To uninstall the global package, run `npm uninstall -g relavium`. Manage your [keys, project files and history](../reference/privacy.md) separately.
+Repeat your original installation command to update. Confirm `relavium --version` and [run a saved example](first-run.md) to check history.
+
+- For a global npm installation, use `npm uninstall -g relavium`.
+- For Bash, close running sessions first. Check `readlink "$HOME/.local/bin/relavium"`. The installer keeps previous builds for open sessions. You can remove inactive `install-*` folders marked with `.relavium-install` under `~/.local/share/relavium-cli`. To uninstall fully, remove the installer’s link and its remaining marked builds.
+
+Manage your [keys, project files and history](../reference/privacy.md) separately.

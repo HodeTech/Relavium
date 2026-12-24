@@ -244,7 +244,8 @@
           </div>
           <div class="hero-actions">
             <div dir="ltr" class="command hero-command">
-              <span aria-hidden="true">$</span><code>npm install -g relavium</code>
+              <span aria-hidden="true">$</span
+              ><code>npm install -g relavium --allow-scripts=better-sqlite3</code>
               <button
                 type="button"
                 class="copy"
@@ -470,7 +471,8 @@
             >
           </p>
           <div dir="ltr" class="command">
-            <span aria-hidden="true">$</span><code>npm install -g relavium</code>
+            <span aria-hidden="true">$</span
+            ><code>npm install -g relavium --allow-scripts=better-sqlite3</code>
             <button
               type="button"
               class="copy"
@@ -480,11 +482,22 @@
               <svg aria-hidden="true" class="icon"><use href="#copy" /></svg>
             </button>
           </div>
+          <p class="home-start" data-i18n="npmBuild">
+            npm 12 needs permission to build SQLite. Older npm versions can run other installation
+            scripts.
+          </p>
           <details class="bash-install">
-            <summary dir="ltr">Bash · curl</summary>
+            <summary dir="ltr">macOS / Linux · Bash + curl</summary>
+            <p class="home-start" data-i18n="bashInstall">
+              Review <a dir="ltr" href="/install.sh">install.sh</a> before running it. It installs
+              <code dir="ltr">~/.local/bin/relavium</code> for your account, builds only the SQLite
+              driver and leaves shell profiles unchanged.
+            </p>
             <div dir="ltr" class="command">
               <span aria-hidden="true">$</span
-              ><code>curl -fsSL https://relavium.ai/install.sh | bash</code>
+              ><code
+                >(set -o pipefail &amp;&amp; curl -fsS https://relavium.ai/install.sh | bash)</code
+              >
               <button
                 type="button"
                 class="copy"
@@ -494,7 +507,6 @@
                 <svg aria-hidden="true" class="icon"><use href="#copy" /></svg>
               </button>
             </div>
-            <a dir="ltr" href="/install.sh">install.sh</a>
           </details>
           <p class="home-start" data-i18n="startHome">
             Check <code dir="ltr">relavium --version</code>. For 0.1.1, use the file below. For

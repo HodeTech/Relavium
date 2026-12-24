@@ -1,16 +1,230 @@
 #!/usr/bin/env bash
-# Run the installation only once Bash has read the entire function.
+# Keep the invocation last so a partial download cannot start an installation.
 install_relavium() {
   set -eu
-  if ! command -v node >/dev/null || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then
-    printf '%s\n' 'Relavium requires Node.js 22 or newer. Install it from https://nodejs.org/ and try again.' >&2
+  case "${1-}" in
+    -h|--help)
+      printf '%s\n' 'Usage: bash install.sh [--version X.Y.Z]' \
+        'Install the latest published Relavium CLI or an exact release.' \
+        'Requires Node.js 22+ and npm on macOS or Linux. No sudo needed.' \
+        'Creates ~/.local/bin/relavium and leaves shell profiles unchanged.'
+      return ;;
+  esac
+  if [[ -n "${SUDO_USER-}" ]]; then
+    echo 'Run this installer as your own user without sudo.' >&2
     return 1
   fi
-  if ! command -v npm >/dev/null || ! npm --version >/dev/null; then
-    printf '%s\n' 'A working npm installation is required. Check npm --version and your PATH.' >&2
+  unset NODE_OPTIONS NODE_PATH
+  # Do not look up a runtime relative to the caller's project.
+  local dir safe_path=''
+  local -a dirs
+  IFS=: read -r -a dirs <<< "${PATH-}"
+  for dir in "${dirs[@]}"; do
+    if [[ "$dir" == /* ]]; then safe_path="${safe_path:+$safe_path:}$dir"; fi
+  done
+  export PATH="$safe_path"
+  if [[ -z "$PATH" ]] || ! type -P node >/dev/null || ! command node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then
+    echo 'Install Node.js 22 or newer from https://nodejs.org/ and try again.' >&2
     return 1
   fi
-  npm install -g relavium </dev/null
-  printf '%s\n' 'Installed Relavium. Run relavium --help to check your installation.'
+  if ! type -P npm >/dev/null; then
+    echo 'Install npm with Node.js and check npm --version.' >&2
+    return 1
+  fi
+
+  # Use Node's filesystem and process APIs on both macOS and Linux. No shell
+  # evaluation of versions, paths or registry metadata. Children get no stdin.
+  exec node --input-type=commonjs - "$@" <<'RELAVIUM_INSTALL'
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { createRequire } = require('node:module');
+const { spawn } = require('node:child_process');
+const { HOME, PATH } = process.env;
+const dirs = PATH.split(':');
+const env = { PATH, LANG: 'C' };
+const release = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const entry = 'node_modules/relavium/dist/index.js';
+const marker = '.relavium-install';
+const registry = 'https://registry.npmjs.org/';
+const check = (ok, message) => { if (!ok) throw new Error(message); };
+const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+let stopped = false;
+let child;
+function stopJob() {
+  if (!child?.pid) return;
+  try { process.kill(-child.pid, 'SIGTERM'); }
+  catch (error) { if (error.code !== 'ESRCH') child.kill(); }
 }
-install_relavium
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(signal, () => {
+    stopped = true;
+    stopJob();
+  });
+}
+
+async function run(program, args, cwd, environment, hint) {
+  check(!stopped, 'Installation cancelled.');
+  const job = spawn(program, args, {
+    cwd, env: environment, stdio: ['ignore', 'pipe', 'ignore'], detached: true
+  });
+  child = job;
+  const timer = setTimeout(stopJob, 300000);
+  let output = '';
+  job.stdout.on('data', part => { if (output.length < 4096) output += part; });
+  const code = await new Promise(resolve => {
+    job.on('error', () => resolve(1));
+    job.on('close', resolve);
+  });
+  clearTimeout(timer);
+  child = undefined;
+  check(!stopped, 'Installation cancelled.');
+  if (code !== 0) {
+    process.exitCode = code || 1;
+    throw new Error(hint);
+  }
+  return output.trim();
+}
+
+function directory(parent, name, privateOnly = false) {
+  const dir = path.join(parent, name);
+  const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (!stat) fs.mkdirSync(dir, { mode: 0o700 });
+  else check(stat.isDirectory() && stat.uid === process.getuid() &&
+    !(stat.mode & (privateOnly ? 0o077 : 0o022)),
+    'Check ownership and permissions under ~/.local or use the npm installation.');
+  return dir;
+}
+
+function previous(bin, store) {
+  const stat = fs.lstatSync(bin, { throwIfNoEntry: false });
+  if (!stat) return;
+  const conflict = '~/.local/bin/relavium already exists. Keep it or move it before installing.';
+  check(stat.isSymbolicLink(), conflict);
+  const target = fs.readlinkSync(bin);
+  const [folder] = path.relative(store, target).split('/');
+  check(/^install-[a-zA-Z0-9]{6}$/.test(folder) &&
+    target === path.join(store, folder, entry) &&
+    fs.existsSync(path.join(store, folder, marker)), conflict);
+  return target;
+}
+
+function verifyPackage(directory, packages, name) {
+  const key = 'node_modules/' + name;
+  const manifest = read(path.join(directory, key, 'package.json'));
+  const record = packages[key];
+  check(manifest.name === name && release.test(manifest.version) &&
+    record?.version === manifest.version &&
+    record.resolved === registry + name + '/-/' + name + '-' + manifest.version + '.tgz' &&
+    /^sha512-[A-Za-z0-9+/]{86}==$/.test(record.integrity),
+    'Unexpected package metadata for ' + name + '. Check the release and try again.');
+  return manifest;
+}
+
+async function install(stage, scratch, target) {
+  const home = { ...env, HOME: scratch, TMPDIR: scratch };
+  const policy = { ...env, HOME, npm_config_cache: scratch };
+  for (const key of Object.keys(process.env)) {
+    if (/^npm_config_(ignore_scripts|strict_allow_scripts|userconfig|globalconfig)$/i.test(key)) {
+      policy[key] = /config$/i.test(key) ? path.resolve(process.env[key]) : process.env[key];
+    }
+  }
+  fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify({
+    name: 'relavium-install', private: true, version: '1.0.0',
+    allowScripts: { 'better-sqlite3': true }
+  }));
+  const settings = await run('npm', ['config', 'get', 'ignore-scripts', 'strict-allow-scripts'],
+    stage, policy, 'Check npm --version and your npm configuration.');
+  check(settings.split('\n').includes('ignore-scripts=false') &&
+    !settings.includes('strict-allow-scripts=true'),
+    'npm restricts installation scripts. Use your managed npm setup for the SQLite driver.');
+  const npm = (args, message) => run('npm', [...args, '--prefix', stage,
+    '--registry', registry, '--globalconfig', path.join(scratch, 'globalrc'),
+    '--userconfig', path.join(scratch, 'userrc'), '--no-audit', '--no-fund'], stage, home, message);
+
+  console.log('Downloading Relavium (' + target + ') from npm…');
+  await npm(['install', '--ignore-scripts', '--omit=dev', '--save-exact', '--package-lock=true',
+    'relavium@' + target], 'Download failed. Check your connection, npm and the requested release.');
+
+  const { packages } = read(path.join(stage, 'package-lock.json'));
+  const cli = verifyPackage(stage, packages, 'relavium');
+  const driver = verifyPackage(stage, packages, 'better-sqlite3');
+  const file = path.join(stage, entry);
+  check((target === 'latest' || cli.version === target) &&
+    ['dist/index.js', './dist/index.js'].includes(cli.bin?.relavium) &&
+    fs.realpathSync(file) === file && fs.statSync(file).isFile(),
+    'The downloaded CLI does not match the requested release.');
+  const resolved = createRequire(file).resolve('better-sqlite3/package.json');
+  check(resolved === path.join(stage, 'node_modules/better-sqlite3/package.json'),
+    'Unexpected SQLite package location. The launcher has not changed.');
+  console.log('Preparing local history (better-sqlite3 ' + driver.version + ')…');
+  const nativeHint = 'SQLite setup failed. Try a supported Node.js LTS with native build tools.';
+  await npm(['rebuild', './node_modules/better-sqlite3'], nativeHint);
+  await run(process.execPath, ['-e', `
+    const load = require('node:module').createRequire(process.argv[1]);
+    const db = new (load('better-sqlite3'))(':memory:');
+    if (db.prepare('SELECT 1').pluck().get() !== 1) process.exit(1);
+    db.close();
+  `, file], stage, home, nativeHint);
+  fs.accessSync(file, fs.constants.X_OK);
+  const version = await run(file, ['--version'], stage, home, 'The installed CLI could not start.');
+  check(version === cli.version, 'The installed CLI reported an unexpected version.');
+  return version;
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  check(!args.length || (args.length === 2 && args[0] === '--version' &&
+    release.test(args[1])), 'Usage: bash install.sh [--version X.Y.Z]');
+  check(['darwin', 'linux'].includes(process.platform) && ['x64', 'arm64'].includes(process.arch),
+    'Use the npm installation for this platform. See https://relavium.ai/docs#installation');
+  check(HOME && path.isAbsolute(HOME) && HOME !== '/', 'Set HOME to your home directory.');
+  process.umask(0o077);
+  const local = directory(fs.realpathSync(HOME), '.local');
+  const store = directory(directory(local, 'share'), 'relavium-cli', true);
+  const bin = path.join(directory(local, 'bin'), 'relavium');
+  const before = previous(bin, store);
+  const stage = fs.mkdtempSync(path.join(store, 'install-'));
+  let activated = false;
+  try {
+    const scratch = directory(stage, 'temporary', true);
+    const version = await install(stage, scratch, args[1] || 'latest');
+    fs.rmSync(scratch, { recursive: true });
+    fs.writeFileSync(path.join(stage, marker), version + '\n', { flag: 'wx' });
+    const file = path.join(stage, entry);
+    check(!stopped && previous(bin, store) === before,
+      'Installation interrupted or launcher changed. Please try again.');
+    if (before) {
+      const link = path.join(stage, 'launcher');
+      fs.symlinkSync(file, link);
+      fs.renameSync(link, bin);
+    } else {
+      fs.symlinkSync(file, bin);
+    }
+    activated = true;
+    console.log('Installed Relavium ' + version + ' in ~/.local/bin.');
+    const first = dirs.map(dir => path.join(dir, 'relavium')).find(f => {
+      try { fs.accessSync(f, fs.constants.X_OK); return fs.statSync(f).isFile(); }
+      catch { return false; }
+    });
+    if (!first || fs.realpathSync(first) !== file) {
+      console.log(first ? 'Another relavium comes first on PATH.' : 'Add ~/.local/bin to PATH.');
+      console.log(process.env.SHELL?.endsWith('/fish') ?
+        '  fish_add_path "$HOME/.local/bin"' : '  export PATH="$HOME/.local/bin:$PATH"');
+    }
+    console.log(/^0\.[01]\./.test(version) ? 'Run: relavium --help' : 'Open Home: relavium');
+    if (before) console.log('Previous build kept for open sessions. Cleanup: https://relavium.ai/docs#installation');
+  } finally {
+    if (!activated) fs.rmSync(stage, { recursive: true, force: true });
+  }
+}
+
+main().catch(error => {
+  console.error('Relavium: ' + (error.code ?
+    'Check npm, free space and write access to ~/.local (' + error.code + ').' : error.message));
+  process.exitCode ||= 1;
+});
+RELAVIUM_INSTALL
+}
+if [[ $- != *i* && "${BASH_SOURCE[0]:-$0}" == "$0" ]]; then install_relavium "$@"; fi

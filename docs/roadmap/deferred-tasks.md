@@ -126,12 +126,29 @@ Keep each qualification separate. Passing one profile does not qualify the other
   inert. Its marker appeared when invoked separately as a control.
   These local pnpm results leave the global npm installer decision open.
 
-  Verify a narrower installation path against the
-  [native driver requirement](../decisions/0067-node-supported-floor-22-reaffirm-better-sqlite3.md).
-  Include an unexpected dependency hook that must stay inert, a successful
-  keyless run, history access and a failing installation that returns a
-  nonzero exit. Check clean supported hosts, the website command, both
-  manual editions and the Sonar result before closing.
+  [ADR-0271](../decisions/0271-stage-the-website-cli-installation.md)
+  moves the website installer to a private npm prefix. On 2026-12-24,
+  the [offline checks](../../tools/website/test-installer.py) exercised
+  npm's directory rebuild with synthetic hooks, including an unrelated
+  package and another copy of the same driver version. Both stayed idle.
+  A missing native binding, CLI version mismatch, cancelled download or
+  failed build stopped activation.
+
+  Tested the published package in disposable homes on macOS arm64
+  (Node 22.23.1, npm 10.9.8 and 12.2.3) and Debian containers on arm64
+  (Node 22.23.1, npm 10.9.8) and emulated x64 (Node 24.22.3, npm 11.19.1).
+  Each ran the keyless file example and read its history. A missing
+  version failed on both Linux hosts and preserved the working command.
+  On macOS the npm 12 global example also passed in a temporary prefix.
+  A separate npm 12 trial substituted the verified PR #112 dispatch
+  archive for the unpublished candidate and simulated its registry URL
+  in the fixture lockfile. The updated launcher reported 0.2.0, directed
+  the user to Home and passed the example and history checks.
+
+  Before closing, verify the merged Sonar result, the deployed script
+  against the reviewed file and the published MVP on clean supported
+  hosts. The [site checks](../../site/README.md#manual-and-installer)
+  cover installer validation. Keep the Windows npm route separate.
 
 ## MVP-10 · v0.2.0
 
