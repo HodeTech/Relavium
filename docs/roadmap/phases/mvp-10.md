@@ -253,11 +253,12 @@ open wherever individual results are missing.
 On 2026-12-24 npm published [relavium 0.2.0](https://www.npmjs.com/package/relavium/v/0.2.0)
 as `latest`. This closes M3.5 and the 2.6.F release clause of M2.6-1.
 
-- **Source.** The protected [v0.2.0 tag](https://github.com/HodeTech/Relavium/tree/v0.2.0)
-  points to `5cd609f925a625a1abf12502c5cbdbfd21cf5547` on `main`.
-  [Push CI](https://github.com/HodeTech/Relavium/actions/runs/51490756202/attempts/2)
-  passed all 30 jobs. The [rehearsal](https://github.com/HodeTech/Relavium/actions/runs/51521756617/attempts/4)
-  completed without publishing. Each run produced its own archive.
+- **Source.** The protected tag `v0.2.0` points to
+  `5cd609f925a625a1abf12502c5cbdbfd21cf5547` on `main`.
+  [Push CI](../../../.github/workflows/ci.yml) run `51490756202`, attempt 2,
+  passed all 30 jobs. The [release rehearsal](../../../.github/workflows/release.yml)
+  ran without publishing in run `51521756617`, attempt 4.
+  Each run produced its own archive.
 - **Package.** The first three tag attempts lacked a macOS arm64 runner.
   Attempt 4 produced the only release archive, with 403 files and eight
   native profiles. The installation receipts covered Node 24.24.0 on
@@ -265,12 +266,12 @@ as `latest`. This closes M3.5 and the 2.6.F release clause of M2.6-1.
   was `d3f55ff93b00a28cf5ef9b66d4f7db1046271c7cc65f08c7d7567ba5c0585d2f`.
   The installed upgrade preserved all eight events across two opens and
   a separate backup restore on macOS arm64, Linux arm64 and emulated Linux x64.
-- **Approval.** The [fourth attempt](https://github.com/HodeTech/Relavium/actions/runs/51577249681/job/159439069538)
-  recorded an empty approval comment. Admission stopped with
+- **Approval.** In [release workflow](../../../.github/workflows/release.yml)
+  run `51577249681`, attempt 4, job `159439069538` recorded an empty approval comment. Admission stopped with
   `NETWORK_PROFILES_UNQUALIFIED` and skipped Publish. Only the failed job
   ran again. After rechecking the original archive and receipts, the
-  maintainer entered the attempt 5 attestation. The [release workflow](https://github.com/HodeTech/Relavium/actions/runs/51577249681/attempts/5)
-  published once through the npm trusted publisher.
+  maintainer entered the attempt 5 attestation. Attempt 5 published once
+  through the npm trusted publisher.
 - **Registry.** The [published bytes](https://registry.npmjs.org/relavium/0.2.0)
   matched the approved archive byte for byte, including SHA-256 and npm
   SHA-512 integrity. The version and `latest` had the same integrity.
