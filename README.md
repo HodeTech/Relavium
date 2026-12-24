@@ -15,7 +15,9 @@ process as a YAML workflow you can review in Git and run again.
 
 ## Get started
 
-Open a terminal in your project folder and type one command.
+**First time here?** [Build the CLI and set up the shortcut](#build-from-source)
+to try Home while the MVP awaits npm publication. In the same terminal,
+go to your project folder and type one command.
 
 ```bash
 relavium
@@ -25,8 +27,6 @@ relavium
 commands, or press `↓` at an empty prompt to pick up a chat, a run or a decision
 in this folder.
 
-**Need to install it?** [Build the CLI and set up the shortcut](#build-from-source)
-to try Home while the MVP awaits npm publication.
 Use a terminal at least 80 columns wide and 24 rows high.
 For a screen reader or native scrollback, start with
 [`relavium --no-alt-screen`](docs/reference/cli/accessibility.md).
@@ -155,6 +155,10 @@ cd Relavium
 pnpm install --frozen-lockfile
 pnpm turbo run build --filter=relavium
 ```
+
+If you already use Relavium, finish active runs, close the CLI and
+[back up your data](docs/usermanuals/en/getting-started/installation.md)
+before opening this build. It can upgrade your local history in place.
 
 In Bash or Zsh, define a shortcut for this terminal. It keeps pointing to the
 build when you change folders. [PowerShell instructions](docs/usermanuals/en/getting-started/source.md#use-the-same-commands-as-the-guide)
