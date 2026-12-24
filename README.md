@@ -62,11 +62,12 @@ Type `/exit` to return to Home. Use `/resume` to reopen the conversation.
 
 ### Turn a chat into a workflow
 
-Use `/export` in chat to create a starter `.relavium.yaml` file.
-**The export can include your conversation.** Check it for private content,
-replace one-off details with inputs and review the agent references before
-committing the file. On Home, `/workflows` lets you browse the project and
-`/run` starts a saved workflow.
+Use [`/export` in chat](docs/usermanuals/en/agents/authoring.md) to create a
+starter `.relavium.yaml` file. Review the destination and any overwrite.
+Press `Ctrl+Y` to save. **The export can include your conversation.** Check
+it for private content, replace one-off details with inputs and review the
+agent references before committing the file. On Home, use `/workflows` to
+browse the project or `/run` to choose a workflow and review its inputs.
 
 [Home guide](docs/usermanuals/en/getting-started/home.md) ·
 [Chat tutorial](docs/tutorials/cli/start-a-chat-session.md) ·
@@ -83,7 +84,7 @@ In the [playground](https://relavium.ai/#playground), three agents work on the s
 
 - **Scout** uses Claude to read two merged pull requests through MCP. One adds CSV export.
   The other keeps column filters after a refresh.
-- **Writer** drafts the notes with a local Qwen model. One sentence reads “CSV exports are faster.”
+- **Writer** drafts the notes with a local Qwen model. Its draft claims CSV exports are faster.
 - **Reviewer** uses GPT to check both changes. Neither mentions speed, so it removes “faster”
   and sends you the draft for approval.
 

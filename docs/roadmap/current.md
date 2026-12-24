@@ -192,11 +192,10 @@ full view (`[v]`) and `/details` show the change on one scrollable screen
 [ADR-0134](../decisions/0134-the-full-view-and-the-tool-details-are-one-readable-inspection-screen.md)),
 every approval answer is a Ctrl chord, and file writes keep their security metadata.
 It can ask you a structured question (`ask_user`), and a refused or failed turn stays
-in the session as a content-free marker. With MVP-4 (PR #101) it also runs commands: a command outside
-the allowlist asks on a card (Once, Session, Remember or Deny; `auto` runs only what you remembered or approved for
-the session, and asks again after a file write the chat applied), `/permissions` and `relavium permissions` list and
-withdraw what you remembered, one interrupt keymap rules `Ctrl+C` and `Esc`, and a turn asks to continue at a limit
-instead of dying at it. The Home covers first-run, project and session
+in the session as a content-free marker. In chat, `/permissions` explains
+command approvals. After explicit acceptance, [Auto](../reference/cli/command-permissions.md#the-auto-column-after-unit-9)
+can run commands without asking each time. [Command isolation](../reference/cli/command-permissions.md#command-isolation)
+applies independently of mode. Home covers first-run, project and session
 journeys. With MVP-8 (PR #102) the Home is the hub: it runs a workflow and answers its
 gates and budget questions inside it, browses and resumes runs, looks at agents, reads help, and
 imports a workflow or sets a model price in a form. [MVP-9](phases/mvp-9.md)
