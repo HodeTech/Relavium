@@ -19,7 +19,7 @@ install_relavium() {
   local dir safe_path=''
   local -a dirs
   IFS=: read -r -a dirs <<< "${PATH-}"
-  for dir in "${dirs[@]}"; do
+  for dir in "${dirs[@]-}"; do
     if [[ "$dir" == /* ]]; then safe_path="${safe_path:+$safe_path:}$dir"; fi
   done
   export PATH="$safe_path"
@@ -51,16 +51,11 @@ const check = (ok, message) => { if (!ok) throw new Error(message); };
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 let stopped = false;
-let child;
-function stopJob() {
-  if (!child?.pid) return;
-  try { process.kill(-child.pid, 'SIGTERM'); }
-  catch (error) { if (error.code !== 'ESRCH') child.kill(); }
-}
+let cancel;
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
     stopped = true;
-    stopJob();
+    cancel?.();
   });
 }
 
@@ -69,8 +64,21 @@ async function run(program, args, cwd, environment, hint) {
   const job = spawn(program, args, {
     cwd, env: environment, stdio: ['ignore', 'pipe', 'ignore'], detached: true
   });
-  child = job;
-  const timer = setTimeout(stopJob, 300000);
+  let force, timedOut = false;
+  function signalGroup(signal) {
+    if (!job.pid) return;
+    try { process.kill(-job.pid, signal); }
+    catch (error) { if (error.code !== 'ESRCH') job.kill(signal); }
+  }
+  cancel = () => {
+    if (force) return;
+    signalGroup('SIGTERM');
+    force = setTimeout(() => signalGroup('SIGKILL'), 2000);
+  };
+  const timer = setTimeout(() => {
+    timedOut = true;
+    cancel();
+  }, 300000);
   let output = '';
   job.stdout.on('data', part => { if (output.length < 4096) output += part; });
   const code = await new Promise(resolve => {
@@ -78,8 +86,10 @@ async function run(program, args, cwd, environment, hint) {
     job.on('close', resolve);
   });
   clearTimeout(timer);
-  child = undefined;
+  clearTimeout(force);
+  cancel = undefined;
   check(!stopped, 'Installation cancelled.');
+  check(!timedOut, 'Installation timed out. Check your connection and try again.');
   if (code !== 0) {
     process.exitCode = code || 1;
     throw new Error(hint);
@@ -126,7 +136,7 @@ async function install(stage, scratch, target) {
   const home = { ...env, HOME: scratch, TMPDIR: scratch };
   const policy = { ...env, HOME, npm_config_cache: scratch };
   for (const key of Object.keys(process.env)) {
-    if (/^npm_config_(ignore_scripts|strict_allow_scripts|userconfig|globalconfig)$/i.test(key)) {
+    if (/^npm_config_(ignore_scripts|allow_scripts|strict_allow_scripts|userconfig|globalconfig)$/i.test(key)) {
       policy[key] = /config$/i.test(key) ? path.resolve(process.env[key]) : process.env[key];
     }
   }
@@ -134,11 +144,12 @@ async function install(stage, scratch, target) {
     name: 'relavium-install', private: true, version: '1.0.0',
     allowScripts: { 'better-sqlite3': true }
   }));
-  const settings = await run('npm', ['config', 'get', 'ignore-scripts', 'strict-allow-scripts'],
+  const settings = await run('npm', ['config', 'get', 'ignore-scripts', 'strict-allow-scripts', 'allow-scripts'],
     stage, policy, 'Check npm --version and your npm configuration.');
-  check(settings.split('\n').includes('ignore-scripts=false') &&
-    !settings.includes('strict-allow-scripts=true'),
-    'npm restricts installation scripts. Use your managed npm setup for the SQLite driver.');
+  const restriction = 'npm restricts installation scripts. Use your managed npm setup for the SQLite driver.';
+  const allow = settings.match(/^allow-scripts=(.*)$/m)?.[1];
+  check(settings.length < 4096 && allow !== undefined && /^ignore-scripts=false$/m.test(settings) &&
+    !settings.includes('strict-allow-scripts=true'), restriction);
   const npm = (args, message) => run('npm', [...args, '--prefix', stage,
     '--registry', registry, '--globalconfig', path.join(scratch, 'globalrc'),
     '--userconfig', path.join(scratch, 'userrc'), '--no-audit', '--no-fund'], stage, home, message);
@@ -150,6 +161,11 @@ async function install(stage, scratch, target) {
   const { packages } = read(path.join(stage, 'package-lock.json'));
   const cli = verifyPackage(stage, packages, 'relavium');
   const driver = verifyPackage(stage, packages, 'better-sqlite3');
+  if (allow && allow !== 'undefined') {
+    const names = allow.split(',').map(name => name.trim());
+    check(names.includes('better-sqlite3') ||
+      names.includes('better-sqlite3@' + driver.version), restriction);
+  }
   const file = path.join(stage, entry);
   check((target === 'latest' || cli.version === target) &&
     ['dist/index.js', './dist/index.js'].includes(cli.bin?.relavium) &&
@@ -208,13 +224,19 @@ async function main() {
       try { fs.accessSync(f, fs.constants.X_OK); return fs.statSync(f).isFile(); }
       catch { return false; }
     });
-    if (!first || fs.realpathSync(first) !== file) {
+    const onPath = first && fs.realpathSync(first) === file;
+    if (!onPath) {
       console.log(first ? 'Another relavium comes first on PATH.' : 'Add ~/.local/bin to PATH.');
       console.log(process.env.SHELL?.endsWith('/fish') ?
-        '  fish_add_path "$HOME/.local/bin"' : '  export PATH="$HOME/.local/bin:$PATH"');
+        '  fish_add_path --move "$HOME/.local/bin"' :
+        'For this terminal or your shell startup file:\n  export PATH="$HOME/.local/bin:$PATH"');
     }
-    console.log(/^0\.[01]\./.test(version) ? 'Run: relavium --help' : 'Open Home: relavium');
-    if (before) console.log('Previous build kept for open sessions. Cleanup: https://relavium.ai/docs#installation');
+    if (before || (first && !onPath)) {
+      console.log('Before opening, close other sessions and back up ~/.relavium.');
+    }
+    if (before) console.log('Previous build retained. Cleanup: https://relavium.ai/docs#installation');
+    const command = onPath ? 'relavium' : '"$HOME/.local/bin/relavium"';
+    console.log(/^0\.[01]\./.test(version) ? 'Run: ' + command + ' --help' : 'Open Home: ' + command);
   } finally {
     if (!activated) fs.rmSync(stage, { recursive: true, force: true });
   }

@@ -102,6 +102,7 @@ const pageText = {
     status: 'CLI kullanıma hazır · Masaüstü uygulaması planlanıyor',
     install: 'Relavium’u kurun',
     copyRun: 'Örneği çalıştırma komutunu kopyala',
+    installOptions: 'Kurulum seçenekleri ve npm izinleri',
     npmBuild:
       'npm 12, SQLite için derleme izni ister. Eski npm sürümleri başka kurulum betiklerini de çalıştırabilir.',
     bashInstall:
@@ -204,6 +205,7 @@ const pageText = {
     status: 'CLI verfügbar · Desktop-App geplant',
     install: 'Relavium installieren',
     copyRun: 'Beispielbefehl kopieren',
+    installOptions: 'Installationsoptionen und npm-Berechtigungen',
     npmBuild:
       'npm 12 benötigt die Erlaubnis, SQLite zu bauen. Ältere npm-Versionen können weitere Installationsskripte ausführen.',
     bashInstall:
@@ -304,6 +306,7 @@ const pageText = {
     status: 'CLI disponible · Application de bureau prévue',
     install: 'Installer Relavium',
     copyRun: 'Copier la commande d’exécution de l’exemple',
+    installOptions: 'Options d’installation et autorisations npm',
     npmBuild:
       'npm 12 demande votre autorisation pour compiler SQLite. Les versions antérieures de npm peuvent exécuter d’autres scripts d’installation.',
     bashInstall:
@@ -404,6 +407,7 @@ const pageText = {
     status: 'واجهة سطر الأوامر متاحة · تطبيق الحاسوب مخطط له',
     install: 'ثبّت Relavium',
     copyRun: 'انسخ أمر تشغيل المثال',
+    installOptions: 'خيارات التثبيت وأذونات npm',
     npmBuild: 'يتطلب npm 12 إذنًا لبناء SQLite. قد تشغّل إصدارات npm الأقدم نصوص تثبيت أخرى.',
     bashInstall:
       'راجع {0} قبل تشغيله. يثبّت {1} لحسابك ويبني برنامج تشغيل SQLite فقط ويترك ملفات إعداد الصدفة دون تغيير.',
@@ -501,6 +505,7 @@ const pageText = {
     status: 'CLI 现已可用 · 桌面应用已在计划中',
     install: '安装 Relavium',
     copyRun: '复制示例运行命令',
+    installOptions: '安装选项和 npm 权限',
     npmBuild: 'npm 12 需要获得构建 SQLite 的权限。较早版本的 npm 还可能运行其他安装脚本。',
     bashInstall:
       '运行前请检查 {0}。该脚本为当前用户安装 {1}，只构建 SQLite 驱动程序，且不会更改 Shell 配置文件。',

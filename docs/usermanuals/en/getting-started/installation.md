@@ -29,7 +29,7 @@ On macOS or Linux with x64 or arm64 Node.js, use Bash or Zsh with curl. [Review 
 
 The installer uses public npm packages, disables scripts during installation and prepares only the SQLite driver. It can download a native binary or require local build tools. It checks SQLite and the CLI version before switching `~/.local/bin/relavium`. It leaves your shell profile and global npm packages alone. If your npm policy blocks scripts, use your approved installation process.
 
-If the installer reports a PATH problem, run `export PATH="$HOME/.local/bin:$PATH"` in Bash or Zsh. In fish use `fish_add_path "$HOME/.local/bin"`. Check `command -v relavium`. You can also run `"$HOME/.local/bin/relavium"` directly. For an exact release, download the reviewed file and run `bash install.sh --version X.Y.Z` with the published version.
+If the installer reports a PATH problem, run `export PATH="$HOME/.local/bin:$PATH"` for this Bash or Zsh terminal. To keep the change, add that line to your shell startup file. In fish use `fish_add_path --move "$HOME/.local/bin"`. Check `command -v relavium`. You can also run `"$HOME/.local/bin/relavium"` directly. For an exact release, download the reviewed file and run `bash install.sh --version X.Y.Z` with the published version.
 
 ## Open a practice folder
 
@@ -43,7 +43,7 @@ Use a new folder outside an existing project. Version 0.2.0 opens [Home](home.md
 
 ## Update or uninstall
 
-Repeat your original installation command to update. Confirm `relavium --version` and [run a saved example](first-run.md) to check history.
+For the latest version, repeat the npm command or rerun the Bash installer without `--version`. To stay on a specific release, change the version number explicitly. Confirm `relavium --version` and [run a saved example](first-run.md) to check history.
 
 - For a global npm installation, use `npm uninstall -g relavium`.
 - For Bash, close running sessions first. Check `readlink "$HOME/.local/bin/relavium"`. The installer keeps previous builds for open sessions. You can remove inactive `install-*` folders marked with `.relavium-install` under `~/.local/share/relavium-cli`. To uninstall fully, remove the installer’s link and its remaining marked builds.

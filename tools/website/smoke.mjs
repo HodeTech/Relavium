@@ -184,8 +184,9 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
       );
     }
     check(
-      find('.bash-install .command code').textContent ===
-        '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)' &&
+      find('.hero [data-i18n="installOptions"]').hash === '#install' &&
+        find('.bash-install .command code').textContent ===
+          '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)' &&
         find('[data-i18n="bashInstall"] a').pathname === '/install.sh' &&
         find('[data-i18n="bashInstall"] code').textContent === '~/.local/bin/relavium',
       code + ' Bash installation and review instructions',

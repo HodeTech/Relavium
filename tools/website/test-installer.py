@@ -29,6 +29,7 @@ if (args[0] === 'config') {
   if (scenario === 'broken') process.exit(17);
   console.log('ignore-scripts=' + (process.env.npm_config_ignore_scripts || 'false'));
   console.log('strict-allow-scripts=' + (scenario === 'strict'));
+  console.log('allow-scripts=' + (process.env.npm_config_allow_scripts || ''));
   process.exit(0);
 }
 assert.equal(args[args.indexOf('--prefix') + 1], process.cwd());
@@ -51,7 +52,8 @@ assert.equal(args[0], 'install');
 assert.ok(args.includes('--ignore-scripts') && args.includes('--omit=dev'));
 assert.ok(args.includes('--package-lock=true') && args.includes('--save-exact'));
 if (scenario === 'fail') { console.error('PRIVATE_OUTPUT'); process.exit(42); }
-if (scenario === 'wait') {
+if (scenario === 'wait' || scenario === 'timeout') {
+  process.on('SIGTERM', () => { if (scenario === 'timeout') process.exit(0); });
   fs.writeFileSync(path.join(tools, 'waiting'), '');
   setInterval(() => {}, 1000);
   return;
@@ -168,13 +170,26 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(list(self.store.iterdir()), [])
 
     def test_missing_and_old_node(self):
+        self.refused(self.pipe(PATH=""), "Node.js 22")
         self.refused(self.pipe(PATH="../bin:."), "Node.js 22")
         node = self.tools / "node"
         node.unlink()
         self.refused(self.pipe(), "Node.js 22")
-        node.write_text("#!/bin/bash\nexit 1\n")
+        node.write_text("""#!/bin/bash
+[[ "$1" == -e ]] || exit 2
+exec "$REAL_NODE" -e 'Object.defineProperty(process.versions, "node", {value:"21.7.3"});'"$2"
+""")
         node.chmod(0o700)
-        self.refused(self.pipe(), "Node.js 22")
+        self.refused(self.pipe(REAL_NODE=NODE), "Node.js 22")
+
+    def test_timeout_is_not_success_even_if_child_exits_zero(self):
+        short = INSTALLER.replace("}, 300000);", "}, args[0] === 'install' ? 1200 : 300000);")
+        self.assertNotEqual(short, INSTALLER)
+        result = self.pipe(scenario="timeout", script=short)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("timed out", result.stderr)
+        self.assertNotIn("Installed", result.stdout)
+        self.assertEqual(list(self.store.iterdir()), [])
 
     def test_missing_npm(self):
         (self.tools / "npm").unlink()
@@ -202,6 +217,16 @@ class InstallerTest(unittest.TestCase):
                 self.assertNotIn("rebuild", self.calls.read_text())
                 self.assertEqual(list(self.store.iterdir()), [])
 
+    def test_explicit_script_policy(self):
+        for packages in ["other", "better-sqlite3@12.11.0"]:
+            result = self.pipe(npm_config_allow_scripts=packages)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("restricts", result.stderr)
+            self.assertNotIn("rebuild", self.calls.read_text())
+        for packages in ["better-sqlite3", "other, better-sqlite3@12.11.1"]:
+            result = self.pipe(npm_config_allow_scripts=packages)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_protect_unrelated_files(self):
         self.launcher.parent.mkdir(parents=True)
         self.launcher.write_text("keep")
@@ -221,7 +246,7 @@ class InstallerTest(unittest.TestCase):
         profile.write_text("keep")
         result = self.pipe("--version", "0.1.1")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("relavium --help", result.stdout)
+        self.assertIn('"$HOME/.local/bin/relavium" --help', result.stdout)
         self.assertIn("export PATH", result.stdout)
         first = self.launcher.resolve(strict=True)
         self.assertIn("relavium@0.1.1", self.calls.read_text())
@@ -235,6 +260,7 @@ class InstallerTest(unittest.TestCase):
         result = self.pipe(PATH=str(self.launcher.parent) + ":" + str(self.tools))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Open Home: relavium", result.stdout)
+        self.assertIn("back up", result.stdout)
         self.assertNotIn("export PATH", result.stdout)
         self.assertNotEqual(self.launcher.resolve(strict=True), first)
         self.assertTrue(first.is_file())
@@ -248,7 +274,8 @@ class InstallerTest(unittest.TestCase):
         result = self.pipe(SHELL="/usr/bin/fish")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("comes first", result.stdout)
-        self.assertIn("fish_add_path", result.stdout)
+        self.assertIn("fish_add_path --move", result.stdout)
+        self.assertIn('Open Home: "$HOME/.local/bin/relavium"', result.stdout)
 
 
 if __name__ == "__main__":
