@@ -11,7 +11,7 @@ $bootstrap = [IO.File]::ReadAllText((Resolve-Path 'site/install.cmd').Path)
 $download = "(New-Object Net.WebClient).DownloadData('https://relavium.ai/install.ps1')"
 if (!$bootstrap.Contains($download)) { throw 'Unexpected CMD transport' }
 $bootstrap = $bootstrap.Replace($download, "[IO.File]::ReadAllBytes('candidate.ps1')")
-$keys = 'APPDATA','LOCALAPPDATA','USERPROFILE','HOME','NPM_CONFIG_IGNORE_SCRIPTS','NODE_OPTIONS'
+$keys = 'Path','APPDATA','LOCALAPPDATA','USERPROFILE','HOME','NPM_CONFIG_IGNORE_SCRIPTS','NODE_OPTIONS'
 $original = @{}
 foreach ($key in $keys) { $original[$key] = [Environment]::GetEnvironmentVariable($key) }
 $null = New-Item -ItemType Directory -Path $root
@@ -47,9 +47,19 @@ try {
   & .\install.cmd
   if ($LASTEXITCODE -eq 0 -or [IO.File]::ReadAllText($bin) -ne $first) { throw 'CMD accepted mismatched content' }
   Copy-Item -LiteralPath $installer -Destination 'candidate.ps1' -Force
+  # Exercise a real Node executable whose path cannot be stored in an ASCII batch file.
+  $runtime = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+  $unicodeDir = Join-Path $root ('node ' + [char]0x0130 + [char]0x4E2D)
+  $null = New-Item -ItemType Directory -Path $unicodeDir
+  Copy-Item -LiteralPath $runtime -Destination $unicodeDir
+  $npm = Join-Path (Split-Path $runtime) 'node_modules\npm'
+  robocopy.exe $npm (Join-Path $unicodeDir 'node_modules\npm') /E /NJH /NJS /NFL /NDL /NP | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw 'Could not stage npm under a Unicode path' }
+  $env:Path = "$unicodeDir;$env:Path"
   & .\install.cmd
   if ($LASTEXITCODE -ne 0) { throw 'CMD update failed' }
   $launcher = [IO.File]::ReadAllText($bin)
+  if (!$launcher.Contains('%%~$PATH:N') -or $launcher -match '[^\x00-\x7F]') { throw 'Unsafe Unicode launcher' }
   $updated = & $bin --version
   if ($LASTEXITCODE -ne 0 -or $first -eq $launcher -or $updated -ne $version) { throw 'Update did not activate' }
   $log = & $bin logs $run --json

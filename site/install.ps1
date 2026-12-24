@@ -241,11 +241,16 @@ if (process.versions.modules !== '${process.versions.modules}' || process.arch !
   return file;
 }
 
-async function install(stage, scratch, target) {
+function stagingHome(scratch) {
   const home = { ...env, HOME: scratch, TMPDIR: scratch };
   if (windows) {
     home.USERPROFILE = home.APPDATA = home.LOCALAPPDATA = home.TEMP = home.TMP = scratch;
   }
+  return home;
+}
+
+async function install(stage, scratch, target) {
+  const home = stagingHome(scratch);
   fs.writeFileSync(
     path.join(stage, 'package.json'),
     JSON.stringify({
@@ -413,16 +418,27 @@ async function main() {
   try {
     const scratch = directory(stage, 'temporary');
     const version = await install(stage, scratch, 'latest');
-    fs.rmSync(scratch, { recursive: true });
     const command = launcherText(path.basename(stage));
-    const next = path.join(stage, 'next.cmd');
+    // Test the exact batch file beside its destination so %~dp0 resolves as it will after activation.
+    // Pass only a generated ASCII basename to cmd.exe, never the user's profile path.
+    const name = 'relavium-' + path.basename(stage) + '.cmd';
+    const next = path.join(folder, name);
     fs.writeFileSync(path.join(stage, marker), command, { flag: 'wx' });
     fs.writeFileSync(next, command, { flag: 'wx' });
-    check(!stopped && previous(bin, store) === before, 'The launcher changed. Please retry.');
-    if (before) fs.renameSync(next, bin);
-    else fs.linkSync(next, bin);
-    active = true;
-    if (!before) fs.unlinkSync(next);
+    try {
+      const hint = 'The Windows launcher could not start. Check Node.js on PATH and try again.';
+      const reported = await run(env.ComSpec, ['/d', '/c', '.\\' + name, '--version'],
+        folder, stagingHome(scratch), hint);
+      check(reported === version, hint);
+      fs.rmSync(scratch, { recursive: true });
+      check(!stopped && previous(bin, store) === before && fs.readFileSync(next, 'utf8') === command,
+        'The launcher changed. Please retry.');
+      if (before) fs.renameSync(next, bin);
+      else fs.linkSync(next, bin);
+      active = true;
+    } finally {
+      if (!active || !before) fs.unlinkSync(next);
+    }
     console.log('Installed Relavium ' + version + ' in %APPDATA%\\npm.');
     if (before || fs.existsSync(path.join(HOME, '.relavium'))) {
       console.log('Close other sessions and back up %USERPROFILE%\\.relavium before opening Home.');

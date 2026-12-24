@@ -1,5 +1,6 @@
 """Exercise the piped Bash installer offline, including npm's directory rebuild."""
 
+import html
 import os
 from pathlib import Path
 import shutil
@@ -162,6 +163,24 @@ class InstallerTest(unittest.TestCase):
         self.assertIn(reason, result.stderr)
         self.assertFalse(self.calls.exists())
         self.assertFalse(self.launcher.is_symlink())
+
+    def test_published_pipeline_reports_download_and_install_failures(self):
+        command = "(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)"
+        root = Path(__file__).resolve().parents[2]
+        for file, count in (("README.md", 1), ("site/index.html", 2), ("site/docs/index.html", 2),
+                            ("site/script.js", 1), ("docs/usermanuals/en/getting-started/installation.md", 1),
+                            ("docs/usermanuals/tr/getting-started/installation.md", 1)):
+            text = " ".join(html.unescape((root / file).read_text()).split())
+            self.assertEqual(text.count(command), count, file)
+        # Only run the fixed command with a shell function in place of the network client.
+        for download, status, output in (("return 22", 22, ""),
+                                         ("echo 'exit 7'", 7, ""),
+                                         ("echo 'echo installed'", 0, "installed")):
+            with self.subTest(download=download):
+                result = subprocess.run(["/bin/bash", "-c", "curl() { " + download + "; }\n" + command],
+                                        env={"PATH": "/bin:/usr/bin"}, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(result.stdout.strip(), output)
 
     def test_usage_and_truncated_pipe(self):
         self.assertIn("--version", self.pipe("--help").stdout)

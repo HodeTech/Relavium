@@ -2038,7 +2038,7 @@ html:not(.copy-ready) .command {
 .hero .install-switch {
   margin-top: 24px;
 }
-.hero .install-switch + .hero-actions {
+.hero .install-switch ~ .hero-actions {
   margin-top: 12px;
   flex-wrap: wrap;
 }

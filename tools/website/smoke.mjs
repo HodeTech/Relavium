@@ -170,9 +170,9 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
   function checkInstallation(code) {
     for (const [method, command] of [
       ['ps', 'irm https://relavium.ai/install.ps1 | iex'],
-      ['cmd', 'powershell.exe -NoProfile -Command "irm https://relavium.ai/install.ps1 | iex"'],
+      ['cmd', '.\\install.cmd'],
       ['npm', 'npm install -g relavium --allow-scripts=better-sqlite3'],
-      ['bash', 'curl -fsS https://relavium.ai/install.sh | bash'],
+      ['bash', '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)'],
     ]) {
       const selector = '[data-installer="' + method + '"]';
       find((method === 'ps' || method === 'npm' ? '.hero ' : '.quickstart ') + selector).click();
@@ -187,16 +187,23 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
       );
       const tips = all('.install-tip:not([hidden])');
       check(
-        tips.length === 1 && tips[0].dataset.method.split(' ').includes(method),
+        tips.length === (method === 'cmd' ? 2 : 1) &&
+          tips.every((tip) => tip.dataset.method === method),
         code + ' method guidance',
       );
+      if (method === 'cmd') {
+        for (const area of ['.hero', '.quickstart']) {
+          const download = find(area + ' .install-tip:not([hidden]) a[download]');
+          check(download.pathname === '/install.cmd', code + ' missing CMD download in ' + area);
+        }
+      }
     }
     for (const area of ['.hero', '.quickstart']) {
       const key = area === '.hero' ? 'upgradeGuide' : 'beforeUpgrade';
       const link = find(area + ' [data-i18n="' + key + '"]');
       check(
         find(area + ' .command code').textContent ===
-          'curl -fsS https://relavium.ai/install.sh | bash',
+          '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)',
         code + ' Bash installation command changed in ' + area,
       );
       const upgrade = new URL(link.href);

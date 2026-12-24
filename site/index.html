@@ -257,10 +257,16 @@
             <button type="button" data-installer="cmd" aria-pressed="false">CMD</button>
             <button type="button" data-installer="npm" aria-pressed="false">npm</button>
           </div>
+          <p class="install-tip" data-method="cmd" data-i18n="downloadRun" hidden>
+            Download <a dir="ltr" href="/install.cmd" download>install.cmd</a> and run the following
+            command in the same folder
+          </p>
           <div class="hero-actions">
             <div dir="ltr" class="command hero-command" data-install-command>
               <span aria-hidden="true">$</span
-              ><code aria-live="polite">curl -fsS https://relavium.ai/install.sh | bash</code>
+              ><code aria-live="polite"
+                >(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)</code
+              >
               <button
                 type="button"
                 class="copy"
@@ -497,9 +503,15 @@
             <button type="button" data-installer="cmd" aria-pressed="false">CMD</button>
             <button type="button" data-installer="npm" aria-pressed="false">npm</button>
           </div>
+          <p class="install-tip" data-method="cmd" data-i18n="downloadRun" hidden>
+            Download <a dir="ltr" href="/install.cmd" download>install.cmd</a> and run the following
+            command in the same folder
+          </p>
           <div dir="ltr" class="command" data-install-command>
             <span aria-hidden="true">$</span
-            ><code aria-live="polite">curl -fsS https://relavium.ai/install.sh | bash</code>
+            ><code aria-live="polite"
+              >(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)</code
+            >
             <button
               type="button"
               class="copy"
@@ -514,7 +526,7 @@
             <code dir="ltr">~/.local/bin/relavium</code> for your account and builds only the SQLite
             driver.
           </p>
-          <p class="install-tip" data-method="ps cmd" data-i18n="windowsInstall" hidden>
+          <p class="install-tip" data-method="ps" data-i18n="windowsInstall" hidden>
             Review <a dir="ltr" href="/install.ps1">install.ps1</a> or download
             <a href="/install.cmd" download dir="ltr">install.cmd</a>. Both use your current account
             and leave your system PATH unchanged.

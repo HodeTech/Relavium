@@ -13,10 +13,8 @@ For Node.js 22.0 through 22.11, use the website installer below. It selects a co
 On macOS or Linux with x64 or arm64 Node.js, use Bash or Zsh with curl. [Review the script](../../../../site/install.sh) first. The command downloads and runs it with your account’s permissions. Never use `sudo`.
 
 ```bash
-curl -fsS https://relavium.ai/install.sh | bash
+(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)
 ```
-
-For automation, use `(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)` in Bash or Zsh. The short interactive command can return success when curl fails and Bash receives no input. Always check `relavium --version`.
 
 The installer uses public npm packages, disables scripts during installation and prepares only the SQLite driver. It can download a native binary or require local build tools. It checks SQLite and the CLI version before switching `~/.local/bin/relavium`. It leaves your shell profile and global npm packages alone. If your npm policy blocks scripts, use your approved installation process.
 
@@ -32,10 +30,10 @@ Use x64 or arm64 Node.js with the bundled npm. Review the [PowerShell installer]
 irm https://relavium.ai/install.ps1 | iex
 ```
 
-In Command Prompt, the following command runs the same PowerShell download directly. You can also download and review [install.cmd](../../../../site/install.cmd) before opening it. That file checks the downloaded PowerShell script against its expected SHA-256 digest. If the files no longer match, download both again from the current site.
+For Command Prompt, download and review [install.cmd](../../../../site/install.cmd). Run the following command in the download folder. The file verifies the PowerShell download against its expected SHA-256 digest before running it. If the digest does not match, download the current CMD file again.
 
 ```text
-powershell.exe -NoProfile -Command "irm https://relavium.ai/install.ps1 | iex"
+.\install.cmd
 ```
 
 Both Windows methods use the same npm and SQLite checks as Bash. They create `%APPDATA%\npm\relavium.cmd` using the Node.js installation you selected. Rerun the installer if you move Node.js. If a global npm installation already exists, update it with npm. Follow your organization’s policy if it blocks scripts.

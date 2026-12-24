@@ -201,11 +201,16 @@ if (process.versions.modules !== '${process.versions.modules}' || process.arch !
   return file;
 }
 
-async function install(stage, scratch, target) {
+function stagingHome(scratch) {
   const home = { ...env, HOME: scratch, TMPDIR: scratch };
   if (windows) {
     home.USERPROFILE = home.APPDATA = home.LOCALAPPDATA = home.TEMP = home.TMP = scratch;
   }
+  return home;
+}
+
+async function install(stage, scratch, target) {
+  const home = stagingHome(scratch);
   fs.writeFileSync(
     path.join(stage, 'package.json'),
     JSON.stringify({

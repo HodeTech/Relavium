@@ -22,7 +22,7 @@ before running the installer for your account.
 **macOS or Linux**
 
 ```bash
-curl -fsS https://relavium.ai/install.sh | bash
+(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)
 ```
 
 **Windows PowerShell**

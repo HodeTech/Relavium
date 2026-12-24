@@ -813,12 +813,9 @@ function setupNavigation() {
 
 function setupInstallers() {
   const commands = new Map([
-    ['bash', ['$', 'curl -fsS https://relavium.ai/install.sh | bash']],
+    ['bash', ['$', '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)']],
     ['ps', ['PS', 'irm https://relavium.ai/install.ps1 | iex']],
-    [
-      'cmd',
-      ['>', 'powershell.exe -NoProfile -Command "irm https://relavium.ai/install.ps1 | iex"'],
-    ],
+    ['cmd', ['>', '.\\install.cmd']],
     ['npm', ['$', 'npm install -g relavium --allow-scripts=better-sqlite3']],
   ]);
   const buttons = document.querySelectorAll('button[data-installer]');

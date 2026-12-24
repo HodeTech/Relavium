@@ -13,10 +13,8 @@ Node.js 22.0 ile 22.11 arasındaki sürümlerde aşağıdaki site kurucusunu kul
 macOS veya Linux’ta x64 ya da arm64 Node.js, Bash veya Zsh ve curl gerekir. Önce [betiği inceleyin](../../../../site/install.sh). Komut betiği indirir ve hesabınızın izinleriyle çalıştırır. `sudo` kullanmayın.
 
 ```bash
-curl -fsS https://relavium.ai/install.sh | bash
+(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)
 ```
-
-Otomasyonda Bash ya da Zsh ile `(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)` kullanın. Kısa komut, curl hata verip Bash’e veri ulaşmadığında başarılı bir çıkış kodu döndürebilir. Her zaman `relavium --version` ile kontrol edin.
 
 Betik paketleri npm’in herkese açık deposundan alır. Kurulum sırasında bağımlılık betiklerini kapatır ve ardından yalnızca SQLite sürücüsünü hazırlar. Bu adım hazır bir ikili dosya indirebilir veya yerel derleme araçları gerektirebilir. Betik `~/.local/bin/relavium` bağlantısını değiştirmeden önce SQLite’ı ve CLI sürümünü kontrol eder. Kabuk profilinizi ve genel npm paketlerini değiştirmez. npm politikanız betikleri engelliyorsa kurumunuzun onayladığı kurulum yolunu kullanın.
 
@@ -32,10 +30,10 @@ npm ile birlikte gelen x64 veya arm64 Node.js sürümünü kullanın. [PowerShel
 irm https://relavium.ai/install.ps1 | iex
 ```
 
-Komut İstemi’nde aşağıdaki komut aynı PowerShell betiğini indirip doğrudan çalıştırır. Dilerseniz [install.cmd](../../../../site/install.cmd) dosyasını indirip inceledikten sonra açabilirsiniz. Bu dosya, indirdiği PowerShell betiğinin SHA-256 değerini beklenen değerle karşılaştırır. Dosyalar eşleşmiyorsa ikisini de güncel siteden yeniden indirin.
+Komut İstemi için [install.cmd](../../../../site/install.cmd) dosyasını indirip inceleyin. Aşağıdaki komutu dosyayı indirdiğiniz klasörde çalıştırın. Bu dosya, indirdiği PowerShell betiğinin SHA-256 değerini çalıştırmadan önce doğrular. Değer eşleşmiyorsa güncel CMD dosyasını yeniden indirin.
 
 ```text
-powershell.exe -NoProfile -Command "irm https://relavium.ai/install.ps1 | iex"
+.\install.cmd
 ```
 
 Windows’ta iki yöntem de Bash ile aynı npm ve SQLite kontrollerini yapar. Seçtiğiniz Node.js ile çalışan `%APPDATA%\npm\relavium.cmd` dosyasını oluşturur. Node.js’in yerini değiştirirseniz kurulumu tekrarlayın. Genel npm kurulumu zaten varsa güncellemeyi npm ile yapın. Kurumunuz betikleri engelliyorsa onaylı kurulum yolunu kullanın.
