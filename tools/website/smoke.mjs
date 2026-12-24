@@ -167,10 +167,10 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
     String(slotsFor('{7}{10}{8}{3}{0}{1}{6}{9}{2}{4}{5}')) === '0,1,2,3,4,5,6,7,8,9,10',
     'translation slot ordering',
   );
-  function checkInstallation(code) {
+  function checkInstallerChoices(code) {
     for (const [method, command] of [
       ['ps', 'irm https://relavium.ai/install.ps1 | iex'],
-      ['cmd', '.\\install.cmd'],
+      ['cmd', String.raw`.\install.cmd`],
       ['npm', 'npm install -g relavium --allow-scripts=better-sqlite3'],
       ['bash', '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)'],
     ]) {
@@ -198,6 +198,9 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
         }
       }
     }
+  }
+  function checkInstallation(code) {
+    checkInstallerChoices(code);
     for (const area of ['.hero', '.quickstart']) {
       const key = area === '.hero' ? 'upgradeGuide' : 'beforeUpgrade';
       const link = find(area + ' [data-i18n="' + key + '"]');

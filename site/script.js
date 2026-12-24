@@ -812,19 +812,26 @@ function setupNavigation() {
 }
 
 function setupInstallers() {
+  const options = element('template', '#install-options');
+  for (const slot of document.querySelectorAll('[data-install-options]')) {
+    slot.replaceWith(options.content.cloneNode(true));
+  }
   const commands = new Map([
     ['bash', ['$', '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)']],
     ['ps', ['PS', 'irm https://relavium.ai/install.ps1 | iex']],
-    ['cmd', ['>', '.\\install.cmd']],
+    ['cmd', ['>', String.raw`.\install.cmd`]],
     ['npm', ['$', 'npm install -g relavium --allow-scripts=better-sqlite3']],
   ]);
-  const buttons = document.querySelectorAll('button[data-installer]');
+  const buttons = [...document.querySelectorAll('button')].filter(
+    (button) => button.dataset.installer,
+  );
+  const tips = [...document.querySelectorAll('p')].filter((tip) => tip.dataset.method);
   /** @param {string} method */
   function select(method) {
     const command = commands.get(method);
     if (!command) return;
     for (const button of buttons) {
-      button.setAttribute('aria-pressed', String(button.getAttribute('data-installer') === method));
+      button.setAttribute('aria-pressed', String(button.dataset.installer === method));
     }
     for (const row of document.querySelectorAll('[data-install-command]')) {
       const prompt = row.querySelector('span');
@@ -834,15 +841,12 @@ function setupInstallers() {
         code.textContent = command[1];
       }
     }
-    for (const tip of document.querySelectorAll('[data-method]')) {
-      tip.toggleAttribute('hidden', !tip.getAttribute('data-method')?.split(' ').includes(method));
-    }
+    for (const tip of tips) tip.hidden = tip.dataset.method !== method;
   }
   for (const button of buttons) {
-    button.addEventListener('click', () => select(button.getAttribute('data-installer') ?? ''));
+    button.addEventListener('click', () => select(button.dataset.installer ?? ''));
   }
   select(/^Win/i.test(navigator.platform) ? 'ps' : 'bash');
-  for (const group of document.querySelectorAll('.install-switch')) group.removeAttribute('hidden');
 }
 
 function setupCopy() {
@@ -1255,12 +1259,13 @@ function enhance(/** @type {() => void} */ setup, /** @type {string} */ ready) {
   }
 }
 
+// Both copies of the install controls must exist before translations are bound.
+if (document.querySelector('[data-install-options]')) enhance(setupInstallers, 'install-ready');
 enhance(bindPage, 'language-ready');
 if (document.body.classList.contains('manual')) {
   enhance(setupCopy, 'copy-ready');
 } else if (!document.body.classList.contains('not-found')) {
   enhance(setupNavigation, 'navigation-ready');
-  enhance(setupInstallers, 'install-ready');
   enhance(setupCopy, 'copy-ready');
   if (typeof releaseTeam !== 'undefined' && releaseTeam.length > 0) {
     enhance(setupExample, 'example-ready');

@@ -9,7 +9,7 @@ if ($expected -notmatch '^\d+\.\d+\.\d+$') { throw 'Missing latest npm release' 
 $bootstrap = [IO.File]::ReadAllText((Resolve-Path 'site/install.cmd').Path)
 # Exercise the downloaded CMD entry point before the new site is live.
 $download = "(New-Object Net.WebClient).DownloadData('https://relavium.ai/install.ps1')"
-if (!$bootstrap.Contains($download)) { throw 'Unexpected CMD transport' }
+if (-not $bootstrap.Contains($download)) { throw 'Unexpected CMD transport' }
 $bootstrap = $bootstrap.Replace($download, "[IO.File]::ReadAllBytes('candidate.ps1')")
 $keys = 'Path','APPDATA','LOCALAPPDATA','USERPROFILE','HOME','NPM_CONFIG_IGNORE_SCRIPTS','NODE_OPTIONS'
 $original = @{}
@@ -59,7 +59,7 @@ try {
   & .\install.cmd
   if ($LASTEXITCODE -ne 0) { throw 'CMD update failed' }
   $launcher = [IO.File]::ReadAllText($bin)
-  if (!$launcher.Contains('%%~$PATH:N') -or $launcher -match '[^\x00-\x7F]') { throw 'Unsafe Unicode launcher' }
+  if (-not $launcher.Contains('%%~$PATH:N') -or $launcher -match '[^\x00-\x7F]') { throw 'Unsafe Unicode launcher' }
   $updated = & $bin --version
   if ($LASTEXITCODE -ne 0 -or $first -eq $launcher -or $updated -ne $version) { throw 'Update did not activate' }
   $log = & $bin logs $run --json
@@ -67,14 +67,14 @@ try {
   $env:NPM_CONFIG_IGNORE_SCRIPTS = 'true'
   $refused = $false
   try { & ([scriptblock]::Create($source)) } catch { $refused = $true }
-  if (!$refused -or [IO.File]::ReadAllText($bin) -ne $launcher) { throw 'Policy or update failure' }
+  if (-not $refused -or [IO.File]::ReadAllText($bin) -ne $launcher) { throw 'Policy or update failure' }
   $env:NPM_CONFIG_IGNORE_SCRIPTS = $null
   $retained = & $bin --version
   if ($LASTEXITCODE -ne 0 -or $retained -ne $version) { throw 'Failed update broke the launcher' }
   [IO.File]::WriteAllText($bin, 'another installation')
   $refused = $false
   try { & ([scriptblock]::Create($source)) } catch { $refused = $true }
-  if (!$refused -or [IO.File]::ReadAllText($bin) -ne 'another installation') { throw 'Overwrote an unrelated launcher' }
+  if (-not $refused -or [IO.File]::ReadAllText($bin) -ne 'another installation') { throw 'Overwrote an unrelated launcher' }
   Write-Host "Windows installation, sample, history, policy and collision checks passed for $version"
 } finally {
   Pop-Location

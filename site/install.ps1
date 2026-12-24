@@ -13,12 +13,12 @@
   $owned = $false
   try {
     try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
-    if (!$owned) { throw 'Another Relavium installation is in progress. Wait for it to finish.' }
+    if (-not $owned) { throw 'Another Relavium installation is in progress. Wait for it to finish.' }
     $env:NODE_OPTIONS = $null
     $env:NODE_PATH = $null
     $env:Path = (($oldPath -split ';') | Where-Object { $_ -match '^[a-zA-Z]:[\\/]' }) -join ';'
     $node = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (!$node) { throw 'Install Node.js 22 or newer with npm from https://nodejs.org/ and reopen your terminal.' }
+    if (-not $node) { throw 'Install Node.js 22 or newer with npm from https://nodejs.org/ and reopen your terminal.' }
     & $node.Source -e 'process.exit(Number(process.versions.node.split(String.fromCharCode(46))[0]) >= 22 ? 0 : 1)'
     if ($LASTEXITCODE -ne 0) { throw 'Install Node.js 22 or newer from https://nodejs.org/ and reopen your terminal.' }
     $program = @'
@@ -270,7 +270,7 @@ async function install(stage, scratch, target) {
   );
   const restriction =
     'npm restricts installation scripts. Use your managed npm setup for the SQLite driver.';
-  const allow = settings.match(/^allow-scripts=(.*)$/m)?.[1];
+  const allow = /^allow-scripts=(.*)$/m.exec(settings)?.[1];
   check(
     settings.length < 4096 &&
       allow !== undefined &&
@@ -465,7 +465,7 @@ main().catch(error => {
   }
   $bin = Join-Path $env:APPDATA 'npm'
   $active = Get-Command relavium -ErrorAction SilentlyContinue | Select-Object -First 1
-  if (!$active -or $active.Source -ne (Join-Path $bin 'relavium.cmd')) {
+  if (-not $active -or $active.Source -ne (Join-Path $bin 'relavium.cmd')) {
     Write-Host 'Add %APPDATA%\npm to your user PATH before other installations. Open a new terminal.'
     Write-Host 'PowerShell: & "$env:APPDATA\npm\relavium.cmd"'
     Write-Host 'Command Prompt: "%APPDATA%\npm\relavium.cmd"'

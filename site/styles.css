@@ -711,6 +711,8 @@ h1 span {
   margin-top: clamp(26px, 2.3vw, 42px);
 }
 .command {
+  min-width: 0;
+  max-width: 100%;
   gap: 12px;
   color: var(--paper);
   background: var(--ink);
@@ -719,6 +721,7 @@ h1 span {
   padding: 5px 6px 5px 19px;
 }
 .command code {
+  min-width: 0;
   font: inherit;
   overflow-wrap: anywhere;
 }
@@ -2008,11 +2011,14 @@ html:not(.copy-ready) .command {
 }
 
 /* Both selectors control the same command, including the copy button. */
-.install-switch:not([hidden]) {
+.install-switch {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   align-items: center;
+  border: 0;
+  margin: 0;
+  min-inline-size: 0;
   width: fit-content;
   max-width: 100%;
   border-radius: 12px;
@@ -2069,13 +2075,6 @@ html:not(.copy-ready) .command {
 .hero .home-start {
   max-width: 56ch;
 }
-.command {
-  min-width: 0;
-  max-width: 100%;
-}
-.command code {
-  min-width: 0;
-}
 @media (max-width: 560px) {
   .install-switch button {
     padding-inline: 8px;
@@ -2112,7 +2111,7 @@ html:not(.copy-ready) .command {
     gap: 2px;
     padding-inline: 8px 2px;
   }
-  .install-switch:not([hidden]) {
+  .install-switch {
     display: grid;
     width: 100%;
     grid-template-columns: repeat(2, minmax(0, 1fr));

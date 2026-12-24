@@ -242,25 +242,7 @@
               <span class="job">Checks the draft</span>
             </button>
           </div>
-          <div
-            class="install-switch"
-            dir="ltr"
-            role="group"
-            data-label="installMethods"
-            aria-label="Installation options"
-            hidden
-          >
-            <button type="button" data-installer="bash" aria-pressed="true">macOS / Linux</button>
-            <button type="button" data-installer="ps" aria-pressed="false">
-              Windows <span>PowerShell</span>
-            </button>
-            <button type="button" data-installer="cmd" aria-pressed="false">CMD</button>
-            <button type="button" data-installer="npm" aria-pressed="false">npm</button>
-          </div>
-          <p class="install-tip" data-method="cmd" data-i18n="downloadRun" hidden>
-            Download <a dir="ltr" href="/install.cmd" download>install.cmd</a> and run the following
-            command in the same folder
-          </p>
+          <div data-install-options></div>
           <div class="hero-actions">
             <div dir="ltr" class="command hero-command" data-install-command>
               <span aria-hidden="true">$</span
@@ -488,25 +470,7 @@
               >npm <svg aria-hidden="true" class="icon"><use href="#external" /></svg
             ></a>
           </h3>
-          <div
-            class="install-switch"
-            dir="ltr"
-            role="group"
-            data-label="installMethods"
-            aria-label="Installation options"
-            hidden
-          >
-            <button type="button" data-installer="bash" aria-pressed="true">macOS / Linux</button>
-            <button type="button" data-installer="ps" aria-pressed="false">
-              Windows <span>PowerShell</span>
-            </button>
-            <button type="button" data-installer="cmd" aria-pressed="false">CMD</button>
-            <button type="button" data-installer="npm" aria-pressed="false">npm</button>
-          </div>
-          <p class="install-tip" data-method="cmd" data-i18n="downloadRun" hidden>
-            Download <a dir="ltr" href="/install.cmd" download>install.cmd</a> and run the following
-            command in the same folder
-          </p>
+          <div data-install-options></div>
           <div dir="ltr" class="command" data-install-command>
             <span aria-hidden="true">$</span
             ><code aria-live="polite"
@@ -623,6 +587,25 @@
         >
       </div>
     </dialog>
+    <template id="install-options">
+      <fieldset
+        class="install-switch"
+        dir="ltr"
+        data-label="installMethods"
+        aria-label="Installation options"
+      >
+        <button type="button" data-installer="bash" aria-pressed="true">macOS / Linux</button>
+        <button type="button" data-installer="ps" aria-pressed="false">
+          Windows <span>PowerShell</span>
+        </button>
+        <button type="button" data-installer="cmd" aria-pressed="false">CMD</button>
+        <button type="button" data-installer="npm" aria-pressed="false">npm</button>
+      </fieldset>
+      <p class="install-tip" data-method="cmd" data-i18n="downloadRun" hidden>
+        Download <a dir="ltr" href="/install.cmd" download>install.cmd</a> and run the following
+        command in the same folder
+      </p>
+    </template>
     <div class="notice" role="status"></div>
   </body>
 </html>

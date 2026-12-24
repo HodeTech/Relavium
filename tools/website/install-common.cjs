@@ -230,7 +230,7 @@ async function install(stage, scratch, target) {
   );
   const restriction =
     'npm restricts installation scripts. Use your managed npm setup for the SQLite driver.';
-  const allow = settings.match(/^allow-scripts=(.*)$/m)?.[1];
+  const allow = /^allow-scripts=(.*)$/m.exec(settings)?.[1];
   check(
     settings.length < 4096 &&
       allow !== undefined &&
