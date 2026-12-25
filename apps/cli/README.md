@@ -15,22 +15,9 @@ Use **Node.js 22 or newer**.
 The CLI uses native SQLite and OS keychain libraries. If no compatible
 SQLite binary is available, installation may need local build tools.
 
-**Upgrading from 0.1.x?** Finish or cancel running workflows, close every copy
-of the old CLI and privately back up your operator directory (normally
-`~/.relavium`). Opening Home or starting a new run can mark an older
-process's active run as crashed. The first database access upgrades history
-in place. Keep your backup and access to the OS keychain.
-
-```bash
-node --version
-npm install -g relavium --allow-scripts=better-sqlite3
-relavium --version
-```
-
-npm 12 needs permission to prepare the SQLite driver. Earlier npm versions
-may still run other dependency scripts. The
-[installation guide](../../docs/usermanuals/en/getting-started/installation.md)
-covers per-user installation with Bash, Windows PowerShell and Command Prompt.
+Follow the [installation guide](../../docs/usermanuals/en/getting-started/installation.md)
+for your terminal. Bash, Windows PowerShell and Command Prompt all install
+Relavium for your user account.
 
 Check that `relavium --version` prints `0.2.0`, then run `relavium` to open Home.
 Run `relavium --help` to see the commands in your installation.

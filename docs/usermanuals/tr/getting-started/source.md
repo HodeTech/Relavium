@@ -18,8 +18,6 @@ Yardımda `models` ve `mcp` komutlarını görmelisiniz. Kaynak kodu güncelledi
 
 ## Kılavuzdaki komutları kullanın
 
-**0.1.x sürümünden mi geçiyorsunuz?** Yeni derlemeyi başlatmadan önce çalışan iş akışlarını bitirin, tüm CLI pencerelerini kapatın ve [verilerinizi yedekleyin](installation.md).
-
 Gerekirse deponun yanında `relavium-lab` klasörünü oluşturun. Depo kökünden, açık olan kabuk için geçici bir kısayol tanımlayın. Bash veya Zsh kullanıyorsanız şu komutları çalıştırın.
 
 ```bash

@@ -104,15 +104,12 @@ const pageText = {
     copyRun: 'Örneği çalıştırma komutunu kopyala',
     installOptions: 'Kurulum kılavuzu',
     installMethods: 'Kurulum seçenekleri',
-    upgradeGuide: '0.1.x sürümünden geçiş',
     windowsInstall:
-      '{0} dosyasını inceleyin veya {1} dosyasını indirin. Her ikisi de mevcut kullanıcı hesabınızı kullanır ve sistem PATH ayarını değiştirmez.',
-    npmBuild:
-      'npm 12, SQLite için derleme izni ister. Eski npm sürümleri başka kurulum betiklerini de çalıştırabilir.',
+      'Çalıştırmadan önce {0} dosyasını inceleyin. Betik yalnızca hesabınıza kurulum yapar ve sistem PATH ayarını değiştirmez.',
+    cmdInstall:
+      'Satırın tamamını Komut İstemi’ne yapıştırın. Kurulum başarılı olunca geçici dosya silinir.',
     bashInstall:
       'Çalıştırmadan önce {0} dosyasını inceleyin. Betik {1} komutunu hesabınıza kurar. Yalnızca SQLite sürücüsünü derler ve kabuk profillerini değiştirmez.',
-    beforeUpgrade:
-      '0.1.x sürümünden mi geçiyorsunuz? Önce çalışan iş akışlarını bitirin ve yedek alın.',
     startHome:
       'Home’u açmak için {0} yazın. İlk kurulumda {1} seçeneğini seçin veya boş bir klasörde {2} komutunu açıp {3} tuşuna basın. {4}',
     firstRunGuide: 'İlk iş akışınızı çalıştırın',
@@ -211,15 +208,12 @@ const pageText = {
     copyRun: 'Beispielbefehl kopieren',
     installOptions: 'Installationsanleitung',
     installMethods: 'Installationsoptionen',
-    upgradeGuide: 'Upgrade von 0.1.x',
     windowsInstall:
-      'Prüfen Sie {0} oder laden Sie {1} herunter. Beide verwenden Ihr Konto. Der System-PATH bleibt unverändert.',
-    npmBuild:
-      'npm 12 benötigt die Erlaubnis, SQLite zu bauen. Ältere npm-Versionen können weitere Installationsskripte ausführen.',
+      'Prüfen Sie {0} vor dem Ausführen. Die Installation gilt nur für Ihr Konto. Der System-PATH bleibt unverändert.',
+    cmdInstall:
+      'Fügen Sie die ganze Zeile in die Eingabeaufforderung ein. Nach erfolgreicher Installation wird die temporäre Datei gelöscht.',
     bashInstall:
       'Prüfen Sie {0} vor der Ausführung. Das Skript installiert {1} für Ihr Konto, baut nur den SQLite-Treiber und lässt Shell-Profile unverändert.',
-    beforeUpgrade:
-      'Upgrade von 0.1.x? Beenden Sie laufende Workflows und erstellen Sie zuerst eine Sicherung.',
     startHome:
       'Öffnen Sie Home mit {0}. Wählen Sie beim Einrichten {1} oder öffnen Sie in einem leeren Ordner {2} und drücken Sie {3}. {4}',
     firstRunGuide: 'Ersten Workflow ausführen',
@@ -316,15 +310,12 @@ const pageText = {
     copyRun: 'Copier la commande d’exécution de l’exemple',
     installOptions: 'Guide d’installation',
     installMethods: 'Options d’installation',
-    upgradeGuide: 'Mise à jour depuis 0.1.x',
     windowsInstall:
-      'Vérifiez {0} ou téléchargez {1}. Les deux utilisent votre compte et conservent le PATH du système.',
-    npmBuild:
-      'npm 12 demande votre autorisation pour compiler SQLite. Les versions antérieures de npm peuvent exécuter d’autres scripts d’installation.',
+      'Vérifiez {0} avant de l’exécuter. L’installation se limite à votre compte et laisse le PATH système intact.',
+    cmdInstall:
+      'Collez la ligne entière dans l’invite de commandes. Le fichier temporaire est supprimé une fois l’installation réussie.',
     bashInstall:
       'Vérifiez {0} avant de l’exécuter. Ce script installe {1} pour votre compte, compile uniquement le pilote SQLite et conserve vos profils de shell.',
-    beforeUpgrade:
-      'Vous utilisez la version 0.1.x ? Terminez les workflows en cours et faites une sauvegarde avant la mise à jour.',
     startHome:
       'Saisissez {0} pour ouvrir Home. Choisissez {1} lors de la configuration ou ouvrez {2} dans un dossier vide et appuyez sur {3}. {4}',
     firstRunGuide: 'Lancer votre premier workflow',
@@ -421,14 +412,10 @@ const pageText = {
     copyRun: 'انسخ أمر تشغيل المثال',
     installOptions: 'دليل التثبيت',
     installMethods: 'خيارات التثبيت',
-    upgradeGuide: 'الترقية من 0.1.x',
-    windowsInstall:
-      'راجع {0} أو نزّل {1}. يعمل كلاهما بحسابك الحالي ويتركان متغير PATH للنظام دون تغيير.',
-    npmBuild: 'يتطلب npm 12 إذنًا لبناء SQLite. قد تشغّل إصدارات npm الأقدم نصوص تثبيت أخرى.',
+    windowsInstall: 'راجع {0} قبل تشغيله. يتم التثبيت لحسابك فقط دون تغيير متغير PATH للنظام.',
+    cmdInstall: 'الصق السطر بالكامل في موجّه الأوامر. يُحذف الملف المؤقت بعد نجاح التثبيت.',
     bashInstall:
       'راجع {0} قبل تشغيله. يثبّت {1} لحسابك ويبني برنامج تشغيل SQLite فقط ويترك ملفات إعداد الصدفة دون تغيير.',
-    beforeUpgrade:
-      'هل تحدّث من الإصدار 0.1.x؟ أنهِ مهام سير العمل الجارية واحفظ نسخة احتياطية أولًا.',
     startHome:
       'اكتب {0} لفتح Home. اختر {1} أثناء الإعداد أو افتح {2} في مجلد فارغ واضغط على {3}. {4}',
     firstRunGuide: 'شغّل سير العمل الأول',
@@ -523,12 +510,10 @@ const pageText = {
     copyRun: '复制示例运行命令',
     installOptions: '安装指南',
     installMethods: '安装选项',
-    upgradeGuide: '从 0.1.x 升级',
-    windowsInstall: '请先查看 {0} 或下载 {1}。两者均使用当前账户，不更改系统 PATH。',
-    npmBuild: 'npm 12 需要获得构建 SQLite 的权限。较早版本的 npm 还可能运行其他安装脚本。',
+    windowsInstall: '运行前请先查看 {0}。此脚本仅为当前账户安装，不会修改系统 PATH。',
+    cmdInstall: '请将整行命令粘贴到命令提示符中。安装成功后会自动删除临时文件。',
     bashInstall:
       '运行前请检查 {0}。该脚本为当前用户安装 {1}，只构建 SQLite 驱动程序，且不会更改 Shell 配置文件。',
-    beforeUpgrade: '从 0.1.x 升级？请先结束正在运行的工作流并备份。',
     startHome: '运行 {0} 打开 Home。在设置时选择 {1}，或在没有工作流的目录中打开 {2} 并按 {3}。{4}',
     firstRunGuide: '运行第一个工作流',
     downloadRun: '下载 {0}，在文件所在的目录中运行以下命令',
@@ -819,8 +804,13 @@ function setupInstallers() {
   const commands = new Map([
     ['bash', ['$', '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)']],
     ['ps', ['PS', 'irm https://relavium.ai/install.ps1 | iex']],
-    ['cmd', ['>', String.raw`.\install.cmd`]],
-    ['npm', ['$', 'npm install -g relavium --allow-scripts=better-sqlite3']],
+    [
+      'cmd',
+      [
+        '>',
+        String.raw`for %f in ("%TEMP%\relavium-%RANDOM%-%RANDOM%.cmd") do @if not exist %f (curl.exe -q -fsS https://relavium.ai/install.cmd -o %f && %f && del %f)`,
+      ],
+    ],
   ]);
   const buttons = [...document.querySelectorAll('button')].filter(
     (button) => button.dataset.installer,

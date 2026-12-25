@@ -724,8 +724,6 @@ h1 span {
   min-width: 0;
   font: inherit;
   overflow-wrap: anywhere;
-}
-.quickstart .command code {
   text-wrap: balance;
 }
 .quickstart code span {
@@ -759,6 +757,7 @@ h1 span {
   height: 19px;
 }
 .hero-command {
+  max-width: min(100%, 86ch);
   box-shadow: 0 3px 5px #1e362414;
   font-size: clamp(0.875rem, 1.04vw, 1rem);
   gap: 0.76em;
@@ -1089,6 +1088,8 @@ details > a {
 }
 .quickstart h3:first-child {
   display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   justify-content: space-between;
   align-items: center;
 }
@@ -2048,6 +2049,11 @@ html:not(.copy-ready) .command {
   margin-top: 12px;
   flex-wrap: wrap;
 }
+.install-switch:has([data-installer='cmd'][aria-pressed='true']) ~ .hero-actions {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
 .quickstart .install-switch {
   margin-block-start: 16px;
 }
@@ -2055,14 +2061,12 @@ html:not(.copy-ready) .command {
   margin-bottom: 12px;
 }
 .install-tip,
-.upgrade-note,
 .hero .home-start {
   font-size: 0.9rem;
   color: var(--muted);
   margin-block: 10px;
 }
 .install-tip a,
-.upgrade-note a,
 .home-start a {
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -2098,9 +2102,6 @@ html:not(.copy-ready) .command {
   [data-install-command] > span {
     display: none;
   }
-  [data-install-command] code {
-    text-wrap: balance;
-  }
   [data-install-command] .copy {
     margin-left: auto;
   }
@@ -2111,9 +2112,7 @@ html:not(.copy-ready) .command {
     gap: 2px;
     padding-inline: 8px 2px;
   }
-  .install-switch {
-    display: grid;
-    width: 100%;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .install-switch button {
+    padding-inline: 5px;
   }
 }

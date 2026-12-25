@@ -11,7 +11,7 @@ GUIDE = ROOT / "docs/usermanuals"
 OUTPUT = ROOT / "site/docs/index.html"
 LINK = r"\[([^\]]+)\]\(([^)]+)\)"
 INLINE = re.compile(r"`([^`]+)`|\*\*([^*]+)\*\*|" + LINK)
-BLOCK = re.compile(r"```(bash|powershell|yaml|json|text)\n([\s\S]+?)\n```")
+BLOCK = re.compile(r"```(bash|powershell|cmd|yaml|json|text)\n([\s\S]+?)\n```")
 LINKS = {"site/index.html#playground": "/#playground", "site/hello.relavium.yaml": "/hello.relavium.yaml",
          "site/install.sh": "/install.sh", "site/install.ps1": "/install.ps1", "site/install.cmd": "/install.cmd"}
 
