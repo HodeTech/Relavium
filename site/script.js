@@ -16,6 +16,45 @@ function element(tag, suffix = '') {
   return found;
 }
 
+/** @type {Record<Exclude<Language, 'en'>, Record<'bashInstall' | 'windowsInstall' | 'cmdInstall', string>>} */
+const installerTips = {
+  tr: {
+    bashInstall:
+      'Çalıştırmadan önce {0} dosyasını inceleyin. Betik {1} komutunu hesabınıza kurar. Yalnızca SQLite sürücüsünü derler ve kabuk profillerini değiştirmez.',
+    windowsInstall:
+      'Çalıştırmadan önce {0} dosyasını inceleyin. Betik yalnızca hesabınıza kurulum yapar ve sistem PATH ayarını değiştirmez.',
+    cmdInstall:
+      'Komut İstemi’ne yapıştırın. Komut, {0} betiğini Windows PowerShell ile çalıştırır.',
+  },
+  de: {
+    bashInstall:
+      'Prüfen Sie {0} vor der Ausführung. Das Skript installiert {1} für Ihr Konto, baut nur den SQLite-Treiber und lässt Shell-Profile unverändert.',
+    windowsInstall:
+      'Prüfen Sie {0} vor dem Ausführen. Die Installation gilt nur für Ihr Konto. Der System-PATH bleibt unverändert.',
+    cmdInstall: 'In die Eingabeaufforderung einfügen, um {0} mit Windows PowerShell auszuführen.',
+  },
+  fr: {
+    bashInstall:
+      'Vérifiez {0} avant de l’exécuter. Ce script installe {1} pour votre compte, compile uniquement le pilote SQLite et conserve vos profils de shell.',
+    windowsInstall:
+      'Vérifiez {0} avant de l’exécuter. L’installation se limite à votre compte et laisse le PATH système intact.',
+    cmdInstall:
+      'Collez la commande dans l’invite de commandes pour exécuter {0} avec Windows PowerShell.',
+  },
+  ar: {
+    bashInstall:
+      'راجع {0} قبل تشغيله. يثبّت {1} لحسابك ويبني برنامج تشغيل SQLite فقط ويترك ملفات إعداد الصدفة دون تغيير.',
+    windowsInstall: 'راجع {0} قبل تشغيله. يتم التثبيت لحسابك فقط دون تغيير متغير PATH للنظام.',
+    cmdInstall: 'الصق الأمر في موجّه الأوامر لتشغيل {0} باستخدام Windows PowerShell.',
+  },
+  zh: {
+    bashInstall:
+      '运行前请检查 {0}。该脚本为当前用户安装 {1}，只构建 SQLite 驱动程序，且不会更改 Shell 配置文件。',
+    windowsInstall: '运行前请先查看 {0}。此脚本仅为当前账户安装，不会修改系统 PATH。',
+    cmdInstall: '在命令提示符中粘贴此命令，即可通过 Windows PowerShell 运行 {0}。',
+  },
+};
+
 // English page copy lives in the markup. Numbered slots preserve links and
 // inline code, even when a translation changes their order.
 /** @type {Record<Exclude<Language, 'en'>, Record<string, string>>} */
@@ -104,12 +143,7 @@ const pageText = {
     copyRun: 'Örneği çalıştırma komutunu kopyala',
     installOptions: 'Kurulum kılavuzu',
     installMethods: 'Kurulum seçenekleri',
-    windowsInstall:
-      'Çalıştırmadan önce {0} dosyasını inceleyin. Betik yalnızca hesabınıza kurulum yapar ve sistem PATH ayarını değiştirmez.',
-    cmdInstall:
-      'Komut İstemi’ne yapıştırın. Komut, {0} betiğini Windows PowerShell ile çalıştırır.',
-    bashInstall:
-      'Çalıştırmadan önce {0} dosyasını inceleyin. Betik {1} komutunu hesabınıza kurar. Yalnızca SQLite sürücüsünü derler ve kabuk profillerini değiştirmez.',
+    ...installerTips.tr,
     startHome:
       'Home’u açmak için {0} yazın. İlk kurulumda {1} seçeneğini seçin veya boş bir klasörde {2} komutunu açıp {3} tuşuna basın. {4}',
     firstRunGuide: 'İlk iş akışınızı çalıştırın',
@@ -208,11 +242,7 @@ const pageText = {
     copyRun: 'Beispielbefehl kopieren',
     installOptions: 'Installationsanleitung',
     installMethods: 'Installationsoptionen',
-    windowsInstall:
-      'Prüfen Sie {0} vor dem Ausführen. Die Installation gilt nur für Ihr Konto. Der System-PATH bleibt unverändert.',
-    cmdInstall: 'In die Eingabeaufforderung einfügen, um {0} mit Windows PowerShell auszuführen.',
-    bashInstall:
-      'Prüfen Sie {0} vor der Ausführung. Das Skript installiert {1} für Ihr Konto, baut nur den SQLite-Treiber und lässt Shell-Profile unverändert.',
+    ...installerTips.de,
     startHome:
       'Öffnen Sie Home mit {0}. Wählen Sie beim Einrichten {1} oder öffnen Sie in einem leeren Ordner {2} und drücken Sie {3}. {4}',
     firstRunGuide: 'Ersten Workflow ausführen',
@@ -309,12 +339,7 @@ const pageText = {
     copyRun: 'Copier la commande d’exécution de l’exemple',
     installOptions: 'Guide d’installation',
     installMethods: 'Options d’installation',
-    windowsInstall:
-      'Vérifiez {0} avant de l’exécuter. L’installation se limite à votre compte et laisse le PATH système intact.',
-    cmdInstall:
-      'Collez la commande dans l’invite de commandes pour exécuter {0} avec Windows PowerShell.',
-    bashInstall:
-      'Vérifiez {0} avant de l’exécuter. Ce script installe {1} pour votre compte, compile uniquement le pilote SQLite et conserve vos profils de shell.',
+    ...installerTips.fr,
     startHome:
       'Saisissez {0} pour ouvrir Home. Choisissez {1} lors de la configuration ou ouvrez {2} dans un dossier vide et appuyez sur {3}. {4}',
     firstRunGuide: 'Lancer votre premier workflow',
@@ -411,10 +436,7 @@ const pageText = {
     copyRun: 'انسخ أمر تشغيل المثال',
     installOptions: 'دليل التثبيت',
     installMethods: 'خيارات التثبيت',
-    windowsInstall: 'راجع {0} قبل تشغيله. يتم التثبيت لحسابك فقط دون تغيير متغير PATH للنظام.',
-    cmdInstall: 'الصق الأمر في موجّه الأوامر لتشغيل {0} باستخدام Windows PowerShell.',
-    bashInstall:
-      'راجع {0} قبل تشغيله. يثبّت {1} لحسابك ويبني برنامج تشغيل SQLite فقط ويترك ملفات إعداد الصدفة دون تغيير.',
+    ...installerTips.ar,
     startHome:
       'اكتب {0} لفتح Home. اختر {1} أثناء الإعداد أو افتح {2} في مجلد فارغ واضغط على {3}. {4}',
     firstRunGuide: 'شغّل سير العمل الأول',
@@ -509,10 +531,7 @@ const pageText = {
     copyRun: '复制示例运行命令',
     installOptions: '安装指南',
     installMethods: '安装选项',
-    windowsInstall: '运行前请先查看 {0}。此脚本仅为当前账户安装，不会修改系统 PATH。',
-    cmdInstall: '在命令提示符中粘贴此命令，即可通过 Windows PowerShell 运行 {0}。',
-    bashInstall:
-      '运行前请检查 {0}。该脚本为当前用户安装 {1}，只构建 SQLite 驱动程序，且不会更改 Shell 配置文件。',
+    ...installerTips.zh,
     startHome: '运行 {0} 打开 Home。在设置时选择 {1}，或在没有工作流的目录中打开 {2} 并按 {3}。{4}',
     firstRunGuide: '运行第一个工作流',
     downloadRun: '下载 {0}，在文件所在的目录中运行以下命令',
