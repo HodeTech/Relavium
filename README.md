@@ -34,7 +34,7 @@ irm https://relavium.ai/install.ps1 | iex
 **Windows Command Prompt (CMD)**
 
 ```cmd
-for %f in ("%TEMP%\relavium-%RANDOM%-%RANDOM%.cmd") do @if not exist %f (curl.exe -q -fsS https://relavium.ai/install.cmd -o %f && %f && del %f)
+powershell -NoProfile -c "irm https://relavium.ai/install.ps1 | iex"
 ```
 
 You can also [build from source](#build-from-source).

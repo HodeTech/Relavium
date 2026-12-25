@@ -26,11 +26,13 @@ Use x64 or arm64 Node.js with the bundled npm. Review the [PowerShell installer]
 irm https://relavium.ai/install.ps1 | iex
 ```
 
-In Command Prompt (CMD), paste the following line. It uses curl to download [install.cmd](../../../../site/install.cmd) to a temporary file, runs it and deletes it on success. The file checks the SHA-256 digest of the PowerShell script before running it.
+In Command Prompt (CMD), run the same installer through Windows PowerShell.
 
 ```cmd
-for %f in ("%TEMP%\relavium-%RANDOM%-%RANDOM%.cmd") do @if not exist %f (curl.exe -q -fsS https://relavium.ai/install.cmd -o %f && %f && del %f)
+powershell -NoProfile -c "irm https://relavium.ai/install.ps1 | iex"
 ```
+
+To check the PowerShell script against an embedded SHA-256 digest before running it, download and run [install.cmd](../../../../site/install.cmd).
 
 Both Windows methods use the same npm and SQLite checks as Bash. They create `%APPDATA%\npm\relavium.cmd` using the Node.js installation you selected. Rerun the installer if you move Node.js. If a global npm installation already exists, update it with npm. Follow your organization’s policy if it blocks scripts.
 

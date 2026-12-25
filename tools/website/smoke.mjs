@@ -173,15 +173,15 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam, cmdI
       ['cmd', cmdInstall],
       ['bash', '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)'],
     ]) {
-      const selector = '[data-installer="' + method + '"]';
-      find((method === 'ps' ? '.hero ' : '.quickstart ') + selector).click();
+      const button = find('.quickstart [data-installer="' + method + '"]');
+      button.click();
       check(
-        all(selector).length === 2 &&
-          all(selector).every((b) => b.getAttribute('aria-pressed') === 'true'),
+        button.getAttribute('aria-pressed') === 'true' &&
+          all('[data-installer][aria-pressed="true"]').length === 1,
         code + ' install method',
       );
       check(
-        all('[data-install-command] code').every((c) => c.textContent === command),
+        find('[data-install-command] code').textContent === command,
         code + ' command ' + method,
       );
       const tips = all('.install-tip:not([hidden])');
@@ -191,22 +191,24 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam, cmdI
   function checkInstallation(code) {
     checkInstallerChoices(code);
     check(
-      all('[data-installer]').length === 6 &&
+      all('[data-installer]').length === 3 &&
+        !find('.install-switch').hidden &&
+        !find('.hero code, .hero .install-switch, .hero [data-install-command]') &&
+        find('.hero-actions a.pill').hash === '#install' &&
         !find('a[href*="npmjs.com"]') &&
         !document.body.textContent.includes('0.1.x'),
       code + ' unexpected install options',
     );
-    for (const area of ['.hero', '.quickstart']) {
-      const guide = new URL(find(area + ' [data-i18n="installOptions"]').closest('a').href);
-      check(
-        guide.pathname === '/docs' &&
-          guide.hash === '#installation' &&
-          guide.searchParams.get('lang') === code,
-        code + ' localized installation guide in ' + area,
-      );
-    }
+    const guide = new URL(find('.quickstart h3 a').href);
+    check(
+      guide.pathname === '/docs' &&
+        guide.hash === '#installation' &&
+        guide.searchParams.get('lang') === code,
+      code + ' localized installation guide',
+    );
     check(
       find('[data-i18n="windowsInstall"] a').pathname === '/install.ps1' &&
+        find('[data-i18n="cmdInstall"] a').pathname === '/install.ps1' &&
         find('[data-i18n="bashInstall"] a').pathname === '/install.sh' &&
         find('[data-i18n="bashInstall"] code').textContent === '~/.local/bin/relavium',
       code + ' installer review links',
@@ -311,21 +313,24 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam, cmdI
   return examples;
 }
 
-// Capture the copied bytes without touching the operator's clipboard.
+// Capture the copied command without touching the operator's clipboard.
 function copyCmd({ document, navigator, innerWidth }) {
   document.querySelector('dialog').close();
-  document.querySelector('.hero [data-installer="cmd"]').click();
-  const copied = [];
+  document.querySelector('.quickstart [data-installer="cmd"]').click();
+  let copied;
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
-    value: { writeText: async (text) => copied.push(text) },
+    value: {
+      writeText: async (text) => {
+        copied = text;
+      },
+    },
   });
   try {
-    for (const button of document.querySelectorAll('[data-install-command] .copy')) {
-      const box = button.getBoundingClientRect();
-      if (!box.width || box.left < 0 || box.right > innerWidth) throw Error('CMD copy layout');
-      button.click();
-    }
+    const button = document.querySelector('[data-install-command] .copy');
+    const box = button.getBoundingClientRect();
+    if (!box.width || box.left < 0 || box.right > innerWidth) throw Error('CMD copy layout');
+    button.click();
     return copied;
   } finally {
     delete navigator.clipboard;
@@ -556,7 +561,7 @@ async function run({ send, wait, errors }, directory, url) {
   assert.equal(await evaluate('location.pathname'), '/');
   const cmdInstall = read('README.md')
     .split(/\r?\n/)
-    .find((line) => line.includes('https://relavium.ai/install.cmd'));
+    .find((line) => line.startsWith('powershell -NoProfile '));
   assert.ok(cmdInstall, 'Missing CMD command in README');
   for (const lang of ['en', 'tr']) {
     const guide = read('docs/usermanuals/' + lang + '/getting-started/installation.md');
@@ -590,7 +595,7 @@ async function run({ send, wait, errors }, directory, url) {
     deviceScaleFactor: 1,
     mobile: true,
   });
-  assert.deepEqual(await evaluate('(' + copyCmd + ')(window)'), [cmdInstall, cmdInstall]);
+  assert.equal(await evaluate('(' + copyCmd + ')(window)'), cmdInstall);
   const legacyGuide = wait('Page.loadEventFired');
   await page('Page.navigate', { url: url + '/docs?lang=tr#agents' });
   await legacyGuide;

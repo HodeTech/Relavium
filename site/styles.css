@@ -706,6 +706,7 @@ h1 span {
 }
 .hero-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: clamp(24px, 2.15vw, 42px);
   align-items: center;
   margin-top: clamp(26px, 2.3vw, 42px);
@@ -755,17 +756,6 @@ h1 span {
 .copy .icon {
   width: 19px;
   height: 19px;
-}
-.hero-command {
-  max-width: min(100%, 86ch);
-  box-shadow: 0 3px 5px #1e362414;
-  font-size: clamp(0.875rem, 1.04vw, 1rem);
-  gap: 0.76em;
-  padding-left: 1.45em;
-  border-radius: 12px;
-}
-.hero-command .copy {
-  margin-left: 0.5em;
 }
 .demo-link {
   gap: 10px;
@@ -1615,19 +1605,9 @@ html:not(.copy-ready) .command {
   }
   .hero-actions {
     margin-top: 23px;
-    gap: 18px 14px;
-    flex-wrap: wrap;
+    gap: 12px 18px;
     flex-direction: row;
     align-items: center;
-  }
-  .hero-command {
-    font-size: 0.8rem;
-    border-radius: 9px;
-    padding: 2px 2px 2px 14px;
-    gap: 8px;
-  }
-  .hero-command .copy {
-    margin-left: 0;
   }
   .demo-link {
     font-size: 0.88rem;
@@ -1774,10 +1754,6 @@ html:not(.copy-ready) .command {
   }
   .intro {
     padding: 24px 0 60vw;
-  }
-  .hero-command {
-    font-size: 0.85rem;
-    padding: 3px 4px 3px 16px;
   }
   .demo-link {
     padding: 10px 0;
@@ -2011,7 +1987,7 @@ html:not(.copy-ready) .command {
   }
 }
 
-/* Both selectors control the same command, including the copy button. */
+/* Terminal selection and command copy area. */
 .install-switch {
   display: flex;
   flex-wrap: wrap;
@@ -2042,26 +2018,13 @@ html:not(.copy-ready) .command {
 .install-switch button:hover {
   text-decoration: underline;
 }
-.hero .install-switch {
-  margin-top: 24px;
-}
-.hero .install-switch ~ .hero-actions {
-  margin-top: 12px;
-  flex-wrap: wrap;
-}
-.install-switch:has([data-installer='cmd'][aria-pressed='true']) ~ .hero-actions {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-}
 .quickstart .install-switch {
   margin-block-start: 16px;
 }
 .quickstart [data-install-command] {
   margin-bottom: 12px;
 }
-.install-tip,
-.hero .home-start {
+.install-tip {
   font-size: 0.9rem;
   color: var(--muted);
   margin-block: 10px;
@@ -2075,9 +2038,6 @@ html:not(.copy-ready) .command {
 }
 .quickstart .home-start {
   margin-block: 22px;
-}
-.hero .home-start {
-  max-width: 56ch;
 }
 @media (max-width: 560px) {
   .install-switch button {

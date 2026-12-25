@@ -107,7 +107,7 @@ const pageText = {
     windowsInstall:
       'Çalıştırmadan önce {0} dosyasını inceleyin. Betik yalnızca hesabınıza kurulum yapar ve sistem PATH ayarını değiştirmez.',
     cmdInstall:
-      'Satırın tamamını Komut İstemi’ne yapıştırın. Kurulum başarılı olunca geçici dosya silinir.',
+      'Komut İstemi’ne yapıştırın. Komut, {0} betiğini Windows PowerShell ile çalıştırır.',
     bashInstall:
       'Çalıştırmadan önce {0} dosyasını inceleyin. Betik {1} komutunu hesabınıza kurar. Yalnızca SQLite sürücüsünü derler ve kabuk profillerini değiştirmez.',
     startHome:
@@ -210,8 +210,7 @@ const pageText = {
     installMethods: 'Installationsoptionen',
     windowsInstall:
       'Prüfen Sie {0} vor dem Ausführen. Die Installation gilt nur für Ihr Konto. Der System-PATH bleibt unverändert.',
-    cmdInstall:
-      'Fügen Sie die ganze Zeile in die Eingabeaufforderung ein. Nach erfolgreicher Installation wird die temporäre Datei gelöscht.',
+    cmdInstall: 'In die Eingabeaufforderung einfügen, um {0} mit Windows PowerShell auszuführen.',
     bashInstall:
       'Prüfen Sie {0} vor der Ausführung. Das Skript installiert {1} für Ihr Konto, baut nur den SQLite-Treiber und lässt Shell-Profile unverändert.',
     startHome:
@@ -313,7 +312,7 @@ const pageText = {
     windowsInstall:
       'Vérifiez {0} avant de l’exécuter. L’installation se limite à votre compte et laisse le PATH système intact.',
     cmdInstall:
-      'Collez la ligne entière dans l’invite de commandes. Le fichier temporaire est supprimé une fois l’installation réussie.',
+      'Collez la commande dans l’invite de commandes pour exécuter {0} avec Windows PowerShell.',
     bashInstall:
       'Vérifiez {0} avant de l’exécuter. Ce script installe {1} pour votre compte, compile uniquement le pilote SQLite et conserve vos profils de shell.',
     startHome:
@@ -413,7 +412,7 @@ const pageText = {
     installOptions: 'دليل التثبيت',
     installMethods: 'خيارات التثبيت',
     windowsInstall: 'راجع {0} قبل تشغيله. يتم التثبيت لحسابك فقط دون تغيير متغير PATH للنظام.',
-    cmdInstall: 'الصق السطر بالكامل في موجّه الأوامر. يُحذف الملف المؤقت بعد نجاح التثبيت.',
+    cmdInstall: 'الصق الأمر في موجّه الأوامر لتشغيل {0} باستخدام Windows PowerShell.',
     bashInstall:
       'راجع {0} قبل تشغيله. يثبّت {1} لحسابك ويبني برنامج تشغيل SQLite فقط ويترك ملفات إعداد الصدفة دون تغيير.',
     startHome:
@@ -511,7 +510,7 @@ const pageText = {
     installOptions: '安装指南',
     installMethods: '安装选项',
     windowsInstall: '运行前请先查看 {0}。此脚本仅为当前账户安装，不会修改系统 PATH。',
-    cmdInstall: '请将整行命令粘贴到命令提示符中。安装成功后会自动删除临时文件。',
+    cmdInstall: '在命令提示符中粘贴此命令，即可通过 Windows PowerShell 运行 {0}。',
     bashInstall:
       '运行前请检查 {0}。该脚本为当前用户安装 {1}，只构建 SQLite 驱动程序，且不会更改 Shell 配置文件。',
     startHome: '运行 {0} 打开 Home。在设置时选择 {1}，或在没有工作流的目录中打开 {2} 并按 {3}。{4}',
@@ -797,25 +796,17 @@ function setupNavigation() {
 }
 
 function setupInstallers() {
-  const options = element('template', '#install-options');
-  for (const slot of document.querySelectorAll('[data-install-options]')) {
-    slot.replaceWith(options.content.cloneNode(true));
-  }
-  const commands = new Map([
-    ['bash', ['$', '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)']],
-    ['ps', ['PS', 'irm https://relavium.ai/install.ps1 | iex']],
-    [
-      'cmd',
-      [
-        '>',
-        String.raw`for %f in ("%TEMP%\relavium-%RANDOM%-%RANDOM%.cmd") do @if not exist %f (curl.exe -q -fsS https://relavium.ai/install.cmd -o %f && %f && del %f)`,
-      ],
-    ],
-  ]);
-  const buttons = [...document.querySelectorAll('button')].filter(
-    (button) => button.dataset.installer,
-  );
+  const options = element('fieldset', '.install-switch');
+  const buttons = options.querySelectorAll('button');
   const tips = [...document.querySelectorAll('p')].filter((tip) => tip.dataset.method);
+  const prompt = element('span', '[data-install-command] > span');
+  const code = element('code', '[data-install-command] > code');
+  const powershell = 'irm https://relavium.ai/install.ps1 | iex';
+  const commands = new Map([
+    ['bash', ['$', code.textContent?.trim() ?? '']],
+    ['ps', ['PS', powershell]],
+    ['cmd', ['>', `powershell -NoProfile -c "${powershell}"`]],
+  ]);
   /** @param {string} method */
   function select(method) {
     const command = commands.get(method);
@@ -823,20 +814,15 @@ function setupInstallers() {
     for (const button of buttons) {
       button.setAttribute('aria-pressed', String(button.dataset.installer === method));
     }
-    for (const row of document.querySelectorAll('[data-install-command]')) {
-      const prompt = row.querySelector('span');
-      const code = row.querySelector('code');
-      if (prompt && code) {
-        prompt.textContent = command[0];
-        code.textContent = command[1];
-      }
-    }
+    prompt.textContent = command[0];
+    code.textContent = command[1];
     for (const tip of tips) tip.hidden = tip.dataset.method !== method;
   }
   for (const button of buttons) {
     button.addEventListener('click', () => select(button.dataset.installer ?? ''));
   }
   select(/^Win/i.test(navigator.platform) ? 'ps' : 'bash');
+  options.hidden = false;
 }
 
 function setupCopy() {
@@ -1249,8 +1235,7 @@ function enhance(/** @type {() => void} */ setup, /** @type {string} */ ready) {
   }
 }
 
-// Both copies of the install controls must exist before translations are bound.
-if (document.querySelector('[data-install-options]')) enhance(setupInstallers, 'install-ready');
+if (document.querySelector('.install-switch')) enhance(setupInstallers, 'install-ready');
 enhance(bindPage, 'language-ready');
 if (document.body.classList.contains('manual')) {
   enhance(setupCopy, 'copy-ready');

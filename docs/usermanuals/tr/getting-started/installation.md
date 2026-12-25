@@ -26,11 +26,13 @@ npm ile birlikte gelen x64 veya arm64 Node.js sürümünü kullanın. [PowerShel
 irm https://relavium.ai/install.ps1 | iex
 ```
 
-Komut İstemi’ne (CMD) aşağıdaki satırı yapıştırın. Komut, curl ile [install.cmd](../../../../site/install.cmd) betiğini geçici bir dosyaya indirir, çalıştırır ve kurulum başarılı olunca siler. Betik, PowerShell kodunu çalıştırmadan önce SHA-256 değerini doğrular.
+Komut İstemi’nde (CMD) aynı kurucuyu Windows PowerShell üzerinden çalıştırın.
 
 ```cmd
-for %f in ("%TEMP%\relavium-%RANDOM%-%RANDOM%.cmd") do @if not exist %f (curl.exe -q -fsS https://relavium.ai/install.cmd -o %f && %f && del %f)
+powershell -NoProfile -c "irm https://relavium.ai/install.ps1 | iex"
 ```
+
+PowerShell betiğinin SHA-256 değerini çalıştırmadan önce doğrulamak isterseniz [install.cmd](../../../../site/install.cmd) dosyasını indirip çalıştırın.
 
 Windows’ta iki yöntem de Bash ile aynı npm ve SQLite kontrollerini yapar. Seçtiğiniz Node.js ile çalışan `%APPDATA%\npm\relavium.cmd` dosyasını oluşturur. Node.js’in yerini değiştirirseniz kurulumu tekrarlayın. Genel npm kurulumu zaten varsa güncellemeyi npm ile yapın. Kurumunuz betikleri engelliyorsa onaylı kurulum yolunu kullanın.
 
