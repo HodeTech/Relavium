@@ -167,8 +167,9 @@ class InstallerTest(unittest.TestCase):
     def test_published_pipeline_reports_download_and_install_failures(self):
         command = "(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)"
         root = Path(__file__).resolve().parents[2]
-        for file, count in (("README.md", 1), ("site/index.html", 2), ("site/docs/index.html", 2),
-                            ("site/script.js", 1), ("docs/usermanuals/en/getting-started/installation.md", 1),
+        # The terminal selector restores the single HTML command when switching back to Bash.
+        for file, count in (("README.md", 1), ("site/index.html", 1), ("site/docs/index.html", 2),
+                            ("site/script.js", 0), ("docs/usermanuals/en/getting-started/installation.md", 1),
                             ("docs/usermanuals/tr/getting-started/installation.md", 1)):
             text = " ".join(html.unescape((root / file).read_text()).split())
             self.assertEqual(text.count(command), count, file)
