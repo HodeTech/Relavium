@@ -148,7 +148,7 @@ function connect(chrome) {
 
 // This function runs in the unmodified document. Check every locale and default scenario,
 // including nested inline links and the human gate. Download one real file below.
-function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
+function exercise({ document, Event, localStorage }, pageText, releaseTeam, cmdInstall) {
   function check(ok, message) {
     if (!ok) throw Error(message);
   }
@@ -170,62 +170,48 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
   function checkInstallerChoices(code) {
     for (const [method, command] of [
       ['ps', 'irm https://relavium.ai/install.ps1 | iex'],
-      ['cmd', String.raw`.\install.cmd`],
-      ['npm', 'npm install -g relavium --allow-scripts=better-sqlite3'],
+      ['cmd', cmdInstall],
       ['bash', '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)'],
     ]) {
-      const selector = '[data-installer="' + method + '"]';
-      find((method === 'ps' || method === 'npm' ? '.hero ' : '.quickstart ') + selector).click();
+      const button = find('.quickstart [data-installer="' + method + '"]');
+      button.click();
       check(
-        all(selector).length === 2 &&
-          all(selector).every((b) => b.getAttribute('aria-pressed') === 'true'),
+        button.getAttribute('aria-pressed') === 'true' &&
+          all('[data-installer][aria-pressed="true"]').length === 1,
         code + ' install method',
       );
       check(
-        all('[data-install-command] code').every((c) => c.textContent === command),
+        find('[data-install-command] code').textContent === command,
         code + ' command ' + method,
       );
       const tips = all('.install-tip:not([hidden])');
-      check(
-        tips.length === (method === 'cmd' ? 2 : 1) &&
-          tips.every((tip) => tip.dataset.method === method),
-        code + ' method guidance',
-      );
-      if (method === 'cmd') {
-        for (const area of ['.hero', '.quickstart']) {
-          const download = find(area + ' .install-tip:not([hidden]) a[download]');
-          check(download.pathname === '/install.cmd', code + ' missing CMD download in ' + area);
-        }
-      }
+      check(tips.length === 1 && tips[0].dataset.method === method, code + ' method guidance');
     }
   }
   function checkInstallation(code) {
     checkInstallerChoices(code);
-    for (const area of ['.hero', '.quickstart']) {
-      const key = area === '.hero' ? 'upgradeGuide' : 'beforeUpgrade';
-      const link = find(area + ' [data-i18n="' + key + '"]');
-      check(
-        find(area + ' .command code').textContent ===
-          '(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)',
-        code + ' Bash installation command changed in ' + area,
-      );
-      const upgrade = new URL(link.href);
-      check(
-        link.getClientRects().length > 0 &&
-          link.textContent.includes('0.1.x') &&
-          upgrade.pathname === '/docs' &&
-          upgrade.hash === '#installation' &&
-          upgrade.searchParams.get('lang') === code,
-        code + ' upgrade guidance missing in ' + area,
-      );
-    }
     check(
-      find('.hero [data-i18n="installOptions"]').hash === '#install' &&
-        find('[data-i18n="windowsInstall"] a').pathname === '/install.ps1' &&
-        find('[data-i18n="windowsInstall"] a[download]').pathname === '/install.cmd' &&
+      all('[data-installer]').length === 3 &&
+        !find('.install-switch').hidden &&
+        !find('.hero code, .hero .install-switch, .hero [data-install-command]') &&
+        find('.hero-actions a.pill').hash === '#install' &&
+        !find('a[href*="npmjs.com"]') &&
+        !document.body.textContent.includes('0.1.x'),
+      code + ' unexpected install options',
+    );
+    const guide = new URL(find('.quickstart h3 a').href);
+    check(
+      guide.pathname === '/docs' &&
+        guide.hash === '#installation' &&
+        guide.searchParams.get('lang') === code,
+      code + ' localized installation guide',
+    );
+    check(
+      find('[data-i18n="windowsInstall"] a').pathname === '/install.ps1' &&
+        find('[data-i18n="cmdInstall"] a').pathname === '/install.ps1' &&
         find('[data-i18n="bashInstall"] a').pathname === '/install.sh' &&
         find('[data-i18n="bashInstall"] code').textContent === '~/.local/bin/relavium',
-      code + ' Bash installation and review instructions',
+      code + ' installer review links',
     );
     const firstRun = find('[data-i18n="startHome"]');
     check(
@@ -325,6 +311,30 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam) {
   choose('#language', 'en');
   check(yaml !== find('#yaml').textContent, 'stale dialog');
   return examples;
+}
+
+// Capture the copied command without touching the operator's clipboard.
+function copyCmd({ document, navigator, innerWidth }) {
+  document.querySelector('dialog').close();
+  document.querySelector('.quickstart [data-installer="cmd"]').click();
+  let copied;
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: async (text) => {
+        copied = text;
+      },
+    },
+  });
+  try {
+    const button = document.querySelector('[data-install-command] .copy');
+    const box = button.getBoundingClientRect();
+    if (!box.width || box.left < 0 || box.right > innerWidth) throw Error('CMD copy layout');
+    button.click();
+    return copied;
+  } finally {
+    delete navigator.clipboard;
+  }
 }
 
 function exerciseManual({ document, Event, localStorage, scrollY }, revision) {
@@ -549,7 +559,18 @@ async function run({ send, wait, errors }, directory, url) {
   await evaluate(script + '(window,pageText,[])');
   await recovered;
   assert.equal(await evaluate('location.pathname'), '/');
-  const examples = await evaluate(script + '(window,pageText,releaseTeam)');
+  const cmdInstall = read('README.md')
+    .split(/\r?\n/)
+    .find((line) => line.startsWith('powershell -NoProfile '));
+  assert.ok(cmdInstall, 'Missing CMD command in README');
+  for (const lang of ['en', 'tr']) {
+    const guide = read('docs/usermanuals/' + lang + '/getting-started/installation.md');
+    assert.ok(guide.split(/\r?\n/).includes(cmdInstall), lang + ' CMD command drifted');
+    assert.doesNotMatch(guide, /0\.1\.x|--allow-scripts|npm install -g/);
+  }
+  const examples = await evaluate(
+    script + '(window,pageText,releaseTeam,' + JSON.stringify(cmdInstall) + ')',
+  );
   assert.equal(examples.length, 18);
   const names = ['release-notes', 'research-brief', 'support-reply'];
   for (const [i, [file, yaml]] of examples.entries()) {
@@ -574,6 +595,7 @@ async function run({ send, wait, errors }, directory, url) {
     deviceScaleFactor: 1,
     mobile: true,
   });
+  assert.equal(await evaluate('(' + copyCmd + ')(window)'), cmdInstall);
   const legacyGuide = wait('Page.loadEventFired');
   await page('Page.navigate', { url: url + '/docs?lang=tr#agents' });
   await legacyGuide;

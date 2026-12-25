@@ -11,6 +11,24 @@ $bootstrap = [IO.File]::ReadAllText((Resolve-Path 'site/install.cmd').Path)
 $download = "(New-Object Net.WebClient).DownloadData('https://relavium.ai/install.ps1')"
 if (-not $bootstrap.Contains($download)) { throw 'Unexpected CMD transport' }
 $bootstrap = $bootstrap.Replace($download, "[IO.File]::ReadAllBytes('candidate.ps1')")
+$command = 'powershell -NoProfile -c "irm https://relavium.ai/install.ps1 | iex"'
+if ((Get-Content -LiteralPath 'README.md') -cnotcontains $command) { throw 'CMD command drifted from README' }
+
+# Keep CMD quoting and the PowerShell pipeline intact. Substitute only the network read.
+function Invoke-CmdInstall {
+  $local = $command.Replace('irm https://relavium.ai/install.ps1', 'Get-Content -Raw -ErrorAction Stop candidate.ps1')
+  $info = [Diagnostics.ProcessStartInfo]::new()
+  $info.FileName = $env:ComSpec
+  $info.WorkingDirectory = $root
+  $info.UseShellExecute = $false
+  $info.Arguments = '/d /s /c "' + $local + '"'
+  $process = [Diagnostics.Process]::Start($info)
+  try {
+    $process.WaitForExit()
+    return $process.ExitCode
+  } finally { $process.Dispose() }
+}
+
 $keys = 'Path','APPDATA','LOCALAPPDATA','USERPROFILE','HOME','NPM_CONFIG_IGNORE_SCRIPTS','NODE_OPTIONS'
 $original = @{}
 foreach ($key in $keys) { $original[$key] = [Environment]::GetEnvironmentVariable($key) }
@@ -21,6 +39,7 @@ try {
   $env:APPDATA = $env:LOCALAPPDATA = $root
   $bin = Join-Path $root 'npm\relavium.cmd'
   [IO.File]::WriteAllText((Join-Path $root 'install.cmd'), $bootstrap, [Text.Encoding]::ASCII)
+  if ((Invoke-CmdInstall) -eq 0) { throw 'CMD ignored a failed download' }
   Copy-Item -LiteralPath $installer -Destination 'candidate.ps1' -Force
   $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   $mutex = [Threading.Mutex]::new($true, "Global\RelaviumInstaller-$sid")
@@ -56,8 +75,7 @@ try {
   robocopy.exe $npm (Join-Path $unicodeDir 'node_modules\npm') /E /NJH /NJS /NFL /NDL /NP | Out-Null
   if ($LASTEXITCODE -ge 8) { throw 'Could not stage npm under a Unicode path' }
   $env:Path = "$unicodeDir;$env:Path"
-  & .\install.cmd
-  if ($LASTEXITCODE -ne 0) { throw 'CMD update failed' }
+  if ((Invoke-CmdInstall) -ne 0) { throw 'CMD update failed' }
   $launcher = [IO.File]::ReadAllText($bin)
   if (-not $launcher.Contains('%%~$PATH:N') -or $launcher -match '[^\x00-\x7F]') { throw 'Unsafe Unicode launcher' }
   $updated = & $bin --version

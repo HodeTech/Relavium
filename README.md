@@ -31,8 +31,12 @@ before running the installer for your account.
 irm https://relavium.ai/install.ps1 | iex
 ```
 
-For Command Prompt or a global npm installation, see the
-[other installation options](docs/usermanuals/en/getting-started/installation.md).
+**Windows Command Prompt (CMD)**
+
+```cmd
+powershell -NoProfile -c "irm https://relavium.ai/install.ps1 | iex"
+```
+
 You can also [build from source](#build-from-source).
 
 Check `relavium --version`, go to your project folder and open Home.

@@ -130,9 +130,7 @@
 <div class="adjacent"><a href="#installation"><small>Next →</small>Install the CLI</a></div></article>
 <article id="installation" data-page="installation" data-source="en/getting-started/installation.md"><div class="chapter">Getting started</div><h1 tabindex="-1">Install the CLI</h1>
 <p>Use <a href="https://nodejs.org/">Node.js</a> 22 or newer with npm. Install from a terminal under your usual user account. Shell examples use Bash or Zsh unless stated otherwise.</p>
-<p><strong>Upgrading from 0.1.x?</strong> Finish or cancel all runs and close the old CLI on this account first. Back up the closed <code>~/.relavium</code> directory privately. Opening Home in 0.2.0 can mark a still-running older workflow as crashed. History upgrades on first database access. Keep the original backup if you need to go back.</p>
-<p>All methods install the <a href="https://github.com/HodeTech/Relavium/blob/main/apps/cli/README.md">CLI</a> published on npm as <code>relavium</code>. After installation, check that <code>relavium --version</code> prints <code>0.2.0</code>. If you still see an older version, reopen the terminal and check which installation comes first on PATH.</p>
-<p>For Node.js 22.0 through 22.11, use the website installer below. It selects a compatible MCP dependency. A global installation with strict engine checks can fail on those versions. Use a current Node.js LTS release for global npm.</p>
+<p>Choose the command for your terminal. Each installer sets up the <a href="https://github.com/HodeTech/Relavium/blob/main/apps/cli/README.md">CLI</a> for your account. After installation, check that <code>relavium --version</code> prints <code>0.2.0</code>. If you still see an older version, reopen the terminal and check which installation comes first on PATH.</p>
 <h2 data-anchor="macos-and-linux" tabindex="-1">macOS and Linux</h2>
 <p>On macOS or Linux with x64 or arm64 Node.js, use Bash or Zsh with curl. <a href="/install.sh">Review the script</a> first. The command downloads and runs it with your account’s permissions. Never use <code>sudo</code>.</p>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>(set -o pipefail &amp;&amp; curl -fsS https://relavium.ai/install.sh | bash)</code></pre></div>
@@ -142,25 +140,18 @@
 <h2 data-anchor="windows" tabindex="-1">Windows</h2>
 <p>Use x64 or arm64 Node.js with the bundled npm. Review the <a href="/install.ps1">PowerShell installer</a> before running this command in PowerShell as your usual user. It downloads the script and runs it immediately.</p>
 <div class="snippet command" dir="ltr"><div>powershell<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>irm https://relavium.ai/install.ps1 | iex</code></pre></div>
-<p>For Command Prompt, download and review <a href="/install.cmd">install.cmd</a>. Run the following command in the download folder. The file verifies the PowerShell download against its expected SHA-256 digest before running it. If the digest does not match, download the current CMD file again.</p>
-<div class="snippet command" dir="ltr"><div>text<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>.\install.cmd</code></pre></div>
+<p>In Command Prompt (CMD), run the same installer through Windows PowerShell.</p>
+<div class="snippet command" dir="ltr"><div>cmd<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>powershell -NoProfile -c &quot;irm https://relavium.ai/install.ps1 | iex&quot;</code></pre></div>
+<p>To check the PowerShell script against an embedded SHA-256 digest before running it, download and run <a href="/install.cmd">install.cmd</a>.</p>
 <p>Both Windows methods use the same npm and SQLite checks as Bash. They create <code>%APPDATA%\npm\relavium.cmd</code> using the Node.js installation you selected. Rerun the installer if you move Node.js. If a global npm installation already exists, update it with npm. Follow your organization’s policy if it blocks scripts.</p>
 <p>If <code>relavium</code> is missing, add <code>%APPDATA%\npm</code> to your user PATH and reopen the terminal. Check <code>Get-Command relavium</code> in PowerShell or <code>where relavium</code> in Command Prompt. To open Home directly from PowerShell, run <code>&amp; &quot;$env:APPDATA\npm\relavium.cmd&quot;</code>.</p>
-<h2 data-anchor="install-with-npm" tabindex="-1">Install with npm</h2>
-<p>Use this option if you manage global npm packages. If PowerShell blocks npm.ps1, use <code>npm.cmd</code>. npm 12 needs permission to prepare the SQLite driver. Older versions can run other dependency scripts even with this option.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>node --version
-npm --version
-npm install -g relavium --allow-scripts=better-sqlite3
-relavium --version</code></pre></div>
-<p>npm 12 may report <code>npm warn install-scripts</code> for other dependencies. The command above allows only the SQLite driver to run installation scripts. If the install succeeded, check the version and <a href="#first-run">run the sample</a> before considering any change to script permissions.</p>
-<p>If your terminal cannot find the command, check npm’s global executable directory on PATH. Use <code>Get-Command relavium</code> in PowerShell or <code>command -v relavium</code> in Bash.</p>
 <h2 data-anchor="open-a-practice-folder" tabindex="-1">Open a practice folder</h2>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>mkdir relavium-lab
 cd relavium-lab
 relavium</code></pre></div>
 <p>Use a new folder outside an existing project. Version 0.2.0 opens <a href="#home">Home</a> in an interactive terminal. Exit with <code>/exit</code> before typing a shell command. The <a href="#first-run">sample</a> checks the engine. Run a saved example to check history too.</p>
 <h2 data-anchor="update-or-uninstall" tabindex="-1">Update or uninstall</h2>
-<p>For the latest version, repeat the installation method you used, omitting <code>--version</code> in Bash. To stay on a specific release, change the version number explicitly. Confirm <code>relavium --version</code> and <a href="#first-run">run a saved example</a> to check history.</p>
+<p>Before updating, finish active runs, close the CLI and back up <code>~/.relavium</code> privately. To get the latest release, repeat the installation command for your terminal. Confirm <code>relavium --version</code> and <a href="#first-run">run a saved example</a> to check history.</p>
 <ul><li>For a global npm installation, use <code>npm uninstall -g relavium</code>.</li><li>For Bash, close running sessions first. Check <code>readlink &quot;$HOME/.local/bin/relavium&quot;</code>. The installer keeps previous builds for open sessions. You can remove inactive <code>install-*</code> folders marked with <code>.relavium-install</code> under <code>~/.local/share/relavium-cli</code>. To uninstall fully, remove the installer’s link and its remaining marked builds.</li><li>For the Windows installer, close all sessions. Confirm that <code>%APPDATA%\npm\relavium.cmd</code> points inside <code>%APPDATA%\npm\relavium-cli</code>. To uninstall, remove only that launcher and the <code>install-*</code> folders marked with <code>.relavium-install</code> in that directory.</li></ul>
 <p>Manage your <a href="#privacy">keys, project files and history</a> separately.</p>
 <div class="adjacent"><a href="#welcome"><small>← Previous</small>Meet Relavium</a><a href="#first-run"><small>Next →</small>Your first workflow</a></div></article>
@@ -246,7 +237,6 @@ pnpm turbo run build --filter=relavium
 node apps/cli/dist/index.js --help</code></pre></div>
 <p>Expect <code>models</code> and <code>mcp</code> in help. After updating the checkout, repeat the dependency installation and build.</p>
 <h2 data-anchor="use-the-same-commands-as-the-guide" tabindex="-1">Use the same commands as the guide</h2>
-<p><strong>Upgrading from 0.1.x?</strong> Finish running workflows, close all CLI windows and <a href="#installation">back up your data</a> before starting the new build.</p>
 <p>Create <code>relavium-lab</code> next to the repository if needed. From the repository root, define a temporary shortcut for this shell. In Bash or Zsh use the following.</p>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>export RELAVIUM_CLI=&quot;$PWD/apps/cli/dist/index.js&quot;
 relavium() { node &quot;$RELAVIUM_CLI&quot; &quot;$@&quot;; }
@@ -887,9 +877,7 @@ relavium logs RUN_ID --failed</code></pre></div>
 <div class="adjacent"><a href="#installation"><small>Sonraki →</small>CLI kurulumu</a></div></article>
 <article id="tr-installation" data-page="installation" data-source="tr/getting-started/installation.md"><div class="chapter">Başlarken</div><h1 tabindex="-1">CLI kurulumu</h1>
 <p>npm ile birlikte <a href="https://nodejs.org/">Node.js</a> 22 veya daha yeni bir sürüm kullanın. Terminali kendi kullanıcı hesabınızla açın. Aksi belirtilmedikçe kabuk örnekleri Bash veya Zsh içindir.</p>
-<p><strong>0.1.x sürümünden mi geçiyorsunuz?</strong> Önce bu hesaptaki tüm çalıştırmaları bitirin veya iptal edin ve eski CLI’ı kapatın. Ardından <code>~/.relavium</code> dizinini yalnızca sizin erişebildiğiniz bir yere yedekleyin. 0.2.0 sürümünde Home’u açmak, eski sürümde hâlâ çalışan bir iş akışını çökmüş olarak işaretleyebilir. İlk veritabanı erişiminde geçmiş güncellenir. Geri dönmeniz gerekirse ilk yedeği kullanın.</p>
-<p>Tüm yöntemler npm’de <code>relavium</code> adıyla yayımlanan <a href="https://github.com/HodeTech/Relavium/blob/main/apps/cli/README.md">CLI’ı</a> kurar. Kurulumdan sonra <code>relavium --version</code> komutunun <code>0.2.0</code> gösterdiğini doğrulayın. Hâlâ eski sürüm görünüyorsa terminali yeniden açın ve PATH üzerinde hangi kurulumun önce geldiğini kontrol edin.</p>
-<p>Node.js 22.0 ile 22.11 arasındaki sürümlerde aşağıdaki site kurucusunu kullanın. Kurucu, uyumlu MCP bağımlılığını seçer. Bu sürümlerde katı sürüm denetimi genel kurulumu engelleyebilir. Genel npm kurulumu için güncel bir Node.js LTS sürümü kullanın.</p>
+<p>Terminalinize uygun komutu seçin. Her betik <a href="https://github.com/HodeTech/Relavium/blob/main/apps/cli/README.md">CLI’ı</a> kendi kullanıcı hesabınıza kurar. Kurulumdan sonra <code>relavium --version</code> komutunun <code>0.2.0</code> gösterdiğini doğrulayın. Hâlâ eski sürüm görünüyorsa terminali yeniden açın ve PATH üzerinde hangi kurulumun önce geldiğini kontrol edin.</p>
 <h2 data-anchor="macos-and-linux" tabindex="-1">macOS ve Linux</h2>
 <p>macOS veya Linux’ta x64 ya da arm64 Node.js, Bash veya Zsh ve curl gerekir. Önce <a href="/install.sh">betiği inceleyin</a>. Komut betiği indirir ve hesabınızın izinleriyle çalıştırır. <code>sudo</code> kullanmayın.</p>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>(set -o pipefail &amp;&amp; curl -fsS https://relavium.ai/install.sh | bash)</code></pre></div>
@@ -899,25 +887,18 @@ relavium logs RUN_ID --failed</code></pre></div>
 <h2 data-anchor="windows" tabindex="-1">Windows</h2>
 <p>npm ile birlikte gelen x64 veya arm64 Node.js sürümünü kullanın. <a href="/install.ps1">PowerShell betiğini</a> inceleyin. Aşağıdaki komut betiği indirir ve hemen çalıştırır. PowerShell’i kendi kullanıcı hesabınızla açın.</p>
 <div class="snippet command" dir="ltr"><div>powershell<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>irm https://relavium.ai/install.ps1 | iex</code></pre></div>
-<p>Komut İstemi için <a href="/install.cmd">install.cmd</a> dosyasını indirip inceleyin. Aşağıdaki komutu dosyayı indirdiğiniz klasörde çalıştırın. Bu dosya, indirdiği PowerShell betiğinin SHA-256 değerini çalıştırmadan önce doğrular. Değer eşleşmiyorsa güncel CMD dosyasını yeniden indirin.</p>
-<div class="snippet command" dir="ltr"><div>text<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>.\install.cmd</code></pre></div>
+<p>Komut İstemi’nde (CMD) aynı kurucuyu Windows PowerShell üzerinden çalıştırın.</p>
+<div class="snippet command" dir="ltr"><div>cmd<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>powershell -NoProfile -c &quot;irm https://relavium.ai/install.ps1 | iex&quot;</code></pre></div>
+<p>PowerShell betiğinin SHA-256 değerini çalıştırmadan önce doğrulamak isterseniz <a href="/install.cmd">install.cmd</a> dosyasını indirip çalıştırın.</p>
 <p>Windows’ta iki yöntem de Bash ile aynı npm ve SQLite kontrollerini yapar. Seçtiğiniz Node.js ile çalışan <code>%APPDATA%\npm\relavium.cmd</code> dosyasını oluşturur. Node.js’in yerini değiştirirseniz kurulumu tekrarlayın. Genel npm kurulumu zaten varsa güncellemeyi npm ile yapın. Kurumunuz betikleri engelliyorsa onaylı kurulum yolunu kullanın.</p>
 <p><code>relavium</code> bulunamazsa kullanıcı PATH ayarınıza <code>%APPDATA%\npm</code> ekleyip terminali yeniden açın. PowerShell’de <code>Get-Command relavium</code>, Komut İstemi’nde <code>where relavium</code> ile yolu kontrol edin. Home’u doğrudan PowerShell’den açmak için <code>&amp; &quot;$env:APPDATA\npm\relavium.cmd&quot;</code> çalıştırın.</p>
-<h2 data-anchor="install-with-npm" tabindex="-1">npm ile kurun</h2>
-<p>Genel npm paketlerini kendiniz yönetiyorsanız bu yolu seçin. PowerShell npm.ps1 dosyasını engellerse <code>npm.cmd</code> kullanın. npm 12, SQLite sürücüsünü hazırlamak için izin ister. Eski npm sürümleri bu seçenekle bile başka bağımlılıkların betiklerini çalıştırabilir.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>node --version
-npm --version
-npm install -g relavium --allow-scripts=better-sqlite3
-relavium --version</code></pre></div>
-<p>npm 12, diğer bağımlılıklar için <code>npm warn install-scripts</code> uyarısı gösterebilir. Yukarıdaki komut yalnızca SQLite sürücüsünün kurulum betiklerine izin verir. Kurulum başarılıysa betik izinlerini değiştirmeden önce sürümü kontrol edin ve <a href="#first-run">örneği çalıştırın</a>.</p>
-<p>Terminal komutu bulamazsa npm’in genel çalıştırılabilir dosya dizininin PATH içinde olduğunu doğrulayın. PowerShell’de <code>Get-Command relavium</code>, Bash’te <code>command -v relavium</code> kullanın.</p>
 <h2 data-anchor="open-a-practice-folder" tabindex="-1">Deneme klasörü açın</h2>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>mkdir relavium-lab
 cd relavium-lab
 relavium</code></pre></div>
 <p>Mevcut projelerin dışında yeni bir klasör kullanın. 0.2.0 sürümü etkileşimli terminalde <a href="#home">Home</a> ekranını açar. Kabuk komutu yazmadan önce <code>/exit</code> ile çıkın. <a href="#first-run">Örnek</a> motoru sınar. Geçmişi de sınamak için kaydettiğiniz bir iş akışını çalıştırın.</p>
 <h2 data-anchor="update-or-uninstall" tabindex="-1">Güncelleyin veya kaldırın</h2>
-<p>En güncel sürüm için aynı yöntemle tekrar kurun. Bash kullanıyorsanız <code>--version</code> eklemeyin. Belirli bir sürüme geçmek için sürüm numarasını açıkça değiştirin. <code>relavium --version</code> ile sürümü kontrol edin. Geçmiş erişimini sınamak için <a href="#first-run">kaydedilmiş bir örneği çalıştırın</a>.</p>
+<p>Güncellemeden önce çalışan iş akışlarını bitirin, CLI’ı kapatın ve <code>~/.relavium</code> klasörünü yalnızca sizin erişebildiğiniz bir yere yedekleyin. En güncel sürüm için terminalinize uygun kurulum komutunu tekrarlayın. <code>relavium --version</code> ile sürümü kontrol edin. Geçmiş erişimini sınamak için <a href="#first-run">kaydedilmiş bir örneği çalıştırın</a>.</p>
 <ul><li>Genel npm kurulumunu <code>npm uninstall -g relavium</code> ile kaldırın.</li><li>Bash ile kurduysanız önce açık oturumları kapatın. <code>readlink &quot;$HOME/.local/bin/relavium&quot;</code> ile etkin kurulumun yolunu kontrol edin. Betik, açık oturumlar için eski kurulumları saklar. <code>~/.local/share/relavium-cli</code> altında etkin olmayan ve <code>.relavium-install</code> işareti taşıyan <code>install-*</code> klasörlerini silebilirsiniz. Tamamen kaldırmak için betiğin oluşturduğu bağlantıyı ve kalan işaretli kurulumları silin.</li><li>Windows betiğiyle kurduysanız oturumları kapatın. <code>%APPDATA%\npm\relavium.cmd</code> dosyasının <code>%APPDATA%\npm\relavium-cli</code> altındaki bir kurulumu başlattığını doğrulayın. Kaldırmak için yalnızca bu başlatıcıyı ve bu dizindeki <code>.relavium-install</code> işaretli <code>install-*</code> klasörlerini silin.</li></ul>
 <p><a href="#privacy">Anahtarlarınızı, proje dosyalarınızı ve geçmişinizi</a> ayrı yönetin.</p>
 <div class="adjacent"><a href="#welcome"><small>← Önceki</small>Relavium ile tanışın</a><a href="#first-run"><small>Sonraki →</small>İlk iş akışınız</a></div></article>
@@ -1003,7 +984,6 @@ pnpm turbo run build --filter=relavium
 node apps/cli/dist/index.js --help</code></pre></div>
 <p>Yardımda <code>models</code> ve <code>mcp</code> komutlarını görmelisiniz. Kaynak kodu güncellediğinizde bağımlılık kurulumunu ve derlemeyi tekrarlayın.</p>
 <h2 data-anchor="use-the-same-commands-as-the-guide" tabindex="-1">Kılavuzdaki komutları kullanın</h2>
-<p><strong>0.1.x sürümünden mi geçiyorsunuz?</strong> Yeni derlemeyi başlatmadan önce çalışan iş akışlarını bitirin, tüm CLI pencerelerini kapatın ve <a href="#installation">verilerinizi yedekleyin</a>.</p>
 <p>Gerekirse deponun yanında <code>relavium-lab</code> klasörünü oluşturun. Depo kökünden, açık olan kabuk için geçici bir kısayol tanımlayın. Bash veya Zsh kullanıyorsanız şu komutları çalıştırın.</p>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>export RELAVIUM_CLI=&quot;$PWD/apps/cli/dist/index.js&quot;
 relavium() { node &quot;$RELAVIUM_CLI&quot; &quot;$@&quot;; }

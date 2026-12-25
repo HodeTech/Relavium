@@ -2,11 +2,7 @@
 
 npm ile birlikte [Node.js](https://nodejs.org/) 22 veya daha yeni bir sürüm kullanın. Terminali kendi kullanıcı hesabınızla açın. Aksi belirtilmedikçe kabuk örnekleri Bash veya Zsh içindir.
 
-**0.1.x sürümünden mi geçiyorsunuz?** Önce bu hesaptaki tüm çalıştırmaları bitirin veya iptal edin ve eski CLI’ı kapatın. Ardından `~/.relavium` dizinini yalnızca sizin erişebildiğiniz bir yere yedekleyin. 0.2.0 sürümünde Home’u açmak, eski sürümde hâlâ çalışan bir iş akışını çökmüş olarak işaretleyebilir. İlk veritabanı erişiminde geçmiş güncellenir. Geri dönmeniz gerekirse ilk yedeği kullanın.
-
-Tüm yöntemler npm’de `relavium` adıyla yayımlanan [CLI’ı](../../../../apps/cli/README.md) kurar. Kurulumdan sonra `relavium --version` komutunun `0.2.0` gösterdiğini doğrulayın. Hâlâ eski sürüm görünüyorsa terminali yeniden açın ve PATH üzerinde hangi kurulumun önce geldiğini kontrol edin.
-
-Node.js 22.0 ile 22.11 arasındaki sürümlerde aşağıdaki site kurucusunu kullanın. Kurucu, uyumlu MCP bağımlılığını seçer. Bu sürümlerde katı sürüm denetimi genel kurulumu engelleyebilir. Genel npm kurulumu için güncel bir Node.js LTS sürümü kullanın.
+Terminalinize uygun komutu seçin. Her betik [CLI’ı](../../../../apps/cli/README.md) kendi kullanıcı hesabınıza kurar. Kurulumdan sonra `relavium --version` komutunun `0.2.0` gösterdiğini doğrulayın. Hâlâ eski sürüm görünüyorsa terminali yeniden açın ve PATH üzerinde hangi kurulumun önce geldiğini kontrol edin.
 
 ## macOS ve Linux
 
@@ -30,30 +26,17 @@ npm ile birlikte gelen x64 veya arm64 Node.js sürümünü kullanın. [PowerShel
 irm https://relavium.ai/install.ps1 | iex
 ```
 
-Komut İstemi için [install.cmd](../../../../site/install.cmd) dosyasını indirip inceleyin. Aşağıdaki komutu dosyayı indirdiğiniz klasörde çalıştırın. Bu dosya, indirdiği PowerShell betiğinin SHA-256 değerini çalıştırmadan önce doğrular. Değer eşleşmiyorsa güncel CMD dosyasını yeniden indirin.
+Komut İstemi’nde (CMD) aynı kurucuyu Windows PowerShell üzerinden çalıştırın.
 
-```text
-.\install.cmd
+```cmd
+powershell -NoProfile -c "irm https://relavium.ai/install.ps1 | iex"
 ```
+
+PowerShell betiğinin SHA-256 değerini çalıştırmadan önce doğrulamak isterseniz [install.cmd](../../../../site/install.cmd) dosyasını indirip çalıştırın.
 
 Windows’ta iki yöntem de Bash ile aynı npm ve SQLite kontrollerini yapar. Seçtiğiniz Node.js ile çalışan `%APPDATA%\npm\relavium.cmd` dosyasını oluşturur. Node.js’in yerini değiştirirseniz kurulumu tekrarlayın. Genel npm kurulumu zaten varsa güncellemeyi npm ile yapın. Kurumunuz betikleri engelliyorsa onaylı kurulum yolunu kullanın.
 
 `relavium` bulunamazsa kullanıcı PATH ayarınıza `%APPDATA%\npm` ekleyip terminali yeniden açın. PowerShell’de `Get-Command relavium`, Komut İstemi’nde `where relavium` ile yolu kontrol edin. Home’u doğrudan PowerShell’den açmak için `& "$env:APPDATA\npm\relavium.cmd"` çalıştırın.
-
-## npm ile kurun
-
-Genel npm paketlerini kendiniz yönetiyorsanız bu yolu seçin. PowerShell npm.ps1 dosyasını engellerse `npm.cmd` kullanın. npm 12, SQLite sürücüsünü hazırlamak için izin ister. Eski npm sürümleri bu seçenekle bile başka bağımlılıkların betiklerini çalıştırabilir.
-
-```bash
-node --version
-npm --version
-npm install -g relavium --allow-scripts=better-sqlite3
-relavium --version
-```
-
-npm 12, diğer bağımlılıklar için `npm warn install-scripts` uyarısı gösterebilir. Yukarıdaki komut yalnızca SQLite sürücüsünün kurulum betiklerine izin verir. Kurulum başarılıysa betik izinlerini değiştirmeden önce sürümü kontrol edin ve [örneği çalıştırın](first-run.md).
-
-Terminal komutu bulamazsa npm’in genel çalıştırılabilir dosya dizininin PATH içinde olduğunu doğrulayın. PowerShell’de `Get-Command relavium`, Bash’te `command -v relavium` kullanın.
 
 ## Deneme klasörü açın
 
@@ -67,7 +50,7 @@ Mevcut projelerin dışında yeni bir klasör kullanın. 0.2.0 sürümü etkile�
 
 ## Güncelleyin veya kaldırın
 
-En güncel sürüm için aynı yöntemle tekrar kurun. Bash kullanıyorsanız `--version` eklemeyin. Belirli bir sürüme geçmek için sürüm numarasını açıkça değiştirin. `relavium --version` ile sürümü kontrol edin. Geçmiş erişimini sınamak için [kaydedilmiş bir örneği çalıştırın](first-run.md).
+Güncellemeden önce çalışan iş akışlarını bitirin, CLI’ı kapatın ve `~/.relavium` klasörünü yalnızca sizin erişebildiğiniz bir yere yedekleyin. En güncel sürüm için terminalinize uygun kurulum komutunu tekrarlayın. `relavium --version` ile sürümü kontrol edin. Geçmiş erişimini sınamak için [kaydedilmiş bir örneği çalıştırın](first-run.md).
 
 - Genel npm kurulumunu `npm uninstall -g relavium` ile kaldırın.
 - Bash ile kurduysanız önce açık oturumları kapatın. `readlink "$HOME/.local/bin/relavium"` ile etkin kurulumun yolunu kontrol edin. Betik, açık oturumlar için eski kurulumları saklar. `~/.local/share/relavium-cli` altında etkin olmayan ve `.relavium-install` işareti taşıyan `install-*` klasörlerini silebilirsiniz. Tamamen kaldırmak için betiğin oluşturduğu bağlantıyı ve kalan işaretli kurulumları silin.

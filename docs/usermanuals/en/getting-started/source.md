@@ -18,8 +18,6 @@ Expect `models` and `mcp` in help. After updating the checkout, repeat the depen
 
 ## Use the same commands as the guide
 
-**Upgrading from 0.1.x?** Finish running workflows, close all CLI windows and [back up your data](installation.md) before starting the new build.
-
 Create `relavium-lab` next to the repository if needed. From the repository root, define a temporary shortcut for this shell. In Bash or Zsh use the following.
 
 ```bash

@@ -242,23 +242,11 @@
               <span class="job">Checks the draft</span>
             </button>
           </div>
-          <div data-install-options></div>
           <div class="hero-actions">
-            <div dir="ltr" class="command hero-command" data-install-command>
-              <span aria-hidden="true">$</span
-              ><code aria-live="polite"
-                >(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)</code
-              >
-              <button
-                type="button"
-                class="copy"
-                data-label="copyInstall"
-                aria-label="Copy install command"
-                title="Copy install command"
-              >
-                <svg aria-hidden="true" class="icon"><use href="#copy" /></svg>
-              </button>
-            </div>
+            <a class="pill" href="#install">
+              <svg aria-hidden="true" class="icon"><use href="#terminal" /></svg>
+              <span data-i18n="install">Install Relavium</span>
+            </a>
             <button type="button" id="advance" class="demo-link" hidden>
               <span
                 ><svg aria-hidden="true" class="icon"><use href="#right" /></svg
@@ -281,13 +269,6 @@
               </button>
             </div>
           </div>
-          <p class="home-start">
-            <a data-i18n="installOptions" href="#install">Installation guide</a>
-            ·
-            <a data-home data-i18n="upgradeGuide" href="/docs#installation"
-              >Upgrading from 0.1.x?</a
-            >
-          </p>
         </div>
       </section>
 
@@ -466,11 +447,24 @@
         <div class="quickstart">
           <h3>
             <span data-i18n="install">Install Relavium</span>
-            <a href="https://www.npmjs.com/package/relavium"
-              >npm <svg aria-hidden="true" class="icon"><use href="#external" /></svg
+            <a data-home href="/docs#installation"
+              ><span data-i18n="installOptions">Installation guide</span>
+              <svg aria-hidden="true" class="icon"><use href="#right" /></svg
             ></a>
           </h3>
-          <div data-install-options></div>
+          <fieldset
+            class="install-switch"
+            hidden
+            dir="ltr"
+            data-label="installMethods"
+            aria-label="Installation options"
+          >
+            <button type="button" data-installer="bash" aria-pressed="true">macOS / Linux</button>
+            <button type="button" data-installer="ps" aria-pressed="false">
+              <span>Windows </span>PowerShell
+            </button>
+            <button type="button" data-installer="cmd" aria-pressed="false">CMD</button>
+          </fieldset>
           <div dir="ltr" class="command" data-install-command>
             <span aria-hidden="true">$</span
             ><code aria-live="polite"
@@ -491,24 +485,16 @@
             driver.
           </p>
           <p class="install-tip" data-method="ps" data-i18n="windowsInstall" hidden>
-            Review <a dir="ltr" href="/install.ps1">install.ps1</a> or download
-            <a href="/install.cmd" download dir="ltr">install.cmd</a>. Both use your current account
-            and leave your system PATH unchanged.
+            Review <a dir="ltr" href="/install.ps1">install.ps1</a> before running it. It installs
+            for your account and leaves the system PATH unchanged.
           </p>
-          <p class="install-tip" hidden data-method="npm" data-i18n="npmBuild">
-            npm 12 needs permission to build SQLite. Older npm versions can run other installation
-            scripts.
+          <p class="install-tip" data-method="cmd" data-i18n="cmdInstall" hidden>
+            Paste into Command Prompt to run the same
+            <a dir="ltr" href="/install.ps1">install.ps1</a> script with Windows PowerShell.
           </p>
           <noscript
-            ><a href="/install.ps1">Windows PowerShell</a> ·
-            <a href="/install.cmd" download>Windows CMD</a> ·
-            <a href="/docs#installation">npm</a></noscript
+            ><a href="/docs#installation">Windows PowerShell and CMD instructions</a></noscript
           >
-          <p class="upgrade-note">
-            <a data-home data-i18n="beforeUpgrade" href="/docs#installation"
-              >Upgrading from 0.1.x? Finish running workflows and back up first.</a
-            >
-          </p>
 
           <p class="home-start" data-i18n="startHome">
             Type <code dir="ltr">relavium</code> to open Home. Choose
@@ -555,7 +541,6 @@
       <a data-i18n="catalog" href="https://catalog.relavium.ai/catalog/">Catalog</a>
       <a data-home href="/docs"><span data-i18n="docs">Docs</span></a>
       <a href="https://github.com/HodeTech/Relavium">GitHub</a>
-      <a href="https://www.npmjs.com/package/relavium">npm</a>
       <a href="#top" data-label="top" aria-label="Back to top"
         ><svg aria-hidden="true" class="icon"><use href="#up" /></svg
       ></a>
@@ -587,25 +572,6 @@
         >
       </div>
     </dialog>
-    <template id="install-options">
-      <fieldset
-        class="install-switch"
-        dir="ltr"
-        data-label="installMethods"
-        aria-label="Installation options"
-      >
-        <button type="button" data-installer="bash" aria-pressed="true">macOS / Linux</button>
-        <button type="button" data-installer="ps" aria-pressed="false">
-          Windows <span>PowerShell</span>
-        </button>
-        <button type="button" data-installer="cmd" aria-pressed="false">CMD</button>
-        <button type="button" data-installer="npm" aria-pressed="false">npm</button>
-      </fieldset>
-      <p class="install-tip" data-method="cmd" data-i18n="downloadRun" hidden>
-        Download <a dir="ltr" href="/install.cmd" download>install.cmd</a> and run the following
-        command in the same folder
-      </p>
-    </template>
     <div class="notice" role="status"></div>
   </body>
 </html>
