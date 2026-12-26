@@ -78,6 +78,16 @@ export const NOT_A_LEGEND: readonly NotALegend[] = [
     reason: 'Recovery text in the local diagnosis report. The Checks list owns the retry control.',
   },
   {
+    file: 'popups/updates-session.ts',
+    contains: 'Checking for updates · Esc cancels',
+    reason: 'Registry check progress inside the popup body. The host owns the footer.',
+  },
+  {
+    file: 'popups/updates-session.ts',
+    contains: '· Esc requests cancellation',
+    reason: 'Installation progress describes the request to stop before the launcher switch.',
+  },
+  {
     file: 'popups/node-setup-session.ts',
     contains: 'Enter completes a unique match or checks the selected file.',
     reason:

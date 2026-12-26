@@ -50,6 +50,10 @@ Use a new folder outside an existing project. Version 0.2.0 opens [Home](home.md
 
 ## Update or uninstall
 
+The published 0.2.0 CLI needs a manual update. In builds that include `/update`, open it on Home to see the running version. Choose **Check now** to contact npm. From a shell, use `relavium update --check` to check without installing.
+
+By default the CLI checks only when asked. In `/settings updates`, choose **Notify me** for a daily check when Home opens. **Automatic patches** can install a patch from the same release line for website installations. Review larger updates yourself. Restart to use the new version.
+
 Before updating, finish active runs, close the CLI and back up `~/.relavium` privately. To get the latest release, repeat the installation command for your terminal. Confirm `relavium --version` and [run a saved example](first-run.md) to check history.
 
 - For a global npm installation, use `npm uninstall -g relavium`.

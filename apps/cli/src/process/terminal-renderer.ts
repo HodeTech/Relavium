@@ -9,9 +9,11 @@
 export function terminalRendererPreparation(
   environment: NodeJS.ProcessEnv,
   load: () => Promise<unknown> = () => import('../render/tui/text.js'),
+  enterScreen?: () => void,
 ): () => Promise<void> {
   let pending: Promise<void> | undefined;
   const prepare = async () => {
+    enterScreen?.();
     if (environment['NODE_ENV'] !== undefined) return;
     environment['NODE_ENV'] = 'production';
     try {

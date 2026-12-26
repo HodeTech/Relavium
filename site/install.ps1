@@ -56,6 +56,8 @@ if (windows) {
 const release = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const entry = 'node_modules/relavium/dist/index.js';
 const marker = '.relavium-install';
+// Only the CLI build supplies an update request. Website installs have no implicit overrides.
+const updateRequest = null;
 const registry = 'https://registry.npmjs.org/';
 const check = (ok, message) => {
   if (!ok) throw new Error(message);
@@ -64,6 +66,30 @@ const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 let stopped = false;
 let cancel;
+// An in-app update must still have a live owner just before the atomic switch.
+if (updateRequest) {
+  process.once('disconnect', () => {
+    stopped = true;
+    cancel?.();
+  });
+}
+async function authorizeActivation() {
+  if (!updateRequest) return;
+  check(!stopped && process.connected, 'Update cancelled.');
+  const result = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 10000);
+    const finish = (ok) => {
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    process.once('message', (message) => finish(message === 'activate'));
+    process.once('disconnect', () => finish(false));
+    process.send('ready', (error) => {
+      if (error) finish(false);
+    });
+  });
+  check(result && !stopped, 'Update cancelled.');
+}
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
     stopped = true;
@@ -73,6 +99,8 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 
 async function run(program, args, cwd, environment, hint) {
   check(!stopped, 'Installation cancelled.');
+  if (updateRequest && !windows && program === 'npm')
+    program = path.join(path.dirname(process.execPath), 'npm');
   if (windows && program === 'npm') {
     // Use the npm shipped with this Node installation. Never invoke npm.cmd through a shell.
     const npmCli = path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
@@ -316,6 +344,13 @@ async function install(stage, scratch, target) {
 
   const { packages } = read(path.join(stage, 'package-lock.json'));
   const cli = verifyPackage(stage, packages, 'relavium');
+  if (updateRequest) {
+    check(
+      cli.version === updateRequest.version &&
+        packages['node_modules/relavium'].integrity === updateRequest.integrity,
+      'The package changed after verification. Check for updates again.',
+    );
+  }
   const driver = verifyPackage(stage, packages, 'better-sqlite3');
   if (allow && allow !== 'undefined') {
     check(
@@ -368,56 +403,81 @@ async function install(stage, scratch, target) {
   return version;
 }
 
-module.exports = { install, marker, launcher };
+module.exports = { install, marker, launcher, authorizeActivation };
 // END common installer
-
+/* global HOME, authorizeActivation, check, env, fs, install, launcher, marker, path, run, stagingHome, stopped, updateRequest, windows */
 function directory(parent, name) {
   const dir = path.join(parent, name);
   if (!fs.lstatSync(dir, { throwIfNoEntry: false })) fs.mkdirSync(dir);
-  check(fs.lstatSync(dir).isDirectory() && fs.realpathSync(dir) === dir,
-    'The installation directory must be a local folder. See https://relavium.ai/docs#installation');
+  check(
+    fs.lstatSync(dir).isDirectory() && fs.realpathSync(dir) === dir,
+    'The installation directory must be a local folder. See https://relavium.ai/docs#installation',
+  );
   return dir;
 }
 
 function launcherText(folder) {
   // Keep batch source ASCII regardless of the user's active console code page.
   // Resolve via PATH only for paths which cannot be represented literally.
-  const executable = /^[\x20-\x7e]+$/.test(process.execPath) && !/[%"]/.test(process.execPath)
-    ? 'set "RELAVIUM_NODE=' + process.execPath + '"'
-    : 'for %%N in (node.exe) do set "RELAVIUM_NODE=%%~$PATH:N"';
-  return '@echo off\r\nsetlocal DisableDelayedExpansion\r\nset "RELAVIUM_NODE="\r\n' +
-    executable + '\r\nif not defined RELAVIUM_NODE (echo Install Node.js 22 or newer and reopen this terminal. 1>&2 & exit /b 1)\r\n' +
-    '"%RELAVIUM_NODE%" "%~dp0relavium-cli\\' + folder + '\\' + launcher + '" %*\r\n';
+  const executable =
+    /^[\x20-\x7e]+$/.test(process.execPath) && !/[%"]/.test(process.execPath)
+      ? 'set "RELAVIUM_NODE=' + process.execPath + '"'
+      : 'for %%N in (node.exe) do set "RELAVIUM_NODE=%%~$PATH:N"';
+  return (
+    '@echo off\r\nsetlocal DisableDelayedExpansion\r\nset "RELAVIUM_NODE="\r\n' +
+    executable +
+    '\r\nif not defined RELAVIUM_NODE (echo Install Node.js 22 or newer and reopen this terminal. 1>&2 & exit /b 1)\r\n' +
+    '"%RELAVIUM_NODE%" "%~dp0relavium-cli\\' +
+    folder +
+    '\\' +
+    launcher +
+    '" %*\r\n'
+  );
 }
 
 function previous(bin, store) {
   const stat = fs.lstatSync(bin, { throwIfNoEntry: false });
   if (!stat) return;
-  const conflict = 'A different relavium.cmd already exists in the npm folder. Keep it or uninstall it first.';
+  const conflict =
+    'A different relavium.cmd already exists in the npm folder. Keep it or uninstall it first.';
   check(stat.isFile() && stat.size <= 4096, conflict);
   const content = fs.readFileSync(bin, 'utf8');
-  const match = /relavium-cli\\(install-[a-zA-Z0-9]{6})\\(?:node_modules|relavium\.mjs)/.exec(content);
+  const match = /relavium-cli\\(install-[a-zA-Z0-9]{6})\\(?:node_modules|relavium\.mjs)/.exec(
+    content,
+  );
   check(match, conflict);
   const dir = path.join(store, match[1]);
-  check(fs.lstatSync(dir).isDirectory() && fs.readFileSync(path.join(dir, marker), 'utf8') === content, conflict);
+  check(
+    fs.lstatSync(dir).isDirectory() && fs.readFileSync(path.join(dir, marker), 'utf8') === content,
+    conflict,
+  );
   return content;
 }
 
 async function main() {
-  check(windows && ['x64','arm64'].includes(process.arch), 'Use x64 or arm64 Node.js on Windows.');
+  check(windows && ['x64', 'arm64'].includes(process.arch), 'Use x64 or arm64 Node.js on Windows.');
   check(path.isAbsolute(process.env.APPDATA), 'Check your Windows user profile.');
   const folder = directory(fs.realpathSync(process.env.APPDATA), 'npm');
   const store = directory(folder, 'relavium-cli');
   const bin = path.join(folder, 'relavium.cmd');
   const before = previous(bin, store);
+  if (updateRequest) {
+    check(
+      before && before === fs.readFileSync(path.join(updateRequest.stage, marker), 'utf8'),
+      'The active installation changed.',
+    );
+  }
   for (const name of ['relavium', 'relavium.exe', 'relavium.ps1', 'relavium.bat']) {
-    check(!fs.existsSync(path.join(folder, name)), 'An npm installation already exists. Use npm to update it.');
+    check(
+      !fs.existsSync(path.join(folder, name)),
+      'An npm installation already exists. Use npm to update it.',
+    );
   }
   const stage = fs.mkdtempSync(path.join(store, 'install-'));
   let active = false;
   try {
     const scratch = directory(stage, 'temporary');
-    const version = await install(stage, scratch, 'latest');
+    const version = await install(stage, scratch, updateRequest?.version ?? 'latest');
     const command = launcherText(path.basename(stage));
     // Test the exact batch file beside its destination so %~dp0 resolves as it will after activation.
     // Pass only a generated ASCII basename to cmd.exe, never the user's profile path.
@@ -427,12 +487,20 @@ async function main() {
     fs.writeFileSync(next, command, { flag: 'wx' });
     try {
       const hint = 'The Windows launcher could not start. Check Node.js on PATH and try again.';
-      const reported = await run(env.ComSpec, ['/d', '/c', '.\\' + name, '--version'],
-        folder, stagingHome(scratch), hint);
+      const reported = await run(
+        env.ComSpec,
+        ['/d', '/c', '.\\' + name, '--version'],
+        folder,
+        stagingHome(scratch),
+        hint,
+      );
       check(reported === version, hint);
       fs.rmSync(scratch, { recursive: true });
-      check(!stopped && previous(bin, store) === before && fs.readFileSync(next, 'utf8') === command,
-        'The launcher changed. Please retry.');
+      await authorizeActivation();
+      check(
+        !stopped && previous(bin, store) === before && fs.readFileSync(next, 'utf8') === command,
+        'The launcher changed. Please retry.',
+      );
       if (before) fs.renameSync(next, bin);
       else fs.linkSync(next, bin);
       active = true;
@@ -449,10 +517,19 @@ async function main() {
   }
 }
 
-main().catch(error => {
-  console.error('Relavium: ' + (error.code ? 'Check write access to %APPDATA% and available disk space (' + error.code + ').' : error.message));
-  process.exitCode ||= 1;
-});
+main()
+  .catch((error) => {
+    console.error(
+      'Relavium: ' +
+        (error.code
+          ? 'Check write access to %APPDATA% and available disk space (' + error.code + ').'
+          : error.message),
+    );
+    process.exitCode ||= 1;
+  })
+  .finally(() => {
+    if (updateRequest && process.connected) process.disconnect();
+  });
 '@
     $program | & $node.Source --input-type=commonjs -
     if ($LASTEXITCODE -ne 0) { throw 'Installation stopped. See https://relavium.ai/docs#installation' }

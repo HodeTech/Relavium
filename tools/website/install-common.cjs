@@ -16,6 +16,8 @@ if (windows) {
 const release = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const entry = 'node_modules/relavium/dist/index.js';
 const marker = '.relavium-install';
+// Only the CLI build supplies an update request. Website installs have no implicit overrides.
+const updateRequest = null;
 const registry = 'https://registry.npmjs.org/';
 const check = (ok, message) => {
   if (!ok) throw new Error(message);
@@ -24,6 +26,30 @@ const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 let stopped = false;
 let cancel;
+// An in-app update must still have a live owner just before the atomic switch.
+if (updateRequest) {
+  process.once('disconnect', () => {
+    stopped = true;
+    cancel?.();
+  });
+}
+async function authorizeActivation() {
+  if (!updateRequest) return;
+  check(!stopped && process.connected, 'Update cancelled.');
+  const result = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 10000);
+    const finish = (ok) => {
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    process.once('message', (message) => finish(message === 'activate'));
+    process.once('disconnect', () => finish(false));
+    process.send('ready', (error) => {
+      if (error) finish(false);
+    });
+  });
+  check(result && !stopped, 'Update cancelled.');
+}
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
     stopped = true;
@@ -33,6 +59,8 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 
 async function run(program, args, cwd, environment, hint) {
   check(!stopped, 'Installation cancelled.');
+  if (updateRequest && !windows && program === 'npm')
+    program = path.join(path.dirname(process.execPath), 'npm');
   if (windows && program === 'npm') {
     // Use the npm shipped with this Node installation. Never invoke npm.cmd through a shell.
     const npmCli = path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
@@ -276,6 +304,13 @@ async function install(stage, scratch, target) {
 
   const { packages } = read(path.join(stage, 'package-lock.json'));
   const cli = verifyPackage(stage, packages, 'relavium');
+  if (updateRequest) {
+    check(
+      cli.version === updateRequest.version &&
+        packages['node_modules/relavium'].integrity === updateRequest.integrity,
+      'The package changed after verification. Check for updates again.',
+    );
+  }
   const driver = verifyPackage(stage, packages, 'better-sqlite3');
   if (allow && allow !== 'undefined') {
     check(
@@ -328,4 +363,4 @@ async function install(stage, scratch, target) {
   return version;
 }
 
-module.exports = { install, marker, launcher };
+module.exports = { install, marker, launcher, authorizeActivation };

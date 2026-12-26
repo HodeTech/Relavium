@@ -67,6 +67,7 @@ import { SessionViewLifetime } from '../chat/session-view-lifetime.js';
 import { nativeProcessesForInvocation } from '../process/native-process-owner.js';
 import type { CliInvocation } from '../process/invocation.js';
 import { tryCall } from '../process/attempt.js';
+import { onHomeReadyForUpdates } from './background-updates.js';
 import { closeQuietly, warnTeardown } from '../process/close-quietly.js';
 import { COMPACTION_UNKNOWN_WINDOW_NOTICE } from '../chat/repl-info.js';
 import { randomUUID } from 'node:crypto';
@@ -3606,6 +3607,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       let permissionsCommandOpened = false;
       const alternateScreen = display.mode === 'alt';
       const interactive = outputMode === 'tui';
+      const scheduleUpdates = onHomeReadyForUpdates(
+        ownership?.surface.work,
+        () =>
+          interactive &&
+          deps.render === undefined &&
+          deps.openPermissions !== true &&
+          !homeInputSealed,
+        (notice) => notifications.notify(notice, homeAnnouncements),
+      );
       altScreenActive = alternateScreen; // the hatch ports read this lazily (see `terminal()` above)
       popups = createPopupHost({
         history: chordHistory,
@@ -3745,6 +3755,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         inputEnabled: () => !homeInputSealed,
         onRendererReady: (flush) => {
           if (!homeInputSealed) flushVisible = flush;
+          scheduleUpdates();
           if (deps.openPermissions === true && !permissionsCommandOpened && !homeInputSealed) {
             permissionsCommandOpened = true;
             // After this commit, so the popup host's gate (bound as the view mounts) is in place when the popup asks to open.

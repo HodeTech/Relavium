@@ -186,6 +186,12 @@ routes.set('permissions.revoke', async (_id, input, ctx) => {
   return permissionsRevokeCommand(args, ctx);
 });
 
+routes.set('update', async (_id, input, ctx) => {
+  const { updateCommand } = await import('./update.js');
+  if (ctx.invocation?.registry.termination !== undefined) return EXIT_CODES.success;
+  return updateCommand(input, ctx);
+});
+
 export const LAZY_COMMAND_IDS: readonly string[] = Object.freeze([...routes.keys()]);
 const advertised = COMMAND_DESCRIPTORS.flatMap((entry) =>
   entry.executorId === undefined ? [] : [entry.executorId],

@@ -84,6 +84,13 @@ const cases: readonly Case[] = [
     positionals: [],
     options: { managed: 'example' },
   },
+  { id: 'update', argv: ['update', '--check'], positionals: [], options: { check: true } },
+  {
+    id: 'update',
+    argv: ['update', '--version=0.4.1'],
+    positionals: [],
+    options: { version: '0.4.1' },
+  },
   {
     id: 'init',
     argv: ['init', '--managed', 'example', '--mount', 'empty-volume', '--revision', 'abcd'],
@@ -820,7 +827,13 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
       if (command === undefined) throw new Error(`missing command ${id}`);
       expect(command.options.map((option) => option.long).sort()).toEqual(
         [
-          ...new Set(group.flatMap((each) => each.argv.filter((token) => token.startsWith('--')))),
+          ...new Set(
+            group.flatMap((each) =>
+              each.argv
+                .filter((token) => token.startsWith('--'))
+                .map((token) => token.split('=')[0]),
+            ),
+          ),
         ].sort(),
       );
       expect(

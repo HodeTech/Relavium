@@ -68,6 +68,11 @@ export const SETTINGS_SECTIONS = [
     effect: 'Check the bundled list, retained updates and signed update options.',
   },
   {
+    id: 'updates',
+    label: 'CLI updates',
+    effect: 'Check for a new Relavium version and choose how to receive updates.',
+  },
+  {
     id: 'diagnostics',
     label: 'Diagnostics',
     effect: 'Record warnings and errors locally. Inspect a log or prepare a support report.',

@@ -72,6 +72,8 @@ function reportRoute(line: string, reports: ReportsPort | undefined): PopupRoute
 function settingsRoute(line: string, settings: SettingsPort | undefined): PopupRoute | undefined {
   if (settings === undefined) return undefined;
   const [name, argument, ...rest] = line.trim().split(/\s+/u);
+  if (name === '/update' && argument === undefined && settings.operator !== undefined)
+    return { kind: 'operator-settings', section: 'updates' };
   if (name === '/settings' && settings.operator !== undefined && rest.length === 0) {
     if (argument === undefined) return { kind: 'operator-settings' };
     const section = settingsSectionsFor(settings.surface === 'home').find(

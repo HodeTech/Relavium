@@ -26,6 +26,54 @@ Every non-variadic command refuses excess positional arguments with exit `2`
 before dispatch. Diagnostics use fixed hints and argument counts; they do not
 reflect the supplied extra values. Declared variadic commands retain their grammar.
 
+### Relavium update
+
+The first release with this command must be [installed manually](../../usermanuals/en/getting-started/installation.md#update-or-uninstall).
+The published 0.2.0 CLI cannot check for updates on its own.
+
+Open `/update` from Home or between interactive turns. The initial view reads
+local state only. **Check now** contacts the public npm registry. Review
+the version and release notes, back up local history and confirm before
+installation. Use `/settings updates` to choose a policy for this profile.
+
+| Choice | What happens on Home |
+| --- | --- |
+| Manual (default) | No background request. |
+| Notify me | Check at most once per 24 hours and offer an available update. |
+| Automatic patches | Also install a higher patch of the current major and minor version. Other changes require review. |
+
+Skipping a version suppresses its background notice and automatic installation.
+A manual check can still find it. The operator's settings and recent result
+live in `~/.relavium/cli-updates.json`. There is no project override or
+scheduled task running outside the CLI. An opted-in check runs after the
+first Home frame and shares a daily attempt across sessions.
+
+| Shell command | Effect |
+| --- | --- |
+| `relavium update --check` | Check the latest stable release and save the result without installing. |
+| `relavium update` | Check and install the latest patch within the current release line. |
+| `relavium update --version X.Y.Z` | Select an exact stable release, including a newer release line. Downgrades are refused. |
+
+`--json` returns `current`, `mode` and `managed` for this process, with
+`checkedAt` (Unix milliseconds), `available`, `skipped` and `installed` when
+known. A successful install changes the launcher for subsequent starts.
+Existing sessions retain their running files. Close them before opening a
+new version against shared history. Verify with `relavium --version`.
+
+The CLI may replace only its active website launcher. For a global package,
+use the original package manager. Source builds have no comparable public
+version. Registry checks contact `registry.npmjs.org`, which can see transport
+metadata such as IP address. Installation can also contact GitHub for native
+binaries.
+
+The [update design](../../decisions/0274-check-and-stage-cli-updates-by-user-choice.md)
+pins the registry signing key and checks the signed identity, version and
+integrity against the staged lock. npm downloads with lifecycle scripts
+disabled before the approved SQLite rebuild and launcher checks. A cancelled
+or failed stage does not replace the current launcher. If interrupted during
+the switch, check the version before retrying. A signing key rotation or
+unsupported installation may require a manual install.
+
 ### Managed macOS checkout
 
 From a standalone local Git checkout, `relavium init --managed NAME --mount DIRECTORY --revision COMMIT`

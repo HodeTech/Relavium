@@ -12,6 +12,29 @@ const { version } = JSON.parse(
 ) as { version: string };
 const { corpusHash, harnessHash } = reviewerFingerprints();
 
+// The website generator consumes the same sources. No script is fetched at runtime.
+function installerProgram(platform: 'unix' | 'windows') {
+  const source = (name: string) =>
+    readFileSync(new URL('../../tools/' + name + '.cjs', import.meta.url), 'utf8').replaceAll(
+      '\r\n',
+      '\n',
+    );
+  const common = source('website/install-common');
+  const marker = 'const updateRequest = null;';
+  const policy = "const installCompat = require('../cli-package/install-compat.cjs');";
+  if (common.split(marker).length !== 2 || common.split(policy).length !== 2)
+    throw new Error('Invalid installer boundaries.');
+  return [
+    "'use strict';",
+    common
+      .replace(policy, () =>
+        source('cli-package/install-compat').replace('module.exports = ', 'const installCompat = '),
+      )
+      .replace(marker, 'const updateRequest = JSON.parse(process.env.RELAVIUM_UPDATE_REQUEST);'),
+    source('website/install-' + platform),
+  ].join('\n');
+}
+
 /**
  * The CLI distribution bundle (2.L, [ADR-0051](../../docs/decisions/0051-cli-distribution-thin-bundle-private-engine.md)).
  *
@@ -109,6 +132,8 @@ export default defineConfig({
   // have no define and fall back to a dev sentinel.
   define: {
     __RELAVIUM_CLI_VERSION__: JSON.stringify(version),
+    __RELAVIUM_INSTALL_UNIX__: JSON.stringify(installerProgram('unix')),
+    __RELAVIUM_INSTALL_WINDOWS__: JSON.stringify(installerProgram('windows')),
     __RELAVIUM_CLI_NATIVE_PACKAGED__: 'true',
     __RELAVIUM_REVIEWER_CORPUS_HASH__: JSON.stringify(corpusHash),
     __RELAVIUM_REVIEWER_HARNESS_HASH__: JSON.stringify(harnessHash),

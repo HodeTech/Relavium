@@ -15,6 +15,7 @@ import {
   withStateFile,
   type InstructionStateDirectory,
 } from '../instructions/owned-state.js';
+import { OwnedStateBusyError } from '../instructions/owned-state-claim.js';
 import { publishUndoCharges, readUndoCharges } from './capacity.js';
 import {
   openUndoRoot,
@@ -236,6 +237,7 @@ function removeSessionFolder(
 }
 
 function claimBusy(cause: unknown): boolean {
+  if (cause instanceof OwnedStateBusyError) return true;
   return (
     cause instanceof Error &&
     'code' in cause &&

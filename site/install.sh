@@ -68,6 +68,8 @@ if (windows) {
 const release = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const entry = 'node_modules/relavium/dist/index.js';
 const marker = '.relavium-install';
+// Only the CLI build supplies an update request. Website installs have no implicit overrides.
+const updateRequest = null;
 const registry = 'https://registry.npmjs.org/';
 const check = (ok, message) => {
   if (!ok) throw new Error(message);
@@ -76,6 +78,30 @@ const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 let stopped = false;
 let cancel;
+// An in-app update must still have a live owner just before the atomic switch.
+if (updateRequest) {
+  process.once('disconnect', () => {
+    stopped = true;
+    cancel?.();
+  });
+}
+async function authorizeActivation() {
+  if (!updateRequest) return;
+  check(!stopped && process.connected, 'Update cancelled.');
+  const result = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 10000);
+    const finish = (ok) => {
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    process.once('message', (message) => finish(message === 'activate'));
+    process.once('disconnect', () => finish(false));
+    process.send('ready', (error) => {
+      if (error) finish(false);
+    });
+  });
+  check(result && !stopped, 'Update cancelled.');
+}
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
     stopped = true;
@@ -85,6 +111,8 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 
 async function run(program, args, cwd, environment, hint) {
   check(!stopped, 'Installation cancelled.');
+  if (updateRequest && !windows && program === 'npm')
+    program = path.join(path.dirname(process.execPath), 'npm');
   if (windows && program === 'npm') {
     // Use the npm shipped with this Node installation. Never invoke npm.cmd through a shell.
     const npmCli = path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
@@ -328,6 +356,13 @@ async function install(stage, scratch, target) {
 
   const { packages } = read(path.join(stage, 'package-lock.json'));
   const cli = verifyPackage(stage, packages, 'relavium');
+  if (updateRequest) {
+    check(
+      cli.version === updateRequest.version &&
+        packages['node_modules/relavium'].integrity === updateRequest.integrity,
+      'The package changed after verification. Check for updates again.',
+    );
+  }
   const driver = verifyPackage(stage, packages, 'better-sqlite3');
   if (allow && allow !== 'undefined') {
     check(
@@ -380,17 +415,22 @@ async function install(stage, scratch, target) {
   return version;
 }
 
-module.exports = { install, marker, launcher };
+module.exports = { install, marker, launcher, authorizeActivation };
 // END common installer
+/* global HOME, PATH, authorizeActivation, check, entry, fs, install, launcher, marker, path, release, stopped, updateRequest */
 const dirs = PATH.split(path.delimiter);
 
 function directory(parent, name, privateOnly = false) {
   const dir = path.join(parent, name);
   const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
   if (!stat) fs.mkdirSync(dir, { mode: 0o700 });
-  else check(stat.isDirectory() && stat.uid === process.getuid() &&
-    !(stat.mode & (privateOnly ? 0o077 : 0o022)),
-    'Check ownership and permissions under ~/.local or use the npm installation.');
+  else
+    check(
+      stat.isDirectory() &&
+        stat.uid === process.getuid() &&
+        !(stat.mode & (privateOnly ? 0o077 : 0o022)),
+      'Check ownership and permissions under ~/.local or use the npm installation.',
+    );
   return dir;
 }
 
@@ -401,9 +441,12 @@ function previous(bin, store) {
   check(stat.isSymbolicLink(), conflict);
   const target = fs.readlinkSync(bin);
   const [folder] = path.relative(store, target).split('/');
-  check(/^install-[a-zA-Z0-9]{6}$/.test(folder) &&
-    [entry, launcher].some(name => target === path.join(store, folder, name)) &&
-    fs.existsSync(path.join(store, folder, marker)), conflict);
+  check(
+    /^install-[a-zA-Z0-9]{6}$/.test(folder) &&
+      [entry, launcher].some((name) => target === path.join(store, folder, name)) &&
+      fs.existsSync(path.join(store, folder, marker)),
+    conflict,
+  );
   return target;
 }
 
@@ -413,22 +456,31 @@ function commandOnPath() {
       const file = path.join(dir, 'relavium');
       fs.accessSync(file, fs.constants.X_OK);
       if (fs.statSync(file).isFile()) return fs.realpathSync(file);
-    } catch { /* Skip missing or inaccessible PATH entries. */ }
+    } catch {
+      /* Skip missing or inaccessible PATH entries. */
+    }
   }
 }
 
 async function main() {
   const args = process.argv.slice(2);
-  check(!args.length || (args.length === 2 && args[0] === '--version' &&
-    release.test(args[1])), 'Usage: bash install.sh [--version X.Y.Z]');
-  check(['darwin', 'linux'].includes(process.platform) && ['x64', 'arm64'].includes(process.arch),
-    'Use the npm installation for this platform. See https://relavium.ai/docs#installation');
+  check(
+    !args.length || (args.length === 2 && args[0] === '--version' && release.test(args[1])),
+    'Usage: bash install.sh [--version X.Y.Z]',
+  );
+  check(
+    ['darwin', 'linux'].includes(process.platform) && ['x64', 'arm64'].includes(process.arch),
+    'Use the npm installation for this platform. See https://relavium.ai/docs#installation',
+  );
   check(HOME && path.isAbsolute(HOME) && HOME !== '/', 'Set HOME to your home directory.');
   process.umask(0o077);
   const local = directory(fs.realpathSync(HOME), '.local');
   const store = directory(directory(local, 'share'), 'relavium-cli', true);
   const bin = path.join(directory(local, 'bin'), 'relavium');
   const before = previous(bin, store);
+  if (updateRequest) {
+    check(before === path.join(updateRequest.stage, launcher), 'The active installation changed.');
+  }
   const existing = commandOnPath();
   const stage = fs.mkdtempSync(path.join(store, 'install-'));
   let activated = false;
@@ -438,8 +490,11 @@ async function main() {
     fs.rmSync(scratch, { recursive: true });
     fs.writeFileSync(path.join(stage, marker), version + '\n', { flag: 'wx' });
     const file = path.join(stage, launcher);
-    check(!stopped && previous(bin, store) === before,
-      'Installation interrupted or launcher changed. Please try again.');
+    await authorizeActivation();
+    check(
+      !stopped && previous(bin, store) === before,
+      'Installation interrupted or launcher changed. Please try again.',
+    );
     if (before) {
       const link = path.join(stage, 'launcher');
       fs.symlinkSync(file, link);
@@ -453,29 +508,44 @@ async function main() {
     const onPath = first === file;
     if (!onPath) {
       console.log(first ? 'Another relavium comes first on PATH.' : 'Add ~/.local/bin to PATH.');
-      console.log(process.env.SHELL?.endsWith('/fish') ?
-        '  fish_add_path --move "$HOME/.local/bin"' :
-        'For this terminal or your shell startup file:\n  export PATH="$HOME/.local/bin:$PATH"');
+      console.log(
+        process.env.SHELL?.endsWith('/fish')
+          ? '  fish_add_path --move "$HOME/.local/bin"'
+          : 'For this terminal or your shell startup file:\n  export PATH="$HOME/.local/bin:$PATH"',
+      );
     }
     if (existing && existing !== before && onPath) {
-      console.log('Reopen your terminal or run hash -r in Bash or Zsh, then check command -v relavium.');
+      console.log(
+        'Reopen your terminal or run hash -r in Bash or Zsh, then check command -v relavium.',
+      );
     }
     if (before || existing || fs.existsSync(path.join(HOME, '.relavium'))) {
       console.log('Before opening, close other sessions and back up ~/.relavium.');
     }
-    if (before) console.log('Previous build retained. Cleanup: https://relavium.ai/docs#installation');
+    if (before)
+      console.log('Previous build retained. Cleanup: https://relavium.ai/docs#installation');
     const command = onPath ? 'relavium' : '"$HOME/.local/bin/relavium"';
-    console.log(/^0\.[01]\./.test(version) ? 'Run: ' + command + ' --help' : 'Open Home: ' + command);
+    console.log(
+      /^0\.[01]\./.test(version) ? 'Run: ' + command + ' --help' : 'Open Home: ' + command,
+    );
   } finally {
     if (!activated) fs.rmSync(stage, { recursive: true, force: true });
   }
 }
 
-main().catch(error => {
-  console.error('Relavium: ' + (error.code ?
-    'Check npm, free space and write access to ~/.local (' + error.code + ').' : error.message));
-  process.exitCode ||= 1;
-});
+main()
+  .catch((error) => {
+    console.error(
+      'Relavium: ' +
+        (error.code
+          ? 'Check npm, free space and write access to ~/.local (' + error.code + ').'
+          : error.message),
+    );
+    process.exitCode ||= 1;
+  })
+  .finally(() => {
+    if (updateRequest && process.connected) process.disconnect();
+  });
 RELAVIUM_INSTALL
 }
 if [[ $- != *i* && "${BASH_SOURCE[0]:-$0}" == "$0" ]]; then install_relavium "$@"; fi

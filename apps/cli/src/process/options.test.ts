@@ -11,6 +11,21 @@ import {
 const argv = (...tokens: string[]): string[] => ['node', 'relavium', ...tokens];
 
 describe('extractGlobalOptions', () => {
+  it('binds a single release to update without intercepting the global version request', () => {
+    const check = extractGlobalOptions(argv('--json', 'update', '--version', '1.2.3'));
+    expect(check.raw.json).toBe(true);
+    expect(check.rest).toEqual(argv('update', '--version=1.2.3'));
+    expect(extractGlobalOptions(argv('--version')).rest).toEqual(argv('--version'));
+    for (const args of [
+      ['--version'],
+      ['--version='],
+      ['--version', '--json'],
+      ['--version=1.2.3', '--version', '1.2.4'],
+    ]) {
+      expect(extractGlobalOptions(argv('update', ...args)).error?.code).toBe('invalid_invocation');
+    }
+  });
+
   it('preserves a print prompt that spells a global option', () => {
     const { raw, rest } = extractGlobalOptions(argv('chat', '-p', '--json', '-q'));
     expect(raw.json).toBeUndefined();

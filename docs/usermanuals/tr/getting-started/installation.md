@@ -50,6 +50,10 @@ Mevcut projelerin dışında yeni bir klasör kullanın. 0.2.0 sürümü etkile�
 
 ## Güncelleyin veya kaldırın
 
+Yayımlanmış 0.2.0 sürümünü elle güncellemeniz gerekir. `/update` komutunu destekleyen sürümlerde, çalışan sürümü görmek için Home ekranında bu komutu açın. **Check now** seçeneği npm’e bağlanır. Kurulum yapmadan kontrol etmek için terminalde `relavium update --check` komutunu kullanabilirsiniz.
+
+Varsayılan olarak sürüm kontrolü yalnızca siz istediğinizde yapılır. `/settings updates` içinde **Notify me** seçeneği Home açıldığında günde bir kez kontrol eder. Web sitesinden kurduysanız **Automatic patches** aynı sürüm serisindeki yamaları otomatik kurabilir. Daha büyük güncellemeleri kendiniz inceleyip onaylayın. Yeni sürüme geçmek için uygulamayı yeniden başlatın.
+
 Güncellemeden önce çalışan iş akışlarını bitirin, CLI’ı kapatın ve `~/.relavium` klasörünü yalnızca sizin erişebildiğiniz bir yere yedekleyin. En güncel sürüm için terminalinize uygun kurulum komutunu tekrarlayın. `relavium --version` ile sürümü kontrol edin. Geçmiş erişimini sınamak için [kaydedilmiş bir örneği çalıştırın](first-run.md).
 
 - Genel npm kurulumunu `npm uninstall -g relavium` ile kaldırın.

@@ -1156,6 +1156,14 @@ test('only a named candidate CLI build emits maps, and those maps embed no sourc
     join(workspace, 'tools', 'reviewer-eval', 'fingerprints.mjs'),
     `export const reviewerFingerprints = () => (${JSON.stringify(fingerprints)});\n`,
   );
+  for (const path of [
+    'cli-package/install-compat.cjs',
+    'website/install-common.cjs',
+    'website/install-unix.cjs',
+    'website/install-windows.cjs',
+  ]) {
+    write(join(workspace, 'tools', path), readFileSync(join(cli, '../../tools', path), 'utf8'));
+  }
   const source = readFileSync(join(cli, 'tsup.config.ts'), 'utf8');
   writeFileSync(
     join(directory, 'config.mjs'),

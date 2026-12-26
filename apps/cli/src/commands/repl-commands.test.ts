@@ -86,6 +86,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'workflows',
       'activity',
       'doctor',
+      'update',
       'help',
       'copy',
       'copy-last',
@@ -194,6 +195,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       ['cost', 'showCost'],
       ['permissions', 'managePermissions'],
       ['mcp', 'settingsUnavailable'],
+      ['update', 'settingsUnavailable'],
       ['context', 'showContext'],
       ['remember', 'remember'],
       ['notes', 'showNotes'],
@@ -253,7 +255,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
 
   it('replCommandList renders the slash hint, formatReplHelp lists every command', () => {
     expect(replCommandList()).toBe(
-      '/models, /mode, /effort, /thinking, /permissions, /settings, /mcp, /context, /remember, /notes, /rename, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /activity, /doctor, /help, /copy, /copy-last, /export, /create, /author, /library, /edit, /scrollback, /clear, /cancel, /exit',
+      '/models, /mode, /effort, /thinking, /permissions, /settings, /mcp, /context, /remember, /notes, /rename, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /activity, /doctor, /update, /help, /copy, /copy-last, /export, /create, /author, /library, /edit, /scrollback, /clear, /cancel, /exit',
     );
     const help = formatReplHelp();
     for (const command of REPL_COMMANDS) {
@@ -311,6 +313,7 @@ Inspect this chat
   /activity  Interactive only · Inspect live workers in an interactive chat. Home also shows workflow activity.
   /doctor  Check setup. --deep also checks keys and MCP.
       /doctor --deep · Also validate provider keys and MCP connectivity (network).
+  /update  Interactive only · Check for a new Relavium version or change update preferences.
   /help  List commands and examples.
 Copy or save
   /copy  Request a clipboard copy of this view’s transcript via OSC 52.
@@ -357,6 +360,7 @@ End or start over
     expect(REPL_COMMANDS_BY_NAME.get('compact')?.effect).toBe('write'); // /compact spends tokens (ADR-0062)
     expect(REPL_COMMANDS_BY_NAME.get('rename')?.effect).toBe('write');
     expect(REPL_COMMANDS_BY_NAME.get('settings')?.effect).toBe('write');
+    expect(REPL_COMMANDS_BY_NAME.get('update')?.effect).toBe('write');
     expect(REPL_COMMANDS_BY_NAME.get('clear')?.effect).toBe('destructive'); // /clear ends the session (ADR-0062 §7)
     for (const name of [
       'help',
@@ -413,6 +417,7 @@ End or start over
       'workflows',
       'activity',
       'doctor',
+      'update',
       'help',
       'copy',
       'copy-last',
@@ -455,6 +460,7 @@ End or start over
       'init',
       'import',
       'doctor',
+      'update',
       'help',
       'clear',
       'exit',

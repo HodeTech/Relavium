@@ -648,6 +648,30 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     },
   },
   {
+    name: 'update',
+    label: 'CLI updates',
+    effect: 'write',
+    run: (ctx) => ctx.settingsUnavailable?.(),
+    placements: {
+      home: {
+        group: 'check',
+        rank: 15,
+        description: 'Check for a new Relavium version or change update preferences.',
+        surface: 'popup',
+      },
+      ...inChats({
+        group: 'inspect',
+        rank: 55,
+        description: 'Check for a new Relavium version or change update preferences.',
+        surface: 'popup',
+        available: ({ turnRunning }) =>
+          turnRunning === true
+            ? { enabled: false, reason: 'Available between turns.' }
+            : { enabled: true },
+      }),
+    },
+  },
+  {
     name: 'settings',
     label: 'Settings',
     effect: 'write',
@@ -1254,6 +1278,7 @@ export function commandExamples(command: ReplCommand): string[] {
 
 /** Printed help shares the placements, but a plain driver has no popup or terminal renderer. */
 const interactiveOnly = new Set([
+  'update',
   'mcp',
   'notes',
   'rename',

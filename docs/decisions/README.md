@@ -326,6 +326,7 @@ four days after ADR-0220 was recorded.
 | 0271 | [Stage the website CLI installation before switching the launcher](0271-stage-the-website-cli-installation.md) | Accepted | 2026-12-24 |
 | 0272 | [Scope push checks to content changes](0272-scope-push-checks-to-content-changes.md) | Accepted, amends [0206](0206-node-22-compatibility-is-verified-in-two-tiers.md) | 2026-12-24 |
 | 0273 | [Stage the Windows CLI installation](0273-stage-the-windows-cli-installation.md) | Accepted | 2026-12-24 |
+| 0274 | [Check and stage CLI updates by user choice](0274-check-and-stage-cli-updates-by-user-choice.md) | Accepted | 2026-12-25 |
 
 ## Creating a new ADR
 
