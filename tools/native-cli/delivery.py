@@ -132,7 +132,7 @@ def deliver(phase, env):
     issued = time.monotonic()
     status, response = _https(CUSTODIAN, path, token, data)
     # A lost POST reply requires reconciliation. Only poll a confirmed request.
-    for _ in range(100):
+    for polls in range(101):
         check(response.get("request") == sha(data))
         if status == 200:
             check(response.keys() == {"request", "inventory", "approval", "state"}
@@ -142,6 +142,8 @@ def deliver(phase, env):
             check(phase == "sign" or all(request[k] == v for k, v in refs.items()))
             return refs
         check(status == 202 and response == {"request": sha(data), "state": "pending"})
+        if polls == 100:
+            break
         time.sleep(15)
         if time.monotonic() - issued > 120:
             token = _token(env, phase)
@@ -179,6 +181,8 @@ def main():
                 _summary("sign", os.environ)
         else:
             outputs = deliver(phase, os.environ)
+            if phase == "stage":
+                outputs["attempt"] = os.environ["GITHUB_RUN_ATTEMPT"]
             if phase == "sign":
                 _summary("stage", os.environ, outputs)
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="ascii") as out:

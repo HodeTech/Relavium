@@ -127,3 +127,37 @@ class GitHubAdmission(unittest.TestCase):
         ]:
             with self.subTest(change=change), patch.dict(record, change), self.assertRaises(ValueError):
                 self.admit()
+
+    def test_one_annotated_tag_must_resolve_to_the_reviewed_commit(self):
+        self.jobs[-1].update(status="in_progress", conclusion=None)
+        commit = self.tag["object"]
+        annotation = {"tag": self.plan.tag, "sha": "1" * 40, "object": commit}
+        self.tag["object"] = {"type": "tag", "sha": annotation["sha"]}
+        self.pages["git/tags/" + annotation["sha"]] = annotation
+        for after in (self.plan.source, annotation["sha"]):
+            self.push["after"] = after
+            self.assertEqual(self.admit(), self.candidate.evidence)
+        for obj, change in [(self.push, dict(after="2" * 40)), (annotation, dict(tag="v0.9.9")),
+                            (annotation, dict(sha="4" * 40)), (commit, dict(type="tag")),
+                            (commit, dict(sha="3" * 40))]:
+            with patch.dict(obj, change), self.assertRaises(ValueError):
+                self.admit()
+
+    def test_ambiguous_publication_never_counts_as_non_dispatch(self):
+        from github_admission import confirm_not_dispatched
+        read = self.pages.__getitem__
+        self.pages["actions/runs/52/attempts/3"] = self.run
+        with self.assertRaises(ValueError):
+            confirm_not_dispatched(read, self.plan)
+        self.run.update(status="completed", conclusion="failure")
+        job = self.jobs[-2]
+        step = dict(name="Publish", status="completed", conclusion="skipped")
+        job.update(steps=[step], conclusion="failure")
+        self.assertTrue(confirm_not_dispatched(read, self.plan))
+        for result in ("success", "failure", "cancelled", None):
+            step["conclusion"] = result
+            self.assertFalse(confirm_not_dispatched(read, self.plan))
+        job.update(steps=[])
+        self.assertFalse(confirm_not_dispatched(read, self.plan))
+        job.update(conclusion="skipped")
+        self.assertTrue(confirm_not_dispatched(read, self.plan))

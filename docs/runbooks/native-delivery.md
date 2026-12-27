@@ -26,7 +26,7 @@ headers before changing that rule. Leave the existing npm website in place.
 
 Both `native-signing` and `native-publish` GitHub environments require the
 maintainer, disable admin bypass and allow only tags matching `v0.*.*`.
-The release job separately checks exact stable, direct tag syntax. The
+The release job separately checks exact stable tags pointing directly to the commit or through one annotation. The
 maintainer may approve their own run. Custodians of root keys are separate.
 The existing `release` environment alone authorizes npm.
 
@@ -95,7 +95,10 @@ providers. Never expose the Python function directly as an HTTP handler.
   registry verifier as `Operator.registry`. Its `read(version)` returns
   `Published` only after independently verifying the npm bytes, source and
   provenance. Return `None` only for confirmed absence. Raise on uncertainty.
-  Neither this operator nor the staging job can publish to npm.
+  For a stopped staging attempt, implement `confirm_not_dispatched(attempt)`
+  with `github_admission.confirm_not_dispatched(read, attempt)`. A missing
+  package alone cannot settle an external publish. Neither this operator
+  nor the staging job can publish to npm.
 - Serialize per release, bind each request to its canonical body digest
   and persist the result before responding. HTTP 200 carries the handler's
   exact JSON result. For asynchronous jobs return 202 with only `request`
@@ -128,6 +131,28 @@ providers. Never expose the Python function directly as an HTTP handler.
    `operate` with `phase="maintain"` under separate authority. Schedule
    timestamp refresh every 12 hours at the operator. The [hourly workflow](../../.github/workflows/native-trust.yml)
    only checks deadlines. Alert independently on missed checks.
+
+### After an interrupted release
+
+A rerun of npm alone cannot inherit a native staging approval. Reconcile
+the previous attempt first. If the protected publish step was definitively
+skipped, retain the exact original bytes and record the unpublished outcome.
+Re-run the native plan and its dependents in the same run with a higher
+attempt number. Recheck and rebind signing receipts to that attempt, renew
+the timestamp and request new approvals. A different target set, archive,
+helper or npm digest requires a new decision. If npm may have started,
+stop until positive evidence resolves the result. If it is already public,
+use the partial promotion recovery path without repeating npm publication.
+
+Use `inventory.restore_production(vault, output, identity, approval)` to
+audit the entire private history, including all redundant copies. Keep
+the externally recorded approval digest separate from the backup. Routine
+verification reads one copy per immutable object and checks the references
+in every generation. Schedule complete audits on the independent restore
+copy and retain a storage budget for historical snapshots. If metadata
+has expired, use `restore_production_for_reissue` with the same arguments
+and the authorized signing callback. It returns a fresh private repository
+bound to the original checkpoint. It never publishes the recovered bytes.
 
 ## Private preview
 

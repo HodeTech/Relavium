@@ -51,6 +51,14 @@ function requireTagPush(env) {
       env.ADMITTED_SOURCE === source,
     'SOURCE_MISMATCH',
   );
+  // A retry of publish alone can inherit a successful upstream job from an older attempt.
+  requireProof(
+    (env.NATIVE_ENABLED === 'false' && env.NATIVE_STAGE_ATTEMPT === '') ||
+      (env.NATIVE_ENABLED === 'true' &&
+        /^[1-9][0-9]*$/u.test(env.GITHUB_RUN_ATTEMPT) &&
+        env.NATIVE_STAGE_ATTEMPT === env.GITHUB_RUN_ATTEMPT),
+    'NATIVE_STAGE_REQUIRED',
+  );
   return source;
 }
 

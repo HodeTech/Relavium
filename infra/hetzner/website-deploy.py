@@ -1,6 +1,5 @@
 """Package a tracked static site and receive reviewed releases over SSH."""
 
-import fcntl
 import hashlib
 from html.parser import HTMLParser
 import http.client
@@ -267,9 +266,15 @@ def prune_incoming(root, now):
             shutil.rmtree(path)
 
 
+def lock_upload(lock):
+    # Only the Linux receiver takes this lock. Portable previews just inspect bytes.
+    import fcntl
+    fcntl.flock(lock, fcntl.LOCK_EX)
+
+
 def publish(root, data):
     with (root / ".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock_upload(lock)
         try:
             prune_incoming(root, time.time())
         except OSError:
@@ -309,7 +314,7 @@ def main():
         if not RELEASE.fullmatch(release):
             raise ValueError("Invalid website release digest")
         with (ROOT / ".lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock_upload(lock)
             with tempfile.TemporaryDirectory(dir=ROOT, prefix=".incoming-") as scratch:
                 activate(ROOT, release, Path(scratch))
         print(f"Restored website release {release}")

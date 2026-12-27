@@ -619,6 +619,7 @@ function checkNativeDelivery(jobs) {
       'timeout-minutes': 35,
       environment: signing ? 'native-signing' : 'native-publish',
       permissions: { contents: 'read', 'id-token': 'write' },
+      ...(phase === 'stage' ? { outputs: { attempt: '${{ steps.stage.outputs.attempt }}' } } : {}),
       ...(signing
         ? {
             outputs: {
@@ -641,6 +642,10 @@ function checkNativeDelivery(jobs) {
     });
   }
   assert.deepEqual(jobs['native-ready'], {
+    outputs: {
+      enabled: '${{ needs.native-plan.outputs.enabled }}',
+      attempt: '${{ needs.native-stage.outputs.attempt }}',
+    },
     needs: ['native-plan', 'native-signing', 'native-stage'],
     if: '${{ !cancelled() && ' + tagPush + ' }}',
     'runs-on': 'ubuntu-24.04',
@@ -813,6 +818,8 @@ function checkPublication(workflow) {
       env: {
         GITHUB_TOKEN: '${{ github.token }}',
         ADMITTED_SOURCE: '${{ needs.native-admission.outputs.source }}',
+        NATIVE_ENABLED: '${{ needs.native-ready.outputs.enabled }}',
+        NATIVE_STAGE_ATTEMPT: '${{ needs.native-ready.outputs.attempt }}',
         RELEASE_ARTIFACT: '${{ needs.packed-cli.outputs.artifact-name }}',
         RELEASE_DIGEST: '${{ needs.packed-cli.outputs.digest }}',
         RELEASE_CREATED: '${{ github.event.created }}',

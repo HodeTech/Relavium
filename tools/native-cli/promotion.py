@@ -13,7 +13,7 @@ from typing import Protocol
 from build import digest, require
 from bundle import encode
 from inventory import Attempt, checkpoint, history, pin, pinned, read, reviewed, sha, write
-from inventory import PRODUCTION, REHEARSAL, verify_production
+from inventory import PRODUCTION, REHEARSAL, same_release, verify_production
 from r2 import TIMESTAMP, Conflict, Origin, ProductionR2, Uncertain
 from trust_status import production_root
 from repository import verify_freshness, verify_repository
@@ -66,7 +66,7 @@ def _review(db, vault, trusted_root, attempt, approval, purpose):
     identity = sha(approval.inventory_sha256)
     sha(approval.native_evidence_sha256)
     sha(approval.npm_evidence_sha256)
-    record = history(vault, trusted_root, identity, purpose=purpose)
+    record = history(vault, trusted_root, identity, purpose=purpose, audit=purpose == REHEARSAL)
     require(record["plan"] == attempt.checked() and digest(trusted_root) == record["root"],
             "review does not authorize this attempt")
     if attempt.previous:
@@ -144,8 +144,8 @@ def _continuation(db, vault, record):
         require(last, "missing predecessor in journal")
         state, checksum = last
         if state == "unpublished":
-            require(plan["action"] == "release" and prior["plan"] == {
-                **plan, "previous": prior["plan"]["previous"]}, "new release approval required")
+            require(plan["action"] == "release" and same_release(plan, prior),
+                    "new release approval required")
         elif state == "partial":
             require(plan["action"] in {"renew", "rotate"}, "reissue the partial promotion first")
             # Maintenance inventories omit the installer and npm package. Their
@@ -238,6 +238,12 @@ def _reconcile(vault, journal, trusted_root, attempt, approval, origin, registry
             if observed is None:
                 if intent or "npm" in required or attempt.action != "release":
                     raise Uncertain("npm publication unresolved")
+                if purpose == PRODUCTION and db.execute(
+                        "SELECT 1 FROM events WHERE inventory=? AND action='staged'",
+                        (identity,)).fetchone():
+                    confirm = getattr(registry, "confirm_not_dispatched", None)
+                    if not callable(confirm) or confirm(attempt) is not True:
+                        raise Uncertain("npm dispatch requires independent reconciliation")
                 disposition = "unpublished"
             else:
                 # A failed publish may have left only an intent. Preserve any

@@ -6,6 +6,7 @@ lookup supplies authenticated event evidence and independently checked package
 bytes from the private ledger. Never derive these from the delivery request.
 """
 from dataclasses import asdict, dataclass
+import re
 from typing import Callable
 from urllib.parse import quote
 
@@ -170,7 +171,7 @@ class Admission:
         require(_repository(push["repository"]) and candidate.workflow_sha == plan.source
                 and candidate.ref_protected is True and push["ref"] == ref
                 and push["created"] is True and push["deleted"] is False and push["forced"] is False
-                and push["before"] == "0" * 40 and push["after"] == plan.source,
+                and push["before"] == "0" * 40,
                 "expected original protected direct tag push")
         _main_ci(self.read, plan.source)
         _reviews(self.read, plan, evidence.approval)
@@ -179,6 +180,39 @@ class Admission:
         require(comparison["status"] in ("identical", "ahead")
                 and comparison["merge_base_commit"]["sha"] == plan.source, "tag outside main")
         current = self.read(f"git/ref/tags/{plan.tag}")
-        require(current["ref"] == ref and current["object"]["type"] == "commit"
-                and current["object"]["sha"] == plan.source, "tag changed")
+        require(current["ref"] == ref, "tag changed")
+        target = current["object"]
+        if target["type"] == "tag":
+            annotation = target["sha"]
+            require(re.fullmatch("[0-9a-f]{40}", annotation), "invalid annotation")
+            tag = self.read(f"git/tags/{annotation}")
+            require(tag["sha"] == annotation and tag["tag"] == plan.tag, "tag changed")
+            target = tag["object"]
+        require(target["type"] == "commit" and target["sha"] == plan.source
+                and push["after"] in (plan.source, current["object"]["sha"]), "tag changed")
         return evidence
+
+
+def confirm_not_dispatched(read, plan):
+    """Positive evidence of a stopped attempt. Absence or a failed publish cannot settle it."""
+    plan.checked()
+    base = f"actions/runs/{plan.run}/attempts/{plan.attempt}"
+    run = read(base)
+    require(run["id"] == plan.run and run["run_attempt"] == plan.attempt
+            and run["head_sha"] == plan.source and run["head_branch"] == plan.tag
+            and run["event"] == "push" and run["path"] == ".github/workflows/release.yml"
+            and _repository(run["repository"]) and _repository(run["head_repository"])
+            and run["status"] == "completed" and run["conclusion"] in {"failure", "cancelled"},
+            "unresolved npm run")
+    page = read(base + "/jobs?per_page=100")
+    jobs = page["jobs"]
+    matches = [j for j in jobs if j["name"] == "publish to npm (provenance)"]
+    require(page["total_count"] == len(jobs) and len(matches) == 1, "incomplete npm history")
+    job = matches[0]
+    require(job["run_id"] == plan.run and job["run_attempt"] == plan.attempt
+            and job["head_sha"] == plan.source and job["status"] == "completed",
+            "wrong npm attempt")
+    steps = [s for s in job["steps"] if s["name"] == "Publish"]
+    return ((not steps and job["conclusion"] == "skipped")
+            or (len(steps) == 1 and steps[0]["status"] == "completed"
+                and steps[0]["conclusion"] == "skipped"))

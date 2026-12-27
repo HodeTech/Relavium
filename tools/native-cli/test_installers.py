@@ -38,7 +38,8 @@ class Preview(unittest.TestCase):
             approved(*args, "0" * 64)
         releases = approved(*args, approval)
         directory = case.home / "preview"
-        self.assertEqual(len(preview(directory, releases)), 64)
+        with patch.dict(sys.modules, {"fcntl": None}):
+            self.assertEqual(len(preview(directory, releases)), 64)
         for name, data in scripts(releases).items():
             self.assertEqual((directory / name).read_bytes(), data)
         helper = case.vault / key / releases[publication.LINUX]["helper"]

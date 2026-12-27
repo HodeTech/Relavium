@@ -177,7 +177,7 @@ def _transition(plan, previous, channels, versions):
         # A release stalled before npm may need fresh metadata. Only the
         # protected promotion journal can admit this continuation.
         require(previous["plan"]["action"] == "release" and channels == old
-                and {**previous["plan"], "previous": plan.previous} == plan.checked(),
+                and same_release(plan.checked(), previous),
                 "release reissue would change authorization")
         return
     if plan.action in {"renew", "rotate"}:
@@ -205,6 +205,29 @@ def _transition(plan, previous, channels, versions):
 
 def _archives(channels):
     return {row["archive"] for c in channels.values() for row in c["releases"]}
+
+
+def same_release(plan, previous):
+    """Only the private journal can prove non-dispatch and allow another attempt."""
+    old = previous["plan"]
+    expected = {**old, "previous": plan["previous"]}
+    if previous["purpose"] == PRODUCTION:
+        if plan["attempt"] <= old["attempt"]:
+            return False
+        expected["attempt"] = plan["attempt"]
+    return plan == expected
+
+
+def _same_qualification(proofs, previous):
+    prior = previous["proofs"]
+    if previous["purpose"] == REHEARSAL:
+        return proofs == prior
+    # The verifier rebinds the exact signed files to a fresh attempt. Its evidence
+    # digests change, but the platform, publisher, build and sealed bytes may not.
+    return proofs.keys() == prior.keys() and all(
+        all(proof[k] == prior[target][k] for k in ("receipt", "build", "helper"))
+        and all(proof["signing"][k] == prior[target]["signing"][k] for k in ("archive", "publisher"))
+        for target, proof in proofs.items())
 
 
 def _release_reissue(plan, previous):
@@ -255,7 +278,8 @@ def _prepare(vault, repo, trusted_root, attempt, npm, proofs, purpose):
             require(len({item["build"]["hostProfile"] for item in evidence.values()}) == 1,
                     "mixed host profiles")
             if _release_reissue(attempt, previous):
-                require(evidence == previous["proofs"], "release reissue would change qualification")
+                require(_same_qualification(evidence, previous),
+                        "release reissue would change qualification")
         else:
             require(previous and npm is None and proofs is None and all(
                 previous["plan"][k] == plan[k] for k in ("npm_sha256", "source", "tag")),
@@ -280,7 +304,7 @@ def _prepare(vault, repo, trusted_root, attempt, npm, proofs, purpose):
         return identity
 
 
-def history(vault, trusted_root, identity, *, stage=None, purpose=REHEARSAL):
+def history(vault, trusted_root, identity, *, stage=None, purpose=REHEARSAL, audit=True):
     """The publication gate and restore drill must validate exactly the same history."""
     head = reviewed(vault, identity, purpose=purpose)
     immutable = {}
@@ -290,6 +314,11 @@ def history(vault, trusted_root, identity, *, stage=None, purpose=REHEARSAL):
         if record["npm"] is not None:
             pinned(vault / identity, "npm.tgz", record["npm"])
         for key, expected in record["objects"].items():
+            if key in immutable and not audit:
+                # The newest copy already supplied the authenticated bytes. A full
+                # restore drill also reads redundant copies in older inventories.
+                require(immutable[key] == expected, "inconsistent immutable history")
+                continue
             data = pinned(vault / identity, key, expected)
             if key == TIMESTAMP:
                 continue
@@ -314,13 +343,13 @@ def checkpoint(head):
                       frozenset(head["withdrawn"]))
 
 
-def _restore(vault, output, trusted_root, identity, *, reissue=None, purpose=REHEARSAL):
+def _restore(vault, output, trusted_root, identity, *, reissue=None, purpose=REHEARSAL, audit=True):
     require(not os.path.lexists(output), "restore requires a fresh directory")
     with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
         stage = Path(scratch)
         for group in ("metadata", "targets"):
             (stage / group).mkdir(mode=0o700)
-        head = history(vault, trusted_root, identity, stage=stage, purpose=purpose)
+        head = history(vault, trusted_root, identity, stage=stage, purpose=purpose, audit=audit)
         # Admission receives the current approval directly. Independent
         # recovery must find it in the private copy as well.
         _approval_digest(vault, identity)
@@ -412,6 +441,22 @@ def _check_publisher(head, target, publisher, attempt):
     return name
 
 
+def restore_production(vault, output, identity, approval):
+    """Audit every retained copy under a separate production approval."""
+    root = production_root()
+    require(_approval_digest(vault, identity) == sha(approval), "production approval changed")
+    _restore(vault, output, root, identity, purpose=PRODUCTION)
+
+
+def restore_production_for_reissue(vault, output, identity, approval, sign, *,
+                                    role="timestamp", successor=None):
+    """Allow a private, checkpoint-bound renewal after an outage, never an expired export."""
+    root = production_root()
+    require(_approval_digest(vault, identity) == sha(approval), "production approval changed")
+    return _restore(vault, output, root, identity, purpose=PRODUCTION,
+                    reissue=(sign, role, successor))
+
+
 def verify_production(vault, identity, approval):
     """Independently supplied approval digest, never inferred from candidate bytes."""
     root = production_root()
@@ -419,7 +464,7 @@ def verify_production(vault, identity, approval):
     head = reviewed(vault, identity, purpose=PRODUCTION)
     _check_production(head, vault / identity, root)
     with tempfile.TemporaryDirectory() as work:
-        _restore(vault, Path(work) / "restored", root, identity, purpose=PRODUCTION)
+        _restore(vault, Path(work) / "restored", root, identity, purpose=PRODUCTION, audit=False)
     return head
 
 

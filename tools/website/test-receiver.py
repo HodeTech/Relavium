@@ -1,5 +1,6 @@
 """Exercise the installed receiver's boundaries with synthetic archives and loopback responses."""
 
+import fcntl
 import hashlib
 import importlib.util
 import io
@@ -154,11 +155,11 @@ class Receiver(unittest.TestCase):
             self.assertEqual(self.preview.readlink(), self.target)
             self.assertFalse(self.current.is_symlink())
             lock.assert_called_once()
-            self.assertEqual(lock.call_args.args[1], deploy.fcntl.LOCK_EX)
+            self.assertEqual(lock.call_args.args[1], fcntl.LOCK_EX)
 
         stream = io.BytesIO(self.data)
         with patch.object(deploy, "check_preview", side_effect=preview) as check, \
-             patch("sys.stdin", Mock(buffer=stream)), patch.object(deploy.fcntl, "flock") as lock:
+             patch("sys.stdin", Mock(buffer=stream)), patch.object(fcntl, "flock") as lock:
             self.invoke("publish")
             check.assert_called_once()
         self.assertEqual(self.current.readlink(), self.target)
@@ -260,12 +261,12 @@ class Receiver(unittest.TestCase):
             handle, operation = lock.call_args.args
             self.assertEqual(Path(handle.name), self.root / ".lock")
             self.assertFalse(handle.closed)
-            self.assertEqual(operation, deploy.fcntl.LOCK_EX)
+            self.assertEqual(operation, fcntl.LOCK_EX)
             self.assertEqual(root, self.root)
             self.assertFalse(list(root.glob(".incoming-*")))
             raise OSError("cleanup unavailable")
 
-        with patch.object(deploy.fcntl, "flock", wraps=deploy.fcntl.flock) as lock, \
+        with patch.object(fcntl, "flock", wraps=fcntl.flock) as lock, \
              patch.object(deploy, "prune_incoming", side_effect=fail_cleanup) as cleanup, \
              patch("sys.stderr", io.StringIO()) as stderr, patch.object(deploy, "check_preview"):
             deploy.publish(self.root, self.data)

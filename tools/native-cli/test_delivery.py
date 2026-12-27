@@ -206,6 +206,10 @@ class Delivery(unittest.TestCase):
         self.assertEqual(send.call_count, 2)
         self.assertEqual(send.call_args.args, (delivery.CUSTODIAN, "/v1/sign/" + identifier,
                                                 "disposable"))
+        with patch.object(delivery, "_https", side_effect=[replies[0]] * 100 + [replies[1]]) as send, \
+                patch("time.sleep"):
+            delivery.deliver("sign", self.env)
+            self.assertEqual(send.call_count, 101)
         with patch.object(delivery, "_https", side_effect=TimeoutError) as send:
             with self.assertRaises(TimeoutError):
                 delivery.deliver("sign", self.env)
@@ -223,3 +227,55 @@ class Delivery(unittest.TestCase):
         (directory / head["proofs"][fixtures.LINUX]["helper"]).write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "release object changed"):
             inventory.production_review(self.f.vault, refs["inventory"], refs["approval"])
+
+    def test_recovery_after_expiry_requires_exact_pins_and_fresh_metadata(self):
+        refs = self.execute("sign")
+        f = self.f
+        scratch = f.home / "reissue"
+        args = (f.vault, scratch, refs["inventory"], refs["approval"])
+        inventory.restore_production(f.vault, f.home / "audit", *args[2:])
+        with fixtures.after_outage(3):
+            with self.assertRaises(fixtures.ExpiredMetadataError):
+                inventory.restore_production(*args)
+            with self.assertRaisesRegex(ValueError, "approval"):
+                inventory.restore_production_for_reissue(*args[:3], "0" * 64, f.repo.sign)
+            self.assertFalse(scratch.exists())
+            fresh = inventory.restore_production_for_reissue(*args, f.repo.sign)
+            self.assertNotEqual(fresh.checkpoint.timestamp_sha256, f.repo.checkpoint.timestamp_sha256)
+            self.assertEqual(fixtures.verify_repository(scratch, f.trust),
+                             inventory.reviewed(f.vault, refs["inventory"],
+                                                purpose=inventory.PRODUCTION)["channels"])
+        self.storage.assert_not_called()
+
+    def test_confirmation_is_required_before_a_fresh_attempt_can_stage_identical_files(self):
+        f = self.f
+        refs = self.execute("sign")
+        self.execute("stage")
+        args = (f.vault, f.journal, f.attempt, self.approval)
+        opts = dict(phase="reconcile", account_id="a" * 32, issue=Mock(), registry=f.registry)
+        with self.assertRaises(promotion.Uncertain):
+            promotion.operate(*args, **opts)
+        f.registry.confirm_not_dispatched = Mock(return_value=True)
+        promotion.operate(*args, **opts)
+        f.registry.confirm_not_dispatched.assert_called_once_with(f.attempt)
+        self.assertEqual(f.events()[-1][0], "unpublished")
+        f.repo.renew()
+        stale = replace(f.attempt, previous=refs["inventory"])
+        with self.assertRaisesRegex(ValueError, "authorization"):
+            self.qualify(stale)
+        f.attempt = replace(stale, attempt=2)
+        with self.assertRaisesRegex(ValueError, "signing"):
+            self.qualify(f.attempt)
+        # Simulate a fresh independent verifier on the same retained Linux bytes.
+        target = fixtures.LINUX
+        old = f.proofs[target]
+        result = {**old.signing.final, "attempt": 2}
+        pin = delivery.sha(encode(result))
+        receipt = replace(old.signing, request=pin, result=pin, final=result)
+        f.proofs[target] = replace(old, signing=receipt, checks={**old.checks, **receipt.checks()})
+        approval = self.qualify(f.attempt)
+        opts["phase"] = "stage"
+        before = list(f.origin.calls)
+        promotion.operate(f.vault, f.journal, f.attempt, approval, **opts)
+        self.assertFalse(any(call[0] == "put" for call in f.origin.calls[len(before):]))
+        self.assertEqual(f.events()[-1][0], "staged")
