@@ -24,6 +24,9 @@ specs and links to them rather than restating them (see
 | [windows-interrupt-evidence.md](windows-interrupt-evidence.md) | Collect the manual Windows evidence that the interrupt keymap (`Ctrl+C`, `Esc`, the checkpoint card) behaves as designed on a Windows console. |
 | [maintain-review-evidence.md](maintain-review-evidence.md) | Keep review records traceable and audit local storage without losing evidence. |
 | [release-a-surface.md](release-a-surface.md) | Verify the CLI package and check the publication gates. Desktop and VS Code releases are planned. |
+| [rehearse-native-cli.md](rehearse-native-cli.md) | Exercise installations, updates and recovery in isolation. |
+| [native-delivery.md](native-delivery.md) | Configure signing custody, approvals and publication order. |
+| [native-trust-status.md](native-trust-status.md) | Verify public trust and renewal deadlines. |
 
 ## Conventions
 

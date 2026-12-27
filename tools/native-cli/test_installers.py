@@ -6,11 +6,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import test_promotion as publication
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "website"))
-from native_installers import approved, handoff, preview, scripts, sha, TARGET, windows_commands
+from native_installers import (HERE, TARGET, approved, handoff, preview, production_preview,
+                               scripts, sha, windows_commands)
 
 
 def release(target, content):
@@ -20,13 +22,17 @@ def release(target, content):
 
 
 class Preview(unittest.TestCase):
-    def test_require_pinned_approval_and_checked_installer(self):
+    def approved_fixture(self):
         case = publication.PromotionTest()
         case.setUp()
         self.addCleanup(case.doCleanups)
         key = case.approve()
         case.promote()
         approval = sha((case.vault / key / "approval.json").read_bytes())
+        return case, key, approval
+
+    def test_require_pinned_approval_and_checked_installer(self):
+        case, key, approval = self.approved_fixture()
         args = case.vault, case.repo.root_path, key
         with self.assertRaises(ValueError):
             approved(*args, "0" * 64)
@@ -39,6 +45,70 @@ class Preview(unittest.TestCase):
         helper.write_bytes(b"changed")
         with self.assertRaises(ValueError):
             approved(*args, approval)
+
+    def test_production_does_not_accept_a_rehearsal_or_root_override(self):
+        case, key, approval = self.approved_fixture()
+        directory = case.home / "preview"
+        with self.assertRaises(ValueError):
+            production_preview(directory, case.vault, key, approval)
+        result = subprocess.run([
+            sys.executable, "-B", HERE / "native_installers.py", "--production-preview",
+            "--root", case.repo.root_path, "--vault", case.vault, "--inventory", key,
+            "--approval", approval, "--out", directory], capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"--root", result.stderr)
+        self.assertFalse(directory.exists())
+
+    def test_reviewed_production_preview_pins_all_entry_points(self):
+        case, key, approval = self.approved_fixture()
+        directory = case.home / "preview"
+        head = publication.reviewed(case.vault, key)
+        # Only the renderer is exercised with this synthetic production authority.
+        # Never install a test root in the production trust path.
+        with patch("inventory.production_review", return_value=head) as review:
+            def render():
+                return production_preview(directory, case.vault, key, approval)
+
+            with self.assertRaises(ValueError):
+                render()
+            head["purpose"] = "native-production-release"
+            proof = head["proofs"][publication.LINUX]
+            for obj, change in [
+                (head, {"proofs": {}}),
+                (head["plan"], {"targets": [publication.LINUX, publication.WINDOWS]}),
+                (head["plan"], {"action": "withdraw"}),
+                (proof, {"signing": None}),
+                (proof["build"], {"testRootSha256": head["root"]}),
+                (proof["build"], {"hostProfile": "local-fixtures"}),
+                (proof["build"], {"rootSha256": "0" * 64}),
+                (proof["checks"], {"helper": "0" * 64}),
+                (head["channels"][publication.LINUX], {"stable": "0.2.2"}),
+            ]:
+                with self.subTest(fields=list(change)), patch.dict(obj, change):
+                    with self.assertRaises(ValueError):
+                        render()
+                    self.assertFalse(directory.exists())
+            review.reset_mock()
+            self.assertEqual(len(render()), 64)
+            review.assert_called_once_with(case.vault, key, approval)
+        page = (directory / "index.html").read_bytes()
+        controls = (directory / "script.js").read_bytes()
+        bash = (directory / "install-v1.sh").read_bytes()
+        ps = (directory / "install-v1.ps1").read_bytes()
+        cmd = (directory / "install-v1.cmd").read_bytes()
+        self.assertIn(proof["helper"].encode(), page)
+        self.assertIn(proof["checks"]["helper"].encode(), bash)
+        self.assertIn(sha(bash).encode(), page)
+        self.assertIn(b"https://relavium.ai/install-v1.sh", page)
+        for entry in (controls, cmd):
+            self.assertIn(sha(ps).encode(), entry)
+            self.assertIn(b"https://relavium.ai/install-v1.ps1", entry)
+        self.assertIn(b'<bdi dir="ltr">https://downloads.relavium.ai</bdi>', page)
+        for entry in (controls, bash, ps):
+            self.assertIn(b"https://downloads.relavium.ai/", entry)
+        self.assertNotIn(b"rehearsal.invalid", page + controls + bash + ps + cmd)
+        for name in ("install.sh", "install.ps1", "install.cmd"):
+            self.assertEqual((directory / name).read_bytes(), (HERE.parents[1] / "site" / name).read_bytes())
 
     def test_require_exact_names_and_windows_handoff(self):
         target = publication.WINDOWS

@@ -21,22 +21,44 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def site_origin(production):
+    return "https://relavium.ai" if production else "https://site.rehearsal.invalid"
+
+
+def pin_downloads(template, production):
+    if template.count("@DOWNLOADS@") != 1:
+        raise ValueError("Expected a single installer download origin")
+    origin = "https://downloads.relavium.ai" if production else "https://downloads.rehearsal.invalid"
+    return template.replace("@DOWNLOADS@", origin)
+
+
 def approved(vault, root, identity, approval):
-    # Import the pinned rehearsal dependencies only in the private build job.
+    """Only a rehearsal may use a caller-supplied root."""
     sys.path.insert(0, str(HERE.parent / "native-cli"))
-    from inventory import read, restore, reviewed
+    from inventory import REHEARSAL, read, restore, reviewed
     if not HASH.fullmatch(identity) or sha(read(vault / identity / "approval.json")) != approval:
         raise ValueError("Expected independent inventory and approval digests")
     with tempfile.TemporaryDirectory() as temp:
         restore(vault, Path(temp) / "restored", read(root), identity)
     head = reviewed(vault, identity)
+    if head["purpose"] != REHEARSAL:
+        raise ValueError("Expected a rehearsal inventory")
+    return _releases(head, previous=lambda key: reviewed(vault, key))
+
+
+def _releases(head, *, previous=None):
     releases = {}
     for target, channel in head["channels"].items():
         stable = channel["stable"]
-        row = next(r for r in channel["releases"] if r["version"] == stable)
+        rows = [r for r in channel["releases"] if r["version"] == stable]
+        if len(rows) != 1:
+            raise ValueError("Expected one stable release per target")
+        row = rows[0]
         record = head
         while record["plan"]["action"] != "release" or record["plan"]["tag"] != "v" + stable:
-            record = reviewed(vault, record["plan"]["previous"])
+            if previous is None or record["plan"]["previous"] is None:
+                raise ValueError("Missing stable release in the approved inventory")
+            record = previous(record["plan"]["previous"])
         proof = record["proofs"][target]
         helper = proof["helper"]
         obj = record["objects"][helper]
@@ -49,7 +71,7 @@ def approved(vault, root, identity, approval):
     return releases
 
 
-def windows_commands(script):
+def windows_commands(script, *, production=False):
     """The clipboard and CMD file run the same pinned PowerShell bytes."""
     if not script or not script.isascii():
         raise ValueError("Missing or invalid PowerShell installer")
@@ -58,7 +80,7 @@ def windows_commands(script):
         "$h=[Net.Http.HttpClientHandler]::new(); $h.AllowAutoRedirect=$false; "
         "$c=[Net.Http.HttpClient]::new($h); try { $c.Timeout='00:00:30'; "
         f"$c.MaxResponseContentBufferSize={len(script)}; "
-        "$r=$c.GetAsync('https://site.rehearsal.invalid/install-v1.ps1').GetAwaiter().GetResult(); "
+        f"$r=$c.GetAsync('{site_origin(production)}/install-v1.ps1').GetAwaiter().GetResult(); "
         "if ([int]$r.StatusCode -ne 200) { throw 'Unexpected response' }; "
         "$b=$r.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult() "
         "} finally { $c.Dispose() }; "
@@ -71,8 +93,8 @@ def windows_commands(script):
     return ps, cmd
 
 
-def handoff(script):
-    _, cmd = windows_commands(script)
+def handoff(script, *, production=False):
+    _, cmd = windows_commands(script, production=production)
     return ('@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
             f'{cmd}\r\n'
             'if errorlevel 1 exit /b 1\r\nexit /b 0\r\n').encode("ascii")
@@ -97,6 +119,10 @@ def validate_release(target, spec):
 
 
 def scripts(releases):
+    return _scripts(releases, production=False)
+
+
+def _scripts(releases, *, production):
     if not releases:
         raise ValueError("No approved targets")
     shell = []
@@ -109,20 +135,43 @@ def scripts(releases):
             shell.append(f"    {target}) hash={digest}; size={size} ;;")
 
     def fill(ext, lines):
-        template = (HERE / f"native-install.{ext}").read_text(encoding="ascii")
+        template = pin_downloads((HERE / f"native-install.{ext}").read_text(encoding="ascii"), production)
         if template.count("@PINS@") != 1:
             raise ValueError("Missing installer pins")
         return template.replace("@PINS@", "\n".join(lines)).encode("ascii")
 
     ps = fill("ps1", windows)
-    return {"install-v1.sh": fill("sh", shell), "install-v1.ps1": ps, "install-v1.cmd": handoff(ps)}
+    return {"install-v1.sh": fill("sh", shell), "install-v1.ps1": ps,
+            "install-v1.cmd": handoff(ps, production=production)}
 
 
 def preview(out, releases):
+    return _preview(out, releases, production=False)
+
+
+def production_preview(out, vault, identity, approval):
+    """Use a restored, approved production head. Never accept a root or target override."""
+    sys.path.insert(0, str(HERE.parent / "native-cli"))
+    from inventory import PRODUCTION, production_review
+    head = production_review(vault, identity, approval)
+    targets = sorted(head["channels"])
+    if (head["purpose"] != PRODUCTION or not targets
+            or head["plan"]["targets"] != targets or sorted(head["proofs"]) != targets):
+        raise ValueError("Expected an approved production release for every selected platform")
+    for target, proof in head["proofs"].items():
+        build = proof["build"]
+        if (build["hostProfile"] != "distribution" or "testRootSha256" in build
+                or build.get("rootSha256") != head["root"] or not proof.get("signing")
+                or build["target"] != target or build["version"] != head["channels"][target]["stable"]):
+            raise ValueError("Installer lacks production qualification")
+    return _preview(out, _releases(head), production=True)
+
+
+def _preview(out, releases, *, production):
     from native_preview import render
     if os.path.lexists(out) or out.resolve().is_relative_to(ROOT):
         raise ValueError("Use a new private directory outside the checkout")
-    files = scripts(releases)
+    files = _scripts(releases, production=production)
     spec = importlib.util.spec_from_file_location("deploy", ROOT / "infra/hetzner/website-deploy.py")
     deploy = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(deploy)
@@ -138,8 +187,9 @@ def preview(out, releases):
         for name, data in files.items():
             with (work / name).open("xb") as stream:
                 stream.write(data)
-        render(work, releases)
+        render(work, releases, production=production)
         names = [p.relative_to(work).as_posix() for p in work.rglob("*") if p.is_file()]
+        # Both modes stay private. The live receiver rejects the extra installer files.
         archive = deploy.release_bytes(work, names, rehearsal=True)
         deploy.inspect_archive(archive, rehearsal=True)
         work.rename(out)
@@ -147,10 +197,17 @@ def preview(out, releases):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("vault", "root", "out"):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--root", type=Path, help="Trust root for an isolated rehearsal")
+    mode.add_argument("--production-preview", action="store_true",
+                      help="Use the approved production root and origins in a private preview only")
+    for name in ("vault", "out"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--inventory", required=True)
     parser.add_argument("--approval", required=True)
     args = parser.parse_args()
-    print(preview(args.out, approved(args.vault, args.root, args.inventory, args.approval)))
+    if args.production_preview:
+        print(production_preview(args.out, args.vault, args.inventory, args.approval))
+    else:
+        print(preview(args.out, approved(args.vault, args.root, args.inventory, args.approval)))

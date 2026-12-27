@@ -1,20 +1,29 @@
-"""Exercise real boto3 request serialization against a disposable TLS origin."""
+"""Check boto3 serialization on loopback and intercept production requests before I/O."""
+import io
 import ipaddress
+import os
 import ssl
 import tempfile
 import threading
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from time import time
+from unittest.mock import patch
 
+from botocore.awsrequest import AWSResponse
+from botocore.httpsession import URLLib3Session
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from build import digest
-from r2 import TIMESTAMP, Conflict, RehearsalR2, Uncertain
+from r2 import (TIMESTAMP, Conflict, ProductionR2, RehearsalR2, SessionScope, TemporarySession,
+                Uncertain)
 
 
 def tls_fixture(path):
@@ -165,3 +174,179 @@ class R2Test(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.origin.put(TIMESTAMP, b"bad", tag)
         self.assertFalse(self.s3.writes)
+
+
+def pin(data):
+    return dict(bytes=len(data), sha256=digest(data))
+
+
+class Body(io.BytesIO):
+    def stream(self):
+        yield self.read()
+
+
+class PublisherTransport(unittest.TestCase):
+    account = "a"*32
+    endpoint = f"https://{account}.r2.cloudflarestorage.com"
+    archive = "targets/" + digest(b"archive") + ".relavium-0.3.0-x86_64-unknown-linux-gnu.tar.gz"
+
+    def setUp(self):
+        self.enterContext(patch("socket.getaddrinfo", side_effect=AssertionError("unexpected DNS")))
+        self.send = self.enterContext(patch.object(URLLib3Session, "send", autospec=True))
+        self.scopes = []
+        self.objects = {TIMESTAMP: pin(b"new"), self.archive: pin(b"archive")}
+        self.origin = ProductionR2(self.account, self.objects, self.issue)
+
+    def issue(self, scope):
+        self.scopes.append(scope)
+        return TemporarySession(scope, "fixture", "test-only", f"session-{len(self.scopes)}",
+                                int(time()) + 300)
+
+    def respond(self, data=b"", status=200, **extra):
+        headers = {"content-length": str(len(data)), "etag": '"observed"', **extra}
+        self.send.return_value = AWSResponse(self.endpoint, status, headers, Body(data))
+
+    def test_reviewed_uploads_and_reads_only_with_object_bound_fresh_sessions(self):
+        with patch.dict(os.environ, {"AWS_PROFILE": "missing", "AWS_ENDPOINT_URL": "http://bad",
+                                     "AWS_ACCESS_KEY_ID": "wrong", "AWS_SECRET_ACCESS_KEY": "wrong",
+                                     "AWS_CA_BUNDLE": "/unused", "HTTPS_PROXY": "http://bad"}):
+            origin = ProductionR2(self.account, self.objects, self.issue)
+            self.respond()
+            origin.put(self.archive, b"archive", None)
+            self.respond(b"archive")
+            self.assertEqual(origin.read(self.archive).data, b"archive")
+            self.respond()
+            origin.put(TIMESTAMP, b"new", None)
+        self.assertEqual(self.scopes, [
+            SessionScope(self.account, "relavium-downloads", self.archive, "PutObject"),
+            SessionScope(self.account, "relavium-downloads", self.archive, "GetObject"),
+            SessionScope(self.account, "relavium-updates", TIMESTAMP, "PutObject")])
+        self.assertEqual(self.send.call_count, 3)
+        for i, call in enumerate(self.send.call_args_list):
+            scope = self.scopes[i]
+            transport, request = call.args
+            self.assertTrue(transport._verify)
+            self.assertIsNone(transport._proxy_config.proxy_url_for(request.url))
+            self.assertEqual(request.url, f"{self.endpoint}/{scope.bucket}/{scope.key}")
+            self.assertEqual(request.headers["X-Amz-Security-Token"], f"session-{i + 1}".encode())
+            self.assertIn(b"Credential=fixture/", request.headers["Authorization"])
+            if request.method == "PUT":
+                self.assertEqual(request.headers["If-None-Match"], b"*")
+                self.assertEqual(request.headers["X-Amz-Content-SHA256"],
+                                 self.objects[scope.key]["sha256"].encode())
+
+    def test_previous_timestamp_is_read_only_and_etag_consumed_once(self):
+        origin = ProductionR2(self.account, self.objects, self.issue, before=pin(b"previous"))
+        with self.assertRaises(ValueError):
+            origin.put(TIMESTAMP, b"new", '"observed"')
+        self.respond(b"previous")
+        old = origin.read(TIMESTAMP)
+        for previous, body in ((None, b"new"), ('"other"', b"new"), (old.etag, old.data)):
+            with self.assertRaises(ValueError):
+                origin.put(TIMESTAMP, body, previous)
+        self.respond(b"<Error><Code>PreconditionFailed</Code></Error>", 412)
+        with self.assertRaises(Conflict):
+            origin.put(TIMESTAMP, b"new", old.etag)
+        self.assertEqual(self.send.call_args.args[1].headers["If-Match"], old.etag.encode())
+        with self.assertRaises(ValueError):
+            origin.put(TIMESTAMP, b"new", old.etag)
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_invalid_pins_and_unreviewed_bytes_stop_before_issue(self):
+        for account, objects in (("account.invalid", self.objects), (self.account, {}),
+                                 (self.account, {TIMESTAMP: {"bytes": True, "sha256": "a"*64}}),
+                                 (self.account, {**self.objects, self.archive: pin(b"other")}),
+                                 (self.account, {**self.objects, "metadata/debug": pin(b"x")})):
+            with self.assertRaises(ValueError):
+                ProductionR2(account, objects, self.issue)
+        # Mutating the caller's mapping cannot expand the reviewed grant.
+        self.objects[TIMESTAMP].update(pin(b"substitute"))
+        self.objects["metadata/2.root.json"] = pin(b"root")
+        with self.assertRaises(ValueError):
+            self.origin.put(TIMESTAMP, b"substitute", None)
+        with self.assertRaises(ValueError):
+            self.origin.read("metadata/2.root.json")
+        with self.assertRaises(ValueError):
+            self.origin.public("metadata/2.root.json", cold=True)
+        with self.assertRaises(ValueError):
+            self.origin.put(self.archive, b"archive", '"etag"')
+        self.assertFalse(self.scopes)
+        self.send.assert_not_called()
+
+    def test_refuses_missing_expired_and_broader_sessions_and_redacts_errors(self):
+        def unavailable(_):
+            raise RuntimeError("CANARY")
+
+        now = int(time())
+        for issuer in (unavailable, lambda _: None,
+                       lambda s: replace(self.issue(s), session_token=""),
+                       lambda s: replace(self.issue(s), expires_at=now),
+                       lambda s: replace(self.issue(s), expires_at=now + 3600),
+                       lambda s: replace(self.issue(s), scope=replace(s, key="metadata/*")),
+                       lambda s: replace(self.issue(s), scope=replace(s, action="PutObject"))):
+            origin = ProductionR2(self.account, self.objects, issuer)
+            with self.assertRaises(Uncertain) as failure:
+                origin.read(TIMESTAMP)
+            self.assertNotIn("CANARY", str(failure.exception))
+        with patch.dict(os.environ, {"SSLKEYLOGFILE": "CANARY"}):
+            with self.assertRaises(Uncertain):
+                self.origin.put(TIMESTAMP, b"new", None)
+        with self.assertNoLogs("botocore.auth", level="DEBUG"):
+            with self.assertRaises(Uncertain):
+                self.origin.read(TIMESTAMP)
+        self.send.assert_not_called()
+
+    def test_no_discovery_redirect_or_retry_and_no_raw_sdk_errors(self):
+        self.respond(b"<Error><Code>PermanentRedirect</Code></Error>", 301,
+                     **{"x-amz-bucket-region": "us-east-1", "location": "https://bad"})
+        with self.assertRaises(Uncertain):
+            self.origin.read(TIMESTAMP)
+        self.send.assert_called_once()
+        self.respond(b"<Error><Code>NoSuchKey</Code></Error>", 404)
+        self.assertIsNone(self.origin.read(TIMESTAMP))
+        self.respond(b"old")
+        with self.assertRaisesRegex(ValueError, "differ"):
+            self.origin.read(TIMESTAMP)
+        self.send.side_effect = RuntimeError("CANARY")
+        with self.assertRaises(Uncertain) as failure:
+            self.origin.put(TIMESTAMP, b"new", None)
+        self.assertNotIn("CANARY", str(failure.exception))
+        self.assertEqual(self.send.call_count, 4)
+
+    def test_anonymous_fixed_public_hosts_validate_bytes_and_cache(self):
+        with patch("r2.http.client.HTTPSConnection") as connection:
+            conn = connection.return_value
+            response = conn.getresponse.return_value.__enter__.return_value
+
+            def serve(data, policy, edge):
+                headers = Message()
+                headers["Content-Length"] = str(len(data))
+                headers["Cache-Control"] = policy
+                headers["CF-Cache-Status"] = edge
+                response.headers = headers
+                response.getheader.side_effect = headers.get
+                response.status = 200
+                response.read.return_value = data
+
+            meta = "no-store, no-transform"
+            immutable = "public, max-age=31536000, immutable, no-transform"
+            for key, data, host, policy, edge in (
+                    (TIMESTAMP, b"new", "updates.relavium.ai", meta, "DYNAMIC"),
+                    (self.archive, b"archive", "downloads.relavium.ai", immutable, "HIT")):
+                serve(data, policy, edge)
+                self.assertEqual(self.origin.public(key, cold=True), data)
+                self.assertEqual(connection.call_args.args, (host, 443))
+                self.assertTrue(connection.call_args.kwargs["context"].check_hostname)
+                conn.request.assert_called_with("GET", "/" + key, headers={"Cache-Control": "no-cache"})
+            for key, data, policy, edge in ((TIMESTAMP, b"new", meta, "HIT"),
+                                            (TIMESTAMP, b"old", meta, "DYNAMIC"),
+                                            (self.archive, b"archive", immutable, "STALE"),
+                                            (self.archive, b"archive", meta, "BYPASS")):
+                serve(data, policy, edge)
+                with self.assertRaises(ValueError):
+                    self.origin.public(key, cold=False)
+            serve(b"archive", immutable, "HIT")
+            response.headers["Age"] = "31536001"
+            with self.assertRaises(ValueError):
+                self.origin.public(self.archive, cold=False)
+        self.assertFalse(self.scopes)

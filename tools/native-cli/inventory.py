@@ -1,4 +1,4 @@
-"""Build an immutable, independently recoverable rehearsal inventory (ADR-0276).
+"""Build an immutable, independently recoverable native inventory (ADR-0276).
 
 The caller supplies a private vault outside the signing workspace. Only approved
 public object names can enter the upload set. Never execute package contents.
@@ -14,8 +14,12 @@ from pathlib import Path
 from build import PINS, digest, require
 from bundle import MAX_ARCHIVE, encode
 from r2 import METADATA_LIMIT, TIMESTAMP, limit, split_key
-from repository import Checkpoint, Repository, Sign, verified_files, verify_repository
+from repository import Checkpoint, Repository, Sign, _object, verified_files, verify_repository
 from signing import SigningReceipt, required_checks
+from trust_status import PIN, production_root
+
+REHEARSAL = "isolated-native-rehearsal"
+PRODUCTION = "native-production-release"
 
 
 @dataclass(frozen=True)
@@ -87,11 +91,11 @@ def pinned(directory, key, expected):
     return data
 
 
-def reviewed(vault, identity):
+def reviewed(vault, identity, *, purpose=REHEARSAL):
     raw = read(vault / sha(identity) / "inventory.json")
     require(digest(raw) == identity, "changed inventory")
     record = json.loads(raw)
-    require(record["purpose"] == "isolated-native-rehearsal", "unsupported release authority")
+    require(purpose in (REHEARSAL, PRODUCTION) and record["purpose"] == purpose, "unsupported release authority")
     return record
 
 
@@ -111,6 +115,38 @@ def _qualification(target, proof, release, plan, stage, root_sha256):
     raw = read(proof.receipt)
     receipt = json.loads(raw)
     build = receipt["build"]
+    fields = _build_fields(build, target, plan, root_sha256)
+    require(all(receipt[k] == release[k] for k in
+                ("archive", "sha256", "bytes", "manifest", "expanded", "data")),
+            "receipt does not match the signed release")
+    helper = read(proof.helper, MAX_ARCHIVE)
+    windows = target.endswith("windows-msvc")
+    name = "relavium-installer-1-" + target + (".exe" if windows else "")
+    _checks(target, proof.checks)
+    require(proof.checks["archive"] == release["sha256"]
+            and proof.checks["helper"] == digest(helper), "incomplete platform qualification")
+    signing = None
+    if build["hostProfile"] == "distribution":
+        require(isinstance(proof.signing, SigningReceipt), "missing signing receipt")
+        signing = proof.signing.checked(proof.checks, digest(raw), source=plan.source,
+                                        npm_sha256=plan.npm_sha256, run=plan.run,
+                                        attempt=plan.attempt, target=target, version=plan.tag[1:])
+    else:
+        require(proof.signing is None, "fixture cannot claim signing evidence")
+    key = f"targets/{digest(helper)}.{name}"
+    split_key(key)
+    write(stage / key, helper)
+    return {"receipt": digest(raw), "build": fields, "helper": key, "checks": proof.checks,
+            "signing": signing}
+
+
+def _checks(target, evidence):
+    checks = {"archive", "helper", "provenance", "cleanInstall", "upgrade", "nativeModules"}
+    require(evidence.keys() == checks | required_checks(target)
+            and all(sha(v) for v in evidence.values()), "incomplete platform qualification")
+
+
+def _build_fields(build, target, plan, root_sha256):
     expected = {"scope": "release-complete", "source": plan.source, "target": target,
                 "version": plan.tag[1:], "npmSha256": plan.npm_sha256,
                 "node": PINS["version"], "abi": PINS["abi"], "pnpm": "9.12.3",
@@ -124,31 +160,8 @@ def _qualification(target, proof, release, plan, stage, root_sha256):
             "bootstrap trust root mismatch")
     for field in ("lockSha256", "sbomSha256", "hostLockSha256", "rustSbomSha256"):
         sha(build[field])
-    require(all(receipt[k] == release[k] for k in
-                ("archive", "sha256", "bytes", "manifest", "expanded", "data")),
-            "receipt does not match the signed release")
-    helper = read(proof.helper, MAX_ARCHIVE)
-    windows = target.endswith("windows-msvc")
-    name = "relavium-installer-1-" + target + (".exe" if windows else "")
-    checks = {"archive", "helper", "provenance", "cleanInstall", "upgrade", "nativeModules"}
-    checks |= required_checks(target)
-    require(proof.checks.keys() == checks and all(sha(v) for v in proof.checks.values())
-            and proof.checks["archive"] == release["sha256"]
-            and proof.checks["helper"] == digest(helper), "incomplete platform qualification")
-    signing = None
-    if build["hostProfile"] == "distribution":
-        require(isinstance(proof.signing, SigningReceipt), "missing signing receipt")
-        signing = proof.signing.checked(proof.checks, digest(raw), source=plan.source,
-                                        npm_sha256=plan.npm_sha256, run=plan.run,
-                                        attempt=plan.attempt, target=target, version=plan.tag[1:])
-    else:
-        require(proof.signing is None, "fixture cannot claim signing evidence")
-    key = f"targets/{digest(helper)}.{name}"
-    split_key(key)
-    write(stage / key, helper)
-    return {"receipt": digest(raw), "build": {k: build[k] for k in
-            (*expected, "hostProfile", anchor, "lockSha256", "sbomSha256", "hostLockSha256",
-             "rustSbomSha256")}, "helper": key, "checks": proof.checks, "signing": signing}
+    return {k: build[k] for k in (*expected, "hostProfile", anchor, "lockSha256",
+                                  "sbomSha256", "hostLockSha256", "rustSbomSha256")}
 
 
 def _transition(plan, previous, channels, versions):
@@ -201,8 +214,17 @@ def _release_reissue(plan, previous):
 def prepare(vault: Path, repo: Path, trusted_root: bytes, attempt: Attempt, *,
             npm: Path | None = None, proofs: dict[str, Qualification] | None = None) -> str:
     """Freeze the review inputs. No network, storage credentials or signing keys."""
+    return _prepare(vault, repo, trusted_root, attempt, npm, proofs, REHEARSAL)
+
+
+def prepare_production(vault, repo, attempt, *, npm=None, proofs=None):
+    """Only the source-reviewed trust anchor and publisher set can enter a release."""
+    return _prepare(vault, repo, production_root(), attempt, npm, proofs, PRODUCTION)
+
+
+def _prepare(vault, repo, trusted_root, attempt, npm, proofs, purpose):
     plan = attempt.checked()
-    previous = reviewed(vault, attempt.previous) if attempt.previous else None
+    previous = reviewed(vault, attempt.previous, purpose=purpose) if attempt.previous else None
     previous_approval = _approval_digest(vault, attempt.previous) if previous else None
     require(not previous or previous["root"] == digest(trusted_root), "wrong bootstrap root")
     keys, versions = verified_files(repo, trusted_root)
@@ -240,25 +262,27 @@ def prepare(vault: Path, repo: Path, trusted_root: bytes, attempt: Attempt, *,
                 "maintenance cannot change a release")
         objects = {f"{group}/{p.name}": pin(read(p, limit(group + "/")))
                    for group in ("metadata", "targets") for p in (stage / group).iterdir()}
-        record = encode({"purpose": "isolated-native-rehearsal", "plan": plan,
+        record = encode({"purpose": purpose, "plan": plan,
                          "previousApprovalSha256": previous_approval,
                          "versions": versions, "channels": channels, "proofs": evidence,
                          "withdrawn": sorted(withdrawn),
                          "npm": pin(package) if attempt.action == "release" else None,
                          "objects": objects, "root": digest(trusted_root)})
+        if purpose == PRODUCTION:
+            _check_production(json.loads(record), stage, trusted_root)
         require(len(record) <= METADATA_LIMIT, "inventory too large")
         write(stage / "inventory.json", record)
         identity = digest(record)
         if (vault / identity).exists():
-            reviewed(vault, identity)
+            reviewed(vault, identity, purpose=purpose)
         else:
             stage.rename(vault / identity)
         return identity
 
 
-def history(vault, trusted_root, identity, *, stage=None):
+def history(vault, trusted_root, identity, *, stage=None, purpose=REHEARSAL):
     """The publication gate and restore drill must validate exactly the same history."""
-    head = reviewed(vault, identity)
+    head = reviewed(vault, identity, purpose=purpose)
     immutable = {}
     record = head
     while True:
@@ -281,7 +305,7 @@ def history(vault, trusted_root, identity, *, stage=None):
             return head
         require(_approval_digest(vault, identity) == record["previousApprovalSha256"],
                 "predecessor approval changed")
-        record = reviewed(vault, identity)
+        record = reviewed(vault, identity, purpose=purpose)
 
 
 def checkpoint(head):
@@ -290,13 +314,13 @@ def checkpoint(head):
                       frozenset(head["withdrawn"]))
 
 
-def _restore(vault, output, trusted_root, identity, *, reissue=None):
+def _restore(vault, output, trusted_root, identity, *, reissue=None, purpose=REHEARSAL):
     require(not os.path.lexists(output), "restore requires a fresh directory")
     with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
         stage = Path(scratch)
         for group in ("metadata", "targets"):
             (stage / group).mkdir(mode=0o700)
-        head = history(vault, trusted_root, identity, stage=stage)
+        head = history(vault, trusted_root, identity, stage=stage, purpose=purpose)
         # Admission receives the current approval directly. Independent
         # recovery must find it in the private copy as well.
         _approval_digest(vault, identity)
@@ -328,3 +352,79 @@ def restore_for_reissue(vault: Path, output: Path, trusted_root: bytes,
     """
     return _restore(vault, output, trusted_root, approved_inventory_sha256,
                     reissue=(sign, role, successor))
+
+
+def _publishers():
+    """One source-reviewed publisher per required target. No runtime override."""
+    try:
+        raw = read(PIN.with_name("publishers.json"), 65536)
+    except FileNotFoundError:
+        raise ValueError("Missing reviewed production publishers") from None
+    publishers = _object(raw)
+    require(publishers and all(PINS["targets"].get(t) for t in publishers),
+            "invalid production target set")
+    return publishers
+
+
+def _check_production(head, directory, root):
+    plan = head["plan"]
+    action = plan["action"]
+    attempt = Attempt(**{**plan, "targets": tuple(plan["targets"])})
+    require(attempt.checked() == plan and head["root"] == digest(root), "invalid production plan")
+    keys, versions = verified_files(directory, root)
+    expected = set(keys)
+    require(versions == head["versions"] and sorted(head["channels"]) == plan["targets"]
+            and verify_repository(directory, root) == head["channels"], "invalid production channels")
+    if action == "release":
+        publishers = _publishers()
+        require(sorted(publishers) == plan["targets"] == sorted(head["proofs"])
+                and head["npm"]["sha256"] == plan["npm_sha256"], "incomplete production release")
+        for target, publisher in publishers.items():
+            expected.add(_check_publisher(head, target, publisher, attempt))
+    else:
+        require(not head["proofs"] and head["npm"] is None, "unexpected maintenance inputs")
+    require(set(head["objects"]) == expected, "unexpected production object set")
+
+
+def _check_publisher(head, target, publisher, attempt):
+    plan = head["plan"]
+    proof = head["proofs"][target]
+    build = proof["build"]
+    require(build["hostProfile"] == "distribution" and build["rootSha256"] == head["root"]
+            and proof["signing"], "production requires platform signatures")
+    _build_fields(build, target, attempt, head["root"])
+    _checks(target, proof["checks"])
+    sha(proof["receipt"])
+    receipt = SigningReceipt(**proof["signing"])
+    receipt.checked(proof["checks"], proof["receipt"], source=plan["source"],
+                    npm_sha256=plan["npm_sha256"], run=plan["run"], attempt=plan["attempt"],
+                    target=target, version=plan["tag"][1:])
+    actual = receipt.publisher
+    if "-unknown-linux-" in target:
+        actual = {"key": actual["key"]}
+    require(actual == publisher, "unapproved platform publisher")
+    helper = proof["checks"]["helper"]
+    suffix = ".exe" if target.endswith("-windows-msvc") else ""
+    name = f"targets/{helper}.relavium-installer-1-{target}{suffix}"
+    require(proof["helper"] == name and head["objects"][name]["sha256"] == helper
+            and any(r["sha256"] == receipt.archive and r["version"] == plan["tag"][1:]
+                    for r in head["channels"][target]["releases"]), "wrong signed release bytes")
+    return name
+
+
+def verify_production(vault, identity, approval):
+    """Independently supplied approval digest, never inferred from candidate bytes."""
+    root = production_root()
+    require(_approval_digest(vault, identity) == sha(approval), "production approval changed")
+    head = reviewed(vault, identity, purpose=PRODUCTION)
+    _check_production(head, vault / identity, root)
+    with tempfile.TemporaryDirectory() as work:
+        _restore(vault, Path(work) / "restored", root, identity, purpose=PRODUCTION)
+    return head
+
+
+def production_review(vault: Path, identity: str, approval: str) -> dict:
+    """Only a fresh reviewed release head may render a first-install preview."""
+    head = verify_production(vault, identity, approval)
+    require(head["plan"]["action"] == "release", "expected a production release")
+    return head

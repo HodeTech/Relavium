@@ -1,4 +1,4 @@
-"""Serialize rehearsal promotions. There is no production or npm publish entry point.
+"""Serialize promotions. Only the rehearsal simulator can write to its npm registry.
 
 The journal is private, shared by releases, withdrawals, rotations and renewals.
 An unresolved write is a barrier even after process death. A new attempt must
@@ -13,7 +13,9 @@ from typing import Protocol
 from build import digest, require
 from bundle import encode
 from inventory import Attempt, checkpoint, history, pin, pinned, read, reviewed, sha, write
-from r2 import TIMESTAMP, Conflict, Origin, Uncertain
+from inventory import PRODUCTION, REHEARSAL, verify_production
+from r2 import TIMESTAMP, Conflict, Origin, ProductionR2, Uncertain
+from trust_status import production_root
 from repository import verify_freshness, verify_repository
 
 
@@ -60,11 +62,11 @@ def _admitted(db, identity):
         "ORDER BY id LIMIT 1", (identity,)).fetchone()
 
 
-def _review(db, vault, trusted_root, attempt, approval):
+def _review(db, vault, trusted_root, attempt, approval, purpose):
     identity = sha(approval.inventory_sha256)
     sha(approval.native_evidence_sha256)
     sha(approval.npm_evidence_sha256)
-    record = history(vault, trusted_root, identity)
+    record = history(vault, trusted_root, identity, purpose=purpose)
     require(record["plan"] == attempt.checked() and digest(trusted_root) == record["root"],
             "review does not authorize this attempt")
     if attempt.previous:
@@ -73,8 +75,8 @@ def _review(db, vault, trusted_root, attempt, approval):
     return record
 
 
-def _admit(db, vault, trusted_root, attempt, approval):
-    record = _review(db, vault, trusted_root, attempt, approval)
+def _admit(db, vault, trusted_root, attempt, approval, purpose):
+    record = _review(db, vault, trusted_root, attempt, approval, purpose)
     identity = approval.inventory_sha256
     require(verify_repository(vault / identity, trusted_root) == record["channels"],
             "changed signed recommendations")
@@ -135,7 +137,7 @@ def _continuation(db, vault, record):
     plan = record["plan"]
     withdrawal = plan["action"] == "withdraw"
     while previous := plan["previous"]:
-        prior = reviewed(vault, previous)
+        prior = reviewed(vault, previous, purpose=record["purpose"])
         last = db.execute(
             "SELECT action, sha256 FROM events WHERE inventory=? ORDER BY id DESC LIMIT 1",
             (previous,)).fetchone()
@@ -181,8 +183,12 @@ def reconcile(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
     This establishes what committed. It grants no right to serve or write an
     expired release. Only a fresh successor can subsequently be promoted.
     """
+    _reconcile(vault, journal, trusted_root, attempt, approval, origin, registry, REHEARSAL)
+
+
+def _reconcile(vault, journal, trusted_root, attempt, approval, origin, registry, purpose):
     with _serialized(journal) as db:
-        record = _review(db, vault, trusted_root, attempt, approval)
+        record = _review(db, vault, trusted_root, attempt, approval, purpose)
         identity = approval.inventory_sha256
         evidence = encode(asdict(approval))
         expected = record["objects"][TIMESTAMP]
@@ -192,6 +198,8 @@ def reconcile(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
         require(last and last[0] == identity and _admitted(db, identity) == (digest(evidence),),
                 "not the current journal attempt")
         continuation = _continuation(db, vault, record)
+        if purpose == PRODUCTION:
+            origin = origin(continuation)
         required = _observed(db, identity) | continuation.required
         intent = db.execute(
             "SELECT sha256 FROM events WHERE inventory=? AND action='intent' AND object=?",
@@ -249,8 +257,32 @@ def reconcile(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
 def promote(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
             approval: Approval, origin: Origin, registry: Registry):
     """Verify, promote and reconcile one approved set. All retries re-read both origins."""
+    _promote(vault, journal, trusted_root, attempt, approval, origin, registry, "rehearse")
+
+
+def operate(vault, journal, attempt, approval, *, phase, account_id, issue, registry):
+    """Custodian only. A protected approval and a read-only provenance verifier are required."""
+    require(phase in {"stage", "finalize", "maintain", "reconcile"}, "unknown delivery phase")
+    require(phase == "reconcile" or (phase == "maintain") == (attempt.action != "release"),
+            "wrong delivery phase")
+    root = production_root()
+
+    def storage(continuation):
+        return ProductionR2(account_id, continuation.objects, issue, before=continuation.before)
+
+    args = (vault, journal, root, attempt, approval, storage, registry)
+    if phase == "reconcile":
+        return _reconcile(*args, PRODUCTION)
+    verify_production(vault, approval.inventory_sha256, digest(encode(asdict(approval))))
+    _promote(*args, phase)
+
+
+def _promote(vault, journal, trusted_root, attempt, approval, origin, registry, phase):
+    purpose = REHEARSAL if phase == "rehearse" else PRODUCTION
     with _serialized(journal) as db:
-        record, last, continuation = _admit(db, vault, trusted_root, attempt, approval)
+        record, last, continuation = _admit(db, vault, trusted_root, attempt, approval, purpose)
+        if purpose == PRODUCTION:
+            origin = origin(continuation)
         identity = approval.inventory_sha256
         directory = vault / identity
         objects = continuation.objects
@@ -331,12 +363,24 @@ def promote(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
         npm_seen = continuation.package and npm_visible()
         if continuation.package and not release and not npm_seen:
             raise Uncertain("previously visible npm publication disappeared")
+        if phase == "stage":
+            require(not npm_seen and not already_visible, "release already exposed")
+        if phase == "finalize":
+            require(npm_seen and db.execute(
+                "SELECT 1 FROM events WHERE inventory=? AND action='staged' AND sha256=?",
+                (identity, attempt.npm_sha256)).fetchone(), "missing staging or npm evidence")
         for key in sorted(k for k in objects if k.startswith("targets/")):
-            immutable(key, release or (continuation.withdrawal and ".channel-" in key))
+            immutable(key, (release and phase != "finalize")
+                      or (continuation.withdrawal and ".channel-" in key))
+
+        if phase == "stage":
+            verify_freshness(directory, trusted_root, checkpoint(record))
+            log("staged", "targets", attempt.npm_sha256)
+            return
 
         if continuation.package:
             if not npm_seen:
-                require(not already_visible, "npm missing for a public timestamp")
+                require(phase == "rehearse" and not already_visible, "npm missing for a public timestamp")
                 package = pinned(directory, "npm.tgz", record["npm"])
                 verify_freshness(directory, trusted_root, checkpoint(record))
                 log("intent", "npm", attempt.npm_sha256)

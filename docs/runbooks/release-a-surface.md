@@ -2,6 +2,7 @@
 
 > The CLI ships through [verified npm releases](../roadmap/phases/mvp-10.md#verified-publication).
 > [Native CLI rehearsal](rehearse-native-cli.md) also checks that artifact.
+> [Native delivery](native-delivery.md) requires separate credentials and approval.
 > Public native delivery, Desktop and VS Code releases are pending.
 
 This runbook covers the Phase-1 release channels. The

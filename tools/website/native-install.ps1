@@ -22,7 +22,7 @@
     if ($user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw 'Open a terminal without administrator privileges and run setup again.'
     }
-    $url = "https://downloads.rehearsal.invalid/targets/$hash.relavium-installer-1-$target.exe"
+    $url = "@DOWNLOADS@/targets/$hash.relavium-installer-1-$target.exe"
     $name = 'relavium-' + [Guid]::NewGuid().ToString('N') + '.exe'
     $file = [IO.Path]::Combine([IO.Path]::GetTempPath(), $name)
     $output = [IO.File]::Open($file, 'CreateNew', 'Write', 'None')

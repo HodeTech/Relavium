@@ -3,7 +3,7 @@
 Object.assign(pageText.tr, {
   nativeSubtitle:
     'Komut satırı aracını kurun ve API anahtarı gerektirmeyen küçük bir iş akışını deneyin.',
-  preview: 'Özel önizleme. Bu test dosyaları yalnızca yalıtılmış deneme ortamı içindir.',
+  preview: 'Özel önizleme. {0} adresinden indirilen dosyaları yalıtılmış bir bilgisayarda deneyin.',
   target: 'İşletim sistemi ve işlemci',
   chooseTarget: 'Platform seçin',
   otherTarget: 'Diğer platform',
@@ -29,7 +29,7 @@ Object.assign(pageText.tr, {
 Object.assign(pageText.de, {
   nativeSubtitle:
     'Installieren Sie die CLI und testen Sie einen kleinen Workflow ohne API-Schlüssel.',
-  preview: 'Private Vorschau. Verwenden Sie diese Testdateien nur in der isolierten Testumgebung.',
+  preview: 'Private Vorschau. Testen Sie Downloads von {0} auf einem isolierten Rechner.',
   target: 'Betriebssystem und Prozessor',
   chooseTarget: 'Plattform auswählen',
   otherTarget: 'Andere Plattform',
@@ -54,8 +54,7 @@ Object.assign(pageText.de, {
 });
 Object.assign(pageText.fr, {
   nativeSubtitle: 'Installez la CLI et essayez un petit workflow sans clé API.',
-  preview:
-    'Aperçu privé. Ces fichiers de test sont réservés à la simulation en environnement isolé.',
+  preview: 'Aperçu privé. Testez les fichiers téléchargés depuis {0} sur un ordinateur isolé.',
   target: 'Système et processeur',
   chooseTarget: 'Choisir une plateforme',
   otherTarget: 'Autre plateforme',
@@ -79,7 +78,7 @@ Object.assign(pageText.fr, {
 });
 Object.assign(pageText.ar, {
   nativeSubtitle: 'ثبّت واجهة سطر الأوامر وجرّب سير عمل صغيرًا دون مفتاح API.',
-  preview: 'معاينة خاصة. ملفات الاختبار هذه مخصّصة للتجربة في بيئة معزولة فقط.',
+  preview: 'معاينة خاصة. اختبر الملفات التي تنزّلها من {0} على جهاز معزول.',
   target: 'نظام التشغيل والمعالج',
   chooseTarget: 'اختر منصة',
   otherTarget: 'منصة أخرى',
@@ -101,7 +100,7 @@ Object.assign(pageText.ar, {
 });
 Object.assign(pageText.zh, {
   nativeSubtitle: '安装 CLI，试试这个无需 API 密钥的小型工作流。',
-  preview: '内部预览。这些测试文件仅供隔离环境演练使用。',
+  preview: '内部预览。请在隔离的计算机上测试从 {0} 下载的文件。',
   target: '操作系统和处理器',
   chooseTarget: '选择平台',
   otherTarget: '其他平台',
@@ -187,7 +186,7 @@ function setupInstallers() {
     for (const button of buttons) button.hidden = (button.dataset.installer === 'bash') === windows;
     chooseShell(windows ? 'ps' : 'bash');
     element('a', '#native-details a').hidden = !windows;
-    download.href = 'https://downloads.rehearsal.invalid/' + helper;
+    download.href = '@DOWNLOADS@/' + helper;
     element('bdi', '#native-download bdi').textContent = choice.text;
     element('bdi', '#native-size').textContent = size ?? '';
     element('bdi', '#native-version').textContent = version ?? '';

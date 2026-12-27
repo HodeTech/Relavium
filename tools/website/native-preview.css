@@ -3,6 +3,7 @@
 }
 .quickstart .native-preview {
   margin-block: 12px;
+  overflow-wrap: anywhere;
   color: var(--rust);
   font-weight: 600;
 }

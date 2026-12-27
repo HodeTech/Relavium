@@ -1,7 +1,7 @@
 # Current state
 
 > Status: Living
-> Last updated: 2026-12-27
+> Last updated: 2026-12-28
 
 - **Related**: [README.md](README.md), [phases/phase-2.6-conversational-authoring.md](phases/phase-2.6-conversational-authoring.md), [phases/mvp-11.md](phases/mvp-11.md), [phases/mvp-5.md](phases/mvp-5.md), [phases/phase-2.5.5-hardening-and-remediation.md](phases/phase-2.5.5-hardening-and-remediation.md), [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md), [deferred-tasks.md](deferred-tasks.md), [../project-structure.md](../project-structure.md), [../tech-stack.md](../tech-stack.md)
 
@@ -10,11 +10,13 @@
 > differences between the two are deliberate. `current.md` may override recommended ordering — it may **not**
 > redefine a security boundary, a scope line, or a milestone acceptance criterion.
 
-**CLI distribution · 2026-12-27.** The [native distribution work](phases/cli-native-distribution.md)
+**CLI distribution · 2026-12-28.** The [native distribution work](phases/cli-native-distribution.md)
 is ready for private review. The [implementation record](phases/cli-native-distribution/implementation-log.md)
 covers the installed macOS rehearsal, reversible npm command replacement,
 signed updates and the remaining platform and operational checks.
-Public installation still uses npm. No native release or production R2 access is authorized.
+Public installation still uses npm. Both [R2 endpoints and environment
+protections](../runbooks/native-delivery.md#what-is-connected) are configured.
+Production signing, write access, release and website cutover remain pending.
 
 **Public repository · 2026-12-22.** The repository is public under its
 [existing license](../../LICENSE). The [open source review plan](phases/open-source-review.md)

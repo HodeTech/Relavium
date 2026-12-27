@@ -3,15 +3,17 @@
 [ADR-0276](../decisions/0276-authorize-native-releases-and-updates.md)
 and [ADR-0277](../decisions/0277-use-tough-and-python-tuf-for-native-delivery.md)
 govern this procedure. It exercises a private release. There is no production
-trust root, R2 authority, publishing credential or approved download host here.
+trust root or publishing authority in this path. See the separate
+[delivery procedure](native-delivery.md) for the public endpoints and gates.
 Keep the [npm workflow](release-a-surface.md) and its existing approval intact.
 
 ## Build and qualify
 
-Run the [three pilot jobs](../../.github/workflows/native-cli.yml) against
+Run the [six pilot jobs](../../.github/workflows/native-cli.yml) against
 the exact package-test artifact from the current attempt. Each job consumes
-the same archive and validates the source and complete adapter set. It creates
-its own test root in a disposable directory. No job shares signing authority.
+the same archive and validates the source and complete adapter set. Five jobs test updates
+with disposable keys. Intel macOS exercises installation and launch only.
+The locked signing tools lack an Intel macOS wheel. No job shares signing authority.
 The release environment still needs a human review for npm. A pilot result
 cannot authorize native publication.
 

@@ -270,13 +270,134 @@ jobs:
           RELAVIUM_PACKAGE_SOURCE_SHA: ${{ github.sha }}
         run: node tools/cli-package/aggregate.mjs "${{ runner.temp }}/packed-cli-artifact" "${{ runner.temp }}/packed-cli-reports"
 
+  # The protected jobs run only on a new release tag with a reviewed delivery plan.
+  # Missing or partial outputs stop publication. No credentials or products move
+  # between these jobs. The custodian receives the digest of the verified npm bytes.
+  native-plan:
+    needs: [native-admission, packed-cli, native-cli]
+    if: >-
+      ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      github.ref_protected && github.event.created && !github.event.deleted && !github.event.forced }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      enabled: ${{ steps.plan.outputs.enabled }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/native-cli
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+      - id: plan
+        env:
+          NPM_SHA256: ${{ needs.packed-cli.outputs.digest }}
+        run: python -B tools/native-cli/delivery.py plan
+
+  native-signing:
+    needs: [packed-cli, native-plan]
+    if: >-
+      ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      needs.native-plan.outputs.enabled == 'true' && needs.packed-cli.outputs.digest != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: native-signing
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      inventory: ${{ steps.sign.outputs.inventory }}
+      approval: ${{ steps.sign.outputs.approval }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/native-cli
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+      - id: sign
+        env:
+          NPM_SHA256: ${{ needs.packed-cli.outputs.digest }}
+        run: python -B tools/native-cli/delivery.py sign
+
+  native-stage:
+    needs: [packed-cli, native-plan, native-signing]
+    if: >-
+      ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      needs.native-plan.outputs.enabled == 'true' && needs.packed-cli.outputs.digest != '' &&
+      needs.native-signing.outputs.inventory != '' && needs.native-signing.outputs.approval != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: native-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/native-cli
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+      - id: stage
+        env:
+          NPM_SHA256: ${{ needs.packed-cli.outputs.digest }}
+          INVENTORY_SHA256: ${{ needs.native-signing.outputs.inventory }}
+          APPROVAL_SHA256: ${{ needs.native-signing.outputs.approval }}
+        run: python -B tools/native-cli/delivery.py stage
+
+  # Skips are expected only when no native delivery has been configured.
+  native-ready:
+    needs: [native-plan, native-signing, native-stage]
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require a complete native decision
+        shell: bash
+        env:
+          PLAN_RESULT: ${{ needs.native-plan.result }}
+          ENABLED: ${{ needs.native-plan.outputs.enabled }}
+          SIGNING_RESULT: ${{ needs.native-signing.result }}
+          STAGE_RESULT: ${{ needs.native-stage.result }}
+          INVENTORY_SHA256: ${{ needs.native-signing.outputs.inventory }}
+          APPROVAL_SHA256: ${{ needs.native-signing.outputs.approval }}
+        run: |
+          set -euo pipefail
+          reject() {
+            echo "::error::$1"
+            exit 1
+          }
+          [[ "$PLAN_RESULT" == success ]] || reject "Check tag protection and the native delivery plan."
+          case "$ENABLED" in
+            false)
+              [[ "$SIGNING_RESULT" == skipped && "$STAGE_RESULT" == skipped ]] || reject "Unexpected native jobs for this npm-only release."
+              [[ -z "$INVENTORY_SHA256" && -z "$APPROVAL_SHA256" ]] || reject "Unexpected signing outputs for this npm-only release."
+              ;;
+            true)
+              [[ "$SIGNING_RESULT" == success && "$STAGE_RESULT" == success ]] || reject "Native signing and staging must both succeed before npm publication."
+              [[ "$INVENTORY_SHA256" =~ ^[0-9a-f]{64}$ && "$APPROVAL_SHA256" =~ ^[0-9a-f]{64}$ ]] || reject "Missing or invalid inventory or approval digest."
+              ;;
+            *) reject "Missing or invalid native delivery decision." ;;
+          esac
+
   publish:
     name: publish to npm (provenance)
-    needs: [native-admission, packed-cli, native-cli]
+    needs: [native-admission, packed-cli, native-cli, native-ready]
     # Only a real pushed release tag publishes. `github.event_name == 'push'` is load-bearing, not
     # belt-and-suspenders: a `workflow_dispatch` can target a `v*` tag, so the ref check alone would let a
     # manually dispatched run publish. Every manual run now stops after the cross-OS smoke.
-    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    # Native jobs can be skipped for npm-only releases, so check each prerequisite explicitly.
+    if: >-
+      ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !cancelled() &&
+      needs.native-admission.result == 'success' && needs.packed-cli.result == 'success' &&
+      needs.native-cli.result == 'success' && needs.native-ready.result == 'success' }}
     runs-on: ubuntu-latest
     # A named maintainer reviews these exact bytes before the OIDC job starts.
     environment: release
@@ -345,3 +466,32 @@ jobs:
           actual="$(sha256sum < "$package")"
           test "${actual%% *}" = "$RELEASE_DIGEST"
           npm publish "$package" --userconfig="$home/user.npmrc" --globalconfig="$home/global.npmrc" --ignore-scripts --provenance --access public --registry=https://registry.npmjs.org
+
+  # Make the reviewed native timestamp visible only after npm succeeds.
+  native-finalize:
+    needs: [packed-cli, native-plan, native-signing, native-stage, publish]
+    if: >-
+      ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      needs.native-plan.outputs.enabled == 'true' && needs.packed-cli.outputs.digest != '' &&
+      needs.native-signing.outputs.inventory != '' && needs.native-signing.outputs.approval != '' &&
+      needs.publish.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: native-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/native-cli
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+      - id: finalize
+        env:
+          NPM_SHA256: ${{ needs.packed-cli.outputs.digest }}
+          INVENTORY_SHA256: ${{ needs.native-signing.outputs.inventory }}
+          APPROVAL_SHA256: ${{ needs.native-signing.outputs.approval }}
+        run: python -B tools/native-cli/delivery.py finalize

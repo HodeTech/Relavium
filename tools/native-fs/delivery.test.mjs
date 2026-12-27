@@ -309,7 +309,9 @@ function checkRelease(value) {
   const publish = value.jobs.publish;
   assert.equal(
     publish.if,
-    "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}",
+    "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !cancelled() && " +
+      "needs.native-admission.result == 'success' && needs.packed-cli.result == 'success' && " +
+      "needs.native-cli.result == 'success' && needs.native-ready.result == 'success' }}",
   );
   const guard = publish.steps.findIndex(
     (step) => step.run === 'node tools/cli-package/release-guard.mjs ./artifact',

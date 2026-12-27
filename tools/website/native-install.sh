@@ -51,7 +51,7 @@
   # Constrain writes in the download subshell even for a chunked response.
   status=$(ulimit -f "$(( (size + 511) / 512 ))" &&
     curl -q -fsS --proto '=https' --connect-timeout 10 --max-time 180 --max-filesize "$size" \
-      "https://downloads.rehearsal.invalid/targets/$hash.relavium-installer-1-$target" \
+      "@DOWNLOADS@/targets/$hash.relavium-installer-1-$target" \
       -o "$file" -w '%{http_code}') ||
     fail 'Download failed. Check your connection or use an offline kit.'
   [[ "$status" == 200 ]] || fail 'Unexpected download response. Get a fresh installer.'

@@ -15,6 +15,11 @@ import { buildRunPlan, parseAgent, parseWorkflow } from '../../packages/core/dis
 const read = (path) => readFileSync(path, 'utf8');
 const siteRoot = resolve(process.env.RELAVIUM_WEBSITE_ROOT ?? 'site');
 const nativePreview = siteRoot !== resolve('site');
+const productionPreview = process.argv.includes('--production-preview');
+assert.ok(
+  !productionPreview || nativePreview,
+  'Use a private native preview for production checks',
+);
 const readSite = (name) => read(join(siteRoot, name));
 assert.equal(readSite('index.html').includes('id="native-target"'), nativePreview);
 const hello = parseWorkflow(readSite('hello.relavium.yaml'));
@@ -320,7 +325,10 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam, cmdI
 }
 
 // Exercise the rendered pins without fetching, opening or executing a download.
-function exerciseNative({ document, Event, navigator, innerWidth }, { scriptHash, ps, cmd }) {
+function exerciseNative(
+  { document, Event, navigator, innerWidth },
+  { scriptHash, ps, cmd, downloads, website },
+) {
   const find = (selector) => document.querySelector(selector);
   const target = find('#native-target');
   const selection = find('#native-selection');
@@ -353,12 +361,13 @@ function exerciseNative({ document, Event, navigator, innerWidth }, { scriptHash
     for (const language of ['en', 'tr', 'de', 'fr', 'ar', 'zh']) {
       choose(find('#language'), language);
       check(!find('#install').innerText.includes('Node.js'), 'native prerequisites');
+      check(find('.native-preview bdi').textContent + '/' === downloads, 'preview origin');
       for (const row of rows) {
         const { helper, size, version, bytes, system } = row.dataset;
         const windows = system === 'win';
         choose(target, row.value);
         check(!selection.hidden && !details.open && visible(download), 'direct download');
-        check(download.href === 'https://downloads.rehearsal.invalid/' + helper, 'download origin');
+        check(download.href === downloads + helper, 'download origin');
         check(find('#native-download bdi').textContent === row.text, 'download platform');
         details.querySelector('summary').click();
         check(details.open && visible(find('#native-hash')), 'verification layout');
@@ -379,8 +388,7 @@ function exerciseNative({ document, Event, navigator, innerWidth }, { scriptHash
           check(copied && copied === command.textContent, 'copied ' + method);
           if (method === 'bash') {
             check(
-              copied.includes(scriptHash) &&
-                copied.includes('https://site.rehearsal.invalid/install-v1.sh'),
+              copied.includes(scriptHash) && copied.includes(website + 'install-v1.sh'),
               'Bash script pin',
             );
           } else check(copied === commands[method], 'Windows command');
@@ -437,16 +445,24 @@ function exerciseNative({ document, Event, navigator, innerWidth }, { scriptHash
 }
 
 async function checkNative(page, evaluate) {
+  const website = productionPreview ? 'https://relavium.ai/' : 'https://site.rehearsal.invalid/';
+  const downloads = productionPreview
+    ? 'https://downloads.relavium.ai/'
+    : 'https://downloads.rehearsal.invalid/';
   const scriptHash = createHash('sha256').update(site.get('/install-v1.sh')).digest('hex');
   const script = site.get('/install-v1.ps1');
   const cmd = site.get('/install-v1.cmd').toString().split('\r\n')[2];
   const ps = cmd.match(/-Command "([^"]+)"$/)?.[1];
-  assert.ok(ps?.includes('https://site.rehearsal.invalid/install-v1.ps1'));
+  assert.ok(ps?.includes(website + 'install-v1.ps1'));
   assert.ok(ps.includes(createHash('sha256').update(script).digest('hex')));
   assert.ok(ps.includes('MaxResponseContentBufferSize=' + script.length + ';'));
   assert.ok(ps.includes('AllowAutoRedirect=$false'));
   const rows = await evaluate(
-    '(' + exerciseNative + ')(window,' + JSON.stringify({ scriptHash, ps, cmd }) + ')',
+    '(' +
+      exerciseNative +
+      ')(window,' +
+      JSON.stringify({ scriptHash, ps, cmd, downloads, website }) +
+      ')',
   );
   for (const [target, helper, size] of rows) {
     const windows = target.endsWith('-windows-msvc');
@@ -457,6 +473,7 @@ async function checkNative(page, evaluate) {
       'targets/' + hash + '.relavium-installer-1-' + target + (windows ? '.exe' : ''),
     );
     const script = site.get(windows ? '/install-v1.ps1' : '/install-v1.sh').toString();
+    assert.ok(script.includes(downloads + 'targets/$hash.relavium-installer-1-$target'));
     const pin = windows
       ? `'${target}' { $hash = '${hash}'; $size = ${size} }`
       : `${target}) hash=${hash}; size=${size} ;;`;
