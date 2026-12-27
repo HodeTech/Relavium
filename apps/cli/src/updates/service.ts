@@ -1,3 +1,4 @@
+import { nativePath } from '../native-path.js';
 import { CLI_VERSION } from '../version.js';
 import { managedStage, stageRelease } from './installer.js';
 import {
@@ -184,9 +185,16 @@ export function createUpdates(ports: {
 const service = createUpdates({
   current: CLI_VERSION,
   managed: () => managedStage() !== undefined,
-  read: readPreferences,
-  edit: editPreferences,
-  check: checkRelease,
+  // A private runtime never inherits a previous npm installation's network consent.
+  read: () => (nativePath() ? { mode: 'manual' } : readPreferences()),
+  edit: (change) => {
+    if (nativePath()) throw new UpdateError('changed');
+    return editPreferences(change);
+  },
+  check: async (...args) => {
+    if (nativePath()) throw new UpdateError('changed');
+    return checkRelease(...args);
+  },
   stage: stageRelease,
   claim: withInstallClaim,
   now: Date.now,

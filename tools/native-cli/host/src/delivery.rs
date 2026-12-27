@@ -134,6 +134,7 @@ fn activate(layout: &Layout) -> io::Result<Value> {
     } else {
         current.previous
     };
+    local::existing_history(&task.to.dir(layout)?)?;
     policy(layout, &channel, &task)?;
     repo.require_fresh()?;
     layout.select(&Selection {
@@ -177,6 +178,7 @@ fn install(
         if !layout.command.try_exists()? && expected.is_none() {
             checked(layout, &old.current)?;
             let _sessions = layout.exclusive()?;
+            local::preserve_launcher(layout, &old, &old.current.dir(layout)?.join(LAUNCHER))?;
             local::restore_missing_launcher(layout, &old, &layout.root.join("bootstrap"))?;
         }
         Some(selected(layout)?)
@@ -246,6 +248,7 @@ fn recover(layout: &Layout) -> io::Result<Value> {
     require(r.identity() == previous && archive::data(layout, &previous)? == r.data)?;
     compatible(layout, &old.current, r)?;
     checked(layout, &previous)?;
+    local::existing_history(&previous.dir(layout)?)?;
     clear(layout)?;
     repo.require_fresh()?;
     layout.select(&Selection {
@@ -262,6 +265,19 @@ pub fn run(args: &[String]) -> io::Result<Value> {
         .first()
         .ok_or_else(|| Error::other("missing operation"))?
         .as_str();
+    match (action, &args[1..]) {
+        (
+            "install" | "offline" | "activate" | "cancel" | "recover" | "repair" | "repair-offline",
+            [],
+        ) => (),
+        ("install" | "offline" | "check", [version]) => stable_version(version)?,
+        ("stage", [running, to, mode]) if matches!(mode.as_str(), "manual" | "automatic") => {
+            stable_version(running)?;
+            stable_version(to)?;
+        }
+        ("remove", [flag]) if flag == "--confirm" => (),
+        _ => return Err(Error::other("unsupported")),
+    }
     let layout = Layout::discover(matches!(action, "install" | "offline"))?;
     let writer = layout.lock("writer")?;
     writer.try_lock().map_err(|_| Error::other("busy"))?;

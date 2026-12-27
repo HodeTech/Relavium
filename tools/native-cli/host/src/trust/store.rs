@@ -169,9 +169,11 @@ impl Store {
             }
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 // Loss of the installed trust store is a repair case.
-                check(
-                    matches!(root.join("selection.json").symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound),
-                )?;
+                for name in ["selection.json", "data.json"] {
+                    check(
+                        matches!(root.join(name).symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound),
+                    )?;
+                }
                 Checkpoint {
                     anchor,
                     time: EPOCH,

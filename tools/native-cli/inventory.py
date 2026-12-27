@@ -15,7 +15,7 @@ from build import PINS, digest, require
 from bundle import MAX_ARCHIVE, encode
 from r2 import METADATA_LIMIT, TIMESTAMP, limit, split_key
 from repository import Checkpoint, Repository, Sign, verified_files, verify_repository
-from signing import required_checks
+from signing import SigningReceipt, required_checks
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,7 @@ class Qualification:
     receipt: Path
     helper: Path
     checks: dict[str, str]  # Test evidence references, including the exact tested bytes
+    signing: SigningReceipt | None = None  # Only local fixtures omit verifier evidence.
 
 
 def sha(value):
@@ -94,6 +95,18 @@ def reviewed(vault, identity):
     return record
 
 
+def _approval_digest(vault, identity):
+    raw = read(vault / sha(identity) / "approval.json")
+    approval = json.loads(raw)
+    require(isinstance(approval, dict) and approval.keys() == {
+                "inventory_sha256", "native_evidence_sha256", "npm_evidence_sha256"}
+            and approval["inventory_sha256"] == identity
+            and encode(approval) == raw, "invalid stored approval")
+    sha(approval["native_evidence_sha256"])
+    sha(approval["npm_evidence_sha256"])
+    return digest(raw)
+
+
 def _qualification(target, proof, release, plan, stage, root_sha256):
     raw = read(proof.receipt)
     receipt = json.loads(raw)
@@ -122,12 +135,20 @@ def _qualification(target, proof, release, plan, stage, root_sha256):
     require(proof.checks.keys() == checks and all(sha(v) for v in proof.checks.values())
             and proof.checks["archive"] == release["sha256"]
             and proof.checks["helper"] == digest(helper), "incomplete platform qualification")
+    signing = None
+    if build["hostProfile"] == "distribution":
+        require(isinstance(proof.signing, SigningReceipt), "missing signing receipt")
+        signing = proof.signing.checked(proof.checks, digest(raw), source=plan.source,
+                                        npm_sha256=plan.npm_sha256, run=plan.run,
+                                        attempt=plan.attempt, target=target, version=plan.tag[1:])
+    else:
+        require(proof.signing is None, "fixture cannot claim signing evidence")
     key = f"targets/{digest(helper)}.{name}"
     split_key(key)
     write(stage / key, helper)
     return {"receipt": digest(raw), "build": {k: build[k] for k in
             (*expected, "hostProfile", anchor, "lockSha256", "sbomSha256", "hostLockSha256",
-             "rustSbomSha256")}, "helper": key, "checks": proof.checks}
+             "rustSbomSha256")}, "helper": key, "checks": proof.checks, "signing": signing}
 
 
 def _transition(plan, previous, channels, versions):
@@ -139,6 +160,13 @@ def _transition(plan, previous, channels, versions):
                 and all(versions[k] >= counters[k] for k in versions), "metadata rollback")
     else:
         require(plan.action == "release", "no previous release")
+    if _release_reissue(plan, previous):
+        # A release stalled before npm may need fresh metadata. Only the
+        # protected promotion journal can admit this continuation.
+        require(previous["plan"]["action"] == "release" and channels == old
+                and {**previous["plan"], "previous": plan.previous} == plan.checked(),
+                "release reissue would change authorization")
+        return
     if plan.action in {"renew", "rotate"}:
         require(channels == old and
                 (versions["root"] > counters["root"]) == (plan.action == "rotate"),
@@ -166,11 +194,16 @@ def _archives(channels):
     return {row["archive"] for c in channels.values() for row in c["releases"]}
 
 
+def _release_reissue(plan, previous):
+    return previous is not None and plan.action == "release" and previous["plan"]["tag"] == plan.tag
+
+
 def prepare(vault: Path, repo: Path, trusted_root: bytes, attempt: Attempt, *,
             npm: Path | None = None, proofs: dict[str, Qualification] | None = None) -> str:
     """Freeze the review inputs. No network, storage credentials or signing keys."""
     plan = attempt.checked()
     previous = reviewed(vault, attempt.previous) if attempt.previous else None
+    previous_approval = _approval_digest(vault, attempt.previous) if previous else None
     require(not previous or previous["root"] == digest(trusted_root), "wrong bootstrap root")
     keys, versions = verified_files(repo, trusted_root)
     with tempfile.TemporaryDirectory(dir=vault) as scratch:
@@ -199,6 +232,8 @@ def prepare(vault: Path, repo: Path, trusted_root: bytes, attempt: Attempt, *,
                                                   digest(trusted_root))
             require(len({item["build"]["hostProfile"] for item in evidence.values()}) == 1,
                     "mixed host profiles")
+            if _release_reissue(attempt, previous):
+                require(evidence == previous["proofs"], "release reissue would change qualification")
         else:
             require(previous and npm is None and proofs is None and all(
                 previous["plan"][k] == plan[k] for k in ("npm_sha256", "source", "tag")),
@@ -206,6 +241,7 @@ def prepare(vault: Path, repo: Path, trusted_root: bytes, attempt: Attempt, *,
         objects = {f"{group}/{p.name}": pin(read(p, limit(group + "/")))
                    for group in ("metadata", "targets") for p in (stage / group).iterdir()}
         record = encode({"purpose": "isolated-native-rehearsal", "plan": plan,
+                         "previousApprovalSha256": previous_approval,
                          "versions": versions, "channels": channels, "proofs": evidence,
                          "withdrawn": sorted(withdrawn),
                          "npm": pin(package) if attempt.action == "release" else None,
@@ -241,7 +277,10 @@ def history(vault, trusted_root, identity, *, stage=None):
                     write(stage / key, data)
         identity = record["plan"]["previous"]
         if identity is None:
+            require(record["previousApprovalSha256"] is None, "unexpected predecessor approval")
             return head
+        require(_approval_digest(vault, identity) == record["previousApprovalSha256"],
+                "predecessor approval changed")
         record = reviewed(vault, identity)
 
 
@@ -258,6 +297,9 @@ def _restore(vault, output, trusted_root, identity, *, reissue=None):
         for group in ("metadata", "targets"):
             (stage / group).mkdir(mode=0o700)
         head = history(vault, trusted_root, identity, stage=stage)
+        # Admission receives the current approval directly. Independent
+        # recovery must find it in the private copy as well.
+        _approval_digest(vault, identity)
         write(stage / TIMESTAMP, pinned(vault / identity, TIMESTAMP, head["objects"][TIMESTAMP]))
         if reissue:
             sign, role, successor = reissue

@@ -38,7 +38,18 @@ fn exercise(args: &[String]) -> io::Result<()> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let Some(args) = std::env::args_os()
+        .skip(1)
+        .take(6)
+        .map(|v| v.into_string().ok().filter(|arg| arg.len() <= 32768))
+        .collect::<Option<Vec<_>>>()
+    else {
+        println!(
+            "{}",
+            serde_json::json!({"state":"error","reason":"changed"})
+        );
+        return ExitCode::FAILURE;
+    };
     let result = match args.first().map(String::as_str) {
         #[cfg(feature = "local-fixtures")]
         Some("exercise") => exercise(&args),

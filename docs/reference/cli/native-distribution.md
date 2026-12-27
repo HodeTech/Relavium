@@ -105,8 +105,12 @@ then acquires its shared lease. An unavailable update never blocks normal
 offline use. Damaged or unfamiliar files stop cleanup. A complete
 `repair-next` directory allows interrupted repair to resume. The
 `removing.json` intent allows the same confirmed removal to finish.
-Retain `data.json` across removal and check any pre-existing migration
-ledger read-only. A different schema requires a separately qualified
+Retain `data.json` across removal. Its presence forbids resetting missing
+trust counters. Check any pre-existing migration ledger read-only at first
+install and again under the exclusive session lease before activation or
+recovery. Preflight saved launcher bytes and installation receipts before
+publishing a repair intent. A broken intent can move to quarantine only
+when the live selection and launcher still verify. A different schema requires a separately qualified
 migration with backup and writer exclusion.
 
 ## Local checks

@@ -54,31 +54,45 @@ def _serialized(directory):
             yield db
 
 
-def _review(vault, trusted_root, attempt, approval):
+def _admitted(db, identity):
+    return db.execute(
+        "SELECT sha256 FROM events WHERE inventory=? AND action='admitted' AND object='approval' "
+        "ORDER BY id LIMIT 1", (identity,)).fetchone()
+
+
+def _review(db, vault, trusted_root, attempt, approval):
     identity = sha(approval.inventory_sha256)
     sha(approval.native_evidence_sha256)
     sha(approval.npm_evidence_sha256)
     record = history(vault, trusted_root, identity)
     require(record["plan"] == attempt.checked() and digest(trusted_root) == record["root"],
             "review does not authorize this attempt")
+    if attempt.previous:
+        require(_admitted(db, attempt.previous) == (record["previousApprovalSha256"],),
+                "predecessor approval differs from journal")
     return record
 
 
 def _admit(db, vault, trusted_root, attempt, approval):
-    record = _review(vault, trusted_root, attempt, approval)
+    record = _review(db, vault, trusted_root, attempt, approval)
     identity = approval.inventory_sha256
     require(verify_repository(vault / identity, trusted_root) == record["channels"],
             "changed signed recommendations")
     last = db.execute("SELECT inventory, action, object FROM events ORDER BY id DESC LIMIT 1").fetchone()
     if last and last[0] != identity:
-        require(last[1] in {"complete", "reconciled"} and last[0] == attempt.previous,
+        require(last[1] in {"complete", "reconciled", "partial", "unpublished"}
+                and last[0] == attempt.previous,
                 "prior promotion requires reconciliation")
+    continuation = _continuation(db, vault, record)
     evidence = encode(asdict(approval))
     path = vault / identity / "approval.json"
-    if not path.exists():
+    if last and last[0] == identity:
+        require(last[1] not in {"partial", "unpublished"}, "fresh approval required after disposition")
+        require(_admitted(db, identity) == (digest(evidence),), "approval changed since admission")
+    elif not path.exists():
         write(path, evidence)
     require(read(path) == evidence, "approval changed")
-    return record, last
+    return record, last, continuation
 
 
 def _metadata_order(key):
@@ -86,58 +100,160 @@ def _metadata_order(key):
     return ("root", "targets", "snapshot").index(role), int(number)
 
 
-def _registry_proof(observed, attempt, record):
+def _observed(db, identity):
+    # Absence cannot settle an intent or erase a previous positive observation.
+    return {key for key, in db.execute(
+        "SELECT DISTINCT object FROM events WHERE inventory=? AND object!='approval'", (identity,))}
+
+
+def _tip_pin(current):
+    # Bind the conditional write to the generation seen during reconciliation.
+    return digest(encode([current.etag, pin(current.data)] if current else []))
+
+
+@dataclass(frozen=True)
+class _Continuation:
+    before: dict | None
+    tip_pin: str | None
+    required: set[str]
+    objects: dict
+    package: dict | None
+    withdrawal: bool
+
+    def check_baseline(self, current):
+        require((pin(current.data) if current else None) == self.before
+                and (self.tip_pin is None or _tip_pin(current) == self.tip_pin),
+                "unexpected timestamp baseline")
+
+
+def _continuation(db, vault, record):
+    """Follow unfinished reissues back to the actual remote predecessor."""
+    before = tip_pin = None
+    required = set()
+    objects = dict(record["objects"])
+    package = record["npm"]
+    plan = record["plan"]
+    withdrawal = plan["action"] == "withdraw"
+    while previous := plan["previous"]:
+        prior = reviewed(vault, previous)
+        last = db.execute(
+            "SELECT action, sha256 FROM events WHERE inventory=? ORDER BY id DESC LIMIT 1",
+            (previous,)).fetchone()
+        require(last, "missing predecessor in journal")
+        state, checksum = last
+        if state == "unpublished":
+            require(plan["action"] == "release" and prior["plan"] == {
+                **plan, "previous": prior["plan"]["previous"]}, "new release approval required")
+        elif state == "partial":
+            require(plan["action"] in {"renew", "rotate"}, "reissue the partial promotion first")
+            # Maintenance inventories omit the installer and npm package. Their
+            # original approval still governs both when native isn't visible yet.
+            if prior["npm"]:
+                package = prior["npm"]
+                for proof in prior["proofs"].values():
+                    helper = proof["helper"]
+                    objects[helper] = prior["objects"][helper]
+            withdrawal |= prior["plan"]["action"] == "withdraw"
+        else:
+            require(state in {"complete", "reconciled"}, "prior promotion requires reconciliation")
+            require(plan["action"] != "release" or prior["plan"]["tag"] != plan["tag"],
+                    "release already published")
+            before = prior["objects"][TIMESTAMP]
+            break
+        require(prior["channels"] == record["channels"], "partial release changed")
+        require(tip_pin is None or tip_pin == checksum, "changed timestamp baseline")
+        tip_pin = checksum
+        required.update(_observed(db, previous))
+        plan = prior["plan"]
+    return _Continuation(before, tip_pin, required, objects, package, withdrawal)
+
+
+def _registry_proof(observed, attempt, package):
     require(observed.version == attempt.tag[1:] and observed.source == attempt.source
-            and pin(observed.archive) == record["npm"], "npm publication differs")
+            and pin(observed.archive) == package, "npm publication differs")
     return sha(observed.provenance_sha256)
 
 
 def reconcile(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
               approval: Approval, origin: Origin, registry: Registry):
-    """Resolve a lost timestamp response by observation only, even after expiry.
+    """Reconcile a committed or interrupted promotion by observation, even after expiry.
 
     This establishes what committed. It grants no right to serve or write an
     expired release. Only a fresh successor can subsequently be promoted.
     """
     with _serialized(journal) as db:
-        record = _review(vault, trusted_root, attempt, approval)
+        record = _review(db, vault, trusted_root, attempt, approval)
         identity = approval.inventory_sha256
         evidence = encode(asdict(approval))
         expected = record["objects"][TIMESTAMP]
         require(read(vault / identity / "approval.json") == evidence, "approval changed")
-        last = db.execute("SELECT inventory FROM events ORDER BY id DESC LIMIT 1").fetchone()
-        require(last == (identity,), "not the current journal attempt")
-        for action, key, checksum in (("admitted", "approval", digest(evidence)),
-                                      ("intent", TIMESTAMP, expected["sha256"])):
-            require(db.execute(
-                "SELECT 1 FROM events WHERE inventory=? AND action=? AND object=? AND sha256=?",
-                (identity, action, key, checksum)).fetchone(), "missing release intent")
-        if attempt.action == "release":
-            observed = registry.read(attempt.tag[1:])
-            if not observed:
-                raise Uncertain("npm publication unresolved")
-            _registry_proof(observed, attempt, record)
-        for key, info in record["objects"].items():
+        last = db.execute(
+            "SELECT inventory, action, sha256 FROM events ORDER BY id DESC LIMIT 1").fetchone()
+        require(last and last[0] == identity and _admitted(db, identity) == (digest(evidence),),
+                "not the current journal attempt")
+        continuation = _continuation(db, vault, record)
+        required = _observed(db, identity) | continuation.required
+        intent = db.execute(
+            "SELECT sha256 FROM events WHERE inventory=? AND action='intent' AND object=?",
+            (identity, TIMESTAMP)).fetchone()
+        current = origin.read(TIMESTAMP)
+        if intent:
+            require(intent == (expected["sha256"],), "wrong timestamp intent")
+            if current is None:
+                raise Uncertain("timestamp publication unresolved")
+            require(pin(current.data) == expected, "R2 disagrees with approved bytes")
+            disposition, checksum = "reconciled", expected["sha256"]
+        else:
+            continuation.check_baseline(current)
+            disposition, checksum = "partial", _tip_pin(current)
+            if last[1] in {"partial", "unpublished"}:
+                require(last[2] == checksum, "changed timestamp baseline")
+        missing_target = False
+        for key, info in continuation.objects.items():
+            if key == TIMESTAMP:
+                continue
             remote = origin.read(key)
             if remote is None:
-                raise Uncertain("R2 publication unresolved")
+                if intent or key in required:
+                    raise Uncertain("R2 publication unresolved")
+                if key.startswith("targets/") and not (continuation.withdrawal and ".channel-" in key):
+                    missing_target = True
+                continue  # No write or positive observation for this object.
             require(pin(remote.data) == info, "R2 disagrees with approved bytes")
             for cold in (True, False):
                 require(pin(origin.public(key, cold=cold)) == info, "public bytes differ")
-        current = origin.read(TIMESTAMP)
-        require(current and pin(current.data) == expected, "timestamp changed during reconciliation")
+        if current:
+            for cold in (True, False):
+                require(origin.public(TIMESTAMP, cold=cold) == current.data, "public bytes differ")
+        if continuation.package:
+            observed = registry.read(attempt.tag[1:])
+            if observed is None:
+                if intent or "npm" in required or attempt.action != "release":
+                    raise Uncertain("npm publication unresolved")
+                disposition = "unpublished"
+            else:
+                # A failed publish may have left only an intent. Preserve any
+                # newly observed exposure even if the provenance check fails.
+                if not db.execute("SELECT 1 FROM events WHERE inventory=? AND action='exposed'",
+                                  (identity,)).fetchone():
+                    db.execute("INSERT INTO events(inventory, action, object, sha256) VALUES (?,?,?,?)",
+                               (identity, "exposed", "npm", digest(observed.archive)))
+                _registry_proof(observed, attempt, continuation.package)
+        if missing_target and disposition != "unpublished":
+            raise Uncertain("R2 publication unresolved")
+        require(origin.read(TIMESTAMP) == current, "timestamp changed during reconciliation")
         db.execute("INSERT INTO events(inventory, action, object, sha256) VALUES (?,?,?,?)",
-                   (identity, "reconciled", TIMESTAMP, expected["sha256"]))
+                   (identity, disposition, TIMESTAMP, checksum))
 
 
 def promote(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
             approval: Approval, origin: Origin, registry: Registry):
     """Verify, promote and reconcile one approved set. All retries re-read both origins."""
     with _serialized(journal) as db:
-        record, last = _admit(db, vault, trusted_root, attempt, approval)
+        record, last, continuation = _admit(db, vault, trusted_root, attempt, approval)
         identity = approval.inventory_sha256
         directory = vault / identity
-        objects = record["objects"]
+        objects = continuation.objects
         version = attempt.tag[1:]
 
         def log(action, key, checksum):
@@ -155,7 +271,7 @@ def promote(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
                 return False
             # Even a wrong or incompletely attested version is externally visible.
             log("exposed", "npm", digest(observed.archive))
-            log("provenance", "npm", _registry_proof(observed, attempt, record))
+            log("provenance", "npm", _registry_proof(observed, attempt, continuation.package))
             return True
 
         def confirmed(key):
@@ -175,11 +291,10 @@ def promote(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
                 confirmed(pending)
 
         current = origin.read(TIMESTAMP)
-        before = (reviewed(vault, attempt.previous)["objects"][TIMESTAMP]
-                  if attempt.previous else None)
         actual = pin(current.data) if current else None
         already_visible = actual == objects[TIMESTAMP]
-        require(actual == before or already_visible, "unexpected timestamp baseline")
+        if not already_visible:
+            continuation.check_baseline(current)
         log("admitted", "approval", digest(encode(asdict(approval))))
 
         def put(key, previous=None):
@@ -203,6 +318,8 @@ def promote(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
         def immutable(key, create):
             prior = origin.read(key)
             if prior is None:
+                if key in continuation.required:
+                    raise Uncertain("previously observed immutable object missing")
                 require(create and not already_visible, "required immutable object missing")
                 put(key)
             else:
@@ -211,11 +328,13 @@ def promote(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
             verify(key)
 
         release = attempt.action == "release"
-        npm_seen = release and npm_visible()
+        npm_seen = continuation.package and npm_visible()
+        if continuation.package and not release and not npm_seen:
+            raise Uncertain("previously visible npm publication disappeared")
         for key in sorted(k for k in objects if k.startswith("targets/")):
-            immutable(key, release or (attempt.action == "withdraw" and ".channel-" in key))
+            immutable(key, release or (continuation.withdrawal and ".channel-" in key))
 
-        if release:
+        if continuation.package:
             if not npm_seen:
                 require(not already_visible, "npm missing for a public timestamp")
                 package = pinned(directory, "npm.tgz", record["npm"])

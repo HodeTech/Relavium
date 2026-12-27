@@ -95,6 +95,10 @@ pub fn remove(layout: &Layout) -> io::Result<Value> {
         if layout.command.symlink_metadata().is_ok() {
             local::check_launcher(&layout.command, &v.launcher)?;
         }
+        let saved = layout.root.join("bootstrap");
+        if saved.try_exists()? {
+            require(digest(&saved, 32 << 20)? == v.launcher)?;
+        }
         let checkpoint = DataCheckpoint {
             version: v.current.version.clone(),
             data: archive::data(layout, &v.current)?,
@@ -153,6 +157,13 @@ pub fn repair(layout: &Layout, source: Source) -> io::Result<Value> {
     if layout.command.symlink_metadata().is_ok() {
         local::check_launcher(&layout.command, &old.launcher)?;
     }
+    let source = if layout.command.symlink_metadata().is_ok() {
+        layout.command.clone()
+    } else {
+        fresh.join(LAUNCHER)
+    };
+    local::preserve_launcher(layout, &old, &source)?;
+    remember(layout, &v)?;
     let next = layout.root.join("repair-next");
     repo.require_fresh()?;
     fs::rename(&fresh, &next)?;
@@ -166,7 +177,25 @@ pub fn repair(layout: &Layout, source: Source) -> io::Result<Value> {
 pub fn resume_repair(layout: &Layout) -> io::Result<()> {
     if layout.root.join("repair-next").try_exists()? {
         let _sessions = layout.exclusive()?;
-        finish_repair(layout, &layout.selection()?)?;
+        let old = layout.selection()?;
+        if let Err(error) = finish_repair(layout, &old) {
+            // Only set aside a failed intent when the live selection is intact.
+            let v = &old.current;
+            archive::verify(&v.dir(layout)?, TARGET, &v.version, &v.manifest)?;
+            local::check_launcher(&layout.command, &old.launcher)?;
+            let next = layout.root.join("repair-next");
+            if !next.try_exists()? {
+                return Err(error);
+            }
+            owned_dir(&next, false)?;
+            let saved = tempfile::Builder::new()
+                .prefix("quarantine-")
+                .tempdir_in(&layout.root)?
+                .keep();
+            fs::rename(&next, saved.join("repair-next"))?;
+            sync_dir(&saved)?;
+            sync_dir(&layout.root)?;
+        }
     }
     Ok(())
 }

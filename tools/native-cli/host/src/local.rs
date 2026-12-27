@@ -193,10 +193,10 @@ pub fn first_install(layout: &Layout, v: &Version) -> io::Result<()> {
         previous: None,
         launcher: hash,
     };
-    preserve_launcher(layout, &selection, &launcher)?;
     if !state.try_exists()? {
         layout.select(&selection)?;
     }
+    preserve_launcher(layout, &selection, &launcher)?;
     restore_missing_launcher(layout, &selection, &launcher)
 }
 

@@ -175,11 +175,58 @@ def _windows(path, kind, identity, target):
     require(digest.strip() == expected.encode(), "unexpected Authenticode publisher")
 
 
-def _checks(record, approved_request, receipt, identity):
-    evidence = dict(request=approved_request, result=sha(encode(record)), publisher=identity,
-                    receipt=sha(encode(receipt)))
-    checks = {name: sha(encode(dict(evidence, check=name))) for name in required_checks(record["target"])}
-    return dict(checks, archive=receipt["sha256"], helper=record["binaries"]["helper"]["sha256"])
+def _publisher_matches(target, publisher):
+    if not isinstance(publisher, dict) or not all(isinstance(v, str) for v in publisher.values()):
+        return False
+    if target.endswith("-apple-darwin"):
+        return publisher.keys() == {"team", "runtime_team"} and all(
+            re.fullmatch("[A-Z0-9]{10}", team) for team in publisher.values())
+    if target.endswith("-windows-msvc"):
+        pins = {"certificate", "runtime_certificate", "signtool_sha256"}
+        return (publisher.keys() == pins | {"sdk_version"}
+                and re.fullmatch(r"10\.0\.[0-9]+\.[0-9]+", publisher["sdk_version"])
+                and all(SHA256.fullmatch(publisher[k]) for k in pins))
+    return publisher.keys() == {"key", "archiveSignature", "helperSignature"} and all(
+        SHA256.fullmatch(v) for v in publisher.values())
+
+
+@dataclass(frozen=True)
+class SigningReceipt:
+    """Private verifier output. Keep the approved digests under independent custody."""
+    request: str
+    result: str
+    publisher: dict[str, str]
+    receipt: str
+    final: dict
+    archive: str
+
+    def checks(self):
+        evidence = dict(request=self.request, result=self.result, publisher=self.publisher,
+                        receipt=self.receipt)
+        checks = {name: sha(encode(dict(evidence, check=name)))
+                  for name in required_checks(self.final["target"])}
+        return dict(checks, archive=self.archive, helper=self.final["binaries"]["helper"]["sha256"])
+
+    def checked(self, checks, receipt_sha256, *, source, npm_sha256, run, attempt, target, version):
+        """Rebind the verifier's result to the actual qualification inputs at freeze time."""
+        expected = dict(purpose="isolated-native-signing", source=source, npm_sha256=npm_sha256,
+                        run=run, attempt=attempt, target=target, version=version)
+        require(self.receipt == receipt_sha256 and isinstance(self.request, str)
+                and SHA256.fullmatch(self.request) and _publisher_matches(target, self.publisher)
+                and isinstance(self.final, dict) and self.result == sha(encode(self.final))
+                and all(self.final.get(k) == v for k, v in expected.items())
+                and all(type(self.final[k]) is int for k in ("run", "attempt")),
+                "signing result does not match the release attempt")
+        if "-unknown-linux-" in target:
+            require(self.request == self.result, "unexpected Linux signing result")
+        require(all(checks.get(k) == v for k, v in self.checks().items()),
+                "signing checks do not match the verified bytes")
+        return asdict(self)
+
+
+def _signing_receipt(record, approved_request, receipt, identity):
+    return SigningReceipt(approved_request, sha(encode(record)), identity, sha(encode(receipt)),
+                          record, receipt["sha256"])
 
 
 def seal_signed(payload: Path, output: Path, original: dict, *, approved_request: str,
@@ -202,10 +249,10 @@ def seal_signed(payload: Path, output: Path, original: dict, *, approved_request
         stage = Path(scratch) / "signed"
         receipt = seal(payload, stage)
         require(receipt["manifest"] == manifest, "changed after platform verification")
-        checks = _checks(final, approved_request, receipt, asdict(identity))
+        evidence = _signing_receipt(final, approved_request, receipt, asdict(identity))
         require(not os.path.lexists(output), "choose a fresh signing output directory")
         stage.rename(output)
-    return receipt, checks
+    return receipt, evidence
 
 
 def verify_linux(payload: Path, archive: Path, original: dict, *, approved_request: str,
@@ -215,8 +262,8 @@ def verify_linux(payload: Path, archive: Path, original: dict, *, approved_reque
     final, manifest = _approved(payload, original, approved_request, approved_request)
     require("-unknown-linux-" in final["target"], "Linux target required")
     raw = _read(archive.with_name(archive.name + ".json"), 1 << 20)
-    require(sha(raw) == approved_receipt, "wrong approved seal receipt")
     receipt = json.loads(raw)
+    require(raw == encode(receipt) and sha(raw) == approved_receipt, "wrong approved seal receipt")
     helper = final["binaries"]["helper"]
     data = _read(archive, MAX_ARCHIVE)
     require(receipt["archive"] == archive.name and receipt["manifest"] == manifest
@@ -229,5 +276,5 @@ def verify_linux(payload: Path, archive: Path, original: dict, *, approved_reque
     publisher = Ed25519PublicKey.from_public_bytes(public_key)
     publisher.verify(archive_signature, data)
     publisher.verify(helper_signature, executable)
-    return _checks(final, approved_request, receipt, dict(key=sha(public_key),
-                   archiveSignature=sha(archive_signature), helperSignature=sha(helper_signature)))
+    return _signing_receipt(final, approved_request, receipt, dict(key=sha(public_key),
+                            archiveSignature=sha(archive_signature), helperSignature=sha(helper_signature)))

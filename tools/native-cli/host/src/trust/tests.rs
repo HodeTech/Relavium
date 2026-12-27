@@ -160,6 +160,10 @@ active.withdraw(target, '0.2.0')
     fs::write(&state, "{}").unwrap();
     assert!(kit("first").is_err());
     fs::remove_file(&state).unwrap();
+    fs::write(layout.root.join("data.json"), "{}").unwrap();
+    assert!(kit("first").is_err());
+    assert!(!state.exists());
+    fs::remove_file(layout.root.join("data.json")).unwrap();
     fs::write(layout.root.join("selection.json"), "{}").unwrap();
     assert!(kit("first").is_err());
 }

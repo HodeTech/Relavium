@@ -129,17 +129,21 @@ pub struct Version {
     pub manifest: String,
 }
 
+pub fn stable_version(version: &str) -> io::Result<()> {
+    let n = semver::Version::parse(version).map_err(Error::other)?;
+    require(
+        n.pre.is_empty()
+            && n.build.is_empty()
+            && n.major == 0
+            && n.minor < 1_000_000_000
+            && n.patch < 1_000_000_000,
+    )
+}
+
 impl Version {
     pub fn validate(&self) -> io::Result<()> {
-        let n = semver::Version::parse(&self.version).map_err(Error::other)?;
-        require(
-            n.pre.is_empty()
-                && n.build.is_empty()
-                && n.major == 0
-                && n.minor < 1_000_000_000
-                && n.patch < 1_000_000_000
-                && valid_hash(&self.manifest),
-        )
+        stable_version(&self.version)?;
+        require(valid_hash(&self.manifest))
     }
     pub fn dir(&self, dirs: &Layout) -> io::Result<PathBuf> {
         self.validate()?;

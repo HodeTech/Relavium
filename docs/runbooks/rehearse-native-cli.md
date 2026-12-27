@@ -53,7 +53,10 @@ candidates, disposable accounts and the [UAT matrix](../roadmap/phases/cli-nativ
    the required signature. For macOS and Windows use `seal_signed` with
    independently approved request and final digests plus pinned publisher
    identity. For Linux verify detached helper and archive signatures with
-   `verify_linux`. Verify the final bytes again without access to signing keys.
+   `verify_linux`. Retain the `SigningReceipt` from the verifier alongside
+   the sealed bundle receipt. Use its `checks()` with the remaining test and
+   provenance evidence in `Qualification`. Verify the final bytes again
+   without access to signing keys.
 3. Use [Repository](../../tools/native-cli/repository.py) with public role keys
    and independent signing callbacks. Keep its checkpoint outside the repository.
    The private `Rehearsal` generates ephemeral signers and cannot substitute for
@@ -63,7 +66,10 @@ candidates, disposable accounts and the [UAT matrix](../roadmap/phases/cli-nativ
    helper length and SHA-256. Transfer the helper and both directories together.
 4. Pass the evidence per target, exact npm archive and previous inventory to
    [prepare](../../tools/native-cli/inventory.py). Review the resulting digest,
-   target list, checks, origin and custody references. Changing the attempt
+   target list, checks, origin and custody references. Compare the signing
+   receipt to the exact helper, package, target, source and attempt. Keep
+   each approval with its inventory. Its successor pins the approval digest,
+   which the publisher compares with the journal. Changing the attempt
    invalidates approval. Rehearsal references are synthetic. Do not place
    secrets or operator identities in public objects.
 
@@ -86,9 +92,16 @@ record that exposure. Reconcile before any retry. Retain exact bytes and use
 `restore` with the independently saved root and approved digest into an empty
 directory. Never overwrite an active repository with an older timestamp.
 
-If the reply to the timestamp write was lost and the set has since
-expired, use `reconcile` to compare the approved bytes on both channels
-without another network write. Use `restore_for_reissue` for a separately
+If a set expires after an interruption, use `reconcile` to compare approved
+bytes on both channels without another write to the distribution services.
+Verify every recorded object and the actual timestamp generation. A
+confirmed npm publication with the old timestamp still visible needs an
+approved renewal of the **same** recommendations. Pass the `partial`
+inventory as `previous` when preparing that renewal. Do not republish npm.
+If the release stopped before any registry write, retain the original
+release inputs and obtain fresh release approval for that same attempt
+with `previous` set to the `unpublished` inventory. An unresolved write
+blocks either path. Use `restore_for_reissue` for a separately
 pinned historical set. Require the original role signatures, independently
 stored history and a new signature for every expired role. Root succession
 requires both quorums. Review the new inventory and confirm current validity

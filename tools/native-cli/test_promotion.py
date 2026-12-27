@@ -7,14 +7,19 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from tuf.api.exceptions import ExpiredMetadataError
 
 from build import PINS, digest
+from bundle import encode, seal
 from inventory import Attempt, Qualification, prepare, restore, restore_for_reissue, reviewed
 from promotion import Approval, Published, promote, reconcile
 from r2 import TIMESTAMP, Conflict, Stored, Uncertain
 from repository import Rehearsal, Release, verify_repository
+from signing import request, required_checks, verify_linux
 from test_repository import after_outage
+from test_signing import make_payload
 
 LINUX = "x86_64-unknown-linux-gnu"
 MAC = "aarch64-apple-darwin"
@@ -79,31 +84,38 @@ class PromotionTest(unittest.TestCase):
                                digest(self.npm.read_bytes()), previous)
         self.proofs = {}
         for target in targets:
-            windows = target == WINDOWS
-            name = f"relavium-{version}-{target}" + (".zip" if windows else ".tar.gz")
-            package = self.home / name
-            package.write_bytes(name.encode())
-            build = dict(scope="release-complete", hostProfile=profile, target=target,
-                         source=self.attempt.source, version=version, node=PINS["version"],
-                         abi=PINS["abi"], pnpm="9.12.3", npmSha256=self.attempt.npm_sha256,
-                         runtimeSha256=PINS["targets"][target]["sha256"], missingNotices=[],
-                         lockSha256="a"*64, sbomSha256="b"*64, rustSbomSha256="c"*64,
-                         hostLockSha256="d"*64)
-            anchor = "rootSha256" if profile == "distribution" else "testRootSha256"
-            build[anchor] = digest(self.trust)
-            receipt = self.home / (name + ".json")
-            archive = digest(package.read_bytes())
-            receipt.write_text(json.dumps(dict(archive=name, sha256=archive, manifest="0"*64,
-                                              data="1"*64, expanded=64, bytes=len(name), build=build)))
-            helper = self.home / ("helper-" + target)
+            tree = self.home / version / target
+            make_payload(tree, target, hostProfile=profile, rootSha256=digest(self.trust),
+                         version=version, source=self.attempt.source, npmSha256=self.attempt.npm_sha256,
+                         node=PINS["version"], abi=PINS["abi"], pnpm="9.12.3", lockSha256="a" * 64)
+            helper = tree / ("maintain.exe" if target == WINDOWS else "maintain")
             helper.write_bytes(target.encode())
-            proofs = {WINDOWS: ("authenticode", "timestamp"),
-                      MAC: ("developerId", "notarization", "gatekeeper"),
-                      LINUX: ("detachedSignature",)}
+            if profile == "local-fixtures":
+                build = json.loads((tree / "build.json").read_bytes())
+                build["testRootSha256"] = build.pop("rootSha256")
+                (tree / "build.json").write_bytes(encode(build))
+            output = self.home / "sealed"
+            record = seal(tree, output)
+            package = output / record["archive"]
+            receipt = output / (package.name + ".json")
             checks = {k: digest(k.encode()) for k in
-                      (*proofs[target], "cleanInstall", "upgrade", "nativeModules", "provenance")}
-            checks.update(archive=archive, helper=digest(helper.read_bytes()))
-            self.proofs[target] = Qualification(receipt, helper, checks)
+                      ("cleanInstall", "upgrade", "nativeModules", "provenance")}
+            signing = None
+            if profile == "distribution":
+                key = Ed25519PrivateKey.generate()
+                with patch("signing.host", return_value=target):
+                    original = request(tree, source=self.attempt.source, npm_sha256=self.attempt.npm_sha256,
+                                       run=self.attempt.run, attempt=self.attempt.attempt)
+                    signing = verify_linux(tree, package, original, approved_request=digest(encode(original)),
+                                           approved_receipt=digest(receipt.read_bytes()),
+                                           public_key=key.public_key().public_bytes_raw(),
+                                           archive_signature=key.sign(package.read_bytes()),
+                                           helper_signature=key.sign(helper.read_bytes()))
+                checks.update(signing.checks())
+            else:
+                checks.update({k: digest(k.encode()) for k in required_checks(target)})
+                checks.update(archive=record["sha256"], helper=digest(helper.read_bytes()))
+            self.proofs[target] = Qualification(receipt, helper, checks, signing)
         self.repo.publish([Release(p.receipt, notes="Update") for p in self.proofs.values()])
 
     def approve(self):
@@ -263,8 +275,19 @@ class PromotionTest(unittest.TestCase):
             with self.assertRaises(sqlite3.OperationalError):
                 self.promote()
 
+    def reconcile(self):
+        reconcile(self.vault, self.journal, self.trust, self.attempt,
+                  self.approval, self.origin, self.registry)
+
+    def reissue(self, action="renew", role="timestamp"):
+        previous = self.approval.inventory_sha256
+        self.repo = restore_for_reissue(self.vault, self.home / previous, self.trust,
+                                        previous, self.repo.sign, role=role)
+        self.attempt = replace(self.attempt, previous=previous, action=action)
+        return self.approve()
+
     def test_stale_public_read_blocks_npm_or_native(self):
-        self.approve()
+        identity = self.approve()
         public = self.origin.public
 
         def stale(k, *, cold):
@@ -284,8 +307,112 @@ class PromotionTest(unittest.TestCase):
         self.assertTrue(self.registry.objects)
         self.assertNotIn(TIMESTAMP, self.origin.objects)
         self.assertIn(("exposed", "npm", self.attempt.npm_sha256), self.events())
-        self.promote()
+        count = len(self.origin.calls)
+        with after_outage(3):
+            with self.assertRaises(ExpiredMetadataError):
+                self.promote()
+            with patch.object(self.origin, "public", hidden), self.assertRaisesRegex(
+                    ValueError, "public bytes"):
+                self.reconcile()
+            self.reconcile()
+            self.assertEqual(self.events()[-1][:2], ("partial", TIMESTAMP))
+            self.assertTrue(all(op == "public" for op, *_ in self.origin.calls[count:]))
+            with self.assertRaises(ExpiredMetadataError):
+                self.promote()
+            fresh = self.reissue()
+            self.assertNotEqual(fresh, identity)
+            package = self.registry.objects.pop("0.2.1")
+            with self.assertRaises(Uncertain):
+                self.promote()
+            self.registry.objects["0.2.1"] = package
+            helper = reviewed(self.vault, identity)["proofs"][LINUX]["helper"]
+            stored = self.origin.objects.pop(helper)
+            with self.assertRaises((ValueError, Uncertain)):
+                self.promote()
+            self.origin.objects[helper] = stored
+            self.promote()
+            self.assertEqual(self.events()[-1][0], "complete")
+            self.assertEqual(self.origin.read(TIMESTAMP).data,
+                             (self.vault / fresh / TIMESTAMP).read_bytes())
         self.assertEqual(sum(op == "npm" for op, *_ in self.origin.calls), 1)
+
+    def test_partial_release_preserves_original_timestamp_and_rejects_rebase(self):
+        initial = self.approve()
+        self.promote()
+        prior = self.origin.read(TIMESTAMP)
+        self.release("0.2.2", initial)
+        stalled = self.approve()
+        public = self.origin.public
+
+        def offline(key, *, cold):
+            return b"stale" if key.endswith(".snapshot.json") else public(key, cold=cold)
+
+        with patch.object(self.origin, "public", offline), self.assertRaisesRegex(
+                ValueError, "public bytes"):
+            self.promote()
+        self.origin.calls.clear()
+        with after_outage(16):
+            self.origin.objects[TIMESTAMP] = Stored(b"changed", prior.etag)
+            with self.assertRaisesRegex(ValueError, "baseline"):
+                self.reconcile()
+            self.origin.objects[TIMESTAMP] = prior
+            self.reconcile()
+            self.reissue(role="snapshot")
+            self.origin.objects[TIMESTAMP] = Stored(prior.data, '"other"')
+            with self.assertRaisesRegex(ValueError, "baseline"):
+                self.promote()
+            self.origin.objects[TIMESTAMP] = prior
+            self.assertTrue(all(op == "public" for op, *_ in self.origin.calls))
+            with patch.object(self.origin, "public", offline), self.assertRaisesRegex(
+                    ValueError, "public bytes"):
+                self.promote()
+            self.promote()
+            self.assertEqual(self.attempt.previous, stalled)
+            self.assertEqual([call for call in self.origin.calls if call[0] != "public"],
+                             [("put", "metadata/3.snapshot.json", None),
+                              ("put", TIMESTAMP, prior.etag)])
+
+    def test_unpublished_release_needs_new_release_approval(self):
+        self.approve()
+        with patch.object(self.origin, "public", return_value=b"stale"), self.assertRaisesRegex(
+                ValueError, "public bytes"):
+            self.promote()
+        with after_outage(3):
+            self.reconcile()
+            self.assertEqual(self.events()[-1][:2], ("unpublished", TIMESTAMP))
+            self.reissue()
+            with self.assertRaisesRegex(ValueError, "release approval"):
+                self.promote()
+            self.assertFalse(self.registry.objects)
+            self.attempt = replace(self.attempt, action="release")
+            self.approve()
+            self.promote()
+            self.assertEqual(self.events()[-1][0], "complete")
+            self.assertEqual(sum(op == "npm" for op, *_ in self.origin.calls), 1)
+            self.reissue(action="release")
+            with self.assertRaisesRegex(ValueError, "already published"):
+                self.promote()
+
+    def test_expiry_cannot_clear_an_unobserved_immutable_or_npm_intent(self):
+        self.approve()
+        with patch.object(self.origin, "put", side_effect=Uncertain()) as put:
+            with self.assertRaises(Uncertain):
+                self.promote()
+        with after_outage(3), self.assertRaises(Uncertain):
+            self.reconcile()
+        self.origin.put(*put.call_args.args)
+        with patch.object(self.registry, "publish", side_effect=Uncertain()) as publish:
+            with self.assertRaises(Uncertain):
+                self.promote()
+        with after_outage(3):
+            with self.assertRaises(Uncertain):
+                self.reconcile()
+            self.assertEqual(self.events()[-1][:2], ("intent", "npm"))
+            self.registry.publish(*publish.call_args.args)
+            self.reconcile()
+            self.reissue()
+            self.promote()
+            self.assertEqual(sum(op == "npm" for op, *_ in self.origin.calls), 1)
 
     def test_npm_lost_reply_missing_and_wrong_provenance(self):
         self.approve()
@@ -456,4 +583,106 @@ class PromotionTest(unittest.TestCase):
             file.write_bytes(original)
         with self.assertRaises(ValueError):
             restore(self.vault, self.home / "new", b"other", identity)
+        self.assertFalse(self.origin.calls)
+
+    def test_distribution_checks_cannot_be_reused_for_a_new_attempt_or_helper(self):
+        original = self.attempt
+        proof = self.proofs[LINUX]
+        for change in (dict(attempt=2), dict(run=789)):
+            self.attempt = replace(original, **change)
+            with self.assertRaisesRegex(ValueError, "signing"):
+                self.approve()
+        proof.helper.write_bytes(b"another helper")
+        proof.checks["helper"] = digest(proof.helper.read_bytes())
+        for attempt in (original, replace(original, attempt=2)):
+            self.attempt = attempt
+            with self.assertRaisesRegex(ValueError, "signing"):
+                self.approve()
+        self.assertFalse(list(self.vault.iterdir()))
+
+    def test_distribution_requires_the_exact_verifier_receipt(self):
+        proof = self.proofs[LINUX]
+        signing = proof.signing
+        publisher = {**signing.publisher, "key": "0" * 64}
+        for altered in (None, replace(signing, publisher=publisher), replace(signing, publisher={}),
+                        replace(signing, final={**signing.final, "target": MAC}),
+                        *(replace(signing, **{key: "0" * 64}) for key in
+                          ("request", "result", "receipt", "archive"))):
+            self.proofs[LINUX] = replace(proof, signing=altered)
+            with self.assertRaisesRegex(ValueError, "signing"):
+                self.approve()
+        self.proofs[LINUX] = proof
+        raw = proof.receipt.read_bytes()
+        proof.receipt.write_bytes(raw + b" ")
+        with self.assertRaisesRegex(ValueError, "signing"):
+            self.approve()
+        proof.receipt.write_bytes(raw)
+        saved = reviewed(self.vault, self.approve())["proofs"][LINUX]["signing"]
+        self.assertEqual(saved["publisher"], signing.publisher)
+        self.assertEqual(saved["result"], digest(encode(saved["final"])))
+        self.assertEqual(saved["receipt"], digest(raw))
+
+    def test_release_reissue_preserves_even_a_fixture_helper(self):
+        first = self.approve()
+        self.promote()
+        self.release("0.2.2", first, profile="local-fixtures")
+        second = self.approve()
+        self.promote()
+        self.repo.renew()
+        self.attempt = replace(self.attempt, previous=second)
+        proof = self.proofs[LINUX]
+        proof.helper.write_bytes(b"replacement")
+        proof.checks["helper"] = digest(proof.helper.read_bytes())
+        with self.assertRaisesRegex(ValueError, "reissue would change qualification"):
+            self.approve()
+
+    def test_missing_or_changed_approval_breaks_admission_and_independent_recovery(self):
+        first = self.approve()
+        self.promote()
+        self.release("0.2.2", first)
+        second = self.approve()
+        path = self.vault / first / "approval.json"
+        original = path.read_bytes()
+        changed = encode({**json.loads(original), "native_evidence_sha256": "c" * 64})
+        self.origin.calls.clear()
+        path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.promote()
+        path.write_bytes(changed)
+        with self.assertRaisesRegex(ValueError, "approval"):
+            self.promote()
+        self.assertFalse(self.origin.calls)
+        path.write_bytes(original)
+        self.promote()
+        output = self.home / "recovered"
+        for damage, error in ((None, FileNotFoundError), (changed, ValueError)):
+            path.unlink()
+            if damage:
+                path.write_bytes(damage)
+            with self.assertRaises(error):
+                restore(self.vault, output, self.trust, second)
+            with self.assertRaises(error):
+                restore_for_reissue(self.vault, output, self.trust, second, self.repo.sign)
+            self.assertFalse(output.exists())
+            path.write_bytes(original)
+        restore(self.vault, output, self.trust, second)
+
+    def test_ledger_rejects_a_replaced_approval_even_before_successor_freeze(self):
+        first = self.approve()
+        self.promote()
+        path = self.vault / first / "approval.json"
+        original = path.read_bytes()
+        self.origin.calls.clear()
+        path.unlink()
+        with self.assertRaises((ValueError, FileNotFoundError)):
+            self.promote()
+        self.assertFalse(path.exists())
+        path.write_bytes(encode({**json.loads(original), "npm_evidence_sha256": "c" * 64}))
+        self.approval = replace(self.approval, npm_evidence_sha256="c" * 64)
+        with self.assertRaisesRegex(ValueError, "approval"):
+            self.promote()
+        self.release("0.2.2", first)
+        self.approve()
+        with self.assertRaisesRegex(ValueError, "approval"):
+            self.promote()
         self.assertFalse(self.origin.calls)

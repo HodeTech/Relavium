@@ -23,6 +23,33 @@ WINDOWS_ID = Authenticode("c"*64, "d"*64, "10.0.22621.0", sha(b"sdk"))
 INPUTS = dict(source="a"*40, npm_sha256="b"*64, run=5, attempt=2)
 
 
+def make_payload(tree, target, **fields):
+    cpu = {MAC: "darwin-arm64", WIN: "win32-x64-msvc", LINUX: "linux-x64-gnu"}[target]
+    ext = ".exe" if target == WIN else ""
+    for name in ["launcher" + ext, "maintain" + ext, "runtime/Relavium" + ext,
+                 "runtime/LICENSE", "sbom.json", "node_modules/relavium/dist/index.js",
+                 "node_modules/relavium/drizzle/meta/_journal.json",
+                 "node_modules/relavium/drizzle/0001.sql",
+                 "node_modules/relavium/package.json", "node_modules/relavium/LICENSE",
+                 "node_modules/" + SQLITE, f"node_modules/@napi-rs/keyring-{cpu}/keyring.{cpu}.node",
+                 f"node_modules/relavium/dist/native-fs/{target}.node"]:
+        path = tree / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(name.encode())
+    props = [{"name": "relavium:" + k, "value": v} for k, v in
+             [("target", target), ("cargo-lock-sha256", "0" * 64), ("notices-sha256", sha(b"notice"))]]
+    rust = encode({"metadata": {"properties": props}})
+    (tree / "rust-sbom.json").write_bytes(rust)
+    (tree / "rust-notices.txt").write_bytes(b"notice")
+    info = {"version": "0.2.0", "target": target, "scope": "release-complete",
+            "hostProfile": "distribution", "rootSha256": "1" * 64, "hostLockSha256": "0" * 64,
+            "runtimeSha256": PINS["targets"][target]["sha256"], "missingNotices": [],
+            "source": INPUTS["source"], "npmSha256": INPUTS["npm_sha256"],
+            "rustSbomSha256": sha(rust), "sbomSha256": sha(b"sbom.json")}
+    info.update(fields)
+    (tree / "build.json").write_bytes(encode(info))
+
+
 class PublisherChecks(unittest.TestCase):
     """OS probes are simulated. Linux uses real, disposable Ed25519 signatures."""
 
@@ -37,29 +64,7 @@ class PublisherChecks(unittest.TestCase):
         mocked = patch("signing.host", return_value=target)
         mocked.start()
         self.addCleanup(mocked.stop)
-        cpu = {MAC: "darwin-arm64", WIN: "win32-x64-msvc", LINUX: "linux-x64-gnu"}[target]
-        ext = ".exe" if target == WIN else ""
-        for name in ["launcher" + ext, "maintain" + ext, "runtime/Relavium" + ext,
-                     "runtime/LICENSE", "sbom.json", "node_modules/relavium/dist/index.js",
-                     "node_modules/relavium/drizzle/meta/_journal.json",
-                     "node_modules/relavium/drizzle/0001.sql",
-                     "node_modules/relavium/package.json", "node_modules/relavium/LICENSE",
-                     "node_modules/" + SQLITE, f"node_modules/@napi-rs/keyring-{cpu}/keyring.{cpu}.node",
-                     f"node_modules/relavium/dist/native-fs/{target}.node"]:
-            path = self.tree / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(name.encode())
-        props = [{"name": "relavium:" + k, "value": v} for k, v in
-                 [("target", target), ("cargo-lock-sha256", "0" * 64), ("notices-sha256", sha(b"notice"))]]
-        rust = encode({"metadata": {"properties": props}})
-        (self.tree / "rust-sbom.json").write_bytes(rust)
-        (self.tree / "rust-notices.txt").write_bytes(b"notice")
-        info = {"version": "0.2.0", "target": target, "scope": "release-complete",
-                "hostProfile": "distribution", "rootSha256": "1" * 64, "hostLockSha256": "0" * 64,
-                "runtimeSha256": PINS["targets"][target]["sha256"], "missingNotices": [],
-                "source": INPUTS["source"], "npmSha256": INPUTS["npm_sha256"],
-                "rustSbomSha256": sha(rust), "sbomSha256": sha(b"sbom.json")}
-        (self.tree / "build.json").write_bytes(encode(info))
+        make_payload(self.tree, target)
         return request(self.tree, **INPUTS)
 
     def signed(self, original, identity=MAC_ID):
@@ -89,7 +94,9 @@ class PublisherChecks(unittest.TestCase):
         original = self.payload(MAC)
         (self.tree / "maintain").write_bytes(b"externally signed")
         with patch("signing._probe", side_effect=self.mac_probe) as probe:
-            receipt, checks = self.signed(original)
+            receipt, signing = self.signed(original)
+        checks = signing.checks()
+        signing.checked(checks, sha(encode(receipt)), target=MAC, version="0.2.0", **INPUTS)
         calls = [call.args[0] for call in probe.call_args_list]
         signatures = [args for args in calls if "--verify" in args]
         self.assertEqual(len(signatures), 6)
@@ -161,7 +168,9 @@ class PublisherChecks(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unexpected Authenticode"):
                     self.signed(original, WINDOWS_ID)
             with patch("signing._probe", side_effect=inspect) as probe:
-                _, checks = self.signed(original, WINDOWS_ID)
+                receipt, signing = self.signed(original, WINDOWS_ID)
+                checks = signing.checks()
+                signing.checked(checks, sha(encode(receipt)), target=WIN, version="0.2.0", **INPUTS)
                 self.assertEqual(probe.call_count, 12)
             self.assertEqual(set(checks), required_checks(WIN) | {"archive", "helper"})
             sdk.write_bytes(b"other sdk")
@@ -188,7 +197,9 @@ class PublisherChecks(unittest.TestCase):
                       public_key=key.public_key().public_bytes_raw(),
                       archive_signature=key.sign(archive.read_bytes()),
                       helper_signature=key.sign((self.tree / "maintain").read_bytes()))
-        checks = verify_linux(self.tree, archive, original, **params)
+        signing = verify_linux(self.tree, archive, original, **params)
+        checks = signing.checks()
+        signing.checked(checks, sha(encode(receipt)), target=LINUX, version="0.2.0", **INPUTS)
         self.assertEqual(set(checks), {"archive", "helper", "detachedSignature"})
         self.assertEqual(checks["archive"], receipt["sha256"])
         for change in (dict(public_key=Ed25519PrivateKey.generate().public_key().public_bytes_raw()),

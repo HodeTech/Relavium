@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -105,8 +106,19 @@ def perform(work, tree, repo, output, first, *, smoke=True):
 
     enroll(repo, output, first)
     origin = kit("first")
+    for args in (["install", "invalid"], ["stage", version, "1.0.0", "manual"],
+                 ["offline", version, second], ["check", version + "-rc"]):
+        request(origin, args, "error")
+    if not WINDOWS:
+        request(origin, ["install", b"\xff"], "error")
+    expect(not root.exists(), "invalid request changed installation state")
     print("Install the original bytes", flush=True)
     request(origin, ["offline"], "installed")
+    current(version)
+    # Interrupted first install, before creating either launcher copy.
+    command.unlink()
+    (root / "bootstrap").unlink()
+    request(origin, ["offline"], "current")
     current(version)
     if smoke:
         subprocess.run([sys.executable, HERE / "smoke.py", "--payload", root / "versions" / version,
@@ -130,17 +142,32 @@ def perform(work, tree, repo, output, first, *, smoke=True):
     request(updated, ["offline", second], "error")
     current(version)
     target_path.write_bytes(original)
+    def changed_ledger(operation):
+        before = (root / "selection.json").read_bytes()
+        with contextlib.closing(sqlite3.connect(state / "history.db")) as db:
+            with db:
+                db.execute("INSERT INTO __drizzle_migrations (hash,created_at) VALUES ('later',9999999999999)")
+        try:
+            expect(request(updated, [operation], "error")["reason"] == "migration", "missed ledger change")
+            expect((root / "selection.json").read_bytes() == before, "changed incompatible selection")
+        finally:
+            with contextlib.closing(sqlite3.connect(state / "history.db")) as db:
+                with db:
+                    db.execute("DELETE FROM __drizzle_migrations WHERE hash='later'")
+
     print("Stage during an active session, activate offline and recover", flush=True)
     with active_session(root):
         request(updated, ["offline", second], "pending")
         expect(json.loads((root / "selection.json").read_bytes())["current"]["version"] == version,
                "live session changed")
+    changed_ledger("activate")
     current(second)
     # A crash after the old directory was moved must finish on the next launch.
     (root / "versions" / second).rename(root / "repair-next")
     current(second)
     request(origin, ["offline"], "error")
     current(second)
+    changed_ledger("recover")
     request(updated, ["recover"], "recovered")
     current(version)
     print("Withdraw pending release and block stale kit", flush=True)
@@ -155,6 +182,18 @@ def perform(work, tree, repo, output, first, *, smoke=True):
     current(version)
     run([withdrawn, "verify"], env, work)
     print("Repair a damaged tree without deleting unexpected files", flush=True)
+    backup = root / "bootstrap"
+    original = backup.read_bytes()
+    backup.write_bytes(b"changed")
+    request(withdrawn, ["repair-offline"], "error")
+    request(withdrawn, ["remove", "--confirm"], "error")
+    expect(not (root / "repair-next").exists() and not (root / "removing.json").exists(),
+           "failed preflight published an intent")
+    current(version)
+    backup.write_bytes(original)
+    (root / "repair-next").mkdir()
+    current(version)
+    expect(not (root / "repair-next").exists(), "failed repair blocked future attempts")
     damaged = root / "versions" / version / "sbom.json"
     damaged.write_bytes(b"changed")
     run([withdrawn, "verify"], env, work, success=False)
