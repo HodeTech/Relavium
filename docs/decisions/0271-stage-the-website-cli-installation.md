@@ -1,8 +1,8 @@
 # ADR-0271: Stage the website CLI installation before switching the launcher
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-0275](0275-install-a-private-cli-runtime-per-platform.md)
 - **Date**: 2026-12-24
-- **Related**: [CLI distribution](0051-cli-distribution-thin-bundle-private-engine.md), [Node and SQLite](0067-node-supported-floor-22-reaffirm-better-sqlite3.md), [release artifact](0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md), [installer finding](../roadmap/deferred-tasks.md#website-installer-lifecycle-scripts), [dependency and security principle](../standards/architectural-principles.md#9-build-in-house-minimize-third-party-dependencies)
+- **Related**: [ADR-0275](0275-install-a-private-cli-runtime-per-platform.md) (supersedes this), [CLI distribution](0051-cli-distribution-thin-bundle-private-engine.md), [Node and SQLite](0067-node-supported-floor-22-reaffirm-better-sqlite3.md), [release artifact](0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md), [installer finding](../roadmap/deferred-tasks.md#website-installer-lifecycle-scripts), [dependency and security principle](../standards/architectural-principles.md#9-build-in-house-minimize-third-party-dependencies)
 
 ## Context
 

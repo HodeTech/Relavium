@@ -1,8 +1,8 @@
 # ADR-0274: Check and stage CLI updates by user choice
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-0276](0276-authorize-native-releases-and-updates.md)
 - **Date**: 2026-12-25
-- **Related**: [Local-first](../product-constraints.md#local-first-in-phase-1), [CLI distribution](0051-cli-distribution-thin-bundle-private-engine.md), [Staging](0271-stage-the-website-cli-installation.md), [Windows staging](0273-stage-the-windows-cli-installation.md)
+- **Related**: [ADR-0276](0276-authorize-native-releases-and-updates.md) (supersedes this), [Local-first](../product-constraints.md#local-first-in-phase-1), [CLI distribution](0051-cli-distribution-thin-bundle-private-engine.md), [Staging](0271-stage-the-website-cli-installation.md), [Windows staging](0273-stage-the-windows-cli-installation.md)
 
 ## Context
 

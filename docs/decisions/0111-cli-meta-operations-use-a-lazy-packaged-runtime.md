@@ -10,6 +10,8 @@
 > This exception ends at 1.0 or the earlier delivery of the Step 9c/9d
 > custody path. All other build, runtime and map checks remain in force.
 
+> Amended 2026-12-27: [ADR-0275](0275-install-a-private-cli-runtime-per-platform.md) adds a platform envelope around the same finalized CLI. The npm package boundary remains in force.
+
 ## Context
 
 At baseline `702cdc9c`, program → specs → dispatch imports native/DB/provider/TUI

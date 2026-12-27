@@ -10,10 +10,10 @@
 > differences between the two are deliberate. `current.md` may override recommended ordering — it may **not**
 > redefine a security boundary, a scope line, or a milestone acceptance criterion.
 
-**CLI distribution proposal · 2026-12-27.** The [native distribution plan](phases/cli-native-distribution.md)
-is awaiting maintainer review. It covers self-contained packages, signed
+**CLI distribution · 2026-12-27.** The [native distribution plan](phases/cli-native-distribution.md)
+is approved for implementation and isolated tests. It covers self-contained packages, signed
 updates from Cloudflare R2 and migration from the existing installers.
-Current install instructions and release authority remain unchanged.
+The maintainer approved the narrow Rust exception and the tough client for isolated implementation. Current install instructions and release authority remain unchanged.
 
 **Public repository · 2026-12-22.** The repository is public under its
 [existing license](../../LICENSE). The [open source review plan](phases/open-source-review.md)

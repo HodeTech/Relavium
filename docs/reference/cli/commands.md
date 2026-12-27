@@ -66,7 +66,7 @@ version. Registry checks contact `registry.npmjs.org`, which can see transport
 metadata such as IP address. Installation can also contact GitHub for native
 binaries.
 
-The [update design](../../decisions/0274-check-and-stage-cli-updates-by-user-choice.md)
+The [npm update path](../../decisions/0276-authorize-native-releases-and-updates.md)
 pins the registry signing key and checks the signed identity, version and
 integrity against the staged lock. npm downloads with lifecycle scripts
 disabled before the approved SQLite rebuild and launcher checks. A cancelled

@@ -1,8 +1,8 @@
 # ADR-0273: Stage the Windows CLI installation
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-0275](0275-install-a-private-cli-runtime-per-platform.md)
 - **Date**: 2026-12-24
-- **Related**: [Staged installation](0271-stage-the-website-cli-installation.md), [Node and SQLite](0067-node-supported-floor-22-reaffirm-better-sqlite3.md), [dependency and security principle](../standards/architectural-principles.md#9-build-in-house-minimize-third-party-dependencies)
+- **Related**: [ADR-0275](0275-install-a-private-cli-runtime-per-platform.md) (supersedes this), [Staged installation](0271-stage-the-website-cli-installation.md), [Node and SQLite](0067-node-supported-floor-22-reaffirm-better-sqlite3.md), [dependency and security principle](../standards/architectural-principles.md#9-build-in-house-minimize-third-party-dependencies)
 
 ## Context
 

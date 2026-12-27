@@ -101,8 +101,10 @@ See [docs/roadmap/current.md](docs/roadmap/current.md) for live status.
 
 1. **TypeScript-first, strict.** No `any`, no unsafe `as`.
    [ADR-0125](docs/decisions/0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md)
-   permits a narrow Rust/Node-API CLI filesystem metadata adapter; shared/core
-   and the LLM seam remain platform-pure TypeScript.
+   permits the Rust/Node-API filesystem metadata adapter.
+   [ADR-0275](docs/decisions/0275-install-a-private-cli-runtime-per-platform.md)
+   permits Rust only for the additional native launcher and installation/update helper.
+   Application policy, shared/core and the LLM seam remain TypeScript.
 2. **Build in-house; minimize deps.** No new runtime dependency without an ADR.
    Never the Vercel AI SDK or LangChain — Relavium owns `@relavium/llm`.
 3. **Never reinvent security-critical primitives.** Use vetted crypto, TLS and OS keychains.

@@ -15,6 +15,8 @@
 > accepting this decision nor a successful dry run authorizes a release.
 > The [runbook](../runbooks/release-a-surface.md) tracks maintainer actions.
 
+> Amended 2026-12-27: [ADR-0276](0276-authorize-native-releases-and-updates.md) Native approval adds a separate release inventory. All npm admission and custody requirements continue.
+
 ## Context
 
 ### Today's release path

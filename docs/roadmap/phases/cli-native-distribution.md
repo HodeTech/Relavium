@@ -1,6 +1,6 @@
 # Native CLI distribution and updates
 
-> Status: Proposed for maintainer review · 2026-12-27 · No implementation or rollout authorized
+> Status: Implementation in progress · 2026-12-27 · No public rollout authorized
 
 **Goal** — A user installs once without system Node.js, npm, a compiler or administrator
 rights, types `relavium` and lands on Home. Updates preserve work and never require
@@ -39,7 +39,7 @@ flowchart LR
 | Who updates | Retain Manual as default, Notify and Automatic patches by explicit choice. Website installations manage themselves. | People running the published 0.2.0 need a one-time manual action. An existing npm grant does not silently expand to a new origin. |
 | First launch | Qualify macOS arm64, Windows x64 and Linux x64 glibc first. Prepare all eight targets from the start. | Publish only proven targets. Never silently drop an existing supported install path. |
 
-**What to settle in the plan review**
+**Decisions and release prerequisites**
 
 1. Confirm the pilot targets and the proposed [native code exception](#approval-and-boundaries).
    The installer must run before the packaged Node runtime is available.
@@ -81,7 +81,9 @@ that release. Use the [project vocabulary](../../glossary.md) and
 
 ### Approval and boundaries
 
-If the plan is approved, prepare the following decisions **before** implementing
+See [packaging decision](../../decisions/0275-install-a-private-cli-runtime-per-platform.md)
+and [delivery decision](../../decisions/0276-authorize-native-releases-and-updates.md).
+The maintainer approved the Rust scope and tough client on 2026-12-27. Review these decisions **before** implementing
 the affected boundary. Review them together so an installer never depends on a
 release path that cannot legally or technically produce it.
 
@@ -135,6 +137,12 @@ signing eligibility and hardware inventory in parallel with packaging.
 | Windows x64 and arm64 | Start on x64. Verify native ARM64 and emulated shells separately. Test PowerShell 5.1 and 7, CMD, Unicode user directories, console handles, locked files and user PATH. |
 | Linux glibc x64 and arm64 | Start on x64. Test the oldest supported libc, CPU and C++ runtime on real target hosts. Exercise desktop keyring and a headless session with no secret service. |
 | Linux musl x64 and arm64 | Qualify separately. Require a verified runtime and all target modules. If an upstream build is missing, evaluate a reproducible source build in CI before advertising that target. |
+
+A 32-bit shell on a 64-bit Windows host should select the native OS target.
+Native Windows x86 has no official Node 24 archive or verified filesystem
+adapter here. Node 22 x86 would require a separate runtime and adapter
+qualification. Do not offer it. The signed Node distribution currently
+also lacks Linux arm64 musl. Keep this target explicit and unavailable.
 
 The [adapter inventory](../../../tools/native-fs/catalog.mjs) is the starting list.
 For each target record OS floor, CPU features, libc, runtime, ABI, native libraries,
@@ -478,19 +486,16 @@ and its independent trust and network preferences separate.
 
 | Starting point | Transition and verification |
 | --- | --- |
-| Published 0.2.0 | Offer the website installer once through release notes and the site. No silent delivery to a CLI without an updater. A new native installation does not require first upgrading npm. |
-| Existing Unix website install | Check the owned link under `~/.local/bin` and its matching stage and marker. Record the old destination, stage and test in parallel, then replace only the confirmed link. Recheck immediately before switching. |
-| Existing Windows website install | Validate the old `%APPDATA%\npm\relavium.cmd` against its marker. Present the move to a local per-machine user folder. Test the new executable first. Retire only the matching owned shim with consent and restore it on failure. Confirm actual resolution in PowerShell and CMD. |
-| Website build with npm updater | Reuse language, skipped versions where applicable and user settings. Keep a record of previous network preferences. Start native checks in Manual until the new destination is explicitly accepted. Keep caches, consent and reservations distinct by source. |
-| Package manager, source build or ambiguous ownership | Show how the active command was resolved. Direct updates to the original owner. Offer a separate install by explicit choice. Never delete or silently shadow an alias, checkout, package manager shim or another account's command. |
-| Repair or removal | Allow a verified repair even when Home cannot open. Uninstall only owned files and consented PATH entries after users exit. Preserve projects, history, backups and keychain entries. Explain separate data removal. |
+| Existing Relavium npm command | Replace a verified user-owned Relavium launcher after the new installation passes its tests. Preserve a recoverable copy and recheck ownership before switching. Keep npm package files and all user data. |
+| Ambiguous or system command | Explain the conflicting command and the absolute path. No elevation, guessing or replacing unrelated files. |
+| Native update | Keep choice, skip and cache state separate from npm. Keep the previous compatible native version for explicit recovery. |
+| Repair or removal | Allow independent verification and repair. Remove only owned files after sessions exit. Preserve projects, history, backups and keychain entries. |
 
-Coordinate legacy and native installers with the existing installation claim.
-Test old installer reruns and concurrent updates. Uncoordinated old versions may
-still exist. Require them to close, revalidate ownership after waiting and refuse
-ambiguous replacement. Verify identity and access to the same OS keychain entry
-before and after migration using disposable credentials. A changed publisher or
-access prompt must never cause silent key deletion or plaintext export.
+The 2026-12-27 maintainer scope change prioritizes fresh installations.
+There is no legacy preference importer, support matrix for old npm versions
+or automatic transfer of prior network consent. Exercise command conflicts
+with disposable fixtures. Concurrent installers must serialize or refuse
+a changed command. Verify real credentials only on disposable OS accounts.
 
 **Step 3 exit**
 
@@ -517,7 +522,7 @@ human observations. Never count a missing result as a pass.
 | --- | --- |
 | Clean install and first success | A new user copies the suggested command, opens Home, runs the sample and reopens a saved run without developer help. No local toolchain, elevated access or unintended network. |
 | Launcher and tools | Exercise terminal titles in supported terminals, pipes, spaces, Turkish characters, long paths, signals, interactive chat, model changes, SQLite, keyring, file permissions, QuickJS, MCP and isolation. Loading a module alone is insufficient. |
-| Migration | From actual 0.2.0 and the previous two supported native versions when available, compare chats, costs, grants, preferences, saved runs and credential references after two opens. Probe an older writer and a separately restored copy. |
+| Migration | From a verified npm command fixture and previous native versions when available, compare chats, costs, grants, preferences, saved runs and credential references after two opens. Probe an older writer and a separately restored copy. |
 | Policy and concurrency | With a controlled clock and recorded test requests prove zero update traffic in Manual, one shared daily attempt in Notify, skip and revocation, explicit cross-line review, a long idle session, two simultaneous starts and no activation during a run. |
 | Distribution failures | Reject wrong targets, incomplete archives, mismatched signatures, stale or mixed metadata, changed launcher, revoked key and missing native dependency. Exercise proxy, offline kit, 404, timeout, throttling, low disk and reboot at commit. Preserve the last usable command. |
 | Recovery | Rehearse compatible recovery, interrupted migration, withdrawn build, compromised signing role, R2 outage, partial npm publication and restore to a clean origin. Verify a fresh install and a long-offline client after recovery. |
@@ -575,6 +580,7 @@ and recovery before the maintainer resumes rollout.
 
 **Completion** requires the exact release inventory, target support table,
 review dispositions, user trial results, verified restore and incident contacts
-in the phase record. Keep private traces outside tracked docs. Until approval,
-this document is a proposal. No deployment, repository setting, secret, DNS
+in the phase record. Keep private traces outside tracked docs.
+Implementation approval covers local work and isolated rehearsal.
+No deployment, repository setting, secret, DNS
 record, npm release or installation changes follow from its existence.
