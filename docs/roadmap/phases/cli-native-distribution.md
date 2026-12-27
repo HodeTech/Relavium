@@ -1,6 +1,10 @@
 # Native CLI distribution and updates
 
-> Status: Implementation in progress · 2026-12-27 · No public rollout authorized
+> Status: Private rehearsal · 2026-12-27 · No public rollout authorized
+>
+> The [implementation record](cli-native-distribution/implementation-log.md) identifies
+> the reviewed changes, verified installations and outstanding evidence.
+> The exit criteria below apply to the full target set unless otherwise stated.
 
 **Goal** — A user installs once without system Node.js, npm, a compiler or administrator
 rights, types `relavium` and lands on Home. Updates preserve work and never require
@@ -41,7 +45,7 @@ flowchart LR
 
 **Decisions and release prerequisites**
 
-1. Confirm the pilot targets and the proposed [native code exception](#approval-and-boundaries).
+1. Keep the pilot targets within the approved [native code exception](#approval-and-boundaries).
    The installer must run before the packaged Node runtime is available.
    A small Rust helper can reuse the existing build toolchain and a maintained
    TUF client. A shell-only entry point would need separate verification and
@@ -83,22 +87,19 @@ that release. Use the [project vocabulary](../../glossary.md) and
 
 See [packaging decision](../../decisions/0275-install-a-private-cli-runtime-per-platform.md)
 and [delivery decision](../../decisions/0276-authorize-native-releases-and-updates.md).
-The maintainer approved the Rust scope and tough client on 2026-12-27. Review these decisions **before** implementing
-the affected boundary. Review them together so an installer never depends on a
-release path that cannot legally or technically produce it.
+The maintainer approved the Rust scope and tough client for implementation and
+isolated tests on 2026-12-27. [ADR-0277](../../decisions/0277-use-tough-and-python-tuf-for-native-delivery.md)
+records the library choices. Keep production authorization separate.
 
 1. **Packaging and bootstrap.** Extend [ADR-0051](../../decisions/0051-cli-distribution-thin-bundle-private-engine.md)
    and [ADR-0111](../../decisions/0111-cli-meta-operations-use-a-lazy-packaged-runtime.md)
    with a platform package around the same CLI. Supersede the single-channel
    decisions in [ADR-0271](../../decisions/0271-stage-the-website-cli-installation.md)
    and [ADR-0273](../../decisions/0273-stage-the-windows-cli-installation.md).
-   Propose a narrow Rust boundary for the launcher and installer. This requires
-   explicit maintainer approval and corresponding changes to the
-   [TypeScript rule](../../standards/architectural-principles.md#2-one-language--typescript)
-   and both agent guides.
-   [ADR-0125](../../decisions/0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md)
-   authorizes the filesystem adapter alone. Without approval, return this choice
-   for redesign before writing native code.
+   The [TypeScript rule](../../standards/architectural-principles.md#2-one-language--typescript)
+   and both agent guides allow Rust for the launcher and the installation
+   and update helper. [ADR-0125](../../decisions/0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md)
+   separately authorizes the filesystem adapter.
 2. **Release and update trust.** Supersede the npm-only part of
    [ADR-0274](../../decisions/0274-check-and-stage-cli-updates-by-user-choice.md)
    and explicitly authorize the native artifact set alongside the npm path in
@@ -491,11 +492,14 @@ and its independent trust and network preferences separate.
 | Native update | Keep choice, skip and cache state separate from npm. Keep the previous compatible native version for explicit recovery. |
 | Repair or removal | Allow independent verification and repair. Remove only owned files after sessions exit. Preserve projects, history, backups and keychain entries. |
 
-The 2026-12-27 maintainer scope change prioritizes fresh installations.
-There is no legacy preference importer, support matrix for old npm versions
-or automatic transfer of prior network consent. Exercise command conflicts
-with disposable fixtures. Concurrent installers must serialize or refuse
-a changed command. Verify real credentials only on disposable OS accounts.
+On 2026-12-27 the maintainer prioritized fresh installations and requested
+that the new installer take over a recognized npm command. Follow the
+[handoff contract](../../reference/cli/native-distribution.md) for recognition,
+backup, repair and restoration. There is no legacy preference importer, support
+matrix for old npm versions or automatic transfer of prior network consent.
+Exercise command conflicts with disposable fixtures. Concurrent installers must
+serialize or refuse a changed command. Verify real credentials only on
+disposable OS accounts.
 
 **Step 3 exit**
 
@@ -542,9 +546,9 @@ human observations. Never count a missing result as a pass.
       [coverage](../../standards/testing.md#coverage-expectations) including
       the 90% line and branch target for core, LLM and MCP. Cover CLI journeys,
       native tests and actual installed packages separately.
-- [ ] Keep [content checks](../../decisions/0272-scope-push-checks-to-content-changes.md)
-      fast for prose. The [classifier](../../../tools/ci/change-scope.mjs) currently
-      includes all of `site/`. Give executable bootstrap, installer generator,
+- [x] Keep [content checks](../../decisions/0272-scope-push-checks-to-content-changes.md)
+      fast for prose. The [classifier](../../../tools/ci/change-scope.mjs)
+      lists the eligible site paths. Give executable bootstrap, installer generator,
       trust pins and delivery changes mandatory platform and negative tests
       even if only site files change. Verify previous and new paths on renames.
       A content-only pass cannot qualify a release.

@@ -10,10 +10,11 @@
 > differences between the two are deliberate. `current.md` may override recommended ordering — it may **not**
 > redefine a security boundary, a scope line, or a milestone acceptance criterion.
 
-**CLI distribution · 2026-12-27.** The [native distribution plan](phases/cli-native-distribution.md)
-is approved for implementation and isolated tests. It covers self-contained packages, signed
-updates from Cloudflare R2 and migration from the existing installers.
-The maintainer approved the narrow Rust exception and the tough client for isolated implementation. Current install instructions and release authority remain unchanged.
+**CLI distribution · 2026-12-27.** The [native distribution work](phases/cli-native-distribution.md)
+is ready for private review. The [implementation record](phases/cli-native-distribution/implementation-log.md)
+covers the installed macOS rehearsal, reversible npm command replacement,
+signed updates and the remaining platform and operational checks.
+Public installation still uses npm. No native release or production R2 access is authorized.
 
 **Public repository · 2026-12-22.** The repository is public under its
 [existing license](../../LICENSE). The [open source review plan](phases/open-source-review.md)
