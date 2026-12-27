@@ -80,6 +80,9 @@ active.withdraw(target, '0.2.0')
     let cached = || load(&layout, Source::Cached, &pin);
     assert!(cached().is_err());
     assert_eq!(category(&kit("expired").err().unwrap()), Some("expired"));
+    let initial: serde_json::Value =
+        serde_json::from_slice(&fs::read(layout.root.join("trust.json")).unwrap()).unwrap();
+    assert_eq!(initial["time"], 1_798_329_600u64);
     let verified = kit("first").unwrap();
     let valid = verified.channel().to_owned();
     let digest = hex::encode(Sha256::digest(b"archive"));

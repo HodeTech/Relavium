@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -54,7 +55,7 @@ class PublisherChecks(unittest.TestCase):
         (self.tree / "rust-sbom.json").write_bytes(rust)
         (self.tree / "rust-notices.txt").write_bytes(b"notice")
         info = {"version": "0.2.0", "target": target, "scope": "release-complete",
-                "hostProfile": "local-fixtures", "hostLockSha256": "0" * 64,
+                "hostProfile": "distribution", "rootSha256": "1" * 64, "hostLockSha256": "0" * 64,
                 "runtimeSha256": PINS["targets"][target]["sha256"], "missingNotices": [],
                 "source": INPUTS["source"], "npmSha256": INPUTS["npm_sha256"],
                 "rustSbomSha256": sha(rust), "sbomSha256": sha(b"sbom.json")}
@@ -73,6 +74,16 @@ class PublisherChecks(unittest.TestCase):
                    if args[-1].name == "Relavium" else b"")
             return raw, b"CodeDirectory v=20500 size=341 flags=0x10000(runtime)\nTimestamp=Today\n"
         return b"", b""
+
+    def test_no_signing_request_for_fixture_or_unpinned_build(self):
+        self.payload(MAC)
+        path = self.tree / "build.json"
+        info = json.loads(path.read_bytes())
+        del info["rootSha256"]
+        for unsafe in (info, {**info, "hostProfile": "local-fixtures", "testRootSha256": "b" * 64}):
+            path.write_bytes(encode(unsafe))
+            with self.assertRaisesRegex(ValueError, "trust profile"):
+                request(self.tree, **INPUTS)
 
     def test_external_mac_signing_verifies_nested_modules_before_sealing(self):
         original = self.payload(MAC)
@@ -125,6 +136,7 @@ class PublisherChecks(unittest.TestCase):
         with patch("signing._probe", side_effect=changed):
             with self.assertRaisesRegex(ValueError, "changed after platform"):
                 self.signed(original)
+        self.assertFalse(self.out.exists())
 
     def test_windows_all_signatures_timestamp_and_pinned_publisher(self):
         original = self.payload(WIN)

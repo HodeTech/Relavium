@@ -211,17 +211,18 @@ class Checkpoint:
 
 @dataclass
 class _State:
-    trust: TrustedMetadataSet
+    roles: dict[str, Root | Timestamp | Snapshot | Targets]
     metadata: dict[str, bytes]
     channels: dict[str, dict]
+    reference_time: datetime
 
     def checkpoint(self, withdrawn=frozenset()):
         ts = self.metadata.get("timestamp.json")
-        root = self.metadata[f"{self.trust.root.version}.root.json"]
+        root = self.metadata[f"{self.roles['root'].version}.root.json"]
         return Checkpoint(_digest(root), _digest(ts) if ts else None, withdrawn)
 
 
-def _load_metadata(directory, trusted_root, *, initial=False):
+def _load_metadata(directory, trusted_root, *, initial=False, recovery=None):
     folder = directory / "metadata"
     for path in (directory, folder, directory / "targets"):
         _ordinary(path, directory=True)
@@ -244,7 +245,7 @@ def _load_metadata(directory, trusted_root, *, initial=False):
     if initial:
         _require(len(roots) == 1 and not os.path.lexists(folder / "timestamp.json")
                  and not trust.root.is_expired(), "unexpected repository state")
-        return _State(trust, selected, {})
+        return _State({"root": trust.root}, selected, {}, trust.reference_time)
 
     def fetch(name, role):
         data = selected[name] = _read(folder / name, LIMIT[role])
@@ -256,17 +257,42 @@ def _load_metadata(directory, trusted_root, *, initial=False):
                  and set(link.hashes) == {"sha256"}, "missing metadata hash or length")
         return fetch(f"{link.version}.{role}.json", role)
 
-    timestamp = trust.update_timestamp(fetch("timestamp.json", "timestamp"))
-    snapshot = trust.update_snapshot(numbered("snapshot", timestamp.snapshot_meta))
+    timestamp_bytes = fetch("timestamp.json", "timestamp")
+    if recovery is not None:
+        # Independent custody pins both ends of the old signed set. This
+        # read-only historical inspection cannot authorize any client or PUT.
+        _require(_digest(selected[f"{trust.root.version}.root.json"]) == recovery.root_sha256
+                 and _digest(timestamp_bytes) == recovery.timestamp_sha256,
+                 "wrong protected checkpoint")
+
+    def verify(role, data, update, link=None):
+        if recovery is None:
+            return update(data)
+        # An archive can outlive its validity window. Authenticate it with
+        # python-tuf without changing the client verification clock.
+        if link is not None:
+            link.verify_length_and_hashes(data)
+        item = Metadata.from_bytes(data)
+        _require(item.signed.type == role
+                 and (link is None or item.signed.version == link.version),
+                 "wrong archived metadata role or version")
+        trust.root.verify_delegate(role, item.signed_bytes, item.signatures)
+        return item.signed
+
+    timestamp = verify("timestamp", timestamp_bytes, trust.update_timestamp)
+    link = timestamp.snapshot_meta
+    snapshot = verify("snapshot", numbered("snapshot", link), trust.update_snapshot, link)
     _require(set(snapshot.meta) == {"targets.json"}, "unexpected snapshot entry")
-    targets = trust.update_targets(numbered("targets", snapshot.meta["targets.json"]))
+    link = snapshot.meta["targets.json"]
+    targets = verify("targets", numbered("targets", link), trust.update_targets, link)
     _require(targets.delegations is None, "delegations are disabled")
-    return _State(trust, selected, {})
+    roles = dict(root=trust.root, timestamp=timestamp, snapshot=snapshot, targets=targets)
+    return _State(roles, selected, {}, trust.reference_time)
 
 
-def _inspect(directory, trusted_root):
-    state = _load_metadata(directory, trusted_root)
-    targets = state.trust.targets.targets
+def _inspect(directory, trusted_root, *, recovery=None):
+    state = _load_metadata(directory, trusted_root, recovery=recovery)
+    targets = state.roles["targets"].targets
     expected = {}
     for name, info in targets.items():
         if not name.startswith("channel-"):
@@ -300,13 +326,19 @@ def verify_repository(directory: Path, trusted_root: bytes) -> dict[str, dict]:
     return _inspect(directory, trusted_root).channels
 
 
+def verify_freshness(directory: Path, trusted_root: bytes, expected: Checkpoint):
+    """Check the original authorization again immediately before a remote effect."""
+    state = _load_metadata(directory, trusted_root)
+    _require(state.checkpoint(expected.withdrawn) == expected, "metadata changed since review")
+
+
 def verified_files(directory: Path, trusted_root: bytes) -> tuple[list[str], dict[str, int]]:
     """Inventory only the active immutable files, full root chain and timestamp."""
     state = _inspect(directory, trusted_root)
     paths = ["metadata/" + name for name in state.metadata]
     paths.extend("targets/" + info.get_prefixed_paths()[0]
-                 for info in state.trust.targets.targets.values())
-    return sorted(paths), {role: state.trust[role].version for role in LIMIT}
+                 for info in state.roles["targets"].targets.values())
+    return sorted(paths), {role: state.roles[role].version for role in LIMIT}
 
 
 def _next_metadata(old, first, targets, root, sign):
@@ -315,14 +347,14 @@ def _next_metadata(old, first, targets, root, sign):
     initialized = "timestamp.json" in old.metadata
 
     def next_version(role):
-        return old.trust[role].version + 1 if initialized else 1
+        return old.roles[role].version + 1 if initialized else 1
 
     def child(role, payload):
         if payload is not None:
             version = payload.version
             data = created[f"{version}.{role}.json"] = _signed(payload, root, sign)
         else:
-            version = old.trust[role].version
+            version = old.roles[role].version
             data = old.metadata[f"{version}.{role}.json"]
         return MetaFile.from_data(version, data, ["sha256"])
 
@@ -398,44 +430,61 @@ class Repository:
         """Authorize a successor under both quorums. Reissue all dependent roles."""
         return self._advance("targets", successor=(public_keys, sign))
 
-    def _current(self):
+    def reissue(self, role="timestamp", *, successor=None):
+        """Recover exactly the separately pinned set. Only freshly valid output commits.
+
+        Select the oldest expired role. An expired root requires a successor
+        signed under both quorums, and all dependent roles must be reissued.
+        """
+        _require(role in ("timestamp", "snapshot", "targets")
+                 and self.checkpoint.timestamp_sha256, "missing recovery checkpoint")
+        return self._advance("targets" if successor else role, successor=successor,
+                             recovery=self.checkpoint)
+
+    def _current(self, recovery=None):
         if self.checkpoint.timestamp_sha256 is None:
             state = _load_metadata(self.directory, self.trusted_root, initial=True)
         else:
-            state = _inspect(self.directory, self.trusted_root)
+            state = _inspect(self.directory, self.trusted_root, recovery=recovery)
         _require(state.checkpoint(self.checkpoint.withdrawn) == self.checkpoint,
                  "workspace changed since last protected checkpoint")
         return state
 
-    def _advance(self, first, *, batch=(), withdraw=None, successor=None):
+    def _advance(self, first, *, batch=(), withdraw=None, successor=None, recovery=None):
         # Local publishers serialize here. If a writer dies, reconcile its claim
         # and numbered objects before retrying. Storage uses a separate CAS.
         claim = self.directory / ".publishing"
         _ordinary(self.directory, directory=True)
         _write(claim, b"reconcile interrupted local preparation before retry\n")
         try:
-            old = self._current()
+            old = self._current(recovery)
+            if recovery is not None:
+                _require(not batch and not withdraw, "recovery cannot change targets")
+                roles = ("root", "targets", "snapshot", "timestamp")
+                retained = () if successor else roles[:roles.index(first)]
+                _require(all(not old.roles[role].is_expired(old.reference_time) for role in retained),
+                         "reissue all expired roles")
             _require(batch or self.checkpoint.timestamp_sha256, "nothing published")
             with tempfile.TemporaryDirectory(dir=self.directory) as scratch:
                 staging = Path(scratch)
                 (staging / "targets").mkdir()
                 (staging / "metadata").mkdir()
                 targets = self._prepare(old, staging / "targets", batch, withdraw)
-                root, sign = old.trust.root, self.sign
+                root, sign = old.roles["root"], self.sign
                 metadata = {}
                 if successor:
                     keys, sign = successor
                     _require(root.version < MAX_ROOTS, "root rotation limit")
                     root = _root(keys, root.version + 1)
                     metadata[f"{root.version}.root.json"] = _signed(
-                        root, root, sign, previous=(old.trust.root, self.sign))
+                        root, root, sign, previous=(old.roles["root"], self.sign))
                 metadata.update(_next_metadata(old, first, targets, root, sign))
                 # Validate every signature, link and expiration before changing the view.
                 for name, data in (old.metadata | metadata).items():
                     _write(staging / "metadata" / name, data)
                 confirmed = _load_metadata(staging, self.trusted_root)
-                _require(confirmed.trust.targets.targets == targets, "changed target set")
-                self._commit(staging, old, metadata, targets)
+                _require(confirmed.roles["targets"].targets == targets, "changed target set")
+                self._commit(staging, old, metadata, targets, recovery)
                 withdrawn = self.checkpoint.withdrawn
                 if withdraw:
                     withdrawn = withdrawn | {withdraw}
@@ -447,7 +496,7 @@ class Repository:
 
     def _prepare(self, old, staging, batch, withdraw):
         if not batch and not withdraw:
-            return old.trust.targets.targets
+            return old.roles["targets"].targets
         channels = {target: channel["releases"] for target, channel in old.channels.items()}
         if withdraw:
             for target, items in list(channels.items()):
@@ -470,7 +519,7 @@ class Repository:
             entries.append(item)
         return _make_targets(staging, channels)
 
-    def _commit(self, staging, old, metadata, targets):
+    def _commit(self, staging, old, metadata, targets, recovery):
         folder = self.directory / "metadata"
         for info in targets.values():
             name = info.get_prefixed_paths()[0]
@@ -487,7 +536,7 @@ class Repository:
         # An external signature can take time. Check the original view again
         # before advancing any trust metadata in the local workspace.
         current = _load_metadata(self.directory, self.trusted_root,
-                                 initial="timestamp.json" not in old.metadata)
+                                 initial="timestamp.json" not in old.metadata, recovery=recovery)
         _require(current.metadata == old.metadata, "metadata changed while signing")
         for name, data in metadata.items():
             if name != "timestamp.json":
@@ -529,13 +578,13 @@ def export_kit(directory: Path, trusted_root: bytes, destination: Path, *,
     with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
         kit = Path(scratch) / "kit"
         kit.mkdir(mode=0o700)
-        (kit / "metadata").mkdir()
-        (kit / "targets").mkdir()
+        (kit / "metadata").mkdir(mode=0o700)
+        (kit / "targets").mkdir(mode=0o700)
         _copy_verified(helper, kit / name, TargetFile(length, {"sha256": sha256}, name))
         (kit / name).chmod(0o700)
         for filename, data in state.metadata.items():
             _write(kit / "metadata" / filename, data)
-        for info in state.trust.targets.targets.values():
+        for info in state.roles["targets"].targets.values():
             filename = info.get_prefixed_paths()[0]
             _copy_verified(directory / "targets" / filename, kit / "targets" / filename, info)
         verify_repository(kit, trusted_root)

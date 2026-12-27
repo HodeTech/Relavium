@@ -33,6 +33,16 @@ def host_environment():
 
 def build_host(payload, *, fixtures=False, test_root=None):
     env = host_environment()
+    release_root = HOST / "production/1.root.json"
+    if not fixtures and release_root.exists():
+        if release_root.is_symlink() or not release_root.is_file():
+            raise ValueError("invalid release root")
+        approved = subprocess.check_output(["git", "show", "HEAD:tools/native-cli/host/production/1.root.json"],
+                                           cwd=HOST, env=env, timeout=10)
+        if not approved or release_root.read_bytes() != approved:
+            raise ValueError("release trust must match the checked out revision")
+    else:
+        approved = None
     if test_root is not None:
         if not fixtures:
             raise ValueError("test trust cannot enter a distribution build")
@@ -67,6 +77,10 @@ def build_host(payload, *, fixtures=False, test_root=None):
     path = payload / "build.json"
     info = json.loads(path.read_bytes())
     info["hostProfile"] = "local-fixtures" if fixtures else "distribution"
+    if not fixtures and (release_root.exists() or approved is not None):
+        if not approved or release_root.read_bytes() != approved:
+            raise ValueError("release root changed")
+        info["rootSha256"] = hashlib.sha256(approved).hexdigest()
     if test_root is not None:
         if hashlib.sha256(test_root.read_bytes()).hexdigest() != root_hash:
             raise ValueError("rehearsal root changed")

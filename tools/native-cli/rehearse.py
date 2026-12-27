@@ -11,8 +11,9 @@ import sys
 import tempfile
 
 from bundle import seal, sha, encode
-from exercise import run, WINDOWS, EXT, HERE
+from exercise import run, writer_lease_test, WINDOWS, EXT, HERE
 from host_build import build_host
+from smoke import check_result, SAMPLE, ROOT
 from repository import Rehearsal, Release, export_kit
 
 
@@ -92,9 +93,14 @@ def perform(work, tree, repo, output, first, *, smoke=True):
         expect(result["state"] == expected, f"{args[0]}: {result.get('reason',result['state'])}")
         return result
 
+    saved_run = None
+
     def current(wanted):
         for _ in range(2):
             expect(run([command, "--version"], env, work).decode().strip() == wanted, "wrong activation")
+            if saved_run:
+                text = run([command, "logs", saved_run, "--json"], env, work).decode()
+                check_result(text, saved_run)
         expect(history.read_bytes() == b"must survive every transition", "operator state changed")
 
     enroll(repo, output, first)
@@ -106,6 +112,9 @@ def perform(work, tree, repo, output, first, *, smoke=True):
         subprocess.run([sys.executable, HERE / "smoke.py", "--payload", root / "versions" / version,
                         "--home", home, "--launcher", command, "--pairs", "0"],
                        check=True, timeout=900)
+    shutil.copyfile(ROOT / "site" / SAMPLE, work / SAMPLE)
+    saved_run = check_result(run([command, "run", "./" + SAMPLE, "--input", "who=Ada",
+                                  "--input", "times=3", "--json"], env, work).decode())
     simulation = work / "simulated"
     shutil.copytree(tree, simulation)
     repo.rotate()
@@ -126,6 +135,9 @@ def perform(work, tree, repo, output, first, *, smoke=True):
         request(updated, ["offline", second], "pending")
         expect(json.loads((root / "selection.json").read_bytes())["current"]["version"] == version,
                "live session changed")
+    current(second)
+    # A crash after the old directory was moved must finish on the next launch.
+    (root / "versions" / second).rename(root / "repair-next")
     current(second)
     request(origin, ["offline"], "error")
     current(second)
@@ -156,6 +168,13 @@ def perform(work, tree, repo, output, first, *, smoke=True):
     expect(not command.exists() and not list((root / "versions").iterdir()), "incomplete removal")
     expect(history.read_bytes() == b"must survive every transition" and (root / "trust.json").is_file(),
            "lost history or trust")
+    expect(request(withdrawn, ["offline", third], "error")["reason"] == "migration",
+           "removal lost compatibility checkpoint")
+    request(withdrawn, ["offline", version], "installed")
+    current(version)
+    if not WINDOWS:
+        writer_lease_test(root / "versions" / version / "node_modules/relavium/dist/index.js",
+                          command, root, env, work)
     print(json.dumps({"scope": "isolated", "target": target, "version": version, "sha256": first["sha256"],
                       "simulated": [second, third], "result": "pass"}))
 

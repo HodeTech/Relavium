@@ -44,6 +44,9 @@ candidates, disposable accounts and the [UAT matrix](../roadmap/phases/cli-nativ
    the independent Node signer and pin. Obtain separate release permission
    for redistributing every component and retain the notices and SBOMs.
 2. Require a reviewed build profile with an approved embedded public root.
+   The release build reads only the reviewed
+   `tools/native-cli/host/production/1.root.json` in its source revision.
+   This file is intentionally absent until the public root ceremony.
    Use [signing.request](../../tools/native-cli/signing.py) to bind all
    pre-signing bytes. Sign outside build and publishing jobs. Never patch a
    member of the verified npm tarball. Its platform adapter must already have
@@ -82,6 +85,14 @@ missing object alone cannot clear uncertainty. If npm already succeeded,
 record that exposure. Reconcile before any retry. Retain exact bytes and use
 `restore` with the independently saved root and approved digest into an empty
 directory. Never overwrite an active repository with an older timestamp.
+
+If the reply to the timestamp write was lost and the set has since
+expired, use `reconcile` to compare the approved bytes on both channels
+without another network write. Use `restore_for_reissue` for a separately
+pinned historical set. Require the original role signatures, independently
+stored history and a new signature for every expired role. Root succession
+requires both quorums. Review the new inventory and confirm current validity
+before promoting it. Never adjust the client clock to accept an expired kit.
 
 Follow [renewal and custody](../roadmap/phases/cli-native-distribution.md#key-custody-and-renewal).
 Use `renew` for the due role and its dependent metadata only. Use `rotate`

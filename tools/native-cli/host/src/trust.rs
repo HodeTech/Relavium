@@ -22,7 +22,7 @@ use url::Url;
 // Production needs an independent root ceremony and approval of both origins.
 // There is no runtime override, including for offline kits.
 #[cfg(not(feature = "local-fixtures"))]
-const PIN: &[u8] = &[];
+const PIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/release-root.json"));
 #[cfg(feature = "local-fixtures")]
 const PIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/test-root.json"));
 
@@ -201,6 +201,10 @@ fn target(
 }
 
 impl Verified {
+    pub fn require_fresh(&self) -> io::Result<()> {
+        fresh(&self.repository)
+    }
+
     pub fn channel(&self) -> &[u8] {
         &self.channel
     }

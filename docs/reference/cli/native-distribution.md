@@ -47,32 +47,94 @@ working directory, standard streams, signal behavior and exit status.
 
 The installation writer serializes on `writer`. The launcher holds a shared
 `sessions` lock for the foreground process lifetime. Only an exclusive
-session holder may activate. Protocol 1 `selection.json` contains `current`,
+session holder may activate. Admitted Unix title and diagnostic
+writers retain the same lease through their last write, even after
+parent exit. Ordinary tools receive no lease. On Windows the foreground
+runtime holds a separate inherited deny-write reservation. Windows has
+no admitted private writer forks. Protocol 1 `selection.json` contains `current`,
 an optional `previous` and the installed `launcher` digest. Each version
 reference contains `version` and `manifest`. Write a synchronized temporary
 file beside the selection and replace atomically. Keep the old tree.
 The helper's `verify` command validates the command and complete tree before
 running a keyless check. User data and operator preferences remain separate.
 
+## Trust and activation
+
+The [verifier](../../../tools/native-cli/host/src/trust.rs) accepts an
+embedded public root. It reads numbered roots, timestamp, snapshot and
+targets under `/metadata/`, with consistent snapshots. It authenticates
+`channel-{target}.json` under `/targets/` and checks the archive reference
+against the targets role as well. The [channel reader](../../../tools/native-cli/host/src/channel.rs)
+checks the exact platform triple, stable version, recommended versions
+by line and eligible releases. A release contains the platform filename,
+archive length and SHA-256, expanded size, manifest digest, minimum launcher,
+data contract and bounded plain notes. The data contract hashes the sorted
+relative migration paths, each followed by a zero byte and its lowercase
+file digest. The channel and archive bindings must agree before extraction or reuse.
+
+`trust.json` records the anchor, accepted role versions and raw signed
+metadata, last validated time and authenticated channel. Persist accepted
+parent roles even if a later read fails. Disallow version regression, clock
+rollback, expired metadata, unsolicited redirects and trust replacement.
+Use the same verifier on offline kits. A cached activation uses local bytes
+only. Do not reset trust on repair, removal or retry.
+
+The [helper](../../../tools/native-cli/host/src/bin/maintain.rs) provides
+these operator commands. Run maintenance from an independently verified
+helper outside the version tree, especially on Windows. A successful
+operation returns exit zero. The machine interface emits a single JSON
+object except for the silent `verify` probe. The state `error` carries a
+bounded reason. Never parse provider messages or operating system error text.
+
+| Request | Effect |
+| --- | --- |
+| `install [X.Y.Z]` or `offline [X.Y.Z]` | Select a fresh eligible version. The latter reads the kit beside the helper. |
+| `check RUNNING` | Authenticate the stable and current-line recommendations. Return version, size, notes and compatibility. |
+| `stage RUNNING VERSION manual` or `automatic` | Verify and smoke-test the download, then report `pending`, `installed` or `current`. Automatic requires a current grant, a same-line patch and no skip. |
+| `activate` or `cancel` | Revalidate a queued change locally with exclusive access or remove its intent. |
+| `verify` | Verify all selected bytes and run the private probe. |
+| `repair` or `repair-offline` | Restore only the same eligible manifest. Keep the old tree in quarantine. |
+| `recover` | Select the last verified compatible copy if still eligible. Preserve the trust checkpoint. |
+| `remove --confirm` | Remove verified installer-owned files only after active sessions close. Retain user data. |
+
+`installed/` holds version receipts and `bootstrap` holds the original
+launcher bytes independently of the active tree. `pending.json` binds
+`from`, `to` and `automatic`. Each is checked again before selection.
+The process starting a new session first tries the local pending operation,
+then acquires its shared lease. An unavailable update never blocks normal
+offline use. Damaged or unfamiliar files stop cleanup. A complete
+`repair-next` directory allows interrupted repair to resume. The
+`removing.json` intent allows the same confirmed removal to finish.
+Retain `data.json` across removal and check any pre-existing migration
+ledger read-only. A different schema requires a separately qualified
+migration with backup and writer exclusion.
+
 ## Local checks
 
 Run the following with the [workspace toolchain](../../tech-stack.md),
-Python 3.11 or later and a private empty temporary directory outside the
+CPython 3.13 and a private empty temporary directory outside the
 checkout. The pnpm store must already have the locked dependencies. Use a
 disposable OS account for tests that access real credentials.
 
 ```bash
 pnpm --filter relavium build
 cd tools/native-cli
-python3 -B -m unittest discover
-(cd host && cargo fetch --locked && cargo test --locked --all-features)
 work="$(mktemp -d)"
+python3.13 -m venv "$work/tools"
+py="$work/tools/bin/python"
+"$py" -m pip install --only-binary=:all: --require-hashes -r requirements.txt
+"$py" -B -m unittest discover
+(cd host && cargo fetch --locked && cargo test --locked --all-features)
 runtime="$(python3 -B build.py --fetch-runtime "$work")"
 python3 -B build.py --runtime "$runtime" --output "$work/tree" --development
-python3 -B exercise.py --payload "$work/tree" --output "$work/artifacts" --pairs 30
+"$py" -B exercise.py --payload "$work/tree" --output "$work/artifacts" --pairs 30
 ```
 
-The `local-fixtures` feature adds only a disposable-home exercise command.
+Use the [release rehearsal](../../runbooks/rehearse-native-cli.md) for
+the signed update path. The `local-fixtures` feature adds a disposable-home
+exercise command and permits an ephemeral public root at compile time.
+A normal build ignores this input and rejects delivery without a production
+root. Test endpoints and credentials cannot select a production deployment.
 Never sign or upload that build. Home instrumentation substitutes keychain
 access and records terminal readiness separately. No fixture counts as
 a real device, publisher, signing, rollback or accessibility result.

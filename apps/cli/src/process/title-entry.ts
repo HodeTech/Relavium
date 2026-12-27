@@ -1,7 +1,16 @@
 /** Fixed native boot edge. Embedders without this compiled entry never fork. */
 let entry: string | undefined;
+let sessionFd: string | undefined;
 export function registerTitleEntry(path: string) {
-  entry ??= path;
+  if (entry !== undefined) return;
+  entry = path;
+  if (process.execPath.endsWith('/runtime/Relavium')) {
+    sessionFd = process.env['RELAVIUM_NATIVE_SESSION_FD'];
+    delete process.env['RELAVIUM_NATIVE_SESSION_FD'];
+  }
+}
+export function sessionDescriptorHint() {
+  return sessionFd;
 }
 export function titleEntry() {
   return entry;

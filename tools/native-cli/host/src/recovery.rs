@@ -5,6 +5,13 @@ use crate::trust::{self, Source};
 use crate::*;
 use serde_json::{Value, json};
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DataCheckpoint {
+    pub version: String,
+    pub data: String,
+}
+
 pub fn remember(layout: &Layout, v: &Version) -> io::Result<()> {
     v.validate()?;
     let receipts = layout.root.join("installed");
@@ -22,6 +29,13 @@ fn verified_removals(layout: &Layout, keep: &[&Version]) -> io::Result<Vec<(Path
     let mut removals = Vec::new();
     for item in receipts.read_dir()? {
         let path = item?.path();
+        if !path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| semver::Version::parse(s).is_ok())
+        {
+            continue;
+        }
         let v: Version = read_record(&path)?;
         v.validate()?;
         require(path == receipts.join(&v.version))?;
@@ -64,10 +78,34 @@ pub fn prune(layout: &Layout, selection: &Selection) -> io::Result<()> {
 
 pub fn remove(layout: &Layout) -> io::Result<Value> {
     let _sessions = layout.exclusive()?;
-    let selection = layout.selection()?;
+    let intent = layout.root.join("removing.json");
+    let state = layout.root.join("selection.json");
     let removals = verified_removals(layout, &[])?;
-    require(removals.iter().any(|(_, v)| v == &selection.current))?;
-    // Resume after an interruption between unlink and selection removal.
+    let selection = if intent.try_exists()? {
+        let v: Selection = read_record(&intent)?;
+        v.current.validate()?;
+        require(valid_hash(&v.launcher))?;
+        if state.try_exists()? {
+            require(layout.selection()?.current == v.current)?;
+        }
+        v
+    } else {
+        let v = layout.selection()?;
+        require(removals.iter().any(|(_, r)| r == &v.current))?;
+        if layout.command.symlink_metadata().is_ok() {
+            local::check_launcher(&layout.command, &v.launcher)?;
+        }
+        let checkpoint = DataCheckpoint {
+            version: v.current.version.clone(),
+            data: archive::data(layout, &v.current)?,
+        };
+        atomic(
+            &layout.root.join("data.json"),
+            &serde_json::to_vec(&checkpoint)?,
+        )?;
+        atomic(&intent, &serde_json::to_vec(&v)?)?;
+        v
+    };
     if layout.command.symlink_metadata().is_ok() {
         local::check_launcher(&layout.command, &selection.launcher)?;
         fs::remove_file(&layout.command)?;
@@ -80,7 +118,16 @@ pub fn remove(layout: &Layout) -> io::Result<Value> {
     }
     delivery::clear(layout)?;
     delete(layout, removals)?;
-    fs::remove_file(layout.root.join("selection.json"))?;
+    let saved = layout.root.join("bootstrap");
+    if saved.try_exists()? {
+        require(digest(&saved, 32 << 20)? == selection.launcher)?;
+        fs::remove_file(saved)?;
+    }
+    if state.try_exists()? {
+        fs::remove_file(state)?;
+    }
+    sync_dir(&layout.root)?;
+    fs::remove_file(intent)?;
     sync_dir(&layout.root)?;
     Ok(json!({"state":"removed"}))
 }
@@ -106,30 +153,84 @@ pub fn repair(layout: &Layout, source: Source) -> io::Result<Value> {
     if layout.command.symlink_metadata().is_ok() {
         local::check_launcher(&layout.command, &old.launcher)?;
     }
+    let next = layout.root.join("repair-next");
+    repo.require_fresh()?;
+    fs::rename(&fresh, &next)?;
+    sync_dir(&layout.root)?;
+    finish_repair(layout, &old)?;
+    Ok(json!({"state":"repaired","version":v.version}))
+}
+
+/// The verified replacement directory is the intent. Old and new must have
+/// exactly the selected manifest. Only this code may move the old directory.
+pub fn resume_repair(layout: &Layout) -> io::Result<()> {
+    if layout.root.join("repair-next").try_exists()? {
+        let _sessions = layout.exclusive()?;
+        finish_repair(layout, &layout.selection()?)?;
+    }
+    Ok(())
+}
+
+fn finish_repair(layout: &Layout, old: &Selection) -> io::Result<()> {
+    let next = layout.root.join("repair-next");
+    let v = &old.current;
     let parent = layout.root.join("versions");
     let dest = parent.join(&v.version);
-    let backup = if dest.try_exists()? {
+    archive::verify(&next, TARGET, &v.version, &v.manifest)?;
+    if layout.command.symlink_metadata().is_ok() {
+        local::check_launcher(&layout.command, &old.launcher)?;
+        local::preserve_launcher(layout, old, &layout.command)?;
+    } else {
+        let saved = layout.root.join("bootstrap");
+        if !saved.try_exists()? {
+            local::preserve_launcher(layout, old, &next.join(LAUNCHER))?;
+        }
+        local::restore_missing_launcher(layout, old, &saved)?;
+    }
+    remember(layout, v)?;
+    if dest.try_exists()? {
         owned_dir(&dest, false)?;
-        let path = tempfile::Builder::new()
+        let quarantine = tempfile::Builder::new()
             .prefix("quarantine-")
             .tempdir_in(&layout.root)?
-            .keep()
-            .join(&v.version);
-        fs::rename(&dest, &path)?;
-        Some(path)
-    } else {
-        None
-    };
-    if let Err(e) = fs::rename(fresh, &dest) {
-        if let Some(path) = backup {
-            fs::rename(path, dest)?;
-        }
-        return Err(e);
+            .keep();
+        fs::rename(&dest, quarantine.join(&v.version))?;
+        sync_dir(&quarantine)?;
+        sync_dir(&parent)?;
     }
+    fs::rename(&next, &dest)?;
     sync_dir(&parent)?;
-    remember(layout, &v)?;
-    if !layout.command.try_exists()? {
-        local::restore_missing_launcher(layout, &old, &dest.join(LAUNCHER))?;
+    sync_dir(&layout.root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn remove_resumes_after_content_and_receipts_are_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let layout = Layout {
+            command: root.join("unused"),
+            root,
+        };
+        for dir in ["versions", "installed"] {
+            owned_dir(&layout.root.join(dir), true).unwrap();
+        }
+        let selection = Selection {
+            protocol: 1,
+            current: Version {
+                version: "0.2.0".into(),
+                manifest: "0".repeat(64),
+            },
+            previous: None,
+            launcher: "a".repeat(64),
+        };
+        layout.select(&selection).unwrap();
+        assert!(remove(&layout).is_err());
+        let intent = layout.root.join("removing.json");
+        atomic(&intent, &serde_json::to_vec(&selection).unwrap()).unwrap();
+        remove(&layout).unwrap();
+        assert!(!intent.exists() && !layout.root.join("selection.json").exists());
     }
-    Ok(json!({"state":"repaired","version":v.version}))
 }

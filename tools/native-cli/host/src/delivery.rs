@@ -58,6 +58,15 @@ fn compatible(layout: &Layout, current: &Version, release: &Release) -> io::Resu
     Ok(())
 }
 
+fn grant(version: &str) -> io::Result<()> {
+    let home = std::env::home_dir().ok_or_else(|| Error::other("permissions"))?;
+    owned_dir(&home, false)?;
+    let folder = home.join(".relavium");
+    owned_dir(&folder, false)?;
+    let prefs: Value = read_record(&folder.join("cli-native-updates.json"))?;
+    consent(&prefs, version)
+}
+
 fn policy(layout: &Layout, c: &Channel, task: &Pending) -> io::Result<()> {
     let to = c.find(&task.to.version)?;
     require(to.identity() == task.to)?;
@@ -67,12 +76,7 @@ fn policy(layout: &Layout, c: &Channel, task: &Pending) -> io::Result<()> {
     }
     if task.automatic {
         require(c.recommended(&task.from.version)? == Some(&task.to.version))?;
-        let home = std::env::home_dir().ok_or_else(|| Error::other("permissions"))?;
-        owned_dir(&home, false)?;
-        let folder = home.join(".relavium");
-        owned_dir(&folder, false)?;
-        let prefs: Value = read_record(&folder.join("cli-native-updates.json"))?;
-        consent(&prefs, &task.to.version)?;
+        grant(&task.to.version)?;
     }
     Ok(())
 }
@@ -119,11 +123,23 @@ fn activate(layout: &Layout) -> io::Result<Value> {
     policy(layout, &channel, &task)?;
     checked(layout, &task.to)?;
     require(archive::data(layout, &task.to)? == channel.find(&task.to.version)?.data)?;
+    // A damaged or withdrawn installation must not evict a known good
+    // recovery copy merely because it was still selected.
+    let previous = if channel
+        .find(&current.current.version)
+        .is_ok_and(|r| r.identity() == current.current)
+        && checked(layout, &current.current).is_ok()
+    {
+        Some(current.current)
+    } else {
+        current.previous
+    };
     policy(layout, &channel, &task)?;
+    repo.require_fresh()?;
     layout.select(&Selection {
         protocol: 1,
         current: task.to.clone(),
-        previous: Some(current.current),
+        previous,
         launcher: current.launcher,
     })?;
     clear(layout)?;
@@ -159,10 +175,9 @@ fn install(
     let current = if layout.root.join("selection.json").try_exists()? {
         let old = layout.selection()?;
         if !layout.command.try_exists()? && expected.is_none() {
-            let folder = old.current.dir(layout)?;
             checked(layout, &old.current)?;
             let _sessions = layout.exclusive()?;
-            local::restore_missing_launcher(layout, &old, &folder.join(LAUNCHER))?;
+            local::restore_missing_launcher(layout, &old, &layout.root.join("bootstrap"))?;
         }
         Some(selected(layout)?)
     } else {
@@ -175,11 +190,26 @@ fn install(
                 .is_some_and(|old| old.current.version == version),
         )?;
     }
+    if automatic {
+        grant(requested.ok_or_else(|| Error::other("cancelled"))?)?;
+    }
     let repo = trust::open(layout, source)?;
     let channel = Channel::verified(&repo)?;
     let release = channel.find(requested.unwrap_or(&channel.stable))?;
     let Some(old) = current else {
+        let checkpoint = layout.root.join("data.json");
+        if checkpoint.try_exists()? {
+            let last: recovery::DataCheckpoint = read_record(&checkpoint)?;
+            if last.data != release.data {
+                return Err(Error::other("migration"));
+            }
+            if number(&last.version)? > number(&release.version)? {
+                return Err(Error::other("older"));
+            }
+        }
         let version = verified_stage(layout, &repo, release)?;
+        local::existing_history(&version.dir(layout)?)?;
+        repo.require_fresh()?;
         local::first_install(layout, &version)?;
         return Ok(json!({"state":"installed","version":version.version}));
     };
@@ -217,6 +247,7 @@ fn recover(layout: &Layout) -> io::Result<Value> {
     compatible(layout, &old.current, r)?;
     checked(layout, &previous)?;
     clear(layout)?;
+    repo.require_fresh()?;
     layout.select(&Selection {
         protocol: 1,
         current: previous.clone(),
@@ -234,6 +265,10 @@ pub fn run(args: &[String]) -> io::Result<Value> {
     let layout = Layout::discover(matches!(action, "install" | "offline"))?;
     let writer = layout.lock("writer")?;
     writer.try_lock().map_err(|_| Error::other("busy"))?;
+    if action != "remove" {
+        require(!layout.root.join("removing.json").try_exists()?)?;
+    }
+    recovery::resume_repair(&layout)?;
     match (action, &args[1..]) {
         ("check", [running]) => {
             let current = selected(&layout)?.current;

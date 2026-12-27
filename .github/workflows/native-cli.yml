@@ -45,11 +45,13 @@ jobs:
           name: ${{ inputs.artifact }}
           path: ${{ runner.temp }}/native-candidate
       - name: Prepare locked tools
+        shell: bash
         run: |
           pnpm install --frozen-lockfile --ignore-scripts
           python -m pip install --require-hashes --only-binary=:all: -r tools/native-cli/requirements.txt
           rustup toolchain install 1.98.0 --profile minimal --component clippy,rustfmt
       - name: Check host and verifier
+        shell: bash
         working-directory: tools/native-cli/host
         run: |
           cargo fetch --locked

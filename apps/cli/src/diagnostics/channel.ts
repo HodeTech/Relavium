@@ -1,7 +1,7 @@
-import { fork, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { dirname } from 'node:path';
-import { titleEntry, DIAGNOSTIC_CHILD } from '../process/title-entry.js';
+import { DIAGNOSTIC_CHILD } from '../process/title-entry.js';
+import { forkWriter } from '../process/writer-fork.js';
 import type {
   InvocationRegistry,
   NativeOwner,
@@ -54,8 +54,6 @@ export class DiagnosticChannel implements Link {
     readonly registry: InvocationRegistry,
     readonly lifetime: Lifetime,
   ) {
-    const entry = titleEntry();
-    if (!entry || !process.getuid) throw new Error('Unsupported diagnostic process');
     let retired: (value: OwnerRetirement) => void = () => undefined;
     this.#exit = new Promise((resolve) => {
       retired = resolve;
@@ -100,17 +98,7 @@ export class DiagnosticChannel implements Link {
     const lease = registry.register(owner);
     try {
       lease.assertAdmitting();
-      this.#child = fork(entry, [DIAGNOSTIC_CHILD], {
-        execPath: process.execPath,
-        execArgv: [],
-        cwd: dirname(entry),
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-        serialization: 'json',
-        env: {
-          RELAVIUM_DIAGNOSTIC_CHANNEL: this.#token,
-          RELAVIUM_DIAGNOSTIC_PARENT: String(process.pid),
-        },
-      });
+      this.#child = forkWriter(DIAGNOSTIC_CHILD, this.#token);
     } catch (error) {
       this.#closed = true;
       retired({ kind: 'settled' });

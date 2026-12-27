@@ -920,6 +920,9 @@ test('native rehearsals consume the same candidate without signing or publishing
     false,
   );
   assert.equal(job.steps.at(-1).run, 'python -B tools/native-cli/pilot.py');
+  for (const step of job.steps.filter((item) => item.run?.trim().includes('\n'))) {
+    assert.equal(step.shell, 'bash');
+  }
   for (const [workflow, pack] of [
     ['ci', 'pack-cli'],
     ['release', 'pack'],

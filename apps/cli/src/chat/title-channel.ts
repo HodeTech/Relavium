@@ -1,7 +1,7 @@
-import { fork, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { dirname } from 'node:path';
-import { titleEntry, TITLE_CHILD } from '../process/title-entry.js';
+import { TITLE_CHILD } from '../process/title-entry.js';
+import { forkWriter } from '../process/writer-fork.js';
 import {
   checkedTitleFrame,
   titleCommand,
@@ -28,17 +28,8 @@ export class TitleChannel {
   #done = false;
 
   constructor(attemptId: string) {
-    const entry = titleEntry();
-    if (!entry || !process.getuid) throw failure();
     this.#attemptId = attemptId;
-    const child = fork(entry, [TITLE_CHILD], {
-      execPath: process.execPath,
-      execArgv: [],
-      cwd: dirname(entry),
-      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      env: { RELAVIUM_TITLE_CHANNEL: this.#channel, RELAVIUM_TITLE_PARENT: String(process.pid) },
-      serialization: 'json',
-    });
+    const child = forkWriter(TITLE_CHILD, this.#channel);
     this.#child = child;
     this.#closed = new Promise((resolve) => {
       // An explicitly disconnected IPC-only child can exit without a

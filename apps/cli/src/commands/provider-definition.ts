@@ -214,21 +214,18 @@ export async function saveProviderProposal(
       evidence,
     );
   }
-  const [
-    { openLocalDb },
-    { createProviderDraftStore, ProviderDraftStorageError },
-    { isOwnedStorageFailure, openExistingRegistryWriter },
-    { readPublishedModelRoster },
-    lifetime,
-  ] = await Promise.all([
-    import('../db/open.js'),
-    import('@relavium/db/provider-drafts'),
-    import('@relavium/db'),
-    import('../engine/published-model-roster.js'),
-    import('../process/command-lifetime.js'),
-  ]);
+  const {
+    openLocalDb,
+    createProviderDraftStore,
+    ProviderDraftStorageError,
+    isOwnedStorageFailure,
+    openExistingRegistryWriter,
+    readPublishedModelRoster,
+    withCommandLifetime,
+    acquireCommandResource,
+  } = await import('./provider-commit-runtime.js');
   if (ctx.invocation?.registry.termination !== undefined) return EXIT_CODES.success;
-  return lifetime.withCommandLifetime(ctx, async (owned) => {
+  return withCommandLifetime(ctx, async (owned) => {
     const home = resolveHomeDir({});
     const directory = globalConfigDir(home);
     const work = owned.commandLifetime?.work;
@@ -254,7 +251,7 @@ export async function saveProviderProposal(
       );
     let opened: Pick<ReturnType<typeof openLocalDb>, 'db' | 'close'>;
     try {
-      opened = lifetime.acquireCommandResource(owned.commandLifetime, (capture) => {
+      opened = acquireCommandResource(owned.commandLifetime, (capture) => {
         if (expected !== undefined) {
           const client = openExistingRegistryWriter(join(directory, 'history.db'), capture);
           return { db: client.db, close: () => client.sqlite.close() };

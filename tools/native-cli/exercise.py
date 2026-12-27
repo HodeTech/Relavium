@@ -50,6 +50,53 @@ def lease_test(entry, launcher, root, env, work):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+def writer_lease_test(entry, launcher, root, env, work):
+    """Exercise the actual launcher and writer fork in a disposable installation."""
+    import fcntl
+    import select
+    import time
+
+    original = entry.read_bytes()
+    fixture = (HERE / "writer-lease.mjs").as_uri()
+    release = entry.parent / "release-writer"
+    try:
+        entry.write_text(f"import {json.dumps(fixture)};\n", encoding="utf8")
+        with (root / "sessions").open() as lock, (root / "selection.json").open() as unrelated:
+            for kind in ("title", "diagnostic"):
+                release.unlink(missing_ok=True)
+                # Reserve an unrelated fd and supply a false hint. Neither is authority.
+                extra = unrelated.fileno()
+                with subprocess.Popen([launcher, kind], cwd=work, stdout=subprocess.PIPE,
+                                      env={**env, "RELAVIUM_NATIVE_SESSION_FD": str(extra)},
+                                      pass_fds=(extra,)) as process:
+                    try:
+                        if not select.select([process.stdout], [], [], 10)[0] or process.stdout.readline() != b"ready\n":
+                            raise RuntimeError("writer lease probe failed")
+                    finally:
+                        process.kill()
+                        process.wait(timeout=10)
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    pass
+                else:
+                    raise RuntimeError("writer lost the native session after foreground exit")
+                release.touch()
+                until = time.monotonic() + 10
+                while True:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        fcntl.flock(lock, fcntl.LOCK_UN)
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= until:
+                            raise RuntimeError("writer retained the native session after exit")
+                        time.sleep(0.02)
+    finally:
+        entry.write_bytes(original)
+        release.unlink(missing_ok=True)
+
+
 def exercise(payload, output, pairs):
     build_host(payload, fixtures=True)
     receipt = seal(payload, output)

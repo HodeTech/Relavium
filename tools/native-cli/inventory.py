@@ -14,7 +14,7 @@ from pathlib import Path
 from build import PINS, digest, require
 from bundle import MAX_ARCHIVE, encode
 from r2 import METADATA_LIMIT, TIMESTAMP, limit, split_key
-from repository import verified_files, verify_repository
+from repository import Checkpoint, Repository, Sign, verified_files, verify_repository
 from signing import required_checks
 
 
@@ -220,34 +220,69 @@ def prepare(vault: Path, repo: Path, trusted_root: bytes, attempt: Attempt, *,
         return identity
 
 
-def restore(vault: Path, output: Path, trusted_root: bytes, approved_inventory_sha256: str):
-    """Reconstruct into an absent directory using a separately held digest and root.
+def history(vault, trusted_root, identity, *, stage=None):
+    """The publication gate and restore drill must validate exactly the same history."""
+    head = reviewed(vault, identity)
+    immutable = {}
+    record = head
+    while True:
+        require(record["root"] == digest(trusted_root), "incorrect restore root")
+        if record["npm"] is not None:
+            pinned(vault / identity, "npm.tgz", record["npm"])
+        for key, expected in record["objects"].items():
+            data = pinned(vault / identity, key, expected)
+            if key == TIMESTAMP:
+                continue
+            if key in immutable:
+                require(immutable[key] == expected, "inconsistent immutable history")
+            else:
+                immutable[key] = expected
+                if stage:
+                    write(stage / key, data)
+        identity = record["plan"]["previous"]
+        if identity is None:
+            return head
+        record = reviewed(vault, identity)
 
-    Include withdrawn downloads and old numbered metadata, but serve only the
-    newest approved timestamp. No private receipt, npm archive or key is exported.
-    """
-    identity = sha(approved_inventory_sha256)
+
+def checkpoint(head):
+    root = f"metadata/{head['versions']['root']}.root.json"
+    return Checkpoint(head["objects"][root]["sha256"], head["objects"][TIMESTAMP]["sha256"],
+                      frozenset(head["withdrawn"]))
+
+
+def _restore(vault, output, trusted_root, identity, *, reissue=None):
+    require(not os.path.lexists(output), "restore requires a fresh directory")
     with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
         stage = Path(scratch)
         for group in ("metadata", "targets"):
             (stage / group).mkdir(mode=0o700)
-        head = reviewed(vault, identity)
-        while identity is not None:
-            record = reviewed(vault, identity)
-            require(record["root"] == digest(trusted_root), "incorrect restore root")
-            for key, expected in record["objects"].items():
-                data = pinned(vault / identity, key, expected)
-                if key == TIMESTAMP:
-                    continue
-                dest = stage / key
-                if dest.exists():
-                    pinned(stage, key, expected)
-                else:
-                    write(dest, data)
-            identity = record["plan"]["previous"]
-        write(stage / TIMESTAMP, pinned(vault / approved_inventory_sha256, TIMESTAMP,
-                                        head["objects"][TIMESTAMP]))
+        head = history(vault, trusted_root, identity, stage=stage)
+        write(stage / TIMESTAMP, pinned(vault / identity, TIMESTAMP, head["objects"][TIMESTAMP]))
+        if reissue:
+            sign, role, successor = reissue
+            repo = Repository(stage, trusted_root, checkpoint(head), sign)
+            repo.reissue(role, successor=successor)
         require(verify_repository(stage, trusted_root) == head["channels"],
                 "restored repository disagrees with approval")
         require(not os.path.lexists(output), "restore requires a fresh directory")
         stage.rename(output)
+        if reissue:
+            return Repository(output, trusted_root, repo.checkpoint, repo.sign)
+
+
+def restore(vault: Path, output: Path, trusted_root: bytes, approved_inventory_sha256: str):
+    """Restore public objects to an absent directory. All current metadata must be fresh."""
+    _restore(vault, output, trusted_root, approved_inventory_sha256)
+
+
+def restore_for_reissue(vault: Path, output: Path, trusted_root: bytes,
+                        approved_inventory_sha256: str, sign: Sign, *, role="timestamp",
+                        successor=None) -> Repository:
+    """Recover a pinned, possibly expired set privately, checking freshness before rename.
+
+    The result still needs a new maintenance inventory, independent approval
+    and a conditional promotion. No old, expired metadata is republished.
+    """
+    return _restore(vault, output, trusted_root, approved_inventory_sha256,
+                    reissue=(sign, role, successor))

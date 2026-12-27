@@ -1,5 +1,8 @@
 import hashlib
 import json
+import os
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 import unittest
@@ -20,6 +23,24 @@ WINDOWS = "aarch64-pc-windows-msvc"
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+
+@contextmanager
+def after_outage(days):
+    now = datetime.now(timezone.utc) + timedelta(days=days)
+    verifier = repository.TrustedMetadataSet
+
+    def at_recovery(*args):
+        trust = verifier(*args)
+        trust.reference_time = now
+        return trust
+
+    def expires(role):
+        return now + timedelta(days=repository.LIFETIME[role])
+
+    with patch.object(repository, "TrustedMetadataSet", at_recovery), \
+            patch.object(repository, "_expires", expires):
+        yield
 
 
 class SignedReleases(unittest.TestCase):
@@ -196,6 +217,50 @@ class SignedReleases(unittest.TestCase):
             self.channels()
         with self.assertRaises(exceptions.ExpiredMetadataError):
             self.repo.renew()
+        with self.assertRaisesRegex(ValueError, "protected checkpoint"):
+            self.repo.reissue()
+
+    def test_reissue_requires_every_expired_role_and_exact_checkpoint(self):
+        self.repo.publish([self.release()])
+        original = self.channels()
+        with after_outage(15):
+            with self.assertRaises(exceptions.ExpiredMetadataError):
+                self.repo.renew("snapshot")
+            with self.assertRaises(exceptions.ExpiredMetadataError):
+                self.repo.rotate()
+            with patch.object(self.repo, "sign") as signer:
+                with self.assertRaisesRegex(ValueError, "expired roles"):
+                    self.repo.reissue()
+                signer.assert_not_called()
+            self.repo.reissue("snapshot")
+            self.assertEqual(self.channels(), original)
+            self.assertEqual(self.versions(), dict(root=1, targets=1, snapshot=2, timestamp=2))
+        with after_outage(95):
+            with self.assertRaisesRegex(ValueError, "expired roles"):
+                self.repo.reissue("snapshot")
+            self.repo.reissue("targets")
+            self.assertEqual(self.channels(), original)
+        with after_outage(370):
+            with self.assertRaisesRegex(ValueError, "expired roles"):
+                self.repo.reissue("targets")
+            public, sign = repository._disposable()
+            with self.assertRaises(exceptions.UnsignedMetadataError):
+                self.repo.reissue(successor=(public, lambda r, d: sign(r, d)[:1]))
+            self.repo.reissue(successor=(public, sign))
+            self.assertEqual(self.versions()["root"], 2)
+            self.assertEqual(self.channels(), original)
+
+    def test_reissue_refuses_changed_archive_or_corrupt_signed_links_before_signing(self):
+        self.repo.publish([self.release()])
+        archive = next((self.path / "targets").glob("*.tar.gz"))
+        with after_outage(3), patch.object(self.repo, "sign") as signer:
+            for path in (archive, self.meta / "1.snapshot.json", self.meta / "1.targets.json"):
+                original = path.read_bytes()
+                path.write_bytes(b"x" * len(original))
+                with self.assertRaises((ValueError, exceptions.RepositoryError)):
+                    self.repo.reissue()
+                path.write_bytes(original)
+            signer.assert_not_called()
 
     def test_stale_mixed_missing_and_changed_objects(self):
         self.repo.publish([self.release()])
@@ -286,7 +351,14 @@ class SignedReleases(unittest.TestCase):
         with self.assertRaises(exceptions.LengthOrHashMismatchError):
             export_kit(self.path, self.root, kit, **params, sha256="a"*64)
         self.assertFalse(kit.exists())
-        export_kit(self.path, self.root, kit, **params, sha256=sha(b"bootstrap"))
+        mask = os.umask(0o002)
+        try:
+            export_kit(self.path, self.root, kit, **params, sha256=sha(b"bootstrap"))
+        finally:
+            os.umask(mask)
+        if os.name != "nt":
+            for path in (kit, kit / "metadata", kit / "targets"):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o700)
         self.assertEqual(verify_repository(kit, self.root), self.channels())
         self.assertTrue((kit / "metadata/2.root.json").is_file())
         self.assertFalse(list((kit / "targets").glob("*0.2.1*")))

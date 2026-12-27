@@ -56,6 +56,8 @@ def _inspect(payload, *, source, npm_sha256, run, attempt):
     require(files["build.json"] == sha(raw), "changed build receipt")
     build = json.loads(raw)
     target = host()
+    require(build.get("hostProfile") == "distribution" and "testRootSha256" not in build
+            and SHA256.fullmatch(build.get("rootSha256", "")), "refuse unsigned trust profile")
     require(build["scope"] == "release-complete" and build["target"] == target
             and VERSION.fullmatch(build["version"]) and re.fullmatch("[a-f0-9]{40}", source)
             and source == build["source"] and SHA256.fullmatch(npm_sha256)
@@ -195,9 +197,15 @@ def seal_signed(payload: Path, output: Path, original: dict, *, approved_request
             _mac(path, kind, identity)
         else:
             _windows(path, kind, identity, target)
-    receipt = seal(payload, output)
-    require(receipt["manifest"] == manifest, "changed after platform verification")
-    return receipt, _checks(final, approved_request, receipt, asdict(identity))
+    # A changed tree must never leave a usable receipt in the handoff folder.
+    with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
+        stage = Path(scratch) / "signed"
+        receipt = seal(payload, stage)
+        require(receipt["manifest"] == manifest, "changed after platform verification")
+        checks = _checks(final, approved_request, receipt, asdict(identity))
+        require(not os.path.lexists(output), "choose a fresh signing output directory")
+        stage.rename(output)
+    return receipt, checks
 
 
 def verify_linux(payload: Path, archive: Path, original: dict, *, approved_request: str,

@@ -12,9 +12,9 @@ from typing import Protocol
 
 from build import digest, require
 from bundle import encode
-from inventory import Attempt, pin, pinned, reviewed, sha, write
+from inventory import Attempt, checkpoint, history, pin, pinned, read, reviewed, sha, write
 from r2 import TIMESTAMP, Conflict, Origin, Uncertain
-from repository import verify_repository
+from repository import verify_freshness, verify_repository
 
 
 @dataclass(frozen=True)
@@ -54,36 +54,80 @@ def _serialized(directory):
             yield db
 
 
-def _admit(db, vault, trusted_root, attempt, approval):
+def _review(vault, trusted_root, attempt, approval):
     identity = sha(approval.inventory_sha256)
     sha(approval.native_evidence_sha256)
     sha(approval.npm_evidence_sha256)
-    record = reviewed(vault, identity)
+    record = history(vault, trusted_root, identity)
     require(record["plan"] == attempt.checked() and digest(trusted_root) == record["root"],
             "review does not authorize this attempt")
+    return record
+
+
+def _admit(db, vault, trusted_root, attempt, approval):
+    record = _review(vault, trusted_root, attempt, approval)
+    identity = approval.inventory_sha256
     require(verify_repository(vault / identity, trusted_root) == record["channels"],
             "changed signed recommendations")
-    # Validate the entire recovery set before an irreversible step, including
-    # the separately pinned bootstrap installer and original npm archive.
-    for key, expected in record["objects"].items():
-        pinned(vault / identity, key, expected)
-    if attempt.action == "release":
-        pinned(vault / identity, "npm.tgz", record["npm"])
     last = db.execute("SELECT inventory, action, object FROM events ORDER BY id DESC LIMIT 1").fetchone()
     if last and last[0] != identity:
-        require(last[1] == "complete" and last[0] == attempt.previous,
+        require(last[1] in {"complete", "reconciled"} and last[0] == attempt.previous,
                 "prior promotion requires reconciliation")
     evidence = encode(asdict(approval))
     path = vault / identity / "approval.json"
     if not path.exists():
         write(path, evidence)
-    require(path.read_bytes() == evidence, "approval changed")
+    require(read(path) == evidence, "approval changed")
     return record, last
 
 
 def _metadata_order(key):
     number, role, _ = key.removeprefix("metadata/").split(".")
     return ("root", "targets", "snapshot").index(role), int(number)
+
+
+def _registry_proof(observed, attempt, record):
+    require(observed.version == attempt.tag[1:] and observed.source == attempt.source
+            and pin(observed.archive) == record["npm"], "npm publication differs")
+    return sha(observed.provenance_sha256)
+
+
+def reconcile(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
+              approval: Approval, origin: Origin, registry: Registry):
+    """Resolve a lost timestamp response by observation only, even after expiry.
+
+    This establishes what committed. It grants no right to serve or write an
+    expired release. Only a fresh successor can subsequently be promoted.
+    """
+    with _serialized(journal) as db:
+        record = _review(vault, trusted_root, attempt, approval)
+        identity = approval.inventory_sha256
+        evidence = encode(asdict(approval))
+        expected = record["objects"][TIMESTAMP]
+        require(read(vault / identity / "approval.json") == evidence, "approval changed")
+        last = db.execute("SELECT inventory FROM events ORDER BY id DESC LIMIT 1").fetchone()
+        require(last == (identity,), "not the current journal attempt")
+        for action, key, checksum in (("admitted", "approval", digest(evidence)),
+                                      ("intent", TIMESTAMP, expected["sha256"])):
+            require(db.execute(
+                "SELECT 1 FROM events WHERE inventory=? AND action=? AND object=? AND sha256=?",
+                (identity, action, key, checksum)).fetchone(), "missing release intent")
+        if attempt.action == "release":
+            observed = registry.read(attempt.tag[1:])
+            if not observed:
+                raise Uncertain("npm publication unresolved")
+            _registry_proof(observed, attempt, record)
+        for key, info in record["objects"].items():
+            remote = origin.read(key)
+            if remote is None:
+                raise Uncertain("R2 publication unresolved")
+            require(pin(remote.data) == info, "R2 disagrees with approved bytes")
+            for cold in (True, False):
+                require(pin(origin.public(key, cold=cold)) == info, "public bytes differ")
+        current = origin.read(TIMESTAMP)
+        require(current and pin(current.data) == expected, "timestamp changed during reconciliation")
+        db.execute("INSERT INTO events(inventory, action, object, sha256) VALUES (?,?,?,?)",
+                   (identity, "reconciled", TIMESTAMP, expected["sha256"]))
 
 
 def promote(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
@@ -111,9 +155,7 @@ def promote(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
                 return False
             # Even a wrong or incompletely attested version is externally visible.
             log("exposed", "npm", digest(observed.archive))
-            require(observed.version == version and observed.source == attempt.source
-                    and pin(observed.archive) == record["npm"], "npm publication differs")
-            log("provenance", "npm", sha(observed.provenance_sha256))
+            log("provenance", "npm", _registry_proof(observed, attempt, record))
             return True
 
         def confirmed(key):
@@ -143,6 +185,7 @@ def promote(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
         def put(key, previous=None):
             checksum = objects[key]["sha256"]
             data = pinned(directory, key, objects[key])
+            verify_freshness(directory, trusted_root, checkpoint(record))
             log("intent", key, checksum)
             try:
                 origin.put(key, data, previous)
@@ -176,6 +219,7 @@ def promote(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
             if not npm_seen:
                 require(not already_visible, "npm missing for a public timestamp")
                 package = pinned(directory, "npm.tgz", record["npm"])
+                verify_freshness(directory, trusted_root, checkpoint(record))
                 log("intent", "npm", attempt.npm_sha256)
                 registry.publish(attempt, package)
             if not npm_visible():

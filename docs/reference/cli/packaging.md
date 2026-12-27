@@ -362,7 +362,9 @@ describes the implemented mechanism; independent acceptance is recorded in the
   Both dispatchers use the same lazy entries for MCP management,
   provider accounts and provider route operations. Keep these groups
   behind command selection. Offline definition and file commands have
-  their own guarded entries. Verify the emitted dependency graph and
+  their own guarded entries. The provider commit path shares one lazy
+  entry for the database, roster and lifetime helpers it always needs.
+  Verify the emitted dependency graph and
   bootstrap checks after changing a group.
 - **Finalizer.** Before any write it accounts for every emitted file (each runtime JS
   output paired with exactly one map, plus the metafile, nothing else). It validates every

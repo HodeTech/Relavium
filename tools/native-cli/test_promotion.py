@@ -7,12 +7,14 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+from tuf.api.exceptions import ExpiredMetadataError
 
 from build import PINS, digest
-from inventory import Attempt, Qualification, prepare, restore, reviewed
-from promotion import Approval, Published, promote
+from inventory import Attempt, Qualification, prepare, restore, restore_for_reissue, reviewed
+from promotion import Approval, Published, promote, reconcile
 from r2 import TIMESTAMP, Conflict, Stored, Uncertain
 from repository import Rehearsal, Release, verify_repository
+from test_repository import after_outage
 
 LINUX = "x86_64-unknown-linux-gnu"
 MAC = "aarch64-apple-darwin"
@@ -342,6 +344,67 @@ class PromotionTest(unittest.TestCase):
                 self.promote()
         self.promote()
         self.assertEqual(self.origin.calls.count(("put", TIMESTAMP, None)), 1)
+
+    def test_lost_timestamp_then_expiry_reconciles_without_writing_and_reissues_only_tip(self):
+        identity = self.approve()
+        put = self.origin.put
+
+        def lost(key, data, previous):
+            put(key, data, previous)
+            if key == TIMESTAMP:
+                raise Uncertain()
+
+        with patch.object(self.origin, "put", lost), self.assertRaises(Uncertain):
+            self.promote()
+        self.assertEqual(self.events()[-1][:2], ("intent", TIMESTAMP))
+        self.origin.calls.clear()
+        output = self.home / "recovery"
+        params = self.vault, output, self.trust, identity
+
+        def resolve():
+            reconcile(self.vault, self.journal, self.trust, self.attempt,
+                      self.approval, self.origin, self.registry)
+
+        with after_outage(3):
+            with self.assertRaises(ExpiredMetadataError):
+                self.promote()
+            with self.assertRaises(ExpiredMetadataError):
+                restore(*params)
+            self.assertFalse(output.exists())
+            original = self.origin.objects.pop(TIMESTAMP)
+            with self.assertRaises(Uncertain):
+                resolve()
+            self.origin.objects[TIMESTAMP] = Stored(b"another release", original.etag)
+            with self.assertRaisesRegex(ValueError, "disagrees"):
+                resolve()
+            self.assertEqual(self.events()[-1][:2], ("intent", TIMESTAMP))
+            self.origin.objects[TIMESTAMP] = original
+            resolve()
+            self.assertEqual(self.events()[-1][:2], ("reconciled", TIMESTAMP))
+            self.assertTrue(all(op == "public" for op, *_ in self.origin.calls))
+            with self.assertRaises(ExpiredMetadataError):
+                self.promote()
+            self.repo = restore_for_reissue(*params, self.repo.sign)
+            self.attempt = replace(self.attempt, action="renew", previous=identity)
+            fresh = self.approve()
+            self.promote()
+            self.assertEqual([call for call in self.origin.calls if call[0] != "public"],
+                             [("put", TIMESTAMP, original.etag)])
+            restore(self.vault, self.home / "checked", self.trust, fresh)
+            self.assertEqual(verify_repository(self.home / "checked", self.trust)[LINUX]["stable"],
+                             "0.2.1")
+
+    def test_broken_ancestor_prevents_any_second_release_effect(self):
+        first = self.approve()
+        self.promote()
+        self.release("0.2.2", first)
+        self.approve()
+        self.origin.calls.clear()
+        (self.vault / first / "metadata/1.targets.json").unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.promote()
+        self.assertFalse(self.origin.calls)
+        self.assertIsNone(self.registry.read("0.2.2"))
 
     def test_renewal_cannot_introduce_a_target(self):
         first = self.approve()

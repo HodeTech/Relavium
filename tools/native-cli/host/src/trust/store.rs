@@ -195,7 +195,7 @@ impl Store {
     }
 
     fn persist(&mut self) -> io::Result<()> {
-        self.state.time = now(self.state.time)?;
+        now(self.state.time)?;
         let bytes = serde_json::to_vec(&self.state)?;
         check(bytes.len() as u64 <= STORE_LIMIT)?;
         atomic(&self.path, &bytes)
@@ -207,6 +207,9 @@ impl Store {
     }
 
     pub fn save_channel(&mut self, bytes: &[u8]) -> io::Result<()> {
+        // A failed refresh must not pin an untrusted local clock reading.
+        // Keep accepted version floors independently during partial downloads.
+        self.state.time = now(self.state.time)?;
         self.state.channel = std::str::from_utf8(bytes)
             .map_err(|_| invalid())?
             .to_owned();

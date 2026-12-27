@@ -193,6 +193,7 @@ pub fn first_install(layout: &Layout, v: &Version) -> io::Result<()> {
         previous: None,
         launcher: hash,
     };
+    preserve_launcher(layout, &selection, &launcher)?;
     if !state.try_exists()? {
         layout.select(&selection)?;
     }
@@ -220,4 +221,71 @@ pub fn restore_missing_launcher(
     require(digest(temp.path(), 32 << 20)? == selection.launcher)?;
     temp.persist_noclobber(&layout.command)?;
     sync_dir(parent)
+}
+
+/// Protocol 1 keeps the bootstrap stable across application updates. Keep a
+/// verified copy after the application which shipped it ages out of retention.
+pub fn preserve_launcher(layout: &Layout, selection: &Selection, source: &Path) -> io::Result<()> {
+    let saved = layout.root.join("bootstrap");
+    if !saved.try_exists()? {
+        let mut tmp = tempfile::NamedTempFile::new_in(&layout.root)?;
+        ordinary(source, 32 << 20)?;
+        io::copy(&mut File::open(source)?, &mut tmp)?;
+        tmp.as_file().sync_all()?;
+        require(digest(tmp.path(), 32 << 20)? == selection.launcher)?;
+        tmp.persist_noclobber(&saved)?;
+        sync_dir(&layout.root)?;
+    }
+    require(digest(&saved, 32 << 20)? == selection.launcher)
+}
+
+/// A pre-existing npm install can share this operator home. Read only the
+/// migration ledger. Never run migrations, provider startup or a repair here.
+pub fn existing_history(folder: &Path) -> io::Result<()> {
+    let home = std::env::home_dir().ok_or_else(|| Error::other("permissions"))?;
+    owned_dir(&home, false)?;
+    let state = home.join(".relavium");
+    if !state.try_exists()? {
+        return Ok(());
+    }
+    owned_dir(&state, false)?;
+    let db = state.join("history.db");
+    if !db.try_exists()? {
+        return Ok(());
+    }
+    ordinary(&db, u64::MAX)?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let path = state.join(format!("history.db{suffix}"));
+        if path.symlink_metadata().is_ok() {
+            ordinary(&path, u64::MAX)?;
+        }
+    }
+    let temp = private_temp(&std::env::temp_dir())?;
+    let script = r#"
+const assert=require('node:assert/strict');
+const req=require('node:module').createRequire(process.argv[1]);
+const fs=require('node:fs'), path=require('node:path');
+const app=path.dirname(path.dirname(process.argv[1]));
+const migrations=path.join(app,'drizzle');
+const expected=JSON.parse(fs.readFileSync(path.join(migrations,'meta','_journal.json'),'utf8')).entries;
+const db=new (req('better-sqlite3'))(process.argv[2],{readonly:true,fileMustExist:true,timeout:500});
+db.pragma('trusted_schema=OFF');
+const rows=db.prepare('SELECT hash,created_at FROM __drizzle_migrations ORDER BY created_at LIMIT ?').all(expected.length+1);
+db.close();
+assert.equal(rows.length,expected.length);
+expected.forEach(({tag,when},i)=>{
+ const sql=fs.readFileSync(path.join(migrations,tag+'.sql'),'utf8');
+ assert.equal(rows[i].created_at,when);
+ assert.equal(rows[i].hash,require('node:crypto').createHash('sha256').update(sql).digest('hex'));
+});
+"#;
+    probe(
+        runtime(folder)?
+            .arg("-e")
+            .arg(script)
+            .arg(folder.join(ENTRY))
+            .arg(db),
+        temp.path(),
+    )
+    .map_err(|_| Error::other("migration"))
 }
