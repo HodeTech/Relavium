@@ -9,7 +9,7 @@ from host_build import host_environment, build_host
 import zipfile
 
 from bundle import check_path, cli_paths, encode, inventory, seal, sha, write_archive
-from exercise import exercise
+from exercise import exercise, main
 
 
 class Bundling(unittest.TestCase):
@@ -31,6 +31,19 @@ class Bundling(unittest.TestCase):
                 work.chmod(0o750)
                 with self.assertRaises(ValueError):
                     cli_paths(tree, out)
+
+    def test_exercise_cli_uses_only_fixed_private_workspace_paths(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp).resolve()
+            (work / "tree").mkdir()
+            with patch.object(Path, "cwd", return_value=work), patch("exercise.exercise", return_value={}) as run, \
+                    patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()):
+                for option in ("--payload", "--output"):
+                    with self.assertRaises(SystemExit):
+                        main([option, "../other"])
+                run.assert_not_called()
+                main(["--pairs", "30"])
+                run.assert_called_once_with(work / "tree", work / "artifacts", 30)
 
     def test_exercise_rejects_invalid_counts_before_building(self):
         with patch("exercise.build_host") as build:

@@ -156,10 +156,15 @@ def exercise(payload, output, pairs):
         return {"scope": "local-fixtures", "receipt": receipt, "measurements": measurements}
 
 
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Run in a private build directory with a fresh tree/ payload. Creates artifacts/.")
+    parser.add_argument("--pairs", type=int, default=0, help="benchmark pairs (0 to 100)")
+    args = parser.parse_args(argv)
+    workspace = Path.cwd()
+    tree, artifacts = cli_paths(workspace / "tree", workspace / "artifacts")
+    print(json.dumps(exercise(tree, artifacts, args.pairs)))
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--payload", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--pairs", type=int, default=0)
-    args = parser.parse_args()
-    print(json.dumps(exercise(*cli_paths(args.payload, args.output), args.pairs)))
+    main()

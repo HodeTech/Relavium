@@ -178,8 +178,12 @@ py="$work/tools/bin/python"
 (cd host && cargo fetch --locked && cargo test --locked --all-features)
 runtime="$(python3 -B build.py --fetch-runtime "$work")"
 python3 -B build.py --runtime "$runtime" --output "$work/tree" --development
-"$py" -B exercise.py --payload "$work/tree" --output "$work/artifacts" --pairs 30
+probe="$PWD/exercise.py"
+(cd "$work" && "$py" -B "$probe" --pairs 30)
 ```
+
+The probe reads `tree/` and creates `artifacts/` inside the private working
+directory. Use a fresh payload for each rehearsal.
 
 Use the [release rehearsal](../../runbooks/rehearse-native-cli.md) for
 the signed update path and the [delivery runbook](../../runbooks/native-delivery.md)
