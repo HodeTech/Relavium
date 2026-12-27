@@ -17,6 +17,8 @@ adversarially reviewed by a 10-agent workflow before being locked.
 > [Native CLI delivery](decisions/0275-install-a-private-cli-runtime-per-platform.md)
 > uses the filesystem adapter's Rust toolchain family with a separate locked
 > launcher and maintenance helper. The platform build pins its own Node runtime.
+> [Update verification](decisions/0277-use-tough-and-python-tuf-for-native-delivery.md)
+> uses tough in the helper and python-tuf plus boto3 in isolated release tools.
 > Project tool eligibility and the npm Node floor are independent.
 
 > **Native CLI filesystem exception.** [ADR-0125](decisions/0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md)

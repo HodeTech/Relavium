@@ -329,6 +329,7 @@ four days after ADR-0220 was recorded.
 | 0274 | [Check and stage CLI updates by user choice](0274-check-and-stage-cli-updates-by-user-choice.md) | Superseded by [ADR-0276](0276-authorize-native-releases-and-updates.md) | 2026-12-25 |
 | 0275 | [Install a private CLI runtime per platform](0275-install-a-private-cli-runtime-per-platform.md) | Accepted | 2026-12-27 |
 | 0276 | [Authorize native releases and updates separately from npm](0276-authorize-native-releases-and-updates.md) | Accepted | 2026-12-27 |
+| 0277 | [Use tough and python-tuf for native delivery](0277-use-tough-and-python-tuf-for-native-delivery.md) | Accepted | 2026-12-27 |
 
 ## Creating a new ADR
 
