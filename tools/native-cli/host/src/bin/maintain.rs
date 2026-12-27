@@ -1,0 +1,62 @@
+use relavium_delivery::*;
+use std::{io, process::ExitCode};
+
+#[cfg(feature = "local-fixtures")]
+fn exercise(args: &[String]) -> io::Result<()> {
+    use std::{fs, path::Path};
+    require(args.len() == 5)?;
+    let home = std::env::home_dir().ok_or_else(|| io::Error::other("no home"))?;
+    require(
+        home.canonicalize()?
+            .starts_with(std::env::temp_dir().canonicalize()?)
+            && fs::read(home.join(".relavium-native-smoke"))? == b"disposable\n",
+    )?;
+    let layout = Layout::discover(true)?;
+    require(
+        layout
+            .root
+            .canonicalize()?
+            .starts_with(home.canonicalize()?),
+    )?;
+    let writer = layout.lock("writer")?;
+    writer.try_lock()?;
+    let file = Path::new(&args[1]);
+    require(digest(file, 128 << 20)? == args[2])?;
+    let v = Version {
+        version: args[3].clone(),
+        manifest: args[4].clone(),
+    };
+    local::stage(&layout, file, &v)?;
+    local::first_install(&layout, &v)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        #[cfg(feature = "local-fixtures")]
+        Some("exercise") => exercise(&args),
+        Some("verify") if args.len() == 1 => verify(),
+        _ => Err(io::Error::other("unsupported operation")),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => {
+            eprintln!(
+                "Installation could not be verified. Check the package and available space, then retry."
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn verify() -> io::Result<()> {
+    let dirs = Layout::discover(false)?;
+    let lock = dirs.lock("sessions")?;
+    lock.lock_shared()?;
+    let value = dirs.selection()?;
+    require(digest(&dirs.command, 32 << 20)? == value.launcher)?;
+    let v = value.current;
+    let folder = v.dir(&dirs)?;
+    archive::verify(&folder, TARGET, &v.version, &v.manifest)?;
+    local::smoke(&folder, &v)
+}

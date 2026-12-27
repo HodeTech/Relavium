@@ -1,0 +1,128 @@
+"""Offline package controls. A real payload must also pass the installed commands."""
+import io
+import os
+import subprocess
+import tarfile
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+import build
+
+
+class BuildTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+
+    def test_target_matrix_is_explicit_and_unsupported_inputs_stop(self):
+        self.assertEqual(len(build.PINS["targets"]), 8)
+        for platform, machine, libc in [
+                ("darwin", "arm64", ""), ("darwin", "x86_64", ""),
+                ("win32", "ARM64", ""), ("win32", "AMD64", ""),
+                ("linux", "x86_64", "gnu"), ("linux", "aarch64", "gnu"),
+                ("linux", "x86_64", "musl")]:
+            target = build.target_id(platform, machine, libc)
+            self.assertRegex(build.PINS["targets"][target]["sha256"], "^[a-f0-9]{64}$")
+        for inputs in [("linux", "aarch64", "musl"), ("linux", "arm", "gnu"),
+                       ("linux", "x86_64", ""), ("sunos", "x64", "")]:
+            with self.assertRaises(ValueError):
+                build.target_id(*inputs)
+
+    def test_signed_manifest_pins_and_notice_bytes(self):
+        for name, pin in build.PINS["supplementalNotices"].items():
+            data = (build.HERE / "notices" / name / "LICENSE").read_bytes().replace(b"\r\n", b"\n")
+            self.assertEqual(build.verify(data, pin), data)
+        with self.assertRaises(ValueError):
+            build.verify(b"wrong architecture", build.PINS["headers"])
+        for arch in ("x64", "arm64"):
+            self.assertEqual(build.PINS["libraries"][arch]["file"], f"win-{arch}/node.lib")
+
+    def test_reject_unpinned_runtime_before_unpack_or_execution(self):
+        output = self.root / "payload"
+        path = self.root / "bad-node.zip"
+        path.write_bytes(b"MZ")
+        with patch.object(build, "unpack") as unpack, self.assertRaisesRegex(ValueError, "digest"):
+            build.runtime(path, "x86_64-pc-windows-msvc", output)
+        unpack.assert_not_called()
+        self.assertFalse(output.exists())
+
+    def test_archive_escape_stops_both_formats(self):
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w") as archive:
+            archive.writestr("runtime/../outside", "bad")
+        with self.assertRaises(ValueError):
+            build.unpack(raw.getvalue(), self.root / "zip", True)
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w:gz") as archive:
+            archive.addfile(tarfile.TarInfo("runtime/../outside"), io.BytesIO())
+        with self.assertRaises(ValueError):
+            build.unpack(raw.getvalue(), self.root / "tar")
+        self.assertFalse((self.root / "outside").exists())
+
+    def test_existing_output_is_never_replaced(self):
+        marker = self.root / "payload"
+        marker.write_bytes(b"mine")
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            build.build(self.root / "bad", marker, None)
+        self.assertEqual(marker.read_bytes(), b"mine")
+
+    def test_binaries_private_paths_and_source_maps_are_not_shipped(self):
+        for filename, data in [("bad.js", b"MZ"), ("bad.cjs", b"\x7fELF"),
+                               ("bad.js", b"//# sourceMappingURL=data:hello"),
+                               ("bad.js.map", b"{}"), ("trace.txt", str(build.ROOT).encode())]:
+            path = self.root / filename
+            path.write_bytes(data)
+            with self.assertRaises(ValueError):
+                build.inventory(self.root)
+            path.unlink()
+
+    @unittest.skipIf(os.name == "nt", "Windows link creation depends on developer mode")
+    def test_symlink_is_not_materialized(self):
+        (self.root / "link").symlink_to(build.ROOT)
+        with self.assertRaisesRegex(ValueError, "ordinary"):
+            build.inventory(self.root)
+
+    def test_hard_links_are_not_inventory_entries(self):
+        file = self.root / "data"
+        file.write_bytes(b"ordinary")
+        os.link(file, self.root / "alias")
+        with self.assertRaisesRegex(ValueError, "ordinary"):
+            build.inventory(self.root)
+
+    def test_native_keyring_selection_keeps_one_linux_libc(self):
+        modules = self.root / "inputs"
+        for name in ["gnu", "musl"]:
+            path = modules / f"@napi-rs/keyring-linux-x64-{name}/keyring.linux-x64-{name}.node"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"synthetic")
+        sqlite = modules / build.SQLITE
+        sqlite.parent.mkdir(parents=True)
+        sqlite.write_bytes(b"synthetic")
+        (modules / "better-sqlite3/lib").mkdir()
+        out = self.root / "output"
+        with patch.dict(build.PINS, {"supplementalNotices": {}}):
+            build.materialize(modules, out, "@napi-rs/keyring-linux-x64-gnu/keyring.linux-x64-gnu.node")
+        self.assertFalse((out / "@napi-rs/keyring-linux-x64-musl").exists())
+        self.assertTrue((out / build.SQLITE).is_file())
+
+    def test_build_disallows_host_injection_settings(self):
+        keys = ["NODE_OPTIONS", "NODE_PATH", "NODE_TLS_REJECT_UNAUTHORIZED",
+                "NAPI_RS_NATIVE_LIBRARY_PATH", "npm_config_registry"]
+        with patch.dict(os.environ, dict.fromkeys(keys, "untrusted")):
+            self.assertTrue(set(keys).isdisjoint(build.environment()))
+
+    def test_invalid_candidate_is_not_extracted(self):
+        dest = self.root / "dest"
+        process = subprocess.run(["node", build.HERE / "candidate.mjs", "a" * 40,
+                                  "aarch64-apple-darwin", dest, self.root], capture_output=True)
+        self.assertNotEqual(process.returncode, 0)
+        self.assertIn(b"ARTIFACT_FILES", process.stderr)
+        self.assertFalse(dest.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

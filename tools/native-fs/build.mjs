@@ -122,16 +122,37 @@ function buildCurrent() {
   });
   if (compiler.status !== 0 || !compiler.stdout.startsWith(`rustc ${NATIVE_TOOLCHAIN} `))
     throw new Error('NATIVE_FS_BUILD_TOOLCHAIN');
-  const build = spawnSync(
-    'cargo',
-    [`+${NATIVE_TOOLCHAIN}`, 'build', '--release', '--locked', '--target', target],
-    { cwd: native, stdio: 'inherit', shell: false, env: buildEnvironment },
-  );
+  // rustc remaps source locations but the Darwin linker otherwise writes the
+  // absolute output path into LC_ID_DYLIB. Set it on this cdylib alone.
+  const darwin = process.platform === 'darwin';
+  const args = [
+    `+${NATIVE_TOOLCHAIN}`,
+    darwin ? 'rustc' : 'build',
+    '--release',
+    '--locked',
+    '--target',
+    target,
+  ];
+  if (darwin)
+    args.push(
+      '--lib',
+      '--',
+      '-C',
+      'link-arg=-Wl,-install_name,@rpath/librelavium_fs_metadata.dylib',
+    );
+  const build = spawnSync('cargo', args, {
+    cwd: native,
+    stdio: 'inherit',
+    shell: false,
+    env: buildEnvironment,
+  });
   if (build.status !== 0 || build.error !== undefined) throw new Error('NATIVE_FS_BUILD_FAILED');
   let library = 'librelavium_fs_metadata.so';
   if (process.platform === 'win32') library = 'relavium_fs_metadata.dll';
   else if (process.platform === 'darwin') library = 'librelavium_fs_metadata.dylib';
   const bytes = readFileSync(join(native, 'target', target, 'release', library));
+  if (darwin && (!bytes.includes('@rpath/' + library) || bytes.includes(repository)))
+    throw new Error('NATIVE_FS_PRIVATE_INSTALL_NAME');
   const loader = readFileSync(join(repository, 'tools/native-fs/loader.cjs'));
   const execution = executeProtocol(bytes);
   const validation = profileRequested

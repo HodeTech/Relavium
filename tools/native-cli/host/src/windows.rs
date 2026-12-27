@@ -1,0 +1,246 @@
+//! Check file identity and access on the same open handle. Installation paths
+//! are local to this user's account. Callers check the directory chain in order.
+use crate::require;
+use std::fs::OpenOptions;
+use std::io::{self, Error};
+use std::mem::{offset_of, size_of};
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::path::{Component, Path, Prefix};
+use std::process::{Command, ExitStatus};
+use std::ptr;
+use windows_sys::Win32::Foundation::{
+    ERROR_INVALID_HANDLE, ERROR_SUCCESS, GENERIC_ALL, GENERIC_WRITE, LocalFree,
+};
+use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
+use windows_sys::Win32::Security::*;
+use windows_sys::Win32::Storage::FileSystem::*;
+use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
+use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+// A generic read grant also includes READ_CONTROL and SYNCHRONIZE, so do
+// not use FILE_GENERIC_WRITE as the mask for a possible write.
+const MODIFY: u32 = GENERIC_ALL
+    | GENERIC_WRITE
+    | WRITE_DAC
+    | WRITE_OWNER
+    | DELETE
+    | FILE_WRITE_DATA
+    | FILE_APPEND_DATA
+    | FILE_WRITE_ATTRIBUTES
+    | FILE_WRITE_EA
+    | FILE_DELETE_CHILD;
+
+struct Descriptor(PSECURITY_DESCRIPTOR);
+
+impl Drop for Descriptor {
+    fn drop(&mut self) {
+        // SAFETY: GetSecurityInfo allocates one descriptor with LocalAlloc.
+        unsafe { LocalFree(self.0) };
+    }
+}
+
+// SAFETY: owner must refer to a validated SID in a live descriptor.
+unsafe fn check_owner(owner: PSID) -> io::Result<()> {
+    let mut handle = ptr::null_mut();
+    // SAFETY: On success the token is an owned kernel handle. TokenUser
+    // writes the SID into the aligned buffer and points to it from TOKEN_USER.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut handle) == 0 {
+            return Err(Error::last_os_error());
+        }
+        let token = OwnedHandle::from_raw_handle(handle);
+        const SIZE: usize = size_of::<TOKEN_USER>() + SECURITY_MAX_SID_SIZE as usize;
+        let mut buf = [0u64; SIZE.div_ceil(8)];
+        let mut used = 0;
+        if GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            buf.as_mut_ptr().cast(),
+            SIZE as u32,
+            &mut used,
+        ) == 0
+        {
+            return Err(Error::last_os_error());
+        }
+        require(used as usize >= size_of::<TOKEN_USER>())?;
+        let sid = (*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+        require(!sid.is_null() && IsValidSid(sid) != 0 && EqualSid(owner, sid) != 0)
+    }
+}
+
+// Reject ambiguous grants rather than trying to compute an effective ACL
+// for every other account and every possible group membership.
+// SAFETY: owner and acl must be borrowed from a live descriptor.
+unsafe fn check_acl(owner: PSID, acl: *mut ACL) -> io::Result<()> {
+    // SAFETY: Both pointers borrow a live GetSecurityInfo descriptor. Validate
+    // the ACL and ACE kind/size before reading the corresponding variable SID.
+    unsafe {
+        require(!acl.is_null() && IsValidAcl(acl) != 0)?;
+        for index in 0..u32::from((*acl).AceCount) {
+            let mut entry = ptr::null_mut();
+            require(GetAce(acl, index, &mut entry) != 0 && !entry.is_null())?;
+            let header = &*entry.cast::<ACE_HEADER>();
+            if u32::from(header.AceType) == ACCESS_DENIED_ACE_TYPE {
+                continue;
+            }
+            let offset = offset_of!(ACCESS_ALLOWED_ACE, SidStart);
+            let size = usize::from(header.AceSize);
+            require(u32::from(header.AceType) == ACCESS_ALLOWED_ACE_TYPE && size >= offset + 8)?;
+            if (*entry.cast::<ACCESS_ALLOWED_ACE>()).Mask & MODIFY == 0 {
+                continue;
+            }
+            let sid = entry.cast::<u8>().add(offset).cast();
+            require(IsValidSid(sid) != 0 && GetLengthSid(sid) as usize <= size - offset)?;
+            require(
+                EqualSid(owner, sid) != 0
+                    || IsWellKnownSid(sid, WinLocalSystemSid) != 0
+                    || IsWellKnownSid(sid, WinBuiltinAdministratorsSid) != 0
+                    || (u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0
+                        && IsWellKnownSid(sid, WinCreatorOwnerSid) != 0),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub fn validate(path: &Path) -> io::Result<()> {
+    let mut parts = path.components();
+    require(matches!(parts.next(), Some(Component::Prefix(p))
+        if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))))?;
+    require(parts.next() == Some(Component::RootDir))?;
+    for part in parts {
+        require(
+            matches!(part, Component::Normal(name) if !name.as_encoded_bytes().contains(&b':')),
+        )?;
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let handle = file.as_raw_handle();
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    let (mut owner, mut acl, mut allocated) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+    // SAFETY: file owns handle until the end of this function. Owner and DACL
+    // are borrowed from the returned descriptor until Descriptor::drop.
+    unsafe {
+        require(GetFileType(handle) == FILE_TYPE_DISK)?;
+        if GetFileInformationByHandle(handle, &mut info) == 0 {
+            return Err(Error::last_os_error());
+        }
+        require(
+            info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE) == 0,
+        )?;
+        require(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 || info.nNumberOfLinks == 1)?;
+        let status = GetSecurityInfo(
+            handle,
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            ptr::null_mut(),
+            &mut acl,
+            ptr::null_mut(),
+            &mut allocated,
+        );
+        if status != ERROR_SUCCESS {
+            return Err(Error::from_raw_os_error(status as i32));
+        }
+        let descriptor = Descriptor(allocated);
+        require(!descriptor.0.is_null() && IsValidSecurityDescriptor(descriptor.0) != 0)?;
+        require(!owner.is_null() && IsValidSid(owner) != 0)?;
+        check_owner(owner)?;
+        check_acl(owner, acl)
+    }
+}
+
+unsafe extern "system" fn hold_session(event: u32) -> i32 {
+    i32::from(matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT))
+}
+
+/// Keep the session lease while the child processes console interrupts.
+/// Register a real handler. The null-handler "ignore" flag is inherited.
+pub fn status(cmd: &mut Command) -> io::Result<ExitStatus> {
+    // SAFETY: The handler uses no captured data, allocation or blocking I/O.
+    if unsafe { SetConsoleCtrlHandler(Some(hold_session), 1) } == 0 {
+        let error = Error::last_os_error();
+        if error.raw_os_error() == Some(ERROR_INVALID_HANDLE as i32) {
+            return cmd.status(); // Detached from a console.
+        }
+        return Err(error);
+    }
+    let result = cmd.status();
+    // SAFETY: Remove exactly the handler installed by this launcher.
+    unsafe { SetConsoleCtrlHandler(Some(hold_session), 0) };
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn access_grants_restrict_writers_including_inherited_grants() {
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        for (grants, expected) in [
+            ("(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;WD)", true),
+            ("(A;OICIIO;FA;;;CO)", true),
+            ("(A;;FW;;;WD)", false),
+            ("(A;OICIIO;FW;;;BU)", false),
+            ("(A;;WD;;;AU)", false),
+            ("(A;;0x40;;;WD)", false),
+        ] {
+            let text: Vec<_> = format!("O:SYD:{grants}\0").encode_utf16().collect();
+            let (mut allocated, mut owner, mut acl) =
+                (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+            let (mut defaulted, mut present) = (0, 0);
+            // SAFETY: SDDL input is terminated and the descriptor owns both pointers.
+            unsafe {
+                assert_ne!(
+                    ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                        text.as_ptr(),
+                        SDDL_REVISION_1,
+                        &mut allocated,
+                        ptr::null_mut()
+                    ),
+                    0
+                );
+                let descriptor = Descriptor(allocated);
+                assert_ne!(
+                    GetSecurityDescriptorOwner(descriptor.0, &mut owner, &mut defaulted),
+                    0
+                );
+                assert_ne!(
+                    GetSecurityDescriptorDacl(descriptor.0, &mut present, &mut acl, &mut defaulted),
+                    0
+                );
+                assert_ne!(present, 0);
+                assert_eq!(check_acl(owner, acl).is_ok(), expected, "{grants}");
+            }
+        }
+    }
+
+    #[test]
+    fn windows_lease_handles_only_interrupts() {
+        unsafe {
+            assert_eq!(hold_session(CTRL_C_EVENT), 1);
+            assert_eq!(hold_session(CTRL_BREAK_EVENT), 1);
+            assert_eq!(hold_session(2), 0);
+        }
+        assert_eq!(MODIFY & FILE_GENERIC_READ, 0);
+        assert_ne!(MODIFY & FILE_GENERIC_WRITE, 0);
+    }
+
+    #[test]
+    fn ordinary_command_rejects_an_extra_link() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Relavium Çalıştır.exe");
+        std::fs::write(&path, b"test").unwrap();
+        validate(&path).unwrap();
+        std::fs::hard_link(&path, root.path().join("another")).unwrap();
+        assert!(validate(&path).is_err());
+    }
+}

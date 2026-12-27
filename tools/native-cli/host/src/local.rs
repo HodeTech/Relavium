@@ -1,0 +1,191 @@
+use crate::*;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+pub fn runtime(folder: &Path) -> io::Result<Command> {
+    owned_dir(&folder.join("runtime"), false)?;
+    ordinary(&folder.join(RUNTIME), 192 << 20)?;
+    let mut cmd = Command::new(folder.join(RUNTIME));
+    for (key, _) in std::env::vars_os() {
+        let name = key.to_string_lossy().to_ascii_uppercase();
+        if name.starts_with("DYLD_")
+            || name.starts_with("LD_")
+            || name.starts_with("NAPI_RS_")
+            || (name.starts_with("NODE_")
+                && !matches!(
+                    name.as_str(),
+                    "NODE_EXTRA_CA_CERTS"
+                        | "NODE_USE_SYSTEM_CA"
+                        | "NODE_USE_ENV_PROXY"
+                        | "NODE_USE_OPENSSL_CA"
+                ))
+            || matches!(
+                name.as_str(),
+                "OPENSSL_CONF"
+                    | "OPENSSL_MODULES"
+                    | "UV_THREADPOOL_SIZE"
+                    | "V8_COVERAGE"
+                    | "ICU_DATA"
+            )
+        {
+            cmd.env_remove(key);
+        }
+    }
+    Ok(cmd)
+}
+
+fn probe(command: &mut Command, home: &Path) -> io::Result<()> {
+    command.current_dir(home).env_clear();
+    for key in ["SystemRoot", "WINDIR"] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    for key in [
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+    ] {
+        command.env(key, home);
+    }
+    let mut child = command
+        .env("PATH", "")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return require(status.success());
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            child.wait()?;
+            return Err(Error::other("package check timed out"));
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+pub fn smoke(folder: &Path, version: &Version) -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let sample = home.path().join("sample.relavium.yaml");
+    fs::write(
+        &sample,
+        include_bytes!("../../../../site/hello.relavium.yaml"),
+    )?;
+    let entry = folder.join(ENTRY);
+    let script = r#"
+const assert = require('node:assert/strict');
+const req = require('node:module').createRequire(process.argv[1]);
+const {spawnSync}=require('node:child_process');
+const run=spawnSync(process.execPath,[process.argv[1],'--version'],{encoding:'utf8',timeout:8000});
+assert.equal(run.status,0);
+assert.equal(run.stdout.trim(),process.argv[2]);
+assert.equal(req('./native-fs/loader.cjs').loadFsMetadataAddon().protocolVersion(),1);
+assert.equal(typeof req('@napi-rs/keyring').Entry,'function');
+const db=new (req('better-sqlite3'))(':memory:');
+assert.equal(db.prepare('select 1 n').get().n,1);
+db.close();
+"#;
+    probe(
+        runtime(folder)?
+            .arg("-e")
+            .arg(script)
+            .arg(&entry)
+            .arg(&version.version),
+        home.path(),
+    )?;
+    probe(
+        runtime(folder)?
+            .arg(entry)
+            .arg("run")
+            .arg(sample)
+            .args(["--input", "who=Ada", "--input", "times=3", "--json"]),
+        home.path(),
+    )
+}
+
+fn flush(folder: &Path) -> io::Result<()> {
+    for child in folder.read_dir()? {
+        let item = child?;
+        if item.file_type()?.is_dir() {
+            flush(&item.path())?;
+        } else {
+            let mut opts = OpenOptions::new();
+            opts.read(true);
+            #[cfg(windows)]
+            opts.write(true);
+            opts.open(item.path())?.sync_all()?;
+        }
+    }
+    sync_dir(folder)
+}
+
+/// Caller holds the single-writer lock and has authenticated the archive and manifest.
+pub fn stage(layout: &Layout, archive_path: &Path, v: &Version) -> io::Result<PathBuf> {
+    v.validate()?;
+    let parent = layout.root.join("versions");
+    let final_dir = parent.join(&v.version);
+    if final_dir.try_exists()? {
+        owned_dir(&final_dir, false)?;
+        archive::verify(&final_dir, TARGET, &v.version, &v.manifest)?;
+        smoke(&final_dir, v)?;
+    } else {
+        let temp = tempfile::tempdir_in(&parent)?;
+        archive::extract(archive_path, temp.path(), TARGET, &v.version, &v.manifest)?;
+        smoke(temp.path(), v)?;
+        archive::verify(temp.path(), TARGET, &v.version, &v.manifest)?;
+        flush(temp.path())?;
+        fs::rename(temp.path(), &final_dir)?;
+        sync_dir(&parent)?;
+    }
+    Ok(final_dir)
+}
+
+/// No replacement of an unrecognized command, including on a retry after interruption.
+pub fn first_install(layout: &Layout, v: &Version) -> io::Result<()> {
+    let sessions = layout.lock("sessions")?;
+    sessions.try_lock()?;
+    let folder = v.dir(layout)?;
+    let launcher = folder.join(LAUNCHER);
+    let hash = digest(&launcher, 32 << 20)?;
+    let state = layout.root.join("selection.json");
+    if state.try_exists()? {
+        let old = layout.selection()?;
+        require(old.current == *v && old.launcher == hash)?;
+    }
+    if layout.command.symlink_metadata().is_ok() {
+        require(state.try_exists()? && digest(&layout.command, 32 << 20)? == hash)?;
+        return Ok(());
+    }
+    let parent = layout
+        .command
+        .parent()
+        .ok_or_else(|| Error::other("missing bin"))?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    io::copy(&mut File::open(&launcher)?, &mut temp)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        temp.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o755))?;
+    }
+    temp.as_file().sync_all()?;
+    require(digest(temp.path(), 32 << 20)? == hash)?;
+    if !state.try_exists()? {
+        layout.select(&Selection {
+            protocol: 1,
+            current: v.clone(),
+            previous: None,
+            launcher: hash,
+        })?;
+    }
+    temp.persist_noclobber(&layout.command)?;
+    sync_dir(parent)
+}
