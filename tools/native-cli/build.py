@@ -66,8 +66,8 @@ def environment():
 def run(args, cwd=ROOT, *, quiet=False, native_link=False):
     env = environment()
     if WINDOWS and native_link:
-        # Keep MSVC debug records independent of the builder's private path.
-        env["_LINK_"] = "/PDBALTPATH:%_PDB%"
+        # The installed addon never ships a PDB. Override node-gyp's /DEBUG.
+        env["_LINK_"] = "/DEBUG:NONE /PDBALTPATH:%_PDB%"
     result = subprocess.run(args, cwd=cwd, env=env, check=True, timeout=600,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if quiet else sys.stderr)
     return result.stdout.decode("utf-8").strip() if quiet else None
@@ -184,6 +184,23 @@ def runtime(archive, target, root):
     return node
 
 
+def map_sqlite_source(addon):
+    # Node registers addons with __FILE__. MSVC may expand that macro to the
+    # absolute source path independently of linker debug records. Give just
+    # the private build copy a logical filename and preserve its line numbers.
+    source = addon / "src/better_sqlite3.cpp"
+    info = source.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not source.is_symlink(),
+            "expected independent SQLite build source")
+    body = source.read_bytes()
+    marker = b"\nNODE_MODULE_INIT("
+    require(body.count(marker) == 1, "review SQLite registration")
+    offset = body.index(marker) + 1
+    line = body[:offset].count(b"\n") + 1
+    directive = f'#line {line} "better_sqlite3.cpp"\n'.encode("ascii")
+    source.write_bytes(body[:offset] + directive + body[offset:])
+
+
 def dependencies(work, toolchain, node):
     # Reproduce the workspace importer graph without copying sources, build
     # outputs, npm settings, or any developer node_modules into the product.
@@ -201,8 +218,13 @@ def dependencies(work, toolchain, node):
     modules = work / "node_modules"
     npm = toolchain / ("" if WINDOWS else "lib") / "node_modules/npm"
     gyp = npm / "node_modules/node-gyp/bin/node-gyp.js"
+    addon = modules / "better-sqlite3"
+    if WINDOWS:
+        map_sqlite_source(addon)
     run([node, gyp, "rebuild", f"--nodedir={toolchain}", "--jobs=2",
-         f"--python={sys.executable}"], modules / "better-sqlite3", native_link=True)
+         f"--python={sys.executable}"], addon, native_link=True)
+    if WINDOWS:
+        verify_build_paths("node_modules/" + SQLITE, (modules / SQLITE).read_bytes(), work.parent)
     return modules
 
 
@@ -302,7 +324,8 @@ def verify_build_paths(path, data, workspace):
         prefixes = (ROOT, workspace)
     else:
         prefixes = (ROOT, workspace, Path.home())
-    require(not contains_private_path(data, prefixes), "private build path in payload")
+    component = "SQLite addon" if path == "node_modules/" + SQLITE else "payload"
+    require(not contains_private_path(data, prefixes), f"private build path in {component}")
 
 
 def inventory(root):

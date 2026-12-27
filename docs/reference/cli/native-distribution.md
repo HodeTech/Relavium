@@ -17,6 +17,9 @@ The [builder](../../../tools/native-cli/build.py) consumes the original verified
 The separate contributor path accepts only current-host assets and cannot
 supply a release. Stage a frozen production tree, rebuild only SQLite using
 the verified headers and check the actual modules under the private runtime.
+On Windows give the private SQLite build copy a logical source filename
+at Node registration and disable linker debug output. Check the compiled
+module for build paths before copying it. Leave the package store intact.
 Verify the [keyring binaries](../../../tools/native-cli/keyring-pins.json)
 against the exact platform files in the lockfile's integrity-checked packages.
 Their upstream build paths can share the runner's home prefix. Check the

@@ -32,7 +32,7 @@ class BuildTests(unittest.TestCase):
         with patch("build.WINDOWS", True), patch("build.subprocess.run") as call, \
                 patch.dict(os.environ, {"_LINK_": "external"}):
             build.run(["test"], native_link=True)
-            self.assertEqual(call.call_args.kwargs["env"]["_LINK_"], "/PDBALTPATH:%_PDB%")
+            self.assertEqual(call.call_args.kwargs["env"]["_LINK_"], "/DEBUG:NONE /PDBALTPATH:%_PDB%")
             build.run(["test"])
             self.assertNotIn("_LINK_", call.call_args.kwargs["env"])
 
@@ -40,6 +40,26 @@ class BuildTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
+
+    def test_sqlite_registration_uses_a_logical_name_only_in_the_private_copy(self):
+        source = self.root / "src/better_sqlite3.cpp"
+        source.parent.mkdir()
+        for newline in (b"\r\n", b"\n"):
+            prefix = b'#include "node.h"' + newline
+            register = b"NODE_MODULE_INIT() {}" + newline
+            source.write_bytes(prefix + register)
+            build.map_sqlite_source(self.root)
+            self.assertEqual(source.read_bytes(), prefix + b'#line 2 "better_sqlite3.cpp"\n' + register)
+        source.write_bytes(b"unrecognized")
+        with self.assertRaisesRegex(ValueError, "registration"):
+            build.map_sqlite_source(self.root)
+        self.assertEqual(source.read_bytes(), b"unrecognized")
+        os.link(source, self.root / "shared")
+        with self.assertRaisesRegex(ValueError, "independent"):
+            build.map_sqlite_source(self.root)
+        with self.assertRaisesRegex(ValueError, "SQLite addon"):
+            build.verify_build_paths("node_modules/" + build.SQLITE,
+                                     str(source).encode("utf-16le"), self.root)
 
     def test_target_matrix_is_explicit_and_unsupported_inputs_stop(self):
         self.assertEqual(len(build.PINS["targets"]), 8)
