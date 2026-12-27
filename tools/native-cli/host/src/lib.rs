@@ -2,7 +2,9 @@ pub mod archive;
 pub mod channel;
 pub mod delivery;
 pub mod local;
+pub mod progress;
 pub mod recovery;
+pub mod takeover;
 pub mod trust;
 
 use serde::{Deserialize, Serialize};

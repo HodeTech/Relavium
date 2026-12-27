@@ -24,6 +24,7 @@ MAX_FILES = 128
 RELEASE = re.compile(r"[0-9a-f]{64}")
 ROOT_FILES = {"index.html", "404.html", "styles.css", "script.js", "workflow.js", "hello.relavium.yaml",
               "docs/index.html", "docs.css", "docs.js", "install.sh", "install.ps1", "install.cmd"}
+PREVIEW_INSTALLERS = {"install-v1.sh", "install-v1.ps1", "install-v1.cmd"}
 ASSET = re.compile(r"assets/[a-z0-9][a-z0-9-]*[.](avif|gif|ico|jpe?g|png|svg|txt|webp|woff2)")
 CANONICAL = "https://relavium.ai/"
 PREVIEW_SECONDS = 60
@@ -76,18 +77,18 @@ def verify_references(pages, seen):
         if not url.startswith("data:image/"):
             references.add(url)
     for url in references:
-        path = re.split(r"[?#]", url, 1)[0]
+        path = re.split(r"[?#]", url, maxsplit=1)[0]
         if path in ("/docs", "/docs/"):
             path = "/docs/index.html"
         if path != "/" and path.removeprefix("/") not in seen:
             raise ValueError("Missing local website reference")
 
 
-def is_public_file(name):
-    return name in ROOT_FILES or ASSET.fullmatch(name) is not None
+def is_public_file(name, *, rehearsal=False):
+    return name in ROOT_FILES or (rehearsal and name in PREVIEW_INSTALLERS) or ASSET.fullmatch(name) is not None
 
 
-def inspect_archive(data, stage=None):
+def inspect_archive(data, stage=None, *, rehearsal=False):
     if not data or len(data) > MAX_ARCHIVE:
         raise ValueError("Invalid website archive size")
     seen = set()
@@ -96,7 +97,7 @@ def inspect_archive(data, stage=None):
         for entry in archive:
             name = entry.name
             if (
-                not is_public_file(name)
+                not is_public_file(name, rehearsal=rehearsal)
                 or name in seen
                 or len(seen) >= MAX_FILES
                 or entry.type not in (tarfile.REGTYPE, tarfile.AREGTYPE)
@@ -119,18 +120,20 @@ def inspect_archive(data, stage=None):
                 target.chmod(0o644)
     if not ROOT_FILES <= seen or not any(ASSET.fullmatch(name) for name in seen):
         raise ValueError("Missing website files or assets")
+    if rehearsal and not PREVIEW_INSTALLERS <= seen:
+        raise ValueError("Missing rehearsal installer")
     verify_references(pages, seen)
     return seen
 
 
-def release_bytes(directory, names):
+def release_bytes(directory, names, *, rehearsal=False):
     # Git paths here are allowlisted ASCII. Preserve the original sorted
     # USTAR format so that the release name also verifies older rollbacks.
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
         for name in sorted(names):
             path = directory / name
-            if not is_public_file(name) or path.is_symlink() or not path.is_file():
+            if not is_public_file(name, rehearsal=rehearsal) or path.is_symlink() or not path.is_file():
                 raise ValueError("Unexpected website file")
             size = path.stat().st_size
             if not 0 < size <= MAX_ARCHIVE - archive.offset:

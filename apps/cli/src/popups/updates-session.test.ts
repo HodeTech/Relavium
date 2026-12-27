@@ -13,6 +13,7 @@ vi.mock('../updates/service.js', () => ({
   checkForUpdate: vi.fn(),
   installUpdate: vi.fn(),
   skipUpdate: vi.fn(),
+  cancelUpdate: vi.fn(),
   updateErrorMessage: () => 'Could not access update settings.',
 }));
 
@@ -290,5 +291,85 @@ describe('CLI updates', () => {
     expect(t.failure).not.toHaveBeenCalled();
     t.esc();
     expect(t.rows().highlighted).toBe('check');
+  });
+  const native: updates.UpdateStatus = { ...local, source: 'native', selected: '0.2.0' };
+  const offer: updates.UpdateStatus = {
+    ...native,
+    checkedAt: available.checkedAt,
+    available: '0.3.0',
+    stable: {
+      version: '0.3.0',
+      bytes: 62_000_000,
+      compatibility: 'migration',
+      notes: 'Major changes',
+    },
+    line: {
+      version: '0.2.4',
+      bytes: 52_000_000,
+      compatibility: 'compatible',
+      notes: 'Patch for your current line',
+    },
+  };
+
+  it.each(['overlay', 'replace'] as const)(
+    'shows an offline native view and reviews the exact patch in %s',
+    async (placement) => {
+      vi.mocked(updates.readUpdateStatus).mockReturnValue(native);
+      vi.mocked(updates.checkForUpdate).mockResolvedValue(offer);
+      vi.mocked(updates.installUpdate).mockResolvedValue({
+        ...offer,
+        pending: '0.2.4',
+        pendingAutomatic: false,
+        downloaded: '0.2.4',
+      });
+      vi.mocked(updates.cancelUpdate).mockResolvedValue({ ...offer, downloaded: '0.2.4' });
+      const t = open(placement);
+      expect(t.shown()).toContain('Native · Running 0.2.0 · Selected 0.2.0');
+      expect(t.shown()).toContain('updates.relavium.ai');
+      expect(t.shown()).toContain('downloads.relavium.ai');
+      expect(t.shown()).toContain('IP address');
+      expect(t.shown()).not.toContain('npm');
+      expect(updates.checkForUpdate).not.toHaveBeenCalled();
+      t.enter();
+      await flush();
+      expect(t.shown()).toContain('Last successful check');
+      expect(t.shown()).toContain('History migration required');
+      t.enter();
+      expect(t.shown()).toContain('Major changes');
+      expect(updates.installUpdate).not.toHaveBeenCalled();
+      t.esc();
+      t.select('patch');
+      expect(t.shown()).toContain('to 0.2.4');
+      expect(t.shown()).toContain('52.0 MB');
+      expect(t.shown()).toContain('Patch for your current line');
+      t.arm();
+      t.confirm();
+      expect(t.shown()).toContain('Esc cancels');
+      await flush();
+      expect(updates.installUpdate).toHaveBeenCalledWith('0.2.4', expect.any(AbortSignal));
+      expect(t.shown()).toContain('Ready for next start');
+      t.esc();
+      t.select('cancel');
+      await flush();
+      expect(updates.cancelUpdate).toHaveBeenCalledWith('0.2.4', false, expect.any(AbortSignal));
+      expect(t.shown()).toContain('0.2.4 downloaded');
+    },
+  );
+
+  it('requires explicit native opt-in, and does not infer it from a previous npm setting', async () => {
+    vi.mocked(updates.readUpdateStatus).mockReturnValue(native);
+    vi.mocked(updates.setUpdateMode).mockResolvedValue({ ...native, mode: 'automatic' });
+    const t = open();
+    t.select('preferences');
+    t.select('automatic');
+    expect(t.shown()).toContain('updates.relavium.ai');
+    expect(t.shown()).not.toContain('npm');
+    t.arm();
+    expect(updates.setUpdateMode).not.toHaveBeenCalled();
+    t.confirm();
+    await flush();
+    expect(updates.setUpdateMode).toHaveBeenCalledWith('automatic', expect.any(AbortSignal));
+    expect(updates.checkForUpdate).not.toHaveBeenCalled();
+    expect(t.shown()).toContain('Automatic patches');
   });
 });

@@ -91,3 +91,5 @@ pnpm-lock.yaml text eol=lf
 tools/native-cli/host/Cargo.lock text eol=lf
 tools/native-cli/host/**/*.rs text eol=lf
 tools/native-cli/*.py text eol=lf
+tools/website/native-* text eol=lf
+tools/website/native_*.py text eol=lf

@@ -1,0 +1,60 @@
+<p class="native-preview" data-i18n="preview">
+  Private preview. These test downloads are for the isolated rehearsal only.
+</p>
+<div class="native-picker" hidden>
+  <label for="native-target" data-i18n="target">Operating system and processor</label>
+  <select id="native-target">
+    <option value="" data-i18n="chooseTarget">Choose a platform</option>
+    <!-- native-targets -->
+    <option value="other" data-i18n="otherTarget">Other platform</option>
+  </select>
+  <p id="native-suggestion" data-i18n="suggestion">Suggested system · <bdi dir="ltr"></bdi></p>
+</div>
+<p class="install-tip" hidden id="native-unavailable" role="status" data-i18n="unavailable">
+  No native installer for this platform. Check the
+  <a data-home data-i18n="npmGuide" href="/docs#installation">npm requirements</a> or choose a
+  supported computer.
+</p>
+<div id="native-selection" hidden>
+  <!-- native-shell -->
+  <p class="install-tip" data-i18n="review">
+    Review <a id="native-review" dir="ltr"></a> before you run it. The installer checks the computer
+    again. Stop if verification fails.
+  </p>
+  <a id="native-download" download>
+    <svg aria-hidden="true" class="icon"><use href="#download" /></svg>
+    <span data-i18n="downloadHelper">Download the installer</span>
+    <bdi dir="ltr"></bdi>
+  </a>
+  <details id="native-details">
+    <summary data-i18n="nativeDetails">Version, verification and offline setup</summary>
+    <p data-i18n="archive">
+      CLI <bdi id="native-version" dir="ltr"></bdi> · <bdi id="native-bytes" dir="ltr"></bdi> bytes
+    </p>
+    <code id="native-triple" dir="ltr"></code>
+    <p data-i18n="minimum">
+      Minimum OS qualification is pending. <bdi id="native-floor" dir="ltr"></bdi>
+    </p>
+    <p data-i18n="helperSize">
+      Installer · <bdi id="native-size" dir="ltr"></bdi> bytes · <bdi dir="ltr">SHA-256</bdi>
+    </p>
+    <code dir="ltr" id="native-hash"></code>
+    <p data-i18n="verify">
+      The shell command trusts this site over HTTPS. For a direct download, check the signature and
+      publisher against the independently supplied release record. Compare the length and SHA-256
+      before running the file. A checksum alone cannot prove who signed it.
+    </p>
+    <p data-i18n="directSetup">
+      Replace <code dir="ltr">FILE</code> with the path to the verified executable. Run
+      <code dir="ltr">FILE setup</code>.
+    </p>
+    <p data-i18n="offline">
+      For offline setup, keep the kit’s <code dir="ltr">metadata/</code> and
+      <code dir="ltr">targets/</code> folders beside the installer. Run
+      <code dir="ltr">FILE setup-offline</code>. Request a fresh kit if any file is missing or
+      expired.
+    </p>
+    <a href="/install-v1.cmd" dir="ltr" hidden>install-v1.cmd</a>
+  </details>
+</div>
+<noscript><a href="/docs#installation">Installation guide</a></noscript>

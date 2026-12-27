@@ -25,19 +25,33 @@ const manifest = z.object({
 });
 
 export type Release = { readonly version: string; readonly integrity: string };
+export const nativeFailure = z.enum([
+  'older',
+  'launcher',
+  'migration',
+  'withdrawn',
+  'busy',
+  'cancelled',
+  'changed',
+  'trust',
+  'connectivity',
+  'space',
+  'expired',
+  'clock',
+  'permissions',
+]);
+
 export class UpdateError extends Error {
   constructor(
     readonly reason:
+      | z.infer<typeof nativeFailure>
       | 'review'
       | 'version'
       | 'signature'
       | 'network'
-      | 'older'
       | 'installer'
-      | 'changed'
       | 'preferences'
-      | 'busy'
-      | 'cancelled',
+      | 'ownership',
   ) {
     super(reason);
   }

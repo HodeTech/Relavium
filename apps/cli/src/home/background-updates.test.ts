@@ -57,3 +57,28 @@ it('drops optional notices received after cancellation', async () => {
   await flush();
   expect(t.notify).not.toHaveBeenCalled();
 });
+
+it('revisits the daily reservation only while idle and removes the timer at shutdown', async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AbortController();
+    const idle = vi.fn(() => false);
+    const ready = onHomeReadyForUpdates(
+      { enter: (operation) => operation(), failure: vi.fn(), signal: controller.signal },
+      () => true,
+      vi.fn(),
+      idle,
+    );
+    ready();
+    ready();
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(runBackgroundUpdate).toHaveBeenCalledTimes(1);
+    idle.mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(runBackgroundUpdate).toHaveBeenCalledTimes(2);
+    controller.abort();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});

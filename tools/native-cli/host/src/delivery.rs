@@ -198,6 +198,7 @@ fn install(
     let repo = trust::open(layout, source)?;
     let channel = Channel::verified(&repo)?;
     let release = channel.find(requested.unwrap_or(&channel.stable))?;
+    crate::progress::release(release);
     let Some(old) = current else {
         let checkpoint = layout.root.join("data.json");
         if checkpoint.try_exists()? {
@@ -209,10 +210,9 @@ fn install(
                 return Err(Error::other("older"));
             }
         }
+        let before = takeover::inspect(layout)?;
         let version = verified_stage(layout, &repo, release)?;
-        local::existing_history(&version.dir(layout)?)?;
-        repo.require_fresh()?;
-        local::first_install(layout, &version)?;
+        takeover::install(layout, &version, before, || repo.require_fresh())?;
         return Ok(json!({"state":"installed","version":version.version}));
     };
     if old.current == release.identity() {
@@ -271,7 +271,9 @@ pub fn run(args: &[String]) -> io::Result<Value> {
             [],
         ) => (),
         ("install" | "offline" | "check", [version]) => stable_version(version)?,
-        ("stage", [running, to, mode]) if matches!(mode.as_str(), "manual" | "automatic") => {
+        ("stage" | "cancel", [running, to, mode])
+            if matches!(mode.as_str(), "manual" | "automatic") =>
+        {
             stable_version(running)?;
             stable_version(to)?;
         }
@@ -283,6 +285,11 @@ pub fn run(args: &[String]) -> io::Result<Value> {
     writer.try_lock().map_err(|_| Error::other("busy"))?;
     if action != "remove" {
         require(!layout.root.join("removing.json").try_exists()?)?;
+    }
+    if matches!(action, "offline" | "install") {
+        takeover::resume(&layout)?;
+    } else {
+        require(!layout.root.join("npm-switch.json").try_exists()?)?;
     }
     recovery::resume_repair(&layout)?;
     match (action, &args[1..]) {
@@ -328,6 +335,17 @@ pub fn run(args: &[String]) -> io::Result<Value> {
             let kit = exe.parent().ok_or_else(|| Error::other("missing kit"))?;
             recovery::repair(&layout, Source::Offline(kit.into()))
         }
+        ("cancel", [running, to, mode]) => {
+            let pending: Pending = read_record(&layout.root.join(PENDING))?;
+            require(
+                &pending.from.version == running
+                    && &pending.to.version == to
+                    && pending.automatic == (mode == "automatic")
+                    && selected(&layout)?.current == pending.from,
+            )?;
+            clear(&layout)?;
+            Ok(json!({"state":"cancelled"}))
+        }
         ("cancel", []) => {
             clear(&layout)?;
             Ok(json!({"state":"cancelled"}))
@@ -342,6 +360,8 @@ pub fn reason(e: &Error) -> &'static str {
         ErrorKind::PermissionDenied => "permissions",
         ErrorKind::WouldBlock => "busy",
         _ => match e.to_string().as_str() {
+            "conflict" => "conflict",
+            "backup" => "backup",
             "older" => "older",
             "launcher" => "launcher",
             "migration" => "migration",

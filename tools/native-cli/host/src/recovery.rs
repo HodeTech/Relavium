@@ -81,7 +81,8 @@ pub fn remove(layout: &Layout) -> io::Result<Value> {
     let intent = layout.root.join("removing.json");
     let state = layout.root.join("selection.json");
     let removals = verified_removals(layout, &[])?;
-    let selection = if intent.try_exists()? {
+    let starting = !intent.try_exists()?;
+    let selection = if !starting {
         let v: Selection = read_record(&intent)?;
         v.current.validate()?;
         require(valid_hash(&v.launcher))?;
@@ -99,6 +100,13 @@ pub fn remove(layout: &Layout) -> io::Result<Value> {
         if saved.try_exists()? {
             require(digest(&saved, 32 << 20)? == v.launcher)?;
         }
+        v
+    };
+    let primary = takeover::restore(layout, &selection, starting, || {
+        if !starting {
+            return Ok(());
+        }
+        let v = &selection;
         let checkpoint = DataCheckpoint {
             version: v.current.version.clone(),
             data: archive::data(layout, &v.current)?,
@@ -107,10 +115,9 @@ pub fn remove(layout: &Layout) -> io::Result<Value> {
             &layout.root.join("data.json"),
             &serde_json::to_vec(&checkpoint)?,
         )?;
-        atomic(&intent, &serde_json::to_vec(&v)?)?;
-        v
-    };
-    if layout.command.symlink_metadata().is_ok() {
+        atomic(&intent, &serde_json::to_vec(v)?)
+    })?;
+    if !primary && layout.command.symlink_metadata().is_ok() {
         local::check_launcher(&layout.command, &selection.launcher)?;
         fs::remove_file(&layout.command)?;
         sync_dir(
@@ -132,6 +139,7 @@ pub fn remove(layout: &Layout) -> io::Result<Value> {
     }
     sync_dir(&layout.root)?;
     fs::remove_file(intent)?;
+    takeover::forget(layout)?;
     sync_dir(&layout.root)?;
     Ok(json!({"state":"removed"}))
 }

@@ -35,6 +35,37 @@ In the staging directory the installer disables scripts during download, verifie
 
 Before publishing, compare the response from `http://127.0.0.1:4207/install.sh` with the [reviewed script](install.sh). Follow the [installation guide](../docs/usermanuals/en/getting-started/installation.md) in a disposable account, with and without `~/.local/bin` on PATH. Check both the sample and a saved run with history. Repeat the installation, check the active launcher and exercise a failed version request. Keep the release status in the guide accurate.
 
+## Private native installer preview
+
+The checked-in website continues to offer the npm installers. For the
+[native distribution rehearsal](../docs/roadmap/phases/cli-native-distribution.md#3-experience-and-migration),
+use a reviewed test inventory and a new directory outside the checkout. The
+[preview builder](../tools/website/native_installers.py) restores the approved
+inventory, creates a private copy and adds three `install-v1` scripts. Keep the
+rehearsal origins isolated. This output has no public release approval.
+
+```sh
+python3 -B tools/website/native_installers.py --vault "$VAULT" --root "$TEST_ROOT" \
+  --inventory "$INVENTORY_SHA256" --approval "$APPROVAL_SHA256" --out "$PREVIEW"
+RELAVIUM_WEBSITE_ROOT="$PREVIEW" node tools/website/smoke.mjs
+```
+
+Use the browser prerequisites in [Release checks](#release-checks). Repeat
+`node tools/website/smoke.mjs` with the default root to check the existing site.
+The preview smoke compares the three legacy routes with the checked-in scripts,
+checks each direct download against the matching script pin and exercises
+keyboard navigation and command copying in all six locales on desktop and mobile.
+It never executes an installer or contacts the download host.
+
+Edit the [preview markup](../tools/website/native-preview.html),
+[translations and controls](../tools/website/native-preview.js) and
+[styles](../tools/website/native-preview.css) together. The
+[renderer](../tools/website/native_preview.py) reuses the site's language
+picker, command area, clipboard handling and first-run example. Browser hints
+suggest only the OS. The user chooses the exact target and the installer
+checks the host. Confirm platform requirements and publisher identity
+separately before any rollout.
+
 ## Languages
 
 The header picker supports [English](http://127.0.0.1:4207/?lang=en), [Turkish](http://127.0.0.1:4207/?lang=tr), [German](http://127.0.0.1:4207/?lang=de), [French](http://127.0.0.1:4207/?lang=fr), [Arabic](http://127.0.0.1:4207/?lang=ar) and [Simplified Chinese](http://127.0.0.1:4207/?lang=zh). The page checks the `lang` query parameter, the visitor's saved choice and the browser's preferred languages in that order. English is the fallback and the static HTML served without JavaScript. Only an explicit selection updates `localStorage` under `relavium.site.language`.

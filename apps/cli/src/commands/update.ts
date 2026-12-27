@@ -3,16 +3,26 @@ import { CliError } from '../process/cli-error.js';
 import { withCommandLifetime } from '../process/command-lifetime.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import { isInteractiveTerminal } from '../process/output-mode.js';
+import { stringifyJsonLine } from '../render/sanitize.js';
 import { compareReleases, releaseVersion, UpdateError } from '../updates/release.js';
 import {
   checkForUpdate,
   installUpdate,
+  nativeInstallation,
   updateErrorMessage,
   type UpdateStatus,
 } from '../updates/service.js';
 import type { CommandExecutor } from './input.js';
 
 function resultText(status: UpdateStatus, requested: unknown) {
+  if (status.pending)
+    return (
+      'Relavium ' +
+      status.pending +
+      ' downloaded and pending activation. Close all Relavium sessions before the next start. Running ' +
+      status.current +
+      '.'
+    );
   if (requested === status.current) return 'Relavium ' + status.current + ' is already installed.';
   if (status.installed)
     return (
@@ -20,6 +30,30 @@ function resultText(status: UpdateStatus, requested: unknown) {
       status.installed +
       ' installed. Restart when ready. Existing sessions keep their current version.'
     );
+  if (status.source === 'native' && status.available) {
+    const candidate = status.stable?.version === status.available ? status.stable : status.line;
+    const patch =
+      status.line?.compatibility === 'compatible' &&
+      compareReleases(status.line.version, status.current) === 'patch'
+        ? status.line.version
+        : undefined;
+    const note = candidate
+      ? ' (' + candidate.bytes + ' bytes, ' + candidate.compatibility + '). ' + candidate.notes
+      : '';
+    const action = patch
+      ? 'Run relavium update for ' + patch + '.'
+      : 'Review /update before changing versions.';
+    return (
+      'Native Relavium ' +
+      status.available +
+      ' available' +
+      note +
+      ' Running ' +
+      status.current +
+      '. ' +
+      action
+    );
+  }
   if (!status.available) return 'Relavium ' + status.current + ' is up to date.';
   const action = !status.managed
     ? 'Use your original installation method to update.'
@@ -48,7 +82,9 @@ export const updateCommand: CommandExecutor = (input, ctx) =>
     )
       io.writeErr(
         check
-          ? 'Checking the npm registry…\n'
+          ? nativeInstallation
+            ? 'Checking signed Relavium releases…\n'
+            : 'Checking the npm registry…\n'
           : 'Verifying and staging Relavium. This may take a few minutes…\n',
       );
     let status: UpdateStatus;
@@ -64,7 +100,7 @@ export const updateCommand: CommandExecutor = (input, ctx) =>
       throw new CliError(invalid ? 'invalid_invocation' : 'internal', updateErrorMessage(error));
     }
     await io.writeOutAcknowledged(
-      (global.json ? JSON.stringify(status) : resultText(status, version)) + '\n',
+      (global.json ? stringifyJsonLine(status) : resultText(status, version)) + '\n',
     );
     return EXIT_CODES.success;
   });

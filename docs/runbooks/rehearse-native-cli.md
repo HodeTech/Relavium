@@ -113,6 +113,27 @@ with the old and replacement quorums. Retest the oldest supported helper.
 Alert on missed renewal, declining expiry margin, invalid read-back and
 unexpected costs. Do not measure individual users.
 
+## Check the private website
+
+Use a new directory outside the checkout. Supply an approved inventory and
+the independent SHA-256 of its approval file from the private journal.
+The [renderer](../../tools/website/native_installers.py) verifies restoration,
+binds the scripts to the approved helper and checks the receiver's archive
+rules. It prints the preview archive digest.
+
+```bash
+"$py" -B tools/website/native_installers.py --vault "$vault" --root "$root" \
+  --inventory "$inventory" --approval "$approval" --out "$preview"
+RELAVIUM_WEBSITE_ROOT="$preview" node tools/website/smoke.mjs
+```
+
+Run these commands at the workspace root. Supply the local Chromium executable
+in `CHROME_BIN` when needed. The rehearsal domain names deliberately do not
+resolve. Check download behavior with the isolated installer tests. The
+public receiver rejects these extra files. A future go-live needs an
+independent review of origins, public pins, OS qualifications and the
+[deployment procedure](deploy-website-to-hetzner.md).
+
 ## Before connecting a public service
 
 Require independent root custody, a tested recovery copy, signed and

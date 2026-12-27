@@ -7,12 +7,16 @@ import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { extname, join } from 'node:path';
+import { extname, join, resolve } from 'node:path';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { buildRunPlan, parseAgent, parseWorkflow } from '../../packages/core/dist/index.js';
 
 const read = (path) => readFileSync(path, 'utf8');
-const hello = parseWorkflow(read('site/hello.relavium.yaml'));
+const siteRoot = resolve(process.env.RELAVIUM_WEBSITE_ROOT ?? 'site');
+const nativePreview = siteRoot !== resolve('site');
+const readSite = (name) => read(join(siteRoot, name));
+assert.equal(readSite('index.html').includes('id="native-target"'), nativePreview);
+const hello = parseWorkflow(readSite('hello.relavium.yaml'));
 assert.deepEqual(buildRunPlan(hello).order, ['start', 'greet', 'out']);
 const embedded = read('apps/cli/src/home/sample-workflow.ts').match(
   /export const HELLO_WORKFLOW_YAML = \x60([^\x60]*)\x60;/u,
@@ -57,24 +61,24 @@ const types = {
   '.ps1': 'text/plain; charset=utf-8',
 };
 const site = new Map();
-for (const path of readdirSync('site', { recursive: true, withFileTypes: true })) {
+for (const path of readdirSync(siteRoot, { recursive: true, withFileTypes: true })) {
   if (!path.isFile() || !types[extname(path.name)]) continue;
   const name = join(path.parentPath, path.name);
-  site.set(name.slice('site'.length), readFileSync(name));
+  site.set(name.slice(siteRoot.length).replaceAll('\\', '/'), readFileSync(name));
 }
 // Separate page fixture for independent translation when the example data is unavailable.
 site.set(
   '/no-workflow.html',
-  Buffer.from(read('site/index.html').replace('<script src="workflow.js" defer></script>', '')),
+  Buffer.from(readSite('index.html').replace('<script src="workflow.js" defer></script>', '')),
 );
 site.set(
   '/broken-workflow.html',
-  Buffer.from(read('site/index.html').replace('src="workflow.js"', 'src="broken-workflow.js"')),
+  Buffer.from(readSite('index.html').replace('src="workflow.js"', 'src="broken-workflow.js"')),
 );
 site.set(
   '/broken-workflow.js',
   Buffer.from(
-    read('site/workflow.js').replace(
+    readSite('workflow.js').replace(
       'const releaseModels = [',
       "const releaseModels = ['fixture-unknown', ",
     ),
@@ -84,7 +88,7 @@ const revision = '0123456789'.repeat(4);
 site.set(
   '/release-manual.html',
   Buffer.from(
-    read('site/docs/index.html').replace(
+    readSite('docs/index.html').replace(
       /<html lang="en"(?: data-revision="[a-f0-9]{40}")?>/,
       `<html lang="en" data-revision="${revision}">`,
     ),
@@ -189,7 +193,7 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam, cmdI
     }
   }
   function checkInstallation(code) {
-    checkInstallerChoices(code);
+    if (cmdInstall) checkInstallerChoices(code);
     check(
       all('[data-installer]').length === 3 &&
         !find('.install-switch').hidden &&
@@ -206,13 +210,14 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam, cmdI
         guide.searchParams.get('lang') === code,
       code + ' localized installation guide',
     );
-    check(
-      find('[data-i18n="windowsInstall"] a').pathname === '/install.ps1' &&
-        find('[data-i18n="cmdInstall"] a').pathname === '/install.ps1' &&
-        find('[data-i18n="bashInstall"] a').pathname === '/install.sh' &&
-        find('[data-i18n="bashInstall"] code').textContent === '~/.local/bin/relavium',
-      code + ' installer review links',
-    );
+    if (cmdInstall)
+      check(
+        find('[data-i18n="windowsInstall"] a').pathname === '/install.ps1' &&
+          find('[data-i18n="cmdInstall"] a').pathname === '/install.ps1' &&
+          find('[data-i18n="bashInstall"] a').pathname === '/install.sh' &&
+          find('[data-i18n="bashInstall"] code').textContent === '~/.local/bin/relavium',
+        code + ' installer review links',
+      );
     const firstRun = find('[data-i18n="startHome"]');
     check(
       firstRun.textContent.includes('Home') && !firstRun.textContent.includes('0.1.1'),
@@ -311,6 +316,140 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam, cmdI
   choose('#language', 'en');
   check(yaml !== find('#yaml').textContent, 'stale dialog');
   return examples;
+}
+
+// Exercise the rendered pins without fetching, opening or executing a download.
+function exerciseNative({ document, Event, navigator, innerWidth }) {
+  const find = (selector) => document.querySelector(selector);
+  const target = find('#native-target');
+  const selection = find('#native-selection');
+  const download = find('#native-download');
+  const details = find('#native-details');
+  const powershell =
+    "& { $ErrorActionPreference='Stop'; $s=irm -MaximumRedirection 0 https://site.rehearsal.invalid/install-v1.ps1; iex $s }";
+  const commands = {
+    bash: "bash -o pipefail -c 'curl -fsS https://site.rehearsal.invalid/install-v1.sh | bash'",
+    ps: powershell,
+    cmd: `powershell -NoProfile -Command "${powershell}"`,
+  };
+  const rows = [...target.options].filter((option) => option.dataset.helper);
+  const choose = (control, value) => {
+    control.value = value;
+    control.dispatchEvent(new Event('change'));
+  };
+  function check(ok, message) {
+    if (!ok) throw Error(target.value + ' ' + document.documentElement.lang + ' ' + message);
+  }
+  function visible(element) {
+    const rect = element.getBoundingClientRect();
+    return rect.width && rect.left >= 0 && rect.right <= innerWidth;
+  }
+  let copied;
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: async (text) => {
+        copied = text;
+      },
+    },
+  });
+  try {
+    check(rows.length && target.labels.length && visible(target), 'platform choices');
+    for (const language of ['en', 'tr', 'de', 'fr', 'ar', 'zh']) {
+      choose(find('#language'), language);
+      check(!find('#install').innerText.includes('Node.js'), 'native prerequisites');
+      for (const row of rows) {
+        const { helper, size, version, bytes, system } = row.dataset;
+        const windows = system === 'win';
+        choose(target, row.value);
+        check(!selection.hidden && !details.open && visible(download), 'direct download');
+        check(download.href === 'https://downloads.rehearsal.invalid/' + helper, 'download origin');
+        check(find('#native-download bdi').textContent === row.text, 'download platform');
+        const methods = windows ? ['ps', 'cmd'] : ['bash'];
+        for (const method of methods) {
+          const button = find('[data-installer="' + method + '"]');
+          check(visible(button), 'shell switch');
+          button.click();
+          check(button.getAttribute('aria-pressed') === 'true', 'current shell');
+          const command = find('[data-install-command] code');
+          const copy = find('[data-install-command] .copy');
+          check(
+            visible(copy) && visible(command) && command.closest('[dir]').dir === 'ltr',
+            'command layout',
+          );
+          copied = undefined;
+          copy.click();
+          check(copied === commands[method] && copied === command.textContent, 'copied ' + method);
+          check(
+            find('#native-review').pathname === '/install-v1.' + (windows ? 'ps1' : 'sh'),
+            'script review',
+          );
+        }
+        details.querySelector('summary').click();
+        check(details.open && visible(find('#native-hash')), 'verification layout');
+        check(
+          find('#native-triple').textContent === row.value &&
+            find('#native-version').textContent === version &&
+            find('#native-bytes').textContent === bytes &&
+            find('#native-size').textContent === size &&
+            find('#native-hash').textContent === helper.slice(8, 72),
+          'installer facts',
+        );
+        check(
+          details.innerText.includes('setup-offline') && details.innerText.includes('SHA-256'),
+          'offline kit',
+        );
+        check(
+          !!visible(details.querySelector('a[href="/install-v1.cmd"]')) === windows,
+          'CMD download',
+        );
+      }
+      choose(target, 'other');
+      const fallback = find('#native-unavailable a');
+      check(
+        selection.hidden &&
+          !download.hasAttribute('href') &&
+          visible(fallback) &&
+          fallback.hash === '#installation' &&
+          fallback.search === '?lang=' + language,
+        'unsupported platform',
+      );
+    }
+    choose(find('#language'), 'en');
+    choose(target, rows[0].value);
+    target.focus();
+    return rows.map(({ value, dataset }) => [value, dataset.helper, dataset.size]);
+  } finally {
+    delete navigator.clipboard;
+  }
+}
+
+async function checkNative(page, evaluate) {
+  const rows = await evaluate('(' + exerciseNative + ')(window)');
+  for (const [target, helper, size] of rows) {
+    const windows = target.endsWith('-windows-msvc');
+    const hash = helper.slice(8, 72);
+    assert.match(hash, /^[0-9a-f]{64}$/);
+    assert.equal(
+      helper,
+      'targets/' + hash + '.relavium-installer-1-' + target + (windows ? '.exe' : ''),
+    );
+    const script = site.get(windows ? '/install-v1.ps1' : '/install-v1.sh').toString();
+    const pin = windows
+      ? `'${target}' { $hash = '${hash}'; $size = ${size} }`
+      : `${target}) hash=${hash}; size=${size} ;;`;
+    assert.ok(script.includes(pin), 'Download does not match the shell pin for ' + target);
+  }
+  const press = async (key, windowsVirtualKeyCode) => {
+    for (const type of ['keyDown', 'keyUp']) {
+      await page('Input.dispatchKeyEvent', { type, key, windowsVirtualKeyCode });
+    }
+  };
+  await press('Tab', 9);
+  assert.ok(await evaluate("document.activeElement.matches('[data-installer]')"));
+  await evaluate('document.querySelector("#native-details summary").focus()');
+  await press(' ', 32);
+  assert.ok(await evaluate('document.querySelector("#native-details").open'));
 }
 
 // Capture the copied command without touching the operator's clipboard.
@@ -513,7 +652,9 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
 }
 
 async function run({ send, wait, errors }, directory, url) {
-  for (const name of ['hello.relavium.yaml', 'install.sh', 'install.ps1', 'install.cmd']) {
+  const namesToVerify = ['hello.relavium.yaml', 'install.sh', 'install.ps1', 'install.cmd'];
+  if (nativePreview) namesToVerify.push('install-v1.sh', 'install-v1.ps1', 'install-v1.cmd');
+  for (const name of namesToVerify) {
     const response = await fetch(new URL('/' + name, url), {
       signal: AbortSignal.timeout(10_000),
       redirect: 'error',
@@ -522,7 +663,7 @@ async function run({ send, wait, errors }, directory, url) {
     assert.equal(response.headers.get('content-type'), types[extname(name)], name);
     assert.deepEqual(
       Buffer.from(await response.arrayBuffer()),
-      readFileSync(join('site', name)),
+      readFileSync(join(name.startsWith('install-v1.') ? siteRoot : 'site', name)),
       name,
     );
   }
@@ -569,7 +710,10 @@ async function run({ send, wait, errors }, directory, url) {
     assert.doesNotMatch(guide, /0\.1\.x|--allow-scripts|npm install -g/);
   }
   const examples = await evaluate(
-    script + '(window,pageText,releaseTeam,' + JSON.stringify(cmdInstall) + ')',
+    script +
+      '(window,pageText,releaseTeam,' +
+      JSON.stringify(nativePreview ? null : cmdInstall) +
+      ')',
   );
   assert.equal(examples.length, 18);
   const names = ['release-notes', 'research-brief', 'support-reply'];
@@ -589,13 +733,18 @@ async function run({ send, wait, errors }, directory, url) {
   assert.equal(yaml, expected);
   assert.match(yaml, /gemini-4-neon/);
   buildRunPlan(parseWorkflow(yaml));
+  if (nativePreview) {
+    await evaluate('document.querySelector("dialog").close()');
+    await checkNative(page, evaluate);
+  }
   await page('Emulation.setDeviceMetricsOverride', {
     width: 375,
     height: 812,
     deviceScaleFactor: 1,
     mobile: true,
   });
-  assert.equal(await evaluate('(' + copyCmd + ')(window)'), cmdInstall);
+  if (nativePreview) await checkNative(page, evaluate);
+  else assert.equal(await evaluate('(' + copyCmd + ')(window)'), cmdInstall);
   const legacyGuide = wait('Page.loadEventFired');
   await page('Page.navigate', { url: url + '/docs?lang=tr#agents' });
   await legacyGuide;

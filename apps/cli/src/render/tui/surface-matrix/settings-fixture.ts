@@ -206,6 +206,7 @@ export function operatorSettingsPortFor(): OperatorSettingsPort {
       checkForUpdate: refuse,
       setUpdateMode: refuse,
       skipUpdate: refuse,
+      cancelUpdate: refuse,
       updateErrorMessage: refuse,
     },
     cwd: home,

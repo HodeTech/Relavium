@@ -16,6 +16,7 @@ from exercise import run, writer_lease_test, WINDOWS, EXT, HERE
 from host_build import build_host
 from smoke import check_result, SAMPLE, ROOT
 from repository import Rehearsal, Release, export_kit
+from takeover_probe import exercise_takeover
 
 
 def expect(ok, label):
@@ -106,6 +107,7 @@ def perform(work, tree, repo, output, first, *, smoke=True):
 
     enroll(repo, output, first)
     origin = kit("first")
+    exercise_takeover(work, origin, version)
     for args in (["install", "invalid"], ["stage", version, "1.0.0", "manual"],
                  ["offline", version, second], ["check", version + "-rc"]):
         request(origin, args, "error")
@@ -118,7 +120,9 @@ def perform(work, tree, repo, output, first, *, smoke=True):
     # Interrupted first install, before creating either launcher copy.
     command.unlink()
     (root / "bootstrap").unlink()
-    request(origin, ["offline"], "current")
+    result = run([origin, "setup-offline"], env, work)
+    expect(b"Already installed" in result and version.encode() in result and b"PATH" in result,
+           "setup should explain missing PATH without changing shell settings")
     current(version)
     if smoke:
         subprocess.run([sys.executable, HERE / "smoke.py", "--payload", root / "versions" / version,
@@ -157,6 +161,11 @@ def perform(work, tree, repo, output, first, *, smoke=True):
 
     print("Stage during an active session, activate offline and recover", flush=True)
     with active_session(root):
+        request(updated, ["offline", second], "pending")
+        request(updated, ["cancel", version, second, "automatic"], "error")
+        request(updated, ["cancel", version, third, "manual"], "error")
+        request(updated, ["cancel", version, second, "manual"], "cancelled")
+        expect(not (root / "pending.json").exists(), "did not cancel reviewed selection")
         request(updated, ["offline", second], "pending")
         expect(json.loads((root / "selection.json").read_bytes())["current"]["version"] == version,
                "live session changed")

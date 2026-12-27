@@ -234,10 +234,12 @@ impl Verified {
             futures::pin_mut!(stream);
             let mut remaining = length;
             while let Some(chunk) = stream.try_next().await.map_err(failure)? {
+                let before = remaining;
                 remaining = remaining
                     .checked_sub(chunk.len() as u64)
                     .ok_or_else(invalid)?;
                 tmp.write_all(&chunk)?;
+                crate::progress::transferred(before, remaining, length);
             }
             check(remaining == 0)
         })?;

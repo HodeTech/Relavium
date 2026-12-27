@@ -36,6 +36,22 @@ the candidate with temporary data. The installer never executes package hooks.
 | Unix | `~/.local/share/relavium-native` | `~/.local/bin/relavium` |
 | Windows | `%LOCALAPPDATA%\Relavium` | `bin\relavium.exe` below the install root |
 
+On a first install, inspect a personal Relavium command before staging.
+The [handoff](../../../tools/native-cli/host/src/takeover.rs) checks the
+package, entry point, command and operator directories again under the
+installation claim. On Unix this covers the website link and recognized
+npm links in personal prefixes on PATH. Windows checks the website launcher
+or a matching set of npm command files under `%APPDATA%\npm`. An unknown
+command in a destination stops replacement. Check shell resolution in a
+fresh terminal. A system command or shell alias may still take precedence.
+
+`npm-switch.json` records an unfinished switch and `npm-command.json`
+retains the verified command for removal. The package stays in place.
+Do not uninstall it or edit the command until the native installation has
+been removed. A conflicting backup stops removal. Check the old package
+and launcher before retrying. Keep account preferences, projects and
+credentials separate from the command handoff.
+
 Validate operator ownership and directory ancestry. The local adversary
 model assumes the operator controls their own home and executable files.
 Verify integrity on install, change and explicit verification. A normal
@@ -82,7 +98,8 @@ only. Do not reset trust on repair, removal or retry.
 The [helper](../../../tools/native-cli/host/src/bin/maintain.rs) provides
 these operator commands. Run maintenance from an independently verified
 helper outside the version tree, especially on Windows. A successful
-operation returns exit zero. The machine interface emits a single JSON
+operation returns exit zero. For a terminal use `setup` or `setup-offline`.
+Progress goes to interactive stderr. The machine interface emits a single JSON
 object except for the silent `verify` probe. The state `error` carries a
 bounded reason. Never parse provider messages or operating system error text.
 
@@ -92,6 +109,7 @@ bounded reason. Never parse provider messages or operating system error text.
 | `check RUNNING` | Authenticate the stable and current-line recommendations. Return version, size, notes and compatibility. |
 | `stage RUNNING VERSION manual` or `automatic` | Verify and smoke-test the download, then report `pending`, `installed` or `current`. Automatic requires a current grant, a same-line patch and no skip. |
 | `activate` or `cancel` | Revalidate a queued change locally with exclusive access or remove its intent. |
+| `cancel RUNNING VERSION manual` or `automatic` | Clear only the reviewed intent if the running version, target and mode still match. |
 | `verify` | Verify all selected bytes and run the private probe. |
 | `repair` or `repair-offline` | Restore only the same eligible manifest. Keep the old tree in quarantine. |
 | `recover` | Select the last verified compatible copy if still eligible. Preserve the trust checkpoint. |

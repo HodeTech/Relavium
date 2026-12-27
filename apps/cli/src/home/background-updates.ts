@@ -8,21 +8,41 @@ export function onHomeReadyForUpdates(
   work: Pick<InvocationWorkOwner, 'enter' | 'failure' | 'signal'> | undefined,
   open: () => boolean,
   notify: (notice: string) => void,
+  idle?: () => boolean,
 ) {
   let started = false;
   return () => {
     if (!work || started || !open()) return;
     started = true;
     // A close between the first frame and the next event loop turn can seal admission.
-    setImmediate(() => {
-      if (work.signal.aborted || !open()) return;
+    let running = false;
+    const check = () => {
+      if (running || work.signal.aborted || !open()) return;
       const entered = tryCall(() =>
         work.enter(async () => {
           const notice = await runBackgroundUpdate(work.signal);
           if (notice && !work.signal.aborted && open()) notify(notice);
         }),
       );
-      if (entered.ok) void entered.value.catch(work.failure);
-    });
+      if (entered.ok) {
+        running = true;
+        void entered.value
+          .finally(() => {
+            running = false;
+          })
+          .catch(work.failure);
+      }
+    };
+    setImmediate(check);
+    if (idle && !work.signal.aborted) {
+      // A long-lived Home may outlast the shared reservation. The timer only
+      // asks the same service when idle, and never keeps a process alive.
+      const timer = setInterval(() => {
+        if (work.signal.aborted || !open()) clearInterval(timer);
+        else if (idle()) check();
+      }, 15 * 60_000);
+      timer.unref();
+      work.signal.addEventListener('abort', () => clearInterval(timer), { once: true });
+    }
   };
 }

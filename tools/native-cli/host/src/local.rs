@@ -34,7 +34,7 @@ pub fn runtime(folder: &Path) -> io::Result<Command> {
     Ok(cmd)
 }
 
-fn probe(command: &mut Command, home: &Path) -> io::Result<()> {
+pub(crate) fn isolate(command: &mut Command, home: &Path) {
     command.current_dir(home).env_clear();
     for key in ["SystemRoot", "WINDIR"] {
         if let Some(value) = std::env::var_os(key) {
@@ -52,8 +52,12 @@ fn probe(command: &mut Command, home: &Path) -> io::Result<()> {
     ] {
         command.env(key, home);
     }
+    command.env("PATH", "");
+}
+
+fn probe(command: &mut Command, home: &Path) -> io::Result<()> {
+    isolate(command, home);
     let mut child = command
-        .env("PATH", "")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -172,8 +176,13 @@ pub fn check_launcher(path: &Path, hash: &str) -> io::Result<()> {
 }
 
 /// No replacement of an unrecognized command, including on a retry after interruption.
+#[cfg(feature = "local-fixtures")]
 pub fn first_install(layout: &Layout, v: &Version) -> io::Result<()> {
     let _sessions = layout.exclusive()?;
+    first_install_locked(layout, v)
+}
+
+pub(crate) fn first_install_locked(layout: &Layout, v: &Version) -> io::Result<()> {
     let folder = v.dir(layout)?;
     let launcher = folder.join(LAUNCHER);
     let hash = digest(&launcher, 32 << 20)?;

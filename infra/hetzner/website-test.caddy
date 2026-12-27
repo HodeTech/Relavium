@@ -12,7 +12,7 @@ test-www.relavium.ai {
 	header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 	header X-Frame-Options DENY
 	header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
-	@installers path /install.sh /install.ps1 /install.cmd
+	@installers path /install.sh /install.ps1 /install.cmd /install-v1.sh /install-v1.ps1 /install-v1.cmd
 	header @installers Content-Type "text/plain; charset=utf-8"
 	rewrite /docs /docs/index.html
 	rewrite /docs/ /docs/index.html

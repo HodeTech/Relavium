@@ -59,6 +59,7 @@ jobs:
           pnpm exec tsc --noEmit --allowJs --checkJs --strict --target es2022 --lib es2022,dom,dom.iterable --skipLibCheck site/workflow.js site/script.js site/docs.js
           pnpm --filter @relavium/core... run build
           node tools/website/smoke.mjs
+          python3 -B tools/website/test-native-preview.py
 
   windows-installer:
     name: Windows installer and local history

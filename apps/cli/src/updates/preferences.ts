@@ -19,8 +19,29 @@ import {
   withOwnedAsyncClaim,
   OwnedStateBusyError,
 } from '../instructions/owned-state-claim.js';
-import { releaseVersion, UpdateError } from './release.js';
+import { sanitizeUntrustedInline } from '../render/sanitize.js';
+import { nativeFailure, releaseVersion, UpdateError } from './release.js';
 
+export const nativeSummary = z
+  .object({
+    version: releaseVersion,
+    bytes: z
+      .number()
+      .int()
+      .positive()
+      .max(128 << 20),
+    notes: z
+      .string()
+      .max(480)
+      .transform((notes) =>
+        Array.from(sanitizeUntrustedInline(notes).replace(/[\u2028\u2029]/gu, ' '))
+          .slice(0, 240)
+          .join(''),
+      ),
+    compatibility: z.enum(['compatible', 'migration', 'launcher']),
+  })
+  .strict();
+export type NativeSummary = z.infer<typeof nativeSummary>;
 const schema = z
   .object({
     mode: z.enum(['manual', 'notify', 'automatic']),
@@ -30,8 +51,22 @@ const schema = z
     attemptedAt: z.number().int().nonnegative().safe().optional(),
   })
   .strict();
-export type Preferences = z.infer<typeof schema>;
-const fileName = 'cli-updates.json';
+export const cachedFailure = z.union([nativeFailure, z.literal('ownership')]);
+const nativeSchema = schema.extend({
+  failure: cachedFailure.optional(),
+  native: z
+    .object({
+      running: releaseVersion,
+      stable: nativeSummary,
+      line: nativeSummary.nullable(),
+    })
+    .strict()
+    .optional(),
+});
+export type Preferences = z.infer<typeof nativeSchema>;
+const npmFile = 'cli-updates.json';
+const nativeFile = 'cli-native-updates.json';
+type FileName = typeof npmFile | typeof nativeFile;
 
 function guarded<T>(run: () => T): T {
   try {
@@ -41,31 +76,47 @@ function guarded<T>(run: () => T): T {
     throw new UpdateError('preferences');
   }
 }
-function load(folder?: InstructionStateDirectory): Preferences {
+function load(folder: InstructionStateDirectory | undefined, fileName: FileName): Preferences {
   if (!folder) return { mode: 'manual' };
   return (
     withStateFile(folder, fileName, 'read', (file) => {
       const text = Buffer.from(readStateFile(file, 4096).bytes).toString('utf8');
-      return schema.parse(JSON.parse(text));
+      return (fileName === nativeFile ? nativeSchema : schema).parse(JSON.parse(text));
     }) ?? { mode: 'manual' }
   );
 }
 
 export function readPreferences(home = homedir()) {
-  return guarded(() => load(instructionStateDirectory(home, false)));
+  return guarded(() => load(instructionStateDirectory(home, false), npmFile));
+}
+
+export function readNativePreferences(home = homedir()) {
+  return guarded(() => load(instructionStateDirectory(home, false), nativeFile));
+}
+
+export function editNativePreferences(change: (old: Preferences) => Preferences, home = homedir()) {
+  return writePreferences(change, home, nativeFile);
+}
+
+export function editPreferences(change: (old: Preferences) => Preferences, home = homedir()) {
+  return writePreferences(change, home, npmFile);
 }
 
 /** A short cross-process claim protects read/modify/write. Neither a project
  * config nor --config can authorize a background request. */
-export function editPreferences(change: (old: Preferences) => Preferences, home = homedir()) {
+function writePreferences(
+  change: (old: Preferences) => Preferences,
+  home: string,
+  fileName: FileName,
+) {
   return guarded(() => {
     const folder = instructionStateDirectory(home, true);
     if (!folder) throw new UpdateError('preferences');
     return withOwnedStateClaim(folder, 'cli-updates.lock', () => {
-      const before = load(folder);
+      const before = load(folder, fileName);
       const next = change(before);
       if (next === before) return before;
-      const record = schema.parse(next);
+      const record = (fileName === nativeFile ? nativeSchema : schema).parse(next);
       const temp = 'cli-updates-' + randomUUID() + '.tmp';
       const saved = withStateFile(folder, temp, 'new', (file) =>
         appendStateFile(file, file.stat, [Buffer.from(JSON.stringify(record) + '\n')]),

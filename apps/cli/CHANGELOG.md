@@ -11,6 +11,14 @@ publication guard are documented in
 [release-a-surface.md](../../docs/runbooks/release-a-surface.md).
 
 <a id="unreleased"></a>
+
+## Unreleased
+
+### Added
+
+- Private preview of the [self-contained installer](../../docs/reference/cli/native-distribution.md). It tests the new build before replacing a recognized personal Relavium npm command. It saves the previous command for removal and keeps the package and local history.
+- [Native updates](../../docs/reference/cli/commands.md#relavium-update) with signed release checks, a separate Manual preference, optional daily notifications, compatible automatic patches and activation when sessions have closed.
+
 <a id="v0-2-0"></a>
 
 ## [0.2.0] — 2026-12-24

@@ -137,6 +137,7 @@ export interface OperatorSettingsPort {
     | 'installUpdate'
     | 'setUpdateMode'
     | 'skipUpdate'
+    | 'cancelUpdate'
     | 'updateErrorMessage'
   >;
   readonly diagnostics?: import('./diagnostics-session.js').OpenDiagnostics | undefined;

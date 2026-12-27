@@ -1,0 +1,285 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { nativeDelivery } from './native.js';
+import {
+  editNativePreferences,
+  editPreferences,
+  readNativePreferences,
+  readPreferences,
+  type NativeSummary,
+  type Preferences,
+} from './preferences.js';
+import { UpdateError } from './release.js';
+import { createNativeUpdates, updateErrorMessage } from './service.js';
+
+const current = '0.2.0';
+const stable: NativeSummary = {
+  version: '0.3.0',
+  bytes: 56_000_000,
+  compatibility: 'compatible',
+  notes: 'Large update',
+};
+const line: NativeSummary = { ...stable, version: '0.2.8', notes: 'Fixes a bug' };
+const day = 86_400_000;
+function fixture() {
+  let stamp = 100;
+  let prefs: Preferences = { mode: 'manual' };
+  let local: ReturnType<ReturnType<typeof nativeDelivery>['inspect']> = {
+    managed: true,
+    selected: current,
+  };
+  const verify = vi.fn(() => Promise.resolve('helper'));
+  const check = vi
+    .fn<ReturnType<typeof nativeDelivery>['check']>()
+    .mockResolvedValue({ state: 'checked', stable, line });
+  const stage = vi.fn<ReturnType<typeof nativeDelivery>['stage']>((version, automatic) => {
+    local = { ...local, pending: version, pendingAutomatic: automatic, downloaded: version };
+    return Promise.resolve();
+  });
+  const cancel = vi.fn<ReturnType<typeof nativeDelivery>['cancel']>(() => {
+    local = { managed: true, selected: current };
+    return Promise.resolve();
+  });
+  const store = {
+    current,
+    delivery: { inspect: () => local, verify, check, stage, cancel },
+    read: () => prefs,
+    edit: (change: (before: Preferences) => Preferences) => {
+      prefs = change(prefs);
+      return prefs;
+    },
+    now: () => stamp,
+  };
+  const service = createNativeUpdates(store);
+  return {
+    service,
+    second: createNativeUpdates(store),
+    check,
+    verify,
+    cancel,
+    stage,
+    advance: () => {
+      stamp += day;
+    },
+  };
+}
+
+it('uses a shared daily reservation even during failed checks and keeps the last good result', async () => {
+  const { service, second, check, stage, advance } = fixture();
+  expect(service.readStatus()).toMatchObject({
+    source: 'native',
+    current,
+    mode: 'manual',
+    selected: current,
+  });
+  await service.background();
+  await service.changeMode('notify');
+  expect(check).not.toHaveBeenCalled();
+  const notices = await Promise.all([service.background(), second.background()]);
+  expect(notices.filter(Boolean)).toEqual(['Relavium 0.3.0 available · /update']);
+  expect(check).toHaveBeenCalledTimes(1);
+  advance();
+  check.mockRejectedValueOnce(new UpdateError('clock'));
+  expect(await second.background()).toContain('/update');
+  await service.background();
+  expect(check).toHaveBeenCalledTimes(2);
+  expect(service.readStatus()).toMatchObject({ checkedAt: 100, stable, line, failure: 'clock' });
+  await service.checkNow();
+  expect(second.readStatus().failure).toBeUndefined();
+  expect(stage).not.toHaveBeenCalled();
+});
+
+it('only stages the current-line patch, then revokes a queued automatic activation across sessions', async () => {
+  const { service, second, stage, cancel } = fixture();
+  await service.changeMode('automatic');
+  expect(await service.background()).toContain('0.2.8 ready for next start');
+  expect(stage).toHaveBeenCalledTimes(1);
+  expect(second.readStatus()).toMatchObject({
+    current,
+    selected: current,
+    pending: '0.2.8',
+    pendingAutomatic: true,
+    downloaded: '0.2.8',
+    available: '0.3.0',
+  });
+  await expect(second.cancel('0.3.0', true)).rejects.toThrow('ownership');
+  await second.changeMode('manual');
+  expect(cancel).toHaveBeenCalledWith('0.2.8', true, undefined);
+  expect(service.readStatus().pending).toBeUndefined();
+});
+
+it('skips a queued patch but still offers a manual install without revoking it on a mode change', async () => {
+  const { service, second, stage, cancel, advance } = fixture();
+  await service.changeMode('automatic');
+  await service.background();
+  await second.skip(line.version);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  advance();
+  expect(await service.background()).toContain(stable.version);
+  expect(stage).toHaveBeenCalledTimes(1);
+  expect((await service.checkNow()).line).toEqual(line);
+  expect((await service.install('latest')).pending).toBe(line.version);
+  await second.changeMode('manual');
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(service.readStatus().pendingAutomatic).toBe(false);
+  await service.cancel(line.version, false);
+  expect(cancel).toHaveBeenCalledTimes(2);
+});
+
+it.each(['migration', 'launcher'] as const)(
+  'holds %s releases for review',
+  async (compatibility) => {
+    const { service, check, stage } = fixture();
+    await service.changeMode('automatic');
+    check.mockResolvedValue({ state: 'checked', stable, line: { ...line, compatibility } });
+    await service.background();
+    expect(stage).not.toHaveBeenCalled();
+    await expect(service.install('0.1.1')).rejects.toThrow('older');
+    check.mockResolvedValue({ state: 'checked', stable, line: null });
+    await expect(service.install('latest')).rejects.toThrow('review');
+    expect((await service.install(stable.version)).pending).toBe(stable.version);
+  },
+);
+
+it('checks consent again after asynchronous helper verification', async () => {
+  const { service, second, check, verify } = fixture();
+  await service.changeMode('automatic');
+  check.mockImplementationOnce(async (_signal, authorized) => {
+    await second.changeMode('manual');
+    expect(authorized?.()).toBe(false);
+    throw new UpdateError('cancelled');
+  });
+  expect(await service.background()).toBeUndefined();
+  verify.mockRejectedValueOnce(new UpdateError('ownership'));
+  await expect(service.changeMode('automatic')).rejects.toThrow('ownership');
+  expect(service.readStatus().mode).toBe('manual');
+});
+
+describe.skipIf(process.platform === 'win32')('native maintenance protocol', () => {
+  let home: string;
+  let folder: string;
+  let root: string;
+  beforeEach(() => {
+    home = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-native-updates-')));
+    root = join(home, '.local', 'share', 'relavium-native');
+    folder = join(root, 'versions', current);
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    mkdirSync(join(home, '.local', 'bin'), { mode: 0o700 });
+    writeFileSync(join(home, '.local', 'bin', 'relavium'), 'launcher', { mode: 0o755 });
+    vi.stubEnv('SUDO_USER', undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+  function helper(command: string) {
+    const data = '#!/bin/sh\n' + command + '\n';
+    writeFileSync(join(folder, 'maintain'), data, { mode: 0o755 });
+    const manifest = JSON.stringify({
+      protocol: 1,
+      version: current,
+      files: { maintain: hash(data) },
+    });
+    writeFileSync(join(folder, 'files.json'), manifest, { mode: 0o600 });
+    writeFileSync(
+      join(root, 'selection.json'),
+      JSON.stringify({
+        protocol: 1,
+        current: { version: current, manifest: hash(manifest) },
+        launcher: hash('launcher'),
+      }),
+      { mode: 0o600 },
+    );
+    return nativeDelivery(current, folder, home);
+  }
+  it('keeps npm consent and data separate and only spawns the verified helper with a clean environment', async () => {
+    vi.stubEnv('PROVIDER_SECRET', 'do-not-pass');
+    vi.stubEnv('HTTPS_PROXY', 'https://proxy.invalid');
+    vi.stubEnv('npm_config_proxy', 'ignored');
+    editPreferences(() => ({ mode: 'automatic', latest: '0.3.2' }), home);
+    expect(readNativePreferences(home)).toEqual({ mode: 'manual' });
+    const response = JSON.stringify({
+      state: 'checked',
+      stable: { ...stable, notes: 'A\u001b[31mB\nC\u202e' },
+      line,
+    });
+    const delivery = helper(
+      'echo "$*|$PROVIDER_SECRET|$HTTPS_PROXY|$npm_config_proxy" > "$HOME/action"\nprintf "%s" \'' +
+        response +
+        "'",
+    );
+    const service = createNativeUpdates({
+      current,
+      delivery,
+      read: () => readNativePreferences(home),
+      edit: (change) => editNativePreferences(change, home),
+      now: () => 100,
+    });
+    expect(service.readStatus()).toMatchObject({ mode: 'manual', managed: true });
+    await service.background();
+    expect(() => readFileSync(join(home, 'action'))).toThrow();
+    const checked = await service.checkNow();
+    expect(checked.stable?.notes).toBe('AB C');
+    expect(readFileSync(join(home, 'action'), 'utf8')).toBe(
+      'check 0.2.0||https://proxy.invalid|\n',
+    );
+    expect(readPreferences(home)).toEqual({ mode: 'automatic', latest: '0.3.2' });
+    expect(readNativePreferences(home).native?.line).toEqual(line);
+    writeFileSync(join(folder, 'maintain'), '#!/bin/sh\nexit 0');
+    await expect(service.changeMode('automatic')).rejects.toThrow('ownership');
+    await expect(service.checkNow()).rejects.toThrow('ownership');
+    expect(service.readStatus().mode).toBe('manual');
+  });
+  it('rejects stale manifests, unexpected output, oversized replies and leaked error strings', async () => {
+    const delivery = helper('echo PRIVATE; exit 1');
+    await expect(delivery.check()).rejects.toThrow('trust');
+    writeFileSync(join(folder, 'files.json'), '{}');
+    await expect(delivery.check()).rejects.toThrow('ownership');
+    await expect(helper('echo ' + 'x'.repeat(8193)).check()).rejects.toThrow();
+    await expect(
+      helper('echo \'{"state":"error","reason":"space"}\'; exit 1').check(),
+    ).rejects.toThrow('space');
+    expect(updateErrorMessage(new Error('PRIVATE'))).not.toContain('PRIVATE');
+  });
+  it('binds stage and cancel to the exact version and authority, and honours cancellation', async () => {
+    const delivery = helper(
+      'echo "$*" > "$HOME/action"\nprintf "%s" \'{"state":"pending","version":"0.2.8"}\'',
+    );
+    await delivery.stage('0.2.8', true);
+    expect(readFileSync(join(home, 'action'), 'utf8')).toBe('stage 0.2.0 0.2.8 automatic\n');
+    await expect(delivery.stage('0.2.9', true)).rejects.toThrow('ownership');
+    await helper('echo "$*" > "$HOME/action"\nprintf "%s" \'{"state":"cancelled"}\'').cancel(
+      '0.2.8',
+      false,
+    );
+    expect(readFileSync(join(home, 'action'), 'utf8')).toBe('cancel 0.2.0 0.2.8 manual\n');
+    const controller = new AbortController();
+    const pending = helper('exec /bin/sleep 30').check(controller.signal);
+    setTimeout(() => controller.abort(), 30);
+    await expect(pending).rejects.toThrow('cancelled');
+  });
+});
+
+it('aborts an in-flight automatic download when the operator skips the patch', async () => {
+  const { service, stage } = fixture();
+  await service.changeMode('automatic');
+  stage.mockImplementationOnce(
+    (_version, _automatic, signal) =>
+      new Promise((_, reject) => {
+        signal?.addEventListener('abort', () => reject(new UpdateError('cancelled')), {
+          once: true,
+        });
+      }),
+  );
+  const pending = service.background();
+  await vi.waitFor(() => expect(service.readStatus().downloading).toBe(line.version));
+  await service.skip(line.version);
+  expect(await pending).toBeUndefined();
+  expect(service.readStatus().downloading).toBeUndefined();
+  expect(service.readStatus().skipped).toBe(line.version);
+});

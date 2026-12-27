@@ -21,6 +21,7 @@ Relavium for your user account.
 
 Check that `relavium --version` prints `0.2.0`, then run `relavium` to open Home.
 Run `relavium --help` to see the commands in your installation.
+The [self-contained build](../../docs/reference/cli/native-distribution.md) is in private testing. It includes a private runtime and has separate update settings.
 
 ## Quick start
 

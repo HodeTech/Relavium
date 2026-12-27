@@ -33,7 +33,13 @@ fn apply_pending(layout: &Layout) -> io::Result<()> {
 fn launch() -> io::Result<ExitCode> {
     let layout = Layout::discover(false)?;
     ordinary(&layout.command, 32 << 20)?;
-    require(layout.command.canonicalize()? == std::env::current_exe()?.canonicalize()?)?;
+    let exe = std::env::current_exe()?.canonicalize()?;
+    if layout.command.canonicalize()? != exe {
+        #[cfg(unix)]
+        return Err(io::Error::other("conflict"));
+        #[cfg(windows)]
+        takeover::alias(&layout, &exe)?;
+    }
     require(!layout.root.join("removing.json").try_exists()?)?;
     if layout.root.join("repair-next").try_exists()? {
         let writer = layout.lock("writer")?;

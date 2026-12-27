@@ -32,7 +32,9 @@ The first release with this command must be [installed manually](../../usermanua
 The published 0.2.0 CLI cannot check for updates on its own.
 
 Open `/update` from Home or between interactive turns. The initial view reads
-local state only. **Check now** contacts the public npm registry. Review
+local state only. **Check now** contacts the public npm registry for npm
+installations. The [native preview](native-distribution.md) checks signed
+release metadata and downloads from its own distribution hosts. Review
 the version and release notes, back up local history and confirm before
 installation. Use `/settings updates` to choose a policy for this profile.
 
@@ -44,7 +46,9 @@ installation. Use `/settings updates` to choose a policy for this profile.
 
 Skipping a version suppresses its background notice and automatic installation.
 A manual check can still find it. The operator's settings and recent result
-live in `~/.relavium/cli-updates.json`. There is no project override or
+live in `~/.relavium/cli-updates.json` for npm. Native installations use
+`~/.relavium/cli-native-updates.json` and begin in Manual even if npm
+checks were previously enabled. There is no project override or
 scheduled task running outside the CLI. An opted-in check runs after the
 first Home frame and shares a daily attempt across sessions.
 
@@ -60,7 +64,15 @@ known. A successful install changes the launcher for subsequent starts.
 Existing sessions retain their running files. Close them before opening a
 new version against shared history. Verify with `relavium --version`.
 
-The CLI may replace only its active website launcher. For a global package,
+Native results identify `source` as `native`. The `selected` version is the
+installed selection. A downloaded version can remain `pending` until every
+session closes. The next launch rechecks eligibility before switching.
+`stable` and `line` report the latest stable and current-line releases when
+available. Use `/update` to cancel a pending switch. Skipping or disabling
+automatic patches prevents the matching automatic switch. If a release
+cannot read your history safely, the installed selection stays in place.
+
+The npm updater may replace only its active website launcher. For a global package,
 use the original package manager. Source builds have no comparable public
 version. Registry checks contact `registry.npmjs.org`, which can see transport
 metadata such as IP address. Installation can also contact GitHub for native

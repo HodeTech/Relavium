@@ -53,6 +53,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         #[cfg(feature = "local-fixtures")]
         Some("exercise") => exercise(&args),
+        Some("setup" | "setup-offline") if args.len() == 1 => return setup(&args[0]),
         Some("verify") if args.len() == 1 => verify(),
         _ => match delivery::run(&args) {
             Ok(message) => {
@@ -89,4 +90,124 @@ fn verify() -> io::Result<()> {
     let folder = v.dir(&dirs)?;
     archive::verify(&folder, TARGET, &v.version, &v.manifest)?;
     local::smoke(&folder, &v)
+}
+
+// Check the first command on PATH without executing it. The user's shell
+// might also have an alias or a cached path, so verify again on a new shell.
+fn on_path(layout: &Layout) -> bool {
+    let Some(paths) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let Ok(expected) = layout.command.canonicalize() else {
+        return false;
+    };
+    #[cfg(unix)]
+    let names = ["relavium"];
+    #[cfg(windows)]
+    let names = [
+        "relavium.ps1",
+        "relavium.com",
+        "relavium.exe",
+        "relavium.bat",
+        "relavium.cmd",
+    ];
+    for bin in std::env::split_paths(&paths) {
+        for name in names {
+            let file = bin.join(name);
+            if file.is_file() {
+                let Ok(exe) = file.canonicalize() else {
+                    return false;
+                };
+                if exe == expected {
+                    return true;
+                }
+                #[cfg(windows)]
+                if takeover::alias(layout, &exe).is_ok() {
+                    return true;
+                }
+                return false;
+            }
+        }
+    }
+    false
+}
+
+fn setup(request: &str) -> ExitCode {
+    let offline = request == "setup-offline";
+    progress::start();
+    let operation = if offline { "offline" } else { "install" };
+    match delivery::run(&[operation.into()]) {
+        Ok(result) => {
+            let state = result["state"].as_str().unwrap_or_default();
+            let version = result["version"].as_str().unwrap_or_default();
+            if state == "pending" {
+                println!(
+                    "Relavium {version} is ready for next start. Close open Relavium sessions when ready."
+                );
+            } else {
+                let label = if state == "current" {
+                    "Already installed"
+                } else {
+                    "Installed"
+                };
+                let layout = Layout::discover(false).ok();
+                let ready = layout.as_ref().is_some_and(on_path);
+                if ready {
+                    println!("{label} · Relavium {version} · Run relavium");
+                } else {
+                    println!("{label} · Relavium {version} · Run {}", progress::DEST);
+                }
+                if layout
+                    .as_ref()
+                    .is_some_and(|l| l.root.join("npm-command.json").is_file())
+                {
+                    println!(
+                        "Replaced the previous Relavium command. Its backup and your npm package are preserved."
+                    );
+                }
+                if !ready {
+                    if cfg!(windows) {
+                        println!(
+                            r#"In PowerShell run & "$env:LOCALAPPDATA\Relavium\bin\relavium.exe""#
+                        );
+                    }
+                    println!(
+                        "The short command does not resolve here. To use it, put this bin folder first in your user PATH."
+                    );
+                }
+                println!("In a new terminal, check that relavium --version shows {version}.");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            let advice = match delivery::reason(&e) {
+                "busy" => "Wait for the other installation to finish, then retry.",
+                "space" => "Free up space on your installation drive and try again.",
+                "permissions" => {
+                    "Check write access in your home folder and retry without elevated privileges."
+                }
+                "connectivity" => "Check your connection and proxy or use a complete offline kit.",
+                "clock" => "Check your device date and time before trying again.",
+                "older" => "Keep the newer installation and check for updates with /update.",
+                "migration" => {
+                    "Your history needs a compatible release. Keep the current version and back up your data."
+                }
+                "launcher" => "Get the latest installer from the Relavium installation guide.",
+                "conflict" | "backup" => {
+                    "Check which relavium command is on PATH. Resolve the conflicting installation before retrying."
+                }
+                "withdrawn" | "trust" | "expired" => {
+                    "Get a fresh installer or offline kit from the official distribution."
+                }
+                _ if offline => {
+                    "Check the files in your offline kit and the existing command, then retry."
+                }
+                _ => {
+                    "Check the existing relavium command and verify your installation before retrying."
+                }
+            };
+            eprintln!("\nCould not install Relavium. {advice}");
+            ExitCode::FAILURE
+        }
+    }
 }

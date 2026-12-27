@@ -37,7 +37,7 @@ irm https://relavium.ai/install.ps1 | iex
 powershell -NoProfile -c "irm https://relavium.ai/install.ps1 | iex"
 ```
 
-You can also [build from source](#build-from-source).
+You can also [build from source](#build-from-source). The [self-contained installer](docs/reference/cli/native-distribution.md) is in private testing. The commands above install the published npm package.
 
 Check `relavium --version`, go to your project folder and open Home.
 
