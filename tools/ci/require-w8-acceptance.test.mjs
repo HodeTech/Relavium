@@ -45,6 +45,7 @@ test('the actual required workflow joins both full offline controls and checks t
     'fs-mutations',
     'secrets-mutations',
     'packed-cli',
+    'native-cli',
     'map-controls',
   ]);
   const nativeGuard = ci.steps.find(

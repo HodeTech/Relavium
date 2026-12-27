@@ -225,6 +225,14 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  native-cli:
+    needs: pack
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-cli.yml
+    with:
+      artifact: ${{ needs.pack.outputs.artifact-name }}
+
   packed-cli:
     outputs:
       digest: ${{ steps.verified.outputs.digest }}
@@ -264,7 +272,7 @@ jobs:
 
   publish:
     name: publish to npm (provenance)
-    needs: [native-admission, packed-cli]
+    needs: [native-admission, packed-cli, native-cli]
     # Only a real pushed release tag publishes. `github.event_name == 'push'` is load-bearing, not
     # belt-and-suspenders: a `workflow_dispatch` can target a `v*` tag, so the ref check alone would let a
     # manually dispatched run publish. Every manual run now stops after the cross-OS smoke.

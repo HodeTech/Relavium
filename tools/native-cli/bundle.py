@@ -95,6 +95,15 @@ def write_archive(stream, entries, windows):
                     archive.addfile(info, io.BytesIO(data))
 
 
+def data_contract(files):
+    prefix = "node_modules/relavium/drizzle/"
+    migrations = sorted((key[len(prefix):], value) for key, value in files.items() if key.startswith(prefix))
+    if not any(name == "meta/_journal.json" for name, _ in migrations) or not any(
+            name.endswith(".sql") for name, _ in migrations):
+        raise ValueError("missing migration set")
+    return sha(b"".join(name.encode() + b"\0" + value.encode() for name, value in migrations))
+
+
 def seal(root, output):
     files, size = inventory(root)
     build = json.loads((root / "build.json").read_text(encoding="utf8"))
@@ -102,6 +111,7 @@ def seal(root, output):
     if (not re.fullmatch(r"0(?:\.(?:0|[1-9]\d{0,8})){2}", version, re.ASCII)
             or not re.fullmatch(r"(?:aarch64|x86_64)-(?:apple-darwin|pc-windows-msvc|unknown-linux-(?:gnu|musl))", target)):
         raise ValueError("unsupported package")
+    data = data_contract(files)
     windows = target.endswith("-windows-msvc")
     ext = ".exe" if windows else ""
     required = {ENTRY, "sbom.json", "build.json", "rust-sbom.json", "rust-notices.txt",
@@ -131,7 +141,7 @@ def seal(root, output):
         raise ValueError("archive exceeds size limit")
     receipt = {"archive": name, "sha256": sha(path.read_bytes()), "bytes": path.stat().st_size,
                "files": len(files) + 1, "expanded": size + len(manifest),
-               "manifest": sha(manifest), "build": build}
+               "manifest": sha(manifest), "data": data, "build": build}
     with (output / (name + ".json")).open("xb") as record:
         Path(record.name).chmod(0o600)
         record.write(encode(receipt))

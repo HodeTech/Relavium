@@ -187,12 +187,29 @@ pub fn first_install(layout: &Layout, v: &Version) -> io::Result<()> {
         check_launcher(&layout.command, &hash)?;
         return Ok(());
     }
+    let selection = Selection {
+        protocol: 1,
+        current: v.clone(),
+        previous: None,
+        launcher: hash,
+    };
+    if !state.try_exists()? {
+        layout.select(&selection)?;
+    }
+    restore_missing_launcher(layout, &selection, &launcher)
+}
+
+pub fn restore_missing_launcher(
+    layout: &Layout,
+    selection: &Selection,
+    launcher: &Path,
+) -> io::Result<()> {
     let parent = layout
         .command
         .parent()
         .ok_or_else(|| Error::other("missing bin"))?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-    io::copy(&mut File::open(&launcher)?, &mut temp)?;
+    io::copy(&mut File::open(launcher)?, &mut temp)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -200,15 +217,7 @@ pub fn first_install(layout: &Layout, v: &Version) -> io::Result<()> {
             .set_permissions(fs::Permissions::from_mode(0o755))?;
     }
     temp.as_file().sync_all()?;
-    require(digest(temp.path(), 32 << 20)? == hash)?;
-    if !state.try_exists()? {
-        layout.select(&Selection {
-            protocol: 1,
-            current: v.clone(),
-            previous: None,
-            launcher: hash,
-        })?;
-    }
+    require(digest(temp.path(), 32 << 20)? == selection.launcher)?;
     temp.persist_noclobber(&layout.command)?;
     sync_dir(parent)
 }

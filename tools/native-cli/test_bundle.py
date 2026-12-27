@@ -40,6 +40,7 @@ class Bundling(unittest.TestCase):
             target = "aarch64-apple-darwin"
             for name in ["launcher", "maintain", "runtime/Relavium", "runtime/LICENSE",
                          "sbom.json", "node_modules/relavium/dist/index.js",
+                         "node_modules/relavium/drizzle/meta/_journal.json", "node_modules/relavium/drizzle/0001.sql",
                          "node_modules/relavium/package.json", "node_modules/relavium/LICENSE"]:
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)

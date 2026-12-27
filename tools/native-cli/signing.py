@@ -1,0 +1,225 @@
+"""Verify independently signed inputs in isolation. No keys, signing or upload.
+
+Review request() before releasing any binaries to external signers. Keep the
+approved input and returned digests in separate custody. macOS and Windows
+sign before seal_signed(). Linux signs the final archive and helper separately
+after bundle.seal(). Authority pins always come from outside the payload.
+"""
+from dataclasses import asdict, dataclass
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import tempfile
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from build import PINS, SQLITE, host, require
+from bundle import MAX_ARCHIVE, encode, inventory, seal, sha
+from repository import SHA256, VERSION, _read
+
+
+def required_checks(target: str) -> set[str]:
+    require(PINS["targets"].get(target), "unqualified runtime")
+    if target.endswith("-apple-darwin"):
+        return {"developerId", "notarization", "gatekeeper"}
+    if target.endswith("-windows-msvc"):
+        return {"authenticode", "timestamp"}
+    return {"detachedSignature"}
+
+
+def _names(target, files):
+    ext = ".exe" if target.endswith("-windows-msvc") else ""
+    modules = [name for name in files if name.endswith(".node")]
+    prefix = "node_modules/relavium/dist/native-fs/"
+    adapters = {prefix + t + ".node" for t in PINS["targets"]}
+    selected = prefix + target + ".node"
+    dependencies = set(modules) - adapters
+    sqlite = "node_modules/" + SQLITE
+    require(selected in modules and sqlite in dependencies and len(dependencies) == 2,
+            "native module inventory mismatch")
+    cpu = "arm64" if target.startswith("aarch64") else "x64"
+    platform = (f"win32-{cpu}-msvc" if ext else f"darwin-{cpu}" if target.endswith("darwin")
+                else f"linux-{cpu}-{target.split('-')[-1]}")
+    keyring = f"node_modules/@napi-rs/keyring-{platform}/keyring.{platform}.node"
+    require(keyring in dependencies, "expected the target keyring module")
+    return {"launcher": "launcher" + ext, "helper": "maintain" + ext,
+            "runtime": "runtime/Relavium" + ext, "adapter": selected,
+            "sqlite": sqlite, "keyring": keyring}
+
+
+def _inspect(payload, *, source, npm_sha256, run, attempt):
+    files, _ = inventory(payload)
+    raw = _read(payload / "build.json", 1 << 20)
+    require(files["build.json"] == sha(raw), "changed build receipt")
+    build = json.loads(raw)
+    target = host()
+    require(build["scope"] == "release-complete" and build["target"] == target
+            and VERSION.fullmatch(build["version"]) and re.fullmatch("[a-f0-9]{40}", source)
+            and source == build["source"] and SHA256.fullmatch(npm_sha256)
+            and npm_sha256 == build["npmSha256"] and not build["missingNotices"]
+            and build["runtimeSha256"] == PINS["targets"][target]["sha256"]
+            and all(type(n) is int and n > 0 for n in (run, attempt)), "unbound signing inputs")
+    names = _names(target, files)
+    # The npm adapter is already covered by native-assets.json. Changing it
+    # here would break npm custody. Its platform signature must precede npm.
+    fixed = {name: digest for name, digest in files.items()
+             if name not in names.values() or name == names["adapter"]}
+    record = dict(purpose="isolated-native-signing", source=source, npm_sha256=npm_sha256,
+                  run=run, attempt=attempt, target=target, version=build["version"],
+                  unchanged=sha(encode(fixed)),
+                  binaries={kind: {"path": name, "sha256": files[name]} for kind, name in names.items()})
+    manifest = sha(encode(dict(protocol=1, target=target, version=build["version"], files=files)))
+    return record, manifest
+
+
+def request(payload: Path, *, source: str, npm_sha256: str, run: int, attempt: int):
+    """The isolated build and signing custodians review sha(encode(request(...)))."""
+    return _inspect(payload, source=source, npm_sha256=npm_sha256, run=run, attempt=attempt)[0]
+
+
+def _approved(payload, original, approved_request, approved_result):
+    require(sha(encode(original)) == approved_request, "wrong signing request")
+    final, manifest = _inspect(payload, **{k: original[k] for k in
+                                        ("source", "npm_sha256", "run", "attempt")})
+    require(sha(encode(final)) == approved_result, "wrong signed outputs")
+    require({**original, "binaries": final["binaries"]} == final
+            and {k: b["path"] for k, b in original["binaries"].items()}
+            == {k: b["path"] for k, b in final["binaries"].items()}, "inputs changed during signing")
+    return final, manifest
+
+
+def _probe(args, env=None):
+    # Run only OS tools from a clean directory. Do not expose native diagnostics,
+    # private build paths, ambient service credentials or user profiles.
+    with tempfile.TemporaryDirectory() as scratch:
+        try:
+            proc = subprocess.run(args, cwd=scratch, stdin=subprocess.DEVNULL,
+                                  capture_output=True, timeout=90,
+                                  env=env or {"PATH": "/usr/bin:/bin:/usr/sbin", "LC_ALL": "C"})
+        except (OSError, subprocess.TimeoutExpired):
+            raise ValueError("platform verifier unavailable") from None
+    require(proc.returncode == 0 and len(proc.stdout) + len(proc.stderr) <= 1 << 20,
+            "platform signature verification failed")
+    return proc.stdout, proc.stderr
+
+
+@dataclass(frozen=True)
+class DeveloperID:
+    team: str
+    runtime_team: str
+
+
+def _mac(path, kind, identity):
+    team = identity.runtime_team if kind == "runtime" else identity.team
+    require(re.fullmatch("[A-Z0-9]{10}", team), "expected Developer ID team")
+    requirement = ('anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] '
+                   'exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists '
+                   f'and certificate leaf[subject.OU] = "{team}" and notarized')
+    _probe(["/usr/bin/codesign", "--verify", "--strict", "--all-architectures",
+            "-R=" + requirement, path])
+    if kind in ("launcher", "helper", "runtime"):
+        raw, report = _probe(["/usr/bin/codesign", "--display", "--verbose=4",
+                              "--entitlements", "-", "--xml", path])
+        require(re.search(rb"^CodeDirectory .* flags=0x[0-9a-f]+\([^)]*\bruntime\b", report, re.M)
+                and re.search(rb"^Timestamp=.+$", report, re.M), "hardened timestamped code required")
+        entitlements = plistlib.loads(raw, fmt=plistlib.FMT_XML) if raw else {}
+        require(isinstance(entitlements, dict) and not entitlements.get("com.apple.security.get-task-allow"),
+                "invalid release entitlements")
+        if kind == "runtime":
+            require(entitlements.get("com.apple.security.cs.allow-jit") is True, "JIT entitlement missing")
+        _probe(["/usr/sbin/spctl", "--assess", "--type", "execute",
+                "--ignore-cache", "--no-cache", path])
+
+
+@dataclass(frozen=True)
+class Authenticode:
+    certificate: str
+    runtime_certificate: str
+    sdk_version: str
+    signtool_sha256: str
+
+
+# No interpolation of paths, public pins or package input into script text.
+_AUTHENTICODE = r"""
+$ErrorActionPreference = 'Stop'
+$s = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $env:RELAVIUM_BINARY
+if ($s.Status -ne 'Valid' -or $s.SignatureType -ne 'Authenticode' -or
+    $null -eq $s.TimeStamperCertificate -or $null -eq $s.SignerCertificate) { exit 1 }
+$sha = [Security.Cryptography.SHA256]::Create()
+$hex = [BitConverter]::ToString($sha.ComputeHash($s.SignerCertificate.RawData))
+[Console]::WriteLine($hex.Replace('-', '').ToLowerInvariant())
+"""
+
+
+def _windows(path, kind, identity, target):
+    expected = identity.runtime_certificate if kind == "runtime" else identity.certificate
+    require(SHA256.fullmatch(expected) and re.fullmatch(r"10\.0\.[0-9]+\.[0-9]+", identity.sdk_version),
+            "expected certificate pin and SDK version")
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    tools = Path(os.environ["ProgramFiles(x86)"]) / "Windows Kits/10/bin" / identity.sdk_version
+    arch = "arm64" if target.startswith("aarch64") else "x64"
+    signtool = tools / arch / "signtool.exe"
+    require(system.is_absolute() and signtool.is_absolute()
+            and sha(_read(signtool, 64 << 20)) == identity.signtool_sha256, "unverified Windows SDK")
+    ps = system / "WindowsPowerShell/v1.0"
+    env = {"SystemRoot": str(system.parent), "PATH": str(system),
+           "PSModulePath": str(ps / "Modules"), "RELAVIUM_BINARY": str(path)}
+    _probe([signtool, "verify", "/pa", "/all", "/tw", path], env)
+    digest, _ = _probe([ps / "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive",
+                        "-Command", _AUTHENTICODE], env)
+    require(digest.strip() == expected.encode(), "unexpected Authenticode publisher")
+
+
+def _checks(record, approved_request, receipt, identity):
+    evidence = dict(request=approved_request, result=sha(encode(record)), publisher=identity,
+                    receipt=sha(encode(receipt)))
+    checks = {name: sha(encode(dict(evidence, check=name))) for name in required_checks(record["target"])}
+    return dict(checks, archive=receipt["sha256"], helper=record["binaries"]["helper"]["sha256"])
+
+
+def seal_signed(payload: Path, output: Path, original: dict, *, approved_request: str,
+                approved_result: str, identity: DeveloperID | Authenticode):
+    """Verify externally signed binaries before producing exactly one final archive."""
+    final, manifest = _approved(payload, original, approved_request, approved_result)
+    target = final["target"]
+    mac = target.endswith("-apple-darwin")
+    require((mac and isinstance(identity, DeveloperID))
+            or (target.endswith("-windows-msvc") and isinstance(identity, Authenticode)),
+            "missing platform signing authority")
+    for kind, binary in final["binaries"].items():
+        path = (payload / binary["path"]).absolute()
+        if mac:
+            _mac(path, kind, identity)
+        else:
+            _windows(path, kind, identity, target)
+    receipt = seal(payload, output)
+    require(receipt["manifest"] == manifest, "changed after platform verification")
+    return receipt, _checks(final, approved_request, receipt, asdict(identity))
+
+
+def verify_linux(payload: Path, archive: Path, original: dict, *, approved_request: str,
+                 approved_receipt: str,
+                 public_key: bytes, archive_signature: bytes, helper_signature: bytes):
+    """Verify detached Ed25519 signatures over the exact archive and installer bytes."""
+    final, manifest = _approved(payload, original, approved_request, approved_request)
+    require("-unknown-linux-" in final["target"], "Linux target required")
+    raw = _read(archive.with_name(archive.name + ".json"), 1 << 20)
+    require(sha(raw) == approved_receipt, "wrong approved seal receipt")
+    receipt = json.loads(raw)
+    helper = final["binaries"]["helper"]
+    data = _read(archive, MAX_ARCHIVE)
+    require(receipt["archive"] == archive.name and receipt["manifest"] == manifest
+            and receipt["build"]["target"] == final["target"]
+            and receipt["build"]["version"] == final["version"]
+            and len(data) == receipt["bytes"] and sha(data) == receipt["sha256"],
+            "changed Linux package")
+    executable = _read(payload / helper["path"], MAX_ARCHIVE)
+    require(sha(executable) == helper["sha256"], "changed Linux helper")
+    publisher = Ed25519PublicKey.from_public_bytes(public_key)
+    publisher.verify(archive_signature, data)
+    publisher.verify(helper_signature, executable)
+    return _checks(final, approved_request, receipt, dict(key=sha(public_key),
+                   archiveSignature=sha(archive_signature), helperSignature=sha(helper_signature)))

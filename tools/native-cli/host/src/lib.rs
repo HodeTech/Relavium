@@ -1,5 +1,9 @@
 pub mod archive;
+pub mod channel;
+pub mod delivery;
 pub mod local;
+pub mod recovery;
+pub mod trust;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

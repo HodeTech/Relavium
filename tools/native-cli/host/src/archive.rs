@@ -417,6 +417,46 @@ fn unzip(mut input: BufReader<File>, dest: &Path, inventory: &mut Inventory<'_>)
     require(input.stream_position()? == start)
 }
 
+/// Read only the authenticated file list. Full verification is still required
+/// before activation. Never use a file supplied by the working directory.
+fn index(layout: &crate::Layout, v: &crate::Version) -> io::Result<Manifest> {
+    let path = v.dir(layout)?.join(INDEX);
+    crate::ordinary(&path, MAX_MANIFEST)?;
+    let bytes = fs::read(path)?;
+    crate::require(hex::encode(Sha256::digest(&bytes)) == v.manifest)?;
+    let doc: Manifest = serde_json::from_slice(&bytes)?;
+    crate::require(doc.protocol == 1 && doc.target == crate::TARGET && doc.version == v.version)?;
+    Ok(doc)
+}
+
+pub fn member(layout: &crate::Layout, v: &crate::Version, key: &str) -> io::Result<String> {
+    let doc = index(layout, v)?;
+    doc.files
+        .get(key)
+        .filter(|h| valid_hash(h))
+        .cloned()
+        .ok_or_else(invalid)
+}
+
+/// An unchanged, signed migration set is necessary for read/write compatibility.
+/// Release review is still responsible for compatibility outside migrations.
+pub fn data(layout: &crate::Layout, v: &crate::Version) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    let mut journal = false;
+    let mut sql = false;
+    for (name, h) in index(layout, v)?.files {
+        if let Some(key) = name.strip_prefix("node_modules/relavium/drizzle/") {
+            journal |= key == "meta/_journal.json";
+            sql |= key.ends_with(".sql");
+            hash.update(key.as_bytes());
+            hash.update([0]);
+            hash.update(h.as_bytes());
+        }
+    }
+    crate::require(sql && journal)?;
+    Ok(hex::encode(hash.finalize()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

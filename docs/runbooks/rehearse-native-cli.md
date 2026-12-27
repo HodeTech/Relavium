@@ -1,0 +1,100 @@
+# Rehearse a native CLI release
+
+[ADR-0276](../decisions/0276-authorize-native-releases-and-updates.md)
+and [ADR-0277](../decisions/0277-use-tough-and-python-tuf-for-native-delivery.md)
+govern this procedure. It exercises a private release. There is no production
+trust root, R2 authority, publishing credential or approved download host here.
+Keep the [npm workflow](release-a-surface.md) and its existing approval intact.
+
+## Build and qualify
+
+Run the [three pilot jobs](../../.github/workflows/native-cli.yml) against
+the exact package-test artifact from the current attempt. Each job consumes
+the same archive and validates the source and complete adapter set. It creates
+its own test root in a disposable directory. No job shares signing authority.
+The release environment still needs a human review for npm. A pilot result
+cannot authorize native publication.
+
+For a local rehearsal, prepare the [payload](../reference/cli/native-distribution.md#local-checks)
+through the build step. Use a new tree without host executables. From
+`tools/native-cli` run these commands with CPython 3.13.
+
+```bash
+python3.13 -m venv "$work/tools"
+py="$work/tools/bin/python"
+"$py" -m pip install --only-binary=:all: --require-hashes -r requirements.txt
+"$py" -B -m unittest discover
+(cd host && PYTHON="$py" cargo test --locked --lib trust::tests::python_tuf -- --ignored)
+"$py" -B rehearse.py --payload "$work/tree"
+```
+
+On Windows use `Scripts\python.exe` inside the environment. Keep build and
+test paths short and private. The [exercise](../../tools/native-cli/rehearse.py)
+tests the initial candidate followed by **simulated** versions made in separate
+trees. It changes the isolated version constant for the patch and adds an
+incompatible migration for the next line. It tests interrupted transfer,
+two root changes, activation after a lease, local recovery, withdrawal,
+stale kits, repair and removal. A final qualification needs real consecutive
+candidates, disposable accounts and the [UAT matrix](../roadmap/phases/cli-native-distribution.md#release-rehearsal-and-uat).
+
+## Prepare an approval
+
+1. Freeze the target set, tag, commit, workflow run and attempt. Keep the
+   original npm tarball and its digest. Verify the upstream runtime against
+   the independent Node signer and pin. Obtain separate release permission
+   for redistributing every component and retain the notices and SBOMs.
+2. Require a reviewed build profile with an approved embedded public root.
+   Use [signing.request](../../tools/native-cli/signing.py) to bind all
+   pre-signing bytes. Sign outside build and publishing jobs. Never patch a
+   member of the verified npm tarball. Its platform adapter must already have
+   the required signature. For macOS and Windows use `seal_signed` with
+   independently approved request and final digests plus pinned publisher
+   identity. For Linux verify detached helper and archive signatures with
+   `verify_linux`. Verify the final bytes again without access to signing keys.
+3. Use [Repository](../../tools/native-cli/repository.py) with public role keys
+   and independent signing callbacks. Keep its checkpoint outside the repository.
+   The private `Rehearsal` generates ephemeral signers and cannot substitute for
+   offline custody. Use `publish` with bundle receipts and bounded plain notes.
+   Each channel signs the stable and per-line recommendations. `withdraw` removes
+   eligibility, never public history. Use `export_kit` with separately obtained
+   helper length and SHA-256. Transfer the helper and both directories together.
+4. Pass the evidence per target, exact npm archive and previous inventory to
+   [prepare](../../tools/native-cli/inventory.py). Review the resulting digest,
+   target list, checks, origin and custody references. Changing the attempt
+   invalidates approval. Rehearsal references are synthetic. Do not place
+   secrets or operator identities in public objects.
+
+## Promote and recover
+
+[Promotion](../../tools/native-cli/promotion.py) has two independent ports.
+The [R2 adapter](../../tools/native-cli/r2.py) implements conditional S3
+requests and read-back on an isolated TLS test service. The registry port
+models the existing npm job and independent registry verification. The tests
+never write to Cloudflare or npm. Keep `targets/` and `metadata/` as object
+key prefixes and public URL prefixes on separate origins. Use create-only
+immutable writes, verify bytes on cold and warm paths, check npm, publish
+numbered metadata and advance `metadata/timestamp.json` last using the prior
+ETag. Reject redirects, transformed objects and stale metadata.
+
+Preserve the private vault, approval digest and serialized journal outside
+the publisher. A lost response needs a positive matching observation. A
+missing object alone cannot clear uncertainty. If npm already succeeded,
+record that exposure. Reconcile before any retry. Retain exact bytes and use
+`restore` with the independently saved root and approved digest into an empty
+directory. Never overwrite an active repository with an older timestamp.
+
+Follow [renewal and custody](../roadmap/phases/cli-native-distribution.md#key-custody-and-renewal).
+Use `renew` for the due role and its dependent metadata only. Use `rotate`
+with the old and replacement quorums. Retest the oldest supported helper.
+Alert on missed renewal, declining expiry margin, invalid read-back and
+unexpected costs. Do not measure individual users.
+
+## Before connecting a public service
+
+Require independent root custody, a tested recovery copy, signed and
+notarized binaries where applicable, verified public certificates, restricted
+issuance per bucket and role, explicit denial of deletes, cache tests and
+an approved protected promotion job. Keep storage configuration outside the
+publisher. No workflow here grants R2 write access. Do not substitute real
+credentials into the rehearsal. Confirm the [rollout gates](../roadmap/phases/cli-native-distribution.md#rollout-and-stop-conditions)
+before changing the site or publishing a native version.

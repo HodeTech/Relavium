@@ -31,8 +31,13 @@ def host_environment():
     return env
 
 
-def build_host(payload, *, fixtures=False):
+def build_host(payload, *, fixtures=False, test_root=None):
     env = host_environment()
+    if test_root is not None:
+        if not fixtures:
+            raise ValueError("test trust cannot enter a distribution build")
+        env["RELAVIUM_TEST_ROOT"] = str(test_root.resolve())
+        root_hash = hashlib.sha256(test_root.read_bytes()).hexdigest()
     target = host()
     if json.loads((payload / "build.json").read_bytes())["target"] != target:
         raise ValueError("mismatched build host")
@@ -48,6 +53,7 @@ def build_host(payload, *, fixtures=False):
     # Cargo releases its output lock before the two executables are copied.
     # A private target directory prevents cross-profile or concurrent reuse.
     with tempfile.TemporaryDirectory(prefix="delivery-") as build:
+        env["CARGO_ENCODED_RUSTFLAGS"] += "\x1f--remap-path-prefix=" + str(Path(build).resolve()) + "=output"
         subprocess.run([*args, "--offline", "--target", target, "--target-dir", build], cwd=HOST, env=env, check=True)
         for binary in ["launcher", "maintain"]:
             name = binary + (".exe" if os.name == "nt" else "")
@@ -61,6 +67,10 @@ def build_host(payload, *, fixtures=False):
     path = payload / "build.json"
     info = json.loads(path.read_bytes())
     info["hostProfile"] = "local-fixtures" if fixtures else "distribution"
+    if test_root is not None:
+        if hashlib.sha256(test_root.read_bytes()).hexdigest() != root_hash:
+            raise ValueError("rehearsal root changed")
+        info["testRootSha256"] = root_hash
     info["rustSbomSha256"] = hashlib.sha256((payload / "rust-sbom.json").read_bytes()).hexdigest()
     info["hostLockSha256"] = hashlib.sha256((HOST / "Cargo.lock").read_bytes()).hexdigest()
     path.write_bytes((json.dumps(info, indent=2, sort_keys=True) + "\n").encode())

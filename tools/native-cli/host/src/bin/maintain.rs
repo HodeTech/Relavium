@@ -43,7 +43,19 @@ fn main() -> ExitCode {
         #[cfg(feature = "local-fixtures")]
         Some("exercise") => exercise(&args),
         Some("verify") if args.len() == 1 => verify(),
-        _ => Err(io::Error::other("unsupported operation")),
+        _ => match delivery::run(&args) {
+            Ok(message) => {
+                println!("{message}");
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => {
+                println!(
+                    "{}",
+                    serde_json::json!({"state":"error","reason":delivery::reason(&error)})
+                );
+                return ExitCode::FAILURE;
+            }
+        },
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

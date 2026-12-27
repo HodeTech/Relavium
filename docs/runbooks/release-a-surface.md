@@ -1,7 +1,8 @@
 # Release a Surface
 
 > The CLI ships through [verified npm releases](../roadmap/phases/mvp-10.md#verified-publication).
-> Desktop and VS Code releases are planned.
+> [Native CLI rehearsal](rehearse-native-cli.md) also checks that artifact.
+> Public native delivery, Desktop and VS Code releases are pending.
 
 This runbook covers the Phase-1 release channels. The
 three surfaces ship through three different channels, but they all build on the same

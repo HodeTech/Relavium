@@ -521,7 +521,7 @@ test('release keeps main ancestry, version, real-push publication and npm proven
   );
   assert.equal(version.if, "startsWith(github.ref, 'refs/tags/v')");
   assert.match(version.run, /test "\$TAG" = "\$PKG"/);
-  assert.deepEqual(jobs.publish.needs, ['native-admission', 'packed-cli']);
+  assert.deepEqual(jobs.publish.needs, ['native-admission', 'packed-cli', 'native-cli']);
   assert.equal(
     jobs.publish.if,
     "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}",
@@ -900,6 +900,46 @@ test('every CLI package, closure, bootstrap and CI tooling test runs in test:acc
   ]) {
     for (const name of readdirSync(new URL(directory, root))) {
       if (name.endsWith('.test.mjs')) assert.ok(listed.has(`${directory}/${name}`), name);
+    }
+  }
+});
+
+test('native rehearsals consume the same candidate without signing or publishing permissions', () => {
+  const rehearsal = readWorkflow('native-cli');
+  assert.deepEqual(rehearsal.permissions, { contents: 'read' });
+  const job = rehearsal.jobs.rehearse;
+  assert.equal(job['continue-on-error'], undefined);
+  assert.equal(job.environment, undefined);
+  assert.deepEqual(job.strategy.matrix.include.map(({ target }) => target).sort(), [
+    'aarch64-apple-darwin',
+    'x86_64-pc-windows-msvc',
+    'x86_64-unknown-linux-gnu',
+  ]);
+  assert.equal(
+    job.steps.some((step) => step.uses?.startsWith('actions/upload-artifact@')),
+    false,
+  );
+  assert.equal(job.steps.at(-1).run, 'python -B tools/native-cli/pilot.py');
+  for (const [workflow, pack] of [
+    ['ci', 'pack-cli'],
+    ['release', 'pack'],
+  ]) {
+    const jobs = readWorkflow(workflow).jobs;
+    assert.deepEqual(jobs['native-cli'], {
+      needs: pack,
+      permissions: { contents: 'read' },
+      uses: './.github/workflows/native-cli.yml',
+      with: { artifact: '${{ needs.' + pack + '.outputs.artifact-name }}' },
+    });
+    if (workflow === 'ci') {
+      assert.deepEqual(
+        jobs.ci.steps.find((step) => step.name === 'Require native CLI rehearsals'),
+        {
+          name: 'Require native CLI rehearsals',
+          env: { NATIVE_CLI_RESULT: '${{ needs.native-cli.result }}' },
+          run: `node -e "require('node:assert/strict').equal(process.env.NATIVE_CLI_RESULT, 'success')"`,
+        },
+      );
     }
   }
 });

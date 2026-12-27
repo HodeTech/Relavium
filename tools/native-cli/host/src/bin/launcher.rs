@@ -2,10 +2,46 @@ use relavium_delivery::*;
 use std::io;
 use std::process::ExitCode;
 
+fn apply_pending(layout: &Layout) -> io::Result<()> {
+    let current = layout.selection()?.current;
+    let helper = current.dir(layout)?.join(HELPER);
+    require(digest(&helper, 32 << 20)? == archive::member(layout, &current, HELPER)?)?;
+    let mut command = std::process::Command::new(helper);
+    command
+        .arg("activate")
+        .env_clear()
+        .current_dir(&layout.root);
+    for key in [
+        "HOME",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "SystemRoot",
+        "WINDIR",
+    ] {
+        if let Some(v) = std::env::var_os(key) {
+            command.env(key, v);
+        }
+    }
+    let result = command.output()?;
+    require(result.status.success())
+}
+
 fn launch() -> io::Result<ExitCode> {
     let layout = Layout::discover(false)?;
     ordinary(&layout.command, 32 << 20)?;
     require(layout.command.canonicalize()? == std::env::current_exe()?.canonicalize()?)?;
+    if layout.root.join("pending.json").try_exists()? && apply_pending(&layout).is_err() {
+        use std::io::IsTerminal;
+        if io::stderr().is_terminal() {
+            eprintln!(
+                "Update waiting. Opening your installed version. Check /update before retrying."
+            );
+        }
+    }
     let sessions = layout.lock("sessions")?;
     sessions.lock_shared()?;
     let selected = layout.selection()?;

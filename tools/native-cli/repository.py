@@ -1,0 +1,542 @@
+"""Build and verify local TUF repositories (ADR-0276, ADR-0277).
+
+No network or private key files. The signing callback gets only a role and the
+canonical TUF payload. Keep the bootstrap root and last successful Checkpoint
+outside the repository, under independent custody. Rehearsal discards its keys.
+"""
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import tempfile
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from securesystemslib.signer import CryptoSigner, Key, Signature, SSlibKey
+from tuf.api.metadata import Metadata, MetaFile, Root, Snapshot, TargetFile, Targets, Timestamp
+# The pinned python-tuf client's in-memory verifier. Using it directly keeps
+# network, metadata cache writes and symlink requirements out of offline checks.
+from tuf.ngclient._internal.trusted_metadata_set import TrustedMetadataSet
+from tuf.ngclient.config import EnvelopeType
+
+
+MIB = 1024 * 1024
+MAX_ROOTS = 33  # Embedded root, 32 rotations and one final 404 on the client.
+LIMIT = {"root": 65536, "timestamp": 65536, "snapshot": 65536, "targets": MIB}
+LIFETIME = {"root": 365, "targets": 90, "snapshot": 14, "timestamp": 2}
+TARGET = re.compile(r"(?:aarch64|x86_64)-(?:apple-darwin|pc-windows-msvc|unknown-linux-(?:gnu|musl))")
+VERSION = re.compile(r"0(?:\.(?:0|[1-9][0-9]{0,8})){2}")
+SHA256 = re.compile("[0-9a-f]{64}")
+Sign = Callable[[str, bytes], Iterable[Signature]]
+
+
+def _require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def _positive(value, limit):
+    return type(value) is int and 1 <= value <= limit
+
+
+def _digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _ordinary(path, *, directory=False):
+    info = path.lstat()
+    expected = stat.S_ISDIR(info.st_mode) if directory else (
+        stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+    _require(expected and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+             "expected ordinary directory or private file")
+    return info.st_size
+
+
+def _read(path, limit):
+    size = _ordinary(path)
+    _require(_positive(size, limit), "file outside size bound")
+    with path.open("rb") as f:
+        data = f.read(size + 1)
+    _require(len(data) == size, "changed file")
+    return data
+
+
+def _unique(pairs):
+    result = dict(pairs)
+    _require(len(result) == len(pairs), "duplicate JSON field")
+    return result
+
+
+def _object(data):
+    value = json.loads(data.decode("utf-8"), object_pairs_hook=_unique)
+    _require(isinstance(value, dict), "expected JSON object")
+    return value
+
+
+def _write(path, data):
+    with path.open("xb") as stream:
+        path.chmod(0o600)
+        stream.write(data)
+
+
+def _copy_verified(source, dest, info):
+    _require(_ordinary(source) == info.length, "file length mismatch")
+    with source.open("rb") as src, dest.open("xb+") as out:
+        dest.chmod(0o600)
+        remaining = info.length
+        while remaining:
+            chunk = src.read(min(remaining, MIB))
+            _require(chunk, "file truncated")
+            out.write(chunk)
+            remaining -= len(chunk)
+        _require(not src.read(1), "file grew")
+        info.verify_length_and_hashes(out)
+
+
+def _archive_name(target, version):
+    _require(isinstance(target, str) and TARGET.fullmatch(target), "invalid target")
+    _require(isinstance(version, str) and VERSION.fullmatch(version), "invalid release version")
+    extension = "zip" if target.endswith("-windows-msvc") else "tar.gz"
+    return f"relavium-{version}-{target}.{extension}"
+
+
+def _archive_info(target, item):
+    fields = {"version", "archive", "bytes", "expanded", "sha256", "manifest", "data",
+              "notes", "minLauncher"}
+    _require(isinstance(item, dict) and item.keys() == fields, "invalid release")
+    name = _archive_name(target, item["version"])
+    notes = item["notes"]
+    _require(item["archive"] == name and _positive(item["bytes"], 128 * MIB)
+             and _positive(item["expanded"], 512 * MIB)
+             and _positive(item["minLauncher"], 2**32 - 1)
+             and isinstance(notes, str) and len(notes) <= 240 and notes.isprintable()
+             and all(isinstance(item[k], str) and SHA256.fullmatch(item[k])
+                     for k in ("sha256", "manifest", "data")), "invalid archive binding")
+    return TargetFile(item["bytes"], {"sha256": item["sha256"]}, name)
+
+
+@dataclass(frozen=True)
+class Release:
+    receipt: Path
+    data: str | None = None
+    notes: str = ""
+    min_launcher: int = 1
+
+    def read(self):
+        record = _object(_read(self.receipt, MIB))
+        build = record["build"]
+        target = build["target"]
+        if self.data is not None and "data" in record:
+            _require(self.data == record["data"], "data contract mismatch")
+        row = {key: record[key] for key in ("archive", "bytes", "expanded", "sha256", "manifest")}
+        row.update(version=build["version"], data=record.get("data", self.data),
+                   notes=self.notes, minLauncher=self.min_launcher)
+        return target, row, _archive_info(target, row)
+
+
+def _channel(target, releases):
+    _require(isinstance(releases, list) and 1 <= len(releases) <= 1024, "invalid release count")
+    versions = set()
+    for item in releases:
+        _archive_info(target, item)
+        _require(item["version"] not in versions, "duplicate release")
+        versions.add(item["version"])
+    ordered = sorted(releases, key=lambda row: tuple(map(int, row["version"].split("."))))
+    lines = {row["version"].rsplit(".", 1)[0]: row["version"] for row in ordered}
+    return dict(protocol=1, target=target, stable=ordered[-1]["version"],
+                lines=lines, releases=ordered)
+
+
+def _profile(root):
+    _require(root.consistent_snapshot is True and len(root.keys) == 6, "invalid root profile")
+    assigned = set()
+    for role, binding in root.roles.items():
+        count, threshold = (3, 2) if role == "root" else (1, 1)
+        _require(len(binding.keyids) == count and type(binding.threshold) is int
+                 and binding.threshold == threshold, "invalid role threshold")
+        for keyid in binding.keyids:
+            _require(keyid in root.keys and keyid not in assigned, "overlapping role keys")
+            assigned.add(keyid)
+            key = root.keys[keyid]
+            # Enforce the same key ID that tough derives from the public key.
+            raw = Ed25519PublicKey.from_public_bytes(bytes.fromhex(key.keyval["public"]))
+            _require(key == SSlibKey.from_crypto(raw), "expected canonical Ed25519 public key")
+
+
+def _expires(role):
+    return datetime.now(timezone.utc) + timedelta(days=LIFETIME[role])
+
+
+def _root(public_keys: dict[str, list[Key]], version):
+    root = Root(version=version, expires=_expires("root"))
+    root.roles["root"].threshold = 2
+    for role, keys in public_keys.items():
+        for key in keys:
+            root.add_key(key, role)
+    _profile(root)
+    return root
+
+
+def _signed(payload, root, sign: Sign, previous=None):
+    metadata = Metadata(payload)
+    role, data = payload.type, metadata.signed_bytes
+    authorities = [(root, sign)] if previous is None else [previous, (root, sign)]
+    for authority, request in authorities:
+        try:
+            signatures = tuple(request(role, data))
+        except Exception:
+            # A protected signing service may include credential details in an error.
+            raise RuntimeError(f"{role} signing failed") from None
+        for sig in signatures:
+            _require(sig.keyid in authority.roles[role].keyids and not sig.unrecognized_fields,
+                     "unexpected signer")
+            authority.keys[sig.keyid].verify_signature(sig, data)
+            metadata.signatures[sig.keyid] = sig
+        authority.verify_delegate(role, data, metadata.signatures)
+    encoded = metadata.to_bytes()
+    _require(len(encoded) <= LIMIT[role], "oversized metadata")
+    return encoded
+
+
+@dataclass(frozen=True)
+class Checkpoint:
+    root_sha256: str
+    timestamp_sha256: str | None
+    withdrawn: frozenset[str] = frozenset()
+
+
+@dataclass
+class _State:
+    trust: TrustedMetadataSet
+    metadata: dict[str, bytes]
+    channels: dict[str, dict]
+
+    def checkpoint(self, withdrawn=frozenset()):
+        ts = self.metadata.get("timestamp.json")
+        root = self.metadata[f"{self.trust.root.version}.root.json"]
+        return Checkpoint(_digest(root), _digest(ts) if ts else None, withdrawn)
+
+
+def _load_metadata(directory, trusted_root, *, initial=False):
+    folder = directory / "metadata"
+    for path in (directory, folder, directory / "targets"):
+        _ordinary(path, directory=True)
+    _require(len(trusted_root) <= LIMIT["root"], "oversized trusted root")
+    _object(trusted_root)
+    trust = TrustedMetadataSet(trusted_root, EnvelopeType.METADATA)
+    _require(trust.root.version == 1, "expected initial trust anchor")
+    _profile(trust.root)
+    roots = list(folder.glob("*.root.json"))
+    _require(1 <= len(roots) <= MAX_ROOTS, "invalid root history")
+    selected = {}
+    for v in range(1, len(roots) + 1):
+        name = f"{v}.root.json"
+        data = selected[name] = _read(folder / name, LIMIT["root"])
+        if v == 1:
+            _require(data == trusted_root, "wrong initial root")
+        else:
+            _object(data)
+            _profile(trust.update_root(data))
+    if initial:
+        _require(len(roots) == 1 and not os.path.lexists(folder / "timestamp.json")
+                 and not trust.root.is_expired(), "unexpected repository state")
+        return _State(trust, selected, {})
+
+    def fetch(name, role):
+        data = selected[name] = _read(folder / name, LIMIT[role])
+        _object(data)
+        return data
+
+    def numbered(role, link):
+        _require(_positive(link.length, LIMIT[role]) and link.hashes
+                 and set(link.hashes) == {"sha256"}, "missing metadata hash or length")
+        return fetch(f"{link.version}.{role}.json", role)
+
+    timestamp = trust.update_timestamp(fetch("timestamp.json", "timestamp"))
+    snapshot = trust.update_snapshot(numbered("snapshot", timestamp.snapshot_meta))
+    _require(set(snapshot.meta) == {"targets.json"}, "unexpected snapshot entry")
+    targets = trust.update_targets(numbered("targets", snapshot.meta["targets.json"]))
+    _require(targets.delegations is None, "delegations are disabled")
+    return _State(trust, selected, {})
+
+
+def _inspect(directory, trusted_root):
+    state = _load_metadata(directory, trusted_root)
+    targets = state.trust.targets.targets
+    expected = {}
+    for name, info in targets.items():
+        if not name.startswith("channel-"):
+            continue
+        target = name.removeprefix("channel-").removesuffix(".json")
+        _require(TARGET.fullmatch(target) and name == f"channel-{target}.json"
+                 and set(info.hashes) == {"sha256"} and SHA256.fullmatch(info.hashes["sha256"]),
+                 "invalid channel target")
+        data = _read(directory / "targets" / info.get_prefixed_paths()[0], MIB)
+        info.verify_length_and_hashes(data)
+        channel = _object(data)
+        _require(type(channel["protocol"]) is int
+                 and channel == _channel(target, channel["releases"]), "invalid recommendations")
+        expected[name] = TargetFile.from_data(name, data)
+        for item in channel["releases"]:
+            archive = _archive_info(target, item)
+            expected[archive.path] = archive
+        state.channels[target] = channel
+    _require(expected == targets, "signed target set does not match channels")
+    for name, info in expected.items():
+        if not name.startswith("channel-"):
+            path = directory / "targets" / info.get_prefixed_paths()[0]
+            _require(_ordinary(path) == info.length, "archive size mismatch")
+            with path.open("rb") as archive:
+                info.verify_length_and_hashes(archive)
+    return state
+
+
+def verify_repository(directory: Path, trusted_root: bytes) -> dict[str, dict]:
+    """Verify the current active set and all its bytes against a separate root."""
+    return _inspect(directory, trusted_root).channels
+
+
+def verified_files(directory: Path, trusted_root: bytes) -> tuple[list[str], dict[str, int]]:
+    """Inventory only the active immutable files, full root chain and timestamp."""
+    state = _inspect(directory, trusted_root)
+    paths = ["metadata/" + name for name in state.metadata]
+    paths.extend("targets/" + info.get_prefixed_paths()[0]
+                 for info in state.trust.targets.targets.values())
+    return sorted(paths), {role: state.trust[role].version for role in LIMIT}
+
+
+def _next_metadata(old, first, targets, root, sign):
+    """Each parent signs the exact serialized child, including all signatures."""
+    created = {}
+    initialized = "timestamp.json" in old.metadata
+
+    def next_version(role):
+        return old.trust[role].version + 1 if initialized else 1
+
+    def child(role, payload):
+        if payload is not None:
+            version = payload.version
+            data = created[f"{version}.{role}.json"] = _signed(payload, root, sign)
+        else:
+            version = old.trust[role].version
+            data = old.metadata[f"{version}.{role}.json"]
+        return MetaFile.from_data(version, data, ["sha256"])
+
+    if first == "targets":
+        info = Targets(next_version("targets"), expires=_expires("targets"), targets=targets)
+        link = child("targets", info)
+    if first in ("targets", "snapshot"):
+        if first == "snapshot":
+            link = child("targets", None)
+        snapshot = Snapshot(next_version("snapshot"), expires=_expires("snapshot"),
+                            meta={"targets.json": link})
+        link = child("snapshot", snapshot)
+    else:
+        link = child("snapshot", None)
+    timestamp = Timestamp(next_version("timestamp"), expires=_expires("timestamp"), snapshot_meta=link)
+    created["timestamp.json"] = _signed(timestamp, root, sign)
+    return created
+
+
+def _make_targets(staging, channels):
+    targets = {}
+    for target, items in channels.items():
+        channel = _channel(target, items)
+        name = f"channel-{target}.json"
+        data = (json.dumps(channel, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        _require(len(data) <= MIB, "oversized channel")
+        info = targets[name] = TargetFile.from_data(name, data)
+        _write(staging / info.get_prefixed_paths()[0], data)
+        for item in items:
+            archive = _archive_info(target, item)
+            targets[archive.path] = archive
+    return targets
+
+
+@dataclass
+class Repository:
+    directory: Path
+    trusted_root: bytes
+    checkpoint: Checkpoint
+    sign: Sign
+
+    @property
+    def root_path(self):
+        return self.directory / "metadata/1.root.json"
+
+    @classmethod
+    def create(cls, directory: Path, public_keys: dict[str, list[Key]], sign: Sign):
+        """Start an isolated signing workspace. Resume with the ordinary constructor."""
+        root = _root(public_keys, 1)
+        data = _signed(root, root, sign)
+        directory.mkdir(mode=0o700, exist_ok=True)
+        _ordinary(directory, directory=True)
+        _require(not any(directory.iterdir()), "choose an empty signing workspace")
+        (directory / "metadata").mkdir(mode=0o700)
+        (directory / "targets").mkdir(mode=0o700)
+        _write(directory / "metadata/1.root.json", data)
+        return cls(directory, data, Checkpoint(_digest(data), None), sign)
+
+    def publish(self, releases: Iterable[Release]):
+        batch = tuple(releases)
+        _require(batch, "expected release receipts")
+        return self._advance("targets", batch=batch)
+
+    def withdraw(self, target: str, version: str):
+        return self._advance("targets", withdraw=_archive_name(target, version))
+
+    def renew(self, role="timestamp"):
+        """Refresh only this role and its parents, preserving the complete target set."""
+        _require(role in ("timestamp", "snapshot", "targets"), "unknown role")
+        return self._advance(role)
+
+    def rotate(self, public_keys: dict[str, list[Key]], sign: Sign):
+        """Authorize a successor under both quorums. Reissue all dependent roles."""
+        return self._advance("targets", successor=(public_keys, sign))
+
+    def _current(self):
+        if self.checkpoint.timestamp_sha256 is None:
+            state = _load_metadata(self.directory, self.trusted_root, initial=True)
+        else:
+            state = _inspect(self.directory, self.trusted_root)
+        _require(state.checkpoint(self.checkpoint.withdrawn) == self.checkpoint,
+                 "workspace changed since last protected checkpoint")
+        return state
+
+    def _advance(self, first, *, batch=(), withdraw=None, successor=None):
+        # Local publishers serialize here. If a writer dies, reconcile its claim
+        # and numbered objects before retrying. Storage uses a separate CAS.
+        claim = self.directory / ".publishing"
+        _ordinary(self.directory, directory=True)
+        _write(claim, b"reconcile interrupted local preparation before retry\n")
+        try:
+            old = self._current()
+            _require(batch or self.checkpoint.timestamp_sha256, "nothing published")
+            with tempfile.TemporaryDirectory(dir=self.directory) as scratch:
+                staging = Path(scratch)
+                (staging / "targets").mkdir()
+                (staging / "metadata").mkdir()
+                targets = self._prepare(old, staging / "targets", batch, withdraw)
+                root, sign = old.trust.root, self.sign
+                metadata = {}
+                if successor:
+                    keys, sign = successor
+                    _require(root.version < MAX_ROOTS, "root rotation limit")
+                    root = _root(keys, root.version + 1)
+                    metadata[f"{root.version}.root.json"] = _signed(
+                        root, root, sign, previous=(old.trust.root, self.sign))
+                metadata.update(_next_metadata(old, first, targets, root, sign))
+                # Validate every signature, link and expiration before changing the view.
+                for name, data in (old.metadata | metadata).items():
+                    _write(staging / "metadata" / name, data)
+                confirmed = _load_metadata(staging, self.trusted_root)
+                _require(confirmed.trust.targets.targets == targets, "changed target set")
+                self._commit(staging, old, metadata, targets)
+                withdrawn = self.checkpoint.withdrawn
+                if withdraw:
+                    withdrawn = withdrawn | {withdraw}
+                self.checkpoint = confirmed.checkpoint(withdrawn)
+                self.sign = sign
+                return self.checkpoint
+        finally:
+            claim.unlink()
+
+    def _prepare(self, old, staging, batch, withdraw):
+        if not batch and not withdraw:
+            return old.trust.targets.targets
+        channels = {target: channel["releases"] for target, channel in old.channels.items()}
+        if withdraw:
+            for target, items in list(channels.items()):
+                kept = [item for item in items if item["archive"] != withdraw]
+                if len(kept) < len(items):
+                    if kept:
+                        channels[target] = kept
+                    else:
+                        del channels[target]
+                    break
+            else:
+                raise ValueError("unknown withdrawal")
+        for release in batch:
+            target, item, archive = release.read()
+            _require(archive.path not in self.checkpoint.withdrawn, "withdrawn version")
+            entries = channels.setdefault(target, [])
+            _require(all(row["version"] != item["version"] for row in entries), "duplicate version")
+            _copy_verified(release.receipt.parent / archive.path,
+                           staging / archive.get_prefixed_paths()[0], archive)
+            entries.append(item)
+        return _make_targets(staging, channels)
+
+    def _commit(self, staging, old, metadata, targets):
+        folder = self.directory / "metadata"
+        for info in targets.values():
+            name = info.get_prefixed_paths()[0]
+            dest = self.directory / "targets" / name
+            if os.path.lexists(dest):
+                _require(_ordinary(dest) == info.length, "target collision")
+                with dest.open("rb") as existing:
+                    info.verify_length_and_hashes(existing)
+            else:
+                (staging / "targets" / name).rename(dest)
+        for name in metadata:
+            if name != "timestamp.json":
+                _require(not os.path.lexists(folder / name), "immutable metadata conflict")
+        # An external signature can take time. Check the original view again
+        # before advancing any trust metadata in the local workspace.
+        current = _load_metadata(self.directory, self.trusted_root,
+                                 initial="timestamp.json" not in old.metadata)
+        _require(current.metadata == old.metadata, "metadata changed while signing")
+        for name, data in metadata.items():
+            if name != "timestamp.json":
+                _write(folder / name, data)
+        # Only the mutable timestamp is replaced. Never regenerate a numbered object.
+        (staging / "metadata/timestamp.json").replace(folder / "timestamp.json")
+
+
+def _disposable():
+    keys = {role: [CryptoSigner.generate_ed25519() for _ in range(3 if role == "root" else 1)]
+            for role in LIMIT}
+    public = {role: [key.public_key for key in group] for role, group in keys.items()}
+
+    def sign(role, data):
+        return [signer.sign(data) for signer in keys[role][:2]]
+
+    return public, sign
+
+
+class Rehearsal(Repository):
+    """Disposable only. Supply root_path to a local-fixtures build before sealing."""
+
+    def __init__(self, directory: Path):
+        repo = Repository.create(directory, *_disposable())
+        super().__init__(directory, repo.trusted_root, repo.checkpoint, repo.sign)
+
+    def rotate(self):
+        return super().rotate(*_disposable())
+
+
+def export_kit(directory: Path, trusted_root: bytes, destination: Path, *,
+               helper: Path, target: str, sha256: str, length: int):
+    """Copy the active repository and one independently pinned bootstrap helper."""
+    state = _inspect(directory, trusted_root)
+    _require(target in state.channels and SHA256.fullmatch(sha256)
+             and _positive(length, 128 * MIB), "invalid helper pin")
+    _require(not os.path.lexists(destination), "choose a new kit destination")
+    name = "maintain.exe" if target.endswith("-windows-msvc") else "maintain"
+    with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
+        kit = Path(scratch) / "kit"
+        kit.mkdir(mode=0o700)
+        (kit / "metadata").mkdir()
+        (kit / "targets").mkdir()
+        _copy_verified(helper, kit / name, TargetFile(length, {"sha256": sha256}, name))
+        (kit / name).chmod(0o700)
+        for filename, data in state.metadata.items():
+            _write(kit / "metadata" / filename, data)
+        for info in state.trust.targets.targets.values():
+            filename = info.get_prefixed_paths()[0]
+            _copy_verified(directory / "targets" / filename, kit / "targets" / filename, info)
+        verify_repository(kit, trusted_root)
+        kit.rename(destination)

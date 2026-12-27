@@ -130,6 +130,7 @@ def fetch(folder, target):
         with out.open("xb") as handle:
             handle.write(data)
     print(folder / pin["file"])
+    return folder / pin["file"]
 
 
 def unpack(data, root, is_zip=False):

@@ -307,6 +307,7 @@ jobs:
         fs-mutations,
         secrets-mutations,
         packed-cli,
+        native-cli,
         map-controls,
       ]
     if: ${{ always() && (needs.scope.result != 'success' || needs.scope.outputs.mode != 'content') }}
@@ -327,6 +328,11 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
+
+      - name: Require native CLI rehearsals
+        env:
+          NATIVE_CLI_RESULT: ${{ needs.native-cli.result }}
+        run: node -e "require('node:assert/strict').equal(process.env.NATIVE_CLI_RESULT, 'success')"
 
       - name: Require complete W8 causal acceptance jobs
         env:
@@ -1059,6 +1065,14 @@ jobs:
           path: ${{ runner.temp }}/packed-cli-report/installed-consumer.json
           retention-days: 7
           if-no-files-found: error
+
+  native-cli:
+    needs: pack-cli
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-cli.yml
+    with:
+      artifact: ${{ needs.pack-cli.outputs.artifact-name }}
 
   packed-cli:
     outputs:

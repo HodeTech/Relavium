@@ -77,6 +77,13 @@ def notice_for(package, private_paths):
         if any(str(p) in text for p in (*private_paths, root)) or "\x00" in text:
             raise ValueError("invalid Rust notice content")
         files.append((path.name, text))
+    # typed-path's README explicitly offers Apache-2.0, but the published
+    # crate omits the standard text. Supply the reviewed Apache copy.
+    if (package["name"], package["version"], expression) == ("typed-path", "0.9.3", "MIT OR Apache-2.0"):
+        text = (Path(__file__).parent / "notices/typed-path/LICENSE").read_text(encoding="utf8")
+        if hashlib.sha256(text.encode()).hexdigest() != "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30":
+            raise ValueError("unverified Apache license")
+        files.append(("LICENSE-APACHE", text))
     names = {name for name, _ in files}
     if package.get("license_file") and package["license_file"] not in names:
         raise ValueError("missing declared Rust license file")
@@ -85,7 +92,14 @@ def notice_for(package, private_paths):
         raise ValueError("missing Rust redistribution license for " + package["name"])
     # The normal graph contains an additional mandatory Unicode data license.
     # Other conjunctions need a new review before admitting the dependency.
-    if " AND " in expression and not (
+    combined = {
+        ("aws-lc-sys", "0.48.0"): "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e",
+        ("aws-lc-rs", "1.20.0"): "b50b376e7d24a0598488b730c3034ffcd0b58dd36c0913a24b9903a3cfd04bf7",
+    }
+    reviewed = combined.get((package["name"], package["version"]))
+    if reviewed and hashlib.sha256(dict(files).get("LICENSE", "").encode()).hexdigest() != reviewed:
+        raise ValueError("unverified AWS-LC notices")
+    if " AND " in expression and not reviewed and not (
         expression == "(MIT OR Apache-2.0) AND Unicode-3.0"
         and "LICENSE-UNICODE" in names and ("LICENSE-MIT" in names or "LICENSE-APACHE" in names)
     ):

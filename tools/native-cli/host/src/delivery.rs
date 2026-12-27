@@ -1,0 +1,321 @@
+//! A writer may stage alongside readers. Selection always requires exclusivity.
+use crate::channel::{Channel, Release, number};
+use crate::trust::{self, Source, Verified};
+use crate::*;
+use serde_json::{Value, json};
+use std::io::ErrorKind;
+
+const PENDING: &str = "pending.json";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pending {
+    from: Version,
+    to: Version,
+    automatic: bool,
+}
+
+pub(crate) fn clear(layout: &Layout) -> io::Result<()> {
+    let path = layout.root.join(PENDING);
+    if path.try_exists()? {
+        ordinary(&path, 8192)?;
+        fs::remove_file(path)?;
+        sync_dir(&layout.root)?;
+    }
+    Ok(())
+}
+
+fn selected(layout: &Layout) -> io::Result<Selection> {
+    let value = layout.selection()?;
+    local::check_launcher(&layout.command, &value.launcher)?;
+    Ok(value)
+}
+
+fn checked(layout: &Layout, v: &Version) -> io::Result<()> {
+    let dir = v.dir(layout)?;
+    archive::verify(&dir, TARGET, &v.version, &v.manifest)?;
+    local::smoke(&dir, v)
+}
+
+fn consent(record: &Value, version: &str) -> io::Result<()> {
+    if record["mode"] == "automatic"
+        && (record.get("skipped").is_none()
+            || record["skipped"].as_str().is_some_and(|s| s != version))
+    {
+        Ok(())
+    } else {
+        Err(Error::other("cancelled"))
+    }
+}
+
+fn compatible(layout: &Layout, current: &Version, release: &Release) -> io::Result<()> {
+    if release.min_launcher > 1 {
+        return Err(Error::other("launcher"));
+    }
+    if archive::data(layout, current)? != release.data {
+        return Err(Error::other("migration"));
+    }
+    Ok(())
+}
+
+fn policy(layout: &Layout, c: &Channel, task: &Pending) -> io::Result<()> {
+    let to = c.find(&task.to.version)?;
+    require(to.identity() == task.to)?;
+    compatible(layout, &task.from, to)?;
+    if number(&task.to.version)? <= number(&task.from.version)? {
+        return Err(Error::other("older"));
+    }
+    if task.automatic {
+        require(c.recommended(&task.from.version)? == Some(&task.to.version))?;
+        let home = std::env::home_dir().ok_or_else(|| Error::other("permissions"))?;
+        owned_dir(&home, false)?;
+        let folder = home.join(".relavium");
+        owned_dir(&folder, false)?;
+        let prefs: Value = read_record(&folder.join("cli-native-updates.json"))?;
+        consent(&prefs, &task.to.version)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn verified_stage(layout: &Layout, repo: &Verified, r: &Release) -> io::Result<Version> {
+    if r.min_launcher > 1 {
+        return Err(Error::other("launcher"));
+    }
+    let v = r.identity();
+    let destination = layout.root.join("versions").join(&r.version);
+    if destination.try_exists()? {
+        checked(layout, &v)?;
+    } else {
+        trust::require_space(&layout.root, r.bytes + r.expanded + (64 << 20))?;
+        let temp = local::private_temp(&layout.root)?;
+        let archive = temp.path().join("archive");
+        repo.download(&r.archive, &r.sha256, r.bytes, &archive)?;
+        require(archive.metadata()?.len() == r.bytes && digest(&archive, 128 << 20)? == r.sha256)?;
+        local::stage(layout, &archive, &v)?;
+    }
+    require(archive::data(layout, &v)? == r.data)?;
+    recovery::remember(layout, &v)?;
+    Ok(v)
+}
+
+fn activate(layout: &Layout) -> io::Result<Value> {
+    let task: Pending = read_record(&layout.root.join(PENDING))?;
+    let _sessions = match layout.exclusive() {
+        Ok(f) => f,
+        Err(e) if e.kind() == ErrorKind::WouldBlock || e.raw_os_error() == Some(32) => {
+            return Ok(json!({"state":"pending","version":task.to.version}));
+        }
+        Err(e) => return Err(e),
+    };
+    let current = selected(layout)?;
+    if current.current == task.to {
+        clear(layout)?;
+        return Ok(json!({"state":"current","version":task.to.version}));
+    }
+    require(current.current == task.from)?;
+    // Recheck trust and consent after every other process has left. No remote fetch.
+    let repo = trust::open(layout, Source::Cached)?;
+    let channel = Channel::verified(&repo)?;
+    policy(layout, &channel, &task)?;
+    checked(layout, &task.to)?;
+    require(archive::data(layout, &task.to)? == channel.find(&task.to.version)?.data)?;
+    policy(layout, &channel, &task)?;
+    layout.select(&Selection {
+        protocol: 1,
+        current: task.to.clone(),
+        previous: Some(current.current),
+        launcher: current.launcher,
+    })?;
+    clear(layout)?;
+    let _ = recovery::prune(layout, &layout.selection()?);
+    Ok(json!({"state":"installed","version":task.to.version}))
+}
+
+fn eligible(layout: &Layout, channel: &Channel, current: &Version) -> io::Result<Value> {
+    let summary = |r: &Release| -> io::Result<Value> {
+        let state = match compatible(layout, current, r) {
+            Ok(()) => "compatible",
+            Err(e) if e.to_string() == "migration" => "migration",
+            Err(e) if e.to_string() == "launcher" => "launcher",
+            Err(e) => return Err(e),
+        };
+        Ok(json!({"version":r.version,"bytes":r.bytes,"notes":r.notes,"compatibility":state}))
+    };
+    let stable = summary(channel.find(&channel.stable)?)?;
+    let patch = channel
+        .recommended(&current.version)?
+        .map(|v| summary(channel.find(v)?))
+        .transpose()?;
+    Ok(json!({"state":"checked","stable":stable,"line":patch}))
+}
+
+fn install(
+    layout: &Layout,
+    source: Source,
+    requested: Option<&str>,
+    automatic: bool,
+    expected: Option<&str>,
+) -> io::Result<Value> {
+    let current = if layout.root.join("selection.json").try_exists()? {
+        let old = layout.selection()?;
+        if !layout.command.try_exists()? && expected.is_none() {
+            let folder = old.current.dir(layout)?;
+            checked(layout, &old.current)?;
+            let _sessions = layout.exclusive()?;
+            local::restore_missing_launcher(layout, &old, &folder.join(LAUNCHER))?;
+        }
+        Some(selected(layout)?)
+    } else {
+        None
+    };
+    if let Some(version) = expected {
+        require(
+            current
+                .as_ref()
+                .is_some_and(|old| old.current.version == version),
+        )?;
+    }
+    let repo = trust::open(layout, source)?;
+    let channel = Channel::verified(&repo)?;
+    let release = channel.find(requested.unwrap_or(&channel.stable))?;
+    let Some(old) = current else {
+        let version = verified_stage(layout, &repo, release)?;
+        local::first_install(layout, &version)?;
+        return Ok(json!({"state":"installed","version":version.version}));
+    };
+    if old.current == release.identity() {
+        checked(layout, &old.current)?;
+        return Ok(json!({"state":"current","version":release.version}));
+    }
+    let task = Pending {
+        from: old.current,
+        to: release.identity(),
+        automatic,
+    };
+    policy(layout, &channel, &task)?;
+    if automatic && layout.root.join(PENDING).try_exists()? {
+        let prior: Pending = read_record(&layout.root.join(PENDING))?;
+        if !prior.automatic {
+            return Err(Error::other("busy"));
+        }
+    }
+    verified_stage(layout, &repo, release)?;
+    policy(layout, &channel, &task)?;
+    require(selected(layout)?.current == task.from)?;
+    atomic(&layout.root.join(PENDING), &serde_json::to_vec(&task)?)?;
+    activate(layout)
+}
+
+fn recover(layout: &Layout) -> io::Result<Value> {
+    let _sessions = layout.exclusive()?;
+    let old = selected(layout)?;
+    let previous = old.previous.ok_or_else(|| Error::other("withdrawn"))?;
+    let repo = trust::open(layout, Source::Cached)?;
+    let c = Channel::verified(&repo)?;
+    let r = c.find(&previous.version)?;
+    require(r.identity() == previous && archive::data(layout, &previous)? == r.data)?;
+    compatible(layout, &old.current, r)?;
+    checked(layout, &previous)?;
+    clear(layout)?;
+    layout.select(&Selection {
+        protocol: 1,
+        current: previous.clone(),
+        previous: None,
+        launcher: old.launcher,
+    })?;
+    Ok(json!({"state":"recovered","version":previous.version}))
+}
+
+pub fn run(args: &[String]) -> io::Result<Value> {
+    let action = args
+        .first()
+        .ok_or_else(|| Error::other("missing operation"))?
+        .as_str();
+    let layout = Layout::discover(matches!(action, "install" | "offline"))?;
+    let writer = layout.lock("writer")?;
+    writer.try_lock().map_err(|_| Error::other("busy"))?;
+    match (action, &args[1..]) {
+        ("check", [running]) => {
+            let current = selected(&layout)?.current;
+            require(&current.version == running)?;
+            let repo = trust::open(&layout, Source::Online)?;
+            eligible(&layout, &Channel::verified(&repo)?, &current)
+        }
+        ("stage", [running, to, mode]) if matches!(mode.as_str(), "manual" | "automatic") => {
+            install(
+                &layout,
+                Source::Online,
+                Some(to),
+                mode == "automatic",
+                Some(running),
+            )
+        }
+        ("install", rest) if rest.len() <= 1 => install(
+            &layout,
+            Source::Online,
+            rest.first().map(String::as_str),
+            false,
+            None,
+        ),
+        ("offline", rest) if rest.len() <= 1 => {
+            let exe = std::env::current_exe()?;
+            let kit = exe.parent().ok_or_else(|| Error::other("missing kit"))?;
+            install(
+                &layout,
+                Source::Offline(kit.into()),
+                rest.first().map(String::as_str),
+                false,
+                None,
+            )
+        }
+        ("activate", []) => activate(&layout),
+        ("recover", []) => recover(&layout),
+        ("remove", [flag]) if flag == "--confirm" => recovery::remove(&layout),
+        ("repair", []) => recovery::repair(&layout, Source::Online),
+        ("repair-offline", []) => {
+            let exe = std::env::current_exe()?;
+            let kit = exe.parent().ok_or_else(|| Error::other("missing kit"))?;
+            recovery::repair(&layout, Source::Offline(kit.into()))
+        }
+        ("cancel", []) => {
+            clear(&layout)?;
+            Ok(json!({"state":"cancelled"}))
+        }
+        _ => Err(Error::other("unsupported")),
+    }
+}
+
+pub fn reason(e: &Error) -> &'static str {
+    match e.kind() {
+        ErrorKind::StorageFull => "space",
+        ErrorKind::PermissionDenied => "permissions",
+        ErrorKind::WouldBlock => "busy",
+        _ => match e.to_string().as_str() {
+            "older" => "older",
+            "launcher" => "launcher",
+            "migration" => "migration",
+            "withdrawn" => "withdrawn",
+            "busy" => "busy",
+            "cancelled" => "cancelled",
+            _ => trust::category(e).unwrap_or("changed"),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn automatic_requires_current_permission_and_a_matching_skip_blocks_activation() {
+        for prefs in [
+            json!({}),
+            json!({"mode":"manual"}),
+            json!({"mode":"notify"}),
+            json!({"mode":"automatic","skipped":"0.3.2"}),
+            json!({"mode":"automatic","skipped":null}),
+        ] {
+            assert!(consent(&prefs, "0.3.2").is_err());
+        }
+        assert!(consent(&json!({"mode":"automatic","skipped":"0.3.1"}), "0.3.2").is_ok());
+    }
+}

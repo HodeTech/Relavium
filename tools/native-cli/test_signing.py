@@ -1,0 +1,196 @@
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from build import PINS, SQLITE
+from bundle import encode, seal, sha
+from signing import (Authenticode, DeveloperID, _probe, request, required_checks, seal_signed,
+                     verify_linux)
+
+MAC = "aarch64-apple-darwin"
+WIN = "x86_64-pc-windows-msvc"
+LINUX = "x86_64-unknown-linux-gnu"
+MAC_ID = DeveloperID("TEST123456", "RUNT123456")
+WINDOWS_ID = Authenticode("c"*64, "d"*64, "10.0.22621.0", sha(b"sdk"))
+INPUTS = dict(source="a"*40, npm_sha256="b"*64, run=5, attempt=2)
+
+
+class PublisherChecks(unittest.TestCase):
+    """OS probes are simulated. Linux uses real, disposable Ed25519 signatures."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+        self.tree = self.work / "private ' Ü"
+        self.out = self.work / "sealed"
+
+    def payload(self, target):
+        mocked = patch("signing.host", return_value=target)
+        mocked.start()
+        self.addCleanup(mocked.stop)
+        cpu = {MAC: "darwin-arm64", WIN: "win32-x64-msvc", LINUX: "linux-x64-gnu"}[target]
+        ext = ".exe" if target == WIN else ""
+        for name in ["launcher" + ext, "maintain" + ext, "runtime/Relavium" + ext,
+                     "runtime/LICENSE", "sbom.json", "node_modules/relavium/dist/index.js",
+                     "node_modules/relavium/drizzle/meta/_journal.json",
+                     "node_modules/relavium/drizzle/0001.sql",
+                     "node_modules/relavium/package.json", "node_modules/relavium/LICENSE",
+                     "node_modules/" + SQLITE, f"node_modules/@napi-rs/keyring-{cpu}/keyring.{cpu}.node",
+                     f"node_modules/relavium/dist/native-fs/{target}.node"]:
+            path = self.tree / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+        props = [{"name": "relavium:" + k, "value": v} for k, v in
+                 [("target", target), ("cargo-lock-sha256", "0" * 64), ("notices-sha256", sha(b"notice"))]]
+        rust = encode({"metadata": {"properties": props}})
+        (self.tree / "rust-sbom.json").write_bytes(rust)
+        (self.tree / "rust-notices.txt").write_bytes(b"notice")
+        info = {"version": "0.2.0", "target": target, "scope": "release-complete",
+                "hostProfile": "local-fixtures", "hostLockSha256": "0" * 64,
+                "runtimeSha256": PINS["targets"][target]["sha256"], "missingNotices": [],
+                "source": INPUTS["source"], "npmSha256": INPUTS["npm_sha256"],
+                "rustSbomSha256": sha(rust), "sbomSha256": sha(b"sbom.json")}
+        (self.tree / "build.json").write_bytes(encode(info))
+        return request(self.tree, **INPUTS)
+
+    def signed(self, original, identity=MAC_ID):
+        output = request(self.tree, **INPUTS)
+        return seal_signed(self.tree, self.out, original, approved_request=sha(encode(original)),
+                           approved_result=sha(encode(output)), identity=identity)
+
+    @staticmethod
+    def mac_probe(args):
+        if "--display" in args:
+            raw = (plistlib.dumps({"com.apple.security.cs.allow-jit": True})
+                   if args[-1].name == "Relavium" else b"")
+            return raw, b"CodeDirectory v=20500 size=341 flags=0x10000(runtime)\nTimestamp=Today\n"
+        return b"", b""
+
+    def test_external_mac_signing_verifies_nested_modules_before_sealing(self):
+        original = self.payload(MAC)
+        (self.tree / "maintain").write_bytes(b"externally signed")
+        with patch("signing._probe", side_effect=self.mac_probe) as probe:
+            receipt, checks = self.signed(original)
+        calls = [call.args[0] for call in probe.call_args_list]
+        signatures = [args for args in calls if "--verify" in args]
+        self.assertEqual(len(signatures), 6)
+        for args in signatures:
+            self.assertEqual(args[:4], ["/usr/bin/codesign", "--verify", "--strict", "--all-architectures"])
+            expected = MAC_ID.runtime_team if args[-1].name == "Relavium" else MAC_ID.team
+            self.assertIn('subject.OU] = "' + expected + '" and notarized', args[-2])
+        self.assertEqual(sum("--assess" in args for args in calls), 3)
+        self.assertEqual(set(checks), required_checks(MAC) | {"archive", "helper"})
+        self.assertEqual(checks["archive"], sha((self.out / receipt["archive"]).read_bytes()))
+        self.assertEqual(checks["helper"], sha(b"externally signed"))
+
+    def test_missing_authority_jit_or_hardened_runtime_refuses(self):
+        original = self.payload(MAC)
+        with self.assertRaisesRegex(ValueError, "missing platform"):
+            self.signed(original, identity=None)
+        with patch("signing._probe", return_value=(b"", b"")):
+            with self.assertRaisesRegex(ValueError, "hardened"):
+                self.signed(original)
+        with patch("signing._probe", return_value=(b"", self.mac_probe(["--display", Path("x")])[1])):
+            with self.assertRaisesRegex(ValueError, "JIT"):
+                self.signed(original)
+        self.assertFalse(self.out.exists())
+
+    def test_request_cannot_substitute_an_attempt_or_mutate_npm_bytes(self):
+        original = self.payload(MAC)
+        with self.assertRaisesRegex(ValueError, "unbound signing"):
+            request(self.tree, **{**INPUTS, "source": "e"*40})
+        with self.assertRaisesRegex(ValueError, "wrong signing request"):
+            seal_signed(self.tree, self.out, {**original, "attempt": 3},
+                        approved_request=sha(encode(original)), approved_result=sha(encode(original)),
+                        identity=MAC_ID)
+        (self.tree / original["binaries"]["adapter"]["path"]).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "inputs changed"):
+            self.signed(original)
+
+    def test_changed_bytes_after_platform_checks_cannot_get_proofs(self):
+        original = self.payload(MAC)
+
+        def changed(args):
+            (self.tree / "maintain").write_bytes(b"other helper")
+            return self.mac_probe(args)
+
+        with patch("signing._probe", side_effect=changed):
+            with self.assertRaisesRegex(ValueError, "changed after platform"):
+                self.signed(original)
+
+    def test_windows_all_signatures_timestamp_and_pinned_publisher(self):
+        original = self.payload(WIN)
+        sdk = self.work / "Windows Kits/10/bin" / WINDOWS_ID.sdk_version / "x64/signtool.exe"
+        sdk.parent.mkdir(parents=True)
+        sdk.write_bytes(b"sdk")
+
+        def inspect(args, env):
+            if args[0] == sdk:
+                self.assertEqual(args[1:5], ["verify", "/pa", "/all", "/tw"])
+                return b"", b""
+            self.assertIn("-NoProfile", args)
+            self.assertIn("TimeStamperCertificate", args[-1])
+            self.assertIn("SignatureType", args[-1])
+            self.assertNotIn("private", args[-1])
+            runtime = env["RELAVIUM_BINARY"].endswith("Relavium.exe")
+            return (("d" if runtime else "c")*64).encode(), b""
+
+        env = {"SystemRoot": str(self.work), "ProgramFiles(x86)": str(self.work)}
+        with patch.dict(os.environ, env):
+            with patch("signing._probe", return_value=(b"wrong", b"")):
+                with self.assertRaisesRegex(ValueError, "unexpected Authenticode"):
+                    self.signed(original, WINDOWS_ID)
+            with patch("signing._probe", side_effect=inspect) as probe:
+                _, checks = self.signed(original, WINDOWS_ID)
+                self.assertEqual(probe.call_count, 12)
+            self.assertEqual(set(checks), required_checks(WIN) | {"archive", "helper"})
+            sdk.write_bytes(b"other sdk")
+            with self.assertRaisesRegex(ValueError, "unverified Windows SDK"):
+                self.signed(original, WINDOWS_ID)
+
+    def test_verifier_failures_warnings_and_environment(self):
+        with patch.dict(os.environ, {"AWS_SESSION_TOKEN": "private"}):
+            with patch("signing.subprocess.run") as run:
+                run.return_value = subprocess.CompletedProcess([], 2, b"", b"private")
+                with self.assertRaisesRegex(ValueError, "^platform signature verification failed$"):
+                    _probe(["/usr/bin/codesign"])
+                self.assertNotIn("AWS_SESSION_TOKEN", run.call_args.kwargs["env"])
+                run.side_effect = subprocess.TimeoutExpired("path", 90)
+                with self.assertRaisesRegex(ValueError, "^platform verifier unavailable$"):
+                    _probe(["/usr/bin/codesign"])
+
+    def test_detached_linux_archive_and_helper_are_separately_authenticated(self):
+        original = self.payload(LINUX)
+        receipt = seal(self.tree, self.out)
+        archive = self.out / receipt["archive"]
+        key = Ed25519PrivateKey.generate()
+        params = dict(approved_request=sha(encode(original)), approved_receipt=sha(encode(receipt)),
+                      public_key=key.public_key().public_bytes_raw(),
+                      archive_signature=key.sign(archive.read_bytes()),
+                      helper_signature=key.sign((self.tree / "maintain").read_bytes()))
+        checks = verify_linux(self.tree, archive, original, **params)
+        self.assertEqual(set(checks), {"archive", "helper", "detachedSignature"})
+        self.assertEqual(checks["archive"], receipt["sha256"])
+        for change in (dict(public_key=Ed25519PrivateKey.generate().public_key().public_bytes_raw()),
+                       dict(archive_signature=params["helper_signature"]),
+                       dict(helper_signature=params["archive_signature"])):
+            with self.assertRaises(InvalidSignature):
+                verify_linux(self.tree, archive, original, **{**params, **change})
+        archive.write_bytes(b"different")
+        with self.assertRaisesRegex(ValueError, "changed Linux"):
+            verify_linux(self.tree, archive, original, **params)
+        (self.tree / "maintain").write_bytes(b"different")
+        with self.assertRaisesRegex(ValueError, "wrong signed outputs"):
+            verify_linux(self.tree, archive, original, **params)
+
+
+if __name__ == "__main__":
+    unittest.main()

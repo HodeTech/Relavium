@@ -1,0 +1,253 @@
+"""Build an immutable, independently recoverable rehearsal inventory (ADR-0276).
+
+The caller supplies a private vault outside the signing workspace. Only approved
+public object names can enter the upload set. Never execute package contents.
+"""
+import json
+import os
+import re
+import stat
+import tempfile
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from build import PINS, digest, require
+from bundle import MAX_ARCHIVE, encode
+from r2 import METADATA_LIMIT, TIMESTAMP, limit, split_key
+from repository import verified_files, verify_repository
+from signing import required_checks
+
+
+@dataclass(frozen=True)
+class Attempt:
+    source: str
+    tag: str
+    run: int
+    attempt: int
+    targets: tuple[str, ...]
+    npm_sha256: str
+    previous: str | None = None  # Last promoted inventory, from the private ledger
+    action: str = "release"
+
+    def checked(self):
+        require(re.fullmatch("[0-9a-f]{40}", self.source)
+                and re.fullmatch(r"v0(?:\.(?:0|[1-9][0-9]{0,8})){2}", self.tag)
+                and all(type(i) is int and i > 0 for i in (self.run, self.attempt))
+                and self.action in {"release", "renew", "withdraw", "rotate"}, "invalid attempt")
+        require((self.targets or self.action != "release")
+                and tuple(sorted(set(self.targets))) == self.targets
+                and all(PINS["targets"].get(t) for t in self.targets),
+                "expected a sorted, complete target set")
+        sha(self.npm_sha256)
+        if self.previous is not None:
+            sha(self.previous)
+        return {**asdict(self), "targets": list(self.targets)}
+
+
+@dataclass(frozen=True)
+class Qualification:
+    receipt: Path
+    helper: Path
+    checks: dict[str, str]  # Test evidence references, including the exact tested bytes
+
+
+def sha(value):
+    require(isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value),
+            "missing or malformed SHA-256")
+    return value
+
+
+def read(path, maximum=METADATA_LIMIT):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and not path.is_symlink() and info.st_nlink == 1
+            and 0 < info.st_size <= maximum, "expected a bounded regular file")
+    with path.open("rb") as stream:
+        data = stream.read(info.st_size + 1)
+    require(len(data) == info.st_size, "file changed during inspection")
+    return data
+
+
+def write(path, data):
+    with path.open("xb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def pin(data):
+    return {"sha256": digest(data), "bytes": len(data)}
+
+
+def pinned(directory, key, expected):
+    if key != "npm.tgz":
+        split_key(key)
+    data = read(directory / key, limit(key))
+    require(pin(data) == expected, "release object changed")
+    return data
+
+
+def reviewed(vault, identity):
+    raw = read(vault / sha(identity) / "inventory.json")
+    require(digest(raw) == identity, "changed inventory")
+    record = json.loads(raw)
+    require(record["purpose"] == "isolated-native-rehearsal", "unsupported release authority")
+    return record
+
+
+def _qualification(target, proof, release, plan, stage, root_sha256):
+    raw = read(proof.receipt)
+    receipt = json.loads(raw)
+    build = receipt["build"]
+    expected = {"scope": "release-complete", "source": plan.source, "target": target,
+                "version": plan.tag[1:], "npmSha256": plan.npm_sha256,
+                "node": PINS["version"], "abi": PINS["abi"], "pnpm": "9.12.3",
+                "runtimeSha256": PINS["targets"][target]["sha256"], "missingNotices": []}
+    require(all(build[k] == v for k, v in expected.items())
+            and build["hostProfile"] in {"distribution", "local-fixtures"},
+            "wrong candidate or toolchain")
+    fields = {"rootSha256", "testRootSha256"}
+    anchor = "rootSha256" if build["hostProfile"] == "distribution" else "testRootSha256"
+    require(fields.intersection(build) == {anchor} and build[anchor] == root_sha256,
+            "bootstrap trust root mismatch")
+    for field in ("lockSha256", "sbomSha256", "hostLockSha256", "rustSbomSha256"):
+        sha(build[field])
+    require(all(receipt[k] == release[k] for k in
+                ("archive", "sha256", "bytes", "manifest", "expanded", "data")),
+            "receipt does not match the signed release")
+    helper = read(proof.helper, MAX_ARCHIVE)
+    windows = target.endswith("windows-msvc")
+    name = "relavium-installer-1-" + target + (".exe" if windows else "")
+    checks = {"archive", "helper", "provenance", "cleanInstall", "upgrade", "nativeModules"}
+    checks |= required_checks(target)
+    require(proof.checks.keys() == checks and all(sha(v) for v in proof.checks.values())
+            and proof.checks["archive"] == release["sha256"]
+            and proof.checks["helper"] == digest(helper), "incomplete platform qualification")
+    key = f"targets/{digest(helper)}.{name}"
+    split_key(key)
+    write(stage / key, helper)
+    return {"receipt": digest(raw), "build": {k: build[k] for k in
+            (*expected, "hostProfile", anchor, "lockSha256", "sbomSha256", "hostLockSha256",
+             "rustSbomSha256")}, "helper": key, "checks": proof.checks}
+
+
+def _transition(plan, previous, channels, versions):
+    old = previous["channels"] if previous else {}
+    require(set(channels) == set(plan.targets), "signed target set differs from approval")
+    if previous:
+        counters = previous["versions"]
+        require(versions["timestamp"] > counters["timestamp"]
+                and all(versions[k] >= counters[k] for k in versions), "metadata rollback")
+    else:
+        require(plan.action == "release", "no previous release")
+    if plan.action in {"renew", "rotate"}:
+        require(channels == old and
+                (versions["root"] > counters["root"]) == (plan.action == "rotate"),
+                "renewal would change authorization")
+        return
+    if plan.action == "withdraw":
+        require(channels.keys() <= old.keys() and channels != old, "invalid withdrawal")
+    for target in plan.targets:
+        prior = old.get(target, {}).get("releases", [])
+        current = channels[target]["releases"]
+        if plan.action == "withdraw":
+            require(all(row in prior for row in current), "withdrawal would add a release")
+        else:
+            existing = [row for row in current if row["version"] != plan.tag[1:]]
+            require(existing == prior and len(current) == len(prior) + 1,
+                    "unexpected release outside the attempt")
+    if plan.action == "release":
+        require(old.keys() <= channels.keys(), "silent target removal")
+        if previous:
+            require(not _archives(channels).intersection(previous["withdrawn"]),
+                    "withdrawn release")
+
+
+def _archives(channels):
+    return {row["archive"] for c in channels.values() for row in c["releases"]}
+
+
+def prepare(vault: Path, repo: Path, trusted_root: bytes, attempt: Attempt, *,
+            npm: Path | None = None, proofs: dict[str, Qualification] | None = None) -> str:
+    """Freeze the review inputs. No network, storage credentials or signing keys."""
+    plan = attempt.checked()
+    previous = reviewed(vault, attempt.previous) if attempt.previous else None
+    require(not previous or previous["root"] == digest(trusted_root), "wrong bootstrap root")
+    keys, versions = verified_files(repo, trusted_root)
+    with tempfile.TemporaryDirectory(dir=vault) as scratch:
+        stage = Path(scratch)
+        for folder in ("metadata", "targets"):
+            (stage / folder).mkdir(mode=0o700)
+        for key in keys:
+            split_key(key)
+            write(stage / key, read(repo / key, limit(key)))
+        require(verified_files(stage, trusted_root) == (keys, versions), "changed repository")
+        channels = verify_repository(stage, trusted_root)
+        _transition(attempt, previous, channels, versions)
+        withdrawn = set(previous["withdrawn"]) if previous else set()
+        if attempt.action == "withdraw":
+            withdrawn |= _archives(previous["channels"]) - _archives(channels)
+        evidence = {}
+        if attempt.action == "release":
+            require(proofs and proofs.keys() == channels.keys() and npm,
+                    "missing required target or npm candidate")
+            package = read(npm, MAX_ARCHIVE)
+            require(digest(package) == attempt.npm_sha256, "npm archive mismatch")
+            write(stage / "npm.tgz", package)
+            for target, channel in channels.items():
+                release = next(r for r in channel["releases"] if r["version"] == attempt.tag[1:])
+                evidence[target] = _qualification(target, proofs[target], release, attempt, stage,
+                                                  digest(trusted_root))
+            require(len({item["build"]["hostProfile"] for item in evidence.values()}) == 1,
+                    "mixed host profiles")
+        else:
+            require(previous and npm is None and proofs is None and all(
+                previous["plan"][k] == plan[k] for k in ("npm_sha256", "source", "tag")),
+                "maintenance cannot change a release")
+        objects = {f"{group}/{p.name}": pin(read(p, limit(group + "/")))
+                   for group in ("metadata", "targets") for p in (stage / group).iterdir()}
+        record = encode({"purpose": "isolated-native-rehearsal", "plan": plan,
+                         "versions": versions, "channels": channels, "proofs": evidence,
+                         "withdrawn": sorted(withdrawn),
+                         "npm": pin(package) if attempt.action == "release" else None,
+                         "objects": objects, "root": digest(trusted_root)})
+        require(len(record) <= METADATA_LIMIT, "inventory too large")
+        write(stage / "inventory.json", record)
+        identity = digest(record)
+        if (vault / identity).exists():
+            reviewed(vault, identity)
+        else:
+            stage.rename(vault / identity)
+        return identity
+
+
+def restore(vault: Path, output: Path, trusted_root: bytes, approved_inventory_sha256: str):
+    """Reconstruct into an absent directory using a separately held digest and root.
+
+    Include withdrawn downloads and old numbered metadata, but serve only the
+    newest approved timestamp. No private receipt, npm archive or key is exported.
+    """
+    identity = sha(approved_inventory_sha256)
+    with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
+        stage = Path(scratch)
+        for group in ("metadata", "targets"):
+            (stage / group).mkdir(mode=0o700)
+        head = reviewed(vault, identity)
+        while identity is not None:
+            record = reviewed(vault, identity)
+            require(record["root"] == digest(trusted_root), "incorrect restore root")
+            for key, expected in record["objects"].items():
+                data = pinned(vault / identity, key, expected)
+                if key == TIMESTAMP:
+                    continue
+                dest = stage / key
+                if dest.exists():
+                    pinned(stage, key, expected)
+                else:
+                    write(dest, data)
+            identity = record["plan"]["previous"]
+        write(stage / TIMESTAMP, pinned(vault / approved_inventory_sha256, TIMESTAMP,
+                                        head["objects"][TIMESTAMP]))
+        require(verify_repository(stage, trusted_root) == head["channels"],
+                "restored repository disagrees with approval")
+        require(not os.path.lexists(output), "restore requires a fresh directory")
+        stage.rename(output)
