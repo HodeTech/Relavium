@@ -56,6 +56,8 @@ By default the CLI checks only when asked. In `/settings updates`, choose **Noti
 
 Before updating, finish active runs, close the CLI and back up `~/.relavium` privately. To get the latest release, repeat the installation command for your terminal. Confirm `relavium --version` and [run a saved example](first-run.md) to check history.
 
+**Using the private preview?** Remove it first, as described below. Keep the original npm package, its installation folder and the command backup intact, even if the old installation looks inactive.
+
 - For a global npm installation, use `npm uninstall -g relavium`.
 - For Bash, close running sessions first. Check `readlink "$HOME/.local/bin/relavium"`. The installer keeps previous builds for open sessions. You can remove inactive `install-*` folders marked with `.relavium-install` under `~/.local/share/relavium-cli`. To uninstall fully, remove the installer’s link and its remaining marked builds.
 - For the Windows installer, close all sessions. Confirm that `%APPDATA%\npm\relavium.cmd` points inside `%APPDATA%\npm\relavium-cli`. To uninstall, remove only that launcher and the `install-*` folders marked with `.relavium-install` in that directory.
@@ -64,6 +66,6 @@ Before updating, finish active runs, close the CLI and back up `~/.relavium` pri
 
 The public commands above still use npm. In the preview, close all Relavium sessions and back up your history. A verified installer can replace a recognized personal Relavium command after testing the new version. It keeps the npm package and a backup of the old command. If another command conflicts, check its location before continuing. Do not run the installer as administrator.
 
-Open a new terminal, run `relavium --version` and type `relavium` to open Home. Use `/update` to check the signed release channel. The preview starts in **Manual** and has separate settings. A downloaded update waits until your sessions close. You can cancel the pending switch in `/update`. To remove the preview, close all sessions and run the separately verified installer with `remove --confirm`. It restores the previous command if its package still matches.
+Open a new terminal, run `relavium --version` and type `relavium` to open Home. Use `/update` to check the signed release channel. The preview starts in **Manual** and has separate settings. A downloaded update waits until your sessions close. You can cancel the pending switch in `/update`. To remove the preview, close all sessions and run the separately verified installer with `remove --confirm`. It restores the previous command. If the package or backup is missing or changed, removal stops. Restore the matching files from your backup before retrying.
 
 Manage your [keys, project files and history](../reference/privacy.md) separately.

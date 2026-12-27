@@ -49,24 +49,32 @@ def approved(vault, root, identity, approval):
     return releases
 
 
-def handoff(script):
-    # Download the complete PowerShell file without redirects. Run exactly the
-    # in-memory bytes checked against the independently published CMD pin.
+def windows_commands(script):
+    """The clipboard and CMD file run the same pinned PowerShell bytes."""
+    if not script or not script.isascii():
+        raise ValueError("Missing or invalid PowerShell installer")
     ps = (
-        "$ErrorActionPreference='Stop';"
-        "$r=[Net.WebRequest]::Create('https://site.rehearsal.invalid/install-v1.ps1');"
-        "$r.AllowAutoRedirect=$false;$r.Timeout=30000;$r.ReadWriteTimeout=30000;"
-        "$p=$r.GetResponse();try{"
-        f"if([int]$p.StatusCode -ne 200 -or $p.ContentLength -ne {len(script)}){{throw 'Unexpected response'}};"
-        "$b=[IO.BinaryReader]::new($p.GetResponseStream()).ReadBytes([int]$p.ContentLength)"
-        "}finally{$p.Dispose()};"
-        "$h=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($b)).Replace('-','');"
-        f"if($h -ne '{sha(script)}'){{throw 'Installer verification failed'}};"
-        "& ([ScriptBlock]::Create([Text.Encoding]::ASCII.GetString($b)))"
+        "& { $ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Net.Http; "
+        "$h=[Net.Http.HttpClientHandler]::new(); $h.AllowAutoRedirect=$false; "
+        "$c=[Net.Http.HttpClient]::new($h); try { $c.Timeout='00:00:30'; "
+        f"$c.MaxResponseContentBufferSize={len(script)}; "
+        "$r=$c.GetAsync('https://site.rehearsal.invalid/install-v1.ps1').GetAwaiter().GetResult(); "
+        "if ([int]$r.StatusCode -ne 200) { throw 'Unexpected response' }; "
+        "$b=$r.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult() "
+        "} finally { $c.Dispose() }; "
+        "$hash=(Get-FileHash -InputStream ([IO.MemoryStream]::new($b)) -Algorithm SHA256).Hash; "
+        f"if ($hash -ne '{sha(script)}') {{ throw 'Installer verification failed' }}; "
+        "& ([ScriptBlock]::Create([Text.Encoding]::ASCII.GetString($b))) }"
     )
+    cmd = ('"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" '
+           f'-NoLogo -NoProfile -NonInteractive -Command "{ps}"')
+    return ps, cmd
+
+
+def handoff(script):
+    _, cmd = windows_commands(script)
     return ('@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
-            '"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" '
-            f'-NoLogo -NoProfile -NonInteractive -Command "{ps}"\r\n'
+            f'{cmd}\r\n'
             'if errorlevel 1 exit /b 1\r\nexit /b 0\r\n').encode("ascii")
 
 

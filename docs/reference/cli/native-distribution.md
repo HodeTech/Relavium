@@ -49,7 +49,11 @@ fresh terminal. A system command or shell alias may still take precedence.
 retains the verified command for removal. The package stays in place.
 Do not uninstall it or edit the command until the native installation has
 been removed. A conflicting backup stops removal. Check the old package
-and launcher before retrying. Keep account preferences, projects and
+and launcher before retrying. Repair can recreate a missing, recorded alias
+under the installation claim. It never replaces a conflicting file. The empty
+SQLite coordinator uses a memory journal. Only SQLite can recover an older
+empty rollback journal after its identity and header checks pass.
+Keep account preferences, projects and
 credentials separate from the command handoff.
 
 Validate operator ownership and directory ancestry. The local adversary
@@ -109,9 +113,10 @@ bounded reason. Never parse provider messages or operating system error text.
 | --- | --- |
 | `install [X.Y.Z]` or `offline [X.Y.Z]` | Select a fresh eligible version. The latter reads the kit beside the helper. |
 | `check RUNNING` | Authenticate the stable and current-line recommendations. Return version, size, notes and compatibility. |
+| `check RUNNING background` | Recheck the operator’s Notify or Automatic preference before every request. A closed stdin cancels the check. |
 | `stage RUNNING VERSION manual` or `automatic` | Verify and smoke-test the download, then report `pending`, `installed` or `current`. Automatic requires a current grant, a same-line patch and no skip. |
 | `activate` or `cancel` | Revalidate a queued change locally with exclusive access or remove its intent. |
-| `cancel RUNNING VERSION manual` or `automatic` | Clear only the reviewed intent if the running version, target and mode still match. |
+| `cancel RUNNING VERSION MODE REQUEST` | Require the reviewed running version, target, mode and request ID. Use `none` only for a request without an ID. |
 | `verify` | Verify all selected bytes and run the private probe. |
 | `repair` or `repair-offline` | Restore only the same eligible manifest. Keep the old tree in quarantine. |
 | `recover` | Select the last verified compatible copy if still eligible. Preserve the trust checkpoint. |
@@ -121,10 +126,17 @@ For an interactive transfer the CLI appends a unique 32-character lowercase
 hex request ID to `stage`. The helper emits bounded JSON percentage updates
 on stderr. Closing stdin requests cancellation. The CLI waits for exit,
 then checks for an intent with the same ID before requesting cancellation.
-It appends the ID to `cancel` to guard against a later replacement. A failed
-activation or a superseded recommendation can mark the pending record
-`held`. A check or a failed update never silently clears a skip for another
-version. Only a matching, verified temporary transfer directory recorded
+It appends the ID to `cancel` to guard against a later replacement. The CLI
+retries writer contention for that request only. If it cannot confirm
+cancellation, `cancel-unconfirmed` in the local failure cache directs the user
+to inspect the pending switch. Automatic transfers check consent and skips
+before each request and before activation.
+
+A failed activation or a superseded recommendation can mark the pending
+record `held`. Startup leaves the current version in place until an authenticated
+check confirms eligibility, the staged files and history again, or the user
+cancels the switch. A failed network check alone does not block a previously
+verified download. Checks and failed updates preserve skips for other versions. Only a matching, verified temporary transfer directory recorded
 in `transfer.json` is eligible for interrupted download cleanup.
 
 `installed/` holds version receipts and `bootstrap` holds the original

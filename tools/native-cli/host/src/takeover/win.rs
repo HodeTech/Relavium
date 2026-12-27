@@ -108,6 +108,15 @@ impl Command {
         false
     }
 
+    pub(super) fn alias_path(&self) -> io::Result<PathBuf> {
+        // Repair may restore the missing executable only. A new shim means
+        // that another installation may have reclaimed this command.
+        for (path, _) in self.files()? {
+            require(!exists(&path)?)?;
+        }
+        alias()
+    }
+
     pub(super) fn validate(&self, _: &Layout) -> io::Result<Package> {
         let bin = directory()?.ok_or_else(|| Error::other("conflict"))?;
         if let [cmd] = &self.shims[..] {

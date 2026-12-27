@@ -95,7 +95,8 @@ function acquire(
   const key = prepared.dev + ':' + prepared.ino;
   const lock = new Database(path, { fileMustExist: true, timeout });
   try {
-    lock.exec('BEGIN EXCLUSIVE');
+    // The coordinator is always empty. Do not leave a disk journal on abrupt exit.
+    lock.exec('PRAGMA journal_mode=MEMORY; BEGIN EXCLUSIVE');
     if (!sameStateFileSnapshot(prepared, assertStateFilePath(folder, path, prepared)))
       throw new Error('The state claim changed.');
   } catch (error) {

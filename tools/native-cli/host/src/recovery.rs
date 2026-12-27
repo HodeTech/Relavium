@@ -165,7 +165,8 @@ pub fn repair(layout: &Layout, source: Source) -> io::Result<Value> {
     let v = delivery::verified_stage(&staging, &repo, r)?;
     let fresh = v.dir(&staging)?;
     let _sessions = layout.exclusive()?;
-    require(layout.selection()?.current == v)?;
+    require(layout.selection()? == old)?;
+    takeover::missing_alias(layout, &old)?;
     if layout.command.symlink_metadata().is_ok() {
         local::check_launcher(&layout.command, &old.launcher)?;
     }
@@ -228,6 +229,7 @@ fn finish_repair(layout: &Layout, old: &Selection) -> io::Result<()> {
         }
         local::restore_missing_launcher(layout, old, &saved)?;
     }
+    takeover::repair_alias(layout, old, &next)?;
     remember(layout, v)?;
     if dest.try_exists()? {
         owned_dir(&dest, false)?;

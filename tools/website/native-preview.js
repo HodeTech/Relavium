@@ -131,12 +131,11 @@ function setupInstallers() {
   const buttons = options.querySelectorAll('button');
   const prompt = element('span', '[data-install-command] > span');
   const code = element('code', '[data-install-command] > code');
-  const powershell =
-    "& { $ErrorActionPreference='Stop'; $s=irm -MaximumRedirection 0 https://site.rehearsal.invalid/install-v1.ps1; iex $s }";
+  const [powershell, cmd] = ['@POWERSHELL@', '@CMD@'];
   const commands = new Map([
     ['bash', ['$', code.textContent?.trim() ?? '', 'install-v1.sh']],
     ['ps', ['PS', powershell, 'install-v1.ps1']],
-    ['cmd', ['>', `powershell -NoProfile -Command "${powershell}"`, 'install-v1.ps1']],
+    ['cmd', ['>', cmd, 'install-v1.ps1']],
   ]);
   /** @param {string} method */
   function chooseShell(method) {

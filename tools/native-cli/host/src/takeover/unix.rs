@@ -70,6 +70,10 @@ impl Command {
         self.prefix == ".local"
     }
 
+    pub(super) fn alias_path(&self) -> io::Result<PathBuf> {
+        Ok(self.bin()?.join("relavium"))
+    }
+
     fn bin(&self) -> io::Result<PathBuf> {
         require(supported(&self.prefix))?;
         let mut dir = home()?;

@@ -208,14 +208,15 @@ impl Store {
         Ok(self.state.channel.as_bytes().to_owned())
     }
 
-    pub fn save_channel(&mut self, bytes: &[u8]) -> io::Result<()> {
+    pub fn save_channel(&mut self, bytes: &[u8]) -> io::Result<u64> {
         // A failed refresh must not pin an untrusted local clock reading.
         // Keep accepted version floors independently during partial downloads.
         self.state.time = now(self.state.time)?;
         self.state.channel = std::str::from_utf8(bytes)
             .map_err(|_| invalid())?
             .to_owned();
-        self.persist()
+        self.persist()?;
+        Ok(self.state.time)
     }
 
     // Always replay accepted roots from the pin. Only Cached may supply the

@@ -196,6 +196,55 @@ pub fn verify_backup(layout: &Layout, selection: &Selection) -> io::Result<()> {
     Ok(())
 }
 
+/// Preflight the recorded command before publishing a repair intent. Only a
+/// missing alias is repairable. Never replace a conflicting command.
+pub(crate) fn missing_alias(layout: &Layout, selection: &Selection) -> io::Result<Option<PathBuf>> {
+    let check = || {
+        let Some(b) = selected_backup(layout, selection)? else {
+            return Ok(None);
+        };
+        let cmd = &b.old.command;
+        require(cmd.validate(layout)? == b.old.package)?;
+        if cmd.primary(layout) {
+            return Ok(None);
+        }
+        let path = cmd.alias_path()?;
+        if !exists(&path)? {
+            return Ok(Some(path));
+        }
+        require(cmd.active(layout, selection)?)?;
+        Ok(None)
+    };
+    check().map_err(|_: Error| Error::other("backup"))
+}
+
+/// The active installation may be damaged. Use the verified repair payload
+/// to acquire the same coordinator as the npm installer.
+pub(crate) fn repair_alias(layout: &Layout, selection: &Selection, fresh: &Path) -> io::Result<()> {
+    let Some(path) = missing_alias(layout, selection)? else {
+        return Ok(());
+    };
+    let mut claim = claim::Claim::acquire(fresh)?;
+    require(missing_alias(layout, selection)?.as_ref() == Some(&path))?;
+    local::check_launcher(&layout.command, &selection.launcher)?;
+    claim.held()?;
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&layout.command, &path)?;
+        sync_dir(path.parent().ok_or_else(|| Error::other("backup"))?)?;
+    }
+    #[cfg(windows)]
+    local::restore_missing_launcher(
+        &Layout {
+            root: layout.root.clone(),
+            command: path,
+        },
+        selection,
+        &layout.command,
+    )?;
+    verify_backup(layout, selection)
+}
+
 /// Only a deliberate install or offline request can initiate a switch.
 /// The authenticated, tested version is immutable while the writer is held.
 pub(crate) fn install(

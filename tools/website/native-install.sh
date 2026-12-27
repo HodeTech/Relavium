@@ -47,9 +47,14 @@
   file="$dir/setup"
   trap 'rm -f "$file"; rmdir "$dir"' EXIT
   if [[ -t 2 ]]; then printf 'Relavium (%s) - Downloading installer...\n' "$target" >&2; fi
-  curl -q -fsS --proto '=https' --connect-timeout 10 --max-time 180 --max-filesize "$size" \
-    "https://downloads.rehearsal.invalid/targets/$hash.relavium-installer-1-$target" -o "$file" ||
+  # Older curl versions only enforce --max-filesize for known lengths.
+  # Constrain writes in the download subshell even for a chunked response.
+  status=$(ulimit -f "$(( (size + 511) / 512 ))" &&
+    curl -q -fsS --proto '=https' --connect-timeout 10 --max-time 180 --max-filesize "$size" \
+      "https://downloads.rehearsal.invalid/targets/$hash.relavium-installer-1-$target" \
+      -o "$file" -w '%{http_code}') ||
     fail 'Download failed. Check your connection or use an offline kit.'
+  [[ "$status" == 200 ]] || fail 'Unexpected download response. Get a fresh installer.'
   [[ $(wc -c <"$file") -eq $size ]] || fail 'Incomplete download. Download the installer again.'
   actual=$("${checksum[@]}" <"$file") || fail 'Cannot verify the installer.'
   [[ "${actual%% *}" == "$hash" ]] || fail 'Verification failed. Get a fresh installer from the official site.'

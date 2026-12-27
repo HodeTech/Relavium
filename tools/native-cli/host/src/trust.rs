@@ -49,11 +49,13 @@ const LIMITS: Limits = Limits {
 
 pub enum Source {
     Online,
+    Background(Option<String>),
     Offline(PathBuf),
     Cached,
 }
 
 pub struct Verified {
+    accepted_at: u64,
     channel: Vec<u8>,
     repository: Repository,
     runtime: Runtime,
@@ -94,6 +96,7 @@ fn failure(error: tough::error::Error) -> io::Error {
 /// Fixed protocol labels only. Never forward transport details, URLs or paths.
 pub fn category(error: &io::Error) -> Option<&'static str> {
     match error.kind() {
+        ErrorKind::Interrupted => Some("cancelled"),
         ErrorKind::InvalidData => Some("trust"),
         ErrorKind::NotConnected => Some("connectivity"),
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Some("space"),
@@ -121,12 +124,13 @@ fn verify(pin: &[u8], delivery: Delivery, scratch: tempfile::TempDir) -> io::Res
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let (repository, channel) = runtime.block_on(async {
+    let (repository, channel, accepted_at) = runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(90), authorize(pin, delivery))
             .await
             .map_err(|_| offline())?
     })?;
     Ok(Verified {
+        accepted_at,
         channel,
         repository,
         runtime,
@@ -134,7 +138,7 @@ fn verify(pin: &[u8], delivery: Delivery, scratch: tempfile::TempDir) -> io::Res
     })
 }
 
-async fn authorize(pin: &[u8], delivery: Delivery) -> io::Result<(Repository, Vec<u8>)> {
+async fn authorize(pin: &[u8], delivery: Delivery) -> io::Result<(Repository, Vec<u8>, u64)> {
     let scratch = delivery.store()?.scratch.clone();
     let repository = RepositoryLoader::new(
         &pin,
@@ -150,7 +154,7 @@ async fn authorize(pin: &[u8], delivery: Delivery) -> io::Result<(Repository, Ve
     // Persist the verified version floors even when this target was withdrawn.
     delivery.store()?.commit_pending()?;
     let name = format!("channel-{TARGET}.json");
-    let (key, length, digest) = target(&repository, &name, CHANNEL_LIMIT)?;
+    let (key, length, digest) = target(&repository, &name, CHANNEL_LIMIT, 0)?;
     let channel = repository
         .read_target(&key)
         .await
@@ -160,15 +164,15 @@ async fn authorize(pin: &[u8], delivery: Delivery) -> io::Result<(Repository, Ve
         .await
         .map_err(failure)?;
     check(channel.len() as u64 == length && hex::encode(Sha256::digest(&channel)) == digest)?;
-    fresh(&repository)?;
-    delivery.store()?.save_channel(&channel)?;
-    Ok((repository, channel))
+    fresh(&repository, 0)?;
+    let accepted_at = delivery.store()?.save_channel(&channel)?;
+    Ok((repository, channel, accepted_at))
 }
 
 // The loader and read_target check at the start of their operations. Also
 // refuse a response that crosses an expiry boundary during transfer.
-fn fresh(repository: &Repository) -> io::Result<()> {
-    let wall = store::now(0)?;
+fn fresh(repository: &Repository, accepted_at: u64) -> io::Result<()> {
+    let wall = store::now(accepted_at)?;
     for expires in [
         repository.root().signed.expires,
         repository.timestamp().signed.expires,
@@ -186,8 +190,9 @@ fn target(
     repository: &Repository,
     name: &str,
     limit: u64,
+    accepted_at: u64,
 ) -> io::Result<(TargetName, u64, String)> {
-    fresh(repository)?;
+    fresh(repository, accepted_at)?;
     check(transport::flat(name))?;
     let key = TargetName::new(name).map_err(failure)?;
     let (raw, target) = repository
@@ -202,7 +207,7 @@ fn target(
 
 impl Verified {
     pub fn require_fresh(&self) -> io::Result<()> {
-        fresh(&self.repository)
+        fresh(&self.repository, self.accepted_at)
     }
 
     pub fn channel(&self) -> &[u8] {
@@ -211,14 +216,15 @@ impl Verified {
 
     /// Reused installations must also retain a live archive authorization.
     pub fn authorize_target(&self, name: &str, sha256: &str, bytes: u64) -> io::Result<()> {
-        let (_, length, digest) = target(&self.repository, name, ARCHIVE_LIMIT)?;
+        let (_, length, digest) = target(&self.repository, name, ARCHIVE_LIMIT, self.accepted_at)?;
         check(length == bytes && digest == sha256)
     }
 
     /// The descriptor and targets role must agree before opening the stream.
     /// Keep partial bytes private until digest, exact length and EOF all pass.
     pub fn download(&self, name: &str, sha256: &str, bytes: u64, dest: &Path) -> io::Result<()> {
-        let (key, length, digest) = target(&self.repository, name, ARCHIVE_LIMIT)?;
+        let (key, length, digest) =
+            target(&self.repository, name, ARCHIVE_LIMIT, self.accepted_at)?;
         check(length == bytes && digest == sha256)?;
         let parent = dest.parent().ok_or_else(invalid)?;
         owned_dir(parent, false)?;
@@ -244,7 +250,7 @@ impl Verified {
             }
             check(remaining == 0)
         })?;
-        fresh(&self.repository)?;
+        self.require_fresh()?;
         tmp.as_file().sync_all()?;
         tmp.persist_noclobber(dest)?;
         sync_dir(parent)

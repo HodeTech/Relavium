@@ -72,7 +72,7 @@ async function main() {
     fs.writeFileSync(path.join(stage, marker), version + '\n', { flag: 'wx' });
     const file = path.join(stage, launcher);
     await authorizeActivation();
-    switchCommand(stage, before, () => {
+    await switchCommand(stage, before, () => {
       check(
         !stopped && previous(bin, store) === before,
         'Installation interrupted or launcher changed. Please try again.',

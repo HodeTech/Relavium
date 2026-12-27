@@ -320,18 +320,13 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam, cmdI
 }
 
 // Exercise the rendered pins without fetching, opening or executing a download.
-function exerciseNative({ document, Event, navigator, innerWidth }, scriptHash) {
+function exerciseNative({ document, Event, navigator, innerWidth }, { scriptHash, ps, cmd }) {
   const find = (selector) => document.querySelector(selector);
   const target = find('#native-target');
   const selection = find('#native-selection');
   const download = find('#native-download');
   const details = find('#native-details');
-  const powershell =
-    "& { $ErrorActionPreference='Stop'; $s=irm -MaximumRedirection 0 https://site.rehearsal.invalid/install-v1.ps1; iex $s }";
-  const commands = {
-    ps: powershell,
-    cmd: `powershell -NoProfile -Command "${powershell}"`,
-  };
+  const commands = { ps, cmd };
   const rows = [...target.options].filter((option) => option.dataset.helper);
   const choose = (control, value) => {
     control.value = value;
@@ -443,8 +438,15 @@ function exerciseNative({ document, Event, navigator, innerWidth }, scriptHash) 
 
 async function checkNative(page, evaluate) {
   const scriptHash = createHash('sha256').update(site.get('/install-v1.sh')).digest('hex');
+  const script = site.get('/install-v1.ps1');
+  const cmd = site.get('/install-v1.cmd').toString().split('\r\n')[2];
+  const ps = cmd.match(/-Command "([^"]+)"$/)?.[1];
+  assert.ok(ps?.includes('https://site.rehearsal.invalid/install-v1.ps1'));
+  assert.ok(ps.includes(createHash('sha256').update(script).digest('hex')));
+  assert.ok(ps.includes('MaxResponseContentBufferSize=' + script.length + ';'));
+  assert.ok(ps.includes('AllowAutoRedirect=$false'));
   const rows = await evaluate(
-    '(' + exerciseNative + ')(window,' + JSON.stringify(scriptHash) + ')',
+    '(' + exerciseNative + ')(window,' + JSON.stringify({ scriptHash, ps, cmd }) + ')',
   );
   for (const [target, helper, size] of rows) {
     const windows = target.endsWith('-windows-msvc');

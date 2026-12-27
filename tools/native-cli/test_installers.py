@@ -10,7 +10,7 @@ import unittest
 import test_promotion as publication
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "website"))
-from native_installers import approved, handoff, preview, scripts, sha, TARGET
+from native_installers import approved, handoff, preview, scripts, sha, TARGET, windows_commands
 
 
 def release(target, content):
@@ -46,6 +46,16 @@ class Preview(unittest.TestCase):
         result = scripts({target: valid})
         self.assertIn(sha(result["install-v1.ps1"]).encode(), result["install-v1.cmd"])
         self.assertNotIn(b"bypass", result["install-v1.cmd"].lower())
+        script = result["install-v1.ps1"]
+        ps, cmd = windows_commands(script)
+        self.assertIn(ps, cmd)
+        self.assertEqual(cmd, result["install-v1.cmd"].decode("ascii").splitlines()[2])
+        self.assertIn(f"MaxResponseContentBufferSize={len(script)};", ps)
+        self.assertIn("AllowAutoRedirect=$false", ps)
+        self.assertIn("StatusCode -ne 200", ps)
+        self.assertIn("Timeout=", ps)
+        self.assertIn(b"Get-CimInstance -ClassName Win32_Processor", script)
+        self.assertNotIn(b"PROCESSOR_ARCHITECTURE", script)
         for field, value in [("size", False), ("version", "0.0.1\n"),
                              ("bytes", 0), ("helper", valid["helper"] + "& other")]:
             with self.assertRaises(ValueError):
@@ -69,7 +79,10 @@ class Preview(unittest.TestCase):
             tool("getconf", 'echo "$LIBC"')
             tool("ldd", 'echo "$LIBC" >&2; exit 1')
             tool("curl", """while [ "$1" != "-o" ]; do echo "$1" >> request; shift; done
+test "$3" = "-w" && test "$4" = "%{http_code}" || exit 1
 cp input "$2"
+wc -c < "$2" > received
+printf '%s' "$STATUS"
 exit "$CODE" """)
             data = b'#!/bin/sh\nprintf "%s" "$1" > ran\n'
             targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"]
@@ -81,7 +94,7 @@ exit "$CODE" """)
                 (work / "request").unlink(missing_ok=True)
                 (work / "ran").unlink(missing_ok=True)
                 (work / "input").write_bytes(content)
-                env = dict(SYSTEM="Linux", ARCH="x86_64", LIBC="glibc 2.34", CODE="0",
+                env = dict(SYSTEM="Linux", ARCH="x86_64", LIBC="glibc 2.34", CODE="0", STATUS="200",
                            PATH=str(path) + os.pathsep + "/usr/bin:/bin", TMPDIR=str(work))
                 result = subprocess.run(["bash"], cwd=work, env={**env, **settings}, input=file,
                                         capture_output=True, timeout=15)
@@ -103,6 +116,10 @@ exit "$CODE" """)
             attempt(ARCH="arm64", LIBC="musl libc")
             self.assertFalse((work / "request").exists())
             attempt(CODE="22")
+            for status in ("", "206", "302", "404"):
+                attempt(STATUS=status)
+            attempt(content=data * 128)
+            self.assertLessEqual(int((work / "received").read_text()), 1024)
             attempt(content=data[:-1])
             attempt(content=data.replace(b"ran", b"bad"))
 
@@ -115,36 +132,62 @@ exit "$CODE" """)
                 'std::fs::write("ran","ok").unwrap();}')
             subprocess.run(["rustc", "stub.rs", "-o", "input.exe"], cwd=work, check=True)
             binary = (work / "input.exe").read_bytes()
-            result = scripts({publication.WINDOWS: release(publication.WINDOWS, binary)})
-            # Exercise the real verification, executable launch and cleanup with
-            # local bytes instead of an HTTP request in elevated hosted runners.
-            original = result["install-v1.ps1"].decode("ascii")
-            fixture = (original[:original.index("    $user =")] +
-                       original[original.index("    $url ="):original.index("            $request =")] +
-                       "            $output.Write([IO.File]::ReadAllBytes('input.exe'),0,$size)\n" +
-                       original[original.index("        } catch {"):])
-            (work / "test.ps1").write_text(fixture)
-            env = dict(os.environ, PROCESSOR_ARCHITECTURE="x86", PROCESSOR_ARCHITEW6432="AMD64")
+            # These runners are elevated. Mock only elevation, the native CPU
+            # report and the HTTP replies. Keep the command, pin, status check,
+            # real file lock, executable launch and cleanup under test.
+            def local(source, needle, reply, name, status):
+                self.assertEqual(source.count(needle), 1)
+                body = (f"${reply}=[Net.Http.HttpResponseMessage]::new([Net.HttpStatusCode][int]$env:{status}); "
+                        f"${reply}.Content=[Net.Http.ByteArrayContent]::new([IO.File]::ReadAllBytes('{name}'))")
+                return source.replace(needle, body)
+
+            def fixture(target):
+                original = scripts({target: release(target, binary)})["install-v1.ps1"].decode("ascii")
+                body = original[:original.index("    $user =")] + original[original.index("    $url ="):]
+                cpu = """function Get-CimInstance {
+    param($ClassName,$Property,$OperationTimeoutSec)
+    if ($ClassName -ne 'Win32_Processor' -or $Property -ne 'Architecture') { throw 'CPU query' }
+    $env:TEST_CPU.Split(',') | ForEach-Object { [pscustomobject]@{ Architecture = [int]$_ } }
+}
+"""
+                return local(cpu + body, "$reply = $client.GetAsync($url).GetAwaiter().GetResult()",
+                             "reply", "input.exe", "TEST_REPLY").encode("ascii")
+
+            x64 = fixture(publication.WINDOWS)
+            arm = fixture("aarch64-pc-windows-msvc")
+            env = dict(os.environ, PROCESSOR_ARCHITECTURE="x86", PROCESSOR_ARCHITEW6432="AMD64",
+                       TEST_CPU="9", TEST_REPLY="200", TEST_SCRIPT="200")
+
+            def attempt(args, success, script=x64, content=binary, **changes):
+                (work / "ran").unlink(missing_ok=True)
+                (work / "input.exe").write_bytes(content)
+                (work / "test.ps1").write_bytes(script)
+                r = subprocess.run(args, cwd=work, env={**env, **changes}, timeout=35, capture_output=True)
+                self.assertEqual(r.returncode == 0, success, r.stderr[:256])
+                self.assertEqual((work / "ran").exists(), success)
+
             for host in ("powershell", "pwsh"):
                 args = [host, "-NoProfile", "-NonInteractive", "-File", "test.ps1"]
-                for content in [binary, binary[:-1], binary[:-1] + bytes([binary[-1] ^ 1])]:
-                    (work / "ran").unlink(missing_ok=True)
-                    (work / "input.exe").write_bytes(content)
-                    r = subprocess.run(args, cwd=work, env=env, timeout=30, capture_output=True)
-                    self.assertEqual(r.returncode == 0, content == binary, r.stderr[:256])
-                    self.assertEqual((work / "ran").exists(), content == binary)
+                attempt(args, True)
+                attempt(args, False, content=binary[:-1])
+                attempt(args, False, content=binary[:-1] + bytes([binary[-1] ^ 1]))
+                attempt(args, False, TEST_REPLY="302")
+                attempt(args, False, TEST_CPU="9,12")
+                attempt(args, False, TEST_CPU="0")
+                # Emulating x64 must select only the native ARM64 download.
+                attempt(args, False, TEST_CPU="12", PROCESSOR_ARCHITECTURE="AMD64")
+                attempt(args, True, script=arm, TEST_CPU="12", PROCESSOR_ARCHITECTURE="AMD64")
 
-            # Preserve the CMD handoff, including the digest check, while
-            # substituting local bytes for its PowerShell download.
-            cmd = handoff(fixture.encode("ascii")).decode("ascii")
-            local = (cmd[:cmd.index("$r=")] + "$b=[IO.File]::ReadAllBytes('test.ps1');" +
-                     cmd[cmd.index("$h="):])
-            (work / "test.cmd").write_bytes(local.encode("ascii"))
-            (work / "input.exe").write_bytes(binary)
-            for content in [fixture, fixture + "# different bytes"]:
-                (work / "ran").unlink(missing_ok=True)
-                (work / "test.ps1").write_bytes(content.encode("ascii"))
-                r = subprocess.run(["cmd", "/d", "/c", "test.cmd"], cwd=work, env=env,
-                                   timeout=35, capture_output=True)
-                self.assertEqual(r.returncode == 0, content == fixture, r.stderr[:256])
-                self.assertEqual((work / "ran").exists(), content == fixture)
+            def local_bootstrap(command):
+                return local(command, "$r=$c.GetAsync('https://site.rehearsal.invalid/install-v1.ps1')"
+                             ".GetAwaiter().GetResult()", "r", "test.ps1", "TEST_SCRIPT")
+
+            ps, _ = windows_commands(x64)
+            cmd = local_bootstrap(handoff(x64).decode("ascii"))
+            (work / "test.cmd").write_bytes(cmd.encode("ascii"))
+            for args in (["cmd", "/d", "/c", "test.cmd"],
+                         *([host, "-NoProfile", "-NonInteractive", "-Command", local_bootstrap(ps)]
+                           for host in ("powershell", "pwsh"))):
+                attempt(args, True)
+                attempt(args, False, script=x64 + b"# different bytes")
+                attempt(args, False, TEST_SCRIPT="206")

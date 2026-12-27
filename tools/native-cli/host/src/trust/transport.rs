@@ -63,7 +63,7 @@ impl<'a> Request<'a> {
 
 #[derive(Clone)]
 enum Input {
-    Https(Client),
+    Https(Client, Arc<dyn Fn() -> io::Result<()> + Send + Sync>),
     Kit(PathBuf),
     Cache,
 }
@@ -169,7 +169,13 @@ impl Delivery {
                 check(fs::read(first)? == pin)?;
                 Input::Kit(dir)
             }
-            Source::Online => Input::Https(https().build().map_err(|_| offline())?),
+            Source::Online => {
+                Input::Https(https().build().map_err(|_| offline())?, Arc::new(|| Ok(())))
+            }
+            Source::Background(version) => Input::Https(
+                https().build().map_err(|_| offline())?,
+                Arc::new(move || crate::delivery::background_grant(version.as_deref())),
+            ),
         };
         Ok(Self {
             input,
@@ -182,6 +188,7 @@ impl Delivery {
         store: Store,
         address: std::net::SocketAddr,
         certificate: reqwest::Certificate,
+        grant: impl Fn() -> io::Result<()> + Send + Sync + 'static,
     ) -> Self {
         assert!(address.ip().is_loopback());
         let mut builder = https()
@@ -193,7 +200,7 @@ impl Delivery {
             builder = builder.resolve(url.host_str().unwrap(), address);
         }
         Self {
-            input: Input::Https(builder.build().unwrap()),
+            input: Input::Https(builder.build().unwrap(), Arc::new(grant)),
             store: Arc::new(Mutex::new(store)),
         }
     }
@@ -219,7 +226,14 @@ impl Delivery {
                 Some(single(Ok(self.store()?.channel()?.into())))
             }
             Input::Cache => return Err(invalid()),
-            Input::Https(client) => network(client, url, request).await?,
+            Input::Https(client, grant) => {
+                // A check can span several roles and two hosts. Consent to the
+                // first request cannot authorize later requests after revocation.
+                grant()
+                    .and_then(|()| crate::progress::checkpoint())
+                    .map_err(|_| io::Error::from(ErrorKind::Interrupted))?;
+                network(client, url, request).await?
+            }
         };
         let Some(role) = request.role else {
             // The loader wraps target streams in its signed size and digest adapters.

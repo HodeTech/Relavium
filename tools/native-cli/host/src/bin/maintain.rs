@@ -55,6 +55,13 @@ fn main() -> ExitCode {
         Some("exercise") => exercise(&args),
         Some("setup" | "setup-offline") if args.len() == 1 => return setup(&args[0]),
         Some("verify") if args.len() == 1 => verify(),
+        Some("install" | "offline") if !native_host() => {
+            println!(
+                "{}",
+                serde_json::json!({"state":"error","reason":"launcher"})
+            );
+            return ExitCode::FAILURE;
+        }
         _ => match delivery::run(&args) {
             Ok(message) => {
                 println!("{message}");
@@ -133,7 +140,57 @@ fn on_path(layout: &Layout) -> bool {
     false
 }
 
+// Refuse translated helpers even for direct offline downloads, before any
+// changes to the user's installation or contact with a distribution service.
+#[cfg(windows)]
+fn native_host() -> bool {
+    use windows_sys::Win32::System::{
+        SystemInformation::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64},
+        Threading::{GetCurrentProcess, IsWow64Process2},
+    };
+    let (mut process, mut native) = (0, 0);
+    // SAFETY: the pseudo-handle is for this process and both outputs are valid.
+    let ok = unsafe { IsWow64Process2(GetCurrentProcess(), &mut process, &mut native) };
+    ok != 0
+        && matches!(
+            (std::env::consts::ARCH, native),
+            ("x86_64", IMAGE_FILE_MACHINE_AMD64) | ("aarch64", IMAGE_FILE_MACHINE_ARM64)
+        )
+}
+
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+fn native_host() -> bool {
+    let mut translated: libc::c_int = 0;
+    let mut len = std::mem::size_of_val(&translated);
+    // SAFETY: the output and byte count describe the same live integer.
+    let result = unsafe {
+        libc::sysctlbyname(
+            c"sysctl.proc_translated".as_ptr(),
+            std::ptr::from_mut(&mut translated).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if result == 0 {
+        len == std::mem::size_of_val(&translated) && translated == 0
+    } else {
+        io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT)
+    }
+}
+
+#[cfg(not(any(windows, all(target_os = "macos", target_arch = "x86_64"))))]
+fn native_host() -> bool {
+    true
+}
+
 fn setup(request: &str) -> ExitCode {
+    if !native_host() {
+        eprintln!(
+            "This installer does not match your computer. Download the installer for your native processor and try again."
+        );
+        return ExitCode::FAILURE;
+    }
     let offline = request == "setup-offline";
     progress::start();
     let operation = if offline { "offline" } else { "install" };

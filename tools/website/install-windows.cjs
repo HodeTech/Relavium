@@ -90,7 +90,7 @@ async function main() {
       check(reported === version, hint);
       fs.rmSync(scratch, { recursive: true });
       await authorizeActivation();
-      switchCommand(stage, before, () => {
+      await switchCommand(stage, before, () => {
         check(
           !stopped && previous(bin, store) === before && fs.readFileSync(next, 'utf8') === command,
           'The launcher changed. Please retry.',

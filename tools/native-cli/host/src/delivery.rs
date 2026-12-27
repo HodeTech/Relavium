@@ -71,13 +71,17 @@ fn compatible(layout: &Layout, current: &Version, release: &Release) -> io::Resu
     Ok(())
 }
 
-fn grant(version: &str) -> io::Result<()> {
+pub(crate) fn background_grant(version: Option<&str>) -> io::Result<()> {
     let home = std::env::home_dir().ok_or_else(|| Error::other("permissions"))?;
     owned_dir(&home, false)?;
     let folder = home.join(".relavium");
     owned_dir(&folder, false)?;
     let prefs: Value = read_record(&folder.join("cli-native-updates.json"))?;
-    consent(&prefs, version)
+    match version {
+        Some(version) => consent(&prefs, version),
+        None if prefs["mode"] == "notify" || prefs["mode"] == "automatic" => Ok(()),
+        None => Err(Error::other("cancelled")),
+    }
 }
 
 fn policy(layout: &Layout, c: &Channel, task: &Pending) -> io::Result<()> {
@@ -91,7 +95,7 @@ fn policy(layout: &Layout, c: &Channel, task: &Pending) -> io::Result<()> {
         if c.recommended(&task.from.version)? != Some(&task.to.version) {
             return Err(Error::other("withdrawn"));
         }
-        grant(&task.to.version)?;
+        background_grant(Some(&task.to.version))?;
     }
     Ok(())
 }
@@ -133,6 +137,7 @@ fn activate(layout: &Layout) -> io::Result<Value> {
     let result = try_activate(layout);
     if let Err(error) = &result
         && let Ok(mut task) = read_record::<Pending>(&layout.root.join(PENDING))
+        && task.held.is_none()
     {
         hold(layout, &mut task, error)?;
     }
@@ -154,6 +159,9 @@ fn try_activate(layout: &Layout) -> io::Result<Value> {
         return Ok(json!({"state":"current","version":task.to.version}));
     }
     require(current.current == task.from)?;
+    if let Some(reason) = task.held {
+        return Err(Error::other(reason));
+    }
     // Recheck trust and consent after every other process has left. No remote fetch.
     let repo = trust::open(layout, Source::Cached)?;
     let channel = Channel::verified(&repo)?;
@@ -198,8 +206,21 @@ fn eligible(layout: &Layout, channel: &Channel, current: &Version) -> io::Result
     };
     if layout.root.join(PENDING).try_exists()? {
         let mut task: Pending = read_record(&layout.root.join(PENDING))?;
-        if let Err(error) = policy(layout, channel, &task) {
+        // Only a new authenticated check can release an activation hold.
+        // A failed network check alone must not strand a ready installation.
+        let result = policy(layout, channel, &task).and_then(|()| {
+            require(*current == task.from)?;
+            if task.held.is_some() {
+                checked(layout, &task.to)?;
+                local::existing_history(&task.to.dir(layout)?)?;
+            }
+            Ok(())
+        });
+        progress::checkpoint()?;
+        if let Err(error) = result {
             hold(layout, &mut task, &error)?;
+        } else if task.held.take().is_some() {
+            atomic(&layout.root.join(PENDING), &serde_json::to_vec(&task)?)?;
         }
     }
     let stable = summary(channel.find(&channel.stable)?)?;
@@ -218,15 +239,13 @@ fn install(
     expected: Option<&str>,
     request: Option<&str>,
 ) -> io::Result<Value> {
+    let missing = expected.is_none() && !layout.command.try_exists()?;
     let current = if layout.root.join("selection.json").try_exists()? {
-        let old = layout.selection()?;
-        if !layout.command.try_exists()? && expected.is_none() {
-            checked(layout, &old.current)?;
-            let _sessions = layout.exclusive()?;
-            local::preserve_launcher(layout, &old, &old.current.dir(layout)?.join(LAUNCHER))?;
-            local::restore_missing_launcher(layout, &old, &layout.root.join("bootstrap"))?;
+        if missing {
+            Some(layout.selection()?)
+        } else {
+            Some(selected(layout)?)
         }
-        Some(selected(layout)?)
     } else {
         None
     };
@@ -238,7 +257,7 @@ fn install(
         )?;
     }
     if automatic {
-        grant(requested.ok_or_else(|| Error::other("cancelled"))?)?;
+        background_grant(Some(requested.ok_or_else(|| Error::other("cancelled"))?))?;
     }
     let repo = trust::open(layout, source)?;
     let channel = Channel::verified(&repo)?;
@@ -260,8 +279,31 @@ fn install(
         takeover::install(layout, &version, before, || repo.require_fresh())?;
         return Ok(json!({"state":"installed","version":version.version}));
     };
-    if old.current == release.identity() {
+    if missing {
+        // Interrupted first install. Authorize both the request and the
+        // selected tree before running its probe or restoring either copy.
+        let _sessions = layout.exclusive()?;
+        require(layout.selection()? == old)?;
+        let selected_release = channel.find(&old.current.version)?;
+        require(selected_release.identity() == old.current && selected_release.min_launcher <= 1)?;
+        compatible(layout, &old.current, release)?;
+        require(selected_release.data == release.data)?;
+        if number(&old.current.version)? > number(&release.version)? {
+            return Err(Error::other("older"));
+        }
         checked(layout, &old.current)?;
+        let tree = old.current.dir(layout)?;
+        local::existing_history(&tree)?;
+        repo.require_fresh()?;
+        local::preserve_launcher(layout, &old, &tree.join(LAUNCHER))?;
+        repo.require_fresh()?;
+        local::restore_missing_launcher(layout, &old, &layout.root.join("bootstrap"))?;
+        require(selected(layout)? == old)?;
+    }
+    if old.current == release.identity() {
+        if !missing {
+            checked(layout, &old.current)?;
+        }
         return Ok(json!({"state":"current","version":release.version}));
     }
     progress::checkpoint()?;
@@ -332,11 +374,13 @@ pub fn run(args: &[String]) -> io::Result<Value> {
             [],
         ) => (),
         ("install" | "offline" | "check", [version]) => stable_version(version)?,
+        ("check", [version, mode]) if mode == "background" => stable_version(version)?,
         ("stage" | "cancel", [running, to, mode, nonce @ ..])
             if matches!(mode.as_str(), "manual" | "automatic") =>
         {
             require(
                 nonce.is_empty()
+                    || (action == "cancel" && nonce.len() == 1 && nonce[0] == "none")
                     || (nonce.len() == 1
                         && nonce[0].len() == 32
                         && nonce[0]
@@ -363,10 +407,17 @@ pub fn run(args: &[String]) -> io::Result<Value> {
     }
     recovery::resume_repair(&layout)?;
     match (action, &args[1..]) {
-        ("check", [running]) => {
+        ("check", [running, mode @ ..]) => {
             let current = selected(&layout)?.current;
             require(&current.version == running)?;
-            let repo = trust::open(&layout, Source::Online)?;
+            let source = if mode.is_empty() {
+                Source::Online
+            } else {
+                progress::watch_parent();
+                Source::Background(None)
+            };
+            let repo = trust::open(&layout, source)?;
+            progress::checkpoint()?;
             eligible(&layout, &Channel::verified(&repo)?, &current)
         }
         ("stage", [running, to, mode, nonce @ ..]) => {
@@ -375,7 +426,11 @@ pub fn run(args: &[String]) -> io::Result<Value> {
             }
             install(
                 &layout,
-                Source::Online,
+                if mode == "automatic" {
+                    Source::Background(Some(to.clone()))
+                } else {
+                    Source::Online
+                },
                 Some(to),
                 mode == "automatic",
                 Some(running),
@@ -414,7 +469,7 @@ pub fn run(args: &[String]) -> io::Result<Value> {
         ("cancel", [running, to, mode, nonce @ ..]) => {
             let pending: Pending = read_record(&layout.root.join(PENDING))?;
             require(
-                (nonce.is_empty() || nonce.first() == pending.request.as_ref())
+                nonce.first().filter(|s| *s != "none") == pending.request.as_ref()
                     && &pending.from.version == running
                     && &pending.to.version == to
                     && pending.automatic == (mode == "automatic")

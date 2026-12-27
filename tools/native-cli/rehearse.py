@@ -120,6 +120,13 @@ def perform(work, tree, repo, output, first, *, smoke=True):
     # Interrupted first install, before creating either launcher copy.
     command.unlink()
     (root / "bootstrap").unlink()
+    timestamp = origin.parent / "metadata/timestamp.json"
+    signed_timestamp = timestamp.read_bytes()
+    timestamp.write_bytes(b"{}")
+    request(origin, ["offline"], "error")
+    expect(not command.exists() and not (root / "bootstrap").exists(),
+           "rejected retry restored launcher")
+    timestamp.write_bytes(signed_timestamp)
     result = run([origin, "setup-offline"], env, work)
     expect(b"Already installed" in result and version.encode() in result and b"PATH" in result,
            "setup should explain missing PATH without changing shell settings")
@@ -166,12 +173,21 @@ def perform(work, tree, repo, output, first, *, smoke=True):
         request(updated, ["cancel", version, second, "manual", "0"*32], "error")
         request(updated, ["cancel", version, second, "automatic"], "error")
         request(updated, ["cancel", version, third, "manual"], "error")
-        request(updated, ["cancel", version, second, "manual"], "cancelled")
+        pending = root / "pending.json"
+        original_pending = pending.read_bytes()
+        pending.write_text(json.dumps({**json.loads(original_pending), "request": "1"*32}))
+        request(updated, ["cancel", version, second, "manual", "none"], "error")
+        request(updated, ["cancel", version, second, "manual"], "error")
+        pending.write_bytes(original_pending)
+        request(updated, ["cancel", version, second, "manual", "none"], "cancelled")
         expect(not (root / "pending.json").exists(), "did not cancel reviewed selection")
         request(updated, ["offline", second], "pending")
         expect(json.loads((root / "selection.json").read_bytes())["current"]["version"] == version,
                "live session changed")
     changed_ledger("activate")
+    current(version)
+    expect(json.loads(pending.read_bytes()).get("held") == "migration", "lost activation hold")
+    request(updated, ["offline", second], "installed")
     current(second)
     # A crash after the old directory was moved must finish on the next launch.
     (root / "versions" / second).rename(root / "repair-next")

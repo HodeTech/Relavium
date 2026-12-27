@@ -83,7 +83,7 @@ active.withdraw(target, '0.2.0')
     let initial: serde_json::Value =
         serde_json::from_slice(&fs::read(layout.root.join("trust.json")).unwrap()).unwrap();
     assert_eq!(initial["time"], 1_798_329_600u64);
-    let verified = kit("first").unwrap();
+    let mut verified = kit("first").unwrap();
     let valid = verified.channel().to_owned();
     let digest = hex::encode(Sha256::digest(b"archive"));
     let dest = private.path().join("download");
@@ -105,6 +105,21 @@ active.withdraw(target, '0.2.0')
         .join(format!("{digest}.{archive}"));
     fs::write(payload, b"archivE").unwrap();
     assert!(verified.download(&archive, &digest, 7, &dest).is_err());
+    assert!(!dest.exists());
+    // Simulate a backward correction after this load, without changing the host clock.
+    verified.accepted_at = store::now(0).unwrap() + 3600;
+    assert_eq!(
+        category(&verified.require_fresh().unwrap_err()),
+        Some("clock")
+    );
+    assert_eq!(
+        category(&verified.authorize_target(&archive, &digest, 7).unwrap_err()),
+        Some("clock")
+    );
+    assert_eq!(
+        category(&verified.download(&archive, &digest, 7, &dest).unwrap_err()),
+        Some("clock")
+    );
     assert!(!dest.exists());
     drop(verified);
 

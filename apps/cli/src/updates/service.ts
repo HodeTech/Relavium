@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import { titleEntry } from '../process/title-entry.js';
 import { nativePath } from '../native-path.js';
 import { CLI_VERSION } from '../version.js';
-import { nativeDelivery, type TransferProgress } from './native.js';
+import { nativeDelivery, pendingRequest, type TransferProgress } from './native.js';
 import { managedStage, stageRelease } from './installer.js';
 import {
   cachedFailure,
@@ -25,6 +25,7 @@ import {
 
 const DAY = 86_400_000;
 export type UpdateMode = Preferences['mode'];
+type BackgroundListener = (progress?: number) => void;
 export interface UpdateStatus {
   current: string;
   mode: UpdateMode;
@@ -38,6 +39,7 @@ export interface UpdateStatus {
   selected?: string;
   pending?: string;
   pendingAutomatic?: boolean;
+  [pendingRequest]?: string;
   held?: UpdateError['reason'];
   progress?: number;
   downloaded?: string;
@@ -77,6 +79,7 @@ const errors = {
   preferences: 'Could not access update settings. Check permissions under ~/.relavium.',
   busy: 'Another installation is running. Wait for it to finish, then check again.',
   cancelled: 'Update interrupted. Check relavium --version before retrying.',
+  'cancel-unconfirmed': 'Update may still be pending. Check /update before closing Relavium.',
 } as const;
 export function updateErrorMessage(error: unknown): string {
   return errors[
@@ -257,11 +260,28 @@ export function createNativeUpdates(
 ) {
   const { current, read, edit, now, delivery } = ports;
   let transfer: { version: string; abort: AbortController; progress?: number } | undefined;
+  let checking: AbortController | undefined;
+  const observers = new Set<BackgroundListener>();
+  function subscribe(listener: BackgroundListener) {
+    observers.add(listener);
+    return () => {
+      observers.delete(listener);
+    };
+  }
+  function changed(progress?: number) {
+    for (const listener of observers) listener(progress);
+  }
   function rememberFailure(error: unknown) {
     if (!(error instanceof UpdateError) || error.reason === 'cancelled') return;
     const parsed = cachedFailure.safeParse(error.reason);
-    if (parsed.success)
+    if (!parsed.success) return;
+    try {
       edit((prev) => ({ ...prev, failure: parsed.data, failureId: randomUUID() }));
+    } catch (saveError) {
+      // The user must still learn of a possible pending activation if storage failed.
+      if (error.reason === 'cancel-unconfirmed') throw error;
+      throw saveError;
+    }
   }
   function status(prefs: Preferences): UpdateStatus {
     const { mode, skipped, checkedAt, native, failure } = prefs;
@@ -281,13 +301,14 @@ export function createNativeUpdates(
       else if (local.pendingAutomatic && cache?.line && cache.line.compatibility !== 'compatible')
         held = cache.line.compatibility;
     }
-    const blocked = local.pending ? (held ?? failure) : undefined;
+    // A failed check is independent of the helper's activation decision.
+    // An earlier verified download can still activate from its cached metadata.
     return {
       source: 'native',
       current,
       mode,
       ...local,
-      ...(blocked ? { held: blocked } : {}),
+      ...(held ? { held } : {}),
       ...(transfer?.progress !== undefined ? { progress: transfer.progress } : {}),
       ...(transfer ? { downloading: transfer.version } : {}),
       ...(available ? { available } : {}),
@@ -300,14 +321,23 @@ export function createNativeUpdates(
     };
   }
   const readStatus = () => status(read());
-  async function cancel(version: string, automatic: boolean, signal?: AbortSignal) {
+  async function cancel(review: UpdateStatus, signal?: AbortSignal) {
+    const { pending: version, pendingAutomatic: automatic } = review;
     const state = readStatus();
-    if (!state.managed || state.pending !== version || state.pendingAutomatic !== automatic)
+    if (
+      !version ||
+      automatic === undefined ||
+      !state.managed ||
+      state.pending !== version ||
+      state.pendingAutomatic !== automatic ||
+      state[pendingRequest] !== review[pendingRequest]
+    )
       throw new UpdateError('ownership');
-    await delivery.cancel(version, automatic, signal);
+    await delivery.cancel(version, automatic, signal, review[pendingRequest]);
     return readStatus();
   }
   async function reconcile(prefs: Preferences, signal?: AbortSignal) {
+    if (prefs.mode === 'manual') checking?.abort();
     if (transfer && (prefs.mode !== 'automatic' || isSkipped(prefs, transfer.version))) {
       transfer.abort.abort();
       transfer = undefined;
@@ -318,7 +348,7 @@ export function createNativeUpdates(
       state.pendingAutomatic &&
       (prefs.mode !== 'automatic' || isSkipped(prefs, state.pending))
     )
-      return cancel(state.pending, true, signal);
+      return cancel(state, signal);
     return state;
   }
   async function changeMode(mode: UpdateMode, signal?: AbortSignal) {
@@ -357,12 +387,17 @@ export function createNativeUpdates(
   async function checkNow(signal?: AbortSignal, background = false) {
     const before = read();
     if (!status(before).managed) throw new UpdateError('ownership');
+    const controller = background ? new AbortController() : undefined;
+    if (controller) checking = controller;
+    const lifetime = controller
+      ? AbortSignal.any([controller.signal, ...(signal ? [signal] : [])])
+      : signal;
     try {
       const { stable, line } = await delivery.check(
-        signal,
-        () => !background || read().mode !== 'manual',
+        lifetime,
+        background ? () => read().mode !== 'manual' : undefined,
       );
-      if (signal?.aborted) throw new UpdateError('cancelled');
+      if (lifetime?.aborted) throw new UpdateError('cancelled');
       const stamp = now();
       return status(
         edit((prev) => ({
@@ -375,6 +410,8 @@ export function createNativeUpdates(
     } catch (error) {
       rememberFailure(error);
       throw error;
+    } finally {
+      if (checking === controller) checking = undefined;
     }
   }
   async function stage(
@@ -405,9 +442,13 @@ export function createNativeUpdates(
       ? AbortSignal.any([active.abort.signal, ...(signal ? [signal] : [])])
       : signal;
     try {
+      if (active) changed();
       await delivery.stage(version, automatic, lifetime, authorized, (percent) => {
         if (lifetime?.aborted) return;
-        if (transfer && active === transfer) transfer.progress = percent;
+        if (transfer && active === transfer) {
+          transfer.progress = percent;
+          changed(percent);
+        }
         report?.(percent);
       });
     } catch (error) {
@@ -430,8 +471,10 @@ export function createNativeUpdates(
     return state;
   }
   async function background(signal?: AbortSignal): Promise<string | undefined> {
+    let started = false;
     try {
       if (signal?.aborted || !releaseVersion.safeParse(current).success || !reserve(ports)) return;
+      started = true;
       const state = await checkNow(signal, true);
       if (signal?.aborted || state.mode === 'manual' || state.pending) return;
       const line = state.line;
@@ -452,6 +495,8 @@ export function createNativeUpdates(
       if (available) return 'Relavium ' + available + ' available · /update';
     } catch (error) {
       if (error instanceof UpdateError && error.reason === 'cancelled') return;
+      if (error instanceof UpdateError && error.reason === 'cancel-unconfirmed')
+        return errors[error.reason];
       if (!signal?.aborted) {
         try {
           if (read().mode !== 'manual') return 'Update paused. Open /update to review.';
@@ -460,10 +505,12 @@ export function createNativeUpdates(
           return;
         }
       }
+    } finally {
+      if (started) changed();
     }
     return;
   }
-  return { readStatus, changeMode, skip, checkNow, install, background, cancel };
+  return { readStatus, changeMode, skip, checkNow, install, background, cancel, subscribe };
 }
 
 // Bind the source once. A missing or damaged paired installation must never
@@ -496,9 +543,13 @@ const service =
     now: Date.now,
   });
 
-export async function cancelUpdate(version: string, automatic: boolean, signal?: AbortSignal) {
+export function subscribeBackgroundUpdates(listener: BackgroundListener) {
+  return nativeService?.subscribe(listener);
+}
+
+export async function cancelUpdate(review: UpdateStatus, signal?: AbortSignal) {
   if (!nativeService) throw new UpdateError('changed');
-  return nativeService.cancel(version, automatic, signal);
+  return nativeService.cancel(review, signal);
 }
 export function setUpdateMode(mode: UpdateMode, signal?: AbortSignal) {
   return service.changeMode(mode, signal);

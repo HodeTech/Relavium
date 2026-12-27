@@ -74,6 +74,7 @@ pub(super) fn exercise(dir: &Path, pin: &[u8], archive: &str) {
         ("429 Too Many Requests", "connectivity"),
         ("503 Service Unavailable", "connectivity"),
         ("200 OK\r\nContent-Length: 65537", "trust"),
+        ("revoke", "cancelled"),
         ("", ""),
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -113,7 +114,7 @@ pub(super) fn exercise(dir: &Path, pin: &[u8], archive: &str) {
                         TARGETS
                     })
                 );
-                if !fault.is_empty() {
+                if !fault.is_empty() && fault != "revoke" {
                     write!(stream, "HTTP/1.1 {fault}\r\nConnection: close\r\n\r\n").unwrap();
                     stream.flush().unwrap();
                     break;
@@ -131,12 +132,22 @@ pub(super) fn exercise(dir: &Path, pin: &[u8], archive: &str) {
                 .unwrap();
                 stream.write_all(&body).unwrap();
                 stream.flush().unwrap();
+                if fault == "revoke" {
+                    break;
+                }
             }
         });
         let root = tempfile::tempdir().unwrap();
         let scratch = crate::local::private_temp(root.path()).unwrap();
         let store = Store::open(root.path(), scratch.path(), pin).unwrap();
-        let delivery = Delivery::loopback(store, addr, certificate.clone());
+        let first = std::sync::atomic::AtomicBool::new(true);
+        let delivery = Delivery::loopback(store, addr, certificate.clone(), move || {
+            if fault != "revoke" || first.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                Ok(())
+            } else {
+                Err(Error::other("cancelled"))
+            }
+        });
         let result = verify(pin, delivery, scratch);
         if fault.is_empty() {
             let dst = root.path().join("archive");

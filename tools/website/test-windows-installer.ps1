@@ -82,6 +82,35 @@ try {
   if ($LASTEXITCODE -ne 0 -or $first -eq $launcher -or $updated -ne $version) { throw 'Update did not activate' }
   $log = & $bin logs $run --json
   if ($LASTEXITCODE -ne 0 -or ($log -join '') -notmatch 'Hello, Ada!') { throw 'Lost prior history' }
+  # Hold the same zero-data claim as the updater. A refused switch must
+  # unload the staged driver before removing the new directory on Windows.
+  $store = Join-Path $root 'npm\relavium-cli'
+  $stages = @(Get-ChildItem $store -Directory -Filter 'install-*').Count
+  $hold = @'
+const {DatabaseSync} = require('node:sqlite');
+const lock = new DatabaseSync('.relavium/cli-install.lock');
+lock.exec('PRAGMA journal_mode=MEMORY; BEGIN EXCLUSIVE');
+process.stdin.resume().once('end', () => lock.close());
+console.log('ready');
+'@
+  [IO.File]::WriteAllText((Join-Path $root 'hold.cjs'), $hold, [Text.Encoding]::ASCII)
+  $info = [Diagnostics.ProcessStartInfo]::new($runtime, 'hold.cjs')
+  $info.WorkingDirectory = $root
+  $info.UseShellExecute = $false
+  $info.RedirectStandardInput = $info.RedirectStandardOutput = $true
+  $holder = [Diagnostics.Process]::Start($info)
+  try {
+    if ($holder.StandardOutput.ReadLine() -ne 'ready') { throw 'Could not acquire installer claim' }
+    if ((Invoke-CmdInstall) -eq 0) { throw 'Replaced a busy installation' }
+    if ([IO.File]::ReadAllText($bin) -ne $launcher -or
+        @(Get-ChildItem $store -Directory -Filter 'install-*').Count -ne $stages) {
+      throw 'Busy switch changed command or retained a partial stage'
+    }
+  } finally {
+    $holder.StandardInput.Close()
+    if (-not $holder.WaitForExit(5000)) { $holder.Kill(); $holder.WaitForExit() }
+    $holder.Dispose()
+  }
   $env:NPM_CONFIG_IGNORE_SCRIPTS = 'true'
   $refused = $false
   try { & ([scriptblock]::Create($source)) } catch { $refused = $true }

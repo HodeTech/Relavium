@@ -51,7 +51,11 @@ const schema = z
     attemptedAt: z.number().int().nonnegative().safe().optional(),
   })
   .strict();
-export const cachedFailure = z.union([nativeFailure, z.literal('ownership')]);
+export const cachedFailure = z.union([
+  nativeFailure,
+  z.literal('ownership'),
+  z.literal('cancel-unconfirmed'),
+]);
 const nativeSchema = schema.extend({
   skippedVersions: z.array(releaseVersion).max(128).optional(),
   failure: cachedFailure.optional(),

@@ -4,6 +4,7 @@ import { createReadStream, lstatSync, readFileSync, realpathSync } from 'node:fs
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 
 import { nativePath } from '../native-path.js';
@@ -109,6 +110,26 @@ function progressReader(report?: TransferProgress) {
   };
 }
 
+export function helperEnvironment(
+  home: string,
+  online: boolean,
+  source = process.env,
+  win = windows,
+) {
+  const env: NodeJS.ProcessEnv = { HOME: home };
+  if (online) {
+    for (const [key, value] of Object.entries(source)) {
+      if (/^(?:https?|all|no)_proxy$/iu.test(key)) env[key] = value;
+    }
+  }
+  if (win) {
+    env['USERPROFILE'] = home;
+    for (const key of ['APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'TEMP', 'TMP'])
+      env[key] = source[key];
+  }
+  return env;
+}
+
 /** The trust verifier lives in the installed package. Only its typed, bounded
  * response crosses this boundary. Never run a project command or forward stderr. */
 function execute(
@@ -118,17 +139,9 @@ function execute(
   signal?: AbortSignal,
   report?: TransferProgress,
 ) {
-  const env: NodeJS.ProcessEnv = { HOME: home };
   const staging = args[0] === 'stage';
-  if (args[0] === 'check' || staging) {
-    for (const [key, value] of Object.entries(process.env)) {
-      if (/^(?:https?|all|no)_proxy$/iu.test(key)) env[key] = value;
-    }
-  }
-  if (windows) {
-    env['USERPROFILE'] = home;
-    for (const key of ['LOCALAPPDATA', 'SystemRoot', 'TEMP', 'TMP']) env[key] = process.env[key];
-  }
+  const cooperative = staging || (args[0] === 'check' && args[2] === 'background');
+  const env = helperEnvironment(home, args[0] === 'check' || staging);
   return new Promise<unknown>((resolve, reject) => {
     const child = spawn(file, args, {
       env,
@@ -142,7 +155,7 @@ function execute(
     const stop = (reason: UpdateError['reason']) => {
       if (stopReason) return;
       stopReason = reason;
-      if (staging) {
+      if (cooperative) {
         // EOF lets maintain stop the transfer and clean up while holding its
         // writer lock. Retain the foreground lease through its final close.
         child.stdin.end();
@@ -187,17 +200,20 @@ function execute(
         reject(new UpdateError('trust'));
       }
     });
-    if (!staging) child.stdin.end();
+    if (!cooperative) child.stdin.end();
     signal?.addEventListener('abort', cancel, { once: true });
     if (signal?.aborted) cancel();
   });
 }
 
+// Keep the reviewed identity in memory. It must not enter JSON status or terminal output.
+export const pendingRequest = Symbol('pending update request');
 export interface NativeState {
   managed: boolean;
   selected?: string;
   pending?: string;
   pendingAutomatic?: boolean;
+  [pendingRequest]?: string;
   held?: z.infer<typeof nativeFailure>;
   downloaded?: string;
 }
@@ -239,6 +255,7 @@ export function nativeDelivery(running: string, folder = nativePath(), home = ho
         selected,
         managed: selected === running,
         ...(task ? { pending: task.to.version, pendingAutomatic: task.automatic } : {}),
+        ...(task?.request ? { [pendingRequest]: task.request } : {}),
         ...(task?.held ? { held: task.held } : {}),
         ...(downloaded ? { downloaded } : {}),
       };
@@ -269,18 +286,14 @@ export function nativeDelivery(running: string, folder = nativePath(), home = ho
     }
   }
 
-  async function invoke(
-    args: string[],
-    signal?: AbortSignal,
-    authorized?: () => boolean,
-    report?: TransferProgress,
-  ) {
+  async function invoke(args: string[], signal?: AbortSignal, authorized?: () => boolean) {
     const file = await verify(signal);
     if (signal?.aborted || (authorized && !authorized())) throw new UpdateError('cancelled');
-    return execute(file, args, home, signal, report);
+    return execute(file, args, home, signal);
   }
-  async function check(signal?: AbortSignal, authorized?: () => boolean) {
-    const result = checked.safeParse(await invoke(['check', running], signal, authorized));
+  async function check(signal?: AbortSignal, backgroundAllowed?: () => boolean) {
+    const args = ['check', running, ...(backgroundAllowed ? ['background'] : [])];
+    const result = checked.safeParse(await invoke(args, signal, backgroundAllowed));
     if (!result.success) throw new UpdateError('trust');
     return result.data;
   }
@@ -292,11 +305,14 @@ export function nativeDelivery(running: string, folder = nativePath(), home = ho
     report?: TransferProgress,
   ) {
     const request = randomUUID().replaceAll('-', '');
+    const file = await verify(signal);
+    if (signal?.aborted || (authorized && !authorized())) throw new UpdateError('cancelled');
     try {
-      const result = await invoke(
+      const result = await execute(
+        file,
         ['stage', running, version, automatic ? 'automatic' : 'manual', request],
+        home,
         signal,
-        authorized,
         report,
       );
       if (signal?.aborted) throw new UpdateError('cancelled');
@@ -315,18 +331,40 @@ export function nativeDelivery(running: string, folder = nativePath(), home = ho
         signal?.aborted ||
         (error instanceof UpdateError && ['connectivity', 'trust'].includes(error.reason))
       ) {
-        const { root } = local();
-        const task = intent.optional().parse(optionalRecord(join(root, 'pending.json')));
-        if (
-          task?.request === request &&
-          task.from.version === running &&
-          task.to.version === version &&
-          task.automatic === automatic
-        )
-          await cancel(version, automatic, undefined, request);
+        try {
+          await retract(version, automatic, request);
+        } catch {
+          throw new UpdateError('cancel-unconfirmed');
+        }
       }
       throw error;
     }
+  }
+  async function retract(version: string, automatic: boolean, request: string) {
+    const stillPending = () => {
+      const { root } = local();
+      const task = intent.optional().parse(optionalRecord(join(root, 'pending.json')));
+      return (
+        task?.request === request &&
+        task.from.version === running &&
+        task.to.version === version &&
+        task.automatic === automatic
+      );
+    };
+    // A check in another terminal can take the writer lock between stage and
+    // cancellation. Retry only that contention, and only for this request.
+    for (const wait of [0, 100, 250, 500, 1000, 2000]) {
+      if (wait) await delay(wait);
+      if (!stillPending()) return;
+      try {
+        await cancel(version, automatic, undefined, request);
+        return;
+      } catch (error) {
+        if (!stillPending()) return;
+        if (!(error instanceof UpdateError && error.reason === 'busy')) throw error;
+      }
+    }
+    throw new UpdateError('busy');
   }
   async function cancel(
     version: string,
@@ -335,13 +373,7 @@ export function nativeDelivery(running: string, folder = nativePath(), home = ho
     request?: string,
   ) {
     const result = await invoke(
-      [
-        'cancel',
-        running,
-        version,
-        automatic ? 'automatic' : 'manual',
-        ...(request ? [request] : []),
-      ],
+      ['cancel', running, version, automatic ? 'automatic' : 'manual', request ?? 'none'],
       signal,
     );
     if (

@@ -2,11 +2,16 @@
 & {
     $ErrorActionPreference = 'Stop'
     if ($env:OS -ne 'Windows_NT') { throw 'Use the macOS or Linux installer on this OS.' }
-    $cpu = $env:PROCESSOR_ARCHITEW6432
-    if (-not $cpu) { $cpu = $env:PROCESSOR_ARCHITECTURE }
-    switch ($cpu) {
-        'AMD64' { $target = 'x86_64-pc-windows-msvc' }
-        'ARM64' { $target = 'aarch64-pc-windows-msvc' }
+    # An emulated PowerShell process can report AMD64 on an ARM64 device.
+    # Query the local processor, including when this is a 32-bit shell.
+    $cpu = @(Get-CimInstance -ClassName Win32_Processor -Property Architecture -OperationTimeoutSec 10 |
+        Select-Object -ExpandProperty Architecture -Unique)
+    if ($cpu.Count -ne 1 -or -not [Environment]::Is64BitOperatingSystem) {
+        throw 'Cannot identify a supported 64-bit Windows host. Check the installation guide.'
+    }
+    switch ($cpu[0]) {
+        9 { $target = 'x86_64-pc-windows-msvc' }
+        12 { $target = 'aarch64-pc-windows-msvc' }
         default { throw 'Relavium needs 64-bit Windows on x64 or ARM64.' }
     }
     switch ($target) {
@@ -23,22 +28,23 @@
     $output = [IO.File]::Open($file, 'CreateNew', 'Write', 'None')
     try {
         try {
-            $request = [Net.WebRequest]::Create($url)
-            $request.AllowAutoRedirect = $false
-            $request.Timeout = 30000
-            $request.ReadWriteTimeout = 30000
-            $reply = $request.GetResponse()
+            Add-Type -AssemblyName System.Net.Http
+            $handler = [Net.Http.HttpClientHandler]::new()
+            $handler.AllowAutoRedirect = $false
+            $client = [Net.Http.HttpClient]::new($handler)
             try {
-                if ([int]$reply.StatusCode -ne 200 -or $reply.ContentLength -ne $size) {
-                    throw 'Unexpected installer response. Download the installer again.'
-                }
-                $stream = $reply.GetResponseStream()
-                $block = [byte[]]::new(65536)
-                while (($count = $stream.Read($block, 0, $block.Length)) -gt 0) {
-                    if ($output.Length + $count -gt $size) { throw 'Unexpected installer length.' }
-                    $output.Write($block, 0, $count)
-                }
-            } finally { $reply.Dispose() }
+                # Default GetAsync completion includes the body. Cap the whole
+                # transfer, including chunked responses and slow partial reads.
+                $client.MaxResponseContentBufferSize = $size
+                $client.Timeout = [TimeSpan]::FromSeconds(180)
+                $reply = $client.GetAsync($url).GetAwaiter().GetResult()
+                try {
+                    if ([int]$reply.StatusCode -ne 200) { throw 'Unexpected installer response.' }
+                    $bytes = $reply.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+                    if ($bytes.Length -ne $size) { throw 'Unexpected installer length.' }
+                    $output.Write($bytes, 0, $size)
+                } finally { $reply.Dispose() }
+            } finally { $client.Dispose() }
         } catch {
             throw 'Installer download failed. Check your connection or use an offline kit.'
         } finally { $output.Dispose() }

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,6 +20,7 @@ it('excludes overlapping claims through asynchronous work and releases on reject
     const failure = new Error('work failed');
     await expect(
       withOwnedAsyncClaim(folder, 'one.lock', async () => {
+        expect(existsSync(join(folder.path, 'one.lock-journal'))).toBe(false);
         await Promise.resolve();
         await expect(withOwnedAsyncClaim(folder, 'one.lock', read)).rejects.toThrow(
           OwnedStateBusyError,

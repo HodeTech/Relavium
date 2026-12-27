@@ -4,6 +4,7 @@ import html
 import os
 from pathlib import Path
 import shutil
+import sys
 import subprocess
 import tempfile
 import time
@@ -363,13 +364,30 @@ exec "$REAL_NODE" -e 'Object.defineProperty(process.versions, "node", {value:"21
         import sqlite3
         db = sqlite3.connect(coordinator)
         try:
+            db.execute("PRAGMA journal_mode=MEMORY")
             db.execute("BEGIN EXCLUSIVE")
+            stages = set(self.store.iterdir())
             current = self.launcher.resolve(strict=True)
             result = self.pipe()
             self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Close other installers", result.stderr)
             self.assertEqual(self.launcher.resolve(strict=True), current)
+            self.assertEqual(set(self.store.iterdir()), stages)
         finally:
             db.close()
+        journal = coordinator.with_name(coordinator.name + "-journal")
+        journal.write_bytes(b"other application")
+        self.assertNotEqual(self.pipe().returncode, 0)
+        self.assertEqual(journal.read_bytes(), b"other application")
+        journal.unlink()
+        # Simulate a prior installer that died during a disk-backed claim.
+        crash = "import os, sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute('BEGIN EXCLUSIVE'); os._exit(9)"
+        self.assertEqual(subprocess.run([sys.executable, "-c", crash, coordinator],
+                                        timeout=5).returncode, 9)
+        result = self.pipe()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(journal.exists())
+        self.assertEqual(coordinator.read_bytes(), b"")
 
     def test_shadowed_command(self):
         (self.tools / "relavium").write_text("#!/bin/bash\nexit 9\n")

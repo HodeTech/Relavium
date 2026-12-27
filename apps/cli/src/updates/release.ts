@@ -52,6 +52,7 @@ export class UpdateError extends Error {
       | 'signature'
       | 'network'
       | 'installer'
+      | 'cancel-unconfirmed'
       | 'preferences'
       | 'ownership',
   ) {

@@ -90,10 +90,33 @@ async function authorizeActivation() {
   });
   check(result && !stopped, 'Update cancelled.');
 }
+// A crashed older SQLite claim may leave only the empty database's journal
+// header. Allow SQLite to recover that file. Never remove sidecars ourselves.
+function emptyJournal(file) {
+  const info = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!info) return true;
+  if (
+    !info.isFile() ||
+    info.nlink !== 1 ||
+    fs.realpathSync(file) !== file ||
+    (!windows && (info.uid !== process.getuid() || (info.mode & 0o777) !== 0o600))
+  )
+    return false;
+  const n = info.size;
+  if (!n) return true;
+  if (n < 512 || n > 65536 || (n & (n - 1)) !== 0) return false;
+  const header = fs.readFileSync(file);
+  return (
+    header.length === n &&
+    header.readUInt32BE(20) === n &&
+    header.every((b, i) => b === 0 || (i >= 12 && i < 16) || (i >= 20 && i < 28))
+  );
+}
+
 // The in-app updater already owns this SQLite claim. On the website route
 // keep the same claim across the last identity check and atomic replacement.
 // A new link uses no-clobber semantics, including when no state folder exists.
-function switchCommand(stage, before, publish) {
+async function switchCommand(stage, before, publish) {
   if (updateRequest || !before) return publish();
   const message = 'Close other installers and check your personal Relavium folder before retrying.';
   const dir = path.join(fs.realpathSync(HOME), '.relavium');
@@ -115,28 +138,58 @@ function switchCommand(stage, before, publish) {
       stat.nlink === 1n &&
       fs.realpathSync(lock) === lock &&
       (windows || (stat.uid === BigInt(process.getuid()) && (stat.mode & 0o777n) === 0o600n)) &&
-      ['-journal', '-wal', '-shm'].every(
-        (suffix) => !fs.lstatSync(lock + suffix, { throwIfNoEntry: false }),
-      ),
+      emptyJournal(lock + '-journal') &&
+      ['-wal', '-shm'].every((suffix) => !fs.lstatSync(lock + suffix, { throwIfNoEntry: false })),
     message,
   );
-  const Driver = createRequire(path.join(stage, entry))('better-sqlite3');
-  const claim = new Driver(lock, { fileMustExist: true, timeout: 0 });
+  // Windows keeps native DLLs loaded for the lifetime of the process.
+  // Let a child own the driver and wait for its exit before discarding a stage.
+  const script = `
+    const Driver = require('node:module').createRequire(process.argv[1])('better-sqlite3');
+    const claim = new Driver(process.argv[2], { fileMustExist: true, timeout: 0 });
+    claim.exec('PRAGMA journal_mode=MEMORY; BEGIN EXCLUSIVE');
+    process.stdin.resume().once('end', () => claim.close());
+    process.stdout.write('1');
+  `;
+  const child = spawn(process.execPath, ['-e', script, path.join(stage, entry), lock], {
+    cwd: stage,
+    env,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    windowsHide: true,
+  });
+  let switched = false;
+  let failure;
+  const timer = setTimeout(() => child.kill(), 10000);
   try {
-    try {
-      claim.exec('BEGIN EXCLUSIVE');
-    } catch {
-      throw new Error(message);
-    }
-    const held = fs.lstatSync(lock, { bigint: true });
-    check(
-      ['dev', 'ino', 'mode', 'size', 'ctimeNs', 'nlink'].every((key) => stat[key] === held[key]),
-      message,
-    );
-    return publish();
+    await new Promise((resolve) => {
+      child.on('error', () => {
+        failure = new Error(message);
+      });
+      child.stdin.on('error', () => child.kill());
+      child.once('close', () => resolve());
+      child.stdout.once('data', (ready) => {
+        try {
+          check(ready.toString() === '1' && !child.killed && child.exitCode === null, message);
+          const held = fs.lstatSync(lock, { bigint: true });
+          check(
+            ['dev', 'ino', 'mode', 'size', 'ctimeNs', 'nlink'].every(
+              (key) => stat[key] === held[key],
+            ),
+            message,
+          );
+          publish();
+          switched = true;
+        } catch (error) {
+          failure = error;
+        } finally {
+          child.stdin.end();
+        }
+      });
+    });
   } finally {
-    claim.close();
+    clearTimeout(timer);
   }
+  if (!switched) throw failure ?? new Error(message);
 }
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
@@ -546,7 +599,7 @@ async function main() {
       check(reported === version, hint);
       fs.rmSync(scratch, { recursive: true });
       await authorizeActivation();
-      switchCommand(stage, before, () => {
+      await switchCommand(stage, before, () => {
         check(
           !stopped && previous(bin, store) === before && fs.readFileSync(next, 'utf8') === command,
           'The launcher changed. Please retry.',

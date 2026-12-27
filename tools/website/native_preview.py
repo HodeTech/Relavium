@@ -1,9 +1,10 @@
 """Add the native installer experience to a disposable website copy only (ADR-0276)."""
+import json
 import stat
 from html import escape
 from pathlib import Path
 
-from native_installers import sha, validate_release
+from native_installers import sha, validate_release, windows_commands
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[1] / "site"
@@ -90,11 +91,16 @@ def render(site: Path, releases: dict):
         template,
     )
     script = output["script.js"]
+    controls = (HERE / "native-preview.js").read_text(encoding="utf-8")
+    marker = "['@POWERSHELL@', '@CMD@']"
+    if controls.count(marker) != 1:
+        raise ValueError("Missing Windows installer commands")
+    commands = windows_commands((site / "install-v1.ps1").read_bytes())
     output["script.js"] = script.replace(
         _section(script, "function setupInstallers()", "function setupCopy()"), "",
     ).replace(
         _section(script, "if (document.querySelector('.install-switch'))", "enhance(bindPage,"),
-        (HERE / "native-preview.js").read_text(encoding="utf-8"),
+        controls.replace(marker, json.dumps(commands)),
     )
     output["styles.css"] += (HERE / "native-preview.css").read_text(encoding="utf-8")
     for name, contents in output.items():

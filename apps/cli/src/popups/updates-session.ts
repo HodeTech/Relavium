@@ -375,6 +375,7 @@ export function openUpdates(request: SettingsOpenRequest): PopupOpenResult {
   let status: UpdateStatus | undefined;
   let pending: Pending | undefined;
   let active: AbortController | undefined;
+  let backgroundChanged = false;
   const owner = request.port.workOwner;
   const service = request.port.operator?.updates ?? updateService;
   const stop = () => {
@@ -397,6 +398,27 @@ export function openUpdates(request: SettingsOpenRequest): PopupOpenResult {
         ? 'Return to Updates to try again.'
         : 'Check your local settings and reopen /update.',
     });
+  };
+  // Don't replace a review, an active operation or a preference choice.
+  // Refresh on return and keep the highlighted action stable across progress frames.
+  const syncBackground = (ctx: PopupContext, progress?: number) => {
+    if (ctx.signal.aborted) return;
+    backgroundChanged = true;
+    if (ctx.stepIndex() !== MAIN || active) return;
+    backgroundChanged = false;
+    try {
+      // Refresh local records at state changes, not on every transfer percentage.
+      const next =
+        progress !== undefined && status?.downloading
+          ? { ...status, progress }
+          : service.readUpdateStatus();
+      const content = overview(next);
+      status = next;
+      if (content.kind === 'list')
+        ctx.setContent(MAIN, { ...content, focusRow: undefined, preserveChoice: true }, [], 'open');
+    } catch (error) {
+      failure(ctx, error);
+    }
   };
   const save = (
     ctx: PopupContext,
@@ -453,6 +475,10 @@ export function openUpdates(request: SettingsOpenRequest): PopupOpenResult {
     };
     const failed = (error: unknown) => {
       if (active === controller) active = undefined;
+      if (signal.aborted && error instanceof UpdateError && error.reason === 'cancel-unconfirmed') {
+        request.host.handoffFailed(service.updateErrorMessage(error));
+        syncBackground(ctx);
+      }
       if (!signal.aborted) {
         if (status?.source === 'native') {
           try {
@@ -558,15 +584,17 @@ export function openUpdates(request: SettingsOpenRequest): PopupOpenResult {
           ),
         );
         break;
-      case 'cancel':
+      case 'cancel': {
+        const reviewed = status;
         if (queued && pendingAutomatic !== undefined)
           run(
             ctx,
             undefined,
-            (signal) => service.cancelUpdate(queued, pendingAutomatic, signal),
+            (signal) => service.cancelUpdate(reviewed, signal),
             'Pending update cancelled.',
           );
         break;
+      }
       case 'failure':
         if (reason)
           show(
@@ -664,12 +692,13 @@ export function openUpdates(request: SettingsOpenRequest): PopupOpenResult {
       },
       chordRefused: (ctx) => ctx.notify('Nothing changed. Review again to confirm.'),
       chordDenied: (ctx) => ctx.notify('Cancelled. Nothing changed.'),
-      stepChanged(ctx, from) {
+      stepChanged(ctx, from, to) {
         if (from === RESULT && active) {
           stop();
           ctx.notify('Cancellation requested. Reopen /update to see the latest status.');
         }
         pending = undefined;
+        if (to === MAIN && backgroundChanged) syncBackground(ctx);
       },
       closed(reason) {
         stop();
@@ -679,7 +708,15 @@ export function openUpdates(request: SettingsOpenRequest): PopupOpenResult {
   );
   if (opened.opened) {
     try {
-      refresh(opened.context, service.readUpdateStatus());
+      const initial = service.readUpdateStatus();
+      refresh(opened.context, initial);
+      if (initial.source === 'native') {
+        const unsubscribe = service.subscribeBackgroundUpdates?.((progress) =>
+          syncBackground(opened.context, progress),
+        );
+        if (unsubscribe)
+          opened.context.signal.addEventListener('abort', unsubscribe, { once: true });
+      }
     } catch (error) {
       failure(opened.context, error);
     }

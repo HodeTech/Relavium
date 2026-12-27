@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as updates from '../updates/service.js';
+import { UpdateError } from '../updates/release.js';
 import { popupBody } from './frame-model.js';
 import { popupGeometry } from './geometry.js';
 import { currentStep } from './popup-reducer.js';
@@ -15,6 +16,7 @@ vi.mock('../updates/service.js', async (original) => ({
   installUpdate: vi.fn(),
   skipUpdate: vi.fn(),
   cancelUpdate: vi.fn(),
+  subscribeBackgroundUpdates: vi.fn(),
   updateErrorMessage: () => 'Could not access update settings.',
 }));
 
@@ -356,7 +358,10 @@ describe('CLI updates', () => {
       t.esc();
       t.select('cancel');
       await flush();
-      expect(updates.cancelUpdate).toHaveBeenCalledWith('0.2.4', false, expect.any(AbortSignal));
+      expect(updates.cancelUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({ pending: '0.2.4', pendingAutomatic: false }),
+        expect.any(AbortSignal),
+      );
       expect(t.shown()).toContain('0.2.4 downloaded');
     },
   );
@@ -406,6 +411,97 @@ describe('CLI updates', () => {
     expect(t.shown()).not.toContain('Ready for next start');
   });
 
+  it('updates the open popup during automatic transfers and keeps the highlighted action', () => {
+    const unsubscribe = vi.fn();
+    vi.mocked(updates.subscribeBackgroundUpdates).mockReturnValue(unsubscribe);
+    const start = { ...native, mode: 'automatic' } as const;
+    vi.mocked(updates.readUpdateStatus).mockReturnValue(start);
+    const t = open();
+    const changed = vi.mocked(updates.subscribeBackgroundUpdates).mock.calls[0]?.[0];
+    if (!changed) throw new Error('Missing automatic update listener');
+    t.settle();
+    t.press('', DOWN);
+    expect(t.rows().highlighted).toBe('preferences');
+    const transfer = { ...start, downloading: '0.2.4' };
+    vi.mocked(updates.readUpdateStatus).mockReturnValue(transfer);
+    changed();
+    expect(t.shown()).toContain('Cancel download and skip 0.2.4');
+    changed(60);
+    expect(t.shown()).toContain('60%');
+    expect(updates.readUpdateStatus).toHaveBeenCalledTimes(2);
+    expect(t.rows().highlighted).toBe('preferences');
+    t.enter();
+    vi.mocked(updates.readUpdateStatus).mockReturnValue({
+      ...start,
+      pending: '0.2.4',
+      pendingAutomatic: true,
+    });
+    changed();
+    expect(t.rows().highlighted).toBe('automatic');
+    t.esc();
+    expect(t.shown()).toContain('ready for next start');
+    expect(t.shown()).not.toContain('Cancel download');
+    t.esc();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports an unconfirmed cancellation even if the operator closed the popup', async () => {
+    vi.mocked(updates.readUpdateStatus).mockReturnValue(offer);
+    let rejectStage: ((error: UpdateError) => void) | undefined;
+    vi.mocked(updates.installUpdate).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectStage = reject;
+        }),
+    );
+    const t = open();
+    const warning = vi.spyOn(t.host, 'handoffFailed');
+    t.select('patch');
+    t.arm();
+    t.confirm();
+    await flush();
+    t.esc();
+    t.esc();
+    rejectStage?.(new UpdateError('cancel-unconfirmed'));
+    await flush();
+    expect(warning).toHaveBeenCalledOnce();
+  });
+
+  it('can stop an automatic download that started after the popup opened', async () => {
+    const start = { ...offer, mode: 'automatic' } as const;
+    vi.mocked(updates.readUpdateStatus).mockReturnValue(start);
+    const t = open();
+    const changed = vi.mocked(updates.subscribeBackgroundUpdates).mock.calls[0]?.[0];
+    if (!changed) throw new Error('Missing automatic update listener');
+    vi.mocked(updates.readUpdateStatus).mockReturnValue({ ...start, downloading: '0.2.4' });
+    vi.mocked(updates.skipUpdate).mockResolvedValue({ ...start, skipped: '0.2.4' });
+    changed();
+    t.select('stop');
+    await flush();
+    expect(updates.skipUpdate).toHaveBeenCalledWith('0.2.4', expect.any(AbortSignal));
+    expect(t.shown()).not.toContain('Cancel download');
+    expect(t.shown()).toContain('0.2.4 · skipped');
+  });
+
+  it('retires a failed automatic download and shows the failure without reopening', () => {
+    const start = { ...offer, mode: 'automatic' } as const;
+    vi.mocked(updates.readUpdateStatus).mockReturnValue({
+      ...start,
+      downloading: '0.2.4',
+      progress: 50,
+    });
+    const t = open();
+    expect(t.shown()).toContain('50%');
+    vi.mocked(updates.readUpdateStatus).mockReturnValue({ ...start, failure: 'space' });
+    const changed = vi.mocked(updates.subscribeBackgroundUpdates).mock.calls[0]?.[0];
+    if (!changed) throw new Error('Missing automatic update listener');
+    changed();
+    expect(t.shown()).toContain('Last update attempt failed');
+    expect(t.shown()).not.toContain('50%');
+    expect(t.rows().all).not.toContain('Cancel download and skip 0.2.4');
+    expect(t.shown()).not.toContain('ready for next start');
+  });
+
   it('keeps held releases cancellable and never calls them ready', async () => {
     vi.mocked(updates.readUpdateStatus).mockReturnValue({
       ...offer,
@@ -422,7 +518,10 @@ describe('CLI updates', () => {
     t.esc();
     t.select('cancel');
     await flush();
-    expect(updates.cancelUpdate).toHaveBeenCalledWith('0.2.4', true, expect.any(AbortSignal));
+    expect(updates.cancelUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ pending: '0.2.4', pendingAutomatic: true }),
+      expect.any(AbortSignal),
+    );
   });
   it('labels both skipped releases and keeps their manual review actions', () => {
     vi.mocked(updates.readUpdateStatus).mockReturnValue({
