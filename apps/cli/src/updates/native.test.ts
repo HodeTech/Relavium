@@ -111,6 +111,22 @@ it('only stages the current-line patch, then revokes a queued automatic activati
   expect(service.readStatus().pending).toBeUndefined();
 });
 
+it.each([
+  [line.version, stable.version],
+  [stable.version, line.version],
+])('keeps independent skips for %s then %s across sessions', async (first, last) => {
+  const { service, second, stage, advance } = fixture();
+  await service.changeMode('automatic');
+  await service.checkNow();
+  await service.skip(first);
+  await second.skip(last);
+  advance();
+  expect(await service.background()).toBeUndefined();
+  expect(stage).not.toHaveBeenCalled();
+  expect(second.readStatus().skippedVersions).toEqual([first, last]);
+  expect((await service.install('latest')).pending).toBe(line.version);
+});
+
 it('skips a queued patch but still offers a manual install without revoking it on a mode change', async () => {
   const { service, second, stage, cancel, advance } = fixture();
   await service.changeMode('automatic');
@@ -158,6 +174,44 @@ it('checks consent again after asynchronous helper verification', async () => {
   expect(service.readStatus().mode).toBe('manual');
 });
 
+it('clears the previous failure only when retrying the exact install succeeds', async () => {
+  const { service, stage } = fixture();
+  stage.mockRejectedValueOnce(new UpdateError('space'));
+  await expect(service.install(line.version)).rejects.toThrow('space');
+  expect(service.readStatus().failure).toBe('space');
+  const next = await service.install(line.version);
+  expect(next.pending).toBe(line.version);
+  expect(next.failure).toBeUndefined();
+  expect(next.held).toBeUndefined();
+});
+
+it('keeps a concurrent failure with the same code and timestamp on another successful retry', async () => {
+  const { service, second, stage, check } = fixture();
+  const finish = stage.getMockImplementation();
+  if (!finish) throw new Error('No fixture stage');
+  stage.mockRejectedValueOnce(new UpdateError('space'));
+  await expect(service.install(line.version)).rejects.toThrow('space');
+  stage.mockImplementationOnce(async (...args) => {
+    check.mockRejectedValueOnce(new UpdateError('space'));
+    await expect(second.checkNow()).rejects.toThrow('space');
+    await finish(...args);
+  });
+  expect((await service.install(line.version)).failure).toBe('space');
+  expect(second.readStatus().failure).toBe('space');
+});
+
+it('holds a pending automatic release after a failed check or a changed recommendation', async () => {
+  const { service, second, check } = fixture();
+  await service.changeMode('automatic');
+  await service.background();
+  check.mockRejectedValueOnce(new UpdateError('expired'));
+  await expect(second.checkNow()).rejects.toThrow('expired');
+  expect(service.readStatus()).toMatchObject({ pending: line.version, held: 'expired' });
+  check.mockResolvedValueOnce({ state: 'checked', stable, line: { ...line, version: '0.2.9' } });
+  expect(await second.checkNow()).toMatchObject({ pending: line.version, held: 'changed' });
+  expect((await service.cancel(line.version, true)).pending).toBeUndefined();
+});
+
 describe.skipIf(process.platform === 'win32')('native maintenance protocol', () => {
   let home: string;
   let folder: string;
@@ -192,6 +246,7 @@ describe.skipIf(process.platform === 'win32')('native maintenance protocol', () 
         protocol: 1,
         current: { version: current, manifest: hash(manifest) },
         launcher: hash('launcher'),
+        npmBackup: hash('previous npm launcher'),
       }),
       { mode: 0o600 },
     );
@@ -246,12 +301,94 @@ describe.skipIf(process.platform === 'win32')('native maintenance protocol', () 
     ).rejects.toThrow('space');
     expect(updateErrorMessage(new Error('PRIVATE'))).not.toContain('PRIVATE');
   });
+  it('accepts a migrated selection and reports the persisted hold on the queued release', () => {
+    const delivery = helper('exit 1');
+    writeFileSync(
+      join(root, 'pending.json'),
+      JSON.stringify({
+        from: {
+          version: current,
+          manifest: hash(readFileSync(join(folder, 'files.json'), 'utf8')),
+        },
+        to: { version: line.version, manifest: hash('patch') },
+        automatic: true,
+        request: 'd'.repeat(32),
+        held: 'withdrawn',
+      }),
+    );
+    expect(delivery.inspect()).toMatchObject({
+      managed: true,
+      pending: line.version,
+      held: 'withdrawn',
+    });
+  });
+  it('streams only structured transfer progress without forwarding stderr', async () => {
+    const progress = vi.fn();
+    const result = 'echo \'{"state":"pending","version":"0.2.8"}\'';
+    const delivery = helper(
+      [
+        "printf '{\"prog' >&2",
+        "echo 'ress\":10}' >&2",
+        'echo \'{"progress":50}\' >&2',
+        'echo \'{"progress":100}\' >&2',
+        result,
+      ].join('\n'),
+    );
+    await delivery.stage(line.version, false, undefined, undefined, progress);
+    expect(progress.mock.calls).toEqual([[10], [50], [100]]);
+    progress.mockClear();
+    await expect(
+      helper('echo \'{"progress":123,"private":"SECRET"}\' >&2\n' + result).stage(
+        line.version,
+        false,
+        undefined,
+        undefined,
+        progress,
+      ),
+    ).rejects.toThrow('trust');
+    expect(progress).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    'waits for cooperative shutdown and retracts only its own published intent (match %s)',
+    async (match) => {
+      const script = [
+        'echo "$*" >> "$HOME/action"',
+        'if [ "$1" = cancel ]; then echo \'{"state":"cancelled"}\'; exit 0; fi',
+        'echo \'{"progress":50}\' >&2',
+        'if read -r line; then exit 2; fi',
+        'echo stopped > "$HOME/stopped"',
+        'request=' + (match ? '"$5"' : '"00000000000000000000000000000000"'),
+        'echo \'{"from":{"version":"0.2.0","manifest":"' +
+          hash('current') +
+          '"},"to":{"version":"0.2.8","manifest":"' +
+          hash('patch') +
+          '"},"automatic":false,"request":"\'"$request"\'"}\' > ../../pending.json',
+        'echo \'{"state":"pending","version":"0.2.8"}\'',
+      ].join('\n');
+      const controller = new AbortController();
+      await expect(
+        helper(script).stage(line.version, false, controller.signal, undefined, () =>
+          controller.abort(),
+        ),
+      ).rejects.toThrow('cancelled');
+      expect(readFileSync(join(home, 'stopped'), 'utf8')).toBe('stopped\n');
+      const calls = readFileSync(join(home, 'action'), 'utf8').trim().split('\n');
+      expect(calls).toHaveLength(match ? 2 : 1);
+      const request = calls[0]?.split(' ').at(-1);
+      expect(request).toMatch(/^[0-9a-f]{32}$/u);
+      if (match) expect(calls[1]).toBe('cancel 0.2.0 0.2.8 manual ' + request);
+    },
+  );
+
   it('binds stage and cancel to the exact version and authority, and honours cancellation', async () => {
     const delivery = helper(
       'echo "$*" > "$HOME/action"\nprintf "%s" \'{"state":"pending","version":"0.2.8"}\'',
     );
     await delivery.stage('0.2.8', true);
-    expect(readFileSync(join(home, 'action'), 'utf8')).toBe('stage 0.2.0 0.2.8 automatic\n');
+    expect(readFileSync(join(home, 'action'), 'utf8')).toMatch(
+      /^stage 0\.2\.0 0\.2\.8 automatic [0-9a-f]{32}\n$/u,
+    );
     await expect(delivery.stage('0.2.9', true)).rejects.toThrow('ownership');
     await helper('echo "$*" > "$HOME/action"\nprintf "%s" \'{"state":"cancelled"}\'').cancel(
       '0.2.8',

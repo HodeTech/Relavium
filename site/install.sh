@@ -102,6 +102,55 @@ async function authorizeActivation() {
   });
   check(result && !stopped, 'Update cancelled.');
 }
+// The in-app updater already owns this SQLite claim. On the website route
+// keep the same claim across the last identity check and atomic replacement.
+// A new link uses no-clobber semantics, including when no state folder exists.
+function switchCommand(stage, before, publish) {
+  if (updateRequest || !before) return publish();
+  const message = 'Close other installers and check your personal Relavium folder before retrying.';
+  const dir = path.join(fs.realpathSync(HOME), '.relavium');
+  if (!fs.lstatSync(dir, { throwIfNoEntry: false })) fs.mkdirSync(dir, { mode: 0o700 });
+  const info = fs.lstatSync(dir);
+  check(
+    info.isDirectory() &&
+      fs.realpathSync(dir) === dir &&
+      (windows || (info.uid === process.getuid() && (info.mode & 0o777) === 0o700)),
+    message,
+  );
+  const lock = path.join(dir, 'cli-install.lock');
+  if (!fs.lstatSync(lock, { throwIfNoEntry: false }))
+    fs.writeFileSync(lock, '', { flag: 'wx', mode: 0o600 });
+  const stat = fs.lstatSync(lock, { bigint: true });
+  check(
+    stat.isFile() &&
+      stat.size === 0n &&
+      stat.nlink === 1n &&
+      fs.realpathSync(lock) === lock &&
+      (windows || (stat.uid === BigInt(process.getuid()) && (stat.mode & 0o777n) === 0o600n)) &&
+      ['-journal', '-wal', '-shm'].every(
+        (suffix) => !fs.lstatSync(lock + suffix, { throwIfNoEntry: false }),
+      ),
+    message,
+  );
+  const Driver = createRequire(path.join(stage, entry))('better-sqlite3');
+  const claim = new Driver(lock, { fileMustExist: true, timeout: 0 });
+  try {
+    try {
+      claim.exec('BEGIN EXCLUSIVE');
+    } catch {
+      throw new Error(message);
+    }
+    const held = fs.lstatSync(lock, { bigint: true });
+    check(
+      ['dev', 'ino', 'mode', 'size', 'ctimeNs', 'nlink'].every((key) => stat[key] === held[key]),
+      message,
+    );
+    return publish();
+  } finally {
+    claim.close();
+  }
+}
+
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
     stopped = true;
@@ -415,9 +464,9 @@ async function install(stage, scratch, target) {
   return version;
 }
 
-module.exports = { install, marker, launcher, authorizeActivation };
+module.exports = { install, marker, launcher, authorizeActivation, switchCommand };
 // END common installer
-/* global HOME, PATH, authorizeActivation, check, entry, fs, install, launcher, marker, path, release, stopped, updateRequest */
+/* global switchCommand, HOME, PATH, authorizeActivation, check, entry, fs, install, launcher, marker, path, release, stopped, updateRequest */
 const dirs = PATH.split(path.delimiter);
 
 function directory(parent, name, privateOnly = false) {
@@ -491,18 +540,20 @@ async function main() {
     fs.writeFileSync(path.join(stage, marker), version + '\n', { flag: 'wx' });
     const file = path.join(stage, launcher);
     await authorizeActivation();
-    check(
-      !stopped && previous(bin, store) === before,
-      'Installation interrupted or launcher changed. Please try again.',
-    );
-    if (before) {
-      const link = path.join(stage, 'launcher');
-      fs.symlinkSync(file, link);
-      fs.renameSync(link, bin);
-    } else {
-      fs.symlinkSync(file, bin);
-    }
-    activated = true;
+    switchCommand(stage, before, () => {
+      check(
+        !stopped && previous(bin, store) === before,
+        'Installation interrupted or launcher changed. Please try again.',
+      );
+      if (before) {
+        const link = path.join(stage, 'launcher');
+        fs.symlinkSync(file, link);
+        fs.renameSync(link, bin);
+      } else {
+        fs.symlinkSync(file, bin);
+      }
+      activated = true;
+    });
     console.log('Installed Relavium ' + version + ' in ~/.local/bin.');
     const first = commandOnPath();
     const onPath = first === file;

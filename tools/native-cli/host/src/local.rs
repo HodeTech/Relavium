@@ -130,6 +130,7 @@ db.close();
 
 fn flush(folder: &Path) -> io::Result<()> {
     for child in folder.read_dir()? {
+        progress::checkpoint()?;
         let item = child?;
         if item.file_type()?.is_dir() {
             flush(&item.path())?;
@@ -146,6 +147,14 @@ fn flush(folder: &Path) -> io::Result<()> {
 
 /// Caller holds the single-writer lock and has authenticated the archive and manifest.
 pub fn stage(layout: &Layout, archive_path: &Path, v: &Version) -> io::Result<PathBuf> {
+    stage_in(layout, archive_path, v, &layout.root.join("versions"))
+}
+pub fn stage_in(
+    layout: &Layout,
+    archive_path: &Path,
+    v: &Version,
+    scratch: &Path,
+) -> io::Result<PathBuf> {
     v.validate()?;
     let parent = layout.root.join("versions");
     let final_dir = parent.join(&v.version);
@@ -154,11 +163,12 @@ pub fn stage(layout: &Layout, archive_path: &Path, v: &Version) -> io::Result<Pa
         archive::verify(&final_dir, TARGET, &v.version, &v.manifest)?;
         smoke(&final_dir, v)?;
     } else {
-        let temp = private_temp(&parent)?;
+        let temp = private_temp(scratch)?;
         archive::extract(archive_path, temp.path(), TARGET, &v.version, &v.manifest)?;
         smoke(temp.path(), v)?;
         archive::verify(temp.path(), TARGET, &v.version, &v.manifest)?;
         flush(temp.path())?;
+        progress::checkpoint()?;
         fs::rename(temp.path(), &final_dir)?;
         sync_dir(&parent)?;
     }
@@ -201,6 +211,7 @@ pub(crate) fn first_install_locked(layout: &Layout, v: &Version) -> io::Result<(
         current: v.clone(),
         previous: None,
         launcher: hash,
+        npm_backup: None,
     };
     if !state.try_exists()? {
         layout.select(&selection)?;

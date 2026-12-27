@@ -45,14 +45,17 @@
       before running the file. A checksum alone cannot prove who signed it.
     </p>
     <p data-i18n="directSetup">
-      Replace <code dir="ltr">FILE</code> with the path to the verified executable. Run
-      <code dir="ltr">FILE setup</code>.
+      Replace <code dir="ltr">FILE</code> with the full path to the verified installer.
+      <span data-i18n="makeExecutable"
+        >Allow execution with <code dir="ltr">chmod u+x "FILE"</code>.</span
+      >
+      Run <code dir="ltr" id="native-setup">"FILE" setup</code>.
     </p>
     <p data-i18n="offline">
       For offline setup, keep the kit’s <code dir="ltr">metadata/</code> and
       <code dir="ltr">targets/</code> folders beside the installer. Run
-      <code dir="ltr">FILE setup-offline</code>. Request a fresh kit if any file is missing or
-      expired.
+      <code dir="ltr" id="native-offline">"FILE" setup-offline</code>. Request a fresh kit if any
+      file is missing or expired.
     </p>
     <a href="/install-v1.cmd" dir="ltr" hidden>install-v1.cmd</a>
   </details>

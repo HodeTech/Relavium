@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -319,7 +320,7 @@ function exercise({ document, Event, localStorage }, pageText, releaseTeam, cmdI
 }
 
 // Exercise the rendered pins without fetching, opening or executing a download.
-function exerciseNative({ document, Event, navigator, innerWidth }) {
+function exerciseNative({ document, Event, navigator, innerWidth }, scriptHash) {
   const find = (selector) => document.querySelector(selector);
   const target = find('#native-target');
   const selection = find('#native-selection');
@@ -328,7 +329,6 @@ function exerciseNative({ document, Event, navigator, innerWidth }) {
   const powershell =
     "& { $ErrorActionPreference='Stop'; $s=irm -MaximumRedirection 0 https://site.rehearsal.invalid/install-v1.ps1; iex $s }";
   const commands = {
-    bash: "bash -o pipefail -c 'curl -fsS https://site.rehearsal.invalid/install-v1.sh | bash'",
     ps: powershell,
     cmd: `powershell -NoProfile -Command "${powershell}"`,
   };
@@ -365,6 +365,8 @@ function exerciseNative({ document, Event, navigator, innerWidth }) {
         check(!selection.hidden && !details.open && visible(download), 'direct download');
         check(download.href === 'https://downloads.rehearsal.invalid/' + helper, 'download origin');
         check(find('#native-download bdi').textContent === row.text, 'download platform');
+        details.querySelector('summary').click();
+        check(details.open && visible(find('#native-hash')), 'verification layout');
         const methods = windows ? ['ps', 'cmd'] : ['bash'];
         for (const method of methods) {
           const button = find('[data-installer="' + method + '"]');
@@ -379,14 +381,29 @@ function exerciseNative({ document, Event, navigator, innerWidth }) {
           );
           copied = undefined;
           copy.click();
-          check(copied === commands[method] && copied === command.textContent, 'copied ' + method);
+          check(copied && copied === command.textContent, 'copied ' + method);
+          if (method === 'bash') {
+            check(
+              copied.includes(scriptHash) &&
+                copied.includes('https://site.rehearsal.invalid/install-v1.sh'),
+              'Bash script pin',
+            );
+          } else check(copied === commands[method], 'Windows command');
+          const file = method === 'ps' ? '& "FILE"' : '"FILE"';
+          check(
+            find('#native-setup').textContent === file + ' setup' &&
+              find('#native-offline').textContent === file + ' setup-offline',
+            'quoted setup path',
+          );
+          check(
+            details.innerText.includes('chmod u+x "FILE"') === !windows,
+            'execution permission',
+          );
           check(
             find('#native-review').pathname === '/install-v1.' + (windows ? 'ps1' : 'sh'),
             'script review',
           );
         }
-        details.querySelector('summary').click();
-        check(details.open && visible(find('#native-hash')), 'verification layout');
         check(
           find('#native-triple').textContent === row.value &&
             find('#native-version').textContent === version &&
@@ -425,7 +442,10 @@ function exerciseNative({ document, Event, navigator, innerWidth }) {
 }
 
 async function checkNative(page, evaluate) {
-  const rows = await evaluate('(' + exerciseNative + ')(window)');
+  const scriptHash = createHash('sha256').update(site.get('/install-v1.sh')).digest('hex');
+  const rows = await evaluate(
+    '(' + exerciseNative + ')(window,' + JSON.stringify(scriptHash) + ')',
+  );
   for (const [target, helper, size] of rows) {
     const windows = target.endsWith('-windows-msvc');
     const hash = helper.slice(8, 72);

@@ -1,4 +1,4 @@
-/* global HOME, PATH, authorizeActivation, check, entry, fs, install, launcher, marker, path, release, stopped, updateRequest */
+/* global switchCommand, HOME, PATH, authorizeActivation, check, entry, fs, install, launcher, marker, path, release, stopped, updateRequest */
 const dirs = PATH.split(path.delimiter);
 
 function directory(parent, name, privateOnly = false) {
@@ -72,18 +72,20 @@ async function main() {
     fs.writeFileSync(path.join(stage, marker), version + '\n', { flag: 'wx' });
     const file = path.join(stage, launcher);
     await authorizeActivation();
-    check(
-      !stopped && previous(bin, store) === before,
-      'Installation interrupted or launcher changed. Please try again.',
-    );
-    if (before) {
-      const link = path.join(stage, 'launcher');
-      fs.symlinkSync(file, link);
-      fs.renameSync(link, bin);
-    } else {
-      fs.symlinkSync(file, bin);
-    }
-    activated = true;
+    switchCommand(stage, before, () => {
+      check(
+        !stopped && previous(bin, store) === before,
+        'Installation interrupted or launcher changed. Please try again.',
+      );
+      if (before) {
+        const link = path.join(stage, 'launcher');
+        fs.symlinkSync(file, link);
+        fs.renameSync(link, bin);
+      } else {
+        fs.symlinkSync(file, bin);
+      }
+      activated = true;
+    });
     console.log('Installed Relavium ' + version + ' in ~/.local/bin.');
     const first = commandOnPath();
     const onPath = first === file;

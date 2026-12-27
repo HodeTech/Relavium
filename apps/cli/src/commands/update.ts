@@ -8,6 +8,7 @@ import { compareReleases, releaseVersion, UpdateError } from '../updates/release
 import {
   checkForUpdate,
   installUpdate,
+  holdMessage,
   nativeInstallation,
   updateErrorMessage,
   type UpdateStatus,
@@ -15,6 +16,16 @@ import {
 import type { CommandExecutor } from './input.js';
 
 function resultText(status: UpdateStatus, requested: unknown) {
+  if (status.pending && status.held)
+    return (
+      'Relavium ' +
+      status.pending +
+      ' on hold. Running ' +
+      status.current +
+      '. ' +
+      holdMessage(status.held) +
+      ' Open /update to review or cancel.'
+    );
   if (status.pending)
     return (
       'Relavium ' +
@@ -75,11 +86,11 @@ export const updateCommand: CommandExecutor = (input, ctx) =>
         'invalid_invocation',
         'Use relavium update --check or relavium update --version X.Y.Z.',
       );
-    if (
+    const interactive =
       shouldEmitCategory(global, 'decoration') &&
       isInteractiveTerminal({ ...io, json: global.json }) &&
-      io.nativeStderr?.isTTY
-    )
+      io.nativeStderr?.isTTY;
+    if (interactive)
       io.writeErr(
         check
           ? nativeInstallation
@@ -90,9 +101,18 @@ export const updateCommand: CommandExecutor = (input, ctx) =>
     let status: UpdateStatus;
     try {
       const signal = commandLifetime?.work.signal;
+      const target = typeof version === 'string' ? version : 'latest';
       status = check
         ? await checkForUpdate(signal)
-        : await installUpdate(typeof version === 'string' ? version : 'latest', signal);
+        : interactive && nativeInstallation
+          ? await installUpdate(target, signal, (percent) =>
+              io.writeErr(
+                percent === 100
+                  ? 'Downloaded 100%. Verifying package…\n'
+                  : 'Downloading · ' + percent + '%\n',
+              ),
+            )
+          : await installUpdate(target, signal);
     } catch (error) {
       const invalid =
         error instanceof UpdateError &&

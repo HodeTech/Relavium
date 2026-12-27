@@ -234,6 +234,7 @@ impl Verified {
             futures::pin_mut!(stream);
             let mut remaining = length;
             while let Some(chunk) = stream.try_next().await.map_err(failure)? {
+                crate::progress::checkpoint()?;
                 let before = remaining;
                 remaining = remaining
                     .checked_sub(chunk.len() as u64)

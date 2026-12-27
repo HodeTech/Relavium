@@ -258,6 +258,7 @@ pub fn verify(dest: &Path, target: &str, version: &str, manifest_hash: &str) -> 
     inventory.consume(INDEX, meta.len(), File::open(index)?, io::sink())?;
     let mut pending = vec![dest.to_path_buf()];
     while let Some(directory) = pending.pop() {
+        crate::progress::checkpoint()?;
         for entry in fs::read_dir(directory)? {
             let path = entry?.path();
             let name = path
@@ -312,6 +313,7 @@ fn untar(input: BufReader<File>, dest: &Path, inventory: &mut Inventory<'_>) -> 
     let mut archive = tar::Archive::new(GzDecoder::new(input));
     let mut next_path: Option<Vec<u8>> = None;
     for item in archive.entries()?.raw(true) {
+        crate::progress::checkpoint()?;
         let mut file = item?;
         let header = file.header();
         let size = file.size();
@@ -375,6 +377,7 @@ fn unzip(mut input: BufReader<File>, dest: &Path, inventory: &mut Inventory<'_>)
     let mut position = start;
     let mut entries = Vec::with_capacity(count);
     for index in 0..count {
+        crate::progress::checkpoint()?;
         let item = zip.by_index_raw(index)?;
         let permissions = item.unix_mode().ok_or_else(invalid)?;
         require(
@@ -402,6 +405,7 @@ fn unzip(mut input: BufReader<File>, dest: &Path, inventory: &mut Inventory<'_>)
     // also rejects overlapping offsets and unindexed local entries.
     input.rewind()?;
     for (name, offset, compressed, size, crc, permissions) in entries {
+        crate::progress::checkpoint()?;
         require(input.stream_position()? == offset)?;
         let item = zip::read::read_zipfile_from_stream(&mut input)?.ok_or_else(invalid)?;
         require(

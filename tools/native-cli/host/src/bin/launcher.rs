@@ -30,32 +30,45 @@ fn apply_pending(layout: &Layout) -> io::Result<()> {
     require(result.status.success())
 }
 
-fn launch() -> io::Result<ExitCode> {
-    let layout = Layout::discover(false)?;
+fn session(layout: &Layout) -> io::Result<std::fs::File> {
+    let sessions = layout.lock("sessions")?;
+    sessions.lock_shared()?;
     ordinary(&layout.command, 32 << 20)?;
     let exe = std::env::current_exe()?.canonicalize()?;
     if layout.command.canonicalize()? != exe {
         #[cfg(unix)]
         return Err(io::Error::other("conflict"));
         #[cfg(windows)]
-        takeover::alias(&layout, &exe)?;
+        takeover::alias(layout, &exe)?;
     }
     require(!layout.root.join("removing.json").try_exists()?)?;
-    if layout.root.join("repair-next").try_exists()? {
-        let writer = layout.lock("writer")?;
-        writer.try_lock()?;
-        recovery::resume_repair(&layout)?;
-    }
-    if layout.root.join("pending.json").try_exists()? && apply_pending(&layout).is_err() {
-        use std::io::IsTerminal;
-        if io::stderr().is_terminal() {
-            eprintln!(
-                "Update waiting. Opening your installed version. Check /update before retrying."
-            );
+    Ok(sessions)
+}
+
+fn launch() -> io::Result<ExitCode> {
+    let layout = Layout::discover(false)?;
+    let mut sessions = session(&layout)?;
+    // Maintenance may need the exclusive lease. Validate the command again
+    // under the new reader lease before using the updated selection.
+    if layout.root.join("repair-next").try_exists()?
+        || layout.root.join("pending.json").try_exists()?
+    {
+        drop(sessions);
+        if layout.root.join("repair-next").try_exists()? {
+            let writer = layout.lock("writer")?;
+            writer.try_lock()?;
+            recovery::resume_repair(&layout)?;
         }
+        if layout.root.join("pending.json").try_exists()? && apply_pending(&layout).is_err() {
+            use std::io::IsTerminal;
+            if io::stderr().is_terminal() {
+                eprintln!(
+                    "Update waiting. Opening your installed version. Check /update before retrying."
+                );
+            }
+        }
+        sessions = session(&layout)?;
     }
-    let sessions = layout.lock("sessions")?;
-    sessions.lock_shared()?;
     let selected = layout.selection()?;
     let folder = selected.current.dir(&layout)?;
     for part in [

@@ -123,6 +123,7 @@ def perform(work, tree, repo, output, first, *, smoke=True):
     result = run([origin, "setup-offline"], env, work)
     expect(b"Already installed" in result and version.encode() in result and b"PATH" in result,
            "setup should explain missing PATH without changing shell settings")
+    expect(b"relavium --version shows" not in result, "advised running a missing command")
     current(version)
     if smoke:
         subprocess.run([sys.executable, HERE / "smoke.py", "--payload", root / "versions" / version,
@@ -162,6 +163,7 @@ def perform(work, tree, repo, output, first, *, smoke=True):
     print("Stage during an active session, activate offline and recover", flush=True)
     with active_session(root):
         request(updated, ["offline", second], "pending")
+        request(updated, ["cancel", version, second, "manual", "0"*32], "error")
         request(updated, ["cancel", version, second, "automatic"], "error")
         request(updated, ["cancel", version, third, "manual"], "error")
         request(updated, ["cancel", version, second, "manual"], "cancelled")
@@ -187,6 +189,8 @@ def perform(work, tree, repo, output, first, *, smoke=True):
     request(withdrawn, ["offline", second], "error")
     current(version)
     request(updated, ["offline", second], "error")
+    expect(json.loads((root / "pending.json").read_bytes()).get("held") == "withdrawn",
+           "rejected activation still marked ready")
     request(withdrawn, ["cancel"], "cancelled")
     current(version)
     run([withdrawn, "verify"], env, work)

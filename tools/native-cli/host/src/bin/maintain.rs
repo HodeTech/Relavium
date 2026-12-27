@@ -86,6 +86,7 @@ fn verify() -> io::Result<()> {
     lock.lock_shared()?;
     let value = dirs.selection()?;
     local::check_launcher(&dirs.command, &value.launcher)?;
+    takeover::verify_backup(&dirs, &value)?;
     let v = value.current;
     let folder = v.dir(&dirs)?;
     archive::verify(&folder, TARGET, &v.version, &v.manifest)?;
@@ -171,11 +172,18 @@ fn setup(request: &str) -> ExitCode {
                             r#"In PowerShell run & "$env:LOCALAPPDATA\Relavium\bin\relavium.exe""#
                         );
                     }
+                    println!("Check {} --version for {version}.", progress::DEST);
+                    let lookup = if cfg!(windows) {
+                        "Get-Command relavium in PowerShell"
+                    } else {
+                        "command -v relavium"
+                    };
                     println!(
-                        "The short command does not resolve here. To use it, put this bin folder first in your user PATH."
+                        "The short command does not resolve here. Put this bin folder first in your user PATH and check with {lookup} in a new terminal."
                     );
+                } else {
+                    println!("In a new terminal, check that relavium --version shows {version}.");
                 }
-                println!("In a new terminal, check that relavium --version shows {version}.");
             }
             ExitCode::SUCCESS
         }

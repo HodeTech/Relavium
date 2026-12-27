@@ -1,4 +1,4 @@
-/* global HOME, authorizeActivation, check, env, fs, install, launcher, marker, path, run, stagingHome, stopped, updateRequest, windows */
+/* global switchCommand, HOME, authorizeActivation, check, env, fs, install, launcher, marker, path, run, stagingHome, stopped, updateRequest, windows */
 function directory(parent, name) {
   const dir = path.join(parent, name);
   if (!fs.lstatSync(dir, { throwIfNoEntry: false })) fs.mkdirSync(dir);
@@ -90,13 +90,15 @@ async function main() {
       check(reported === version, hint);
       fs.rmSync(scratch, { recursive: true });
       await authorizeActivation();
-      check(
-        !stopped && previous(bin, store) === before && fs.readFileSync(next, 'utf8') === command,
-        'The launcher changed. Please retry.',
-      );
-      if (before) fs.renameSync(next, bin);
-      else fs.linkSync(next, bin);
-      active = true;
+      switchCommand(stage, before, () => {
+        check(
+          !stopped && previous(bin, store) === before && fs.readFileSync(next, 'utf8') === command,
+          'The launcher changed. Please retry.',
+        );
+        if (before) fs.renameSync(next, bin);
+        else fs.linkSync(next, bin);
+        active = true;
+      });
     } finally {
       if (!active || !before) fs.unlinkSync(next);
     }

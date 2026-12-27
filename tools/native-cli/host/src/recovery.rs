@@ -85,9 +85,13 @@ pub fn remove(layout: &Layout) -> io::Result<Value> {
     let selection = if !starting {
         let v: Selection = read_record(&intent)?;
         v.current.validate()?;
-        require(valid_hash(&v.launcher))?;
+        require(
+            v.protocol == 1
+                && valid_hash(&v.launcher)
+                && v.npm_backup.as_deref().is_none_or(valid_hash),
+        )?;
         if state.try_exists()? {
-            require(layout.selection()?.current == v.current)?;
+            require(layout.selection()? == v)?;
         }
         v
     } else {
@@ -262,6 +266,7 @@ mod tests {
             },
             previous: None,
             launcher: "a".repeat(64),
+            npm_backup: None,
         };
         layout.select(&selection).unwrap();
         assert!(remove(&layout).is_err());

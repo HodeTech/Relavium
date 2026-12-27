@@ -55,10 +55,15 @@ if(!before.isFile() || before.nlink!==1n || before.size!==0n ||
 const db = new (req('better-sqlite3'))(path,{fileMustExist:true,timeout:0});
 try { db.exec('BEGIN EXCLUSIVE'); }
 catch (e) { process.exit(e.code==='SQLITE_BUSY'?2:1); }
-const after=fs.lstatSync(path,{bigint:true});
-for (const k of ['dev','ino','nlink','size','mode','ctimeNs']) if(before[k]!==after[k]) process.exit(1);
-fs.writeFileSync('ready','',{flag:'wx'});
-process.stdin.on('end',()=>db.close()).resume();
+function check() {
+  const after=fs.lstatSync(path,{bigint:true});
+  if(!db.inTransaction) process.exit(1);
+  for (const k of ['dev','ino','nlink','size','mode','ctimeNs']) if(before[k]!==after[k]) process.exit(1);
+  fs.writeFileSync('proof','',{flag:'wx'});
+  fs.renameSync('proof','ready');
+}
+process.stdin.on('data',check).on('end',()=>db.close());
+check();
 "#;
         let mut claim = Self(
             cmd.arg("-e")
@@ -71,18 +76,34 @@ process.stdin.on('end',()=>db.close()).resume();
                 .spawn()?,
             scratch,
         );
+        claim.wait_for_proof()?;
+        Ok(claim)
+    }
+    /// Check the transaction AND the file identity again just before the
+    /// switch. A new zero-byte file at the same name has a different lock.
+    pub fn held(&mut self) -> io::Result<()> {
+        self.0
+            .stdin
+            .as_mut()
+            .ok_or_else(|| Error::other("conflict"))?
+            .write_all(b"?")?;
+        self.wait_for_proof()
+    }
+    fn wait_for_proof(&mut self) -> io::Result<()> {
+        let ready = self.1.path().join("ready");
         let until = Instant::now() + Duration::from_secs(10);
-        while !claim.1.path().join("ready").try_exists()? {
-            claim.held()?;
+        while !ready.try_exists()? {
+            self.live()?;
             if Instant::now() >= until {
-                claim.0.kill()?;
+                self.0.kill()?;
                 return Err(Error::other("busy"));
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        Ok(claim)
+        fs::remove_file(ready)?;
+        self.live()
     }
-    pub fn held(&mut self) -> io::Result<()> {
+    fn live(&mut self) -> io::Result<()> {
         match self.0.try_wait()? {
             None => Ok(()),
             Some(status) if status.code() == Some(2) => Err(Error::other("busy")),

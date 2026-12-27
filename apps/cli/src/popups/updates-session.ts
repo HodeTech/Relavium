@@ -131,7 +131,6 @@ function nativeOverview(state: UpdateStatus): PopupContent {
     mode,
     checkedAt,
     available,
-    skipped,
     stable,
     line,
     pending,
@@ -162,13 +161,13 @@ function nativeOverview(state: UpdateStatus): PopupContent {
       effect: 'Check the selected version and native launcher. Manual mode remains available.',
     });
   } else if (pending) {
-    const held = state.pendingAutomatic && (mode !== 'automatic' || skipped === pending);
+    const held = state.held;
     lead.push(pending + (held ? ' on hold' : ' ready for next start'));
     rows.push(
       {
         id: 'ready',
-        label: 'Pending activation · ' + pending,
-        effect: held ? 'Automatic activation blocked by your preference.' : NATIVE_RESTART,
+        label: (held ? 'Activation on hold · ' : 'Pending activation · ') + pending,
+        effect: held ? updateService.holdMessage(held) : NATIVE_RESTART,
       },
       {
         id: 'cancel',
@@ -179,7 +178,11 @@ function nativeOverview(state: UpdateStatus): PopupContent {
       },
     );
   } else if (downloading) {
-    lead.push('Downloading and verifying ' + downloading);
+    lead.push(
+      'Downloading and verifying ' +
+        downloading +
+        (state.progress ? ' · ' + state.progress + '%' : ''),
+    );
     rows.push({
       id: 'stop',
       label: 'Cancel download and skip ' + downloading,
@@ -200,7 +203,7 @@ function nativeOverview(state: UpdateStatus): PopupContent {
       const label = compatibility === 'compatible' ? 'Review ' : 'Details ';
       rows.push({
         id: version === available ? 'install' : 'patch',
-        label: label + version + (skipped === version ? ' · skipped' : ''),
+        label: label + version + (updateService.isSkipped(state, version) ? ' · skipped' : ''),
         detail: describeRelease(release),
         effect: release.notes
           ? 'Release notes · ' + Array.from(release.notes).slice(0, 80).join('')
@@ -229,7 +232,7 @@ function nativeOverview(state: UpdateStatus): PopupContent {
     for (const version of new Set(versions)) {
       if (
         version &&
-        version !== skipped &&
+        !updateService.isSkipped(state, version) &&
         ['patch', 'new-line'].includes(compareReleases(version, current))
       )
         rows.push({
@@ -440,6 +443,14 @@ export function openUpdates(request: SettingsOpenRequest): PopupOpenResult {
             : 'Installing ' + version + ' · Esc requests cancellation'
           : 'Checking for updates · Esc cancels',
     });
+    const report = (percent: number) => {
+      if (active !== controller || signal.aborted) return;
+      const what =
+        percent === 100
+          ? 'Downloaded 100% · Verifying'
+          : 'Downloading ' + version + ' · ' + percent + '%';
+      ctx.setContent(RESULT, { kind: 'loading', what: what + ' · Esc cancels' }, []);
+    };
     const failed = (error: unknown) => {
       if (active === controller) active = undefined;
       if (!signal.aborted) {
@@ -464,13 +475,15 @@ export function openUpdates(request: SettingsOpenRequest): PopupOpenResult {
           const next = change
             ? await change(signal)
             : version
-              ? await service.installUpdate(version, signal)
+              ? status?.source === 'native'
+                ? await service.installUpdate(version, signal, report)
+                : await service.installUpdate(version, signal)
               : await service.checkForUpdate(signal);
           if (signal.aborted) return;
           active = undefined;
           refresh(ctx, next);
           if (notice) ctx.notify(notice, 'success');
-          if (version && next.pending === version)
+          if (version && next.pending === version && !next.held)
             show(
               ctx,
               RESULT,
@@ -540,10 +553,8 @@ export function openUpdates(request: SettingsOpenRequest): PopupOpenResult {
           ctx,
           DETAILS,
           page(
-            'Pending activation · ' + queued,
-            pendingAutomatic && (mode !== 'automatic' || status.skipped === queued)
-              ? 'Automatic activation blocked by your preference.'
-              : NATIVE_RESTART,
+            (status.held ? 'Activation on hold · ' : 'Pending activation · ') + queued,
+            status.held ? updateService.holdMessage(status.held) : NATIVE_RESTART,
           ),
         );
         break;

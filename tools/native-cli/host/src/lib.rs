@@ -162,13 +162,15 @@ pub fn valid_hash(text: &str) -> bool {
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
     pub protocol: u32,
     pub current: Version,
     pub previous: Option<Version>,
     pub launcher: String,
+    #[serde(default, rename = "npmBackup", skip_serializing_if = "Option::is_none")]
+    pub npm_backup: Option<String>,
 }
 
 pub struct Layout {
@@ -242,6 +244,7 @@ impl Layout {
     pub fn selection(&self) -> io::Result<Selection> {
         let value: Selection = read_record(&self.root.join("selection.json"))?;
         require(value.protocol == 1 && valid_hash(&value.launcher))?;
+        require(value.npm_backup.as_deref().is_none_or(valid_hash))?;
         value.current.validate()?;
         if let Some(prev) = &value.previous {
             prev.validate()?;

@@ -90,6 +90,55 @@ async function authorizeActivation() {
   });
   check(result && !stopped, 'Update cancelled.');
 }
+// The in-app updater already owns this SQLite claim. On the website route
+// keep the same claim across the last identity check and atomic replacement.
+// A new link uses no-clobber semantics, including when no state folder exists.
+function switchCommand(stage, before, publish) {
+  if (updateRequest || !before) return publish();
+  const message = 'Close other installers and check your personal Relavium folder before retrying.';
+  const dir = path.join(fs.realpathSync(HOME), '.relavium');
+  if (!fs.lstatSync(dir, { throwIfNoEntry: false })) fs.mkdirSync(dir, { mode: 0o700 });
+  const info = fs.lstatSync(dir);
+  check(
+    info.isDirectory() &&
+      fs.realpathSync(dir) === dir &&
+      (windows || (info.uid === process.getuid() && (info.mode & 0o777) === 0o700)),
+    message,
+  );
+  const lock = path.join(dir, 'cli-install.lock');
+  if (!fs.lstatSync(lock, { throwIfNoEntry: false }))
+    fs.writeFileSync(lock, '', { flag: 'wx', mode: 0o600 });
+  const stat = fs.lstatSync(lock, { bigint: true });
+  check(
+    stat.isFile() &&
+      stat.size === 0n &&
+      stat.nlink === 1n &&
+      fs.realpathSync(lock) === lock &&
+      (windows || (stat.uid === BigInt(process.getuid()) && (stat.mode & 0o777n) === 0o600n)) &&
+      ['-journal', '-wal', '-shm'].every(
+        (suffix) => !fs.lstatSync(lock + suffix, { throwIfNoEntry: false }),
+      ),
+    message,
+  );
+  const Driver = createRequire(path.join(stage, entry))('better-sqlite3');
+  const claim = new Driver(lock, { fileMustExist: true, timeout: 0 });
+  try {
+    try {
+      claim.exec('BEGIN EXCLUSIVE');
+    } catch {
+      throw new Error(message);
+    }
+    const held = fs.lstatSync(lock, { bigint: true });
+    check(
+      ['dev', 'ino', 'mode', 'size', 'ctimeNs', 'nlink'].every((key) => stat[key] === held[key]),
+      message,
+    );
+    return publish();
+  } finally {
+    claim.close();
+  }
+}
+
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
     stopped = true;
@@ -403,9 +452,9 @@ async function install(stage, scratch, target) {
   return version;
 }
 
-module.exports = { install, marker, launcher, authorizeActivation };
+module.exports = { install, marker, launcher, authorizeActivation, switchCommand };
 // END common installer
-/* global HOME, authorizeActivation, check, env, fs, install, launcher, marker, path, run, stagingHome, stopped, updateRequest, windows */
+/* global switchCommand, HOME, authorizeActivation, check, env, fs, install, launcher, marker, path, run, stagingHome, stopped, updateRequest, windows */
 function directory(parent, name) {
   const dir = path.join(parent, name);
   if (!fs.lstatSync(dir, { throwIfNoEntry: false })) fs.mkdirSync(dir);
@@ -497,13 +546,15 @@ async function main() {
       check(reported === version, hint);
       fs.rmSync(scratch, { recursive: true });
       await authorizeActivation();
-      check(
-        !stopped && previous(bin, store) === before && fs.readFileSync(next, 'utf8') === command,
-        'The launcher changed. Please retry.',
-      );
-      if (before) fs.renameSync(next, bin);
-      else fs.linkSync(next, bin);
-      active = true;
+      switchCommand(stage, before, () => {
+        check(
+          !stopped && previous(bin, store) === before && fs.readFileSync(next, 'utf8') === command,
+          'The launcher changed. Please retry.',
+        );
+        if (before) fs.renameSync(next, bin);
+        else fs.linkSync(next, bin);
+        active = true;
+      });
     } finally {
       if (!active || !before) fs.unlinkSync(next);
     }

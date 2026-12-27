@@ -21,7 +21,8 @@ Object.assign(pageText.tr, {
   verify:
     'Komut, HTTPS üzerinden bu siteye güvenir. Doğrudan indirdiğiniz dosyanın imzasını ve yayıncısını bağımsız olarak aldığınız sürüm kaydıyla karşılaştırın. Çalıştırmadan önce boyutu ve SHA-256 değerini kontrol edin. Bu değer tek başına imzalayanın kimliğini kanıtlamaz.',
   directSetup:
-    '{0} yerine doğrulanmış çalıştırılabilir dosyanın yolunu yazın. {1} komutunu çalıştırın.',
+    '{0} yerine doğruladığınız kurulum dosyasının tam yolunu yazın. {1} {2} komutunu çalıştırın.',
+  makeExecutable: '{0} komutuyla çalıştırma izni verin.',
   offline:
     'Çevrimdışı kurulum için paketteki {0} ve {1} klasörlerini kurulum dosyasının yanında tutun. {2} komutunu çalıştırın. Eksik veya süresi dolmuş dosya varsa yeni bir paket isteyin.',
 });
@@ -46,7 +47,8 @@ Object.assign(pageText.de, {
   verify:
     'Der Befehl vertraut dieser Website über HTTPS. Prüfen Sie beim direkten Download die Signatur und den Herausgeber anhand separat bezogener Versionsangaben. Vergleichen Sie vor dem Start die Dateigröße und den SHA-256-Wert. Eine Prüfsumme allein belegt die Herkunft nicht.',
   directSetup:
-    'Ersetzen Sie {0} durch den Pfad zur geprüften ausführbaren Datei. Führen Sie {1} aus.',
+    'Ersetzen Sie {0} durch den vollständigen Pfad zum geprüften Installationsprogramm. {1} Führen Sie {2} aus.',
+  makeExecutable: 'Machen Sie die Datei mit {0} ausführbar.',
   offline:
     'Lassen Sie für die Offline-Installation die Ordner {0} und {1} des Pakets neben dem Installationsprogramm. Führen Sie {2} aus. Fordern Sie ein neues Paket an, falls Dateien fehlen oder abgelaufen sind.',
 });
@@ -70,7 +72,8 @@ Object.assign(pageText.fr, {
   helperSize: 'Programme d’installation · {0} octets · {1}',
   verify:
     'La commande fait confiance à ce site via HTTPS. Pour un téléchargement direct, vérifiez la signature et l’éditeur à partir des informations de version obtenues séparément. Comparez la taille et le SHA-256 avant exécution. Une somme de contrôle seule ne prouve pas l’identité du signataire.',
-  directSetup: 'Remplacez {0} par le chemin du fichier exécutable vérifié. Lancez {1}.',
+  directSetup: 'Remplacez {0} par le chemin complet du programme vérifié. {1} Lancez {2}.',
+  makeExecutable: 'Rendez le fichier exécutable avec {0}.',
   offline:
     'Hors ligne, gardez les dossiers {0} et {1} du kit à côté du programme d’installation. Lancez {2}. Demandez un nouveau kit si un fichier manque ou a expiré.',
 });
@@ -91,7 +94,8 @@ Object.assign(pageText.ar, {
   helperSize: 'برنامج التثبيت · {0} بايت · {1}',
   verify:
     'يثق الأمر بهذا الموقع عبر HTTPS. عند التنزيل المباشر، قارِن التوقيع والناشر بسجل الإصدار الذي حصلت عليه من مصدر مستقل. قارِن الحجم وقيمة SHA-256 قبل التشغيل. لا تكفي قيمة التحقق وحدها لإثبات هوية الموقّع.',
-  directSetup: 'استبدل {0} بمسار الملف التنفيذي الذي تحقّقت منه. شغّل {1}.',
+  directSetup: 'استبدل {0} بالمسار الكامل لبرنامج التثبيت الذي تحقّقت منه. {1} شغّل {2}.',
+  makeExecutable: 'امنح إذن التنفيذ بالأمر {0}.',
   offline:
     'للتثبيت دون اتصال، أبقِ مجلدَي الحزمة {0} و{1} بجانب برنامج التثبيت. شغّل {2}. اطلب حزمة جديدة إذا كان أحد الملفات مفقودًا أو منتهي الصلاحية.',
 });
@@ -112,7 +116,8 @@ Object.assign(pageText.zh, {
   helperSize: '安装程序 · {0} 字节 · {1}',
   verify:
     '此命令通过 HTTPS 信任本站。直接下载时，请对照从独立渠道获取的版本记录核验签名和发布者。运行前请核对文件大小和 SHA-256 值。仅凭校验值无法证明签名者的身份。',
-  directSetup: '将 {0} 替换为已验证的可执行文件路径。运行 {1}。',
+  directSetup: '将 {0} 替换为已验证安装程序的完整路径。{1}运行 {2}。',
+  makeExecutable: '用 {0} 授予执行权限。',
   offline:
     '离线安装时，将安装包的 {0} 和 {1} 文件夹与安装程序放在同一目录下。运行 {2}。如果文件缺失或已过期，请获取新的离线安装包。',
 });
@@ -145,6 +150,10 @@ function setupInstallers() {
     const review = element('a', '#native-review');
     review.href = '/' + command[2];
     review.textContent = command[2];
+    const path = method === 'ps' ? '& "FILE"' : '"FILE"';
+    element('span', '[data-i18n="makeExecutable"]').hidden = method !== 'bash';
+    element('code', '#native-setup').textContent = path + ' setup';
+    element('code', '#native-offline').textContent = path + ' setup-offline';
   }
   for (const button of buttons) {
     button.addEventListener('click', () => chooseShell(button.dataset.installer ?? ''));

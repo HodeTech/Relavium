@@ -47,6 +47,35 @@ struct Package {
     wrapper: Option<String>,
 }
 
+// The website launcher is an exact generated program. Its only variable
+// fields are the issuing Node ABI, architecture and verified npm version.
+fn website_wrapper(text: &str, version: &str) -> bool {
+    let Some((abi, rest)) = text
+        .strip_prefix("#!/usr/bin/env node\nif (process.versions.modules !== '")
+        .and_then(|s| s.split_once("' || process.arch !== '"))
+    else {
+        return false;
+    };
+    let Some((arch, body)) = rest.split_once("') {\n") else {
+        return false;
+    };
+    let retry = if cfg!(windows) {
+        "irm https://relavium.ai/install.ps1 | iex".to_owned()
+    } else {
+        format!(
+            "(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash -s -- --version {version})"
+        )
+    };
+    matches!(arch, "arm64" | "x64")
+        && abi
+            .parse::<u16>()
+            .is_ok_and(|n| n > 0 && n.to_string() == abi)
+        && body
+            == format!(
+                "  console.error('Node.js changed. Reinstall Relavium with the active Node.js (22 or newer) to rebuild SQLite.');\n  console.error('  {retry}');\n  process.exitCode = 1;\n}} else {{\n  await import('./{ENTRY}');\n}}\n"
+            )
+}
+
 fn package(base: &Path, managed: bool) -> io::Result<Package> {
     owned_dir(base, false)?;
     for dir in [
@@ -80,12 +109,7 @@ fn package(base: &Path, managed: bool) -> io::Result<Package> {
     stable_version(&parsed.version)?;
     let wrapper = if managed {
         let text = small(&base.join("relavium.mjs"))?;
-        require(
-            text.starts_with("#!/usr/bin/env node\nif (process.versions.modules !== '")
-                && text.ends_with(
-                    "} else {\n  await import('./node_modules/relavium/dist/index.js');\n}\n",
-                ),
-        )?;
+        require(website_wrapper(&text, &parsed.version))?;
         Some(hex::encode(Sha256::digest(text.as_bytes())))
     } else {
         None
@@ -129,11 +153,47 @@ pub(crate) fn inspect(layout: &Layout) -> io::Result<Option<Snapshot>> {
     result().map_err(conflict)
 }
 
-fn backup(path: &Path, layout: &Layout) -> io::Result<Backup> {
+fn receipt(path: &Path, selection: Option<&Selection>) -> io::Result<Backup> {
     ordinary(path, 32 << 10)?;
-    let b: Backup = serde_json::from_slice(&fs::read(path)?)?;
-    require(valid_hash(&b.launcher) && b.old.package == b.old.command.validate(layout)?)?;
+    let bytes = fs::read(path)?;
+    if let Some(s) = selection {
+        let hash = hex::encode(Sha256::digest(&bytes));
+        require(s.npm_backup.as_ref() == Some(&hash))?;
+    }
+    let b: Backup = serde_json::from_slice(&bytes)?;
+    require(valid_hash(&b.launcher) && selection.is_none_or(|s| s.launcher == b.launcher))?;
     Ok(b)
+}
+
+fn selected_backup(layout: &Layout, selection: &Selection) -> io::Result<Option<Backup>> {
+    let saved = layout.root.join(SAVED);
+    let pending = layout.root.join(PENDING);
+    match (
+        selection.npm_backup.is_some(),
+        exists(&saved)?,
+        exists(&pending)?,
+    ) {
+        (false, false, false) => Ok(None),
+        (true, true, false) => receipt(&saved, Some(selection)).map(Some),
+        (true, false, true) => {
+            // The final switch completed before a crash, but the receipt
+            // might still have its intent name. Never trust a partial set.
+            let b = receipt(&pending, Some(selection))?;
+            require(b.old.command.active(layout, selection)?)?;
+            Ok(Some(b))
+        }
+        _ => Err(Error::other("backup")),
+    }
+}
+
+pub fn verify_backup(layout: &Layout, selection: &Selection) -> io::Result<()> {
+    if let Some(b) = selected_backup(layout, selection)? {
+        require(
+            b.old.package == b.old.command.validate(layout)?
+                && b.old.command.active(layout, selection)?,
+        )?;
+    }
+    Ok(())
 }
 
 /// Only a deliberate install or offline request can initiate a switch.
@@ -163,20 +223,22 @@ pub(crate) fn install(
     }
     require(!exists(&layout.root.join("bootstrap"))?)?;
     let source = folder.join(LAUNCHER);
+    let record = Backup {
+        old,
+        launcher: digest(&source, 32 << 20)?,
+    };
+    let bytes = serde_json::to_vec(&record)?;
     let selection = Selection {
         protocol: 1,
         current: v.clone(),
         previous: None,
-        launcher: digest(&source, 32 << 20)?,
+        launcher: record.launcher.clone(),
+        npm_backup: Some(hex::encode(Sha256::digest(&bytes))),
     };
     let pending = layout.root.join(PENDING);
     require(!exists(&pending)? && !exists(&layout.root.join("selection.json"))?)?;
-    let record = Backup {
-        old,
-        launcher: selection.launcher.clone(),
-    };
     fresh()?;
-    atomic(&pending, &serde_json::to_vec(&record)?)?;
+    atomic(&pending, &bytes)?;
     let mut switch = || {
         local::preserve_launcher(layout, &selection, &source)?;
         layout.select(&selection)?;
@@ -242,20 +304,28 @@ pub(crate) fn resume(layout: &Layout) -> io::Result<()> {
             && exists(&layout.root.join("data.json"))?
             && !exists(&layout.root.join("bootstrap"))?
         {
-            require(backup(&saved, layout)?.old.command.restored(layout)?)?;
+            let b = receipt(&saved, None)?;
+            require(
+                b.old.package == b.old.command.validate(layout)?
+                    && b.old.command.restored(layout)?,
+            )?;
             forget(layout)?;
             sync_dir(&layout.root)?;
         }
         return Ok(());
     }
     let _sessions = layout.exclusive()?;
-    let b = backup(&pending, layout).map_err(conflict)?;
     require(!exists(&layout.root.join(SAVED))?)?;
     if !exists(&layout.root.join("selection.json"))? {
+        let b = receipt(&pending, None).map_err(conflict)?;
+        require(
+            b.old.package == b.old.command.validate(layout)? && b.old.command.restored(layout)?,
+        )?;
         return rollback(layout, &b);
     }
     let selection = layout.selection()?;
-    require(selection.launcher == b.launcher && selection.previous.is_none())?;
+    let b = receipt(&pending, Some(&selection)).map_err(conflict)?;
+    require(selection.previous.is_none() && b.old.package == b.old.command.validate(layout)?)?;
     let v = &selection.current;
     let folder = v.dir(layout)?;
     archive::verify(&folder, TARGET, &v.version, &v.manifest)?;
@@ -275,15 +345,14 @@ pub(crate) fn restore(
     starting: bool,
     commit: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<bool> {
-    let path = layout.root.join(SAVED);
-    if !exists(&path)? {
+    let refused = |_: Error| Error::other("backup");
+    require(!exists(&layout.root.join(PENDING))?).map_err(refused)?;
+    let Some(b) = selected_backup(layout, selection).map_err(refused)? else {
         commit()?;
         return Ok(false);
-    }
-    let refused = |_: Error| Error::other("backup");
-    let b = backup(&path, layout).map_err(refused)?;
-    require(selection.launcher == b.launcher).map_err(refused)?;
+    };
     let cmd = &b.old.command;
+    require(cmd.validate(layout).map_err(refused)? == b.old.package).map_err(refused)?;
     if !starting && cmd.restored(layout).map_err(refused)? {
         return Ok(cmd.primary(layout));
     }
@@ -310,20 +379,90 @@ pub(crate) fn forget(layout: &Layout) -> io::Result<()> {
 #[cfg(windows)]
 pub fn alias(layout: &Layout, exe: &Path) -> io::Result<()> {
     let selection = layout.selection()?;
-    let path = layout.root.join(SAVED);
-    ordinary(&path, 32 << 10)?;
-    let b: Backup = serde_json::from_slice(&fs::read(path)?)?;
+    require(selected_backup(layout, &selection)?.is_some())?;
     let fixed = platform::alias()?;
     // Inspect the actual npm directory entry before resolving the executable.
     // A reparse point to another copy must not enroll a second location.
     local::check_launcher(&fixed, &selection.launcher)?;
-    require(b.launcher == selection.launcher && exe == fixed.canonicalize()?)?;
+    require(exe == fixed.canonicalize()?)?;
     local::check_launcher(&layout.command, &selection.launcher)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_wrapper_matches_the_website_template_only() {
+        let source = include_str!("../../../website/install-common.cjs");
+        let start = source.find("#!/usr/bin/env node").unwrap();
+        let (template, _) = source[start..].split_once('`').unwrap();
+        let retry = if cfg!(windows) {
+            "irm https://relavium.ai/install.ps1 | iex"
+        } else {
+            "(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash -s -- --version 0.2.0)"
+        };
+        for (abi, arch, valid) in [
+            ("127", "x64", true),
+            ("137", "arm64", true),
+            ("127'", "x64", false),
+            ("", "x64", false),
+            ("137", "ia32", false),
+        ] {
+            let text = template
+                .replace("${process.versions.modules}", abi)
+                .replace("${process.arch}", arch)
+                .replace("${retry}", retry)
+                .replace("${entry}", ENTRY);
+            assert_eq!(website_wrapper(&text, "0.2.0"), valid);
+            assert!(!website_wrapper(
+                &text.replace("process.exitCode = 1", "process.exitCode = 0"),
+                "0.2.0"
+            ));
+            if cfg!(unix) {
+                assert!(!website_wrapper(&text, "0.2.1"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_bound_backup_must_exist_and_match_the_exact_receipt() {
+        let temp = tempfile::tempdir().unwrap();
+        let layout = Layout {
+            root: temp.path().to_owned(),
+            command: temp.path().join("unused"),
+        };
+        let mut selection = Selection {
+            protocol: 1,
+            current: Version {
+                version: "0.2.0".into(),
+                manifest: "a".repeat(64),
+            },
+            previous: None,
+            launcher: "b".repeat(64),
+            npm_backup: None,
+        };
+        assert!(
+            serde_json::to_value(&selection)
+                .unwrap()
+                .get("npmBackup")
+                .is_none()
+        );
+        verify_backup(&layout, &selection).unwrap();
+        selection.npm_backup = Some("c".repeat(64));
+        assert_eq!(
+            serde_json::to_value(&selection).unwrap()["npmBackup"],
+            "c".repeat(64)
+        );
+        assert!(verify_backup(&layout, &selection).is_err());
+        let removed = || panic!("missing backups must stop before removal");
+        assert!(restore(&layout, &selection, true, removed).is_err());
+        fs::write(layout.root.join(SAVED), b"{}").unwrap();
+        assert!(verify_backup(&layout, &selection).is_err());
+        assert!(restore(&layout, &selection, true, removed).is_err());
+        selection.npm_backup = None;
+        assert!(verify_backup(&layout, &selection).is_err());
+    }
 
     #[test]
     fn global_install_needs_the_named_command_and_ordinary_entry() {

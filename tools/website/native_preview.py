@@ -1,8 +1,9 @@
 """Add the native installer experience to a disposable website copy only (ADR-0276)."""
 import stat
+from html import escape
 from pathlib import Path
 
-from native_installers import validate_release
+from native_installers import sha, validate_release
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[1] / "site"
@@ -38,6 +39,24 @@ def _section(text, start, end):
     return text[first:text.index(end, first)]
 
 
+def _bash_command(script):
+    if not script:
+        raise ValueError("Missing Bash installer")
+    # Older curl versions enforce --max-filesize only for known lengths.
+    # Limit file writes in the download subshell too, allowing 512-byte blocks.
+    # Use explicit success checks. Bash 3.2 can continue past a false [[ ]] with -e.
+    blocks = (len(script) + 511) // 512
+    return (
+        "bash -c '"
+        'f=$(mktemp /tmp/relavium.XXXXXXXX) && trap "rm -f $f" EXIT && '
+        f'c=$(ulimit -f {blocks} && curl -q -fsS -m 30 --max-filesize {len(script)} '
+        '-o "$f" -w "%{http_code}" https://site.rehearsal.invalid/install-v1.sh) && '
+        '[[ $c = 200 && -s $f ]] && '
+        'h=$(sha256sum <"$f" 2>/dev/null || shasum -a 256 <"$f") && '
+        '[[ ${h%% *} = ' + sha(script) + ' ]] && bash "$f"\''
+    )
+
+
 def render(site: Path, releases: dict):
     """Render validated installer pins without changing the deployable npm site."""
     if site.resolve() == SOURCE:
@@ -57,8 +76,8 @@ def render(site: Path, releases: dict):
     old_command = "(set -o pipefail && curl -fsS https://relavium.ai/install.sh | bash)"
     if shell.count(old_command) != 1:
         raise ValueError("Expected the current Bash installation command")
-    shell = shell.replace(old_command, "bash -o pipefail -c 'curl -fsS "
-                          "https://site.rehearsal.invalid/install-v1.sh | bash'")
+    command = _bash_command((site / "install-v1.sh").read_bytes())
+    shell = shell.replace(old_command, escape(command, quote=False))
     template = (HERE / "native-preview.html").read_text(encoding="utf-8")
     template = template.replace("<!-- native-targets -->", _options(releases))
     template = template.replace("<!-- native-shell -->", shell)

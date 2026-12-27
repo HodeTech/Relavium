@@ -1,4 +1,5 @@
 //! A writer may stage alongside readers. Selection always requires exclusivity.
+mod transfer;
 use crate::channel::{Channel, Release, number};
 use crate::trust::{self, Source, Verified};
 use crate::*;
@@ -13,6 +14,10 @@ struct Pending {
     from: Version,
     to: Version,
     automatic: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    request: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    held: Option<String>,
 }
 
 pub(crate) fn clear(layout: &Layout) -> io::Result<()> {
@@ -38,9 +43,17 @@ fn checked(layout: &Layout, v: &Version) -> io::Result<()> {
 }
 
 fn consent(record: &Value, version: &str) -> io::Result<()> {
+    let permitted = |v: &Value| {
+        v.as_str()
+            .is_some_and(|s| stable_version(s).is_ok() && s != version)
+    };
     if record["mode"] == "automatic"
-        && (record.get("skipped").is_none()
-            || record["skipped"].as_str().is_some_and(|s| s != version))
+        && record.get("skippedVersions").is_none_or(|values| {
+            values
+                .as_array()
+                .is_some_and(|skipped| skipped.len() <= 128 && skipped.iter().all(permitted))
+        })
+        && record.get("skipped").is_none_or(permitted)
     {
         Ok(())
     } else {
@@ -75,7 +88,9 @@ fn policy(layout: &Layout, c: &Channel, task: &Pending) -> io::Result<()> {
         return Err(Error::other("older"));
     }
     if task.automatic {
-        require(c.recommended(&task.from.version)? == Some(&task.to.version))?;
+        if c.recommended(&task.from.version)? != Some(&task.to.version) {
+            return Err(Error::other("withdrawn"));
+        }
         grant(&task.to.version)?;
     }
     Ok(())
@@ -91,18 +106,40 @@ pub(crate) fn verified_stage(layout: &Layout, repo: &Verified, r: &Release) -> i
         checked(layout, &v)?;
     } else {
         trust::require_space(&layout.root, r.bytes + r.expanded + (64 << 20))?;
-        let temp = local::private_temp(&layout.root)?;
+        let temp = transfer::begin(layout)?;
         let archive = temp.path().join("archive");
         repo.download(&r.archive, &r.sha256, r.bytes, &archive)?;
         require(archive.metadata()?.len() == r.bytes && digest(&archive, 128 << 20)? == r.sha256)?;
-        local::stage(layout, &archive, &v)?;
+        progress::checkpoint()?;
+        local::stage_in(layout, &archive, &v, temp.path())?;
+        temp.close()?;
+        transfer::reap(layout)?;
     }
     require(archive::data(layout, &v)? == r.data)?;
     recovery::remember(layout, &v)?;
     Ok(v)
 }
 
+fn hold(layout: &Layout, task: &mut Pending, error: &Error) -> io::Result<()> {
+    let reason = reason(error);
+    if task.held.as_deref() != Some(reason) {
+        task.held = Some(reason.into());
+        atomic(&layout.root.join(PENDING), &serde_json::to_vec(task)?)?;
+    }
+    Ok(())
+}
+
 fn activate(layout: &Layout) -> io::Result<Value> {
+    let result = try_activate(layout);
+    if let Err(error) = &result
+        && let Ok(mut task) = read_record::<Pending>(&layout.root.join(PENDING))
+    {
+        hold(layout, &mut task, error)?;
+    }
+    result
+}
+
+fn try_activate(layout: &Layout) -> io::Result<Value> {
     let task: Pending = read_record(&layout.root.join(PENDING))?;
     let _sessions = match layout.exclusive() {
         Ok(f) => f,
@@ -142,6 +179,7 @@ fn activate(layout: &Layout) -> io::Result<Value> {
         current: task.to.clone(),
         previous,
         launcher: current.launcher,
+        npm_backup: current.npm_backup,
     })?;
     clear(layout)?;
     let _ = recovery::prune(layout, &layout.selection()?);
@@ -158,6 +196,12 @@ fn eligible(layout: &Layout, channel: &Channel, current: &Version) -> io::Result
         };
         Ok(json!({"version":r.version,"bytes":r.bytes,"notes":r.notes,"compatibility":state}))
     };
+    if layout.root.join(PENDING).try_exists()? {
+        let mut task: Pending = read_record(&layout.root.join(PENDING))?;
+        if let Err(error) = policy(layout, channel, &task) {
+            hold(layout, &mut task, &error)?;
+        }
+    }
     let stable = summary(channel.find(&channel.stable)?)?;
     let patch = channel
         .recommended(&current.version)?
@@ -172,6 +216,7 @@ fn install(
     requested: Option<&str>,
     automatic: bool,
     expected: Option<&str>,
+    request: Option<&str>,
 ) -> io::Result<Value> {
     let current = if layout.root.join("selection.json").try_exists()? {
         let old = layout.selection()?;
@@ -219,12 +264,18 @@ fn install(
         checked(layout, &old.current)?;
         return Ok(json!({"state":"current","version":release.version}));
     }
+    progress::checkpoint()?;
     let task = Pending {
+        request: request.map(String::from),
+        held: None,
         from: old.current,
         to: release.identity(),
         automatic,
     };
     policy(layout, &channel, &task)?;
+    if request.is_some() && layout.root.join(PENDING).try_exists()? {
+        return Err(Error::other("busy"));
+    }
     if automatic && layout.root.join(PENDING).try_exists()? {
         let prior: Pending = read_record(&layout.root.join(PENDING))?;
         if !prior.automatic {
@@ -234,7 +285,16 @@ fn install(
     verified_stage(layout, &repo, release)?;
     policy(layout, &channel, &task)?;
     require(selected(layout)?.current == task.from)?;
+    progress::checkpoint()?;
+    repo.require_fresh()?;
     atomic(&layout.root.join(PENDING), &serde_json::to_vec(&task)?)?;
+    if let Err(e) = progress::checkpoint() {
+        clear(layout)?;
+        return Err(e);
+    }
+    if request.is_some() {
+        return Ok(json!({"state":"pending","version":task.to.version}));
+    }
     activate(layout)
 }
 
@@ -256,6 +316,7 @@ fn recover(layout: &Layout) -> io::Result<Value> {
         current: previous.clone(),
         previous: None,
         launcher: old.launcher,
+        npm_backup: old.npm_backup,
     })?;
     Ok(json!({"state":"recovered","version":previous.version}))
 }
@@ -271,9 +332,17 @@ pub fn run(args: &[String]) -> io::Result<Value> {
             [],
         ) => (),
         ("install" | "offline" | "check", [version]) => stable_version(version)?,
-        ("stage" | "cancel", [running, to, mode])
+        ("stage" | "cancel", [running, to, mode, nonce @ ..])
             if matches!(mode.as_str(), "manual" | "automatic") =>
         {
+            require(
+                nonce.is_empty()
+                    || (nonce.len() == 1
+                        && nonce[0].len() == 32
+                        && nonce[0]
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))),
+            )?;
             stable_version(running)?;
             stable_version(to)?;
         }
@@ -283,6 +352,7 @@ pub fn run(args: &[String]) -> io::Result<Value> {
     let layout = Layout::discover(matches!(action, "install" | "offline"))?;
     let writer = layout.lock("writer")?;
     writer.try_lock().map_err(|_| Error::other("busy"))?;
+    transfer::reap(&layout)?;
     if action != "remove" {
         require(!layout.root.join("removing.json").try_exists()?)?;
     }
@@ -299,13 +369,17 @@ pub fn run(args: &[String]) -> io::Result<Value> {
             let repo = trust::open(&layout, Source::Online)?;
             eligible(&layout, &Channel::verified(&repo)?, &current)
         }
-        ("stage", [running, to, mode]) if matches!(mode.as_str(), "manual" | "automatic") => {
+        ("stage", [running, to, mode, nonce @ ..]) => {
+            if !nonce.is_empty() {
+                progress::watch_parent();
+            }
             install(
                 &layout,
                 Source::Online,
                 Some(to),
                 mode == "automatic",
                 Some(running),
+                nonce.first().map(String::as_str),
             )
         }
         ("install", rest) if rest.len() <= 1 => install(
@@ -313,6 +387,7 @@ pub fn run(args: &[String]) -> io::Result<Value> {
             Source::Online,
             rest.first().map(String::as_str),
             false,
+            None,
             None,
         ),
         ("offline", rest) if rest.len() <= 1 => {
@@ -323,6 +398,7 @@ pub fn run(args: &[String]) -> io::Result<Value> {
                 Source::Offline(kit.into()),
                 rest.first().map(String::as_str),
                 false,
+                None,
                 None,
             )
         }
@@ -335,10 +411,11 @@ pub fn run(args: &[String]) -> io::Result<Value> {
             let kit = exe.parent().ok_or_else(|| Error::other("missing kit"))?;
             recovery::repair(&layout, Source::Offline(kit.into()))
         }
-        ("cancel", [running, to, mode]) => {
+        ("cancel", [running, to, mode, nonce @ ..]) => {
             let pending: Pending = read_record(&layout.root.join(PENDING))?;
             require(
-                &pending.from.version == running
+                (nonce.is_empty() || nonce.first() == pending.request.as_ref())
+                    && &pending.from.version == running
                     && &pending.to.version == to
                     && pending.automatic == (mode == "automatic")
                     && selected(&layout)?.current == pending.from,
@@ -384,6 +461,8 @@ mod tests {
             json!({"mode":"notify"}),
             json!({"mode":"automatic","skipped":"0.3.2"}),
             json!({"mode":"automatic","skipped":null}),
+            json!({"mode":"automatic","skippedVersions":["0.3.2","0.4.0"],"skipped":"0.4.0"}),
+            json!({"mode":"automatic","skippedVersions":"0.4.0"}),
         ] {
             assert!(consent(&prefs, "0.3.2").is_err());
         }

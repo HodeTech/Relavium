@@ -68,7 +68,9 @@ writers retain the same lease through their last write, even after
 parent exit. Ordinary tools receive no lease. On Windows the foreground
 runtime holds a separate inherited deny-write reservation. Windows has
 no admitted private writer forks. Protocol 1 `selection.json` contains `current`,
-an optional `previous` and the installed `launcher` digest. Each version
+an optional `previous` and the installed `launcher` digest. A takeover also
+binds `npmBackup` to the exact command receipt. A missing or modified
+receipt stops verification and removal before the first destructive step. Each version
 reference contains `version` and `manifest`. Write a synchronized temporary
 file beside the selection and replace atomically. Keep the old tree.
 The helper's `verify` command validates the command and complete tree before
@@ -114,6 +116,16 @@ bounded reason. Never parse provider messages or operating system error text.
 | `repair` or `repair-offline` | Restore only the same eligible manifest. Keep the old tree in quarantine. |
 | `recover` | Select the last verified compatible copy if still eligible. Preserve the trust checkpoint. |
 | `remove --confirm` | Remove verified installer-owned files only after active sessions close. Retain user data. |
+
+For an interactive transfer the CLI appends a unique 32-character lowercase
+hex request ID to `stage`. The helper emits bounded JSON percentage updates
+on stderr. Closing stdin requests cancellation. The CLI waits for exit,
+then checks for an intent with the same ID before requesting cancellation.
+It appends the ID to `cancel` to guard against a later replacement. A failed
+activation or a superseded recommendation can mark the pending record
+`held`. A check or a failed update never silently clears a skip for another
+version. Only a matching, verified temporary transfer directory recorded
+in `transfer.json` is eligible for interrupted download cleanup.
 
 `installed/` holds version receipts and `bootstrap` holds the original
 launcher bytes independently of the active tree. `pending.json` binds

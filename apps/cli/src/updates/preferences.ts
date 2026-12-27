@@ -53,7 +53,9 @@ const schema = z
   .strict();
 export const cachedFailure = z.union([nativeFailure, z.literal('ownership')]);
 const nativeSchema = schema.extend({
+  skippedVersions: z.array(releaseVersion).max(128).optional(),
   failure: cachedFailure.optional(),
+  failureId: z.string().uuid().optional(),
   native: z
     .object({
       running: releaseVersion,
@@ -80,7 +82,9 @@ function load(folder: InstructionStateDirectory | undefined, fileName: FileName)
   if (!folder) return { mode: 'manual' };
   return (
     withStateFile(folder, fileName, 'read', (file) => {
-      const text = Buffer.from(readStateFile(file, 4096).bytes).toString('utf8');
+      const text = Buffer.from(
+        readStateFile(file, fileName === nativeFile ? 8192 : 4096).bytes,
+      ).toString('utf8');
       return (fileName === nativeFile ? nativeSchema : schema).parse(JSON.parse(text));
     }) ?? { mode: 'manual' }
   );

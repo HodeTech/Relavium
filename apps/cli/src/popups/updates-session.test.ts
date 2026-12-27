@@ -7,7 +7,8 @@ import { currentStep } from './popup-reducer.js';
 import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
 import { openUpdates } from './updates-session.js';
 
-vi.mock('../updates/service.js', () => ({
+vi.mock('../updates/service.js', async (original) => ({
+  ...(await original<typeof import('../updates/service.js')>()),
   readUpdateStatus: vi.fn(),
   setUpdateMode: vi.fn(),
   checkForUpdate: vi.fn(),
@@ -346,7 +347,11 @@ describe('CLI updates', () => {
       t.confirm();
       expect(t.shown()).toContain('Esc cancels');
       await flush();
-      expect(updates.installUpdate).toHaveBeenCalledWith('0.2.4', expect.any(AbortSignal));
+      expect(updates.installUpdate).toHaveBeenCalledWith(
+        '0.2.4',
+        expect.any(AbortSignal),
+        expect.any(Function),
+      );
       expect(t.shown()).toContain('Ready for next start');
       t.esc();
       t.select('cancel');
@@ -371,5 +376,66 @@ describe('CLI updates', () => {
     expect(updates.setUpdateMode).toHaveBeenCalledWith('automatic', expect.any(AbortSignal));
     expect(updates.checkForUpdate).not.toHaveBeenCalled();
     expect(t.shown()).toContain('Automatic patches');
+  });
+
+  it('shows progress until Esc and ignores any late transfer event or success', async () => {
+    vi.mocked(updates.readUpdateStatus).mockReturnValue(offer);
+    let finish: ((status: updates.UpdateStatus) => void) | undefined;
+    vi.mocked(updates.installUpdate).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const t = open();
+    t.select('patch');
+    t.arm();
+    t.confirm();
+    await flush();
+    const stage = vi.mocked(updates.installUpdate).mock.calls[0];
+    if (!stage?.[2]) throw new Error('Missing progress listener');
+    stage[2](40);
+    expect(t.shown()).toContain('40%');
+    expect(t.shown()).toContain('Esc cancels');
+    t.esc();
+    expect(stage[1]?.aborted).toBe(true);
+    stage[2](100);
+    finish?.({ ...offer, pending: '0.2.4' });
+    await flush();
+    expect(t.shown()).not.toContain('100%');
+    expect(t.shown()).not.toContain('Ready for next start');
+  });
+
+  it('keeps held releases cancellable and never calls them ready', async () => {
+    vi.mocked(updates.readUpdateStatus).mockReturnValue({
+      ...offer,
+      pending: '0.2.4',
+      pendingAutomatic: true,
+      held: 'withdrawn',
+    });
+    vi.mocked(updates.cancelUpdate).mockResolvedValue(offer);
+    const t = open();
+    expect(t.shown()).toContain('on hold');
+    expect(t.shown()).not.toContain('ready for next start');
+    t.enter();
+    expect(t.shown()).toContain('unavailable');
+    t.esc();
+    t.select('cancel');
+    await flush();
+    expect(updates.cancelUpdate).toHaveBeenCalledWith('0.2.4', true, expect.any(AbortSignal));
+  });
+  it('labels both skipped releases and keeps their manual review actions', () => {
+    vi.mocked(updates.readUpdateStatus).mockReturnValue({
+      ...offer,
+      mode: 'notify',
+      skipped: '0.3.0',
+      skippedVersions: ['0.3.0', '0.2.4'],
+    });
+    const t = open();
+    expect(t.shown()).toContain('0.2.4 · skipped');
+    expect(t.shown()).toContain('0.3.0 · skipped');
+    expect(t.rows().all).not.toContain('Skip 0.2.4');
+    t.select('patch');
+    expect(t.shown()).toContain('to 0.2.4');
   });
 });

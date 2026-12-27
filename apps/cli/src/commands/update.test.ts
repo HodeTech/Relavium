@@ -4,7 +4,8 @@ import { captureIo } from '../test-support.js';
 import { checkForUpdate, installUpdate, type UpdateStatus } from '../updates/service.js';
 import { updateCommand } from './update.js';
 
-vi.mock('../updates/service.js', () => ({
+vi.mock('../updates/service.js', async (original) => ({
+  ...(await original<typeof import('../updates/service.js')>()),
   nativeInstallation: true,
   checkForUpdate: vi.fn(),
   installUpdate: vi.fn(),
@@ -58,3 +59,36 @@ it('emits one JSON record with the running, selected and pending versions', asyn
   expect(JSON.parse(result)).toEqual(pending);
   expect(installUpdate).toHaveBeenCalledWith('0.2.1', undefined);
 });
+it('reports an activation hold without restart instructions', async () => {
+  vi.mocked(checkForUpdate).mockResolvedValue({ ...status, pending: '0.2.1', held: 'migration' });
+  const result = await invoke({ check: true });
+  expect(result).toContain('on hold');
+  expect(result).toContain('history migration');
+  expect(result).not.toContain('next start');
+});
+
+it.each([true, false])(
+  'only writes native transfer progress to an interactive non-JSON stderr (json %s)',
+  async (json) => {
+    vi.mocked(installUpdate).mockImplementationOnce((_version, _signal, report) => {
+      report?.(50);
+      report?.(100);
+      return Promise.resolve({ ...status, pending: '0.2.1' });
+    });
+    const { io, out, err } = captureIo();
+    const nativeStderr = new Proxy(process.stderr, { get: (_target, key) => key === 'isTTY' });
+    await updateCommand(
+      { positionals: [], options: {} },
+      {
+        io: { ...io, nativeStderr, stdoutIsTty: true, stdinIsTty: true },
+        global: resolveGlobalOptions({ json }, process.cwd()),
+      },
+    );
+    expect(out()).not.toContain('50%');
+    if (json) expect(err()).toBe('');
+    else {
+      expect(err()).toContain('50%');
+      expect(err()).toContain('100%');
+    }
+  },
+);

@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { titleEntry } from '../process/title-entry.js';
 import { nativePath } from '../native-path.js';
 import { CLI_VERSION } from '../version.js';
-import { nativeDelivery } from './native.js';
+import { nativeDelivery, type TransferProgress } from './native.js';
 import { managedStage, stageRelease } from './installer.js';
 import {
   cachedFailure,
@@ -32,10 +33,13 @@ export interface UpdateStatus {
   checkedAt?: number;
   installed?: string;
   skipped?: string;
+  skippedVersions?: string[];
   source?: 'native';
   selected?: string;
   pending?: string;
   pendingAutomatic?: boolean;
+  held?: UpdateError['reason'];
+  progress?: number;
   downloaded?: string;
   downloading?: string;
   stable?: NativeSummary;
@@ -44,6 +48,9 @@ export interface UpdateStatus {
 }
 
 const errors = {
+  conflict: 'Another command owns this launcher. Check your installation before retrying.',
+  backup:
+    'Could not verify the saved launcher. Keep the original command and check the installation guide.',
   trust: 'Could not verify signed update data. Keep using this version and retry later.',
   expired: 'Signed update data expired. Check the clock and retry later.',
   clock: 'Check your system clock before trying again. Your current version still works.',
@@ -220,6 +227,28 @@ export function createUpdates(
   return { readStatus, changeMode, skip, checkNow, install, background };
 }
 
+export function isSkipped(
+  state: Pick<Preferences, 'skipped' | 'skippedVersions'>,
+  version: string,
+) {
+  return state.skipped === version || state.skippedVersions?.includes(version) === true;
+}
+
+export function holdMessage(reason: UpdateError['reason']) {
+  if (reason === 'cancelled') return 'Automatic activation is blocked by your update preference.';
+  if (reason === 'changed')
+    return 'This update is no longer recommended or the installation changed. Check again or cancel the pending update.';
+  return errors[reason];
+}
+
+// Each failure is its own event, even if another terminal records the same
+// reason in the same millisecond. A retry may clear only its starting event.
+function clearFailure(before: Preferences, latest: Preferences): Preferences {
+  if (!before.failure || before.failure !== latest.failure || before.failureId !== latest.failureId)
+    return latest;
+  return { ...latest, failure: undefined, failureId: undefined };
+}
+
 export function createNativeUpdates(
   ports: UpdateStore & {
     current: string;
@@ -227,11 +256,12 @@ export function createNativeUpdates(
   },
 ) {
   const { current, read, edit, now, delivery } = ports;
-  let transfer: { version: string; abort: AbortController } | undefined;
+  let transfer: { version: string; abort: AbortController; progress?: number } | undefined;
   function rememberFailure(error: unknown) {
     if (!(error instanceof UpdateError) || error.reason === 'cancelled') return;
     const parsed = cachedFailure.safeParse(error.reason);
-    if (parsed.success) edit((prev) => ({ ...prev, failure: parsed.data }));
+    if (parsed.success)
+      edit((prev) => ({ ...prev, failure: parsed.data, failureId: randomUUID() }));
   }
   function status(prefs: Preferences): UpdateStatus {
     const { mode, skipped, checkedAt, native, failure } = prefs;
@@ -241,15 +271,29 @@ export function createNativeUpdates(
         ? r.version
         : undefined;
     const available = newer(cache?.stable) ?? newer(cache?.line);
+    const local = delivery.inspect(available, newer(cache?.line));
+    let held = local.held;
+    if (local.pending && !held) {
+      if (local.pendingAutomatic && (mode !== 'automatic' || isSkipped(prefs, local.pending)))
+        held = 'cancelled';
+      else if (local.pendingAutomatic && cache && cache.line?.version !== local.pending)
+        held = 'changed';
+      else if (local.pendingAutomatic && cache?.line && cache.line.compatibility !== 'compatible')
+        held = cache.line.compatibility;
+    }
+    const blocked = local.pending ? (held ?? failure) : undefined;
     return {
       source: 'native',
       current,
       mode,
-      ...delivery.inspect(available, newer(cache?.line)),
+      ...local,
+      ...(blocked ? { held: blocked } : {}),
+      ...(transfer?.progress !== undefined ? { progress: transfer.progress } : {}),
       ...(transfer ? { downloading: transfer.version } : {}),
       ...(available ? { available } : {}),
       ...(checkedAt !== undefined ? { checkedAt } : {}),
       ...(skipped ? { skipped } : {}),
+      ...(prefs.skippedVersions ? { skippedVersions: prefs.skippedVersions } : {}),
       ...(cache ? { stable: cache.stable } : {}),
       ...(cache?.line ? { line: cache.line } : {}),
       ...(failure ? { failure } : {}),
@@ -264,7 +308,7 @@ export function createNativeUpdates(
     return readStatus();
   }
   async function reconcile(prefs: Preferences, signal?: AbortSignal) {
-    if (transfer && (prefs.mode !== 'automatic' || prefs.skipped === transfer.version)) {
+    if (transfer && (prefs.mode !== 'automatic' || isSkipped(prefs, transfer.version))) {
       transfer.abort.abort();
       transfer = undefined;
     }
@@ -272,7 +316,7 @@ export function createNativeUpdates(
     if (
       state.pending &&
       state.pendingAutomatic &&
-      (prefs.mode !== 'automatic' || prefs.skipped === state.pending)
+      (prefs.mode !== 'automatic' || isSkipped(prefs, state.pending))
     )
       return cancel(state.pending, true, signal);
     return state;
@@ -299,13 +343,20 @@ export function createNativeUpdates(
           !(local.pendingAutomatic && local.pending === version)
         )
           throw new UpdateError('changed');
-        return { ...prev, skipped: version };
+        const skipped = new Set(prev.skippedVersions);
+        if (prev.skipped) skipped.add(prev.skipped);
+        skipped.add(version);
+        const skippedVersions = [...skipped].filter((v) =>
+          ['patch', 'new-line'].includes(compareReleases(v, current)),
+        );
+        return { ...prev, skipped: version, skippedVersions };
       }),
       signal,
     );
   }
   async function checkNow(signal?: AbortSignal, background = false) {
-    if (!readStatus().managed) throw new UpdateError('ownership');
+    const before = read();
+    if (!status(before).managed) throw new UpdateError('ownership');
     try {
       const { stable, line } = await delivery.check(
         signal,
@@ -315,11 +366,10 @@ export function createNativeUpdates(
       const stamp = now();
       return status(
         edit((prev) => ({
-          ...prev,
+          ...clearFailure(before, prev),
           native: { running: current, stable, line },
           checkedAt: stamp,
           attemptedAt: stamp,
-          failure: undefined,
         })),
       );
     } catch (error) {
@@ -327,7 +377,12 @@ export function createNativeUpdates(
       throw error;
     }
   }
-  async function stage(version: string, automatic: boolean, signal?: AbortSignal) {
+  async function stage(
+    version: string,
+    automatic: boolean,
+    signal?: AbortSignal,
+    report?: TransferProgress,
+  ) {
     const kind = compareReleases(version, current);
     if (kind === 'older') throw new UpdateError('older');
     const authorized = () => {
@@ -336,20 +391,25 @@ export function createNativeUpdates(
       return (
         !automatic ||
         (state.mode === 'automatic' &&
-          state.skipped !== version &&
+          !isSkipped(state, version) &&
           state.line?.version === version &&
           state.line.compatibility === 'compatible' &&
           kind === 'patch')
       );
     };
     if (!authorized()) throw new UpdateError('changed');
+    const before = read();
     const active = automatic ? { version, abort: new AbortController() } : undefined;
     if (active) transfer = active;
     const lifetime = active
       ? AbortSignal.any([active.abort.signal, ...(signal ? [signal] : [])])
       : signal;
     try {
-      await delivery.stage(version, automatic, lifetime, authorized);
+      await delivery.stage(version, automatic, lifetime, authorized, (percent) => {
+        if (lifetime?.aborted) return;
+        if (transfer && active === transfer) transfer.progress = percent;
+        report?.(percent);
+      });
     } catch (error) {
       rememberFailure(error);
       throw error;
@@ -358,14 +418,14 @@ export function createNativeUpdates(
     }
     const result = readStatus();
     if (kind !== 'current' && result.pending !== version) throw new UpdateError('ownership');
-    return result;
+    return before.failure ? status(edit((prev) => clearFailure(before, prev))) : result;
   }
-  async function install(version: string, signal?: AbortSignal) {
-    if (version !== 'latest') return stage(version, false, signal);
+  async function install(version: string, signal?: AbortSignal, report?: TransferProgress) {
+    if (version !== 'latest') return stage(version, false, signal, report);
     const state = await checkNow(signal);
     if (state.pending) return state;
     if (state.line && compareReleases(state.line.version, current) === 'patch')
-      return stage(state.line.version, false, signal);
+      return stage(state.line.version, false, signal, report);
     if (state.available) throw new UpdateError('review');
     return state;
   }
@@ -378,15 +438,16 @@ export function createNativeUpdates(
       if (
         state.mode === 'automatic' &&
         line?.compatibility === 'compatible' &&
-        line.version !== state.skipped &&
+        !isSkipped(state, line.version) &&
         compareReleases(line.version, current) === 'patch'
       ) {
-        await stage(line.version, true, signal);
+        const result = await stage(line.version, true, signal);
+        if (result.held) return 'Update on hold. Open /update to review.';
         return 'Relavium ' + line.version + ' ready for next start · /update';
       }
       const available = [state.available, line?.version].find(
         (v) =>
-          v && v !== state.skipped && ['patch', 'new-line'].includes(compareReleases(v, current)),
+          v && !isSkipped(state, v) && ['patch', 'new-line'].includes(compareReleases(v, current)),
       );
       if (available) return 'Relavium ' + available + ' available · /update';
     } catch (error) {
@@ -446,9 +507,11 @@ export function skipUpdate(version: string, signal?: AbortSignal) {
   return service.skip(version, signal);
 }
 
+export function installUpdate(version: string, signal?: AbortSignal, report?: TransferProgress) {
+  return service.install(version, signal, report);
+}
 export const {
   readStatus: readUpdateStatus,
   checkNow: checkForUpdate,
-  install: installUpdate,
   background: runBackgroundUpdate,
 } = service;

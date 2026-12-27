@@ -79,8 +79,8 @@ export const NOT_A_LEGEND: readonly NotALegend[] = [
   },
   {
     file: 'popups/updates-session.ts',
-    contains: 'Checking for updates · Esc cancels',
-    reason: 'Registry check progress inside the popup body. The host owns the footer.',
+    contains: '· Esc cancels',
+    reason: 'Check and download progress in the popup body. The host owns the footer.',
   },
   {
     file: 'popups/updates-session.ts',

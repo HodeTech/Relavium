@@ -1,5 +1,5 @@
-import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -18,9 +18,21 @@ const selection = z
     current: reference,
     previous: reference.nullish(),
     launcher: digest,
+    npmBackup: digest.nullish(),
   })
   .strict();
-const intent = z.object({ from: reference, to: reference, automatic: z.boolean() }).strict();
+const intent = z
+  .object({
+    from: reference,
+    to: reference,
+    automatic: z.boolean(),
+    request: z
+      .string()
+      .regex(/^[a-f0-9]{32}$/u)
+      .nullish(),
+    held: nativeFailure.nullish(),
+  })
+  .strict();
 const checked = z
   .object({
     state: z.literal('checked'),
@@ -69,11 +81,46 @@ async function verifyDigest(file: string, expected: string, signal?: AbortSignal
   if (hash.digest('hex') !== expected) throw new UpdateError('ownership');
 }
 
+export type TransferProgress = (percent: number) => void;
+
+const transferStep = z
+  .object({
+    progress: z.number().int().min(10).max(100).multipleOf(10),
+  })
+  .strict();
+
+/** Only ten strictly increasing, bounded percentages can reach the terminal.
+ * A line may be split across reads or share a read with later lines. */
+function progressReader(report?: TransferProgress) {
+  let buffer = '';
+  let previous = 0;
+  return (chunk: string) => {
+    buffer += chunk;
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    if (buffer.length > 128) throw new UpdateError('trust');
+    for (const line of lines) {
+      if (line.length > 128) throw new UpdateError('trust');
+      const { progress } = transferStep.parse(JSON.parse(line));
+      if (progress <= previous) throw new UpdateError('trust');
+      previous = progress;
+      report?.(progress);
+    }
+  };
+}
+
 /** The trust verifier lives in the installed package. Only its typed, bounded
  * response crosses this boundary. Never run a project command or forward stderr. */
-function execute(file: string, args: string[], home: string, signal?: AbortSignal) {
+function execute(
+  file: string,
+  args: string[],
+  home: string,
+  signal?: AbortSignal,
+  report?: TransferProgress,
+) {
   const env: NodeJS.ProcessEnv = { HOME: home };
-  if (args[0] === 'check' || args[0] === 'stage') {
+  const staging = args[0] === 'stage';
+  if (args[0] === 'check' || staging) {
     for (const [key, value] of Object.entries(process.env)) {
       if (/^(?:https?|all|no)_proxy$/iu.test(key)) env[key] = value;
     }
@@ -83,36 +130,76 @@ function execute(file: string, args: string[], home: string, signal?: AbortSigna
     for (const key of ['LOCALAPPDATA', 'SystemRoot', 'TEMP', 'TMP']) env[key] = process.env[key];
   }
   return new Promise<unknown>((resolve, reject) => {
-    const child = execFile(
-      file,
-      args,
-      {
-        env,
-        cwd: dirname(file),
-        windowsHide: true,
-        shell: false,
-        encoding: 'utf8',
-        timeout: args[0] === 'stage' ? 600_000 : 90_000,
-        maxBuffer: 8192,
-        killSignal: 'SIGKILL',
-        signal,
-      },
-      (error, stdout) => {
-        if (signal?.aborted) return reject(new UpdateError('cancelled'));
-        if (error?.killed) return reject(new UpdateError('connectivity'));
+    const child = spawn(file, args, {
+      env,
+      cwd: dirname(file),
+      windowsHide: true,
+      shell: false,
+      stdio: 'pipe',
+    });
+    let stopReason: UpdateError['reason'] | undefined;
+    let force: NodeJS.Timeout | undefined;
+    const stop = (reason: UpdateError['reason']) => {
+      if (stopReason) return;
+      stopReason = reason;
+      if (staging) {
+        // EOF lets maintain stop the transfer and clean up while holding its
+        // writer lock. Retain the foreground lease through its final close.
+        child.stdin.end();
+        force = setTimeout(() => child.kill('SIGKILL'), 30_000);
+      } else child.kill('SIGKILL');
+    };
+    const cancel = () => stop('cancelled');
+    const deadline = setTimeout(() => stop('connectivity'), staging ? 600_000 : 90_000);
+    const onProgress = progressReader(report);
+    const output: Buffer[] = [];
+    let bytes = 0;
+    const receive = (chunk: unknown, progress: boolean) => {
+      if (stopReason) return;
+      if (!Buffer.isBuffer(chunk) || (bytes += chunk.length) > 8192) return stop('trust');
+      if (!progress) output.push(chunk);
+      else if (staging) {
         try {
-          const data: unknown = JSON.parse(stdout);
-          if (!error) return resolve(data);
-          const parsed = failure.safeParse(data);
-          const reason = parsed.success ? parsed.data.reason : 'trust';
-          reject(new UpdateError(reason === 'changed' ? 'ownership' : reason));
+          onProgress(chunk.toString('utf8'));
         } catch {
-          reject(new UpdateError('trust'));
+          stop('trust');
         }
-      },
-    );
-    child.stdin?.end();
+      }
+    };
+    child.stdout.on('data', (chunk: unknown) => receive(chunk, false));
+    child.stderr.on('data', (chunk: unknown) => receive(chunk, true));
+    child.on('error', () => stop('ownership'));
+    child.stdout.on('error', () => stop('trust'));
+    child.stderr.on('error', () => stop('trust'));
+    child.stdin.on('error', () => stop('ownership'));
+    child.once('close', (code) => {
+      clearTimeout(deadline);
+      clearTimeout(force);
+      signal?.removeEventListener('abort', cancel);
+      if (stopReason) return reject(new UpdateError(stopReason));
+      try {
+        const data: unknown = JSON.parse(Buffer.concat(output).toString('utf8'));
+        if (code === 0) return resolve(data);
+        const parsed = failure.safeParse(data);
+        const reason = parsed.success ? parsed.data.reason : 'trust';
+        reject(new UpdateError(reason === 'changed' ? 'ownership' : reason));
+      } catch {
+        reject(new UpdateError('trust'));
+      }
+    });
+    if (!staging) child.stdin.end();
+    signal?.addEventListener('abort', cancel, { once: true });
+    if (signal?.aborted) cancel();
   });
+}
+
+export interface NativeState {
+  managed: boolean;
+  selected?: string;
+  pending?: string;
+  pendingAutomatic?: boolean;
+  held?: z.infer<typeof nativeFailure>;
+  downloaded?: string;
 }
 
 export function nativeDelivery(running: string, folder = nativePath(), home = homedir()) {
@@ -133,7 +220,7 @@ export function nativeDelivery(running: string, folder = nativePath(), home = ho
     return { root, file, index, launcher, state };
   }
 
-  function inspect(available?: string, patch?: string) {
+  function inspect(available?: string, patch?: string): NativeState {
     try {
       const { root, state } = local();
       const selected = state.current.version;
@@ -152,6 +239,7 @@ export function nativeDelivery(running: string, folder = nativePath(), home = ho
         selected,
         managed: selected === running,
         ...(task ? { pending: task.to.version, pendingAutomatic: task.automatic } : {}),
+        ...(task?.held ? { held: task.held } : {}),
         ...(downloaded ? { downloaded } : {}),
       };
     } catch {
@@ -181,10 +269,15 @@ export function nativeDelivery(running: string, folder = nativePath(), home = ho
     }
   }
 
-  async function invoke(args: string[], signal?: AbortSignal, authorized?: () => boolean) {
+  async function invoke(
+    args: string[],
+    signal?: AbortSignal,
+    authorized?: () => boolean,
+    report?: TransferProgress,
+  ) {
     const file = await verify(signal);
     if (signal?.aborted || (authorized && !authorized())) throw new UpdateError('cancelled');
-    return execute(file, args, home, signal);
+    return execute(file, args, home, signal, report);
   }
   async function check(signal?: AbortSignal, authorized?: () => boolean) {
     const result = checked.safeParse(await invoke(['check', running], signal, authorized));
@@ -196,24 +289,59 @@ export function nativeDelivery(running: string, folder = nativePath(), home = ho
     automatic: boolean,
     signal?: AbortSignal,
     authorized?: () => boolean,
+    report?: TransferProgress,
+  ) {
+    const request = randomUUID().replaceAll('-', '');
+    try {
+      const result = await invoke(
+        ['stage', running, version, automatic ? 'automatic' : 'manual', request],
+        signal,
+        authorized,
+        report,
+      );
+      if (signal?.aborted) throw new UpdateError('cancelled');
+      // The launcher still holds a shared lease. Never claim activation in this session.
+      const expected = z
+        .object({
+          state: z.literal(version === running ? 'current' : 'pending'),
+          version: z.literal(version),
+        })
+        .strict();
+      if (!expected.safeParse(result).success) throw new UpdateError('ownership');
+    } catch (error) {
+      // Aborting after the atomic publication must never withdraw a later
+      // request for the same patch. Recheck the nonce under the helper lock.
+      if (
+        signal?.aborted ||
+        (error instanceof UpdateError && ['connectivity', 'trust'].includes(error.reason))
+      ) {
+        const { root } = local();
+        const task = intent.optional().parse(optionalRecord(join(root, 'pending.json')));
+        if (
+          task?.request === request &&
+          task.from.version === running &&
+          task.to.version === version &&
+          task.automatic === automatic
+        )
+          await cancel(version, automatic, undefined, request);
+      }
+      throw error;
+    }
+  }
+  async function cancel(
+    version: string,
+    automatic: boolean,
+    signal?: AbortSignal,
+    request?: string,
   ) {
     const result = await invoke(
-      ['stage', running, version, automatic ? 'automatic' : 'manual'],
-      signal,
-      authorized,
-    );
-    // The launcher still holds a shared lease. Never claim activation in this session.
-    const expected = z
-      .object({
-        state: z.literal(version === running ? 'current' : 'pending'),
-        version: z.literal(version),
-      })
-      .strict();
-    if (!expected.safeParse(result).success) throw new UpdateError('ownership');
-  }
-  async function cancel(version: string, automatic: boolean, signal?: AbortSignal) {
-    const result = await invoke(
-      ['cancel', running, version, automatic ? 'automatic' : 'manual'],
+      [
+        'cancel',
+        running,
+        version,
+        automatic ? 'automatic' : 'manual',
+        ...(request ? [request] : []),
+      ],
       signal,
     );
     if (

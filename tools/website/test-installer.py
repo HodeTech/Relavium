@@ -118,7 +118,10 @@ fs.writeFileSync('node_modules/relavium/dist/index.js',
   {mode: 0o700});
 fs.writeFileSync('node_modules/better-sqlite3/index.js', `
 module.exports = class {
-  constructor(name) { if (name !== ':memory:' || !require('node:fs').existsSync(__dirname + '/ran')) throw Error(); }
+  constructor(name) {
+    if (name !== ':memory:') return new (require('node:sqlite').DatabaseSync)(name);
+    if (!require('node:fs').existsSync(__dirname + '/ran')) throw Error();
+  }
   prepare(q) { if (q !== 'SELECT 1') throw Error(); return this; }
   pluck() { return this; }
   get() { return 1; }
@@ -354,7 +357,19 @@ exec "$REAL_NODE" -e 'Object.defineProperty(process.versions, "node", {value:"21
         self.assertTrue(first.is_file())
         self.assertFalse(list(self.store.glob("*/temporary")))
         self.assertEqual(profile.read_text(), "keep")
-        self.assertFalse((self.home / ".relavium").exists())
+        coordinator = self.home / ".relavium" / "cli-install.lock"
+        self.assertEqual(list(coordinator.parent.iterdir()), [coordinator])
+        self.assertEqual(coordinator.read_bytes(), b"")
+        import sqlite3
+        db = sqlite3.connect(coordinator)
+        try:
+            db.execute("BEGIN EXCLUSIVE")
+            current = self.launcher.resolve(strict=True)
+            result = self.pipe()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.launcher.resolve(strict=True), current)
+        finally:
+            db.close()
 
     def test_shadowed_command(self):
         (self.tools / "relavium").write_text("#!/bin/bash\nexit 9\n")

@@ -26,6 +26,8 @@ const manifest = z.object({
 
 export type Release = { readonly version: string; readonly integrity: string };
 export const nativeFailure = z.enum([
+  'conflict',
+  'backup',
   'older',
   'launcher',
   'migration',
