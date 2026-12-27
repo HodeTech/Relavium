@@ -13,6 +13,14 @@ import build
 
 
 class BuildTests(unittest.TestCase):
+    def test_windows_path_remap_is_local_to_linker(self):
+        with patch("build.WINDOWS", True), patch("build.subprocess.run") as call, \
+                patch.dict(os.environ, {"_LINK_": "external"}):
+            build.run(["test"], native_link=True)
+            self.assertEqual(call.call_args.kwargs["env"]["_LINK_"], "/PDBALTPATH:%_PDB%")
+            build.run(["test"])
+            self.assertNotIn("_LINK_", call.call_args.kwargs["env"])
+
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
@@ -62,6 +70,14 @@ class BuildTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build.unpack(raw.getvalue(), self.root / "tar")
         self.assertFalse((self.root / "outside").exists())
+
+    @unittest.skipIf(os.name == "nt", "POSIX build paths")
+    def test_top_level_mounts_are_not_path_fragments(self):
+        roots = [Path("/root"), Path("/workspace")]
+        self.assertFalse(build.contains_private_path(b"/gcc/root/usr/include", roots))
+        self.assertFalse(build.contains_private_path(b"command-grants/root/v1", roots))
+        self.assertTrue(build.contains_private_path(b"path=/root/code", roots))
+        self.assertTrue(build.contains_private_path(b"/workspace/secret", roots))
 
     def test_existing_output_is_never_replaced(self):
         marker = self.root / "payload"

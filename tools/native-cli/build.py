@@ -55,8 +55,12 @@ def environment():
     return {k: v for k, v in os.environ.items() if k.upper() in keep}
 
 
-def run(args, cwd=ROOT, *, quiet=False):
-    result = subprocess.run(args, cwd=cwd, env=environment(), check=True, timeout=600,
+def run(args, cwd=ROOT, *, quiet=False, native_link=False):
+    env = environment()
+    if WINDOWS and native_link:
+        # Keep MSVC debug records independent of the builder's private path.
+        env["_LINK_"] = "/PDBALTPATH:%_PDB%"
+    result = subprocess.run(args, cwd=cwd, env=env, check=True, timeout=600,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if quiet else sys.stderr)
     return result.stdout.decode("utf-8").strip() if quiet else None
 
@@ -189,7 +193,7 @@ def dependencies(work, toolchain, node):
     npm = toolchain / ("" if WINDOWS else "lib") / "node_modules/npm"
     gyp = npm / "node_modules/node-gyp/bin/node-gyp.js"
     run([node, gyp, "rebuild", f"--nodedir={toolchain}", "--jobs=2",
-         f"--python={sys.executable}"], modules / "better-sqlite3")
+         f"--python={sys.executable}"], modules / "better-sqlite3", native_link=True)
     return modules
 
 
@@ -254,17 +258,34 @@ def materialize(modules, out, keyring):
             "unexpected or missing native dependency")
 
 
+def contains_private_path(data, prefixes):
+    for prefix in prefixes:
+        for base in {str(prefix), prefix.as_posix()}:
+            if len(base) <= 3:
+                continue
+            for encoding in ("utf8", "utf-16le"):
+                token = base.encode(encoding)
+                if token not in data:
+                    continue
+                if len(prefix.parts) > 2 or data == token:
+                    return True
+                # Top-level mounts /root and /workspace can also be path
+                # fragments in official binaries and SDK examples.
+                for sep in ("/", chr(92)):
+                    pattern = token + sep.encode(encoding)
+                    pos = data.find(pattern)
+                    while pos >= 0:
+                        step = len(sep.encode(encoding))
+                        if pos < step or data[pos-step:pos] in [
+                                c.encode(encoding) for c in ("\0"," ","'","\n",'"',"=",":","(")]:
+                            return True
+                        pos = data.find(pattern, pos + 1)
+    return False
+
+
 def inventory(root):
     components, missing, seen = [], [], set()
-    # A top-level CI mount such as /workspace also occurs in SDK examples.
-    # Reject the exact path and its children, not arbitrary word fragments.
-    forbidden = set()
-    for prefix in (ROOT, root.parent, Path.home()):
-        for base in (str(prefix), prefix.as_posix()):
-            if len(base) > 3:
-                for encoding in ("utf8", "utf-16le"):
-                    for path in ([base] if len(prefix.parts)>2 else [base + "/", base + chr(92)]):
-                        forbidden.add(path.encode(encoding))
+    prefixes = (ROOT, root.parent, Path.home())
     for folder, names, files in os.walk(root):
         base = Path(folder)
         directories = set(names)
@@ -285,8 +306,7 @@ def inventory(root):
             require(f.suffix.lower() not in (".map", ".dll", ".dylib", ".so", ".a", ".o", ".pdb"),
                     "unapproved binary or map")
             data = f.read_bytes()
-            require(not any(token in data for token in forbidden)
-                    and data != str(ROOT).encode(), "private build path in payload")
+            require(not contains_private_path(data, prefixes), "private build path in payload")
             if f.suffix.lower() in {".js", ".cjs", ".mjs"}:
                 require(b"sourceMappingURL=data:" not in data, "inline map in payload")
             executable = path == "runtime/" + RUNTIME

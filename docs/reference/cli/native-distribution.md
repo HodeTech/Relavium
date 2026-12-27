@@ -65,7 +65,7 @@ disposable OS account for tests that access real credentials.
 pnpm --filter relavium build
 cd tools/native-cli
 python3 -B -m unittest discover
-(cd host && cargo test --locked --all-features)
+(cd host && cargo fetch --locked && cargo test --locked --all-features)
 work="$(mktemp -d)"
 runtime="$(python3 -B build.py --fetch-runtime "$work")"
 python3 -B build.py --runtime "$runtime" --output "$work/tree" --development

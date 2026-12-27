@@ -219,6 +219,16 @@ impl Layout {
         Ok(fd)
     }
 
+    /// Keep this guard through selection changes. On Windows the runtime
+    /// retains an inherited deny-write handle even if its launcher exits.
+    pub fn exclusive(&self) -> io::Result<File> {
+        let sessions = self.lock("sessions")?;
+        sessions.try_lock()?;
+        #[cfg(windows)]
+        drop(self.lock("runtime-lease")?);
+        Ok(sessions)
+    }
+
     pub fn selection(&self) -> io::Result<Selection> {
         let value: Selection = read_record(&self.root.join("selection.json"))?;
         require(value.protocol == 1 && valid_hash(&value.launcher))?;

@@ -3,6 +3,8 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
+from host_build import host_environment, build_host
 import zipfile
 
 from bundle import check_path, encode, inventory, seal, sha, write_archive
@@ -60,6 +62,37 @@ class Bundling(unittest.TestCase):
             (root / "rust-notices.txt").write_bytes(b"tampered")
             with self.assertRaisesRegex(ValueError, "notices"):
                 seal(root, out)
+
+    def test_build_environment_and_isolated_cargo_output(self):
+        with patch.dict("os.environ", {"NPM_TOKEN": "fixture", "RUSTFLAGS": "untrusted",
+                                      "AWS_SESSION_TOKEN": "test"}, clear=True):
+            self.assertEqual(host_environment(), {})
+        with tempfile.TemporaryDirectory() as directory, patch("host_build.subprocess.run") as run, \
+                patch("host_build.host", return_value="aarch64-apple-darwin"):
+            (Path(directory) / "build.json").write_bytes(encode({"target":"aarch64-apple-darwin"}))
+            targets = set()
+            for fixture in [True, False]:
+                with self.assertRaises(FileNotFoundError):
+                    build_host(Path(directory), fixtures=fixture)
+                args = run.call_args.args[0]
+                self.assertIn("--offline", args)
+                targets.add(args[args.index("--target-dir") + 1])
+            self.assertEqual(len(targets), 2)
+
+    def test_host_copies_both_executables(self):
+        import os
+        def compile(args, **kwargs):
+            path = Path(args[args.index("--target-dir") + 1]) / "aarch64-apple-darwin/release"
+            path.mkdir(parents=True)
+            for name in ["launcher", "maintain"]:
+                (path / (name + (".exe" if os.name == "nt" else ""))).write_bytes(b"host")
+        with tempfile.TemporaryDirectory() as directory, patch("host_build.subprocess.run", compile), \
+                patch("host_build.write_notices"), patch("host_build.host", return_value="aarch64-apple-darwin"):
+            root = Path(directory)
+            (root / "build.json").write_bytes(encode({"target": "aarch64-apple-darwin"}))
+            (root / "rust-sbom.json").write_bytes(b"{}")
+            build_host(root)
+            self.assertEqual(len(list(root.glob("launcher*")) + list(root.glob("maintain*"))), 2)
 
     def test_stable_modes_and_paths(self):
         for windows in [True,False]:

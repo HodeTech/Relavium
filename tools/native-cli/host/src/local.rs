@@ -173,8 +173,7 @@ pub fn check_launcher(path: &Path, hash: &str) -> io::Result<()> {
 
 /// No replacement of an unrecognized command, including on a retry after interruption.
 pub fn first_install(layout: &Layout, v: &Version) -> io::Result<()> {
-    let sessions = layout.lock("sessions")?;
-    sessions.try_lock()?;
+    let _sessions = layout.exclusive()?;
     let folder = v.dir(layout)?;
     let launcher = folder.join(LAUNCHER);
     let hash = digest(&launcher, 32 << 20)?;

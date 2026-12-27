@@ -125,6 +125,7 @@ def seal(root, output):
     output.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = output / name
     with path.open("xb") as stream:
+        path.chmod(0o600)
         write_archive(stream, contents(root, files, manifest), windows)
     if path.stat().st_size > MAX_ARCHIVE:
         raise ValueError("archive exceeds size limit")
@@ -132,6 +133,7 @@ def seal(root, output):
                "files": len(files) + 1, "expanded": size + len(manifest),
                "manifest": sha(manifest), "build": build}
     with (output / (name + ".json")).open("xb") as record:
+        Path(record.name).chmod(0o600)
         record.write(encode(receipt))
     return receipt
 

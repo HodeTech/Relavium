@@ -34,6 +34,7 @@ fn launch() -> io::Result<ExitCode> {
     }
     #[cfg(windows)]
     {
+        let _lease = windows::runtime_lease(&layout)?;
         let status = windows::status(&mut cmd)?;
         drop(sessions);
         std::process::exit(status.code().unwrap_or(1))

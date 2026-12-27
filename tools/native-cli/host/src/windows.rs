@@ -155,6 +155,30 @@ pub fn validate(path: &Path) -> io::Result<()> {
     }
 }
 
+pub fn runtime_lease(layout: &crate::Layout) -> io::Result<std::fs::File> {
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    let path = layout.root.join("runtime-lease");
+    crate::ordinary(&path, 0)?;
+    let handle = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    // SAFETY: This single-threaded launcher creates only the private Node
+    // process. Windows keeps the file's share reservation in the child.
+    if unsafe {
+        SetHandleInformation(
+            handle.as_raw_handle(),
+            HANDLE_FLAG_INHERIT,
+            HANDLE_FLAG_INHERIT,
+        )
+    } == 0
+    {
+        return Err(Error::last_os_error());
+    }
+    Ok(handle)
+}
+
 unsafe extern "system" fn hold_session(event: u32) -> i32 {
     i32::from(matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT))
 }
@@ -179,6 +203,38 @@ pub fn status(cmd: &mut Command) -> io::Result<ExitStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_holds_an_independent_lease() {
+        use std::process::Stdio;
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = crate::Layout {
+            root: tmp.path().into(),
+            command: tmp.path().join("unused"),
+        };
+        drop(layout.exclusive().unwrap());
+        let lease = runtime_lease(&layout).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "windows::tests::wait_for_input"])
+            .env("DELIVERY_WAIT_FOR_INPUT", "1")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(lease);
+        let blocked = layout.exclusive().is_err();
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
+        assert!(blocked);
+        drop(layout.exclusive().unwrap());
+    }
+
+    #[test]
+    fn wait_for_input() {
+        if std::env::var_os("DELIVERY_WAIT_FOR_INPUT").is_some() {
+            use std::io::Read;
+            std::io::stdin().read_to_end(&mut Vec::new()).unwrap();
+        }
+    }
 
     #[test]
     fn access_grants_restrict_writers_including_inherited_grants() {
