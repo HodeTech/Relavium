@@ -160,8 +160,9 @@ bound to the original checkpoint. It never publishes the recovered bytes.
 ## Private preview
 
 From the repository root use the [locked Python environment](rehearse-native-cli.md#build-and-qualify).
-Supply independently reviewed hashes and a new private directory outside
-the checkout. These commands produce a local review copy only.
+Supply independently reviewed hashes. Set `preview` to a new child of an
+existing private directory outside the checkout. On Unix its parent must
+belong to you with owner-only access. These commands produce a local review copy only.
 
 ```bash
 "$py" -B tools/website/native_installers.py --production-preview \

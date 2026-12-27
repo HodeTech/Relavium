@@ -109,6 +109,19 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ordinary"):
             build.inventory(self.root)
 
+    def test_only_exact_upstream_bytes_can_share_a_runner_home(self):
+        self.assertEqual(len(build.KEYRING), 8)
+        name = next(iter(build.KEYRING))
+        data = str(Path.home() / ".cargo" / "registry").encode()
+        with patch.dict(build.KEYRING, {name: build.digest(data)}):
+            build.verify_build_paths(name, data, self.root)
+            with self.assertRaisesRegex(ValueError, "keyring"):
+                build.verify_build_paths(name, data + b"changed", self.root)
+            with self.assertRaisesRegex(ValueError, "private build"):
+                build.verify_build_paths("runtime/other.node", data, self.root)
+            with self.assertRaisesRegex(ValueError, "private build"):
+                build.verify_build_paths(name, data, Path.home() / ".cargo")
+
     def test_native_keyring_selection_keeps_one_linux_libc(self):
         modules = self.root / "inputs"
         for name in ["gnu", "musl"]:
@@ -132,9 +145,9 @@ class BuildTests(unittest.TestCase):
             self.assertTrue(set(keys).isdisjoint(build.environment()))
 
     def test_invalid_candidate_is_not_extracted(self):
-        dest = self.root / "dest"
+        dest = self.root / "relavium"
         process = subprocess.run(["node", build.HERE / "candidate.mjs", "a" * 40,
-                                  "aarch64-apple-darwin", dest, self.root], capture_output=True)
+                                  "aarch64-apple-darwin", self.root], cwd=self.root, capture_output=True)
         self.assertNotEqual(process.returncode, 0)
         self.assertIn(b"ARTIFACT_FILES", process.stderr)
         self.assertFalse(dest.exists())

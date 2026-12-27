@@ -95,6 +95,9 @@ unsafe fn check_acl(owner: PSID, acl: *mut ACL) -> io::Result<()> {
             require(IsValidSid(sid) != 0 && GetLengthSid(sid) as usize <= size - offset)?;
             require(
                 EqualSid(owner, sid) != 0
+                    // Python 3.13 creates private directories with OWNER RIGHTS.
+                    // validate() requires this object's owner to be the current user.
+                    || IsWellKnownSid(sid, WinCreatorOwnerRightsSid) != 0
                     || IsWellKnownSid(sid, WinLocalSystemSid) != 0
                     || IsWellKnownSid(sid, WinBuiltinAdministratorsSid) != 0
                     || (u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0
@@ -243,6 +246,8 @@ mod tests {
         };
         for (grants, expected) in [
             ("(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;WD)", true),
+            ("P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)", true),
+            ("(A;;FA;;;OW)(A;;FW;;;BU)", false),
             ("(A;OICIIO;FA;;;CO)", true),
             ("(A;;FW;;;WD)", false),
             ("(A;OICIIO;FW;;;BU)", false),

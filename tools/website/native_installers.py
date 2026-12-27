@@ -167,15 +167,27 @@ def production_preview(out, vault, identity, approval):
     return _preview(out, _releases(head), production=True)
 
 
+def preview_output(out):
+    if not out.name or ".." in out.parts or os.path.lexists(out):
+        raise ValueError("Use a new private directory outside the checkout")
+    parent = out.parent.resolve(strict=True)
+    if (parent == parent.parent or parent.is_relative_to(ROOT) or not parent.is_dir()
+            or out.parent.is_symlink() or (os.name == "nt" and out.parent.is_junction())):
+        raise ValueError("Expected an ordinary preview workspace outside the checkout")
+    info = parent.stat()
+    if os.name != "nt" and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
+        raise ValueError("Expected a private preview workspace")
+    return parent / out.name
+
+
 def _preview(out, releases, *, production):
     from native_preview import render
-    if os.path.lexists(out) or out.resolve().is_relative_to(ROOT):
-        raise ValueError("Use a new private directory outside the checkout")
+    destination = preview_output(out)
     files = _scripts(releases, production=production)
     spec = importlib.util.spec_from_file_location("deploy", ROOT / "infra/hetzner/website-deploy.py")
     deploy = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(deploy)
-    with tempfile.TemporaryDirectory(dir=out.parent) as scratch:
+    with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
         work = Path(scratch) / "site"
         work.mkdir(mode=0o700)
         original = ROOT / "site"
@@ -192,7 +204,7 @@ def _preview(out, releases, *, production):
         # Both modes stay private. The live receiver rejects the extra installer files.
         archive = deploy.release_bytes(work, names, rehearsal=True)
         deploy.inspect_archive(archive, rehearsal=True)
-        work.rename(out)
+        work.rename(destination)
     return sha(archive)
 
 

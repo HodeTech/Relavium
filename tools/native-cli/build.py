@@ -24,6 +24,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 CLI = ROOT / "apps/cli"
 PINS = json.loads((HERE / "runtime-pins.json").read_bytes())
+KEYRING = {
+    f"node_modules/@napi-rs/keyring-{tag}/keyring.{tag}.node": checksum
+    for tag, checksum in json.loads((HERE / "keyring-pins.json").read_bytes()).items()
+}
 LIMIT = 128 * 1024 * 1024
 WINDOWS = sys.platform == "win32"
 NODE = "node.exe" if WINDOWS else "bin/node"
@@ -208,14 +212,15 @@ def development(dest):
 
 
 def candidate(dest, artifact, source, target, node):
-    args = [node, HERE / "candidate.mjs", source, target, dest]
+    require(dest.name == "relavium", "unexpected candidate destination")
+    args = [node.absolute(), HERE / "candidate.mjs", source, target]
     if artifact:
         require(not run(["git", "status", "--porcelain"], quiet=True), "dirty candidate checkout")
-        args.append(artifact)
+        args.append(artifact.absolute())
     else:
         dest.mkdir()
         development(dest)
-    return json.loads(run(args, quiet=True))["npmSha256"]
+    return json.loads(run(args, cwd=dest.parent, quiet=True))["npmSha256"]
 
 
 def materialize(modules, out, keyring):
@@ -284,9 +289,20 @@ def contains_private_path(data, prefixes):
     return False
 
 
+def verify_build_paths(path, data, workspace):
+    # The upstream binaries embed their own GitHub runner's home. Only the
+    # exact locked file may contain it. Scan our checkout and scratch anyway.
+    expected = KEYRING.get(path)
+    if expected is not None:
+        require(digest(data) == expected, "unrecognized upstream keyring")
+        prefixes = (ROOT, workspace)
+    else:
+        prefixes = (ROOT, workspace, Path.home())
+    require(not contains_private_path(data, prefixes), "private build path in payload")
+
+
 def inventory(root):
     components, missing, seen = [], [], set()
-    prefixes = (ROOT, root.parent, Path.home())
     for folder, names, files in os.walk(root):
         base = Path(folder)
         directories = set(names)
@@ -307,7 +323,7 @@ def inventory(root):
             require(f.suffix.lower() not in (".map", ".dll", ".dylib", ".so", ".a", ".o", ".pdb"),
                     "unapproved binary or map")
             data = f.read_bytes()
-            require(not contains_private_path(data, prefixes), "private build path in payload")
+            verify_build_paths(path, data, root.parent)
             if f.suffix.lower() in {".js", ".cjs", ".mjs"}:
                 require(b"sourceMappingURL=data:" not in data, "inline map in payload")
             executable = path == "runtime/" + RUNTIME
@@ -354,8 +370,9 @@ def build(archive, out, artifact):
         cpu = "arm64" if target.startswith("aarch64") else "x64"
         platform_id = {"win32": f"win32-{cpu}-msvc", "darwin": f"darwin-{cpu}",
                        "linux": f"linux-{cpu}-{target.split('-')[-1]}"}[sys.platform]
-        materialize(modules, output_modules,
-                    f"@napi-rs/keyring-{platform_id}/keyring.{platform_id}.node")
+        keyring = f"@napi-rs/keyring-{platform_id}/keyring.{platform_id}.node"
+        require("node_modules/" + keyring in KEYRING, "missing upstream keyring pin")
+        materialize(modules, output_modules, keyring)
         app = output_modules / "relavium"
         sha = candidate(app, artifact, source, target, node)
         manifest = json.loads((app / "package.json").read_bytes())

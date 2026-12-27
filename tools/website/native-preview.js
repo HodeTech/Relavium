@@ -172,7 +172,7 @@ function setupInstallers() {
   function showTarget() {
     const choice = target.selectedOptions[0];
     const { helper, size, bytes, version, system } = choice.dataset;
-    const unavailable = element('p', '#native-unavailable');
+    const unavailable = element('output', '#native-unavailable');
     suggestion.hidden = !!target.value || !suggested;
     unavailable.hidden = !!helper || (!target.value && available);
     selected.hidden = !helper;

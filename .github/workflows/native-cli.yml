@@ -70,6 +70,7 @@ jobs:
         shell: bash
         run: |
           pnpm install --frozen-lockfile --ignore-scripts
+          node --test tools/native-cli/candidate.test.mjs
           rustup toolchain install 1.98.0 --profile minimal --component clippy,rustfmt --target '${{ matrix.target }}'
       - name: Check host and verifier
         shell: bash

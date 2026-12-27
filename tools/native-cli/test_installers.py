@@ -11,7 +11,7 @@ from unittest.mock import patch
 import test_promotion as publication
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "website"))
-from native_installers import (HERE, TARGET, approved, handoff, preview, production_preview,
+from native_installers import (HERE, TARGET, approved, handoff, preview, preview_output, production_preview,
                                scripts, sha, windows_commands)
 
 
@@ -22,6 +22,23 @@ def release(target, content):
 
 
 class Preview(unittest.TestCase):
+    def test_preview_requires_a_fresh_destination_in_a_private_workspace(self):
+        with tempfile.TemporaryDirectory() as temp:
+            parent = Path(temp).resolve()
+            out = parent / "İstanbul preview"
+            self.assertEqual(preview_output(out), out)
+            for bad in (parent, parent / ".." / "preview", HERE / "preview"):
+                with self.subTest(path=bad), self.assertRaises(ValueError):
+                    preview_output(bad)
+            if os.name != "nt":
+                alias = parent / "alias"
+                alias.symlink_to(parent)
+                with self.assertRaises(ValueError):
+                    preview_output(alias / "other")
+                parent.chmod(0o750)
+                with self.assertRaises(ValueError):
+                    preview_output(out)
+
     def approved_fixture(self):
         case = publication.PromotionTest()
         case.setUp()

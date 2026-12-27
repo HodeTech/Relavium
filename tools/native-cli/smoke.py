@@ -43,10 +43,8 @@ def ordinary(path):
 def disposable(path):
     require(path.is_absolute() and not path.is_symlink(), "Expected an absolute smoke home")
     home = path.resolve(strict=True)
-    roots = [Path(tempfile.gettempdir()).resolve()]
-    if not WINDOWS:
-        roots.append(Path("/tmp").resolve())
-    require(any(root in home.parents for root in roots) and home != Path.home().resolve()
+    root = Path(tempfile.gettempdir()).resolve(strict=True)
+    require(root in home.parents and home != Path.home().resolve()
             and not home.is_relative_to(ROOT), "Smoke home must be outside the checkout in temp")
     if not WINDOWS:
         info = home.stat()

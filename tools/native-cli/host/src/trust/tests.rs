@@ -154,6 +154,13 @@ active.withdraw(target, '0.2.0')
     let raw = fs::read(&snapshot).unwrap();
     fs::remove_file(&snapshot).unwrap();
     assert!(kit("latest").is_err());
+    let checkpoint: serde_json::Value =
+        serde_json::from_slice(&fs::read(layout.root.join("trust.json")).unwrap()).unwrap();
+    assert_eq!(
+        checkpoint["timestamp"].as_str().unwrap().as_bytes(),
+        fs::read(dir.join("latest/metadata/timestamp.json")).unwrap(),
+        "the new timestamp must be accepted before the missing snapshot stops the check"
+    );
     assert!(kit("rotated").is_err());
     assert!(cached().is_err());
     fs::write(&snapshot, raw).unwrap();

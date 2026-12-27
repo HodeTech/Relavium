@@ -1,4 +1,5 @@
 import io
+import os
 from pathlib import Path
 import tarfile
 import tempfile
@@ -7,10 +8,37 @@ from unittest.mock import patch
 from host_build import host_environment, build_host
 import zipfile
 
-from bundle import check_path, encode, inventory, seal, sha, write_archive
+from bundle import check_path, cli_paths, encode, inventory, seal, sha, write_archive
+from exercise import exercise
 
 
 class Bundling(unittest.TestCase):
+    def test_cli_only_writes_new_siblings_in_a_private_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve()
+            tree = work / "tree"
+            tree.mkdir()
+            out = work / "artifacts"
+            self.assertEqual(cli_paths(tree, out), (tree, out))
+            for invalid in (tree, tree / "sub", tree / ".." / "other", work.parent / "other"):
+                with self.subTest(path=invalid), self.assertRaises(ValueError):
+                    cli_paths(tree, invalid)
+            if os.name != "nt":
+                out.symlink_to(work / "missing")
+                with self.assertRaises(ValueError):
+                    cli_paths(tree, out)
+                out.unlink()
+                work.chmod(0o750)
+                with self.assertRaises(ValueError):
+                    cli_paths(tree, out)
+
+    def test_exercise_rejects_invalid_counts_before_building(self):
+        with patch("exercise.build_host") as build:
+            for pairs in (-1, 101, False, "--help", "1", 1.0):
+                with self.subTest(pairs=pairs), self.assertRaisesRegex(ValueError, "pairs"):
+                    exercise(Path("tree"), Path("artifacts"), pairs)
+            build.assert_not_called()
+
     def test_windows_aliases_and_unsafe_paths(self):
         for name in ["", ".","a/../b","a//b","c:foo","bad\\file","nUL.js","foo. ",
                      "sub/PRN","COM1.log","Lpt3","file\n","/absolute","a/x.", "a/CONIN$",

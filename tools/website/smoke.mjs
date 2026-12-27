@@ -341,7 +341,7 @@ function exerciseNative(
     control.dispatchEvent(new Event('change'));
   };
   function check(ok, message) {
-    if (!ok) throw Error(target.value + ' ' + document.documentElement.lang + ' ' + message);
+    if (!ok) throw new Error(target.value + ' ' + document.documentElement.lang + ' ' + message);
   }
   function visible(element) {
     const rect = element.getBoundingClientRect();

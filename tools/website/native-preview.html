@@ -10,16 +10,22 @@
   </select>
   <p id="native-suggestion" data-i18n="suggestion">Suggested system · <bdi dir="ltr"></bdi></p>
 </div>
-<p class="install-tip" hidden id="native-unavailable" role="status" data-i18n="unavailable">
+<output
+  class="install-tip"
+  hidden
+  id="native-unavailable"
+  for="native-target"
+  data-i18n="unavailable"
+>
   No native installer for this platform. Check the
   <a data-home data-i18n="npmGuide" href="/docs#installation">npm requirements</a> or choose a
   supported computer.
-</p>
+</output>
 <div id="native-selection" hidden>
   <!-- native-shell -->
   <p class="install-tip" data-i18n="review">
-    Review <a id="native-review" dir="ltr"></a> before you run it. The installer checks the computer
-    again. Stop if verification fails.
+    Review <a id="native-review" dir="ltr" href="/install-v1.sh">install-v1.sh</a> before you run
+    it. The installer checks the computer again. Stop if verification fails.
   </p>
   <a id="native-download" download>
     <svg aria-hidden="true" class="icon"><use href="#download" /></svg>

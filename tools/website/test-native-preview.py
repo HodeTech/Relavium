@@ -23,7 +23,8 @@ def fixtures():
 def check_bash(site):
     # The browser test separately checks the clipboard against this exact code element.
     source = (site / "index.html").read_text(encoding="utf-8")
-    match = re.search(r'data-install-command>.*?<code[^>]*>([^<]+)</code', source, re.S)
+    block = source.partition("data-install-command>")[2].partition("</div>")[0]
+    match = re.search(r'<code[^>]*>([^<]+)</code', block)
     if not match:
         raise AssertionError("Missing Bash command")
     command = unescape(match[1])

@@ -20,6 +20,9 @@ class SmokeTests(unittest.TestCase):
                 smoke.disposable(home)
             marker.write_bytes(b"disposable\n")
             self.assertEqual(smoke.disposable(home), home)
+            with tempfile.TemporaryDirectory() as other:
+                with patch.object(tempfile, "gettempdir", return_value=other), self.assertRaises(ValueError):
+                    smoke.disposable(home)
             with patch.object(Path, "home", return_value=home), self.assertRaises(ValueError):
                 smoke.disposable(home)
             marker.write_bytes(b"untrusted\n")

@@ -7,13 +7,14 @@ import subprocess
 import sys
 import tempfile
 
-from bundle import seal
+from bundle import cli_paths, seal
 from host_build import build_host
 
 
 HERE = Path(__file__).resolve().parent
 WINDOWS = os.name == "nt"
 EXT = ".exe" if WINDOWS else ""
+PAIR_OPTIONS = {count: f"--pairs={count}" for count in range(101)}
 
 
 def run(command, env, cwd, *, success=True):
@@ -98,6 +99,8 @@ def writer_lease_test(entry, launcher, root, env, work):
 
 
 def exercise(payload, output, pairs):
+    if type(pairs) is not int or pairs not in PAIR_OPTIONS:
+        raise ValueError("Use 0 to 100 pairs")
     build_host(payload, fixtures=True)
     receipt = seal(payload, output)
     with tempfile.TemporaryDirectory() as temp:
@@ -129,13 +132,15 @@ def exercise(payload, output, pairs):
         installed = root / "versions" / version
         run([helper, "verify"], env, work)
         check = subprocess.run([sys.executable, HERE / "smoke.py", "--payload", installed,
-                                "--home", home, "--launcher", launcher, "--pairs", str(pairs)],
+                                "--home", home, "--launcher", launcher, PAIR_OPTIONS[pairs]],
                                check=True, stdout=subprocess.PIPE, timeout=1200)
         measurements = json.loads(check.stdout)
         if not WINDOWS:
+            if launcher.stat().st_mode & 0o7777 != 0o700:
+                raise RuntimeError("launcher must be executable only by its owner")
             launcher.chmod(0o600)
             run([helper, "verify"], env, work, success=False)
-            launcher.chmod(0o755)
+            launcher.chmod(0o700)
         previous = launcher.read_bytes()
         launcher.write_bytes(b"foreign")
         run(command, env, work, success=False)
@@ -157,4 +162,4 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--pairs", type=int, default=0)
     args = parser.parse_args()
-    print(json.dumps(exercise(args.payload.resolve(), args.output.resolve(), args.pairs)))
+    print(json.dumps(exercise(*cli_paths(args.payload, args.output), args.pairs)))

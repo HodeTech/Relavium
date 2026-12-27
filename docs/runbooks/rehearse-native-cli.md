@@ -117,7 +117,8 @@ unexpected costs. Do not measure individual users.
 
 ## Check the private website
 
-Use a new directory outside the checkout. Supply an approved inventory and
+Choose a new child of an existing private directory outside the checkout.
+On Unix this parent must belong to you with owner-only access. Supply an approved inventory and
 the independent SHA-256 of its approval file from the private journal.
 The [renderer](../../tools/website/native_installers.py) verifies restoration,
 binds the scripts to the approved helper and checks the receiver's archive

@@ -2,9 +2,10 @@
 // Extraction always reads the bytes whose digest was bound to that receipt.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
+import { byCodeUnit } from '../ci/code-unit.mjs';
 import { ARCHIVE_LIMITS, assertPublicPackagePath } from '../cli-package/archive.mjs';
 import { originFromEnvironment } from '../cli-package/binding.mjs';
 import { sha256 } from '../cli-package/files.mjs';
@@ -14,9 +15,16 @@ import { inspectNativeAssets, nativeSourceBinding } from '../native-fs/assets.mj
 import { NATIVE_TARGETS } from '../native-fs/catalog.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const [, , source, target, destination, artifact] = process.argv;
+const [, , source, target, artifact] = process.argv;
+assert.ok(
+  process.argv.length === 4 || (process.argv.length === 5 && artifact),
+  'NATIVE_CLI_ARGUMENTS',
+);
+// build.py launches this helper inside the disposable payload's dependency directory.
+// Only the input artifact is configurable. Extraction requires a fresh fixed child.
+const destination = join(process.cwd(), 'relavium');
 const pins = JSON.parse(readFileSync(new URL('runtime-pins.json', import.meta.url), 'utf8'));
-assert.deepEqual(Object.keys(pins.targets).sort(), NATIVE_TARGETS);
+assert.deepEqual(Object.keys(pins.targets).sort(byCodeUnit), NATIVE_TARGETS);
 assert.ok(pins.targets[target] && NATIVE_TARGETS.includes(target));
 
 function materialize() {
@@ -30,7 +38,8 @@ function materialize() {
   assert.equal(receipt.dirty, false);
   const bytes = boundedFile(join(artifact, receipt.tarball), ARCHIVE_LIMITS.compressedBytes);
   assert.equal(sha256(bytes), receipt.tarballSha256);
-  mkdirSync(destination);
+  assert.equal(basename(process.cwd()), 'node_modules', 'NATIVE_CLI_WORKSPACE');
+  mkdirSync(destination, { mode: 0o700 });
   readUstar(gunzipSync(bytes, { maxOutputLength: ARCHIVE_LIMITS.expandedBytes }), {
     admitPath: assertPublicPackagePath,
     modeFor: (path) => (path === 'package/dist/index.js' ? 0o755 : 0o644),

@@ -39,7 +39,7 @@ Before publishing, compare the response from `http://127.0.0.1:4207/install.sh` 
 
 The checked-in website continues to offer the npm installers. For the
 [native distribution rehearsal](../docs/roadmap/phases/cli-native-distribution.md#3-experience-and-migration),
-use a reviewed test inventory and a new directory outside the checkout. The
+use a reviewed test inventory and a new child of a private directory outside the checkout. The
 [preview builder](../tools/website/native_installers.py) restores the approved
 inventory, creates a private copy and adds three `install-v1` scripts. Keep the
 rehearsal origins isolated. For a qualified release, use the separate

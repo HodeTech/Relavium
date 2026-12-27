@@ -180,7 +180,7 @@ pub fn check_launcher(path: &Path, hash: &str) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        require(path.symlink_metadata()?.permissions().mode() & 0o7777 == 0o755)?;
+        require(path.symlink_metadata()?.permissions().mode() & 0o7777 == 0o700)?;
     }
     Ok(())
 }
@@ -231,14 +231,14 @@ pub fn restore_missing_launcher(
         .ok_or_else(|| Error::other("missing bin"))?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     io::copy(&mut File::open(launcher)?, &mut temp)?;
+    require(digest(temp.path(), 32 << 20)? == selection.launcher)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         temp.as_file()
-            .set_permissions(fs::Permissions::from_mode(0o755))?;
+            .set_permissions(fs::Permissions::from_mode(0o700))?;
     }
     temp.as_file().sync_all()?;
-    require(digest(temp.path(), 32 << 20)? == selection.launcher)?;
     temp.persist_noclobber(&layout.command)?;
     sync_dir(parent)
 }
@@ -308,4 +308,36 @@ expected.forEach(({tag,when},i)=>{
         temp.path(),
     )
     .map_err(|_| Error::other("migration"))
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn restored_launcher_is_executable_only_by_the_owner() -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir()?;
+    let layout = Layout {
+        root: temp.path().to_owned(),
+        command: temp.path().join("relavium"),
+    };
+    let source = layout.root.join("bootstrap");
+    fs::write(&source, b"launcher")?;
+    let selection = Selection {
+        protocol: 1,
+        current: Version {
+            version: "0.2.0".into(),
+            manifest: "0".repeat(64),
+        },
+        previous: None,
+        launcher: digest(&source, 32 << 20)?,
+        npm_backup: None,
+    };
+    restore_missing_launcher(&layout, &selection, &source)?;
+    check_launcher(&layout.command, &selection.launcher)?;
+    assert_eq!(
+        layout.command.metadata()?.permissions().mode() & 0o7777,
+        0o700
+    );
+    fs::set_permissions(&layout.command, fs::Permissions::from_mode(0o600))?;
+    assert!(check_launcher(&layout.command, &selection.launcher).is_err());
+    Ok(())
 }

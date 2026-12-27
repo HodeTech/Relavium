@@ -230,7 +230,9 @@ impl<'a> Inventory<'a> {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o755);
+                // Package file modes are portable. Extraction directories belong
+                // to this installation's owner, even with a permissive umask.
+                builder.mode(0o700);
             }
             for directory in &self.dirs {
                 builder.create(root.join(directory))?;
@@ -269,6 +271,11 @@ pub fn verify(dest: &Path, target: &str, version: &str, manifest_hash: &str) -> 
                 .replace(std::path::MAIN_SEPARATOR, "/");
             let meta = installed(&path)?;
             if meta.is_dir() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    require(meta.permissions().mode() & 0o777 == 0o700)?;
+                }
                 require(inventory.dirs.remove(&name))?;
                 pending.push(path);
             } else {
@@ -677,6 +684,24 @@ mod tests {
                     .is_err()
             );
         }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extracted_directories_are_private_and_checked_on_reuse() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let work = tempdir()?;
+        let file = work.path().join("download");
+        let items = fixture(UNIX);
+        fs::write(&file, pack(UNIX, &items))?;
+        let hash = hex::encode(Sha256::digest(&items[0].1));
+        let dir = tempdir()?;
+        extract(&file, dir.path(), UNIX, VERSION, &hash)?;
+        let nested = dir.path().join("node_modules/relavium/dist");
+        assert_eq!(nested.metadata()?.permissions().mode() & 0o777, 0o700);
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o750))?;
+        assert!(verify(dir.path(), UNIX, VERSION, &hash).is_err());
         Ok(())
     }
 

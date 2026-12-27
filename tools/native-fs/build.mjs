@@ -1,8 +1,15 @@
 /** Contributor-only current-target build. Never used as an installed-user fallback. */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateNativeProfile } from './profile.mjs';
 import {
@@ -90,6 +97,25 @@ function contributorBuildEnvironment() {
   if (process.platform === 'darwin') buildEnvironment.MACOSX_DEPLOYMENT_TARGET = '11.0';
   return buildEnvironment;
 }
+// Select the rustup proxies together, independently of the contributor's PATH.
+// The Linux build images keep the tools separate from the writable Cargo cache.
+function rustTools() {
+  const homes = [process.env.CARGO_HOME, join(homedir(), '.cargo')];
+  if (process.platform === 'linux') homes.push('/usr/local/cargo');
+  if (process.platform === 'darwin')
+    homes.push('/opt/homebrew/opt/rustup', '/usr/local/opt/rustup');
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  for (const home of homes) {
+    if (!home || !isAbsolute(home)) continue;
+    const rustc = join(home, 'bin', 'rustc' + ext);
+    const cargo = join(home, 'bin', 'cargo' + ext);
+    if (![rustc, cargo].every(existsSync)) continue;
+    if ([rustc, cargo].some((file) => realpathSync(file).startsWith(repository + sep)))
+      throw new Error('NATIVE_FS_BUILD_TOOLCHAIN');
+    return { rustc, cargo };
+  }
+  throw new Error('NATIVE_FS_BUILD_TOOLCHAIN');
+}
 function buildCurrent() {
   const binding = nativeSourceBinding(repository);
   let present;
@@ -115,9 +141,11 @@ function buildCurrent() {
     return;
   }
   const buildEnvironment = contributorBuildEnvironment();
-  const compiler = spawnSync('rustc', [`+${NATIVE_TOOLCHAIN}`, '--version'], {
+  const { rustc, cargo } = rustTools();
+  const compiler = spawnSync(rustc, [`+${NATIVE_TOOLCHAIN}`, '--version'], {
     cwd: native,
     encoding: 'utf8',
+    env: buildEnvironment,
     shell: false,
   });
   if (compiler.status !== 0 || !compiler.stdout.startsWith(`rustc ${NATIVE_TOOLCHAIN} `))
@@ -140,7 +168,7 @@ function buildCurrent() {
       '-C',
       'link-arg=-Wl,-install_name,@rpath/librelavium_fs_metadata.dylib',
     );
-  const build = spawnSync('cargo', args, {
+  const build = spawnSync(cargo, args, {
     cwd: native,
     stdio: 'inherit',
     shell: false,

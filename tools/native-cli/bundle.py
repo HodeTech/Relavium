@@ -4,13 +4,14 @@ import gzip
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import stat
 import tarfile
 import zipfile
 
-from host_build import check_host
+from host_build import REPO, check_host
 
 
 MAX_BYTES = 512 * 1024 * 1024
@@ -104,6 +105,22 @@ def data_contract(files):
     return sha(b"".join(name.encode() + b"\0" + value.encode() for name, value in migrations))
 
 
+def cli_paths(payload, output):
+    """Place generated artifacts next to the input in one private build directory."""
+    if (".." in output.parts or not output.name or payload.is_symlink() or output.parent.is_symlink()
+            or (os.name == "nt" and (payload.is_junction() or output.parent.is_junction()))):
+        raise ValueError("Expected an ordinary payload and a new sibling directory")
+    tree = payload.resolve(strict=True)
+    parent = tree.parent
+    if (not tree.is_dir() or tree.is_relative_to(REPO) or parent == parent.parent
+            or output.parent.resolve(strict=True) != parent or os.path.lexists(output)):
+        raise ValueError("Choose a new directory beside the payload outside the checkout")
+    info = parent.stat()
+    if os.name != "nt" and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
+        raise ValueError("Expected a private build directory")
+    return tree, parent / output.name
+
+
 def seal(root, output):
     files, size = inventory(root)
     build = json.loads((root / "build.json").read_text(encoding="utf8"))
@@ -132,7 +149,9 @@ def seal(root, output):
     if len(manifest) > 8 * 1024 * 1024 or size + len(manifest) > MAX_BYTES:
         raise ValueError("manifest exceeds package bounds")
     name = f"relavium-{version}-{target}" + (".zip" if windows else ".tar.gz")
-    output.mkdir(mode=0o700, parents=True, exist_ok=True)
+    output.mkdir(mode=0o700, exist_ok=True)
+    if output.is_symlink() or (os.name == "nt" and output.is_junction()):
+        raise ValueError("Expected an ordinary output directory")
     path = output / name
     with path.open("xb") as stream:
         path.chmod(0o600)
@@ -153,4 +172,4 @@ if __name__ == "__main__":
     parser.add_argument("--payload", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    print(json.dumps(seal(args.payload, args.output)))
+    print(json.dumps(seal(*cli_paths(args.payload, args.output))))
