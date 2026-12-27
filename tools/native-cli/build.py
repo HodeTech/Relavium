@@ -56,6 +56,10 @@ def environment():
             "GITHUB_ACTIONS", "GITHUB_REPOSITORY", "GITHUB_WORKFLOW", "GITHUB_RUN_ID",
             "GITHUB_RUN_ATTEMPT", "GITHUB_EVENT_NAME", "GITHUB_SHA",
             "RELAVIUM_PACKAGE_SOURCE_SHA", "CI", "LANG", "LC_ALL"}
+    if WINDOWS:
+        # MSBuild's FileTracker resolves CommonApplicationData through the
+        # Windows known-folder service, which expands these system variables.
+        keep.update({"SYSTEMDRIVE", "ALLUSERSPROFILE"})
     return {k: v for k, v in os.environ.items() if k.upper() in keep}
 
 

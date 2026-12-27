@@ -13,6 +13,21 @@ import build
 
 
 class BuildTests(unittest.TestCase):
+    def test_windows_build_keeps_known_folder_roots_without_compiler_overrides(self):
+        folders = {"SYSTEMDRIVE": "C:", "ALLUSERSPROFILE": r"C:\ProgramData",
+                   "PROGRAMDATA": r"C:\ProgramData"}
+        with patch.object(build, "WINDOWS", True), patch.dict(
+                os.environ, {**folders, "CL": "external", "LINK": "external"}, clear=True):
+            self.assertEqual(build.environment(), folders)
+
+    @unittest.skipUnless(os.name == "nt", "Windows MSBuild known folders")
+    def test_msbuild_can_resolve_the_shared_application_folder(self):
+        shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        build.run([shell, "-NoProfile", "-NonInteractive", "-Command",
+                   "$dir = [Environment]::GetFolderPath('CommonApplicationData'); "
+                   "if (![IO.Path]::IsPathRooted($dir) -or ![IO.Directory]::Exists($dir)) { exit 1 }"],
+                  native_link=True)
+
     def test_windows_path_remap_is_local_to_linker(self):
         with patch("build.WINDOWS", True), patch("build.subprocess.run") as call, \
                 patch.dict(os.environ, {"_LINK_": "external"}):
