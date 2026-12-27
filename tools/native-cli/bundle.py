@@ -10,6 +10,8 @@ import stat
 import tarfile
 import zipfile
 
+from host_build import check_host
+
 
 MAX_BYTES = 512 * 1024 * 1024
 MAX_FILES = 25000
@@ -59,7 +61,10 @@ def inventory(root):
             raise ValueError("package too large")
         if name.lower().endswith((".map", ".pdb", ".dylib", ".so", ".pem", ".key")):
             raise ValueError("forbidden package content")
-        files[name] = sha(path.read_bytes())
+        data = path.read_bytes()
+        if name in {"launcher", "maintain", "launcher.exe", "maintain.exe"}:
+            check_host(data)
+        files[name] = sha(data)
     return files, size
 
 
@@ -99,10 +104,20 @@ def seal(root, output):
         raise ValueError("unsupported package")
     windows = target.endswith("-windows-msvc")
     ext = ".exe" if windows else ""
-    required = {ENTRY, "sbom.json", "build.json", "runtime/Relavium" + ext,
+    required = {ENTRY, "sbom.json", "build.json", "rust-sbom.json", "rust-notices.txt",
+                "node_modules/relavium/LICENSE", "runtime/LICENSE", "runtime/Relavium" + ext,
                 "node_modules/relavium/package.json", "launcher" + ext, "maintain" + ext}
     if not required <= files.keys():
         raise ValueError("incomplete payload")
+    if (build.get("hostProfile") not in {"local-fixtures", "distribution"}
+            or files["sbom.json"] != build.get("sbomSha256")
+            or files["rust-sbom.json"] != build.get("rustSbomSha256")):
+        raise ValueError("unbound package inventory")
+    props = json.loads((root / "rust-sbom.json").read_bytes())["metadata"]["properties"]
+    bindings = {row["name"]: row["value"] for row in props}
+    if bindings != {"relavium:notices-sha256": files["rust-notices.txt"], "relavium:target": target,
+                    "relavium:cargo-lock-sha256": build["hostLockSha256"]}:
+        raise ValueError("unbound Rust notices")
     manifest = encode({"protocol": 1, "version": version, "target": target, "files": files})
     if len(manifest) > 8 * 1024 * 1024 or size + len(manifest) > MAX_BYTES:
         raise ValueError("manifest exceeds package bounds")

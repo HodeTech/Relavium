@@ -76,6 +76,14 @@ fn inspect(path: &Path) -> io::Result<Metadata> {
     Ok(meta)
 }
 
+fn installed(path: &Path) -> io::Result<Metadata> {
+    let meta = inspect(path)?;
+    crate::regular(&meta)?;
+    #[cfg(windows)]
+    crate::windows::validate(path)?;
+    Ok(meta)
+}
+
 // Canonical key order is shared with bundle.py. Re-encoding also catches duplicate keys.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -127,6 +135,10 @@ impl<'a> Inventory<'a> {
         for key in [
             ENTRY,
             "sbom.json",
+            "rust-sbom.json",
+            "rust-notices.txt",
+            "node_modules/relavium/LICENSE",
+            "runtime/LICENSE",
             "build.json",
             "node_modules/relavium/package.json",
         ] {
@@ -238,10 +250,10 @@ impl<'a> Inventory<'a> {
 }
 
 pub fn verify(dest: &Path, target: &str, version: &str, manifest_hash: &str) -> io::Result<()> {
-    require(inspect(dest)?.is_dir())?;
+    require(installed(dest)?.is_dir())?;
     let mut inventory = Inventory::new(target, version, manifest_hash);
     let index = dest.join(INDEX);
-    let meta = inspect(&index)?;
+    let meta = installed(&index)?;
     require(meta.is_file())?;
     inventory.consume(INDEX, meta.len(), File::open(index)?, io::sink())?;
     let mut pending = vec![dest.to_path_buf()];
@@ -254,7 +266,7 @@ pub fn verify(dest: &Path, target: &str, version: &str, manifest_hash: &str) -> 
                 .to_str()
                 .ok_or_else(invalid)?
                 .replace(std::path::MAIN_SEPARATOR, "/");
-            let meta = inspect(&path)?;
+            let meta = installed(&path)?;
             if meta.is_dir() {
                 require(inventory.dirs.remove(&name))?;
                 pending.push(path);
@@ -422,6 +434,10 @@ mod tests {
         for name in [
             ENTRY,
             "sbom.json",
+            "rust-sbom.json",
+            "rust-notices.txt",
+            "node_modules/relavium/LICENSE",
+            "runtime/LICENSE",
             "build.json",
             "node_modules/relavium/package.json",
             &"a".repeat(180),

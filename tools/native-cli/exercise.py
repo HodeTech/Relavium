@@ -3,13 +3,12 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
 
 from bundle import seal
-from cargo_notices import write_notices
+from host_build import build_host
 
 
 HERE = Path(__file__).resolve().parent
@@ -19,22 +18,40 @@ EXT = ".exe" if WINDOWS else ""
 
 def run(command, env, cwd, *, success=True):
     result = subprocess.run(command, env=env, cwd=cwd, stdin=subprocess.DEVNULL,
-                            capture_output=True, timeout=300)
+                            capture_output=True, timeout=300, **({} if WINDOWS else {"umask": 0o002}))
     if (result.returncode == 0) != success:
         raise RuntimeError("unexpected outcome during " + Path(command[0]).name)
     return result.stdout
 
 
+def lease_test(entry, launcher, root, env, work):
+    """Post-smoke disposable mutation proves the real exec retains the OS lease."""
+    import fcntl
+    import signal
+
+    entry.write_text("console.log('ready');process.stdin.resume()", encoding="utf8")
+    with (root / "sessions").open() as lock:
+        with subprocess.Popen([launcher], env=env, cwd=work, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE) as process:
+            import select
+            try:
+                if not select.select([process.stdout], [], [], 10)[0] or process.stdout.readline() != b"ready\n":
+                    raise RuntimeError("lease probe did not start")
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    pass
+                else:
+                    raise RuntimeError("running process lost session lock")
+            finally:
+                process.terminate()
+                if process.wait(timeout=10) != -signal.SIGTERM:
+                    raise RuntimeError("launcher signal delivery failed")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def exercise(payload, output, pairs):
-    host = HERE / "host"
-    subprocess.run(["cargo", "build", "--release", "--locked", "--features", "local-fixtures"],
-                   cwd=host, check=True)
-    for name in ["launcher" + EXT, "maintain" + EXT]:
-        src = host / "target/release" / name
-        with (payload / name).open("xb") as target, src.open("rb") as source:
-            shutil.copyfileobj(source, target)
-        (payload / name).chmod(0o755)
-    write_notices(payload, host, features="local-fixtures")
+    build_host(payload, fixtures=True)
     receipt = seal(payload, output)
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp).resolve()
@@ -52,6 +69,12 @@ def exercise(payload, output, pairs):
                    receipt["sha256"], version, receipt["manifest"]]
         root = local / "Relavium" if WINDOWS else home / ".local/share/relavium-native"
         launcher = root / "bin/relavium.exe" if WINDOWS else home / ".local/bin/relavium"
+        if WINDOWS:
+            foreign = work / "outside"
+            foreign.mkdir()
+            run(command, {**env, "LOCALAPPDATA": str(foreign)}, work, success=False)
+            if list(foreign.iterdir()):
+                raise RuntimeError("created installation outside disposable home")
         run([*command[:3], "0"*64, *command[4:]], env, work, success=False)
         if launcher.exists():
             raise RuntimeError("bad archive activated")
@@ -62,6 +85,10 @@ def exercise(payload, output, pairs):
                                 "--home", home, "--launcher", launcher, "--pairs", str(pairs)],
                                check=True, stdout=subprocess.PIPE, timeout=1200)
         measurements = json.loads(check.stdout)
+        if not WINDOWS:
+            launcher.chmod(0o600)
+            run([helper, "verify"], env, work, success=False)
+            launcher.chmod(0o755)
         previous = launcher.read_bytes()
         launcher.write_bytes(b"foreign")
         run(command, env, work, success=False)
@@ -70,6 +97,10 @@ def exercise(payload, output, pairs):
         launcher.write_bytes(previous)
         (installed / "sbom.json").write_bytes(b"changed")
         run([helper, "verify"], env, work, success=False)
+        if not WINDOWS:
+            if installed.stat().st_mode & 0o077:
+                raise RuntimeError("installation must be private even under group-writable umask")
+            lease_test(installed / "node_modules/relavium/dist/index.js", launcher, root, env, work)
         return {"scope": "local-fixtures", "receipt": receipt, "measurements": measurements}
 
 

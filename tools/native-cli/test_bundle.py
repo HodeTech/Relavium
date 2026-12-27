@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import zipfile
 
-from bundle import check_path, inventory, write_archive
+from bundle import check_path, encode, inventory, seal, sha, write_archive
 
 
 class Bundling(unittest.TestCase):
@@ -23,6 +23,43 @@ class Bundling(unittest.TestCase):
             (folder / "bad.map").write_bytes(b"map")
             with self.assertRaises(ValueError):
                 inventory(folder)
+
+    def test_host_rejects_private_build_paths(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            for encoding in ["utf8", "utf-16le"]:
+                (folder / "maintain").write_bytes(str(Path.home()).encode(encoding))
+                with self.assertRaises(ValueError):
+                    inventory(folder)
+
+    def test_fixture_is_distinct_from_candidate_and_missing_notices_refuse(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "tree"
+            target = "aarch64-apple-darwin"
+            for name in ["launcher", "maintain", "runtime/Relavium", "runtime/LICENSE",
+                         "sbom.json", "node_modules/relavium/dist/index.js",
+                         "node_modules/relavium/package.json", "node_modules/relavium/LICENSE"]:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"test")
+            props = [{"name": "relavium:" + k, "value": v} for k, v in
+                     [("target", target), ("cargo-lock-sha256", "0" * 64),
+                      ("notices-sha256", sha(b"notices"))]]
+            rust = encode({"metadata": {"properties": props}})
+            (root / "rust-sbom.json").write_bytes(rust)
+            info = {"version": "0.2.0", "target": target, "scope": "release-complete",
+                    "hostProfile": "local-fixtures", "hostLockSha256": "0" * 64,
+                    "rustSbomSha256": sha(rust), "sbomSha256": sha(b"test")}
+            (root / "build.json").write_bytes(encode(info))
+            out = Path(temp) / "out"
+            with self.assertRaises(ValueError):
+                seal(root, out)
+            (root / "rust-notices.txt").write_bytes(b"notices")
+            result = seal(root, out)
+            self.assertEqual(result["build"]["hostProfile"], "local-fixtures")
+            (root / "rust-notices.txt").write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "notices"):
+                seal(root, out)
 
     def test_stable_modes_and_paths(self):
         for windows in [True,False]:

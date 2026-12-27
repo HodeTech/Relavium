@@ -11,6 +11,13 @@ fn exercise(args: &[String]) -> io::Result<()> {
             .starts_with(std::env::temp_dir().canonicalize()?)
             && fs::read(home.join(".relavium-native-smoke"))? == b"disposable\n",
     )?;
+    #[cfg(windows)]
+    {
+        let local = home.join("AppData/Local");
+        owned_dir(&home.join("AppData"), false)?;
+        owned_dir(&local, false)?;
+        require(std::env::var_os("LOCALAPPDATA").as_deref() == Some(local.as_os_str()))?;
+    }
     let layout = Layout::discover(true)?;
     require(
         layout
@@ -54,7 +61,7 @@ fn verify() -> io::Result<()> {
     let lock = dirs.lock("sessions")?;
     lock.lock_shared()?;
     let value = dirs.selection()?;
-    require(digest(&dirs.command, 32 << 20)? == value.launcher)?;
+    local::check_launcher(&dirs.command, &value.launcher)?;
     let v = value.current;
     let folder = v.dir(&dirs)?;
     archive::verify(&folder, TARGET, &v.version, &v.manifest)?;

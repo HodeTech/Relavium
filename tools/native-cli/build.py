@@ -256,7 +256,15 @@ def materialize(modules, out, keyring):
 
 def inventory(root):
     components, missing, seen = [], [], set()
-    forbidden = tuple(str(x).encode() for x in (ROOT, root.parent, Path.home()) if len(str(x)) > 5)
+    # A top-level CI mount such as /workspace also occurs in SDK examples.
+    # Reject the exact path and its children, not arbitrary word fragments.
+    forbidden = set()
+    for prefix in (ROOT, root.parent, Path.home()):
+        for base in (str(prefix), prefix.as_posix()):
+            if len(base) > 3:
+                for encoding in ("utf8", "utf-16le"):
+                    for path in ([base] if len(prefix.parts)>2 else [base + "/", base + chr(92)]):
+                        forbidden.add(path.encode(encoding))
     for folder, names, files in os.walk(root):
         base = Path(folder)
         directories = set(names)
@@ -277,7 +285,8 @@ def inventory(root):
             require(f.suffix.lower() not in (".map", ".dll", ".dylib", ".so", ".a", ".o", ".pdb"),
                     "unapproved binary or map")
             data = f.read_bytes()
-            require(not any(token in data for token in forbidden), "private build path in payload")
+            require(not any(token in data for token in forbidden)
+                    and data != str(ROOT).encode(), "private build path in payload")
             if f.suffix.lower() in {".js", ".cjs", ".mjs"}:
                 require(b"sourceMappingURL=data:" not in data, "inline map in payload")
             executable = path == "runtime/" + RUNTIME

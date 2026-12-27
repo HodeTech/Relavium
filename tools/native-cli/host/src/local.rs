@@ -72,8 +72,21 @@ fn probe(command: &mut Command, home: &Path) -> io::Result<()> {
     }
 }
 
+pub fn private_temp(parent: &Path) -> io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("stage-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let temp = builder.tempdir_in(parent)?;
+    owned_dir(temp.path(), false)?;
+    Ok(temp)
+}
+
 pub fn smoke(folder: &Path, version: &Version) -> io::Result<()> {
-    let home = tempfile::tempdir()?;
+    let home = private_temp(&std::env::temp_dir())?;
     let sample = home.path().join("sample.relavium.yaml");
     fs::write(
         &sample,
@@ -137,7 +150,7 @@ pub fn stage(layout: &Layout, archive_path: &Path, v: &Version) -> io::Result<Pa
         archive::verify(&final_dir, TARGET, &v.version, &v.manifest)?;
         smoke(&final_dir, v)?;
     } else {
-        let temp = tempfile::tempdir_in(&parent)?;
+        let temp = private_temp(&parent)?;
         archive::extract(archive_path, temp.path(), TARGET, &v.version, &v.manifest)?;
         smoke(temp.path(), v)?;
         archive::verify(temp.path(), TARGET, &v.version, &v.manifest)?;
@@ -146,6 +159,16 @@ pub fn stage(layout: &Layout, archive_path: &Path, v: &Version) -> io::Result<Pa
         sync_dir(&parent)?;
     }
     Ok(final_dir)
+}
+
+pub fn check_launcher(path: &Path, hash: &str) -> io::Result<()> {
+    require(digest(path, 32 << 20)? == hash)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        require(path.symlink_metadata()?.permissions().mode() & 0o7777 == 0o755)?;
+    }
+    Ok(())
 }
 
 /// No replacement of an unrecognized command, including on a retry after interruption.
@@ -161,7 +184,8 @@ pub fn first_install(layout: &Layout, v: &Version) -> io::Result<()> {
         require(old.current == *v && old.launcher == hash)?;
     }
     if layout.command.symlink_metadata().is_ok() {
-        require(state.try_exists()? && digest(&layout.command, 32 << 20)? == hash)?;
+        require(state.try_exists()?)?;
+        check_launcher(&layout.command, &hash)?;
         return Ok(());
     }
     let parent = layout
