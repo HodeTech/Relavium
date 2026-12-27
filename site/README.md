@@ -42,7 +42,9 @@ The checked-in website continues to offer the npm installers. For the
 use a reviewed test inventory and a new directory outside the checkout. The
 [preview builder](../tools/website/native_installers.py) restores the approved
 inventory, creates a private copy and adds three `install-v1` scripts. Keep the
-rehearsal origins isolated. This output has no public release approval.
+rehearsal origins isolated. For a qualified release, use the separate
+[production preview](../docs/runbooks/native-delivery.md#private-preview)
+with the reviewed root and real URLs. Both outputs remain private.
 
 ```sh
 python3 -B tools/website/native_installers.py --vault "$VAULT" --root "$TEST_ROOT" \

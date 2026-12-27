@@ -1,6 +1,6 @@
 # Native CLI distribution and updates
 
-> Status: Private rehearsal · 2026-12-27 · No public rollout authorized
+> Status: Protected delivery rehearsal · 2026-12-28 · No public rollout authorized
 >
 > The [implementation record](cli-native-distribution/implementation-log.md) identifies
 > the reviewed changes, verified installations and outstanding evidence.
@@ -89,7 +89,10 @@ See [packaging decision](../../decisions/0275-install-a-private-cli-runtime-per-
 and [delivery decision](../../decisions/0276-authorize-native-releases-and-updates.md).
 The maintainer approved the Rust scope and tough client for implementation and
 isolated tests on 2026-12-27. [ADR-0277](../../decisions/0277-use-tough-and-python-tuf-for-native-delivery.md)
-records the library choices. Keep production authorization separate.
+records the library choices. The maintainer separately approved the two
+public read endpoints, bypass rule, protected GitHub environments and
+private qualification work. See [operator status](../../runbooks/native-delivery.md#what-is-connected).
+Keep signing custody, release and the website switch under separate approval.
 
 1. **Packaging and bootstrap.** Extend [ADR-0051](../../decisions/0051-cli-distribution-thin-bundle-private-engine.md)
    and [ADR-0111](../../decisions/0111-cli-meta-operations-use-a-lazy-packaged-runtime.md)
@@ -218,8 +221,8 @@ each require the appropriate operator approval.
 ### R2 layout and access
 
 Use separate production buckets with [custom domains](https://developers.cloudflare.com/r2/buckets/public-buckets/).
-The names below are proposed. Check zone ownership, certificate issuance and HTTPS
-on both hosts before embedding them. Keep `r2.dev` disabled. Downloads need no
+The hosts below are connected. Recheck zone ownership, certificate issuance and
+HTTPS on both before each rollout. Keep `r2.dev` disabled. Downloads need no
 account, cookies, query tokens or Worker.
 
 | Location | Contents and policy |

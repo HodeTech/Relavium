@@ -177,7 +177,8 @@ python3 -B build.py --runtime "$runtime" --output "$work/tree" --development
 ```
 
 Use the [release rehearsal](../../runbooks/rehearse-native-cli.md) for
-the signed update path. The `local-fixtures` feature adds a disposable-home
+the signed update path and the [delivery runbook](../../runbooks/native-delivery.md)
+for production admission and recovery. The `local-fixtures` feature adds a disposable-home
 exercise command and permits an ephemeral public root at compile time.
 A normal build ignores this input and rejects delivery without a production
 root. Test endpoints and credentials cannot select a production deployment.

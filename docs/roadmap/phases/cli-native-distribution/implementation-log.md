@@ -98,6 +98,40 @@ A fresh full workspace run then passed all six shared packages and the CLI.
 The CLI reported 39,024 passed and 92 skipped, for a workspace total of
 53,615 passed and 105 skipped. The full CLI run did not collect coverage.
 
+## Delivery integration · 2026-12-28
+
+The [operator runbook](../../../runbooks/native-delivery.md) records the
+two public read endpoints, cache policy, protected environments and
+unprovisioned signing and storage dependencies. The website still serves
+npm. No native production keys, tag, uploaded candidate or release were
+created for this rehearsal.
+
+- `08080a3fd` connected separately approved signing, immutable staging,
+  npm and finalization to a private operator interface. Installed updates
+  use the public trust chain. An hourly, read-only watch is distinct from
+  the operator's renewal task. The unconfigured plan selected npm only.
+  Both direct trust commands refused the absent root without network I/O.
+- First review corrections at `80d7a3a03` bound npm to this staging attempt,
+  supported annotated tags, retained a final successful polling response,
+  checked stopped npm dispatch independently and restored expired evidence
+  privately. Windows previews no longer import Unix receiver locking.
+- Second review corrections at `c52df5bae` required completed staging
+  even during partial recovery and corrected the workflow rerun procedure.
+  A simulated failure on the last target read followed by an unexpected
+  npm publication preserved the exposure record and stopped the release.
+  With staging complete, a separately approved renewal succeeded without
+  publishing npm again. The Python suite passed 122 tests on Apple Silicon
+  with one Windows-only skip. The CI and package control suites passed 173.
+- Verified the two actual GitHub environment policies through the new
+  reader. Checked historical main CI for the commit under the annotated
+  `v0.2.0` tag. These observations do not qualify a future release.
+- Repeated the Apple Silicon installation with the pinned Node runtime,
+  simulated patch and incompatible line. The full offline sequence completed,
+  including withdrawal, removal, reinstall and retained history. Independent
+  test fixtures exercised the operator and conditional storage protocol.
+  Live credential issuance, real platform signatures and populated CDN
+  responses are still unverified.
+
 ## Outstanding release evidence
 
 - Run the [private matrix](../../../../.github/workflows/native-cli.yml)
@@ -110,7 +144,7 @@ The CLI reported 39,024 passed and 92 skipped, for a workspace total of
 - Confirm component rights, independent custody, real platform signatures,
   notarization where required, the production TUF root, signer recovery,
   metadata renewal and the protected release job. Verify Cloudflare R2
-  permissions, domains, cache behavior and restore with approved infrastructure.
+  permissions, populated responses, cache behavior and restore with approved infrastructure.
 - Complete the [release UAT](../cli-native-distribution.md#release-rehearsal-and-uat)
   with actual users and services, retain evidence for the exact signed bytes,
   and obtain a separate release decision before changing public install links.
