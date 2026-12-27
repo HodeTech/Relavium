@@ -62,6 +62,12 @@ def _admitted(db, identity):
         "ORDER BY id LIMIT 1", (identity,)).fetchone()
 
 
+def _staged(db, identity, npm_sha256):
+    return db.execute(
+        "SELECT 1 FROM events WHERE inventory=? AND action='staged' AND object='targets' AND sha256=?",
+        (identity, npm_sha256)).fetchone() is not None
+
+
 def _review(db, vault, trusted_root, attempt, approval, purpose):
     identity = sha(approval.inventory_sha256)
     sha(approval.native_evidence_sha256)
@@ -151,6 +157,8 @@ def _continuation(db, vault, record):
             # Maintenance inventories omit the installer and npm package. Their
             # original approval still governs both when native isn't visible yet.
             if prior["npm"]:
+                if prior["purpose"] == PRODUCTION and not _staged(db, previous, prior["plan"]["npm_sha256"]):
+                    raise Uncertain("partial release lacks staging evidence")
                 package = prior["npm"]
                 for proof in prior["proofs"].values():
                     helper = proof["helper"]
@@ -238,9 +246,7 @@ def _reconcile(vault, journal, trusted_root, attempt, approval, origin, registry
             if observed is None:
                 if intent or "npm" in required or attempt.action != "release":
                     raise Uncertain("npm publication unresolved")
-                if purpose == PRODUCTION and db.execute(
-                        "SELECT 1 FROM events WHERE inventory=? AND action='staged'",
-                        (identity,)).fetchone():
+                if purpose == PRODUCTION and _staged(db, identity, attempt.npm_sha256):
                     confirm = getattr(registry, "confirm_not_dispatched", None)
                     if not callable(confirm) or confirm(attempt) is not True:
                         raise Uncertain("npm dispatch requires independent reconciliation")
@@ -253,6 +259,8 @@ def _reconcile(vault, journal, trusted_root, attempt, approval, origin, registry
                     db.execute("INSERT INTO events(inventory, action, object, sha256) VALUES (?,?,?,?)",
                                (identity, "exposed", "npm", digest(observed.archive)))
                 _registry_proof(observed, attempt, continuation.package)
+                if purpose == PRODUCTION and record["npm"] and not _staged(db, identity, attempt.npm_sha256):
+                    raise Uncertain("npm exposed without completed staging")
         if missing_target and disposition != "unpublished":
             raise Uncertain("R2 publication unresolved")
         require(origin.read(TIMESTAMP) == current, "timestamp changed during reconciliation")
@@ -372,9 +380,8 @@ def _promote(vault, journal, trusted_root, attempt, approval, origin, registry, 
         if phase == "stage":
             require(not npm_seen and not already_visible, "release already exposed")
         if phase == "finalize":
-            require(npm_seen and db.execute(
-                "SELECT 1 FROM events WHERE inventory=? AND action='staged' AND sha256=?",
-                (identity, attempt.npm_sha256)).fetchone(), "missing staging or npm evidence")
+            require(npm_seen and _staged(db, identity, attempt.npm_sha256),
+                    "missing staging or npm evidence")
         for key in sorted(k for k in objects if k.startswith("targets/")):
             immutable(key, (release and phase != "finalize")
                       or (continuation.withdrawal and ".channel-" in key))

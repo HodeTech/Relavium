@@ -228,6 +228,44 @@ class Delivery(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "release object changed"):
             inventory.production_review(self.f.vault, refs["inventory"], refs["approval"])
 
+    def test_unexpected_publication_cannot_replace_interrupted_staging(self):
+        f = self.f
+        refs = self.execute("sign")
+        record = inventory.production_review(f.vault, refs["inventory"], refs["approval"])
+        last_target = max(key for key in record["objects"] if key.startswith("targets/"))
+        public = f.origin.public
+
+        def interrupted(key, *, cold):
+            if key == last_target and not cold:
+                raise TimeoutError
+            return public(key, cold=cold)
+
+        with patch.object(f.origin, "public", side_effect=interrupted), self.assertRaises(TimeoutError):
+            self.execute("stage")
+        f.registry.publish(f.attempt, f.npm.read_bytes())
+        with self.assertRaisesRegex(promotion.Uncertain, "staging"):
+            promotion.operate(f.vault, f.journal, f.attempt, self.approval, phase="reconcile",
+                              account_id="a" * 32, issue=Mock(), registry=f.registry)
+        self.assertEqual(f.events()[-1][:2], ("exposed", "npm"))
+        self.assertNotIn("metadata/timestamp.json", f.origin.objects)
+
+    def test_completed_stage_allows_reissue_after_npm_publication(self):
+        f = self.f
+        refs = self.execute("sign")
+        self.execute("stage")
+        f.registry.publish(f.attempt, f.npm.read_bytes())
+        opts = dict(account_id="a" * 32, issue=Mock(), registry=f.registry)
+        promotion.operate(f.vault, f.journal, f.attempt, self.approval, phase="reconcile", **opts)
+        self.assertEqual(f.events()[-1][0], "partial")
+        f.repo.renew()
+        renew = replace(f.attempt, action="renew", previous=refs["inventory"], attempt=2)
+        identity = inventory.prepare_production(f.vault, f.repo.directory, renew)
+        approval = promotion.Approval(identity, "1" * 64, "2" * 64)
+        inventory.write(f.vault / identity / "approval.json", encode(asdict(approval)))
+        promotion.operate(f.vault, f.journal, renew, approval, phase="maintain", **opts)
+        self.assertIn("metadata/timestamp.json", f.origin.objects)
+        self.assertEqual(sum(c[0] == "npm" for c in f.origin.calls), 1)
+
     def test_recovery_after_expiry_requires_exact_pins_and_fresh_metadata(self):
         refs = self.execute("sign")
         f = self.f

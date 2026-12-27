@@ -137,12 +137,15 @@ providers. Never expose the Python function directly as an HTTP handler.
 A rerun of npm alone cannot inherit a native staging approval. Reconcile
 the previous attempt first. If the protected publish step was definitively
 skipped, retain the exact original bytes and record the unpublished outcome.
-Re-run the native plan and its dependents in the same run with a higher
-attempt number. Recheck and rebind signing receipts to that attempt, renew
+Re-run `packed-cli` (`require all installed CLI consumers`) and its dependents
+in the same run with a higher attempt number. Signing checks the package
+result for that attempt. Recheck and rebind signing receipts to it, renew
 the timestamp and request new approvals. A different target set, archive,
 helper or npm digest requires a new decision. If npm may have started,
-stop until positive evidence resolves the result. If it is already public,
-use the partial promotion recovery path without repeating npm publication.
+stop until positive evidence resolves the result. If it is already public
+and the journal confirms staging of that exact archive, use the partial
+promotion recovery path without repeating npm publication. If staging never
+completed, preserve the exposure record and investigate before any reissue.
 
 Use `inventory.restore_production(vault, output, identity, approval)` to
 audit the entire private history, including all redundant copies. Keep
