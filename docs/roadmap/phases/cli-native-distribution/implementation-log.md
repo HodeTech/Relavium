@@ -2,8 +2,9 @@
 
 **2026-12-27 · Private rehearsal** · [Plan and exit criteria](../cli-native-distribution.md) · [Delivery contract](../../../reference/cli/native-distribution.md) · [Rehearsal runbook](../../../runbooks/rehearse-native-cli.md)
 
-Production remains on the npm installation route. The native work is available
-for review on `development`. The rehearsal uses private copies, disposable
+See the [2026-12-28 handoff](README.md) for the first checks on return
+and [PR #117 verification](#pr-117-verification) for the latest evidence.
+Production remains on the npm installation route. The rehearsal uses private copies, disposable
 trust roots and simulated releases. It neither upgrades existing installations
 nor authorizes a public download.
 
@@ -131,6 +132,43 @@ created for this rehearsal.
   test fixtures exercised the operator and conditional storage protocol.
   Live credential issuance, real platform signatures and populated CDN
   responses are still unverified.
+
+## PR 117 verification
+
+On 2026-12-28 PR #117 was open with 22 commits through `23b61c6bb`.
+The following observations extend the earlier development checks. Each
+result applies to its recorded revision and test environment.
+
+| Revision | Evidence | Limit |
+| --- | --- | --- |
+| `1131c6be7` | Pinned the upstream keyring binaries and handled Windows owner-only directories. | Keep the checkout and scratch path checks for all packages. |
+| `47d87f912` | Fixed the private exercise directory. Hosted Windows x64 and ARM64 passed TUF interoperability. Intel macOS passed installation. A local Linux ARM64 container completed offline recovery. | Windows packaging stopped at the MSBuild known-folder lookup. Intel macOS has installation coverage only. |
+| `41b7854de` | Preserved the Windows build folders. Run `52177911917` passed Linux glibc x64 and ARM64 installation and update. Windows x64 compiled SQLite and then detected a private build path. | The remaining platform trials were cancelled. |
+| `23b61c6bb` | Mapped SQLite registration to a logical filename and disabled linker debug output for the private Windows build. Website run `52180639031` and the Sonar quality gate passed. | No website deployment. Sonar reported 135 maintainability findings. Neither Windows native trial reached the fix in the final CI run. |
+
+**CI blocker.** Run `52180634108` completed seven of eight filesystem
+profiles. GitHub reported insufficient hosted macOS ARM64 capacity for
+jobs `161357535486`, `161364044907` and `161370432514` across attempts 1–3.
+The Apple Silicon job never acquired a runner. The Windows and coverage
+checks stopped at the missing profile requirement. Packaging and the private
+matrix were skipped, so the aggregate check failed. See the
+[restart procedure](README.md#first-checks-on-return).
+
+**Local evidence at `23b61c6bb`.** All 28 workspace lint, typecheck and test
+tasks passed, including 39,024 CLI tests with 92 skips. All seven build tasks
+passed. The native Python suite passed 129 tests with two Windows-only skips.
+A fresh Apple Silicon development build passed command takeover, interrupted
+download, activation after an active session, offline recovery, withdrawal,
+repair and reinstall. The patch `0.2.1` and incompatible `0.3.0` were simulated.
+The earlier 30-pair Apple Silicon sample at `47d87f912` measured Home p95
+of 884 ms and input readiness p95 of 917 ms. Repeat on clean pilot hardware.
+
+**Public state at pause.** The registry reported `relavium@0.2.0` as latest.
+The website installer returned 200. The downloads target prefix and update
+timestamp returned 404 over validated HTTPS with no redirects and dynamic
+cache responses. These checks do not validate populated objects or write
+access. Both native GitHub environments still required a reviewer, disallowed
+admin bypass and restricted deployment to `v0.*.*` tags.
 
 ## Outstanding release evidence
 

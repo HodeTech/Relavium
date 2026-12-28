@@ -10,13 +10,11 @@
 > differences between the two are deliberate. `current.md` may override recommended ordering — it may **not**
 > redefine a security boundary, a scope line, or a milestone acceptance criterion.
 
-**CLI distribution · 2026-12-28.** The [native distribution work](phases/cli-native-distribution.md)
-is ready for private review. The [implementation record](phases/cli-native-distribution/implementation-log.md)
-covers the installed macOS rehearsal, reversible npm command replacement,
-signed updates and the remaining platform and operational checks.
-Public installation still uses npm. Both [R2 endpoints and environment
-protections](../runbooks/native-delivery.md#what-is-connected) are configured.
-Production signing, write access, release and website cutover remain pending.
+**CLI distribution · 2026-12-28 · Paused.** [Resume native CLI delivery](phases/cli-native-distribution/README.md)
+from PR #117. First recheck the Apple Silicon runner and the Windows installation
+trials on the current revision. The [phase plan](phases/cli-native-distribution.md)
+still governs acceptance. Public installation remains on npm 0.2.0.
+Production signing, publishing and a website switch remain pending.
 
 **Public repository · 2026-12-22.** The repository is public under its
 [existing license](../../LICENSE). The [open source review plan](phases/open-source-review.md)

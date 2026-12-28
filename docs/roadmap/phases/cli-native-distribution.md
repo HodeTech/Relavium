@@ -1,7 +1,8 @@
 # Native CLI distribution and updates
 
-> Status: Protected delivery rehearsal · 2026-12-28 · No public rollout authorized
+> Status: Paused after private rehearsal · 2026-12-28 · No public rollout authorized
 >
+> [Resume here](cli-native-distribution/README.md) for PR #117, blocked checks and the next steps.
 > The [implementation record](cli-native-distribution/implementation-log.md) identifies
 > the reviewed changes, verified installations and outstanding evidence.
 > The exit criteria below apply to the full target set unless otherwise stated.
