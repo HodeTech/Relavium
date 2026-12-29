@@ -35,9 +35,14 @@ supply a release. The build receipt binds the target adapter digest in
 `platformSdk`. The adapter in a production archive must match the signed
 bytes already packed into the original npm artifact. Stage a frozen production tree, rebuild only SQLite using
 the verified headers and check the actual modules under the private runtime.
-On Windows give the private SQLite build copy a logical source filename
-at Node registration and disable linker debug output. Check the compiled
-module for build paths before copying it. Leave the package store intact.
+On Windows use a logical source filename in the private SDK copy of Node's
+context-aware registration macro. Disable linker debug output in the private
+SQLite target. Check the compiled module for build paths before copying it.
+Leave the pinned archives, installed runtime and package store intact.
+The Windows host build uses `%ProgramFiles%\LLVM\bin\clang-cl.exe` for the
+locked AWS-LC C sources. Map both long and short Cargo paths in C diagnostics
+and reject private paths in the resulting executables. This tool is needed
+only on the build host.
 Verify the [keyring binaries](../../../tools/native-cli/keyring-pins.json)
 against the exact platform files in the lockfile's integrity-checked packages.
 Their upstream build paths can share the runner's home prefix. Check the

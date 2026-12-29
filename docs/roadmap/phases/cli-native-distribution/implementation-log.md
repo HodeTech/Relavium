@@ -283,6 +283,29 @@ security findings and 164 maintainability findings at that revision.
   messages and failure checks. Reassess the next Sonar analysis and each
   platform job on the pushed revision.
 
+## Hosted CI at `4cd25c9bd` on 2026-12-29
+
+[Run 52533307796](https://github.com/HodeTech/Relavium/actions/runs/52533307796)
+completed all eight filesystem profiles by attempt 3. The Linux x64 and
+ARM64 private installation and update trials passed. Intel Mac passed
+installation. Both [Windows x64](https://github.com/HodeTech/Relavium/actions/runs/52533307796/job/162582058200)
+and [Windows ARM64](https://github.com/HodeTech/Relavium/actions/runs/52533307796/job/162582058195)
+built SQLite and rejected a private path in the addon. GitHub could not
+allocate Apple Silicon for the metadata, installed consumer or private
+rehearsal jobs. The joins failed. See the
+[timing analysis](../../../analysis/ci-duration-2026-12-29.md#hosted-comparison-after-parallelization)
+for comparable groups and queue time.
+
+The follow-up checks both possible path sources in the
+[private build](../../../reference/cli/native-distribution.md#package).
+The failure log does not identify which string remained. Generating both
+Windows Release projects with the pinned Node 24.24.0 build tools showed
+debug output disabled, the C++20 option retained and the Node delay-load
+hook intact. A separate C source probe for both Windows architectures
+verified that remapping changes the embedded file path to a logical one.
+These local checks still require confirmation by both complete Windows
+installation and update trials.
+
 ## Outstanding release evidence
 
 - Run the [private matrix](../../../../.github/workflows/native-cli.yml)

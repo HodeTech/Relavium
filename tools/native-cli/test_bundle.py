@@ -2,11 +2,12 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
-from host_build import host_environment, build_host, check_host, prefixes
+from host_build import host_environment, build_host, check_host, configure_windows_c_paths, prefixes
 from host_tools import RUST, platform_sdk, rust_tools
 import zipfile
 
@@ -68,6 +69,32 @@ class Bundling(unittest.TestCase):
             (folder / "bad.map").write_bytes(b"map")
             with self.assertRaises(ValueError):
                 inventory(folder)
+
+    def test_c_dependency_maps_long_and_short_windows_registry_paths(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            compiler = base / "LLVM/bin/clang-cl.exe"
+            compiler.parent.mkdir(parents=True)
+            compiler.write_bytes(b"fixture")
+            cargo = base / "User Name/.cargo"
+            short = base / "USERNA~1/CARGO~1"
+            settings = {"ProgramFiles": temp, "CARGO_HOME": str(cargo),
+                        "AWS_LC_SYS_CC": "other", "AWS_LC_SYS_CFLAGS": "-other"}
+            with patch.dict(os.environ, settings), patch("host_build._short_path", return_value=short):
+                env = host_environment()
+                self.assertFalse(any(key.startswith("AWS_LC_SYS_") for key in env))
+                configure_windows_c_paths(env)
+                self.assertEqual(env["AWS_LC_SYS_CC"], str(compiler.resolve()))
+                self.assertTrue(env["CC_SHELL_ESCAPED_FLAGS"])
+                for path in (cargo, short):
+                    self.assertIn(f"/clang:-ffile-prefix-map={path}=registry",
+                                  shlex.split(env["AWS_LC_SYS_CFLAGS"]))
+                    encoded_path = str(path / "src/example.c").encode()
+                    with self.assertRaisesRegex(ValueError, "private build"):
+                        check_host(encoded_path)
+                compiler.unlink()
+                with self.assertRaisesRegex(ValueError, "clang-cl"):
+                    configure_windows_c_paths(env)
 
     def test_host_rejects_private_build_paths(self):
         with tempfile.TemporaryDirectory() as root:

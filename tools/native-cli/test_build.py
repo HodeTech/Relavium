@@ -18,7 +18,7 @@ class BuildTests(unittest.TestCase):
         folders = {"SYSTEMDRIVE": "C:", "ALLUSERSPROFILE": r"C:\ProgramData",
                    "PROGRAMDATA": r"C:\ProgramData"}
         with patch.object(build, "WINDOWS", True), patch.dict(
-                os.environ, {**folders, "CL": "external", "LINK": "external"}, clear=True):
+                os.environ, {**folders, "CL": "external", "LINK": "external", "_LINK_": "external"}, clear=True):
             self.assertEqual(build.environment(), folders)
 
     @unittest.skipUnless(os.name == "nt", "Windows MSBuild known folders")
@@ -26,41 +26,64 @@ class BuildTests(unittest.TestCase):
         shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         build.run([shell, "-NoProfile", "-NonInteractive", "-Command",
                    "$dir = [Environment]::GetFolderPath('CommonApplicationData'); "
-                   "if (![IO.Path]::IsPathRooted($dir) -or ![IO.Directory]::Exists($dir)) { exit 1 }"],
-                  native_link=True)
-
-    def test_windows_path_remap_is_local_to_linker(self):
-        with patch("build.WINDOWS", True), patch("build.subprocess.run") as call, \
-                patch.dict(os.environ, {"_LINK_": "external"}):
-            build.run(["test"], native_link=True)
-            self.assertEqual(call.call_args.kwargs["env"]["_LINK_"], "/DEBUG:NONE /PDBALTPATH:%_PDB%")
-            build.run(["test"])
-            self.assertNotIn("_LINK_", call.call_args.kwargs["env"])
+                   "if (![IO.Path]::IsPathRooted($dir) -or ![IO.Directory]::Exists($dir)) { exit 1 }"])
 
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
 
-    def test_sqlite_registration_uses_a_logical_name_only_in_the_private_copy(self):
-        source = self.root / "src/better_sqlite3.cpp"
-        source.parent.mkdir()
+    def test_private_windows_addon_uses_logical_paths_and_keeps_other_build_options(self):
+        header = self.root / "include/node/node.h"
+        header.parent.mkdir(parents=True)
+        binding = self.root / "binding.gyp"
         for newline in (b"\r\n", b"\n"):
-            prefix = b'#include "node.h"' + newline
-            register = b"NODE_MODULE_INIT() {}" + newline
-            source.write_bytes(prefix + register)
-            build.map_sqlite_source(self.root)
-            self.assertEqual(source.read_bytes(), prefix + b'#line 2 "better_sqlite3.cpp"\n' + register)
-        source.write_bytes(b"unrecognized")
-        with self.assertRaisesRegex(ValueError, "registration"):
-            build.map_sqlite_source(self.root)
-        self.assertEqual(source.read_bytes(), b"unrecognized")
-        os.link(source, self.root / "shared")
-        with self.assertRaisesRegex(ValueError, "independent"):
-            build.map_sqlite_source(self.root)
-        encoded_path = str(source).encode("utf-16le")
-        with self.assertRaisesRegex(ValueError, "SQLite addon"):
-            build.verify_build_paths("node_modules/" + build.SQLITE, encoded_path, self.root)
+            preamble = b"#define UNRELATED __FILE__" + newline
+            macro = b"#define NODE_MODULE_CONTEXT_AWARE_X(a) \\" + newline + b"  __FILE__, a" + newline
+            header.write_bytes(preamble + macro + newline + preamble)
+            options = b"'VCCLCompilerTool': {'AdditionalOptions': ['/std:c++20']}"
+            binding.write_bytes(b"{'msvs_settings': {" + newline + options + b"}}")
+            build.configure_windows_sqlite(self.root, self.root)
+            self.assertEqual(header.read_bytes(), preamble + macro.replace(
+                b"__FILE__", b'"better_sqlite3.cpp"') + newline + preamble)
+            project = binding.read_bytes()
+            self.assertIn(options, project)
+            self.assertIn(b"'GenerateDebugInformation': 'false'", project)
+            self.assertIn(b"'/DEBUG:NONE'", project)
+            self.assertIn(b"'/PDBALTPATH:better_sqlite3.pdb'", project)
+
+    def test_windows_sqlite_rejects_layout_drift_and_linked_inputs_before_writing(self):
+        header = self.root / "include/node/node.h"
+        header.parent.mkdir(parents=True)
+        binding = self.root / "binding.gyp"
+        macro = b"#define NODE_MODULE_CONTEXT_AWARE_X(a) __FILE__\n\n"
+        settings = b"{'msvs_settings': {}}"
+        for h, g in [(b"", settings), (macro * 2, settings), (macro.rstrip(), settings),
+                     (macro.replace(b"__FILE__", b"other"), settings),
+                     (macro.replace(b"__FILE__", b"__FILE__, __FILE__"), settings),
+                     (macro, b"{}"),
+                     (macro, settings * 2), (macro, settings + b"'VCLinkerTool'")]:
+            header.write_bytes(h)
+            binding.write_bytes(g)
+            with self.assertRaisesRegex(ValueError, "review SQLite"):
+                build.configure_windows_sqlite(self.root, self.root)
+            self.assertEqual((header.read_bytes(), binding.read_bytes()), (h, g))
+        header.write_bytes(macro)
+        binding.write_bytes(settings)
+        for source in (binding, header):
+            alias = self.root / "shared"
+            os.link(source, alias)
+            with self.assertRaisesRegex(ValueError, "independent"):
+                build.configure_windows_sqlite(self.root, self.root)
+            alias.unlink()
+            self.assertEqual((header.read_bytes(), binding.read_bytes()), (macro, settings))
+
+    def test_sqlite_path_scan_rejects_source_and_debug_records_in_both_encodings(self):
+        for name in ("src/better_sqlite3.cpp", "build/Release/better_sqlite3.pdb"):
+            for encoding in ("utf8", "utf-16le"):
+                data = b"MZ" + str(self.root / name).encode(encoding) + b"\0"
+                with self.assertRaisesRegex(ValueError, "SQLite addon"):
+                    build.verify_build_paths(build.SQLITE_MODULE, data, self.root)
 
     def test_target_matrix_is_explicit_and_unsupported_inputs_stop(self):
         catalog = (build.HERE.parent / "native-fs/catalog.mjs").read_text()

@@ -1,8 +1,10 @@
 """Build only reviewed host sources with remapped dependency and checkout paths."""
-import os
-import json
+import ctypes
 import hashlib
+import json
+import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -17,8 +19,37 @@ REPO = Path(__file__).resolve().parents[2]
 CARGO_DIR = ".cargo"
 
 
+def _short_path(path):
+    if os.name != "nt" or not path.is_dir():
+        return path
+    # The Windows builder can hand 8.3 paths to the C compiler.
+    short_name = ctypes.windll.kernel32.GetShortPathNameW
+    short_name.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
+    short_name.restype = ctypes.c_uint32
+    result = ctypes.create_unicode_buffer(32768)
+    length = short_name(str(path), result, len(result))
+    if not 0 < length < len(result):
+        raise ValueError("cannot determine Windows build alias")
+    return Path(result.value)
+
+
 def aliases(path):
-    return dict.fromkeys([path, path.resolve()])
+    paths = [path, path.resolve()]
+    return dict.fromkeys([*paths, *map(_short_path, paths)])
+
+
+def configure_windows_c_paths(env):
+    # rustc remaps Rust source paths only. The locked C dependency passes
+    # absolute source names to the MSVC driver, including in __FILE__.
+    compiler = (Path(os.environ["ProgramFiles"]) / "LLVM/bin/clang-cl.exe").resolve()
+    if not compiler.is_file() or compiler.is_relative_to(REPO):
+        raise ValueError("expected external Windows LLVM clang-cl")
+    registry = Path(env.get("CARGO_HOME", Path.home() / CARGO_DIR))
+    env["AWS_LC_SYS_CC"] = str(compiler)
+    env["CC_SHELL_ESCAPED_FLAGS"] = "1"
+    env["AWS_LC_SYS_CFLAGS"] = shlex.join(
+        f"/clang:-ffile-prefix-map={path}=registry" for path in aliases(registry)
+    )
 
 
 def prefixes():
@@ -47,6 +78,8 @@ def _compile_host(payload, target, env, fixtures):
                    *(directory / CARGO_DIR for directory in (HOST, *HOST.parents))]
     if any(os.path.lexists(folder / f) for folder in config_dirs for f in ("config", "config.toml")):
         raise ValueError("unexpected Cargo configuration")
+    if target.endswith("windows-msvc"):
+        configure_windows_c_paths(env)
     cargo = rust_tools(env, target)
     toolchain = check_toolchain({"rust": RUST, "platformSdk": platform_sdk(target, env)})
     flags = [f"--remap-path-prefix={path}={alias}" for path, alias in prefixes()]

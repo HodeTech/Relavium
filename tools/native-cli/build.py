@@ -72,11 +72,8 @@ def environment():
     return {k: v for k, v in os.environ.items() if k.upper() in keep}
 
 
-def run(args, cwd=ROOT, *, quiet=False, native_link=False):
+def run(args, cwd=ROOT, *, quiet=False):
     env = environment()
-    if WINDOWS and native_link:
-        # The installed addon never ships a PDB. Override node-gyp's /DEBUG.
-        env["_LINK_"] = "/DEBUG:NONE /PDBALTPATH:%_PDB%"
     result = subprocess.run(args, cwd=cwd, env=env, check=True, timeout=600,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if quiet else sys.stderr)
     return result.stdout.decode("utf-8").strip() if quiet else None
@@ -193,21 +190,31 @@ def runtime(archive, target, root):
     return node
 
 
-def map_sqlite_source(addon):
-    # Node registers addons with __FILE__. MSVC may expand that macro to the
-    # absolute source path independently of linker debug records. Give just
-    # the private build copy a logical filename and preserve its line numbers.
-    source = addon / "src/better_sqlite3.cpp"
-    info = source.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not source.is_symlink(),
-            "expected independent SQLite build source")
-    body = source.read_bytes()
-    marker = b"\nNODE_MODULE_INIT("
+def configure_windows_sqlite(addon, toolchain):
+    # Both inputs are disposable private copies. Only the SQLite build uses
+    # this SDK. A literal registration name is independent of MSVC's __FILE__
+    # expansion, including when the compiler receives absolute source paths.
+    header = toolchain / "include/node/node.h"
+    body = read_file(header, 1 << 20, empty=True)
+    marker = b"#define NODE_MODULE_CONTEXT_AWARE_X("
     require(body.count(marker) == 1, "review SQLite registration")
-    offset = body.index(marker) + 1
-    line = body[:offset].count(b"\n") + 1
-    directive = f'#line {line} "better_sqlite3.cpp"\n'.encode("ascii")
-    source.write_bytes(body[:offset] + directive + body[offset:])
+    before, _, rest = body.partition(marker)
+    newline = b"\r\n" if b"\r\n" in rest else b"\n"
+    macro, boundary, after = rest.partition(newline * 2)
+    require(boundary and macro.count(b"__FILE__") == 1, "review SQLite registration")
+    registration = macro.replace(b"__FILE__", b'"better_sqlite3.cpp"')
+
+    # Node's common.gypi enables /DEBUG even for Release. Override the
+    # SQLite target directly, preserving the compiler and delay-load flags.
+    binding = addon / "binding.gyp"
+    project = read_file(binding, 1 << 20, empty=True)
+    settings = b"'msvs_settings': {"
+    require(project.count(settings) == 1 and b"VCLinkerTool" not in project,
+            "review SQLite linker settings")
+    linker = (b" 'VCLinkerTool': {'GenerateDebugInformation': 'false', "
+              b"'AdditionalOptions': ['/DEBUG:NONE', '/PDBALTPATH:better_sqlite3.pdb']},")
+    header.write_bytes(before + marker + registration + boundary + after)
+    binding.write_bytes(project.replace(settings, settings + linker))
 
 
 def dependencies(work, toolchain, node):
@@ -229,9 +236,9 @@ def dependencies(work, toolchain, node):
     gyp = npm / "node_modules/node-gyp/bin/node-gyp.js"
     addon = modules / "better-sqlite3"
     if WINDOWS:
-        map_sqlite_source(addon)
+        configure_windows_sqlite(addon, toolchain)
     run([node, gyp, "rebuild", f"--nodedir={toolchain}", "--jobs=2",
-         f"--python={sys.executable}"], addon, native_link=True)
+         f"--python={sys.executable}"], addon)
     if WINDOWS:
         verify_build_paths(SQLITE_MODULE, (modules / SQLITE).read_bytes(), work.parent)
     return modules
