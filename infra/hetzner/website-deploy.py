@@ -94,6 +94,23 @@ def stage_entry(target, content):
     target.chmod(0o644)
 
 
+def read_entry(archive, entry, seen, limit, *, rehearsal):
+    if (
+        not is_public_file(entry.name, rehearsal=rehearsal)
+        or entry.name in seen
+        or len(seen) >= MAX_FILES
+        or entry.type not in (tarfile.REGTYPE, tarfile.AREGTYPE)
+        or entry.issparse()
+        or not 0 < entry.size <= limit
+    ):
+        raise ValueError("Unexpected, duplicate or oversized website entry")
+    with archive.extractfile(entry) as source:
+        content = source.read()
+    if len(content) != entry.size:
+        raise ValueError("Truncated website entry")
+    return content
+
+
 def inspect_archive(data, stage=None, *, rehearsal=False):
     if not data or len(data) > MAX_ARCHIVE:
         raise ValueError("Invalid website archive size")
@@ -102,20 +119,8 @@ def inspect_archive(data, stage=None, *, rehearsal=False):
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
         for entry in archive:
             name = entry.name
-            if (
-                not is_public_file(name, rehearsal=rehearsal)
-                or name in seen
-                or len(seen) >= MAX_FILES
-                or entry.type not in (tarfile.REGTYPE, tarfile.AREGTYPE)
-                or entry.issparse()
-                or not 0 < entry.size <= len(data)
-            ):
-                raise ValueError("Unexpected, duplicate or oversized website entry")
+            content = read_entry(archive, entry, seen, len(data), rehearsal=rehearsal)
             seen.add(name)
-            with archive.extractfile(entry) as source:
-                content = source.read()
-            if len(content) != entry.size:
-                raise ValueError("Truncated website entry")
             if name in ("index.html", "404.html", "docs/index.html", "styles.css", "docs.css"):
                 pages[name] = content.decode("utf-8")
             if stage is not None:
