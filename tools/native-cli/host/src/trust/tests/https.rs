@@ -230,7 +230,7 @@ fn exercise_with(
                 respond(&listener, &server, &dir, &path, fault);
             }
         });
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::local::private_temp(&std::env::temp_dir()).unwrap();
         let scratch = crate::local::private_temp(root.path()).unwrap();
         let store = Store::open(root.path(), scratch.path(), pin).unwrap();
         let first = std::sync::atomic::AtomicBool::new(true);

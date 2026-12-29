@@ -27,7 +27,8 @@ fn no_pin_never_attempts_a_request_or_creates_trust() {
 fn python_tuf() {
     // Keep private signer objects in this short-lived operator process only.
     // No checked-in public key or expiry date. Test the actual serialized bytes.
-    let temp = tempfile::tempdir().unwrap();
+    let temp = crate::local::private_temp(&std::env::temp_dir())
+        .expect("the verifier needs an operator-owned temporary directory");
     let dir = temp.path();
     let suffix = if cfg!(windows) { "zip" } else { "tar.gz" };
     let archive = format!("relavium-0.2.0-{TARGET}.{suffix}");
@@ -51,10 +52,13 @@ receipt.write_text(json.dumps(dict(archive=archive, sha256=hashlib.sha256(payloa
     bytes=len(payload), manifest='a'*64, expanded=42, data='b'*64,
     build=dict(version='0.2.0',target=target))))
 active = repo.Rehearsal(base / 'latest')
+(base / 'trusted-root.json').write_bytes(active.trusted_root)
 active.publish([repo.Release(receipt)])
 def save(name):
     return shutil.copytree(active.directory, base / name)
-save('first')
+repo.export_kit(active.directory, active.trusted_root, base / 'first',
+                helper=base / archive, target=target, length=len(payload),
+                sha256=hashlib.sha256(payload).hexdigest())
 stale = save('expired') / 'metadata/timestamp.json'
 timestamp = Metadata.from_bytes(stale.read_bytes()).signed
 timestamp.expires = datetime.now(timezone.utc) - timedelta(days=1)
@@ -73,9 +77,9 @@ active.withdraw(target, '0.2.0')
         .status()
         .unwrap();
     assert!(status.success());
-    let pin = fs::read(dir.join("first/metadata/1.root.json")).unwrap();
+    let pin = fs::read(dir.join("trusted-root.json")).unwrap();
     https::exercise(&dir.join("first"), &pin, &archive);
-    let private = tempfile::tempdir_in(dir).unwrap();
+    let private = crate::local::private_temp(dir).unwrap();
     let layout = layout(private.path());
     let kit = |name: &str| load(&layout, Source::Offline(dir.join(name)), &pin);
     let cached = || load(&layout, Source::Cached, &pin);
@@ -144,7 +148,7 @@ active.withdraw(target, '0.2.0')
     assert!(kit("rotated").is_err());
     assert!(kit("refresh").is_err());
     assert!(cached().is_err());
-    fs::write(&rotated, signed).unwrap();
+    crate::atomic(&rotated, &signed).unwrap();
     assert_eq!(kit("rotated").unwrap().channel(), valid);
     assert!(kit("refresh").is_err());
     assert_eq!(cached().unwrap().channel(), valid);
@@ -164,7 +168,7 @@ active.withdraw(target, '0.2.0')
     );
     assert!(kit("rotated").is_err());
     assert!(cached().is_err());
-    fs::write(&snapshot, raw).unwrap();
+    crate::atomic(&snapshot, &raw).unwrap();
     // No channel is a genuine withdrawal, even when the old bytes are present.
     assert!(kit("latest").is_err());
     assert!(kit("rotated").is_err());
