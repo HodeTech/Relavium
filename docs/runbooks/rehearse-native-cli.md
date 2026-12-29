@@ -35,7 +35,7 @@ root on the command line.
 vault='<absolute-path-to-approved-vault>'
 inventory='<64-hex-inventory-identity>'
 approval='<64-hex-approval-file-digest>'
-root='<absolute-path-to-rehearsal-public-root>'
+root='<absolute-path-to-rehearsal-metadata>/1.root.json'
 preview="$work/preview"
 [[ -d "$vault" && "$inventory" =~ ^[0-9a-f]{64}$ && "$approval" =~ ^[0-9a-f]{64}$ ]]
 ```
@@ -167,11 +167,15 @@ On Unix this parent must belong to you with owner-only access. Supply an approve
 the independent SHA-256 of its approval file from the private journal.
 The [renderer](../../tools/website/native_installers.py) verifies restoration,
 binds the scripts to the approved helper and checks the receiver's archive
-rules. It prints the preview archive digest.
+rules. It prints the preview archive digest. The rehearsal reads only
+`1.root.json` from the working directory of the renderer. Use the original
+private metadata directory and the absolute paths set above.
 
 ```bash
-"$py" -B tools/website/native_installers.py --vault "$vault" --root "$root" \
-  --inventory "$inventory" --approval "$approval" --out "$preview"
+renderer="$PWD/tools/website/native_installers.py"
+[[ "$root" = /*/1.root.json && -f "$root" && ! -L "$root" ]]
+(cd "$(dirname "$root")" && "$py" -B "$renderer" --rehearsal \
+  --vault "$vault" --inventory "$inventory" --approval "$approval" --out "$preview")
 RELAVIUM_WEBSITE_ROOT="$preview" node tools/website/smoke.mjs
 ```
 

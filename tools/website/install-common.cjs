@@ -80,7 +80,9 @@ async function switchCommand(stage, before, publish) {
   if (updateRequest || !before) return publish();
   const message =
     'Close other installers and check ownership and permissions on ' +
-    (windows ? '%USERPROFILE%\\.relavium\\cli-install.lock' : '~/.relavium/cli-install.lock') +
+    (windows
+      ? String.raw`%USERPROFILE%\.relavium\cli-install.lock`
+      : '~/.relavium/cli-install.lock') +
     '.';
   const dir = path.join(fs.realpathSync(HOME), '.relavium');
   if (!fs.lstatSync(dir, { throwIfNoEntry: false })) fs.mkdirSync(dir, { mode: 0o700 });

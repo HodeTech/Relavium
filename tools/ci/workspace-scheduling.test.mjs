@@ -1136,6 +1136,22 @@ test('each literal Vitest path in the CI cohorts and Web gate exists in its work
   }
 });
 
+test('the offline Windows installer builds only the locked SQLite driver after a script-free install', () => {
+  const { parse } = createRequire(new URL('apps/cli/package.json', root))('yaml');
+  const path = new URL('.github/workflows/website-hetzner.yml', root);
+  const { steps } = parse(readFileSync(path, 'utf8')).jobs['windows-installer'];
+  const commands = steps.flatMap((step) => step.run?.trim().split(/\r?\n/u) ?? []);
+  assert.deepEqual(
+    commands.filter((line) => line.startsWith('pnpm ')),
+    [
+      'pnpm --filter relavium... install --frozen-lockfile --ignore-scripts',
+      'pnpm --filter relavium rebuild better-sqlite3',
+      'pnpm --filter relavium... run build',
+    ],
+  );
+  assert.equal(commands.at(-1), './tools/website/test-windows-installer.ps1');
+});
+
 test('the lightweight path requires a checked push and preserves release and code checks', () => {
   const { jobs } = readCiWorkflow();
   const { scope } = jobs;

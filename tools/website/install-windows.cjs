@@ -102,9 +102,11 @@ async function main() {
     } finally {
       if (!active || !before) fs.unlinkSync(next);
     }
-    console.log('Installed Relavium ' + version + ' in %APPDATA%\\npm.');
+    console.log('Installed Relavium ' + version + String.raw` in %APPDATA%\npm.`);
     if (before || fs.existsSync(path.join(HOME, '.relavium'))) {
-      console.log('Close other sessions and back up %USERPROFILE%\\.relavium before opening Home.');
+      console.log(
+        String.raw`Close other sessions and back up %USERPROFILE%\.relavium before opening Home.`,
+      );
     }
     console.log('Open Home: relavium');
   } finally {

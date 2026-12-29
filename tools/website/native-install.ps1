@@ -16,7 +16,7 @@
     }
     $publisher = $null
     switch ($target) {
-@PINS@
+# @PINS@
         default { throw 'No approved build for this platform. See the installation guide.' }
     }
     $user = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())

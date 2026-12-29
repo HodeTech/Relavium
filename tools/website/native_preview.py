@@ -8,6 +8,8 @@ from native_installers import pin_downloads, sha, site_origin, validate_release,
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[1] / "site"
+PAGE = "index.html"
+SCRIPT = "script.js"
 SYSTEMS = {
     "apple-darwin": ("mac", "macOS"),
     "pc-windows-msvc": ("win", "Windows"),
@@ -65,14 +67,14 @@ def render(site: Path, releases: dict, *, production=False):
     if site.resolve() == SOURCE:
         raise ValueError("Native preview requires a separate site copy")
     output = {}
-    for name in ("index.html", "script.js", "styles.css"):
+    for name in (PAGE, SCRIPT, "styles.css"):
         path = site / name
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or path.samefile(SOURCE / name):
             raise ValueError("Expected an independent, regular website file")
         output[name] = path.read_text(encoding="utf-8")
 
-    page = output["index.html"]
+    page = output[PAGE]
     switch = '<fieldset\n            class="install-switch"'
     shell = _section(page, switch, '<p class="install-tip" data-method="bash"')
     shell = shell.replace("macOS / Linux", "Bash")
@@ -84,7 +86,7 @@ def render(site: Path, releases: dict, *, production=False):
     template = pin_downloads((HERE / "native-preview.html").read_text(encoding="utf-8"), production)
     template = template.replace("<!-- native-targets -->", _options(releases))
     template = template.replace("<!-- native-shell -->", shell)
-    output["index.html"] = page.replace(
+    output[PAGE] = page.replace(
         _section(page, '<p data-i18n="installSubtitle"', '<a class="guide-link" data-home href="/docs#build-an-agent"'),
         '<p data-i18n="nativeSubtitle" class="subtitle">Install the CLI and try a small workflow '
         'without an API key.</p>\n',
@@ -92,13 +94,13 @@ def render(site: Path, releases: dict, *, production=False):
         _section(page, switch, '<p class="home-start"'),
         template,
     )
-    script = output["script.js"]
+    script = output[SCRIPT]
     controls = pin_downloads((HERE / "native-preview.js").read_text(encoding="utf-8"), production)
     marker = "['@POWERSHELL@', '@CMD@']"
     if controls.count(marker) != 1:
         raise ValueError("Missing Windows installer commands")
     commands = windows_commands((site / "install-v1.ps1").read_bytes(), production=production)
-    output["script.js"] = script.replace(
+    output[SCRIPT] = script.replace(
         _section(script, "function setupInstallers()", "function setupCopy()"), "",
     ).replace(
         _section(script, "if (document.querySelector('.install-switch'))", "enhance(bindPage,"),

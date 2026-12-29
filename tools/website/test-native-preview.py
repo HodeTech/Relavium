@@ -107,8 +107,9 @@ class PreviewTests(unittest.TestCase):
             return [(f.stat().st_mtime_ns, f.read_bytes()) for f in
                     (SOURCE / "index.html", SOURCE / "styles.css", SOURCE / "script.js")]
         before = snapshot()
+        releases = dict(fixtures())
         with self.assertRaisesRegex(ValueError, "separate site copy"):
-            render(SOURCE, dict(fixtures()))
+            render(SOURCE, releases)
         for kind in ("hardlink", "symlink"):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory(dir=SOURCE.parent) as tmp:
                 site = Path(tmp)
@@ -117,7 +118,7 @@ class PreviewTests(unittest.TestCase):
                 link = os.link if kind == "hardlink" else os.symlink
                 link(SOURCE / "styles.css", site / "styles.css")
                 with self.assertRaisesRegex(ValueError, "independent"):
-                    render(site, dict(fixtures()))
+                    render(site, releases)
                 self.assertEqual(snapshot(), before)
 
     def test_production_handoff_uses_pinned_publishers(self):

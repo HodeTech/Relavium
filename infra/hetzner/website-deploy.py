@@ -87,6 +87,13 @@ def is_public_file(name, *, rehearsal=False):
     return name in ROOT_FILES or (rehearsal and name in PREVIEW_INSTALLERS) or ASSET.fullmatch(name) is not None
 
 
+def stage_entry(target, content):
+    target.parent.mkdir(mode=0o755, exist_ok=True)
+    target.parent.chmod(0o755)
+    target.write_bytes(content)
+    target.chmod(0o644)
+
+
 def inspect_archive(data, stage=None, *, rehearsal=False):
     if not data or len(data) > MAX_ARCHIVE:
         raise ValueError("Invalid website archive size")
@@ -112,11 +119,7 @@ def inspect_archive(data, stage=None, *, rehearsal=False):
             if name in ("index.html", "404.html", "docs/index.html", "styles.css", "docs.css"):
                 pages[name] = content.decode("utf-8")
             if stage is not None:
-                target = stage / name
-                target.parent.mkdir(mode=0o755, exist_ok=True)
-                target.parent.chmod(0o755)
-                target.write_bytes(content)
-                target.chmod(0o644)
+                stage_entry(stage / name, content)
     if not ROOT_FILES <= seen or not any(ASSET.fullmatch(name) for name in seen):
         raise ValueError("Missing website files or assets")
     if rehearsal and not PREVIEW_INSTALLERS <= seen:

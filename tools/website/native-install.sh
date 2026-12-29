@@ -31,7 +31,7 @@
 
   team=""
   case "$target" in
-@PINS@
+# @PINS@
     *) fail 'No approved build for this platform. See the installation guide.' ;;
   esac
   [[ $EUID -ne 0 ]] || fail 'Run the installer as your regular user.'

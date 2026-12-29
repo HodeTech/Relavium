@@ -14,7 +14,7 @@ ROOT = HERE.parents[1]
 WINDOWS = "-pc-windows-msvc"
 TARGET = re.compile(r"(?:aarch64|x86_64)-(?:pc-windows-msvc|apple-darwin|unknown-linux-gnu)|x86_64-unknown-linux-musl")
 HASH = re.compile(r"[0-9a-f]{64}")
-VERSION = re.compile(r"0(?:\.(?:0|[1-9][0-9]{0,8})){2}")
+VERSION = re.compile(r"0(?:\.(?:0|[1-9]\d{0,8})){2}", re.ASCII)
 
 
 def sha(data):
@@ -122,6 +122,25 @@ def scripts(releases):
     return _scripts(releases, production=False)
 
 
+def _publisher_pin(target, spec, production):
+    if not production:
+        return ""
+    publisher = spec.get("publisher", {})
+    if not isinstance(publisher, dict):
+        raise ValueError("Missing approved publisher")
+    if target.endswith(WINDOWS):
+        cert = publisher.get("certificate")
+        if not isinstance(cert, str) or not HASH.fullmatch(cert):
+            raise ValueError("Missing approved Authenticode publisher")
+        return f"; $publisher = '{cert}'"
+    if target.endswith("-apple-darwin"):
+        team = publisher.get("team")
+        if not isinstance(team, str) or not re.fullmatch("[A-Z0-9]{10}", team):
+            raise ValueError("Missing approved Developer ID team")
+        return f"; team={team}"
+    return ""
+
+
 def _scripts(releases, *, production):
     if not releases:
         raise ValueError("No approved targets")
@@ -129,28 +148,17 @@ def _scripts(releases, *, production):
     windows = []
     for target, spec in sorted(releases.items()):
         ext, size, digest = validate_release(target, spec)
+        pin = _publisher_pin(target, spec, production)
         if ext:
-            pin = ""
-            if production:
-                cert = spec.get("publisher", {}).get("certificate")
-                if not isinstance(cert, str) or not HASH.fullmatch(cert):
-                    raise ValueError("Missing approved Authenticode publisher")
-                pin = f"; $publisher = '{cert}'"
             windows.append(f"        '{target}' {{ $hash = '{digest}'; $size = {size}{pin} }}")
         else:
-            pin = ""
-            if production and target.endswith("-apple-darwin"):
-                team = spec.get("publisher", {}).get("team")
-                if not isinstance(team, str) or not re.fullmatch("[A-Z0-9]{10}", team):
-                    raise ValueError("Missing approved Developer ID team")
-                pin = f"; team={team}"
             shell.append(f"    {target}) hash={digest}; size={size}{pin} ;;")
 
     def fill(ext, lines):
         template = pin_downloads((HERE / f"native-install.{ext}").read_text(encoding="ascii"), production)
-        if template.count("@PINS@") != 1:
+        if template.count("# @PINS@") != 1:
             raise ValueError("Missing installer pins")
-        return template.replace("@PINS@", "\n".join(lines)).encode("ascii")
+        return template.replace("# @PINS@", "\n".join(lines)).encode("ascii")
 
     ps = fill("ps1", windows)
     return {"install-v1.sh": fill("sh", shell), "install-v1.ps1": ps,
@@ -231,7 +239,8 @@ def _preview(out, releases, *, production):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--root", type=Path, help="Trust root for an isolated rehearsal")
+    mode.add_argument("--rehearsal", action="store_true",
+                      help="Read 1.root.json from the private rehearsal working directory")
     mode.add_argument("--production-preview", action="store_true",
                       help="Use the approved production root and origins in a private preview only")
     for name in ("vault", "out"):
@@ -242,4 +251,5 @@ if __name__ == "__main__":
     if args.production_preview:
         print(production_preview(args.out, args.vault, args.inventory, args.approval))
     else:
-        print(preview(args.out, approved(args.vault, args.root, args.inventory, args.approval)))
+        rehearsal_root = Path.cwd() / "1.root.json"
+        print(preview(args.out, approved(args.vault, rehearsal_root, args.inventory, args.approval)))

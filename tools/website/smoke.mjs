@@ -347,6 +347,73 @@ function exerciseNative(
     const rect = element.getBoundingClientRect();
     return rect.width && rect.left >= 0 && rect.right <= innerWidth;
   }
+  function checkCommand(method, windows) {
+    const button = find('[data-installer="' + method + '"]');
+    check(visible(button), 'shell switch');
+    button.click();
+    check(button.getAttribute('aria-pressed') === 'true', 'current shell');
+    const command = find('[data-install-command] code');
+    const copy = find('[data-install-command] .copy');
+    check(
+      visible(copy) && visible(command) && command.closest('[dir]').dir === 'ltr',
+      'command layout',
+    );
+    copied = undefined;
+    copy.click();
+    check(copied && copied === command.textContent, 'copied ' + method);
+    if (method === 'bash') {
+      check(
+        copied.includes(scriptHash) && copied.includes(website + 'install-v1.sh'),
+        'Bash script pin',
+      );
+    } else check(copied === commands[method], 'Windows command');
+    const file = method === 'ps' ? '& "FILE"' : '"FILE"';
+    check(
+      find('#native-setup').textContent === file + ' setup' &&
+        find('#native-offline').textContent === file + ' setup-offline',
+      'quoted setup path',
+    );
+    check(details.innerText.includes('chmod u+x "FILE"') === !windows, 'execution permission');
+    check(
+      find('#native-review').pathname === '/install-v1.' + (windows ? 'ps1' : 'sh'),
+      'script review',
+    );
+  }
+  function checkPlatform(row) {
+    const { helper, size, version, bytes, system } = row.dataset;
+    const windows = system === 'win';
+    choose(target, row.value);
+    check(!selection.hidden && !details.open && visible(download), 'direct download');
+    check(download.href === downloads + helper, 'download origin');
+    check(find('#native-download bdi').textContent === row.text, 'download platform');
+    details.querySelector('summary').click();
+    check(details.open && visible(find('#native-hash')), 'verification layout');
+    check(row.text.includes(row.value.startsWith('aarch64-') ? 'arm64' : 'x64'), 'platform CPU');
+    check(
+      details.innerText.includes('glibc ≥ 2.34') === row.value.endsWith('-unknown-linux-gnu'),
+      'platform requirement',
+    );
+    const methods = windows ? ['ps', 'cmd'] : ['bash'];
+    for (const method of methods) {
+      checkCommand(method, windows);
+    }
+    check(
+      find('#native-triple').textContent === row.value &&
+        find('#native-version').textContent === version &&
+        find('#native-bytes').textContent === bytes &&
+        find('#native-size').textContent === size &&
+        find('#native-hash').textContent === helper.slice(8, 72),
+      'installer facts',
+    );
+    check(
+      details.innerText.includes('setup-offline') && details.innerText.includes('SHA-256'),
+      'offline kit',
+    );
+    check(
+      !!visible(details.querySelector('a[href="/install-v1.cmd"]')) === windows,
+      'CMD download',
+    );
+  }
   let copied;
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
@@ -368,74 +435,7 @@ function exerciseNative(
       check(!find('#install').innerText.includes('Node.js'), 'native prerequisites');
       check(find('.native-preview bdi').textContent + '/' === downloads, 'preview origin');
       for (const row of rows) {
-        const { helper, size, version, bytes, system } = row.dataset;
-        const windows = system === 'win';
-        choose(target, row.value);
-        check(!selection.hidden && !details.open && visible(download), 'direct download');
-        check(download.href === downloads + helper, 'download origin');
-        check(find('#native-download bdi').textContent === row.text, 'download platform');
-        details.querySelector('summary').click();
-        check(details.open && visible(find('#native-hash')), 'verification layout');
-        check(
-          row.text.includes(row.value.startsWith('aarch64-') ? 'arm64' : 'x64'),
-          'platform CPU',
-        );
-        check(
-          details.innerText.includes('glibc ≥ 2.34') === row.value.endsWith('-unknown-linux-gnu'),
-          'platform requirement',
-        );
-        const methods = windows ? ['ps', 'cmd'] : ['bash'];
-        for (const method of methods) {
-          const button = find('[data-installer="' + method + '"]');
-          check(visible(button), 'shell switch');
-          button.click();
-          check(button.getAttribute('aria-pressed') === 'true', 'current shell');
-          const command = find('[data-install-command] code');
-          const copy = find('[data-install-command] .copy');
-          check(
-            visible(copy) && visible(command) && command.closest('[dir]').dir === 'ltr',
-            'command layout',
-          );
-          copied = undefined;
-          copy.click();
-          check(copied && copied === command.textContent, 'copied ' + method);
-          if (method === 'bash') {
-            check(
-              copied.includes(scriptHash) && copied.includes(website + 'install-v1.sh'),
-              'Bash script pin',
-            );
-          } else check(copied === commands[method], 'Windows command');
-          const file = method === 'ps' ? '& "FILE"' : '"FILE"';
-          check(
-            find('#native-setup').textContent === file + ' setup' &&
-              find('#native-offline').textContent === file + ' setup-offline',
-            'quoted setup path',
-          );
-          check(
-            details.innerText.includes('chmod u+x "FILE"') === !windows,
-            'execution permission',
-          );
-          check(
-            find('#native-review').pathname === '/install-v1.' + (windows ? 'ps1' : 'sh'),
-            'script review',
-          );
-        }
-        check(
-          find('#native-triple').textContent === row.value &&
-            find('#native-version').textContent === version &&
-            find('#native-bytes').textContent === bytes &&
-            find('#native-size').textContent === size &&
-            find('#native-hash').textContent === helper.slice(8, 72),
-          'installer facts',
-        );
-        check(
-          details.innerText.includes('setup-offline') && details.innerText.includes('SHA-256'),
-          'offline kit',
-        );
-        check(
-          !!visible(details.querySelector('a[href="/install-v1.cmd"]')) === windows,
-          'CMD download',
-        );
+        checkPlatform(row);
       }
       choose(target, 'other');
       const fallback = find('#native-unavailable a');
@@ -454,6 +454,34 @@ function exerciseNative(
     return rows.map(({ value, dataset }) => [value, dataset.helper, dataset.size]);
   } finally {
     delete navigator.clipboard;
+  }
+}
+
+function checkInstallerPin(target, helper, size, downloads) {
+  const windows = target.endsWith('-windows-msvc');
+  const hash = helper.slice(8, 72);
+  assert.match(hash, /^[0-9a-f]{64}$/);
+  assert.equal(
+    helper,
+    'targets/' + hash + '.relavium-installer-1-' + target + (windows ? '.exe' : ''),
+  );
+  const script = site.get(windows ? '/install-v1.ps1' : '/install-v1.sh').toString();
+  assert.ok(script.includes(downloads + 'targets/$hash.relavium-installer-1-$target'));
+  const prefix = windows
+    ? `'${target}' { $hash = '${hash}'; $size = ${size}`
+    : `${target}) hash=${hash}; size=${size}`;
+  const pins = script
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith(prefix));
+  assert.equal(pins.length, 1, 'Download does not match the shell pin for ' + target);
+  const suffix = pins[0].slice(prefix.length);
+  if (productionPreview && windows) {
+    assert.match(suffix, /^; \$publisher = '[0-9a-f]{64}' \}$/);
+  } else if (productionPreview && target.endsWith('-apple-darwin')) {
+    assert.match(suffix, /^; team=[A-Z0-9]{10} ;;$/);
+  } else {
+    assert.equal(suffix, windows ? ' }' : ' ;;');
   }
 }
 
@@ -478,31 +506,7 @@ async function checkNative(page, evaluate) {
       ')',
   );
   for (const [target, helper, size] of rows) {
-    const windows = target.endsWith('-windows-msvc');
-    const hash = helper.slice(8, 72);
-    assert.match(hash, /^[0-9a-f]{64}$/);
-    assert.equal(
-      helper,
-      'targets/' + hash + '.relavium-installer-1-' + target + (windows ? '.exe' : ''),
-    );
-    const script = site.get(windows ? '/install-v1.ps1' : '/install-v1.sh').toString();
-    assert.ok(script.includes(downloads + 'targets/$hash.relavium-installer-1-$target'));
-    const prefix = windows
-      ? `'${target}' { $hash = '${hash}'; $size = ${size}`
-      : `${target}) hash=${hash}; size=${size}`;
-    const pins = script
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.startsWith(prefix));
-    assert.equal(pins.length, 1, 'Download does not match the shell pin for ' + target);
-    const suffix = pins[0].slice(prefix.length);
-    if (productionPreview && windows) {
-      assert.match(suffix, /^; \$publisher = '[0-9a-f]{64}' \}$/);
-    } else if (productionPreview && target.endsWith('-apple-darwin')) {
-      assert.match(suffix, /^; team=[A-Z0-9]{10} ;;$/);
-    } else {
-      assert.equal(suffix, windows ? ' }' : ' ;;');
-    }
+    checkInstallerPin(target, helper, size, downloads);
   }
   const press = async (key, windowsVirtualKeyCode) => {
     for (const type of ['keyDown', 'keyUp']) {
@@ -715,7 +719,7 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
   }
 }
 
-async function run({ send, wait, errors }, directory, url) {
+async function checkDownloads(url) {
   const namesToVerify = ['hello.relavium.yaml', 'install.sh', 'install.ps1', 'install.cmd'];
   if (nativePreview) namesToVerify.push('install-v1.sh', 'install-v1.ps1', 'install-v1.cmd');
   for (const name of namesToVerify) {
@@ -731,6 +735,10 @@ async function run({ send, wait, errors }, directory, url) {
       name,
     );
   }
+}
+
+async function run({ send, wait, errors }, directory, url) {
+  await checkDownloads(url);
   await send('Browser.setDownloadBehavior', {
     behavior: 'allow',
     downloadPath: directory,

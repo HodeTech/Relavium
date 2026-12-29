@@ -175,8 +175,8 @@ function setupInstallers() {
     ? ''
     : ['mac', 'win', 'linux'].find((name) => navigator.platform.toLowerCase().startsWith(name));
   const suggestion = element('p', '#native-suggestion');
-  element('bdi', '#native-suggestion bdi').textContent =
-    suggested === 'mac' ? 'macOS' : suggested === 'win' ? 'Windows' : 'Linux';
+  const platformNames = { mac: 'macOS', win: 'Windows', linux: 'Linux' };
+  element('bdi', '#native-suggestion bdi').textContent = platformNames[suggested] ?? '';
   function showTarget() {
     const choice = target.selectedOptions[0];
     const { helper, size, bytes, version, system } = choice.dataset;

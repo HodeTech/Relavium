@@ -213,11 +213,12 @@ class Receiver(unittest.TestCase):
         self.assertEqual(deploy.inspect_archive(payload, rehearsal=True), set(files))
         for name in extras:
             with self.subTest(name=name):
+                public = archive({**FILES, name: b"private"})
+                incomplete = archive({k: v for k, v in files.items() if k != name})
                 with self.assertRaises(ValueError):
-                    deploy.inspect_archive(archive({**FILES, name: b"private"}))
+                    deploy.inspect_archive(public)
                 with self.assertRaisesRegex(ValueError, "Missing rehearsal installer"):
-                    deploy.inspect_archive(archive({k: v for k, v in files.items() if k != name}),
-                                           rehearsal=True)
+                    deploy.inspect_archive(incomplete, rehearsal=True)
         with self.assertRaises(ValueError):
             deploy.publish(self.root, payload)
         self.assertFalse(self.current.is_symlink())
@@ -235,14 +236,16 @@ class Receiver(unittest.TestCase):
 
     def test_noncanonical_input_is_not_retained(self):
         # A valid archive with surplus padding cannot be reproduced from its files.
+        padded = self.data + bytes(512)
         with self.assertRaises(ValueError):
-            deploy.publish(self.root, self.data + bytes(512))
+            deploy.publish(self.root, padded)
         self.assertEqual(list(self.releases.iterdir()), [])
 
     def test_failed_inspection_and_modified_retained_files(self):
         with patch.object(deploy, "check_preview") as check:
+            outside = archive(extras=[("../index.html", b"x")])
             with self.assertRaises(ValueError):
-                deploy.publish(self.root, archive(extras=[("../index.html", b"x")]))
+                deploy.publish(self.root, outside)
             self.assertFalse((self.root / "index.html").exists())
             self.assertEqual(list(self.releases.iterdir()), [])
             target = self.root / self.target

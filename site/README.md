@@ -47,11 +47,8 @@ rehearsal origins isolated. For a qualified release, use the separate
 with the reviewed root and real URLs. Both outputs remain private. Set up the
 [locked Python 3.13 environment and preview variables](../docs/runbooks/rehearse-native-cli.md#locked-environment-and-private-paths) first.
 
-```sh
-"$py" -B tools/website/native_installers.py --vault "$vault" --root "$root" \
-  --inventory "$inventory" --approval "$approval" --out "$preview"
-RELAVIUM_WEBSITE_ROOT="$preview" node tools/website/smoke.mjs
-```
+Follow the [private website check](../docs/runbooks/rehearse-native-cli.md#check-the-private-website)
+to render and verify the preview with the rehearsal root in its private directory.
 
 Use the browser prerequisites in [Release checks](#release-checks). Repeat
 `node tools/website/smoke.mjs` with the default root to check the existing site.

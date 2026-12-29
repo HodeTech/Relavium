@@ -48,6 +48,32 @@ function commandOnPath() {
   }
 }
 
+function reportInstallation(version, file, before, existing) {
+  console.log('Installed Relavium ' + version + ' in ~/.local/bin.');
+  const first = commandOnPath();
+  const onPath = first === file;
+  if (!onPath) {
+    console.log(first ? 'Another relavium comes first on PATH.' : 'Add ~/.local/bin to PATH.');
+    console.log(
+      process.env.SHELL?.endsWith('/fish')
+        ? '  fish_add_path --move "$HOME/.local/bin"'
+        : 'For this terminal or your shell startup file:\n  export PATH="$HOME/.local/bin:$PATH"',
+    );
+  }
+  if (existing && existing !== before && onPath) {
+    console.log(
+      'Reopen your terminal or run hash -r in Bash or Zsh, then check command -v relavium.',
+    );
+  }
+  if (before || existing || fs.existsSync(path.join(HOME, '.relavium'))) {
+    console.log('Before opening, close other sessions and back up ~/.relavium.');
+  }
+  if (before)
+    console.log('Previous build retained. Cleanup: https://relavium.ai/docs#installation');
+  const command = onPath ? 'relavium' : '"$HOME/.local/bin/relavium"';
+  console.log(/^0\.[01]\./.test(version) ? 'Run: ' + command + ' --help' : 'Open Home: ' + command);
+}
+
 async function main() {
   const args = process.argv.slice(2);
   check(
@@ -99,31 +125,7 @@ async function main() {
       }
       activated = true;
     });
-    console.log('Installed Relavium ' + version + ' in ~/.local/bin.');
-    const first = commandOnPath();
-    const onPath = first === file;
-    if (!onPath) {
-      console.log(first ? 'Another relavium comes first on PATH.' : 'Add ~/.local/bin to PATH.');
-      console.log(
-        process.env.SHELL?.endsWith('/fish')
-          ? '  fish_add_path --move "$HOME/.local/bin"'
-          : 'For this terminal or your shell startup file:\n  export PATH="$HOME/.local/bin:$PATH"',
-      );
-    }
-    if (existing && existing !== before && onPath) {
-      console.log(
-        'Reopen your terminal or run hash -r in Bash or Zsh, then check command -v relavium.',
-      );
-    }
-    if (before || existing || fs.existsSync(path.join(HOME, '.relavium'))) {
-      console.log('Before opening, close other sessions and back up ~/.relavium.');
-    }
-    if (before)
-      console.log('Previous build retained. Cleanup: https://relavium.ai/docs#installation');
-    const command = onPath ? 'relavium' : '"$HOME/.local/bin/relavium"';
-    console.log(
-      /^0\.[01]\./.test(version) ? 'Run: ' + command + ' --help' : 'Open Home: ' + command,
-    );
+    reportInstallation(version, file, before, existing);
   } finally {
     if (!activated) fs.rmSync(stage, { recursive: true, force: true });
   }

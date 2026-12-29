@@ -120,7 +120,9 @@ async function switchCommand(stage, before, publish) {
   if (updateRequest || !before) return publish();
   const message =
     'Close other installers and check ownership and permissions on ' +
-    (windows ? '%USERPROFILE%\\.relavium\\cli-install.lock' : '~/.relavium/cli-install.lock') +
+    (windows
+      ? String.raw`%USERPROFILE%\.relavium\cli-install.lock`
+      : '~/.relavium/cli-install.lock') +
     '.';
   const dir = path.join(fs.realpathSync(HOME), '.relavium');
   if (!fs.lstatSync(dir, { throwIfNoEntry: false })) fs.mkdirSync(dir, { mode: 0o700 });
@@ -629,9 +631,11 @@ async function main() {
     } finally {
       if (!active || !before) fs.unlinkSync(next);
     }
-    console.log('Installed Relavium ' + version + ' in %APPDATA%\\npm.');
+    console.log('Installed Relavium ' + version + String.raw` in %APPDATA%\npm.`);
     if (before || fs.existsSync(path.join(HOME, '.relavium'))) {
-      console.log('Close other sessions and back up %USERPROFILE%\\.relavium before opening Home.');
+      console.log(
+        String.raw`Close other sessions and back up %USERPROFILE%\.relavium before opening Home.`,
+      );
     }
     console.log('Open Home: relavium');
   } finally {

@@ -77,7 +77,8 @@ jobs:
         shell: bash
         run: |
           rustup toolchain install 1.98.0 --profile minimal
-          pnpm --filter relavium... install --frozen-lockfile
+          pnpm --filter relavium... install --frozen-lockfile --ignore-scripts
+          pnpm --filter relavium rebuild better-sqlite3
           pnpm --filter relavium... run build
       - name: Install into a disposable profile with Windows PowerShell
         shell: powershell
