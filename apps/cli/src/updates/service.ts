@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { titleEntry } from '../process/title-entry.js';
 import { nativePath } from '../native-path.js';
 import { CLI_VERSION } from '../version.js';
-import { nativeDelivery, pendingRequest, type TransferProgress } from './native.js';
+import {
+  nativeDelivery,
+  pendingRequest,
+  type NativeState,
+  type TransferProgress,
+} from './native.js';
 import { managedStage, stageRelease } from './installer.js';
 import {
   cachedFailure,
@@ -102,9 +107,8 @@ const errors = {
   'cancel-unconfirmed': 'Update may still be pending. Check /update first.',
 } as const;
 export function updateErrorMessage(error: unknown): string {
-  return errors[
-    error instanceof UpdateError ? error.reason : nativeInstallation ? 'ownership' : 'installer'
-  ];
+  if (error instanceof UpdateError) return errors[error.reason];
+  return nativeInstallation ? errors.ownership : errors.installer;
 }
 
 type UpdateStore = {
@@ -347,6 +351,33 @@ function clearFailure(before: Preferences, latest: Preferences): Preferences {
   return { ...latest, failure: undefined, failureId: undefined };
 }
 
+// Closing stdin requests cancellation. Only the helper's exit releases its
+// writer lock, so foreground work waits for the interrupted operation.
+function operation(signal?: AbortSignal) {
+  const controller = new AbortController();
+  let finish!: () => void;
+  const done = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const lifetime = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+  return {
+    lifetime,
+    finish,
+    stop: () => {
+      controller.abort();
+      return done;
+    },
+  };
+}
+
+function activationHold(local: NativeState, prefs: Preferences, cache: Preferences['native']) {
+  if (local.held || !local.pending || !local.pendingAutomatic) return local.held;
+  if (prefs.mode !== 'automatic' || isSkipped(prefs, local.pending)) return 'cancelled';
+  if (cache && cache.line?.version !== local.pending) return 'changed';
+  if (cache?.line && cache.line.compatibility !== 'compatible') return cache.line.compatibility;
+  return undefined;
+}
+
 export function createNativeUpdates(
   ports: UpdateStore & {
     current: string;
@@ -357,24 +388,6 @@ export function createNativeUpdates(
   let foreground = 0;
   let checking: ReturnType<typeof operation> | undefined;
   let transfer: (ReturnType<typeof operation> & { version: string; progress?: number }) | undefined;
-  // Closing stdin requests cancellation. Only the helper's exit releases its
-  // writer lock, so foreground work waits for the interrupted operation.
-  function operation(signal?: AbortSignal) {
-    const controller = new AbortController();
-    let finish!: () => void;
-    const done = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    const lifetime = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
-    return {
-      lifetime,
-      finish,
-      stop: () => {
-        controller.abort();
-        return done;
-      },
-    };
-  }
   async function prioritize(run: () => Promise<UpdateStatus>, signal?: AbortSignal) {
     foreground++;
     try {
@@ -399,15 +412,7 @@ export function createNativeUpdates(
         : undefined;
     const available = newer(cache?.stable) ?? newer(cache?.line);
     const local = delivery.inspect(available, newer(cache?.line));
-    let held = local.held;
-    if (local.pending && !held) {
-      if (local.pendingAutomatic && (mode !== 'automatic' || isSkipped(prefs, local.pending)))
-        held = 'cancelled';
-      else if (local.pendingAutomatic && cache && cache.line?.version !== local.pending)
-        held = 'changed';
-      else if (local.pendingAutomatic && cache?.line && cache.line.compatibility !== 'compatible')
-        held = cache.line.compatibility;
-    }
+    const held = activationHold(local, prefs, cache);
     // A failed check is independent of the helper's activation decision.
     // An earlier verified download can still activate from its cached metadata.
     return {
@@ -646,13 +651,12 @@ export function createNativeUpdates(
         (v) =>
           v && !isSkipped(state, v) && ['patch', 'new-line'].includes(compareReleases(v, current)),
       );
-      if (available) return 'Relavium ' + available + ' available · /update';
+      return available ? 'Relavium ' + available + ' available · /update' : undefined;
     } catch (error) {
       return backgroundFailure(error, read, signal);
     } finally {
       if (started) changed();
     }
-    return;
   }
   return { readStatus, changeMode, skip, checkNow, install, background, cancel, subscribe };
 }

@@ -81,6 +81,28 @@ it('reports an activation hold without restart instructions', async () => {
   expect(result).not.toContain('next start');
 });
 
+it.each([
+  [true, 'Checking signed Relavium releases…'],
+  [false, 'Checking the npm registry…'],
+] as const)(
+  'identifies the release source during an interactive check (native %s)',
+  async (native, notice) => {
+    channel.native = native;
+    const { io, err } = captureIo();
+    const local: UpdateStatus = { current: '0.2.0', managed: true, mode: 'manual' };
+    vi.mocked(checkForUpdate).mockResolvedValueOnce(native ? status : local);
+    await updateCommand(
+      { positionals: [], options: { check: true } },
+      {
+        io: { ...io, nativeStderr: new OwnedTtyOutput(), stdinIsTty: true, stdoutIsTty: true },
+        global: resolveGlobalOptions({}, process.cwd()),
+      },
+    );
+    expect(err()).toBe(notice + '\n');
+    expect(installUpdate).not.toHaveBeenCalled();
+  },
+);
+
 it.each([true, false])(
   'only writes native transfer progress to an interactive non-JSON stderr (json %s)',
   async (json) => {

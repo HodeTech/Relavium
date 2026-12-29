@@ -65,42 +65,44 @@ function needsRestart({ selected, current }: UpdateStatus) {
   return selected !== undefined && selected !== current;
 }
 
+function preferenceAvailability(state: UpdateStatus, id: UpdateMode) {
+  const { managed, installed, source } = state;
+  if (!managed && source === 'native' && id !== 'manual') {
+    const reason = needsRestart(state) ? 'Restart Relavium first' : 'Repair installation first';
+    return { effect: reason + '.', reason };
+  }
+  if (!managed && id === 'automatic')
+    return {
+      reason: installed ? 'Restart Relavium first' : 'Requires a website installation',
+      effect: installed ? effects[id] : AUTOMATIC_UNAVAILABLE,
+    };
+  return { effect: effects[id] };
+}
+
+function preferenceRow(state: UpdateStatus, id: UpdateMode): PopupListRow {
+  const { mode } = state;
+  const { effect, reason } = preferenceAvailability(state, id);
+  const change = id === 'manual' ? 'save' : 'review';
+  return {
+    id,
+    label: labels[id],
+    detail: id === 'notify' ? 'Recommended' : undefined,
+    tag: mode === id ? 'Current' : undefined,
+    effect,
+    ...(reason && mode !== id ? { enabled: false, reason } : {}),
+    enterVerb: mode === id ? 'keep' : change,
+  };
+}
+
 function preferences(state: UpdateStatus): PopupContent {
-  const { mode, managed, installed, source } = state;
-  const unavailable = needsRestart(state) ? 'Restart Relavium first' : 'Repair installation first';
   const modes: UpdateMode[] = ['manual', 'notify', 'automatic'];
   return {
     kind: 'list',
     lead:
       'Update preference for all projects on this device' +
-      (source === 'native' ? ' · ' + NATIVE_CONTACT : ''),
-    focusRow: mode,
-    rows: modes.map((id) => ({
-      id,
-      label: labels[id],
-      detail: id === 'notify' ? 'Recommended' : undefined,
-      tag: mode === id ? 'Current' : undefined,
-      effect:
-        source === 'native' && !managed && id !== 'manual'
-          ? unavailable + '.'
-          : id === 'automatic' && !managed && !installed
-            ? AUTOMATIC_UNAVAILABLE
-            : effects[id],
-      ...((id === 'automatic' || (source === 'native' && id === 'notify')) &&
-      mode !== id &&
-      !managed
-        ? {
-            enabled: false,
-            reason:
-              source === 'native'
-                ? unavailable
-                : installed
-                  ? 'Restart Relavium first'
-                  : 'Requires a website installation',
-          }
-        : {}),
-      enterVerb: mode === id ? 'keep' : id === 'manual' ? 'save' : 'review',
-    })),
+      (state.source === 'native' ? ' · ' + NATIVE_CONTACT : ''),
+    focusRow: state.mode,
+    rows: modes.map((id) => preferenceRow(state, id)),
   };
 }
 
@@ -130,41 +132,44 @@ function failureRow(reason: UpdateError['reason']): PopupListRow {
   };
 }
 
-function nativeOverview(state: UpdateStatus): PopupContent {
-  const {
-    current,
-    selected,
-    managed,
-    mode,
-    checkedAt,
-    available,
-    stable,
-    line,
-    pending,
-    downloaded,
-    downloading,
-    failure,
-  } = state;
-  const rows: PopupListRow[] = [];
-  const lead = [
-    'Native · Running ' + current + ' · Selected ' + (selected ?? 'unknown'),
-    labels[mode],
-    checkedAt === undefined
-      ? 'Not checked yet'
-      : 'Last successful check ' + formatTimestamp(checkedAt),
-  ];
-  if (failure) {
-    lead.push('Last update attempt failed');
-    rows.push(failureRow(failure));
-  }
-  if (!managed) {
+function appendNativeOffers(state: UpdateStatus, lead: string[], rows: PopupListRow[]) {
+  const { current, available, stable, line, checkedAt, failure, downloaded } = state;
+  if (downloaded) lead.push(downloaded + ' downloaded');
+  const offers = [stable, line].filter(
+    (r): r is NativeSummary =>
+      r !== undefined && ['patch', 'new-line'].includes(compareReleases(r.version, current)),
+  );
+  if (checkedAt !== undefined && stable && !available && !failure)
+    lead.push('No newer version found');
+  for (const release of new Map(offers.map((r) => [r.version, r])).values()) {
+    const { version, compatibility } = release;
+    const label = compatibility === 'compatible' ? 'Review ' : 'Details ';
     rows.push({
-      id: 'external',
-      label: needsRestart(state) ? 'Restart Relavium' : 'Repair installation',
-      effect: needsRestart(state)
-        ? 'Close Relavium and start again to use the selected version.'
-        : 'Check the selected version and native launcher. Manual mode remains available.',
+      id: version === available ? 'install' : 'patch',
+      label: label + version + (updateService.isSkipped(state, version) ? ' · skipped' : ''),
+      detail: describeRelease(release),
+      effect: release.notes
+        ? 'Release notes · ' + Array.from(release.notes).slice(0, 80).join('')
+        : 'Review release details.',
     });
+  }
+}
+
+function nativeInstallationRow(state: UpdateStatus): PopupListRow {
+  const restart = needsRestart(state);
+  return {
+    id: 'external',
+    label: restart ? 'Restart Relavium' : 'Repair installation',
+    effect: restart
+      ? 'Close Relavium and start again to use the selected version.'
+      : 'Check the selected version and native launcher. Manual mode remains available.',
+  };
+}
+
+function appendNativeStatus(state: UpdateStatus, lead: string[], rows: PopupListRow[]) {
+  const { current, managed, pending, downloading } = state;
+  if (!managed) {
+    rows.push(nativeInstallationRow(state));
   } else if (pending) {
     const held = state.held;
     lead.push(pending + (held ? ' on hold' : ' ready for next start'));
@@ -196,26 +201,46 @@ function nativeOverview(state: UpdateStatus): PopupContent {
       effect: 'Stop this automatic update. You can still install the patch manually.',
     });
   } else {
-    if (downloaded) lead.push(downloaded + ' downloaded');
-    const offers = [stable, line].filter(
-      (r): r is NativeSummary =>
-        r !== undefined && ['patch', 'new-line'].includes(compareReleases(r.version, current)),
-    );
-    if (checkedAt !== undefined && stable && !available && !failure)
-      lead.push('No newer version found');
-    for (const release of new Map(offers.map((r) => [r.version, r])).values()) {
-      const { version, compatibility } = release;
-      const label = compatibility === 'compatible' ? 'Review ' : 'Details ';
-      rows.push({
-        id: version === available ? 'install' : 'patch',
-        label: label + version + (updateService.isSkipped(state, version) ? ' · skipped' : ''),
-        detail: describeRelease(release),
-        effect: release.notes
-          ? 'Release notes · ' + Array.from(release.notes).slice(0, 80).join('')
-          : 'Review release details.',
-      });
-    }
+    appendNativeOffers(state, lead, rows);
   }
+}
+
+function appendSkipActions(state: UpdateStatus, rows: PopupListRow[]) {
+  const { pending, available, current, line } = state;
+  if (pending && !state.pendingAutomatic) return;
+  const versions = pending ? [pending] : [available, line?.version];
+  for (const version of new Set(versions)) {
+    if (
+      version &&
+      !updateService.isSkipped(state, version) &&
+      ['patch', 'new-line'].includes(compareReleases(version, current))
+    )
+      rows.push({
+        id: version === available ? 'skip' : 'skip-patch',
+        label: 'Skip ' + version,
+        deliberateEnter: true,
+        enterVerb: 'skip',
+        effect:
+          'Stop reminders and automatic activation for this version. Manual checks still show it.',
+      });
+  }
+}
+
+function nativeOverview(state: UpdateStatus): PopupContent {
+  const { current, selected, managed, mode, checkedAt, downloading, failure } = state;
+  const rows: PopupListRow[] = [];
+  const lead = [
+    'Native · Running ' + current + ' · Selected ' + (selected ?? 'unknown'),
+    labels[mode],
+    checkedAt === undefined
+      ? 'Not checked yet'
+      : 'Last successful check ' + formatTimestamp(checkedAt),
+  ];
+  if (failure) {
+    lead.push('Last update attempt failed');
+    rows.push(failureRow(failure));
+  }
+  appendNativeStatus(state, lead, rows);
   if (managed && !downloading)
     rows.push({
       id: 'check',
@@ -228,28 +253,7 @@ function nativeOverview(state: UpdateStatus): PopupContent {
     { id: 'preferences', label: 'Update preferences', detail: labels[mode], effect: effects[mode] },
     { id: 'notes', label: 'Release notes', effect: 'Read cached notes. No browser opens.' },
   );
-  if (managed && !downloading && mode !== 'manual') {
-    const versions = pending
-      ? state.pendingAutomatic
-        ? [pending]
-        : []
-      : [available, line?.version];
-    for (const version of new Set(versions)) {
-      if (
-        version &&
-        !updateService.isSkipped(state, version) &&
-        ['patch', 'new-line'].includes(compareReleases(version, current))
-      )
-        rows.push({
-          id: version === available ? 'skip' : 'skip-patch',
-          label: 'Skip ' + version,
-          deliberateEnter: true,
-          enterVerb: 'skip',
-          effect:
-            'Stop reminders and automatic activation for this version. Manual checks still show it.',
-        });
-    }
-  }
+  if (managed && !downloading && mode !== 'manual') appendSkipActions(state, rows);
   return { kind: 'list', lead: lead.join(' · '), rows, focusRow: rows[0]?.id };
 }
 
@@ -358,6 +362,26 @@ function reviewPage(choice: Pending, state: UpdateStatus): PopupContent {
   );
 }
 
+function installationGuide(state: UpdateStatus) {
+  if (state.source !== 'native')
+    return page(
+      'This copy cannot replace the active launcher. Check the version in a new terminal first.',
+      'Update it with your original package manager or rebuild from source.',
+      'For the website installer, see https://relavium.ai.',
+    );
+  if (needsRestart(state))
+    return page(
+      'Close all sessions and restart Relavium to load ' + state.selected + '.',
+      'Check relavium --version in a new terminal.',
+    );
+  return page(
+    'Check relavium --version in a new terminal.',
+    'Use an independently verified helper outside the installation. Close all sessions before repair.',
+    'Run maintain verify, then maintain repair if needed.',
+    RELEASES,
+  );
+}
+
 function armReview(ctx: PopupContext, pending: Pending) {
   if (!ctx.reportRead()) {
     ctx.notify('Read the full update details before confirming.');
@@ -447,6 +471,17 @@ export function openUpdates(request: SettingsOpenRequest): PopupOpenResult {
       failure(ctx, error);
     }
   };
+  const performAction = (
+    signal: AbortSignal,
+    report: (percent: number) => void,
+    version?: string,
+    change?: (signal: AbortSignal) => UpdateStatus | Promise<UpdateStatus>,
+  ) => {
+    if (change) return change(signal);
+    if (!version) return service.checkForUpdate(signal);
+    if (status?.source === 'native') return service.installUpdate(version, signal, report);
+    return service.installUpdate(version, signal);
+  };
   const run = (
     ctx: PopupContext,
     version?: string,
@@ -461,23 +496,18 @@ export function openUpdates(request: SettingsOpenRequest): PopupOpenResult {
       ctx.signal,
       ...(owner?.signal ? [owner.signal] : []),
     ]);
-    show(ctx, RESULT, {
-      kind: 'loading',
-      what: change
-        ? 'Updating local settings'
-        : version
-          ? status?.source === 'native'
-            ? 'Downloading and verifying ' + version
-            : 'Installing ' + version
-          : 'Checking for updates',
-    });
+    let what = 'Checking for updates';
+    if (change) what = 'Updating local settings';
+    else if (version)
+      what = (status?.source === 'native' ? 'Downloading and verifying ' : 'Installing ') + version;
+    show(ctx, RESULT, { kind: 'loading', what });
     const report = (percent: number) => {
       if (active !== controller || signal.aborted) return;
-      const what =
+      const progress =
         percent === 100
           ? 'Downloaded 100% · Verifying'
           : 'Downloading ' + version + ' · ' + percent + '%';
-      ctx.setContent(RESULT, { kind: 'loading', what }, []);
+      ctx.setContent(RESULT, { kind: 'loading', what: progress }, []);
     };
     const failed = (error: unknown) => {
       if (active === controller) active = undefined;
@@ -500,13 +530,7 @@ export function openUpdates(request: SettingsOpenRequest): PopupOpenResult {
         await macrotask();
         if (signal.aborted) return;
         try {
-          const next = change
-            ? await change(signal)
-            : version
-              ? status?.source === 'native'
-                ? await service.installUpdate(version, signal, report)
-                : await service.installUpdate(version, signal)
-              : await service.checkForUpdate(signal);
+          const next = await performAction(signal, report, version, change);
           if (signal.aborted) return syncBackground(ctx);
           active = undefined;
           refresh(ctx, next);
@@ -530,80 +554,32 @@ export function openUpdates(request: SettingsOpenRequest): PopupOpenResult {
     pending = choice;
     show(ctx, choice.kind === 'install' ? INSTALL : CONSENT, reviewPage(choice, current), 'review');
   };
-  function enter(ctx: PopupContext, row: PopupListRow | undefined) {
-    if (!status) return;
-    if (pending) {
-      if (armReview(ctx, pending) === false) {
-        pending = undefined;
-        refresh(ctx, status);
-        ctx.notify('Nothing changed. Review again to confirm.');
-      }
-      return;
-    }
-    const id = row?.id;
-    const {
-      available,
-      mode,
-      managed,
-      line,
-      stable,
-      pending: queued,
-      pendingAutomatic,
-      failure: reason,
-    } = status;
-    if (ctx.stepIndex() === PREFERENCES) {
-      if (id === 'manual')
-        save(
-          ctx,
-          (signal) =>
-            signal ? service.setUpdateMode('manual', signal) : service.setUpdateMode('manual'),
-          'Background updates off.',
-        );
-      else if (id === mode) save(ctx, () => service.readUpdateStatus());
-      else if (id === 'notify' || (id === 'automatic' && managed))
-        choose(ctx, { kind: 'mode', mode: id }, status);
-      return;
-    }
-    if (ctx.stepIndex() !== MAIN) return;
+  function choosePreference(ctx: PopupContext, id: string, current: UpdateStatus) {
+    const { mode, managed } = current;
+    if (id === 'manual')
+      save(
+        ctx,
+        (signal) =>
+          signal ? service.setUpdateMode('manual', signal) : service.setUpdateMode('manual'),
+        'Background updates off.',
+      );
+    else if (id === mode) save(ctx, () => service.readUpdateStatus());
+    else if (id === 'notify' || (id === 'automatic' && managed))
+      choose(ctx, { kind: 'mode', mode: id }, current);
+  }
+  function showDetails(ctx: PopupContext, id: string, current: UpdateStatus) {
+    const { pending: queued, stable, line, failure: reason } = current;
     switch (id) {
-      case 'preferences':
-        show(ctx, PREFERENCES, preferences(status), 'review');
-        break;
-      case 'check':
-        run(ctx);
-        break;
-      case 'stop': {
-        const version = status.downloading;
-        if (version)
-          run(
-            ctx,
-            undefined,
-            (signal) => service.skipUpdate(version, signal),
-            'Skipped ' + version + '.',
-          );
-        break;
-      }
       case 'ready':
         show(
           ctx,
           DETAILS,
           page(
-            (status.held ? 'Activation on hold · ' : 'Pending activation · ') + queued,
-            status.held ? updateService.holdMessage(status.held) : NATIVE_RESTART,
+            (current.held ? 'Activation on hold · ' : 'Pending activation · ') + queued,
+            current.held ? updateService.holdMessage(current.held) : NATIVE_RESTART,
           ),
         );
         break;
-      case 'cancel': {
-        const reviewed = status;
-        if (queued && pendingAutomatic !== undefined)
-          run(
-            ctx,
-            undefined,
-            (signal) => service.cancelUpdate(reviewed, signal),
-            'Pending update cancelled.',
-          );
-        break;
-      }
       case 'failure':
         if (reason)
           show(
@@ -630,63 +606,80 @@ export function openUpdates(request: SettingsOpenRequest): PopupOpenResult {
         );
         break;
       case 'external':
-        if (status.source === 'native') {
-          show(
-            ctx,
-            DETAILS,
-            needsRestart(status)
-              ? page(
-                  'Close all sessions and restart Relavium to load ' + status.selected + '.',
-                  'Check relavium --version in a new terminal.',
-                )
-              : page(
-                  'Check relavium --version in a new terminal.',
-                  'Use an independently verified helper outside the installation. Close all sessions before repair.',
-                  'Run maintain verify, then maintain repair if needed.',
-                  'https://github.com/HodeTech/Relavium/releases',
-                ),
-          );
-          break;
-        }
-        show(
-          ctx,
-          DETAILS,
-          page(
-            'This copy cannot replace the active launcher. Check the version in a new terminal first.',
-            'Update it with your original package manager or rebuild from source.',
-            'For the website installer, see https://relavium.ai.',
-          ),
-        );
+        show(ctx, DETAILS, installationGuide(current));
         break;
+    }
+  }
+  function chooseRelease(ctx: PopupContext, id: string, current: UpdateStatus) {
+    const { available, line, stable, managed, pending: queued } = current;
+    const version = id === 'patch' ? line?.version : available;
+    const release = version === stable?.version ? stable : line;
+    if (release && release.compatibility !== 'compatible')
+      show(
+        ctx,
+        DETAILS,
+        page(
+          release.version + ' · ' + describeRelease(release),
+          release.notes,
+          service.updateErrorMessage(new UpdateError(release.compatibility)),
+        ),
+      );
+    else if (version && managed && !queued) choose(ctx, { kind: 'install', version }, current);
+  }
+  function skipVersion(ctx: PopupContext, version: string | undefined) {
+    if (version)
+      save(
+        ctx,
+        (signal) => (signal ? service.skipUpdate(version, signal) : service.skipUpdate(version)),
+        'Skipped ' + version + '.',
+      );
+  }
+  function enter(ctx: PopupContext, row: PopupListRow | undefined) {
+    if (!status) return;
+    if (pending) {
+      if (armReview(ctx, pending) === false) {
+        pending = undefined;
+        refresh(ctx, status);
+        ctx.notify('Nothing changed. Review again to confirm.');
+      }
+      return;
+    }
+    const id = row?.id;
+    if (!id) return;
+    if (ctx.stepIndex() === PREFERENCES) return choosePreference(ctx, id, status);
+    if (ctx.stepIndex() !== MAIN) return;
+    const { pending: queued, pendingAutomatic, available, line } = status;
+    switch (id) {
+      case 'preferences':
+        show(ctx, PREFERENCES, preferences(status), 'review');
+        break;
+      case 'check':
+        run(ctx);
+        break;
+      case 'stop':
+        skipVersion(ctx, status.downloading);
+        break;
+      case 'cancel': {
+        const reviewed = status;
+        if (queued && pendingAutomatic !== undefined)
+          run(
+            ctx,
+            undefined,
+            (signal) => service.cancelUpdate(reviewed, signal),
+            'Pending update cancelled.',
+          );
+        break;
+      }
       case 'patch':
-      case 'install': {
-        const version = id === 'patch' ? line?.version : available;
-        const release = version === stable?.version ? stable : line;
-        if (release && release.compatibility !== 'compatible')
-          show(
-            ctx,
-            DETAILS,
-            page(
-              release.version + ' · ' + describeRelease(release),
-              release.notes,
-              service.updateErrorMessage(new UpdateError(release.compatibility)),
-            ),
-          );
-        else if (version && managed && !queued) choose(ctx, { kind: 'install', version }, status);
+      case 'install':
+        chooseRelease(ctx, id, status);
         break;
-      }
       case 'skip-patch':
-      case 'skip': {
-        const version = queued ?? (id === 'skip' ? available : line?.version);
-        if (version)
-          save(
-            ctx,
-            (signal) =>
-              signal ? service.skipUpdate(version, signal) : service.skipUpdate(version),
-            'Skipped ' + version + '.',
-          );
+      case 'skip':
+        skipVersion(ctx, queued ?? (id === 'skip' ? available : line?.version));
         break;
-      }
+      default:
+        showDetails(ctx, id, status);
     }
   }
   const opened = request.host.openForUser(

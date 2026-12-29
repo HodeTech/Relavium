@@ -296,9 +296,14 @@ export function openOperatorSettings(
   port: OperatorSettingsPort,
   anchor?: SettingsAnchor,
 ): PopupOpenResult {
-  if (request.section === 'diagnostics') return openDiagnostics(request, port);
-  if (request.section === 'updates') return openUpdates(request);
-  if (request.section === 'web') return openAccess(request);
+  switch (request.section) {
+    case 'diagnostics':
+      return openDiagnostics(request, port);
+    case 'updates':
+      return openUpdates(request);
+    case 'web':
+      return openAccess(request);
+  }
   const { host, origin } = request;
   const confinement = request.port.permissions?.confinement;
   const projectConfinement = confinement?.currentProject;

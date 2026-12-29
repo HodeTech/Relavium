@@ -16,7 +16,7 @@ function writerStdio(uid: number): NonNullable<ForkOptions['stdio']> {
   if (!folder && hint === undefined) return ['ignore', 'ignore', 'ignore', 'ipc'];
   if (!folder || !hint || !/^[1-9]\d{0,9}$/u.test(hint)) throw unavailable();
   const fd = Number(hint);
-  if (fd < 3 || fd > 0x7fff_ffff) throw unavailable();
+  if (fd < 3 || fd > 2_147_483_647) throw unavailable();
   try {
     const path = lstatSync(join(folder, '../..', 'sessions'), { bigint: true });
     const file = fstatSync(fd, { bigint: true });

@@ -14,7 +14,7 @@ import {
   updateErrorMessage,
   type UpdateStatus,
 } from '../updates/service.js';
-import type { CommandExecutor } from './input.js';
+import type { CommandExecutor, DispatchContext } from './input.js';
 
 function resultText(status: UpdateStatus, requested: unknown) {
   if (status.pending && status.held)
@@ -42,55 +42,95 @@ function resultText(status: UpdateStatus, requested: unknown) {
       status.installed +
       ' installed. Restart when ready. Existing sessions keep their current version.'
     );
-  if (status.source === 'native' && status.available) {
-    const latest = status.stable?.version === status.available ? status.stable : status.line;
-    const patch =
-      status.line?.compatibility === 'compatible' &&
-      compareReleases(status.line.version, status.current) === 'patch'
-        ? status.line
-        : undefined;
-    const candidate = patch ?? latest;
-    const note = candidate ? ' (' + describeRelease(candidate) + '). ' + candidate.notes : '';
-    const action = patch
-      ? 'Run relavium update for ' + patch.version + '.'
-      : candidate && candidate.compatibility !== 'compatible'
-        ? updateErrorMessage(new UpdateError(candidate.compatibility))
-        : 'Back up your history before running relavium update --version ' + status.available + '.';
-    const nextLine =
-      patch && latest && compareReleases(latest.version, status.current) === 'new-line'
-        ? '\nNew release line ' +
-          latest.version +
-          ' (' +
-          describeRelease(latest) +
-          '). ' +
-          latest.notes
-        : '';
-    return (
-      'Native Relavium ' +
-      (candidate?.version ?? status.available) +
-      ' available' +
-      note +
-      ' Running ' +
-      status.current +
-      '. ' +
-      action +
-      nextLine
-    );
-  }
   if (!status.available) return 'Relavium ' + status.current + ' is up to date.';
-  const action = !status.managed
-    ? 'Use your original installation method to update.'
-    : compareReleases(status.available, status.current) === 'new-line'
-      ? 'Back up your history and review /update or run relavium update --version ' +
-        status.available +
-        '.'
-      : 'Run relavium update to install it.';
+  if (status.source === 'native') return nativeOffer(status, status.available);
+  let action: string;
+  if (!status.managed) action = 'Use your original installation method to update.';
+  else if (compareReleases(status.available, status.current) === 'new-line')
+    action =
+      'Back up your history and review /update or run relavium update --version ' +
+      status.available +
+      '.';
+  else action = 'Run relavium update to install it.';
   return 'Relavium ' + status.available + ' available (running ' + status.current + '). ' + action;
+}
+
+function nativeOffer(status: UpdateStatus, available: string) {
+  const latest = status.stable?.version === available ? status.stable : status.line;
+  const patch =
+    status.line?.compatibility === 'compatible' &&
+    compareReleases(status.line.version, status.current) === 'patch'
+      ? status.line
+      : undefined;
+  const candidate = patch ?? latest;
+  const note = candidate ? ' (' + describeRelease(candidate) + '). ' + candidate.notes : '';
+  let action: string;
+  if (patch) action = 'Run relavium update for ' + patch.version + '.';
+  else if (candidate && candidate.compatibility !== 'compatible')
+    action = updateErrorMessage(new UpdateError(candidate.compatibility));
+  else action = 'Back up your history before running relavium update --version ' + available + '.';
+  const nextLine =
+    patch && latest && compareReleases(latest.version, status.current) === 'new-line'
+      ? '\nNew release line ' +
+        latest.version +
+        ' (' +
+        describeRelease(latest) +
+        '). ' +
+        latest.notes
+      : '';
+  return (
+    'Native Relavium ' +
+    (candidate?.version ?? available) +
+    ' available' +
+    note +
+    ' Running ' +
+    status.current +
+    '. ' +
+    action +
+    nextLine
+  );
+}
+
+function checkingMessage(check: boolean) {
+  if (!check) return 'Checking the current installation…\n';
+  return nativeInstallation
+    ? 'Checking signed Relavium releases…\n'
+    : 'Checking the npm registry…\n';
+}
+
+function performUpdate(
+  owned: DispatchContext,
+  check: boolean,
+  target: string,
+  interactive: boolean,
+) {
+  const { io, commandLifetime } = owned;
+  const signal = commandLifetime?.work.signal;
+  if (check) return checkForUpdate(signal);
+  if (!interactive || !nativeInstallation) return installUpdate(target, signal);
+  return installUpdate(target, signal, (percent) =>
+    io.writeErr(
+      percent === 100
+        ? 'Downloaded 100%. Verifying package…\n'
+        : 'Downloading · ' + percent + '%\n',
+    ),
+  );
+}
+
+function commandError(error: unknown) {
+  const invalid =
+    error instanceof UpdateError &&
+    ['review', 'version', 'older', 'changed'].includes(error.reason);
+  const message =
+    nativeInstallation && (!(error instanceof UpdateError) || error.reason === 'ownership')
+      ? 'Check relavium --version in a new terminal. Run maintain verify with an independently verified native helper before repair.'
+      : updateErrorMessage(error);
+  return new CliError(invalid ? 'invalid_invocation' : 'internal', message, { cause: error });
 }
 
 export const updateCommand: CommandExecutor = (input, ctx) =>
   withCommandLifetime(ctx, async (owned) => {
-    const { io, global, commandLifetime } = owned;
+    const { io, global } = owned;
     const version = input.options['version'];
     const check = input.options['check'] === true;
     if (version !== undefined && (check || !releaseVersion.safeParse(version).success))
@@ -108,39 +148,14 @@ export const updateCommand: CommandExecutor = (input, ctx) =>
     const interactive =
       shouldEmitCategory(global, 'decoration') &&
       isInteractiveTerminal({ ...io, json: global.json }) &&
-      io.nativeStderr?.isTTY;
-    if (interactive)
-      io.writeErr(
-        check
-          ? nativeInstallation
-            ? 'Checking signed Relavium releases…\n'
-            : 'Checking the npm registry…\n'
-          : 'Checking the current installation…\n',
-      );
+      io.nativeStderr?.isTTY === true;
+    if (interactive) io.writeErr(checkingMessage(check));
     let status: UpdateStatus;
     try {
-      const signal = commandLifetime?.work.signal;
       const target = typeof version === 'string' ? version : 'latest';
-      status = check
-        ? await checkForUpdate(signal)
-        : interactive && nativeInstallation
-          ? await installUpdate(target, signal, (percent) =>
-              io.writeErr(
-                percent === 100
-                  ? 'Downloaded 100%. Verifying package…\n'
-                  : 'Downloading · ' + percent + '%\n',
-              ),
-            )
-          : await installUpdate(target, signal);
+      status = await performUpdate(owned, check, target, interactive);
     } catch (error) {
-      const invalid =
-        error instanceof UpdateError &&
-        ['review', 'version', 'older', 'changed'].includes(error.reason);
-      const message =
-        nativeInstallation && (!(error instanceof UpdateError) || error.reason === 'ownership')
-          ? 'Check relavium --version in a new terminal. Run maintain verify with an independently verified native helper before repair.'
-          : updateErrorMessage(error);
-      throw new CliError(invalid ? 'invalid_invocation' : 'internal', message, { cause: error });
+      throw commandError(error);
     }
     await io.writeOutAcknowledged(
       (global.json ? stringifyJsonLine(status) : resultText(status, version)) + '\n',

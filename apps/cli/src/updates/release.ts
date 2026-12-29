@@ -106,6 +106,32 @@ export function verifiedRelease(value: unknown, target: string): Release {
   return { version, integrity: dist.integrity };
 }
 
+async function registryManifest(response: Response, deadline: AbortSignal): Promise<unknown> {
+  if (
+    !response.ok ||
+    !response.body ||
+    Number(response.headers.get('content-length')) > MAX_BYTES
+  ) {
+    await response.body?.cancel();
+    throw new UpdateError(response.status === 404 ? 'not-found' : 'network');
+  }
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  const reader: ReadableStreamDefaultReader<Uint8Array> = response.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > MAX_BYTES) {
+      await reader.cancel();
+      throw new UpdateError('signature');
+    }
+    chunks.push(value);
+  }
+  deadline.throwIfAborted();
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
 export async function checkRelease(
   target = 'latest',
   signal?: AbortSignal,
@@ -124,29 +150,7 @@ export async function checkRelease(
       credentials: 'omit',
       headers: { accept: 'application/json' },
     });
-    if (
-      !response.ok ||
-      !response.body ||
-      Number(response.headers.get('content-length')) > MAX_BYTES
-    ) {
-      await response.body?.cancel();
-      throw new UpdateError(response.status === 404 ? 'not-found' : 'network');
-    }
-    const chunks: Uint8Array[] = [];
-    let bytes = 0;
-    const reader: ReadableStreamDefaultReader<Uint8Array> = response.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > MAX_BYTES) {
-        await reader.cancel();
-        throw new UpdateError('signature');
-      }
-      chunks.push(value);
-    }
-    deadline.throwIfAborted();
-    return verifiedRelease(JSON.parse(Buffer.concat(chunks).toString('utf8')), target);
+    return verifiedRelease(await registryManifest(response, deadline), target);
   } catch (error) {
     if (signal?.aborted) throw new UpdateError('cancelled');
     if (error instanceof UpdateError) throw error;

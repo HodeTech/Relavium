@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { UpdateError, type Release } from './release.js';
 
 declare const __RELAVIUM_INSTALL_UNIX__: string;
@@ -34,7 +34,7 @@ export function managedStage(
       if (!appData || !isAbsolute(appData)) return undefined;
       const bin = join(realpathSync(appData), 'npm');
       return dirname(stage) === join(bin, 'relavium-cli') &&
-        marker.includes('relavium-cli\\' + basename(stage) + '\\relavium.mjs') &&
+        marker.includes(win32.join('relavium-cli', basename(stage), 'relavium.mjs')) &&
         marker === smallFile(join(bin, 'relavium.cmd'))
         ? stage
         : undefined;
@@ -156,8 +156,10 @@ export async function stageRelease(
   child.stdin?.on('error', cancel);
   child.stdin?.end(program);
   try {
-    if (!(await result))
-      throw new UpdateError(signal?.aborted ? 'cancelled' : changed ? 'changed' : 'installer');
+    if (!(await result)) {
+      if (signal?.aborted) throw new UpdateError('cancelled');
+      throw new UpdateError(changed ? 'changed' : 'installer');
+    }
   } finally {
     signal?.removeEventListener('abort', cancel);
     clearTimeout(deadline);

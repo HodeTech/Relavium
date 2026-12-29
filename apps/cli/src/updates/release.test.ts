@@ -46,6 +46,13 @@ it.each([
 ])('rejects invalid, unsigned or deprecated releases %#', (value) => {
   expect(() => verifiedRelease({ ...published, ...value }, 'latest')).toThrow('signature');
 });
+it('cancels a response that advertises an oversized registry manifest', async () => {
+  const response = Response.json(published, { headers: { 'content-length': '262145' } });
+  await expect(checkRelease('latest', undefined, () => Promise.resolve(response))).rejects.toThrow(
+    'network',
+  );
+  expect(response.bodyUsed).toBe(true);
+});
 it('bounds reads and preserves cancellation without exposing registry messages', async () => {
   const request = vi.fn(() => Promise.resolve(new Response('x'.repeat(262145))));
   await expect(checkRelease('beta', undefined, request)).rejects.toThrow('version');

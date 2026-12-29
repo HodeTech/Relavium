@@ -110,6 +110,20 @@ function progressReader(report?: TransferProgress) {
   };
 }
 
+function onlineEnvironment(source: NodeJS.ProcessEnv) {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (/^(?:https?|all|no)_proxy$/iu.test(key)) env[key] = value;
+  }
+  // Only account-controlled absolute paths. Never resolve a trust anchor
+  // relative to the project in which the operator opened Home.
+  for (const key of ['SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_DIR']) {
+    const value = source[key];
+    if (value?.split(delimiter).every(isAbsolute)) env[key] = value;
+  }
+  return env;
+}
+
 export function helperEnvironment(
   home: string,
   online: boolean,
@@ -117,17 +131,7 @@ export function helperEnvironment(
   win = windows,
 ) {
   const env: NodeJS.ProcessEnv = { HOME: home };
-  if (online) {
-    for (const [key, value] of Object.entries(source)) {
-      if (/^(?:https?|all|no)_proxy$/iu.test(key)) env[key] = value;
-    }
-    // Only account-controlled absolute paths. Never resolve a trust anchor
-    // relative to the project in which the operator opened Home.
-    for (const key of ['SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_DIR']) {
-      const value = source[key];
-      if (value && value.split(delimiter).every(isAbsolute)) env[key] = value;
-    }
-  }
+  if (online) Object.assign(env, onlineEnvironment(source));
   if (!win && source['TMPDIR'] && isAbsolute(source['TMPDIR'])) env['TMPDIR'] = source['TMPDIR'];
   if (win) {
     env['USERPROFILE'] = home;
@@ -150,6 +154,10 @@ function execute(
   const cooperative = staging || (args[0] === 'check' && args[2] === 'background');
   const env = helperEnvironment(home, args[0] === 'check' || staging);
   return new Promise<unknown>((resolve, reject) => {
+    const fail = (reason: UpdateError['reason']) => {
+      const error: Error = new UpdateError(reason);
+      reject(error);
+    };
     const child = spawn(file, args, {
       env,
       cwd: dirname(file),
@@ -195,7 +203,7 @@ function execute(
       clearTimeout(force);
       signal?.removeEventListener('abort', cancel);
       stopReason = 'ownership';
-      reject(new UpdateError(stopReason));
+      fail(stopReason);
     });
     child.stdout.on('error', () => stop('trust'));
     child.stderr.on('error', () => stop('trust'));
@@ -204,15 +212,15 @@ function execute(
       clearTimeout(deadline);
       clearTimeout(force);
       signal?.removeEventListener('abort', cancel);
-      if (stopReason) return reject(new UpdateError(stopReason));
+      if (stopReason) return fail(stopReason);
       try {
         const data: unknown = JSON.parse(Buffer.concat(output).toString('utf8'));
         if (code === 0) return resolve(data);
         const parsed = failure.safeParse(data);
         const reason = parsed.success ? parsed.data.reason : 'trust';
-        reject(new UpdateError(reason === 'changed' ? 'ownership' : reason));
+        fail(reason === 'changed' ? 'ownership' : reason);
       } catch {
-        reject(new UpdateError('trust'));
+        fail('trust');
       }
     });
     if (!cooperative) child.stdin.end();
