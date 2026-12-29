@@ -50,10 +50,22 @@ Mevcut projelerin dışında yeni bir klasör kullanın. 0.2.0 sürümü etkile�
 
 ## Güncelleyin veya kaldırın
 
+Yayımlanmış 0.2.0 sürümünü elle güncellemeniz gerekir. `/update` komutunu destekleyen sürümlerde, çalışan sürümü görmek için Home ekranında bu komutu açın. npm kurulumlarında **Check now** seçeneği npm’e bağlanır. Kurulum yapmadan kontrol etmek için terminalde `relavium update --check` komutunu kullanabilirsiniz.
+
+Varsayılan olarak sürüm kontrolü yalnızca siz istediğinizde yapılır. `/settings updates` içinde **Notify me** seçeneği Home açıldığında günde bir kez kontrol eder. Web sitesinden kurduysanız **Automatic patches** aynı sürüm serisindeki yamaları otomatik kurabilir. Daha büyük güncellemeleri kendiniz inceleyip onaylayın. Yeni sürüme geçmek için uygulamayı yeniden başlatın.
+
 Güncellemeden önce çalışan iş akışlarını bitirin, CLI’ı kapatın ve `~/.relavium` klasörünü yalnızca sizin erişebildiğiniz bir yere yedekleyin. En güncel sürüm için terminalinize uygun kurulum komutunu tekrarlayın. `relavium --version` ile sürümü kontrol edin. Geçmiş erişimini sınamak için [kaydedilmiş bir örneği çalıştırın](first-run.md).
+
+**Özel önizlemeyi kullanıyorsanız** önce aşağıdaki adımlarla önizlemeyi kaldırın. Eski kurulum etkin görünmese bile özgün npm paketini, kurulum klasörünü ve komutun yedeğini koruyun.
 
 - Genel npm kurulumunu `npm uninstall -g relavium` ile kaldırın.
 - Bash ile kurduysanız önce açık oturumları kapatın. `readlink "$HOME/.local/bin/relavium"` ile etkin kurulumun yolunu kontrol edin. Betik, açık oturumlar için eski kurulumları saklar. `~/.local/share/relavium-cli` altında etkin olmayan ve `.relavium-install` işareti taşıyan `install-*` klasörlerini silebilirsiniz. Tamamen kaldırmak için betiğin oluşturduğu bağlantıyı ve kalan işaretli kurulumları silin.
 - Windows betiğiyle kurduysanız oturumları kapatın. `%APPDATA%\npm\relavium.cmd` dosyasının `%APPDATA%\npm\relavium-cli` altındaki bir kurulumu başlattığını doğrulayın. Kaldırmak için yalnızca bu başlatıcıyı ve bu dizindeki `.relavium-install` işaretli `install-*` klasörlerini silin.
+
+**Bağımsız kurucu (özel önizleme)**
+
+Yukarıdaki herkese açık komutlar npm kullanır. Önizlemeyi denemeden önce tüm Relavium oturumlarını kapatın ve geçmişinizi yedekleyin. Doğrulanmış kurucu yeni sürümü test ettikten sonra hesabınızdaki tanıdığı Relavium komutunu devralabilir. npm paketini ve eski komutun yedeğini korur. Bir çakışma varsa devam etmeden önce komutun konumunu kontrol edin. Kurucuyu yönetici olarak çalıştırmayın.
+
+Yeni bir terminalde `relavium --version` ile sürümü kontrol edin ve `relavium` yazarak Home ekranını açın. İmzalı sürümleri kontrol etmek için `/update` komutunu kullanın. Önizleme ayrı ayarlarla **Manual** modunda başlar. İndirilen güncelleme oturumlarınızın kapanmasını bekler. Bekleyen geçişi `/update` ekranından iptal edebilirsiniz. Önizlemeyi kaldırmak için tüm oturumları kapatıp ayrıca doğruladığınız kurucuyu `remove --confirm` ile çalıştırın. Kurucu eski komutu geri getirir. Paket veya yedek eksikse ya da değişmişse kaldırma işlemi durur. Tekrar denemeden önce özgün dosyaları yedeğinizden geri yükleyin.
 
 [Anahtarlarınızı, proje dosyalarınızı ve geçmişinizi](../reference/privacy.md) ayrı yönetin.

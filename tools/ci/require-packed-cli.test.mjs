@@ -277,7 +277,7 @@ function checkMapControls(workflow) {
   assert.equal(job.defaults, undefined);
   assert.equal(workflow.jobs.ci.defaults, undefined);
   assert.deepEqual(job.env, { TURBO_TOKEN: '', TURBO_TEAM: '' });
-  assert.equal(job.needs, 'native-fs-assets');
+  assert.deepEqual(job.needs, ['native-fs-hosts', 'native-fs-assets']);
   assert.equal(job.strategy, undefined);
   assert.equal(job['runs-on'], 'ubuntu-latest');
   // The sole download is the source-bound native input; maps, caches and uploads remain absent.
@@ -521,11 +521,7 @@ test('release keeps main ancestry, version, real-push publication and npm proven
   );
   assert.equal(version.if, "startsWith(github.ref, 'refs/tags/v')");
   assert.match(version.run, /test "\$TAG" = "\$PKG"/);
-  assert.deepEqual(jobs.publish.needs, ['native-admission', 'packed-cli']);
-  assert.equal(
-    jobs.publish.if,
-    "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}",
-  );
+  checkNativeDelivery(jobs);
   assert.deepEqual(jobs.publish.permissions, {
     contents: 'read',
     actions: 'read',
@@ -540,6 +536,246 @@ test('release keeps main ancestry, version, real-push publication and npm proven
     jobs.publish.steps.filter((step) => step.run).map((step) => step.run),
     ['node tools/cli-package/release-guard.mjs ./artifact', publicationCommand],
   );
+});
+
+const tagPush = "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')";
+const nativeInputs = {
+  INVENTORY_SHA256: '${{ needs.native-signing.outputs.inventory }}',
+  APPROVAL_SHA256: '${{ needs.native-signing.outputs.approval }}',
+};
+const nativeSetup = [
+  {
+    uses: actions.checkout,
+    with: { 'persist-credentials': false, 'sparse-checkout': 'tools/native-cli' },
+  },
+  {
+    uses: 'actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065',
+    with: { 'python-version': '3.13' },
+  },
+];
+const rootVerifier = {
+  name: 'Prepare the root verifier for a configured repository',
+  shell: 'bash',
+  run: `set -euo pipefail
+if [[ -d tools/native-cli/host/production ]]; then
+  python -m pip install --require-hashes --only-binary=:all: -r tools/native-cli/requirements.txt
+fi
+`,
+};
+const nativePlan = { id: 'plan', run: 'python -B tools/native-cli/delivery.py plan' };
+const nativeGate = `set -euo pipefail
+reject() {
+  echo "::error::$1"
+  exit 1
+}
+[[ "$PLAN_RESULT" == success ]] || reject "Check tag protection and the native delivery plan."
+case "$ENABLED" in
+  false)
+    [[ "$SIGNING_RESULT" == skipped && "$STAGE_RESULT" == skipped ]] || reject "Unexpected native jobs for this npm-only release."
+    [[ -z "$INVENTORY_SHA256" && -z "$APPROVAL_SHA256" ]] || reject "Unexpected signing outputs for this npm-only release."
+    ;;
+  true)
+    [[ "$SIGNING_RESULT" == success && "$STAGE_RESULT" == success ]] || reject "Native signing and staging must both succeed before npm publication."
+    [[ "$INVENTORY_SHA256" =~ ^[0-9a-f]{64}$ && "$APPROVAL_SHA256" =~ ^[0-9a-f]{64}$ ]] || reject "Missing or invalid inventory or approval digest."
+    ;;
+  *) reject "Missing or invalid native delivery decision." ;;
+esac
+`;
+
+function checkNativeDelivery(jobs) {
+  const checks = ['native-admission', 'packed-cli', 'native-cli'];
+  assert.deepEqual(jobs['native-plan'], {
+    needs: checks,
+    if:
+      '${{ ' +
+      tagPush +
+      ' && github.ref_protected && github.event.created && !github.event.deleted && !github.event.forced }}',
+    'runs-on': 'ubuntu-24.04',
+    'timeout-minutes': 5,
+    permissions: { contents: 'read' },
+    outputs: { enabled: '${{ steps.plan.outputs.enabled }}' },
+    steps: [
+      ...nativeSetup,
+      rootVerifier,
+      { ...nativePlan, env: { NPM_SHA256: '${{ needs.packed-cli.outputs.digest }}' } },
+    ],
+  });
+  for (const [id, phase, needs] of [
+    ['native-signing', 'sign', ['packed-cli', 'native-plan']],
+    ['native-stage', 'stage', ['packed-cli', 'native-plan', 'native-signing']],
+    [
+      'native-finalize',
+      'finalize',
+      ['packed-cli', 'native-plan', 'native-signing', 'native-stage', 'publish'],
+    ],
+  ]) {
+    const signing = phase === 'sign';
+    const conditions = [
+      tagPush,
+      "needs.native-plan.outputs.enabled == 'true'",
+      "needs.packed-cli.outputs.digest != ''",
+    ];
+    if (!signing) {
+      conditions.push(
+        "needs.native-signing.outputs.inventory != ''",
+        "needs.native-signing.outputs.approval != ''",
+      );
+    }
+    if (phase === 'finalize')
+      conditions.push(
+        "needs.native-stage.result == 'success'",
+        "needs.native-stage.outputs.attempt == format('{0}', github.run_attempt)",
+        "needs.publish.result == 'success'",
+      );
+    assert.deepEqual(jobs[id], {
+      needs,
+      if: '${{ ' + conditions.join(' && ') + ' }}',
+      'runs-on': 'ubuntu-24.04',
+      'timeout-minutes': 35,
+      environment: signing ? 'native-signing' : 'native-publish',
+      permissions: { contents: 'read', 'id-token': 'write' },
+      ...(phase === 'stage' ? { outputs: { attempt: '${{ steps.stage.outputs.attempt }}' } } : {}),
+      ...(signing
+        ? {
+            outputs: {
+              inventory: '${{ steps.sign.outputs.inventory }}',
+              approval: '${{ steps.sign.outputs.approval }}',
+            },
+          }
+        : {}),
+      steps: [
+        ...nativeSetup,
+        {
+          id: phase,
+          env: {
+            NPM_SHA256: '${{ needs.packed-cli.outputs.digest }}',
+            ...(signing ? {} : nativeInputs),
+            ...(phase === 'finalize'
+              ? { NATIVE_STAGE_ATTEMPT: '${{ needs.native-stage.outputs.attempt }}' }
+              : {}),
+          },
+          run: `python -B tools/native-cli/delivery.py ${phase}`,
+        },
+      ],
+    });
+  }
+  assert.deepEqual(jobs['native-ready'], {
+    outputs: {
+      enabled: '${{ needs.native-plan.outputs.enabled }}',
+      attempt: '${{ needs.native-stage.outputs.attempt }}',
+    },
+    needs: ['native-plan', 'native-signing', 'native-stage'],
+    if: '${{ !cancelled() && ' + tagPush + ' }}',
+    'runs-on': 'ubuntu-24.04',
+    'timeout-minutes': 5,
+    permissions: {},
+    steps: [
+      {
+        name: 'Require a complete native decision',
+        shell: 'bash',
+        env: {
+          PLAN_RESULT: '${{ needs.native-plan.result }}',
+          ENABLED: '${{ needs.native-plan.outputs.enabled }}',
+          SIGNING_RESULT: '${{ needs.native-signing.result }}',
+          STAGE_RESULT: '${{ needs.native-stage.result }}',
+          ...nativeInputs,
+        },
+        run: nativeGate,
+      },
+    ],
+  });
+  assert.deepEqual(jobs.publish.needs, [...checks, 'native-ready']);
+  assert.equal(
+    jobs.publish.if,
+    '${{ ' +
+      tagPush +
+      ' && !cancelled() && ' +
+      "needs.native-admission.result == 'success' && needs.packed-cli.result == 'success' && " +
+      "needs.native-cli.result == 'success' && needs.native-ready.result == 'success' }}",
+  );
+}
+
+test(
+  'npm accepts only a disabled native plan with skips or complete native staging',
+  {
+    skip: process.platform === 'win32',
+  },
+  () => {
+    const script = readWorkflow('release').jobs['native-ready'].steps[0].run;
+    const disabled = {
+      PLAN_RESULT: 'success',
+      ENABLED: 'false',
+      SIGNING_RESULT: 'skipped',
+      STAGE_RESULT: 'skipped',
+      INVENTORY_SHA256: '',
+      APPROVAL_SHA256: '',
+    };
+    const staged = {
+      PLAN_RESULT: 'success',
+      ENABLED: 'true',
+      SIGNING_RESULT: 'success',
+      STAGE_RESULT: 'success',
+      INVENTORY_SHA256: 'a'.repeat(64),
+      APPROVAL_SHA256: 'b'.repeat(64),
+    };
+    const accepts = (env) => {
+      const result = spawnSync('bash', ['-c', script], { env });
+      assert.ifError(result.error);
+      return result.status === 0;
+    };
+    for (const state of [disabled, staged]) {
+      assert.equal(accepts(state), true);
+      for (const key of ['PLAN_RESULT', 'SIGNING_RESULT', 'STAGE_RESULT']) {
+        for (const result of ['failure', 'cancelled', 'skipped', 'success', '']) {
+          if (result !== state[key]) assert.equal(accepts({ ...state, [key]: result }), false);
+        }
+      }
+      for (const enabled of ['false', 'true', '', 'TRUE', 'unknown']) {
+        if (enabled !== state.ENABLED) assert.equal(accepts({ ...state, ENABLED: enabled }), false);
+      }
+    }
+    for (const key of Object.keys(nativeInputs)) {
+      assert.equal(accepts({ ...disabled, [key]: staged[key] }), false);
+      for (const digest of ['', 'a'.repeat(63), 'g'.repeat(64)]) {
+        assert.equal(accepts({ ...staged, [key]: digest }), false);
+      }
+    }
+  },
+);
+
+test('native trust watches reviewed metadata hourly with read-only, hash-locked tooling', () => {
+  const workflow = readWorkflow('native-trust');
+  assert.deepEqual(workflow, {
+    name: 'Native CLI trust and expiry',
+    on: { schedule: [{ cron: '17 * * * *' }], workflow_dispatch: null },
+    permissions: { contents: 'read' },
+    concurrency: { group: 'native-trust-${{ github.ref }}', 'cancel-in-progress': false },
+    jobs: {
+      watch: {
+        if: "${{ github.repository == 'HodeTech/Relavium' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.actor == 'cemililik' && github.triggering_actor == 'cemililik')) }}",
+        'runs-on': 'ubuntu-24.04',
+        'timeout-minutes': 10,
+        steps: [
+          ...nativeSetup,
+          rootVerifier,
+          nativePlan,
+          {
+            name: 'Check live trust and renewal deadlines',
+            shell: 'bash',
+            env: { ENABLED: '${{ steps.plan.outputs.enabled }}' },
+            run: `set -euo pipefail
+if [[ "$ENABLED" == false ]]; then
+  echo "Native delivery is not configured. No metadata was checked."
+  exit 0
+fi
+[[ "$ENABLED" == true ]] || exit 1
+python -B tools/native-cli/trust_status.py watch
+`,
+          },
+        ],
+      },
+    },
+  });
 });
 
 function checkPublication(workflow) {
@@ -561,7 +797,7 @@ function checkPublication(workflow) {
   assert.deepEqual(Object.keys(workflow).sort(), ['concurrency', 'jobs', 'name', 'on']);
   assert.equal(workflow.name, 'Release CLI');
   assert.deepEqual(workflow.concurrency, {
-    group: 'release-${{ github.event_name }}-${{ github.ref }}',
+    group: "release-${{ github.event_name == 'push' && 'publication' || github.ref }}",
     'cancel-in-progress': false,
   });
   assert.equal(job.environment, 'release');
@@ -602,6 +838,8 @@ function checkPublication(workflow) {
       env: {
         GITHUB_TOKEN: '${{ github.token }}',
         ADMITTED_SOURCE: '${{ needs.native-admission.outputs.source }}',
+        NATIVE_ENABLED: '${{ needs.native-ready.outputs.enabled }}',
+        NATIVE_STAGE_ATTEMPT: '${{ needs.native-ready.outputs.attempt }}',
         RELEASE_ARTIFACT: '${{ needs.packed-cli.outputs.artifact-name }}',
         RELEASE_DIGEST: '${{ needs.packed-cli.outputs.digest }}',
         RELEASE_CREATED: '${{ github.event.created }}',
@@ -620,9 +858,14 @@ function checkPublication(workflow) {
       run: publicationCommand,
     },
   ]);
-  for (const [id, other] of Object.entries(workflow.jobs)) {
-    if (id !== 'publish') assert.equal(other.permissions?.['id-token'], undefined);
-  }
+  checkNativeDelivery(workflow.jobs);
+  assert.deepEqual(
+    Object.entries(workflow.jobs)
+      .filter(([, other]) => other.permissions?.['id-token'] !== undefined)
+      .map(([id]) => id)
+      .sort(),
+    ['native-finalize', 'native-signing', 'native-stage', 'publish'],
+  );
   assert.doesNotMatch(JSON.stringify(workflow), /NODE_AUTH_TOKEN|NPM_TOKEN|NPM_ID_TOKEN/);
   return paths;
 }
@@ -648,6 +891,8 @@ test(
         [[ "$PWD" == "$HOME" && "$PWD" != "$GITHUB_WORKSPACE" ]]
         [[ -z "\${Npm_Config_userconfig+x}" && -z "\${npm_config_registry+x}" ]]
         [[ "$3" == "--userconfig=$HOME/user.npmrc" && "$4" == "--globalconfig=$HOME/global.npmrc" ]]
+        [[ "$#" == 9 && "$5" == --ignore-scripts && "$6" == --provenance ]]
+        [[ "$7" == --access && "$8" == public && "$9" == --registry=https://registry.npmjs.org ]]
         [[ ! -e "$HOME/user.npmrc" && ! -e "$HOME/global.npmrc" ]]
         echo checked
       }
@@ -895,6 +1140,7 @@ test('every CLI package, closure, bootstrap and CI tooling test runs in test:acc
     'tools/cli-package/smoke',
     'tools/bundle-closure',
     'tools/native-fs',
+    'tools/native-cli',
     'tools/cli-bootstrap',
     'tools/ci',
   ]) {
@@ -903,3 +1149,123 @@ test('every CLI package, closure, bootstrap and CI tooling test runs in test:acc
     }
   }
 });
+
+test('native rehearsals consume the same candidate without signing or publishing permissions', () => {
+  const rehearsal = readWorkflow('native-cli');
+  assert.deepEqual(rehearsal.permissions, { contents: 'read' });
+  assert.deepEqual(rehearsal.on, {
+    workflow_call: {
+      inputs: {
+        artifact: { required: true, type: 'string' },
+        'ci-macos-26': { type: 'boolean', default: false },
+      },
+    },
+  });
+  assert.deepEqual(Object.keys(rehearsal.jobs), ['rehearse']);
+  const job = rehearsal.jobs.rehearse;
+  assert.equal(job.permissions, undefined);
+  assert.equal(job['timeout-minutes'], 45);
+  assert.deepEqual(
+    job.steps.flatMap((step) => (step.uses ? [step.uses] : [])),
+    [actions.checkout, nativeSetup[1].uses, actions.pnpm, actions.node, actions.download],
+  );
+  assert.equal(job['continue-on-error'], undefined);
+  assert.equal(job.environment, undefined);
+  assert.equal(job['runs-on'], '${{ matrix.os }}');
+  const targets = {
+    'aarch64-apple-darwin': "${{ inputs.ci-macos-26 && 'macos-26' || 'macos-15' }}",
+    'aarch64-pc-windows-msvc': 'windows-11-arm',
+    'aarch64-unknown-linux-gnu': 'ubuntu-24.04-arm',
+    'x86_64-apple-darwin': 'macos-15-intel',
+    'x86_64-pc-windows-msvc': 'windows-2022',
+    'x86_64-unknown-linux-gnu': 'ubuntu-24.04',
+  };
+  const matrix = job.strategy.matrix.include;
+  assert.deepEqual(matrix.map(({ target }) => target).sort(), Object.keys(targets));
+  for (const { target, arch, os, scope } of matrix) {
+    assert.equal(os, targets[target]);
+    assert.equal(arch, target.startsWith('aarch64-') ? 'arm64' : 'x64');
+    assert.equal(scope, target === 'x86_64-apple-darwin' ? 'install only' : 'install and update');
+  }
+  for (const tool of ['python', 'node']) {
+    const setup = job.steps.find((step) => step.uses?.startsWith(`actions/setup-${tool}@`));
+    assert.equal(setup.with.architecture, '${{ matrix.arch }}');
+  }
+  const candidate = job.steps.find((step) => step.uses === actions.download);
+  assert.deepEqual(candidate.with, {
+    name: '${{ inputs.artifact }}',
+    path: '${{ runner.temp }}/native-candidate',
+  });
+  const verification = job.steps.find((step) => step.run?.includes('trust::tests::python_tuf'));
+  assert.equal(verification.if, "matrix.scope == 'install and update'");
+  assert.match(
+    verification.run,
+    /pip install --require-hashes --only-binary=:all: -r tools\/native-cli\/requirements\.txt/u,
+  );
+  assert.match(verification.run, /python -B -m unittest discover -s tools\/native-cli/u);
+  assert.equal(
+    job.steps.some((step) => step.uses?.startsWith('actions/upload-artifact@')),
+    false,
+  );
+  const pilot = job.steps.at(-1);
+  assert.equal(pilot.run, 'python -B tools/native-cli/pilot.py');
+  assert.equal(pilot.shell, 'bash');
+  assert.equal(pilot.if, undefined);
+  assert.equal(pilot['continue-on-error'], undefined);
+  assert.deepEqual(pilot.env, { EXPECTED_TARGET: '${{ matrix.target }}' });
+  for (const step of job.steps.filter((item) => item.run?.trim().includes('\n'))) {
+    assert.equal(step.shell, 'bash');
+  }
+  for (const [workflow, pack] of [
+    ['ci', 'pack-cli'],
+    ['release', 'pack'],
+  ]) {
+    const jobs = readWorkflow(workflow).jobs;
+    assert.deepEqual(jobs['native-cli'], {
+      needs: pack,
+      permissions: { contents: 'read' },
+      uses: './.github/workflows/native-cli.yml',
+      with: {
+        artifact: '${{ needs.' + pack + '.outputs.artifact-name }}',
+        ...(workflow === 'ci' ? { 'ci-macos-26': true } : {}),
+      },
+    });
+    if (workflow === 'ci') {
+      assert.deepEqual(
+        jobs.ci.steps.find((step) => step.name === 'Require native CLI rehearsals'),
+        {
+          name: 'Require native CLI rehearsals',
+          env: { NATIVE_CLI_RESULT: '${{ needs.native-cli.result }}' },
+          run: `node -e "require('node:assert/strict').equal(process.env.NATIVE_CLI_RESULT, 'success')"`,
+        },
+      );
+    }
+  }
+});
+
+test(
+  'the watch runs verification only for an enabled plan and propagates failure',
+  {
+    skip: process.platform === 'win32',
+  },
+  () => {
+    const check = readWorkflow('native-trust').jobs.watch.steps.at(-1).run;
+    const probe = 'python() { echo "$@"; return 19; }\n' + check;
+    for (const enabled of ['false', '', 'garbage', 'true']) {
+      const result = spawnSync('bash', ['-c', probe], {
+        env: { ENABLED: enabled },
+        encoding: 'utf8',
+        timeout: 5000,
+      });
+      assert.equal(
+        result.status,
+        enabled === 'true' ? 19 : enabled === 'false' ? 0 : 1,
+        result.stderr,
+      );
+      assert.equal(
+        result.stdout.includes('-B tools/native-cli/trust_status.py watch'),
+        enabled === 'true',
+      );
+    }
+  },
+);

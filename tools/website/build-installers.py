@@ -35,7 +35,12 @@ def main():
         source = script.read_text(encoding="ascii")
         if source.count(START) != 1 or source.count(END) != 1:
             raise SystemExit(f"Invalid markers in {name}")
-        update(script, source.split(START)[0] + START + common + END + source.split(END)[1], check)
+        platform, stop = ("unix", "\nRELAVIUM_INSTALL\n") if name == "install.sh" else ("windows", "\n'@\n")
+        body = Path(__file__).with_name(f"install-{platform}.cjs").read_text(encoding="ascii")
+        if source.count(stop) != 1:
+            raise SystemExit(f"Invalid program boundary in {name}")
+        update(script, source.split(START)[0] + START + common + END + body.rstrip() + stop +
+               source.split(stop)[1], check)
     digest = hashlib.sha256((SITE / "install.ps1").read_bytes()).hexdigest()
     cmd = SITE / "install.cmd"
     content, count = re.subn(r"\$hash -ne '(?:SHA256|[a-f0-9]{64})'", f"$hash -ne '{digest}'",

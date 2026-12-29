@@ -1,0 +1,71 @@
+{
+  "version": "24.24.0",
+  "abi": 137,
+  "signedChecksums": {
+    "file": "SHASUMS256.txt.asc",
+    "sha256": "c72c1756262c6a8e044c73da5773727c8a693a5d30122216afd2e13ffee52e18",
+    "signer": "5BE8A3F6C8A5C01D106C0AD820B1A390B168D356"
+  },
+  "targets": {
+    "aarch64-apple-darwin": {
+      "file": "node-v24.24.0-darwin-arm64.tar.gz",
+      "sha256": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14"
+    },
+    "aarch64-pc-windows-msvc": {
+      "file": "node-v24.24.0-win-arm64.zip",
+      "sha256": "e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f"
+    },
+    "aarch64-unknown-linux-gnu": {
+      "file": "node-v24.24.0-linux-arm64.tar.gz",
+      "sha256": "b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8"
+    },
+    "aarch64-unknown-linux-musl": null,
+    "x86_64-apple-darwin": {
+      "file": "node-v24.24.0-darwin-x64.tar.gz",
+      "sha256": "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272"
+    },
+    "x86_64-pc-windows-msvc": {
+      "file": "node-v24.24.0-win-x64.zip",
+      "sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"
+    },
+    "x86_64-unknown-linux-gnu": {
+      "file": "node-v24.24.0-linux-x64.tar.gz",
+      "sha256": "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937"
+    },
+    "x86_64-unknown-linux-musl": {
+      "file": "node-v24.24.0-linux-x64-musl.tar.gz",
+      "sha256": "d1925d6e631a2182b4982b0fd694e4e8a5aedee3dae26c82d5f47b13acc616b6"
+    }
+  },
+  "headers": {
+    "file": "node-v24.24.0-headers.tar.gz",
+    "sha256": "5e9405ddbc35b4272cea7c6a45065eb446d88793dc0a4ff8756a91af82c472a5"
+  },
+  "libraries": {
+    "x64": {
+      "file": "win-x64/node.lib",
+      "sha256": "a0a84aa03917b578d286010b7521837e9ff1136ffb2e4a406c14316c33fd06f7"
+    },
+    "arm64": {
+      "file": "win-arm64/node.lib",
+      "sha256": "2c0c3215d59c09d7c136da4949696dae121a299e9bdfc64cd9130a58610af63d"
+    }
+  },
+  "supplementalNotices": {
+    "drizzle-orm": {
+      "version": "0.45.2",
+      "url": "https://raw.githubusercontent.com/drizzle-team/drizzle-orm/0.45.2/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    "yoga-layout": {
+      "version": "3.2.1",
+      "url": "https://raw.githubusercontent.com/facebook/yoga/v3.2.1/LICENSE",
+      "sha256": "52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85"
+    },
+    "standardwebhooks": {
+      "version": "1.0.0",
+      "url": "https://raw.githubusercontent.com/standard-webhooks/standard-webhooks/929bf0c1928b188287eaf88d0a9f0a4e87df6499/libraries/LICENSE",
+      "sha256": "5ec8c7b26b64d881a6706617bed25c049f97f2f35de034c756de8546fd6dbe27"
+    }
+  }
+}

@@ -15,6 +15,8 @@
 > The release job uses npm trusted publishing to send the verified
 > tarball without rebuilding it. The runtime floor stays unchanged.
 
+> Amended 2026-12-27: [ADR-0275](0275-install-a-private-cli-runtime-per-platform.md) adds a platform envelope around the same finalized CLI. The npm package boundary remains in force.
+
 ## Context
 
 Workstream 2.L publishes the CLI to public npm as `relavium` so that `npm i -g relavium`

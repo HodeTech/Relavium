@@ -17,6 +17,7 @@ import { globalConfigDir } from '../config/paths.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { projectCliError } from '../process/cli-error.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
+import type { InvocationWorkOwner } from '../process/invocation-work-owner.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
 import {
   readProviderDefinition,
@@ -31,6 +32,7 @@ import {
   inspectProviderDraft,
   sameFileIdentity,
   sameRegistry,
+  type DraftRegistryState,
 } from '../providers/draft-registry.js';
 import { previewProviderRoute, type ProviderRoutePreview } from '../providers/route-preview.js';
 import { writeRecordLines } from '../render/records.js';
@@ -196,16 +198,154 @@ export function providerImportCommand(
   );
 }
 
+type ProposalAction = 'provider import' | 'provider add' | 'models add';
+type ProposalOptions = { readonly expected?: ProviderDraftVersion; readonly catalogManaged?: true };
+type SavedDraft = Extract<StageProviderDraftResult, { readonly draft: ProviderDraft }>;
+
+function savedMessage(staged: SavedDraft) {
+  const id = staged.draft.definition.id;
+  if (staged.kind === 'created') return `Saved draft ${id}. Route approval required.\n`;
+  if (staged.kind === 'updated')
+    return `Saved revision ${staged.draft.revision} of ${id}. Review its routes before use.\n`;
+  return `Draft already saved for ${id}. Use relavium provider explain ${id} to inspect its routes.\n`;
+}
+
+function reportSaved(
+  ctx: DispatchContext,
+  action: ProposalAction,
+  evidence: DefinitionEvidence,
+  staged: SavedDraft,
+): ExitCode {
+  const removed =
+    staged.kind === 'updated'
+      ? staged.removedRoutes.filter((id) => !containsCredentialText(id))
+      : [];
+  const omittedRoutes = staged.kind === 'updated' && removed.length < staged.removedRoutes.length;
+  if (ctx.global.json) {
+    writeRecordLines(ctx.io, [
+      {
+        schemaVersion: 1,
+        action,
+        status: 'ok',
+        valid: true,
+        diagnostics: [],
+        ...draftSummary(staged.draft),
+        ...(staged.kind === 'updated' ? { removedRoutes: removed } : {}),
+        ...(omittedRoutes ? { removedRouteIdentifiersOmitted: true } : {}),
+        ...evidence,
+      },
+    ]);
+  } else {
+    const id = staged.draft.definition.id;
+    ctx.io.writeOut(savedMessage(staged));
+    for (const route of removed) {
+      ctx.io.writeOut(
+        `Removed route ${route}. If you stored an API key for it, remove it for this revision with:\n  relavium provider remove-key ${id} --route ${route} --if-draft ${formatDraftVersion(staged.draft)}\n`,
+      );
+    }
+    if (omittedRoutes)
+      ctx.io.writeOut(
+        'A former route identifier was omitted. Inspect local registry integrity before key cleanup.\n',
+      );
+  }
+  return EXIT_CODES.success;
+}
+
+function conflictMessage({ expected, catalogManaged }: ProposalOptions) {
+  if (catalogManaged)
+    return 'A saved catalog connection has a different definition. Open /providers and choose Review catalog setup.';
+  if (expected === undefined)
+    return 'A different draft already uses this ID. Use relavium provider explain to review its current revision.';
+  return 'The draft changed since inspection. Use relavium provider explain to review the latest revision.';
+}
+
+function reportProposal(
+  ctx: DispatchContext,
+  action: ProposalAction,
+  evidence: DefinitionEvidence,
+  staged: StageProviderDraftResult,
+  options: ProposalOptions,
+): ExitCode {
+  switch (staged.kind) {
+    case 'reserved_id':
+      return refusal(
+        ctx,
+        action,
+        'conflict',
+        'Choose a custom provider ID. Built-in provider IDs are reserved.',
+        evidence,
+      );
+    case 'legacy_provider':
+      return refusal(
+        ctx,
+        action,
+        'conflict',
+        'This ID belongs to a registered connection. Choose a different ID for the draft.',
+        evidence,
+      );
+    case 'draft_not_found':
+      return refusal(
+        ctx,
+        action,
+        'draft_not_found',
+        'Import the provider before replacing its draft.',
+        evidence,
+      );
+    case 'registry_changed':
+      return refusal(
+        ctx,
+        action,
+        'conflict',
+        'The local registry changed while saving. Inspect the current draft and retry.',
+        evidence,
+      );
+    case 'conflict':
+      return refusal(ctx, action, 'conflict', conflictMessage(options), evidence);
+    case 'invalid_definition':
+      return refusedDefinition(ctx, action, []);
+    case 'created':
+    case 'updated':
+    case 'unchanged':
+      return reportSaved(ctx, action, evidence, staged);
+  }
+}
+
+function openedRegistryMatches(
+  previous: Exclude<DraftRegistryState, { kind: 'unavailable' }>,
+  current: DraftRegistryState,
+): boolean {
+  if (current.kind !== 'regular') return false;
+  if (previous.parent !== undefined && !sameFileIdentity(previous.parent, current.parent))
+    return false;
+  return previous.kind !== 'regular' || sameFileIdentity(previous.file, current.file);
+}
+
+function replacementWork(work: InvocationWorkOwner | undefined) {
+  if (!work) return {};
+  return {
+    assertAdmitting: work.assertAdmitting,
+    sleep: async (ms: number) => {
+      try {
+        await setTimeout(ms, undefined, { signal: work.signal });
+      } catch (cause) {
+        work.signal.throwIfAborted();
+        throw cause;
+      }
+    },
+  };
+}
+
 export async function saveProviderProposal(
   ctx: DispatchContext,
-  action: 'provider import' | 'provider add' | 'models add',
+  action: ProposalAction,
   result: ProviderDefinitionResult,
-  options?: { readonly expected?: ProviderDraftVersion; readonly catalogManaged?: true },
+  options: ProposalOptions = {},
 ): Promise<ExitCode> {
-  const { expected, catalogManaged } = options ?? {};
+  const { expected, catalogManaged } = options;
   if (!result.valid) return refusedDefinition(ctx, action, result.diagnostics);
+  const { definition } = result;
   const evidence = definitionEvidence(result);
-  if (!CustomProviderIdentitySchema.safeParse(result.definition.id).success) {
+  if (!CustomProviderIdentitySchema.safeParse(definition.id).success) {
     return refusal(
       ctx,
       action,
@@ -214,21 +354,18 @@ export async function saveProviderProposal(
       evidence,
     );
   }
-  const [
-    { openLocalDb },
-    { createProviderDraftStore, ProviderDraftStorageError },
-    { isOwnedStorageFailure, openExistingRegistryWriter },
-    { readPublishedModelRoster },
-    lifetime,
-  ] = await Promise.all([
-    import('../db/open.js'),
-    import('@relavium/db/provider-drafts'),
-    import('@relavium/db'),
-    import('../engine/published-model-roster.js'),
-    import('../process/command-lifetime.js'),
-  ]);
+  const {
+    openLocalDb,
+    createProviderDraftStore,
+    ProviderDraftStorageError,
+    isOwnedStorageFailure,
+    openExistingRegistryWriter,
+    readPublishedModelRoster,
+    withCommandLifetime,
+    acquireCommandResource,
+  } = await import('./provider-commit-runtime.js');
   if (ctx.invocation?.registry.termination !== undefined) return EXIT_CODES.success;
-  return lifetime.withCommandLifetime(ctx, async (owned) => {
+  return withCommandLifetime(ctx, async (owned) => {
     const home = resolveHomeDir({});
     const directory = globalConfigDir(home);
     const work = owned.commandLifetime?.work;
@@ -240,21 +377,19 @@ export async function saveProviderProposal(
       expected === undefined ? draftRegistryState(directory) : approvalRegistryState(directory);
     const previous = inspectRegistry();
     if (previous.kind === 'unavailable') {
-      return Promise.resolve(registryFailure(owned, action, 'commit_failed', evidence));
+      return registryFailure(owned, action, 'commit_failed', evidence);
     }
     if (previous.kind === 'missing' && expected !== undefined)
-      return Promise.resolve(
-        refusal(
-          owned,
-          action,
-          'draft_not_found',
-          'Import the provider before replacing its draft.',
-          evidence,
-        ),
+      return refusal(
+        owned,
+        action,
+        'draft_not_found',
+        'Import the provider before replacing its draft.',
+        evidence,
       );
     let opened: Pick<ReturnType<typeof openLocalDb>, 'db' | 'close'>;
     try {
-      opened = lifetime.acquireCommandResource(owned.commandLifetime, (capture) => {
+      opened = acquireCommandResource(owned.commandLifetime, (capture) => {
         if (expected !== undefined) {
           const client = openExistingRegistryWriter(join(directory, 'history.db'), capture);
           return { db: client.db, close: () => client.sqlite.close() };
@@ -272,33 +407,29 @@ export async function saveProviderProposal(
     }
     try {
       work?.assertAdmitting();
-      const current = inspectRegistry();
-      if (
-        current.kind !== 'regular' ||
-        (previous.parent !== undefined && !sameFileIdentity(previous.parent, current.parent)) ||
-        (previous.kind === 'regular' && !sameFileIdentity(previous.file, current.file))
-      ) {
-        return Promise.resolve(registryFailure(owned, action, 'commit_failed', evidence));
-      }
+      if (!openedRegistryMatches(previous, inspectRegistry()))
+        return registryFailure(owned, action, 'commit_failed', evidence);
+      return await stageAndReport(opened.db);
+    } finally {
+      if (owned.commandLifetime === undefined) opened.close();
+    }
+
+    async function stageAndReport(db: ReturnType<typeof openLocalDb>['db']): Promise<ExitCode> {
       let staged: StageProviderDraftResult;
       try {
-        const store = createProviderDraftStore(opened.db);
+        const store = createProviderDraftStore(db);
         const existing =
-          expected === undefined || catalogManaged
-            ? undefined
-            : store.inspect(result.definition.id);
+          expected === undefined || catalogManaged ? undefined : store.inspect(definition.id);
         const reconnect =
           action === 'provider import' &&
           existing?.draft.origin === 'operator' &&
           existing.lifecycle.state === 'removed'
-            ? { state: 'removed' as const, revision: existing.lifecycle.revision }
-            : undefined;
+            ? { reconnect: { state: 'removed' as const, revision: existing.lifecycle.revision } }
+            : {};
         if (
           catalogManaged !== true &&
           existing?.draft.origin !== 'operator' &&
-          readPublishedModelRoster(opened.db, directory, Date.now()).catalogProviderIds.has(
-            result.definition.id,
-          )
+          readPublishedModelRoster(db, directory, Date.now()).catalogProviderIds.has(definition.id)
         )
           return refusal(
             owned,
@@ -307,147 +438,28 @@ export async function saveProviderProposal(
             'This provider is catalog-managed. Use Add from catalog to connect it or choose a custom provider ID.',
             evidence,
           );
+        const managed = catalogManaged === true ? ({ catalogManaged } as const) : undefined;
         staged =
           expected === undefined
-            ? store.stage(
-                result.definition,
-                catalogManaged === true ? { catalogManaged } : undefined,
-              )
-            : await store.replace(result.definition, expected, {
+            ? store.stage(definition, managed)
+            : await store.replace(definition, expected, {
                 verifyRegistry: () => sameRegistry(previous, inspectRegistry()),
-                ...(reconnect === undefined ? {} : { reconnect }),
-                ...(catalogManaged === true ? { catalogManaged } : {}),
-                ...(work === undefined
-                  ? {}
-                  : {
-                      assertAdmitting: work.assertAdmitting,
-                      sleep: async (ms: number) => {
-                        try {
-                          await setTimeout(ms, undefined, { signal: work.signal });
-                        } catch (cause) {
-                          work.signal.throwIfAborted();
-                          throw cause;
-                        }
-                      },
-                    }),
+                ...reconnect,
+                ...managed,
+                ...replacementWork(work),
               });
       } catch (cause) {
         if (!(cause instanceof ProviderDraftStorageError) && !isOwnedStorageFailure(cause))
           throw cause;
-        return Promise.resolve(
-          registryFailure(
-            owned,
-            action,
-            cause instanceof ProviderDraftStorageError ? 'invalid_saved_draft' : 'commit_failed',
-            evidence,
-            cause,
-          ),
+        return registryFailure(
+          owned,
+          action,
+          cause instanceof ProviderDraftStorageError ? 'invalid_saved_draft' : 'commit_failed',
+          evidence,
+          cause,
         );
       }
-      switch (staged.kind) {
-        case 'reserved_id':
-          return Promise.resolve(
-            refusal(
-              owned,
-              action,
-              'conflict',
-              'Choose a custom provider ID. Built-in provider IDs are reserved.',
-              evidence,
-            ),
-          );
-        case 'legacy_provider':
-          return Promise.resolve(
-            refusal(
-              owned,
-              action,
-              'conflict',
-              'This ID belongs to a registered connection. Choose a different ID for the draft.',
-              evidence,
-            ),
-          );
-        case 'draft_not_found':
-          return Promise.resolve(
-            refusal(
-              owned,
-              action,
-              'draft_not_found',
-              'Import the provider before replacing its draft.',
-              evidence,
-            ),
-          );
-        case 'registry_changed':
-          return refusal(
-            owned,
-            action,
-            'conflict',
-            'The local registry changed while saving. Inspect the current draft and retry.',
-            evidence,
-          );
-        case 'conflict':
-          return Promise.resolve(
-            refusal(
-              owned,
-              action,
-              'conflict',
-              catalogManaged === true
-                ? 'A saved catalog connection has a different definition. Open /providers and choose Review catalog setup.'
-                : expected === undefined
-                  ? 'A different draft already uses this ID. Use relavium provider explain to review its current revision.'
-                  : 'The draft changed since inspection. Use relavium provider explain to review the latest revision.',
-              evidence,
-            ),
-          );
-        case 'invalid_definition':
-          return Promise.resolve(refusedDefinition(owned, action, []));
-        case 'created':
-        case 'updated':
-        case 'unchanged': {
-          const removed =
-            staged.kind === 'updated'
-              ? staged.removedRoutes.filter((id) => !containsCredentialText(id))
-              : [];
-          const omittedRoutes =
-            staged.kind === 'updated' && removed.length < staged.removedRoutes.length;
-          if (owned.global.json) {
-            writeRecordLines(owned.io, [
-              {
-                schemaVersion: 1,
-                action,
-                status: 'ok',
-                valid: true,
-                diagnostics: [],
-                ...draftSummary(staged.draft),
-                ...(staged.kind === 'updated' ? { removedRoutes: removed } : {}),
-                ...(omittedRoutes ? { removedRouteIdentifiersOmitted: true } : {}),
-                ...evidence,
-              },
-            ]);
-          } else {
-            const id = staged.draft.definition.id;
-            owned.io.writeOut(
-              staged.kind === 'created'
-                ? `Saved draft ${id}. Route approval required.\n`
-                : staged.kind === 'updated'
-                  ? `Saved revision ${staged.draft.revision} of ${id}. Review its routes before use.\n`
-                  : `Draft already saved for ${id}. Use relavium provider explain ${id} to inspect its routes.\n`,
-            );
-            if (staged.kind === 'updated') {
-              for (const route of removed) {
-                owned.io.writeOut(
-                  `Removed route ${route}. If you stored an API key for it, remove it for this revision with:\n  relavium provider remove-key ${id} --route ${route} --if-draft ${formatDraftVersion(staged.draft)}\n`,
-                );
-              }
-            }
-            if (omittedRoutes)
-              owned.io.writeOut(
-                'A former route identifier was omitted. Inspect local registry integrity before key cleanup.\n',
-              );
-          }
-          return EXIT_CODES.success;
-        }
-      }
-    } finally {
-      if (owned.commandLifetime === undefined) opened.close();
+      return reportProposal(owned, action, evidence, staged, options);
     }
   });
 }

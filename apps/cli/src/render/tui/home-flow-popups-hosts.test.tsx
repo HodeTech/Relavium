@@ -725,6 +725,10 @@ describe.each(VARIANTS)('/activity operator tree, $renderer at 80×24', (variant
         surface === 'home-chat'
           ? await mountHostedChat(variant, setup)
           : mountStandaloneChat(variant, setup);
+      const shown = vi.spyOn(m.popups, 'shown');
+      const expectShown = (): void => {
+        expect(shown.mock.lastCall?.[0]).toBe(m.popups.getSnapshot());
+      };
       try {
         m.store.apply({
           type: 'session:turn_started',
@@ -741,12 +745,24 @@ describe.each(VARIANTS)('/activity operator tree, $renderer at 80×24', (variant
         const queue = m.store.getSnapshot().queue;
         expect(m.text()).toContain('1 running | 1 waiting');
         m.key(KEYS.down);
-        await vi.waitFor(() => expect(m.text()).toContain('Agents 2'), { timeout: 5000 });
+        // The host accepts navigation only on the exact frame the renderer acknowledged.
+        await vi.waitFor(
+          () => {
+            expect(m.text()).toContain('Agents 2');
+            expectShown();
+          },
+          { timeout: 5000 },
+        );
         expect(m.text()).toContain('return to chat');
         expect(m.text()).toContain('Terms');
         m.skip(PAST_THE_SETTLE_MS);
         m.key(KEYS.down);
         await m.settle();
+        await vi.waitFor(() => {
+          const tree = m.popupFrame();
+          expect(tree && highlightedRow(tree)?.id).toBe('delegate:child');
+          expectShown();
+        });
         m.key(KEYS.enter);
         // A painted row can precede the child popup's frame acknowledgement.
         // Wait for the actual assignment and flush before advancing its clock.
@@ -755,6 +771,7 @@ describe.each(VARIANTS)('/activity operator tree, $renderer at 80×24', (variant
             const child = m.popupFrame();
             expect(child && highlightedRow(child)?.id).toBe('assignment');
             expect(m.text()).toContain('Submitted · not sent');
+            expectShown();
           },
           { timeout: 5000 },
         );
@@ -765,10 +782,14 @@ describe.each(VARIANTS)('/activity operator tree, $renderer at 80×24', (variant
         m.key(KEYS.escape);
         await vi.waitFor(() => expect(m.popupFrame()?.stepIndex).toBe(0));
         m.key(KEYS.escape);
-        await vi.waitFor(() => expect(m.popups.getSnapshot().depth).toBe(1));
+        await vi.waitFor(() => {
+          expect(m.popups.getSnapshot().depth).toBe(1);
+          expectShown();
+        });
         m.key(KEYS.up);
         await m.settle();
         expect(m.popups.getSnapshot().open).toBe(true);
+        await vi.waitFor(expectShown);
         m.key(KEYS.up);
         await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false));
         m.key(KEYS.up);
@@ -778,6 +799,7 @@ describe.each(VARIANTS)('/activity operator tree, $renderer at 80×24', (variant
         expect(m.submitted).toEqual([]);
         expect(stop).not.toHaveBeenCalled();
       } finally {
+        shown.mockRestore();
         m.unmount();
       }
     },

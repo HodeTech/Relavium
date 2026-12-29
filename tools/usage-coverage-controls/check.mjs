@@ -29,7 +29,7 @@ import {
   toUrl,
   verifyFiles,
 } from './source-graph.mjs';
-import { mutations, permanentFiles } from './mutations.mjs';
+import { permanentFiles } from './mutations.mjs';
 import { exportAcceptanceEvidence } from '../acceptance-evidence/export.mjs';
 import {
   captureCausalNativeAssets,
@@ -40,11 +40,14 @@ import { causalWitnesses } from './causal-witnesses.mjs';
 import { checkOutcome, checkProcess } from './outcome.mjs';
 import {
   assertNativeReadiness,
-  assertPermanentWorkload,
+  finishUsage,
   ordinaryPhaseTimeoutMs,
+  permanentId,
   permanentPhaseTimeoutMs,
+  usagePlan,
 } from './workload.mjs';
 
+const plan = usagePlan(process.argv.slice(2));
 const repository = realpathSync(fileURLToPath(new URL('../../', import.meta.url)));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-usage-controls-')));
 const require = createRequire(import.meta.url);
@@ -61,23 +64,11 @@ const summary = {
   sourceFiles: source.files.length,
   dependencyPackages: dependencyManifest.packages.length,
   node: process.version,
+  ...(plan.shard && { shard: { ...plan.shard, complete: false } }),
   mechanisms: [],
   permanent: undefined,
   complete: false,
 };
-const requested = process.argv.slice(2);
-assert.ok(
-  requested.length === 0 || (requested.length === 2 && requested[0] === '--mechanism'),
-  'Usage: node tools/usage-coverage-controls/check.mjs [--mechanism declared-id]',
-);
-assert.deepEqual(
-  mutations.map((entry) => entry.id).sort(),
-  Object.keys(causalWitnesses).sort(),
-  'Declared mechanism/witness inventory drift',
-);
-const selected =
-  requested.length === 0 ? mutations : mutations.filter((m) => m.id === requested[1]);
-assert.ok(selected.length > 0, 'Unknown declared mechanism');
 console.log(`Usage control evidence: ${scratch}`);
 
 function spawnJoined(command, args, options, path, timeoutMs = ordinaryPhaseTimeoutMs) {
@@ -444,9 +435,7 @@ async function runPhase(mechanism, graph, phase, nativeCapture) {
       ],
       { cwd: graph, env: phaseEnvironment(controlPath, graph, nativeEvents) },
       join(output, 'command'),
-      mechanism.id === 'permanent-native-and-scale'
-        ? permanentPhaseTimeoutMs
-        : ordinaryPhaseTimeoutMs,
+      mechanism.id === permanentId ? permanentPhaseTimeoutMs : ordinaryPhaseTimeoutMs,
     );
     checkProcess(processResult);
     assert.ok(existsSync(report), `No complete Vitest report; inspect ${output}`);
@@ -480,7 +469,7 @@ async function runPhase(mechanism, graph, phase, nativeCapture) {
 }
 let primaryFailure;
 try {
-  for (const mechanism of selected) {
+  for (const mechanism of plan.selected) {
     const graph = sourceVariant(mechanism);
     const original = readFileSync(join(graph, mechanism.path));
     const text = original.toString('utf8');
@@ -517,8 +506,8 @@ try {
     });
     json(join(scratch, 'summary.json'), summary);
   }
-  if (requested.length === 0) {
-    const permanent = { id: 'permanent-native-and-scale', files: permanentFiles };
+  if (plan.permanent) {
+    const permanent = { id: permanentId, files: permanentFiles };
     const graph = sourceVariant(permanent);
     // The permanent logs cohort publishes a private recording on both
     // Unix hosts. Verify and copy the exact addon into the isolated graph.
@@ -527,11 +516,6 @@ try {
         ? captureCausalNativeAssets(repository, graph)
         : undefined;
     summary.permanent = await runPhase(permanent, graph, 'fixed', nativeCapture);
-    assertPermanentWorkload(summary.permanent);
-    assert.deepEqual(
-      [...new Set(summary.mechanisms.map((m) => m.group))].sort(),
-      [1, 2, 3, 4, 5, 6, 7, 8],
-    );
   }
   assert.deepEqual(
     captureDependencies(repository),
@@ -539,10 +523,10 @@ try {
     'Installed dependency identities changed',
   );
   assert.deepEqual(sourceState(repository), source, 'Developer source changed');
-  summary.complete = true;
+  finishUsage(plan, summary);
   json(join(scratch, 'summary.json'), summary);
   console.log(
-    `Completed ${summary.mechanisms.length} declared mechanism controls. Evidence: ${scratch}`,
+    `Completed ${summary.mechanisms.length} declared mechanism controls${plan.permanent ? ' and the permanent cohort' : ''}. Evidence: ${scratch}`,
   );
 } catch (error) {
   primaryFailure = { error };

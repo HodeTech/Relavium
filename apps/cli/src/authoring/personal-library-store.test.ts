@@ -19,6 +19,8 @@ import type { PrivateDraftReceipt } from './private-drafts.js';
 import { PrivateDraftStore } from './private-drafts-store.js';
 import { PersonalDraftLibrary, type PersonalLibraryRecord } from './personal-library-store.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
+import { instructionStateChild, instructionStateDirectory } from '../instructions/owned-state.js';
+import { withOwnedStateClaim } from '../instructions/owned-state-claim.js';
 
 const agentSource =
   'id: report\nprovider: anthropic\nmodel: claude-sonnet-4-6\nsystem_prompt: Summarize supplied text.\ntools: []\n';
@@ -63,6 +65,19 @@ describe('operator-owned personal template custody', () => {
   const pending = () => join(folder(), '.templates.pending');
   const snapshot = (drafts: readonly PersonalLibraryRecord[], before: string | null) =>
     JSON.stringify({ version: 1, before, drafts });
+
+  it('reports same-process claim contention as busy without changing the templates', () => {
+    const saved = library().keep('session-a', receipt());
+    const owner = instructionStateDirectory(home, false);
+    const folder = owner && instructionStateChild(owner, 'library-v1', false);
+    if (!folder) throw new Error('Missing library');
+    withOwnedStateClaim(folder, '.claim', () => {
+      expect(() => library().list()).toThrow(
+        'Another Relavium process is updating personal templates',
+      );
+    });
+    expect(library().list()).toEqual([saved]);
+  });
 
   it('is lazy, operator-scoped, distinct from private session ownership, and never overwrites', () => {
     const source = receipt();

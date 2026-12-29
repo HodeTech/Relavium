@@ -16,6 +16,7 @@ as in `/settings limits`. The ID also appears beside the section title.
 | `terminal` | Terminal & display | Choose [colours and motion](#terminal--display), screen and mouse behaviour, copy on select, Home banner, workflow export hint and attention bell. |
 | `requests` | Requests & data | Set prompt caching and review [automatic chat titles](#automatic-chat-titles). |
 | `catalog` | Model catalog | Manage refresh on shell model listing and open [Signed catalog](provider-and-model-management.md#catalog-health-and-change-review) for local status, manual updates and import. |
+| `updates` | CLI updates | Open [CLI updates](commands.md#relavium-update) to check manually, receive notices or install patches automatically on eligible installations. |
 | `diagnostics` | Diagnostics | Control [local recording](#diagnostics), inspect saved incidents and prepare a support copy. |
 | `install` | This install | On Home only, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Press `Enter` for local checks. |
 | `maintenance` | Maintenance | On Home only, manage [chats](#chat-history), [runs and Activity](#runs-and-activity), archive or restore project history and reset editable preferences. |

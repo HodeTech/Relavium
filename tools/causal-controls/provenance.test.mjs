@@ -169,6 +169,22 @@ test('shards deal the declaration round-robin into disjoint, complete parts', ()
     assert.throws(() => selectControls(entries, ['--shard', shard]));
   assert.throws(() => selectControls(entries, ['--shard']));
 });
+test('the seven secrets shards retain every declared control exactly once', () => {
+  const shards = Array.from({ length: 7 }, (_, index) =>
+    selectControls(secretsControls, ['--shard', `${index + 1}/7`]),
+  );
+  assert.deepEqual(
+    shards
+      .flat()
+      .map((control) => control.id)
+      .sort(),
+    secretsControls.map((control) => control.id).sort(),
+  );
+  for (const shard of shards) {
+    assert.ok(shard.length >= Math.floor(secretsControls.length / shards.length));
+    assert.ok(shard.length <= Math.ceil(secretsControls.length / shards.length));
+  }
+});
 test('unknown, ambiguous, empty and ineffective selection refuse before work', () => {
   const entry = { id: 'declared', before: 'old', after: 'new', expectedTests: 1 };
   assert.deepEqual(selectControls([entry], ['--mechanism', 'declared']), [entry]);

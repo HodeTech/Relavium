@@ -1,0 +1,104 @@
+# Private test keys only. Never upload or sign products of this workflow.
+name: Native CLI rehearsal
+on:
+  workflow_call:
+    inputs:
+      ci-macos-26:
+        type: boolean
+        default: false
+      artifact:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  rehearse:
+    name: Private CLI (${{ matrix.target }}) · ${{ matrix.scope }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            arch: x64
+            scope: install and update
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            arch: arm64
+            scope: install and update
+          - os: ${{ inputs.ci-macos-26 && 'macos-26' || 'macos-15' }}
+            target: aarch64-apple-darwin
+            arch: arm64
+            scope: install and update
+          # cryptography >=49 no longer publishes Intel macOS wheels.
+          # Exercise the real launcher without weakening the release tool lock.
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: x64
+            scope: install only
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+            arch: x64
+            scope: install and update
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            arch: arm64
+            scope: install and update
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.arch }}
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          architecture: ${{ matrix.arch }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/native-candidate
+      - name: Prepare locked tools
+        shell: bash
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node --test tools/native-cli/candidate.test.mjs
+          rustup toolchain install 1.98.0 --profile minimal --component clippy,rustfmt --target '${{ matrix.target }}'
+      - name: Check host and verifier
+        shell: bash
+        working-directory: tools/native-cli/host
+        run: |
+          cargo fetch --locked
+          cargo fmt --check
+          cargo clippy --offline --locked --all-features --all-targets -- -D warnings
+          cargo test --offline --locked --all-features
+      - name: Verify publication and recovery controls
+        if: matrix.scope == 'install and update'
+        shell: bash
+        env:
+          PYTHON: python
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r tools/native-cli/requirements.txt
+          (cd tools/native-cli/host && cargo test --offline --locked --lib trust::tests::python_tuf -- --ignored)
+          python -B -m unittest discover -s tools/native-cli
+      - name: Verify installation controls on Intel macOS
+        if: matrix.scope == 'install only'
+        working-directory: tools/native-cli
+        run: python -B -m unittest test_build test_bundle test_cargo_notices test_pilot test_smoke
+      - name: Exercise the checked npm candidate in a disposable home
+        # Match the verifier's user-owned scratch directories on Windows.
+        shell: bash
+        env:
+          EXPECTED_TARGET: ${{ matrix.target }}
+        run: python -B tools/native-cli/pilot.py

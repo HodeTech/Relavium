@@ -32,6 +32,8 @@ test('LF attributes preserve every native input under autocrlf while an unpinned
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   git(['init', '--quiet']);
+  for (const path of ['site/hello.relavium.yaml', 'tools/native-cli/host/production/1.root.json'])
+    assert.equal(git(['check-attr', 'eol', '--', path]).trim(), path + ': eol: lf');
   git(['add', '--all']);
   for (const name of [...names, 'unpinned.txt']) rmSync(join(root, name));
   git(['checkout-index', '--all', '--force']);

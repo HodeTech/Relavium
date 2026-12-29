@@ -647,6 +647,16 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
       description: 'Read local model check history without contacting providers.',
       effect: 'read',
     });
+    expected.push({
+      id: 'update',
+      label: 'Update Relavium',
+      effect: 'write',
+      description: 'Check for updates and install a verified CLI release for the next launch.',
+      args: [
+        { name: 'check', type: 'boolean', description: 'check availability without installing' },
+        { name: 'version', type: 'string', description: 'install an exact newer stable version' },
+      ],
+    });
     expect(legacyManifestEntries().slice(0, 24)).toEqual(revisedLegacy);
     expect(legacyManifestEntries()).toEqual(expected);
     expect(COMMAND_MANIFEST).toEqual(expected);
@@ -673,7 +683,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
     const ids = COMMAND_DESCRIPTORS.flatMap((entry) =>
       entry.executorId === undefined ? [] : [entry.executorId],
     );
-    expect(ids).toHaveLength(65);
+    expect(ids).toHaveLength(66);
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual([...DISPATCHABLE_COMMAND_IDS].sort());
     expect(

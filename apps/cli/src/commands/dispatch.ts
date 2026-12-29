@@ -1166,6 +1166,7 @@ export { buildMediaPruneArgs } from './media-input.js';
 
 const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, CommandExecutor>([
   ['init', executeInit],
+  ['update', async (input, ctx) => (await import('./update.js')).updateCommand(input, ctx)],
   [
     'media.prune-temporaries',
     (input, ctx) => pruneTemporariesCommand(buildMediaPruneArgs(input), ctx),

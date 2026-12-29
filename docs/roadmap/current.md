@@ -1,7 +1,7 @@
 # Current state
 
 > Status: Living
-> Last updated: 2026-12-24
+> Last updated: 2026-12-29
 
 - **Related**: [README.md](README.md), [phases/phase-2.6-conversational-authoring.md](phases/phase-2.6-conversational-authoring.md), [phases/mvp-11.md](phases/mvp-11.md), [phases/mvp-5.md](phases/mvp-5.md), [phases/phase-2.5.5-hardening-and-remediation.md](phases/phase-2.5.5-hardening-and-remediation.md), [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md), [deferred-tasks.md](deferred-tasks.md), [../project-structure.md](../project-structure.md), [../tech-stack.md](../tech-stack.md)
 
@@ -9,6 +9,18 @@
 > live progress and execution order; the phase documents stay canonical for scope and acceptance. Ordering
 > differences between the two are deliberate. `current.md` may override recommended ordering — it may **not**
 > redefine a security boundary, a scope line, or a milestone acceptance criterion.
+
+**CLI distribution · 2026-12-28 · Paused.** [Resume native CLI delivery](phases/cli-native-distribution/README.md)
+from PR #117. First recheck the Apple Silicon runner and the Windows installation
+trials on the current revision. The [phase plan](phases/cli-native-distribution.md)
+still governs acceptance. Public installation remains on npm 0.2.0.
+Production signing, publishing and a website switch remain pending.
+
+**Agent and workflow coordination · Planned.** [Phase 2.7](phases/phase-2.7-agent-workflow-coordination.md)
+defines a local follow-up to the Phase 2.6 delegation and composition work.
+Its [first milestone](phases/phase-2.7-agent-workflow-coordination.md#milestones)
+starts with an individual agent and a reproducible baseline. Implementation
+is unscheduled. The active queue and Phase 3 entry conditions are unchanged.
 
 **Public repository · 2026-12-22.** The repository is public under its
 [existing license](../../LICENSE). The [open source review plan](phases/open-source-review.md)

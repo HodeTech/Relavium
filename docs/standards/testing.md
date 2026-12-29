@@ -180,28 +180,56 @@ journeys, not exhaustive logic — exhaustive logic belongs in engine unit tests
 
 A push limited to documentation and website content runs the
 [focused checks](../decisions/0272-scope-push-checks-to-content-changes.md).
-The comparison includes the full development PR. Use a manual dispatch for
+The comparison includes the full development PR. Both modes check installer
+generation, the npm handoff, public receiver, manual and private preview
+before the required aggregate can pass. Browser checks build the core
+dependency graph with installation scripts disabled. Use a manual dispatch for
 a full workspace check on demand.
 
 Code changes must pass typecheck, lint ([code-style-typescript.md](code-style-typescript.md)), all
 unit tests, and the fixture-mode conformance suite. Live effort checks run separately from the PR gate.
 Desktop end-to-end jobs remain planned. A red required check blocks merge.
 
-`pnpm ci:workspaces` is the common local/required-CI workspace gate. It completes
-lint and typecheck before running all workspace test tasks with one Turbo task at
-a time. Each package retains its Vitest pool and its tests' native child-process
-races; no test is filtered and no readiness or case deadline is extended. This
-prevents independent package pools from multiplying the same CPU budget while
-linters and typecheckers also run. Required CI retains synthetic native-worker
-timings separately from cached task results; a local or advisory pass does not
-clear a failed required run. The full `pnpm run ci` adds the remaining build,
+`pnpm ci:workspaces` completes lint and typecheck before running all local
+workspace tests with one Turbo task at a time. The [push workflow](../../.github/workflows/ci.yml)
+keeps both static checks across every workspace. It runs the shared packages'
+tests in sequence on that runner. Three other runners build and test the CLI
+using Vitest's file partitioning. Each uses a verified native component from
+the same workflow run. The CLI build and test remain uncached. Native DB
+diagnostics stay with the shared packages and retain the per-attempt path
+that forces fresh execution. The required join checks both jobs for success.
+All test and child-process deadlines still apply. Only the workspace job
+saves the shared Linux Turbo cache. Coverage can restore it. Build all
+workspaces on each Node 22 host before running tasks with `--only`. Verify
+the complete task graph when changing prerequisites. One nightly host
+runs the full typecheck and all four run their assigned tests.
+
+The Linux GNU and Windows x64 profiles unblock the corresponding host tests
+as a group. The other six profiles run independently. The Mac advisory uses
+the second group. A single-host job downloads all attempts for its own
+target in the current run. Package and map assembly require both groups
+and check the complete inventory. The required join also checks each group
+explicitly. CI uses macOS 26 for Apple Silicon native checks. The release
+and full Node 22 workflows keep macOS 15 and request all eight profiles.
+
+The required wire job owns one `pnpm test:acceptance-tools` invocation.
+The [filesystem and secrets controls](../../tools/causal-controls/README.md)
+use three and seven shards respectively. The [usage controls](../../tools/usage-coverage-controls/README.md)
+keep all mutation phases together on one runner and the complete permanent
+cohort on another. Only the mutation leg needs the historical replay
+predecessor. Each leg retains its own evidence. Empty uploads fail an
+otherwise successful control or DB job. The aggregate refuses
+a missing, skipped, cancelled or failed required job. See the
+[CI timing analysis](../analysis/ci-duration-2026-12-29.md) for the measurements
+behind this schedule. The full `pnpm run ci` adds the remaining build,
 formatting, isolation, smoke and causal checks.
 
 `pnpm gate` ([tools/ci/local-gate.mjs](../../tools/ci/local-gate.mjs)) is the same gate run in
 parallel, roughly 45 minutes where `pnpm run ci` takes about 94 on a developer machine. It reads the
 steps from the root `ci` script (so it cannot drift from it), runs the ordinary steps serially and
 stops at the first failure, runs the causal-control families in parallel lanes cut into the same
-shards CI runs, and then package and Web coverage in order (`--profile fast` runs each in a separate lane,
+shards CI runs, with at most eight causal workers on the local machine. Package and Web coverage
+follow in order (`--profile fast` runs each in a separate lane,
 `--only <step,step>` re-runs named steps). It adds one step `pnpm run ci` lacks, the workspace
 tests under the CI environment (`CI=true GITHUB_ACTIONS=true`, past the Turbo cache). The
 installed-CLI smoke and the product map controls need every platform's native component and stay

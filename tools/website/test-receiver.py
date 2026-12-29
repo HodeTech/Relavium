@@ -1,5 +1,6 @@
 """Exercise the installed receiver's boundaries with synthetic archives and loopback responses."""
 
+import fcntl
 import hashlib
 import importlib.util
 import io
@@ -154,11 +155,11 @@ class Receiver(unittest.TestCase):
             self.assertEqual(self.preview.readlink(), self.target)
             self.assertFalse(self.current.is_symlink())
             lock.assert_called_once()
-            self.assertEqual(lock.call_args.args[1], deploy.fcntl.LOCK_EX)
+            self.assertEqual(lock.call_args.args[1], fcntl.LOCK_EX)
 
         stream = io.BytesIO(self.data)
         with patch.object(deploy, "check_preview", side_effect=preview) as check, \
-             patch("sys.stdin", Mock(buffer=stream)), patch.object(deploy.fcntl, "flock") as lock:
+             patch("sys.stdin", Mock(buffer=stream)), patch.object(fcntl, "flock") as lock:
             self.invoke("publish")
             check.assert_called_once()
         self.assertEqual(self.current.readlink(), self.target)
@@ -205,16 +206,46 @@ class Receiver(unittest.TestCase):
             self.invoke(None, "rollback", release)
         self.assertEqual(self.current.readlink(), Path("releases") / release)
 
+    def test_rehearsal_installers_cannot_be_published_or_restored(self):
+        extras = {name: b"private" for name in deploy.PREVIEW_INSTALLERS}
+        files = {**FILES, **extras}
+        payload = archive(files)
+        self.assertEqual(deploy.inspect_archive(payload, rehearsal=True), set(files))
+        for name in extras:
+            with self.subTest(name=name):
+                public = archive({**FILES, name: b"private"})
+                incomplete = archive({k: v for k, v in files.items() if k != name})
+                with self.assertRaises(ValueError):
+                    deploy.inspect_archive(public)
+                with self.assertRaisesRegex(ValueError, "Missing rehearsal installer"):
+                    deploy.inspect_archive(incomplete, rehearsal=True)
+        with self.assertRaises(ValueError):
+            deploy.publish(self.root, payload)
+        self.assertFalse(self.current.is_symlink())
+        self.assertEqual(list(self.releases.iterdir()), [])
+        digest = hashlib.sha256(payload).hexdigest()
+        release = self.releases / digest
+        release.mkdir()
+        deploy.inspect_archive(payload, release, rehearsal=True)
+        with self.assertRaisesRegex(ValueError, "Unexpected website file"):
+            deploy.release_bytes(release, files)
+        with self.assertRaisesRegex(ValueError, "Invalid retained"):
+            deploy.activate(self.root, digest, self.root)
+        self.assertFalse(self.current.is_symlink())
+        self.assertFalse(self.preview.is_symlink())
+
     def test_noncanonical_input_is_not_retained(self):
         # A valid archive with surplus padding cannot be reproduced from its files.
+        padded = self.data + bytes(512)
         with self.assertRaises(ValueError):
-            deploy.publish(self.root, self.data + bytes(512))
+            deploy.publish(self.root, padded)
         self.assertEqual(list(self.releases.iterdir()), [])
 
     def test_failed_inspection_and_modified_retained_files(self):
         with patch.object(deploy, "check_preview") as check:
+            outside = archive(extras=[("../index.html", b"x")])
             with self.assertRaises(ValueError):
-                deploy.publish(self.root, archive(extras=[("../index.html", b"x")]))
+                deploy.publish(self.root, outside)
             self.assertFalse((self.root / "index.html").exists())
             self.assertEqual(list(self.releases.iterdir()), [])
             target = self.root / self.target
@@ -260,12 +291,12 @@ class Receiver(unittest.TestCase):
             handle, operation = lock.call_args.args
             self.assertEqual(Path(handle.name), self.root / ".lock")
             self.assertFalse(handle.closed)
-            self.assertEqual(operation, deploy.fcntl.LOCK_EX)
+            self.assertEqual(operation, fcntl.LOCK_EX)
             self.assertEqual(root, self.root)
             self.assertFalse(list(root.glob(".incoming-*")))
             raise OSError("cleanup unavailable")
 
-        with patch.object(deploy.fcntl, "flock", wraps=deploy.fcntl.flock) as lock, \
+        with patch.object(fcntl, "flock", wraps=fcntl.flock) as lock, \
              patch.object(deploy, "prune_incoming", side_effect=fail_cleanup) as cleanup, \
              patch("sys.stderr", io.StringIO()) as stderr, patch.object(deploy, "check_preview"):
             deploy.publish(self.root, self.data)
@@ -325,7 +356,8 @@ class Receiver(unittest.TestCase):
         requests.extend([("/docs", 200, MANUAL), ("/docs/?lang=tr", 200, MANUAL)])
         requests.append(("/missing/preview-check", 404, FILES["404.html"]))
         for failure in (None, "status", "extra", "short", "timeout"):
-            with self.subTest(failure=failure), patch.object(deploy.http.client, "HTTPConnection") as http:
+            with (self.subTest(failure=failure), patch.object(deploy.http.client, "HTTPConnection") as http,
+                  patch.object(signal, "alarm", wraps=signal.alarm) as alarm):
                 connection = http.return_value
                 responses = []
                 for url, status, data in requests:
@@ -350,7 +382,7 @@ class Receiver(unittest.TestCase):
                                      [call("GET", url) for url, _, _ in requests])
                 http.assert_called_once_with("127.0.0.1", 7080, timeout=4)
                 connection.close.assert_called_once()
-                self.assertEqual(signal.alarm(0), 0)
+                self.assertEqual(alarm.call_args_list, [call(60), call(0)])
 
 
 if __name__ == "__main__":

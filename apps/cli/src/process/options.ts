@@ -134,6 +134,18 @@ export function extractGlobalOptions(argv: readonly string[]): ExtractedArgv {
       rest.push(...tokens.slice(i));
       break;
     }
+    // Keep this command's version operand out of the parent's --version action.
+    if (rest[0] === 'update' && (token === '--version' || token.startsWith('--version='))) {
+      const version = token === '--version' ? tokens[++i] : token.slice('--version='.length);
+      if (!version || version.startsWith('-') || rest.some((arg) => arg.startsWith('--version=')))
+        return {
+          raw,
+          rest: [...prefix, ...rest],
+          error: new CliError('invalid_invocation', 'Use relavium update --version X.Y.Z.'),
+        };
+      rest.push('--version=' + version);
+      continue;
+    }
     if (rest[0] === 'chat' && (token === '-p' || token === '--print')) {
       const operand = tokens[i + 1];
       if (operand === undefined) rest.push(token);

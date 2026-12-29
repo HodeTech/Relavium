@@ -4,7 +4,9 @@ import { isMainModule, resolveGit } from './tool-entry.mjs';
 
 const commit = /^[0-9a-f]{40}$/u;
 const contentPaths = [
-  /^site\//u,
+  // New executable installers, inventory and public trust pins need the full gate.
+  /^site\/(?:404\.html|index\.html|README\.md|docs\/index\.html|(?:docs|styles)\.css|(?:docs|script|workflow)\.js)$/u,
+  /^site\/assets\/[^/]+\.(?:jpg|png|svg|woff2|txt)$/u,
   /^docs\/.*\.md$/u,
   /^(?:apps|packages)\/[^/]+\/(?:README|CHANGELOG)\.md$/u,
   /^(?:README|CLAUDE|AGENTS|CONTRIBUTING|SECURITY|CHANGELOG)\.md$/u,

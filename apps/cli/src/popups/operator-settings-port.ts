@@ -130,6 +130,17 @@ export interface WebPermissionsPort {
 }
 
 export interface OperatorSettingsPort {
+  readonly updates?: Pick<
+    typeof import('../updates/service.js'),
+    | 'readUpdateStatus'
+    | 'checkForUpdate'
+    | 'installUpdate'
+    | 'setUpdateMode'
+    | 'skipUpdate'
+    | 'cancelUpdate'
+    | 'updateErrorMessage'
+  > &
+    Partial<Pick<typeof import('../updates/service.js'), 'subscribeBackgroundUpdates'>>;
   readonly diagnostics?: import('./diagnostics-session.js').OpenDiagnostics | undefined;
   readonly titles?: import('../chat/title-operator.js').TitleOperator | undefined;
   readonly web?: WebPermissionsPort;

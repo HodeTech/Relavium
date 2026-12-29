@@ -29,6 +29,7 @@ describe('driveInk opens the text for a typed `/mode auto` without the acceptanc
     const output = new OwnedTtyOutput();
     const stderr = new OwnedTtyOutput();
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const popupClosed = vi.spyOn(store, 'noteQueueOverlayEscape');
     const bus = new RunEventBus({ now: () => new Date(0).toISOString() });
     const handle = createSessionHandle(bus, 'risks-first', () => undefined, 16, 'subscribe-only');
     const lines: string[] = [];
@@ -51,12 +52,18 @@ describe('driveInk opens the text for a typed `/mode auto` without the acceptanc
         autoRisks: risks,
       },
     };
+    let interrupt: (() => void) | undefined;
     const driving = driveInk({
       workOwner: owner,
       handle,
       store,
       suspendPort: createSuspendPort(),
-      subscribeInterrupt: () => () => undefined,
+      subscribeInterrupt: (listener) => {
+        interrupt = listener;
+        return () => {
+          interrupt = undefined;
+        };
+      },
       startSession: () => undefined,
       onActivated: () => {
         activated = true;
@@ -113,25 +120,33 @@ describe('driveInk opens the text for a typed `/mode auto` without the acceptanc
     try {
       await vi.waitFor(() => expect(activated).toBe(true));
       input.push('/mode auto');
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await vi.waitFor(() => expect(output.frames.join('')).toContain('/mode auto'));
       input.push('\r');
+      await vi.dynamicImportSettled();
       // The first thing on screen is the text of the risks: its title is the first line a person reads.
       await vi.waitFor(() => expect(output.frames.join('')).toContain(AUTO_RISKS_TEXT.title));
       expect(lines).toEqual([]); // the line never reached the session's dispatch
       expect(applied).toEqual([]);
       expect(risks.writes()).toBe(0);
-      // Esc twice (the text, then the list), a beat apart so each is its own key; then the chat ends.
-      for (let i = 0; i < 2; i += 1) {
-        input.push('\u001b');
-        await new Promise<void>((resolve) => setTimeout(resolve, 100));
-      }
+      // Wait for the list and then its close so a pending Esc cannot absorb the next key.
+      const beforeList = output.frames.length;
+      input.push('\u001b');
+      await vi.waitFor(() =>
+        expect(output.frames.slice(beforeList).join('')).toContain('Choose how the agent'),
+      );
+      expect(popupClosed).not.toHaveBeenCalled();
+      input.push('\u001b');
+      await vi.waitFor(() => expect(popupClosed).toHaveBeenCalledOnce());
+      const beforeExit = output.frames.length;
       input.push('/exit');
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await vi.waitFor(() => expect(output.frames.slice(beforeExit).join('')).toContain('/exit'));
       input.push('\r');
       await vi.waitFor(() => expect(lines).toEqual(['/exit']));
       await driving;
     } finally {
+      // Wake the driver on a failed assertion so teardown cannot hide it.
       requestedExit = true;
+      interrupt?.();
       await settled;
     }
   });

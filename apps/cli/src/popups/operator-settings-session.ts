@@ -4,6 +4,7 @@ import { nodePlatformLimit } from './node-platform.js';
 import { configurationFailure } from '../config/publication-observer.js';
 import { classified } from '../diagnostics/source.js';
 import { openDiagnostics } from './diagnostics-session.js';
+import { openUpdates } from './updates-session.js';
 import { workerPermissions } from './worker-permissions.js';
 import { openAccess, type SettingsAnchor } from './access-navigation.js';
 import { basename, join } from 'node:path';
@@ -295,17 +296,24 @@ export function openOperatorSettings(
   port: OperatorSettingsPort,
   anchor?: SettingsAnchor,
 ): PopupOpenResult {
-  if (request.section === 'diagnostics') return openDiagnostics(request, port);
-  if (request.section === 'web') return openAccess(request);
+  switch (request.section) {
+    case 'diagnostics':
+      return openDiagnostics(request, port);
+    case 'updates':
+      return openUpdates(request);
+    case 'web':
+      return openAccess(request);
+  }
   const { host, origin } = request;
   const confinement = request.port.permissions?.confinement;
   const projectConfinement = confinement?.currentProject;
   const atHome = request.port.surface === 'home';
   const available = settingsSectionsFor(atHome);
   const sections = available.filter(
-    (section) => section.id !== 'web' && section.id !== 'diagnostics',
+    ({ id }) => id !== 'web' && id !== 'diagnostics' && id !== 'updates',
   );
   const diagnostics = available.find((section) => section.id === 'diagnostics');
+  const updates = available.find((section) => section.id === 'updates');
   const webSection = available.find((section) => section.id === 'web');
   const { target, fileLabel, targetSummary, header } = settingsTarget(port);
   const pathStep: PopupContent = {
@@ -1358,6 +1366,14 @@ export function openOperatorSettings(
       match: 'search page fetch domain internet web tools',
       enterVerb: 'open',
     });
+  if (updates)
+    shortcuts.push({
+      id: updates.id,
+      label: updates.label,
+      effect: updates.effect,
+      match: 'update updates upgrade version install release automatic notifications /update',
+      enterVerb: 'open',
+    });
   if (diagnostics)
     shortcuts.push({
       id: diagnostics.id,
@@ -1412,6 +1428,7 @@ export function openOperatorSettings(
       'safeguards',
       'catalog',
       'terminal',
+      'updates',
       'diagnostics',
       'install',
     ];
@@ -2386,6 +2403,7 @@ export function openOperatorSettings(
           };
           context.close();
           if (target === 'diagnostics') openDiagnostics({ ...request, returnToSettings }, port);
+          else if (target === 'updates') openUpdates({ ...request, returnToSettings });
           else if (target === 'web') openAccess({ ...request, returnToSettings });
           else
             void openSettings({

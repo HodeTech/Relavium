@@ -52,6 +52,10 @@ Vercel AI SDK decision recorded under ADR-0004).
 > engine rewrite or a general native-adapter exemption. The metadata contract
 > owns platform profiles, dependency pin/audit and native acceptance gates.
 
+> Partially superseded 2026-12-27 by [ADR-0275](../decisions/0275-install-a-private-cli-runtime-per-platform.md).
+> The per-user launcher and installation/update helper may also use Rust.
+> Product choices, preferences and presentation remain in TypeScript.
+
 ## 3. Local-first by default
 
 Phase 1 has zero cloud dependency and requires no account. Agents run on the user's

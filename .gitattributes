@@ -80,8 +80,20 @@ packages/shared/src/media-iterator.ts text eol=lf
 packages/shared/src/media-verifier-ogg.ts text eol=lf
 packages/shared/src/media-verifier-webm.ts text eol=lf
 packages/shared/src/usage-coverage-fold.ts text eol=lf
+site/hello.relavium.yaml text eol=lf
+tools/native-cli/host/production/*.json text eol=lf
+tools/native-cli/fixtures/checksums/reviewed.gpg -text
+tools/native-cli/fixtures/checksums/SHASUMS256.txt.asc text eol=lf
 site/install.sh text eol=lf
 site/install.ps1 text eol=lf
 site/install.cmd text eol=lf
 tools/cli-package/install-compat.cjs text eol=lf
 tools/website/install-common.cjs text eol=lf
+
+# Stable source hashes for private CLI runtime envelopes across build hosts.
+pnpm-lock.yaml text eol=lf
+tools/native-cli/host/Cargo.lock text eol=lf
+tools/native-cli/host/**/*.rs text eol=lf
+tools/native-cli/*.py text eol=lf
+tools/website/native-* text eol=lf
+tools/website/native_*.py text eol=lf

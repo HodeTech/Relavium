@@ -479,6 +479,7 @@ function command(program, args, options, context) {
   return result.stdout;
 }
 export function validateNativeProfile({
+  cargo,
   repository,
   native,
   target,
@@ -491,7 +492,7 @@ export function validateNativeProfile({
   const args = [`+${NATIVE_TOOLCHAIN}`, 'test', '--release', '--locked', '--target', target];
   parseRustListing(
     command(
-      'cargo',
+      cargo,
       [...args, '--', '--list'],
       { cwd: native, env: environment },
       { phase: 'rust-list' },
@@ -499,7 +500,7 @@ export function validateNativeProfile({
     process.platform,
   );
   const build = command(
-    'cargo',
+    cargo,
     [...args, '--no-run', '--message-format=json'],
     {
       cwd: native,

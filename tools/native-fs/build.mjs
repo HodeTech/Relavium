@@ -1,8 +1,15 @@
 /** Contributor-only current-target build. Never used as an installed-user fallback. */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateNativeProfile } from './profile.mjs';
 import {
@@ -74,7 +81,7 @@ function contributorBuildEnvironment() {
   const buildEnvironment = { ...process.env, CARGO_INCREMENTAL: '0' };
   for (const key of Object.keys(buildEnvironment)) {
     if (
-      /^(?:RUSTC|RUSTC_BOOTSTRAP|RUSTFLAGS|RUSTDOCFLAGS|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|CARGO_(?!HOME$).*)$/u.test(
+      /^(?:CC|CXX|CFLAGS|CXXFLAGS|SDKROOT|DEVELOPER_DIR|RUSTC|RUSTC_BOOTSTRAP|RUSTFLAGS|RUSTDOCFLAGS|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|CARGO_(?!HOME$).*)$/u.test(
         key,
       )
     )
@@ -90,8 +97,26 @@ function contributorBuildEnvironment() {
   if (process.platform === 'darwin') buildEnvironment.MACOSX_DEPLOYMENT_TARGET = '11.0';
   return buildEnvironment;
 }
-function buildCurrent() {
-  const binding = nativeSourceBinding(repository);
+// Select the rustup proxies together, independently of the contributor's PATH.
+// The Linux build images keep the tools separate from the writable Cargo cache.
+function rustTools() {
+  const homes = [process.env.CARGO_HOME, join(homedir(), '.cargo')];
+  if (process.platform === 'linux') homes.push('/usr/local/cargo');
+  if (process.platform === 'darwin')
+    homes.push('/opt/homebrew/opt/rustup', '/usr/local/opt/rustup');
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  for (const home of homes) {
+    if (!home || !isAbsolute(home)) continue;
+    const rustc = join(home, 'bin', 'rustc' + ext);
+    const cargo = join(home, 'bin', 'cargo' + ext);
+    if (![rustc, cargo].every(existsSync)) continue;
+    if ([rustc, cargo].some((file) => realpathSync(file).startsWith(repository + sep)))
+      throw new Error('NATIVE_FS_BUILD_TOOLCHAIN');
+    return { rustc, cargo };
+  }
+  throw new Error('NATIVE_FS_BUILD_TOOLCHAIN');
+}
+function reuseCurrent(binding) {
   let present;
   try {
     present = inspectNativeAssets(join(repository, 'apps/cli', NATIVE_DIRECTORY), { binding });
@@ -112,30 +137,59 @@ function buildCurrent() {
         build: 'verified-source-bound-reuse',
       }),
     );
-    return;
+    return true;
   }
+  return false;
+}
+function buildCurrent() {
+  const binding = nativeSourceBinding(repository);
+  if (reuseCurrent(binding)) return;
   const buildEnvironment = contributorBuildEnvironment();
-  const compiler = spawnSync('rustc', [`+${NATIVE_TOOLCHAIN}`, '--version'], {
+  const { rustc, cargo } = rustTools();
+  const compiler = spawnSync(rustc, [`+${NATIVE_TOOLCHAIN}`, '--version'], {
     cwd: native,
     encoding: 'utf8',
+    env: buildEnvironment,
     shell: false,
   });
   if (compiler.status !== 0 || !compiler.stdout.startsWith(`rustc ${NATIVE_TOOLCHAIN} `))
     throw new Error('NATIVE_FS_BUILD_TOOLCHAIN');
-  const build = spawnSync(
-    'cargo',
-    [`+${NATIVE_TOOLCHAIN}`, 'build', '--release', '--locked', '--target', target],
-    { cwd: native, stdio: 'inherit', shell: false, env: buildEnvironment },
-  );
+  // rustc remaps source locations but the Darwin linker otherwise writes the
+  // absolute output path into LC_ID_DYLIB. Set it on this cdylib alone.
+  const darwin = process.platform === 'darwin';
+  const args = [
+    `+${NATIVE_TOOLCHAIN}`,
+    darwin ? 'rustc' : 'build',
+    '--release',
+    '--locked',
+    '--target',
+    target,
+  ];
+  if (darwin)
+    args.push(
+      '--lib',
+      '--',
+      '-C',
+      'link-arg=-Wl,-install_name,@rpath/librelavium_fs_metadata.dylib',
+    );
+  const build = spawnSync(cargo, args, {
+    cwd: native,
+    stdio: 'inherit',
+    shell: false,
+    env: buildEnvironment,
+  });
   if (build.status !== 0 || build.error !== undefined) throw new Error('NATIVE_FS_BUILD_FAILED');
   let library = 'librelavium_fs_metadata.so';
   if (process.platform === 'win32') library = 'relavium_fs_metadata.dll';
   else if (process.platform === 'darwin') library = 'librelavium_fs_metadata.dylib';
   const bytes = readFileSync(join(native, 'target', target, 'release', library));
+  if (darwin && (!bytes.includes('@rpath/' + library) || bytes.includes(repository)))
+    throw new Error('NATIVE_FS_PRIVATE_INSTALL_NAME');
   const loader = readFileSync(join(repository, 'tools/native-fs/loader.cjs'));
   const execution = executeProtocol(bytes);
   const validation = profileRequested
     ? validateNativeProfile({
+        cargo,
         repository,
         native,
         target,

@@ -179,6 +179,9 @@ const ANSWERS: Readonly<Record<string, (home: Home) => void | Promise<void>>> = 
   permissions: (home) => {
     expect(home.controller.getSnapshot().notice).toBe('/permissions is not available here.');
   },
+  update: (home) => {
+    expect(home.controller.getSnapshot().notice).toBe('Settings are not available here.');
+  },
   settings: (home) => {
     expect(home.controller.getSnapshot().notice).toBe('Settings are not available here.');
   },

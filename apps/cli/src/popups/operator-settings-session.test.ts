@@ -53,6 +53,12 @@ import { currentStep, popupLegend, visibleRows } from './popup-reducer.js';
 import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
 import type { SettingsPort } from './settings-port.js';
 
+vi.mock('../updates/service.js', async (original) => ({
+  ...(await original<typeof import('../updates/service.js')>()),
+  subscribeBackgroundUpdates: vi.fn(),
+  readUpdateStatus: () => ({ current: '0.2.0', mode: 'manual', managed: true }),
+}));
+
 describe('operator Settings', () => {
   let home: string;
   let cwd: string;
@@ -1771,6 +1777,7 @@ describe('operator Settings', () => {
         ['terminal', 'Terminal & display'],
         ['requests', 'Requests & data'],
         ['catalog', 'Model catalog'],
+        ['updates', 'CLI updates'],
         ['diagnostics', 'Diagnostics'],
         ['install', 'This install'],
         ['maintenance', 'Maintenance'],
@@ -1785,6 +1792,8 @@ describe('operator Settings', () => {
       const settings: SettingsPort = { surface, operator: port, announce: () => {} };
       const route = (line: string) => routePopupLine(line, { doctor: false, settings });
       expect(route('/settings')).toEqual({ kind: 'operator-settings' });
+      expect(route('/update')).toEqual({ kind: 'operator-settings', section: 'updates' });
+      expect(route('/update install')).toBeUndefined();
       for (const [id, label] of sections) {
         const listed = rig(undefined, { surface });
         const direct = route('/settings ' + id);
@@ -1794,8 +1803,12 @@ describe('operator Settings', () => {
           continue;
         }
         expect(direct).toEqual({ kind: 'operator-settings', section: id });
-        const title =
-          id === 'diagnostics' ? 'Diagnostics' : id === 'web' ? 'Tasks' : label + ' · ' + id;
+        const titles: Partial<Record<SettingsSection, string>> = {
+          diagnostics: 'Diagnostics',
+          web: 'Tasks',
+          updates: 'Updates',
+        };
+        const title = titles[id] ?? label + ' · ' + id;
         expect(rig(id, { surface }).step().spec.name).toBe(title);
         expect(listed.rows().all).toContain(
           id === 'maintenance' ? label + ' Chats, workflow runs, agents & archives' : label,
@@ -1816,6 +1829,22 @@ describe('operator Settings', () => {
       expect(existsSync(globalConfigPath(home))).toBe(false);
     },
   );
+
+  it.each([
+    ['/update', 'updates'],
+    ['upgrade', 'updates'],
+  ])('opens %s from Settings search and returns to the same result', (query, target) => {
+    const test = rig();
+    test.key('/');
+    test.settle();
+    test.host.paste(query);
+    expect(test.rows().highlighted).toBe(target);
+    test.key('', ENTER);
+    expect(test.host.getSnapshot().frame?.spec.id).toBe(target);
+    test.key('', ESC);
+    expect(test.rows().highlighted).toBe(target);
+    expect(test.step().state.filter).toBe(query);
+  });
 
   it.each([
     ['Model catalog', 'signed-catalog'],

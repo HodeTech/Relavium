@@ -16,6 +16,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decodeUndoIndex, encodeUndoRecord, type UndoRecord } from './index-codec.js';
 import { UndoJournal, type UndoJournalOptions } from './journal.js';
 import { ChatUndo } from './session.js';
+import { withOwnedAsyncClaim } from '../instructions/owned-state-claim.js';
+import { openUndoRoot } from './owner.js';
 import { sweepEndedUndo } from './sweep.js';
 
 const roots: string[] = [];
@@ -533,6 +535,11 @@ recordingCase(
       if ('state' in capture) throw new Error(capture.reason);
       await capture.voidBeforeEffect();
       await verifyRecording([], async () => {
+        const root = openUndoRoot(options.home, false);
+        if (!root) throw new Error('Missing journal root');
+        await withOwnedAsyncClaim(root, '.claim', async () => {
+          expect(await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('incomplete');
+        });
         const competing = new Database(join(options.home, '.relavium', 'undo-v1', '.claim'), {
           fileMustExist: true,
         });

@@ -1,4 +1,5 @@
 import { CliError } from '../process/errors.js';
+import { suspendTerminalTitle } from '../process/terminal-title.js';
 import { EgressWorkScope } from '../engine/egress-work.js';
 
 import {
@@ -104,7 +105,12 @@ export async function suspendFullScreen(
         await writeControl(EXIT_ALT_SCREEN + SHOW_CURSOR); // Ink does not own this surface's buffer.
         altExited = true;
       }
-      await body();
+      const reclaimTitle = suspendTerminalTitle();
+      try {
+        await body();
+      } finally {
+        reclaimTitle?.();
+      }
     } catch (error) {
       pending = { error };
     }
@@ -353,7 +359,15 @@ export const defaultJobControlLifecycle: JobControlLifecycle = {
     return () => process.removeListener('SIGCONT', listener);
   },
   suspendSelf: () => {
-    if (process.platform !== 'win32') process.kill(process.pid, 'SIGTSTP');
+    if (process.platform === 'win32') return;
+    // Also cover the gap between Ink mounts. A full-screen handoff already
+    // released the title, so it alone reclaims it when Ink resumes.
+    const reclaimTitle = suspendTerminalTitle();
+    try {
+      process.kill(process.pid, 'SIGTSTP');
+    } finally {
+      reclaimTitle?.();
+    }
   },
   keepAlive: () => {
     // A ref'd timer that never fires in practice (the largest delay Node takes, about 24 days): it is a handle and nothing else.

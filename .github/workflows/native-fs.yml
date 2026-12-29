@@ -2,6 +2,11 @@
 name: Native filesystem assets
 on:
   workflow_call:
+    inputs:
+      ci-group:
+        description: 'CI can start host-only tests early. Release and the Node floor require all profiles.'
+        type: string
+        default: all
 permissions:
   contents: read
 env:
@@ -9,6 +14,7 @@ env:
   TURBO_TEAM: ''
 jobs:
   native-fs:
+    if: inputs.ci-group == 'all' || inputs.ci-group == 'platforms'
     name: native metadata profile (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -18,11 +24,8 @@ jobs:
             os: macos-15-intel
             arch: x64
           - target: aarch64-apple-darwin
-            os: macos-15
+            os: ${{ inputs.ci-group == 'platforms' && 'macos-26' || 'macos-15' }}
             arch: arm64
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-24.04
-            arch: x64
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
             arch: arm64
@@ -32,15 +35,12 @@ jobs:
           - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
             arch: arm64
-          - target: x86_64-pc-windows-msvc
-            os: windows-2022
-            arch: x64
           - target: aarch64-pc-windows-msvc
             os: windows-11-arm
             arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    steps:
+    steps: &profile-steps
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         env:
           GIT_CONFIG_COUNT: '1'
@@ -85,3 +85,20 @@ jobs:
           path: ${{ runner.temp }}/native-fs-artifact/*
           retention-days: 7
           if-no-files-found: error
+
+  native-hosts:
+    if: inputs.ci-group == 'all' || inputs.ci-group == 'hosts'
+    name: native metadata profile (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            arch: x64
+          - target: x86_64-pc-windows-msvc
+            os: windows-2022
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps: *profile-steps

@@ -172,11 +172,23 @@ export function testEffectPopup(origin: PopupOrigin): PopupSpec {
 export const settingsPopupBox = (variant: Variant, live?: PopupFrame, locked = false): PopupBox =>
   popupBoxOf(live, variant, undefined, locked);
 
+export const OPERATOR_VIEWS = [
+  {
+    name: 'settings-operator',
+    command: '/settings limits',
+    title: 'The /settings popup shows the turn limits',
+    landmark: 'Chat turns',
+  },
+  {
+    name: 'settings-update',
+    command: '/update',
+    title: 'The /update popup shows the installed version and an explicit check',
+    landmark: 'Check now',
+  },
+] as const;
+
 export const OPERATOR_SETTINGS_SURFACE = {
-  title: 'The /settings popup shows the turn limits',
   exitKey: 'Esc',
-  landmark: 'Chat turns',
-  selectedRow: 'Chat turns',
   belowFloor: /Enlarge to 80[x×]24/iu,
   popup: settingsPopupBox,
 } as const;
@@ -184,7 +196,19 @@ export const OPERATOR_SETTINGS_SURFACE = {
 export function operatorSettingsPortFor(): OperatorSettingsPort {
   const home = join(tmpdir(), 'relavium-matrix-operator');
   const target = join(home, '.relavium', 'config.toml');
+  const refuse = (): never => {
+    throw new Error('Only the offline update screen is mounted.');
+  };
   return {
+    updates: {
+      readUpdateStatus: () => ({ current: '0.2.0', mode: 'manual', managed: true }),
+      installUpdate: refuse,
+      checkForUpdate: refuse,
+      setUpdateMode: refuse,
+      skipUpdate: refuse,
+      cancelUpdate: refuse,
+      updateErrorMessage: refuse,
+    },
     cwd: home,
     home,
     target,
@@ -212,9 +236,10 @@ export function operatorSettingsPortFor(): OperatorSettingsPort {
 export async function driveOperatorSettings(
   m: Pick<Parameters<typeof driveSettings>[0], 'settle' | 'until' | 'frame'>,
   type: (line: string) => Promise<void>,
+  view: (typeof OPERATOR_VIEWS)[number],
 ): Promise<void> {
-  await type('/settings limits');
-  await m.until(() => m.frame().join('\n').includes(OPERATOR_SETTINGS_SURFACE.landmark));
+  await type(view.command);
+  await m.until(() => m.frame().join('\n').includes(view.landmark));
   await m.settle();
 }
 

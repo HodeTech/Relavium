@@ -8,6 +8,16 @@ Home and interactive chat ask you to use a capable terminal or run `relavium --h
 The same applies when `TERM` is missing or blank, except on a Windows console with
 cursor support. Neither `--color` nor `--no-alt-screen` bypasses this check.
 
+Home and interactive chat request **Relavium** as the terminal title in both modes.
+The CLI uses the native Windows console title for Command Prompt and PowerShell.
+On terminals that support a title stack, it restores the previous title on exit and
+while an editor or job-control shell has the terminal. The title never includes a
+project name or conversation text. Scripts and JSON output receive no title controls.
+
+A terminal may keep its own label. For example, VS Code's default process-based tabs
+on macOS can show `node`, and Windows Terminal profiles can suppress application titles.
+Relavium leaves those preferences unchanged.
+
 ## The trade-off
 
 | | Full-screen (alternate-screen) | Inline |

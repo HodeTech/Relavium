@@ -219,6 +219,25 @@ describe('provider validate', () => {
 });
 
 describe('provider draft updates', () => {
+  it('distinguishes a saved draft, an identical import and a stale replacement in text output', async () => {
+    writeFileSync(join(cwd, 'original.toml'), toml);
+    writeFileSync(join(cwd, 'revised.toml'), toml.replace('/v1', '/v2'));
+    const original = readProviderDefinition('original.toml', cwd);
+    if (!original.valid) throw new Error('Expected a valid draft fixture.');
+    const replace = '1:' + original.definitionSha256;
+    expect((await invoke('import', 'original.toml', false)).out).toContain(
+      'Saved draft example-ai',
+    );
+    expect((await invoke('import', 'original.toml', false)).out).toContain('Draft already saved');
+    expect((await invoke('import', 'revised.toml', false)).err).toContain('A different draft');
+    expect((await invoke('import', 'revised.toml', false, { replace })).out).toContain(
+      'Saved revision 2 of example-ai',
+    );
+    expect((await invoke('import', 'original.toml', false, { replace })).err).toContain(
+      'The draft changed since inspection',
+    );
+  });
+
   it('compares the current definition and preserves read-only inspection on updater conflicts', async () => {
     writeFileSync(join(cwd, 'original.toml'), toml);
     writeFileSync(join(cwd, 'revised.toml'), toml.replace('/v1', '/v2'));

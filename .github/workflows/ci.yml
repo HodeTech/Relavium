@@ -7,7 +7,7 @@
 # Branch protection (set in the GitHub repo settings, not here): `ci`, `coverage` and `windows-concurrency`
 # are the REQUIRED status checks to merge into `main` (the Windows job since the maintainer's 2026-11-04
 # ruling: it is the CI lane that validates ADR-0106's Windows-scoped claims). `ci` is an aggregate: the workspace
-# job (`ci-work`: lint, typecheck, test, build, smokes) and the wire, usage, filesystem, secrets, packed CLI and
+# job (`ci-work`: static checks, package tests, build, smokes), CLI shards, wire, usage, filesystem, secrets, packed CLI and
 # product map control jobs feed it through an explicit success-only aggregation; they cannot silently skip or
 # fail while `ci` stays green. The other jobs self-label `(advisory)` — `floor-check` and
 # `peer-dep-gate`; the complete Node 22 suite lives in the separate `node-floor-full` workflow.
@@ -27,12 +27,9 @@
 # Third-party actions are pinned to a full commit SHA (the `# vX.Y.Z` comment tracks the
 # human-readable release) so a moved tag can't inject unreviewed code; bumps are deliberate.
 #
-# Install-script posture: `pnpm install` runs WITHOUT `--ignore-scripts` deliberately. Supply-chain risk is
-# handled more precisely one level up, by `pnpm.onlyBuiltDependencies` in the root package.json, which
-# allowlists the ONLY two packages permitted to run lifecycle scripts (`better-sqlite3` for its native
-# prebuild, `esbuild` for its platform binary). Every other transitive dependency is already blocked.
-# Passing `--ignore-scripts` here would break both of those and gain nothing — it is a weaker, blunter form
-# of a control the repo already applies.
+# The root pnpm.onlyBuiltDependencies list permits only better-sqlite3 and
+# esbuild. The CLI test workers install without scripts and explicitly
+# rebuild those two dependencies before running their shard.
 name: CI
 
 on:
@@ -64,11 +61,16 @@ jobs:
   scope:
     name: Select checks and validate documentation and website changes
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 15
     outputs:
       mode: ${{ steps.diff.outputs.mode }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        # Let checkout retry a stalled Git transfer. Only this step sees
+        # the low-speed settings, so tests keep their normal environment.
+        env: &checkout-transfer
+          GIT_HTTP_LOW_SPEED_LIMIT: '1'
+          GIT_HTTP_LOW_SPEED_TIME: '45'
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -81,8 +83,9 @@ jobs:
           BEFORE: ${{ github.event.before }}
           FORCED: ${{ toJSON(github.event.forced) }}
         run: node tools/ci/change-scope.mjs
-      - name: Validate content without installing the workspace
-        if: steps.diff.outputs.mode == 'content'
+      # Both modes must validate executable installers and the unpublished preview.
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - name: Validate content, installers and browser behavior
         shell: bash
         run: |
           set -euo pipefail
@@ -94,6 +97,21 @@ jobs:
           python3 -B tools/website/test-installer.py
           python3 -B tools/website/test-packaging.py
           python3 -B tools/website/test-receiver.py
+          pnpm --filter @relavium/core... install --frozen-lockfile --ignore-scripts
+          pnpm --filter @relavium/core... run build
+          node tools/website/smoke.mjs
+          python3 -B tools/website/test-native-preview.py
+
+  # Start host tests once the Linux and Windows x64 components are ready.
+  # Assembly and the gate still require every producer in both groups.
+  native-fs-hosts:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
+    uses: ./.github/workflows/native-fs.yml
+    permissions:
+      contents: read
+    with:
+      ci-group: hosts
 
   native-fs-assets:
     needs: scope
@@ -101,19 +119,21 @@ jobs:
     uses: ./.github/workflows/native-fs.yml
     permissions:
       contents: read
+    with:
+      ci-group: platforms
 
   # The workspace checks (lint, typecheck, test, build, smokes). They need only the native component, so they start with
   # the long control jobs and run beside them; the required `ci` context below joins this job like the others.
   ci-work:
-    needs: native-fs-assets
+    needs: native-fs-hosts
     name: workspace checks (lint · typecheck · test · build · smokes)
     runs-on: ubuntu-latest
-    # Run 50549800498 reached formatting at 54m35s after all workspace tests passed.
-    # Allow for runner variance and the remaining checks through offline budget replay.
-    # Only this job's deadline changes. Test and worker timeouts stay unchanged.
+    # CLI tests have their own runners. Keep static checks, package tests, the DB
+    # execution record and offline smokes in order on this runner.
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
           # The offline replay check independently verifies frozen blobs against its actual predecessor commit.
@@ -144,7 +164,7 @@ jobs:
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -181,13 +201,16 @@ jobs:
           echo "RELAVIUM_DB_NATIVE_DIAGNOSTICS=$RELAVIUM_DB_NATIVE_DIAGNOSTICS" >> "$GITHUB_ENV"
 
       # Keep the two large CLI heaps apart. Each static check gets its own 4 GiB limit.
-      # Finish both before starting one workspace test task at a time.
-      # Every file/case and all native races inside each test retain their original bounds.
+      # Limit only the test command to the non-CLI packages. The CLI still
+      # gets both static checks and emits a fresh build for the smokes.
       - name: Lint, typecheck, test
         env:
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
           TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
-        run: pnpm ci:workspaces
+        run: >-
+          pnpm turbo run lint &&
+          pnpm turbo run typecheck &&
+          pnpm turbo run test --concurrency=1 --filter='!relavium'
       # Setup/upload alone cannot prove native work executed or its children were joined.
       - name: Require native DB execution diagnostics
         run: node tools/ci/require-native-db-diagnostics.mjs
@@ -198,7 +221,7 @@ jobs:
           name: db-native-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/db-native-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 7
-          if-no-files-found: warn
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       # Typecheck the root/tooling *.config.ts that sit outside every package's tsc program.
       - name: Typecheck tooling configs
         run: pnpm typecheck:tools
@@ -290,23 +313,60 @@ jobs:
       - name: Smoke the budget replay compatibility harness (offline)
         run: pnpm smoke:budget-replay
 
+  # Each shard builds the CLI against the verified component for this run.
+  # Vitest partitions the full suite by file. No test filters or shared test cache.
+  cli-tests:
+    needs: native-fs-hosts
+    name: CLI tests (shard ${{ matrix.shard }} of 3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Download the verified current-host native component for source tests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
+          path: ${{ runner.temp }}/native-fs-assets
+          merge-multiple: false
+      - name: Select the newest verified own-run native component
+        run: node tools/native-fs/artifact.mjs select '${{ runner.temp }}/native-fs-assets' x86_64-unknown-linux-gnu
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build the two approved native dependencies
+        run: pnpm -r rebuild better-sqlite3 esbuild
+      - name: Run CLI tests
+        run: pnpm turbo run test --concurrency=1 --filter=relavium -- --shard=${{ matrix.shard }}/3
+
   # The REQUIRED `ci` context. It does no work of its own: it joins the workspace job and every control job and refuses every
   # result except `success`. (An ordinary job-level `if` or a failed dependency would skip it, and GitHub counts a skipped
   # required check as passing, so it runs `always()` and each guard below asserts its own dependency.) The work lives in
-  # `ci-work`, which starts with the control jobs instead of after them: the required check now ends when the slowest control
-  # job ends, not one whole job later (14.8 of the 70.5 minutes in the 2026-11-17 measurement). Like `packed-cli` it clears the remote-cache credentials:
-  # it runs repository code and has no use for them.
+  # `ci-work`, `cli-tests` and the control jobs. The join needs no remote-cache credentials.
   ci:
     needs:
       [
         scope,
+        native-fs-hosts,
         native-fs-assets,
         ci-work,
+        cli-tests,
         wire-mutations,
         usage-mutations,
         fs-mutations,
         secrets-mutations,
         packed-cli,
+        native-cli,
         map-controls,
       ]
     if: ${{ always() && (needs.scope.result != 'success' || needs.scope.outputs.mode != 'content') }}
@@ -320,13 +380,25 @@ jobs:
       TURBO_TEAM: ''
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
+        # The join needs only Node's version and the W8 guard.
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.nvmrc
+            /tools/ci/require-w8-acceptance.mjs
+            /tools/ci/tool-entry.mjs
 
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
+
+      - name: Require native CLI rehearsals
+        env:
+          NATIVE_CLI_RESULT: ${{ needs.native-cli.result }}
+        run: node -e "require('node:assert/strict').equal(process.env.NATIVE_CLI_RESULT, 'success')"
 
       - name: Require complete W8 causal acceptance jobs
         env:
@@ -348,7 +420,12 @@ jobs:
           PACKED_CLI_RESULT: ${{ needs.packed-cli.result }}
         run: node -e "require('node:assert/strict').equal(process.env.PACKED_CLI_RESULT, 'success')"
 
-      - name: Require all native component execution legs
+      - name: Require both native test hosts
+        env:
+          NATIVE_HOSTS_RESULT: ${{ needs.native-fs-hosts.result }}
+        run: node -e "require('node:assert/strict').equal(process.env.NATIVE_HOSTS_RESULT, 'success')"
+
+      - name: Require the remaining native profiles
         env:
           NATIVE_FS_RESULT: ${{ needs.native-fs-assets.result }}
         run: node -e "require('node:assert/strict').equal(process.env.NATIVE_FS_RESULT, 'success')"
@@ -358,6 +435,11 @@ jobs:
           MAP_CONTROLS_RESULT: ${{ needs.map-controls.result }}
         run: node -e "require('node:assert/strict').equal(process.env.MAP_CONTROLS_RESULT, 'success')"
 
+      - name: Require every CLI test shard
+        env:
+          CLI_TESTS_RESULT: ${{ needs.cli-tests.result }}
+        run: node -e "require('node:assert/strict').equal(process.env.CLI_TESTS_RESULT, 'success')"
+
       - name: Require complete workspace checks
         env:
           WORKSPACE_CHECKS_RESULT: ${{ needs.ci-work.result }}
@@ -366,11 +448,11 @@ jobs:
   # Offline, uncached semantic removal/restoration evidence. Required indirectly through ci.needs.
   # ADR-0105 isolated, current-source removal/restoration evidence, required through ci.needs.
   fs-mutations:
-    needs: native-fs-assets
+    needs: native-fs-hosts
     name: Wave 2 filesystem causal controls (shard ${{ matrix.shard }} of 3)
     # ADR-0106/0109 extend the original 26 controls with complete media/lifetime workloads.
     # The 20-minute job historically reached only 46 of 93 controls; the later budget covered 99.
-    # The current cohort is 115 controls (2026-10-25); this comment does not certify its execution.
+    # The current control inventory comes from tools/fs-policy-controls/mutations.mjs.
     # Per-phase 90-second/test 15-second deadlines and output/evidence ceilings remain unchanged.
     # Every phase retains a manifest of the whole source graph (about 200 KB each), so the 330 phase
     # manifests of one export passed the unchanged 64-MiB retained-evidence bound once Wave 3's PR95
@@ -384,6 +466,7 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -394,15 +477,13 @@ jobs:
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
         run: node tools/native-fs/artifact.mjs select '${{ runner.temp }}/native-fs-assets' x86_64-unknown-linux-gnu
       - name: Install (frozen lockfile)
         run: pnpm install --frozen-lockfile
-      - name: Verify causal outcome and worker lifecycle guards
-        run: pnpm test:acceptance-tools
       - name: Run filesystem removal and restoration controls
         env:
           RELAVIUM_ACCEPTANCE_EVIDENCE: ${{ runner.temp }}/wave2-acceptance
@@ -413,30 +494,23 @@ jobs:
         with:
           name: wave2-filesystem-${{ matrix.shard }}-of-3-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/wave2-acceptance/filesystem
-          if-no-files-found: warn
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
           retention-days: 7
 
   secrets-mutations:
-    needs: native-fs-assets
-    name: Wave 2 secrets causal controls (shard ${{ matrix.shard }} of 3)
-    # The historical 35-control, three-phase capture exceeded the former aggregate budget.
-    # MVP-3 grows the cohort to 139 controls, including nine startup authority controls.
-    # Each scrubber control runs its heavy file in three phases (about 24 s locally). One export
-    # of the whole cohort no longer fits the unchanged 64-MiB retained-evidence bound, so the
-    # legs each run and export a disjoint round-robin part (`--shard k/3`) under the
-    # unchanged per-phase, case/hook, output, 2,000-file and 64-MiB bounds. The cohort ran as two
-    # halves until 2026-11-17: a half took 41 to 52 minutes, which made it the critical path of the whole
-    # workflow, and three parts take about a third of the cohort each. The allowance stays 75 minutes (a leg
-    # took up to 48 minutes as a half, runner variance, not imbalance) and every bound is unchanged. This
-    # comment does not certify execution.
+    needs: native-fs-hosts
+    name: Wave 2 secrets causal controls (shard ${{ matrix.shard }} of 7)
+    # Keep all three phases of each control together. Every leg retains
+    # its own bounded evidence, and the join requires every leg.
     timeout-minutes: 75
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -447,35 +521,34 @@ jobs:
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
         run: node tools/native-fs/artifact.mjs select '${{ runner.temp }}/native-fs-assets' x86_64-unknown-linux-gnu
       - name: Install (frozen lockfile)
         run: pnpm install --frozen-lockfile
-      - name: Verify causal outcome and worker lifecycle guards
-        run: pnpm test:acceptance-tools
       - name: Run secrets removal and restoration controls
         env:
           RELAVIUM_ACCEPTANCE_EVIDENCE: ${{ runner.temp }}/wave2-acceptance
-        run: pnpm check:secrets-mutations --shard ${{ matrix.shard }}/3
+        run: pnpm check:secrets-mutations --shard ${{ matrix.shard }}/7
       - name: Retain bounded secrets control metadata
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: wave2-secrets-${{ matrix.shard }}-of-3-${{ github.run_id }}-${{ github.run_attempt }}
+          name: wave2-secrets-${{ matrix.shard }}-of-7-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/wave2-acceptance/secrets
-          if-no-files-found: warn
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
           retention-days: 7
 
   wire-mutations:
-    needs: native-fs-assets
+    needs: native-fs-hosts
     name: W8 wire causal acceptance
     timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -487,7 +560,7 @@ jobs:
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -496,6 +569,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build workspaces
         run: pnpm turbo run build
+      # This required job owns the offline tooling suite for all four
+      # families. The other legs use fresh checkouts for their controls.
       - name: Verify acceptance orchestration guards
         run: pnpm test:acceptance-tools
       - name: Run complete wire removal and restoration controls
@@ -508,20 +583,29 @@ jobs:
         with:
           name: w8-wire-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/w8-acceptance/wire
-          if-no-files-found: warn
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
           retention-days: 7
 
   # Offline, uncached semantic removal/restoration evidence. Required indirectly through ci.needs.
   usage-mutations:
-    needs: native-fs-assets
-    name: W8 usage causal acceptance
+    needs: native-fs-hosts
+    name: W8 usage causal acceptance (shard ${{ matrix.shard }} of 2)
+    # All mutation phases stay on leg 1. The full native and scale
+    # cohort runs on leg 2. Both must succeed.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
-          fetch-depth: 0
+          # The permanent shard checks HEAD and the index. Only the
+          # mutation shard runs the frozen historical replay.
+          fetch-depth: ${{ matrix.shard == 2 && 1 || 0 }}
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -530,6 +614,7 @@ jobs:
       # A squash/main-based checkout need not contain development's immutable predecessor object.
       # Fetch only this canonical pin during CI setup; the acceptance harness itself stays offline.
       - name: Ensure immutable replay predecessor is available
+        if: matrix.shard != 2
         shell: bash
         run: |
           BASELINE=$(node --input-type=module -e "import { baselineCommit } from './tools/budget-replay-compat/baseline-provenance.mjs'; process.stdout.write(baselineCommit)")
@@ -542,7 +627,7 @@ jobs:
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -551,19 +636,17 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build workspaces
         run: pnpm turbo run build
-      - name: Verify acceptance orchestration guards
-        run: pnpm test:acceptance-tools
-      - name: Run complete usage removal and restoration controls
+      - name: Run the assigned usage controls
         env:
           RELAVIUM_ACCEPTANCE_EVIDENCE: ${{ runner.temp }}/w8-acceptance
-        run: pnpm check:usage-mutations
+        run: pnpm check:usage-mutations --shard ${{ matrix.shard }}/2
       - name: Retain bounded usage control metadata
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: w8-usage-${{ github.run_id }}-${{ github.run_attempt }}
+          name: w8-usage-${{ matrix.shard }}-of-2-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/w8-acceptance/usage
-          if-no-files-found: warn
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
           retention-days: 7
 
   # Supported-floor gate (ADR-0067). TWO floors, deliberately different:
@@ -580,7 +663,7 @@ jobs:
   # A SEPARATE, advisory job (the required checks are `ci`, `coverage` and `windows-concurrency`; see the header);
   # promote once confirmed stable.
   floor-check:
-    needs: native-fs-assets
+    needs: native-fs-hosts
     name: node 22 compatibility (22.13.0) · typecheck · targeted tests · build (advisory)
     runs-on: ubuntu-latest
     # The complete Node 22 suite is 32k+ tests and no longer fits a per-commit job. This leg keeps the
@@ -597,6 +680,7 @@ jobs:
       TURBO_TEAM: ''
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -608,14 +692,14 @@ jobs:
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
         run: node tools/native-fs/artifact.mjs select '${{ runner.temp }}/native-fs-assets' x86_64-unknown-linux-gnu
       - name: Install (frozen lockfile — better-sqlite3 must resolve a prebuild, not source-build)
         run: pnpm install --frozen-lockfile
-      - name: Typecheck, targeted compatibility tests, build on the exact floor
+      - name: Build, typecheck and test on the exact floor
         # `--force` = no cache READ (genuine Node-22 run, not a Node-24 replay); the job-level blanked
         # TURBO_TOKEN/TURBO_TEAM above = no cache WRITE (so `ci` never replays this Node-22 result). Both are
         # needed — see the job-level comment.
@@ -623,8 +707,8 @@ jobs:
         # admitted-size cases' unchanged elapsed-time budget. The complete suite (with the same one-worker
         # isolation per shard) runs in `node-floor-full` nightly and on demand.
         run: |
-          pnpm turbo run typecheck --force
           pnpm turbo run build --force
+          pnpm turbo run typecheck --force --only
           pnpm test:node-floor
 
   # CI-only strict peer-dependency gate (.npmrc keeps this OFF for local installs so fresh
@@ -638,6 +722,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -657,7 +742,7 @@ jobs:
   # nothing to an enforced figure and were about three quarters of a run that took 29 to 45+ minutes on
   # identical code; they still run in `ci-work`.
   coverage:
-    needs: [scope, native-fs-assets]
+    needs: [scope, native-fs-hosts]
     if: ${{ always() && needs.scope.outputs.mode != 'content' }}
     name: engine coverage floor (llm, mcp)
     runs-on: ubuntu-latest
@@ -670,6 +755,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -678,24 +764,24 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       # This required context must fail, rather than skip successfully, if native production fails.
-      - name: Require all native component execution legs
+      - name: Require both native test hosts
         env:
-          NATIVE_FS_RESULT: ${{ needs.native-fs-assets.result }}
+          NATIVE_FS_RESULT: ${{ needs.native-fs-hosts.result }}
         run: node -e "require('node:assert/strict').equal(process.env.NATIVE_FS_RESULT, 'success')"
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
         run: node tools/native-fs/artifact.mjs select '${{ runner.temp }}/native-fs-assets' x86_64-unknown-linux-gnu
       - name: Install (frozen lockfile)
         run: pnpm install --frozen-lockfile
-      # Share the same Turborepo local cache the `ci-work` job writes, so the build below is a warm cache hit
-      # on a same-SHA / recent-ancestor run rather than a cold rebuild.
+      # Let ci-work publish its larger set of cache entries. Parallel
+      # coverage must never reserve the same key for build outputs alone.
       - name: Restore Turborepo cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .turbo
           key: turbo-${{ runner.os }}-${{ github.sha }}
@@ -729,7 +815,7 @@ jobs:
   # perm assertions are NOT exercised here (a documented Windows no-op — ADR-0050); nor is ink's raw-mode code,
   # which is TTY-gated (the driver-selection gate picks the plain driver without a TTY — see the smoke below).
   windows-concurrency:
-    needs: [scope, native-fs-assets]
+    needs: [scope, native-fs-hosts]
     if: ${{ always() && needs.scope.outputs.mode != 'content' }}
     name: windows · db concurrency + filesystem + headless smoke
     runs-on: windows-latest
@@ -737,6 +823,8 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1'
+          GIT_HTTP_LOW_SPEED_TIME: '45'
           GIT_CONFIG_COUNT: '1'
           GIT_CONFIG_KEY_0: core.autocrlf
           GIT_CONFIG_VALUE_0: 'false'
@@ -748,14 +836,14 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       # This required context must fail, rather than skip successfully, if native production fails.
-      - name: Require all native component execution legs
+      - name: Require both native test hosts
         env:
-          NATIVE_FS_RESULT: ${{ needs.native-fs-assets.result }}
+          NATIVE_FS_RESULT: ${{ needs.native-fs-hosts.result }}
         run: node -e "require('node:assert/strict').equal(process.env.NATIVE_FS_RESULT, 'success')"
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-pc-windows-msvc
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -862,12 +950,20 @@ jobs:
     needs: [scope, native-fs-assets]
     if: ${{ always() && needs.scope.outputs.mode != 'content' }}
     name: macos · native write metadata host mapping (advisory)
-    runs-on: macos-15
+    # When the producer failed there is no Mac artifact to exercise.
+    # Report failure on Linux before any checkout or dependency setup.
+    runs-on: ${{ needs.native-fs-assets.result == 'success' && 'macos-26' || 'ubuntu-24.04' }}
     timeout-minutes: 25
     permissions:
       contents: read
     steps:
+      - name: Require the remaining native profiles
+        shell: bash
+        env:
+          NATIVE_FS_RESULT: ${{ needs.native-fs-assets.result }}
+        run: test "$NATIVE_FS_RESULT" = success
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -875,15 +971,10 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      # This context must fail, rather than skip successfully, if native production fails.
-      - name: Require all native component execution legs
-        env:
-          NATIVE_FS_RESULT: ${{ needs.native-fs-assets.result }}
-        run: node -e "require('node:assert/strict').equal(process.env.NATIVE_FS_RESULT, 'success')"
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-aarch64-apple-darwin
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -910,7 +1001,7 @@ jobs:
 
   # Required exact-artifact controls are independent of the cached workspace build above.
   pack-cli:
-    needs: native-fs-assets
+    needs: [native-fs-hosts, native-fs-assets]
     outputs:
       artifact-name: relavium-tarball-${{ github.run_id }}-${{ github.run_attempt }}
     name: build once and inspect the packed CLI
@@ -923,6 +1014,7 @@ jobs:
       TURBO_TEAM: ''
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - name: Set up pnpm
@@ -964,7 +1056,7 @@ jobs:
   # every named corruption must refuse with its exact code; its private maps, manifests and copies stay in
   # the producer's owner-only root and are removed with it. Uncached, and nothing is uploaded.
   map-controls:
-    needs: native-fs-assets
+    needs: [native-fs-hosts, native-fs-assets]
     name: product map controls
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -975,6 +1067,7 @@ jobs:
       TURBO_TEAM: ''
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - name: Set up pnpm
@@ -1027,6 +1120,7 @@ jobs:
     steps:
       # Only the test runner and fixtures use this checkout. No workspace dependencies or build.
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       # An explicit version avoids evaluating the workspace's >=22.13 install floor on Node 22.0.0.
@@ -1060,6 +1154,15 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  native-cli:
+    needs: pack-cli
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-cli.yml
+    with:
+      artifact: ${{ needs.pack-cli.outputs.artifact-name }}
+      ci-macos-26: true
+
   packed-cli:
     outputs:
       artifact-name: ${{ needs.pack-cli.outputs.artifact-name }}
@@ -1075,6 +1178,7 @@ jobs:
       TURBO_TEAM: ''
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - name: Set up Node

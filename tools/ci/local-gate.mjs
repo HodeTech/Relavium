@@ -9,7 +9,7 @@
 //   1. every ordinary step, in the script's order, serially and stopping at the first failure (fast feedback), then the
 //      workspace tests once more under the CI environment (`CI=true GITHUB_ACTIONS=true`, forced past the Turbo cache),
 //      which `pnpm run ci` does not do;
-//   2. the causal-control families in parallel lanes, cut into the SAME shards CI runs (`--shard i/n`, round-robin, every
+//   2. the causal-control families in parallel lanes, cut into the SAME shards CI runs (`--shard i/n`, every
 //      control in exactly one shard): each lane is its own single-worker process on an isolated copy, so the lanes only READ
 //      the repository;
 //   3. the package and Web coverage runs, serially (`safe`, default) or as independent lanes
@@ -56,9 +56,9 @@ export const CI_OWNED = new Set(['pnpm smoke:cli-package', 'pnpm check:map-contr
  * (`.github/workflows/ci.yml`; a test keeps the two equal). `1` is one lane, whole.
  */
 export const LANES = new Map([
-  ['check:secrets-mutations', 3],
+  ['check:secrets-mutations', 7],
   ['check:fs-mutations', 3],
-  ['check:usage-mutations', 1],
+  ['check:usage-mutations', 2],
   ['check:wire-mutations', 1],
 ]);
 
@@ -198,6 +198,7 @@ export function treeFingerprint(cwd) {
 }
 
 const running = new Set();
+let stopping = false;
 
 /** Stop a step: on POSIX its whole process group (each step is its own group leader), elsewhere its own process. */
 function killStep(child, signal) {
@@ -219,6 +220,7 @@ export function terminateAll(signal = 'SIGTERM') {
  * counts as a failure). A step still running after `timeoutMs` is stopped and says so in its log.
  */
 export function spawnStep(step, logFile, { entry, cwd = root, env = process.env, timeoutMs } = {}) {
+  if (stopping) return Promise.resolve({ code: 130, seconds: 0 });
   return new Promise((resolveStep) => {
     const started = Date.now();
     const out = openSync(logFile, 'w');
@@ -260,6 +262,20 @@ export function spawnStep(step, logFile, { entry, cwd = root, env = process.env,
   });
 }
 
+// Hosted shards run on independent machines. Preserve the local ceiling
+// of eight causal workers, plus the two coverage workers in fast mode.
+const MAX_CONTROL_WORKERS = 8;
+async function runLanes(lanes, run) {
+  const coverage = lanes.filter((step) => step.env?.CI === 'true');
+  const controls = lanes.filter((step) => step.env?.CI !== 'true');
+  const pending = controls.values();
+  const worker = async () => {
+    for (const step of pending) await run(step);
+  };
+  const count = Math.min(MAX_CONTROL_WORKERS, controls.length);
+  await Promise.all([...coverage.map(run), ...Array.from({ length: count }, worker)]);
+}
+
 /**
  * Run a plan: the serial steps in order (stopping at the first failure unless `keepGoing`), then the lanes together, then the
  * steps `after`. `execute(step, logFile)` runs one step. Returns every step's result and whether all of them passed.
@@ -285,12 +301,14 @@ export async function runGate(
     if (!(await run(step)) && !keepGoing) proceed = false;
   }
   if (proceed && plan.lanes.length > 0) {
-    log(`… ${plan.lanes.length} lanes in parallel (load ${loadavg()[0].toFixed(1)})`);
+    log(
+      `… ${plan.lanes.length} lanes, up to ${MAX_CONTROL_WORKERS} controls at once (load ${loadavg()[0].toFixed(1)})`,
+    );
     // The causal controls give each phase a fixed deadline, so a machine that stalls fails lanes together: the load, sampled
     // while they run, is the evidence for telling that from a defect.
     const sampler = setInterval(() => log(`· load ${loadavg()[0].toFixed(1)}`), sampleMs);
     try {
-      await Promise.all(plan.lanes.map((step) => run(step)));
+      await runLanes(plan.lanes, run);
     } finally {
       clearInterval(sampler);
     }
@@ -336,6 +354,7 @@ function parseArguments(argv) {
 function stopOnInterrupt(log) {
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     process.once(signal, () => {
+      stopping = true;
       log(`${signal}: stopping every running step`);
       terminateAll('SIGTERM');
       setTimeout(() => {

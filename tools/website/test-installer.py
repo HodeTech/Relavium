@@ -1,9 +1,11 @@
 """Exercise the piped Bash installer offline, including npm's directory rebuild."""
 
 import html
+import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import subprocess
 import tempfile
 import time
@@ -35,7 +37,7 @@ if (args[0] === 'config') {
   }
   console.log('ignore-scripts=' + (process.env.npm_config_ignore_scripts || 'false'));
   console.log('strict-allow-scripts=' + (scenario === 'strict'));
-  console.log('allow-scripts=' + (process.env.npm_config_allow_scripts || ''));
+  console.log('allow-scripts=' + (process.env.npm_config_allow_scripts ?? ''));
   process.exit(0);
 }
 assert.equal(args[args.indexOf('--prefix') + 1], process.cwd());
@@ -118,7 +120,10 @@ fs.writeFileSync('node_modules/relavium/dist/index.js',
   {mode: 0o700});
 fs.writeFileSync('node_modules/better-sqlite3/index.js', `
 module.exports = class {
-  constructor(name) { if (name !== ':memory:' || !require('node:fs').existsSync(__dirname + '/ran')) throw Error(); }
+  constructor(name) {
+    if (name !== ':memory:') return new (require('node:sqlite').DatabaseSync)(name);
+    if (!require('node:fs').existsSync(__dirname + '/ran')) throw Error();
+  }
   prepare(q) { if (q !== 'SELECT 1') throw Error(); return this; }
   pluck() { return this; }
   get() { return 1; }
@@ -275,6 +280,7 @@ exec "$REAL_NODE" -e 'Object.defineProperty(process.versions, "node", {value:"21
                 self.assertEqual(list(self.store.iterdir()), [])
 
     def test_explicit_script_policy(self):
+        self.assertIn("restricts", self.pipe(npm_config_allow_scripts="").stderr)
         for packages in ["other", "better-sqlite3@12.11.0", "better-sqlite3@^12.0.0 || 12.11.1"]:
             result = self.pipe(npm_config_allow_scripts=packages)
             self.assertNotEqual(result.returncode, 0)
@@ -329,6 +335,63 @@ exec "$REAL_NODE" -e 'Object.defineProperty(process.versions, "node", {value:"21
         self.store.symlink_to(self.project)
         self.refused(self.pipe(), "permissions")
 
+    def test_refuse_a_stage_redirected_outside_the_store(self):
+        result = self.pipe()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        before = self.launcher.readlink()
+        outside = self.root / "unmanaged"
+        before.parent.rename(outside)
+        before.parent.symlink_to(outside, target_is_directory=True)
+        self.assertIn("already exists", self.pipe().stderr)
+        self.assertEqual(self.launcher.readlink(), before)
+        self.assertTrue((outside / "relavium.mjs").is_file())
+
+    def test_embedded_update_handoff(self):
+        first = self.pipe("--version", "0.1.1")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        previous = self.launcher.resolve(strict=True)
+        request = dict(stage=str(previous.parent), version="0.2.0", integrity="sha512-" + "A"*86 + "==")
+        # The two generated downloads inline the same modules as the CLI bundle.
+        # Apply its one request substitution and point execPath at the fixture's Node/npm pair.
+        program = INSTALLER.split("<<'RELAVIUM_INSTALL'\n")[1].split("\nRELAVIUM_INSTALL\n")[0]
+        marker = "const updateRequest = null;"
+        self.assertEqual(program.count(marker), 1)
+        program = program.replace(marker, "const updateRequest = JSON.parse(process.env.RELAVIUM_UPDATE_REQUEST);")
+        driver = """
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const child = spawn(process.execPath, ['--input-type=commonjs', '-', '--version', '0.2.0'], {
+  stdio: ['pipe', 'ignore', 'inherit', 'ipc'],
+});
+child.stdin.end("process.execPath = process.env.PATH + '/node';\\n" + fs.readFileSync(0));
+child.on('message', message => {
+  console.log(message);
+  if (process.argv[1] === 'disconnect') child.disconnect();
+  else child.send(process.argv[1]);
+});
+process.exitCode = 12;
+child.on('exit', code => { process.exitCode = code ?? 1; });
+"""
+        for answer in ("integrity", "stage", "disconnect", "deny", "activate"):
+            with self.subTest(answer=answer):
+                data = request.copy()
+                if answer == "integrity":
+                    data["integrity"] = "sha512-" + "B"*86 + "=="
+                if answer == "stage":
+                    data["stage"] = str(self.project)
+                result = subprocess.run([NODE, "-e", driver, answer], text=True, input=program,
+                                        capture_output=True, timeout=25, cwd=previous.parent,
+                                        env=dict(PATH=str(self.tools), HOME=str(self.home),
+                                                 RELAVIUM_UPDATE_REQUEST=json.dumps(data)))
+                expected = "" if answer in ("integrity", "stage") else "ready"
+                self.assertEqual(result.stdout.strip(), expected, result.stderr)
+                self.assertEqual(result.returncode == 0, answer == "activate", result.stderr)
+                if answer != "activate":
+                    self.assertEqual(self.launcher.resolve(strict=True), previous)
+                    self.assertEqual(list(self.store.iterdir()), [previous.parent])
+        self.assertNotEqual(self.launcher.resolve(strict=True), previous)
+        self.assertTrue(previous.exists())
+
     def test_activation_and_rollback(self):
         profile = self.home / ".zshrc"
         profile.write_text("keep")
@@ -354,7 +417,36 @@ exec "$REAL_NODE" -e 'Object.defineProperty(process.versions, "node", {value:"21
         self.assertTrue(first.is_file())
         self.assertFalse(list(self.store.glob("*/temporary")))
         self.assertEqual(profile.read_text(), "keep")
-        self.assertFalse((self.home / ".relavium").exists())
+        coordinator = self.home / ".relavium" / "cli-install.lock"
+        self.assertEqual(list(coordinator.parent.iterdir()), [coordinator])
+        self.assertEqual(coordinator.read_bytes(), b"")
+        import sqlite3
+        db = sqlite3.connect(coordinator)
+        try:
+            db.execute("PRAGMA journal_mode=MEMORY")
+            db.execute("BEGIN EXCLUSIVE")
+            stages = set(self.store.iterdir())
+            current = self.launcher.resolve(strict=True)
+            result = self.pipe()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Close other installers", result.stderr)
+            self.assertEqual(self.launcher.resolve(strict=True), current)
+            self.assertEqual(set(self.store.iterdir()), stages)
+        finally:
+            db.close()
+        journal = coordinator.with_name(coordinator.name + "-journal")
+        journal.write_bytes(b"other application")
+        self.assertNotEqual(self.pipe().returncode, 0)
+        self.assertEqual(journal.read_bytes(), b"other application")
+        journal.unlink()
+        # Simulate a prior installer that died during a disk-backed claim.
+        crash = "import os, sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute('BEGIN EXCLUSIVE'); os._exit(9)"
+        self.assertEqual(subprocess.run([sys.executable, "-c", crash, coordinator],
+                                        timeout=5).returncode, 9)
+        result = self.pipe()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(journal.exists())
+        self.assertEqual(coordinator.read_bytes(), b"")
 
     def test_shadowed_command(self):
         (self.tools / "relavium").write_text("#!/bin/bash\nexit 9\n")

@@ -1,6 +1,5 @@
 """Package a tracked static site and receive reviewed releases over SSH."""
 
-import fcntl
 import hashlib
 from html.parser import HTMLParser
 import http.client
@@ -24,6 +23,7 @@ MAX_FILES = 128
 RELEASE = re.compile(r"[0-9a-f]{64}")
 ROOT_FILES = {"index.html", "404.html", "styles.css", "script.js", "workflow.js", "hello.relavium.yaml",
               "docs/index.html", "docs.css", "docs.js", "install.sh", "install.ps1", "install.cmd"}
+PREVIEW_INSTALLERS = {"install-v1.sh", "install-v1.ps1", "install-v1.cmd"}
 ASSET = re.compile(r"assets/[a-z0-9][a-z0-9-]*[.](avif|gif|ico|jpe?g|png|svg|txt|webp|woff2)")
 CANONICAL = "https://relavium.ai/"
 PREVIEW_SECONDS = 60
@@ -76,18 +76,42 @@ def verify_references(pages, seen):
         if not url.startswith("data:image/"):
             references.add(url)
     for url in references:
-        path = re.split(r"[?#]", url, 1)[0]
+        path = re.split(r"[?#]", url, maxsplit=1)[0]
         if path in ("/docs", "/docs/"):
             path = "/docs/index.html"
         if path != "/" and path.removeprefix("/") not in seen:
             raise ValueError("Missing local website reference")
 
 
-def is_public_file(name):
-    return name in ROOT_FILES or ASSET.fullmatch(name) is not None
+def is_public_file(name, *, rehearsal=False):
+    return name in ROOT_FILES or (rehearsal and name in PREVIEW_INSTALLERS) or ASSET.fullmatch(name) is not None
 
 
-def inspect_archive(data, stage=None):
+def stage_entry(target, content):
+    target.parent.mkdir(mode=0o755, exist_ok=True)
+    target.parent.chmod(0o755)
+    target.write_bytes(content)
+    target.chmod(0o644)
+
+
+def read_entry(archive, entry, seen, limit, *, rehearsal):
+    if (
+        not is_public_file(entry.name, rehearsal=rehearsal)
+        or entry.name in seen
+        or len(seen) >= MAX_FILES
+        or entry.type not in (tarfile.REGTYPE, tarfile.AREGTYPE)
+        or entry.issparse()
+        or not 0 < entry.size <= limit
+    ):
+        raise ValueError("Unexpected, duplicate or oversized website entry")
+    with archive.extractfile(entry) as source:
+        content = source.read()
+    if len(content) != entry.size:
+        raise ValueError("Truncated website entry")
+    return content
+
+
+def inspect_archive(data, stage=None, *, rehearsal=False):
     if not data or len(data) > MAX_ARCHIVE:
         raise ValueError("Invalid website archive size")
     seen = set()
@@ -95,42 +119,28 @@ def inspect_archive(data, stage=None):
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
         for entry in archive:
             name = entry.name
-            if (
-                not is_public_file(name)
-                or name in seen
-                or len(seen) >= MAX_FILES
-                or entry.type not in (tarfile.REGTYPE, tarfile.AREGTYPE)
-                or entry.issparse()
-                or not 0 < entry.size <= len(data)
-            ):
-                raise ValueError("Unexpected, duplicate or oversized website entry")
+            content = read_entry(archive, entry, seen, len(data), rehearsal=rehearsal)
             seen.add(name)
-            with archive.extractfile(entry) as source:
-                content = source.read()
-            if len(content) != entry.size:
-                raise ValueError("Truncated website entry")
             if name in ("index.html", "404.html", "docs/index.html", "styles.css", "docs.css"):
                 pages[name] = content.decode("utf-8")
             if stage is not None:
-                target = stage / name
-                target.parent.mkdir(mode=0o755, exist_ok=True)
-                target.parent.chmod(0o755)
-                target.write_bytes(content)
-                target.chmod(0o644)
+                stage_entry(stage / name, content)
     if not ROOT_FILES <= seen or not any(ASSET.fullmatch(name) for name in seen):
         raise ValueError("Missing website files or assets")
+    if rehearsal and not PREVIEW_INSTALLERS <= seen:
+        raise ValueError("Missing rehearsal installer")
     verify_references(pages, seen)
     return seen
 
 
-def release_bytes(directory, names):
+def release_bytes(directory, names, *, rehearsal=False):
     # Git paths here are allowlisted ASCII. Preserve the original sorted
     # USTAR format so that the release name also verifies older rollbacks.
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
         for name in sorted(names):
             path = directory / name
-            if not is_public_file(name) or path.is_symlink() or not path.is_file():
+            if not is_public_file(name, rehearsal=rehearsal) or path.is_symlink() or not path.is_file():
                 raise ValueError("Unexpected website file")
             size = path.stat().st_size
             if not 0 < size <= MAX_ARCHIVE - archive.offset:
@@ -264,9 +274,15 @@ def prune_incoming(root, now):
             shutil.rmtree(path)
 
 
+def lock_upload(lock):
+    # Only the Linux receiver takes this lock. Portable previews just inspect bytes.
+    import fcntl
+    fcntl.flock(lock, fcntl.LOCK_EX)
+
+
 def publish(root, data):
     with (root / ".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock_upload(lock)
         try:
             prune_incoming(root, time.time())
         except OSError:
@@ -306,7 +322,7 @@ def main():
         if not RELEASE.fullmatch(release):
             raise ValueError("Invalid website release digest")
         with (ROOT / ".lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock_upload(lock)
             with tempfile.TemporaryDirectory(dir=ROOT, prefix=".incoming-") as scratch:
                 activate(ROOT, release, Path(scratch))
         print(f"Restored website release {release}")

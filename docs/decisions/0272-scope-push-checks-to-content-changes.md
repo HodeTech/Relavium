@@ -5,6 +5,8 @@
 - **Amends**: [ADR-0206](0206-node-22-compatibility-is-verified-in-two-tiers.md) (which pushes run the compatibility slice)
 - **Related**: [CI gate](../standards/testing.md#ci-gate), [documentation principle](../standards/architectural-principles.md#8-born-compliant-documentation), [release evidence](0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
 
+> Amended 2026-12-27: [ADR-0276](0276-authorize-native-releases-and-updates.md) Executable installers and trust pins require full checks.
+
 ## Context
 
 The development push supplies required checks for the PR into main. Rebuilding

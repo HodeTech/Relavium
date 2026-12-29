@@ -1,0 +1,58 @@
+.quickstart {
+  min-inline-size: 0;
+}
+.quickstart .native-preview {
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+  color: var(--rust);
+  font-weight: 600;
+}
+.native-picker {
+  display: grid;
+  gap: 5px;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+.native-picker select {
+  appearance: auto;
+  border-radius: 10px;
+  width: 100%;
+  padding: 10px;
+  font-size: 1rem;
+}
+#native-suggestion {
+  font-weight: 400;
+}
+#native-selection .command code {
+  text-wrap: wrap;
+}
+#native-download {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: 0.94rem;
+}
+#native-download bdi {
+  color: var(--muted);
+  font-weight: 500;
+}
+#native-details {
+  border-top: 1px solid var(--line);
+  margin-block-start: 8px;
+  overflow-wrap: anywhere;
+}
+#native-details summary {
+  font-size: 1rem;
+  padding-block: 14px;
+}
+#native-details > code {
+  display: block;
+  padding: 10px 12px;
+  background: #e9ebe1;
+  border-radius: 8px;
+  margin-block: -6px 14px;
+  line-height: 1.5;
+  user-select: all;
+}

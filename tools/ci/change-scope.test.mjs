@@ -23,7 +23,7 @@ test('only unambiguous documentation and website pushes qualify', () => {
     'apps/cli/README.md',
     'site/index.html',
     'site/script.js',
-    'site/install.ps1',
+    'site/assets/icon.svg',
     'site/docs/index.html',
     'assets/readme/cover.jpg',
   ];
@@ -32,6 +32,12 @@ test('only unambiguous documentation and website pushes qualify', () => {
   for (const file of [
     '',
     'site/script.js', // Missing the NUL terminator of a complete Git diff.
+    'site/install.ps1\0',
+    'site/install.sh\0',
+    'site/install.cmd\0',
+    'site/native/pins.json\0',
+    'site/install-v1.sh\0',
+    'tools/native-cli/host/Cargo.lock\0',
     'docs/test.md\n\0',
     'README.md\0package.json\0',
     'apps/cli/src/index.ts\0',
@@ -83,6 +89,12 @@ test('a docs-only final push cannot hide a code change in a PR or a rename acros
   git('update-ref', 'refs/remotes/origin/main', base);
   const input = { ...push, ref: 'refs/heads/development', before: base, head: commit('README.md') };
   assert.equal(changeScope(input, git), 'content');
+  const mismatched = (...args) => (args[0] === 'rev-parse' ? base : git(...args));
+  assert.equal(changeScope(input, mismatched), 'full');
+  // A reverse docs-only diff is content too, but its old tip is not an ancestor.
+  const newer = commit('another.md');
+  git('checkout', '-q', '--detach', input.head);
+  assert.equal(changeScope({ ...input, before: newer }, git), 'full');
   mkdirSync(join(cwd, 'site'));
   git('mv', 'code.js', 'site/example.js');
   const moved = commit('site/test.html');

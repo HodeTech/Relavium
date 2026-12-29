@@ -33,9 +33,16 @@ It has two parts:
 | [provider-subscription-access-2026-12-16.md](provider-subscription-access-2026-12-16.md) | Subscription eligibility for ChatGPT, Claude, GitHub Copilot and Google AI. Direct model access, local runtimes, credential renewal, account-specific model selection and spending controls. |
 | [dynamic-workflows-2026-12-17.md](dynamic-workflows-2026-12-17.md) | Six parallel review attempts, authoring, failure and cost analysis, controlled context probes and the rationale for [dynamic workflows](../roadmap/phases/mvp-12/dynamic-workflows.md) and [agent continuity](../roadmap/phases/mvp-12/agent-continuity.md). |
 | [dynamic-workflows-2026-12-18.md](dynamic-workflows-2026-12-18.md) | Savant effort and output limits. Clarifies the original investigation and distinguishes the two catalog revisions. |
+| [Scaling chat delegation to 100 or more subagents](subagent-scaling-2026-12-28.md) | Turn limits, protected worker results, measured delivery gaps, nested scheduling and acceptance criteria. |
+| [Designing agents and workflows around verifiable outcomes](agent-workflow-improvement/README.md) | 2026-12-29 · Product journeys, local experiments, bounded scheduling, shared evidence, workflow reuse and proposed evaluation gates. |
+| [CI duration and scheduling](ci-duration-2026-12-29.md) | Measured job times, duplicate work, test partitioning and checks for the next full run. |
 | [_archive/README.md](_archive/README.md) | Provenance map: which living docs were seeded by which frozen raw-analysis section. The archive is frozen apart from its explicitly recorded maintainer-directed editorial redaction. |
 
 ## Conventions
+
+Analyses record observations and proposals. Accepted [decisions](../decisions/README.md)
+and the [reference](../reference/README.md) govern implementation. Confirm a
+measurement on the candidate revision before using it as acceptance evidence.
 
 - **Dated research** uses an ISO-date suffix: `managed-inference-business-model-2026-06-03.md`.
   When the analysis is redone, a new dated file is added rather than overwriting the old

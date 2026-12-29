@@ -134,11 +134,14 @@ The governing contracts are [ADR-0104](../../docs/decisions/0104-unknown-provide
 
 ## Required CI and bounded metadata retention
 
-The complete command runs in its own offline `usage-mutations` job on the frozen installed
-lockfile. The existing required `ci` job waits for it and the wire controls, and explicitly
-rejects failure, cancellation, skipping or absent results. Local `pnpm run ci` runs both full
-commands too. This arrangement requires no branch-protection setting change. Targeted diagnosis
-never replaces the full 23-mechanism/eight-group command or its permanent native/100,000-scale cohort.
+The offline `usage-mutations` job and local `pnpm gate` split the workload into two independent
+shards. Each uses the frozen lockfile and its own source copy and evidence directory.
+`--shard 1/2` runs all 23 mechanisms in declaration order and checks all eight groups.
+`--shard 2/2` runs the entire permanent native and scale cohort with its existing watchdog.
+Each summary lists its members. A successful shard sets `shard.complete` to `true` and leaves
+`complete` at `false`. Both shards must pass. The required `ci` job waits for the usage matrix
+and wire controls and rejects failure, cancellation, skipping or absent results.
+Local `pnpm run ci` still runs the complete commands without sharding.
 
 When `RELAVIUM_ACCEPTANCE_EVIDENCE` names an outside-source directory, the runner exports only
 allowlisted reports, process diagnostics and module journals, including incomplete-run evidence.

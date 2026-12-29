@@ -1,6 +1,6 @@
 # CLI Command Reference (`relavium`)
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-29
 
 - **Status**: Reference (partial — surface defined, exact flags to be finalized as the CLI is built)
 - **Surface**: CLI (`relavium`)
@@ -25,6 +25,84 @@ relavium run ./workflows/code-review.relavium.yaml --input file=./src/index.ts
 Every non-variadic command refuses excess positional arguments with exit `2`
 before dispatch. Diagnostics use fixed hints and argument counts; they do not
 reflect the supplied extra values. Declared variadic commands retain their grammar.
+
+### Relavium update
+
+The first release with this command must be [installed manually](../../usermanuals/en/getting-started/installation.md#update-or-uninstall).
+The published 0.2.0 CLI cannot check for updates on its own.
+
+Open `/update` from Home or between interactive turns. The initial view reads
+local state only. **Check now** contacts the public npm registry for npm
+installations. The [native preview](native-distribution.md#trust-and-activation) checks signed
+release metadata and downloads from its own distribution hosts. Review
+the version and release notes, back up local history and confirm before
+installation. Use `/settings updates` to choose the operator's policy on this
+device. It applies across projects and sessions using the same channel.
+
+| Choice | What happens on Home |
+| --- | --- |
+| Manual (default) | No background request. |
+| Notify me | Check at most once per 24 hours and offer an available update. |
+| Automatic patches | Also install a higher patch of the current major and minor version. Other changes require review. |
+
+Skipping a version suppresses its background notice and automatic installation.
+A manual check can still find it. The operator's settings and recent result
+live in `~/.relavium/cli-updates.json` for npm. Native installations use
+`~/.relavium/cli-native-updates.json` and begin in Manual even if npm
+checks were previously enabled. There is no project override or
+scheduled task running outside the CLI. Home checks eligibility when idle
+after its first frame and again every 15 minutes while open. Opted-in sessions
+share one daily background attempt. A notice stays until the next deliberate
+input. Open `/update` to read the result later.
+
+Native policy saves advance a revision even when saving Manual again. A
+concurrent change during launcher verification invalidates the older save.
+Read the new setting before deciding whether to try again.
+
+| Shell command | Effect |
+| --- | --- |
+| `relavium update --check` | Check the latest stable release and save the result without installing. |
+| `relavium update` | Check and install the latest patch within the current release line. |
+| `relavium update --version X.Y.Z` | Select an exact stable release, including a newer release line. Downgrades are refused. |
+
+`--json` returns `current`, `mode` and `managed` for this process, with
+`checkedAt` (Unix milliseconds), `available`, `skipped` and `installed` when
+known. A recorded `failure` identifies a failed operation even when an
+older successful check remains cached. An unpublished npm version is an
+operational error (exit 1). Invalid argument combinations exit 2.
+A successful install changes the launcher for subsequent starts.
+Existing sessions retain their running files. Close them before opening a
+new version against shared history. Verify with `relavium --version`.
+
+The native preview accepts stable 0.x targets under the
+[pre-1.0 release policy](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
+The launcher path check recognizes later stable versions for writer lease
+handling. That recognition grants no release authority.
+
+Native results identify `source` as `native`. The `selected` version is the
+installed selection. A downloaded version can remain `pending` until every
+session closes. If a switch is pending, `relavium update` or an exact
+request for that same version reports it offline. A different target exits
+1 until the switch is cancelled or completed. `--check` explicitly refreshes
+the metadata. The next launch rechecks eligibility before switching.
+`stable` and `line` report the latest stable and current-line releases when
+available. Use `/update` to cancel a pending switch. Skipping or disabling
+automatic patches prevents the matching automatic switch. If a release
+cannot read your history safely, the installed selection stays in place.
+
+The npm updater may replace only its active website launcher. For a global package,
+use the original package manager. Source builds have no comparable public
+version. Registry checks contact `registry.npmjs.org`, which can see transport
+metadata such as IP address. Installation can also contact GitHub for native
+binaries.
+
+The [npm update path](../../decisions/0276-authorize-native-releases-and-updates.md)
+pins the registry signing key and checks the signed identity, version and
+integrity against the staged lock. npm downloads with lifecycle scripts
+disabled before the approved SQLite rebuild and launcher checks. A cancelled
+or failed stage does not replace the current launcher. If interrupted during
+the switch, check the version before retrying. A signing key rotation or
+unsupported installation may require a manual install.
 
 ### Managed macOS checkout
 
@@ -271,6 +349,10 @@ A single slash word like `/tmp` goes through command lookup. Use `/tmp/` or
 add a request before it to enter a directory as prompt text. See
 [Home routing](home.md#typed-slash-words-and-help-at-the-landing-mvp-8-step-5-2026-11-23)
 and [chat commands](chat-session.md#the-multi-turn-loop).
+
+[`/update`](#relavium-update) opens CLI updates on Home and between turns in
+both interactive chats. `/settings updates` opens the same controls. Opening
+the popup reads local state and leaves the update policy unchanged.
 
 [`/mcp`](mcp-management.md) opens server management on the Home and in both
 interactive chats. [`/models`](provider-and-model-management.md#model-picker-and-preferences)

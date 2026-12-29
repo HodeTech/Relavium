@@ -40,6 +40,7 @@ import {
   driveOperatorSettings,
   driveSettings,
   OPERATOR_SETTINGS_SURFACE,
+  OPERATOR_VIEWS,
   operatorSettingsPortFor,
   settingsPopupBox,
   settingsPortFor,
@@ -690,18 +691,23 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
   ),
   chatReportSurface('help', 'The /help popup over the chat: its commands and keys'),
   chatExportSurface(SHORT_CONVERSATION),
-  {
-    name: 'settings-operator',
-    ...OPERATOR_SETTINGS_SURFACE,
-    setup: () => ({
-      seed: SHORT_CONVERSATION,
-      settings: { ...settingsPortFor('standalone-chat'), operator: operatorSettingsPortFor() },
+  ...OPERATOR_VIEWS.map(
+    (view): ChatSurfaceDefinition => ({
+      name: view.name,
+      title: view.title,
+      landmark: view.landmark,
+      selectedRow: view.landmark,
+      ...OPERATOR_SETTINGS_SURFACE,
+      setup: () => ({
+        seed: SHORT_CONVERSATION,
+        settings: { ...settingsPortFor('standalone-chat'), operator: operatorSettingsPortFor() },
+      }),
+      open: async (m) => {
+        recordBaseline(m);
+        await driveOperatorSettings(m, (line) => m.typeLine(line), view);
+      },
     }),
-    open: async (m) => {
-      recordBaseline(m);
-      await driveOperatorSettings(m, (line) => m.typeLine(line));
-    },
-  },
+  ),
   chatSettingsSurface('effort', 'The /effort popup over the chat: the tiers of the bound model'),
   chatSettingsSurface(
     'form',

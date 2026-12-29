@@ -11,14 +11,33 @@ const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), '
 const workflow = () => parse(read('.github/workflows/native-fs.yml'));
 function checkDelivery(value, ci = parse(read('.github/workflows/ci.yml'))) {
   assert.deepEqual(value.permissions, { contents: 'read' });
-  assert.ok(Object.hasOwn(value.on, 'workflow_call'));
+  const group = value.on.workflow_call.inputs['ci-group'];
+  assert.equal(group.type, 'string');
+  assert.equal(group.default, 'all');
   const job = value.jobs['native-fs'];
-  assert.equal(job.strategy['fail-fast'], false);
-  const rows = job.strategy.matrix.include;
-  assert.deepEqual(rows.map((row) => row.target).sort(), NATIVE_TARGETS);
+  const hosts = value.jobs['native-hosts'];
+  assert.deepEqual(Object.keys(value.jobs), ['native-fs', 'native-hosts']);
+  assert.equal(job.if, "inputs.ci-group == 'all' || inputs.ci-group == 'platforms'");
+  assert.equal(hosts.if, "inputs.ci-group == 'all' || inputs.ci-group == 'hosts'");
+  for (const producer of [job, hosts]) {
+    assert.equal(producer.strategy['fail-fast'], false);
+    assert.deepEqual(Object.keys(producer.strategy.matrix), ['include']);
+    assert.equal(producer['runs-on'], '${{ matrix.os }}');
+    assert.equal(producer['continue-on-error'], undefined);
+    assert.equal(producer.needs, undefined);
+  }
+  assert.deepEqual(hosts.steps, job.steps);
+  const early = hosts.strategy.matrix.include;
+  assert.deepEqual(
+    early.map((row) => row.target),
+    ['x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'],
+  );
+  const rows = [...early, ...job.strategy.matrix.include];
+  assert.equal(rows.length, NATIVE_TARGETS.length);
+  assert.deepEqual(new Set(rows.map((row) => row.target)), new Set(NATIVE_TARGETS));
   const runners = {
     'x86_64-apple-darwin': 'macos-15-intel',
-    'aarch64-apple-darwin': 'macos-15',
+    'aarch64-apple-darwin': "${{ inputs.ci-group == 'platforms' && 'macos-26' || 'macos-15' }}",
     'x86_64-pc-windows-msvc': 'windows-2022',
     'aarch64-pc-windows-msvc': 'windows-11-arm',
     'x86_64-unknown-linux-gnu': 'ubuntu-24.04',
@@ -81,10 +100,26 @@ function checkDelivery(value, ci = parse(read('.github/workflows/ci.yml'))) {
     'retention-days': 7,
     'if-no-files-found': 'error',
   });
-  assert.equal(ci.jobs['native-fs-assets'].uses, './.github/workflows/native-fs.yml');
+  for (const [id, group] of [
+    ['native-fs-hosts', 'hosts'],
+    ['native-fs-assets', 'platforms'],
+  ]) {
+    assert.deepEqual(ci.jobs[id], {
+      needs: 'scope',
+      if: "needs.scope.outputs.mode == 'full'",
+      uses: './.github/workflows/native-fs.yml',
+      permissions: { contents: 'read' },
+      with: { 'ci-group': group },
+    });
+  }
+  for (const name of ['node-floor-full', 'release']) {
+    const caller = parse(read(`.github/workflows/${name}.yml`)).jobs['native-fs-assets'];
+    assert.equal(caller.uses, './.github/workflows/native-fs.yml');
+    assert.equal(caller.with, undefined);
+  }
   for (const name of ['pack-cli', 'map-controls']) {
     const consumer = ci.jobs[name];
-    assert.ok([consumer.needs].flat().includes('native-fs-assets'));
+    assert.deepEqual(consumer.needs, ['native-fs-hosts', 'native-fs-assets']);
     const download = consumer.steps.findIndex(
       (step) =>
         step.uses?.startsWith('actions/download-artifact@') &&
@@ -114,6 +149,16 @@ test('eight native ABI producers execute exact Node floor and complete source-bo
 test('delivery controls independently refuse omitted targets, emulated/mismatched runners and missing receipt/assembly dependencies', () => {
   for (const mutate of [
     (value) => value.jobs['native-fs'].strategy.matrix.include.pop(),
+    (value) => value.jobs['native-hosts'].strategy.matrix.include.pop(),
+    (value) => {
+      value.jobs['native-hosts'].needs = 'native-fs';
+    },
+    (value) => {
+      value.jobs['native-hosts'].steps = [];
+    },
+    (value) => {
+      value.on.workflow_call.inputs['ci-group'].default = 'hosts';
+    },
     (value) => {
       value.jobs['native-fs'].strategy.matrix.include[0].os = 'ubuntu-latest';
     },
@@ -244,6 +289,7 @@ function checkRelease(value) {
   assert.equal(admission.if, undefined);
   assert.equal(native.needs, 'native-admission');
   assert.equal(native.uses, './.github/workflows/native-fs.yml');
+  assert.equal(native.with, undefined);
   assert.equal(native.secrets, undefined);
   assert.equal(native.if, undefined);
   assert.deepEqual(native.permissions, { contents: 'read' });
@@ -309,7 +355,9 @@ function checkRelease(value) {
   const publish = value.jobs.publish;
   assert.equal(
     publish.if,
-    "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}",
+    "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !cancelled() && " +
+      "needs.native-admission.result == 'success' && needs.packed-cli.result == 'success' && " +
+      "needs.native-cli.result == 'success' && needs.native-ready.result == 'success' }}",
   );
   const guard = publish.steps.findIndex(
     (step) => step.run === 'node tools/cli-package/release-guard.mjs ./artifact',
@@ -440,6 +488,7 @@ test('source and bundled host loader pins and path-selection define cannot drift
   assert.ok(NATIVE_BUILD_INPUTS.includes('apps/cli/src/engine/tool-host/fs-native-metadata.ts'));
   for (const name of [
     'ci-work',
+    'cli-tests',
     'fs-mutations',
     'secrets-mutations',
     'wire-mutations',
@@ -449,11 +498,12 @@ test('source and bundled host loader pins and path-selection define cannot drift
     'windows-concurrency',
   ]) {
     const ci = parse(read('.github/workflows/ci.yml'));
-    assert.ok([ci.jobs[name].needs].flat().includes('native-fs-assets'));
+    assert.ok([ci.jobs[name].needs].flat().includes('native-fs-hosts'));
+    assert.ok(![ci.jobs[name].needs].flat().includes('native-fs-assets'));
     const target =
       name === 'windows-concurrency' ? 'x86_64-pc-windows-msvc' : 'x86_64-unknown-linux-gnu';
     const download = ci.jobs[name].steps.findIndex(
-      (step) => step.with?.pattern === 'native-fs-${{ github.run_id }}-*',
+      (step) => step.with?.pattern === 'native-fs-${{ github.run_id }}-*-' + target,
     );
     const select = ci.jobs[name].steps.findIndex(
       (step) =>
@@ -651,9 +701,15 @@ test('plain Node namespace control reproduces the former shorthand-only export f
   }
 });
 
+function nativeConsumerTarget(name) {
+  if (name === 'windows-concurrency') return 'x86_64-pc-windows-msvc';
+  if (name === 'macos-native-metadata') return 'aarch64-apple-darwin';
+  return 'x86_64-unknown-linux-gnu';
+}
+
 function checkRetryConsumers(ci, release) {
   for (const [workflow, count] of [
-    [ci, 11],
+    [ci, 12],
     [release, 1],
   ]) {
     const consumers = Object.entries(workflow.jobs).filter(([, job]) =>
@@ -666,25 +722,21 @@ function checkRetryConsumers(ci, release) {
         job.steps[download].uses,
         'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093',
       );
+      const complete = ['pack-cli', 'map-controls', 'pack'].includes(name);
+      const target = nativeConsumerTarget(name);
       // Default action custody is this workflow run: no token, repository or alternate run override.
       assert.deepEqual(job.steps[download].with, {
-        pattern: 'native-fs-${{ github.run_id }}-*',
+        pattern: 'native-fs-${{ github.run_id }}-*' + (complete ? '' : '-' + target),
         path: '${{ runner.temp }}/native-fs-assets',
         'merge-multiple': false,
       });
       const next = job.steps[download + 1];
-      if (['pack-cli', 'map-controls', 'pack'].includes(name))
+      if (complete)
         assert.equal(
           next.run,
           "node tools/native-fs/assemble.mjs '${{ runner.temp }}/native-fs-assets'",
         );
       else {
-        const target =
-          name === 'windows-concurrency'
-            ? 'x86_64-pc-windows-msvc'
-            : name === 'macos-native-metadata'
-              ? 'aarch64-apple-darwin'
-              : 'x86_64-unknown-linux-gnu';
         assert.equal(
           next.run,
           `node tools/native-fs/artifact.mjs select '\${{ runner.temp }}/native-fs-assets' ${target}`,
@@ -694,11 +746,14 @@ function checkRetryConsumers(ci, release) {
   }
 }
 
-test('all twelve native consumers keep own-run separated downloads and validate producer attempts before use', () => {
+test('all thirteen native consumers keep own-run separated downloads and validate producer attempts before use', () => {
   const ci = parse(read('.github/workflows/ci.yml'));
   const release = parse(read('.github/workflows/release.yml'));
   checkRetryConsumers(ci, release);
   for (const mutation of [
+    (step) => {
+      step.with.pattern = 'native-fs-${{ github.run_id }}-*';
+    },
     (step) => {
       step.with.pattern = 'native-fs-${{ github.run_id }}-${{ github.run_attempt }}-*';
     },

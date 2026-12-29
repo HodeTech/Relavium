@@ -80,6 +80,7 @@ const CHAT_ROWS: readonly (readonly [string, string])[] = [
   ['report-help', 'the /help popup: the commands and keys of a chat'],
   ['export-confirm', 'the /export confirmation popup: the file it writes, and the review sentence'],
   ['settings-effort', 'the /effort popup: the tiers of the bound model, the one in force marked'],
+  ['settings-update', 'the /update popup in chat: local status before checking'],
   ['settings-operator', 'the /settings popup in chat: turn limits and the selected config'],
   [
     'settings-form',
@@ -154,6 +155,7 @@ export const PRODUCT_SURFACES: readonly ProductSurface[] = [
     'the /permissions popup on the Home: a read-only report with the allowlist',
   ),
   row('home.notice', 'a command’s one-line answer as the Home’s notice'),
+  row('home.settings-update', 'the /update popup on the Home: local status before checking'),
   row('home.settings-operator', 'the /settings popup on the Home: the resolved startup limits'),
   // The `/doctor` popup (ADR-0148 §8), in each of its states.
   row('home.doctor-checks', 'the /doctor popup: the quick tier’s checks'),
@@ -296,6 +298,7 @@ export const homeEntry = {
   permissions: 'permissions-popup',
   pricing: 'pricing-card',
   settings: 'settings-operator',
+  update: 'settings-update',
   init: 'init-card',
   import: 'import-card',
   doctor: 'doctor-checks',
@@ -310,6 +313,7 @@ export const chatEntry = {
   effort: 'settings-effort',
   permissions: 'permissions-list',
   settings: 'settings-operator',
+  update: 'settings-update',
   context: 'report-context',
   activity: 'activity',
   skills: 'skills',

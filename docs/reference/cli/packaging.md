@@ -1,5 +1,7 @@
 # CLI Packaging Contract
 
+See [native delivery](native-distribution.md) for the optional platform package around the verified npm artifact.
+
 - **Status**: Compiled graph, installed package and Step 8 native activation independently accepted on `development`; the Step 9a.1 candidate build and finalizer are independently accepted on `development` (2026-10-24); Step 9a.2a's strict decoder, private manifest and symbolication are independently accepted on `development` (2026-10-24); Step 9a.2b's product map controls, post-receipt rebuild refusals and `package_test` receipt are independently accepted on `development` (2026-10-24); Step 9b.1's private container, isolated GnuPG runner and encrypt-once library are independently accepted on `development` (2026-10-25; synthetic recipients only); Step 9b.2's ciphertext reuse, release binding receipt v1, absent production loader and scope separation are independently accepted on `development` (2026-10-26; synthetic recipients only); the remaining Step 9 custody and release gates remain staged
 - **Date**: 2026-10-15
 - **Related**: [ADR-0111](../../decisions/0111-cli-meta-operations-use-a-lazy-packaged-runtime.md), [commands.md](commands.md), [release runbook](../../runbooks/release-a-surface.md)
@@ -360,7 +362,9 @@ describes the implemented mechanism; independent acceptance is recorded in the
   Both dispatchers use the same lazy entries for MCP management,
   provider accounts and provider route operations. Keep these groups
   behind command selection. Offline definition and file commands have
-  their own guarded entries. Verify the emitted dependency graph and
+  their own guarded entries. The provider commit path shares one lazy
+  entry for the database, roster and lifetime helpers it always needs.
+  Verify the emitted dependency graph and
   bootstrap checks after changing a group.
 - **Finalizer.** Before any write it accounts for every emitted file (each runtime JS
   output paired with exactly one map, plus the metafile, nothing else). It validates every

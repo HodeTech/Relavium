@@ -230,6 +230,7 @@ const STANDALONE_COMMANDS = [
   'workflows',
   'activity',
   'doctor',
+  'update',
   'help',
   'copy',
   'copy-last',

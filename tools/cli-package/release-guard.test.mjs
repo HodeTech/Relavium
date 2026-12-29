@@ -247,6 +247,8 @@ function fixture({
     GITHUB_EVENT_NAME: 'push',
     GITHUB_RUN_ID: '17',
     GITHUB_RUN_ATTEMPT: attempt,
+    NATIVE_ENABLED: 'false',
+    NATIVE_STAGE_ATTEMPT: '',
     ADMITTED_SOURCE: source,
     RELEASE_ARTIFACT: `relavium-tarball-17-${packAttempt}`,
     RELEASE_DIGEST: digest,
@@ -428,6 +430,7 @@ for (const [code, values] of Object.entries({
     RELEASE_DELETED: 'true',
     RELEASE_FORCED: 'true',
   },
+  NATIVE_STAGE_REQUIRED: { NATIVE_ENABLED: undefined, NATIVE_STAGE_ATTEMPT: '1' },
   SOURCE_MISMATCH: {
     ADMITTED_SOURCE: '',
     GITHUB_WORKFLOW_REF: 'other.yml',
@@ -576,4 +579,20 @@ test('the entry writes one checked path only for a successful verification in th
   const result = run('./artifact');
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(output, 'utf8'), 'tarball=./artifact/relavium-0.2.0.tgz\n');
+});
+
+test('native staging cannot be reused by an npm-only rerun', async () => {
+  const sample = fixture({ attempt: '2' });
+  assert.equal(sample.env.NATIVE_ENABLED, 'false');
+  for (const prior of ['1', '2', '0', 'garbage', undefined]) {
+    sample.env.NATIVE_STAGE_ATTEMPT = prior;
+    await refused(sample, 'NATIVE_STAGE_REQUIRED');
+  }
+  sample.env.NATIVE_ENABLED = 'true';
+  for (const prior of ['', undefined, '1']) {
+    sample.env.NATIVE_STAGE_ATTEMPT = prior;
+    await refused(sample, 'NATIVE_STAGE_REQUIRED');
+  }
+  sample.env.NATIVE_STAGE_ATTEMPT = '2';
+  assert.equal((await admit(sample)).qualified, true);
 });

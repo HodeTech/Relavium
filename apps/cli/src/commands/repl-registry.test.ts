@@ -52,6 +52,7 @@ const HOME_ORDER = [
   'import',
   // check
   'doctor',
+  'update',
   'help',
   // end
   'clear',
@@ -83,6 +84,7 @@ const CHAT_ORDER = [
   'workflows',
   'activity',
   'doctor',
+  'update',
   'help',
   // takeaway
   'copy',
@@ -157,6 +159,7 @@ const CLASSES: Readonly<Record<string, Partial<Record<'home' | 'chat', SurfaceCl
   workflows: { home: 'popup', chat: 'popup' },
   cost: { chat: 'popup' },
   doctor: { home: 'popup', chat: 'popup' },
+  update: { home: 'popup', chat: 'popup' },
   mode: { home: 'popup', chat: 'popup' },
   effort: { chat: 'popup' },
   settings: { home: 'popup', chat: 'popup' },
@@ -195,6 +198,7 @@ const common = {
   permissions: 'popups/permissions-session.ts',
   models: 'popups/models-session.ts',
   settings: 'popups/operator-settings-session.ts',
+  update: 'popups/updates-session.ts',
   mcp: 'popups/mcp-management-session.ts',
   notes: 'popups/notes-session.ts',
   skills: 'popups/skills-session.ts',
@@ -373,22 +377,22 @@ describe('a command the Home opens carries a typed marker, not an empty handler 
 });
 
 describe('the order of each surface is the contract (ADR-0145 §7.3)', () => {
-  it('Home: Work, Set up, Check, End (22 entries)', () => {
+  it('Home: Work, Set up, Check, End (23 entries)', () => {
     expect(names(commandDefinitionsOf('home'))).toEqual(HOME_ORDER);
     expect(names(HOME_PALETTE_COMMANDS)).toEqual(HOME_ORDER);
-    expect(HOME_ORDER).toHaveLength(22);
+    expect(HOME_ORDER).toHaveLength(23);
   });
 
-  it('a stand-alone chat: Model, Context, Inspect, Take away, End (33 entries)', () => {
+  it('a stand-alone chat: Model, Context, Inspect, Take away, End (34 entries)', () => {
     expect(names(commandDefinitionsOf('standalone-chat'))).toEqual(CHAT_ORDER);
     expect(names(REPL_COMMANDS)).toEqual(CHAT_ORDER);
-    expect(CHAT_ORDER).toHaveLength(33);
+    expect(CHAT_ORDER).toHaveLength(34);
   });
 
-  it('the chat the Home hosts: a chat’s list with /resume first in End, with /activity in Inspect, without /providers and /init (34 entries)', () => {
+  it('the chat the Home hosts: a chat’s list with /resume first in End, with /activity in Inspect, without /providers and /init (35 entries)', () => {
     expect(names(commandDefinitionsOf('home-chat'))).toEqual(HOME_CHAT_ORDER);
     expect(names(HOME_CHAT_PALETTE_COMMANDS)).toEqual(HOME_CHAT_ORDER);
-    expect(HOME_CHAT_ORDER).toHaveLength(34);
+    expect(HOME_CHAT_ORDER).toHaveLength(35);
     expect(HOME_CHAT_ORDER.slice(-4)).toEqual(['resume', 'clear', 'cancel', 'exit']);
     for (const home of ['providers', 'init', 'import', 'pricing', 'run', 'agents'])
       expect(HOME_CHAT_ORDER, `/${home} is the Home's`).not.toContain(home);
@@ -546,7 +550,13 @@ describe('availability: a command that cannot act is shown dim with its reason, 
       for (const definition of commandDefinitionsOf(surface))
         if (!availabilityOf(definition.name, surface, NOTHING).enabled)
           dim.push(`${surface}:${definition.name}`);
-    expect(dim.sort()).toEqual(['home-chat:settings', 'home:clear', 'standalone-chat:settings']);
+    expect(dim.sort()).toEqual([
+      'home-chat:settings',
+      'home-chat:update',
+      'home:clear',
+      'standalone-chat:settings',
+      'standalone-chat:update',
+    ]);
   });
 
   it('/run stays enabled even with no key and no saved session: its popup shows the empty state', () => {
