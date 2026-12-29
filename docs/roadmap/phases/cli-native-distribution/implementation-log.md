@@ -252,6 +252,37 @@ hosted evidence on the exact revision. Report missing evidence separately
 from code defects. Leave publication and production configuration off.
 ```
 
+## PR 117 quality gate and rehearsal follow-up · 2026-12-29
+
+The follow-up covers `4612df3227a21999292b2200fa1f030dcfb310da`.
+[CI 52464471147](https://github.com/HodeTech/Relavium/actions/runs/52464471147)
+failed in five native matrix jobs. The required aggregate reported their
+result. The advisory macOS metadata job could not acquire a runner.
+The [website run](https://github.com/HodeTech/Relavium/actions/runs/52464477626)
+passed. The [Sonar check](https://github.com/HodeTech/Relavium/runs/162303262443)
+reported a new-code security rating of C. The PR issue list held three
+security findings and 164 maintainability findings at that revision.
+
+- On Linux and Apple Silicon the helper reached the interrupted SQLite
+  journal exercise. Under the pilot's `0002` umask the child created a
+  `0664` readiness file. The parent correctly refused a group-writable
+  proof. Create each proof with `0600`, including rechecks immediately
+  before the switch. Keep the restrictive parent check and the pilot umask.
+- Both Windows runners stopped while generating a disposable signing key.
+  The [pin test](../../../../tools/native-cli/test_verify_pins.py) uses a
+  public fixture with a signed synthetic checksum list. The real verifier
+  checks the signer and refuses altered bytes. A separate test changes
+  each configured digest in turn. No test key authorizes a release.
+- The Windows website check disables install scripts and explicitly
+  rebuilds only the locked SQLite driver. The [runtime pin check](../../../reference/cli/native-distribution.md#package)
+  and [rehearsal preview](../../../runbooks/rehearse-native-cli.md#check-the-private-website)
+  accept fixed file names in private working directories. Production
+  previews still require the approved production root.
+- Refactor the affected CLI, operator, website and host paths while keeping
+  the signed field names, ASCII version grammar, approval order, command
+  messages and failure checks. Reassess the next Sonar analysis and each
+  platform job on the pushed revision.
+
 ## Outstanding release evidence
 
 - Run the [private matrix](../../../../.github/workflows/native-cli.yml)
