@@ -6,9 +6,11 @@ export const permanentId = 'permanent-native-and-scale';
 
 /** Keep every mutation's three phases together and the native/scale cohort intact. */
 export function usagePlan(requested) {
+  const declared = new Set(mutations.map((entry) => entry.id));
+  assert.equal(declared.size, mutations.length, 'Duplicate mechanism ID');
   assert.deepEqual(
-    mutations.map((entry) => entry.id).sort(),
-    Object.keys(causalWitnesses).sort(),
+    declared,
+    new Set(Object.keys(causalWitnesses)),
     'Declared mechanism/witness inventory drift',
   );
   if (requested.length === 0) return { selected: mutations, permanent: true };
@@ -46,8 +48,8 @@ export function finishUsage(plan, summary) {
   );
   if (plan.selected.length === mutations.length) {
     assert.deepEqual(
-      [...new Set(summary.mechanisms.map((m) => m.group))].sort(),
-      [1, 2, 3, 4, 5, 6, 7, 8],
+      new Set(summary.mechanisms.map((m) => m.group)),
+      new Set([1, 2, 3, 4, 5, 6, 7, 8]),
     );
   }
   assert.equal(summary.permanent !== undefined, plan.permanent, 'Unexpected permanent inventory');
