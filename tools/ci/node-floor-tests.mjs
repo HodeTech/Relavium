@@ -22,6 +22,7 @@ const suites = [
       'src/process/native-process-owner.test.ts',
       'src/engine/tool-host/fs.test.ts',
       'src/chat/persister.test.ts',
+      'src/chat/title-channel.test.ts',
       'src/chat/session-resume-coverage.test.ts',
     ],
   },
