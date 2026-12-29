@@ -31,8 +31,8 @@ COMBINED = {
 }
 
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
-ROW = re.compile(r"([a-zA-Z0-9_-]+) v([0-9][0-9a-zA-Z.+-]*)(?: \(proc-macro\))?(?: \(\*\))?")
-NOTICE = re.compile(r"(?:licen[cs]e|unlicense|copyright|copying|notice)(?:[._-][a-zA-Z0-9._-]+)?",
+ROW = re.compile(r"([a-zA-Z0-9_-]+) v(\d[0-9a-zA-Z.+-]*)(?: \(proc-macro\))?(?: \(\*\))?", re.ASCII)
+NOTICE = re.compile(r"(?:licen[cs]e|unlicense|copyright|copying|notice)(?:[._-][a-z0-9._-]+)?",
                     re.IGNORECASE | re.ASCII)
 
 
@@ -77,12 +77,7 @@ def dependencies(host, target, features):
     return [packages[key] for key in sorted(packages)]
 
 
-def notice_for(package, private_paths):
-    root = Path(package["manifest_path"]).parent
-    expression = package["license"] or ""
-    reviewed = COMBINED.get((package["name"], package["version"]))
-    if expression not in LICENSES and not (reviewed and reviewed[0] == expression):
-        raise ValueError("missing or unsupported Rust license declaration")
+def _notice_files(root, private_paths, package, expression):
     files = []
     for path in sorted(root.iterdir()):
         if not NOTICE.fullmatch(path.name):
@@ -101,6 +96,10 @@ def notice_for(package, private_paths):
         if hashlib.sha256(text.encode()).hexdigest() != "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30":
             raise ValueError("unverified Apache license")
         files.append(("LICENSE-APACHE", text))
+    return files
+
+
+def _check_licenses(package, expression, reviewed, files):
     names = {name for name, _ in files}
     if package.get("license_file") and package["license_file"] not in names:
         raise ValueError("missing declared Rust license file")
@@ -117,6 +116,16 @@ def notice_for(package, private_paths):
         and "LICENSE-UNICODE" in names and ("LICENSE-MIT" in names or "LICENSE-APACHE" in names)
     ):
         raise ValueError("unverified additional Rust license")
+
+
+def notice_for(package, private_paths):
+    root = Path(package["manifest_path"]).parent
+    expression = package["license"] or ""
+    reviewed = COMBINED.get((package["name"], package["version"]))
+    if expression not in LICENSES and not (reviewed and reviewed[0] == expression):
+        raise ValueError("missing or unsupported Rust license declaration")
+    files = _notice_files(root, private_paths, package, expression)
+    _check_licenses(package, expression, reviewed, files)
     label = f"{package['name']} {package['version']} ({expression})"
     return label + "\n" + "".join(f"\n--- {name} ---\n{text}\n" for name, text in files)
 

@@ -6,13 +6,18 @@ import subprocess
 import tempfile
 
 from build import PINS, require, verify
-from local_files import read_file
+from local_files import private_directory, read_file
 
 
-def verify_pins(keyring, manifest):
+def verify_pins():
+    """Read two fixed public inputs from the operator's private staging directory."""
+    directory = Path.cwd()
+    private_directory(directory)
+    keyring = directory / "reviewed.gpg"
+    manifest = directory / "SHASUMS256.txt.asc"
     pin = PINS["signedChecksums"]
-    require(keyring.is_absolute() and manifest.is_absolute() and manifest.name == pin["file"]
-            and re.fullmatch("[A-F0-9]{40}", pin["signer"]), "invalid checksum inputs")
+    require(manifest.name == pin["file"] and re.fullmatch("[A-F0-9]{40}", pin["signer"]),
+            "invalid checksum inputs")
     signed = verify(read_file(manifest, 1 << 20), pin)
     with tempfile.TemporaryDirectory() as scratch:
         work = Path(scratch)
@@ -20,8 +25,10 @@ def verify_pins(keyring, manifest):
         keys.write_bytes(read_file(keyring, 16 << 20))
         # gpgv verifies only this keyring. Consume the authenticated output,
         # never separately parse an unverified clear-signed document.
-        result = subprocess.run(["gpgv", "--homedir", work, "--keyring", keys, "--status-fd", "2",
-                                 "--output", "-", "-"], input=signed, capture_output=True, timeout=30)
+        # Use the same relative spelling for native Windows and MSYS2 gpgv.
+        result = subprocess.run(["gpgv", "--homedir", ".", "--keyring", "./reviewed.gpg",
+                                 "--status-fd", "2", "--output", "-", "-"],
+                                cwd=work, input=signed, capture_output=True, timeout=30)
         signatures = [line.split() for line in result.stderr.splitlines()
                       if line.startswith(b"[GNUPG:] VALIDSIG ")]
         require(result.returncode == 0 and len(signatures) == 1 and len(signatures[0]) >= 11
@@ -39,7 +46,5 @@ def verify_pins(keyring, manifest):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("keyring", type=Path)
-    parser.add_argument("manifest", type=Path)
-    args = parser.parse_args()
-    verify_pins(args.keyring, args.manifest)
+    parser.parse_args()
+    verify_pins()

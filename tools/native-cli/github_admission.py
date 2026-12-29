@@ -20,6 +20,7 @@ from promotion import Approval
 CHECK = "lint · typecheck · test"
 SIGN = "native-signing"
 STAGE = "native-publish"
+TAG_CHANGED = "tag changed"
 
 
 @dataclass(frozen=True)
@@ -182,16 +183,16 @@ class Admission:
         require(comparison["status"] in ("identical", "ahead")
                 and comparison["merge_base_commit"]["sha"] == plan.source, "tag outside main")
         current = self.read(f"git/ref/tags/{plan.tag}")
-        require(current["ref"] == ref, "tag changed")
+        require(current["ref"] == ref, TAG_CHANGED)
         target = current["object"]
         if target["type"] == "tag":
             annotation = target["sha"]
             require(re.fullmatch("[0-9a-f]{40}", annotation), "invalid annotation")
             tag = self.read(f"git/tags/{annotation}")
-            require(tag["sha"] == annotation and tag["tag"] == plan.tag, "tag changed")
+            require(tag["sha"] == annotation and tag["tag"] == plan.tag, TAG_CHANGED)
             target = tag["object"]
         require(target["type"] == "commit" and target["sha"] == plan.source
-                and push["after"] in (plan.source, current["object"]["sha"]), "tag changed")
+                and push["after"] in (plan.source, current["object"]["sha"]), TAG_CHANGED)
         return evidence
 
 

@@ -128,6 +128,64 @@ fn loopback_https_without_operator_tools() {
     exercise_with(dir.path(), &pin, &archive, server(cert, key));
 }
 
+fn check_request(stream: &mut impl std::io::Read, path: &str) {
+    let mut lines = BufReader::new(stream).lines();
+    assert_eq!(
+        lines.next().unwrap().unwrap(),
+        format!("GET /{path} HTTP/1.1")
+    );
+    let mut host = None;
+    for line in &mut lines {
+        let line = line.unwrap().to_ascii_lowercase();
+        if line.is_empty() {
+            break;
+        }
+        assert!(!line.starts_with("authorization:") && !line.starts_with("cookie:"));
+        if let Some(h) = line.strip_prefix("host: ") {
+            host = Some(h.to_owned());
+        }
+    }
+    assert_eq!(
+        host.unwrap(),
+        hostname(if path.starts_with("metadata/") {
+            METADATA
+        } else {
+            TARGETS
+        })
+    );
+}
+
+fn respond(
+    listener: &TcpListener,
+    server: &Arc<ServerConfig>,
+    dir: &Path,
+    path: &str,
+    fault: &str,
+) {
+    let socket = accept(listener);
+    let conn = ServerConnection::new(server.clone()).unwrap();
+    let mut stream = StreamOwned::new(conn, socket);
+    check_request(&mut stream, path);
+    if !fault.is_empty() && fault != "revoke" {
+        write!(stream, "HTTP/1.1 {fault}\r\nConnection: close\r\n\r\n").unwrap();
+        stream.flush().unwrap();
+        return;
+    }
+    let (status, body) = if path == "metadata/2.root.json" {
+        ("404 Not Found", vec![])
+    } else {
+        ("200 OK", fs::read(dir.join(path)).unwrap())
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .unwrap();
+    stream.write_all(&body).unwrap();
+    stream.flush().unwrap();
+}
+
 fn exercise_with(
     dir: &Path,
     pin: &[u8],
@@ -162,57 +220,14 @@ fn exercise_with(
         let addr = listener.local_addr().unwrap();
         let server = server.clone();
         let dir = dir.to_owned();
-        let requests = expected.clone();
+        let mut requests = expected.to_vec();
+        if !fault.is_empty() {
+            // A simulated fault or revocation must stop after the first request.
+            requests.truncate(1);
+        }
         let handler = std::thread::spawn(move || {
             for path in requests {
-                let socket = accept(&listener);
-                let conn = ServerConnection::new(server.clone()).unwrap();
-                let mut stream = StreamOwned::new(conn, socket);
-                let mut lines = BufReader::new(&mut stream).lines();
-                assert_eq!(
-                    lines.next().unwrap().unwrap(),
-                    format!("GET /{path} HTTP/1.1")
-                );
-                let mut host = None;
-                for line in &mut lines {
-                    let line = line.unwrap().to_ascii_lowercase();
-                    if line.is_empty() {
-                        break;
-                    }
-                    assert!(!line.starts_with("authorization:") && !line.starts_with("cookie:"));
-                    if let Some(h) = line.strip_prefix("host: ") {
-                        host = Some(h.to_owned());
-                    }
-                }
-                assert_eq!(
-                    host.unwrap(),
-                    hostname(if path.starts_with("metadata/") {
-                        METADATA
-                    } else {
-                        TARGETS
-                    })
-                );
-                if !fault.is_empty() && fault != "revoke" {
-                    write!(stream, "HTTP/1.1 {fault}\r\nConnection: close\r\n\r\n").unwrap();
-                    stream.flush().unwrap();
-                    break;
-                }
-                let (status, body) = if path == "metadata/2.root.json" {
-                    ("404 Not Found", vec![])
-                } else {
-                    ("200 OK", fs::read(dir.join(path)).unwrap())
-                };
-                write!(
-                    stream,
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                )
-                .unwrap();
-                stream.write_all(&body).unwrap();
-                stream.flush().unwrap();
-                if fault == "revoke" {
-                    break;
-                }
+                respond(&listener, &server, &dir, &path, fault);
             }
         });
         let root = tempfile::tempdir().unwrap();

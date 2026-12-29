@@ -36,6 +36,9 @@ NODE = "node.exe" if WINDOWS else "bin/node"
 RUNTIME = "Relavium.exe" if WINDOWS else "Relavium"
 SQLITE = "better-sqlite3/build/Release/better_sqlite3.node"
 
+PACKAGE_JSON = "package.json"
+MODULES_PREFIX = "node_modules/"
+SQLITE_MODULE = MODULES_PREFIX + SQLITE
 ADAPTERS = {f"node_modules/relavium/dist/native-fs/{t}.node" for t in PINS["targets"]}
 MAGIC = (b"MZ", b"\x7fELF", b"!<arch>\n", *(bytes.fromhex(value) for value in (
     "feedface", "feedfacf", "cefaedfe", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca")))
@@ -210,8 +213,8 @@ def map_sqlite_source(addon):
 def dependencies(work, toolchain, node):
     # Reproduce the workspace importer graph without copying sources, build
     # outputs, npm settings, or any developer node_modules into the product.
-    manifests = [ROOT / name for name in ("pnpm-workspace.yaml", "pnpm-lock.yaml", "package.json")]
-    for path in [*manifests, CLI / "package.json", *ROOT.glob("packages/*/package.json")]:
+    manifests = [ROOT / name for name in ("pnpm-workspace.yaml", "pnpm-lock.yaml", PACKAGE_JSON)]
+    for path in [*manifests, CLI / PACKAGE_JSON, *ROOT.glob("packages/*/package.json")]:
         dest = work / path.relative_to(ROOT)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, dest)
@@ -230,12 +233,12 @@ def dependencies(work, toolchain, node):
     run([node, gyp, "rebuild", f"--nodedir={toolchain}", "--jobs=2",
          f"--python={sys.executable}"], addon, native_link=True)
     if WINDOWS:
-        verify_build_paths("node_modules/" + SQLITE, (modules / SQLITE).read_bytes(), work.parent)
+        verify_build_paths(SQLITE_MODULE, (modules / SQLITE).read_bytes(), work.parent)
     return modules
 
 
 def development(dest):
-    for name in ["CHANGELOG.md", "README.md", "package.json"]:
+    for name in ["CHANGELOG.md", "README.md", PACKAGE_JSON]:
         shutil.copyfile(CLI / name, dest / name)
     shutil.copyfile(ROOT / "LICENSE", dest / "LICENSE")
     for folder in ["drizzle", "dist"]:
@@ -283,7 +286,7 @@ def materialize(modules, out, keyring):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dest)
     for package, pin in PINS["supplementalNotices"].items():
-        info = json.loads((out / package / "package.json").read_bytes())
+        info = json.loads((out / package / PACKAGE_JSON).read_bytes())
         require(info["version"] == pin["version"], "review supplemental notice for new version")
         notice = (HERE / "notices" / package / "LICENSE").read_bytes().replace(b"\r\n", b"\n")
         with (out / package / "LICENSE").open("xb") as handle:
@@ -296,29 +299,36 @@ def materialize(modules, out, keyring):
             "unexpected or missing native dependency")
 
 
-def contains_private_path(data, prefixes):
-    for prefix in prefixes:
-        for base in {str(prefix), prefix.as_posix()}:
-            if len(base) <= 3:
-                continue
-            for encoding in ("utf8", "utf-16le"):
-                token = base.encode(encoding)
-                if token not in data:
-                    continue
-                if len(prefix.parts) > 2 or data == token:
-                    return True
-                # Top-level mounts /root and /workspace can also be path
-                # fragments in official binaries and SDK examples.
-                for sep in ("/", chr(92)):
-                    pattern = token + sep.encode(encoding)
-                    pos = data.find(pattern)
-                    while pos >= 0:
-                        step = len(sep.encode(encoding))
-                        if pos < step or data[pos-step:pos] in [
-                                c.encode(encoding) for c in ("\0"," ","'","\n",'"',"=",":","(")]:
-                            return True
-                        pos = data.find(pattern, pos + 1)
+def _contains_mount(data, token, encoding):
+    # Top-level mounts /root and /workspace can also be path fragments in
+    # official binaries and SDK examples. Require a path boundary before them.
+    boundaries = [c.encode(encoding) for c in ("\0", " ", "'", "\n", '"', "=", ":", "(")]
+    for sep in ("/", chr(92)):
+        suffix = sep.encode(encoding)
+        pattern = token + suffix
+        pos = data.find(pattern)
+        while pos >= 0:
+            if pos < len(suffix) or data[pos - len(suffix):pos] in boundaries:
+                return True
+            pos = data.find(pattern, pos + 1)
     return False
+
+
+def _contains_prefix(data, prefix, base):
+    if len(base) <= 3:
+        return False
+    for encoding in ("utf8", "utf-16le"):
+        token = base.encode(encoding)
+        if token not in data:
+            continue
+        if len(prefix.parts) > 2 or data == token or _contains_mount(data, token, encoding):
+            return True
+    return False
+
+
+def contains_private_path(data, prefixes):
+    return any(_contains_prefix(data, prefix, base)
+               for prefix in prefixes for base in {str(prefix), prefix.as_posix()})
 
 
 def verify_build_paths(path, data, workspace, *, signing=False):
@@ -330,7 +340,7 @@ def verify_build_paths(path, data, workspace, *, signing=False):
         prefixes = (ROOT, workspace)
     else:
         prefixes = (ROOT, workspace, Path.home())
-    component = "SQLite addon" if path == "node_modules/" + SQLITE else "payload"
+    component = "SQLite addon" if path == SQLITE_MODULE else "payload"
     require(not contains_private_path(data, {p for raw in prefixes for p in (raw, raw.resolve())}),
             f"private build path in {component}")
 
@@ -341,8 +351,12 @@ def adapter_name(target):
 
 def keyring_name(target):
     cpu = "arm64" if target.startswith("aarch64") else "x64"
-    platform_id = (f"win32-{cpu}-msvc" if target.endswith("windows-msvc") else
-                   f"darwin-{cpu}" if target.endswith("darwin") else f"linux-{cpu}-{target.split('-')[-1]}")
+    if target.endswith("windows-msvc"):
+        platform_id = f"win32-{cpu}-msvc"
+    elif target.endswith("darwin"):
+        platform_id = f"darwin-{cpu}"
+    else:
+        platform_id = f"linux-{cpu}-{target.split('-')[-1]}"
     return f"node_modules/@napi-rs/keyring-{platform_id}/keyring.{platform_id}.node"
 
 
@@ -360,9 +374,46 @@ def inspect_file(path, data, workspace, target, *, with_host=False, signed_outpu
     if lower.endswith((".js", ".cjs", ".mjs")):
         require(not re.search(rb"sourceMappingURL\s*=\s*data:", data, re.I), "inline map in payload")
     if lower.endswith((".exe", ".node")) or data.startswith(MAGIC):
-        require(path in ADAPTERS or path in {"runtime/Relavium" + ext, "node_modules/" + SQLITE,
+        require(path in ADAPTERS or path in {"runtime/Relavium" + ext, SQLITE_MODULE,
                                               keyring_name(target)}
                 or with_host and path in {"launcher" + ext, "maintain" + ext}, "unexpected executable")
+
+
+def _inspect_entry(root, f, directory, seen, target):
+    entry = f.lstat()
+    mode = entry.st_mode
+    require(not (getattr(entry, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            and (stat.S_ISDIR(mode) if directory else
+                 stat.S_ISREG(mode) and entry.st_nlink == 1),
+            "payload must contain only ordinary files")
+    path = f.relative_to(root).as_posix()
+    require(path.lower() not in seen and re.fullmatch(r"[A-Za-z0-9@._/-]+", path),
+            "non-portable package path")
+    seen.add(path.lower())
+    if stat.S_ISDIR(mode):
+        return
+    inspect_file(path, read_file(f, 192 << 20, empty=True), root.parent, target)
+    executable = path == "runtime/" + RUNTIME
+    f.chmod(0o755 if executable else 0o644)
+
+
+def _record_package(base, files, components, missing):
+    if PACKAGE_JSON not in files:
+        return
+    if base.parent.name != "node_modules" and not (
+            base.parent.name.startswith("@") and base.parent.parent.name == "node_modules"):
+        return
+    info = json.loads((base / PACKAGE_JSON).read_bytes())
+    require(info.get("license") and info.get("name") and info.get("version"),
+            "missing package metadata")
+    components.append({"type": "library", "name": info["name"], "version": info["version"],
+                       "licenses": [{"license": {"name": info["license"]}}]})
+    if not any(n.lower().startswith(("licen", "copying", "copyright", "notice")) for n in files):
+        if info["name"].startswith("@napi-rs/keyring-"):
+            require((base.parent / "keyring/LICENSE").is_file(), "keyring license missing")
+        elif not (info["name"] == "data-uri-to-buffer" and
+                  "Permission is hereby granted" in (base / "README.md").read_text()):
+            missing.append(info["name"])
 
 
 def inventory(root, target=None):
@@ -372,38 +423,8 @@ def inventory(root, target=None):
         base = Path(folder)
         directories = set(names)
         for name in names + files:
-            f = base / name
-            entry = f.lstat()
-            mode = entry.st_mode
-            require(not (getattr(entry, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
-                    and (stat.S_ISDIR(mode) if name in directories else
-                         stat.S_ISREG(mode) and entry.st_nlink == 1),
-                    "payload must contain only ordinary files")
-            path = f.relative_to(root).as_posix()
-            require(path.lower() not in seen and re.fullmatch(r"[A-Za-z0-9@._/-]+", path),
-                    "non-portable package path")
-            seen.add(path.lower())
-            if stat.S_ISDIR(mode):
-                continue
-            inspect_file(path, read_file(f, 192 << 20, empty=True), root.parent, target)
-            executable = path == "runtime/" + RUNTIME
-            f.chmod(0o755 if executable else 0o644)
-        if "package.json" not in files:
-            continue
-        if base.parent.name != "node_modules" and not (
-                base.parent.name.startswith("@") and base.parent.parent.name == "node_modules"):
-            continue
-        info = json.loads((base / "package.json").read_bytes())
-        require(info.get("license") and info.get("name") and info.get("version"),
-                "missing package metadata")
-        components.append({"type": "library", "name": info["name"], "version": info["version"],
-                           "licenses": [{"license": {"name": info["license"]}}]})
-        if not any(n.lower().startswith(("licen", "copying", "copyright", "notice")) for n in files):
-            if info["name"].startswith("@napi-rs/keyring-"):
-                require((base.parent / "keyring/LICENSE").is_file(), "keyring license missing")
-            elif not (info["name"] == "data-uri-to-buffer" and
-                      "Permission is hereby granted" in (base / "README.md").read_text()):
-                missing.append(info["name"])
+            _inspect_entry(root, base / name, name in directories, seen, target)
+        _record_package(base, files, components, missing)
     components.append({"type": "application", "name": "node", "version": PINS["version"]})
     return sorted(components, key=lambda x: (x["name"], x["version"])), sorted(missing)
 
@@ -425,13 +446,13 @@ def build(archive, out, artifact):
         shutil.copyfile(toolchain / "LICENSE", root / "runtime/LICENSE")
         modules = dependencies(scratch / "workspace", toolchain, node)
         output_modules = root / "node_modules"
-        keyring = keyring_name(target).removeprefix("node_modules/")
-        require("node_modules/" + keyring in KEYRING, "missing upstream keyring pin")
-        materialize(modules, output_modules, keyring)
+        keyring = keyring_name(target)
+        require(keyring in KEYRING, "missing upstream keyring pin")
+        materialize(modules, output_modules, keyring.removeprefix(MODULES_PREFIX))
         app = output_modules / "relavium"
         sha = candidate(app, artifact, source, target, node)
-        manifest = json.loads((app / "package.json").read_bytes())
-        require(all((output_modules / n / "package.json").is_file()
+        manifest = json.loads((app / PACKAGE_JSON).read_bytes())
+        require(all((output_modules / n / PACKAGE_JSON).is_file()
                     for n in manifest["dependencies"]), "missing production dependency")
         components, missing = inventory(root, target)
         require(not missing, "missing dependency license text")

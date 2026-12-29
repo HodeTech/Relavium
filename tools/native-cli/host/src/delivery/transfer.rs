@@ -1,6 +1,8 @@
 //! Only the writer creates or retires a transfer. Never scan for old directories
 //! by prefix. Only the private scratch area in the durable intent is disposable.
-use crate::*;
+use crate::{Layout, atomic, local, ordinary, owned_dir, read_record, require, sync_dir};
+use std::fs;
+use std::io::{self, Error};
 
 const INTENT: &str = "transfer.json";
 

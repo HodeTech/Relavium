@@ -1,4 +1,8 @@
-use relavium_delivery::*;
+#[cfg(all(windows, feature = "local-fixtures"))]
+use relavium_delivery::owned_dir;
+use relavium_delivery::{Layout, TARGET, archive, delivery, local, progress, takeover};
+#[cfg(feature = "local-fixtures")]
+use relavium_delivery::{Version, digest, require};
 use std::{io, process::ExitCode};
 
 #[cfg(feature = "local-fixtures")]
@@ -200,84 +204,86 @@ fn setup(request: &str) -> ExitCode {
     let operation = if offline { "offline" } else { "install" };
     match delivery::run(&[operation.into()]) {
         Ok(result) => {
-            let state = result["state"].as_str().unwrap_or_default();
-            let version = result["version"].as_str().unwrap_or_default();
-            if state == "pending" {
-                println!(
-                    "Relavium {version} is ready for next start. Close open Relavium sessions when ready."
-                );
-            } else {
-                let label = if state == "current" {
-                    "Already installed"
-                } else {
-                    "Installed"
-                };
-                let layout = Layout::discover(false).ok();
-                let ready = layout.as_ref().is_some_and(on_path);
-                if ready {
-                    println!("{label} · Relavium {version} · Run relavium");
-                } else {
-                    println!("{label} · Relavium {version} · Run {}", progress::DEST);
-                }
-                if layout
-                    .as_ref()
-                    .is_some_and(|l| l.root.join("npm-command.json").is_file())
-                {
-                    println!(
-                        "Replaced the previous Relavium command. Its backup and your npm package are preserved."
-                    );
-                }
-                if !ready {
-                    if cfg!(windows) {
-                        println!(
-                            r#"In PowerShell run & "$env:LOCALAPPDATA\Relavium\bin\relavium.exe""#
-                        );
-                    }
-                    println!("Check {} --version for {version}.", progress::DEST);
-                    let lookup = if cfg!(windows) {
-                        "Get-Command relavium in PowerShell"
-                    } else {
-                        "command -v relavium"
-                    };
-                    println!(
-                        "The short command does not resolve here. Put this bin folder first in your user PATH and check with {lookup} in a new terminal."
-                    );
-                } else {
-                    println!("In a new terminal, check that relavium --version shows {version}.");
-                }
-            }
+            report_setup(&result);
             ExitCode::SUCCESS
         }
         Err(e) => {
-            let advice = match delivery::reason(&e) {
-                "busy" => "Wait for the other installation to finish, then retry.",
-                "space" => "Free up space on your installation drive and try again.",
-                "permissions" => {
-                    "Check write access in your home folder and retry without elevated privileges."
-                }
-                "connectivity" => "Check your connection and proxy or use a complete offline kit.",
-                "clock" => "Check your device date and time before trying again.",
-                "older" => "Keep the newer installation and check for updates with /update.",
-                "migration" => {
-                    "Your history needs a compatible release. Keep the current version and back up your data."
-                }
-                "launcher" => "Get the latest installer from the Relavium installation guide.",
-                "conflict" | "backup" => {
-                    "Check which relavium command is on PATH. Resolve the conflicting installation before retrying."
-                }
-                "withdrawn" | "trust" | "expired" => {
-                    "Get a fresh installer or offline kit from the official distribution."
-                }
-                _ if offline => {
-                    "Check the files in your offline kit and the existing command, then retry."
-                }
-                _ => {
-                    "Check the existing relavium command and verify your installation before retrying."
-                }
-            };
+            let advice = setup_advice(delivery::reason(&e), offline);
             eprintln!("\nCould not install Relavium. {advice}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn report_setup(result: &serde_json::Value) {
+    let state = result["state"].as_str().unwrap_or_default();
+    let version = result["version"].as_str().unwrap_or_default();
+    if state == "pending" {
+        println!(
+            "Relavium {version} is ready for next start. Close open Relavium sessions when ready."
+        );
+        return;
+    }
+    let label = if state == "current" {
+        "Already installed"
+    } else {
+        "Installed"
+    };
+    let layout = Layout::discover(false).ok();
+    let ready = layout.as_ref().is_some_and(on_path);
+    if ready {
+        println!("{label} · Relavium {version} · Run relavium");
+    } else {
+        println!("{label} · Relavium {version} · Run {}", progress::DEST);
+    }
+    if layout
+        .as_ref()
+        .is_some_and(|l| l.root.join("npm-command.json").is_file())
+    {
+        println!(
+            "Replaced the previous Relavium command. Its backup and your npm package are preserved."
+        );
+    }
+    if !ready {
+        if cfg!(windows) {
+            println!(r#"In PowerShell run & "$env:LOCALAPPDATA\Relavium\bin\relavium.exe""#);
+        }
+        println!("Check {} --version for {version}.", progress::DEST);
+        let lookup = if cfg!(windows) {
+            "Get-Command relavium in PowerShell"
+        } else {
+            "command -v relavium"
+        };
+        println!(
+            "The short command does not resolve here. Put this bin folder first in your user PATH and check with {lookup} in a new terminal."
+        );
+    } else {
+        println!("In a new terminal, check that relavium --version shows {version}.");
+    }
+}
+
+fn setup_advice(reason: &str, offline: bool) -> &'static str {
+    match reason {
+        "busy" => "Wait for the other installation to finish, then retry.",
+        "space" => "Free up space on your installation drive and try again.",
+        "permissions" => {
+            "Check write access in your home folder and retry without elevated privileges."
+        }
+        "connectivity" => "Check your connection and proxy or use a complete offline kit.",
+        "clock" => "Check your device date and time before trying again.",
+        "older" => "Keep the newer installation and check for updates with /update.",
+        "migration" => {
+            "Your history needs a compatible release. Keep the current version and back up your data."
+        }
+        "launcher" => "Get the latest installer from the Relavium installation guide.",
+        "conflict" | "backup" => {
+            "Check which relavium command is on PATH. Resolve the conflicting installation before retrying."
+        }
+        "withdrawn" | "trust" | "expired" => {
+            "Get a fresh installer or offline kit from the official distribution."
+        }
+        _ if offline => "Check the files in your offline kit and the existing command, then retry.",
+        _ => "Check the existing relavium command and verify your installation before retrying.",
     }
 }
 

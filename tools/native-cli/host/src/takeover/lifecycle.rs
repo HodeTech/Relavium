@@ -1,7 +1,14 @@
 //! Exercise recovery with the real symlink exchange in an isolated operator home.
 //! Use a child test process so neither HOME nor PATH changes under other tests.
-use super::*;
+use super::{Backup, PENDING, claim, home, inspect, resume};
+use crate::{
+    ENTRY, Layout, RUNTIME, Selection, Version, atomic, delivery, digest, local, owned_dir, require,
+};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::{self, Error};
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
 use std::process::Command;
 
 fn disposable(run: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {

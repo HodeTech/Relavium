@@ -101,11 +101,43 @@ def check_result(lines, run_id=None):
     return actual
 
 
+def _terminal_chunk(master):
+    try:
+        return os.read(master, 16384)
+    except OSError as error:
+        if error.errno != errno.EIO:
+            raise
+        return b""
+
+
+def _terminal_reader(master, start):
+    import select
+
+    data = bytearray()
+    offset = 0
+
+    def wait_for(pattern):
+        nonlocal offset
+        while time.perf_counter() - start < TIMEOUT:
+            match = re.search(pattern, data[offset:])
+            if match:
+                offset += match.end()
+                return elapsed(start)
+            if select.select([master], [], [], 0.2)[0]:
+                chunk = _terminal_chunk(master)
+                if not chunk:
+                    break
+                data.extend(chunk)
+                require(len(data) <= LIMIT, "Excessive terminal output")
+        raise ValueError("Home did not reach the expected interactive state")
+
+    return wait_for
+
+
 def startup(command, project, env, first_run):
     """Real 80x24 POSIX terminal. Time actual content and an acknowledged palette key."""
     import fcntl
     import pty
-    import select
     import struct
     import termios
 
@@ -120,30 +152,8 @@ def startup(command, project, env, first_run):
         raise
     finally:
         os.close(slave)
-    data = bytearray()
-    offset = 0
-
-    def wait_for(pattern):
-        nonlocal offset
-        while time.perf_counter() - start < TIMEOUT:
-            match = re.search(pattern, data[offset:])
-            if match:
-                offset += match.end()
-                return elapsed(start)
-            if select.select([master], [], [], 0.2)[0]:
-                try:
-                    chunk = os.read(master, 16384)
-                except OSError as error:
-                    if error.errno != errno.EIO:
-                        raise
-                    break
-                if not chunk:
-                    break
-                data.extend(chunk)
-                require(len(data) <= LIMIT, "Excessive terminal output")
-        raise ValueError("Home did not reach the expected interactive state")
-
     try:
+        wait_for = _terminal_reader(master, start)
         frame = wait_for(rb"R +E +L +A +V +I +U +M")
         # The rendered first frame can precede raw-mode input ownership.
         # Terminal echo of a typed character alone is not a response.
@@ -185,34 +195,7 @@ def guarded_start(command, project, env, first_run):
     return timings
 
 
-def exercise(payload, launcher, home, work, pairs):
-    require(not payload.is_relative_to(ROOT), "Unpack the candidate outside the workspace")
-    runtime = payload / ("runtime/Relavium.exe" if WINDOWS else "runtime/Relavium")
-    package = payload / "node_modules/relavium"
-    entry = package / "dist/index.js"
-    for path in [runtime, entry, payload / "build.json"]:
-        ordinary(path)
-        require(path.resolve().is_relative_to(payload), "Payload escape")
-    version = json.loads((payload / "build.json").read_text(encoding="utf8"))["version"]
-    require(re.fullmatch(r"0(?:\.(?:0|[1-9][0-9]{0,8})){2}", version), "Invalid build version")
-    project = work / "İstanbul 中文"
-    project.mkdir()
-    shutil.copyfile(ROOT / "site" / SAMPLE, project / SAMPLE)
-    if not WINDOWS:
-        (project / SAMPLE).chmod(0o400)
-        project.chmod(0o500)
-    (work / "empty-path").mkdir()
-    env = clean_environment(home, work)
-    direct = [runtime, entry]
-    commands = {"direct": direct}
-    if launcher:
-        ordinary(launcher)
-        installed = (home / "AppData/Local/Relavium/bin/relavium.exe" if WINDOWS
-                     else home / ".local/bin/relavium")
-        require(launcher.is_absolute() and launcher.resolve() == installed,
-                "Expected a native launcher installed under the disposable home")
-        commands["launcher"] = [launcher]
-    require(not pairs or launcher, "Paired measurements require a launcher")
+def _verify_runtime(payload, runtime, package, entry, project, env):
     native = json.loads(invoke([runtime, PROBES / "native-load.mjs", package], project, env)[1])
     require(native["metadataProtocol"] == 1 and native["sqliteValue"] == 42 and
             all(Path(path).resolve().is_relative_to(payload) for path in native["nativeModules"]),
@@ -227,6 +210,10 @@ def exercise(payload, launcher, home, work, pairs):
     events = [json.loads(line) for line in logs.read_text(encoding="utf8").splitlines()]
     require(events and not any(row.get("denied") or row["operation"] == "sdk-fetch"
                                for row in events), "Unexpected sample side effect")
+    return guarded, sample
+
+
+def _verify_commands(commands, project, env, version, sample):
     for name, command in commands.items():
         require(invoke(command + ["--version"], project, env)[1].strip() == version, "Version mismatch")
         invoke(command + ["--does-not-exist"], project, env, expected=2)
@@ -235,6 +222,9 @@ def exercise(payload, launcher, home, work, pairs):
         run_id = check_result(invoke(command + sample, project, env)[1])
         for _ in range(2):
             check_result(invoke(command + ["logs", run_id, "--json"], project, env)[1], run_id)
+
+
+def _measure(commands, project, env, home, pairs, guarded, sample):
     measurements = {name: {"help": [], "workflow": []} for name in commands}
     first_open = None
     if not WINDOWS:
@@ -254,6 +244,40 @@ def exercise(payload, launcher, home, work, pairs):
         if not WINDOWS:
             for key, value in guarded_start(guarded, project, env, False).items():
                 measurements["guardedRuntime"][key].append(value)
+    return first_open, measurements
+
+
+def exercise(payload, launcher, home, work, pairs):
+    require(not payload.is_relative_to(ROOT), "Unpack the candidate outside the workspace")
+    runtime = payload / ("runtime/Relavium.exe" if WINDOWS else "runtime/Relavium")
+    package = payload / "node_modules/relavium"
+    entry = package / "dist/index.js"
+    for path in [runtime, entry, payload / "build.json"]:
+        ordinary(path)
+        require(path.resolve().is_relative_to(payload), "Payload escape")
+    version = json.loads((payload / "build.json").read_text(encoding="utf8"))["version"]
+    require(re.fullmatch(r"0(?:\.(?:0|[1-9]\d{0,8})){2}", version, re.ASCII), "Invalid build version")
+    project = work / "İstanbul 中文"
+    project.mkdir()
+    shutil.copyfile(ROOT / "site" / SAMPLE, project / SAMPLE)
+    if not WINDOWS:
+        (project / SAMPLE).chmod(0o400)
+        project.chmod(0o500)
+    (work / "empty-path").mkdir()
+    env = clean_environment(home, work)
+    direct = [runtime, entry]
+    commands = {"direct": direct}
+    if launcher:
+        ordinary(launcher)
+        installed = (home / "AppData/Local/Relavium/bin/relavium.exe" if WINDOWS
+                     else home / ".local/bin/relavium")
+        require(launcher.is_absolute() and launcher.resolve() == installed,
+                "Expected a native launcher installed under the disposable home")
+        commands["launcher"] = [launcher]
+    require(not pairs or launcher, "Paired measurements require a launcher")
+    guarded, sample = _verify_runtime(payload, runtime, package, entry, project, env)
+    _verify_commands(commands, project, env, version, sample)
+    first_open, measurements = _measure(commands, project, env, home, pairs, guarded, sample)
     require(list(project.iterdir()) == [project / SAMPLE] and
             (project / SAMPLE).read_bytes() == (ROOT / "site" / SAMPLE).read_bytes(),
             "Unexpected project changes")

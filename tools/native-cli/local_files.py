@@ -98,9 +98,11 @@ def writer(path):
     with _open_file(path, "xb+", True) as stream:
         if os.name == "posix":
             os.fchmod(stream.fileno(), 0o600)
-        yield stream
-        stream.flush()
-        os.fsync(stream.fileno())
+        try:
+            yield stream
+        finally:
+            stream.flush()
+            os.fsync(stream.fileno())
     sync_directory(path.parent)
 
 

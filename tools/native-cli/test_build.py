@@ -58,9 +58,9 @@ class BuildTests(unittest.TestCase):
         os.link(source, self.root / "shared")
         with self.assertRaisesRegex(ValueError, "independent"):
             build.map_sqlite_source(self.root)
+        encoded_path = str(source).encode("utf-16le")
         with self.assertRaisesRegex(ValueError, "SQLite addon"):
-            build.verify_build_paths("node_modules/" + build.SQLITE,
-                                     str(source).encode("utf-16le"), self.root)
+            build.verify_build_paths("node_modules/" + build.SQLITE, encoded_path, self.root)
 
     def test_target_matrix_is_explicit_and_unsupported_inputs_stop(self):
         catalog = (build.HERE.parent / "native-fs/catalog.mjs").read_text()
@@ -168,13 +168,15 @@ class BuildTests(unittest.TestCase):
         raw = io.BytesIO()
         with zipfile.ZipFile(raw, "w") as archive:
             archive.writestr("runtime/../outside", "bad")
+        payload = raw.getvalue()
         with self.assertRaises(ValueError):
-            build.unpack(raw.getvalue(), self.root / "zip", True)
+            build.unpack(payload, self.root / "zip", True)
         raw = io.BytesIO()
         with tarfile.open(fileobj=raw, mode="w:gz") as archive:
             archive.addfile(tarfile.TarInfo("runtime/../outside"), io.BytesIO())
+        payload = raw.getvalue()
         with self.assertRaises(ValueError):
-            build.unpack(raw.getvalue(), self.root / "tar")
+            build.unpack(payload, self.root / "tar")
         self.assertFalse((self.root / "outside").exists())
 
     @unittest.skipIf(os.name == "nt", "POSIX build paths")
@@ -225,8 +227,9 @@ class BuildTests(unittest.TestCase):
                 build.verify_build_paths(name, data + b"changed", self.root)
             with self.assertRaisesRegex(ValueError, "private build"):
                 build.verify_build_paths("runtime/other.node", data, self.root)
+            cargo_home = Path.home() / ".cargo"
             with self.assertRaisesRegex(ValueError, "private build"):
-                build.verify_build_paths(name, data, Path.home() / ".cargo")
+                build.verify_build_paths(name, data, cargo_home)
 
     def test_native_keyring_selection_keeps_one_linux_libc(self):
         modules = self.root / "inputs"

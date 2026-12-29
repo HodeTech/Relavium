@@ -1,6 +1,12 @@
 //! Hold the same SQLite BEGIN EXCLUSIVE as the npm updater. Never import
 //! JavaScript or native modules from the installation we are replacing.
-use super::*;
+use super::{exists, home};
+#[cfg(unix)]
+use crate::require;
+use crate::{ENTRY, local, ordinary, owned_dir, sync_dir};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Error, Write};
+use std::path::Path;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
@@ -79,7 +85,8 @@ function check() {
   const after=fs.lstatSync(path,{bigint:true});
   if(!db.inTransaction) process.exit(1);
   for (const k of ['dev','ino','nlink','size','mode','ctimeNs']) if(before[k]!==after[k]) process.exit(1);
-  fs.writeFileSync('proof','',{flag:'wx'});
+  // The host refuses group-writable files even under a collaborative umask.
+  fs.writeFileSync('proof','',{flag:'wx',mode:0o600});
   fs.renameSync('proof','ready');
 }
 process.stdin.on('data',check).on('end',()=>db.close());
@@ -135,7 +142,7 @@ check();
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{OpenOptions, empty_journal, fs};
 
     #[test]
     fn only_empty_coordinator_journals_are_eligible_for_sqlite_recovery() {

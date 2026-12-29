@@ -28,11 +28,13 @@ from tuf.ngclient.config import EnvelopeType
 
 
 MIB = 1024 * 1024
+TIMESTAMP_NAME = "timestamp.json"
+TARGETS_NAME = "targets.json"
 MAX_ROOTS = 33  # Embedded root, 32 rotations and one final 404 on the client.
 LIMIT = {"root": 65536, "timestamp": 65536, "snapshot": 65536, "targets": MIB}
 LIFETIME = {"root": 365, "targets": 90, "snapshot": 14, "timestamp": 2}
 TARGET = re.compile(r"(?:aarch64|x86_64)-(?:apple-darwin|pc-windows-msvc|unknown-linux-(?:gnu|musl))")
-VERSION = re.compile(r"0(?:\.(?:0|[1-9][0-9]{0,8})){2}")
+VERSION = re.compile(r"0(?:\.(?:0|[1-9]\d{0,8})){2}", re.ASCII)
 SHA256 = re.compile("[0-9a-f]{64}")
 Sign = Callable[[str, bytes], Iterable[Signature]]
 
@@ -125,8 +127,8 @@ def _channel(target, releases):
         versions.add(item["version"])
     ordered = sorted(releases, key=lambda row: tuple(map(int, row["version"].split("."))))
     lines = {row["version"].rsplit(".", 1)[0]: row["version"] for row in ordered}
-    return dict(protocol=1, target=target, stable=ordered[-1]["version"],
-                lines=lines, releases=ordered)
+    return {"protocol": 1, "target": target, "stable": ordered[-1]["version"],
+            "lines": lines, "releases": ordered}
 
 
 def _profile(root):
@@ -195,15 +197,12 @@ class _State:
     reference_time: datetime
 
     def checkpoint(self, withdrawn=frozenset()):
-        ts = self.metadata.get("timestamp.json")
+        ts = self.metadata.get(TIMESTAMP_NAME)
         root = self.metadata[f"{self.roles['root'].version}.root.json"]
         return Checkpoint(_digest(root), _digest(ts) if ts else None, withdrawn)
 
 
-def _load_metadata(directory, trusted_root, *, initial=False, recovery=None):
-    folder = directory / "metadata"
-    for path in (directory, folder, directory / "targets"):
-        private_directory(path)
+def _trusted_roots(folder, trusted_root):
     _require(len(trusted_root) <= LIMIT["root"], "oversized trusted root")
     _object(trusted_root)
     trust = TrustedMetadataSet(trusted_root, EnvelopeType.METADATA)
@@ -220,8 +219,16 @@ def _load_metadata(directory, trusted_root, *, initial=False, recovery=None):
         else:
             _object(data)
             _profile(trust.update_root(data))
+    return trust, selected
+
+
+def _load_metadata(directory, trusted_root, *, initial=False, recovery=None):
+    folder = directory / "metadata"
+    for path in (directory, folder, directory / "targets"):
+        private_directory(path)
+    trust, selected = _trusted_roots(folder, trusted_root)
     if initial:
-        _require(len(roots) == 1 and not os.path.lexists(folder / "timestamp.json")
+        _require(len(selected) == 1 and not os.path.lexists(folder / TIMESTAMP_NAME)
                  and not trust.root.is_expired(), "unexpected repository state")
         return _State({"root": trust.root}, selected, {}, trust.reference_time)
 
@@ -235,7 +242,7 @@ def _load_metadata(directory, trusted_root, *, initial=False, recovery=None):
                  and set(link.hashes) == {"sha256"}, "missing metadata hash or length")
         return fetch(f"{link.version}.{role}.json", role)
 
-    timestamp_bytes = fetch("timestamp.json", "timestamp")
+    timestamp_bytes = fetch(TIMESTAMP_NAME, "timestamp")
     if recovery is not None:
         # Independent custody pins both ends of the old signed set. This
         # read-only historical inspection cannot authorize any client or PUT.
@@ -262,12 +269,31 @@ def _load_metadata(directory, trusted_root, *, initial=False, recovery=None):
     timestamp = verify("timestamp", timestamp_bytes, trust.update_timestamp)
     link = timestamp.snapshot_meta
     snapshot = verify("snapshot", numbered("snapshot", link), trust.update_snapshot, link)
-    _require(set(snapshot.meta) == {"targets.json"}, "unexpected snapshot entry")
-    link = snapshot.meta["targets.json"]
+    _require(set(snapshot.meta) == {TARGETS_NAME}, "unexpected snapshot entry")
+    link = snapshot.meta[TARGETS_NAME]
     targets = verify("targets", numbered("targets", link), trust.update_targets, link)
     _require(targets.delegations is None, "delegations are disabled")
-    roles = dict(root=trust.root, timestamp=timestamp, snapshot=snapshot, targets=targets)
+    roles = {"root": trust.root, "timestamp": timestamp, "snapshot": snapshot, "targets": targets}
     return _State(roles, selected, {}, trust.reference_time)
+
+
+def _historical_record(path, state, roots):
+    match = re.fullmatch(r"([1-9]\d{0,15})\.(snapshot|targets)\.json", path.name, re.ASCII)
+    _require(match and int(match[1]) < state.roles[match[2]].version,
+             "unexpected file or immutable metadata conflict")
+    role = match[2]
+    data = _read(path, LIMIT[role], private=True)
+    _object(data)
+    record = Metadata.from_bytes(data)
+    _require(record.signed.type == role and record.signed.version == int(match[1]),
+             "unexpected historical metadata")
+    for root in roots:
+        try:
+            root.verify_delegate(role, record.signed_bytes, record.signatures)
+            return role, record
+        except UnsignedMetadataError:
+            continue
+    raise ValueError("unverified historical metadata")
 
 
 def _check_retained_files(directory, state):
@@ -279,23 +305,7 @@ def _check_retained_files(directory, state):
     for path in (directory / "metadata").iterdir():
         if path.name in state.metadata:
             continue
-        match = re.fullmatch(r"([1-9][0-9]{0,15})\.(snapshot|targets)\.json", path.name)
-        _require(match and int(match[1]) < state.roles[match[2]].version,
-                 "unexpected file or immutable metadata conflict")
-        role = match[2]
-        data = _read(path, LIMIT[role], private=True)
-        _object(data)
-        record = Metadata.from_bytes(data)
-        _require(record.signed.type == role and record.signed.version == int(match[1]),
-                 "unexpected historical metadata")
-        for root in roots:
-            try:
-                root.verify_delegate(role, record.signed_bytes, record.signatures)
-                break
-            except UnsignedMetadataError:
-                continue
-        else:
-            raise ValueError("unverified historical metadata")
+        role, record = _historical_record(path, state, roots)
         if role == "targets":
             for item in record.signed.targets.values():
                 history[item.get_prefixed_paths()[0]] = item
@@ -373,7 +383,7 @@ def verified_files(directory: Path, trusted_root: bytes) -> tuple[list[str], dic
 def _next_metadata(old, first, targets, root, sign):
     """Each parent signs the exact serialized child, including all signatures."""
     created = {}
-    initialized = "timestamp.json" in old.metadata
+    initialized = TIMESTAMP_NAME in old.metadata
 
     def next_version(role):
         return old.roles[role].version + 1 if initialized else 1
@@ -394,12 +404,12 @@ def _next_metadata(old, first, targets, root, sign):
         if first == "snapshot":
             link = child("targets", None)
         snapshot = Snapshot(next_version("snapshot"), expires=_expires("snapshot"),
-                            meta={"targets.json": link})
+                            meta={TARGETS_NAME: link})
         link = child("snapshot", snapshot)
     else:
         link = child("snapshot", None)
     timestamp = Timestamp(next_version("timestamp"), expires=_expires("timestamp"), snapshot_meta=link)
-    created["timestamp.json"] = _signed(timestamp, root, sign)
+    created[TIMESTAMP_NAME] = _signed(timestamp, root, sign)
     return created
 
 
@@ -563,18 +573,18 @@ class Repository:
                 (staging / "targets" / name).rename(dest)
         sync_directory(self.directory / "targets")
         for name in metadata:
-            if name != "timestamp.json":
+            if name != TIMESTAMP_NAME:
                 _require(not os.path.lexists(folder / name), "immutable metadata conflict")
         # An external signature can take time. Check the original view again
         # before advancing any trust metadata in the local workspace.
         current = _load_metadata(self.directory, self.trusted_root,
-                                 initial="timestamp.json" not in old.metadata, recovery=recovery)
+                                 initial=TIMESTAMP_NAME not in old.metadata, recovery=recovery)
         _require(current.metadata == old.metadata, "metadata changed while signing")
         for name, data in metadata.items():
-            if name != "timestamp.json":
+            if name != TIMESTAMP_NAME:
                 _write(folder / name, data)
         # Only the mutable timestamp is replaced. Never regenerate a numbered object.
-        (staging / "metadata/timestamp.json").replace(folder / "timestamp.json")
+        (staging / "metadata" / TIMESTAMP_NAME).replace(folder / TIMESTAMP_NAME)
         sync_directory(folder)
 
 
@@ -589,6 +599,9 @@ def _disposable():
     return public, sign
 
 
+_UNSET = object()
+
+
 class Rehearsal(Repository):
     """Disposable only. Supply root_path to a local-fixtures build before sealing."""
 
@@ -596,7 +609,9 @@ class Rehearsal(Repository):
         repo = Repository.create(directory, *_disposable())
         super().__init__(directory, repo.trusted_root, repo.checkpoint, repo.sign)
 
-    def rotate(self):
+    def rotate(self, public_keys=_UNSET, sign=_UNSET):
+        if public_keys is not _UNSET or sign is not _UNSET:
+            raise TypeError("rehearsal rotation uses disposable keys only")
         return super().rotate(*_disposable())
 
 

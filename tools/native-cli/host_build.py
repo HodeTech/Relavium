@@ -14,6 +14,7 @@ from local_files import ordinary, read_file
 from cargo_notices import write_notices
 
 REPO = Path(__file__).resolve().parents[2]
+CARGO_DIR = ".cargo"
 
 
 def aliases(path):
@@ -22,35 +23,28 @@ def aliases(path):
 
 def prefixes():
     home = Path.home()
-    paths = [(home, "home"), (Path(os.getenv("CARGO_HOME", home / ".cargo")), "registry"),
+    paths = [(home, "home"), (Path(os.getenv("CARGO_HOME", home / CARGO_DIR)), "registry"),
              (Path(os.getenv("RUSTUP_HOME", home / ".rustup")), "toolchains"),
              (REPO, "relavium"), (HOST, "delivery")]
     return [(item, alias) for path, alias in paths for item in aliases(path)]
 
 
-def build_host(payload, *, fixtures=False, test_root=None):
-    env = host_environment()
-    release_root = HOST / "production/1.root.json"
-    if test_root is not None and not fixtures:
-        raise ValueError("test trust cannot enter a distribution build")
-    if not fixtures:
-        if not os.path.lexists(release_root):
-            raise ValueError("missing release root")
-        ordinary(release_root.parent, directory=True)
-        pin = read_file(release_root, 65536)
-        approved = subprocess.check_output(
-            ["git", "--no-replace-objects", "show", "HEAD:tools/native-cli/host/production/1.root.json"],
-            cwd=HOST, env=env, timeout=10)
-        if pin != approved:
-            raise ValueError("release trust must match the checked out revision")
-    if test_root is not None:
-        env["RELAVIUM_TEST_ROOT"] = str(test_root.resolve())
-        root_hash = hashlib.sha256(read_file(test_root, 65536)).hexdigest()
-    target = host()
-    if json.loads((payload / "build.json").read_bytes())["target"] != target:
-        raise ValueError("mismatched build host")
-    config_dirs = [Path(env.get("CARGO_HOME", Path.home() / ".cargo")),
-                   *(directory / ".cargo" for directory in (HOST, *HOST.parents))]
+def _approved_root(release_root, env):
+    if not os.path.lexists(release_root):
+        raise ValueError("missing release root")
+    ordinary(release_root.parent, directory=True)
+    pin = read_file(release_root, 65536)
+    approved = subprocess.check_output(
+        ["git", "--no-replace-objects", "show", "HEAD:tools/native-cli/host/production/1.root.json"],
+        cwd=HOST, env=env, timeout=10)
+    if pin != approved:
+        raise ValueError("release trust must match the checked out revision")
+    return approved
+
+
+def _compile_host(payload, target, env, fixtures):
+    config_dirs = [Path(env.get("CARGO_HOME", Path.home() / CARGO_DIR)),
+                   *(directory / CARGO_DIR for directory in (HOST, *HOST.parents))]
     if any(os.path.lexists(folder / f) for folder in config_dirs for f in ("config", "config.toml")):
         raise ValueError("unexpected Cargo configuration")
     cargo = rust_tools(env, target)
@@ -74,6 +68,23 @@ def build_host(payload, *, fixtures=False, test_root=None):
             with (payload / name).open("xb") as destination, src.open("rb") as source:
                 shutil.copyfileobj(source, destination)
             (payload / name).chmod(0o755)
+    return toolchain
+
+
+def build_host(payload, *, fixtures=False, test_root=None):
+    env = host_environment()
+    release_root = HOST / "production/1.root.json"
+    if test_root is not None and not fixtures:
+        raise ValueError("test trust cannot enter a distribution build")
+    if not fixtures:
+        approved = _approved_root(release_root, env)
+    if test_root is not None:
+        env["RELAVIUM_TEST_ROOT"] = str(test_root.resolve())
+        root_hash = hashlib.sha256(read_file(test_root, 65536)).hexdigest()
+    target = host()
+    if json.loads((payload / "build.json").read_bytes())["target"] != target:
+        raise ValueError("mismatched build host")
+    toolchain = _compile_host(payload, target, env, fixtures)
     write_notices(payload, HOST, features="local-fixtures" if fixtures else "")
     path = payload / "build.json"
     info = json.loads(path.read_bytes())

@@ -71,7 +71,7 @@ def _fetch(context, name, role, *, allow_missing=False):
             repo._require(response.status == 200 and "no-store" in {v.strip() for v in policy}
                           and not response.getheader("Content-Encoding")
                           and not response.getheader("Transfer-Encoding")
-                          and len(sizes) == 1 and re.fullmatch("[1-9][0-9]{0,6}", sizes[0])
+                          and len(sizes) == 1 and re.fullmatch(r"[1-9]\d{0,6}", sizes[0], re.ASCII)
                           and int(sizes[0]) <= repo.LIMIT[role], "invalid metadata response")
             data = response.read(int(sizes[0]) + 1)
             repo._require(len(data) == int(sizes[0]), "truncated metadata")
@@ -106,7 +106,7 @@ def _live_roles(pin):
     repo._require(snapshot.meta.keys() == {"targets.json"}, "unexpected snapshot")
     targets = trust.update_targets(_numbered(context, snapshot.meta["targets.json"], "targets"))
     repo._require(targets.delegations is None, "unexpected delegation")
-    return dict(root=trust.root, timestamp=timestamp, snapshot=snapshot, targets=targets)
+    return {"root": trust.root, "timestamp": timestamp, "snapshot": snapshot, "targets": targets}
 
 
 def _report(roles, now):
@@ -121,7 +121,7 @@ def _report(roles, now):
             status = "page"
         elif left <= RENEW[name]:
             status = "due"
-        report[name] = dict(version=role.version, expires=role.expires.isoformat(), status=status)
+        report[name] = {"version": role.version, "expires": role.expires.isoformat(), "status": status}
     return report
 
 
@@ -143,8 +143,8 @@ def main(argv=None):
         print("Native trust check failed. Check the clock, expiry, signatures and origin.",
               file=sys.stderr)
         return 1
-    print(json.dumps(dict(check=args.check, pinSha256=hashlib.sha256(pin).hexdigest(),
-                          roles=report), sort_keys=True))
+    print(json.dumps({"check": args.check, "pinSha256": hashlib.sha256(pin).hexdigest(),
+                      "roles": report}, sort_keys=True))
     return int(any(row["status"] != "ok" for row in report.values()))
 
 

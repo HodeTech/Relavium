@@ -55,7 +55,7 @@ function requireTagPush(env) {
   requireProof(
     (env.NATIVE_ENABLED === 'false' && env.NATIVE_STAGE_ATTEMPT === '') ||
       (env.NATIVE_ENABLED === 'true' &&
-        /^[1-9][0-9]*$/u.test(env.GITHUB_RUN_ATTEMPT) &&
+        /^[1-9]\d*$/u.test(env.GITHUB_RUN_ATTEMPT) &&
         env.NATIVE_STAGE_ATTEMPT === env.GITHUB_RUN_ATTEMPT),
     'NATIVE_STAGE_REQUIRED',
   );

@@ -22,11 +22,12 @@ from build import PINS, digest, require
 from bundle import MAX_ARCHIVE
 from repository import LIMIT, SHA256, TARGET, VERSION
 
+JSON_SUFFIX = ".json"
 TIMESTAMP = "metadata/timestamp.json"
 METADATA_LIMIT = 8 * 1024 * 1024
 DOWNLOAD = re.compile(
     rf"[0-9a-f]{{64}}\.(?:(channel)-|(relavium-installer-1)-|relavium-{VERSION.pattern}-)"
-    rf"({TARGET.pattern})(\.json|\.tar\.gz|\.zip|\.exe)?")
+    rf"({TARGET.pattern})(\.json|\.tar\.gz|\.zip|\.exe)?", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -57,7 +58,7 @@ def split_key(key):
     group, _, name = key.partition("/")
     if group == "metadata":
         require(key == TIMESTAMP or re.fullmatch(
-            r"[1-9][0-9]{0,15}\.(root|snapshot|targets)\.json", name),
+            r"[1-9]\d{0,15}\.(root|snapshot|targets)\.json", name, re.ASCII),
             "unrecognized metadata path")
     else:
         match = DOWNLOAD.fullmatch(name)
@@ -66,7 +67,7 @@ def split_key(key):
         windows = target.endswith("windows-msvc")
         suffix = ".zip" if windows else ".tar.gz"
         if channel:
-            suffix = ".json"
+            suffix = JSON_SUFFIX
         elif helper:
             suffix = ".exe" if windows else None
         require(PINS["targets"].get(target) and suffix == extension, "unsupported download")
@@ -181,7 +182,7 @@ class _R2:
     def _maximum(self, key):
         return limit(key)
 
-    def _verify_upload(self, key, data, previous):
+    def _verify_upload(self, key, data):
         group, name = split_key(key)
         require(0 < len(data) <= self._maximum(key), "invalid upload size")
         if group == "targets":
@@ -207,15 +208,18 @@ class _R2:
         except Exception:
             raise Uncertain("R2 read failed") from None
 
+    def _condition(self, key, previous):
+        if previous is None:
+            return {"IfNoneMatch": "*"}
+        require(key == TIMESTAMP, "immutable key")
+        return {"IfMatch": etag(previous)}
+
     def put(self, key, data, previous):
         scope = self._scope(key, "PutObject")
-        self._verify_upload(key, data, previous)
+        self._verify_upload(key, data)
         group, _, name = key.partition("/")
-        content_type = "application/json" if name.endswith(".json") else "application/octet-stream"
-        condition = {"IfNoneMatch": "*"}
-        if previous is not None:
-            require(key == TIMESTAMP, "immutable key")
-            condition = {"IfMatch": etag(previous)}
+        content_type = "application/json" if name.endswith(JSON_SUFFIX) else "application/octet-stream"
+        condition = self._condition(key, previous)
         try:
             with closing(self._client(scope)) as client:
                 result = client.put_object(
@@ -245,7 +249,7 @@ class _R2:
                 sizes = response.headers.get_all("Content-Length", [])
                 require(response.status == 200 and not response.getheader("Content-Encoding")
                         and not response.getheader("Transfer-Encoding") and len(sizes) == 1
-                        and re.fullmatch("[0-9]{1,10}", sizes[0])
+                        and re.fullmatch(r"\d{1,10}", sizes[0], re.ASCII)
                         and 0 < int(sizes[0]) <= self._maximum(key), "invalid public read")
                 self._cache(response, group)
                 data = response.read(int(sizes[0]) + 1)
@@ -278,7 +282,7 @@ def _checked_pin(key, pin):
     require(type(key) is str, "invalid object key")
     group, name = split_key(key)
     maximum = LIMIT[name.split(".")[-2]] if group == "metadata" else limit(key)
-    if group == "targets" and name.endswith(".json"):
+    if group == "targets" and name.endswith(JSON_SUFFIX):
         maximum = LIMIT["targets"]
     require(isinstance(pin, dict) and pin.keys() == {"sha256", "bytes"}
             and type(pin["bytes"]) is int and 0 < pin["bytes"] <= maximum
@@ -314,7 +318,7 @@ class ProductionR2(_R2):
                 and not http.client.HTTPSConnection.debuglevel
                 and not logging.getLogger().isEnabledFor(logging.DEBUG)
                 and not any(logger.isEnabledFor(logging.DEBUG) for name, logger in
-                            list(logging.Logger.manager.loggerDict.items())
+                            logging.Logger.manager.loggerDict.copy().items()
                             if isinstance(logger, logging.Logger) and
                             name.split(".", 1)[0] in {"boto3", "botocore", "urllib3"}),
                 "unsafe transport logging")
@@ -351,21 +355,24 @@ class ProductionR2(_R2):
             self._baseline = stored.etag
         return stored
 
-    def _verify_upload(self, key, data, previous):
+    def _verify_upload(self, key, data):
         require(key in self._pins and type(data) is bytes
                 and self._pins[key] == (len(data), digest(data)), "upload outside approval")
+
+    def _condition(self, key, previous):
         if key == TIMESTAMP:
             require((self._before is None and previous is None)
                     or (self._before is not None and self._baseline is not None
                         and previous == self._baseline), "unverified timestamp generation")
             self._baseline = None
+        return super()._condition(key, previous)
 
     def _cache(self, response, group):
         super()._cache(response, group)
         status = response.getheader("CF-Cache-Status", "").upper()
         age = response.getheader("Age", "0")
         require(_policy(response.getheader("Cache-Control", "")) == _policy(_CACHE[group])
-                and re.fullmatch("[0-9]{1,8}", age) and int(age) < 31536000
+                and re.fullmatch(r"\d{1,8}", age, re.ASCII) and int(age) < 31536000
                 and (status in {"", "BYPASS", "DYNAMIC"} or
                      group == "targets" and status in {"HIT", "MISS", "EXPIRED", "REVALIDATED"}),
                 "unexpected public cache policy")

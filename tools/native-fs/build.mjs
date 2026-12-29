@@ -116,8 +116,7 @@ function rustTools() {
   }
   throw new Error('NATIVE_FS_BUILD_TOOLCHAIN');
 }
-function buildCurrent() {
-  const binding = nativeSourceBinding(repository);
+function reuseCurrent(binding) {
   let present;
   try {
     present = inspectNativeAssets(join(repository, 'apps/cli', NATIVE_DIRECTORY), { binding });
@@ -138,8 +137,13 @@ function buildCurrent() {
         build: 'verified-source-bound-reuse',
       }),
     );
-    return;
+    return true;
   }
+  return false;
+}
+function buildCurrent() {
+  const binding = nativeSourceBinding(repository);
+  if (reuseCurrent(binding)) return;
   const buildEnvironment = contributorBuildEnvironment();
   const { rustc, cargo } = rustTools();
   const compiler = spawnSync(rustc, [`+${NATIVE_TOOLCHAIN}`, '--version'], {

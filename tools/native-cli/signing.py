@@ -22,6 +22,10 @@ from bundle import MAX_ARCHIVE, _seal, encode, inventory, sha
 from repository import SHA256, VERSION, _read
 
 
+INVALID_ENTITLEMENTS = "invalid release entitlements"
+WINDOWS_SDK = re.compile(r"10\.0\.\d+\.\d+", re.ASCII)
+
+
 def required_checks(target: str) -> set[str]:
     require(PINS["targets"].get(target), "unqualified runtime")
     if target.endswith("-apple-darwin"):
@@ -67,11 +71,11 @@ def _inspect(payload, *, source, npm_sha256, run, attempt, signed_output=False):
     # here would break npm custody. Its platform signature must precede npm.
     fixed = {name: digest for name, digest in files.items()
              if name not in names.values() or name == names["adapter"]}
-    record = dict(purpose="isolated-native-signing", source=source, npm_sha256=npm_sha256,
-                  run=run, attempt=attempt, target=target, version=build["version"],
-                  unchanged=sha(encode(fixed)), **toolchain,
-                  binaries={kind: {"path": name, "sha256": files[name]} for kind, name in names.items()})
-    manifest = sha(encode(dict(protocol=1, target=target, version=build["version"], files=files)))
+    record = {"purpose": "isolated-native-signing", "source": source, "npm_sha256": npm_sha256,
+              "run": run, "attempt": attempt, "target": target, "version": build["version"],
+              "unchanged": sha(encode(fixed)), **toolchain,
+              "binaries": {kind: {"path": name, "sha256": files[name]} for kind, name in names.items()}}
+    manifest = sha(encode({"protocol": 1, "target": target, "version": build["version"], "files": files}))
     return record, manifest
 
 
@@ -117,6 +121,26 @@ class DeveloperID:
     runtime_team: str
 
 
+def _has_runtime_flag(report):
+    # Walk each flags field once, even if the report contains repeated or
+    # unterminated fields. Only CodeDirectory entries can open a field.
+    in_directory = in_flags = False
+    for match in re.finditer(rb"(?:^CodeDirectory )| flags=0x[0-9a-f]+\(|\n|\)|\bruntime\b", report, re.M):
+        token = match[0]
+        if token == b"CodeDirectory ":
+            in_directory = True
+        elif token == b"\n":
+            in_directory = False
+        elif token == b")":
+            in_flags = False
+        elif token == b"runtime":
+            if in_flags:
+                return True
+        elif in_directory:
+            in_flags = True
+    return False
+
+
 def _mac(path, kind, identity):
     team = identity.runtime_team if kind == "runtime" else identity.team
     require(re.fullmatch("[A-Z0-9]{10}", team), "expected Developer ID team")
@@ -128,16 +152,16 @@ def _mac(path, kind, identity):
     raw, report = _probe(["/usr/bin/codesign", "--display", "--verbose=4",
                           "--entitlements", "-", "--xml", path])
     entitlements = plistlib.loads(raw, fmt=plistlib.FMT_XML) if raw else {}
-    require(isinstance(entitlements, dict), "invalid release entitlements")
+    require(isinstance(entitlements, dict), INVALID_ENTITLEMENTS)
     if kind in ("launcher", "helper", "runtime"):
-        require(re.search(rb"^CodeDirectory .* flags=0x[0-9a-f]+\([^)]*\bruntime\b", report, re.M)
+        require(_has_runtime_flag(report)
                 and re.search(rb"^Timestamp=.+$", report, re.M), "hardened timestamped code required")
     if kind == "runtime":
         jit = "com.apple.security.cs.allow-jit"
         require(entitlements.get(jit) is True, "JIT entitlement missing")
-        require(entitlements.keys() == {jit}, "invalid release entitlements")
+        require(entitlements.keys() == {jit}, INVALID_ENTITLEMENTS)
     else:
-        require(not entitlements, "invalid release entitlements")
+        require(not entitlements, INVALID_ENTITLEMENTS)
     if kind in ("launcher", "helper", "runtime"):
         _probe(["/usr/sbin/spctl", "--assess", "--type", "execute",
                 "--ignore-cache", "--no-cache", path])
@@ -165,7 +189,7 @@ $hex = [BitConverter]::ToString($sha.ComputeHash($s.SignerCertificate.RawData))
 
 def _windows(path, kind, identity, target):
     expected = identity.runtime_certificate if kind == "runtime" else identity.certificate
-    require(SHA256.fullmatch(expected) and re.fullmatch(r"10\.0\.[0-9]+\.[0-9]+", identity.sdk_version),
+    require(SHA256.fullmatch(expected) and WINDOWS_SDK.fullmatch(identity.sdk_version),
             "expected certificate pin and SDK version")
     system = Path(os.environ["SystemRoot"]) / "System32"
     tools = Path(os.environ["ProgramFiles(x86)"]) / "Windows Kits/10/bin" / identity.sdk_version
@@ -191,7 +215,7 @@ def _publisher_matches(target, publisher):
     if target.endswith("-windows-msvc"):
         pins = {"certificate", "runtime_certificate", "signtool_sha256"}
         return (publisher.keys() == pins | {"sdk_version"}
-                and re.fullmatch(r"10\.0\.[0-9]+\.[0-9]+", publisher["sdk_version"])
+                and WINDOWS_SDK.fullmatch(publisher["sdk_version"])
                 and all(SHA256.fullmatch(publisher[k]) for k in pins))
     return publisher.keys() == {"key", "archiveSignature", "helperSignature"} and all(
         SHA256.fullmatch(v) for v in publisher.values())
@@ -208,16 +232,16 @@ class SigningReceipt:
     archive: str
 
     def checks(self):
-        evidence = dict(request=self.request, result=self.result, publisher=self.publisher,
-                        receipt=self.receipt)
-        checks = {name: sha(encode(dict(evidence, check=name)))
+        evidence = {"request": self.request, "result": self.result, "publisher": self.publisher,
+                    "receipt": self.receipt}
+        checks = {name: sha(encode({**evidence, "check": name}))
                   for name in required_checks(self.final["target"])}
-        return dict(checks, archive=self.archive, helper=self.final["binaries"]["helper"]["sha256"])
+        return {**checks, "archive": self.archive, "helper": self.final["binaries"]["helper"]["sha256"]}
 
     def checked(self, checks, receipt_sha256, *, source, npm_sha256, run, attempt, target, version):
         """Rebind the verifier's result to the actual qualification inputs at freeze time."""
-        expected = dict(purpose="isolated-native-signing", source=source, npm_sha256=npm_sha256,
-                        run=run, attempt=attempt, target=target, version=version)
+        expected = {"purpose": "isolated-native-signing", "source": source, "npm_sha256": npm_sha256,
+                    "run": run, "attempt": attempt, "target": target, "version": version}
         require(self.receipt == receipt_sha256 and isinstance(self.request, str)
                 and SHA256.fullmatch(self.request) and _publisher_matches(target, self.publisher)
                 and isinstance(self.final, dict) and self.result == sha(encode(self.final))
@@ -283,5 +307,6 @@ def verify_linux(payload: Path, archive: Path, original: dict, *, approved_reque
     publisher = Ed25519PublicKey.from_public_bytes(public_key)
     publisher.verify(archive_signature, data)
     publisher.verify(helper_signature, executable)
-    return _signing_receipt(final, approved_request, receipt, dict(key=sha(public_key),
-                            archiveSignature=sha(archive_signature), helperSignature=sha(helper_signature)))
+    identity = {"key": sha(public_key), "archiveSignature": sha(archive_signature),
+                "helperSignature": sha(helper_signature)}
+    return _signing_receipt(final, approved_request, receipt, identity)

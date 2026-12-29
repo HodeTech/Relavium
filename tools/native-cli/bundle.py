@@ -22,7 +22,9 @@ MAX_BYTES = 512 * 1024 * 1024
 MAX_FILES = 25000
 MAX_FILE = 192 * 1024 * 1024
 MAX_ARCHIVE = 128 * 1024 * 1024
-RESERVED = re.compile(r"(?:con|conin\$|conout\$|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?", re.I)
+RESERVED = re.compile(r"(?:con|conin\$|conout\$|prn|aux|nul|com\d|lpt\d)(?:\..*)?", re.I | re.ASCII)
+BUILD_RECORD = "build.json"
+RUST_SBOM = "rust-sbom.json"
 ENTRY = "node_modules/relavium/dist/index.js"
 
 
@@ -44,25 +46,32 @@ def check_path(name):
             raise ValueError("unsafe package path")
 
 
+def _entry_info(root, path, names):
+    name = path.relative_to(root).as_posix()
+    check_path(name)
+    if name.lower() in names or name.lower() == "files.json":
+        raise ValueError("ambiguous file")
+    names.add(name.lower())
+    info = path.lstat()
+    if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ValueError("reparse point")
+    if stat.S_ISDIR(info.st_mode):
+        return name, None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError("expected ordinary unlinked file")
+    return name, info
+
+
 def inventory(root, *, signed_output=False):
     ordinary(root, directory=True)
-    record = root / "build.json"
+    record = root / BUILD_RECORD
     raw = read_file(record, 1 << 20) if os.path.lexists(record) else None
     target = json.loads(raw)["target"] if raw else ""
     files, names, size = {}, set(), 0
     for path in sorted(root.rglob("*")):
-        name = path.relative_to(root).as_posix()
-        check_path(name)
-        if name.lower() in names or name.lower() == "files.json":
-            raise ValueError("ambiguous file")
-        names.add(name.lower())
-        info = path.lstat()
-        if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-            raise ValueError("reparse point")
-        if stat.S_ISDIR(info.st_mode):
+        name, info = _entry_info(root, path, names)
+        if info is None:
             continue
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise ValueError("expected ordinary unlinked file")
         size += info.st_size
         if len(files) >= MAX_FILES - 1 or size > MAX_BYTES or info.st_size > MAX_FILE:
             raise ValueError("package too large")
@@ -73,7 +82,7 @@ def inventory(root, *, signed_output=False):
         if name in {"launcher", "maintain", "launcher.exe", "maintain.exe"}:
             check_host(data)
         files[name] = sha(data)
-    if raw is not None and files.get("build.json") != sha(raw):
+    if raw is not None and files.get(BUILD_RECORD) != sha(raw):
         raise ValueError("changed build receipt")
     return files, size
 
@@ -97,12 +106,12 @@ def write_archive(stream, entries, windows):
                 info.external_attr = (stat.S_IFREG | mode) << 16
                 archive.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
     else:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=stream, mtime=0, compresslevel=6) as gz:
-            with tarfile.open(fileobj=gz, mode="w|", format=tarfile.PAX_FORMAT) as archive:
-                for name, data, mode in entries:
-                    info = tarfile.TarInfo("relavium/" + name)
-                    info.size, info.mode = len(data), mode
-                    archive.addfile(info, io.BytesIO(data))
+        with (gzip.GzipFile(filename="", mode="wb", fileobj=stream, mtime=0, compresslevel=6) as gz,
+              tarfile.open(fileobj=gz, mode="w|", format=tarfile.PAX_FORMAT) as archive):
+            for name, data, mode in entries:
+                info = tarfile.TarInfo("relavium/" + name)
+                info.size, info.mode = len(data), mode
+                archive.addfile(info, io.BytesIO(data))
 
 
 def data_contract(files):
@@ -134,10 +143,9 @@ def seal(root, output):
     return _seal(root, output, signed_output=False)
 
 
-def _seal(root, output, *, signed_output):
-    files, size = inventory(root, signed_output=signed_output)
-    raw = read_file(root / "build.json", 1 << 20)
-    if sha(raw) != files["build.json"]:
+def _verified_build(root, files):
+    raw = read_file(root / BUILD_RECORD, 1 << 20)
+    if sha(raw) != files[BUILD_RECORD]:
         raise ValueError("changed build receipt")
     build = json.loads(raw)
     version, target = build["version"], build["target"]
@@ -150,23 +158,31 @@ def _seal(root, output, *, signed_output):
     data = data_contract(files)
     windows = target.endswith("-windows-msvc")
     ext = ".exe" if windows else ""
-    required = {ENTRY, "sbom.json", "build.json", "rust-sbom.json", "rust-notices.txt",
+    required = {ENTRY, "sbom.json", BUILD_RECORD, RUST_SBOM, "rust-notices.txt",
                 "node_modules/relavium/LICENSE", "runtime/LICENSE", "runtime/Relavium" + ext,
                 "node_modules/relavium/package.json", "launcher" + ext, "maintain" + ext}
     if not required <= files.keys():
         raise ValueError("incomplete payload")
     if (build.get("hostProfile") not in {"local-fixtures", "distribution"}
             or files["sbom.json"] != build.get("sbomSha256")
-            or files["rust-sbom.json"] != build.get("rustSbomSha256")):
+            or files[RUST_SBOM] != build.get("rustSbomSha256")):
         raise ValueError("unbound package inventory")
-    rust = read_file(root / "rust-sbom.json", MAX_FILE)
-    if sha(rust) != files["rust-sbom.json"]:
+    rust = read_file(root / RUST_SBOM, MAX_FILE)
+    if sha(rust) != files[RUST_SBOM]:
         raise ValueError("changed Rust inventory")
     props = json.loads(rust)["metadata"]["properties"]
     bindings = {row["name"]: row["value"] for row in props}
     if bindings != {"relavium:notices-sha256": files["rust-notices.txt"], "relavium:target": target,
                     "relavium:cargo-lock-sha256": build["hostLockSha256"]}:
         raise ValueError("unbound Rust notices")
+    return build, data
+
+
+def _seal(root, output, *, signed_output):
+    files, size = inventory(root, signed_output=signed_output)
+    build, data = _verified_build(root, files)
+    version, target = build["version"], build["target"]
+    windows = target.endswith("-windows-msvc")
     manifest = encode({"protocol": 1, "version": version, "target": target, "files": files})
     if len(manifest) > 8 * 1024 * 1024 or size + len(manifest) > MAX_BYTES:
         raise ValueError("manifest exceeds package bounds")

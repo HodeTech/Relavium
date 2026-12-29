@@ -95,8 +95,9 @@ signal.pause()
             command = [sys.executable, "-I", "-B", "-c", child]
             result = smoke.guarded_start([*command, accepted, "143"], work, env, True)
             self.assertGreaterEqual(result["input"], result["home"])
+            unexpected = json.dumps({"operation": "net"})
             with self.assertRaisesRegex(ValueError, "Unexpected Home"):
-                smoke.guarded_start([*command, json.dumps({"operation": "net"}), "143"], work, env, True)
+                smoke.guarded_start([*command, unexpected, "143"], work, env, True)
             with self.assertRaisesRegex(ValueError, "SIGTERM"):
                 smoke.guarded_start([*command, accepted, "0"], work, env, True)
             with patch.object(smoke, "TIMEOUT", 0), self.assertRaisesRegex(ValueError, "interactive"):

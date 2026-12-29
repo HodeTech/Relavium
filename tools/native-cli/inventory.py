@@ -22,12 +22,13 @@ from repository import Checkpoint, Repository, Sign, _object, verified_files, ve
 from signing import SigningReceipt, required_checks
 from trust_status import PIN, production_root
 
+NPM_ARCHIVE = "npm.tgz"
 REHEARSAL = "isolated-native-rehearsal"
 PRODUCTION = "native-production-release"
 
 
 @dataclass(frozen=True)
-class Attempt:
+class ReleaseAttempt:
     source: str
     tag: str
     run: int
@@ -39,7 +40,7 @@ class Attempt:
 
     def checked(self):
         require(re.fullmatch("[0-9a-f]{40}", self.source)
-                and re.fullmatch(r"v0(?:\.(?:0|[1-9][0-9]{0,8})){2}", self.tag)
+                and re.fullmatch(r"v0(?:\.(?:0|[1-9]\d{0,8})){2}", self.tag, re.ASCII)
                 and all(type(i) is int and i > 0 for i in (self.run, self.attempt))
                 and self.action in {"release", "renew", "withdraw", "rotate"}, "invalid attempt")
         require((self.targets or self.action != "release")
@@ -50,6 +51,10 @@ class Attempt:
         if self.previous is not None:
             sha(self.previous)
         return {**asdict(self), "targets": list(self.targets)}
+
+
+# Preserve callers' constructor and the signed plan's "attempt" field.
+Attempt = ReleaseAttempt
 
 
 @dataclass(frozen=True)
@@ -75,7 +80,7 @@ def pin(data):
 
 
 def pinned(directory, key, expected):
-    if key != "npm.tgz":
+    if key != NPM_ARCHIVE:
         split_key(key)
     data = read(directory / key, limit(key))
     require(pin(data) == expected, "release object changed")
@@ -189,6 +194,15 @@ def _transition(plan, previous, channels, versions):
                 (versions["root"] > counters["root"]) == (plan.action == "rotate"),
                 "renewal would change authorization")
         return
+    _check_channel_changes(plan, old, channels)
+    if plan.action == "release":
+        require(old.keys() <= channels.keys(), "silent target removal")
+        if previous:
+            require(not _archives(channels).intersection(previous["withdrawn"]),
+                    "withdrawn release")
+
+
+def _check_channel_changes(plan, old, channels):
     if plan.action == "withdraw":
         require(channels.keys() <= old.keys() and channels != old, "invalid withdrawal")
     for target in plan.targets:
@@ -200,11 +214,6 @@ def _transition(plan, previous, channels, versions):
             existing = [row for row in current if row["version"] != plan.tag[1:]]
             require(existing == prior and len(current) == len(prior) + 1,
                     "unexpected release outside the attempt")
-    if plan.action == "release":
-        require(old.keys() <= channels.keys(), "silent target removal")
-        if previous:
-            require(not _archives(channels).intersection(previous["withdrawn"]),
-                    "withdrawn release")
 
 
 def _archives(channels):
@@ -249,6 +258,27 @@ def prepare_production(vault, repo, attempt, *, npm=None, proofs=None):
     return _prepare(vault, repo, production_root(), attempt, npm, proofs, PRODUCTION)
 
 
+def _freeze_release(stage, attempt, channels, npm, proofs, trusted_root, previous):
+    require(proofs and proofs.keys() == channels.keys() and npm,
+            "missing required target or npm candidate")
+    package = read_file(npm, MAX_ARCHIVE)
+    require(digest(package) == attempt.npm_sha256, "npm archive mismatch")
+    write(stage / NPM_ARCHIVE, package)
+    evidence = {}
+    for target, channel in channels.items():
+        matches = [r for r in channel["releases"] if r["version"] == attempt.tag[1:]]
+        require(len(matches) == 1, "expected one approved version in signed channel")
+        release = matches[0]
+        evidence[target] = _qualification(target, proofs[target], release, attempt, stage,
+                                          digest(trusted_root))
+    require(len({item["build"]["hostProfile"] for item in evidence.values()}) == 1,
+            "mixed host profiles")
+    if _release_reissue(attempt, previous):
+        require(_same_qualification(evidence, previous),
+                "release reissue would change qualification")
+    return pin(package), evidence
+
+
 def _prepare(vault, repo, trusted_root, attempt, npm, proofs, purpose):
     private_directory(vault)
     plan = attempt.checked()
@@ -269,35 +299,21 @@ def _prepare(vault, repo, trusted_root, attempt, npm, proofs, purpose):
         withdrawn = set(previous["withdrawn"]) if previous else set()
         if attempt.action == "withdraw":
             withdrawn |= _archives(previous["channels"]) - _archives(channels)
-        evidence = {}
         if attempt.action == "release":
-            require(proofs and proofs.keys() == channels.keys() and npm,
-                    "missing required target or npm candidate")
-            package = read_file(npm, MAX_ARCHIVE)
-            require(digest(package) == attempt.npm_sha256, "npm archive mismatch")
-            write(stage / "npm.tgz", package)
-            for target, channel in channels.items():
-                matches = [r for r in channel["releases"] if r["version"] == attempt.tag[1:]]
-                require(len(matches) == 1, "expected one approved version in signed channel")
-                release = matches[0]
-                evidence[target] = _qualification(target, proofs[target], release, attempt, stage,
-                                                  digest(trusted_root))
-            require(len({item["build"]["hostProfile"] for item in evidence.values()}) == 1,
-                    "mixed host profiles")
-            if _release_reissue(attempt, previous):
-                require(_same_qualification(evidence, previous),
-                        "release reissue would change qualification")
+            package_pin, evidence = _freeze_release(stage, attempt, channels, npm, proofs,
+                                                    trusted_root, previous)
         else:
             require(previous and npm is None and proofs is None and all(
                 previous["plan"][k] == plan[k] for k in ("npm_sha256", "source", "tag")),
                 "maintenance cannot change a release")
+            package_pin, evidence = None, {}
         objects = {f"{group}/{p.name}": pin(read(p, limit(group + "/")))
                    for group in ("metadata", "targets") for p in (stage / group).iterdir()}
         record = encode({"purpose": purpose, "plan": plan,
                          "previousApprovalSha256": previous_approval,
                          "versions": versions, "channels": channels, "proofs": evidence,
                          "withdrawn": sorted(withdrawn),
-                         "npm": pin(package) if attempt.action == "release" else None,
+                         "npm": package_pin,
                          "objects": objects, "root": digest(trusted_root)})
         if purpose == PRODUCTION:
             _check_production(json.loads(record), stage, trusted_root)
@@ -312,6 +328,24 @@ def _prepare(vault, repo, trusted_root, attempt, npm, proofs, purpose):
         return identity
 
 
+def _history_objects(directory, objects, immutable, stage, audit):
+    for key, expected in objects.items():
+        if key in immutable and not audit:
+            # The newest copy already supplied the authenticated bytes. A full
+            # restore drill also reads redundant copies in older inventories.
+            require(immutable[key] == expected, "inconsistent immutable history")
+            continue
+        data = pinned(directory, key, expected)
+        if key == TIMESTAMP:
+            continue
+        if key in immutable:
+            require(immutable[key] == expected, "inconsistent immutable history")
+        else:
+            immutable[key] = expected
+            if stage:
+                write(stage / key, data)
+
+
 def history(vault, trusted_root, identity, *, stage=None, purpose=REHEARSAL, audit=True):
     """The publication gate and restore drill must validate exactly the same history."""
     head = reviewed(vault, identity, purpose=purpose)
@@ -320,22 +354,8 @@ def history(vault, trusted_root, identity, *, stage=None, purpose=REHEARSAL, aud
     while True:
         require(record["root"] == digest(trusted_root), "incorrect restore root")
         if record["npm"] is not None:
-            pinned(vault / identity, "npm.tgz", record["npm"])
-        for key, expected in record["objects"].items():
-            if key in immutable and not audit:
-                # The newest copy already supplied the authenticated bytes. A full
-                # restore drill also reads redundant copies in older inventories.
-                require(immutable[key] == expected, "inconsistent immutable history")
-                continue
-            data = pinned(vault / identity, key, expected)
-            if key == TIMESTAMP:
-                continue
-            if key in immutable:
-                require(immutable[key] == expected, "inconsistent immutable history")
-            else:
-                immutable[key] = expected
-                if stage:
-                    write(stage / key, data)
+            pinned(vault / identity, NPM_ARCHIVE, record["npm"])
+        _history_objects(vault / identity, record["objects"], immutable, stage, audit)
         identity = record["plan"]["previous"]
         if identity is None:
             require(record["previousApprovalSha256"] is None, "unexpected predecessor approval")
@@ -445,7 +465,7 @@ def _check_production(head, directory, root):
         publishers = _publishers()
         require(sorted(publishers) == plan["targets"] == sorted(head["proofs"])
                 and head["npm"]["sha256"] == plan["npm_sha256"], "incomplete production release")
-        adapters = _npm_adapters(pinned(directory, "npm.tgz", head["npm"]), publishers)
+        adapters = _npm_adapters(pinned(directory, NPM_ARCHIVE, head["npm"]), publishers)
         for target, publisher in publishers.items():
             proof = head["proofs"][target]
             require(proof["build"]["adapterSha256"] == adapters[target]
@@ -485,26 +505,29 @@ def _check_publisher(head, target, publisher, attempt):
     return name
 
 
-def restore_production(vault, output, identity, approval):
-    """Audit every retained copy under a separate production approval."""
+def _approved_root(vault, identity, approval):
     root = production_root()
     require(_approval_digest(vault, identity) == sha(approval), "production approval changed")
+    return root
+
+
+def restore_production(vault, output, identity, approval):
+    """Audit every retained copy under a separate production approval."""
+    root = _approved_root(vault, identity, approval)
     _restore(vault, output, root, identity, purpose=PRODUCTION)
 
 
 def restore_production_for_reissue(vault, output, identity, approval, sign, *,
                                     role="timestamp", successor=None):
     """Allow a private, checkpoint-bound renewal after an outage, never an expired export."""
-    root = production_root()
-    require(_approval_digest(vault, identity) == sha(approval), "production approval changed")
+    root = _approved_root(vault, identity, approval)
     return _restore(vault, output, root, identity, purpose=PRODUCTION,
                     reissue=(sign, role, successor))
 
 
 def verify_production(vault, identity, approval):
     """Independently supplied approval digest, never inferred from candidate bytes."""
-    root = production_root()
-    require(_approval_digest(vault, identity) == sha(approval), "production approval changed")
+    root = _approved_root(vault, identity, approval)
     head = reviewed(vault, identity, purpose=PRODUCTION)
     _check_production(head, vault / identity, root)
     with tempfile.TemporaryDirectory() as work:

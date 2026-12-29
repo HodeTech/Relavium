@@ -329,8 +329,9 @@ class Delivery(unittest.TestCase):
 
     def test_noncanonical_body_never_reaches_admission(self):
         request = delivery.identity("sign", dict(self.env, GITHUB_JOB="native-signing"))
+        noncanonical = b" " + encode(request)
         with patch.object(custodian, "_context") as context, self.assertRaisesRegex(ValueError, "request"):
-            custodian.handle(self.operator, "sign", {}, b" " + encode(request))
+            custodian.handle(self.operator, "sign", {}, noncanonical)
         context.assert_not_called()
 
     def test_main_writes_finalize_summary_and_enforces_attempt_before_posting(self):

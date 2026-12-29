@@ -51,11 +51,32 @@ def lease_test(entry, launcher, root, env, work):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+def _check_writer_exit(lock, release):
+    import fcntl
+    import time
+
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pass
+    else:
+        raise RuntimeError("writer lost the native session after foreground exit")
+    release.touch()
+    until = time.monotonic() + 10
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= until:
+                raise RuntimeError("writer retained the native session after exit")
+            time.sleep(0.02)
+
+
 def writer_lease_test(entry, launcher, root, env, work):
     """Exercise the actual launcher and writer fork in a disposable installation."""
-    import fcntl
     import select
-    import time
 
     original = entry.read_bytes()
     fixture = (HERE / "writer-lease.mjs").as_uri()
@@ -76,23 +97,7 @@ def writer_lease_test(entry, launcher, root, env, work):
                     finally:
                         process.kill()
                         process.wait(timeout=10)
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    pass
-                else:
-                    raise RuntimeError("writer lost the native session after foreground exit")
-                release.touch()
-                until = time.monotonic() + 10
-                while True:
-                    try:
-                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        fcntl.flock(lock, fcntl.LOCK_UN)
-                        break
-                    except BlockingIOError:
-                        if time.monotonic() >= until:
-                            raise RuntimeError("writer retained the native session after exit")
-                        time.sleep(0.02)
+                _check_writer_exit(lock, release)
     finally:
         entry.write_bytes(original)
         release.unlink(missing_ok=True)

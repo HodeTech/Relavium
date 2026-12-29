@@ -107,8 +107,9 @@ class Bundling(unittest.TestCase):
             with patch.dict(os.environ, CARGO_HOME=str(home)):
                 for path in (home, actual.resolve()):
                     self.assertIn((path, "registry"), prefixes())
+                    encoded_path = str(path).encode()
                     with self.assertRaisesRegex(ValueError, "private build"):
-                        check_host(str(path).encode())
+                        check_host(encoded_path)
 
     def test_fixture_is_distinct_from_candidate_and_missing_notices_refuse(self):
         with tempfile.TemporaryDirectory() as temp:

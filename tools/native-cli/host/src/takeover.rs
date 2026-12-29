@@ -1,6 +1,14 @@
 //! Explicit first installation may replace one proven, operator-owned npm
 //! command. Never execute the old package, import preferences, or change PATH.
-use crate::*;
+use crate::{
+    ENTRY, LAUNCHER, Layout, Selection, TARGET, Version, archive, atomic, channel, digest, local,
+    ordinary, owned_dir, require, stable_version, sync_dir, valid_hash,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::{self, Error};
+use std::path::{Path, PathBuf};
 
 mod claim;
 #[cfg(unix)]

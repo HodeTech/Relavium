@@ -12,14 +12,19 @@ and digest. A missing archive blocks that target. Build on the native host
 against the pinned Node ABI. Verify the upstream signed checksums and signer
 before accepting a new pin. Never change the pins in response to a build failure.
 From the repository root, use the [locked environment](../../runbooks/rehearse-native-cli.md#locked-environment-and-private-paths)
-and an independently reviewed Node release keyring. Replace the two
-paths with the reviewed inputs. Compare the signer fingerprint and every
-archive digest before committing a rotation.
+and an independently reviewed Node release keyring. Copy the two public
+inputs into a fresh private directory under the exact names below.
+The verifier accepts no path arguments. Compare the signer fingerprint
+and every archive digest before committing a rotation.
 
 ```bash
 keyring='<absolute-path-to-reviewed-keyring.gpg>'
 manifest='<absolute-path-to-SHASUMS256.txt.asc>'
-"$py" -B tools/native-cli/verify_pins.py "$keyring" "$manifest"
+verifier="$PWD/tools/native-cli/verify_pins.py"
+mkdir -m 700 "$work/pins"
+cp "$keyring" "$work/pins/reviewed.gpg"
+cp "$manifest" "$work/pins/SHASUMS256.txt.asc"
+(cd "$work/pins" && "$py" -B "$verifier")
 ```
 
 The [builder](../../../tools/native-cli/build.py) consumes the original verified

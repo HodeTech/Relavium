@@ -111,8 +111,9 @@ class SignedReleases(unittest.TestCase):
         self.assertNotIn(WINDOWS, self.channels())
         with self.assertRaisesRegex(ValueError, "unknown withdrawal"):
             self.repo.withdraw(WINDOWS, "0.2.1")
+        withdrawn = self.release("0.2.10")
         with self.assertRaisesRegex(ValueError, "withdrawn version"):
-            self.repo.publish([self.release("0.2.10")])
+            self.repo.publish([withdrawn])
         self.repo.withdraw(LINUX, "0.3.0")
         self.repo.withdraw(LINUX, "0.2.9")
         self.assertEqual(self.channels(), {})
@@ -142,8 +143,9 @@ class SignedReleases(unittest.TestCase):
         self.assertEqual(self.channels(), original)
         with self.assertRaisesRegex(ValueError, "protected checkpoint"):
             self.repo.renew()
+        unexpected = self.release("0.3.0")
         with self.assertRaises(TypeError):
-            resumed.renew("timestamp", releases=[self.release("0.3.0")])
+            resumed.renew("timestamp", releases=[unexpected])
 
     def test_signed_but_replayed_checkpoint_cannot_be_renewed(self):
         self.repo.publish([self.release()])
@@ -185,6 +187,10 @@ class SignedReleases(unittest.TestCase):
         old = self.repo.sign
         saved = self.channels()
         public, new = repository._disposable()
+        with self.assertRaises(TypeError):
+            self.repo.rotate(public, new)
+        with self.assertRaises(TypeError):
+            self.repo.rotate(None, None)
         deficient = lambda role, data: new(role, data)[:1]
         with self.assertRaises(exceptions.UnsignedMetadataError):
             Repository.rotate(self.repo, public, deficient)
@@ -296,8 +302,9 @@ class SignedReleases(unittest.TestCase):
         self.assertEqual(claim.read_bytes(), b"other")
         claim.unlink()
         (self.meta / "2.snapshot.json").write_bytes(b"conflict")
+        conflict = self.release("0.2.2")
         with self.assertRaisesRegex(ValueError, "immutable metadata conflict"):
-            self.repo.publish([self.release("0.2.2")])
+            self.repo.publish([conflict])
         self.assertFalse((self.meta / "2.targets.json").exists())
         self.assertEqual(self.timestamp.read_bytes(), before)
         with self.assertRaisesRegex(ValueError, "immutable metadata conflict"):
@@ -322,14 +329,19 @@ class SignedReleases(unittest.TestCase):
                         {"bytes": True}, {"bytes": (128 << 20) + 1}, {"expanded": (512 << 20) + 1},
                         {"notes": "control\x1b[30m"}, {"notes": "x"*241}, {"notes": "hidden\u202e"},
                         {"build": {"target": "plan9", "version": "0.1.1"}}, {"data": "bad"}):
-                with self.subTest(bad=bad), self.assertRaises(ValueError):
-                    self.repo.publish([self.release(**bad)])
+                with self.subTest(bad=bad):
+                    invalid = self.release(**bad)
+                    with self.assertRaises(ValueError):
+                        self.repo.publish([invalid])
+            mismatch = Release(self.release().receipt, data="c"*64)
             with self.assertRaisesRegex(ValueError, "data contract mismatch"):
-                self.repo.publish([Release(self.release().receipt, data="c"*64)])
+                self.repo.publish([mismatch])
+            duplicates = [self.release(), self.release()]
             with self.assertRaisesRegex(ValueError, "duplicate version"):
-                self.repo.publish([self.release(), self.release()])
+                self.repo.publish(duplicates)
+            wrong_hash = self.release(sha256="a"*64)
             with self.assertRaises(exceptions.LengthOrHashMismatchError):
-                self.repo.publish([self.release(sha256="a"*64)])
+                self.repo.publish([wrong_hash])
             signer.assert_not_called()
         self.assertFalse(self.timestamp.exists())
 

@@ -33,7 +33,7 @@ def rust_tools(env, target):
     candidates = [home / "bin" / ("rustup" + exe) for home in homes if home.is_absolute()]
     rustup = next((p.resolve() for p in candidates if p.is_file()), None)
     require(rustup and not rustup.is_relative_to(ROOT), "missing external rustup")
-    require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", RUST), "expected a pinned toolchain")
+    require(re.fullmatch(r"\d+\.\d+\.\d+", RUST, re.ASCII), "expected a pinned toolchain")
     tools = {}
     for name in ("rustc", "cargo"):
         path = Path(_probe([rustup, "which", "--toolchain", RUST, name], env))
@@ -83,5 +83,5 @@ def platform_sdk(target, env):
 def check_toolchain(build):
     sdk = build.get("platformSdk")
     require(build.get("rust") == RUST and isinstance(sdk, str)
-            and re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,8}){1,3}", sdk), "invalid host toolchain")
+            and re.fullmatch(r"\d{1,8}(?:\.\d{1,8}){1,3}", sdk, re.ASCII), "invalid host toolchain")
     return {"rust": RUST, "platformSdk": sdk}

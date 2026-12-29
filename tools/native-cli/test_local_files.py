@@ -33,9 +33,14 @@ class ReleaseFiles(unittest.TestCase):
                 read_file(self.record, 6, private=True)
         replacement = self.work / "replacement"
         write_file(replacement, b"record")
-        with self.assertRaises(ValueError):
-            with reader(self.record, 6, private=True):
-                replacement.replace(self.record)
+        with reader(self.record, 6, private=True) as (stream, _):
+            self.assertEqual(stream.read(), b"record")
+        with self.assertRaisesRegex(ValueError, "independent file|changed file"):
+            self._replace_during_read(replacement)
+
+    def _replace_during_read(self, replacement):
+        with reader(self.record, 6, private=True):
+            replacement.replace(self.record)
 
     @unittest.skipUnless(os.name == "posix", "Unix ownership and directory handles")
     def test_no_follow_and_parent_handle_even_when_a_name_changes_before_open(self):
@@ -53,7 +58,8 @@ class ReleaseFiles(unittest.TestCase):
                 directory.symlink_to(other)
             return actual(name, flags, *args, **kwargs)
 
+        approval = directory / "approval"
         with patch("os.open", side_effect=swap), self.assertRaises(ValueError):
-            write_file(directory / "approval", b"private")
+            write_file(approval, b"private")
         self.assertFalse((other / "approval").exists())
         self.assertEqual((self.work / "moved/approval").stat().st_mode & 0o777, 0o600)

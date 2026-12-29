@@ -2,8 +2,15 @@
 //! Keep the user's data, trust checkpoint and unrecognized files untouched.
 use crate::channel::Channel;
 use crate::trust::{self, Source};
-use crate::*;
+use crate::{
+    LAUNCHER, Layout, Selection, TARGET, Version, archive, atomic, delivery, digest, local,
+    owned_dir, read_record, require, sync_dir, takeover, valid_hash,
+};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::fs;
+use std::io::{self, Error};
+use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

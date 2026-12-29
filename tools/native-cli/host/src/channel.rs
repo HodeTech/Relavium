@@ -1,6 +1,8 @@
 //! Only consume bytes already authenticated as a target by the TUF verifier.
-use crate::*;
+use crate::{TARGET, Version, require, trust, valid_hash};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Error};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

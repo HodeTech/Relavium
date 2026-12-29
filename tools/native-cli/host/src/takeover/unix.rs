@@ -1,8 +1,13 @@
-use super::*;
+use super::{Package, exists, home, package, small, stage_name};
+use crate::{ENTRY, Layout, Selection, local, owned_dir, require, sync_dir};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::{self, Error};
 use std::os::unix::{
     ffi::OsStrExt,
     fs::{MetadataExt, symlink},
 };
+use std::path::{Path, PathBuf};
 
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]

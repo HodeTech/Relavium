@@ -82,6 +82,8 @@ packages/shared/src/media-verifier-webm.ts text eol=lf
 packages/shared/src/usage-coverage-fold.ts text eol=lf
 site/hello.relavium.yaml text eol=lf
 tools/native-cli/host/production/*.json text eol=lf
+tools/native-cli/fixtures/checksums/reviewed.gpg -text
+tools/native-cli/fixtures/checksums/SHASUMS256.txt.asc text eol=lf
 site/install.sh text eol=lf
 site/install.ps1 text eol=lf
 site/install.cmd text eol=lf

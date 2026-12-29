@@ -2,9 +2,17 @@
 mod transfer;
 use crate::channel::{Channel, Release, number};
 use crate::trust::{self, Source, Verified};
-use crate::*;
+use crate::{
+    LAUNCHER, Layout, Selection, TARGET, Version, archive, atomic, digest, local, ordinary,
+    owned_dir, progress, read_record, recovery, require, stable_version, sync_dir, takeover,
+    valid_hash,
+};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::io::ErrorKind;
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::{self, Error, ErrorKind};
+use std::path::Path;
 
 const PENDING: &str = "pending.json";
 pub const RECOVERING: &str = "recovering.json";

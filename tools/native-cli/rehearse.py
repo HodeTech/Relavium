@@ -19,6 +19,9 @@ from repository import Rehearsal, Release, export_kit
 from takeover_probe import exercise_takeover
 
 
+HISTORY_MARKER = b"must survive every transition"
+
+
 def expect(ok, label):
     if not ok:
         raise RuntimeError(label)
@@ -61,6 +64,26 @@ def enroll(repo, output, receipt):
     repo.publish([Release(output / (receipt["archive"] + ".json"), notes="Test update")])
 
 
+def _check_ledger(operation, database, selection, request, updated):
+    before = selection.read_bytes()
+    with contextlib.closing(sqlite3.connect(database)) as db, db:
+        db.execute("INSERT INTO __drizzle_migrations (hash,created_at) VALUES ('later',9999999999999)")
+    try:
+        expect(request(updated, [operation], "error")["reason"] == "migration", "missed ledger change")
+        expect(selection.read_bytes() == before, "changed incompatible selection")
+    finally:
+        with contextlib.closing(sqlite3.connect(database)) as db, db:
+            db.execute("DELETE FROM __drizzle_migrations WHERE hash='later'")
+
+
+def _reject_invalid_requests(request, origin, version, second):
+    for args in (["install", "invalid"], ["stage", version, "1.0.0", "manual"],
+                 ["offline", version, second], ["check", version + "-rc"]):
+        request(origin, args, "error")
+    if not WINDOWS:
+        request(origin, ["install", b"\xff"], "error")
+
+
 def perform(work, tree, repo, output, first, *, smoke=True):
     target = first["build"]["target"]
     version = first["build"]["version"]
@@ -75,7 +98,7 @@ def perform(work, tree, repo, output, first, *, smoke=True):
     state = home / ".relavium"
     state.mkdir(mode=0o700)
     history = state / "rehearsal-history"
-    history.write_bytes(b"must survive every transition")
+    history.write_bytes(HISTORY_MARKER)
     env = {k: os.environ[k] for k in ["SystemRoot", "WINDIR", "TMPDIR", "TEMP", "TMP"] if k in os.environ}
     env.update(HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(local),
                APPDATA=str(home / "AppData/Roaming"), PATH=str(work / "empty"))
@@ -103,16 +126,12 @@ def perform(work, tree, repo, output, first, *, smoke=True):
             if saved_run:
                 text = run([command, "logs", saved_run, "--json"], env, work).decode()
                 check_result(text, saved_run)
-        expect(history.read_bytes() == b"must survive every transition", "operator state changed")
+        expect(history.read_bytes() == HISTORY_MARKER, "operator state changed")
 
     enroll(repo, output, first)
     origin = kit("first")
     exercise_takeover(work, origin, version)
-    for args in (["install", "invalid"], ["stage", version, "1.0.0", "manual"],
-                 ["offline", version, second], ["check", version + "-rc"]):
-        request(origin, args, "error")
-    if not WINDOWS:
-        request(origin, ["install", b"\xff"], "error")
+    _reject_invalid_requests(request, origin, version, second)
     expect(not root.exists(), "invalid request changed installation state")
     print("Install the original bytes", flush=True)
     request(origin, ["offline"], "installed")
@@ -154,37 +173,27 @@ def perform(work, tree, repo, output, first, *, smoke=True):
     request(updated, ["offline", second], "error")
     current(version)
     target_path.write_bytes(original)
-    def changed_ledger(operation):
-        before = (root / "selection.json").read_bytes()
-        with contextlib.closing(sqlite3.connect(state / "history.db")) as db:
-            with db:
-                db.execute("INSERT INTO __drizzle_migrations (hash,created_at) VALUES ('later',9999999999999)")
-        try:
-            expect(request(updated, [operation], "error")["reason"] == "migration", "missed ledger change")
-            expect((root / "selection.json").read_bytes() == before, "changed incompatible selection")
-        finally:
-            with contextlib.closing(sqlite3.connect(state / "history.db")) as db:
-                with db:
-                    db.execute("DELETE FROM __drizzle_migrations WHERE hash='later'")
 
+    database = state / "history.db"
+    selection = root / "selection.json"
+    pending = root / "pending.json"
     print("Stage during an active session, activate offline and recover", flush=True)
     with active_session(root):
         request(updated, ["offline", second], "pending")
         request(updated, ["cancel", version, second, "manual", "0"*32], "error")
         request(updated, ["cancel", version, second, "automatic"], "error")
         request(updated, ["cancel", version, third, "manual"], "error")
-        pending = root / "pending.json"
         original_pending = pending.read_bytes()
         pending.write_text(json.dumps({**json.loads(original_pending), "request": "1"*32}))
         request(updated, ["cancel", version, second, "manual", "none"], "error")
         request(updated, ["cancel", version, second, "manual"], "error")
         pending.write_bytes(original_pending)
         request(updated, ["cancel", version, second, "manual", "none"], "cancelled")
-        expect(not (root / "pending.json").exists(), "did not cancel reviewed selection")
+        expect(not pending.exists(), "did not cancel reviewed selection")
         request(updated, ["offline", second], "pending")
-        expect(json.loads((root / "selection.json").read_bytes())["current"]["version"] == version,
+        expect(json.loads(selection.read_bytes())["current"]["version"] == version,
                "live session changed")
-    changed_ledger("activate")
+    _check_ledger("activate", database, selection, request, updated)
     current(version)
     expect(json.loads(pending.read_bytes()).get("held") == "migration", "lost activation hold")
     request(updated, ["offline", second], "installed")
@@ -194,7 +203,7 @@ def perform(work, tree, repo, output, first, *, smoke=True):
     current(second)
     request(origin, ["offline"], "error")
     current(second)
-    changed_ledger("recover")
+    _check_ledger("recover", database, selection, request, updated)
     request(updated, ["recover"], "recovered")
     current(version)
     print("Withdraw pending release and block stale kit", flush=True)
@@ -205,7 +214,7 @@ def perform(work, tree, repo, output, first, *, smoke=True):
     request(withdrawn, ["offline", second], "error")
     current(version)
     request(updated, ["offline", second], "error")
-    expect(json.loads((root / "pending.json").read_bytes()).get("held") == "withdrawn",
+    expect(json.loads(pending.read_bytes()).get("held") == "withdrawn",
            "rejected activation still marked ready")
     request(withdrawn, ["cancel"], "cancelled")
     current(version)
@@ -234,7 +243,7 @@ def perform(work, tree, repo, output, first, *, smoke=True):
         request(withdrawn, ["remove", "--confirm"], "error")
     request(withdrawn, ["remove", "--confirm"], "removed")
     expect(not command.exists() and not list((root / "versions").iterdir()), "incomplete removal")
-    expect(history.read_bytes() == b"must survive every transition" and (root / "trust.json").is_file(),
+    expect(history.read_bytes() == HISTORY_MARKER and (root / "trust.json").is_file(),
            "lost history or trust")
     expect(request(withdrawn, ["offline", third], "error")["reason"] == "migration",
            "removal lost compatibility checkpoint")

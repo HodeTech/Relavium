@@ -15,6 +15,9 @@ from native_installers import (HERE, TARGET, approved, handoff, preview, preview
                                scripts, sha, windows_commands)
 
 
+BASH_INSTALLER = "install-v1.sh"
+
+
 def release(target, content):
     ext = ".exe" if "windows" in target else ""
     helper = f"targets/{sha(content)}.relavium-installer-1-{target}{ext}"
@@ -64,6 +67,20 @@ class Preview(unittest.TestCase):
         with self.assertRaises(ValueError):
             approved(*args, approval)
 
+    def test_rehearsal_cli_reads_the_local_root_and_rejects_path_overrides(self):
+        case, key, approval = self.approved_fixture()
+        directory = case.home / "cli-preview"
+        command = [sys.executable, "-B", HERE / "native_installers.py", "--rehearsal",
+                   "--vault", case.vault, "--inventory", key, "--approval", approval, "--out", directory]
+        folder = case.repo.root_path.parent
+        refused = subprocess.run([*command, "--root", "../other.json"], cwd=folder,
+                                 capture_output=True, timeout=30)
+        self.assertEqual(refused.returncode, 2)
+        self.assertFalse(directory.exists())
+        rendered = subprocess.run(command, cwd=folder, capture_output=True, check=True, timeout=60)
+        self.assertRegex(rendered.stdout.strip(), rb"^[0-9a-f]{64}$")
+        self.assertTrue((directory / BASH_INSTALLER).is_file())
+
     def test_production_does_not_accept_a_rehearsal_or_root_override(self):
         case, key, approval = self.approved_fixture()
         directory = case.home / "preview"
@@ -111,7 +128,7 @@ class Preview(unittest.TestCase):
             review.assert_called_once_with(case.vault, key, approval)
         page = (directory / "index.html").read_bytes()
         controls = (directory / "script.js").read_bytes()
-        bash = (directory / "install-v1.sh").read_bytes()
+        bash = (directory / BASH_INSTALLER).read_bytes()
         ps = (directory / "install-v1.ps1").read_bytes()
         cmd = (directory / "install-v1.cmd").read_bytes()
         self.assertIn(proof["helper"].encode(), page)
@@ -174,7 +191,7 @@ printf '%s' "$STATUS"
 exit "$CODE" """)
             data = b'#!/bin/sh\nprintf "%s" "$1" > ran\n'
             targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"]
-            file = scripts({t: release(t, data) for t in targets})["install-v1.sh"]
+            file = scripts({t: release(t, data) for t in targets})[BASH_INSTALLER]
             if shutil.which("shellcheck"):
                 subprocess.run(["shellcheck", "-"], input=file, check=True)
 

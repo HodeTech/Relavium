@@ -82,15 +82,15 @@ def identity(phase, env, *, preview=False):
     check(config and phase in PHASES and env["GITHUB_REPOSITORY"] == REPOSITORY
           and env["GITHUB_REPOSITORY_ID"] == "1258511665"
           and env["GITHUB_EVENT_NAME"] == "push" and env["GITHUB_REF_PROTECTED"] == "true"
-          and re.fullmatch(r"refs/tags/v0(?:\.(?:0|[1-9][0-9]{0,8})){2}", ref)
+          and re.fullmatch(r"refs/tags/v0(?:\.(?:0|[1-9]\d{0,8})){2}", ref, re.ASCII)
           and env["GITHUB_WORKFLOW_REF"] == f"{REPOSITORY}/.github/workflows/release.yml@{ref}"
           and env["GITHUB_JOB"] == ("native-plan" if preview else job_name(phase))
           and re.fullmatch("[0-9a-f]{40}", env["GITHUB_SHA"])
-          and all(re.fullmatch("[1-9][0-9]{0,18}", env[k])
+          and all(re.fullmatch(r"[1-9]\d{0,18}", env[k], re.ASCII)
                   for k in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")))
-    request = dict(phase=phase, config=config, source=env["GITHUB_SHA"], tag=ref.split("/")[-1],
-                   run=int(env["GITHUB_RUN_ID"]), attempt=int(env["GITHUB_RUN_ATTEMPT"]),
-                   npm_sha256=pin(env["NPM_SHA256"]))
+    request = {"phase": phase, "config": config, "source": env["GITHUB_SHA"],
+               "tag": ref.split("/")[-1], "run": int(env["GITHUB_RUN_ID"]),
+               "attempt": int(env["GITHUB_RUN_ATTEMPT"]), "npm_sha256": pin(env["NPM_SHA256"])}
     if phase != "sign":
         request.update(inventory=pin(env["INVENTORY_SHA256"]), approval=pin(env["APPROVAL_SHA256"]))
     if phase == "finalize":

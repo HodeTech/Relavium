@@ -13,11 +13,14 @@ from typing import Protocol
 from build import digest, require
 from bundle import encode
 from inventory import Attempt, checkpoint, history, pin, pinned, read, reviewed, sha, write
-from inventory import PRODUCTION, REHEARSAL, same_release, verify_production
+from inventory import NPM_ARCHIVE, PRODUCTION, REHEARSAL, same_release, verify_production
 from local_files import ordinary, private_directory, write_file
 from r2 import TIMESTAMP, Conflict, Origin, ProductionR2, Uncertain
 from trust_status import production_root
 from repository import verify_freshness, verify_repository
+
+
+R2_MISMATCH = "R2 disagrees with approved bytes"
 
 
 @dataclass(frozen=True)
@@ -154,10 +157,26 @@ class _Continuation:
     package: dict | None
     withdrawal: bool
 
+    def withdrawal_channel(self, key):
+        return self.withdrawal and ".channel-" in key
+
     def check_baseline(self, current):
         require((pin(current.data) if current else None) == self.before
                 and (self.tip_pin is None or _tip_pin(current) == self.tip_pin),
                 "unexpected timestamp baseline")
+
+
+def _partial_package(db, previous, prior, objects, package):
+    # Maintenance inventories omit the installer and npm package. Their
+    # original approval still governs both when native isn't visible yet.
+    if not prior["npm"]:
+        return package
+    if prior["purpose"] == PRODUCTION and not _staged(db, previous, prior["plan"]["npm_sha256"]):
+        raise Uncertain("partial release lacks staging evidence")
+    for proof in prior["proofs"].values():
+        helper = proof["helper"]
+        objects[helper] = prior["objects"][helper]
+    return prior["npm"]
 
 
 def _continuation(db, vault, record):
@@ -180,15 +199,7 @@ def _continuation(db, vault, record):
                     "new release approval required")
         elif state == "partial":
             require(plan["action"] in {"renew", "rotate"}, "reissue the partial promotion first")
-            # Maintenance inventories omit the installer and npm package. Their
-            # original approval still governs both when native isn't visible yet.
-            if prior["npm"]:
-                if prior["purpose"] == PRODUCTION and not _staged(db, previous, prior["plan"]["npm_sha256"]):
-                    raise Uncertain("partial release lacks staging evidence")
-                package = prior["npm"]
-                for proof in prior["proofs"].values():
-                    helper = proof["helper"]
-                    objects[helper] = prior["objects"][helper]
+            package = _partial_package(db, previous, prior, objects, package)
             withdrawal |= prior["plan"]["action"] == "withdraw"
         else:
             require(state in {"complete", "reconciled"}, "prior promotion requires reconciliation")
@@ -210,6 +221,23 @@ def _registry_proof(observed, attempt, package):
     return sha(observed.provenance_sha256)
 
 
+@dataclass(frozen=True)
+class _Events:
+    db: sqlite3.Connection
+    identity: str
+
+    def log(self, action, key, checksum):
+        self.db.execute("INSERT INTO events(inventory, action, object, sha256) VALUES (?,?,?,?)",
+                        (self.identity, action, key, checksum))
+
+    def exposed(self):
+        return self.db.execute("SELECT 1 FROM events WHERE inventory=? AND action='exposed'",
+                               (self.identity,)).fetchone() is not None
+
+    def staged(self, attempt):
+        return _staged(self.db, self.identity, attempt.npm_sha256)
+
+
 def reconcile(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
               approval: Approval, origin: Origin, registry: Registry):
     """Reconcile a committed or interrupted promotion by observation, even after expiry.
@@ -218,6 +246,59 @@ def reconcile(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
     expired release. Only a fresh successor can subsequently be promoted.
     """
     _reconcile(vault, journal, trusted_root, attempt, approval, origin, registry, REHEARSAL)
+
+
+def _reconcile_timestamp(current, intent, expected, continuation, last):
+    if intent:
+        require(intent == (expected["sha256"],), "wrong timestamp intent")
+        if current is None:
+            raise Uncertain("timestamp publication unresolved")
+        require(pin(current.data) == expected, R2_MISMATCH)
+        return "reconciled", expected["sha256"]
+    continuation.check_baseline(current)
+    checksum = _tip_pin(current)
+    if last[1] in {"partial", "unpublished"}:
+        require(last[2] == checksum, "changed timestamp baseline")
+    return "partial", checksum
+
+
+def _reconcile_objects(origin, continuation, intent, required):
+    missing_target = False
+    for key, info in continuation.objects.items():
+        if key == TIMESTAMP:
+            continue
+        remote = origin.read(key)
+        if remote is None:
+            if intent or key in required:
+                raise Uncertain("R2 publication unresolved")
+            missing_target |= key.startswith("targets/") and not continuation.withdrawal_channel(key)
+            continue  # No write or positive observation for this object.
+        require(pin(remote.data) == info, R2_MISMATCH)
+        for cold in (True, False):
+            require(pin(origin.public(key, cold=cold)) == info, "public bytes differ")
+    return missing_target
+
+
+def _reconcile_package(events, registry, attempt, record, package, intent, required):
+    production = record["purpose"] == PRODUCTION
+    observed = _registry_call(registry.read, attempt.tag[1:])
+    if observed is None:
+        if intent or "npm" in required or attempt.action != "release":
+            raise Uncertain("npm publication unresolved")
+        if production and events.staged(attempt):
+            confirm = getattr(registry, "confirm_not_dispatched", None)
+            if not callable(confirm) or _registry_call(confirm, attempt) is not True:
+                raise Uncertain("npm dispatch requires independent reconciliation")
+        return False
+
+    # A failed publish may have left only an intent. Preserve any newly
+    # observed exposure even if the provenance check fails.
+    if not events.exposed():
+        events.log("exposed", "npm", digest(observed.archive))
+    _registry_proof(observed, attempt, package)
+    if production and record["npm"] and not events.staged(attempt):
+        raise Uncertain("npm exposed without completed staging")
+    return True
 
 
 def _reconcile(vault, journal, trusted_root, attempt, approval, origin, registry, purpose):
@@ -239,59 +320,19 @@ def _reconcile(vault, journal, trusted_root, attempt, approval, origin, registry
             "SELECT sha256 FROM events WHERE inventory=? AND action='intent' AND object=?",
             (identity, TIMESTAMP)).fetchone()
         current = origin.read(TIMESTAMP)
-        if intent:
-            require(intent == (expected["sha256"],), "wrong timestamp intent")
-            if current is None:
-                raise Uncertain("timestamp publication unresolved")
-            require(pin(current.data) == expected, "R2 disagrees with approved bytes")
-            disposition, checksum = "reconciled", expected["sha256"]
-        else:
-            continuation.check_baseline(current)
-            disposition, checksum = "partial", _tip_pin(current)
-            if last[1] in {"partial", "unpublished"}:
-                require(last[2] == checksum, "changed timestamp baseline")
-        missing_target = False
-        for key, info in continuation.objects.items():
-            if key == TIMESTAMP:
-                continue
-            remote = origin.read(key)
-            if remote is None:
-                if intent or key in required:
-                    raise Uncertain("R2 publication unresolved")
-                if key.startswith("targets/") and not (continuation.withdrawal and ".channel-" in key):
-                    missing_target = True
-                continue  # No write or positive observation for this object.
-            require(pin(remote.data) == info, "R2 disagrees with approved bytes")
-            for cold in (True, False):
-                require(pin(origin.public(key, cold=cold)) == info, "public bytes differ")
+        events = _Events(db, identity)
+        disposition, checksum = _reconcile_timestamp(current, intent, expected, continuation, last)
+        missing_target = _reconcile_objects(origin, continuation, intent, required)
         if current:
             for cold in (True, False):
                 require(origin.public(TIMESTAMP, cold=cold) == current.data, "public bytes differ")
-        if continuation.package:
-            observed = _registry_call(registry.read, attempt.tag[1:])
-            if observed is None:
-                if intent or "npm" in required or attempt.action != "release":
-                    raise Uncertain("npm publication unresolved")
-                if purpose == PRODUCTION and _staged(db, identity, attempt.npm_sha256):
-                    confirm = getattr(registry, "confirm_not_dispatched", None)
-                    if not callable(confirm) or _registry_call(confirm, attempt) is not True:
-                        raise Uncertain("npm dispatch requires independent reconciliation")
-                disposition = "unpublished"
-            else:
-                # A failed publish may have left only an intent. Preserve any
-                # newly observed exposure even if the provenance check fails.
-                if not db.execute("SELECT 1 FROM events WHERE inventory=? AND action='exposed'",
-                                  (identity,)).fetchone():
-                    db.execute("INSERT INTO events(inventory, action, object, sha256) VALUES (?,?,?,?)",
-                               (identity, "exposed", "npm", digest(observed.archive)))
-                _registry_proof(observed, attempt, continuation.package)
-                if purpose == PRODUCTION and record["npm"] and not _staged(db, identity, attempt.npm_sha256):
-                    raise Uncertain("npm exposed without completed staging")
+        if continuation.package and not _reconcile_package(
+                events, registry, attempt, record, continuation.package, intent, required):
+            disposition = "unpublished"
         if missing_target and disposition != "unpublished":
             raise Uncertain("R2 publication unresolved")
         require(origin.read(TIMESTAMP) == current, "timestamp changed during reconciliation")
-        db.execute("INSERT INTO events(inventory, action, object, sha256) VALUES (?,?,?,?)",
-                   (identity, disposition, TIMESTAMP, checksum))
+        events.log(disposition, TIMESTAMP, checksum)
 
 
 def promote(vault: Path, journal: Path, trusted_root: bytes, attempt: Attempt,
@@ -317,6 +358,139 @@ def operate(vault, journal, attempt, approval, *, phase, account_id, issue, regi
     _promote(*args, phase)
 
 
+@dataclass(frozen=True)
+class _Publication:
+    """One admitted inventory, valid only while holding the journal lock."""
+    events: _Events
+    directory: Path
+    trusted_root: bytes
+    record: dict
+    continuation: _Continuation
+    origin: Origin
+    registry: Registry
+    attempt: Attempt
+
+    @property
+    def objects(self):
+        return self.continuation.objects
+
+    def _npm_visible(self):
+        observed = _registry_call(self.registry.read, self.attempt.tag[1:])
+        if observed is None:
+            if self.events.exposed():
+                raise Uncertain("previously visible npm publication disappeared")
+            return False
+        # Even a wrong or incompletely attested version is externally visible.
+        self.events.log("exposed", "npm", digest(observed.archive))
+        proof = _registry_proof(observed, self.attempt, self.continuation.package)
+        self.events.log("provenance", "npm", proof)
+        return True
+
+    def _confirm(self, key):
+        remote = self.origin.read(key)
+        if remote is None:
+            raise Uncertain("write unresolved: absence alone is inconclusive")
+        require(pin(remote.data) == self.objects[key], R2_MISMATCH)
+        self.events.log("confirmed", key, self.objects[key]["sha256"])
+
+    def _resolve_pending(self, last):
+        # No further side effect until a possibly lost reply has been reconciled.
+        if last and last[1] == "intent":
+            pending = last[2]
+            if pending != "npm":
+                self._confirm(pending)
+            elif not self._npm_visible():
+                raise Uncertain("npm publication unresolved")
+
+    def _fresh(self):
+        verify_freshness(self.directory, self.trusted_root, checkpoint(self.record))
+
+    def _put(self, key, previous=None):
+        checksum = self.objects[key]["sha256"]
+        data = pinned(self.directory, key, self.objects[key])
+        self._fresh()
+        self.events.log("intent", key, checksum)
+        try:
+            self.origin.put(key, data, previous)
+        except Conflict:
+            # Lost races can only converge on the approved length and digest.
+            pass
+        self._confirm(key)
+
+    def _verify(self, key):
+        for cold in (True, False):
+            require(pin(self.origin.public(key, cold=cold)) == self.objects[key],
+                    "public bytes differ from approval")
+            self.events.log("cold" if cold else "warm", key, self.objects[key]["sha256"])
+
+    def _immutable(self, key, create, already_visible):
+        prior = self.origin.read(key)
+        if prior is None:
+            if key in self.continuation.required:
+                raise Uncertain("previously observed immutable object missing")
+            require(create and not already_visible, "required immutable object missing")
+            self._put(key)
+        else:
+            require(pin(prior.data) == self.objects[key], "immutable object conflict")
+            self.events.log("matched", key, self.objects[key]["sha256"])
+        self._verify(key)
+
+    def _targets(self, phase, already_visible):
+        release = self.attempt.action == "release"
+        npm_seen = self.continuation.package and self._npm_visible()
+        if self.continuation.package and not release and not npm_seen:
+            raise Uncertain("previously visible npm publication disappeared")
+        if phase == "stage":
+            require(not npm_seen and not already_visible, "release already exposed")
+        if phase == "finalize":
+            require(npm_seen and self.events.staged(self.attempt), "missing staging or npm evidence")
+        for key in sorted(k for k in self.objects if k.startswith("targets/")):
+            create = (release and phase != "finalize") or self.continuation.withdrawal_channel(key)
+            self._immutable(key, create, already_visible)
+        return npm_seen
+
+    def _verify_package(self, phase, npm_seen, already_visible):
+        if not npm_seen:
+            require(phase == "rehearse" and not already_visible, "npm missing for a public timestamp")
+            package = pinned(self.directory, NPM_ARCHIVE, self.record["npm"])
+            self._fresh()
+            self.events.log("intent", "npm", self.attempt.npm_sha256)
+            _registry_call(self.registry.publish, self.attempt, package)
+        if not self._npm_visible():
+            raise Uncertain("cannot verify npm publication")
+        self.events.log("verified", "npm", self.attempt.npm_sha256)
+
+    def publish(self, phase, last, approval):
+        self._resolve_pending(last)
+        current = self.origin.read(TIMESTAMP)
+        actual = pin(current.data) if current else None
+        already_visible = actual == self.objects[TIMESTAMP]
+        if not already_visible:
+            self.continuation.check_baseline(current)
+        self.events.log("admitted", "approval", digest(encode(asdict(approval))))
+
+        npm_seen = self._targets(phase, already_visible)
+        if phase == "stage":
+            self._fresh()
+            self.events.log("staged", "targets", self.attempt.npm_sha256)
+            return
+
+        if self.continuation.package:
+            self._verify_package(phase, npm_seen, already_visible)
+
+        numbered = (k for k in self.objects if k.startswith("metadata/") and k != TIMESTAMP)
+        for key in sorted(numbered, key=_metadata_order):
+            self._immutable(key, True, already_visible)
+        if not already_visible:
+            # Recheck expiry and authorization immediately before changing the tip.
+            require(verify_repository(self.directory, self.trusted_root) == self.record["channels"],
+                    "authorization changed")
+            self._put(TIMESTAMP, current.etag if current else None)
+        self._verify(TIMESTAMP)
+        self._confirm(TIMESTAMP)
+        self.events.log("complete", TIMESTAMP, self.objects[TIMESTAMP]["sha256"])
+
+
 def _promote(vault, journal, trusted_root, attempt, approval, origin, registry, phase):
     purpose = REHEARSAL if phase == "rehearse" else PRODUCTION
     with _serialized(journal) as db:
@@ -324,118 +498,6 @@ def _promote(vault, journal, trusted_root, attempt, approval, origin, registry, 
         if purpose == PRODUCTION:
             origin = origin(continuation)
         identity = approval.inventory_sha256
-        directory = vault / identity
-        objects = continuation.objects
-        version = attempt.tag[1:]
-
-        def log(action, key, checksum):
-            db.execute("INSERT INTO events(inventory, action, object, sha256) VALUES (?,?,?,?)",
-                       (identity, action, key, checksum))
-
-        def npm_visible():
-            observed = _registry_call(registry.read, version)
-            if observed is None:
-                exposed = db.execute(
-                    "SELECT 1 FROM events WHERE inventory=? AND action='exposed'", (identity,)
-                ).fetchone()
-                if exposed:
-                    raise Uncertain("previously visible npm publication disappeared")
-                return False
-            # Even a wrong or incompletely attested version is externally visible.
-            log("exposed", "npm", digest(observed.archive))
-            log("provenance", "npm", _registry_proof(observed, attempt, continuation.package))
-            return True
-
-        def confirmed(key):
-            remote = origin.read(key)
-            if remote is None:
-                raise Uncertain("write unresolved: absence alone is inconclusive")
-            require(pin(remote.data) == objects[key], "R2 disagrees with approved bytes")
-            log("confirmed", key, objects[key]["sha256"])
-
-        # No further side effect until a possibly lost reply has been reconciled.
-        if last and last[1] == "intent":
-            pending = last[2]
-            if pending == "npm":
-                if not npm_visible():
-                    raise Uncertain("npm publication unresolved")
-            else:
-                confirmed(pending)
-
-        current = origin.read(TIMESTAMP)
-        actual = pin(current.data) if current else None
-        already_visible = actual == objects[TIMESTAMP]
-        if not already_visible:
-            continuation.check_baseline(current)
-        log("admitted", "approval", digest(encode(asdict(approval))))
-
-        def put(key, previous=None):
-            checksum = objects[key]["sha256"]
-            data = pinned(directory, key, objects[key])
-            verify_freshness(directory, trusted_root, checkpoint(record))
-            log("intent", key, checksum)
-            try:
-                origin.put(key, data, previous)
-            except Conflict:
-                # Lost races can only converge on the approved length and digest.
-                pass
-            confirmed(key)
-
-        def verify(key):
-            for cold in (True, False):
-                require(pin(origin.public(key, cold=cold)) == objects[key],
-                        "public bytes differ from approval")
-                log("cold" if cold else "warm", key, objects[key]["sha256"])
-
-        def immutable(key, create):
-            prior = origin.read(key)
-            if prior is None:
-                if key in continuation.required:
-                    raise Uncertain("previously observed immutable object missing")
-                require(create and not already_visible, "required immutable object missing")
-                put(key)
-            else:
-                require(pin(prior.data) == objects[key], "immutable object conflict")
-                log("matched", key, objects[key]["sha256"])
-            verify(key)
-
-        release = attempt.action == "release"
-        npm_seen = continuation.package and npm_visible()
-        if continuation.package and not release and not npm_seen:
-            raise Uncertain("previously visible npm publication disappeared")
-        if phase == "stage":
-            require(not npm_seen and not already_visible, "release already exposed")
-        if phase == "finalize":
-            require(npm_seen and _staged(db, identity, attempt.npm_sha256),
-                    "missing staging or npm evidence")
-        for key in sorted(k for k in objects if k.startswith("targets/")):
-            immutable(key, (release and phase != "finalize")
-                      or (continuation.withdrawal and ".channel-" in key))
-
-        if phase == "stage":
-            verify_freshness(directory, trusted_root, checkpoint(record))
-            log("staged", "targets", attempt.npm_sha256)
-            return
-
-        if continuation.package:
-            if not npm_seen:
-                require(phase == "rehearse" and not already_visible, "npm missing for a public timestamp")
-                package = pinned(directory, "npm.tgz", record["npm"])
-                verify_freshness(directory, trusted_root, checkpoint(record))
-                log("intent", "npm", attempt.npm_sha256)
-                _registry_call(registry.publish, attempt, package)
-            if not npm_visible():
-                raise Uncertain("cannot verify npm publication")
-            log("verified", "npm", attempt.npm_sha256)
-
-        numbered = (k for k in objects if k.startswith("metadata/") and k != TIMESTAMP)
-        for key in sorted(numbered, key=_metadata_order):
-            immutable(key, True)
-        if not already_visible:
-            # Recheck expiry and authorization immediately before changing the tip.
-            require(verify_repository(directory, trusted_root) == record["channels"],
-                    "authorization changed")
-            put(TIMESTAMP, current.etag if current else None)
-        verify(TIMESTAMP)
-        confirmed(TIMESTAMP)
-        log("complete", TIMESTAMP, objects[TIMESTAMP]["sha256"])
+        publication = _Publication(_Events(db, identity), vault / identity, trusted_root,
+                                   record, continuation, origin, registry, attempt)
+        publication.publish(phase, last, approval)
