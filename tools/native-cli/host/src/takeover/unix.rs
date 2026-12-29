@@ -1,6 +1,7 @@
 use super::{Package, exists, home, package, small, stage_name};
 use crate::{ENTRY, Layout, Selection, local, owned_dir, require, sync_dir};
 use serde::{Deserialize, Serialize};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Error};
 use std::os::unix::{
@@ -105,7 +106,7 @@ impl Command {
             let stage = target.parent().ok_or_else(|| Error::other("conflict"))?;
             let name = stage
                 .file_name()
-                .and_then(|s| s.to_str())
+                .and_then(OsStr::to_str)
                 .ok_or_else(|| Error::other("conflict"))?;
             require(
                 stage_name(name)

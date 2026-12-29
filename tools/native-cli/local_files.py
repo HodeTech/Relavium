@@ -34,6 +34,18 @@ def sync_directory(path):
             os.close(fd)
 
 
+def _close_parent(fd, created):
+    if fd is None:
+        return
+    try:
+        # The leaf has closed. Sync its original directory even if writing
+        # failed or the directory was renamed while the file was open.
+        if created:
+            os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 @contextmanager
 def _open_file(path, mode, private):
     # Keep a POSIX directory handle across the leaf open. A replacement
@@ -54,15 +66,16 @@ def _open_file(path, mode, private):
         if not os.path.samestat(parent, info):
             raise ValueError("directory changed")
 
+    created = False
     try:
         if fd is not None:
             same(os.fstat(fd))
         with open(path, mode, opener=opener) as stream:
+            created = "x" in mode
             yield stream
         same(path.parent.lstat())
     finally:
-        if fd is not None:
-            os.close(fd)
+        _close_parent(fd, created)
 
 
 @contextmanager
@@ -103,7 +116,6 @@ def writer(path):
         finally:
             stream.flush()
             os.fsync(stream.fileno())
-    sync_directory(path.parent)
 
 
 def write_file(path, data):

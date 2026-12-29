@@ -125,7 +125,7 @@ def _has_runtime_flag(report):
     # Walk each flags field once, even if the report contains repeated or
     # unterminated fields. Only CodeDirectory entries can open a field.
     in_directory = in_flags = False
-    for match in re.finditer(rb"(?:^CodeDirectory )| flags=0x[0-9a-f]+\(|\n|\)|\bruntime\b", report, re.M):
+    for match in re.finditer(rb"(?m:^CodeDirectory )| flags=0x[0-9a-f]+\(|[\n)]|\bruntime\b", report):
         token = match[0]
         if token == b"CodeDirectory ":
             in_directory = True

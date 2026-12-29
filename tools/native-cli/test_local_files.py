@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from local_files import private_directory, reader, read_file, write_file
+from local_files import private_directory, reader, read_file, write_file, writer
 
 
 class ReleaseFiles(unittest.TestCase):
@@ -37,6 +37,34 @@ class ReleaseFiles(unittest.TestCase):
             self.assertEqual(stream.read(), b"record")
         with self.assertRaisesRegex(ValueError, "independent file|changed file"):
             self._replace_during_read(replacement)
+
+    @unittest.skipUnless(os.name == "posix", "Unix directory handles")
+    def test_interrupted_creation_syncs_leaf_and_original_directory_in_order(self):
+        folder = self.work / "out"
+        folder.mkdir(mode=0o700)
+        moved = self.work / "moved"
+        original = folder.stat()
+        calls = []
+        sync = os.fsync
+
+        def observe(fd):
+            calls.append(os.fstat(fd))
+            sync(fd)
+
+        def interrupt():
+            with writer(folder / "data") as stream:
+                stream.write(b"partial")
+                folder.rename(moved)
+                folder.mkdir(mode=0o700)
+                raise RuntimeError("interrupted")
+
+        with patch("os.fsync", side_effect=observe), self.assertRaisesRegex(RuntimeError, "interrupted"):
+            interrupt()
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(os.path.samestat(calls[0], (moved / "data").stat()))
+        self.assertEqual(calls[0].st_size, len(b"partial"))
+        self.assertTrue(os.path.samestat(calls[1], original))
+        self.assertFalse((folder / "data").exists())
 
     def _replace_during_read(self, replacement):
         with reader(self.record, 6, private=True):
