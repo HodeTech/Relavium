@@ -1207,9 +1207,12 @@ test('native rehearsals consume the same candidate without signing or publishing
     job.steps.some((step) => step.uses?.startsWith('actions/upload-artifact@')),
     false,
   );
-  assert.equal(job.steps.at(-1).run, 'python -B tools/native-cli/pilot.py');
-  assert.equal(job.steps.at(-1).if, undefined);
-  assert.deepEqual(job.steps.at(-1).env, { EXPECTED_TARGET: '${{ matrix.target }}' });
+  const pilot = job.steps.at(-1);
+  assert.equal(pilot.run, 'python -B tools/native-cli/pilot.py');
+  assert.equal(pilot.shell, 'bash');
+  assert.equal(pilot.if, undefined);
+  assert.equal(pilot['continue-on-error'], undefined);
+  assert.deepEqual(pilot.env, { EXPECTED_TARGET: '${{ matrix.target }}' });
   for (const step of job.steps.filter((item) => item.run?.trim().includes('\n'))) {
     assert.equal(step.shell, 'bash');
   }

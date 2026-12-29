@@ -306,6 +306,40 @@ verified that remapping changes the embedded file path to a logical one.
 These local checks still require confirmation by both complete Windows
 installation and update trials.
 
+## Windows rehearsal ownership on 2026-12-29
+
+At [`fae06b281`](https://github.com/HodeTech/Relavium/actions/runs/52554777654)
+both Windows candidates passed the SQLite and host binary path checks.
+The first offline install stopped at the operator ownership check, before
+creating the writer lock or loading the kit. The helper returned `changed`
+before it could inspect the unrelated npm command.
+
+On each hosted [x64](https://github.com/HodeTech/Relavium/actions/runs/52585733021/job/162714010349)
+and [ARM64](https://github.com/HodeTech/Relavium/actions/runs/52585733021/job/162714010838)
+machine, the default PowerShell step created the temporary home, AppData
+and Local directories with the Administrators group as owner. The same
+Python code under Git Bash assigned all three to the current user.
+With the verifier and installer in the same shell, the unmodified helper
+rejected the unrelated command with `conflict` and preserved its bytes.
+The locked verifier loaded an exported kit against the original public
+root saved before publication. These focused checks used disposable
+archives and keys.
+
+The separate [x64](https://github.com/HodeTech/Relavium/actions/runs/52584089569/job/162708309341)
+and [ARM64](https://github.com/HodeTech/Relavium/actions/runs/52584089569/job/162708309301)
+rehearsal jobs also passed installation, simulated updates, repair and
+removal on current-host builds with diagnostic markers. Their parent run
+failed in a separate short probe that supplied a linked Cargo output.
+The focused checks above used independent copies as the packager does.
+Only the regular CI matrix verifies the exact packed npm candidate.
+
+The [workflow test](../../../../tools/ci/require-packed-cli.test.mjs)
+requires the candidate pilot to use Bash and propagate failures. The
+installer still requires the current user as owner and checks each
+directory's access control list. See the
+[rehearsal procedure](../../../runbooks/rehearse-native-cli.md#locked-environment-and-private-paths)
+and the [timing results](../../../analysis/ci-duration-2026-12-29.md#third-hosted-sample).
+
 ## Outstanding release evidence
 
 - Run the [private matrix](../../../../.github/workflows/native-cli.yml)

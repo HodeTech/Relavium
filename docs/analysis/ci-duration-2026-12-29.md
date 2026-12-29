@@ -219,8 +219,8 @@ accepting a change in partitioning.
 
 ## Follow-up changes and validation
 
-These changes follow the measured pair. Attribute no time savings to them
-until another comparable hosted sample exists.
+The following changes came after the first comparison. The later hosted
+sample measures them together with runner availability and other changes.
 
 - Coverage saved the Linux Turbo key before the workspace job could reserve
   it. Coverage now restores only. The workspace job saves and Windows keeps
@@ -253,3 +253,43 @@ and checkout time, summed runner time, retries, missing evidence and
 inventory differences. Compare medians and the slowest observations.
 Investigate a slower group before increasing concurrency. Revert a
 scheduling change if it loses evidence or hides a required failure.
+
+## Third hosted sample
+
+The [first attempt at `fae06b281`](https://github.com/HodeTech/Relavium/actions/runs/52554777654/attempts/1)
+finished in 28 min 55 s. The eight groups above all passed again. Their
+last result arrived 23 min 06 s after workflow creation, down 67.0% from
+70 min 01 s. Summed active time for these groups fell from 303 min 22 s to
+253 min 54 s (16.3%). The CLI still reported 1,505 files, 39,102 passes and
+92 skips. This comparison excludes the native installation trials and the
+required joins. Both full workflows failed.
+
+| Group using the same queue-to-completion measure | Third sample |
+| --- | ---: |
+| Workspace and CLI | 17 min 47 s |
+| Secrets | 18 min 48 s |
+| Usage | 13 min 45 s |
+| Filesystem | 15 min 24 s |
+| Coverage | 19 min 41 s |
+| Windows | 7 min 45 s |
+| Wire | 3 min 19 s |
+| Node 22 compatibility | 4 min 40 s |
+
+The [coverage job](https://github.com/HodeTech/Relavium/actions/runs/52554777654/job/162608459467)
+was last among these groups. Engine instrumentation took 16 min 57 s,
+followed by 2 min 13 s of CLI coverage. Build took three seconds. Running
+the two measurements separately could have saved at most 2 min 13 s in
+that job. The secrets group finished only 53 seconds before coverage.
+Neither change would have shortened this attempt while installation was
+waiting for a host. Preserve both coverage checks.
+
+The [Mac installation job](https://github.com/HodeTech/Relavium/actions/runs/52554777654/job/162611170062)
+received no runner for 20 min 32 s. Its [targeted retry](https://github.com/HodeTech/Relavium/actions/runs/52554777654/job/162625458796)
+waited 5 min 03 s and ran successfully in 2 min 03 s. The installed
+consumer join then passed. The full run ended red after 36 min 54 s
+including the retry. Both [Windows x64](https://github.com/HodeTech/Relavium/actions/runs/52554777654/job/162611170449)
+and [Windows ARM64](https://github.com/HodeTech/Relavium/actions/runs/52554777654/job/162611170320)
+passed the binary path checks and reached the first offline takeover
+probe. It returned `changed` where the test required `conflict`. The
+required join rejected the incomplete rehearsal. The retry did not
+rerun the Windows jobs.

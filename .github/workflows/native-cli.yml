@@ -97,6 +97,8 @@ jobs:
         working-directory: tools/native-cli
         run: python -B -m unittest test_build test_bundle test_cargo_notices test_pilot test_smoke
       - name: Exercise the checked npm candidate in a disposable home
+        # Match the verifier's user-owned scratch directories on Windows.
+        shell: bash
         env:
           EXPECTED_TARGET: ${{ matrix.target }}
         run: python -B tools/native-cli/pilot.py

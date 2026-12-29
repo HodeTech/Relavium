@@ -12,7 +12,12 @@ Keep the [npm workflow](release-a-surface.md) and its existing approval intact.
 From the repository root, use a disposable Bash shell with CPython 3.13.
 Choose an absolute temporary parent outside the checkout. Use the same
 shell for the checks below. On Windows use the environment's
-`Scripts\python.exe` and an owner-only directory ACL.
+`Scripts\python.exe` and an owner-only directory ACL. Use Git Bash for
+both the verifier and the [installation rehearsal](../../.github/workflows/native-cli.yml)
+on the hosted Windows runners. Confirm that the current user owns newly
+created directories. The default elevated PowerShell session can assign
+ownership to the Administrators group. If this happens, start a fresh
+rehearsal with user-owned scratch storage. Keep the ownership checks enabled.
 
 ```bash
 set -euo pipefail
