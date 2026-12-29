@@ -156,6 +156,9 @@ async function fixture() {
   await vi.waitFor(() => expect(props).toBeDefined());
   if (props === undefined) throw new Error('Home did not mount');
   const mounted = props;
+  const popups = mounted.popups;
+  if (popups === undefined) throw new Error('Home did not mount its popup host');
+  const shown = vi.spyOn(popups, 'shown');
   await instance?.waitUntilRenderFlush();
   const command = (text: string): void => {
     mounted.controller.handlePaste(text);
@@ -176,6 +179,13 @@ async function fixture() {
   const popupStep = (): string | undefined => {
     const frame = mounted.popups?.getSnapshot().frame;
     return frame === undefined ? undefined : `${frame.spec.id}:${String(frame.stepIndex)}`;
+  };
+  // Navigation is a single key. The list can exist before Ink acknowledges its frame.
+  const waitForModeList = async (): Promise<void> => {
+    await vi.waitFor(() => {
+      expect(popupStep()).toBe('mode:0');
+      expect(shown.mock.lastCall?.[0]).toBe(popups.getSnapshot());
+    }, WAIT);
   };
   /**
    * Press `key` (or type the letter) on the popup until it leaves `from` (a key on a frame not yet acknowledged, or inside the settle, is dropped by
@@ -222,6 +232,7 @@ async function fixture() {
       }
       await outcome;
     } finally {
+      shown.mockRestore();
       instance?.cleanup();
       input.destroy();
       stdout.destroy();
@@ -237,7 +248,7 @@ async function fixture() {
     command,
     ready,
     mode,
-    popupStep,
+    waitForModeList,
     pressFrom,
     press,
     transcriptNotices,
@@ -278,7 +289,7 @@ describe('/mode in the chat the Home hosts', () => {
       ).toHaveLength(1);
       const priorNotices = f.notified.length;
       f.command('/mode');
-      await vi.waitFor(() => expect(f.popupStep()).toBe('mode:0'), WAIT);
+      await f.waitForModeList();
       f.press({ end: true }); // → auto
       await f.pressFrom('mode:0', ENTER); // ONE list, ONE key: there is no second screen
       expect(f.mounted.popups?.getSnapshot().open).toBe(false);
@@ -299,7 +310,7 @@ describe('/mode in the chat the Home hosts', () => {
       await f.ready();
       const before = f.transcriptNotices();
       f.command('/mode');
-      await vi.waitFor(() => expect(f.popupStep()).toBe('mode:0'), WAIT);
+      await f.waitForModeList();
       f.press({ end: true }); // → auto
       await f.pressFrom('mode:0', 's');
       expect(f.mounted.popups?.getSnapshot().open).toBe(false);
@@ -308,6 +319,7 @@ describe('/mode in the chat the Home hosts', () => {
       await vi.waitFor(() => {
         const snapshot = prompt.getSnapshot();
         expect(snapshot.kind).toBe('chord');
+        prompt.assertVisible(snapshot);
         expect(snapshot.message).toBe(MODE_EFFECT.auto.full);
         expect(snapshot.details.slice(1, 3)).toEqual(['', 'Save auto as your startup default?']);
         expect(snapshot.popup).toMatchObject({ origin: 'chat', stepIndex: 1, stepCount: 3 });
@@ -334,7 +346,7 @@ describe('/mode on the bare Home', () => {
     try {
       await vi.waitFor(() => expect(f.mounted.controller.getSnapshot().mode).toBe('home'), WAIT);
       f.command('/mode');
-      await vi.waitFor(() => expect(f.popupStep()).toBe('mode:0'), WAIT);
+      await f.waitForModeList();
       await f.pressFrom('mode:0', ENTER); // opened on the saved default (`ask`): keep
       expect(f.mounted.popups?.getSnapshot().open).toBe(false);
       expect(f.mounted.nativePrompt?.getSnapshot().active).toBe(false);
@@ -351,7 +363,7 @@ describe('/mode on the bare Home', () => {
     try {
       await vi.waitFor(() => expect(f.mounted.controller.getSnapshot().mode).toBe('home'), WAIT);
       f.command('/mode');
-      await vi.waitFor(() => expect(f.popupStep()).toBe('mode:0'), WAIT);
+      await f.waitForModeList();
       f.press({ downArrow: true }); // → plan
       await f.pressFrom('mode:0', ENTER);
       const prompt = f.mounted.nativePrompt;
@@ -359,6 +371,7 @@ describe('/mode on the bare Home', () => {
       await vi.waitFor(() => {
         const snapshot = prompt.getSnapshot();
         expect(snapshot.kind).toBe('chord');
+        prompt.assertVisible(snapshot);
         expect(snapshot.message).toBe('Save plan as your startup default?');
         expect(snapshot.popup).toMatchObject({ origin: 'home', stepIndex: 1, stepCount: 3 });
         expect(snapshot.details).toEqual(
@@ -387,7 +400,7 @@ describe('/mode on the bare Home', () => {
     try {
       await vi.waitFor(() => expect(f.mounted.controller.getSnapshot().mode).toBe('home'), WAIT);
       f.command('/mode');
-      await vi.waitFor(() => expect(f.popupStep()).toBe('mode:0'), WAIT);
+      await f.waitForModeList();
       f.press({ downArrow: true });
       await f.pressFrom('mode:0', ENTER);
       const prompt = f.mounted.nativePrompt;
@@ -399,7 +412,7 @@ describe('/mode on the bare Home', () => {
         WAIT,
       );
       prompt.input('', { ...NONE, escape: true });
-      await vi.waitFor(() => expect(f.popupStep()).toBe('mode:0'), WAIT);
+      await f.waitForModeList();
       const frame = f.mounted.popups?.getSnapshot().frame;
       expect(frame?.steps[0]?.selected).toBe(1); // the intro is row 0: the saved default `ask` is row 1 (not `plan`, row 2, the mode asked for)
       await f.pressFrom('mode:0', { escape: true });
