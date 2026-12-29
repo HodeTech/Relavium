@@ -35,6 +35,7 @@ It has two parts:
 | [dynamic-workflows-2026-12-18.md](dynamic-workflows-2026-12-18.md) | Savant effort and output limits. Clarifies the original investigation and distinguishes the two catalog revisions. |
 | [Scaling chat delegation to 100 or more subagents](subagent-scaling-2026-12-28.md) | Turn limits, protected worker results, measured delivery gaps, nested scheduling and acceptance criteria. |
 | [Designing agents and workflows around verifiable outcomes](agent-workflow-improvement/README.md) | 2026-12-29 · Product journeys, local experiments, bounded scheduling, shared evidence, workflow reuse and proposed evaluation gates. |
+| [CI duration and scheduling](ci-duration-2026-12-29.md) | Measured job times, duplicate work, test partitioning and checks for the next full run. |
 | [_archive/README.md](_archive/README.md) | Provenance map: which living docs were seeded by which frozen raw-analysis section. The archive is frozen apart from its explicitly recorded maintainer-directed editorial redaction. |
 
 ## Conventions
