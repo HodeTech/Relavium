@@ -55,26 +55,26 @@ pub(crate) fn rename_error_category(error: &std::io::Error) -> &'static str {
         _ => "rename-other",
     }
 }
+const OPERATION_BUDGET: Duration = Duration::from_secs(2);
+
+/// Only the operation deadline and its origin use the test clock. File locks,
+/// contention polling, cancellation and waiter grace periods stay real.
+fn operation_now() -> Instant {
+    #[cfg(test)]
+    if let Some(now) = OPERATION_CLOCK.get() {
+        return now;
+    }
+    Instant::now()
+}
+
 fn tick(start: Instant, cancelled: Option<&AtomicBool>) -> Result<(), NativeFailure> {
     if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
         return Err(NativeFailure::Cancelled);
     }
-    if start.elapsed() > operation_budget() {
+    if operation_now().saturating_duration_since(start) > OPERATION_BUDGET {
         refused()
     } else {
         Ok(())
-    }
-}
-/// The cooperative budget of one native operation: two seconds. Tests shorten it so that the budget
-/// origin of work done under a claim can be proven without waiting for two real seconds.
-fn operation_budget() -> Duration {
-    #[cfg(test)]
-    {
-        OPERATION_BUDGET.with(std::cell::Cell::get)
-    }
-    #[cfg(not(test))]
-    {
-        Duration::from_secs(2)
     }
 }
 fn valid_nonce(nonce: &str) -> bool {
@@ -334,7 +334,7 @@ struct Index<P: Profile> {
 }
 impl<P: Profile> Index<P> {
     fn open(home: &Path, create: bool) -> Result<Self, NativeFailure> {
-        Self::open_checked(home, create, Instant::now(), None)
+        Self::open_checked(home, create, operation_now(), None)
     }
     fn open_checked(
         home: &Path,
@@ -409,7 +409,7 @@ impl<P: Profile> Index<P> {
         Ok(())
     }
     fn recheck(&self) -> Result<(), NativeFailure> {
-        self.recheck_checked(Instant::now(), None)
+        self.recheck_checked(operation_now(), None)
     }
     fn recheck_checked(
         &self,
@@ -551,7 +551,7 @@ impl<P: Profile> Index<P> {
     /// `CLEANUP_GRACE`; it is not exempt, because cleanups parked behind a stuck holder would stall the
     /// whole worker pool for the full two seconds.
     fn allocation_lock(&self) -> Result<AllocationClaim, NativeFailure> {
-        self.allocation_claim(Instant::now(), None, CLEANUP_GRACE)
+        self.allocation_claim(operation_now(), None, CLEANUP_GRACE)
     }
     /// The claim for a reservation: it waits inside the operation's own deadline and cancellation flag,
     /// and a caller beyond the waiter limit gets only the short grace.
@@ -709,7 +709,7 @@ impl<P: Profile> OwnedStage<P> {
         nonce: &str,
         cancelled: Option<&AtomicBool>,
     ) -> Result<Self, NativeFailure> {
-        let start = Instant::now();
+        let start = operation_now();
         tick(start, cancelled)?;
         if !valid_nonce(nonce) || !parent_path.is_absolute() {
             return refused();
@@ -838,7 +838,7 @@ impl<P: Profile> OwnedStage<P> {
         stage_path: &Path,
         cancelled: Option<&AtomicBool>,
     ) -> Result<(), NativeFailure> {
-        let start = Instant::now();
+        let start = operation_now();
         tick(start, cancelled)?;
         if self.record.is_some() || stage_path != self.path || io(payload.metadata())?.len() != 0 {
             return refused();
@@ -1288,7 +1288,7 @@ pub(crate) fn recover_with_cancel<P: Profile>(
     cancelled: &AtomicBool,
 ) -> Result<RecoverySummary, NativeFailure> {
     let cancelled = Some(cancelled);
-    let start = Instant::now();
+    let start = operation_now();
     tick(start, cancelled)?;
     let Some(index) = open_existing_index::<P>(home, start, cancelled)? else {
         return Ok(RecoverySummary::default());
@@ -1760,7 +1760,7 @@ fn wait_for_claim(
     let mut grace_until = None;
     loop {
         match attempt()? {
-            Claim::Held => return Ok(Instant::now()),
+            Claim::Held => return Ok(operation_now()),
             Claim::Contended => {
                 // Cancellation and the deadline come first, so a cancelled caller is `cancelled` and not
                 // `changed` whatever the waiter limit says.
@@ -1875,9 +1875,9 @@ thread_local! {
     /// entry vanish at exactly that moment.
     static ON_ENTRY: std::cell::RefCell<Option<Box<dyn FnMut(&str)>>> =
         const { std::cell::RefCell::new(None) };
-    /// Test override of the two-second operation budget (see `operation_budget`).
-    static OPERATION_BUDGET: std::cell::Cell<Duration> =
-        const { std::cell::Cell::new(Duration::from_secs(2)) };
+    /// Advance the operation clock at the actual contention and acquisition boundaries.
+    static OPERATION_CLOCK: std::cell::Cell<Option<Instant>> =
+        const { std::cell::Cell::new(None) };
     /// Test hook, called once a claim is held and its post-claim checks are done: lets a test spend time
     /// under the claim, as slow work would.
     static ON_CLAIMED: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
@@ -2753,7 +2753,7 @@ mod custody_tests {
         ON_ENTRY.with(|slot| *slot.borrow_mut() = None);
         ON_OPENED.with(|slot| *slot.borrow_mut() = None);
         ON_CLAIMED.with(|slot| *slot.borrow_mut() = None);
-        OPERATION_BUDGET.with(|budget| budget.set(Duration::from_secs(2)));
+        OPERATION_CLOCK.set(None);
     }
 
     /// A second handle on `inventory.lock` that holds the allocation claim, as another process would.
@@ -2786,11 +2786,14 @@ mod custody_tests {
         // and recovery measure their destructive work from it).
         let holder = std::cell::Cell::new(Some(hold_allocation_claim(&index)));
         let met = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+        let start = Instant::now();
+        OPERATION_CLOCK.set(Some(start));
+        let acquired = start + Duration::from_millis(400);
         {
             let met = std::rc::Rc::clone(&met);
             on_contended(move || {
                 met.set(met.get() + 1);
-                std::thread::sleep(Duration::from_millis(400));
+                OPERATION_CLOCK.set(Some(acquired));
                 drop(holder.take());
             });
         }
@@ -2798,10 +2801,7 @@ mod custody_tests {
             .allocation_lock()
             .expect("waits for the holder instead of failing the write");
         assert_eq!(met.get(), 1);
-        assert!(
-            claim.held_since.elapsed() < Duration::from_millis(200),
-            "the claim's budget must start when it was acquired, after the 400 ms wait"
-        );
+        assert_eq!(claim.held_since, acquired);
         drop(claim);
         clear_hooks();
 
@@ -2991,18 +2991,25 @@ mod custody_tests {
         fs::remove_dir_all(root).expect("remove fixture");
     }
 
-    /// A one-second budget, a wait of 400 ms for the claim and 700 ms of slow work under it: 1.1 s in all,
-    /// over the budget, so only work that measures its budget from the claim's acquisition (700 ms)
-    /// completes. The hooks put the numbers in place; the caller runs the operation.
+    /// Exercise the real claim with 800 ms of waiting and 1400 ms of work.
+    /// Only the pre-claim budget expires. A slow filesystem cannot add time
+    /// between these two observations.
     fn slow_claim_scenario(holder: File) {
-        OPERATION_BUDGET.with(|budget| budget.set(Duration::from_millis(1000)));
+        let start = Instant::now();
+        OPERATION_CLOCK.set(Some(start));
+        let acquired = start + Duration::from_millis(800);
         let holder = std::cell::Cell::new(Some(holder));
         on_contended(move || {
-            std::thread::sleep(Duration::from_millis(400));
+            OPERATION_CLOCK.set(Some(acquired));
             drop(holder.take());
         });
         ON_CLAIMED.with(|slot| {
-            *slot.borrow_mut() = Some(Box::new(|| std::thread::sleep(Duration::from_millis(700))));
+            *slot.borrow_mut() = Some(Box::new(move || {
+                assert_eq!(operation_now(), acquired);
+                OPERATION_CLOCK.set(Some(acquired + Duration::from_millis(1400)));
+                assert!(matches!(tick(start, None), Err(NativeFailure::Changed)));
+                assert!(tick(acquired, None).is_ok());
+            }));
         });
     }
 
@@ -3184,14 +3191,15 @@ mod custody_tests {
         // a budget that starts at the acquisition, or a claim just obtained would be refused at once.
         let _serial = claim_tests_serial();
         let (root, home, index) = fixture_index("budget-spent");
-        OPERATION_BUDGET.with(|budget| budget.set(Duration::from_millis(1000)));
+        let start = Instant::now();
+        OPERATION_CLOCK.set(Some(start));
         let holder = std::cell::Cell::new(Some(hold_allocation_claim(&index)));
         on_contended(move || {
-            std::thread::sleep(Duration::from_millis(1050));
+            OPERATION_CLOCK.set(Some(start + OPERATION_BUDGET + Duration::from_millis(50)));
             drop(holder.take());
         });
         let claim = index
-            .allocation_lock_checked(Instant::now(), None)
+            .allocation_lock_checked(start, None)
             .expect("a claim obtained after the budget is gone must still be usable");
         drop(claim);
         clear_hooks();
@@ -3226,8 +3234,7 @@ mod custody_tests {
         let (mut owned, stage, payload) = pinned_stage(&root, &home, &"4".repeat(32));
         let record = owned.index.path.join(format!("{}.record", owned.nonce));
         assert!(record.exists());
-        // The budget origin: 400 ms of waiting and 700 ms of slow work under the claim, with a one second
-        // budget, only complete if the cleanup measures from the acquisition.
+        // Cleanup can finish only when its budget starts at acquisition.
         slow_claim_scenario(hold_allocation_claim(&owned.index));
         owned
             .cleanup()
