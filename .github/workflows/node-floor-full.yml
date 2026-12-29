@@ -52,7 +52,7 @@ jobs:
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -66,13 +66,16 @@ jobs:
         # the install to arbitrary scripts.
         run: pnpm -r rebuild better-sqlite3 esbuild
       - name: Full compatibility suite on the exact floor (shard ${{ matrix.shard }}/4)
+        # Build every workspace once on this runner, including the DB
+        # and CLI artifacts used by child processes. All four hosts use
+        # the same compiler and sources. Shard 1 owns the full typecheck.
         run: |
-          pnpm turbo run typecheck --force
-          if [ "${{ matrix.shard }}" = 1 ]; then
-            pnpm turbo run test --filter=@relavium/authoring --concurrency=1 --force -- --maxWorkers=1
-          fi
-          pnpm turbo run test --filter='!@relavium/authoring' --concurrency=1 --force -- --maxWorkers=1 --shard=${{ matrix.shard }}/4
           pnpm turbo run build --force
+          if [ "${{ matrix.shard }}" = 1 ]; then
+            pnpm turbo run typecheck --force --only
+            pnpm turbo run test --filter=@relavium/authoring --concurrency=1 --force --only -- --maxWorkers=1
+          fi
+          pnpm turbo run test --filter='!@relavium/authoring' --concurrency=1 --force --only -- --maxWorkers=1 --shard=${{ matrix.shard }}/4
 
   undo-timings:
     needs: native-fs-assets
@@ -95,7 +98,7 @@ jobs:
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component

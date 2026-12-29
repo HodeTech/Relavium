@@ -133,7 +133,19 @@ test('the actual required workflow joins both full offline controls and checks t
     const artifact = job.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
     assert.equal(artifact.if, '${{ always() }}');
     assert.equal(artifact.with['retention-days'], 7);
+    assert.equal(
+      artifact.with['if-no-files-found'],
+      "${{ job.status == 'success' && 'error' || 'warn' }}",
+    );
     if (kind === 'usage') {
+      const checkout = job.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
+      assert.equal(checkout.with['fetch-depth'], '${{ matrix.shard == 2 && 1 || 0 }}');
+      const baseline = job.steps.find(
+        (step) => step.name === 'Ensure immutable replay predecessor is available',
+      );
+      assert.equal(baseline.if, 'matrix.shard != 2');
+      assert.equal(baseline['continue-on-error'], undefined);
+      assert.ok(job.steps.indexOf(baseline) < job.steps.indexOf(command));
       assert.equal(
         artifact.with.name,
         'w8-usage-${{ matrix.shard }}-of-2-${{ github.run_id }}-${{ github.run_attempt }}',
@@ -183,6 +195,10 @@ test('the actual required workflow joins both full offline controls and checks t
       artifact.with.name,
     );
     assert.equal(artifact.with['retention-days'], 7);
+    assert.equal(
+      artifact.with['if-no-files-found'],
+      "${{ job.status == 'success' && 'error' || 'warn' }}",
+    );
   }
   const packageJson = JSON.parse(
     readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),

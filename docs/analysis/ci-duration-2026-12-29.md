@@ -133,3 +133,123 @@ runner time. Compare the combined CLI inventories and skips on the same
 platform, mutation memberships, permanent cohort and DB evidence. Keep
 partial and cancelled runs separate. Rebalance only after comparing
 several full runs, especially when runner availability changes.
+
+## Hosted comparison after parallelization
+
+Compare the first attempts of [52464471147](https://github.com/HodeTech/Relavium/actions/runs/52464471147)
+and [52533307796](https://github.com/HodeTech/Relavium/actions/runs/52533307796/attempts/1).
+The table groups jobs by the result they deliver. Each row starts at the
+earliest job creation in its group and ends at the last completion. Times
+include the group's queue, setup and cleanup. Do not add overlapping rows.
+
+| Successful work on both revisions | Before | After |
+| --- | ---: | ---: |
+| Workspace and CLI | 65 min 49 s | 17 min 46 s |
+| Secrets | 48 min 02 s | 20 min 30 s |
+| Usage | 35 min 06 s | 17 min 06 s |
+| Filesystem | 22 min 31 s | 30 min 29 s |
+| Coverage | 12 min 23 s | 16 min 10 s |
+| Windows | 12 min 20 s | 7 min 10 s |
+| Wire | 3 min 11 s | 3 min 19 s |
+| Node 22 compatibility | 3 min 26 s | 3 min 51 s |
+
+From workflow creation to the last of these results, elapsed time fell from
+70 min 01 s to 33 min 47 s (51.75%). Both CLI runs recorded 1,505 files,
+39,102 passes and 92 skips. Summing each job's start-to-finish interval
+across the same groups gives 303 min 22 s for 12 jobs and 286 min 12 s for
+20 jobs (5.7% less active runner time). This excludes queueing, other jobs
+and retries. Billing rules can differ. One pair of different revisions
+cannot establish a stable median or attribute every change to scheduling.
+
+The [slowest filesystem shard](https://github.com/HodeTech/Relavium/actions/runs/52533307796/job/162534045610)
+spent 13 min 08 s in one Git fetch. Measure transfers separately before
+adding shards. Recheck coverage and the floor on several comparable hosts.
+The successful groups alone cannot establish time to a green PR.
+
+The [full run at `4cd25c9bd`](https://github.com/HodeTech/Relavium/actions/runs/52533307796)
+ended red after **96 min 21 s** from creation through attempt 3, including
+the gaps between attempts. The earlier run ended red in 70 min 20 s.
+All eight native profiles eventually passed. Three subsequent Apple Silicon
+jobs received no runner. The installed-package join rejected the missing
+consumer. Both Windows rehearsals stopped at the SQLite path check and
+the required join refused the incomplete rehearsal. The separate
+[website run](https://github.com/HodeTech/Relavium/actions/runs/52533315273)
+passed without deployment. Record abandoned jobs separately from test
+failures. Retrying unchanged product failures cannot repair them.
+
+## What each check contributes
+
+Keep a check when it catches a distinct failure, verifies a different
+revision, host or artifact, or protects a separate authority. Share setup
+only when the consumer can verify identical inputs. The following review
+covers the ten workflows in this checkout.
+
+### Push and package checks
+
+| Check | Failure that matters | Scheduling decision |
+| --- | --- | --- |
+| [Scope and content](../../.github/workflows/ci.yml) | An incomplete diff can hide executable changes. Generated docs, shell installers, the receiver, example plans, browser flows and the unpublished preview can drift. | Keep the complete push and open PR comparison first under [ADR-0272](../decisions/0272-scope-push-checks-to-content-changes.md). Preserve the content gate and its standalone link and skill checks. |
+| Workspace validation | Type errors, forbidden imports, tool configuration, dependency or provider drift, stale migrations and mutable test fixtures have different failure modes. | Keep lint, typecheck, formatting, dependency fences, catalog checks, isolation and build. Use one shared Linux cache writer. Keep strict peer installation separate so it evaluates clean dependency resolution. |
+| Workspace execution | Source tests can pass with a broken bundle or a missing native child. | Retain fresh CLI shards, package tests, per-attempt DB process evidence and compiled command, media, overflow and historical budget replay checks. |
+| Coverage and Sonar | Execution alone cannot establish branch coverage or code quality. | Keep the independent package and CLI coverage floors, measured core coverage and external PR quality gate. Instrumented runs retain one worker. |
+| OS-specific behavior | Windows locking, permissions, process handling, PowerShell, media and no-TTY behavior differ from Linux. Mac metadata and private recording have platform-specific semantics. | Preserve real hosts. The short focused Windows media run overlaps DB tests but can still diagnose media after an earlier failure. Keep the Mac prerequisite guard on failed builds. |
+| Causal controls | An ordinary green test can miss a removed check. | Keep wire, usage, filesystem and secrets controls uncached. Check that removal fails as expected and restoration succeeds. Run their common orchestration suite once. Preserve independent evidence uploads. |
+| [Native assets](../../.github/workflows/native-fs.yml) | A build for the wrong CPU, libc, OS or revision can look valid on its producer. | Require all eight executed profiles with immutable run and attempt identities. Two profiles unblock host tests early. Single-host downloads keep every attempt for their target. |
+| Pack, map and install | A source build can hide an unusable package, misplaced file, invalid map or stale receipt. | Assemble once from all eight profiles. Corrupt isolated copies. Keep four independent external installations, including Node 22.0.0, and verify every receipt against the same tarball. |
+| [Private native trials](../../.github/workflows/native-cli.yml) | The launcher, compiler, SQLite addon, update and recovery paths depend on the host. | Keep six hosts, target checks, locked Rust and Python tests and offline package assembly. Intel Mac proves installation only under the current signer lock. Five targets also exercise updates. Repeated formatting is cheap and keeps each trial independently runnable. |
+| Required results | A skipped matrix or missing consumer can look like success if only completed steps are counted. | Keep explicit joins, independent coverage and Windows results and existing advisory status. [Release admission](../../tools/cli-package/release-evidence.mjs) also inspects the main push run. Never infer a release result from the PR. |
+
+The filesystem inventory at this revision is 116 controls across three
+shards, with 39, 39 and 38 controls. Test counts and scheduling are
+different measurements. Compare each exported inventory with the
+declarations and check the fixed, removed and restored outcomes before
+accepting a change in partitioning.
+
+### Checks outside the main push path
+
+| Workflow | Decision |
+| --- | --- |
+| [Full Node compatibility](../../.github/workflows/node-floor-full.yml) | Retain four nightly or on-demand Node 22.13.0 shards, the unpartitioned authoring set and the independent Undo timing run on the repository Node version. The short push suite cannot expose every compatibility regression. |
+| [Confinement evidence](../../.github/workflows/confinement-evidence.yml) | Preserve path filtering and explicit dispatch. Distinguish OS capability, launch isolation, managed checkout teardown, fresh-process overhead and real workload measurements from unit checks. |
+| [Model catalog](../../.github/workflows/models-catalog.yml) | Keep weekly snapshot drift informational and shipped-price changes blocking in that job. Retain separate live provider checks on their own cadence. A shared upstream snapshot is worth considering only if both consumers verify the same bytes and still report separate failures. |
+| [Native trust](../../.github/workflows/native-trust.yml) | Retain the hourly main check and guarded dispatch. Without a production root the planner reports that it checked no metadata. Count live verification only after configuration. |
+| [Website](../../.github/workflows/website-hetzner.yml) | The PR merge revision may differ from the push. Keep validation, Windows history and installer behavior, Mac brand export, receiver and clean archive checks. Retain dispatch authorization, protected deployment and public HTTPS verification. |
+| [Helsinki test](../../.github/workflows/helsinki-test.yml) | Retain the separate development dispatch, identity, revision check and exact archive validation. It adds no work to ordinary pushes. |
+| [Release](../../.github/workflows/release.yml) | Keep tag and source admission, protected approvals, candidate binding, signing, publication and final verification independent. Never reuse a PR rehearsal as release authority. |
+
+## Follow-up changes and validation
+
+These changes follow the measured pair. Attribute no time savings to them
+until another comparable hosted sample exists.
+
+- Coverage saved the Linux Turbo key before the workspace job could reserve
+  it. Coverage now restores only. The workspace job saves and Windows keeps
+  its own key. The floor, native and causal checks retain their isolation.
+- Bound stalled Git transfers in checkout steps. This lets the existing
+  checkout retry mechanism handle long periods below one byte per second.
+  The 45-second low-speed window does not cap total checkout time.
+- Only the usage mutation shard needs the immutable predecessor. The
+  permanent shard completed all 671 cases and 71 native children in a
+  depth-one checkout. Its report certifies that shard alone.
+- A successful evidence job now fails on an empty upload. Preserve available
+  diagnostics after a failure. If the Mac producer fails, report the missing
+  input before checkout on Linux. Successful Mac tests still require Apple
+  Silicon.
+- On the Node floor, build all seven workspaces once on each host. Run only
+  the selected tasks after that build. Comparing installed Turbo task graphs
+  reduces the per-push forced build count from 13 to 7 and the nightly total
+  from 83 to 28. The identical nightly typecheck runs once across the four
+  hosts. A scheduling test rejects omitted tasks and new dependencies that
+  would invalidate the ordering.
+- Running the full suite on Node 22.13.0 exposed 24 failures in the title
+  channel test. The child starts without inherited Node flags and could not
+  load TypeScript. The fixture now loads the actual CLI sources on the floor.
+  The push slice includes the 34-case file. All 34 passed, with 3,009 passes
+  and five skips across the updated local slice.
+
+For the next five comparable full code runs record first-attempt and
+eventual completion separately, along with the last required job, queue
+and checkout time, summed runner time, retries, missing evidence and
+inventory differences. Compare medians and the slowest observations.
+Investigate a slower group before increasing concurrency. Revert a
+scheduling change if it loses evidence or hides a required failure.

@@ -66,6 +66,11 @@ jobs:
       mode: ${{ steps.diff.outputs.mode }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        # Let checkout retry a stalled Git transfer. Only this step sees
+        # the low-speed settings, so tests keep their normal environment.
+        env: &checkout-transfer
+          GIT_HTTP_LOW_SPEED_LIMIT: '1'
+          GIT_HTTP_LOW_SPEED_TIME: '45'
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -128,6 +133,7 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
           # The offline replay check independently verifies frozen blobs against its actual predecessor commit.
@@ -215,7 +221,7 @@ jobs:
           name: db-native-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/db-native-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 7
-          if-no-files-found: warn
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       # Typecheck the root/tooling *.config.ts that sit outside every package's tsc program.
       - name: Typecheck tooling configs
         run: pnpm typecheck:tools
@@ -320,6 +326,7 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -373,11 +380,8 @@ jobs:
       TURBO_TEAM: ''
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        # The join needs only Node's version and the W8 guard. Bound a
-        # stalled transfer inside this job's five-minute limit.
-        env:
-          GIT_HTTP_LOW_SPEED_LIMIT: '1'
-          GIT_HTTP_LOW_SPEED_TIME: '45'
+        env: *checkout-transfer
+        # The join needs only Node's version and the W8 guard.
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -448,7 +452,7 @@ jobs:
     name: Wave 2 filesystem causal controls (shard ${{ matrix.shard }} of 3)
     # ADR-0106/0109 extend the original 26 controls with complete media/lifetime workloads.
     # The 20-minute job historically reached only 46 of 93 controls; the later budget covered 99.
-    # The current cohort is 115 controls (2026-10-25); this comment does not certify its execution.
+    # The current control inventory comes from tools/fs-policy-controls/mutations.mjs.
     # Per-phase 90-second/test 15-second deadlines and output/evidence ceilings remain unchanged.
     # Every phase retains a manifest of the whole source graph (about 200 KB each), so the 330 phase
     # manifests of one export passed the unchanged 64-MiB retained-evidence bound once Wave 3's PR95
@@ -462,6 +466,7 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -489,7 +494,7 @@ jobs:
         with:
           name: wave2-filesystem-${{ matrix.shard }}-of-3-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/wave2-acceptance/filesystem
-          if-no-files-found: warn
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
           retention-days: 7
 
   secrets-mutations:
@@ -505,6 +510,7 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -532,7 +538,7 @@ jobs:
         with:
           name: wave2-secrets-${{ matrix.shard }}-of-7-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/wave2-acceptance/secrets
-          if-no-files-found: warn
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
           retention-days: 7
 
   wire-mutations:
@@ -542,6 +548,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -576,7 +583,7 @@ jobs:
         with:
           name: w8-wire-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/w8-acceptance/wire
-          if-no-files-found: warn
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
           retention-days: 7
 
   # Offline, uncached semantic removal/restoration evidence. Required indirectly through ci.needs.
@@ -593,9 +600,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
-          fetch-depth: 0
+          # The permanent shard checks HEAD and the index. Only the
+          # mutation shard runs the frozen historical replay.
+          fetch-depth: ${{ matrix.shard == 2 && 1 || 0 }}
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -604,6 +614,7 @@ jobs:
       # A squash/main-based checkout need not contain development's immutable predecessor object.
       # Fetch only this canonical pin during CI setup; the acceptance harness itself stays offline.
       - name: Ensure immutable replay predecessor is available
+        if: matrix.shard != 2
         shell: bash
         run: |
           BASELINE=$(node --input-type=module -e "import { baselineCommit } from './tools/budget-replay-compat/baseline-provenance.mjs'; process.stdout.write(baselineCommit)")
@@ -635,7 +646,7 @@ jobs:
         with:
           name: w8-usage-${{ matrix.shard }}-of-2-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/w8-acceptance/usage
-          if-no-files-found: warn
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
           retention-days: 7
 
   # Supported-floor gate (ADR-0067). TWO floors, deliberately different:
@@ -669,6 +680,7 @@ jobs:
       TURBO_TEAM: ''
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -687,7 +699,7 @@ jobs:
         run: node tools/native-fs/artifact.mjs select '${{ runner.temp }}/native-fs-assets' x86_64-unknown-linux-gnu
       - name: Install (frozen lockfile — better-sqlite3 must resolve a prebuild, not source-build)
         run: pnpm install --frozen-lockfile
-      - name: Typecheck, targeted compatibility tests, build on the exact floor
+      - name: Build, typecheck and test on the exact floor
         # `--force` = no cache READ (genuine Node-22 run, not a Node-24 replay); the job-level blanked
         # TURBO_TOKEN/TURBO_TEAM above = no cache WRITE (so `ci` never replays this Node-22 result). Both are
         # needed — see the job-level comment.
@@ -695,8 +707,8 @@ jobs:
         # admitted-size cases' unchanged elapsed-time budget. The complete suite (with the same one-worker
         # isolation per shard) runs in `node-floor-full` nightly and on demand.
         run: |
-          pnpm turbo run typecheck --force
           pnpm turbo run build --force
+          pnpm turbo run typecheck --force --only
           pnpm test:node-floor
 
   # CI-only strict peer-dependency gate (.npmrc keeps this OFF for local installs so fresh
@@ -710,6 +722,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -742,6 +755,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -764,10 +778,10 @@ jobs:
         run: node tools/native-fs/artifact.mjs select '${{ runner.temp }}/native-fs-assets' x86_64-unknown-linux-gnu
       - name: Install (frozen lockfile)
         run: pnpm install --frozen-lockfile
-      # Share the same Turborepo local cache the `ci-work` job writes, so the build below is a warm cache hit
-      # on a same-SHA / recent-ancestor run rather than a cold rebuild.
+      # Let ci-work publish its larger set of cache entries. Parallel
+      # coverage must never reserve the same key for build outputs alone.
       - name: Restore Turborepo cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .turbo
           key: turbo-${{ runner.os }}-${{ github.sha }}
@@ -809,6 +823,8 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1'
+          GIT_HTTP_LOW_SPEED_TIME: '45'
           GIT_CONFIG_COUNT: '1'
           GIT_CONFIG_KEY_0: core.autocrlf
           GIT_CONFIG_VALUE_0: 'false'
@@ -934,12 +950,20 @@ jobs:
     needs: [scope, native-fs-assets]
     if: ${{ always() && needs.scope.outputs.mode != 'content' }}
     name: macos · native write metadata host mapping (advisory)
-    runs-on: macos-26
+    # When the producer failed there is no Mac artifact to exercise.
+    # Report failure on Linux before any checkout or dependency setup.
+    runs-on: ${{ needs.native-fs-assets.result == 'success' && 'macos-26' || 'ubuntu-24.04' }}
     timeout-minutes: 25
     permissions:
       contents: read
     steps:
+      - name: Require the remaining native profiles
+        shell: bash
+        env:
+          NATIVE_FS_RESULT: ${{ needs.native-fs-assets.result }}
+        run: test "$NATIVE_FS_RESULT" = success
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -947,11 +971,6 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      # This context must fail, rather than skip successfully, if native production fails.
-      - name: Require the remaining native profiles
-        env:
-          NATIVE_FS_RESULT: ${{ needs.native-fs-assets.result }}
-        run: node -e "require('node:assert/strict').equal(process.env.NATIVE_FS_RESULT, 'success')"
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -995,6 +1014,7 @@ jobs:
       TURBO_TEAM: ''
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - name: Set up pnpm
@@ -1047,6 +1067,7 @@ jobs:
       TURBO_TEAM: ''
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - name: Set up pnpm
@@ -1099,6 +1120,7 @@ jobs:
     steps:
       # Only the test runner and fixtures use this checkout. No workspace dependencies or build.
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       # An explicit version avoids evaluating the workspace's >=22.13 install floor on Node 22.0.0.
@@ -1156,6 +1178,7 @@ jobs:
       TURBO_TEAM: ''
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        env: *checkout-transfer
         with:
           persist-credentials: false
       - name: Set up Node

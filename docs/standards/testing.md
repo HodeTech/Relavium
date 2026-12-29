@@ -198,7 +198,11 @@ using Vitest's file partitioning. Each uses a verified native component from
 the same workflow run. The CLI build and test remain uncached. Native DB
 diagnostics stay with the shared packages and retain the per-attempt path
 that forces fresh execution. The required join checks both jobs for success.
-All test and child-process deadlines still apply.
+All test and child-process deadlines still apply. Only the workspace job
+saves the shared Linux Turbo cache. Coverage can restore it. Build all
+workspaces on each Node 22 host before running tasks with `--only`. Verify
+the complete task graph when changing prerequisites. One nightly host
+runs the full typecheck and all four run their assigned tests.
 
 The Linux GNU and Windows x64 profiles unblock the corresponding host tests
 as a group. The other six profiles run independently. The Mac advisory uses
@@ -212,7 +216,9 @@ The required wire job owns one `pnpm test:acceptance-tools` invocation.
 The [filesystem and secrets controls](../../tools/causal-controls/README.md)
 use three and seven shards respectively. The [usage controls](../../tools/usage-coverage-controls/README.md)
 keep all mutation phases together on one runner and the complete permanent
-cohort on another. Each leg retains its own evidence. The aggregate refuses
+cohort on another. Only the mutation leg needs the historical replay
+predecessor. Each leg retains its own evidence. Empty uploads fail an
+otherwise successful control or DB job. The aggregate refuses
 a missing, skipped, cancelled or failed required job. See the
 [CI timing analysis](../analysis/ci-duration-2026-12-29.md) for the measurements
 behind this schedule. The full `pnpm run ci` adds the remaining build,
