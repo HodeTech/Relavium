@@ -15,6 +15,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join, relative } from 'node:path';
 import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import {
   CI_ENV,
   CI_OWNED,
@@ -151,6 +152,32 @@ test('the steps CI owns are skipped by default and run, in order, on request', (
 
 const stepNamed = (name, extra = {}) => ({ name, args: [name], env: {}, ...extra });
 const outcome = (code) => ({ code, seconds: 0 });
+
+test('hosted partitioning keeps the local causal pool bounded and runs every shard after a failure', async () => {
+  const lanes = planGate(ciScript, { profile: 'fast' }).lanes;
+  let active = 0;
+  let peak = 0;
+  const started = [];
+  const { ok, results } = await runGate(
+    { serial: [], lanes, after: [] },
+    {
+      outDir: '/x',
+      execute: async (step) => {
+        started.push(step.name);
+        if (step.env.CI === 'true') return outcome(0);
+        active++;
+        peak = Math.max(peak, active);
+        await setImmediate();
+        active--;
+        return outcome(step === lanes[0] ? 1 : 0);
+      },
+    },
+  );
+  assert.equal(peak, 8);
+  assert.equal(ok, false);
+  assert.equal(results.length, lanes.length);
+  assert.deepEqual(started.sort(), lanes.map((step) => step.name).sort());
+});
 
 test('a failing serial step stops everything after it, the lanes included', async () => {
   const plan = {

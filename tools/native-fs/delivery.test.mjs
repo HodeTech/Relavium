@@ -442,6 +442,7 @@ test('source and bundled host loader pins and path-selection define cannot drift
   assert.ok(NATIVE_BUILD_INPUTS.includes('apps/cli/src/engine/tool-host/fs-native-metadata.ts'));
   for (const name of [
     'ci-work',
+    'cli-tests',
     'fs-mutations',
     'secrets-mutations',
     'wire-mutations',
@@ -655,7 +656,7 @@ test('plain Node namespace control reproduces the former shorthand-only export f
 
 function checkRetryConsumers(ci, release) {
   for (const [workflow, count] of [
-    [ci, 11],
+    [ci, 12],
     [release, 1],
   ]) {
     const consumers = Object.entries(workflow.jobs).filter(([, job]) =>
@@ -696,7 +697,7 @@ function checkRetryConsumers(ci, release) {
   }
 }
 
-test('all twelve native consumers keep own-run separated downloads and validate producer attempts before use', () => {
+test('all thirteen native consumers keep own-run separated downloads and validate producer attempts before use', () => {
   const ci = parse(read('.github/workflows/ci.yml'));
   const release = parse(read('.github/workflows/release.yml'));
   checkRetryConsumers(ci, release);

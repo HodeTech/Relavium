@@ -40,6 +40,7 @@ test('the actual required workflow joins both full offline controls and checks t
     'scope',
     'native-fs-assets',
     'ci-work',
+    'cli-tests',
     'wire-mutations',
     'usage-mutations',
     'fs-mutations',
@@ -89,20 +90,47 @@ test('the actual required workflow joins both full offline controls and checks t
   );
   const guard = ci.steps.find((step) => step.run === 'node tools/ci/require-w8-acceptance.mjs');
   assert.equal(guard.env.RELAVIUM_W8_JOB_RESULTS, '${{ toJSON(needs) }}');
+  const owners = Object.entries(workflow.jobs).flatMap(([id, job]) =>
+    (job.steps ?? [])
+      .filter((step) => step.run === 'pnpm test:acceptance-tools')
+      .map((step) => [id, step]),
+  );
+  assert.deepEqual(owners, [
+    [
+      'wire-mutations',
+      { name: 'Verify acceptance orchestration guards', run: 'pnpm test:acceptance-tools' },
+    ],
+  ]);
+  assert.equal(workflow.jobs['wire-mutations'].strategy, undefined);
+  assert.deepEqual(workflow.jobs['usage-mutations'].strategy, {
+    'fail-fast': false,
+    matrix: { shard: [1, 2] },
+  });
   for (const kind of ['wire', 'usage']) {
     const job = workflow.jobs[`${kind}-mutations`];
     assert.equal(job['continue-on-error'], undefined);
     assert.equal(job.if, undefined);
     assert.ok(job['timeout-minutes'] > 0 && job['timeout-minutes'] <= 60);
-    const command = job.steps.find((step) => step.run === `pnpm check:${kind}-mutations`);
+    const run =
+      kind === 'usage'
+        ? 'pnpm check:usage-mutations --shard ${{ matrix.shard }}/2'
+        : 'pnpm check:wire-mutations';
+    const command = job.steps.find((step) => step.run === run);
     assert.ok(command);
+    assert.equal(command.if, undefined);
     assert.equal(command['continue-on-error'], undefined);
     assert.equal(command.env.RELAVIUM_ACCEPTANCE_EVIDENCE, '${{ runner.temp }}/w8-acceptance');
     assert.ok(job.steps.some((step) => step.run === 'pnpm install --frozen-lockfile'));
-    assert.ok(job.steps.some((step) => step.run === 'pnpm test:acceptance-tools'));
     const artifact = job.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
     assert.equal(artifact.if, '${{ always() }}');
     assert.equal(artifact.with['retention-days'], 7);
+    if (kind === 'usage') {
+      assert.equal(
+        artifact.with.name,
+        'w8-usage-${{ matrix.shard }}-of-2-${{ github.run_id }}-${{ github.run_attempt }}',
+      );
+      assert.equal(artifact.with.path, '${{ runner.temp }}/w8-acceptance/usage');
+    }
   }
   const secretsGuard = ci.steps.find(
     (step) => step.name === 'Require complete secrets causal controls',
@@ -119,7 +147,7 @@ test('the actual required workflow joins both full offline controls and checks t
   // The shard counts are the ones the local gate (`pnpm gate`) cuts the same families into; its own test keeps them equal.
   for (const [kind, directory, minutes, shards] of [
     ['fs', 'filesystem', 60, 3],
-    ['secrets', 'secrets', 75, 3],
+    ['secrets', 'secrets', 75, 7],
   ]) {
     const job = workflow.jobs[`${kind}-mutations`];
     assert.equal(job['continue-on-error'], undefined);
@@ -131,7 +159,6 @@ test('the actual required workflow joins both full offline controls and checks t
       matrix: { shard: Array.from({ length: shards }, (_, index) => index + 1) },
     });
     assert.ok(job.steps.some((step) => step.run === 'pnpm install --frozen-lockfile'));
-    assert.ok(job.steps.some((step) => step.run === 'pnpm test:acceptance-tools'));
     assert.ok(job.steps.some((step) => step.with?.['node-version-file'] === '.nvmrc'));
     const command = job.steps.find(
       (step) => step.run === `pnpm check:${kind}-mutations --shard \${{ matrix.shard }}/${shards}`,

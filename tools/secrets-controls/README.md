@@ -8,6 +8,10 @@ declares **141 independent controls and 556 required named assertion witnesses**
 These counts describe the workload; a declaration is not evidence that its removal
 passed. Actual fixed/removal/restored results belong to the coordinator's summary.
 
+CI and `pnpm gate` run seven round-robin shards (`--shard 1/7` through `--shard 7/7`).
+Each runs 20 or 21 complete controls. All seven must pass. The
+[shared coordinator](../causal-controls/README.md) describes how to join their inventories.
+
 Before mutation runs, `pnpm test:acceptance-tools` [collects every declared
 secrets test file](../usage-coverage-controls/workload.test.mjs) from an
 isolated source copy. It compares the collected cases with each control's
@@ -317,8 +321,8 @@ physical causal captures or a clean review round. R3 is preserved as NONCLEAN;
 later corrective acceptance belongs to the owning phase register. Prior selected
 `7e9096a8` captures retain their older source/workload attribution.
 
-(Since 2026-11-17 CI cuts the family, by then 139 controls, into three round-robin shards, `--shard k/3`; the
-figures in this paragraph are the two-shard measurement at the round-10 source.) The 130-control / 390-phase full
+On 2026-11-17 CI split the family, by then 139 controls, into three round-robin shards.
+The figures here describe the earlier two-shard measurement at the round-10 source. The 130-control / 390-phase full
 declaration then ran as two round-robin shards of 65 controls
 (`--shard 1/2` and `--shard 2/2`), each exporting its own evidence: each projects 1,177 retained
 files (65 × 18 + 7) of the unchanged 2,000. Locally both exports held exactly that many and measured
@@ -454,7 +458,7 @@ one constant, which would give two different calls one journal digest, so a tier
 journal projection does not settle is refused before its prepare, its argument names masked. The
 family also could not export its evidence: one export of its 110 controls measured about 77 MiB
 against the unchanged 64-MiB bound, and no author gate exercised the export, because only the
-dedicated job sets `RELAVIUM_ACCEPTANCE_EVIDENCE`. It now runs as two shards
+dedicated job sets `RELAVIUM_ACCEPTANCE_EVIDENCE`. At that point it ran as two shards
 ([causal-controls](../causal-controls/README.md)), and both ran locally with the export enabled.
 Ten controls were added: `core-userinfo-username-zone`, `core-split-zone-cap`,
 `core-quoted-value-scan`, `core-standalone-chain`, `core-glued-span-boundary`,

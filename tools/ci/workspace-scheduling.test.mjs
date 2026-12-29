@@ -20,6 +20,8 @@ const root = new URL('../../', import.meta.url);
 const packageJson = JSON.parse(readFileSync(new URL('package.json', root), 'utf8'));
 const command = packageJson.scripts['ci:workspaces'];
 const workspaceTimeoutMinutes = 75;
+const hostedPackages =
+  "pnpm turbo run lint && pnpm turbo run typecheck && pnpm turbo run test --concurrency=1 --filter='!relavium'";
 
 test('only CLI static checks receive the larger heap, including on the Node floor', () => {
   const { scripts } = JSON.parse(readFileSync(new URL('apps/cli/package.json', root), 'utf8'));
@@ -157,7 +159,7 @@ test('required and local CI share all workspace tasks and uncached per-invocatio
   // The workspace job: the required `ci` context only aggregates it (pinned below with the guards).
   const ci = workflow.jobs['ci-work'];
   const workspace = ci.steps.find((step) => step.name === 'Lint, typecheck, test');
-  assert.equal(workspace.run, 'pnpm ci:workspaces');
+  assert.equal(workspace.run, hostedPackages);
   assert.equal(workspace.if, undefined);
   assert.equal(workspace['continue-on-error'], undefined);
   assert.equal(ci['timeout-minutes'], workspaceTimeoutMinutes);
@@ -655,7 +657,10 @@ function checkWorkspaceJoin(workflow) {
   );
   assert.ok(
     !ci.steps.some(
-      (step) => step.run === 'pnpm ci:workspaces' || step.run?.startsWith('pnpm install'),
+      (step) =>
+        step.run === 'pnpm ci:workspaces' ||
+        step.run === hostedPackages ||
+        step.run?.startsWith('pnpm install'),
     ),
     'the aggregate does no work of its own',
   );
@@ -663,7 +668,7 @@ function checkWorkspaceJoin(workflow) {
   assert.equal(work.needs, 'native-fs-assets');
   assert.equal(work.if, undefined);
   assert.equal(work['continue-on-error'], undefined);
-  assert.ok(work.steps.some((step) => step.run === 'pnpm ci:workspaces'));
+  assert.ok(work.steps.some((step) => step.run === hostedPackages));
 }
 
 const readCiWorkflow = () => {
@@ -671,6 +676,101 @@ const readCiWorkflow = () => {
   const { parse } = require('yaml');
   return parse(readFileSync(new URL('.github/workflows/ci.yml', root), 'utf8'));
 };
+
+function checkCliShards({ jobs }) {
+  const suite = jobs['cli-tests'];
+  assert.equal(suite.needs, 'native-fs-assets');
+  assert.equal(suite['runs-on'], 'ubuntu-latest');
+  assert.equal(suite.if, undefined);
+  assert.equal(suite['continue-on-error'], undefined);
+  assert.equal(suite.defaults, undefined);
+  assert.deepEqual(suite.strategy, { 'fail-fast': false, matrix: { shard: [1, 2, 3] } });
+  for (const step of suite.steps) {
+    for (const key of ['if', 'continue-on-error', 'shell', 'working-directory']) {
+      assert.equal(step[key], undefined, key);
+    }
+  }
+  assert.ok(suite.steps.some((step) => step.with?.['node-version-file'] === '.nvmrc'));
+  assert.deepEqual(packageJson.pnpm.onlyBuiltDependencies, ['better-sqlite3', 'esbuild']);
+  assert.deepEqual(suite.steps.slice(-3), [
+    { name: 'Install (frozen lockfile)', run: 'pnpm install --frozen-lockfile --ignore-scripts' },
+    {
+      name: 'Build the two approved native dependencies',
+      run: 'pnpm -r rebuild better-sqlite3 esbuild',
+    },
+    {
+      name: 'Run CLI tests',
+      run: 'pnpm turbo run test --concurrency=1 --filter=relavium -- --shard=${{ matrix.shard }}/3',
+    },
+  ]);
+  assert.ok(jobs.ci.needs.includes('cli-tests'));
+  assert.deepEqual(
+    jobs.ci.steps.find((step) => step.name === 'Require every CLI test shard'),
+    {
+      name: 'Require every CLI test shard',
+      env: { CLI_TESTS_RESULT: '${{ needs.cli-tests.result }}' },
+      run: "node -e \"require('node:assert/strict').equal(process.env.CLI_TESTS_RESULT, 'success')\"",
+    },
+  );
+}
+
+test('the CLI matrix runs the entire uncached test task beside the other packages', () => {
+  const workflow = readCiWorkflow();
+  checkCliShards(workflow);
+  const cli = JSON.parse(readFileSync(new URL('apps/cli/package.json', root), 'utf8'));
+  assert.equal(cli.name, 'relavium');
+  assert.equal(cli.scripts.test, 'vitest run');
+  const config = JSON.parse(readFileSync(new URL('apps/cli/turbo.json', root), 'utf8'));
+  assert.equal(config.tasks.test.cache, false);
+  assert.deepEqual(config.tasks.test.dependsOn, ['^build', 'build']);
+  for (const weaken of [
+    (job) => job.strategy.matrix.shard.pop(),
+    (job) => (job.steps.at(-1).if = 'false'),
+    (job) => (job.steps.at(-1).run += ' --passWithNoTests'),
+    (job) => (job['continue-on-error'] = true),
+  ]) {
+    const changed = readCiWorkflow();
+    weaken(changed.jobs['cli-tests']);
+    assert.throws(() => checkCliShards(changed), assert.AssertionError);
+  }
+});
+
+test('the required join can run its W8 guard from the three checked-out files alone', (t) => {
+  const [checkout, setup] = readCiWorkflow().jobs.ci.steps;
+  assert.ok(checkout.uses.startsWith('actions/checkout@'));
+  assert.equal(checkout.with['persist-credentials'], false);
+  assert.equal(checkout.with['sparse-checkout-cone-mode'], false);
+  assert.deepEqual(checkout.env, { GIT_HTTP_LOW_SPEED_LIMIT: '1', GIT_HTTP_LOW_SPEED_TIME: '45' });
+  const paths = checkout.with['sparse-checkout'].trimEnd().split('\n');
+  assert.deepEqual(paths, [
+    '/.nvmrc',
+    '/tools/ci/require-w8-acceptance.mjs',
+    '/tools/ci/tool-entry.mjs',
+  ]);
+  assert.equal(setup.with['node-version-file'], '.nvmrc');
+  const dir = mkdtempSync(join(tmpdir(), 'relavium-join-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'tools/ci'), { recursive: true });
+  for (const path of paths) {
+    writeFileSync(join(dir, path), readFileSync(new URL(path.slice(1), root)));
+  }
+  const run = (result) =>
+    spawnSync(process.execPath, ['tools/ci/require-w8-acceptance.mjs'], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        RELAVIUM_W8_JOB_RESULTS: JSON.stringify({
+          'wire-mutations': { result: 'success' },
+          'usage-mutations': { result },
+        }),
+      },
+    });
+  assert.equal(run('success').status, 0);
+  const failure = run('skipped');
+  assert.equal(failure.status, 1);
+  assert.match(failure.stderr, /W8_ACCEPTANCE_JOB_NOT_SUCCESSFUL: usage-mutations/u);
+});
 
 test('the required ci context joins the workspace job and refuses every result but success', () => {
   checkWorkspaceJoin(readCiWorkflow());
@@ -728,9 +828,7 @@ for (const [name, mutate] of [
   [
     'the workspace job doing no checks',
     (w) =>
-      (w.jobs['ci-work'].steps = w.jobs['ci-work'].steps.filter(
-        (s) => s.run !== 'pnpm ci:workspaces',
-      )),
+      (w.jobs['ci-work'].steps = w.jobs['ci-work'].steps.filter((s) => s.run !== hostedPackages)),
   ],
   [
     'the aggregate doing the work again',
@@ -747,7 +845,7 @@ for (const [name, mutate] of [
 /** The commands the workspace job must run, each exactly once: the checks the required context stands for. */
 const WORKSPACE_COMMANDS = [
   'pnpm install --frozen-lockfile',
-  'pnpm ci:workspaces',
+  hostedPackages,
   'pnpm typecheck:tools',
   'pnpm turbo run build',
   'pnpm check:catalog-contract',
@@ -788,7 +886,7 @@ function checkWorkspaceSteps(workflow) {
     if (step === 'turbo run build format:check') continue;
     if (owned.has(script) || /^check:.*-mutations$/u.test(script)) continue;
     assert.ok(
-      WORKSPACE_COMMANDS.includes(step),
+      WORKSPACE_COMMANDS.includes(step === 'pnpm ci:workspaces' ? hostedPackages : step),
       `the ci script's ${step} must run in the workspace job`,
     );
   }
@@ -895,11 +993,7 @@ test('only Linux workspace Turbo steps receive remote cache credentials', () => 
       .filter((step) => step.env?.[key]?.includes(secret))
       .map((step) => step.run);
     assert.equal(source.split(secret).length - 1, runs.length);
-    assert.deepEqual(runs, [
-      'pnpm ci:workspaces',
-      'pnpm turbo run build',
-      'pnpm turbo run format:check',
-    ]);
+    assert.deepEqual(runs, [hostedPackages, 'pnpm turbo run build', 'pnpm turbo run format:check']);
     assert.equal(jobs['ci-work']['runs-on'], 'ubuntu-latest');
   }
 });
