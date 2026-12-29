@@ -122,21 +122,16 @@ class DeveloperID:
 
 
 def _has_runtime_flag(report):
-    # Walk each flags field once, even if the report contains repeated or
-    # unterminated fields. Only CodeDirectory entries can open a field.
-    line_start = 0
-    in_flags = False
-    for match in re.finditer(rb" flags=0x[0-9a-f]+\(|[\n)]|\bruntime\b", report):
-        token = match[0]
-        if token == b"\n":
-            line_start = match.end()
-        elif token == b")":
-            in_flags = False
-        elif token == b"runtime":
-            if in_flags:
+    # Require a complete field on one CodeDirectory line. Excluding both
+    # parentheses keeps repeated or unterminated field scans linear.
+    header = b"CodeDirectory "
+    for line in report.split(b"\n"):
+        if not line.startswith(header):
+            continue
+        fields = re.finditer(rb" flags=0x[0-9a-f]+\(([^()\r]*)\)", line[len(header):])
+        for field in fields:
+            if b"runtime" in map(bytes.strip, field[1].split(b",")):
                 return True
-        elif report.startswith(b"CodeDirectory ", line_start, match.start()):
-            in_flags = True
     return False
 
 

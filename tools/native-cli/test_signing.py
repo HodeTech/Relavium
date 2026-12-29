@@ -12,8 +12,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from build import KEYRING, PINS, SQLITE, keyring_name
 from bundle import encode, seal, sha
-from signing import (Authenticode, DeveloperID, _probe, request, required_checks, seal_signed,
-                     verify_linux)
+from signing import (Authenticode, DeveloperID, _has_runtime_flag, _probe, request, required_checks,
+                     seal_signed, verify_linux)
 
 MAC = "aarch64-apple-darwin"
 WIN = "x86_64-pc-windows-msvc"
@@ -167,6 +167,25 @@ class PublisherChecks(unittest.TestCase):
         self.assertEqual(set(checks), required_checks(MAC) | {"archive", "helper"})
         self.assertEqual(checks["archive"], sha((self.out / receipt["archive"]).read_bytes()))
         self.assertEqual(checks["helper"], sha(b"externally signed"))
+
+    def test_runtime_flag_requires_a_complete_code_directory_field(self):
+        header = b"CodeDirectory v=20500 size=341 flags=0x10000("
+        for report in [
+            header + b"runtime",
+            header + b"none\nIdentifier=runtime)",
+            header + b"none) runtime",
+            header + b"no_runtime)",
+            header + b"no-runtime)",
+            header + b"runtime-disabled)",
+            b"Info " + header + b"runtime)",
+            b"Identifier=example flags=0x10000(runtime)",
+        ]:
+            with self.subTest(report=report):
+                self.assertFalse(_has_runtime_flag(report))
+        valid = header + b"adhoc,runtime,linker-signed) hashes=3+2"
+        self.assertTrue(_has_runtime_flag(b"Executable=example\n" + valid))
+        self.assertTrue(_has_runtime_flag(header + b"adhoc, runtime)"))
+        self.assertTrue(_has_runtime_flag(header + b"none)\n" + valid))
 
     def test_missing_authority_jit_or_hardened_runtime_refuses(self):
         original = self.payload(MAC)
