@@ -35,7 +35,8 @@ build/deployment profile, not evidence that the whole CLI's SQLite/keyring closu
 architecture, minimum OS, filesystem or libc. The existing four installed consumers remain required.
 Native CI uploads immutable `native-fs-<run>-<producer-attempt>-<target>` artifacts, each containing
 `delivery.json` and a nested exact `assets/` inventory. The envelope locates a producer; it grants no
-native admission. Consumers download only their own run into separate directories, then
+native admission. CI host jobs download every attempt for their target. Assembly downloads
+every target. Both download only their own run into separate directories, then
 `artifact.mjs select <directory> <target>` or complete assembly validates every candidate's locator,
 exact source commit, native source/recipe/lock/notices binding, binary identity and profile evidence
 before choosing the latest successful producer attempt per target. A failed consumer can reuse an

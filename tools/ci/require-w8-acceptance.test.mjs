@@ -38,6 +38,7 @@ test('the actual required workflow joins both full offline controls and checks t
   const ci = workflow.jobs.ci;
   assert.deepEqual(ci.needs, [
     'scope',
+    'native-fs-hosts',
     'native-fs-assets',
     'ci-work',
     'cli-tests',
@@ -49,11 +50,19 @@ test('the actual required workflow joins both full offline controls and checks t
     'native-cli',
     'map-controls',
   ]);
+  assert.deepEqual(
+    ci.steps.find((step) => step.name === 'Require both native test hosts'),
+    {
+      name: 'Require both native test hosts',
+      env: { NATIVE_HOSTS_RESULT: '${{ needs.native-fs-hosts.result }}' },
+      run: "node -e \"require('node:assert/strict').equal(process.env.NATIVE_HOSTS_RESULT, 'success')\"",
+    },
+  );
   const nativeGuard = ci.steps.find(
-    (step) => step.name === 'Require all native component execution legs',
+    (step) => step.name === 'Require the remaining native profiles',
   );
   assert.deepEqual(nativeGuard, {
-    name: 'Require all native component execution legs',
+    name: 'Require the remaining native profiles',
     env: { NATIVE_FS_RESULT: '${{ needs.native-fs-assets.result }}' },
     run: "node -e \"require('node:assert/strict').equal(process.env.NATIVE_FS_RESULT, 'success')\"",
   });

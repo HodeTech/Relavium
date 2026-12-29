@@ -165,7 +165,7 @@ test('required and local CI share all workspace tasks and uncached per-invocatio
   assert.equal(ci['timeout-minutes'], workspaceTimeoutMinutes);
   // It starts with the control jobs, after the native component only; a skipped or failed native build skips it, and the
   // aggregate refuses the skip.
-  assert.equal(ci.needs, 'native-fs-assets');
+  assert.equal(ci.needs, 'native-fs-hosts');
   assert.equal(ci.if, undefined);
   assert.equal(ci['continue-on-error'], undefined);
   assert.equal(ci.defaults, undefined);
@@ -338,13 +338,13 @@ test('the per-commit Node 22 slice keeps the runtime-sensitive areas', () => {
 });
 
 const nativeGuard = {
-  name: 'Require all native component execution legs',
-  env: { NATIVE_FS_RESULT: '${{ needs.native-fs-assets.result }}' },
+  name: 'Require both native test hosts',
+  env: { NATIVE_FS_RESULT: '${{ needs.native-fs-hosts.result }}' },
   run: "node -e \"require('node:assert/strict').equal(process.env.NATIVE_FS_RESULT, 'success')\"",
 };
 function assertNativePrerequisite(job) {
   assert.equal(job.if, "${{ always() && needs.scope.outputs.mode != 'content' }}");
-  assert.deepEqual(job.needs, ['scope', 'native-fs-assets']);
+  assert.deepEqual(job.needs, ['scope', 'native-fs-hosts']);
   assert.equal(job.defaults, undefined);
   assert.equal(job['continue-on-error'], undefined);
   const guards = job.steps.filter((step) => step.name === nativeGuard.name);
@@ -370,7 +370,7 @@ test('required native admission refuses failed, missing and skipped dependency r
         delete job.if;
       },
       (job) => {
-        job.if = "${{ needs.native-fs-assets.result == 'success' }}";
+        job.if = "${{ needs.native-fs-hosts.result == 'success' }}";
       },
       (job) => {
         delete job.needs;
@@ -405,7 +405,16 @@ test('required native admission refuses failed, missing and skipped dependency r
     const guard = workflow.jobs[id].steps.find((step) => step.name === nativeGuard.name);
     const program = /^node -e "(.+)"$/u.exec(guard.run)?.[1];
     assert.equal(typeof program, 'string');
-    for (const result of ['success', 'failure', 'cancelled', 'skipped', 'pending', '', undefined]) {
+    for (const result of [
+      'success',
+      'failure',
+      'cancelled',
+      'abandoned',
+      'skipped',
+      'pending',
+      '',
+      undefined,
+    ]) {
       const resultEnv = { ...process.env };
       delete resultEnv.NATIVE_FS_RESULT;
       if (result !== undefined) resultEnv.NATIVE_FS_RESULT = result;
@@ -438,7 +447,7 @@ test('required checks keep their branch-protection names and cannot be skipped',
     assert.equal(job.name, name, id);
     assertNativePrerequisite(job);
     assert.equal(job['continue-on-error'], undefined, id);
-    assert.deepEqual(job.needs, ['scope', 'native-fs-assets'], id);
+    assert.deepEqual(job.needs, ['scope', 'native-fs-hosts'], id);
     assert.equal(job.defaults, undefined, id);
   }
   // The aggregate keeps its required context name (its `if: always()` is pinned with its needs).
@@ -665,7 +674,7 @@ function checkWorkspaceJoin(workflow) {
     'the aggregate does no work of its own',
   );
   const work = workflow.jobs['ci-work'];
-  assert.equal(work.needs, 'native-fs-assets');
+  assert.equal(work.needs, 'native-fs-hosts');
   assert.equal(work.if, undefined);
   assert.equal(work['continue-on-error'], undefined);
   assert.ok(work.steps.some((step) => step.run === hostedPackages));
@@ -679,7 +688,7 @@ const readCiWorkflow = () => {
 
 function checkCliShards({ jobs }) {
   const suite = jobs['cli-tests'];
-  assert.equal(suite.needs, 'native-fs-assets');
+  assert.equal(suite.needs, 'native-fs-hosts');
   assert.equal(suite['runs-on'], 'ubuntu-latest');
   assert.equal(suite.if, undefined);
   assert.equal(suite['continue-on-error'], undefined);
@@ -1278,14 +1287,16 @@ test('the lightweight path requires a checked push and preserves release and cod
     'test-native-preview.py',
   ])
     assert.ok(validate.run.includes(check), check);
-  for (const id of ['native-fs-assets', 'peer-dep-gate']) {
+  for (const id of ['native-fs-hosts', 'native-fs-assets', 'peer-dep-gate']) {
     assert.equal(jobs[id].needs, 'scope');
     assert.equal(jobs[id].if, "needs.scope.outputs.mode == 'full'");
   }
   for (const id of ['coverage', 'windows-concurrency', 'macos-native-metadata']) {
-    assert.deepEqual(jobs[id].needs, ['scope', 'native-fs-assets']);
+    const producer = id === 'macos-native-metadata' ? 'native-fs-assets' : 'native-fs-hosts';
+    assert.deepEqual(jobs[id].needs, ['scope', producer]);
     assert.equal(jobs[id].if, "${{ always() && needs.scope.outputs.mode != 'content' }}");
   }
+  assert.equal(jobs['macos-native-metadata']['runs-on'], 'macos-26');
   assert.ok(jobs.ci.needs.includes('scope'));
   assert.equal(
     jobs.ci.if,

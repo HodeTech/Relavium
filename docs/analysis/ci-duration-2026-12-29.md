@@ -63,6 +63,52 @@ include the shard, run and attempt. The join requires every matrix to pass.
 The local gate queues these same controls behind eight workers so extra
 hosted capacity does not increase local process pressure.
 
+## Local verification
+
+A fresh macOS ARM64 installation on Node 24.24.0 built all seven workspaces
+and passed all 1,316 tooling tests. The Node 22.23.1 checkout passed the same
+suite. Each installation used the SQLite binding for its own Node ABI.
+
+Running the seven secrets groups together on one 18-core machine took
+11 min 37 s, including evidence export. The first group had 21 controls
+and each other group had 20. The exported inventories matched all 141
+declarations exactly once. Each phase ran 23,840 cases. Fixed and restored
+runs passed. Removing the controls produced the expected failures, and all
+restored source hashes matched the originals. These local timings describe
+one machine. Hosted queue time, runner speed and total CI duration still
+need a complete run.
+
+## Waiting for a hosted runner
+
+In [run 52520302791](https://github.com/HodeTech/Relavium/actions/runs/52520302791)
+the two x64 test hosts finished in 2 min 2 s from matrix creation. The
+[Apple Silicon job](https://github.com/HodeTech/Relavium/actions/runs/52520302791/job/162488700105)
+never received a runner. GitHub reported a capacity constraint and abandoned
+the job after 15 minutes with zero steps. Seven profiles passed. Coverage,
+Windows and the Mac advisory rejected the abandoned dependency. The join
+rejected the skipped installation rehearsal. That run provides no elapsed
+time for the new CLI or control shards.
+
+The [native workflow](../../.github/workflows/native-fs.yml) now schedules
+two disjoint groups in CI. The Linux GNU and Windows x64 profiles unblock
+20 host jobs while the other six profiles run. Both groups use the same
+build, profile checks and immutable upload steps. The Mac advisory waits for
+its own group. Assembly, product map controls and the required join demand
+both groups. The release and full Node 22 workflows still request all eight.
+
+On a first attempt with eight artifacts, filtering by target changes the
+21 single-target jobs from 168 potential artifact downloads to 21. The two
+assembly jobs still download every target. Every consumer checks all
+attempts for each target it uses. Download counts measure transfer work,
+not elapsed time.
+
+CI pins the Apple Silicon component, metadata check and installation
+rehearsal to [macOS 26 ARM64](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+The [installed consumer](https://github.com/HodeTech/Relavium/actions/runs/52464471147/job/162303456710)
+already ran on this image. This changes which image CI requests without
+guaranteeing capacity. The release and full Node 22 profiles retain macOS 15.
+Intel, the deployment target and the separate confinement evidence are unchanged.
+
 ## Boundaries and follow-up measurement
 
 The new schedule aims to put the longest work after native asset preparation

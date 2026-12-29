@@ -277,7 +277,7 @@ function checkMapControls(workflow) {
   assert.equal(job.defaults, undefined);
   assert.equal(workflow.jobs.ci.defaults, undefined);
   assert.deepEqual(job.env, { TURBO_TOKEN: '', TURBO_TEAM: '' });
-  assert.equal(job.needs, 'native-fs-assets');
+  assert.deepEqual(job.needs, ['native-fs-hosts', 'native-fs-assets']);
   assert.equal(job.strategy, undefined);
   assert.equal(job['runs-on'], 'ubuntu-latest');
   // The sole download is the source-bound native input; maps, caches and uploads remain absent.
@@ -1154,7 +1154,12 @@ test('native rehearsals consume the same candidate without signing or publishing
   const rehearsal = readWorkflow('native-cli');
   assert.deepEqual(rehearsal.permissions, { contents: 'read' });
   assert.deepEqual(rehearsal.on, {
-    workflow_call: { inputs: { artifact: { required: true, type: 'string' } } },
+    workflow_call: {
+      inputs: {
+        artifact: { required: true, type: 'string' },
+        'ci-macos-26': { type: 'boolean', default: false },
+      },
+    },
   });
   assert.deepEqual(Object.keys(rehearsal.jobs), ['rehearse']);
   const job = rehearsal.jobs.rehearse;
@@ -1168,7 +1173,7 @@ test('native rehearsals consume the same candidate without signing or publishing
   assert.equal(job.environment, undefined);
   assert.equal(job['runs-on'], '${{ matrix.os }}');
   const targets = {
-    'aarch64-apple-darwin': 'macos-15',
+    'aarch64-apple-darwin': "${{ inputs.ci-macos-26 && 'macos-26' || 'macos-15' }}",
     'aarch64-pc-windows-msvc': 'windows-11-arm',
     'aarch64-unknown-linux-gnu': 'ubuntu-24.04-arm',
     'x86_64-apple-darwin': 'macos-15-intel',
@@ -1217,7 +1222,10 @@ test('native rehearsals consume the same candidate without signing or publishing
       needs: pack,
       permissions: { contents: 'read' },
       uses: './.github/workflows/native-cli.yml',
-      with: { artifact: '${{ needs.' + pack + '.outputs.artifact-name }}' },
+      with: {
+        artifact: '${{ needs.' + pack + '.outputs.artifact-name }}',
+        ...(workflow === 'ci' ? { 'ci-macos-26': true } : {}),
+      },
     });
     if (workflow === 'ci') {
       assert.deepEqual(

@@ -3,6 +3,9 @@ name: Native CLI rehearsal
 on:
   workflow_call:
     inputs:
+      ci-macos-26:
+        type: boolean
+        default: false
       artifact:
         required: true
         type: string
@@ -23,7 +26,7 @@ jobs:
             target: aarch64-unknown-linux-gnu
             arch: arm64
             scope: install and update
-          - os: macos-15
+          - os: ${{ inputs.ci-macos-26 && 'macos-26' || 'macos-15' }}
             target: aarch64-apple-darwin
             arch: arm64
             scope: install and update

@@ -200,6 +200,14 @@ diagnostics stay with the shared packages and retain the per-attempt path
 that forces fresh execution. The required join checks both jobs for success.
 All test and child-process deadlines still apply.
 
+The Linux GNU and Windows x64 profiles unblock the corresponding host tests
+as a group. The other six profiles run independently. The Mac advisory uses
+the second group. A single-host job downloads all attempts for its own
+target in the current run. Package and map assembly require both groups
+and check the complete inventory. The required join also checks each group
+explicitly. CI uses macOS 26 for Apple Silicon native checks. The release
+and full Node 22 workflows keep macOS 15 and request all eight profiles.
+
 The required wire job owns one `pnpm test:acceptance-tools` invocation.
 The [filesystem and secrets controls](../../tools/causal-controls/README.md)
 use three and seven shards respectively. The [usage controls](../../tools/usage-coverage-controls/README.md)

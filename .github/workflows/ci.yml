@@ -97,17 +97,30 @@ jobs:
           node tools/website/smoke.mjs
           python3 -B tools/website/test-native-preview.py
 
+  # Start host tests once the Linux and Windows x64 components are ready.
+  # Assembly and the gate still require every producer in both groups.
+  native-fs-hosts:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
+    uses: ./.github/workflows/native-fs.yml
+    permissions:
+      contents: read
+    with:
+      ci-group: hosts
+
   native-fs-assets:
     needs: scope
     if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/native-fs.yml
     permissions:
       contents: read
+    with:
+      ci-group: platforms
 
   # The workspace checks (lint, typecheck, test, build, smokes). They need only the native component, so they start with
   # the long control jobs and run beside them; the required `ci` context below joins this job like the others.
   ci-work:
-    needs: native-fs-assets
+    needs: native-fs-hosts
     name: workspace checks (lint · typecheck · test · build · smokes)
     runs-on: ubuntu-latest
     # CLI tests have their own runners. Keep static checks, package tests, the DB
@@ -145,7 +158,7 @@ jobs:
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -297,7 +310,7 @@ jobs:
   # Each shard builds the CLI against the verified component for this run.
   # Vitest partitions the full suite by file. No test filters or shared test cache.
   cli-tests:
-    needs: native-fs-assets
+    needs: native-fs-hosts
     name: CLI tests (shard ${{ matrix.shard }} of 3)
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -317,7 +330,7 @@ jobs:
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -337,6 +350,7 @@ jobs:
     needs:
       [
         scope,
+        native-fs-hosts,
         native-fs-assets,
         ci-work,
         cli-tests,
@@ -402,7 +416,12 @@ jobs:
           PACKED_CLI_RESULT: ${{ needs.packed-cli.result }}
         run: node -e "require('node:assert/strict').equal(process.env.PACKED_CLI_RESULT, 'success')"
 
-      - name: Require all native component execution legs
+      - name: Require both native test hosts
+        env:
+          NATIVE_HOSTS_RESULT: ${{ needs.native-fs-hosts.result }}
+        run: node -e "require('node:assert/strict').equal(process.env.NATIVE_HOSTS_RESULT, 'success')"
+
+      - name: Require the remaining native profiles
         env:
           NATIVE_FS_RESULT: ${{ needs.native-fs-assets.result }}
         run: node -e "require('node:assert/strict').equal(process.env.NATIVE_FS_RESULT, 'success')"
@@ -425,7 +444,7 @@ jobs:
   # Offline, uncached semantic removal/restoration evidence. Required indirectly through ci.needs.
   # ADR-0105 isolated, current-source removal/restoration evidence, required through ci.needs.
   fs-mutations:
-    needs: native-fs-assets
+    needs: native-fs-hosts
     name: Wave 2 filesystem causal controls (shard ${{ matrix.shard }} of 3)
     # ADR-0106/0109 extend the original 26 controls with complete media/lifetime workloads.
     # The 20-minute job historically reached only 46 of 93 controls; the later budget covered 99.
@@ -453,7 +472,7 @@ jobs:
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -474,7 +493,7 @@ jobs:
           retention-days: 7
 
   secrets-mutations:
-    needs: native-fs-assets
+    needs: native-fs-hosts
     name: Wave 2 secrets causal controls (shard ${{ matrix.shard }} of 7)
     # Keep all three phases of each control together. Every leg retains
     # its own bounded evidence, and the join requires every leg.
@@ -496,7 +515,7 @@ jobs:
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -517,7 +536,7 @@ jobs:
           retention-days: 7
 
   wire-mutations:
-    needs: native-fs-assets
+    needs: native-fs-hosts
     name: W8 wire causal acceptance
     timeout-minutes: 10
     runs-on: ubuntu-latest
@@ -534,7 +553,7 @@ jobs:
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -562,7 +581,7 @@ jobs:
 
   # Offline, uncached semantic removal/restoration evidence. Required indirectly through ci.needs.
   usage-mutations:
-    needs: native-fs-assets
+    needs: native-fs-hosts
     name: W8 usage causal acceptance (shard ${{ matrix.shard }} of 2)
     # All mutation phases stay on leg 1. The full native and scale
     # cohort runs on leg 2. Both must succeed.
@@ -597,7 +616,7 @@ jobs:
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -633,7 +652,7 @@ jobs:
   # A SEPARATE, advisory job (the required checks are `ci`, `coverage` and `windows-concurrency`; see the header);
   # promote once confirmed stable.
   floor-check:
-    needs: native-fs-assets
+    needs: native-fs-hosts
     name: node 22 compatibility (22.13.0) · typecheck · targeted tests · build (advisory)
     runs-on: ubuntu-latest
     # The complete Node 22 suite is 32k+ tests and no longer fits a per-commit job. This leg keeps the
@@ -661,7 +680,7 @@ jobs:
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -710,7 +729,7 @@ jobs:
   # nothing to an enforced figure and were about three quarters of a run that took 29 to 45+ minutes on
   # identical code; they still run in `ci-work`.
   coverage:
-    needs: [scope, native-fs-assets]
+    needs: [scope, native-fs-hosts]
     if: ${{ always() && needs.scope.outputs.mode != 'content' }}
     name: engine coverage floor (llm, mcp)
     runs-on: ubuntu-latest
@@ -731,14 +750,14 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       # This required context must fail, rather than skip successfully, if native production fails.
-      - name: Require all native component execution legs
+      - name: Require both native test hosts
         env:
-          NATIVE_FS_RESULT: ${{ needs.native-fs-assets.result }}
+          NATIVE_FS_RESULT: ${{ needs.native-fs-hosts.result }}
         run: node -e "require('node:assert/strict').equal(process.env.NATIVE_FS_RESULT, 'success')"
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -782,7 +801,7 @@ jobs:
   # perm assertions are NOT exercised here (a documented Windows no-op — ADR-0050); nor is ink's raw-mode code,
   # which is TTY-gated (the driver-selection gate picks the plain driver without a TTY — see the smoke below).
   windows-concurrency:
-    needs: [scope, native-fs-assets]
+    needs: [scope, native-fs-hosts]
     if: ${{ always() && needs.scope.outputs.mode != 'content' }}
     name: windows · db concurrency + filesystem + headless smoke
     runs-on: windows-latest
@@ -801,14 +820,14 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       # This required context must fail, rather than skip successfully, if native production fails.
-      - name: Require all native component execution legs
+      - name: Require both native test hosts
         env:
-          NATIVE_FS_RESULT: ${{ needs.native-fs-assets.result }}
+          NATIVE_FS_RESULT: ${{ needs.native-fs-hosts.result }}
         run: node -e "require('node:assert/strict').equal(process.env.NATIVE_FS_RESULT, 'success')"
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-x86_64-pc-windows-msvc
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -915,7 +934,7 @@ jobs:
     needs: [scope, native-fs-assets]
     if: ${{ always() && needs.scope.outputs.mode != 'content' }}
     name: macos · native write metadata host mapping (advisory)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     permissions:
       contents: read
@@ -929,14 +948,14 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       # This context must fail, rather than skip successfully, if native production fails.
-      - name: Require all native component execution legs
+      - name: Require the remaining native profiles
         env:
           NATIVE_FS_RESULT: ${{ needs.native-fs-assets.result }}
         run: node -e "require('node:assert/strict').equal(process.env.NATIVE_FS_RESULT, 'success')"
       - name: Download the verified current-host native component for source tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: native-fs-${{ github.run_id }}-*
+          pattern: native-fs-${{ github.run_id }}-*-aarch64-apple-darwin
           path: ${{ runner.temp }}/native-fs-assets
           merge-multiple: false
       - name: Select the newest verified own-run native component
@@ -963,7 +982,7 @@ jobs:
 
   # Required exact-artifact controls are independent of the cached workspace build above.
   pack-cli:
-    needs: native-fs-assets
+    needs: [native-fs-hosts, native-fs-assets]
     outputs:
       artifact-name: relavium-tarball-${{ github.run_id }}-${{ github.run_attempt }}
     name: build once and inspect the packed CLI
@@ -1017,7 +1036,7 @@ jobs:
   # every named corruption must refuse with its exact code; its private maps, manifests and copies stay in
   # the producer's owner-only root and are removed with it. Uncached, and nothing is uploaded.
   map-controls:
-    needs: native-fs-assets
+    needs: [native-fs-hosts, native-fs-assets]
     name: product map controls
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -1120,6 +1139,7 @@ jobs:
     uses: ./.github/workflows/native-cli.yml
     with:
       artifact: ${{ needs.pack-cli.outputs.artifact-name }}
+      ci-macos-26: true
 
   packed-cli:
     outputs:
