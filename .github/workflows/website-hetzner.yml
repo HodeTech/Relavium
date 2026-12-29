@@ -64,7 +64,7 @@ jobs:
   windows-installer:
     name: Windows installer and local history
     runs-on: windows-2025
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -72,6 +72,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - name: Build the checked-out CLI and locked SQLite driver
+        shell: bash
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal
+          pnpm --filter relavium... install --frozen-lockfile
+          pnpm --filter relavium... run build
       - name: Install into a disposable profile with Windows PowerShell
         shell: powershell
         run: ./tools/website/test-windows-installer.ps1

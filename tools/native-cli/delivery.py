@@ -5,10 +5,11 @@ import json
 import os
 from pathlib import Path
 import re
-import stat
 import sys
 import time
 from urllib.parse import urlencode, urlsplit
+
+from local_files import ordinary, read_file
 
 PRODUCTION = Path(__file__).resolve().parent / "host" / "production"
 CUSTODIAN = "native-release.relavium.ai"
@@ -44,28 +45,30 @@ def _decode(data):
 
 
 def _read(name):
-    path = PRODUCTION / name
-    info = path.lstat()
-    check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and 0 < info.st_size <= LIMIT)
-    data = path.read_bytes()
-    check(len(data) == info.st_size)
-    return data
+    return read_file(PRODUCTION / name, LIMIT)
 
 
-def plan():
+def plan(*, verify_root=True):
     """Absence is npm-only. A partial rollout cannot silently lose a platform."""
-    check(stat.S_ISDIR(PRODUCTION.parent.lstat().st_mode))
+    ordinary(PRODUCTION.parent, directory=True)
     try:
-        info = PRODUCTION.lstat()
+        ordinary(PRODUCTION, directory=True)
     except FileNotFoundError:
         return None
-    check(stat.S_ISDIR(info.st_mode))
     root = _read("1.root.json")
     publishers = _read("publishers.json")
     release = _read("delivery.json")
     check(_decode(release) == {"service": "https://" + CUSTODIAN, "root": sha(root),
                                "publishers": sha(publishers)})
     check(_decode(root).get("signed", {}).get("_type") == "root" and _decode(publishers))
+    if verify_root:
+        # The unprivileged planning job and independent operator verify the
+        # bootstrap quorum. Protected OIDC jobs use only the standard library.
+        from trust_status import _bootstrap
+        try:
+            _bootstrap(root)
+        except Exception:
+            raise ValueError("invalid production trust root") from None
     return sha(release)
 
 
@@ -74,7 +77,7 @@ def job_name(phase):
 
 
 def identity(phase, env, *, preview=False):
-    config = plan()
+    config = plan(verify_root=False)
     ref = env["GITHUB_REF"]
     check(config and phase in PHASES and env["GITHUB_REPOSITORY"] == REPOSITORY
           and env["GITHUB_REPOSITORY_ID"] == "1258511665"
@@ -90,12 +93,15 @@ def identity(phase, env, *, preview=False):
                    npm_sha256=pin(env["NPM_SHA256"]))
     if phase != "sign":
         request.update(inventory=pin(env["INVENTORY_SHA256"]), approval=pin(env["APPROVAL_SHA256"]))
+    if phase == "finalize":
+        check(env.get("NATIVE_STAGE_ATTEMPT") == env["GITHUB_RUN_ATTEMPT"])
     return request
 
 
 def _https(host, path, token, body=None):
     # No ambient proxy, automatic redirects, unbounded payloads or HTTP retries.
-    check(not os.environ.get("SSLKEYLOGFILE") and not http.client.HTTPConnection.debuglevel)
+    check(not os.environ.get("SSLKEYLOGFILE") and not http.client.HTTPConnection.debuglevel
+          and not http.client.HTTPSConnection.debuglevel)
     conn = http.client.HTTPSConnection(host, timeout=30)
     conn.set_debuglevel(0)
     try:
@@ -156,13 +162,14 @@ def review_text(phase, source, tag, npm, run, attempt, refs=None):
     prefix = f"native {tag} {source} {npm} run {run} attempt {attempt}"
     if phase == "sign":
         return "Sign " + prefix
-    check(phase == "stage" and refs is not None)
-    return f"Stage {prefix} inventory {pin(refs['inventory'])} approval {pin(refs['approval'])}"
+    check(phase in {"stage", "finalize"} and refs is not None)
+    return (f"{phase.capitalize()} {prefix} inventory {pin(refs['inventory'])} "
+            f"approval {pin(refs['approval'])}")
 
 
 def _summary(phase, env, refs=None):
     # Validate before rendering any text supplied by the workflow into Markdown.
-    request = identity("sign", env, preview=phase == "sign")
+    request = identity("stage" if phase == "finalize" else "sign", env, preview=phase == "sign")
     message = review_text(phase, request["source"], request["tag"], request["npm_sha256"],
                           request["run"], request["attempt"], refs)
     with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="ascii") as out:
@@ -183,6 +190,7 @@ def main():
             outputs = deliver(phase, os.environ)
             if phase == "stage":
                 outputs["attempt"] = os.environ["GITHUB_RUN_ATTEMPT"]
+                _summary("finalize", os.environ, outputs)
             if phase == "sign":
                 _summary("stage", os.environ, outputs)
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="ascii") as out:

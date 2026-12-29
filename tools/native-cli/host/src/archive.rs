@@ -514,6 +514,14 @@ mod tests {
     }
 
     fn pack(target: &str, items: &[(String, Vec<u8>)]) -> Vec<u8> {
+        pack_with_extensions(target, items, None)
+    }
+
+    fn pack_with_extensions(
+        target: &str,
+        items: &[(String, Vec<u8>)],
+        extensions: Option<&[(&str, &[u8])]>,
+    ) -> Vec<u8> {
         if target == WINDOWS {
             let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
             for (name, data) in items {
@@ -532,7 +540,8 @@ mod tests {
             for (name, data) in items {
                 let full = format!("relavium/{name}");
                 if full.len() > 100 {
-                    tar.append_pax_extensions([("path", full.as_bytes())])
+                    let normal = [("path", full.as_bytes())];
+                    tar.append_pax_extensions(extensions.unwrap_or(&normal).iter().copied())
                         .unwrap();
                 }
                 let mut header = tar::Header::new_ustar();
@@ -543,6 +552,39 @@ mod tests {
             }
             tar.into_inner().unwrap().finish().unwrap()
         }
+    }
+
+    #[test]
+    fn rejects_pax_overrides_and_unbounded_zip_members() -> io::Result<()> {
+        let tmp = tempdir()?;
+        let file = tmp.path().join("input");
+        let items = fixture(UNIX);
+        let hash = hex::encode(Sha256::digest(&items[0].1));
+        let long = format!("relavium/{}", "a".repeat(180));
+        for extensions in [
+            vec![("path", b"short".as_slice())],
+            vec![("path", &[b'x'; 1025])],
+            vec![("path", &[b'x'; 189])],
+            vec![("linkpath", long.as_bytes())],
+            vec![("path", long.as_bytes()), ("path", long.as_bytes())],
+        ] {
+            let dest = tempdir()?;
+            fs::write(&file, pack_with_extensions(UNIX, &items, Some(&extensions)))?;
+            assert!(extract(&file, dest.path(), UNIX, VERSION, &hash).is_err());
+        }
+        let items = fixture(WINDOWS);
+        let hash = hex::encode(Sha256::digest(&items[0].1));
+        let mut zip = pack(WINDOWS, &items);
+        // Make the local and central size agree but exceed the manifest cap.
+        let central = zip.windows(4).position(|s| s == b"PK\x01\x02").unwrap();
+        let excessive = ((MAX_MANIFEST + 1) as u32).to_le_bytes();
+        zip[22..26].copy_from_slice(&excessive);
+        zip[central + 24..central + 28].copy_from_slice(&excessive);
+        let dest = tempdir()?;
+        fs::write(&file, zip)?;
+        assert!(extract(&file, dest.path(), WINDOWS, VERSION, &hash).is_err());
+        assert!(!dest.path().join(ENTRY).exists());
+        Ok(())
     }
 
     #[test]

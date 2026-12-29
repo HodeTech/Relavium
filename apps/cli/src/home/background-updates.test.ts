@@ -72,10 +72,10 @@ it('revisits the daily reservation only while idle and removes the timer at shut
     ready();
     ready();
     await vi.advanceTimersByTimeAsync(15 * 60_000);
-    expect(runBackgroundUpdate).toHaveBeenCalledTimes(1);
+    expect(runBackgroundUpdate).not.toHaveBeenCalled();
     idle.mockReturnValue(true);
     await vi.advanceTimersByTimeAsync(15 * 60_000);
-    expect(runBackgroundUpdate).toHaveBeenCalledTimes(2);
+    expect(runBackgroundUpdate).toHaveBeenCalledTimes(1);
     controller.abort();
     expect(vi.getTimerCount()).toBe(0);
   } finally {

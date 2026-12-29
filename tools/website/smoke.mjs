@@ -358,6 +358,11 @@ function exerciseNative(
   });
   try {
     check(rows.length && target.labels.length && visible(target), 'platform choices');
+    choose(target, '');
+    check(
+      find('#native-unavailable').hidden && !download.hasAttribute('href'),
+      'unselected platform',
+    );
     for (const language of ['en', 'tr', 'de', 'fr', 'ar', 'zh']) {
       choose(find('#language'), language);
       check(!find('#install').innerText.includes('Node.js'), 'native prerequisites');
@@ -371,6 +376,14 @@ function exerciseNative(
         check(find('#native-download bdi').textContent === row.text, 'download platform');
         details.querySelector('summary').click();
         check(details.open && visible(find('#native-hash')), 'verification layout');
+        check(
+          row.text.includes(row.value.startsWith('aarch64-') ? 'arm64' : 'x64'),
+          'platform CPU',
+        );
+        check(
+          details.innerText.includes('glibc ≥ 2.34') === row.value.endsWith('-unknown-linux-gnu'),
+          'platform requirement',
+        );
         const methods = windows ? ['ps', 'cmd'] : ['bash'];
         for (const method of methods) {
           const button = find('[data-installer="' + method + '"]');
@@ -474,10 +487,22 @@ async function checkNative(page, evaluate) {
     );
     const script = site.get(windows ? '/install-v1.ps1' : '/install-v1.sh').toString();
     assert.ok(script.includes(downloads + 'targets/$hash.relavium-installer-1-$target'));
-    const pin = windows
-      ? `'${target}' { $hash = '${hash}'; $size = ${size} }`
-      : `${target}) hash=${hash}; size=${size} ;;`;
-    assert.ok(script.includes(pin), 'Download does not match the shell pin for ' + target);
+    const prefix = windows
+      ? `'${target}' { $hash = '${hash}'; $size = ${size}`
+      : `${target}) hash=${hash}; size=${size}`;
+    const pins = script
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith(prefix));
+    assert.equal(pins.length, 1, 'Download does not match the shell pin for ' + target);
+    const suffix = pins[0].slice(prefix.length);
+    if (productionPreview && windows) {
+      assert.match(suffix, /^; \$publisher = '[0-9a-f]{64}' \}$/);
+    } else if (productionPreview && target.endsWith('-apple-darwin')) {
+      assert.match(suffix, /^; team=[A-Z0-9]{10} ;;$/);
+    } else {
+      assert.equal(suffix, windows ? ' }' : ' ;;');
+    }
   }
   const press = async (key, windowsVirtualKeyCode) => {
     for (const type of ['keyDown', 'keyUp']) {

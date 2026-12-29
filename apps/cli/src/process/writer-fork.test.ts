@@ -45,6 +45,8 @@ it.each([false, true])('binds both files to one installed version (Windows %s)',
   const { folder, executable, entry } = fixture(windows);
   const check = (main: string, node: string) => location.nativePath(main, node, windows, home);
   expect(check(entry, executable)).toBe(folder);
+  const future = fixture(windows, '1.0.0');
+  expect(check(future.entry, future.executable)).toBe(future.folder);
   expect(check(entry, process.execPath)).toBeUndefined();
   expect(check(fixture(windows, '0.2.1').entry, executable)).toBeUndefined();
   expect(location.nativePath(entry, executable, windows, dirname(home))).toBeUndefined();

@@ -22,9 +22,9 @@ it('excludes overlapping claims through asynchronous work and releases on reject
       withOwnedAsyncClaim(folder, 'one.lock', async () => {
         expect(existsSync(join(folder.path, 'one.lock-journal'))).toBe(false);
         await Promise.resolve();
-        await expect(withOwnedAsyncClaim(folder, 'one.lock', read)).rejects.toThrow(
-          OwnedStateBusyError,
-        );
+        await expect(withOwnedAsyncClaim(folder, 'one.lock', read)).rejects.toMatchObject({
+          code: 'SQLITE_BUSY',
+        });
         expect(() => withOwnedStateClaim(folder, 'one.lock', read)).toThrow(OwnedStateBusyError);
         expect(read).not.toHaveBeenCalled();
         await expect(withOwnedAsyncClaim(folder, 'two.lock', read)).resolves.toBe('ok');

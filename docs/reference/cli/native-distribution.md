@@ -11,11 +11,24 @@ The [runtime inventory](../../../tools/native-cli/runtime-pins.json) maps each
 and digest. A missing archive blocks that target. Build on the native host
 against the pinned Node ABI. Verify the upstream signed checksums and signer
 before accepting a new pin. Never change the pins in response to a build failure.
+From the repository root, use the [locked environment](../../runbooks/rehearse-native-cli.md#locked-environment-and-private-paths)
+and an independently reviewed Node release keyring. Replace the two
+paths with the reviewed inputs. Compare the signer fingerprint and every
+archive digest before committing a rotation.
+
+```bash
+keyring='<absolute-path-to-reviewed-keyring.gpg>'
+manifest='<absolute-path-to-SHASUMS256.txt.asc>'
+"$py" -B tools/native-cli/verify_pins.py "$keyring" "$manifest"
+```
 
 The [builder](../../../tools/native-cli/build.py) consumes the original verified
 [package-test artifact](packaging.md) with the complete adapter inventory.
 The separate contributor path accepts only current-host assets and cannot
-supply a release. Stage a frozen production tree, rebuild only SQLite using
+supply a release. The build receipt binds the target adapter digest in
+`adapterSha256`, the pinned compiler in `rust` and platform evidence in
+`platformSdk`. The adapter in a production archive must match the signed
+bytes already packed into the original npm artifact. Stage a frozen production tree, rebuild only SQLite using
 the verified headers and check the actual modules under the private runtime.
 On Windows give the private SQLite build copy a logical source filename
 at Node registration and disable linker debug output. Check the compiled
@@ -66,6 +79,9 @@ credentials separate from the command handoff.
 
 Validate operator ownership and directory ancestry. The local adversary
 model assumes the operator controls their own home and executable files.
+Claims serialize cooperating installers. A process with the same account
+and write access to that home can change files outside this protocol.
+The takeover proof stays in the validated private state directory.
 Verify integrity on install, change and explicit verification. A normal
 start checks the selected path and file types without hashing every module.
 The private runtime lives at `versions/X.Y.Z/runtime/Relavium` with the
@@ -145,13 +161,25 @@ record `held`. Startup leaves the current version in place until an authenticate
 check confirms eligibility, the staged files and history again, or the user
 cancels the switch. A failed network check alone does not block a previously
 verified download. Checks and failed updates preserve skips for other versions. Only a matching, verified temporary transfer directory recorded
-in `transfer.json` is eligible for interrupted download cleanup.
+in `transfer.json` is eligible for interrupted download cleanup. A crash after
+that record is removed can leave an unreferenced directory. Never infer
+ownership from a directory name to clean it up.
 
 `installed/` holds version receipts and `bootstrap` holds the original
 launcher bytes independently of the active tree. `pending.json` binds
 `from`, `to` and `automatic`. Each is checked again before selection.
-The process starting a new session first tries the local pending operation,
-then acquires its shared lease. An unavailable update never blocks normal
+If recovery displaces a pending request, `recovering.json` binds the SHA-256
+of the intended selection and the exact pending record. Check freshness and
+publish the selection before retiring that request. After an interruption,
+reconcile under the writer claim. Remove the pending record only if **both**
+digests match. Preserve the request if selection did not commit or a later
+operation replaced it.
+
+At startup the launcher takes a shared session lease. If it finds pending
+activation, recovery cleanup or repair, it drops that lease before maintenance.
+It reacquires the shared lease before reading and launching the selected tree.
+Contention defers the switch. A contended repair can launch only after
+the existing launcher and selected tree verify. An unavailable update never blocks normal
 offline use. Damaged or unfamiliar files stop cleanup. A complete
 `repair-next` directory allows interrupted repair to resume. The
 `removing.json` intent allows the same confirmed removal to finish.
@@ -165,35 +193,37 @@ migration with backup and writer exclusion.
 
 ## Local checks
 
-Run the following with the [workspace toolchain](../../tech-stack.md),
-CPython 3.13 and a private empty temporary directory outside the
-checkout. The pnpm store must already have the locked dependencies. Use a
-disposable OS account for tests that access real credentials.
+Use the [workspace toolchain](../../tech-stack.md) and complete the
+[first setup block](../../runbooks/rehearse-native-cli.md#locked-environment-and-private-paths)
+to define `work` and `py`. Continue from the repository root in that shell.
+The pnpm store must already have the locked dependencies. Use a disposable
+OS account for tests that access real credentials.
 
 ```bash
-pnpm --filter relavium build
-cd tools/native-cli
-work="$(mktemp -d)"
-python3.13 -m venv "$work/tools"
-py="$work/tools/bin/python"
-"$py" -m pip install --only-binary=:all: --require-hashes -r requirements.txt
-"$py" -B -m unittest discover
-(cd host && cargo fetch --locked && cargo test --locked --all-features)
-runtime="$(python3 -B build.py --fetch-runtime "$work")"
-python3 -B build.py --runtime "$runtime" --output "$work/tree" --development
-probe="$PWD/exercise.py"
+pnpm --filter relavium... run build
+(cd tools/native-cli && "$py" -B -m unittest discover)
+(
+  cd tools/native-cli/host
+  cargo fetch --locked
+  cargo test --locked --all-features
+  PYTHON="$py" cargo test --locked --lib trust::tests::python_tuf -- --ignored
+)
+runtime="$("$py" -B tools/native-cli/build.py --fetch-runtime "$work")"
+"$py" -B tools/native-cli/build.py --runtime "$runtime" --output "$work/tree" --development
+probe="$PWD/tools/native-cli/exercise.py"
 (cd "$work" && "$py" -B "$probe" --pairs 30)
 ```
 
 The probe reads `tree/` and creates `artifacts/` inside the private working
-directory. Use a fresh payload for each rehearsal.
+directory. Use a fresh payload for each rehearsal. If publication of the
+local build stops midway, retain the incomplete output for diagnosis and
+restart the rehearsal with a new private work directory.
 
 Use the [release rehearsal](../../runbooks/rehearse-native-cli.md) for
 the signed update path and the [delivery runbook](../../runbooks/native-delivery.md)
 for production admission and recovery. The `local-fixtures` feature adds a disposable-home
 exercise command and permits an ephemeral public root at compile time.
-A normal build ignores this input and rejects delivery without a production
-root. Test endpoints and credentials cannot select a production deployment.
+A distribution build ignores this input and requires a production root at build time. Test endpoints and credentials cannot select a production deployment.
 Never sign or upload that build. Home instrumentation substitutes keychain
 access and records terminal readiness separately. No fixture counts as
 a real device, publisher, signing, rollback or accessibility result.

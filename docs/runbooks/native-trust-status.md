@@ -1,7 +1,7 @@
 # Check native CLI trust and renewal deadlines
 
 Use the [operator check](../../tools/native-cli/trust_status.py) from a
-reviewed checkout with the [pinned Python environment](rehearse-native-cli.md#build-and-qualify).
+reviewed checkout with the [pinned Python environment](rehearse-native-cli.md#locked-environment-and-private-paths).
 The two commands below run from `tools/native-cli`. Neither needs a signing
 key, storage credential or write permission.
 

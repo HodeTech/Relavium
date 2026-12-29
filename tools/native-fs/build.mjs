@@ -81,7 +81,7 @@ function contributorBuildEnvironment() {
   const buildEnvironment = { ...process.env, CARGO_INCREMENTAL: '0' };
   for (const key of Object.keys(buildEnvironment)) {
     if (
-      /^(?:RUSTC|RUSTC_BOOTSTRAP|RUSTFLAGS|RUSTDOCFLAGS|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|CARGO_(?!HOME$).*)$/u.test(
+      /^(?:CC|CXX|CFLAGS|CXXFLAGS|SDKROOT|DEVELOPER_DIR|RUSTC|RUSTC_BOOTSTRAP|RUSTFLAGS|RUSTDOCFLAGS|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|CARGO_(?!HOME$).*)$/u.test(
         key,
       )
     )
@@ -185,6 +185,7 @@ function buildCurrent() {
   const execution = executeProtocol(bytes);
   const validation = profileRequested
     ? validateNativeProfile({
+        cargo,
         repository,
         native,
         target,

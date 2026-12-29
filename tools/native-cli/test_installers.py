@@ -211,7 +211,9 @@ exit "$CODE" """)
             attempt(content=data[:-1])
             attempt(content=data.replace(b"ran", b"bad"))
 
-    @unittest.skipUnless(os.name == "nt", "Windows PowerShell and CMD")
+    @unittest.skipUnless(os.name == "nt" and all(shutil.which(name)
+                          for name in ("rustc", "pwsh", "powershell", "cmd")),
+                         "Windows with Rust, PowerShell and CMD")
     def test_windows_native_and_emulated_shells(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)

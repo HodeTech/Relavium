@@ -651,7 +651,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
       id: 'update',
       label: 'Update Relavium',
       effect: 'write',
-      description: 'Check npm and install a verified CLI release for the next launch.',
+      description: 'Check for updates and install a verified CLI release for the next launch.',
       args: [
         { name: 'check', type: 'boolean', description: 'check availability without installing' },
         { name: 'version', type: 'string', description: 'install an exact newer stable version' },

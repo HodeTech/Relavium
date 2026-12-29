@@ -4,6 +4,7 @@ import { withCommandLifetime } from '../process/command-lifetime.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import { isInteractiveTerminal } from '../process/output-mode.js';
 import { stringifyJsonLine } from '../render/sanitize.js';
+import { describeRelease } from '../updates/description.js';
 import { compareReleases, releaseVersion, UpdateError } from '../updates/release.js';
 import {
   checkForUpdate,
@@ -42,27 +43,38 @@ function resultText(status: UpdateStatus, requested: unknown) {
       ' installed. Restart when ready. Existing sessions keep their current version.'
     );
   if (status.source === 'native' && status.available) {
-    const candidate = status.stable?.version === status.available ? status.stable : status.line;
+    const latest = status.stable?.version === status.available ? status.stable : status.line;
     const patch =
       status.line?.compatibility === 'compatible' &&
       compareReleases(status.line.version, status.current) === 'patch'
-        ? status.line.version
+        ? status.line
         : undefined;
-    const note = candidate
-      ? ' (' + candidate.bytes + ' bytes, ' + candidate.compatibility + '). ' + candidate.notes
-      : '';
+    const candidate = patch ?? latest;
+    const note = candidate ? ' (' + describeRelease(candidate) + '). ' + candidate.notes : '';
     const action = patch
-      ? 'Run relavium update for ' + patch + '.'
-      : 'Review /update before changing versions.';
+      ? 'Run relavium update for ' + patch.version + '.'
+      : candidate && candidate.compatibility !== 'compatible'
+        ? updateErrorMessage(new UpdateError(candidate.compatibility))
+        : 'Back up your history before running relavium update --version ' + status.available + '.';
+    const nextLine =
+      patch && latest && compareReleases(latest.version, status.current) === 'new-line'
+        ? '\nNew release line ' +
+          latest.version +
+          ' (' +
+          describeRelease(latest) +
+          '). ' +
+          latest.notes
+        : '';
     return (
       'Native Relavium ' +
-      status.available +
+      (candidate?.version ?? status.available) +
       ' available' +
       note +
       ' Running ' +
       status.current +
       '. ' +
-      action
+      action +
+      nextLine
     );
   }
   if (!status.available) return 'Relavium ' + status.current + ' is up to date.';
@@ -86,6 +98,13 @@ export const updateCommand: CommandExecutor = (input, ctx) =>
         'invalid_invocation',
         'Use relavium update --check or relavium update --version X.Y.Z.',
       );
+    // ADR-0121 and the native host currently admit only pre-1.0 releases.
+    // Path recognition is broader so writer leases survive a future upgrade.
+    if (nativeInstallation && typeof version === 'string' && !version.startsWith('0.'))
+      throw new CliError(
+        'invalid_invocation',
+        'This native preview supports only 0.x releases. Check /update for eligible versions.',
+      );
     const interactive =
       shouldEmitCategory(global, 'decoration') &&
       isInteractiveTerminal({ ...io, json: global.json }) &&
@@ -96,7 +115,7 @@ export const updateCommand: CommandExecutor = (input, ctx) =>
           ? nativeInstallation
             ? 'Checking signed Relavium releases…\n'
             : 'Checking the npm registry…\n'
-          : 'Verifying and staging Relavium. This may take a few minutes…\n',
+          : 'Checking the current installation…\n',
       );
     let status: UpdateStatus;
     try {
@@ -117,7 +136,11 @@ export const updateCommand: CommandExecutor = (input, ctx) =>
       const invalid =
         error instanceof UpdateError &&
         ['review', 'version', 'older', 'changed'].includes(error.reason);
-      throw new CliError(invalid ? 'invalid_invocation' : 'internal', updateErrorMessage(error));
+      const message =
+        nativeInstallation && (!(error instanceof UpdateError) || error.reason === 'ownership')
+          ? 'Check relavium --version in a new terminal. Run maintain verify with an independently verified native helper before repair.'
+          : updateErrorMessage(error);
+      throw new CliError(invalid ? 'invalid_invocation' : 'internal', message, { cause: error });
     }
     await io.writeOutAcknowledged(
       (global.json ? stringifyJsonLine(status) : resultText(status, version)) + '\n',

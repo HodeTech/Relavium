@@ -3614,7 +3614,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           deps.render === undefined &&
           deps.openPermissions !== true &&
           !homeInputSealed,
-        (notice) => notifications.notify(notice, homeAnnouncements),
+        (notice) => notifications.notify(notice, homeAnnouncements, 'updates'),
         () => homeIsClearForSetup() && !hostedRuns.snapshot().active,
       );
       altScreenActive = alternateScreen; // the hatch ports read this lazily (see `terminal()` above)

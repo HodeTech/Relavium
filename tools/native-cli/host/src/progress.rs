@@ -25,10 +25,22 @@ pub fn checkpoint() -> std::io::Result<()> {
 
 static DISPLAY: AtomicBool = AtomicBool::new(false);
 
+fn platform() -> &'static str {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "macOS · Apple silicon",
+        ("macos", "x86_64") => "macOS · Intel",
+        ("windows", "aarch64") => "Windows · ARM64",
+        ("windows", "x86_64") => "Windows · x64",
+        ("linux", "aarch64") => "Linux · ARM64",
+        ("linux", "x86_64") => "Linux · x64",
+        _ => crate::TARGET,
+    }
+}
+
 pub fn start() {
     if stderr().is_terminal() {
         DISPLAY.store(true, Ordering::Relaxed);
-        eprintln!("Relavium · {} · Checking release…", crate::TARGET);
+        eprintln!("Relavium · {} · Checking release…", platform());
     }
 }
 
@@ -64,3 +76,66 @@ pub const DEST: &str = if cfg!(windows) {
 } else {
     "~/.local/bin/relavium"
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn parent_exit_and_cancellation_stop_the_transfer() {
+        if std::env::var_os("TEST_UPDATE_PARENT").is_some() {
+            checkpoint().unwrap();
+            watch_parent();
+            transferred(10, 10, 10);
+            transferred(10, 9, 10);
+            transferred(9, 0, 10);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while checkpoint().is_ok() {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(
+                crate::delivery::reason(&checkpoint().unwrap_err()),
+                "cancelled"
+            );
+            return;
+        }
+        for explicit in [true, false] {
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "progress::tests::parent_exit_and_cancellation_stop_the_transfer",
+                    "--nocapture",
+                ])
+                .env("TEST_UPDATE_PARENT", "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut input = child.stdin.take().unwrap();
+            if explicit {
+                input.write_all(b"!").unwrap();
+            } else {
+                drop(input);
+            }
+            let output = child.wait_with_output().unwrap();
+            assert!(output.status.success());
+            assert_eq!(
+                String::from_utf8(output.stderr)
+                    .unwrap()
+                    .lines()
+                    .collect::<Vec<_>>(),
+                [r#"{"progress":10}"#, r#"{"progress":100}"#]
+            );
+        }
+    }
+
+    #[test]
+    fn installer_uses_a_platform_label() {
+        assert!(!platform().contains('-'));
+    }
+}

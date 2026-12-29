@@ -41,11 +41,26 @@ function mount(size: { readonly cols: number; readonly rows: number }, inline = 
   return {
     controller,
     notifications,
+    press: (key: string) => harness.stdin.write(key),
     frame: (): string => withoutStyles(harness.lastFrame() ?? ''),
   };
 }
 
 describe('a notification raised while the terminal is below the Home’s floor is held', () => {
+  it.each([false, true])(
+    'acknowledges an idle update action on the next key (inline %s)',
+    async (inline) => {
+      const m = mount({ cols: 80, rows: 24 }, inline);
+      await settleFrames();
+      m.notifications.notify('Update on hold. Open /update to review.', undefined, 'updates');
+      await settleFrames();
+      expect(m.frame()).toContain('Open /update to review.');
+      m.press('a');
+      await settleFrames();
+      expect(m.frame()).not.toContain('Open /update to review.');
+      expect(m.controller.getSnapshot().input.text).toBe('a');
+    },
+  );
   it.each([
     [79, 24],
     [80, 23],

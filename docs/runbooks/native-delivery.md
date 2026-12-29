@@ -28,9 +28,22 @@ Both `native-signing` and `native-publish` GitHub environments require the
 maintainer, disable admin bypass and allow only tags matching `v0.*.*`.
 The release job separately checks exact stable tags pointing directly to the commit or through one annotation. The
 maintainer may approve their own run. Custodians of root keys are separate.
-The existing `release` environment alone authorizes npm.
+The existing `release` environment alone authorizes npm. All publication
+tags use one [workflow concurrency group](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency).
+Only one tag may publish at a time. A newer push can replace a waiting run,
+so wait for the active release to settle before creating another tag. Check
+for cancelled runs and compare the next candidate's previous inventory and
+release line to the actual published head before approving it.
 
 ## Before activation
+
+[Release admission](../../tools/cli-package/native-release-admission.mjs)
+currently rejects any production directory **before packing**. Provision
+and review a protected per-target adapter signer first. Verify platform
+signatures before sealing the adapter inventory and the npm archive, then
+match those adapter digests to the signed native payload. Replace the
+temporary stop only in the reviewed integration that proves the order.
+Keep rehearsals and ordinary CI free of production credentials.
 
 The release service, actual signing identities, storage grants and trusted
 root are **not provisioned**. Keep the entire `tools/native-cli/host/production`
@@ -75,7 +88,11 @@ providers. Never expose the Python function directly as an HTTP handler.
   Verify GitHub's signature, issuer, exact service URL plus phase path as
   audience, lifetime, job identity and replay controls before calling
   `handle(operator, phase, verified_claims, raw_body)`. Ignore client-supplied
-  identity headers. Limit the body to 64 KiB. Exclude credentials, private
+  identity headers. Require the exact source in `workflow_sha` and the tag
+  workflow in `workflow_ref`. GitHub documents `job_workflow_ref` and
+  `job_workflow_sha` for reusable workflows. These jobs run directly.
+  If either job claim appears, require both and match them to the same
+  revision and workflow. Limit the body to 64 KiB. Exclude credentials, private
   receipts and arbitrary error text from all responses and logs.
 - Configure [Admission](../../tools/native-cli/github_admission.py) as
   `Operator.admission`. Its `read` callback uses an independent read-only
@@ -118,7 +135,11 @@ providers. Never expose the Python function directly as an HTTP handler.
    `Stage native` line. Staging uploads and reads back immutable targets only.
 3. Follow the original npm evidence and approval procedure. Verify the npm
    job and registry result before permitting finalization in `native-publish`.
-   Keep the original staging approval intact. Finalization verifies that
+   For the second `native-publish` review use the exact `Finalize native`
+   line from the staging summary. Check the tag, source, npm digest, run,
+   attempt, inventory and approval against the journal. Never reuse the
+   `Stage native` comment. Keep all three native reviews. Do not approve
+   finalization if this attempt did not stage and publish. Finalization verifies that
    stage in the private journal and checks npm again. It verifies numbered
    metadata and replaces the timestamp conditionally. Check the
    [trust monitor](native-trust-status.md), install on clean hosts and test
@@ -130,7 +151,9 @@ providers. Never expose the Python function directly as an HTTP handler.
    For a new approved metadata inventory use `prepare_production` and
    `operate` with `phase="maintain"` under separate authority. Schedule
    timestamp refresh every 12 hours at the operator. The [hourly workflow](../../.github/workflows/native-trust.yml)
-   only checks deadlines. Alert independently on missed checks.
+   checks the pinned root, signed rotations, timestamp, snapshot, targets
+   and renewal deadlines without writing metadata. Alert independently on
+   missed checks. Run a manual check from main as the maintainer.
 
 ### After an interrupted release
 
@@ -158,6 +181,13 @@ and the authorized signing callback. It returns a fresh private repository
 bound to the original checkpoint. It never publishes the recovered bytes.
 
 ## Private preview
+
+Use the [locked environment and private paths](rehearse-native-cli.md#locked-environment-and-private-paths)
+with production inventory and approval evidence. Omit the rehearsal `root`.
+The reviewed signing receipt supplies the Developer ID team or the
+Authenticode signer certificate digest for the matching helper. Verify the
+OS check on each platform, including a mismatched publisher. Clipboard
+pins delivered by the same site still rely on website TLS at first install.
 
 From the repository root use the [locked Python environment](rehearse-native-cli.md#build-and-qualify).
 Supply independently reviewed hashes. Set `preview` to a new child of an

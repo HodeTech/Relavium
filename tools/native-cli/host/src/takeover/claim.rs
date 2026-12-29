@@ -61,7 +61,9 @@ impl Claim {
                 return Err(Error::other("busy"));
             }
         }
-        let scratch = local::private_temp(&std::env::temp_dir())?;
+        // Keep the proof under the same validated private directory as the
+        // coordinator. Do not let an ambient scratch path choose its parent.
+        let scratch = local::private_temp(&state)?;
         let mut cmd = local::runtime(folder)?;
         local::isolate(&mut cmd, scratch.path());
         let script = r#"
@@ -110,7 +112,7 @@ check();
     fn wait_for_proof(&mut self) -> io::Result<()> {
         let ready = self.1.path().join("ready");
         let until = Instant::now() + Duration::from_secs(10);
-        while !ready.try_exists()? {
+        while !exists(&ready)? {
             self.live()?;
             if Instant::now() >= until {
                 self.0.kill()?;
@@ -118,6 +120,7 @@ check();
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+        ordinary(&ready, 0)?;
         fs::remove_file(ready)?;
         self.live()
     }

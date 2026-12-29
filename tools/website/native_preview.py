@@ -49,8 +49,10 @@ def _bash_command(script, production):
     blocks = (len(script) + 511) // 512
     return (
         "bash -c '"
-        'f=$(mktemp /tmp/relavium.XXXXXXXX) && trap "rm -f $f" EXIT && '
-        f'c=$(ulimit -f {blocks} && curl -q -fsS -m 30 --max-filesize {len(script)} '
+        'umask 077; cleanup() { rm -f "$f"; }; '
+        '[[ ${TMPDIR:-/tmp} = /* ]] && f=$(mktemp "${TMPDIR:-/tmp}/relavium.XXXXXXXX") && '
+        'trap cleanup EXIT && '
+        f'c=$(ulimit -f {blocks} && curl -q -fsS --proto =https --connect-timeout 10 --max-time 30 --max-filesize {len(script)} '
         '-o "$f" -w "%{http_code}" ' + site_origin(production) + '/install-v1.sh) && '
         '[[ $c = 200 && -s $f ]] && '
         'h=$(sha256sum <"$f" 2>/dev/null || shasum -a 256 <"$f") && '

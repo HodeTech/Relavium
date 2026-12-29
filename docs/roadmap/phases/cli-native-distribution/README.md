@@ -1,9 +1,13 @@
 # Resume native CLI delivery
 
-> Paused on 2026-12-28 during private qualification. PR #117 was open from
+> **Paused-at snapshot, 2026-12-28.** PR #117 was open from
 > `development` to `main` at `23b61c6bb26787c02e642cfd0b31d1135a8f0bad`.
 > The public installer still serves [npm 0.2.0](../mvp-10.md#verified-publication).
 > No native tag, package publication or website change was authorized.
+
+The [later review](implementation-log.md#review-of-the-updated-pr-head)
+covers a different revision. Recheck the live head before selecting a run.
+The original retry instructions below apply only to that historical snapshot.
 
 ## First checks on return
 
@@ -66,7 +70,8 @@ gh api repos/HodeTech/Relavium/actions/runs/52180634108/artifacts --jq '.artifac
    [The signing verifier](../../../../tools/native-cli/signing.py) requires
    the filesystem adapter to stay byte-identical to the npm copy. The
    [release workflow](../../../../.github/workflows/release.yml) currently
-   reaches `native-signing` after `packed-cli`. Add a protected macOS and
+   reaches `native-signing` after `packed-cli`. [Admission](../../../../tools/cli-package/native-release-admission.mjs)
+   blocks production inputs before builds. Add a protected macOS and
    Windows signing step before the adapter inventory and npm package are
    sealed. Verify each signed adapter on its target, bind its digest to the
    inventory and prove the same bytes reach both packages. Keep ordinary

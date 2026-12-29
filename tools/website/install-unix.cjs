@@ -22,10 +22,15 @@ function previous(bin, store) {
   check(stat.isSymbolicLink(), conflict);
   const target = fs.readlinkSync(bin);
   const [folder] = path.relative(store, target).split('/');
+  const stage = path.join(store, folder);
+  const proof = path.join(stage, marker);
   check(
     /^install-[a-zA-Z0-9]{6}$/.test(folder) &&
       [entry, launcher].some((name) => target === path.join(store, folder, name)) &&
-      fs.existsSync(path.join(store, folder, marker)),
+      fs.lstatSync(stage, { throwIfNoEntry: false })?.isDirectory() &&
+      fs.lstatSync(proof, { throwIfNoEntry: false })?.isFile() &&
+      fs.lstatSync(target, { throwIfNoEntry: false })?.isFile() &&
+      fs.realpathSync(target) === target,
     conflict,
   );
   return target;
@@ -82,7 +87,15 @@ async function main() {
         fs.symlinkSync(file, link);
         fs.renameSync(link, bin);
       } else {
-        fs.symlinkSync(file, bin);
+        try {
+          fs.symlinkSync(file, bin);
+        } catch (error) {
+          if (error.code === 'EEXIST')
+            throw new Error(
+              '~/.local/bin/relavium appeared during setup. Check it before retrying.',
+            );
+          throw error;
+        }
       }
       activated = true;
     });

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::io::ErrorKind;
 
 const PENDING: &str = "pending.json";
+pub const RECOVERING: &str = "recovering.json";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,12 +43,16 @@ fn checked(layout: &Layout, v: &Version) -> io::Result<()> {
     local::smoke(&dir, v)
 }
 
-fn consent(record: &Value, version: &str) -> io::Result<()> {
+fn consent(record: &Value, version: Option<&str>) -> io::Result<()> {
     let permitted = |v: &Value| {
         v.as_str()
-            .is_some_and(|s| stable_version(s).is_ok() && s != version)
+            .is_some_and(|s| stable_version(s).is_ok() && Some(s) != version)
     };
-    if record["mode"] == "automatic"
+    if (record["mode"] == "automatic" || (version.is_none() && record["mode"] == "notify"))
+        && record.get("revision").is_none_or(|n| {
+            n.as_u64()
+                .is_some_and(|revision| revision <= 9_007_199_254_740_991)
+        })
         && record.get("skippedVersions").is_none_or(|values| {
             values
                 .as_array()
@@ -76,12 +81,19 @@ pub(crate) fn background_grant(version: Option<&str>) -> io::Result<()> {
     owned_dir(&home, false)?;
     let folder = home.join(".relavium");
     owned_dir(&folder, false)?;
-    let prefs: Value = read_record(&folder.join("cli-native-updates.json"))?;
-    match version {
-        Some(version) => consent(&prefs, version),
-        None if prefs["mode"] == "notify" || prefs["mode"] == "automatic" => Ok(()),
-        None => Err(Error::other("cancelled")),
-    }
+    grant_at(&folder.join("cli-native-updates.json"), version)
+}
+
+fn grant_at(path: &Path, version: Option<&str>) -> io::Result<()> {
+    // Deleted or malformed operator preferences revoke background access.
+    // A parse error here says nothing about the signed release metadata.
+    let prefs: Value = read_record(path).map_err(|e| match e.kind() {
+        ErrorKind::NotFound | ErrorKind::InvalidData | ErrorKind::UnexpectedEof => {
+            Error::other("cancelled")
+        }
+        _ => e,
+    })?;
+    consent(&prefs, version)
 }
 
 fn policy(layout: &Layout, c: &Channel, task: &Pending) -> io::Result<()> {
@@ -148,7 +160,7 @@ fn try_activate(layout: &Layout) -> io::Result<Value> {
     let task: Pending = read_record(&layout.root.join(PENDING))?;
     let _sessions = match layout.exclusive() {
         Ok(f) => f,
-        Err(e) if e.kind() == ErrorKind::WouldBlock || e.raw_os_error() == Some(32) => {
+        Err(e) if e.kind() == ErrorKind::WouldBlock => {
             return Ok(json!({"state":"pending","version":task.to.version}));
         }
         Err(e) => return Err(e),
@@ -340,6 +352,55 @@ fn install(
     activate(layout)
 }
 
+// Recovery can select A while an unrelated B → C update is pending. Unlike
+// activation, the new selection alone cannot identify that obsolete request.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Recovery {
+    selection: String,
+    pending: String,
+}
+
+fn commit_recovery(
+    layout: &Layout,
+    from: &Version,
+    next: &Selection,
+    fresh: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let pending = layout.root.join(PENDING);
+    if pending.try_exists()? {
+        require(read_record::<Pending>(&pending)?.from == *from && next.current != *from)?;
+        let proof = Recovery {
+            selection: hex::encode(Sha256::digest(serde_json::to_vec(next)?)),
+            pending: digest(&pending, 8192)?,
+        };
+        atomic(&layout.root.join(RECOVERING), &serde_json::to_vec(&proof)?)?;
+    }
+    fresh()?;
+    layout.select(next)?;
+    resume_recovery(layout)
+}
+
+/// With the writer held, retire only the exact intent displaced by a durable
+/// recovery. This never changes the selection or executes a staged helper.
+pub fn resume_recovery(layout: &Layout) -> io::Result<()> {
+    let path = layout.root.join(RECOVERING);
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    let proof: Recovery = read_record(&path)?;
+    require(valid_hash(&proof.selection) && valid_hash(&proof.pending))?;
+    let pending = layout.root.join(PENDING);
+    if pending.try_exists()?
+        && digest(&layout.root.join("selection.json"), 8192)? == proof.selection
+        && digest(&pending, 8192)? == proof.pending
+    {
+        clear(layout)?;
+    }
+    fs::remove_file(path)?;
+    sync_dir(&layout.root)
+}
+
 fn recover(layout: &Layout) -> io::Result<Value> {
     let _sessions = layout.exclusive()?;
     let old = selected(layout)?;
@@ -351,19 +412,22 @@ fn recover(layout: &Layout) -> io::Result<Value> {
     compatible(layout, &old.current, r)?;
     checked(layout, &previous)?;
     local::existing_history(&previous.dir(layout)?)?;
-    clear(layout)?;
-    repo.require_fresh()?;
-    layout.select(&Selection {
-        protocol: 1,
-        current: previous.clone(),
-        previous: None,
-        launcher: old.launcher,
-        npm_backup: old.npm_backup,
-    })?;
+    commit_recovery(
+        layout,
+        &old.current,
+        &Selection {
+            protocol: 1,
+            current: previous.clone(),
+            previous: None,
+            launcher: old.launcher,
+            npm_backup: old.npm_backup,
+        },
+        || repo.require_fresh(),
+    )?;
     Ok(json!({"state":"recovered","version":previous.version}))
 }
 
-pub fn run(args: &[String]) -> io::Result<Value> {
+fn validate_request(args: &[String]) -> io::Result<&str> {
     let action = args
         .first()
         .ok_or_else(|| Error::other("missing operation"))?
@@ -393,9 +457,15 @@ pub fn run(args: &[String]) -> io::Result<Value> {
         ("remove", [flag]) if flag == "--confirm" => (),
         _ => return Err(Error::other("unsupported")),
     }
+    Ok(action)
+}
+
+pub fn run(args: &[String]) -> io::Result<Value> {
+    let action = validate_request(args)?;
     let layout = Layout::discover(matches!(action, "install" | "offline"))?;
     let writer = layout.lock("writer")?;
     writer.try_lock().map_err(|_| Error::other("busy"))?;
+    resume_recovery(&layout)?;
     transfer::reap(&layout)?;
     if action != "remove" {
         require(!layout.root.join("removing.json").try_exists()?)?;
@@ -487,40 +557,38 @@ pub fn run(args: &[String]) -> io::Result<Value> {
 }
 
 pub fn reason(e: &Error) -> &'static str {
+    // Activation can replay any previously persisted failure from pending.json.
+    // Never forward arbitrary strings from the intent, even on a retry.
+    const REASONS: &[&str] = &[
+        "conflict",
+        "backup",
+        "older",
+        "launcher",
+        "migration",
+        "withdrawn",
+        "busy",
+        "cancelled",
+        "space",
+        "permissions",
+        "trust",
+        "connectivity",
+        "expired",
+        "clock",
+    ];
     match e.kind() {
-        ErrorKind::StorageFull => "space",
         ErrorKind::PermissionDenied => "permissions",
         ErrorKind::WouldBlock => "busy",
-        _ => match e.to_string().as_str() {
-            "conflict" => "conflict",
-            "backup" => "backup",
-            "older" => "older",
-            "launcher" => "launcher",
-            "migration" => "migration",
-            "withdrawn" => "withdrawn",
-            "busy" => "busy",
-            "cancelled" => "cancelled",
-            _ => trust::category(e).unwrap_or("changed"),
-        },
+        ErrorKind::Other => {
+            let label = e.to_string();
+            REASONS
+                .iter()
+                .copied()
+                .find(|&name| name == label)
+                .unwrap_or("changed")
+        }
+        _ => trust::category(e).unwrap_or("changed"),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn automatic_requires_current_permission_and_a_matching_skip_blocks_activation() {
-        for prefs in [
-            json!({}),
-            json!({"mode":"manual"}),
-            json!({"mode":"notify"}),
-            json!({"mode":"automatic","skipped":"0.3.2"}),
-            json!({"mode":"automatic","skipped":null}),
-            json!({"mode":"automatic","skippedVersions":["0.3.2","0.4.0"],"skipped":"0.4.0"}),
-            json!({"mode":"automatic","skippedVersions":"0.4.0"}),
-        ] {
-            assert!(consent(&prefs, "0.3.2").is_err());
-        }
-        assert!(consent(&json!({"mode":"automatic","skipped":"0.3.1"}), "0.3.2").is_ok());
-    }
-}
+mod tests;

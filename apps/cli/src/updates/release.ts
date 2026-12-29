@@ -1,5 +1,7 @@
 import { verify } from 'node:crypto';
+import { RelaviumError } from '@relavium/shared/relavium-error';
 import { z } from 'zod';
+import { stableVersionPattern } from './version-pattern.js';
 
 // npm's public registry key. Rotation requires a reviewed release, never trust
 // a key supplied alongside an untrusted manifest.
@@ -9,7 +11,7 @@ const PUBLIC_KEY =
 const REGISTRY = 'https://registry.npmjs.org/relavium/';
 const MAX_BYTES = 256 * 1024;
 
-export const releaseVersion = z.string().regex(/^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/u);
+export const releaseVersion = z.string().regex(stableVersionPattern);
 const manifest = z.object({
   name: z.literal('relavium'),
   version: releaseVersion,
@@ -43,20 +45,26 @@ export const nativeFailure = z.enum([
   'permissions',
 ]);
 
-export class UpdateError extends Error {
+export class UpdateError extends RelaviumError {
   constructor(
     readonly reason:
       | z.infer<typeof nativeFailure>
       | 'review'
       | 'version'
+      | 'not-found'
+      | 'pending'
+      | 'restart'
+      | 'preference-changed'
+      | 'invalid-preferences'
       | 'signature'
       | 'network'
       | 'installer'
       | 'cancel-unconfirmed'
       | 'preferences'
       | 'ownership',
+    options?: ErrorOptions,
   ) {
-    super(reason);
+    super(reason, options);
   }
 }
 
@@ -122,7 +130,7 @@ export async function checkRelease(
       Number(response.headers.get('content-length')) > MAX_BYTES
     ) {
       await response.body?.cancel();
-      throw new UpdateError(response.status === 404 ? 'version' : 'network');
+      throw new UpdateError(response.status === 404 ? 'not-found' : 'network');
     }
     const chunks: Uint8Array[] = [];
     let bytes = 0;

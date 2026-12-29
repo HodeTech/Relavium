@@ -24,22 +24,38 @@ pub(super) struct Command {
 }
 
 fn directory() -> io::Result<Option<PathBuf>> {
-    let home = home()?;
-    let app = home.join("AppData");
-    let roaming = app.join("Roaming");
-    let bin = roaming.join("npm");
     let Some(data) = std::env::var_os("APPDATA") else {
         return Ok(None);
     };
-    if Path::new(&data) != roaming {
+    npm_directory(&home()?, Path::new(&data), windows::roaming_folder)
+}
+
+fn npm_directory(
+    home: &Path,
+    roaming: &Path,
+    known: impl FnOnce() -> io::Result<PathBuf>,
+) -> io::Result<Option<PathBuf>> {
+    windows::local_path(roaming)?;
+    if !exists(roaming)? {
         return Ok(None);
     }
-    for dir in [&app, &roaming, &bin] {
-        if !exists(dir)? {
-            return Ok(None);
-        }
-        owned_dir(dir, false)?;
+    owned_dir(roaming, false)?;
+    let canonical = roaming.canonicalize()?;
+    let standard = home.canonicalize()?.join("AppData").join("Roaming");
+    // Resolve casing and short names, but do not treat an arbitrary APPDATA
+    // as authority to edit a command in another directory.
+    if canonical == standard {
+        owned_dir(&home.join("AppData"), false)?;
+    } else {
+        let redirected = known()?;
+        owned_dir(&redirected, false)?;
+        require(redirected.canonicalize()? == canonical)?;
     }
+    let bin = canonical.join("npm");
+    if !exists(&bin)? {
+        return Ok(None);
+    }
+    owned_dir(&bin, false)?;
     Ok(Some(bin))
 }
 
@@ -232,6 +248,27 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redirected_and_case_variant_roaming_paths_still_require_operator_authority() {
+        let home = tempfile::tempdir().unwrap();
+        let roaming = home.path().join("AppData/Roaming");
+        fs::create_dir_all(roaming.join("npm")).unwrap();
+        let bin = npm_directory(
+            home.path(),
+            &home.path().join("APPDATA/ROAMING"),
+            || panic!(),
+        )
+        .unwrap();
+        assert_eq!(bin.unwrap(), roaming.canonicalize().unwrap().join("npm"));
+        let outside = tempfile::tempdir().unwrap();
+        assert!(npm_directory(outside.path(), &roaming, || Ok(outside.path().into())).is_err());
+        let bin = npm_directory(outside.path(), &roaming, || Ok(roaming.clone())).unwrap();
+        assert_eq!(bin.unwrap(), roaming.canonicalize().unwrap().join("npm"));
+        for invalid in [r"relative", r"C:\tmp\..\other", r"\\example.invalid\share"] {
+            assert!(npm_directory(home.path(), Path::new(invalid), || panic!()).is_err());
+        }
+    }
 
     #[test]
     fn exact_managed_windows_template() {

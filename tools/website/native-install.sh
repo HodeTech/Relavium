@@ -29,6 +29,7 @@
     *) fail 'Unsupported operating system. Check the installation guide.' ;;
   esac
 
+  team=""
   case "$target" in
 @PINS@
     *) fail 'No approved build for this platform. See the installation guide.' ;;
@@ -59,5 +60,12 @@
   actual=$("${checksum[@]}" <"$file") || fail 'Cannot verify the installer.'
   [[ "${actual%% *}" == "$hash" ]] || fail 'Verification failed. Get a fresh installer from the official site.'
   chmod 700 "$file"
+  if [[ -n "$team" ]]; then
+    requirement="anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$team\" and notarized"
+    if ! /usr/bin/codesign --verify --strict --all-architectures "-R=$requirement" "$file" ||
+        ! /usr/sbin/spctl --assess --type execute "$file"; then
+      fail 'Cannot verify the notarized Relavium publisher. Stop and get a fresh installer.'
+    fi
+  fi
   "$file" setup
 )

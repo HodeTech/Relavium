@@ -206,6 +206,33 @@ class Receiver(unittest.TestCase):
             self.invoke(None, "rollback", release)
         self.assertEqual(self.current.readlink(), Path("releases") / release)
 
+    def test_rehearsal_installers_cannot_be_published_or_restored(self):
+        extras = {name: b"private" for name in deploy.PREVIEW_INSTALLERS}
+        files = {**FILES, **extras}
+        payload = archive(files)
+        self.assertEqual(deploy.inspect_archive(payload, rehearsal=True), set(files))
+        for name in extras:
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    deploy.inspect_archive(archive({**FILES, name: b"private"}))
+                with self.assertRaisesRegex(ValueError, "Missing rehearsal installer"):
+                    deploy.inspect_archive(archive({k: v for k, v in files.items() if k != name}),
+                                           rehearsal=True)
+        with self.assertRaises(ValueError):
+            deploy.publish(self.root, payload)
+        self.assertFalse(self.current.is_symlink())
+        self.assertEqual(list(self.releases.iterdir()), [])
+        digest = hashlib.sha256(payload).hexdigest()
+        release = self.releases / digest
+        release.mkdir()
+        deploy.inspect_archive(payload, release, rehearsal=True)
+        with self.assertRaisesRegex(ValueError, "Unexpected website file"):
+            deploy.release_bytes(release, files)
+        with self.assertRaisesRegex(ValueError, "Invalid retained"):
+            deploy.activate(self.root, digest, self.root)
+        self.assertFalse(self.current.is_symlink())
+        self.assertFalse(self.preview.is_symlink())
+
     def test_noncanonical_input_is_not_retained(self):
         # A valid archive with surplus padding cannot be reproduced from its files.
         with self.assertRaises(ValueError):
@@ -326,7 +353,8 @@ class Receiver(unittest.TestCase):
         requests.extend([("/docs", 200, MANUAL), ("/docs/?lang=tr", 200, MANUAL)])
         requests.append(("/missing/preview-check", 404, FILES["404.html"]))
         for failure in (None, "status", "extra", "short", "timeout"):
-            with self.subTest(failure=failure), patch.object(deploy.http.client, "HTTPConnection") as http:
+            with (self.subTest(failure=failure), patch.object(deploy.http.client, "HTTPConnection") as http,
+                  patch.object(signal, "alarm", wraps=signal.alarm) as alarm):
                 connection = http.return_value
                 responses = []
                 for url, status, data in requests:
@@ -351,7 +379,7 @@ class Receiver(unittest.TestCase):
                                      [call("GET", url) for url, _, _ in requests])
                 http.assert_called_once_with("127.0.0.1", 7080, timeout=4)
                 connection.close.assert_called_once()
-                self.assertEqual(signal.alarm(0), 0)
+                self.assertEqual(alarm.call_args_list, [call(60), call(0)])
 
 
 if __name__ == "__main__":

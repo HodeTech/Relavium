@@ -51,7 +51,8 @@ class GitHubAdmission(unittest.TestCase):
             "check-suites/122/check-runs?check_name=lint%20%C2%B7%20typecheck%20%C2%B7%20test&filter=latest&per_page=2":
                 dict(total_count=1, check_runs=[self.check]),
         }
-        for i, name, comment in [(8, "native-signing", "Sign " + prefix), (9, "native-publish", stage)]:
+        for i, name, comment in [(8, "native-signing", "Sign " + prefix), (9, "native-publish", stage),
+                                 (9, "native-publish", "Finalize " + stage.removeprefix("Stage "))]:
             env = dict(id=i, name=name)
             reviewers = [dict(type="User", reviewer={"id": 110})]
             self.pages["environments/" + name] = dict(
@@ -75,6 +76,14 @@ class GitHubAdmission(unittest.TestCase):
             self.assertEqual(self.admit(), self.candidate.evidence)
             with self.assertRaises(ValueError):
                 self.admit("stage")
+            final = self.reviews.pop()
+            with self.assertRaisesRegex(ValueError, "approval"):
+                self.admit()
+            for comment in ("", self.reviews[1]["comment"], final["comment"] + " "):
+                self.reviews.append(dict(final, comment=comment))
+                with self.assertRaisesRegex(ValueError, "approval"):
+                    self.admit()
+                self.reviews.pop()
         with patch.dict(self.jobs[3], status="in_progress", conclusion=None):
             self.assertEqual(self.admit("stage"), self.candidate.evidence)
         self.reviews.pop()

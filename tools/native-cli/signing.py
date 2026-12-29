@@ -16,8 +16,9 @@ import tempfile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from build import PINS, SQLITE, host, require
-from bundle import MAX_ARCHIVE, encode, inventory, seal, sha
+from build import ADAPTERS, KEYRING, PINS, SQLITE, adapter_name, host, keyring_name, require
+from host_tools import check_toolchain
+from bundle import MAX_ARCHIVE, _seal, encode, inventory, sha
 from repository import SHA256, VERSION, _read
 
 
@@ -33,25 +34,20 @@ def required_checks(target: str) -> set[str]:
 def _names(target, files):
     ext = ".exe" if target.endswith("-windows-msvc") else ""
     modules = [name for name in files if name.endswith(".node")]
-    prefix = "node_modules/relavium/dist/native-fs/"
-    adapters = {prefix + t + ".node" for t in PINS["targets"]}
-    selected = prefix + target + ".node"
-    dependencies = set(modules) - adapters
+    selected = adapter_name(target)
+    dependencies = set(modules) - ADAPTERS
     sqlite = "node_modules/" + SQLITE
     require(selected in modules and sqlite in dependencies and len(dependencies) == 2,
             "native module inventory mismatch")
-    cpu = "arm64" if target.startswith("aarch64") else "x64"
-    platform = (f"win32-{cpu}-msvc" if ext else f"darwin-{cpu}" if target.endswith("darwin")
-                else f"linux-{cpu}-{target.split('-')[-1]}")
-    keyring = f"node_modules/@napi-rs/keyring-{platform}/keyring.{platform}.node"
+    keyring = keyring_name(target)
     require(keyring in dependencies, "expected the target keyring module")
     return {"launcher": "launcher" + ext, "helper": "maintain" + ext,
             "runtime": "runtime/Relavium" + ext, "adapter": selected,
             "sqlite": sqlite, "keyring": keyring}
 
 
-def _inspect(payload, *, source, npm_sha256, run, attempt):
-    files, _ = inventory(payload)
+def _inspect(payload, *, source, npm_sha256, run, attempt, signed_output=False):
+    files, _ = inventory(payload, signed_output=signed_output)
     raw = _read(payload / "build.json", 1 << 20)
     require(files["build.json"] == sha(raw), "changed build receipt")
     build = json.loads(raw)
@@ -64,28 +60,35 @@ def _inspect(payload, *, source, npm_sha256, run, attempt):
             and npm_sha256 == build["npmSha256"] and not build["missingNotices"]
             and build["runtimeSha256"] == PINS["targets"][target]["sha256"]
             and all(type(n) is int and n > 0 for n in (run, attempt)), "unbound signing inputs")
+    toolchain = check_toolchain(build)
     names = _names(target, files)
+    require(build["adapterSha256"] == files[names["adapter"]], "npm adapter inputs changed")
     # The npm adapter is already covered by native-assets.json. Changing it
     # here would break npm custody. Its platform signature must precede npm.
     fixed = {name: digest for name, digest in files.items()
              if name not in names.values() or name == names["adapter"]}
     record = dict(purpose="isolated-native-signing", source=source, npm_sha256=npm_sha256,
                   run=run, attempt=attempt, target=target, version=build["version"],
-                  unchanged=sha(encode(fixed)),
+                  unchanged=sha(encode(fixed)), **toolchain,
                   binaries={kind: {"path": name, "sha256": files[name]} for kind, name in names.items()})
     manifest = sha(encode(dict(protocol=1, target=target, version=build["version"], files=files)))
     return record, manifest
 
 
-def request(payload: Path, *, source: str, npm_sha256: str, run: int, attempt: int):
-    """The isolated build and signing custodians review sha(encode(request(...)))."""
-    return _inspect(payload, source=source, npm_sha256=npm_sha256, run=run, attempt=attempt)[0]
+def request(payload: Path, *, source: str, npm_sha256: str, run: int, attempt: int,
+            signed_output=False):
+    """Review sha(encode(request(...))). Use signed_output only for returned signatures."""
+    return _inspect(payload, source=source, npm_sha256=npm_sha256, run=run, attempt=attempt,
+                    signed_output=signed_output)[0]
 
 
 def _approved(payload, original, approved_request, approved_result):
     require(sha(encode(original)) == approved_request, "wrong signing request")
-    final, manifest = _inspect(payload, **{k: original[k] for k in
-                                        ("source", "npm_sha256", "run", "attempt")})
+    keyring = keyring_name(original["target"])
+    require(original["binaries"]["keyring"] == {"path": keyring, "sha256": KEYRING[keyring]},
+            "unverified original keyring")
+    inputs = {k: original[k] for k in ("source", "npm_sha256", "run", "attempt")}
+    final, manifest = _inspect(payload, signed_output=True, **inputs)
     require(sha(encode(final)) == approved_result, "wrong signed outputs")
     require({**original, "binaries": final["binaries"]} == final
             and {k: b["path"] for k, b in original["binaries"].items()}
@@ -122,16 +125,20 @@ def _mac(path, kind, identity):
                    f'and certificate leaf[subject.OU] = "{team}" and notarized')
     _probe(["/usr/bin/codesign", "--verify", "--strict", "--all-architectures",
             "-R=" + requirement, path])
+    raw, report = _probe(["/usr/bin/codesign", "--display", "--verbose=4",
+                          "--entitlements", "-", "--xml", path])
+    entitlements = plistlib.loads(raw, fmt=plistlib.FMT_XML) if raw else {}
+    require(isinstance(entitlements, dict), "invalid release entitlements")
     if kind in ("launcher", "helper", "runtime"):
-        raw, report = _probe(["/usr/bin/codesign", "--display", "--verbose=4",
-                              "--entitlements", "-", "--xml", path])
         require(re.search(rb"^CodeDirectory .* flags=0x[0-9a-f]+\([^)]*\bruntime\b", report, re.M)
                 and re.search(rb"^Timestamp=.+$", report, re.M), "hardened timestamped code required")
-        entitlements = plistlib.loads(raw, fmt=plistlib.FMT_XML) if raw else {}
-        require(isinstance(entitlements, dict) and not entitlements.get("com.apple.security.get-task-allow"),
-                "invalid release entitlements")
-        if kind == "runtime":
-            require(entitlements.get("com.apple.security.cs.allow-jit") is True, "JIT entitlement missing")
+    if kind == "runtime":
+        jit = "com.apple.security.cs.allow-jit"
+        require(entitlements.get(jit) is True, "JIT entitlement missing")
+        require(entitlements.keys() == {jit}, "invalid release entitlements")
+    else:
+        require(not entitlements, "invalid release entitlements")
+    if kind in ("launcher", "helper", "runtime"):
         _probe(["/usr/sbin/spctl", "--assess", "--type", "execute",
                 "--ignore-cache", "--no-cache", path])
 
@@ -247,7 +254,7 @@ def seal_signed(payload: Path, output: Path, original: dict, *, approved_request
     # A changed tree must never leave a usable receipt in the handoff folder.
     with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
         stage = Path(scratch) / "signed"
-        receipt = seal(payload, stage)
+        receipt = _seal(payload, stage, signed_output=True)
         require(receipt["manifest"] == manifest, "changed after platform verification")
         evidence = _signing_receipt(final, approved_request, receipt, asdict(identity))
         require(not os.path.lexists(output), "choose a fresh signing output directory")

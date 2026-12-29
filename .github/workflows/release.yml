@@ -17,7 +17,7 @@ on:
         default: false
 
 concurrency:
-  group: release-${{ github.event_name }}-${{ github.ref }}
+  group: release-${{ github.event_name == 'push' && 'publication' || github.ref }}
   cancel-in-progress: false
 
 # Permissions are declared per job (least privilege) rather than workflow-wide.
@@ -292,6 +292,13 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.13'
+      - name: Prepare the root verifier for a configured repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d tools/native-cli/host/production ]]; then
+            python -m pip install --require-hashes --only-binary=:all: -r tools/native-cli/requirements.txt
+          fi
       - id: plan
         env:
           NPM_SHA256: ${{ needs.packed-cli.outputs.digest }}
@@ -481,6 +488,8 @@ jobs:
       ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
       needs.native-plan.outputs.enabled == 'true' && needs.packed-cli.outputs.digest != '' &&
       needs.native-signing.outputs.inventory != '' && needs.native-signing.outputs.approval != '' &&
+      needs.native-stage.result == 'success' &&
+      needs.native-stage.outputs.attempt == format('{0}', github.run_attempt) &&
       needs.publish.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -498,6 +507,7 @@ jobs:
           python-version: '3.13'
       - id: finalize
         env:
+          NATIVE_STAGE_ATTEMPT: ${{ needs.native-stage.outputs.attempt }}
           NPM_SHA256: ${{ needs.packed-cli.outputs.digest }}
           INVENTORY_SHA256: ${{ needs.native-signing.outputs.inventory }}
           APPROVAL_SHA256: ${{ needs.native-signing.outputs.approval }}

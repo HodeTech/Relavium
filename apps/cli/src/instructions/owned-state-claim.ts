@@ -2,6 +2,7 @@ import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
 import Database from 'better-sqlite3';
+import { RelaviumError } from '@relavium/shared/relavium-error';
 
 import {
   appendStateFile,
@@ -14,7 +15,8 @@ import {
 const CLAIM_WAIT_MS = 100;
 const held = new Set<string>();
 
-export class OwnedStateBusyError extends Error {
+export class OwnedStateBusyError extends RelaviumError {
+  readonly code = 'SQLITE_BUSY';
   constructor() {
     super('The state claim is busy.');
   }
@@ -28,7 +30,7 @@ export function withOwnedStateClaim<T>(
   timeout = CLAIM_WAIT_MS,
   checkFile?: (fd: number, path: string) => void,
 ): T {
-  const release = acquire(folder, name, timeout, checkFile);
+  const release = claim(folder, name, timeout, checkFile);
   try {
     return run();
   } finally {
@@ -42,18 +44,21 @@ export async function withOwnedAsyncClaim<T>(
   name: string,
   run: () => Promise<T>,
 ): Promise<T> {
-  let release: () => void;
-  try {
-    release = acquire(folder, name, 0);
-  } catch (error) {
-    if (error instanceof Database.SqliteError && error.code.startsWith('SQLITE_BUSY'))
-      throw new OwnedStateBusyError();
-    throw error;
-  }
+  const release = claim(folder, name, 0);
   try {
     return await run();
   } finally {
     release();
+  }
+}
+
+function claim(...args: Parameters<typeof acquire>) {
+  try {
+    return acquire(...args);
+  } catch (error) {
+    if (error instanceof Database.SqliteError && /^(?:SQLITE_BUSY|SQLITE_LOCKED)/u.test(error.code))
+      throw new OwnedStateBusyError();
+    throw error;
   }
 }
 

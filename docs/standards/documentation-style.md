@@ -116,6 +116,7 @@ everywhere else. The list of single-home artifacts:
 - Tauri plugins → `reference/desktop/tauri-plugins.md`
 - Routes / screens → `reference/desktop/routes-and-screens.md`
 - CLI commands → `reference/cli/commands.md`
+- Native CLI packaging, installation and update protocols → `reference/cli/native-distribution.md`
 - VS Code extension API → `reference/vscode/extension-api.md`
 - Portal API (Phase 2) → `reference/portal/api-reference.md`
 

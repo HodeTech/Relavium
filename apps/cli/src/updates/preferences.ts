@@ -13,6 +13,7 @@ import {
   syncStateDirectory,
   withStateFile,
   type InstructionStateDirectory,
+  type StateFile,
 } from '../instructions/owned-state.js';
 import {
   withOwnedStateClaim,
@@ -42,6 +43,10 @@ export const nativeSummary = z
   })
   .strict();
 export type NativeSummary = z.infer<typeof nativeSummary>;
+export const cachedFailure = z.union([
+  nativeFailure,
+  z.enum(['ownership', 'cancel-unconfirmed', 'network', 'signature', 'installer', 'not-found']),
+]);
 const schema = z
   .object({
     mode: z.enum(['manual', 'notify', 'automatic']),
@@ -49,17 +54,13 @@ const schema = z
     skipped: releaseVersion.optional(),
     checkedAt: z.number().int().nonnegative().safe().optional(),
     attemptedAt: z.number().int().nonnegative().safe().optional(),
+    failure: cachedFailure.optional(),
+    failureId: z.string().uuid().optional(),
   })
   .strict();
-export const cachedFailure = z.union([
-  nativeFailure,
-  z.literal('ownership'),
-  z.literal('cancel-unconfirmed'),
-]);
 const nativeSchema = schema.extend({
+  revision: z.number().int().nonnegative().safe().optional(),
   skippedVersions: z.array(releaseVersion).max(128).optional(),
-  failure: cachedFailure.optional(),
-  failureId: z.string().uuid().optional(),
   native: z
     .object({
       running: releaseVersion,
@@ -79,7 +80,8 @@ function guarded<T>(run: () => T): T {
     return run();
   } catch (error) {
     if (error instanceof UpdateError) throw error;
-    throw new UpdateError('preferences');
+    if (error instanceof OwnedStateBusyError) throw new UpdateError('busy', { cause: error });
+    throw new UpdateError('preferences', { cause: error });
   }
 }
 function load(folder: InstructionStateDirectory | undefined, fileName: FileName): Preferences {
@@ -89,7 +91,11 @@ function load(folder: InstructionStateDirectory | undefined, fileName: FileName)
       const text = Buffer.from(
         readStateFile(file, fileName === nativeFile ? 8192 : 4096).bytes,
       ).toString('utf8');
-      return (fileName === nativeFile ? nativeSchema : schema).parse(JSON.parse(text));
+      try {
+        return (fileName === nativeFile ? nativeSchema : schema).parse(JSON.parse(text));
+      } catch (cause) {
+        throw new UpdateError('invalid-preferences', { cause });
+      }
     }) ?? { mode: 'manual' }
   );
 }
@@ -126,18 +132,23 @@ function writePreferences(
       if (next === before) return before;
       const record = (fileName === nativeFile ? nativeSchema : schema).parse(next);
       const temp = 'cli-updates-' + randomUUID() + '.tmp';
-      const saved = withStateFile(folder, temp, 'new', (file) =>
-        appendStateFile(file, file.stat, [Buffer.from(JSON.stringify(record) + '\n')]),
-      );
-      if (!saved) throw new UpdateError('preferences');
       const path = join(folder.path, temp);
+      let created: StateFile['stat'] | undefined;
       try {
+        const saved = withStateFile(folder, temp, 'new', (file) => {
+          created = file.stat;
+          return appendStateFile(file, file.stat, [Buffer.from(JSON.stringify(record) + '\n')]);
+        });
+        if (!saved) throw new UpdateError('preferences');
         assertStateDirectory(folder);
         if (!sameStateFileSnapshot(saved, assertStateFilePath(folder, path, saved)))
           throw new UpdateError('preferences');
         renameSync(path, join(folder.path, fileName));
       } catch (error) {
-        unlinkSync(path);
+        if (created) {
+          assertStateFilePath(folder, path, created);
+          unlinkSync(path);
+        }
         throw error;
       }
       syncStateDirectory(folder);

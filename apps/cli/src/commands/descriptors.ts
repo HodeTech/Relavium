@@ -2449,7 +2449,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
   {
     path: ['update'],
     label: 'Update Relavium',
-    description: 'Check npm and install a verified CLI release for the next launch.',
+    description: 'Check for updates and install a verified CLI release for the next launch.',
     effect: 'write',
     availability: 'implemented',
     aliases: [],

@@ -1,6 +1,9 @@
 <p class="native-preview" data-i18n="preview">
   Private preview. Test downloads from <bdi dir="ltr">@DOWNLOADS@</bdi> on an isolated computer.
 </p>
+<p id="native-guide">
+  <a data-home data-i18n="npmGuide" href="/docs#installation">npm requirements</a>
+</p>
 <div class="native-picker" hidden>
   <label for="native-target" data-i18n="target">Operating system and processor</label>
   <select id="native-target">
@@ -38,9 +41,8 @@
       CLI <bdi id="native-version" dir="ltr"></bdi> · <bdi id="native-bytes" dir="ltr"></bdi> bytes
     </p>
     <code id="native-triple" dir="ltr"></code>
-    <p data-i18n="minimum">
-      Minimum OS qualification is pending. <bdi id="native-floor" dir="ltr"></bdi>
-    </p>
+    <p data-i18n="minimum">The oldest supported OS version is still being tested.</p>
+    <p data-i18n="linuxMinimum" hidden>Requires <bdi dir="ltr">glibc ≥ 2.34</bdi>.</p>
     <p data-i18n="helperSize">
       Installer · <bdi id="native-size" dir="ltr"></bdi> bytes · <bdi dir="ltr">SHA-256</bdi>
     </p>
@@ -66,4 +68,3 @@
     <a href="/install-v1.cmd" dir="ltr" hidden>install-v1.cmd</a>
   </details>
 </div>
-<noscript><a href="/docs#installation">Installation guide</a></noscript>

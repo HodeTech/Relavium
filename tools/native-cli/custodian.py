@@ -50,9 +50,11 @@ def _context(phase, claims, request):
         "run_id": str(request["run"]), "run_attempt": str(request["attempt"]),
         "runner_environment": "github-hosted",
     }
-    require(all(claims.get(k) == value for k, value in expected.items())
-            and claims.get("job_workflow_ref", path) == path
-            and claims.get("job_workflow_sha", request["source"]) == request["source"],
+    # GitHub documents the job_workflow_* pair for reusable workflows.
+    # This workflow is direct. If supplied, require both claims to match.
+    if "job_workflow_ref" in claims or "job_workflow_sha" in claims:
+        expected.update(job_workflow_ref=path, job_workflow_sha=request["source"])
+    require(all(claims.get(k) == value for k, value in expected.items()),
             "unexpected verified release identity")
 
 

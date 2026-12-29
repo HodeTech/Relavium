@@ -1,5 +1,8 @@
 """Isolated ADR-0276 drills. No real keys, registry access or public endpoints."""
+import io
 import json
+import os
+import tarfile
 import sqlite3
 import tempfile
 import unittest
@@ -11,7 +14,7 @@ from unittest.mock import patch
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from tuf.api.exceptions import ExpiredMetadataError
 
-from build import PINS, digest
+from build import KEYRING, PINS, digest
 from bundle import encode, seal
 from inventory import Attempt, Qualification, prepare, restore, restore_for_reissue, reviewed
 from promotion import Approval, Published, promote, reconcile
@@ -19,7 +22,7 @@ from r2 import TIMESTAMP, Conflict, Stored, Uncertain
 from repository import Rehearsal, Release, verify_repository
 from signing import request, required_checks, verify_linux
 from test_repository import after_outage
-from test_signing import make_payload
+from test_signing import fixture_keyrings, make_payload
 
 LINUX = "x86_64-unknown-linux-gnu"
 MAC = "aarch64-apple-darwin"
@@ -66,20 +69,30 @@ class PromotionTest(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
+        self.enterContext(patch.dict(KEYRING, fixture_keyrings()))
         self.home = Path(work.name)
         self.repo = Rehearsal(self.home / "signed")
         self.trust = self.repo.root_path.read_bytes()
         self.vault = self.home / "private"
         self.journal = self.home / "ledger"
-        self.vault.mkdir()
-        self.journal.mkdir()
+        self.vault.mkdir(mode=0o700)
+        self.journal.mkdir(mode=0o700)
         self.origin = Origin()
         self.registry = Registry(self.origin.calls)
         self.npm = self.home / "original.tgz"
         self.release("0.2.1")
 
-    def release(self, version, previous=None, targets=(LINUX,), profile="distribution"):
-        self.npm.write_bytes(b"original package " + version.encode())
+    def release(self, version, previous=None, targets=(LINUX,), profile="distribution", *, adapter=None):
+        with tarfile.open(self.npm, "w:gz", format=tarfile.USTAR_FORMAT) as package:
+            for target in targets:
+                name = f"dist/native-fs/{target}.node"
+                data = adapter or ("node_modules/relavium/" + name).encode()
+                info = tarfile.TarInfo("package/" + name)
+                info.size = len(data)
+                package.addfile(info, io.BytesIO(data))
+            info = tarfile.TarInfo("package/version")
+            info.size = len(version)
+            package.addfile(info, io.BytesIO(version.encode()))
         self.attempt = Attempt("e" * 40, "v" + version, 456, 1, targets,
                                digest(self.npm.read_bytes()), previous)
         self.proofs = {}
@@ -135,12 +148,13 @@ class PromotionTest(unittest.TestCase):
     def test_release_order_bootstrap_binding_and_idempotency(self):
         identity = self.approve()
         self.assertEqual(self.approve(), identity)
+        original = self.npm.read_bytes()
         self.npm.unlink()
         self.proofs[LINUX].helper.unlink()
         self.promote()
         inventory = reviewed(self.vault, identity)
         self.assertEqual(self.origin.objects.keys(), inventory["objects"].keys())
-        self.assertEqual(self.registry.read("0.2.1").archive, b"original package 0.2.1")
+        self.assertEqual(self.registry.read("0.2.1").archive, original)
         installer = inventory["proofs"][LINUX]["helper"]
         self.assertEqual(self.origin.read(installer).data, LINUX.encode())
         calls = self.origin.calls
@@ -183,7 +197,8 @@ class PromotionTest(unittest.TestCase):
         proof.helper.write_bytes(LINUX.encode())
         original = json.loads(proof.receipt.read_bytes())
         for key in ("scope", "hostProfile", "source", "target", "version", "node",
-                    "abi", "runtimeSha256", "npmSha256", "pnpm", "missingNotices"):
+                    "abi", "runtimeSha256", "npmSha256", "pnpm", "missingNotices",
+                    "rust", "platformSdk", "adapterSha256"):
             altered = {**original, "build": {**original["build"], key: "bad"}}
             proof.receipt.write_text(json.dumps(altered))
             with self.assertRaises(ValueError):
@@ -193,6 +208,61 @@ class PromotionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.approve()
         self.assertFalse(self.origin.calls)
+
+    def test_even_a_content_addressed_extra_helper_cannot_enter_the_vault(self):
+        identity = self.approve()
+        extra = digest(b"extra") + ".relavium-installer-1-" + LINUX
+        (self.vault / identity / "targets" / extra).write_bytes(b"extra")
+        with self.assertRaisesRegex(ValueError, "changed frozen object set"):
+            self.promote()
+        self.assertFalse(self.origin.calls)
+
+    def test_registry_failures_are_uncertain_and_private(self):
+        self.approve()
+        for action in ("read", "publish"):
+            with self.subTest(action=action), patch.object(
+                    self.registry, action, side_effect=RuntimeError("private")), \
+                    self.assertRaisesRegex(Uncertain, "^npm registry confirmation unavailable$") as error:
+                self.promote()
+            self.assertTrue(error.exception.__suppress_context__)
+        self.assertEqual(self.events()[-1][:2], ("intent", "npm"))
+        self.assertNotIn(TIMESTAMP, self.origin.objects)
+
+    @unittest.skipUnless(os.name == "posix", "private Unix modes")
+    def test_private_operator_directories_files_and_ledger(self):
+        for folder in (self.vault, self.repo.directory, self.repo.directory / "metadata",
+                       self.repo.directory / "targets"):
+            folder.chmod(0o750)
+            with self.subTest(folder=folder.name), self.assertRaisesRegex(ValueError, "private"):
+                self.approve()
+            folder.chmod(0o700)
+        identity = self.approve()
+        self.journal.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "private"):
+            self.promote()
+        self.journal.chmod(0o700)
+        for name in ("writer", "events.sqlite", "events.sqlite-journal"):
+            path = self.journal / name
+            if path.exists():
+                path.unlink()
+            path.symlink_to(self.npm)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "ordinary"):
+                self.promote()
+            path.unlink()
+        self.assertFalse(self.origin.calls)
+        self.promote()
+        for parent in (self.vault, self.journal, self.repo.directory):
+            for path in parent.rglob("*"):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o700 if path.is_dir() else 0o600)
+        shared = self.home / "shared"
+        shared.mkdir()
+        shared.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "private"):
+            restore(self.vault, shared / "recovered", self.trust, identity)
+        approval = self.vault / identity / "approval.json"
+        approval.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "private"):
+            self.promote()
 
     def test_required_targets_and_platform_specific_proofs(self):
         first = self.approve()
@@ -270,6 +340,7 @@ class PromotionTest(unittest.TestCase):
         self.approve()
         with self.assertRaisesRegex(ValueError, "reconciliation"):
             self.promote()
+        (self.journal / "writer").touch(mode=0o600, exist_ok=True)
         with closing(sqlite3.connect(self.journal / "writer")) as lock:
             lock.execute("BEGIN EXCLUSIVE")
             with self.assertRaises(sqlite3.OperationalError):
@@ -648,6 +719,7 @@ class PromotionTest(unittest.TestCase):
         path.unlink()
         with self.assertRaises(FileNotFoundError):
             self.promote()
+        path.touch(mode=0o600)
         path.write_bytes(changed)
         with self.assertRaisesRegex(ValueError, "approval"):
             self.promote()
@@ -658,12 +730,14 @@ class PromotionTest(unittest.TestCase):
         for damage, error in ((None, FileNotFoundError), (changed, ValueError)):
             path.unlink()
             if damage:
+                path.touch(mode=0o600)
                 path.write_bytes(damage)
             with self.assertRaises(error):
                 restore(self.vault, output, self.trust, second)
             with self.assertRaises(error):
                 restore_for_reissue(self.vault, output, self.trust, second, self.repo.sign)
             self.assertFalse(output.exists())
+            path.touch(mode=0o600)
             path.write_bytes(original)
         restore(self.vault, output, self.trust, second)
 
@@ -677,6 +751,7 @@ class PromotionTest(unittest.TestCase):
         with self.assertRaises((ValueError, FileNotFoundError)):
             self.promote()
         self.assertFalse(path.exists())
+        path.touch(mode=0o600)
         path.write_bytes(encode({**json.loads(original), "npm_evidence_sha256": "c" * 64}))
         self.approval = replace(self.approval, npm_evidence_sha256="c" * 64)
         with self.assertRaisesRegex(ValueError, "approval"):

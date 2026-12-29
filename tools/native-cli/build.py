@@ -20,6 +20,8 @@ import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from local_files import publish_tree, read_file
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 CLI = ROOT / "apps/cli"
@@ -33,6 +35,10 @@ WINDOWS = sys.platform == "win32"
 NODE = "node.exe" if WINDOWS else "bin/node"
 RUNTIME = "Relavium.exe" if WINDOWS else "Relavium"
 SQLITE = "better-sqlite3/build/Release/better_sqlite3.node"
+
+ADAPTERS = {f"node_modules/relavium/dist/native-fs/{t}.node" for t in PINS["targets"]}
+MAGIC = (b"MZ", b"\x7fELF", b"!<arch>\n", *(bytes.fromhex(value) for value in (
+    "feedface", "feedfacf", "cefaedfe", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca")))
 
 
 def require(condition, reason):
@@ -315,20 +321,52 @@ def contains_private_path(data, prefixes):
     return False
 
 
-def verify_build_paths(path, data, workspace):
+def verify_build_paths(path, data, workspace, *, signing=False):
     # The upstream binaries embed their own GitHub runner's home. Only the
     # exact locked file may contain it. Scan our checkout and scratch anyway.
     expected = KEYRING.get(path)
-    if expected is not None:
+    if expected is not None and (not signing or digest(data) == expected):
         require(digest(data) == expected, "unrecognized upstream keyring")
         prefixes = (ROOT, workspace)
     else:
         prefixes = (ROOT, workspace, Path.home())
     component = "SQLite addon" if path == "node_modules/" + SQLITE else "payload"
-    require(not contains_private_path(data, prefixes), f"private build path in {component}")
+    require(not contains_private_path(data, {p for raw in prefixes for p in (raw, raw.resolve())}),
+            f"private build path in {component}")
 
 
-def inventory(root):
+def adapter_name(target):
+    return f"node_modules/relavium/dist/native-fs/{target}.node"
+
+
+def keyring_name(target):
+    cpu = "arm64" if target.startswith("aarch64") else "x64"
+    platform_id = (f"win32-{cpu}-msvc" if target.endswith("windows-msvc") else
+                   f"darwin-{cpu}" if target.endswith("darwin") else f"linux-{cpu}-{target.split('-')[-1]}")
+    return f"node_modules/@napi-rs/keyring-{platform_id}/keyring.{platform_id}.node"
+
+
+def inspect_file(path, data, workspace, target, *, with_host=False, signed_output=False):
+    """Keep build, signing and final archive inspection on the same allowlist."""
+    require(re.fullmatch(r"[A-Za-z0-9@._/-]+", path), "non-portable package path")
+    lower = path.lower()
+    require(not lower.endswith((".map", ".dll", ".dylib", ".so", ".a", ".o", ".pdb", ".pem", ".key")),
+            "unapproved binary or map")
+    windows = target.endswith("-windows-msvc")
+    ext = ".exe" if windows else ""
+    # A signed module can differ from the upstream distribution. Only the
+    # pinned upstream bytes qualify for the shared runner-home exception.
+    verify_build_paths(path, data, workspace, signing=signed_output and (windows or target.endswith("darwin")))
+    if lower.endswith((".js", ".cjs", ".mjs")):
+        require(not re.search(rb"sourceMappingURL\s*=\s*data:", data, re.I), "inline map in payload")
+    if lower.endswith((".exe", ".node")) or data.startswith(MAGIC):
+        require(path in ADAPTERS or path in {"runtime/Relavium" + ext, "node_modules/" + SQLITE,
+                                              keyring_name(target)}
+                or with_host and path in {"launcher" + ext, "maintain" + ext}, "unexpected executable")
+
+
+def inventory(root, target=None):
+    target = target or host()
     components, missing, seen = [], [], set()
     for folder, names, files in os.walk(root):
         base = Path(folder)
@@ -347,15 +385,8 @@ def inventory(root):
             seen.add(path.lower())
             if stat.S_ISDIR(mode):
                 continue
-            require(f.suffix.lower() not in (".map", ".dll", ".dylib", ".so", ".a", ".o", ".pdb"),
-                    "unapproved binary or map")
-            data = f.read_bytes()
-            verify_build_paths(path, data, root.parent)
-            if f.suffix.lower() in {".js", ".cjs", ".mjs"}:
-                require(b"sourceMappingURL=data:" not in data, "inline map in payload")
+            inspect_file(path, read_file(f, 192 << 20, empty=True), root.parent, target)
             executable = path == "runtime/" + RUNTIME
-            if data.startswith((b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")):
-                require(executable or f.suffix == ".node", "unexpected executable")
             f.chmod(0o755 if executable else 0o644)
         if "package.json" not in files:
             continue
@@ -394,10 +425,7 @@ def build(archive, out, artifact):
         shutil.copyfile(toolchain / "LICENSE", root / "runtime/LICENSE")
         modules = dependencies(scratch / "workspace", toolchain, node)
         output_modules = root / "node_modules"
-        cpu = "arm64" if target.startswith("aarch64") else "x64"
-        platform_id = {"win32": f"win32-{cpu}-msvc", "darwin": f"darwin-{cpu}",
-                       "linux": f"linux-{cpu}-{target.split('-')[-1]}"}[sys.platform]
-        keyring = f"@napi-rs/keyring-{platform_id}/keyring.{platform_id}.node"
+        keyring = keyring_name(target).removeprefix("node_modules/")
         require("node_modules/" + keyring in KEYRING, "missing upstream keyring pin")
         materialize(modules, output_modules, keyring)
         app = output_modules / "relavium"
@@ -405,7 +433,7 @@ def build(archive, out, artifact):
         manifest = json.loads((app / "package.json").read_bytes())
         require(all((output_modules / n / "package.json").is_file()
                     for n in manifest["dependencies"]), "missing production dependency")
-        components, missing = inventory(root)
+        components, missing = inventory(root, target)
         require(not missing, "missing dependency license text")
         sbom = root / "sbom.json"
         write_json(sbom, {"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
@@ -413,6 +441,7 @@ def build(archive, out, artifact):
         record = {"scope": "release-complete" if artifact else "development-current",
                   "version": manifest["version"], "target": target, "source": source,
                   "npmSha256": sha, "node": PINS["version"], "abi": PINS["abi"],
+                  "adapterSha256": digest(read_file(root / adapter_name(target), 8 << 20)),
                   "runtimeSha256": pin["sha256"], "pnpm": "9.12.3",
                   "lockSha256": digest((ROOT / "pnpm-lock.yaml").read_bytes()),
                   "sbomSha256": digest(sbom.read_bytes()), "missingNotices": missing}
@@ -421,7 +450,7 @@ def build(archive, out, artifact):
             scratch, quiet=True)
         require(run([root / "runtime" / RUNTIME, app / "dist/index.js", "--version"],
                     scratch, quiet=True).split()[-1] == manifest["version"], "CLI version mismatch")
-        root.rename(out)
+        publish_tree(root, out)
         print(json.dumps(record, sort_keys=True))
 
 

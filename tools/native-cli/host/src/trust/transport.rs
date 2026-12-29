@@ -136,23 +136,36 @@ async fn network(
         .send()
         .await
         .map_err(|_| offline())?;
-    match response.status() {
-        StatusCode::NOT_FOUND if request.next_root() => return Ok(None),
+    if !accept_response(
+        request,
+        response.status(),
+        response.headers(),
+        response.content_length(),
+    )? {
+        return Ok(None);
+    }
+    Ok(Some(Box::pin(
+        response.bytes_stream().map_err(|_| transfer(offline())),
+    )))
+}
+
+fn accept_response(
+    request: Request<'_>,
+    status: StatusCode,
+    headers: &header::HeaderMap,
+    length: Option<u64>,
+) -> io::Result<bool> {
+    match status {
+        StatusCode::NOT_FOUND if request.next_root() => return Ok(false),
         StatusCode::OK => {}
         status if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS => {
             return Err(offline());
         }
         _ => return Err(invalid()),
     }
-    check(!response.headers().contains_key(header::CONTENT_ENCODING))?;
-    check(
-        response
-            .content_length()
-            .is_none_or(|length| length <= request.limit),
-    )?;
-    Ok(Some(Box::pin(
-        response.bytes_stream().map_err(|_| transfer(offline())),
-    )))
+    check(!headers.contains_key(header::CONTENT_ENCODING))?;
+    check(length.is_none_or(|length| length <= request.limit))?;
+    Ok(true)
 }
 
 impl Delivery {
@@ -273,6 +286,99 @@ impl Transport for Delivery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_missing_next_root_may_end_rotation() {
+        let request = Request {
+            name: "2.root.json",
+            role: Some(Metadata::Root(2)),
+            limit: LIMITS.max_root_size,
+        };
+        let mut headers = header::HeaderMap::new();
+        assert!(!accept_response(request, StatusCode::NOT_FOUND, &headers, None).unwrap());
+        assert!(
+            accept_response(
+                Request {
+                    role: Some(Metadata::Timestamp),
+                    ..request
+                },
+                StatusCode::NOT_FOUND,
+                &headers,
+                None
+            )
+            .is_err()
+        );
+        for (status, kind) in [
+            (StatusCode::FOUND, ErrorKind::InvalidData),
+            (StatusCode::PARTIAL_CONTENT, ErrorKind::InvalidData),
+            (StatusCode::SERVICE_UNAVAILABLE, ErrorKind::NotConnected),
+            (StatusCode::TOO_MANY_REQUESTS, ErrorKind::NotConnected),
+        ] {
+            assert_eq!(
+                accept_response(request, status, &headers, None)
+                    .unwrap_err()
+                    .kind(),
+                kind
+            );
+        }
+        assert!(accept_response(request, StatusCode::OK, &headers, Some(request.limit)).unwrap());
+        assert!(
+            accept_response(request, StatusCode::OK, &headers, Some(request.limit + 1)).is_err()
+        );
+        headers.insert(header::CONTENT_ENCODING, "gzip".parse().unwrap());
+        assert!(accept_response(request, StatusCode::OK, &headers, None).is_err());
+    }
+
+    #[test]
+    fn flat_names_are_bounded_to_single_ascii_components() {
+        for valid in ["a", "A_1-b.json", &"x".repeat(240)] {
+            assert!(flat(valid));
+        }
+        for invalid in [
+            "",
+            ".x",
+            "x.",
+            "x..y",
+            "x/y",
+            "x\\y",
+            "é",
+            "%2e",
+            &"x".repeat(241),
+        ] {
+            assert!(!flat(invalid));
+        }
+    }
+
+    #[test]
+    fn https_client_refuses_cleartext_before_opening_a_socket() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = Url::parse(&format!(
+            "http://{}/timestamp.json",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        let request = Request {
+            name: "timestamp.json",
+            role: Some(Metadata::Timestamp),
+            limit: LIMITS.max_timestamp_size,
+        };
+        let client = https()
+            .no_proxy()
+            .timeout(Duration::from_secs(2))
+            .build()
+            .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let error = runtime
+            .block_on(network(&client, &url, request))
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), ErrorKind::NotConnected);
+        assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    }
 
     #[test]
     fn accepts_only_the_two_exact_origins_and_the_expected_name_layout() {

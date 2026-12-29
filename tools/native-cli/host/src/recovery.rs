@@ -192,6 +192,9 @@ pub fn resume_repair(layout: &Layout) -> io::Result<()> {
         let _sessions = layout.exclusive()?;
         let old = layout.selection()?;
         if let Err(error) = finish_repair(layout, &old) {
+            if delivery::reason(&error) == "busy" {
+                return Err(error);
+            }
             // Only set aside a failed intent when the live selection is intact.
             let v = &old.current;
             archive::verify(&v.dir(layout)?, TARGET, &v.version, &v.manifest)?;

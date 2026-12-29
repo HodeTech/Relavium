@@ -6,9 +6,10 @@ use std::io::{self, Error};
 use std::mem::{offset_of, size_of};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::{Component, Path, Prefix};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::{Command, ExitStatus};
 use std::ptr;
+use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{
     ERROR_INVALID_HANDLE, ERROR_SUCCESS, GENERIC_ALL, GENERIC_WRITE, LocalFree,
 };
@@ -41,8 +42,12 @@ impl Drop for Descriptor {
     }
 }
 
-// SAFETY: owner must refer to a validated SID in a live descriptor.
-unsafe fn check_owner(owner: PSID) -> io::Result<()> {
+// Cache only the process principal. The file's owner and DACL are always
+// read from the live handle. CopySid preserves alignment and avoids caching
+// a pointer into a temporary TOKEN_USER buffer.
+type Principal = [u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+
+fn principal() -> io::Result<Principal> {
     let mut handle = ptr::null_mut();
     // SAFETY: On success the token is an owned kernel handle. TokenUser
     // writes the SID into the aligned buffer and points to it from TOKEN_USER.
@@ -66,7 +71,52 @@ unsafe fn check_owner(owner: PSID) -> io::Result<()> {
         }
         require(used as usize >= size_of::<TOKEN_USER>())?;
         let sid = (*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid;
-        require(!sid.is_null() && IsValidSid(sid) != 0 && EqualSid(owner, sid) != 0)
+        require(!sid.is_null() && IsValidSid(sid) != 0)?;
+        let mut copy = Principal::default();
+        require(CopySid(SECURITY_MAX_SID_SIZE, copy.as_mut_ptr().cast(), sid) != 0)?;
+        Ok(copy)
+    }
+}
+
+// SAFETY: owner must refer to a validated SID in a live descriptor.
+unsafe fn check_owner(owner: PSID) -> io::Result<()> {
+    static USER: OnceLock<Principal> = OnceLock::new();
+    let sid = match USER.get() {
+        Some(sid) => sid,
+        None => {
+            let value = principal()?;
+            USER.get_or_init(|| value)
+        }
+    };
+    // SAFETY: EqualSid only reads the two valid SIDs.
+    require(unsafe { EqualSid(owner, sid.as_ptr().cast_mut().cast()) } != 0)
+}
+
+/// An environment variable alone cannot authorize a redirected command
+/// switch. Ask Windows for the actual redirected folder.
+pub(crate) fn roaming_folder() -> io::Result<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_RoamingAppData, SHGetKnownFolderPath};
+    let mut path = ptr::null_mut();
+    // SAFETY: the OS allocates a terminated string on success. Free its
+    // allocation even on failure, after copying any successful result.
+    unsafe {
+        let result = SHGetKnownFolderPath(&FOLDERID_RoamingAppData, 0, ptr::null_mut(), &mut path);
+        let folder = if result == 0 && !path.is_null() {
+            let mut len = 0;
+            while *path.add(len) != 0 {
+                len += 1;
+            }
+            Ok(PathBuf::from(OsString::from_wide(
+                std::slice::from_raw_parts(path, len),
+            )))
+        } else {
+            Err(Error::other("permissions"))
+        };
+        CoTaskMemFree(path.cast());
+        folder
     }
 }
 
@@ -108,7 +158,7 @@ unsafe fn check_acl(owner: PSID, acl: *mut ACL) -> io::Result<()> {
     Ok(())
 }
 
-pub fn validate(path: &Path) -> io::Result<()> {
+pub(crate) fn local_path(path: &Path) -> io::Result<()> {
     let mut parts = path.components();
     require(matches!(parts.next(), Some(Component::Prefix(p))
         if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))))?;
@@ -118,6 +168,11 @@ pub fn validate(path: &Path) -> io::Result<()> {
             matches!(part, Component::Normal(name) if !name.as_encoded_bytes().contains(&b':')),
         )?;
     }
+    Ok(())
+}
+
+pub fn validate(path: &Path) -> io::Result<()> {
+    local_path(path)?;
     let file = OpenOptions::new()
         .read(true)
         .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
@@ -210,6 +265,19 @@ mod tests {
     #[test]
     fn runtime_holds_an_independent_lease() {
         use std::process::Stdio;
+        // Isolate the inheritable handle from parallel tests spawning children.
+        if std::env::var_os("TEST_SINGLE_LAUNCHER").is_none() {
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "windows::tests::runtime_holds_an_independent_lease",
+                ])
+                .env("TEST_SINGLE_LAUNCHER", "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
         let tmp = tempfile::tempdir().unwrap();
         let layout = crate::Layout {
             root: tmp.path().into(),
@@ -224,10 +292,11 @@ mod tests {
             .spawn()
             .unwrap();
         drop(lease);
-        let blocked = layout.exclusive().is_err();
+        let blocked = layout.exclusive().unwrap_err();
         drop(child.stdin.take());
         assert!(child.wait().unwrap().success());
-        assert!(blocked);
+        assert_eq!(blocked.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(crate::delivery::reason(&blocked), "busy");
         drop(layout.exclusive().unwrap());
     }
 
@@ -293,6 +362,44 @@ mod tests {
         }
         assert_eq!(MODIFY & FILE_GENERIC_READ, 0);
         assert_ne!(MODIFY & FILE_GENERIC_WRITE, 0);
+    }
+
+    #[test]
+    fn validate_checks_the_live_file_dacl() -> io::Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("empty");
+        std::fs::write(&path, [])?;
+        validate(&path)?;
+        let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        // Deny the same write before granting it. The verifier must reject
+        // the ambiguous ACL without giving anyone write access to this file.
+        let acl: Vec<_> = "D:P(D;;0x4;;;BU)(A;;FA;;;OW)(A;;0x4;;;BU)\0"
+            .encode_utf16()
+            .collect();
+        let mut allocated = ptr::null_mut();
+        // SAFETY: both strings are terminated. The descriptor stays alive
+        // until the file's new DACL has been applied.
+        unsafe {
+            if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                acl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut allocated,
+                ptr::null_mut(),
+            ) == 0
+            {
+                return Err(Error::last_os_error());
+            }
+            let descriptor = Descriptor(allocated);
+            if SetFileSecurityW(name.as_ptr(), DACL_SECURITY_INFORMATION, descriptor.0) == 0 {
+                return Err(Error::last_os_error());
+            }
+        }
+        assert!(validate(&path).is_err());
+        Ok(())
     }
 
     #[test]

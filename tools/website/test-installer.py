@@ -1,6 +1,7 @@
 """Exercise the piped Bash installer offline, including npm's directory rebuild."""
 
 import html
+import json
 import os
 from pathlib import Path
 import shutil
@@ -36,7 +37,7 @@ if (args[0] === 'config') {
   }
   console.log('ignore-scripts=' + (process.env.npm_config_ignore_scripts || 'false'));
   console.log('strict-allow-scripts=' + (scenario === 'strict'));
-  console.log('allow-scripts=' + (process.env.npm_config_allow_scripts || ''));
+  console.log('allow-scripts=' + (process.env.npm_config_allow_scripts ?? ''));
   process.exit(0);
 }
 assert.equal(args[args.indexOf('--prefix') + 1], process.cwd());
@@ -279,6 +280,7 @@ exec "$REAL_NODE" -e 'Object.defineProperty(process.versions, "node", {value:"21
                 self.assertEqual(list(self.store.iterdir()), [])
 
     def test_explicit_script_policy(self):
+        self.assertIn("restricts", self.pipe(npm_config_allow_scripts="").stderr)
         for packages in ["other", "better-sqlite3@12.11.0", "better-sqlite3@^12.0.0 || 12.11.1"]:
             result = self.pipe(npm_config_allow_scripts=packages)
             self.assertNotEqual(result.returncode, 0)
@@ -332,6 +334,63 @@ exec "$REAL_NODE" -e 'Object.defineProperty(process.versions, "node", {value:"21
         self.store.rmdir()
         self.store.symlink_to(self.project)
         self.refused(self.pipe(), "permissions")
+
+    def test_refuse_a_stage_redirected_outside_the_store(self):
+        result = self.pipe()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        before = self.launcher.readlink()
+        outside = self.root / "unmanaged"
+        before.parent.rename(outside)
+        before.parent.symlink_to(outside, target_is_directory=True)
+        self.assertIn("already exists", self.pipe().stderr)
+        self.assertEqual(self.launcher.readlink(), before)
+        self.assertTrue((outside / "relavium.mjs").is_file())
+
+    def test_embedded_update_handoff(self):
+        first = self.pipe("--version", "0.1.1")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        previous = self.launcher.resolve(strict=True)
+        request = dict(stage=str(previous.parent), version="0.2.0", integrity="sha512-" + "A"*86 + "==")
+        # The two generated downloads inline the same modules as the CLI bundle.
+        # Apply its one request substitution and point execPath at the fixture's Node/npm pair.
+        program = INSTALLER.split("<<'RELAVIUM_INSTALL'\n")[1].split("\nRELAVIUM_INSTALL\n")[0]
+        marker = "const updateRequest = null;"
+        self.assertEqual(program.count(marker), 1)
+        program = program.replace(marker, "const updateRequest = JSON.parse(process.env.RELAVIUM_UPDATE_REQUEST);")
+        driver = """
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const child = spawn(process.execPath, ['--input-type=commonjs', '-', '--version', '0.2.0'], {
+  stdio: ['pipe', 'ignore', 'inherit', 'ipc'],
+});
+child.stdin.end("process.execPath = process.env.PATH + '/node';\\n" + fs.readFileSync(0));
+child.on('message', message => {
+  console.log(message);
+  if (process.argv[1] === 'disconnect') child.disconnect();
+  else child.send(process.argv[1]);
+});
+process.exitCode = 12;
+child.on('exit', code => { process.exitCode = code ?? 1; });
+"""
+        for answer in ("integrity", "stage", "disconnect", "deny", "activate"):
+            with self.subTest(answer=answer):
+                data = request.copy()
+                if answer == "integrity":
+                    data["integrity"] = "sha512-" + "B"*86 + "=="
+                if answer == "stage":
+                    data["stage"] = str(self.project)
+                result = subprocess.run([NODE, "-e", driver, answer], text=True, input=program,
+                                        capture_output=True, timeout=25, cwd=previous.parent,
+                                        env=dict(PATH=str(self.tools), HOME=str(self.home),
+                                                 RELAVIUM_UPDATE_REQUEST=json.dumps(data)))
+                expected = "" if answer in ("integrity", "stage") else "ready"
+                self.assertEqual(result.stdout.strip(), expected, result.stderr)
+                self.assertEqual(result.returncode == 0, answer == "activate", result.stderr)
+                if answer != "activate":
+                    self.assertEqual(self.launcher.resolve(strict=True), previous)
+                    self.assertEqual(list(self.store.iterdir()), [previous.parent])
+        self.assertNotEqual(self.launcher.resolve(strict=True), previous)
+        self.assertTrue(previous.exists())
 
     def test_activation_and_rollback(self):
         profile = self.home / ".zshrc"

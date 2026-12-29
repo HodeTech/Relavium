@@ -16,7 +16,9 @@ Object.assign(pageText.tr, {
   downloadHelper: 'Kurulum dosyasını indir',
   nativeDetails: 'Sürüm, doğrulama ve çevrimdışı kurulum',
   archive: 'CLI {0} · {1} bayt',
-  minimum: 'En düşük işletim sistemi sürümü henüz doğrulanmadı. {0}',
+  minimum: 'En eski desteklenen işletim sistemi sürümü hâlâ test ediliyor.',
+  linuxMinimum: '{0} gerekir.',
+  platformLabel: '{system} · {cpu} işlemci',
   helperSize: 'Kurulum dosyası · {0} bayt · {1}',
   verify:
     'Komut, HTTPS üzerinden bu siteye güvenir. Doğrudan indirdiğiniz dosyanın imzasını ve yayıncısını bağımsız olarak aldığınız sürüm kaydıyla karşılaştırın. Çalıştırmadan önce boyutu ve SHA-256 değerini kontrol edin. Bu değer tek başına imzalayanın kimliğini kanıtlamaz.',
@@ -42,7 +44,9 @@ Object.assign(pageText.de, {
   downloadHelper: 'Installationsprogramm herunterladen',
   nativeDetails: 'Version, Prüfung und Offline-Installation',
   archive: 'CLI {0} · {1} Byte',
-  minimum: 'Die Mindestversion des Betriebssystems wird noch geprüft. {0}',
+  minimum: 'Die älteste unterstützte Betriebssystemversion wird noch getestet.',
+  linuxMinimum: 'Erfordert {0}.',
+  platformLabel: '{system} für {cpu}',
   helperSize: 'Installationsprogramm · {0} Byte · {1}',
   verify:
     'Der Befehl vertraut dieser Website über HTTPS. Prüfen Sie beim direkten Download die Signatur und den Herausgeber anhand separat bezogener Versionsangaben. Vergleichen Sie vor dem Start die Dateigröße und den SHA-256-Wert. Eine Prüfsumme allein belegt die Herkunft nicht.',
@@ -67,7 +71,9 @@ Object.assign(pageText.fr, {
   downloadHelper: 'Télécharger le programme d’installation',
   nativeDetails: 'Version, vérification et installation hors ligne',
   archive: 'CLI {0} · {1} octets',
-  minimum: 'La version minimale du système reste à confirmer. {0}',
+  minimum: 'La version minimale du système reste à confirmer.',
+  linuxMinimum: '{0} requis.',
+  platformLabel: '{system} pour {cpu}',
   helperSize: 'Programme d’installation · {0} octets · {1}',
   verify:
     'La commande fait confiance à ce site via HTTPS. Pour un téléchargement direct, vérifiez la signature et l’éditeur à partir des informations de version obtenues séparément. Comparez la taille et le SHA-256 avant exécution. Une somme de contrôle seule ne prouve pas l’identité du signataire.',
@@ -89,7 +95,9 @@ Object.assign(pageText.ar, {
   downloadHelper: 'تنزيل برنامج التثبيت',
   nativeDetails: 'الإصدار والتحقّق والتثبيت دون اتصال',
   archive: 'واجهة سطر الأوامر {0} · {1} بايت',
-  minimum: 'لم يُحدّد الحد الأدنى لإصدار النظام بعد. {0}',
+  minimum: 'لا يزال أقدم إصدار مدعوم قيد الاختبار.',
+  linuxMinimum: 'يتطلب {0}.',
+  platformLabel: '{system} لمعالج {cpu}',
   helperSize: 'برنامج التثبيت · {0} بايت · {1}',
   verify:
     'يثق الأمر بهذا الموقع عبر HTTPS. عند التنزيل المباشر، قارِن التوقيع والناشر بسجل الإصدار الذي حصلت عليه من مصدر مستقل. قارِن الحجم وقيمة SHA-256 قبل التشغيل. لا تكفي قيمة التحقق وحدها لإثبات هوية الموقّع.',
@@ -111,7 +119,9 @@ Object.assign(pageText.zh, {
   downloadHelper: '下载安装程序',
   nativeDetails: '版本、验证和离线安装',
   archive: 'CLI {0} · {1} 字节',
-  minimum: '最低系统版本尚待确认。{0}',
+  minimum: '仍在测试支持的最低系统版本。',
+  linuxMinimum: '需要 {0}。',
+  platformLabel: '{system}（{cpu} 处理器）',
   helperSize: '安装程序 · {0} 字节 · {1}',
   verify:
     '此命令通过 HTTPS 信任本站。直接下载时，请对照从独立渠道获取的版本记录核验签名和发布者。运行前请核对文件大小和 SHA-256 值。仅凭校验值无法证明签名者的身份。',
@@ -167,14 +177,12 @@ function setupInstallers() {
   const suggestion = element('p', '#native-suggestion');
   element('bdi', '#native-suggestion bdi').textContent =
     suggested === 'mac' ? 'macOS' : suggested === 'win' ? 'Windows' : 'Linux';
-  const available =
-    !!suggested && [...target.options].some((item) => item.dataset.system === suggested);
   function showTarget() {
     const choice = target.selectedOptions[0];
     const { helper, size, bytes, version, system } = choice.dataset;
     const unavailable = element('output', '#native-unavailable');
     suggestion.hidden = !!target.value || !suggested;
-    unavailable.hidden = !!helper || (!target.value && available);
+    unavailable.hidden = !!helper || !target.value;
     selected.hidden = !helper;
     details.open = false;
     if (!helper) {
@@ -196,14 +204,32 @@ function setupInstallers() {
       'targets/'.length,
       'targets/'.length + 64,
     );
-    element('bdi', '#native-floor').textContent = choice.value.endsWith('-unknown-linux-gnu')
-      ? 'glibc ≥ 2.34'
-      : '';
+    const gnu = choice.value.endsWith('-unknown-linux-gnu');
+    element('p', '[data-i18n="linuxMinimum"]').hidden = !gnu;
+    element('p', '[data-i18n="minimum"]').hidden = gnu;
   }
+  const platforms = [...target.options]
+    .filter((item) => item.dataset.system)
+    .map((item) => ({
+      item,
+      system: item.text.slice(0, item.text.lastIndexOf(' · ')),
+      cpu: item.value.startsWith('aarch64-') ? 'arm64' : 'x64',
+    }));
+  function localizePlatforms() {
+    const lang = document.documentElement.lang.split('-')[0];
+    const format = pageText[lang]?.platformLabel ?? '{system} for {cpu}';
+    for (const { item, system, cpu } of platforms) {
+      item.text = format.replace('{system}', system).replace('{cpu}', cpu);
+      if (item.selected) element('bdi', '#native-download bdi').textContent = item.text;
+    }
+  }
+  document.addEventListener('languagechange', localizePlatforms);
+  localizePlatforms();
   target.addEventListener('change', showTarget);
   showTarget();
   options.hidden = false;
   element('div', '.native-picker').hidden = false;
+  element('p', '#native-guide').hidden = true;
 }
 
 if (document.querySelector('.install-switch')) enhance(setupInstallers, 'install-ready');

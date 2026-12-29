@@ -53,6 +53,11 @@ it('bounds reads and preserves cancellation without exposing registry messages',
   expect(request).not.toHaveBeenCalled();
   await expect(checkRelease('latest', undefined, request)).rejects.toThrow('signature');
   await expect(
+    checkRelease('0.2.9', undefined, () =>
+      Promise.resolve(new Response('private', { status: 404 })),
+    ),
+  ).rejects.toThrow('not-found');
+  await expect(
     checkRelease('latest', undefined, () =>
       Promise.resolve(new Response('private', { status: 503 })),
     ),

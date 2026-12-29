@@ -7,10 +7,54 @@ trust root or publishing authority in this path. See the separate
 [delivery procedure](native-delivery.md) for the public endpoints and gates.
 Keep the [npm workflow](release-a-surface.md) and its existing approval intact.
 
+## Locked environment and private paths
+
+From the repository root, use a disposable Bash shell with CPython 3.13.
+Choose an absolute temporary parent outside the checkout. Use the same
+shell for the checks below. On Windows use the environment's
+`Scripts\python.exe` and an owner-only directory ACL.
+
+```bash
+set -euo pipefail
+umask 077
+work="$(mktemp -d "${TMPDIR:-/tmp}/relavium.XXXXXXXX")"
+work="$(cd "$work" && pwd -P)"
+python3.13 -m venv "$work/tools"
+py="$work/tools/bin/python"
+if [[ ! -x "$py" ]]; then py="$work/tools/Scripts/python.exe"; fi
+"$py" -m pip install --only-binary=:all: --require-hashes -r tools/native-cli/requirements.txt
+```
+
+For a preview, replace the angle-bracket values with the approved paths
+and the two independently recorded lowercase SHA-256 values from the
+private journal. Use a separate work directory and evidence for each
+channel. Supply `root` only for a rehearsal. Never substitute a production
+root on the command line.
+
+```bash
+vault='<absolute-path-to-approved-vault>'
+inventory='<64-hex-inventory-identity>'
+approval='<64-hex-approval-file-digest>'
+root='<absolute-path-to-rehearsal-public-root>'
+preview="$work/preview"
+[[ -d "$vault" && "$inventory" =~ ^[0-9a-f]{64}$ && "$approval" =~ ^[0-9a-f]{64}$ ]]
+```
+
+Keep the vault, journal, repository and restore parent private and owned
+by the operator. Use `0700` directories and `0600` private records on POSIX.
+Reject links, reparse points and writable shared ancestors. Use a new path
+for each preview and restore. Retain required evidence before discarding the
+temporary workspace.
+
 ## Build and qualify
 
-Run the [six pilot jobs](../../.github/workflows/native-cli.yml) against
-the exact package-test artifact from the current attempt. Each job consumes
+For a hosted dry run, choose **Release CLI** (`release.yml`) in Actions and
+dispatch the reviewed ref. Set `allow_off_main: true` only for a maintainer
+rehearsal on a branch outside main. Dispatch is build-only and cannot
+request a signing identity. The [release workflow](../../.github/workflows/release.yml)
+calls the [private pilot](../../.github/workflows/native-cli.yml) through
+`workflow_call`. Its six matrix legs run against
+the exact package-test artifact from the current attempt. Each leg consumes
 the same archive and validates the source and complete adapter set. Five jobs test updates
 with disposable keys. Intel macOS exercises installation and launch only.
 The locked signing tools lack an Intel macOS wheel. No job shares signing authority.
@@ -18,20 +62,17 @@ The release environment still needs a human review for npm. A pilot result
 cannot authorize native publication.
 
 For a local rehearsal, prepare the [payload](../reference/cli/native-distribution.md#local-checks)
-through the build step. Use a new tree without host executables. From
-`tools/native-cli` run these commands with CPython 3.13.
+through the build step in the same `$work` directory. Use a new tree
+without host executables. From the workspace root run
 
 ```bash
-python3.13 -m venv "$work/tools"
-py="$work/tools/bin/python"
-"$py" -m pip install --only-binary=:all: --require-hashes -r requirements.txt
+cd tools/native-cli
 "$py" -B -m unittest discover
 (cd host && PYTHON="$py" cargo test --locked --lib trust::tests::python_tuf -- --ignored)
 "$py" -B rehearse.py --payload "$work/tree"
 ```
 
-On Windows use `Scripts\python.exe` inside the environment. Keep build and
-test paths short and private. The [exercise](../../tools/native-cli/rehearse.py)
+Keep build and test paths short and private. The [exercise](../../tools/native-cli/rehearse.py)
 tests the initial candidate followed by **simulated** versions made in separate
 trees. It changes the isolated version constant for the patch and adds an
 incompatible migration for the next line. It tests interrupted transfer,
@@ -52,7 +93,11 @@ candidates, disposable accounts and the [UAT matrix](../roadmap/phases/cli-nativ
    Use [signing.request](../../tools/native-cli/signing.py) to bind all
    pre-signing bytes. Sign outside build and publishing jobs. Never patch a
    member of the verified npm tarball. Its platform adapter must already have
-   the required signature. For macOS and Windows use `seal_signed` with
+   the required signature. Compare `build.adapterSha256` with the matching
+   `package/dist/native-fs/<target>.node` member of the original npm archive.
+   On macOS and Windows use `signing.request(..., signed_output=True)`
+   only to review the digest after signing, when keyring bytes may have
+   changed. Use the default for all unsigned inputs. Use `seal_signed` with
    independently approved request and final digests plus pinned publisher
    identity. For Linux verify detached helper and archive signatures with
    `verify_linux`. Retain the `SigningReceipt` from the verifier alongside
@@ -117,7 +162,7 @@ unexpected costs. Do not measure individual users.
 
 ## Check the private website
 
-Choose a new child of an existing private directory outside the checkout.
+Use the [private preview variables](#locked-environment-and-private-paths) from the workspace root.
 On Unix this parent must belong to you with owner-only access. Supply an approved inventory and
 the independent SHA-256 of its approval file from the private journal.
 The [renderer](../../tools/website/native_installers.py) verifies restoration,

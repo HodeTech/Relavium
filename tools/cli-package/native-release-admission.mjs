@@ -1,7 +1,15 @@
 /** ADR-0125 early build admission. Publication requires independent ADR-0121 proof. */
 import { isReleaseRef } from './release-policy.mjs';
 import { isMainModule } from '../ci/tool-entry.mjs';
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
+
+// ADR-0276 requires the adapter in npm and the signed native archive to be identical.
+// Remove this stop only with protected pre-pack signing and per-target digest admission.
+export function requireNpmOnly(directory) {
+  if (lstatSync(directory, { throwIfNoEntry: false }))
+    throw new Error('NATIVE_ADAPTER_SIGNING_REQUIRED_BEFORE_PACK');
+}
+
 export function requireNativeReleasePolicy(text, { eventName, ref }) {
   if (
     !['push', 'workflow_dispatch'].includes(eventName) ||
@@ -19,6 +27,7 @@ export function requireNativeReleasePolicy(text, { eventName, ref }) {
 if (isMainModule(import.meta.url)) {
   try {
     if (process.argv.length !== 2) throw new Error('NATIVE_FS_RELEASE_USAGE');
+    requireNpmOnly(new URL('../../tools/native-cli/host/production', import.meta.url));
     requireNativeReleasePolicy(
       readFileSync(
         new URL(
@@ -31,7 +40,7 @@ if (isMainModule(import.meta.url)) {
     );
   } catch {
     console.error(
-      '::error::Native release build admission refused; the release policy must be accepted for a pushed release tag.',
+      '::error::Native release build admission refused; check release policy and the pre-pack adapter signing prerequisite.',
     );
     process.exitCode = 1;
   }

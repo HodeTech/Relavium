@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import shutil
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -146,9 +147,12 @@ class SignedReleases(unittest.TestCase):
 
     def test_signed_but_replayed_checkpoint_cannot_be_renewed(self):
         self.repo.publish([self.release()])
-        previous = self.timestamp.read_bytes()
+        previous = self.work / "old"
+        shutil.copytree(self.path, previous)
         self.repo.withdraw(LINUX, "0.2.1")
-        self.timestamp.write_bytes(previous)
+        # Replay the entire earlier view, without later numbered files.
+        shutil.rmtree(self.path)
+        previous.rename(self.path)
         self.assertIn(LINUX, self.channels())  # Fresh client alone cannot know a later version.
         with patch.object(self.repo, "sign") as signer:
             with self.assertRaisesRegex(ValueError, "protected checkpoint"):
@@ -273,6 +277,7 @@ class SignedReleases(unittest.TestCase):
                 path.unlink()
                 with self.assertRaises((FileNotFoundError, ValueError)):
                     self.channels()
+                path.touch(mode=0o600)
                 path.write_bytes(original + b"x")
                 with self.assertRaises((ValueError, exceptions.RepositoryError)):
                     self.channels()
@@ -295,7 +300,21 @@ class SignedReleases(unittest.TestCase):
             self.repo.publish([self.release("0.2.2")])
         self.assertFalse((self.meta / "2.targets.json").exists())
         self.assertEqual(self.timestamp.read_bytes(), before)
+        with self.assertRaisesRegex(ValueError, "immutable metadata conflict"):
+            self.channels()
+        (self.meta / "2.snapshot.json").unlink()
         self.assertEqual(self.channels()[LINUX]["stable"], "0.2.1")
+
+    def test_extra_metadata_targets_and_unbound_history_are_rejected(self):
+        self.repo.publish([self.release()])
+        for name in ("metadata/notes.txt", "metadata/2.targets.json", "targets/extra.js",
+                     "targets/" + "a" * 64 + ".relavium-installer-1-" + LINUX):
+            with self.subTest(name=name):
+                path = self.path / name
+                repository._write(path, b"extra")
+                with self.assertRaises(ValueError):
+                    self.channels()
+                path.unlink()
 
     def test_bad_receipts_stop_before_signing(self):
         with patch.object(self.repo, "sign") as signer:
@@ -313,6 +332,14 @@ class SignedReleases(unittest.TestCase):
                 self.repo.publish([self.release(sha256="a"*64)])
             signer.assert_not_called()
         self.assertFalse(self.timestamp.exists())
+
+    def test_timestamp_only_names_the_current_snapshot(self):
+        self.repo.publish([self.release()])
+        timestamp = json.loads(self.timestamp.read_bytes())
+        timestamp["signed"]["meta"]["extra.json"] = timestamp["signed"]["meta"]["snapshot.json"]
+        self.timestamp.write_text(json.dumps(timestamp))
+        with self.assertRaisesRegex(ValueError, "unexpected timestamp"):
+            self.channels()
 
     def test_signed_metadata_requires_all_hashes_and_the_exact_target_set(self):
         self.repo.publish([self.release()])

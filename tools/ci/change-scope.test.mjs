@@ -89,6 +89,12 @@ test('a docs-only final push cannot hide a code change in a PR or a rename acros
   git('update-ref', 'refs/remotes/origin/main', base);
   const input = { ...push, ref: 'refs/heads/development', before: base, head: commit('README.md') };
   assert.equal(changeScope(input, git), 'content');
+  const mismatched = (...args) => (args[0] === 'rev-parse' ? base : git(...args));
+  assert.equal(changeScope(input, mismatched), 'full');
+  // A reverse docs-only diff is content too, but its old tip is not an ancestor.
+  const newer = commit('another.md');
+  git('checkout', '-q', '--detach', input.head);
+  assert.equal(changeScope({ ...input, before: newer }, git), 'full');
   mkdirSync(join(cwd, 'site'));
   git('mv', 'code.js', 'site/example.js');
   const moved = commit('site/test.html');

@@ -167,6 +167,10 @@ notices supply no causal evidence for these failures.
 
 ## Controlled reproductions
 
+These capacity tables are historical observations from temporary fixtures.
+The reproduction notes below describe the controls needed to repeat
+the experiment. The observations cannot qualify a release on their own.
+
 All probes used macOS arm64, Node 22.23.1, pnpm 9.12.3 and Vitest 3.2.6.
 The scripted provider ran locally with isolated homes, scratch workspaces
 and test databases. No paid inference, real service rate-limit test or
@@ -658,7 +662,11 @@ pnpm exec vitest run --maxWorkers=3 --minWorkers=1 \
   packages/shared/src/delegation.test.ts packages/db/src/session-activity.test.ts
 ```
 
-The capacity measurements used 43 temporary probes in six files. We ran
+**Historical measurements only.** The capacity measurements used 43
+temporary probes in six files. The original fixtures and raw runs were not
+retained in the repository. The commands above run the maintained tests.
+They cannot reproduce those tables unaided. Exclude these numbers from
+release and capacity gates until versioned fixtures reproduce them. We ran
 each suite separately and repeated the full set with one Vitest worker.
 The tables combine both passes and identify separate exploratory cases.
 Successful probes establish that the measurements ran. They do not

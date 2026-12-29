@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { titleEntry } from './process/title-entry.js';
+import { stableVersionPattern } from './updates/version-pattern.js';
 
 /** Recognize only the paired private Node and compiled CLI under this account.
  * The launcher owns selection and integrity checks (ADR-0275). */
@@ -16,7 +17,7 @@ export function nativePath(
   const folder = dirname(dirname(executable));
   const version = basename(folder);
   if (
-    !/^0\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})$/u.test(version) ||
+    !stableVersionPattern.test(version) ||
     executable !== join(folder, 'runtime', runtime) ||
     entry !== join(folder, 'node_modules', 'relavium', 'dist', 'index.js')
   )

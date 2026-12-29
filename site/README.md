@@ -25,11 +25,11 @@ python3 -B tools/website/test-installer.py
 
 Preview [English](http://127.0.0.1:4207/docs?lang=en), [Turkish](http://127.0.0.1:4207/docs?lang=tr#first-run) and [fallback](http://127.0.0.1:4207/docs?lang=ar#installation). German, French, Arabic and Chinese selections show a notice in that language and open the English manual. Returning home keeps the site language. The page fragment identifies the topic and optional section. Search runs locally with Ctrl+K or Command+K. With scripts disabled, the full English guide is readable.
 
-The [Bash installer](install.sh) stages the published package for the current user on macOS and Linux. [ADR-0271](../docs/decisions/0271-stage-the-website-cli-installation.md) explains the build policy and activation checks. The offline tests substitute registry resolution and use the installed npm to rebuild a synthetic driver. They also check that other hooks stay idle.
+The [Bash installer](install.sh) stages the published package for the current user on macOS and Linux. [ADR-0276](../docs/decisions/0276-authorize-native-releases-and-updates.md) explains the build policy and activation checks. The offline tests substitute registry resolution and use the installed npm to rebuild a synthetic driver. They also check that other hooks stay idle.
 
-The [PowerShell installer](install.ps1) shares that policy with Bash. The Command Prompt shortcut invokes the same PowerShell installer without loading a user profile. The optional [install.cmd](install.cmd) download verifies the PowerShell digest before running the script. See [ADR-0273](../docs/decisions/0273-stage-the-windows-cli-installation.md). Edit the [common implementation](../tools/website/install-common.cjs) or the platform wrappers outside the generated blocks. Run `python3 tools/website/build-installers.py` after edits and commit all three scripts.
+The [PowerShell installer](install.ps1) shares that policy with Bash. The Command Prompt shortcut invokes the same PowerShell installer without loading a user profile. The optional [install.cmd](install.cmd) download verifies the PowerShell digest before running the script. Edit the [common implementation](../tools/website/install-common.cjs) or the platform wrappers outside the generated blocks. Run `python3 tools/website/build-installers.py` after edits and commit all three scripts.
 
-On a disposable Windows runner with Node.js and bundled npm, run `./tools/website/test-windows-installer.ps1` from the repository root in Windows PowerShell. It downloads the published CLI from npm, runs the [documented CMD command](../README.md#get-started) with a local copy of the candidate script, tests the separate batch file’s digest check, reads a saved run across an update and checks rejected updates. Verify that the public host serves the exact three reviewed downloads before sharing the commands.
+On a disposable Windows runner build the checked-out CLI with the [locked workflow steps](../.github/workflows/website-hetzner.yml). Run `./tools/website/test-windows-installer.ps1` from the repository root in Windows PowerShell. The default substitutes a local npm fixture with the workspace CLI and SQLite binding. Reserve `-Live` for a separate approved registry check. The test runs the [documented CMD command](../README.md#get-started) with a local copy of the candidate script, tests the separate batch file’s digest check, reads a saved run across an update and checks rejected updates. Verify that the public host serves the exact three reviewed downloads before sharing the commands.
 
 In the staging directory the installer disables scripts during download, verifies the driver path and runs `npm rebuild ./node_modules/better-sqlite3`. It tests an in-memory query and the launcher before activation.
 
@@ -44,12 +44,13 @@ use a reviewed test inventory and a new child of a private directory outside the
 inventory, creates a private copy and adds three `install-v1` scripts. Keep the
 rehearsal origins isolated. For a qualified release, use the separate
 [production preview](../docs/runbooks/native-delivery.md#private-preview)
-with the reviewed root and real URLs. Both outputs remain private.
+with the reviewed root and real URLs. Both outputs remain private. Set up the
+[locked Python 3.13 environment and preview variables](../docs/runbooks/rehearse-native-cli.md#locked-environment-and-private-paths) first.
 
 ```sh
-python3 -B tools/website/native_installers.py --vault "$VAULT" --root "$TEST_ROOT" \
-  --inventory "$INVENTORY_SHA256" --approval "$APPROVAL_SHA256" --out "$PREVIEW"
-RELAVIUM_WEBSITE_ROOT="$PREVIEW" node tools/website/smoke.mjs
+"$py" -B tools/website/native_installers.py --vault "$vault" --root "$root" \
+  --inventory "$inventory" --approval "$approval" --out "$preview"
+RELAVIUM_WEBSITE_ROOT="$preview" node tools/website/smoke.mjs
 ```
 
 Use the browser prerequisites in [Release checks](#release-checks). Repeat

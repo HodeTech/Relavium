@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -61,6 +69,10 @@ function fixture() {
     verify,
     cancel,
     stage,
+    setLocal: (state: typeof local) => {
+      local = state;
+    },
+    preferences: store.read,
     setRequest: (id: string) => {
       local = { ...local, [pendingRequest]: id };
     },
@@ -179,23 +191,150 @@ it('checks consent again after asynchronous helper verification', async () => {
   expect(service.readStatus().mode).toBe('manual');
 });
 
-it('stops a background check on Manual while leaving a user check alone', async () => {
-  const { service, check, stage } = fixture();
-  await service.changeMode('automatic');
-  const explicit = new AbortController();
-  check.mockImplementationOnce(async (_signal, allowed) => {
-    expect(allowed?.()).toBe(true);
-    await service.checkNow(explicit.signal);
-    await service.changeMode('manual');
-    return { state: 'checked', stable: line, line };
+it.each(['manual', 'notify', 'automatic'] as const)(
+  'refuses a stale opt-in even when Manual was re-saved over %s',
+  async (initial) => {
+    const { service, second, verify, preferences } = fixture();
+    if (initial !== 'manual') await service.changeMode(initial);
+    verify.mockImplementationOnce(async () => {
+      await second.changeMode('manual');
+      return 'helper';
+    });
+    await expect(service.changeMode('automatic')).rejects.toThrow('preference-changed');
+    expect(preferences()).toEqual({ mode: 'manual', revision: initial === 'manual' ? 1 : 2 });
+    expect(await service.background()).toBeUndefined();
+  },
+);
+
+it('preserves unrelated concurrent cache writes during verification', async () => {
+  const { service, second, verify, preferences } = fixture();
+  verify.mockImplementationOnce(async () => {
+    await second.checkNow();
+    return 'helper';
   });
-  expect(await service.background()).toBeUndefined();
-  expect(check.mock.calls[0]?.[0]?.aborted).toBe(true);
-  expect(check.mock.calls[0]?.[1]?.()).toBe(false);
-  expect(check.mock.calls[1]).toEqual([explicit.signal, undefined]);
-  expect(explicit.signal.aborted).toBe(false);
-  expect(service.readStatus().stable).toEqual(stable);
-  expect(stage).not.toHaveBeenCalled();
+  await service.changeMode('notify');
+  expect(preferences()).toMatchObject({
+    mode: 'notify',
+    revision: 1,
+    checkedAt: 100,
+    native: { stable, line },
+  });
+});
+
+it.each(['check', 'install', 'latest', 'cancel', 'manual'])(
+  'stops the background writer and waits for exit before %s',
+  async (action) => {
+    const { service, check, stage, cancel } = fixture();
+    await service.changeMode('automatic');
+    if (action === 'cancel') await service.install(line.version);
+    stage.mockClear();
+    let release: () => void = () => {
+      throw new Error('No check started');
+    };
+    check.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          release = () => {
+            reject(new UpdateError('cancelled'));
+          };
+        }),
+    );
+    const work = service.background();
+    const explicit = new AbortController();
+    const user =
+      action === 'check'
+        ? service.checkNow(explicit.signal)
+        : action === 'manual'
+          ? service.changeMode('manual')
+          : action === 'cancel'
+            ? service.cancel(service.readStatus())
+            : service.install(action === 'latest' ? 'latest' : line.version);
+    expect(check.mock.calls[0]?.[0]?.aborted).toBe(true);
+    await Promise.resolve();
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(stage).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+    release();
+    expect(await work).toBeUndefined();
+    const state = await user;
+    expect(state.failure).toBeUndefined();
+    if (action === 'manual') expect(check.mock.calls[0]?.[1]?.()).toBe(false);
+    if (action === 'cancel') expect(cancel).toHaveBeenCalledOnce();
+    if (action === 'install' || action === 'latest') expect(stage).toHaveBeenCalledOnce();
+    if (action === 'check') {
+      expect(check.mock.calls[1]).toEqual([explicit.signal, undefined]);
+      expect(explicit.signal.aborted).toBe(false);
+      expect(state.stable).toEqual(stable);
+    }
+  },
+);
+
+it('does not spend a reservation on a damaged installation or a superseded session', async () => {
+  const { service, setLocal, check, preferences } = fixture();
+  await service.changeMode('notify');
+  setLocal({ managed: false });
+  expect(await service.background()).toContain('repair');
+  expect(preferences().attemptedAt).toBeUndefined();
+  setLocal({ managed: false, selected: line.version });
+  await expect(service.checkNow()).rejects.toThrow('restart');
+  expect(await service.background()).toContain('Restart');
+  expect(check).not.toHaveBeenCalled();
+  setLocal({ managed: true, selected: current });
+  await service.background();
+  expect(check).toHaveBeenCalledOnce();
+});
+
+it('reports pending updates offline and distinguishes a different pending target', async () => {
+  const { service, check, stage } = fixture();
+  const staged = await service.install(line.version);
+  expect(await service.install('latest')).toEqual(staged);
+  expect(await service.install(line.version)).toEqual(staged);
+  await expect(service.install(stable.version)).rejects.toThrow('pending');
+  expect(stage).toHaveBeenCalledOnce();
+  expect(check).not.toHaveBeenCalled();
+});
+
+it('accepts concurrent cancellation of the same intent but never cancels its replacement', async () => {
+  const { service, second, cancel } = fixture();
+  const staged = await service.install(line.version);
+  cancel.mockImplementationOnce(async () => {
+    await second.cancel(staged);
+    throw new UpdateError('ownership');
+  });
+  expect((await service.cancel(staged)).pending).toBeUndefined();
+  expect((await second.cancel(staged)).pending).toBeUndefined();
+  expect(cancel).toHaveBeenCalledTimes(2);
+});
+
+it('waits for a cancelled transfer to retract its own publication before reconciling', async () => {
+  const { service, setLocal, stage, cancel } = fixture();
+  await service.changeMode('automatic');
+  stage.mockImplementationOnce(
+    (_version, _automatic, signal) =>
+      new Promise((_, reject) => {
+        setLocal({
+          managed: true,
+          selected: current,
+          pending: line.version,
+          pendingAutomatic: true,
+          [pendingRequest]: 'a'.repeat(32),
+        });
+        signal?.addEventListener(
+          'abort',
+          () =>
+            queueMicrotask(() => {
+              setLocal({ managed: true, selected: current });
+              reject(new UpdateError('cancelled'));
+            }),
+          { once: true },
+        );
+      }),
+  );
+  const pending = service.background();
+  await vi.waitFor(() => expect(service.readStatus().pending).toBe(line.version));
+  expect((await service.changeMode('manual')).pending).toBeUndefined();
+  expect(await pending).toBeUndefined();
+  expect(cancel).not.toHaveBeenCalled();
 });
 
 it('publishes automatic download start, progress and completion until unsubscribe', async () => {
@@ -290,6 +429,21 @@ it('passes both Windows installation locations without leaking credentials into 
   });
 });
 
+it('only passes absolute trust inputs online and a private scratch location on Unix', () => {
+  const base = tmpdir();
+  const source = {
+    TMPDIR: base,
+    SSL_CERT_FILE: join(base, 'cert'),
+    SSL_CERT_DIR: base,
+    NODE_EXTRA_CA_CERTS: join(base, 'ca'),
+  };
+  expect(helperEnvironment('home', true, source, false)).toEqual({ HOME: 'home', ...source });
+  expect(helperEnvironment('home', false, source, false)).toEqual({ HOME: 'home', TMPDIR: base });
+  expect(helperEnvironment('home', true, { SSL_CERT_FILE: './cert', TMPDIR: '.' }, false)).toEqual({
+    HOME: 'home',
+  });
+});
+
 describe.skipIf(process.platform === 'win32')('native maintenance protocol', () => {
   let home: string;
   let folder: string;
@@ -378,6 +532,18 @@ describe.skipIf(process.platform === 'win32')('native maintenance protocol', () 
       helper('echo \'{"state":"error","reason":"space"}\'; exit 1').check(),
     ).rejects.toThrow('space');
     expect(updateErrorMessage(new Error('PRIVATE'))).not.toContain('PRIVATE');
+  });
+
+  it('rejects an unexecutable helper and clears the staging timers', async () => {
+    const delivery = helper('exit 0');
+    chmodSync(join(folder, 'maintain'), 0o600);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await expect(delivery.stage(line.version, false)).rejects.toThrow('ownership');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('accepts a migrated selection and reports the persisted hold on the queued release', () => {
     const delivery = helper('exit 1');
@@ -501,8 +667,11 @@ describe.skipIf(process.platform === 'win32')('native maintenance protocol', () 
     );
     expect(readFileSync(join(home, 'action'), 'utf8')).toBe('cancel 0.2.0 0.2.8 manual none\n');
     const controller = new AbortController();
-    const pending = helper('exec /bin/sleep 30').check(controller.signal);
-    setTimeout(() => controller.abort(), 30);
+    const pending = helper('echo ready > "$HOME/started"\nexec /bin/sleep 30').check(
+      controller.signal,
+    );
+    await vi.waitFor(() => expect(readFileSync(join(home, 'started'), 'utf8')).toBe('ready\n'));
+    controller.abort();
     await expect(pending).rejects.toThrow('cancelled');
   });
 });

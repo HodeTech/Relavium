@@ -130,9 +130,21 @@ def _scripts(releases, *, production):
     for target, spec in sorted(releases.items()):
         ext, size, digest = validate_release(target, spec)
         if ext:
-            windows.append(f"        '{target}' {{ $hash = '{digest}'; $size = {size} }}")
+            pin = ""
+            if production:
+                cert = spec.get("publisher", {}).get("certificate")
+                if not isinstance(cert, str) or not HASH.fullmatch(cert):
+                    raise ValueError("Missing approved Authenticode publisher")
+                pin = f"; $publisher = '{cert}'"
+            windows.append(f"        '{target}' {{ $hash = '{digest}'; $size = {size}{pin} }}")
         else:
-            shell.append(f"    {target}) hash={digest}; size={size} ;;")
+            pin = ""
+            if production and target.endswith("-apple-darwin"):
+                team = spec.get("publisher", {}).get("team")
+                if not isinstance(team, str) or not re.fullmatch("[A-Z0-9]{10}", team):
+                    raise ValueError("Missing approved Developer ID team")
+                pin = f"; team={team}"
+            shell.append(f"    {target}) hash={digest}; size={size}{pin} ;;")
 
     def fill(ext, lines):
         template = pin_downloads((HERE / f"native-install.{ext}").read_text(encoding="ascii"), production)
@@ -164,7 +176,11 @@ def production_preview(out, vault, identity, approval):
                 or build.get("rootSha256") != head["root"] or not proof.get("signing")
                 or build["target"] != target or build["version"] != head["channels"][target]["stable"]):
             raise ValueError("Installer lacks production qualification")
-    return _preview(out, _releases(head), production=True)
+    releases = _releases(head)
+    for target, row in releases.items():
+        # production_review has matched the receipt against the tracked target pins.
+        row["publisher"] = head["proofs"][target]["signing"]["publisher"]
+    return _preview(out, releases, production=True)
 
 
 def preview_output(out):
@@ -183,6 +199,7 @@ def preview_output(out):
 def _preview(out, releases, *, production):
     from native_preview import render
     destination = preview_output(out)
+    parent = destination.parent.stat()
     files = _scripts(releases, production=production)
     spec = importlib.util.spec_from_file_location("deploy", ROOT / "infra/hetzner/website-deploy.py")
     deploy = importlib.util.module_from_spec(spec)
@@ -204,6 +221,9 @@ def _preview(out, releases, *, production):
         # Both modes stay private. The live receiver rejects the extra installer files.
         archive = deploy.release_bytes(work, names, rehearsal=True)
         deploy.inspect_archive(archive, rehearsal=True)
+        if (preview_output(out) != destination
+                or not os.path.samestat(parent, destination.parent.stat())):
+            raise ValueError("Preview directory changed during rendering")
         work.rename(destination)
     return sha(archive)
 

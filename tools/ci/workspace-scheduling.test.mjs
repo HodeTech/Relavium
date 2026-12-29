@@ -1151,7 +1151,8 @@ test('the lightweight path requires a checked push and preserves release and cod
     FORCED: '${{ toJSON(github.event.forced) }}',
   });
   const validate = scope.steps.at(-1);
-  assert.equal(validate.if, "steps.diff.outputs.mode == 'content'");
+  assert.equal(validate.if, undefined);
+  assert.match(validate.run, /^set -euo pipefail/mu);
   assert.equal(validate['continue-on-error'], undefined);
   for (const check of [
     'markdown-links.test.mjs',
@@ -1159,6 +1160,12 @@ test('the lightweight path requires a checked push and preserves release and cod
     'test-installer.py',
     'test-packaging.py',
     'test-receiver.py',
+    'build-installers.py --check',
+    'bash -n site/install.sh',
+    'pnpm --filter @relavium/core... install --frozen-lockfile --ignore-scripts',
+    'pnpm --filter @relavium/core... run build',
+    'node tools/website/smoke.mjs',
+    'test-native-preview.py',
   ])
     assert.ok(validate.run.includes(check), check);
   for (const id of ['native-fs-assets', 'peer-dep-gate']) {

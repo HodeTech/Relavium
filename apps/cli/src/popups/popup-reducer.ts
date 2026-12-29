@@ -111,6 +111,8 @@ export interface PopupStep {
    * what its `Esc` says in place of `back` (`keep`: the withdrawal is not made).
    */
   readonly exitVerb?: string | undefined;
+  /** Returning from this loading step requests cancellation of its active work. */
+  readonly cancelOnBack?: boolean;
   /**
    * The step `Esc` returns to, and the rail's node before this one. Absent ⇒ the step before it. A popup whose later steps are alternatives
    * reached from its first step, not a sequence (`/doctor`: a row's detail, the deep tier's confirmation line), names it on each of them.
@@ -1228,6 +1230,7 @@ export function popupLegend(
   const filtered = state.filter.length > 0 && spec.integerEntry !== true && spec.textEntry !== true;
   if (filtered || back) {
     const backVerb = () => {
+      if (spec.cancelOnBack && state.content.kind === 'loading') return 'request cancellation';
       if (spec.integerEntry === true || spec.textEntry === true) return 'discard';
       return filtered ? 'clear the filter' : 'back';
     };

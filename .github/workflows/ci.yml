@@ -64,7 +64,7 @@ jobs:
   scope:
     name: Select checks and validate documentation and website changes
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 15
     outputs:
       mode: ${{ steps.diff.outputs.mode }}
     steps:
@@ -81,8 +81,9 @@ jobs:
           BEFORE: ${{ github.event.before }}
           FORCED: ${{ toJSON(github.event.forced) }}
         run: node tools/ci/change-scope.mjs
-      - name: Validate content without installing the workspace
-        if: steps.diff.outputs.mode == 'content'
+      # Both modes must validate executable installers and the unpublished preview.
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - name: Validate content, installers and browser behavior
         shell: bash
         run: |
           set -euo pipefail
@@ -94,6 +95,10 @@ jobs:
           python3 -B tools/website/test-installer.py
           python3 -B tools/website/test-packaging.py
           python3 -B tools/website/test-receiver.py
+          pnpm --filter @relavium/core... install --frozen-lockfile --ignore-scripts
+          pnpm --filter @relavium/core... run build
+          node tools/website/smoke.mjs
+          python3 -B tools/website/test-native-preview.py
 
   native-fs-assets:
     needs: scope

@@ -93,6 +93,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.doUnmock('./update.js');
   vi.doUnmock('./dispatch.js');
   vi.doUnmock('./media.js');
   vi.doUnmock('./permissions.js');
@@ -187,6 +188,19 @@ describe('finite lazy route boundary (ADR-0111)', () => {
     expect(execute).toHaveBeenCalledExactlyOnceWith(id, INPUT, ctx);
   });
 
+  it('forwards update flags to the dedicated lazy executor without a seed or runtime', async () => {
+    const updateCommand = vi.fn(() => Promise.resolve(0));
+    vi.doMock('./update.js', () => ({ updateCommand }));
+    const { executeLazyCommand } = await import('./lazy-dispatch.js');
+    const seed = vi.fn(() => Promise.resolve());
+    const ctx = context(seed);
+    const input = { positionals: [], options: { check: true } };
+    await expect(executeLazyCommand('update', input, ctx)).resolves.toBe(0);
+    expect(updateCommand).toHaveBeenCalledExactlyOnceWith(input, ctx);
+    expect(seed).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+  });
+
   it.each(['cassette.json', ''])(
     'agent fixture string %j skips the external file seed',
     async (fixture) => {
@@ -234,7 +248,7 @@ describe('finite lazy route boundary (ADR-0111)', () => {
     },
   );
 
-  it.each(['run', 'models', 'provider.list', 'media.prune-temporaries'])(
+  it.each(['run', 'models', 'provider.list', 'media.prune-temporaries', 'update'])(
     '%s refuses unsupported FS grants before seed or import',
     async (id) => {
       const { executeLazyCommand } = await import('./lazy-dispatch.js');

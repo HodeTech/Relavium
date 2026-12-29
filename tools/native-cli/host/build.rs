@@ -1,4 +1,26 @@
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+};
+
+fn release_pin(path: &Path, profile: &str) -> io::Result<Vec<u8>> {
+    // Default developer tests can still exercise the unpinned refusal.
+    // A distributable build must never contain that placeholder.
+    let info = match path.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound && profile == "debug" => {
+            return Ok(Vec::new());
+        }
+        result => result?,
+    };
+    if !info.is_file() || !(1..=65536).contains(&info.len()) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let bytes = fs::read(path)?;
+    if bytes.len() as u64 != info.len() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(bytes)
+}
 
 fn main() {
     let target = env::var("TARGET").expect("cargo target");
@@ -23,15 +45,10 @@ fn main() {
     } else {
         // Only a source-reviewed production root can enable ordinary builds.
         // No environment override, user preference or runtime path is consulted.
-        let path = std::path::Path::new("production/1.root.json");
+        let path = Path::new("production/1.root.json");
         println!("cargo:rerun-if-changed=production/1.root.json");
-        let pin = match path.symlink_metadata() {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Ok(info) if info.is_file() && (1..=65536).contains(&info.len()) => {
-                fs::read(path).expect("public root")
-            }
-            _ => panic!("invalid production root"),
-        };
+        let pin = release_pin(path, &env::var("PROFILE").expect("cargo profile"))
+            .expect("missing or invalid production/1.root.json");
         fs::write(out.join("release-root.json"), pin).expect("embed release public root");
     }
 }

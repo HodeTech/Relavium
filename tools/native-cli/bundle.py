@@ -9,9 +9,13 @@ from pathlib import Path
 import re
 import stat
 import tarfile
+import tempfile
 import zipfile
 
+from build import adapter_name, inspect_file
 from host_build import REPO, check_host
+from host_tools import check_toolchain
+from local_files import ordinary, private_directory, read_file, sync_directory, writer
 
 
 MAX_BYTES = 512 * 1024 * 1024
@@ -40,9 +44,11 @@ def check_path(name):
             raise ValueError("unsafe package path")
 
 
-def inventory(root):
-    if root.is_symlink() or not root.is_dir():
-        raise ValueError("expected an ordinary directory")
+def inventory(root, *, signed_output=False):
+    ordinary(root, directory=True)
+    record = root / "build.json"
+    raw = read_file(record, 1 << 20) if os.path.lexists(record) else None
+    target = json.loads(raw)["target"] if raw else ""
     files, names, size = {}, set(), 0
     for path in sorted(root.rglob("*")):
         name = path.relative_to(root).as_posix()
@@ -60,19 +66,22 @@ def inventory(root):
         size += info.st_size
         if len(files) >= MAX_FILES - 1 or size > MAX_BYTES or info.st_size > MAX_FILE:
             raise ValueError("package too large")
-        if name.lower().endswith((".map", ".pdb", ".dylib", ".so", ".pem", ".key")):
-            raise ValueError("forbidden package content")
-        data = path.read_bytes()
+        data = read_file(path, MAX_FILE, empty=True)
+        if len(data) != info.st_size:
+            raise ValueError("changed during inspection")
+        inspect_file(name, data, root.parent, target, with_host=True, signed_output=signed_output)
         if name in {"launcher", "maintain", "launcher.exe", "maintain.exe"}:
             check_host(data)
         files[name] = sha(data)
+    if raw is not None and files.get("build.json") != sha(raw):
+        raise ValueError("changed build receipt")
     return files, size
 
 
 def contents(root, files, manifest):
     yield "files.json", manifest, 0o644
     for name, digest in files.items():
-        data = (root / name).read_bytes()
+        data = read_file(root / name, MAX_FILE, empty=True)
         if sha(data) != digest:
             raise ValueError("changed after inspection")
         executable = name in {ENTRY, "runtime/Relavium", "maintain", "launcher"}
@@ -122,12 +131,22 @@ def cli_paths(payload, output):
 
 
 def seal(root, output):
-    files, size = inventory(root)
-    build = json.loads((root / "build.json").read_text(encoding="utf8"))
+    return _seal(root, output, signed_output=False)
+
+
+def _seal(root, output, *, signed_output):
+    files, size = inventory(root, signed_output=signed_output)
+    raw = read_file(root / "build.json", 1 << 20)
+    if sha(raw) != files["build.json"]:
+        raise ValueError("changed build receipt")
+    build = json.loads(raw)
     version, target = build["version"], build["target"]
     if (not re.fullmatch(r"0(?:\.(?:0|[1-9]\d{0,8})){2}", version, re.ASCII)
             or not re.fullmatch(r"(?:aarch64|x86_64)-(?:apple-darwin|pc-windows-msvc|unknown-linux-(?:gnu|musl))", target)):
         raise ValueError("unsupported package")
+    check_toolchain(build)
+    if files.get(adapter_name(target)) != build["adapterSha256"]:
+        raise ValueError("changed npm adapter")
     data = data_contract(files)
     windows = target.endswith("-windows-msvc")
     ext = ".exe" if windows else ""
@@ -140,7 +159,10 @@ def seal(root, output):
             or files["sbom.json"] != build.get("sbomSha256")
             or files["rust-sbom.json"] != build.get("rustSbomSha256")):
         raise ValueError("unbound package inventory")
-    props = json.loads((root / "rust-sbom.json").read_bytes())["metadata"]["properties"]
+    rust = read_file(root / "rust-sbom.json", MAX_FILE)
+    if sha(rust) != files["rust-sbom.json"]:
+        raise ValueError("changed Rust inventory")
+    props = json.loads(rust)["metadata"]["properties"]
     bindings = {row["name"]: row["value"] for row in props}
     if bindings != {"relavium:notices-sha256": files["rust-notices.txt"], "relavium:target": target,
                     "relavium:cargo-lock-sha256": build["hostLockSha256"]}:
@@ -149,21 +171,36 @@ def seal(root, output):
     if len(manifest) > 8 * 1024 * 1024 or size + len(manifest) > MAX_BYTES:
         raise ValueError("manifest exceeds package bounds")
     name = f"relavium-{version}-{target}" + (".zip" if windows else ".tar.gz")
-    output.mkdir(mode=0o700, exist_ok=True)
-    if output.is_symlink() or (os.name == "nt" and output.is_junction()):
-        raise ValueError("Expected an ordinary output directory")
+    if os.path.lexists(output):
+        private_directory(output)
     path = output / name
-    with path.open("xb") as stream:
-        path.chmod(0o600)
-        write_archive(stream, contents(root, files, manifest), windows)
-    if path.stat().st_size > MAX_ARCHIVE:
-        raise ValueError("archive exceeds size limit")
-    receipt = {"archive": name, "sha256": sha(path.read_bytes()), "bytes": path.stat().st_size,
-               "files": len(files) + 1, "expanded": size + len(manifest),
-               "manifest": sha(manifest), "data": data, "build": build}
-    with (output / (name + ".json")).open("xb") as record:
-        Path(record.name).chmod(0o600)
-        record.write(encode(receipt))
+    # Publish complete files without replacing a previous seal. A failed
+    # encoding or size check leaves neither a receipt nor a partial archive.
+    with tempfile.TemporaryDirectory(dir=output.parent) as temp:
+        package = Path(temp) / name
+        record = Path(temp) / (name + ".json")
+        with writer(package) as stream:
+            write_archive(stream, contents(root, files, manifest), windows)
+            if stream.tell() > MAX_ARCHIVE:
+                raise ValueError("archive exceeds size limit")
+            length = stream.tell()
+            stream.seek(0)
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        receipt = {"archive": name, "sha256": digest, "bytes": length,
+                   "files": len(files) + 1, "expanded": size + len(manifest),
+                   "manifest": sha(manifest), "data": data, "build": build}
+        with writer(record) as stream:
+            stream.write(encode(receipt))
+        output.mkdir(mode=0o700, exist_ok=True)
+        private_directory(output)
+        os.link(package, path)
+        try:
+            os.link(record, output / record.name)
+        except BaseException:
+            if path.samefile(package):
+                path.unlink()
+            raise
+    sync_directory(output)
     return receipt
 
 

@@ -1,6 +1,6 @@
 # `relavium chat` — Agent Session REPL
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-29
 
 - **Status**: Reference — the whole chat family is live: the interactive REPL + `--agent`, `/exit`/`/cancel`, exit code 4, durable persistence (**2.M**); `chat-resume` (**2.N**); `chat-list` (**2.O**); `chat-export` + the in-REPL `/export` (**2.P**); `chat --json` + `agent run` (+ `--fixture`) (**2.Q**); the chat modes + fail-closed per-tool approval (**2.5.E**); and the mid-chat **`/models` reseat** + per-message `modelId` attribution + the `/effort` control (**2.5.G**) — this page is the reseat's behaviour home
 - **Surface**: CLI (`relavium chat`)
@@ -438,6 +438,7 @@ A small, **alias-free**, curated set of slash commands drives the REPL itself (n
 
 | Command | Effect |
 | --- | --- |
+| [`/update`](commands.md#relavium-update) | Between turns in either interactive chat, open local CLI update status, request a check or review a release. `/settings updates` opens the same controls. |
 | `/help` | Browse commands, examples and keyboard actions for this surface. An interactive chat opens a report with scrolling and copy. Plain and JSON drivers emit a notice. Use `/` at an idle prompt to find a command and see whether it can act here. |
 | `/exit` | End the chat. A Home chat returns to Home. A stand-alone chat returns to the shell with exit code 4. Review unsent work before leaving. |
 | `/cancel` | End the session **terminally** (aborting any in-flight turn). **Ctrl+C** reaches it only as the *second* press inside the arming window ([the interrupt keymap](#the-interrupt-keymap--mvp-4-adr-0115) below), so one stray press never ends a session. The session is **persisted and resumable** via `relavium chat resume <sessionId>` (2.N). Exits with code 4. For a mid-turn abort that KEEPS the session alive, press **Esc** (2.5.E, below) or the first **Ctrl+C** — that is distinct from `/cancel`. |

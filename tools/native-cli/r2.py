@@ -311,9 +311,12 @@ class ProductionR2(_R2):
     def _client(self, scope):
         # Fail before issuing credentials if SDK or TLS tracing could record them.
         require(not os.environ.get("SSLKEYLOGFILE") and not http.client.HTTPConnection.debuglevel
-                and not any(logging.getLogger(name).isEnabledFor(logging.DEBUG)
-                            for name in ("botocore", "botocore.auth", "botocore.endpoint",
-                                         "botocore.parsers", "urllib3.connectionpool")),
+                and not http.client.HTTPSConnection.debuglevel
+                and not logging.getLogger().isEnabledFor(logging.DEBUG)
+                and not any(logger.isEnabledFor(logging.DEBUG) for name, logger in
+                            list(logging.Logger.manager.loggerDict.items())
+                            if isinstance(logger, logging.Logger) and
+                            name.split(".", 1)[0] in {"boto3", "botocore", "urllib3"}),
                 "unsafe transport logging")
         try:
             grant = self._issue(scope)

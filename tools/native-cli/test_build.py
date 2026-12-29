@@ -1,5 +1,6 @@
 """Offline package controls. A real payload must also pass the installed commands."""
 import io
+import re
 import os
 import subprocess
 import tarfile
@@ -7,7 +8,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import build
 
@@ -62,7 +63,9 @@ class BuildTests(unittest.TestCase):
                                      str(source).encode("utf-16le"), self.root)
 
     def test_target_matrix_is_explicit_and_unsupported_inputs_stop(self):
-        self.assertEqual(len(build.PINS["targets"]), 8)
+        catalog = (build.HERE.parent / "native-fs/catalog.mjs").read_text()
+        names = catalog.split("NATIVE_TARGETS = Object.freeze([", 1)[1].split("]);", 1)[0]
+        self.assertEqual(set(build.PINS["targets"]), set(re.findall("'([^']+)'", names)))
         for platform, machine, libc in [
                 ("darwin", "arm64", ""), ("darwin", "x86_64", ""),
                 ("win32", "ARM64", ""), ("win32", "AMD64", ""),
@@ -74,6 +77,74 @@ class BuildTests(unittest.TestCase):
                        ("linux", "x86_64", ""), ("sunos", "x64", "")]:
             with self.assertRaises(ValueError):
                 build.target_id(*inputs)
+
+    def test_host_detects_architecture_and_never_guesses_libc_or_translation(self):
+        with patch.object(build, "WINDOWS", False), patch.object(build.platform, "machine", return_value="x86_64"):
+            with patch("sys.platform", "linux"), patch("build.subprocess.run") as probe:
+                for banner, libc in ((b"musl libc", "musl"), (b"ldd (GNU libc) 2.41", "gnu")):
+                    probe.return_value = subprocess.CompletedProcess([], 1, b"", banner)
+                    self.assertEqual(build.host(), "x86_64-unknown-linux-" + libc)
+                probe.return_value = subprocess.CompletedProcess([], 0, b"unknown", b"")
+                with self.assertRaises(ValueError):
+                    build.host()
+            with patch("sys.platform", "darwin"), patch("build.run", return_value="1"):
+                with self.assertRaisesRegex(ValueError, "native hardware"):
+                    build.host()
+            with patch.object(build, "WINDOWS", True), patch("sys.platform", "win32"), \
+                    patch.dict(os.environ, PROCESSOR_ARCHITEW6432="ARM64"):
+                with self.assertRaisesRegex(ValueError, "native Windows"):
+                    build.host()
+
+    def test_fetch_never_follows_redirects_or_writes_unverified_bytes(self):
+        target = "aarch64-apple-darwin"
+        item = build.PINS["targets"][target]
+        url = f"https://nodejs.org/dist/v{build.PINS['version']}/{item['file']}"
+        with patch("urllib.request.build_opener") as factory, patch.object(build, "WINDOWS", False):
+            response = MagicMock(url=url)
+            factory.return_value.open.return_value.__enter__.return_value = response
+            response.read.return_value = b"other"
+            with self.assertRaisesRegex(ValueError, "digest"):
+                build.fetch(self.root, target)
+            factory.return_value.open.assert_called_once_with(url, timeout=90)
+            response.read.assert_called_once_with(build.LIMIT + 1)
+            with self.assertRaisesRegex(ValueError, "source"):
+                factory.call_args.args[0].redirect_request(None, None, 302, "", {}, "https://example.invalid/")
+            response.url = "https://example.invalid/"
+            with self.assertRaisesRegex(ValueError, "source"):
+                build.fetch(self.root, target)
+            self.assertFalse(any(self.root.iterdir()))
+
+    def test_output_claim_preserves_a_concurrent_empty_directory(self):
+        stage = self.root / "staging"
+        stage.mkdir()
+        (stage / "build.json").write_bytes(b"record")
+        target = self.root / "claimed"
+        target.mkdir()
+        with self.assertRaises(FileExistsError):
+            build.publish_tree(stage, target)
+        self.assertFalse(any(target.iterdir()))
+
+    def test_partial_output_has_no_receipt_and_requires_a_fresh_path(self):
+        stage = self.root / "staging"
+        stage.mkdir()
+        for name in ("build.json", "payload", "evidence"):
+            (stage / name).write_bytes(b"data")
+        target = self.root / "claimed"
+        rename = Path.rename
+        moved = []
+
+        def interrupt(source, destination):
+            if moved:
+                raise OSError("interrupted")
+            moved.append(source.name)
+            return rename(source, destination)
+
+        with patch.object(Path, "rename", interrupt), self.assertRaisesRegex(OSError, "fresh --output"):
+            build.publish_tree(stage, target)
+        self.assertEqual([item.name for item in target.iterdir()], moved)
+        self.assertTrue((stage / "build.json").exists())
+        with self.assertRaises(FileExistsError):
+            build.publish_tree(stage, target)
 
     def test_signed_manifest_pins_and_notice_bytes(self):
         for name, pin in build.PINS["supplementalNotices"].items():
@@ -145,7 +216,7 @@ class BuildTests(unittest.TestCase):
             build.inventory(self.root)
 
     def test_only_exact_upstream_bytes_can_share_a_runner_home(self):
-        self.assertEqual(len(build.KEYRING), 8)
+        self.assertEqual(set(build.KEYRING), {build.keyring_name(t) for t in build.PINS["targets"]})
         name = next(iter(build.KEYRING))
         data = str(Path.home() / ".cargo" / "registry").encode()
         with patch.dict(build.KEYRING, {name: build.digest(data)}):

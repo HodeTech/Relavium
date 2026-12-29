@@ -420,7 +420,13 @@ the resolved value only. No worker is started.
 | Explicit 8 | 8 | 4 | 8 | 8 |
 | Explicit 20 | 20 | 4 | 20 | 20 |
 
-Zero removes this particular ceiling. An explicit positive operator ceiling
+The table records current behavior. The [proposed change](coding-journey-2026-12-29.md#second-turn--implement-the-decision)
+would replace only the absent operator row with `20, 4, 20, 20`. The
+explicit zero row remains `0, 4, 100, 0`. A zero on one layer never
+removes a positive limit from another. These are expected outcomes for
+a future test, pending a decision and a compatibility review.
+
+An explicit positive operator ceiling
 held in all eight relevant cells. An absent preference and an explicit 20
 resolve to the same ceiling in an empty project but behave differently
 in the last two columns. The [resolver](../../../apps/cli/src/config/resolve.ts)

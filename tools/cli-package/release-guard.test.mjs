@@ -583,6 +583,11 @@ test('the entry writes one checked path only for a successful verification in th
 
 test('native staging cannot be reused by an npm-only rerun', async () => {
   const sample = fixture({ attempt: '2' });
+  assert.equal(sample.env.NATIVE_ENABLED, 'false');
+  for (const prior of ['1', '2', '0', 'garbage', undefined]) {
+    sample.env.NATIVE_STAGE_ATTEMPT = prior;
+    await refused(sample, 'NATIVE_STAGE_REQUIRED');
+  }
   sample.env.NATIVE_ENABLED = 'true';
   for (const prior of ['', undefined, '1']) {
     sample.env.NATIVE_STAGE_ATTEMPT = prior;

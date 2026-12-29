@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 
@@ -121,7 +121,14 @@ export function helperEnvironment(
     for (const [key, value] of Object.entries(source)) {
       if (/^(?:https?|all|no)_proxy$/iu.test(key)) env[key] = value;
     }
+    // Only account-controlled absolute paths. Never resolve a trust anchor
+    // relative to the project in which the operator opened Home.
+    for (const key of ['SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_DIR']) {
+      const value = source[key];
+      if (value && value.split(delimiter).every(isAbsolute)) env[key] = value;
+    }
   }
+  if (!win && source['TMPDIR'] && isAbsolute(source['TMPDIR'])) env['TMPDIR'] = source['TMPDIR'];
   if (win) {
     env['USERPROFILE'] = home;
     for (const key of ['APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'TEMP', 'TMP'])
@@ -181,7 +188,15 @@ function execute(
     };
     child.stdout.on('data', (chunk: unknown) => receive(chunk, false));
     child.stderr.on('data', (chunk: unknown) => receive(chunk, true));
-    child.on('error', () => stop('ownership'));
+    child.on('error', () => {
+      if (child.pid !== undefined) return stop('ownership');
+      // No process exists to signal or to wait for on a failed spawn.
+      clearTimeout(deadline);
+      clearTimeout(force);
+      signal?.removeEventListener('abort', cancel);
+      stopReason = 'ownership';
+      reject(new UpdateError(stopReason));
+    });
     child.stdout.on('error', () => stop('trust'));
     child.stderr.on('error', () => stop('trust'));
     child.stdin.on('error', () => stop('ownership'));

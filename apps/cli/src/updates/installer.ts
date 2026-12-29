@@ -67,8 +67,8 @@ export function installerEnvironment(
     }),
   };
   for (const [key, value] of Object.entries(env)) {
-    if (!value) continue;
     const name = key.toLowerCase().replaceAll('-', '_');
+    if (!value && !(value === '' && name === 'npm_config_allow_scripts')) continue;
     if (/^(?:(?:https?|all|no)_proxy|node_use_(?:env_proxy|system_ca))$/iu.test(key))
       child[key] = value;
     else if (/^npm_config_(?:ignore_scripts|strict_allow_scripts|allow_scripts)$/u.test(name))
@@ -96,10 +96,11 @@ export async function stageRelease(
   release: Release,
   signal: AbortSignal | undefined,
   authorized: () => boolean,
+  locate: () => string | undefined = managedStage,
 ): Promise<void> {
-  const stage = managedStage();
-  if (!stage || process.env['SUDO_USER'] || !authorized()) throw new UpdateError('changed');
   if (signal?.aborted) throw new UpdateError('cancelled');
+  const stage = locate();
+  if (!stage || process.env['SUDO_USER'] || !authorized()) throw new UpdateError('changed');
   const program =
     process.platform === 'win32' ? __RELAVIUM_INSTALL_WINDOWS__ : __RELAVIUM_INSTALL_UNIX__;
   const child = spawn(
@@ -118,9 +119,12 @@ export async function stageRelease(
   };
   const deadline = setTimeout(cancel, 10 * 60_000);
   let changed = false;
+  let activated = false;
   const result = new Promise<boolean>((done) => {
     child.once('error', () => done(false));
-    child.once('close', (code) => done(code === 0));
+    // There is no piped output to drain. Node can omit close after the
+    // parent disconnects IPC. Keep the install claim until the process exits.
+    child.once('exit', (code) => done(activated && code === 0));
     // Recheck authority immediately before activation, including a revocation
     // from another Home while npm was staging a candidate.
     child.once('message', (message: unknown) => {
@@ -130,11 +134,15 @@ export async function stageRelease(
           child.connected &&
           !signal?.aborted &&
           authorized() &&
-          stage === managedStage()
+          stage === locate()
         ) {
           child.send('activate', (error) => {
-            if (error) cancel();
+            if (error) {
+              activated = false;
+              cancel();
+            }
           });
+          activated = true;
           return;
         }
       } catch {

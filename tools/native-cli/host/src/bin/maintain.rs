@@ -106,6 +106,10 @@ fn on_path(layout: &Layout) -> bool {
     let Some(paths) = std::env::var_os("PATH") else {
         return false;
     };
+    on_search_path(layout, &paths)
+}
+
+fn on_search_path(layout: &Layout, paths: &std::ffi::OsStr) -> bool {
     let Ok(expected) = layout.command.canonicalize() else {
         return false;
     };
@@ -119,7 +123,7 @@ fn on_path(layout: &Layout) -> bool {
         "relavium.bat",
         "relavium.cmd",
     ];
-    for bin in std::env::split_paths(&paths) {
+    for bin in std::env::split_paths(paths) {
         for name in names {
             let file = bin.join(name);
             if file.is_file() {
@@ -274,5 +278,36 @@ fn setup(request: &str) -> ExitCode {
             eprintln!("\nCould not install Relavium. {advice}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_resolution_never_runs_a_conflicting_command() -> io::Result<()> {
+        let home = tempfile::tempdir()?;
+        let other = tempfile::tempdir()?;
+        let name = if cfg!(windows) {
+            "relavium.exe"
+        } else {
+            "relavium"
+        };
+        let layout = Layout {
+            root: home.path().into(),
+            command: home.path().join(name),
+        };
+        let search = std::env::join_paths([other.path(), home.path()]).unwrap();
+        assert!(!on_search_path(&layout, &search));
+        std::fs::write(&layout.command, b"verified")?;
+        assert!(on_search_path(&layout, &search));
+        std::fs::write(other.path().join(name), b"unrelated")?;
+        assert!(!on_search_path(&layout, &search));
+        assert!(on_search_path(
+            &layout,
+            &std::env::join_paths([home.path(), other.path()]).unwrap()
+        ));
+        Ok(())
     }
 }

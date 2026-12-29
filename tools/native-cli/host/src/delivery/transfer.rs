@@ -25,9 +25,14 @@ pub(super) fn begin(layout: &Layout) -> io::Result<tempfile::TempDir> {
     // its work in a child so that cleanup cannot retire the proof first.
     let work = local::private_temp(temp.path())?;
     atomic(&temp.path().join(INTENT), &marker)?;
-    let _ = temp.keep();
-    atomic(&layout.root.join(INTENT), &marker)?;
+    publish(layout, temp, &marker)?;
     Ok(work)
+}
+
+fn publish(layout: &Layout, temp: tempfile::TempDir, marker: &[u8]) -> io::Result<()> {
+    atomic(&layout.root.join(INTENT), marker)?;
+    let _ = temp.keep();
+    Ok(())
 }
 
 pub(super) fn reap(layout: &Layout) -> io::Result<()> {
@@ -44,8 +49,9 @@ pub(super) fn reap(layout: &Layout) -> io::Result<()> {
     if dir.try_exists()? {
         owned_dir(&dir, false)?;
         require(read_record::<String>(&dir.join(INTENT))? == name)?;
-        // Retain both records across any interruption of recursive cleanup.
-        // Only a fully verified marker directory can reach this point.
+        // Retain both proofs until recursive cleanup is durable. An interruption
+        // after retiring the root record can leave an empty marker directory.
+        // Never infer permission to delete a directory from its name alone.
         for item in dir.read_dir()? {
             let entry = item?;
             if entry.file_name() == INTENT {
@@ -74,6 +80,23 @@ pub(super) fn reap(layout: &Layout) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_intent_write_drops_the_private_tree() -> io::Result<()> {
+        let home = tempfile::tempdir()?;
+        let layout = Layout {
+            root: home.path().into(),
+            command: home.path().join("unused"),
+        };
+        fs::create_dir(layout.root.join(INTENT))?;
+        let temp = tempfile::tempdir_in(&layout.root)?;
+        let path = temp.path().to_owned();
+        fs::write(path.join(INTENT), "marker")?;
+        assert!(publish(&layout, temp, b"marker").is_err());
+        assert!(!path.exists());
+        assert!(layout.root.join(INTENT).is_dir());
+        Ok(())
+    }
     #[test]
     fn reap_only_interrupted_private_work() {
         let home = tempfile::tempdir().unwrap();

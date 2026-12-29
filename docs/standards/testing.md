@@ -180,7 +180,10 @@ journeys, not exhaustive logic — exhaustive logic belongs in engine unit tests
 
 A push limited to documentation and website content runs the
 [focused checks](../decisions/0272-scope-push-checks-to-content-changes.md).
-The comparison includes the full development PR. Use a manual dispatch for
+The comparison includes the full development PR. Both modes check installer
+generation, the npm handoff, public receiver, manual and private preview
+before the required aggregate can pass. Browser checks build the core
+dependency graph with installation scripts disabled. Use a manual dispatch for
 a full workspace check on demand.
 
 Code changes must pass typecheck, lint ([code-style-typescript.md](code-style-typescript.md)), all

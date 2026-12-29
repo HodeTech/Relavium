@@ -7,47 +7,45 @@ import shutil
 import subprocess
 import tempfile
 
-from build import contains_private_path, environment, host
+from build import contains_private_path, host
+from host_tools import HOST, RUST, check_toolchain, host_environment, platform_sdk, rust_tools
+from local_files import ordinary, read_file
 
 from cargo_notices import write_notices
 
 REPO = Path(__file__).resolve().parents[2]
-HOST = Path(__file__).resolve().parent / "host"
+
+
+def aliases(path):
+    return dict.fromkeys([path, path.resolve()])
 
 
 def prefixes():
     home = Path.home()
-    return [(home, "home"), (Path(os.getenv("CARGO_HOME", home / ".cargo")), "registry"),
-            (Path(os.getenv("RUSTUP_HOME", home / ".rustup")), "toolchains"),
-            (REPO, "relavium"), (HOST, "delivery")]
-
-
-def host_environment():
-    env = environment()
-    for var in ["RUSTUP_HOME", "CARGO_HOME", "SDKROOT", "DEVELOPER_DIR",
-                "MACOSX_DEPLOYMENT_TARGET", "VCToolsInstallDir", "INCLUDE", "LIB"]:
-        if var in os.environ:
-            env[var] = os.environ[var]
-    return env
+    paths = [(home, "home"), (Path(os.getenv("CARGO_HOME", home / ".cargo")), "registry"),
+             (Path(os.getenv("RUSTUP_HOME", home / ".rustup")), "toolchains"),
+             (REPO, "relavium"), (HOST, "delivery")]
+    return [(item, alias) for path, alias in paths for item in aliases(path)]
 
 
 def build_host(payload, *, fixtures=False, test_root=None):
     env = host_environment()
     release_root = HOST / "production/1.root.json"
-    if not fixtures and release_root.exists():
-        if release_root.is_symlink() or not release_root.is_file():
-            raise ValueError("invalid release root")
-        approved = subprocess.check_output(["git", "show", "HEAD:tools/native-cli/host/production/1.root.json"],
-                                           cwd=HOST, env=env, timeout=10)
-        if not approved or release_root.read_bytes() != approved:
+    if test_root is not None and not fixtures:
+        raise ValueError("test trust cannot enter a distribution build")
+    if not fixtures:
+        if not os.path.lexists(release_root):
+            raise ValueError("missing release root")
+        ordinary(release_root.parent, directory=True)
+        pin = read_file(release_root, 65536)
+        approved = subprocess.check_output(
+            ["git", "--no-replace-objects", "show", "HEAD:tools/native-cli/host/production/1.root.json"],
+            cwd=HOST, env=env, timeout=10)
+        if pin != approved:
             raise ValueError("release trust must match the checked out revision")
-    else:
-        approved = None
     if test_root is not None:
-        if not fixtures:
-            raise ValueError("test trust cannot enter a distribution build")
         env["RELAVIUM_TEST_ROOT"] = str(test_root.resolve())
-        root_hash = hashlib.sha256(test_root.read_bytes()).hexdigest()
+        root_hash = hashlib.sha256(read_file(test_root, 65536)).hexdigest()
     target = host()
     if json.loads((payload / "build.json").read_bytes())["target"] != target:
         raise ValueError("mismatched build host")
@@ -55,20 +53,23 @@ def build_host(payload, *, fixtures=False, test_root=None):
                    *(directory / ".cargo" for directory in (HOST, *HOST.parents))]
     if any(os.path.lexists(folder / f) for folder in config_dirs for f in ("config", "config.toml")):
         raise ValueError("unexpected Cargo configuration")
-    flags = [f"--remap-path-prefix={path.resolve()}={alias}" for path, alias in prefixes()]
+    cargo = rust_tools(env, target)
+    toolchain = check_toolchain({"rust": RUST, "platformSdk": platform_sdk(target, env)})
+    flags = [f"--remap-path-prefix={path}={alias}" for path, alias in prefixes()]
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
-    args = ["cargo", "build", "--release", "--locked", "--jobs", "3"]
+    args = [cargo, "build", "--release", "--locked", "--jobs", "3"]
     if fixtures:
         args.extend(["--features", "local-fixtures"])
     # Cargo releases its output lock before the two executables are copied.
     # A private target directory prevents cross-profile or concurrent reuse.
     with tempfile.TemporaryDirectory(prefix="delivery-") as build:
-        env["CARGO_ENCODED_RUSTFLAGS"] += "\x1f--remap-path-prefix=" + str(Path(build).resolve()) + "=output"
+        for directory in aliases(Path(build)):
+            env["CARGO_ENCODED_RUSTFLAGS"] += f"\x1f--remap-path-prefix={directory}=output"
         subprocess.run([*args, "--offline", "--target", target, "--target-dir", build], cwd=HOST, env=env, check=True)
         for binary in ["launcher", "maintain"]:
             name = binary + (".exe" if os.name == "nt" else "")
             src = Path(build) / target / "release" / name
-            if contains_private_path(src.read_bytes(), [Path(build)]):
+            if contains_private_path(src.read_bytes(), aliases(Path(build))):
                 raise ValueError("private host output directory")
             with (payload / name).open("xb") as destination, src.open("rb") as source:
                 shutil.copyfileobj(source, destination)
@@ -76,13 +77,14 @@ def build_host(payload, *, fixtures=False, test_root=None):
     write_notices(payload, HOST, features="local-fixtures" if fixtures else "")
     path = payload / "build.json"
     info = json.loads(path.read_bytes())
+    info.update(toolchain)
     info["hostProfile"] = "local-fixtures" if fixtures else "distribution"
-    if not fixtures and (release_root.exists() or approved is not None):
-        if not approved or release_root.read_bytes() != approved:
+    if not fixtures:
+        if read_file(release_root, 65536) != approved:
             raise ValueError("release root changed")
         info["rootSha256"] = hashlib.sha256(approved).hexdigest()
     if test_root is not None:
-        if hashlib.sha256(test_root.read_bytes()).hexdigest() != root_hash:
+        if hashlib.sha256(read_file(test_root, 65536)).hexdigest() != root_hash:
             raise ValueError("rehearsal root changed")
         info["testRootSha256"] = root_hash
     info["rustSbomSha256"] = hashlib.sha256((payload / "rust-sbom.json").read_bytes()).hexdigest()
@@ -91,5 +93,5 @@ def build_host(payload, *, fixtures=False, test_root=None):
 
 
 def check_host(data):
-    if contains_private_path(data, [prefix.resolve() for prefix, _ in prefixes()]):
+    if contains_private_path(data, [prefix for prefix, _ in prefixes()]):
         raise ValueError("private build path in native tool")

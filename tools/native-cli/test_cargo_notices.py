@@ -61,6 +61,20 @@ class CargoNotices(unittest.TestCase):
             with self.assertRaises(ValueError):
                 notice_for(self.package, ())
 
+    def test_licenses_and_combined_notices_require_explicit_review(self):
+        for expression in ("GPL-3.0-only", "MIT OR unknown", "MIT AND Apache-2.0", "MIT "):
+            with self.subTest(expression=expression), self.assertRaisesRegex(ValueError, "license"):
+                notice_for({**self.package, "license": expression}, ())
+        combined = dict(self.package, name="aws-lc-rs", version="1.20.0",
+                        license="ISC AND (Apache-2.0 OR ISC)")
+        (self.root / "LICENSE").write_bytes(b"substitute" * 100)
+        with self.assertRaisesRegex(ValueError, "AWS-LC"):
+            notice_for(combined, ())
+        with patch.object(Path, "read_text", return_value="changed"), self.assertRaisesRegex(
+                ValueError, "Apache"):
+            notice_for(dict(self.package, name="typed-path", version="0.9.3",
+                            license="MIT OR Apache-2.0"), ())
+
     def test_additional_license_is_required(self):
         package = {**self.package, "license": "(MIT OR Apache-2.0) AND Unicode-3.0"}
         with self.assertRaisesRegex(ValueError, "additional"):

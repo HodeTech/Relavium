@@ -1,6 +1,6 @@
 # CLI Command Reference (`relavium`)
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-29
 
 - **Status**: Reference (partial — surface defined, exact flags to be finalized as the CLI is built)
 - **Surface**: CLI (`relavium`)
@@ -33,10 +33,11 @@ The published 0.2.0 CLI cannot check for updates on its own.
 
 Open `/update` from Home or between interactive turns. The initial view reads
 local state only. **Check now** contacts the public npm registry for npm
-installations. The [native preview](native-distribution.md) checks signed
+installations. The [native preview](native-distribution.md#trust-and-activation) checks signed
 release metadata and downloads from its own distribution hosts. Review
 the version and release notes, back up local history and confirm before
-installation. Use `/settings updates` to choose a policy for this profile.
+installation. Use `/settings updates` to choose the operator's policy on this
+device. It applies across projects and sessions using the same channel.
 
 | Choice | What happens on Home |
 | --- | --- |
@@ -49,8 +50,14 @@ A manual check can still find it. The operator's settings and recent result
 live in `~/.relavium/cli-updates.json` for npm. Native installations use
 `~/.relavium/cli-native-updates.json` and begin in Manual even if npm
 checks were previously enabled. There is no project override or
-scheduled task running outside the CLI. An opted-in check runs after the
-first Home frame and shares a daily attempt across sessions.
+scheduled task running outside the CLI. Home checks eligibility when idle
+after its first frame and again every 15 minutes while open. Opted-in sessions
+share one daily background attempt. A notice stays until the next deliberate
+input. Open `/update` to read the result later.
+
+Native policy saves advance a revision even when saving Manual again. A
+concurrent change during launcher verification invalidates the older save.
+Read the new setting before deciding whether to try again.
 
 | Shell command | Effect |
 | --- | --- |
@@ -60,13 +67,24 @@ first Home frame and shares a daily attempt across sessions.
 
 `--json` returns `current`, `mode` and `managed` for this process, with
 `checkedAt` (Unix milliseconds), `available`, `skipped` and `installed` when
-known. A successful install changes the launcher for subsequent starts.
+known. A recorded `failure` identifies a failed operation even when an
+older successful check remains cached. An unpublished npm version is an
+operational error (exit 1). Invalid argument combinations exit 2.
+A successful install changes the launcher for subsequent starts.
 Existing sessions retain their running files. Close them before opening a
 new version against shared history. Verify with `relavium --version`.
 
+The native preview accepts stable 0.x targets under the
+[pre-1.0 release policy](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
+The launcher path check recognizes later stable versions for writer lease
+handling. That recognition grants no release authority.
+
 Native results identify `source` as `native`. The `selected` version is the
 installed selection. A downloaded version can remain `pending` until every
-session closes. The next launch rechecks eligibility before switching.
+session closes. If a switch is pending, `relavium update` or an exact
+request for that same version reports it offline. A different target exits
+1 until the switch is cancelled or completed. `--check` explicitly refreshes
+the metadata. The next launch rechecks eligibility before switching.
 `stable` and `line` report the latest stable and current-line releases when
 available. Use `/update` to cancel a pending switch. Skipping or disabling
 automatic patches prevents the matching automatic switch. If a release
@@ -331,6 +349,10 @@ A single slash word like `/tmp` goes through command lookup. Use `/tmp/` or
 add a request before it to enter a directory as prompt text. See
 [Home routing](home.md#typed-slash-words-and-help-at-the-landing-mvp-8-step-5-2026-11-23)
 and [chat commands](chat-session.md#the-multi-turn-loop).
+
+[`/update`](#relavium-update) opens CLI updates on Home and between turns in
+both interactive chats. `/settings updates` opens the same controls. Opening
+the popup reads local state and leaves the update policy unchanged.
 
 [`/mcp`](mcp-management.md) opens server management on the Home and in both
 interactive chats. [`/models`](provider-and-model-management.md#model-picker-and-preferences)

@@ -276,6 +276,14 @@ describe.each([
   // blank rows are drawn when ALL of them fit and not at all otherwise, and a gap never costs an entry its row. The palette is half the terminal
   // (the budget of a chat's), so the twenty-three entries, three gaps and chrome (29 rows) fit from 58 rows. At 52 through 57 every entry fits
   // without any gaps.
+  it.each([50, 51])('keeps the overflow marker before every entry fits at 80×%i', async (rows) => {
+    const m = mount({ cols: 80, rows }, 0, alternateScreen);
+    await openPalette(m);
+    const frame = m.frame();
+    expect(gapsOf(frame)).toBe(0);
+    expect(entriesOf(frame)).toEqual(EMPTY_HOME.slice(0, 21));
+    expect(markersOf(frame)).toEqual(['  v 2 more']);
+  });
   it.each([
     [52, 0],
     [53, 0],

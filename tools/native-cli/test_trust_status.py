@@ -170,7 +170,10 @@ class TrustStatus(unittest.TestCase):
         for header, value in (("Content-Length", "1"), ("Content-Encoding", "gzip"),
                               ("Transfer-Encoding", "chunked")):
             response = Response(timestamp)
-            response.headers[header] = value
+            if header in response.headers:
+                response.headers.replace_header(header, value)
+            else:
+                response.headers[header] = value
             self.overrides["timestamp.json"] = response
             self.run_command("watch", 1)
         self.overrides["timestamp.json"] = Response(b" " * repo.LIMIT["timestamp"] + timestamp)

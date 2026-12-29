@@ -6,12 +6,29 @@ used solely by build scripts, development tools or other targets.
 """
 import hashlib
 import json
-import os
 import re
 import stat
 import subprocess
 from pathlib import Path
 
+
+from host_tools import host_environment, rust_tools
+
+# Exact expressions reviewed in the locked normal dependency graph.
+LICENSES = {
+    "0BSD OR MIT OR Apache-2.0", "Unlicense OR MIT", "MIT OR Apache-2.0", "Apache-2.0 OR MIT",
+    "MIT", "MIT/Apache-2.0", "Apache-2.0 OR ISC OR MIT", "Unicode-3.0", "MIT OR Zlib OR Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT", "ISC", "Unlicense/MIT", "BSD-3-Clause",
+    "Apache-2.0", "Zlib OR Apache-2.0 OR MIT", "(MIT OR Apache-2.0) AND Unicode-3.0", "Zlib",
+}
+COMBINED = {
+    ("aws-lc-sys", "0.48.0"): (
+        "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND "
+        "(Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)",
+        "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e"),
+    ("aws-lc-rs", "1.20.0"): ("ISC AND (Apache-2.0 OR ISC)",
+        "b50b376e7d24a0598488b730c3034ffcd0b58dd36c0913a24b9903a3cfd04bf7"),
+}
 
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 ROW = re.compile(r"([a-zA-Z0-9_-]+) v([0-9][0-9a-zA-Z.+-]*)(?: \(proc-macro\))?(?: \(\*\))?")
@@ -19,12 +36,11 @@ NOTICE = re.compile(r"(?:licen[cs]e|unlicense|copyright|copying|notice)(?:[._-][
                     re.IGNORECASE | re.ASCII)
 
 
-def cargo(host, *args):
-    keep = {"PATH", "HOME", "USERPROFILE", "CARGO_HOME", "RUSTUP_HOME", "SYSTEMROOT",
-            "LOCALAPPDATA", "APPDATA", "TMPDIR", "TEMP", "TMP", "PATHEXT"}
+def cargo(host, *args, target):
+    env = host_environment()
+    binary = rust_tools(env, target)
     result = subprocess.run(
-        ["cargo", *args, "--locked", "--offline", "--color", "never"], cwd=host,
-        env={k: v for k, v in os.environ.items() if k.upper() in keep},
+        [binary, *args, "--locked", "--offline", "--color", "never"], cwd=host, env=env,
         check=False, stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
     )
     if result.returncode:
@@ -35,9 +51,9 @@ def cargo(host, *args):
 def dependencies(host, target, features):
     flags = ["--features", features] if features else []
     metadata = json.loads(cargo(host, "metadata", "--format-version", "1",
-                                "--filter-platform", target, *flags))
+                                "--filter-platform", target, *flags, target=target))
     tree = cargo(host, "tree", "--target", target, "--edges", "normal",
-                 "--prefix", "none", "--format", "{p}", *flags).splitlines()
+                 "--prefix", "none", "--format", "{p}", *flags, target=target).splitlines()
     # The first line contains the private absolute workspace path. Never emit
     # cargo output, package descriptions, repository fields or source paths.
     if len(tree) < 2 or not tree[0].startswith("relavium-delivery v"):
@@ -64,7 +80,8 @@ def dependencies(host, target, features):
 def notice_for(package, private_paths):
     root = Path(package["manifest_path"]).parent
     expression = package["license"] or ""
-    if not re.fullmatch(r"[A-Za-z0-9 .()+/-]{1,180}", expression):
+    reviewed = COMBINED.get((package["name"], package["version"]))
+    if expression not in LICENSES and not (reviewed and reviewed[0] == expression):
         raise ValueError("missing or unsupported Rust license declaration")
     files = []
     for path in sorted(root.iterdir()):
@@ -92,12 +109,8 @@ def notice_for(package, private_paths):
         raise ValueError("missing Rust redistribution license for " + package["name"])
     # The normal graph contains an additional mandatory Unicode data license.
     # Other conjunctions need a new review before admitting the dependency.
-    combined = {
-        ("aws-lc-sys", "0.48.0"): "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e",
-        ("aws-lc-rs", "1.20.0"): "b50b376e7d24a0598488b730c3034ffcd0b58dd36c0913a24b9903a3cfd04bf7",
-    }
-    reviewed = combined.get((package["name"], package["version"]))
-    if reviewed and hashlib.sha256(dict(files).get("LICENSE", "").encode()).hexdigest() != reviewed:
+    if reviewed and (expression != reviewed[0] or
+                     hashlib.sha256(dict(files).get("LICENSE", "").encode()).hexdigest() != reviewed[1]):
         raise ValueError("unverified AWS-LC notices")
     if " AND " in expression and not reviewed and not (
         expression == "(MIT OR Apache-2.0) AND Unicode-3.0"

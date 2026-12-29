@@ -46,7 +46,12 @@ class PilotTests(unittest.TestCase):
                 self.node.return_value = arch
                 self.updates.rehearse.reset_mock()
                 pilot.pilot()
-                self.updates.rehearse.assert_called_once_with(self.build.call_args.args[1])
+                self.updates.rehearse.assert_called_once()
+                tree, = self.updates.rehearse.call_args.args
+                self.assertEqual((tree.name, tree.parent.parent), ("tree", self.base))
+                self.assertFalse(tree.parent.exists())
+                self.fetch.assert_called_with(tree.parent, target)
+                self.build.assert_called_with(self.fetch.return_value, tree, self.base / "native-candidate")
                 self.exercise.assert_not_called()
 
     def test_update_failure_never_falls_back_to_installation(self):

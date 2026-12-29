@@ -46,6 +46,8 @@ explicit unlimited choice. The root records the intended exceptions, the
 current source versions and the requested verification. It can present
 the proposed change against the observed table. Only the two cells in the
 first row with project 100 and 0 should change in the original 16 cases.
+Both become 20 under the proposal. Explicit operator 0 continues to permit
+100 or no ceiling for those projects and still respects a project limit of 4.
 Test the workspace layer and combinations of project and workspace separately.
 
 | Parallel investigation | Required output | Dependency for implementation |

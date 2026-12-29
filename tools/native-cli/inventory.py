@@ -3,15 +3,19 @@
 The caller supplies a private vault outside the signing workspace. Only approved
 public object names can enter the upload set. Never execute package contents.
 """
+import gzip
+import io
 import json
+import tarfile
 import os
 import re
-import stat
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from build import PINS, digest, require
+from build import PINS, adapter_name, digest, require
+from host_tools import check_toolchain
+from local_files import private_directory, read_file, sync_directory, write_file as write
 from bundle import MAX_ARCHIVE, encode
 from r2 import METADATA_LIMIT, TIMESTAMP, limit, split_key
 from repository import Checkpoint, Repository, Sign, _object, verified_files, verify_repository
@@ -63,20 +67,7 @@ def sha(value):
 
 
 def read(path, maximum=METADATA_LIMIT):
-    info = path.lstat()
-    require(stat.S_ISREG(info.st_mode) and not path.is_symlink() and info.st_nlink == 1
-            and 0 < info.st_size <= maximum, "expected a bounded regular file")
-    with path.open("rb") as stream:
-        data = stream.read(info.st_size + 1)
-    require(len(data) == info.st_size, "file changed during inspection")
-    return data
-
-
-def write(path, data):
-    with path.open("xb") as stream:
-        stream.write(data)
-        stream.flush()
-        os.fsync(stream.fileno())
+    return read_file(path, maximum, private=True)
 
 
 def pin(data):
@@ -92,14 +83,26 @@ def pinned(directory, key, expected):
 
 
 def reviewed(vault, identity, *, purpose=REHEARSAL):
+    private_directory(vault)
     raw = read(vault / sha(identity) / "inventory.json")
     require(digest(raw) == identity, "changed inventory")
     record = json.loads(raw)
     require(purpose in (REHEARSAL, PRODUCTION) and record["purpose"] == purpose, "unsupported release authority")
+    # A frozen generation contains exactly its approved object set. Unlike a
+    # working repository it never accumulates retained metadata or helpers.
+    directory = vault / identity
+    actual = set()
+    for group in ("metadata", "targets"):
+        private_directory(directory / group)
+        actual.update(f"{group}/{path.name}" for path in (directory / group).iterdir())
+    if record["objects"].keys() - actual:
+        raise FileNotFoundError("missing frozen object")
+    require(actual == record["objects"].keys(), "changed frozen object set")
     return record
 
 
 def _approval_digest(vault, identity):
+    private_directory(vault)
     raw = read(vault / sha(identity) / "approval.json")
     approval = json.loads(raw)
     require(isinstance(approval, dict) and approval.keys() == {
@@ -112,14 +115,14 @@ def _approval_digest(vault, identity):
 
 
 def _qualification(target, proof, release, plan, stage, root_sha256):
-    raw = read(proof.receipt)
+    raw = read_file(proof.receipt, METADATA_LIMIT)
     receipt = json.loads(raw)
     build = receipt["build"]
     fields = _build_fields(build, target, plan, root_sha256)
     require(all(receipt[k] == release[k] for k in
                 ("archive", "sha256", "bytes", "manifest", "expanded", "data")),
             "receipt does not match the signed release")
-    helper = read(proof.helper, MAX_ARCHIVE)
+    helper = read_file(proof.helper, MAX_ARCHIVE)
     windows = target.endswith("windows-msvc")
     name = "relavium-installer-1-" + target + (".exe" if windows else "")
     _checks(target, proof.checks)
@@ -160,6 +163,7 @@ def _build_fields(build, target, plan, root_sha256):
             "bootstrap trust root mismatch")
     for field in ("lockSha256", "sbomSha256", "hostLockSha256", "rustSbomSha256"):
         sha(build[field])
+    expected.update(check_toolchain(build), adapterSha256=sha(build["adapterSha256"]))
     return {k: build[k] for k in (*expected, "hostProfile", anchor, "lockSha256",
                                   "sbomSha256", "hostLockSha256", "rustSbomSha256")}
 
@@ -246,6 +250,7 @@ def prepare_production(vault, repo, attempt, *, npm=None, proofs=None):
 
 
 def _prepare(vault, repo, trusted_root, attempt, npm, proofs, purpose):
+    private_directory(vault)
     plan = attempt.checked()
     previous = reviewed(vault, attempt.previous, purpose=purpose) if attempt.previous else None
     previous_approval = _approval_digest(vault, attempt.previous) if previous else None
@@ -268,11 +273,13 @@ def _prepare(vault, repo, trusted_root, attempt, npm, proofs, purpose):
         if attempt.action == "release":
             require(proofs and proofs.keys() == channels.keys() and npm,
                     "missing required target or npm candidate")
-            package = read(npm, MAX_ARCHIVE)
+            package = read_file(npm, MAX_ARCHIVE)
             require(digest(package) == attempt.npm_sha256, "npm archive mismatch")
             write(stage / "npm.tgz", package)
             for target, channel in channels.items():
-                release = next(r for r in channel["releases"] if r["version"] == attempt.tag[1:])
+                matches = [r for r in channel["releases"] if r["version"] == attempt.tag[1:]]
+                require(len(matches) == 1, "expected one approved version in signed channel")
+                release = matches[0]
                 evidence[target] = _qualification(target, proofs[target], release, attempt, stage,
                                                   digest(trusted_root))
             require(len({item["build"]["hostProfile"] for item in evidence.values()}) == 1,
@@ -301,6 +308,7 @@ def _prepare(vault, repo, trusted_root, attempt, npm, proofs, purpose):
             reviewed(vault, identity, purpose=purpose)
         else:
             stage.rename(vault / identity)
+            sync_directory(vault)
         return identity
 
 
@@ -344,6 +352,7 @@ def checkpoint(head):
 
 
 def _restore(vault, output, trusted_root, identity, *, reissue=None, purpose=REHEARSAL, audit=True):
+    private_directory(output.parent)
     require(not os.path.lexists(output), "restore requires a fresh directory")
     with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
         stage = Path(scratch)
@@ -362,6 +371,7 @@ def _restore(vault, output, trusted_root, identity, *, reissue=None, purpose=REH
                 "restored repository disagrees with approval")
         require(not os.path.lexists(output), "restore requires a fresh directory")
         stage.rename(output)
+        sync_directory(output.parent)
         if reissue:
             return Repository(output, trusted_root, repo.checkpoint, repo.sign)
 
@@ -386,13 +396,40 @@ def restore_for_reissue(vault: Path, output: Path, trusted_root: bytes,
 def _publishers():
     """One source-reviewed publisher per required target. No runtime override."""
     try:
-        raw = read(PIN.with_name("publishers.json"), 65536)
+        raw = read_file(PIN.with_name("publishers.json"), 65536)
     except FileNotFoundError:
         raise ValueError("Missing reviewed production publishers") from None
     publishers = _object(raw)
     require(publishers and all(PINS["targets"].get(t) for t in publishers),
             "invalid production target set")
     return publishers
+
+
+def _npm_adapters(package, targets):
+    """Cross-check the admitted npm bytes without extracting or running them.
+
+    The package-test job enforces the strict USTAR dialect. Repeat its size
+    limits here before independently comparing each selected adapter.
+    """
+    require(len(package) <= 16 << 20, "oversize npm artifact")
+    with gzip.GzipFile(fileobj=io.BytesIO(package)) as compressed:
+        expanded = compressed.read((32 << 20) + 1)
+    require(len(expanded) <= 32 << 20, "oversize expanded npm artifact")
+    selected = {f"package/dist/native-fs/{t}.node": t for t in targets}
+    result = {}
+    names = set()
+    with tarfile.open(fileobj=io.BytesIO(expanded), mode="r:") as archive:
+        for item in archive:
+            require(item.type == tarfile.REGTYPE and not item.pax_headers
+                    and item.size <= 8 << 20 and len(names) < 1024 and item.name.lower() not in names,
+                    "invalid npm artifact")
+            names.add(item.name.lower())
+            if item.name in selected:
+                require(item.size > 0, "empty npm adapter")
+                with archive.extractfile(item) as stream:
+                    result[selected[item.name]] = digest(stream.read(item.size))
+    require(result.keys() == targets.keys(), "missing npm adapter")
+    return result
 
 
 def _check_production(head, directory, root):
@@ -408,7 +445,13 @@ def _check_production(head, directory, root):
         publishers = _publishers()
         require(sorted(publishers) == plan["targets"] == sorted(head["proofs"])
                 and head["npm"]["sha256"] == plan["npm_sha256"], "incomplete production release")
+        adapters = _npm_adapters(pinned(directory, "npm.tgz", head["npm"]), publishers)
         for target, publisher in publishers.items():
+            proof = head["proofs"][target]
+            require(proof["build"]["adapterSha256"] == adapters[target]
+                    and proof["signing"] and proof["signing"]["final"]["binaries"]["adapter"] == {
+                        "path": adapter_name(target), "sha256": adapters[target]},
+                    "signed adapter differs from npm artifact")
             expected.add(_check_publisher(head, target, publisher, attempt))
     else:
         require(not head["proofs"] and head["npm"] is None, "unexpected maintenance inputs")
@@ -428,6 +471,7 @@ def _check_publisher(head, target, publisher, attempt):
     receipt.checked(proof["checks"], proof["receipt"], source=plan["source"],
                     npm_sha256=plan["npm_sha256"], run=plan["run"], attempt=plan["attempt"],
                     target=target, version=plan["tag"][1:])
+    require(check_toolchain(receipt.final) == check_toolchain(build), "inconsistent signing toolchain")
     actual = receipt.publisher
     if "-unknown-linux-" in target:
         actual = {"key": actual["key"]}

@@ -39,6 +39,10 @@ It has two parts:
 
 ## Conventions
 
+Analyses record observations and proposals. Accepted [decisions](../decisions/README.md)
+and the [reference](../reference/README.md) govern implementation. Confirm a
+measurement on the candidate revision before using it as acceptance evidence.
+
 - **Dated research** uses an ISO-date suffix: `managed-inference-business-model-2026-06-03.md`.
   When the analysis is redone, a new dated file is added rather than overwriting the old
   one — the dated trail is the point.

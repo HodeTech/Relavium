@@ -7,11 +7,10 @@ import tempfile
 import threading
 import unittest
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from time import time
 from unittest.mock import patch
 
 from botocore.awsrequest import AWSResponse
@@ -30,10 +29,10 @@ def tls_fixture(path):
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "local rehearsal")])
     alt = x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))])
-    now = datetime.now(timezone.utc)
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
             .serial_number(x509.random_serial_number()).public_key(key.public_key())
-            .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(hours=1))
+            .not_valid_before(datetime(2020, 1, 1, tzinfo=timezone.utc))
+            .not_valid_after(datetime(2100, 1, 1, tzinfo=timezone.utc))
             .add_extension(alt, critical=False).sign(key, hashes.SHA256()))
     # SSLContext accepts a certificate chain only from a file. Remove the
     # ephemeral server key before the clients start and retain only its public cert.
@@ -193,6 +192,8 @@ class PublisherTransport(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("socket.getaddrinfo", side_effect=AssertionError("unexpected DNS")))
         self.send = self.enterContext(patch.object(URLLib3Session, "send", autospec=True))
+        self.now = 1_798_329_600
+        self.enterContext(patch("r2.time", return_value=self.now))
         self.scopes = []
         self.objects = {TIMESTAMP: pin(b"new"), self.archive: pin(b"archive")}
         self.origin = ProductionR2(self.account, self.objects, self.issue)
@@ -200,7 +201,7 @@ class PublisherTransport(unittest.TestCase):
     def issue(self, scope):
         self.scopes.append(scope)
         return TemporarySession(scope, "fixture", "test-only", f"session-{len(self.scopes)}",
-                                int(time()) + 300)
+                                self.now + 300)
 
     def respond(self, data=b"", status=200, **extra):
         headers = {"content-length": str(len(data)), "etag": '"observed"', **extra}
@@ -277,7 +278,7 @@ class PublisherTransport(unittest.TestCase):
         def unavailable(_):
             raise RuntimeError("CANARY")
 
-        now = int(time())
+        now = self.now
         for issuer in (unavailable, lambda _: None,
                        lambda s: replace(self.issue(s), session_token=""),
                        lambda s: replace(self.issue(s), expires_at=now),
@@ -291,8 +292,8 @@ class PublisherTransport(unittest.TestCase):
         with patch.dict(os.environ, {"SSLKEYLOGFILE": "CANARY"}):
             with self.assertRaises(Uncertain):
                 self.origin.put(TIMESTAMP, b"new", None)
-        with self.assertNoLogs("botocore.auth", level="DEBUG"):
-            with self.assertRaises(Uncertain):
+        for name in ("botocore.auth", "botocore.signers.details", "urllib3.util.retry", None):
+            with self.subTest(name=name), self.assertNoLogs(name, level="DEBUG"), self.assertRaises(Uncertain):
                 self.origin.read(TIMESTAMP)
         self.send.assert_not_called()
 

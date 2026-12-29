@@ -4680,7 +4680,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   useInput(
     pressesOnly<Key>((input, key) => {
       const advance =
-        props.alternateScreen !== true &&
+        (props.alternateScreen !== true || notification.current?.topic === 'updates') &&
         props.inputEnabled?.() !== false &&
         !closing.current &&
         props.modePrompt?.ui.getSnapshot().active !== true &&

@@ -6,7 +6,12 @@ pub fn runtime(folder: &Path) -> io::Result<Command> {
     owned_dir(&folder.join("runtime"), false)?;
     ordinary(&folder.join(RUNTIME), 192 << 20)?;
     let mut cmd = Command::new(folder.join(RUNTIME));
-    for (key, _) in std::env::vars_os() {
+    filter_environment(&mut cmd, std::env::vars_os().map(|(key, _)| key));
+    Ok(cmd)
+}
+
+fn filter_environment(cmd: &mut Command, keys: impl IntoIterator<Item = std::ffi::OsString>) {
+    for key in keys {
         let name = key.to_string_lossy().to_ascii_uppercase();
         if name.starts_with("DYLD_")
             || name.starts_with("LD_")
@@ -31,7 +36,6 @@ pub fn runtime(folder: &Path) -> io::Result<Command> {
             cmd.env_remove(key);
         }
     }
-    Ok(cmd)
 }
 
 pub(crate) fn isolate(command: &mut Command, home: &Path) {
@@ -340,4 +344,55 @@ fn restored_launcher_is_executable_only_by_the_owner() -> io::Result<()> {
     fs::set_permissions(&layout.command, fs::Permissions::from_mode(0o600))?;
     assert!(check_launcher(&layout.command, &selection.launcher).is_err());
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn runtime_strips_injection_options_and_probes_keep_only_isolated_paths() {
+    let mut command = Command::new("unused");
+    let remove = [
+        "DYLD_INSERT_LIBRARIES",
+        "ld_preload",
+        "LD_LIBRARY_PATH",
+        "NAPI_RS_NATIVE_LIBRARY_PATH",
+        "Node_Options",
+        "NODE_PATH",
+        "NODE_DEBUG",
+        "OPENSSL_CONF",
+        "OPENSSL_MODULES",
+        "UV_THREADPOOL_SIZE",
+        "V8_COVERAGE",
+        "ICU_DATA",
+    ];
+    let retain = [
+        "PATH",
+        "NODE_EXTRA_CA_CERTS",
+        "NODE_USE_SYSTEM_CA",
+        "NODE_USE_ENV_PROXY",
+        "NODE_USE_OPENSSL_CA",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+    ];
+    filter_environment(
+        &mut command,
+        remove.into_iter().chain(retain).map(Into::into),
+    );
+    let removals = command.get_envs().collect::<Vec<_>>();
+    assert_eq!(removals.len(), remove.len());
+    for name in remove {
+        assert!(removals.contains(&(std::ffi::OsStr::new(name), None)));
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    command.env("SECRET", "never inherited");
+    isolate(&mut command, scratch.path());
+    for (key, value) in command.get_envs() {
+        match key.to_str().unwrap() {
+            "SystemRoot" | "WINDIR" => {}
+            "PATH" => assert!(value.unwrap().is_empty()),
+            "HOME" | "USERPROFILE" | "APPDATA" | "LOCALAPPDATA" | "TMPDIR" | "TEMP" | "TMP" => {
+                assert_eq!(value.unwrap(), scratch.path().as_os_str())
+            }
+            _ => panic!("unexpected inherited variable"),
+        }
+    }
 }

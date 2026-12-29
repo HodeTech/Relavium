@@ -80,6 +80,29 @@ describe('inline notices', () => {
 });
 
 describe('one at a time, in order, for its few seconds', () => {
+  it('holds an idle Home update until deliberate input and lets warnings through', () => {
+    const time = clock();
+    const channel = createNotificationChannel({ schedule: time.schedule });
+    channel.notify('Available · /update', undefined, 'updates');
+    time.advance(60_000);
+    expect(text(channel)).toBe('Available · /update');
+    channel.notify('On hold · /update', undefined, 'updates');
+    expect(text(channel)).toBe('On hold · /update');
+    const seen = channel.getSnapshot().current;
+    channel.notify('Warning');
+    expect(text(channel)).toBe('Warning');
+    channel.notify('Result');
+    time.advance(NOTIFICATION_MS);
+    expect(text(channel)).toBe('Result');
+    time.advance(NOTIFICATION_MS);
+    expect(text(channel)).toBe('On hold · /update');
+    channel.notify('New warning');
+    channel.advance(seen);
+    expect(text(channel)).toBe('New warning');
+    time.advance(NOTIFICATION_MS);
+    expect(text(channel)).toBeUndefined();
+  });
+
   it('shows the first at once, the next when it expires, and nothing after the last', () => {
     const time = clock();
     const channel = createNotificationChannel({ schedule: time.schedule });

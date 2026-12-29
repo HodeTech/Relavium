@@ -237,7 +237,13 @@ impl Layout {
         let sessions = self.lock("sessions")?;
         sessions.try_lock()?;
         #[cfg(windows)]
-        drop(self.lock("runtime-lease")?);
+        if let Err(error) = self.lock("runtime-lease") {
+            use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+            if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            return Err(error);
+        }
         Ok(sessions)
     }
 

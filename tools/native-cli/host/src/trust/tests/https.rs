@@ -1,14 +1,39 @@
 //! Private HTTPS rehearsal. Both fixed names resolve only to this listener.
 //! Generate a separate disposable TLS key over a pipe, never a key file.
 use super::*;
-use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use std::io::{BufRead, BufReader};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
+use std::time::Instant;
 
 fn hostname(origin: &str) -> String {
     Url::parse(origin).unwrap().host_str().unwrap().to_owned()
+}
+
+fn accept(listener: &TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let start = Instant::now();
+    loop {
+        match listener.accept() {
+            Ok((socket, _)) => {
+                socket.set_nonblocking(false).unwrap();
+                let timeout = Some(Duration::from_secs(5));
+                socket.set_read_timeout(timeout).unwrap();
+                socket.set_write_timeout(timeout).unwrap();
+                return socket;
+            }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                assert!(
+                    start.elapsed() < Duration::from_secs(10),
+                    "no loopback request"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => panic!("loopback listener failed: {e}"),
+        }
+    }
 }
 
 fn identity() -> (Arc<ServerConfig>, reqwest::Certificate) {
@@ -40,20 +65,75 @@ sys.stdout.buffer.write(key.private_bytes(s.Encoding.DER, s.PrivateFormat.PKCS8,
     let mut parts = output.stdout.splitn(2, |b| *b == b'\n');
     let cert = hex::decode(parts.next().unwrap()).unwrap();
     let key = PrivatePkcs8KeyDer::from(parts.next().unwrap().to_vec());
-    let root = reqwest::Certificate::from_der(&cert).unwrap();
+    server(CertificateDer::from(cert), key.into())
+}
+
+fn server(
+    cert: CertificateDer<'static>,
+    key: PrivateKeyDer<'static>,
+) -> (Arc<ServerConfig>, reqwest::Certificate) {
+    let root = reqwest::Certificate::from_der(cert.as_ref()).unwrap();
     let server = ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .unwrap()
     .with_no_client_auth()
-    .with_single_cert(vec![CertificateDer::from(cert)], key.into())
+    .with_single_cert(vec![cert], key)
     .unwrap();
     (Arc::new(server), root)
 }
 
 pub(super) fn exercise(dir: &Path, pin: &[u8], archive: &str) {
-    let (server, certificate) = identity();
+    exercise_with(dir, pin, archive, identity());
+}
+
+// The operator Python stack has no wheel on Intel macOS. Exercise the same
+// rustls server with a disposable certificate from the macOS system tool.
+#[cfg(target_os = "macos")]
+#[test]
+fn loopback_https_without_operator_tools() {
+    use rustls::pki_types::pem::PemObject;
+    let dir = tempfile::tempdir().unwrap();
+    let (pin, archive) = super::fixture::kit(dir.path(), false);
+    let names = format!(
+        "subjectAltName=DNS:{},DNS:{}",
+        hostname(METADATA),
+        hostname(TARGETS)
+    );
+    let output = std::process::Command::new("/usr/bin/openssl")
+        .args([
+            "req",
+            "-x509",
+            "-nodes",
+            "-newkey",
+            "rsa:2048",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=Test only",
+            "-addext",
+            &names,
+            "-addext",
+            "basicConstraints=critical,CA:FALSE",
+            "-keyout",
+            "/dev/stdout",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let cert = CertificateDer::from_pem_slice(&output.stdout).unwrap();
+    let key = PrivateKeyDer::from_pem_slice(&output.stdout).unwrap();
+    exercise_with(dir.path(), &pin, &archive, server(cert, key));
+}
+
+fn exercise_with(
+    dir: &Path,
+    pin: &[u8],
+    archive: &str,
+    (server, certificate): (Arc<ServerConfig>, reqwest::Certificate),
+) {
     let digest = hex::encode(Sha256::digest(b"archive"));
     let channel = fs::read_dir(dir.join("targets"))
         .unwrap()
@@ -74,6 +154,7 @@ pub(super) fn exercise(dir: &Path, pin: &[u8], archive: &str) {
         ("429 Too Many Requests", "connectivity"),
         ("503 Service Unavailable", "connectivity"),
         ("200 OK\r\nContent-Length: 65537", "trust"),
+        ("200 OK\r\nContent-Encoding: gzip", "trust"),
         ("revoke", "cancelled"),
         ("", ""),
     ] {
@@ -84,10 +165,7 @@ pub(super) fn exercise(dir: &Path, pin: &[u8], archive: &str) {
         let requests = expected.clone();
         let handler = std::thread::spawn(move || {
             for path in requests {
-                let (socket, _) = listener.accept().unwrap();
-                socket
-                    .set_read_timeout(Some(Duration::from_secs(5)))
-                    .unwrap();
+                let socket = accept(&listener);
                 let conn = ServerConnection::new(server.clone()).unwrap();
                 let mut stream = StreamOwned::new(conn, socket);
                 let mut lines = BufReader::new(&mut stream).lines();

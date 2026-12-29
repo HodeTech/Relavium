@@ -12,11 +12,14 @@ import json
 import os
 from pathlib import Path
 import re
-import stat
 import tempfile
+
+from local_files import ordinary as _ordinary, private_directory, read_file as _read
+from local_files import reader, sync_directory, write_file as _write, writer
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from securesystemslib.signer import CryptoSigner, Key, Signature, SSlibKey
+from tuf.api.exceptions import UnsignedMetadataError
 from tuf.api.metadata import Metadata, MetaFile, Root, Snapshot, TargetFile, Targets, Timestamp
 # The pinned python-tuf client's in-memory verifier. Using it directly keeps
 # network, metadata cache writes and symlink requirements out of offline checks.
@@ -47,24 +50,6 @@ def _digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _ordinary(path, *, directory=False):
-    info = path.lstat()
-    expected = stat.S_ISDIR(info.st_mode) if directory else (
-        stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
-    _require(expected and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
-             "expected ordinary directory or private file")
-    return info.st_size
-
-
-def _read(path, limit):
-    size = _ordinary(path)
-    _require(_positive(size, limit), "file outside size bound")
-    with path.open("rb") as f:
-        data = f.read(size + 1)
-    _require(len(data) == size, "changed file")
-    return data
-
-
 def _unique(pairs):
     result = dict(pairs)
     _require(len(result) == len(pairs), "duplicate JSON field")
@@ -77,16 +62,9 @@ def _object(data):
     return value
 
 
-def _write(path, data):
-    with path.open("xb") as stream:
-        path.chmod(0o600)
-        stream.write(data)
-
-
 def _copy_verified(source, dest, info):
-    _require(_ordinary(source) == info.length, "file length mismatch")
-    with source.open("rb") as src, dest.open("xb+") as out:
-        dest.chmod(0o600)
+    with reader(source, info.length) as (src, size), writer(dest) as out:
+        _require(size == info.length, "file length mismatch")
         remaining = info.length
         while remaining:
             chunk = src.read(min(remaining, MIB))
@@ -225,7 +203,7 @@ class _State:
 def _load_metadata(directory, trusted_root, *, initial=False, recovery=None):
     folder = directory / "metadata"
     for path in (directory, folder, directory / "targets"):
-        _ordinary(path, directory=True)
+        private_directory(path)
     _require(len(trusted_root) <= LIMIT["root"], "oversized trusted root")
     _object(trusted_root)
     trust = TrustedMetadataSet(trusted_root, EnvelopeType.METADATA)
@@ -236,7 +214,7 @@ def _load_metadata(directory, trusted_root, *, initial=False, recovery=None):
     selected = {}
     for v in range(1, len(roots) + 1):
         name = f"{v}.root.json"
-        data = selected[name] = _read(folder / name, LIMIT["root"])
+        data = selected[name] = _read(folder / name, LIMIT["root"], private=True)
         if v == 1:
             _require(data == trusted_root, "wrong initial root")
         else:
@@ -248,7 +226,7 @@ def _load_metadata(directory, trusted_root, *, initial=False, recovery=None):
         return _State({"root": trust.root}, selected, {}, trust.reference_time)
 
     def fetch(name, role):
-        data = selected[name] = _read(folder / name, LIMIT[role])
+        data = selected[name] = _read(folder / name, LIMIT[role], private=True)
         _object(data)
         return data
 
@@ -279,6 +257,8 @@ def _load_metadata(directory, trusted_root, *, initial=False, recovery=None):
         trust.root.verify_delegate(role, item.signed_bytes, item.signatures)
         return item.signed
 
+    _require(_object(timestamp_bytes)["signed"]["meta"].keys() == {"snapshot.json"},
+             "unexpected timestamp entry")
     timestamp = verify("timestamp", timestamp_bytes, trust.update_timestamp)
     link = timestamp.snapshot_meta
     snapshot = verify("snapshot", numbered("snapshot", link), trust.update_snapshot, link)
@@ -288,6 +268,54 @@ def _load_metadata(directory, trusted_root, *, initial=False, recovery=None):
     _require(targets.delegations is None, "delegations are disabled")
     roles = dict(root=trust.root, timestamp=timestamp, snapshot=snapshot, targets=targets)
     return _State(roles, selected, {}, trust.reference_time)
+
+
+def _check_retained_files(directory, state):
+    """Keep only active objects, authenticated history and pinned bootstrap helpers."""
+    active = {item.get_prefixed_paths()[0] for item in state.roles["targets"].targets.values()}
+    history = {}
+    roots = [Metadata.from_bytes(data).signed for name, data in state.metadata.items()
+             if name.endswith(".root.json")]
+    for path in (directory / "metadata").iterdir():
+        if path.name in state.metadata:
+            continue
+        match = re.fullmatch(r"([1-9][0-9]{0,15})\.(snapshot|targets)\.json", path.name)
+        _require(match and int(match[1]) < state.roles[match[2]].version,
+                 "unexpected file or immutable metadata conflict")
+        role = match[2]
+        data = _read(path, LIMIT[role], private=True)
+        _object(data)
+        record = Metadata.from_bytes(data)
+        _require(record.signed.type == role and record.signed.version == int(match[1]),
+                 "unexpected historical metadata")
+        for root in roots:
+            try:
+                root.verify_delegate(role, record.signed_bytes, record.signatures)
+                break
+            except UnsignedMetadataError:
+                continue
+        else:
+            raise ValueError("unverified historical metadata")
+        if role == "targets":
+            for item in record.signed.targets.values():
+                history[item.get_prefixed_paths()[0]] = item
+    for path in (directory / "targets").iterdir():
+        if path.name in active:
+            continue
+        if path.name in history:
+            item = history[path.name]
+            with reader(path, min(item.length, 128 * MIB), private=True) as (stream, _):
+                item.verify_length_and_hashes(stream)
+            continue
+        # Frozen inventories and full restores retain the separately
+        # qualified bootstrap. It is never part of the TUF upload selection.
+        match = re.fullmatch(rf"([0-9a-f]{{64}})\.relavium-installer-1-({TARGET.pattern})(\.exe)?",
+                             path.name)
+        _require(match and bool(match[3]) == match[2].endswith("windows-msvc"),
+                 "unexpected target file")
+        with reader(path, 128 * MIB, private=True) as (stream, _):
+            _require(hashlib.file_digest(stream, "sha256").hexdigest() == match[1],
+                     "changed bootstrap helper")
 
 
 def _inspect(directory, trusted_root, *, recovery=None):
@@ -301,7 +329,7 @@ def _inspect(directory, trusted_root, *, recovery=None):
         _require(TARGET.fullmatch(target) and name == f"channel-{target}.json"
                  and set(info.hashes) == {"sha256"} and SHA256.fullmatch(info.hashes["sha256"]),
                  "invalid channel target")
-        data = _read(directory / "targets" / info.get_prefixed_paths()[0], MIB)
+        data = _read(directory / "targets" / info.get_prefixed_paths()[0], MIB, private=True)
         info.verify_length_and_hashes(data)
         channel = _object(data)
         _require(type(channel["protocol"]) is int
@@ -316,8 +344,9 @@ def _inspect(directory, trusted_root, *, recovery=None):
         if not name.startswith("channel-"):
             path = directory / "targets" / info.get_prefixed_paths()[0]
             _require(_ordinary(path) == info.length, "archive size mismatch")
-            with path.open("rb") as archive:
+            with reader(path, info.length, private=True) as (archive, _):
                 info.verify_length_and_hashes(archive)
+    _check_retained_files(directory, state)
     return state
 
 
@@ -406,7 +435,7 @@ class Repository:
         root = _root(public_keys, 1)
         data = _signed(root, root, sign)
         directory.mkdir(mode=0o700, exist_ok=True)
-        _ordinary(directory, directory=True)
+        private_directory(directory)
         _require(not any(directory.iterdir()), "choose an empty signing workspace")
         (directory / "metadata").mkdir(mode=0o700)
         (directory / "targets").mkdir(mode=0o700)
@@ -444,6 +473,8 @@ class Repository:
     def _current(self, recovery=None):
         if self.checkpoint.timestamp_sha256 is None:
             state = _load_metadata(self.directory, self.trusted_root, initial=True)
+            _require({p.name for p in (self.directory / "metadata").iterdir()} == set(state.metadata)
+                     and not any((self.directory / "targets").iterdir()), "unexpected initial repository")
         else:
             state = _inspect(self.directory, self.trusted_root, recovery=recovery)
         _require(state.checkpoint(self.checkpoint.withdrawn) == self.checkpoint,
@@ -454,7 +485,7 @@ class Repository:
         # Local publishers serialize here. If a writer dies, reconcile its claim
         # and numbered objects before retrying. Storage uses a separate CAS.
         claim = self.directory / ".publishing"
-        _ordinary(self.directory, directory=True)
+        private_directory(self.directory)
         _write(claim, b"reconcile interrupted local preparation before retry\n")
         try:
             old = self._current(recovery)
@@ -467,8 +498,8 @@ class Repository:
             _require(batch or self.checkpoint.timestamp_sha256, "nothing published")
             with tempfile.TemporaryDirectory(dir=self.directory) as scratch:
                 staging = Path(scratch)
-                (staging / "targets").mkdir()
-                (staging / "metadata").mkdir()
+                (staging / "targets").mkdir(mode=0o700)
+                (staging / "metadata").mkdir(mode=0o700)
                 targets = self._prepare(old, staging / "targets", batch, withdraw)
                 root, sign = old.roles["root"], self.sign
                 metadata = {}
@@ -526,10 +557,11 @@ class Repository:
             dest = self.directory / "targets" / name
             if os.path.lexists(dest):
                 _require(_ordinary(dest) == info.length, "target collision")
-                with dest.open("rb") as existing:
+                with reader(dest, info.length, private=True) as (existing, _):
                     info.verify_length_and_hashes(existing)
             else:
                 (staging / "targets" / name).rename(dest)
+        sync_directory(self.directory / "targets")
         for name in metadata:
             if name != "timestamp.json":
                 _require(not os.path.lexists(folder / name), "immutable metadata conflict")
@@ -543,6 +575,7 @@ class Repository:
                 _write(folder / name, data)
         # Only the mutable timestamp is replaced. Never regenerate a numbered object.
         (staging / "metadata/timestamp.json").replace(folder / "timestamp.json")
+        sync_directory(folder)
 
 
 def _disposable():

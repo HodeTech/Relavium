@@ -98,7 +98,10 @@ def _live_roles(pin):
             break
         repo._require(version <= repo.MAX_ROOTS, "root chain too long")
         repo._profile(trust.update_root(data))
-    timestamp = trust.update_timestamp(_fetch(context, "timestamp.json", "timestamp"))
+    data = _fetch(context, "timestamp.json", "timestamp")
+    repo._require(repo._object(data)["signed"]["meta"].keys() == {"snapshot.json"},
+                  "unexpected timestamp entry")
+    timestamp = trust.update_timestamp(data)
     snapshot = trust.update_snapshot(_numbered(context, timestamp.snapshot_meta, "snapshot"))
     repo._require(snapshot.meta.keys() == {"targets.json"}, "unexpected snapshot")
     targets = trust.update_targets(_numbered(context, snapshot.meta["targets.json"], "targets"))

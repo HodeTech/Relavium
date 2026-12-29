@@ -3,7 +3,7 @@
  * §2 "Notifications" and §6; [ADR-0145](../../../../docs/decisions/0145-the-cli-has-one-surface-language.md) §1): how a closed popup, a refused
  * open and an instant command report, without leaving anything behind.
  *
- * - **One at a time.** Inline until deliberate input, otherwise for {@link NOTIFICATION_MS}, on the HINT ROW (the last row of the prompt block), in
+ * - **One at a time.** Inline and idle update notices wait for deliberate input. Others use {@link NOTIFICATION_MS} on the HINT ROW (the last row of the prompt block), in
  *   place of the hint, or, while a popup is open, in the popup's own legend row (the popup covers the hint row in the alternate screen and
  *   replaces it inline, so that is where it is read; `frame-model.ts` draws it beside the popup's way back, `<notice> · Esc close`, and every
  *   text a popup composes fits `POPUP_NOTICE_MAX_COLUMNS` of `geometry.ts`, the room beside that way back at the floor).
@@ -51,7 +51,7 @@ export type NotificationSource = object;
  * must show the effect of the mode the chat is in, not of the one it passed through). Only a subject whose latest word is the only true one
  * has a topic; everything else queues in order.
  */
-export type NotificationTopic = 'mode';
+export type NotificationTopic = 'mode' | 'updates';
 
 /**
  * What a session announces on its host's channel: the text, and (for a subject whose latest word replaces the earlier) its topic. An EMPTY
@@ -175,11 +175,19 @@ export function createNotificationChannel(options?: {
   /** Show the next one, if nothing is shown and the channel is not held. */
   const pump = (): void => {
     if (disposed || held || current !== undefined) return;
+    // Older warnings and action results always get their turn before the
+    // single idle reminder, including after a hold or another queued notice.
+    if (queue.length > 1 && queue[0]?.topic === 'updates') {
+      const reminder = queue.shift();
+      if (reminder) queue.push(reminder);
+    }
     const next = queue.shift();
     if (next === undefined) return;
     current = next;
     currentSeen = false;
-    if (options?.inline) return;
+    // An idle Home can be unattended for the whole check. Keep its quiet
+    // update action until deliberate input, just like an inline notice.
+    if (options?.inline || current.topic === 'updates') return;
     const shown = next;
     cancelExpiry = schedule(() => {
       if (current !== shown) return;
@@ -248,6 +256,11 @@ export function createNotificationChannel(options?: {
       stopTimer();
       current = undefined;
     }
+    // A quiet reminder must never keep a warning or action result waiting.
+    if (current?.topic === 'updates' && topic !== 'updates') {
+      queue.push(current);
+      current = undefined;
+    }
     if (topic !== undefined) {
       for (let index = queue.length - 1; index >= 0; index -= 1)
         if (queue[index]?.topic === topic) queue.splice(index, 1);
@@ -281,7 +294,23 @@ export function createNotificationChannel(options?: {
       raise(text, from, topic, false);
     },
     advance: (shown) => {
-      if (!options?.inline || !shown || current !== shown || (shown.popup && !currentSeen)) return;
+      // The key may itself have raised a warning, moving the displayed
+      // reminder into the queue. Acknowledge only that exact notice.
+      if (shown?.topic === 'updates' && current !== shown) {
+        const index = queue.indexOf(shown);
+        if (index >= 0) {
+          queue.splice(index, 1);
+          publish();
+        }
+        return;
+      }
+      if (
+        !shown ||
+        (!options?.inline && shown.topic !== 'updates') ||
+        current !== shown ||
+        (shown.popup && !currentSeen)
+      )
+        return;
       current = undefined;
       pump();
       publish();

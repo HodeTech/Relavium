@@ -17,7 +17,7 @@ export function onHomeReadyForUpdates(
     // A close between the first frame and the next event loop turn can seal admission.
     let running = false;
     const check = () => {
-      if (running || work.signal.aborted || !open()) return;
+      if (running || work.signal.aborted || !open() || (idle && !idle())) return;
       const entered = tryCall(() =>
         work.enter(async () => {
           const notice = await runBackgroundUpdate(work.signal);
@@ -39,7 +39,7 @@ export function onHomeReadyForUpdates(
       // asks the same service when idle, and never keeps a process alive.
       const timer = setInterval(() => {
         if (work.signal.aborted || !open()) clearInterval(timer);
-        else if (idle()) check();
+        else check();
       }, 15 * 60_000);
       timer.unref();
       work.signal.addEventListener('abort', () => clearInterval(timer), { once: true });

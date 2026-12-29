@@ -553,6 +553,15 @@ const nativeSetup = [
     with: { 'python-version': '3.13' },
   },
 ];
+const rootVerifier = {
+  name: 'Prepare the root verifier for a configured repository',
+  shell: 'bash',
+  run: `set -euo pipefail
+if [[ -d tools/native-cli/host/production ]]; then
+  python -m pip install --require-hashes --only-binary=:all: -r tools/native-cli/requirements.txt
+fi
+`,
+};
 const nativePlan = { id: 'plan', run: 'python -B tools/native-cli/delivery.py plan' };
 const nativeGate = `set -euo pipefail
 reject() {
@@ -587,6 +596,7 @@ function checkNativeDelivery(jobs) {
     outputs: { enabled: '${{ steps.plan.outputs.enabled }}' },
     steps: [
       ...nativeSetup,
+      rootVerifier,
       { ...nativePlan, env: { NPM_SHA256: '${{ needs.packed-cli.outputs.digest }}' } },
     ],
   });
@@ -611,7 +621,12 @@ function checkNativeDelivery(jobs) {
         "needs.native-signing.outputs.approval != ''",
       );
     }
-    if (phase === 'finalize') conditions.push("needs.publish.result == 'success'");
+    if (phase === 'finalize')
+      conditions.push(
+        "needs.native-stage.result == 'success'",
+        "needs.native-stage.outputs.attempt == format('{0}', github.run_attempt)",
+        "needs.publish.result == 'success'",
+      );
     assert.deepEqual(jobs[id], {
       needs,
       if: '${{ ' + conditions.join(' && ') + ' }}',
@@ -635,6 +650,9 @@ function checkNativeDelivery(jobs) {
           env: {
             NPM_SHA256: '${{ needs.packed-cli.outputs.digest }}',
             ...(signing ? {} : nativeInputs),
+            ...(phase === 'finalize'
+              ? { NATIVE_STAGE_ATTEMPT: '${{ needs.native-stage.outputs.attempt }}' }
+              : {}),
           },
           run: `python -B tools/native-cli/delivery.py ${phase}`,
         },
@@ -731,12 +749,15 @@ test('native trust watches reviewed metadata hourly with read-only, hash-locked 
     name: 'Native CLI trust and expiry',
     on: { schedule: [{ cron: '17 * * * *' }], workflow_dispatch: null },
     permissions: { contents: 'read' },
+    concurrency: { group: 'native-trust-${{ github.ref }}', 'cancel-in-progress': false },
     jobs: {
       watch: {
+        if: "${{ github.repository == 'HodeTech/Relavium' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.actor == 'cemililik' && github.triggering_actor == 'cemililik')) }}",
         'runs-on': 'ubuntu-24.04',
         'timeout-minutes': 10,
         steps: [
           ...nativeSetup,
+          rootVerifier,
           nativePlan,
           {
             name: 'Check live trust and renewal deadlines',
@@ -748,7 +769,6 @@ if [[ "$ENABLED" == false ]]; then
   exit 0
 fi
 [[ "$ENABLED" == true ]] || exit 1
-python -m pip install --require-hashes --only-binary=:all: -r tools/native-cli/requirements.txt
 python -B tools/native-cli/trust_status.py watch
 `,
           },
@@ -777,7 +797,7 @@ function checkPublication(workflow) {
   assert.deepEqual(Object.keys(workflow).sort(), ['concurrency', 'jobs', 'name', 'on']);
   assert.equal(workflow.name, 'Release CLI');
   assert.deepEqual(workflow.concurrency, {
-    group: 'release-${{ github.event_name }}-${{ github.ref }}',
+    group: "release-${{ github.event_name == 'push' && 'publication' || github.ref }}",
     'cancel-in-progress': false,
   });
   assert.equal(job.environment, 'release');
@@ -871,6 +891,8 @@ test(
         [[ "$PWD" == "$HOME" && "$PWD" != "$GITHUB_WORKSPACE" ]]
         [[ -z "\${Npm_Config_userconfig+x}" && -z "\${npm_config_registry+x}" ]]
         [[ "$3" == "--userconfig=$HOME/user.npmrc" && "$4" == "--globalconfig=$HOME/global.npmrc" ]]
+        [[ "$#" == 9 && "$5" == --ignore-scripts && "$6" == --provenance ]]
+        [[ "$7" == --access && "$8" == public && "$9" == --registry=https://registry.npmjs.org ]]
         [[ ! -e "$HOME/user.npmrc" && ! -e "$HOME/global.npmrc" ]]
         echo checked
       }
@@ -1118,6 +1140,7 @@ test('every CLI package, closure, bootstrap and CI tooling test runs in test:acc
     'tools/cli-package/smoke',
     'tools/bundle-closure',
     'tools/native-fs',
+    'tools/native-cli',
     'tools/cli-bootstrap',
     'tools/ci',
   ]) {
@@ -1130,7 +1153,17 @@ test('every CLI package, closure, bootstrap and CI tooling test runs in test:acc
 test('native rehearsals consume the same candidate without signing or publishing permissions', () => {
   const rehearsal = readWorkflow('native-cli');
   assert.deepEqual(rehearsal.permissions, { contents: 'read' });
+  assert.deepEqual(rehearsal.on, {
+    workflow_call: { inputs: { artifact: { required: true, type: 'string' } } },
+  });
+  assert.deepEqual(Object.keys(rehearsal.jobs), ['rehearse']);
   const job = rehearsal.jobs.rehearse;
+  assert.equal(job.permissions, undefined);
+  assert.equal(job['timeout-minutes'], 45);
+  assert.deepEqual(
+    job.steps.flatMap((step) => (step.uses ? [step.uses] : [])),
+    [actions.checkout, nativeSetup[1].uses, actions.pnpm, actions.node, actions.download],
+  );
   assert.equal(job['continue-on-error'], undefined);
   assert.equal(job.environment, undefined);
   assert.equal(job['runs-on'], '${{ matrix.os }}');
@@ -1198,3 +1231,30 @@ test('native rehearsals consume the same candidate without signing or publishing
     }
   }
 });
+
+test(
+  'the watch runs verification only for an enabled plan and propagates failure',
+  {
+    skip: process.platform === 'win32',
+  },
+  () => {
+    const check = readWorkflow('native-trust').jobs.watch.steps.at(-1).run;
+    const probe = 'python() { echo "$@"; return 19; }\n' + check;
+    for (const enabled of ['false', '', 'garbage', 'true']) {
+      const result = spawnSync('bash', ['-c', probe], {
+        env: { ENABLED: enabled },
+        encoding: 'utf8',
+        timeout: 5000,
+      });
+      assert.equal(
+        result.status,
+        enabled === 'true' ? 19 : enabled === 'false' ? 0 : 1,
+        result.stderr,
+      );
+      assert.equal(
+        result.stdout.includes('-B tools/native-cli/trust_status.py watch'),
+        enabled === 'true',
+      );
+    }
+  },
+);

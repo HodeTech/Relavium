@@ -14,6 +14,7 @@ from build import digest, require
 from bundle import encode
 from inventory import Attempt, checkpoint, history, pin, pinned, read, reviewed, sha, write
 from inventory import PRODUCTION, REHEARSAL, same_release, verify_production
+from local_files import ordinary, private_directory, write_file
 from r2 import TIMESTAMP, Conflict, Origin, ProductionR2, Uncertain
 from trust_status import production_root
 from repository import verify_freshness, verify_repository
@@ -42,13 +43,38 @@ class Registry(Protocol):
     def publish(self, attempt: Attempt, package: bytes) -> None: ...
 
 
+def _registry_call(operation, *args):
+    try:
+        return operation(*args)
+    except Exception:
+        raise Uncertain("npm registry confirmation unavailable") from None
+
+
+def _database(directory, name):
+    path = directory / name
+    try:
+        write_file(path, b"")
+    except FileExistsError:
+        ordinary(path, private=True)
+    # Disallow SQLite's create-on-open fallback and reject linked sidecars.
+    for suffix in ("-journal", "-wal", "-shm"):
+        sidecar = directory / (name + suffix)
+        try:
+            ordinary(sidecar, private=True)
+        except FileNotFoundError:
+            continue
+    return path.absolute().as_uri() + "?mode=rw"
+
+
 @contextmanager
 def _serialized(directory):
     # A separate database holds the process lock: the intent log must commit
     # *before* each external effect, even while this lock is held.
-    with closing(sqlite3.connect(directory / "writer", timeout=0)) as lock:
+    private_directory(directory)
+    with closing(sqlite3.connect(_database(directory, "writer"), uri=True, timeout=0)) as lock:
         lock.execute("BEGIN EXCLUSIVE")
-        with closing(sqlite3.connect(directory / "events.sqlite", isolation_level=None)) as db:
+        uri = _database(directory, "events.sqlite")
+        with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as db:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("""CREATE TABLE IF NOT EXISTS events (
                 id INTEGER PRIMARY KEY, inventory TEXT NOT NULL, action TEXT NOT NULL,
@@ -242,13 +268,13 @@ def _reconcile(vault, journal, trusted_root, attempt, approval, origin, registry
             for cold in (True, False):
                 require(origin.public(TIMESTAMP, cold=cold) == current.data, "public bytes differ")
         if continuation.package:
-            observed = registry.read(attempt.tag[1:])
+            observed = _registry_call(registry.read, attempt.tag[1:])
             if observed is None:
                 if intent or "npm" in required or attempt.action != "release":
                     raise Uncertain("npm publication unresolved")
                 if purpose == PRODUCTION and _staged(db, identity, attempt.npm_sha256):
                     confirm = getattr(registry, "confirm_not_dispatched", None)
-                    if not callable(confirm) or confirm(attempt) is not True:
+                    if not callable(confirm) or _registry_call(confirm, attempt) is not True:
                         raise Uncertain("npm dispatch requires independent reconciliation")
                 disposition = "unpublished"
             else:
@@ -307,7 +333,7 @@ def _promote(vault, journal, trusted_root, attempt, approval, origin, registry, 
                        (identity, action, key, checksum))
 
         def npm_visible():
-            observed = registry.read(version)
+            observed = _registry_call(registry.read, version)
             if observed is None:
                 exposed = db.execute(
                     "SELECT 1 FROM events WHERE inventory=? AND action='exposed'", (identity,)
@@ -397,7 +423,7 @@ def _promote(vault, journal, trusted_root, attempt, approval, origin, registry, 
                 package = pinned(directory, "npm.tgz", record["npm"])
                 verify_freshness(directory, trusted_root, checkpoint(record))
                 log("intent", "npm", attempt.npm_sha256)
-                registry.publish(attempt, package)
+                _registry_call(registry.publish, attempt, package)
             if not npm_visible():
                 raise Uncertain("cannot verify npm publication")
             log("verified", "npm", attempt.npm_sha256)

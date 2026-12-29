@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { DIAGNOSTIC_CHILD } from '../process/title-entry.js';
+import { DIAGNOSTIC_CHILD, titleEntry } from '../process/title-entry.js';
 import { forkWriter } from '../process/writer-fork.js';
 import type {
   InvocationRegistry,
@@ -54,6 +54,7 @@ export class DiagnosticChannel implements Link {
     readonly registry: InvocationRegistry,
     readonly lifetime: Lifetime,
   ) {
+    if (!titleEntry() || !process.getuid) throw new Error('Unsupported diagnostic process');
     let retired: (value: OwnerRetirement) => void = () => undefined;
     this.#exit = new Promise((resolve) => {
       retired = resolve;

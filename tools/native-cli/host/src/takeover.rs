@@ -301,7 +301,7 @@ pub(crate) fn install(
     };
     let result = switch();
     if let Err(e) = result {
-        rollback(layout, &record)?;
+        rollback(layout, &record, Some(&mut claim))?;
         return Err(e);
     }
     finish(layout)
@@ -313,12 +313,19 @@ fn finish(layout: &Layout) -> io::Result<()> {
     sync_dir(&layout.root)
 }
 
-fn rollback(layout: &Layout, b: &Backup) -> io::Result<()> {
+fn rollback(layout: &Layout, b: &Backup, claim: Option<&mut claim::Claim>) -> io::Result<()> {
     let state = layout.root.join("selection.json");
     if exists(&state)? {
         let selection = layout.selection()?;
         require(selection.launcher == b.launcher && selection.previous.is_none())?;
-        b.old.command.change(layout, &selection, false)?;
+        // A crash before switching needs only native state cleanup. Never
+        // modify npm files without a live coordinator, even if they changed
+        // between the initial inspection and this check.
+        if !b.old.command.restored(layout)? {
+            let claim = claim.ok_or_else(|| Error::other("conflict"))?;
+            claim.held()?;
+            b.old.command.change(layout, &selection, false)?;
+        }
         if !b.old.command.primary(layout) && exists(&layout.command)? {
             local::check_launcher(&layout.command, &b.launcher)?;
             fs::remove_file(&layout.command)?;
@@ -370,20 +377,27 @@ pub(crate) fn resume(layout: &Layout) -> io::Result<()> {
         require(
             b.old.package == b.old.command.validate(layout)? && b.old.command.restored(layout)?,
         )?;
-        return rollback(layout, &b);
+        return rollback(layout, &b, None);
     }
     let selection = layout.selection()?;
     let b = receipt(&pending, Some(&selection)).map_err(conflict)?;
     require(selection.previous.is_none() && b.old.package == b.old.command.validate(layout)?)?;
+    // An unchanged npm command remains usable even when the staged runtime
+    // has since disappeared. A partial Windows switch still requires a claim.
+    if b.old.command.restored(layout)? {
+        return rollback(layout, &b, None);
+    }
     let v = &selection.current;
     let folder = v.dir(layout)?;
     archive::verify(&folder, TARGET, &v.version, &v.manifest)?;
-    let _claim = claim::Claim::acquire(&folder)?;
+    let mut claim = claim::Claim::acquire(&folder)?;
+    require(b.old.package == b.old.command.validate(layout)?)?;
     if b.old.command.active(layout, &selection)? {
         local::check_launcher(&layout.command, &b.launcher)?;
+        claim.held()?;
         return finish(layout);
     }
-    rollback(layout, &b)
+    rollback(layout, &b, Some(&mut claim))
 }
 
 /// Validate the previous package and acquire its coordinator *before* the
@@ -546,3 +560,6 @@ mod tests {
         assert!(package(base, false).is_err());
     }
 }
+
+#[cfg(all(test, unix))]
+mod lifecycle;

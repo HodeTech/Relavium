@@ -1523,7 +1523,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   useInput(
     pressesOnly<Key>((input, key) => {
       const advance =
-        props.alternateScreen !== true &&
+        (props.alternateScreen !== true || notification.current?.topic === 'updates') &&
         props.inputEnabled?.() !== false &&
         props.nativePrompt?.getSnapshot().active !== true &&
         !notification.held &&

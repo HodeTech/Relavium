@@ -146,7 +146,7 @@ policy inside this phase.
 |---|---|---|
 | [Wave 6](../current.md#wave-6--hands-voice-and-lineage) and [2.6.N](phase-2.6-conversational-authoring.md#26n--child-session-foundation-catalog-spawn-standardized-io-lineage) | Independent catalog work, standard I/O, steering, questions, lineage, cancellation, private artifacts, accounting and recovery | Record which lifecycle guarantees are accepted. Keep group exercises isolated until their required ownership and delivery paths exist |
 | [Wave 7](../current.md#wave-7--orchestration-and-the-gate) and [2.6.P](phase-2.6-conversational-authoring.md#26p--workflow-composition-the-subworkflow-node--schema_version-11) | One joint child and nested-run identity decision under D52, authored composition and version compatibility | Preserve the order of ADR row 14 and P. P owns opt-in 1.1 and its migration. D57's deferral remains in force |
-| [2.6.O](phase-2.6-conversational-authoring.md#26o--on-the-fly-generation--parallel-orchestration-highest-risk) | Validated generated definitions, independent execution, explicit waits and sibling outcomes | Row 13 follows P. Its generation security review is mandatory. N alone covers one active child. Reconcile the read-only fan-out already delivered with O's remaining sibling, wait and failure requirements before integrating parallel groups, including catalog-only groups |
+| [2.6.O](phase-2.6-conversational-authoring.md#26o--on-the-fly-generation--parallel-orchestration-highest-risk) | Validated generated definitions, independent execution, explicit waits and sibling outcomes | Row 13 follows P. Its generation security review is mandatory. The original N milestone scoped one active child. Shipped read-only delegation already allows 20 live workers by default across a tree. Reconcile the read-only fan-out already delivered with O's remaining sibling, wait and failure requirements before integrating parallel groups, including catalog-only groups |
 | [MVP-12 implementation](mvp-12/implementation-log.md) and [results](mvp-12/results.md) | Model admission, project revisions, actual offers, worker continuity and history restrictions | Keep D106 qualification open until its own evidence is accepted. Record overlapping gaps and reuse tests. A phase 2.7 result cannot close a missing earlier check |
 | [Command isolation](command-isolation.md) and [release record](mvp-10.md) | Qualified host and platform combinations, package tests and launch boundaries | Label every trial with its profile. An unavailable command or installation path remains unavailable. No transfer of production attestation |
 
@@ -196,7 +196,7 @@ ADR numbers.
 |---|---|---|
 | Group admission | Keep one finite group under one originating chat. Separate conditional obligations from actual starts. Preserve ordinary tool response limits. Decide how a person authorizes a change in count, audience, cost or deadline under [ADR-0200](../../decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md), [ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md) and [ADR-0241](../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md) | B public input and any real group start |
 | Assignment and return lifetimes | Prove that each planned send and return fits an existing permission under [ADR-0240](../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md) and the [delegation contract](../../reference/contracts/delegation-io.md). A new group permission would need its own reviewed cardinality, eligible readers, deadline, consumption and revocation rules. A plan reservation alone confers no such permission | B admission, F physical start and G later use |
-| Worker limits | Resolve the difference between an absent preference and an explicit 20. Recommend protecting the default against a larger project value unless the operator chose otherwise. Preserve explicit zero semantics and document compatibility under [ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md) | B configuration change |
+| Worker limits | Resolve the difference between an absent preference and an explicit 20. Propose a ceiling of 20 when the operator preference is absent, even if the project sets 100 or 0. An explicit operator 0 removes only that ceiling. A project 4 still limits the tree to 4. Compare the [observed and proposed cases](../../analysis/agent-workflow-improvement/experiments-2026-12-29.md#confirm-what-controls-the-number-of-live-workers) and document compatibility under [ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md) | B configuration change |
 | Guidance for children | Permit a reviewed selection from applicable sources. Decide eligible roles, source classes, recipients, withdrawal, tool availability and history. A change to the existing child exclusion in [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md), [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) and [ADR-0205](../../decisions/0205-relavium-ships-a-product-owned-built-in-skill-library.md) requires an explicit decision | D child projection or child skill access |
 | Working memory | Separate live, owner-scoped task facts from persistent knowledge. Decide exposure to the model, operator and reviewers, memory-disabled behavior and deletion under [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md), [ADR-0153](../../decisions/0153-relavium-keeps-project-and-global-notes.md) and [ADR-0245](../../decisions/0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md) | D new projection and K retention |
 | Fairness and accounting | Use one tree budget, a bounded admission window and a separate return reservation. Decide scope across chats and processes, stopped occupants and hard limits under [ADR-0203](../../decisions/0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md), [ADR-0214](../../decisions/0214-delegated-attempts-use-the-root-chat-ledger.md), [ADR-0233](../../decisions/0233-check-token-budgets-against-recorded-usage.md) and [ADR-0257](../../decisions/0257-bound-local-chat-requests-and-wait-for-route-capacity.md) | E and F enforcement |
@@ -378,6 +378,11 @@ capacity signals and equivalent verification functions through the
 **Owners** — Core and CLI tests. **Entry** — Record the checkout, installed
 package versions, build, operating system, hardware, language, route profile
 and exact workload. Start with no-account fixtures in temporary projects.
+
+The [historical capacity tables](../../analysis/subagent-scaling-2026-12-28.md)
+came from temporary probes. Treat them as hypotheses until maintained
+fixtures reproduce each cited case on a named revision. They cannot pass a
+gate, set a supported worker count or substitute for a 100 or 200 worker run.
 
 1. Port the [chat delivery control](../../analysis/agent-workflow-improvement/experiments-2026-12-29.md#repeat-the-chat-comparison)
    and [worker trial](../../analysis/agent-workflow-improvement/team-trial-2026-12-29.md#reproduce-in-a-temporary-copy) into
@@ -1458,7 +1463,11 @@ measured host, route, workload and capacity.
 ## Design review record
 
 The planning review compared this phase and its supporting analyses with
-the implementation at `3650cc9b3`. It corrected assignment and return
+the baseline checkout at `3650cc9b3`. The reviewed planning changes were
+recorded in commit `28de3efd14874122f6ea88f440b472579e7e9f40`, tree
+`4acb3b0008997fa3395e4898b48d337bdc279851`. Compare those revisions for
+the recorded changes. This is a summary of the independent reviews. The
+original reports are not versioned. The review corrected assignment and return
 lifetimes, consent and question handling, evidence reuse, resource waits,
 workflow launch checks and the measurement of operator time. The revised
 [team experiment](../../analysis/agent-workflow-improvement/team-trial-2026-12-29.md#observations)

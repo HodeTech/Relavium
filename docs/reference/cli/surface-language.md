@@ -1,6 +1,6 @@
 # The CLI surface language
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-29
 
 - **Status**: Reference — implemented through MVP-11 unit 10 and on `main` ([PR #103](https://github.com/HodeTech/Relavium/pull/103), merged 2026-11-28); the close-out evidence says what is met, partly met and owed.
 - **Surface**: the interactive CLI: the [Home](home.md) and [`relavium chat`](chat-session.md), in the full-screen and the inline renderer. The plain, `--json` and one-shot drivers draw none of it ([§7](#7-plain---json-and-one-shot-output)).
@@ -40,17 +40,17 @@ A command declares a class on **every placement**: `SurfaceClass = 'popup' | 'sc
 
 ### 1.3 Where each command lives
 
-The [registry](../../../apps/cli/src/commands/repl-commands.ts) holds **40 definitions** and **89 placements**. A name offered on several surfaces is one definition with a **placement** each (`home`, `standalone-chat`, `home-chat`), and the words may differ (`/exit` leaves Relavium, ends a chat or goes back to the Home).
+The [registry](../../../apps/cli/src/commands/repl-commands.ts) holds **41 definitions** and **92 placements**. A name offered on several surfaces is one definition with a **placement** each (`home`, `standalone-chat`, `home-chat`), and the words may differ (`/exit` leaves Relavium, ends a chat or goes back to the Home).
 
 | Placement | Entries | Popup | Screen | Instant |
 | --- | --- | --- | --- | --- |
-| `home` (the bare Home) | 22 | 20 | 0 | 2 |
-| `standalone-chat` (`relavium chat`) | 33 | 22 | 0 | 11 |
-| `home-chat` (the chat the Home hosts) | 34 | 23 | 0 | 11 |
+| `home` (the bare Home) | 23 | 21 | 0 | 2 |
+| `standalone-chat` (`relavium chat`) | 34 | 23 | 0 | 11 |
+| `home-chat` (the chat the Home hosts) | 35 | 24 | 0 | 11 |
 
 | Class and where | Commands |
 | --- | --- |
-| Popup, on the Home and in both chats | `/help`, `/workflows`, `/doctor`, `/mode`, `/permissions`, `/models`, `/notes`, `/skills`, `/settings`, `/mcp`, `/create`, `/author`, `/library` |
+| Popup, on the Home and in both chats | `/help`, `/workflows`, `/doctor`, `/mode`, `/permissions`, `/models`, `/notes`, `/skills`, `/settings`, `/update`, `/mcp`, `/create`, `/author`, `/library` |
 | Popup, on the Home only | `/providers`, `/init`, `/import`, `/pricing`, `/run`, `/agents` |
 | Popup, on the Home and in the Home-hosted chat | `/resume` |
 | Popup, in both chats only | `/rename`, `/export`, `/agent`, `/cost`, `/effort`, `/details`, `/context`, `/undo`, `/activity` |

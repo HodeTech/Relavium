@@ -130,7 +130,10 @@ function emptyJournal(file) {
 // A new link uses no-clobber semantics, including when no state folder exists.
 async function switchCommand(stage, before, publish) {
   if (updateRequest || !before) return publish();
-  const message = 'Close other installers and check your personal Relavium folder before retrying.';
+  const message =
+    'Close other installers and check ownership and permissions on ' +
+    (windows ? '%USERPROFILE%\\.relavium\\cli-install.lock' : '~/.relavium/cli-install.lock') +
+    '.';
   const dir = path.join(fs.realpathSync(HOME), '.relavium');
   if (!fs.lstatSync(dir, { throwIfNoEntry: false })) fs.mkdirSync(dir, { mode: 0o700 });
   const info = fs.lstatSync(dir);
@@ -213,8 +216,20 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 
 async function run(program, args, cwd, environment, hint) {
   check(!stopped, 'Installation cancelled.');
-  if (updateRequest && !windows && program === 'npm')
-    program = path.join(path.dirname(process.execPath), 'npm');
+  if (updateRequest && !windows && program === 'npm') {
+    // Do not resolve npm against a project-controlled PATH during an update.
+    const bin = path.dirname(process.execPath);
+    const bundled = path.resolve(bin, '../lib/node_modules/npm/bin/npm-cli.js');
+    program = path.join(bin, 'npm');
+    if (!fs.existsSync(program)) {
+      check(
+        fs.existsSync(bundled),
+        'Use Node.js with bundled npm or update from the installation guide.',
+      );
+      program = process.execPath;
+      args = [bundled, ...args];
+    }
+  }
   if (windows && program === 'npm') {
     // Use the npm shipped with this Node installation. Never invoke npm.cmd through a shell.
     const npmCli = path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
@@ -307,8 +322,10 @@ function policyEnvironment(scratch) {
     policy.TEMP = policy.TMP = scratch;
   }
   for (const [key, value] of Object.entries(process.env)) {
-    if (!value) continue;
     const name = key.toLowerCase().replaceAll('-', '_');
+    if (name === 'npm_config_allow_scripts' && !value?.trim())
+      throw new Error('An empty npm allow-scripts policy restricts installation scripts.');
+    if (!value) continue;
     if (key === 'PREFIX' || key === 'DESTDIR') {
       policy[key] = path.resolve(value);
     } else if (/^npm_config_(prefix|userconfig|globalconfig)$/.test(name)) {
@@ -415,6 +432,7 @@ async function install(stage, scratch, target) {
   const allow = /^allow-scripts=(.*)$/m.exec(settings)?.[1];
   check(
     settings.length < 4096 &&
+      // npm 11 returns an empty string for its default. Older npm returns "undefined".
       allow !== undefined &&
       /^ignore-scripts=false$/m.test(settings) &&
       !settings.includes('strict-allow-scripts=true'),
@@ -543,10 +561,15 @@ function previous(bin, store) {
   check(stat.isSymbolicLink(), conflict);
   const target = fs.readlinkSync(bin);
   const [folder] = path.relative(store, target).split('/');
+  const stage = path.join(store, folder);
+  const proof = path.join(stage, marker);
   check(
     /^install-[a-zA-Z0-9]{6}$/.test(folder) &&
       [entry, launcher].some((name) => target === path.join(store, folder, name)) &&
-      fs.existsSync(path.join(store, folder, marker)),
+      fs.lstatSync(stage, { throwIfNoEntry: false })?.isDirectory() &&
+      fs.lstatSync(proof, { throwIfNoEntry: false })?.isFile() &&
+      fs.lstatSync(target, { throwIfNoEntry: false })?.isFile() &&
+      fs.realpathSync(target) === target,
     conflict,
   );
   return target;
@@ -603,7 +626,15 @@ async function main() {
         fs.symlinkSync(file, link);
         fs.renameSync(link, bin);
       } else {
-        fs.symlinkSync(file, bin);
+        try {
+          fs.symlinkSync(file, bin);
+        } catch (error) {
+          if (error.code === 'EEXIST')
+            throw new Error(
+              '~/.local/bin/relavium appeared during setup. Check it before retrying.',
+            );
+          throw error;
+        }
       }
       activated = true;
     });

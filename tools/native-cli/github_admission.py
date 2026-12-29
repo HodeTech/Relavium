@@ -85,20 +85,22 @@ def _environment(read, name):
     return env["id"], reviewers
 
 
-def _reviews(read, plan, approval):
+def _reviews(read, phase, plan, approval):
     fields = (plan.source, plan.tag, plan.npm_sha256, plan.run, plan.attempt)
-    expected = {SIGN: review_text("sign", *fields)}
+    expected = [(SIGN, review_text("sign", *fields))]
     if approval is not None:
         require(isinstance(approval, Approval), "invalid native approval")
         for value in asdict(approval).values():
             sha(value)
-        expected[STAGE] = review_text("stage", *fields, {
-            "inventory": approval.inventory_sha256, "approval": digest(encode(asdict(approval)))})
+        refs = {"inventory": approval.inventory_sha256, "approval": digest(encode(asdict(approval)))}
+        expected.append((STAGE, review_text("stage", *fields, refs)))
+        if phase == "finalize":
+            expected.append((PHASES["finalize"], review_text("finalize", *fields, refs)))
     policies = {name: _environment(read, name) for name in (SIGN, STAGE)}
     require(policies[SIGN][0] != policies[STAGE][0], "distinct native environments required")
     reviews = read(f"actions/runs/{plan.run}/approvals")
     require(isinstance(reviews, list), "missing review history")
-    for name, comment in expected.items():
+    for name, comment in expected:
         env_id, reviewers = policies[name]
         matching = [r for r in reviews if r.get("comment") == comment]
         require(len(matching) == 1, "missing or ambiguous release approval")
@@ -174,7 +176,7 @@ class Admission:
                 and push["before"] == "0" * 40,
                 "expected original protected direct tag push")
         _main_ci(self.read, plan.source)
-        _reviews(self.read, plan, evidence.approval)
+        _reviews(self.read, phase, plan, evidence.approval)
         _run(self.read, phase, plan)
         comparison = self.read(f"compare/{plan.source}...main?per_page=1")
         require(comparison["status"] in ("identical", "ahead")

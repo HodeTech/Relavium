@@ -1,3 +1,4 @@
+mod fixture;
 mod https;
 use super::*;
 use std::fs;
@@ -82,7 +83,7 @@ active.withdraw(target, '0.2.0')
     assert_eq!(category(&kit("expired").err().unwrap()), Some("expired"));
     let initial: serde_json::Value =
         serde_json::from_slice(&fs::read(layout.root.join("trust.json")).unwrap()).unwrap();
-    assert_eq!(initial["time"], 1_798_329_600u64);
+    assert_eq!(initial["time"], store::EPOCH);
     let mut verified = kit("first").unwrap();
     let valid = verified.channel().to_owned();
     let digest = hex::encode(Sha256::digest(b"archive"));

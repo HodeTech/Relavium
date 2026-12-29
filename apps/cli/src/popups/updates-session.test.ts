@@ -3,7 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as updates from '../updates/service.js';
 import { UpdateError } from '../updates/release.js';
 import { popupBody } from './frame-model.js';
-import { popupGeometry } from './geometry.js';
+import { popupGeometry, POPUP_NOTICE_MAX_COLUMNS } from './geometry.js';
+import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
+import {
+  FLOOR_VARIANTS,
+  variantName,
+  type Variant,
+} from '../render/tui/surface-matrix/variants.js';
+import { displayWidth } from '../render/tui/viewport.js';
 import { currentStep } from './popup-reducer.js';
 import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
 import { openUpdates } from './updates-session.js';
@@ -23,8 +30,18 @@ vi.mock('../updates/service.js', async (original) => ({
 const local: updates.UpdateStatus = { current: '0.2.0', mode: 'manual', managed: true };
 const available = { ...local, available: '0.2.1', checkedAt: Date.UTC(2026, 11, 25) };
 
-function open(placement: 'overlay' | 'replace' = 'overlay') {
+function open(placement: 'overlay' | 'replace' = 'overlay', variant?: Variant, refuseArm = false) {
   const ui = settingsRig(placement);
+  if (refuseArm) {
+    const original = ui.host.openForUser;
+    vi.spyOn(ui.host, 'openForUser').mockImplementation((spec, handlers) =>
+      original(spec, {
+        ...handlers,
+        enter: (ctx, row, entry) =>
+          handlers?.enter?.({ ...ctx, armReviewedChord: () => false }, row, entry),
+      }),
+    );
+  }
   const back = vi.fn();
   const failure = vi.fn();
   const shutdown = new AbortController();
@@ -35,8 +52,8 @@ function open(placement: 'overlay' | 'replace' = 'overlay') {
   };
   const entered = vi.spyOn(work, 'enter');
   const geometry = popupGeometry({
-    columns: 80,
-    rows: 24,
+    columns: variant?.size.cols ?? 80,
+    rows: variant?.size.rows ?? 24,
     kind: 'standard',
     placement,
     rail: true,
@@ -66,6 +83,25 @@ function open(placement: 'overlay' | 'replace' = 'overlay') {
       .join(' ')
       .replace(/\s+/gu, ' ');
   };
+  const frame = () => {
+    const box = popupBoxOf(
+      ui.host.getSnapshot().frame,
+      variant ?? {
+        size: { cols: 80, rows: 24 },
+        renderer: placement === 'overlay' ? 'alt' : 'inline',
+        color: true,
+      },
+      ui.notifications.getSnapshot().current?.text,
+    );
+    expect(box.rows).toHaveLength(box.height);
+    for (const row of box.rows) expect(displayWidth(row)).toBe(box.width);
+    return box.rows.join('\n');
+  };
+  const progress = () => {
+    expect(shown()).not.toContain('Esc');
+    expect(frame()).toContain('Esc request cancellation');
+    expect(frame()).not.toContain('Esc back');
+  };
   const press = (input: string, key: Parameters<typeof ui.press>[1]) => {
     ui.settle();
     ui.press(input, key);
@@ -88,6 +124,8 @@ function open(placement: 'overlay' | 'replace' = 'overlay') {
     ...ui,
     state,
     shown,
+    frame,
+    progress,
     enter,
     select,
     arm,
@@ -127,7 +165,7 @@ describe('CLI updates', () => {
       expect(t.rows().highlighted).toBe('check');
       expect(updates.checkForUpdate).not.toHaveBeenCalled();
       t.enter();
-      expect(t.shown()).toContain('Esc cancels');
+      t.progress();
       await flush();
       expect(t.shown()).toContain('0.2.1 available');
       expect(t.rows().highlighted).toBe('install');
@@ -161,6 +199,18 @@ describe('CLI updates', () => {
     t.select('manual');
     expect(updates.setUpdateMode).toHaveBeenCalledWith('manual');
     expect(updates.checkForUpdate).not.toHaveBeenCalled();
+  });
+
+  it('discards a reviewed action when the host cannot arm the confirmation chord', () => {
+    vi.mocked(updates.readUpdateStatus).mockReturnValue(available);
+    const t = open('overlay', undefined, true);
+    t.select('install');
+    t.enter();
+    expect(t.rows().highlighted).toBe('install');
+    t.confirm();
+    expect(updates.installUpdate).not.toHaveBeenCalled();
+    t.select('preferences');
+    expect(t.rows().highlighted).toBe('manual');
   });
 
   it('rereads the current choice before claiming an unchanged opt-in', () => {
@@ -347,7 +397,7 @@ describe('CLI updates', () => {
       expect(t.shown()).toContain('Patch for your current line');
       t.arm();
       t.confirm();
-      expect(t.shown()).toContain('Esc cancels');
+      t.progress();
       await flush();
       expect(updates.installUpdate).toHaveBeenCalledWith(
         '0.2.4',
@@ -371,6 +421,9 @@ describe('CLI updates', () => {
     vi.mocked(updates.setUpdateMode).mockResolvedValue({ ...native, mode: 'automatic' });
     const t = open();
     t.select('preferences');
+    expect(t.shown()).toContain('updates.relavium.ai');
+    expect(t.shown()).toContain('downloads.relavium.ai');
+    expect(t.shown()).toContain('No background checks or downloads');
     t.select('automatic');
     expect(t.shown()).toContain('updates.relavium.ai');
     expect(t.shown()).not.toContain('npm');
@@ -401,7 +454,7 @@ describe('CLI updates', () => {
     if (!stage?.[2]) throw new Error('Missing progress listener');
     stage[2](40);
     expect(t.shown()).toContain('40%');
-    expect(t.shown()).toContain('Esc cancels');
+    t.progress();
     t.esc();
     expect(stage[1]?.aborted).toBe(true);
     stage[2](100);
@@ -466,6 +519,99 @@ describe('CLI updates', () => {
     await flush();
     expect(warning).toHaveBeenCalledOnce();
   });
+
+  it('refreshes npm failures after an earlier successful check and on cancellation', async () => {
+    const before = { ...local, checkedAt: 100 };
+    vi.mocked(updates.readUpdateStatus).mockReturnValue(before);
+    const t = open();
+    expect(t.shown()).toContain('No newer version found');
+    vi.mocked(updates.readUpdateStatus).mockReturnValue({ ...before, failure: 'network' });
+    vi.mocked(updates.checkForUpdate).mockRejectedValueOnce(new UpdateError('network'));
+    t.enter();
+    await flush();
+    t.esc();
+    expect(t.shown()).toContain('Last update attempt failed');
+    expect(t.shown()).not.toContain('No newer version found');
+    expect(t.rows().highlighted).toBe('failure');
+    t.select('check');
+    vi.mocked(updates.readUpdateStatus).mockReturnValue(available);
+    t.esc();
+    expect(t.shown()).toContain('0.2.1 available');
+    expect(t.frame()).toContain('Cancellation requested.');
+    await flush();
+  });
+
+  it('refreshes a failed background npm check while the popup is open', () => {
+    const t = open();
+    const changed = vi.mocked(updates.subscribeBackgroundUpdates).mock.calls[0]?.[0];
+    if (!changed) throw new Error('Missing update listener');
+    vi.mocked(updates.readUpdateStatus).mockReturnValue({
+      ...local,
+      checkedAt: 100,
+      failure: 'network',
+    });
+    changed();
+    expect(t.shown()).toContain('Last update attempt failed');
+    expect(t.shown()).not.toContain('No newer version found');
+  });
+
+  it.each([true, false])(
+    'distinguishes a changed selection from a broken native install (%s)',
+    (restart) => {
+      vi.mocked(updates.readUpdateStatus).mockReturnValue({
+        ...native,
+        managed: false,
+        selected: restart ? '0.2.1' : native.current,
+      });
+      const t = open();
+      expect(t.shown()).toContain(restart ? 'Restart Relavium' : 'Repair installation');
+      t.enter();
+      expect(t.shown()).toContain(restart ? 'load 0.2.1' : 'maintain verify');
+      if (!restart) expect(t.shown()).toContain('maintain repair');
+      expect(updates.checkForUpdate).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps cancellation warnings within the narrowest popup', async () => {
+    const real = await vi.importActual<typeof updates>('../updates/service.js');
+    const warning = real.updateErrorMessage(new UpdateError('cancel-unconfirmed'));
+    expect(displayWidth(warning)).toBeLessThanOrEqual(POPUP_NOTICE_MAX_COLUMNS);
+    expect(warning).toContain('/update');
+  });
+
+  it.each(FLOOR_VARIANTS.map((variant) => [variantName(variant), variant] as const))(
+    'fits native offers, confirmation, progress, pending, held and failed states · %s',
+    async (_name, variant) => {
+      const view = (value: updates.UpdateStatus) => {
+        vi.mocked(updates.readUpdateStatus).mockReturnValue(value);
+        return open(variant.renderer === 'alt' ? 'overlay' : 'replace', variant);
+      };
+      const pending: updates.UpdateStatus = { ...offer, pending: '0.2.4', pendingAutomatic: false };
+      vi.mocked(updates.installUpdate).mockResolvedValueOnce(pending);
+      const t = view(offer);
+      expect(t.frame()).toContain('Review 0.2.4');
+      t.select('patch');
+      expect(t.frame()).toContain('Patch for your current line');
+      t.arm();
+      expect(t.frame()).toContain('Ctrl+Y');
+      t.confirm();
+      t.progress();
+      await flush();
+      expect(t.frame()).toContain('Ready for next start');
+      t.esc();
+      expect(t.frame()).toContain('Cancel pending update');
+      const held = view({ ...pending, held: 'withdrawn' });
+      expect(held.frame()).toContain('Activation on hold');
+      expect(held.frame()).not.toContain('ready for next start');
+      const failed = view({ ...native, failure: 'connectivity' });
+      expect(failed.frame()).toContain('Why the update failed');
+      vi.mocked(updates.checkForUpdate).mockRejectedValueOnce(new UpdateError('connectivity'));
+      failed.select('check');
+      await flush();
+      expect(failed.frame()).toContain('Could not access update settings.');
+      expect(failed.frame()).toContain('Esc back');
+    },
+  );
 
   it('can stop an automatic download that started after the popup opened', async () => {
     const start = { ...offer, mode: 'automatic' } as const;

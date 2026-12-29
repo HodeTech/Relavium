@@ -53,7 +53,9 @@ import { currentStep, popupLegend, visibleRows } from './popup-reducer.js';
 import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
 import type { SettingsPort } from './settings-port.js';
 
-vi.mock('../updates/service.js', () => ({
+vi.mock('../updates/service.js', async (original) => ({
+  ...(await original<typeof import('../updates/service.js')>()),
+  subscribeBackgroundUpdates: vi.fn(),
   readUpdateStatus: () => ({ current: '0.2.0', mode: 'manual', managed: true }),
 }));
 

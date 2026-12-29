@@ -14,6 +14,7 @@
         12 { $target = 'aarch64-pc-windows-msvc' }
         default { throw 'Relavium needs 64-bit Windows on x64 or ARM64.' }
     }
+    $publisher = $null
     switch ($target) {
 @PINS@
         default { throw 'No approved build for this platform. See the installation guide.' }
@@ -52,6 +53,18 @@
         try {
             if ($inputFile.Length -ne $size -or (Get-FileHash -InputStream $inputFile -Algorithm SHA256).Hash -ne $hash) {
                 throw 'Verification failed. Get a fresh installer from the official site.'
+            }
+            if ($publisher) {
+                $signature = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $file
+                if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode' -or
+                    $null -eq $signature.TimeStamperCertificate -or $null -eq $signature.SignerCertificate) {
+                    throw 'Cannot verify the signed Relavium installer.'
+                }
+                $sha = [Security.Cryptography.SHA256]::Create()
+                try {
+                    $actual = [BitConverter]::ToString($sha.ComputeHash($signature.SignerCertificate.RawData)).Replace('-', '')
+                    if ($actual -ne $publisher) { throw 'Unexpected Relavium publisher.' }
+                } finally { $sha.Dispose() }
             }
             & $file setup
             if ($LASTEXITCODE -ne 0) { throw 'Relavium setup did not finish.' }

@@ -10,8 +10,8 @@ what needs attention **today**, what can proceed in parallel and what can wait.
 ## Run this plan
 
 When asked to apply this file, act as coordinator. Execute the review through
-[close-out](#close-out) in the same run. No other brief is needed. Either
-instruction below starts the review.
+[close-out](#close-out) within the approved limits. Either instruction below
+starts scoping. Record [dispatch approval](#dispatch-approval) before assigning work.
 
 ```text
 Apply docs/roadmap/phases/open-source-review.md and save the reports in docs/reviews/2026-12-27-pre-opensource-review
@@ -20,9 +20,9 @@ Apply docs/roadmap/phases/open-source-review.md
 
 1. Resolve one [report directory](#report-directory) and freeze a
    [common baseline](#common-baseline). Write the scope record.
-2. Dispatch **all** [assignments](#parallel-assignments) to parallel agents
-   using the [dispatch template](#dispatch-template).
-   Keep dispatching when a worker finishes, fails or lacks access.
+2. Queue the [assignments](#parallel-assignments) in the approved scope.
+   Use the [dispatch template](#dispatch-template) and refill slots only while
+   enough approved time, tokens and money remain.
 3. Reconcile the reports, verify coverage and write the
    [decision and action records](#coordinator-reports). Return their paths.
    A completed review can recommend **hold** on every decision.
@@ -134,11 +134,32 @@ access becomes an explicit gap. It must never stall local review.
    immutable record and exact plan text with every worker. Keep sensitive
    identifiers private. Use SHA-256 for local file identities throughout.
 
+## Dispatch approval
+
+Before the first assignment, record the maintainer's approval in `00-scope`.
+An existing instruction that includes these limits suffices. Otherwise present
+one estimate for the 23 assignments, including verification and close-out.
+Record the source revision, permitted data and services, concurrent agent limit,
+total worker starts including splits and retries, per-job and total token limits,
+currency and maximum spend, elapsed deadline and a named person who can stop work.
+Missing approval or an unknown limit leaves dispatch on hold. A zero spending
+limit permits only work with verified zero cost.
+
+Reserve the worst-case cost and token count of each start before dispatch.
+Count active and unsettled attempts, reserve close-out capacity and release
+unused amounts only on settlement. Use the smaller of approved and available
+concurrency. A retry or split consumes a fresh start. Never exceed one retry
+per part. On a stop request, new exposure, lost accounting or exhausted
+allowance, stop dispatch, cancel affected work, reconcile outstanding usage
+and record completed and missing coverage. Require fresh approval before
+expanding scope, extending limits or resuming a human stop.
+
 ## Parallel execution
 
 ```mermaid
 flowchart TD
-  Start[Coordinator freezes scope] --> A[A1 to A4]
+  Scope[Coordinator freezes scope] --> Start[Maintainer approves scope and limits]
+  Start --> A[A1 to A4]
   Start --> B[B1 to B4]
   Start --> C[C1 to C9]
   Start --> D[D1 to D3]
@@ -160,7 +181,7 @@ An unapproved future state can yield a conditional analysis only.
 
 - Start A2, A3, D1 and C5 first, in that order as capacity permits.
   Queue the remaining jobs in document order. Use the available worker
-  slots concurrently. Refill each freed slot immediately, skipping ahead
+  slots within the approved limits. Refill each eligible slot, skipping ahead
   if a job needs more memory or disk than is currently free. The coordinator
   owns the queue. Never wait for a whole group to finish.
 - Give Q reviewers fresh contexts without prior findings or primary reports.
@@ -398,6 +419,9 @@ platform or claim in the named output. A single example cannot clear a set.
 3. Deliver a responsibility matrix covering `development` to `main`,
    sensitive paths, release custody, succession, conflicts, decision records
    and emergency changes. Identify gaps between documented and enforced rules.
+4. Verify the primary and backup recipients of security and dependency alerts,
+   private reporting routes, escalation deadlines and coverage after offboarding.
+   Record roles and delivery evidence without personal addresses.
 
 ### C2. Automation and supply chain
 
@@ -416,6 +440,9 @@ platform or claim in the named output. A single example cannot clear a set.
    current vendor advisory status for resolved versions, recorded
    dispositions, update cadence and supported toolchains.
    Identify unverified exceptions and owner decisions.
+4. Name who can retire credentials, revoke signing or publishing access and
+   withdraw a release. Trace the approval, notification and recovery path
+   with a tabletop exercise. Never revoke live access during this review.
 
 ### C3. External contribution rehearsal
 
@@ -499,7 +526,10 @@ platform or claim in the named output. A single example cannot clear a set.
    keychain custody, logs, notes, transcripts, crash reports, exports, backups,
    deletion and recovery with the actual privacy and sharing guidance. Use
    synthetic data and existing tests. Keep key protection and retained user
-   content distinct.
+   content distinct. With synthetic content, inspect an issue report, saved
+   workflow, exported session and shared transcript. Verify the preview,
+   recipient and scope of consent, redaction of private values and paths,
+   cancellation before sending, and retention after export.
 3. Deliver a data-flow and claims table with corrections, deletion limits
    and owner questions. Separate shipped local behavior from
    **Phase 2** [isolated development](../../decisions/0252-allow-isolated-managed-development.md),
@@ -567,7 +597,7 @@ platform or claim in the named output. A single example cannot clear a set.
    concurrent sessions, data migration, backup restore, uninstall and rollback.
    Respect the [recovery limits](mvp-12/results.md#qualification-and-rollback).
 3. Deliver a channel, OS, architecture, Node and version matrix. Check
-   [update preferences](../../decisions/0274-check-and-stage-cli-updates-by-user-choice.md),
+   [update preferences](../../decisions/0276-authorize-native-releases-and-updates.md#decision),
    consent, verification evidence, old client limitations and withdrawal
    advice only for versions that implement them. Separate real, emulated
    and untested environments.

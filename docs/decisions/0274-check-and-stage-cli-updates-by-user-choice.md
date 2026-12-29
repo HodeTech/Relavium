@@ -4,6 +4,11 @@
 - **Date**: 2026-12-25
 - **Related**: [ADR-0276](0276-authorize-native-releases-and-updates.md) (supersedes this), [Local-first](../product-constraints.md#local-first-in-phase-1), [CLI distribution](0051-cli-distribution-thin-bundle-private-engine.md), [Staging](0271-stage-the-website-cli-installation.md), [Windows staging](0273-stage-the-windows-cli-installation.md)
 
+> Amended 2026-12-29: [ADR-0276](0276-authorize-native-releases-and-updates.md#decision)
+> replaces the single-channel decision and explicitly retains the npm
+> verification, staging and consent controls below for existing installations.
+> Native installations follow the separate trust and activation rules in ADR-0276.
+
 ## Context
 
 A published CLI cannot notify installations that lack an updater. A project

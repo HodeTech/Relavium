@@ -14,7 +14,7 @@ use tough::schema::key::Key;
 use tough::schema::{Metafile, Role, RoleType, Root, Signed, Snapshot, Targets, Timestamp};
 
 const STORE_LIMIT: u64 = 8 << 20;
-const EPOCH: u64 = 1_798_329_600; // 2026-12-27, earliest supported build.
+pub(super) const EPOCH: u64 = 1_798_329_600; // 2026-12-27, earliest supported build.
 
 pub(super) fn clock_error() -> Error {
     Error::new(ErrorKind::InvalidInput, "invalid update clock")
@@ -246,6 +246,7 @@ impl Store {
             }
             Metadata::Timestamp => {
                 let new = forward::<Timestamp>(bytes, &self.state.timestamp)?;
+                check(new.meta.len() == 1)?;
                 let next = link(new.meta.get("snapshot.json"), LIMITS.max_snapshot_size)?;
                 if !self.state.timestamp.is_empty() {
                     let old = parse::<Timestamp>(self.state.timestamp.as_bytes())?.signed;
