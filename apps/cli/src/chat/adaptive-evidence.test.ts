@@ -220,3 +220,15 @@ it.each([{ glob: '*.md' }, { recursive: true }])(
     ).toBeUndefined();
   },
 );
+
+it('keeps the originally examined path and method through host edits', async () => {
+  const selected = { id: 'item', kind: 'file' as const, path: 'docs/item' };
+  const assignment = { ...task, inputs: [selected], tools: [...task.tools] };
+  const { evidence } = await run(assignment, read('docs/item'));
+  selected.path = 'docs/different';
+  assignment.tools.pop();
+  expect(evidence.assignment.inputs).toEqual(task.inputs);
+  expect(evidence.assignment.tools).toEqual(task.tools);
+  expect(Object.isFrozen(evidence.assignment.inputs[0])).toBe(true);
+  expect(await evidence.current(undefined)).toBe(true);
+});

@@ -8,7 +8,7 @@ import {
   type RequestContextCapture,
 } from '@relavium/core';
 import { estimateTextTokens, type ToolDef } from '@relavium/llm';
-import { sanitizeModelBoundText } from '@relavium/shared';
+import { canonicalJson, sanitizeModelBoundText } from '@relavium/shared';
 import { LiveEvidence } from './live-evidence.js';
 import { untrustedSecretMaskRanges } from '../render/sanitize.js';
 import type { ActiveBody } from '../skills/active.js';
@@ -64,8 +64,20 @@ export function captureReviewContext(host: ReviewGuidance, selected: readonly Se
   )
     return hold('space');
   const view = host.record.view(reader);
-  if (!view) return hold('missing');
-  const recordVersion = JSON.stringify(view);
+  if (!view || view.remaining < 1) return hold('missing');
+  // The capture describes the opening allowance. A live debit is
+  // expected, while a new source revision requires a new capture.
+  const recordVersion = JSON.stringify({ ...view, remaining: undefined });
+  const recordCurrent = () => {
+    const next = host.record.view(reader);
+    return (
+      !!next &&
+      next.remaining > 0 &&
+      next.remaining <= view.remaining &&
+      JSON.stringify({ ...next, remaining: undefined }) === recordVersion
+    );
+  };
+  const offered = canonicalJson(host.tools);
   const tools = JSON.stringify(host.tools);
   const names = new Set(host.tools.map((tool) => tool.name));
   const toolTokens = estimateTextTokens(tools);
@@ -174,7 +186,7 @@ export function captureReviewContext(host: ReviewGuidance, selected: readonly Se
       host.windowTokens === windowTokens &&
       host.reservedTokens === reservedTokens &&
       JSON.stringify(host.targets) === scope &&
-      JSON.stringify(host.record.view(reader)) === recordVersion &&
+      recordCurrent() &&
       JSON.stringify(host.tools) === tools &&
       host.active
         .projection()
@@ -201,6 +213,7 @@ export function captureReviewContext(host: ReviewGuidance, selected: readonly Se
   return {
     state: 'ready',
     current,
+    matchesOffer: (actual: readonly ToolDef[]) => canonicalJson(actual) === offered,
     omitted,
     toolTokens,
     reservedTokens,
@@ -241,7 +254,37 @@ export function reviewContextPort(
     }
     return !expired;
   };
-  const liveEvidence = new LiveEvidence({ model, provider }, current, () => {});
+  // This dedicated session has no unrestricted history. Tag every
+  // derivative, including a reply which repeats a fact verbatim. Keep
+  // the private record outside the fold. A separate summary recipient
+  // has no grant even when using the same model.
+  class ReviewEvidence extends LiveEvidence {
+    override current() {
+      return super.current() ?? this.grants.base;
+    }
+
+    override allows(...args: Parameters<LiveEvidence['allows']>) {
+      return args[1] === 'turn' && super.allows(...args);
+    }
+
+    override boundRequest(
+      purpose: 'turn' | 'summary',
+      target: string,
+      providerId: string,
+      request?: {
+        model: string;
+        reasoningEffort?: string | undefined;
+        tools?: readonly ToolDef[] | undefined;
+      },
+    ) {
+      if (purpose !== 'turn' || (request && !view.matchesOffer(request.tools ?? []))) {
+        if (purpose === 'turn') expired = true;
+        return false;
+      }
+      return super.boundRequest(purpose, target, providerId, request);
+    }
+  }
+  const liveEvidence = new ReviewEvidence({ model, provider }, current, () => {});
   liveEvidence.grants.restrictToChat();
   liveEvidence.bindParent(current);
   return {

@@ -23,6 +23,7 @@ export class ReviewReads {
   readonly #receipts = new Map<object, Receipt>();
   readonly #byMember = new Map<string, Set<object>>();
   readonly #capacity: number;
+  readonly #maxBytes: number;
   #released = false;
   #physical = 0;
   #rechecked = 0;
@@ -31,7 +32,20 @@ export class ReviewReads {
 
   // Capacity includes the receipts of the single admitted replacement.
   // A reservation is never a grant. Every consumer still needs current().
-  constructor(source: Source, receiptCapacity: number = REVIEW_LIMITS.observations) {
+  constructor(
+    source: Source,
+    {
+      receiptCapacity,
+      readBytes,
+    }: { readonly receiptCapacity: number; readonly readBytes: number } = {
+      receiptCapacity: REVIEW_LIMITS.observations,
+      readBytes: REVIEW_LIMITS.evidenceBytes,
+    },
+  ) {
+    this.#maxBytes =
+      Number.isSafeInteger(readBytes) && readBytes >= 0 && readBytes <= REVIEW_LIMITS.evidenceBytes
+        ? readBytes
+        : 0;
     this.#capacity =
       Number.isSafeInteger(receiptCapacity) &&
       receiptCapacity >= 0 &&
@@ -76,7 +90,7 @@ export class ReviewReads {
       this.#physical++;
       if (!value || !this.#eligible(id, consumer)) return;
       const size = Buffer.byteLength(value.text);
-      if (this.#bytes + size > REVIEW_LIMITS.evidenceBytes) return;
+      if (this.#bytes + size > this.#maxBytes) return;
       this.#bytes += size;
       member = Object.freeze(value);
       if (group && cache) {

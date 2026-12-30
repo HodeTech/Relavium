@@ -16,7 +16,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { buildChatSession, type DelegatedUsageWriter } from '../chat/session-host.js';
-import { scriptedResolver, stop, textTurn } from '../chat/test-support.js';
+import {
+  captureAnthropicTextTurns,
+  scriptedResolver,
+  stop,
+  textTurn,
+} from '../chat/test-support.js';
 import {
   comparisonRoute,
   finishedOnce,
@@ -45,6 +50,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   rmSync(cwd, { recursive: true, force: true });
   rmSync(home, { recursive: true, force: true });
 });
@@ -589,18 +595,16 @@ it.each(
     const path = 'rule.txt';
     const value = 'local duration < 10 s';
     writeFileSync(join(cwd, path), value);
-    const requests: LlmRequest[] = [];
     const agent = { ...CHILD, tools: [...DELEGABLE_READ_TOOLS] };
-    const providers = scriptedResolver(
-      [
-        callWithArgs('inspect', 'read_file', { path }),
-        denyWrite
-          ? callWithArgs('excluded', 'write_file', { path, content: 'not permitted' })
-          : textTurn('read only'),
-      ],
-      agent.provider,
-      (q) => requests.push(q),
-    );
+    const wire = captureAnthropicTextTurns([
+      { id: 'inspect', name: 'read_file', args: { path } },
+      denyWrite
+        ? { id: 'excluded', name: 'write_file', args: { path, content: 'not permitted' } }
+        : 'read only',
+    ]);
+    vi.stubGlobal('fetch', wire.fetch);
+    const providers = wire.resolver();
+    const requests = wire.requests;
     const seen: string[] = [];
     const results: string[] = [];
     const watch = (built: Awaited<ReturnType<typeof buildChatSession>>) =>
@@ -739,6 +743,18 @@ workflow:
     expect(seen).toEqual(['read_file']);
     expect(readFileSync(join(cwd, path), 'utf8')).toBe(value);
     expect(requests).toHaveLength(2);
+    expect(wire.bodies).toHaveLength(2);
+    for (const body of wire.bodies) {
+      const { tools } = z
+        .object({ tools: z.array(z.object({ name: z.string(), input_schema: z.unknown() })) })
+        .parse(JSON.parse(body));
+      expect(tools.map((t) => t.name).sort()).toEqual([...agent.tools].sort());
+      for (const actual of tools) {
+        expect(actual.input_schema).toEqual(
+          BUILTIN_TOOLS.find((t) => t.id === actual.name)?.llmVisibleParams,
+        );
+      }
+    }
     for (const request of requests) {
       const tools = request.tools ?? [];
       expect(tools.map((tool) => tool.name).sort()).toEqual([...agent.tools].sort());
@@ -762,11 +778,14 @@ workflow:
 
 // Same predetermined five observations for each form. Never count a
 // supplied observation as evidence that a worker inspected a file.
-it.each(['separate', 'batch', 'supplied'])(
+it.each(['separate', 'batch', 'supplied', 'withdraw-scope', 'withdraw-grant', 'withdraw-source'])(
   '2.7.C compares five independent reads with %s delivery',
   async (form) => {
     const scale = process.env['RELAVIUM_COORDINATION_TIMINGS'] === '1';
-    const size = scale ? 200 : 3;
+    const withdrawal = form.startsWith('withdraw-');
+    let scoped = true,
+      granted = true;
+    const size = withdrawal ? 1 : scale ? 200 : 3;
     const slots = Array.from({ length: size }, (_, n) =>
       Array.from({ length: 5 }, (_, j) => ({
         id: 's' + n + '-' + j,
@@ -784,7 +803,7 @@ it.each(['separate', 'batch', 'supplied'])(
         project: 'fixture',
         selector: 'all',
         excluded: [],
-        current: () => true,
+        current: () => scoped,
         canRead: (path, version, reader) =>
           version === 'v1' &&
           (reader === root ||
@@ -837,9 +856,14 @@ it.each(['separate', 'batch', 'supplied'])(
           agent: CHILD,
           disableMcp: true,
         });
+        let calls = 0,
+          completed = 0;
         const terminals: SessionTurnCompletedEvent[] = [];
         const tokens: string[] = [];
         const detach = built.handle.subscribe((event) => {
+          if (event.type === 'agent:tool_call' && event.toolId === 'read_file') calls++;
+          if (event.type === 'agent:tool_result' && event.toolId === 'read_file' && event.success)
+            completed++;
           if (event.type === 'session:turn_completed') terminals.push(event);
           if (event.type === 'agent:token') tokens.push(event.token);
           if (event.type === 'cost:updated') {
@@ -852,16 +876,34 @@ it.each(['separate', 'batch', 'supplied'])(
           built.session.start();
           const question =
             'Report these five facts in order. ' + items.map((item) => item.path).join(', ');
+          const handles: object[] = [];
           const prepared =
-            form === 'supplied'
+            form === 'supplied' || withdrawal
               ? items.map(({ id }) => {
-                  const handle = reads.observe(id, { reader, current: () => true });
+                  const handle = reads.observe(id, { reader, current: () => granted });
+                  if (handle) handles.push(handle);
                   const item = handle && reads.view(handle, reader);
                   if (!item) throw new Error('Missing supplied fact');
                   return item.text;
                 })
               : [];
+          if (prepared.length) {
+            if (!built.liveEvidence) throw new Error('Missing recipient binding');
+            built.liveEvidence.grants.restrictToChat();
+            built.liveEvidence.bindParent(() =>
+              handles.every((handle, i) => reads.view(handle, reader)?.text === prepared[i]),
+            );
+            if (form === 'withdraw-scope') scoped = false;
+            if (form === 'withdraw-grant') granted = false;
+            if (form === 'withdraw-source') source.release();
+          }
           await built.session.sendMessage([question, ...prepared].join('\n'));
+          if (withdrawal) {
+            expect(sends).toHaveLength(0);
+            expect(terminals).toMatchObject([{ stopReason: 'error' }]);
+            expect(calls).toBe(0);
+            return;
+          }
           expect(finishedOnce(terminals)).toBe(true);
           expect(tokens.join('')).toBe(answer);
           expect(sends.length).toBe(rounds.length + 1);
@@ -874,7 +916,9 @@ it.each(['separate', 'batch', 'supplied'])(
             else expect(checkedRead(results[i], item.id, item.text, false)).toBe(item.text);
             stats.observations++;
           }
-          stats.workerReads += results.length;
+          expect(calls).toBe(results.length);
+          expect(completed).toBe(calls);
+          stats.workerReads += completed;
           stats.sends += sends.length;
           stats.estimatedInput += sends.reduce(
             (total, request) =>
@@ -895,10 +939,89 @@ it.each(['separate', 'batch', 'supplied'])(
       expect(stats.observations).toBe(size * 5);
       expect(reads.counts.logical + stats.workerReads).toBe(size * 5);
       if (scale)
-        console.info('Five facts', { form, ...stats, elapsedMs: performance.now() - start });
+        console.info('Five facts', {
+          form,
+          ...stats,
+          rechecked: reads.counts.rechecked,
+          elapsedMs: performance.now() - start,
+        });
     } finally {
       reads.close();
     }
   },
   120000,
+);
+
+it.each(['repeat', 'pages', 'capped'] as const)(
+  '2.7.C follows actual page ranges and advises on a repeated observation (%s)',
+  async (variant) => {
+    const path = 'guide.txt';
+    const pages = Array.from({ length: 20 }, (_, i) => 'Rule ' + (i + 1));
+    writeFileSync(join(cwd, path), pages.join('\n'));
+    const notices: string[] = [];
+    const requests: LlmRequest[] = [];
+    const providers = scriptedResolver(
+      [
+        ...pages.map((_, n) => {
+          const line = variant === 'pages' ? n + 1 : 1;
+          return callWithArgs('read-' + n, 'read_file', {
+            path,
+            range: { unit: 'lines', start: line, end: line },
+            ...(n % 2 ? { glob: false } : {}),
+          });
+        }),
+        textTurn('done'),
+      ],
+      CHILD.provider,
+      (q) => requests.push(q),
+    );
+    const built = await buildSingleReader({
+      agent: CHILD,
+      providers,
+      cwd,
+      operatorHomeDir: home,
+      projectConfigDir: undefined,
+      requestContext: 'none',
+      instructions: noInstructions,
+      disableMcp: true,
+      agentRef: undefined,
+      noticeSurface: 'tui',
+      onRequestContextFault: (line) => {
+        notices.push(line);
+      },
+      now: Date.now,
+      uuid: () => 'read-progress',
+      chat: { ...resolveConfig({}).chat, ...(variant === 'capped' ? { maxToolTurns: 4 } : {}) },
+    });
+    const results: string[] = [];
+    const detach = built.handle.subscribe((event) => {
+      if (event.type === 'agent:tool_result' && event.success) results.push(event.toolId);
+    });
+    try {
+      built.session.start();
+      await built.session.sendMessage('Inspect the rule.');
+    } finally {
+      detach();
+      built.session.cancel();
+      await built.whenHostSafeToClose();
+      await built.closeOutputStore?.();
+      await built.closeMcp?.();
+    }
+    expect(results).toEqual(
+      Array.from({ length: variant === 'capped' ? 4 : 20 }, () => 'read_file'),
+    );
+    expect(requests).toHaveLength(results.length + 1);
+    for (const [i, q] of requests.slice(1).entries()) {
+      const observed = q.messages
+        .flatMap((m) => m.content.filter((p) => p.type === 'tool_result'))
+        .at(-1);
+      expect(observed?.toolCallId).toBe('read-' + i);
+      const payload = z.object({ content: z.string() }).parse(observed?.result);
+      expect(payload.content.trim()).toBe(pages[variant === 'pages' ? i : 0]);
+    }
+    expect(notices.filter((line) => line.includes('Three identical reads'))).toHaveLength(
+      variant === 'repeat' ? 1 : 0,
+    );
+    expect(JSON.stringify(requests)).not.toContain('Three identical reads');
+  },
 );

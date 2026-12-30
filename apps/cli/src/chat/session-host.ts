@@ -3,6 +3,7 @@ import { LiveEvidence } from './live-evidence.js';
 import { ToolChoice } from './tool-choice.js';
 import { EvidenceTools } from './evidence-tools.js';
 import { extractChatHttpAuthority } from '@relavium/shared';
+import { ReadProgress } from './read-progress.js';
 import { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
 export { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
 import { homedir } from 'node:os';
@@ -757,7 +758,10 @@ function buildSessionRuntime(
     readonly search: Awaited<ReturnType<typeof chatSearchRuntime>>;
     readonly builtInChat: boolean;
     readonly attachmentsPaused: boolean;
-    readonly binding: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain' | 'tools'>;
+    readonly binding: Pick<
+      AgentDefinition,
+      'model' | 'provider' | 'fallback_chain' | 'tools' | 'limits'
+    >;
     readonly requestContextState?: ChatRequestContext;
     readonly retainedUndo?: ChatUndo;
     readonly retainedProjectConfinement?: ProjectConfinementObservation;
@@ -1138,6 +1142,7 @@ function buildSessionRuntime(
       : innerRegistry;
   const governed = governedToolIds(tools);
   const evidenceTools = new EvidenceTools(governed, opts.delegation, sessionId);
+  let readProgress: ReadProgress | undefined;
   const dispatch: ToolRegistry['dispatch'] = async (call, context) => {
     const ctx = evidenceTools.context(call, context, liveEvidence);
     let completed:
@@ -1303,6 +1308,8 @@ function buildSessionRuntime(
       });
     };
     protectRecipients();
+    const advice = readProgress?.observe(call.name, call.args, outcome);
+    if (advice) ownedContextFault?.(advice);
     return summary === undefined
       ? outcome
       : {
@@ -2084,6 +2091,14 @@ function buildSessionRuntime(
     emit: (event) => {
       if (event.type === 'session:cancelled') instructionCancel.abort();
       if (event.type === 'session:turn_started') {
+        readProgress =
+          noticeSurface === 'tui' &&
+          opts.onRequestContextFault &&
+          !opts.oneShot &&
+          opts.binding.limits?.max_tool_turns === undefined &&
+          opts.chat.maxToolTurns === undefined
+            ? new ReadProgress()
+            : undefined;
         undo?.journal.nextTurn();
         void announceContextLoaded();
         turnClaims = new Set();
@@ -2095,8 +2110,10 @@ function buildSessionRuntime(
         (event.type === 'session:turn_completed' && event.stopReason === 'aborted')
       )
         discloseAbortedEffects();
-      if (event.type === 'session:cancelled' || event.type === 'session:turn_completed')
+      if (event.type === 'session:cancelled' || event.type === 'session:turn_completed') {
+        readProgress = undefined;
         turnActive = false;
+      }
       if (usageWriter !== undefined) requiredUsageWriter();
       if (event.type === 'cost:updated') {
         // The engine/governor still owns its attempt-time counter. Public session money is

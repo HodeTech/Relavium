@@ -53,11 +53,16 @@ export function considerReview(host: ProposalHost, value: unknown) {
   if (!host.inventory.current()) return { state: 'held', reason: 'inventory' } as const;
   // Other paths have their own admission. No local suggestion is an eligibility decision.
   if (option.kind !== 'parallel') return { state: 'suggestion', verified: false, route } as const;
+  const turn = host.mandate.turn;
+  const { inventory, preparationMicrocents, now, close } = host;
   const inspection = {};
   const permissions = new Map<string, NonNullable<ReturnType<WorkerChoices['reviewPermission']>>>();
 
   const candidate = assessReview(value, {
-    ...host,
+    inventory,
+    preparationMicrocents,
+    now,
+    close,
     allowance: limits,
     reviewed: (plan) =>
       plan.positions.length === option.assignments &&
@@ -69,11 +74,17 @@ export function considerReview(host: ProposalHost, value: unknown) {
       const tools = job.method !== 'supplied';
       const key = JSON.stringify([job.choice.key, job.choice.effort, tools]);
       const permission =
-        permissions.get(key) ?? host.choices.reviewPermission(job.choice, tools, inspection);
+        permissions.get(key) ?? host.choices.reviewPermission(job.choice, tools, turn, inspection);
       if (!permission) return;
       permissions.set(key, permission);
       const quote = host.estimate(job, repair);
-      if (quote) return { ...permission, ...quote };
+      if (quote)
+        return {
+          permission: permission.permission,
+          scope: permission.scope,
+          estimate: quote.estimate,
+          validThrough: quote.validThrough,
+        };
       return;
     },
   });
@@ -84,6 +95,10 @@ export function considerReview(host: ProposalHost, value: unknown) {
     if (!permission.current(finalInspection))
       return { state: 'held', reason: 'permission' } as const;
   if (!hint.current()) return { state: 'inactive', purpose: hint.purpose } as const;
+  if (host.inventory.id !== inventory.id || !inventory.current() || !host.inventory.current())
+    return { state: 'held', reason: 'inventory' } as const;
+  if (!host.reviewed(hint.instruction, candidate.plan) || !hint.current())
+    return { state: 'held', reason: 'scope' } as const;
   const summary = Object.freeze(candidate.summary);
   if (
     summary.microcents - host.preparationMicrocents > option.microcents ||

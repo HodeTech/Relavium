@@ -70,7 +70,9 @@ export function captureSuppliedReview(owner: ReviewSourceOwner, reader: object, 
     !exclusionsValid(owner.excluded)
   )
     return;
-  const omitted = new Set(owner.excluded.map(normalized));
+  const { project, selector } = owner;
+  const excluded = Object.freeze([...owner.excluded]);
+  const omitted = new Set(excluded.map(normalized));
   if (omitted.size !== owner.excluded.length) return;
   const entries = new Map<string, SuppliedMember>();
   const paths = new Set<string>();
@@ -119,10 +121,25 @@ export function captureSuppliedReview(owner: ReviewSourceOwner, reader: object, 
   }
   if (entries.size !== total || !owner.current()) return;
   let released = false;
-  const current = () => !released && owner.current();
+  const current = () => {
+    if (released) return false;
+    if (
+      !owner.current() ||
+      owner.project !== project ||
+      owner.selector !== selector ||
+      owner.excluded.length !== excluded.length ||
+      excluded.some((entry, i) => owner.excluded[i] !== entry)
+    ) {
+      released = true;
+      entries.clear();
+    }
+    return !released;
+  };
+  if (!current()) return;
   const inventory: ReviewInventory = Object.freeze({
     id: randomUUID(),
     members: Object.freeze([...entries.keys()]),
+    sizes: Object.freeze([...entries.values()].map((item) => Buffer.byteLength(item.text))),
     bytes,
     current: () =>
       current() &&
@@ -142,9 +159,9 @@ export function captureSuppliedReview(owner: ReviewSourceOwner, reader: object, 
   return Object.freeze({
     inventory,
     eligible,
-    project: owner.project,
-    selector: owner.selector,
-    excluded: Object.freeze([...owner.excluded]),
+    project,
+    selector,
+    excluded,
     read(id: string, recipient: object) {
       if (!eligible(id, recipient)) return;
       const entry = entries.get(id);

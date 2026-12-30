@@ -99,3 +99,16 @@ it('requires literal, fully typed page data and bounded source metadata', () => 
   for (const metadata of [{ project: 'x'.repeat(1025) }, { selector: 'x'.repeat(1025) }])
     expect(captureSuppliedReview({ ...source, ...metadata }, root, [page])).toBeUndefined();
 });
+
+it.each(['project', 'selector', 'excluded'] as const)(
+  'holds the original source on %s drift',
+  (key) => {
+    const owner = { ...source, excluded: [...source.excluded] };
+    const view = captureSuppliedReview(owner, root, pages);
+    expect(view?.inventory.current()).toBe(true);
+    if (key === 'excluded') owner.excluded.push('docs');
+    else owner[key] = 'replacement';
+    expect(view?.inventory.current()).toBe(false);
+    expect(view?.read('a', root)).toBeUndefined();
+  },
+);

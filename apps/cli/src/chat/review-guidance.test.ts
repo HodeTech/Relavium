@@ -38,13 +38,14 @@ const method = (description: string, origin = 'project') =>
 function setup(audience: 'root' | 'review-worker' = 'root') {
   const reader = {};
   let valid = true;
+  let remaining = 8;
   const record = new ReviewRecord({
     reader,
     objective: 'Check the local threshold',
     current: () => valid,
     supported: () => true,
     resolve: () => false,
-    remaining: () => 8,
+    remaining: () => remaining,
   });
   record.apply(reader, {
     base: 0,
@@ -92,6 +93,9 @@ function setup(audience: 'root' | 'review-worker' = 'root') {
     second,
     active,
     selected,
+    debit: (n: number) => {
+      remaining -= n;
+    },
     withdraw: () => {
       valid = false;
     },
@@ -280,6 +284,11 @@ it('holds incomplete active companions and excludes a nested local instruction',
 it.each([
   'before',
   'route',
+  'no-offer',
+  'changed-schema',
+  'lost-offer',
+  'debit',
+  'exhausted',
   'after-read',
   'before-send',
   'source',
@@ -287,7 +296,7 @@ it.each([
   'recipient',
   'current',
 ])('keeps the reviewed recipient and method through a tool round (%s)', async (change) => {
-  const { host, selected, withdraw } = setup('review-worker');
+  const { host, selected, withdraw, debit } = setup('review-worker');
   const read = BUILTIN_TOOLS.find((tool) => tool.id === 'read_file');
   if (!read) throw new Error('Missing read definition');
   const tools = [
@@ -316,7 +325,18 @@ it.each([
   const receipt = receipts.observe('guide', { reader: host.reader, current: host.current });
   const prepared = () =>
     !!receipt && receipts.view(receipt, host.reader)?.text === 'PRIVATE_BOUNDARY';
-  const view = captureReviewContext({ ...host, tools, current: prepared }, [selected]);
+  const view = captureReviewContext(
+    {
+      ...host,
+      tools,
+      current: prepared,
+      method: (body) => {
+        const item = host.method(body);
+        return item && { ...item, requiredTools: ['read_file'] };
+      },
+    },
+    [{ ...selected, requiredTools: ['read_file'] }],
+  );
   if (view.state !== 'ready') throw new Error(view.reason);
   const sent: LlmRequest[] = [];
   const provider = scriptedProvider(
@@ -357,13 +377,21 @@ it.each([
     context: SessionContextSchema.parse({ workingDir: '/fixture', fsScopeTier: 'sandboxed' }),
     deps: {
       ...binding,
-      tools: [read],
+      tools: [
+        change === 'changed-schema'
+          ? { ...read, llmVisibleParams: { type: 'object', properties: {} } }
+          : read,
+      ],
+      captureToolAdvertisement: () => () =>
+        change !== 'no-offer' && (change !== 'lost-offer' || reads === 0),
       registry: {
         has: () => true,
         list: () => ['read_file'],
         dispatch: (call) => {
           expect(call.args).toEqual({ path: 'guide.txt' });
           reads++;
+          if (change === 'debit') debit(1);
+          if (change === 'exhausted') debit(8);
           if (change === 'after-read') withdraw();
           return Promise.resolve({
             output: '10',
@@ -399,11 +427,13 @@ it.each([
     session.start();
     if (change === 'before') withdraw();
     await session.sendMessage('Read the rule');
-    expect(sent).toHaveLength(change === 'current' ? 2 : change === 'after-read' ? 1 : 0);
-    expect(reads).toBe(change === 'after-read' || change === 'current' ? 1 : 0);
+    const ok = change === 'current' || change === 'debit';
+    const heldAfterRead = ['after-read', 'lost-offer', 'exhausted'].includes(change);
+    expect(sent).toHaveLength(ok ? 2 : heldAfterRead ? 1 : 0);
+    expect(reads).toBe(ok || heldAfterRead ? 1 : 0);
     expect(events.at(-1)).toMatchObject({
       type: 'session:turn_completed',
-      stopReason: change === 'current' ? 'stop' : 'error',
+      stopReason: ok ? 'stop' : 'error',
     });
     for (const request of sent) expect(request.tools).toEqual(tools);
     for (const request of sent)
@@ -411,6 +441,62 @@ it.each([
   } finally {
     session.cancel();
     receipts.close();
+    host.record.close();
+  }
+});
+it('keeps a private derivative away from summary requests and public compaction', async () => {
+  const { host, selected } = setup();
+  const view = captureReviewContext(host, [selected]);
+  if (view.state !== 'ready') throw new Error(view.reason);
+  const requests: LlmRequest[] = [];
+  const provider = scriptedProvider(
+    [textTurn('PRIVATE_BOUNDARY'), textTurn('Second'), textTurn('PRIVATE_BOUNDARY')],
+    'anthropic',
+    (q) => requests.push(q),
+  );
+  const agent = AgentSchema.parse({
+    id: 'reader',
+    provider: provider.id,
+    model: 'claude-opus-4-8',
+    system_prompt: 'Compare.',
+  });
+  const events: SessionStreamEvent[] = [];
+  let ordinal = 0;
+  const session = new AgentSession({
+    sessionId: 'private',
+    agentRef: agent.id,
+    agent,
+    context: SessionContextSchema.parse({ workingDir: '/fixture', fsScopeTier: 'sandboxed' }),
+    deps: {
+      ...reviewContextPort(view, host.reader, { ...agent, current: host.current }),
+      tools: [],
+      registry: {
+        has: () => false,
+        list: () => [],
+        dispatch: () => Promise.reject(new Error('Unused')),
+      },
+      resolveProvider: () => provider,
+      keyFor: () => 'fixture',
+      sleep: () => Promise.resolve(),
+      reserveEffectTurnKey: () => ++ordinal,
+      newAbortController: createAbortController,
+      emit: (e) => events.push(e),
+    },
+  });
+  try {
+    session.start();
+    await session.sendMessage('Check.');
+    await session.sendMessage('Explain.');
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[0]?.messages)).toContain('PRIVATE_BOUNDARY');
+    const result = await session.compact();
+    expect(requests).toHaveLength(2);
+    expect(result.kind).toBe('nothing_to_compact');
+    expect(
+      JSON.stringify([result, events.filter((e) => e.type === 'session:compacted')]),
+    ).not.toContain('PRIVATE_BOUNDARY');
+  } finally {
+    session.cancel();
     host.record.close();
   }
 });

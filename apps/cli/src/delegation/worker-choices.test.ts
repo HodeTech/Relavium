@@ -892,17 +892,18 @@ it.each(['task', 'chat'] as const)(
     if (!('models' in page)) throw new Error('No reviewed models');
     const key = page.models[1]?.choice;
     if (!key) throw new Error('No choice');
-    const quoted = choices.reviewPermission({ key }, true);
+    if (scope === 'task') expect(choices.reviewPermission({ key }, true, {})).toBeUndefined();
+    const quoted = choices.reviewPermission({ key }, true, turn);
     expect(quoted?.scope).toBe(scope);
-    expect(choices.reviewPermission({ key }, true)?.permission).toBe(quoted?.permission);
+    expect(choices.reviewPermission({ key }, true, turn)?.permission).toBe(quoted?.permission);
     const first = choices.admit({ key }, 'worker', true, {});
     if ('reason' in first) throw new Error(first.reason);
-    if (scope === 'task') expect(choices.reviewPermission({ key }, true)).toBeUndefined();
+    if (scope === 'task') expect(choices.reviewPermission({ key }, true, turn)).toBeUndefined();
     first.releaseClaim();
     end();
-    expect(!!choices.reviewPermission({ key }, true)).toBe(scope === 'chat');
+    expect(!!choices.reviewPermission({ key }, true, turn)).toBe(scope === 'chat');
     choices.withdraw();
-    expect(choices.reviewPermission({ key }, true)).toBeUndefined();
+    expect(choices.reviewPermission({ key }, true, turn)).toBeUndefined();
     expect(choices.admit({ key }, 'worker', true, {})).toHaveProperty('reason');
   },
 );
@@ -970,7 +971,7 @@ it.each(['task', 'chat'] as const)(
       ],
       reviewed: (_: string, proposal: ReviewPlan) => proposal.generation === 1,
       estimate: () => ({ estimate, validThrough: 60 }),
-      inventory: { id: 'capture', bytes: 10, members: ids, current: () => true },
+      inventory: { id: 'capture', bytes: 10, sizes: [5, 5], members: ids, current: () => true },
       allowance: {
         attempts: 2,
         residents: 1,
@@ -993,7 +994,32 @@ it.each(['task', 'chat'] as const)(
       reason: 'scope',
     });
     expect(check().state).toBe(scope === 'task' ? 'held' : 'proposal');
+    if (scope === 'task') {
+      const estimateWithExtraFields = () => ({
+        ...host.estimate(),
+        permission: {},
+        scope: 'task' as const,
+      });
+      expect(considerReview({ ...host, estimate: estimateWithExtraFields }, plan)).toMatchObject({
+        state: 'held',
+        reason: 'permission',
+      });
+    }
     if (scope === 'chat') {
+      let generation = 1;
+      expect(
+        considerReview(
+          {
+            ...host,
+            reviewed: (_, p) => p.generation === generation,
+            estimate: () => {
+              generation++;
+              return host.estimate();
+            },
+          },
+          plan,
+        ),
+      ).toMatchObject({ state: 'held', reason: 'scope' });
       load.mockClear();
       const preview = check();
       expect(load.mock.calls.length).toBeLessThanOrEqual(2);

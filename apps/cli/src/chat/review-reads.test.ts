@@ -156,7 +156,7 @@ it('fits all five replacement receipts after 999 reads without adding obligation
     receiptCapacity: 1005,
     attempts: 201,
   });
-  const reads = new ReviewReads(source, proposal.summary.receiptCapacity);
+  const reads = new ReviewReads(source, proposal.summary);
   const owners = new Map<string, object>();
   try {
     for (const entry of [...items.slice(0, 999), ...items.slice(-5)]) {
@@ -171,4 +171,14 @@ it('fits all five replacement receipts after 999 reads without adding obligation
   } finally {
     reads.close();
   }
+});
+
+it('enforces reserved read bytes even with spare receipt capacity', () => {
+  const { source } = setup(2);
+  const pool = new ReviewReads(source, { readBytes: 6, receiptCapacity: 2 });
+  const owner = { reader: {}, current: () => true };
+  expect(pool.observe('item-0', owner)).toBeDefined();
+  expect(pool.observe('item-1', owner)).toBeUndefined();
+  expect(pool.counts.bytes).toBe(6);
+  pool.close();
 });

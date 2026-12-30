@@ -70,7 +70,11 @@ export class AdaptiveEvidence {
   ) {
     if (!feasibleRead(assignment)) refused();
     // A repeatable file read needs neither the routing key nor the task text.
-    this.assignment = { inputs: assignment.inputs, tools: assignment.tools };
+    const inputs = assignment.inputs.map((item) => Object.freeze({ ...item }));
+    const tools = [...assignment.tools];
+    Object.freeze(inputs);
+    Object.freeze(tools);
+    this.assignment = Object.freeze({ inputs, tools });
     this.#retained = Buffer.byteLength(JSON.stringify(this.assignment));
   }
 

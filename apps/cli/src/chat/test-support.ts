@@ -98,7 +98,12 @@ export function scriptedResolver(
 }
 
 /** Offline transport for installed-SDK wire checks through a real CLI entry. */
-export function captureAnthropicTextTurns(replies: readonly string[]): {
+export function captureAnthropicTextTurns(
+  replies: readonly (
+    | string
+    | { readonly id: string; readonly name: string; readonly args: object }
+  )[],
+): {
   readonly fetch: typeof globalThis.fetch;
   readonly resolver: () => ProviderResolver;
   readonly requests: readonly LlmRequest[];
@@ -132,12 +137,29 @@ export function captureAnthropicTextTurns(replies: readonly string[]): {
           },
         },
       },
-      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply } },
+      {
+        type: 'content_block_start',
+        index: 0,
+        content_block:
+          typeof reply === 'string'
+            ? { type: 'text', text: '' }
+            : { type: 'tool_use', id: reply.id, name: reply.name, input: {} },
+      },
+      {
+        type: 'content_block_delta',
+        index: 0,
+        delta:
+          typeof reply === 'string'
+            ? { type: 'text_delta', text: reply }
+            : { type: 'input_json_delta', partial_json: JSON.stringify(reply.args) },
+      },
       { type: 'content_block_stop', index: 0 },
       {
         type: 'message_delta',
-        delta: { stop_reason: 'end_turn', stop_sequence: null },
+        delta: {
+          stop_reason: typeof reply === 'string' ? 'end_turn' : 'tool_use',
+          stop_sequence: null,
+        },
         usage: { output_tokens: 5 },
       },
       { type: 'message_stop' },

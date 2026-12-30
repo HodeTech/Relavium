@@ -1062,12 +1062,15 @@ export class WorkerChoices {
 
   /** Compare choices without claiming a task, creating a route or exposing
    * the grant. The host still needs fresh admission for the actual start. */
-  reviewPermission(choice: WorkerChoice, tools: boolean, check: object = {}) {
+  reviewPermission(choice: WorkerChoice, tools: boolean, turn: object, check: object = {}) {
     const offered = this.#offer(choice, 'worker', tools, {});
     if ('reason' in offered) return;
     const current = (inspection: object) => {
       try {
-        return offered.current(this.#page(inspection));
+        return (
+          (offered.scope !== 'task' || this.#turn === turn) &&
+          offered.current(this.#page(inspection))
+        );
       } catch {
         return false;
       }
