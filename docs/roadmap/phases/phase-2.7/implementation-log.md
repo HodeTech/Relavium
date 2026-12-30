@@ -860,3 +860,56 @@ local retention choices independently disabled by default.
   No conformance issue remained. Local history stays unencrypted.
   Expiry can precede physical cleanup. No rollout decision changed.
   Continue with [step 5](implementation-plan.md#delivery-sequence).
+
+## 2026-12-30 · L–N · Controls, repeatable procedures and editing
+
+- [Step 5](implementation-plan.md#ln--operate-rehearse-and-integrate-a-change)
+  starts at `e83d8c7ee` on development. The control decision
+  [ADR-0291](../../../decisions/0291-bind-job-controls-to-the-displayed-operation.md)
+  first applied during I–K. The reviewed [case format](../../../reference/contracts/workflow-cases.md)
+  and integration decisions, operator settings, user study and plan
+  are in `ba0d62038`. The draft review required separate admission,
+  recorded producer and consumer identities, visible limits on
+  historical conclusions and an independent test observer.
+- [L](qualification-results.md#l--inspection-during-an-active-job)
+  makes Activity reachable during work. The ten initial keyboard
+  failures and the early, middle and late progress controls led to
+  changes in routing and the order of visible information. Review
+  of the changed help pages preceded the legend update. The four
+  mounted combinations preserved drafts and stopped the intended
+  operation before any send.
+- [M](qualification-results.md#m--from-supplied-inputs-to-a-new-run)
+  adds three independent, initially off operator preferences.
+  The inspected definition and examples have distinct saves.
+  Three preference checks, eleven history checks and three real
+  history comparisons failed during development. Use the engine's
+  effective step type, recognize manual runs in the current project,
+  and keep private, incompatible or ambiguous records unavailable.
+  The read-only comparison reports what the history can establish.
+- [N](qualification-results.md#n--matched-editing-controls) ties
+  an edit and independent test evidence to one current candidate.
+  The fixture uses the native write, command and undo owners. The
+  portable diagnosis runs with supplied logs and a new platform.
+  It grants no editor access. Publication remains separate.
+- Static checks on the 71-file diff passed test isolation, seven
+  link checks, import boundaries, engine dependencies, CLI bundle
+  closure and 21 lint, type and format tasks. The text search matched
+  two pre-existing comments. No runtime dependency changed.
+  SHA-256 for the diff against `ba0d62038` was
+  `b3e35eb0973fa647d1174637ca56c7c5df93b0517643ba424241fa8785c6a3f6`.
+- The first full run had six failing expectations. In both renderers
+  searches for history could land on the new comparison setting.
+  Six ranking checks failed before the correction. Put history first
+  for ambiguous queries and keep explicit searches for authoring
+  controls. The two settings and history suites passed all 176 checks.
+  Include Ctrl+↓ in the host help order and require the new engine
+  constructor to prove local execution, reviewed cases and both
+  deadlines in the existing inventory check. All 20 focused checks
+  passed. The repeated static checks and full suite used 74 files
+  with a diff SHA-256 of
+  `427c956ea922df311a5654783ce1f7fe320007ab31a12dd6fb4476f4cda2f699`.
+- Shared `aec6ebe85`, core `71daa1a73`, authoring `ec5506361`,
+  database `503d05f95` and CLI `83f872e6e` carry the implementation.
+  The 14 test and build tasks passed in 13m13.785s. Packages passed
+  15,063 tests with 13 skipped. The CLI passed 39,994 with 92
+  skipped. The final seven builds and migration sync passed.

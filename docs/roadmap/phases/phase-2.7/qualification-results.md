@@ -1622,3 +1622,128 @@ The 403rd request is a reservation exercise. Synthetic grouping,
 opinion comparisons and recovery trials do not establish reliability
 on an installed, independently qualified real provider profile. Keep
 the controlled pilots off by default.
+
+## L–N · Controlled checks
+
+Use [the implementation plan](implementation-plan.md#ln--operate-rehearse-and-integrate-a-change)
+and the [study protocol](operator-study.md) independently. Codex ran
+these development checks on 2026-12-30 on macOS arm64 with Node
+22.23.1 and pnpm 9.12.3. All model responses and human choices in
+this section are scripted. No paid accounts or real user data.
+
+### L · Inspection during an active job
+
+The [input routing checks](../../../../apps/cli/src/render/tui/chat-keys.test.ts)
+cover both hosts. A fresh Ctrl+Down opens Activity during an ordinary
+turn with a draft, approval, question or pending checkpoint. A modal,
+an armed action, a competing shortcut or a repeated key cannot accept
+a decision. Opening a turn-time view does not authorize a new run.
+The separate idle gate still protects changes. The first exercise
+failed ten new checks. After correction the focused controls passed.
+The help row moved the last visible shortcut at one height. Review
+the eight changed renderings for both hosts and color choices in the
+[legend fixture](../../../../apps/cli/src/render/tui/legend-golden/legend.golden.json).
+
+The [release control](../../../../apps/cli/src/chat/release-run.test.ts)
+mounts Home chat and standalone chat in both renderers. At 80 × 24
+without color, hold starts before the first dispatch. Keep the job
+discoverable without regular workers. Inspect Activity, preserve the
+draft and deliberately stop that job. All four mounts record zero
+reader requests. This is keyboard and text-rendering evidence only.
+Use the [operator study](operator-study.md) for unaided discovery
+and actual screen-reader navigation.
+
+In the [comparison control](../../../../apps/cli/src/chat/comparison-run.test.ts)
+hold the first branch while another seat verifies the other 199.
+Move the first independently checked difference to positions 1, 100
+and 199 among those releases. Opening either origin must reach the
+current evidence. Keep one announcement without source material and
+invalidate a withdrawn view. Complete all 200 without a parent turn.
+Six timing and origin combinations first missed the difference.
+Six then failed the announcement control. Both focused repeats passed.
+The harness uses an injected 200-position plan with a 1,200 ms reader
+allowance. The attended pilot remains limited to its admitted size.
+These controls do not establish packaged latency or accessibility.
+
+A stop scheduled by the first send in a fast scripted batch
+arrived after 20 verified positions and 40 calls. The drain now
+returns to the event loop after a wake before admitting more work.
+Recheck time, holds and permissions on the next pass. The focused
+stop test left incomplete work, no later send and zero active readers.
+An instrumented development run in Home at 80 × 24 reached the first
+visible count at 578 ms, ten visible at 894 ms, the missing member
+at 1,071 ms and a checked difference at 4,485 ms. The first batch
+ended at 4,896 ms. The previous observation of all four views was at
+4,401 ms, after its first batch ended at 4,360 ms. Both ended with
+1,004 successful reads on 201 starts. The separate runs used a
+busy machine and different observation points for peak concurrency.
+Use the ordering to test responsiveness. No throughput comparison
+is supported.
+
+### M · From supplied inputs to a new run
+
+Use the [portable cases](../../../reference/contracts/workflow-cases.md)
+and [authoring steps](../../../reference/cli/chat-session.md#review-and-rehearse-a-workflow).
+Enable only the selected operator preferences. A strict pinned read
+feeds startup-mode revocation. Three controls failed before correction.
+With a valid review open, disable examples during the first choice.
+The open review keeps its original options. The next opening reflects
+the new setting. In a separate test, a project layer with these keys
+or a malformed operator preference refuses activation. Restoring the
+file does not silently readmit a revoked automatic startup mode.
+
+| Boundary | Direct check | Result |
+|---|---|---|
+| [Entry](../../../../apps/cli/src/authoring/procedure-flow.test.ts) | Begin from Home and from a narrower question in chat. Decline a rehearsal, accept a full one, decline the second write, save it separately, then reopen | No automatic launch. The existing unsaved draft survives. Only the question type reaches authoring. A refusal or a withdrawal while narrowing leaves no new draft |
+| [Evidence](../../../../apps/cli/src/authoring/procedure-rehearsal.test.ts) | Run all 14 count examples and 12 approval examples, then reverse their order. Include one altered producer and four faulty guards | The six omitted inputs cause no node start. A duplicated right input can pass the equal baseline. Changing only the left input identifies the first incorrect producer. Either approval, A only, B only and always refuse fail 6, 3, 3 and 3 examples respectively |
+| [Publication](../../../../apps/cli/src/authoring/procedure-store.test.ts) | Read back the exact YAML and companion independently. Race permission, a new file, directory replacement, edits and interruption | Preserve an existing target. The first write remains visible during an unsuccessful second save. A changed companion cannot retain prior evidence |
+| [Launch from Home](../../../../apps/cli/src/home/run-host.test.ts) and [shell](../../../../apps/cli/src/commands/run.test.ts) | Execute ordinary split and join workflows through both existing owners, with a malformed sibling on the shell path. Vary A and independently vary two gate decisions | All three pairs of completed histories initially failed comparison. Use the engine's mapping for parallel, merge and human gate types. All three pairs now compare. A missing required input is refused. The case file cannot change a real run |
+| [Decisions](../../../../apps/cli/src/commands/gate.test.ts) | Start 12 real parked runs with both decisions, both orders and concurrent submissions. Resubmit matching and conflicting decisions. Count guarded starts | Only both approvals reach the guarded step. A successful exit can accompany NO. A racing second owner checks for the outstanding decision before trying again |
+| [One discrepancy](../../../../apps/cli/src/home/run-host.test.ts) | Compare B at 12 and 12, then 21 and 12. Change the file after handoff. Reopen, submit a wrong gate and then approve, reject or race Home against the shell | Equality needs no answer. A valid answer joins the one outstanding pause for that run and node. All three variants have one decision and one downstream execution. A late choice adds no event. A fresh run uses the revised definition |
+| [History](../../../../apps/cli/src/authoring/run-comparison.test.ts) | Vary rule, declared route and tool grant separately and together. Remove start evidence, introduce gaps or alter ownership or admission | Eleven new incompatibilities initially passed. All 19 controls now distinguish eligible recorded behavior from incomplete or incompatible evidence. Nothing infers real performance, equal inputs or current grants |
+| [Prediction](../../../../apps/cli/src/authoring/procedure-rehearsal.test.ts) | Repeat all six changes. Compare the outputs of fresh executions in memory. Replace A by D, hold B at 12 and 12, change C to 1 and 0 | No unpredicted output changes. B remains equal, C is new, D is equal and A was removed. Membership change expands the predicted set, including B's unchanged left producer. Removal proves no resolution |
+
+The checked schedules in [core](../../../../packages/core/src/engine/coordination-comparison.test.ts)
+took 8 ticks for the independent chains, 13 serial, 10 under throttling,
+12 with a gate and 8 with a slow observer. These are scripted clocks.
+The model-backed boundary control checks source span, operator, result
+and the path taken. Keep provider qualification separate.
+
+### N · Matched editing controls
+
+Run the [ten isolated cases](../../../../apps/cli/src/engine/tool-host/integration-scenarios.test.ts)
+with the same four public documents for one sequential reader and
+four concurrent read-only capabilities. Supply the same contract,
+implementation, consumer and unrelated local edit. The proposal uses
+the public evidence and a scripted rule. The independently specified
+test checks the consumer before and after publication. The root's
+native edit is the only permitted change. Retain contradictory
+recommendations and collapse repeats. The first draft sorted the
+caller names and moved the existing start. The comparison caught the
+unnecessary reordering. Insert missing declarations before stop
+without moving existing callers.
+
+Use the trial's monotonic times. Start after fixture creation and
+the initial observation. Stop the analysis clock after collecting
+the same files and computing the proposal. Stop the total clock
+after checking the actual file list, content and held-out consumer.
+Exclude cleanup. One warmup of all forty combinations preceded seven
+measured repetitions. Alternate the order of solo and concurrent
+within each repetition. Each mode has 70 planted faults and 70
+passing controls. Values in milliseconds use the median and nearest
+rank p95. These timings cover local I/O and fixture work. They cannot
+measure human effort, remote inference or model quality.
+
+| Readers | Analysis median | Analysis p95 | Total median | Total p95 | Escaped | Unneeded edits | Scripted decisions |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| One | 1.862 | 2.469 | 26.604 | 56.735 | 0 | 0 | 84 |
+| Four | 1.214 | 1.759 | 25.639 | 55.388 | 0 | 0 | 84 |
+
+Each mode had 70 single-file approvals and 14 supplied clarifications,
+zero model requests, zero billed usage and no other changes. Separate
+the timing fault and packaging omission. Repeat ten times with the
+package available early and late. The ordering fix alone leaves the
+missing package on macOS in both schedules. Restoring only the missing
+package still fails on late completion. Both changes together pass
+both platforms and both schedules. These are scripted platform names.
+The native tests ran on macOS only.
