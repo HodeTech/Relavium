@@ -103,3 +103,51 @@ and type checks passed 20/20 tasks and build passed 7/7. Test isolation,
 the changed-file standards checks and seven link checks passed.
 This closes the two requested A reviews. All changes through this point
 are fixtures and documentation. They enable no new application behavior.
+
+## 2026-12-30 · B–D · Decisions and compatibility
+
+A fresh independent draft review and Codex's verification preceded
+`6e52eb6f5` and `9f4730f3b`. Corrections covered explicit identity before
+routing, the lifetime of one assignment, the separately reviewed
+replacement, eligible readers, suppressed memory, immutable collection
+custody and the order of the [implementation](implementation-plan.md#bd--one-investigator-and-review-admission).
+Seven link checks passed. See the [decision register](decision-register.md).
+
+The [worker limit](../phase-2.7-agent-workflow-coordination.md#worker-limit-cases)
+correction is `a3f690b1a`. With the prior resolver, five of 26 expected
+values failed. Three were old rows and two covered workspace alone. All
+26 passed after applying the default operator ceiling. The shared tree
+accepted exactly the positive limit, accepted another after release and
+remained uncapped for explicit zero without a positive repository limit.
+Depth and cost checks stayed unchanged. The popups keep the running
+source separate from the reload and reset values. Changing the project
+limit from 100 to 50 during reset invalidated the pending save even though
+both would resolve to 20.
+
+The config and write suites passed 121 tests. The Settings suite passed
+95. All eight 80×24 rendering tests passed in both renderers across Home
+and standalone chat. CLI type checking, workspace lint and build passed.
+The wider run passed 915 of 916 tests, then 919 of 920 after the additional
+rendering cases. Both concurrent with lint exceeded the 15-second limit
+on reopening a transcript after 257 tool rounds. With lint finished the
+whole chat file passed 231/231. The case took 14,976 ms, compared with
+8,337 ms during A. No timeout was changed. Recheck on the combined head.
+
+## 2026-12-30 · B · Local proposals
+
+The shared schema in `d8df5cece`, pure admission and routing in
+`c2f17c15c` and CLI host in `c34106c22` implement an internal preflight.
+It has no dispatch port. The source profile qualifies only a complete
+supplied text collection. Receiving a proposal cannot prove that the
+original workspace had those contents at one instant.
+
+The first integrated tests found a Turkish negative suffix matching the
+English word “same” and a fixture comparing the wrong member set at
+repair. Corrected both. Type checking caught two ambiguous unions.
+The corrected run passed 78/78 focused tests. The wider Turbo selection
+passed 91 tests including the existing mandate and tool-choice cases.
+Type checks and lint each passed 13 tasks and build passed seven. The
+one-slot comparison reached the existing worker-choice owner for both
+task and chat grants. An unchanged plan with revoked permission failed.
+These tests exercise preflight. They cannot establish a physical send,
+a reservation, model quality or group delivery.
