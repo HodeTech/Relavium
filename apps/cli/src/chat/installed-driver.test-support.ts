@@ -12,7 +12,8 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+import { isMainThread } from 'node:worker_threads';
 import { join, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, vi } from 'vitest';
@@ -101,17 +102,21 @@ export async function installedDriver(
   prepare: (cwd: string, dbpath: string) => Trial,
 ) {
   if (!installed) throw Error('Expected installed distribution');
-  const { driveHome, chatCommand } = await runtime(installed);
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-opack-cwd-')));
+  // A worker thread's environment may differ from the native home
+  // resolver used by the compiled chat command. Refuse before import.
+  if (!isMainThread) throw Error('Installed drivers require --pool=forks');
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-opack-dir-')));
   cleanups.push(() => {
     vi.unstubAllEnvs();
-    rmSync(cwd, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });
   });
   vi.stubEnv('HOME', dir);
   vi.stubEnv('USERPROFILE', dir);
+  if (realpathSync(homedir()) !== dir) throw Error('Cannot isolate the installed driver home');
+  const cwd = join(dir, 'project');
+  mkdirSync(join(cwd, '.relavium'), { recursive: true, mode: 0o700 });
   mkdirSync(join(dir, '.relavium'), { mode: 0o700 });
+  const { driveHome, chatCommand } = await runtime(installed);
   const dbpath = join(dir, '.relavium/history.db');
   const client = createClient(dbpath);
   runMigrations(client.db);

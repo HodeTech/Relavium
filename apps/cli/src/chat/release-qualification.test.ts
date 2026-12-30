@@ -1,9 +1,10 @@
 import { expect, it, vi } from 'vitest';
+import { FRAME_MS } from '../render/tui/tui-constants.js';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
 import { WorkerProjection } from '../delegation/worker-activity.js';
 import { recoveryHistory } from './review-recovery.js';
 import { ReleaseHost } from './release-host.js';
-import { rig, cleanups } from './release-run.test-support.js';
+import { trialInventory, checkTrialUsage, rig, cleanups } from './release-run.test-support.js';
 
 const qualification = process.env['RELAVIUM_RELEASE_QUALIFICATION'] === '1';
 
@@ -55,10 +56,11 @@ it.each(
     });
     const setup = { reports: { surface, activity } };
     const variant = { renderer: 'inline' as const, color: false, size: { cols: 80, rows: 24 } };
+    const options = { maxFps: Math.max(1, Math.round(1000 / FRAME_MS)) };
     const m =
       surface === 'home-chat'
-        ? await mountHostedChat(variant, setup)
-        : mountStandaloneChat(variant, setup);
+        ? await mountHostedChat(variant, setup, options)
+        : mountStandaloneChat(variant, setup, options);
     const press = async (key: string) => {
       m.skip(2300);
       m.key(key);
@@ -76,14 +78,23 @@ it.each(
       const run = release.confirm(view, view.storage);
       if (!run) throw Error();
       run.hold('starts', true);
-      await vi.waitFor(() => expect(m.text()).toContain('Release review'), { timeout: 4000 });
+      await vi.waitFor(() => expect(m.text()).toContain('Release review'), {
+        interval: 5,
+        timeout: 4000,
+      });
       const feedback = elapsed();
       const inspect = elapsed();
       await press(KEYS.down);
-      await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
+      await vi.waitFor(() => {
+        expect(m.popupFrame()?.spec.id).toBe('activity');
+        expect(m.text()).toContain('Inspect progress, pause or stop');
+      });
       const activityMs = elapsed() - inspect;
       await press(KEYS.enter);
-      await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('release-review'));
+      await vi.waitFor(() => {
+        expect(m.popupFrame()?.spec.id).toBe('release-review');
+        expect(m.text()).toContain('Resume starts');
+      });
       expect(requests).toHaveLength(0);
       let first: number | undefined,
         partial: number | undefined,
@@ -143,11 +154,14 @@ it.each(
       expect(tree.active).toBe(0);
       expect(occupancy).toBe(4);
       expect(receipts).toHaveLength(status.reads);
-      expect(new Set(receipts).size).toBe(45 * sections);
-      expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(
+      trialInventory(sections, repair).live(status, receipts);
+      await release.close();
+      checkTrialUsage(
+        store.loadSessionCostBreakdown(root.sessionId),
+        'claude-haiku-4-5',
+        requests.length,
         status.microcents,
       );
-      await release.close();
       const closed = elapsed();
       for (let i = 0; i < 2; i++) {
         const history = recoveryHistory(client.db, access);
@@ -163,6 +177,7 @@ it.each(
         expect(saved.cost).toBe(status.microcents);
         expect(saved.uncertain).toBe(0);
         expect(saved.evidence(2)?.revision).toBe(repair ? 2 : 1);
+        trialInventory(sections, repair).recovered(saved.evidence);
       }
       const recovered = elapsed();
       expect(requests).toHaveLength(2 * attempts);

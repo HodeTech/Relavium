@@ -10,7 +10,12 @@ import { installedDriver, installed, provider, model } from './installed-driver.
 import { recoveryHistory, type RecoveryAccess } from './review-recovery.js';
 import type { ReleasePilot } from './release-host.js';
 import { releaseInput } from './release-input.js';
-import { originals, readerFixture } from './release-run.test-support.js';
+import {
+  trialInventory,
+  checkTrialUsage,
+  originals,
+  readerFixture,
+} from './release-run.test-support.js';
 
 // Start with the complete roster. A missing receipt or pending child must
 // fail the trial even if the expected number of other children settled.
@@ -97,11 +102,11 @@ it.skipIf(!installed).each(choices)(
       const attempts = 6 + Number(repair);
       checkChildren(db, id, attempts, 1);
       expect(readings.calls).toHaveLength(attempts + 5 + Number(home));
-      const cost = store.loadSessionCostBreakdown(id).totalCostMicrocents;
+      const cost = (readings.calls.length - 1) * 350 + 1300;
       // The scripted adapter returns 10/5 on each stream and 30/20
       // on its single non-streaming request.
       expect(adapter.generate).toHaveBeenCalledTimes(1);
-      expect(cost).toBe((readings.calls.length - 1) * 350 + 1300);
+      checkTrialUsage(store.loadSessionCostBreakdown(id), model, readings.calls.length, cost, true);
       console.log(
         'PACKED_COMPARISON',
         JSON.stringify({ home, repair, attempts, requests: readings.calls.length, cost }),
@@ -213,7 +218,7 @@ it.skipIf(!installed).each(cases)(
         });
         expect(requests).toHaveLength(2 * expected);
         expect(receipts.length).toBe(status.reads);
-        expect(new Set(receipts).size).toBe(45 * sections);
+        trialInventory(sections, repair).live(status, receipts);
         microcents = status.microcents;
         console.log(
           'PACKED_RESULT',
@@ -248,7 +253,12 @@ it.skipIf(!installed).each(cases)(
               readerCost: microcents,
             }),
           );
-        assert.equal(led.totalCostMicrocents, microcents + 350 * Number(home));
+        checkTrialUsage(
+          led,
+          model,
+          requests.length + Number(home),
+          microcents + 350 * Number(home),
+        );
         const history = recoveryHistory(db.db, access);
         const entries = history.list();
         expect(entries).toHaveLength(1);
@@ -264,6 +274,7 @@ it.skipIf(!installed).each(cases)(
         expect(saved.cost).toBe(microcents);
         expect(saved.uncertain).toBe(0);
         expect(saved.evidence(2)?.revision).toBe(repair ? 2 : 1);
+        trialInventory(sections, repair).recovered(saved.evidence);
       } finally {
         db.sqlite.close();
       }

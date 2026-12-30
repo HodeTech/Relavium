@@ -189,17 +189,23 @@ it('compares every subset of independence requirements after full baseline execu
       item.independent = Boolean(mask & (1 << index));
     const companion = canonicalJson(suite) + '\n';
     const review = reviewProcedure(source, companion);
-    const result = await rehearseProcedure(
-      source,
-      companion,
-      new AbortController().signal,
-      new Set(['baseline']),
-    );
+    const result = await run(source, companion);
+    expect(result.complete).toBe(true);
+    expect(result.results).toHaveLength(suite.cases.length);
     const sample = result.results.find((entry) => entry.id === 'baseline');
     if (!sample || sample.state !== 'passed') throw Error('Expected a passing baseline');
     expect(sample.steps).toHaveLength(11);
     expect(sample.steps.toSorted()).toEqual(review.plan.order.toSorted());
-    baselines.push({ mask, review, example: sample.id, state: sample.state });
+    expect(sample.outputs?.size).toBe(11);
+    if (mask) expect(sample.outputs).toEqual(baselines[0]?.outputs);
+    baselines.push({
+      mask,
+      review,
+      example: sample.id,
+      state: sample.state,
+      outputs: sample.outputs,
+      incomplete: !result.complete,
+    });
   }
   for (const prior of baselines) {
     for (const current of baselines) {

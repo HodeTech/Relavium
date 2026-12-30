@@ -11,7 +11,7 @@ import {
 } from '@relavium/db';
 import { makeLlmError, priceModel, type LlmProvider, type LlmRequest } from '@relavium/llm';
 import type { ReleaseObservation } from '@relavium/shared';
-import { afterEach } from 'vitest';
+import { afterEach, expect } from 'vitest';
 import { z } from 'zod';
 import { createSessionPersister } from './persister.js';
 import { buildChatSession } from './session-host.js';
@@ -102,6 +102,72 @@ type ReleaseRig = ReturnType<typeof originals> & {
   root: Awaited<ReturnType<typeof buildChatSession>>;
   client: ReturnType<typeof createClient>;
 };
+
+// A matching price alone cannot exclude an unresolved or unpriced
+// call. The comparison adds one 30/20 compaction to its 10/5 streams.
+export function checkTrialUsage(
+  ledger: ReturnType<ReleaseRig['store']['loadSessionCostBreakdown']>,
+  model: string,
+  calls: number,
+  cost: number,
+  compaction = false,
+) {
+  const coverage = { unverified: false, pendingInvocations: 0, unknownCalls: 0 };
+  expect(ledger.coverage).toEqual(coverage);
+  expect(ledger.models).toEqual([{ model, coverage }]);
+  expect(ledger.totalCostMicrocents).toBe(cost);
+  expect(ledger.rows).toMatchObject([
+    {
+      model,
+      isLegacy: false,
+      callCount: calls,
+      unpricedCalls: 0,
+      inputTokens: calls * 10 + (compaction ? 20 : 0),
+      outputTokens: calls * 5 + (compaction ? 15 : 0),
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costMicrocents: cost,
+      conservativeMicrocents: 0,
+    },
+  ]);
+}
+
+// Predict targets and multiplicities from the frozen workload, without
+// consulting the captured plan, the assignment order or the saved totals.
+export function trialInventory(sections: number, repair: boolean) {
+  const ids = Array.from({ length: sections }, (_, s) => 's' + s + '-c' + (1 + (s % 8)));
+  const expected = Array.from(
+    { length: sections * 45 },
+    (_, n) => 's' + Math.floor(n / 45) + '-c' + (Math.floor(n / 5) % 9) + '-m' + (n % 5),
+  );
+  for (const id of ids) for (let i = 0; i < 5; i++) expected.push(id + '-m' + i);
+  if (repair) for (let i = 0; i < 4; i++) expected.push('s0-c1-m' + i);
+  return {
+    live(
+      status: {
+        required: number;
+        differences: readonly string[];
+        checked: readonly string[];
+        selected: readonly string[];
+      },
+      receipts: readonly string[],
+    ) {
+      expect(status.required).toBe(sections * 10);
+      expect(status.differences).toEqual(ids);
+      expect(status.selected).toEqual(ids);
+      expect(status.checked).toEqual(ids);
+      expect(receipts.toSorted()).toEqual(expected.toSorted());
+    },
+    recovered(evidence: (n: number) => { target: number; verdict: string } | undefined) {
+      const targets = ids.map((_, s) => {
+        const row = evidence(sections * 9 + s + 1);
+        if (row?.verdict !== 'different') throw Error('Missing recovered difference');
+        return row.target;
+      });
+      expect(targets.sort((a, b) => a - b)).toEqual(ids.map((_, s) => s * 9 + 2 + (s % 8)));
+    },
+  };
+}
 
 export async function rig(
   sections: number,
