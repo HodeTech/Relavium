@@ -1873,3 +1873,90 @@ inputs and 0.0416 and 0.0596 ms after it. Warm values were 0.0175
 and 0.0447 ms before and 0.0154 and 0.0254 ms after. Grade work
 and correctness here. These local timing samples cannot establish a
 speed advantage or platform qualification.
+
+### L–N · Second review corrections
+
+Use the [first review commands](#ln--first-review-corrections) and
+the following independent checks.
+
+```sh
+pnpm --dir packages/core exec vitest run src/engine/integration-review.test.ts src/tools/{registry,builtin-input-admission}.test.ts
+pnpm --dir apps/cli exec vitest run src/chat/comparison-{run,host}.test.ts src/popups/activity-tree.test.ts src/render/tui/home-flow-popups-hosts.test.tsx
+```
+
+#### L · Withdrawal under load
+
+Hold the first of 200 positions before sending. Drop access while
+inspecting the only difference after it arrived first, 100th or
+199th among the remaining readers. In each case keep the overview's
+pause selection through insertion, navigate to the finding and
+inspect the actual values. After withdrawal the displayed detail
+and cached rows disappear. Release the remaining position. The
+withdrawn result retains zero supported positions and no active
+readers. Exactly 199 sends, no parent submission. Six of six passed
+at 80×24 without color, Home chat on the alternate screen and
+standalone inline. The separate deterministic popup checks cover
+announcement, offset, completion and withdrawal after settlement.
+These use a controlled owner. They do not raise the host's reader
+limit.
+
+Keep the closing Escape repeat with Activity in all four mounted
+question cases. A new press still belongs to the current card.
+Withdraw a root check with its cancellation decision open. Return
+to progress and show settlement with no protected detail. Keep
+Dismiss unavailable until the outstanding use settles. Retain its
+late charge of ten microcents separately from reader spend.
+
+A fresh check of [route capacity](#mixed-route-capacity-under-question-pressure)
+compared 25,139 claims with a reference selection over 1,500 schedules
+of 15 jobs, three sections, three routes and one to five slots. No
+mismatch. The comparison pilot still uses readers with questions off.
+
+#### M · Limits of a passing sample
+
+An independent run on `f92de6cea` confirmed [the obligation
+change](#m--changed-obligations-and-historical-evidence) in both
+directions. For pair A only, keep equal graphs and all input values
+fixed. Both rehearsals execute all eleven steps. Both comparisons
+list `al`, `ar`, `combine`, `check` and `answer` in plan order.
+The prior finding is historical and unverifiable. There is no
+definition or input change and no comparable conclusion. A second
+change to the right input of B expands the set. Unknown evidence
+requires all eleven steps.
+
+Remove required companion controls while retaining a passing
+baseline. Either direction now requires the full plan. Show missing
+controls on both sides. A second incomplete rehearsal cannot
+resolve an earlier finding. Retain prior observations across a
+narrower rerun of the exact same bytes, label their origin and
+withhold a full-suite claim. Check a null observation at `al` before
+the downstream execution count at `check`. Identify `answer` as
+affected. For history, require one matching start per durable step
+even when an approved budget continuation starts attempt one again.
+
+Interrupt each separate publication while awaiting its receipt.
+Both resolved calls identify what was saved. Both failed calls
+identify the destination to inspect before retrying. No retry or
+launch. These four outcomes use controlled publication callbacks.
+The native keyboard cases separately exercise both actual saves.
+
+#### N · Operation and candidate identity
+
+The editor uses a private [registry check](../../../reference/shared-core/tool-registry.md)
+after ordinary admission. Check the real write path and content, or
+the executable identity, literal argument sequence and observed
+context of a local check. Reject invocation overrides in this pilot.
+Keep an input generation separate from the view revision. The host
+must change its identity for every relevant edit including a
+restoration. Check it before dispatch, during inspection and at
+settlement. Raw inputs never enter the Activity report.
+
+Run the temporary project through actual permissions, registry and
+SQLite journal. A different selection, file, replacement or configured
+environment cannot execute. Temporary edits around a command, later
+edits, changed context and a previously observed conflict cannot
+support a current claim. Inspecting expected bytes before the applied
+receipt leaves a pending file and permits later verification.
+Repeated findings keep one source. Invalid findings cannot attach.
+These controls require an explicitly injected editor. Ordinary
+command, undo and recovery ownership is unchanged.

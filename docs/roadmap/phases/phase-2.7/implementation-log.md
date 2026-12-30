@@ -950,3 +950,40 @@ local retention choices independently disabled by default.
   separately. The seven builds and migration check passed.
   Reran the [mixed-route control](qualification-results.md#mixed-route-capacity-under-question-pressure)
   with its eight companion suites. All 101 passed.
+
+## 2026-12-30 · L–N · Second integrated review
+
+Three new reviewers independently examined `f92de6cea` on
+`development`. [The second review controls](qualification-results.md#ln--second-review-corrections)
+record the reproduced issues, the independent verification of both
+requested corrections and the limits of each result.
+
+- L · Protect a pinned question from the Escape that closed Activity.
+  Keep cost and settlement after a root check loses access. Test six
+  mounted withdrawals with the last reader held. The scheduler also
+  matched all 25,139 reference claims.
+- M · Require complete evidence on both sides. Preserve earlier
+  samples for the same review only. Identify a faulty producer first.
+  Match repeated durable starts and retain publication status on a
+  late cancel. The independent reviewer confirmed the five affected
+  steps and eleven executed nodes for either change of obligation.
+- N · Check the actual operation after ordinary admission. Distinguish
+  a valid duplicate and a pending expected write from invalid input
+  and conflict. Reject a command claim after even a temporary input
+  change. The new probes first failed in two core and ten CLI cases.
+  All 237 core controls passed after correction. Six CLI files passed
+  138 with one opt-in measurement skipped.
+- The 27-file correction against `f92de6cea` had SHA-256
+  `5bed60b5f38bac5691076fd0448cc04c3208bb3ec1d0e98a050f10594028a555`.
+  The 14 test and prerequisite tasks passed in 13m31.58s. Packages
+  passed 15,073 with 13 skipped. CLI passed 40,064 with 93 skipped.
+  Two test files still had lint errors in matcher and mock typing.
+  Correct those assertions, type the notice mock and exercise the
+  asynchronous outcome explicitly. The corrected code diff
+  `5e7be7d9f27843409103b8058ce8450bff981b6fb3d1bef06197af52612e02ac`
+  passed 21 static tasks, test isolation, link checks, the engine and
+  bundle checks, 101 core, 16 authoring and 71 CLI tests, all seven
+  builds and migration sync. The type search found one comment.
+- Commits by scope were `e6bddb25e` and `c86e7a8a3` for N,
+  `365c3db38` and `9a4110530` for M and `af276fc16` for L.
+  Apply D64 to the cumulative result.
