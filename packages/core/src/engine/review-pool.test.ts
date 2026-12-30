@@ -407,7 +407,8 @@ it.each(['success', 'cancelled'] as const)(
     const request = { now: 1, deadline: 50, current: true, held: false, priced: true };
     const root = route.acquire(request);
     if (root.state !== 'ready') throw Error('No root permit');
-    const pool = create(4, 1);
+    // Leave a second resident free to isolate the route limit from the pool limit.
+    const pool = create(4, 2);
     const wake = (now: number, deadline = request.deadline) => {
       const ready = route.inspect({ ...request, now, deadline }).state === 'ready';
       return pool.claim({ ...open, now, routes: ready ? open.routes : new Set(['b']) });
@@ -425,13 +426,21 @@ it.each(['success', 'cancelled'] as const)(
     const first = wake(49);
     expect(first?.position).toBe('p0');
     if (!first) throw Error('Lost the first branch');
+    const worker = route.acquire({ ...request, now: 49 });
+    if (worker.state !== 'ready') throw Error('No worker permit');
+    expect(pool.inspect(49).residents).toBe(1);
     expect(wake(49)).toBeUndefined();
+    expect(route.release(worker.permit, 'success')).toBe(true);
     expect(pool.settle(first, 'equal', 49)).toBe(true);
     expect(wake(50)).toBeUndefined();
     expect(route.inspect({ ...request, now: 50 }).state).toBe('expired');
     const next = wake(51, 100);
     if (!next) throw Error('No work under the new request window');
     expect(next.position).toBe('p2');
+    const last = route.acquire({ ...request, now: 51, deadline: 100 });
+    if (last.state !== 'ready') throw Error('No permit for the final branch');
+    expect(route.release(last.permit, 'success')).toBe(true);
+    expect(route.active).toBe(0);
     expect(pool.settle(next, 'equal', 51)).toBe(true);
     expect(pool.inspect(51)).toMatchObject({ residents: 0, attempts: 4, supported: 4 });
   },
